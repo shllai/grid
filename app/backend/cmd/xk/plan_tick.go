@@ -43,7 +43,7 @@ func newPlanTickCmd() *cobra.Command {
 		Long: `Run one pure, zero-LLM Plan Machine state-machine pass over a Linear Project:
 reconcile GitHub PRs and ## Result handoffs, promote unblocked human decisions
 to Needs Input, fail closed on Canceled blockers, and dispatch unblocked AI
-leaves to the workspace Autopilot engine with depends_on: [].
+leaves to the host Autopilot engine in state.yaml.
 
 With --dry-run, computes and prints every planned action without mutating
 Linear or spawning any workspace tabs.`,
@@ -116,7 +116,7 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 	if err != nil {
 		return planmachine.Env{}, err
 	}
-	statePath, err := operator.StatePathFor(server, operatorSocketPathFn(ctx, server))
+	statePath, err := operator.HostStatePath()
 	if err != nil {
 		return planmachine.Env{}, fmt.Errorf("resolve operator state path: %w", err)
 	}
@@ -149,7 +149,7 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		},
 		HasFab: fabconfig.IsFabProject,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
-			return autopilot.SnapshotQueue(statePath)
+			return autopilot.SnapshotQueue(statePath, server)
 		},
 		Enqueue: func(eCtx context.Context, entries []autopilot.Entry, mode string) error {
 			qOpts := autopilot.QueueOptions{
