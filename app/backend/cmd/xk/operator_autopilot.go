@@ -102,8 +102,9 @@ order. step --dry-run prints the chosen rows and runs nothing.
 
 Verbs: queue, step, stop, status, rm, resume, pause. Attempt state and inline
 PR tracking live directly in $XDG_STATE_HOME/hexokit/operator/state.yaml.
-Escalations become by: run notes and xk notify calls. Only status is a pure read.
-All verbs take -L/--server (default: the caller's own server from $TMUX).
+Escalations become by: run notes and xk notify calls. Only status is a pure read
+(defaulting to all workspaces when -L is omitted). Mutating verbs require
+-L/--server when run outside a workspace pane or inside rk-daemon.
 
 Every writing verb takes a per-workspace pass lock (pass-<ws>.lock) for the
 intent write and following pass. A second one that finds the lock held writes
@@ -162,7 +163,7 @@ Flags:
   --mode          merge mode: cherry-pick-ladder, stacked-prs, merge-auto
   --group         tmux session (group) every item spawns into
   --dry-run       validate and report without writing
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -207,7 +208,7 @@ pr-tracked, removed, resumed) and escalations. The engine writes each escalation
 
 Flags:
   --dry-run       report the plan without side effects
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -236,7 +237,7 @@ stop takes the per-server pass lock. If another pass holds it, stop does
 nothing, prints "busy" and exits 0.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -267,7 +268,7 @@ view, and the command exits 1; with --json the envelope reports ok:false with
 that error and still carries the items it derived.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    filter to one workspace (default: all workspaces in state.yaml)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout (items carry
                   state, mode, task, change, stop_stage and group)
@@ -285,7 +286,7 @@ Exit codes:
 		RunE:         runAutopilotStatus,
 	}
 
-	cmd.PersistentFlags().StringP("server", "L", "", "tmux server whose operator state to use (default: the caller's own server from $TMUX, else default)")
+	cmd.PersistentFlags().StringP("server", "L", "", "tmux workspace (required for mutations outside a workspace pane; status defaults to all workspaces)")
 
 	f := queueCmd.Flags()
 	f.String("mode", "", "merge mode: "+strings.Join(operator.MergeModes, ", ")+" (default: the operator.merge_mode setting, else cherry-pick-ladder)")
@@ -429,14 +430,37 @@ func runAutopilotStop(cmd *cobra.Command, args []string) error {
 }
 
 func runAutopilotStatus(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	_, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Status(operatorTrackContext(cmd), env)
+	ctx := operatorTrackContext(cmd)
+	var res autopilot.StatusResult
+	if explicit {
+		env, envErr := autopilotEnvFn(cmd, operator.ByChat, false)
+		if envErr != nil {
+			return autopilotFinish(cmd, nil, nil, envErr)
+		}
+		res, err = autopilot.Status(ctx, env)
+	} else {
+		path, pathErr := operator.HostStatePath()
+		if pathErr != nil {
+			return autopilotFinish(cmd, nil, nil, pathErr)
+		}
+		res, err = autopilot.StatusHost(ctx, path, func(workspace string) (autopilot.Env, error) {
+			wsCmd := &cobra.Command{}
+			wsCmd.SetContext(ctx)
+			wsCmd.Flags().StringP("server", "L", workspace, "")
+			_ = wsCmd.Flags().Set("server", workspace)
+			return autopilotEnvFn(wsCmd, operator.ByChat, false)
+		})
+	}
 	return autopilotFinish(cmd, res, func(s outputSink) {
 		for _, it := range res.Items[:autopilotShown(cmd, len(res.Items))] {
 			line := fmt.Sprintf("%s · %s · %s · %s", it.ID, it.State, it.Mode, it.Repo)
+			if !explicit && it.Workspace != "" {
+				line = fmt.Sprintf("[%s] %s", it.Workspace, line)
+			}
 			if it.Branch != "" {
 				line += " · " + it.Branch
 			}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
 	"hexokit/internal/validate"
 
@@ -123,7 +124,7 @@ Flags:
   --done-when     done predicate (empty string clears it)
   --then          prose to run when done or changed fires (empty string clears it)
   --scope         scope as a JSON object (merged per key)
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    workspace override for pane_pid lookup (optional; defaults to watch's stored workspace)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -153,7 +154,7 @@ Flags:
   --json          observed fields as a JSON object
   --error         probe failure message
   --seen          handled item id to append to seen (repeatable; capped at 200, oldest pruned)
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
 
 Examples:
   xk operator track observe pr-1234 --json '{"state":"OPEN","mergeable":"MERGEABLE"}'
@@ -176,7 +177,7 @@ Exit codes:
 Use xk operator autopilot rm to remove an unspawned autopilot attempt.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -201,7 +202,7 @@ items, including notes.
 
 Flags:
   --kind          filter to one kind
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    filter to one workspace (default: host-wide across all workspaces)
   --json          machine-readable envelope on stdout (the full items array)
 
 Examples:
@@ -226,7 +227,7 @@ writes and never converts. --json prints the single full item, including all
 its notes.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout (the full item)
 
 Examples:
@@ -252,7 +253,7 @@ reads the note from stdin.
 
 Flags:
   --by            note author: user (default), run, or chat
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -274,7 +275,7 @@ Exit codes:
 		Long: `Set paused on a tracked item; its probes stop until it is resumed.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -295,7 +296,7 @@ Exit codes:
 		Long: `Clear paused on a tracked item and zero its consecutive-failure count.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -312,7 +313,7 @@ Exit codes:
 
 	// Flag help carries no backticks — pflag consumes a backtick-quoted span as
 	// a metavar name (the mux new --ephemeral defect).
-	cmd.PersistentFlags().StringP("server", "L", "", "tmux server whose operator state to use (default: the caller's own server from $TMUX, else default)")
+	cmd.PersistentFlags().StringP("server", "L", "", "tmux workspace to filter or scope (default: host-wide; required for kind pane outside a workspace)")
 
 	f := addCmd.Flags()
 	f.String("kind", "", "item kind: pane, github-pr, shell, note (required)")
@@ -361,23 +362,60 @@ Exit codes:
 	return cmd
 }
 
-// operatorServer resolves the tmux server label: explicit -L/--server
-// (validated; a bad name is a usage error), else the caller's own server from
-// $TMUX.
-func operatorServer(cmd *cobra.Command) (string, error) {
-	server, _ := cmd.Flags().GetString("server")
-	if server == "" {
-		return cliServerLabel(operatorOriginalTMUXFor(operatorTrackContext(cmd))), nil
+// operatorOptionalWorkspace returns (ws, true, nil) when -L/--server was
+// explicitly given (validated via ValidateServerName), else ("", false, nil).
+func operatorOptionalWorkspace(cmd *cobra.Command) (string, bool, error) {
+	f := cmd.Flags()
+	raw, _ := f.GetString("server")
+	if !f.Changed("server") && raw == "" {
+		return "", false, nil
 	}
-	if msg := validate.ValidateServerName(server); msg != "" {
-		return "", usageError(errors.New(msg))
+	if msg := validate.ValidateServerName(raw); msg != "" {
+		return "", false, usageError(errors.New(msg))
 	}
-	return server, nil
+	return raw, true, nil
 }
 
-// operatorStateTarget resolves the tmux server label and host state.yaml path.
+// operatorWorkspaceOrCaller resolves a concrete non-daemon workspace: explicit
+// -L when given, else the caller's server from $TMUX when inside a regular
+// workspace pane, else a usage error asking for -L <workspace>.
+func operatorWorkspaceOrCaller(cmd *cobra.Command) (string, error) {
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
+	if err != nil {
+		return "", err
+	}
+	if explicit {
+		if ws == daemon.ServerSocket {
+			return "", usageError(fmt.Errorf("%s is the system server; pass -L <workspace> to select a target workspace", daemon.ServerSocket))
+		}
+		return ws, nil
+	}
+	rawTMUX := operatorOriginalTMUXFor(operatorTrackContext(cmd))
+	if rawTMUX != "" {
+		caller := cliServerLabel(rawTMUX)
+		if caller != "" && caller != daemon.ServerSocket {
+			return caller, nil
+		}
+	}
+	return "", usageError(errors.New("pass -L <workspace> to select a target workspace"))
+}
+
+// operatorServer resolves an explicit -L/--server (validated; a bad name is a
+// usage error), else the caller's own server from $TMUX.
+func operatorServer(cmd *cobra.Command) (string, error) {
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
+	if err != nil {
+		return "", err
+	}
+	if explicit {
+		return ws, nil
+	}
+	return cliServerLabel(operatorOriginalTMUXFor(operatorTrackContext(cmd))), nil
+}
+
+// operatorStateTarget resolves the workspace label and host state.yaml path.
 func operatorStateTarget(cmd *cobra.Command) (server, path string, err error) {
-	server, err = operatorServer(cmd)
+	server, err = operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return "", "", err
 	}
@@ -386,6 +424,20 @@ func operatorStateTarget(cmd *cobra.Command) (server, path string, err error) {
 		return "", "", err
 	}
 	return server, path, nil
+}
+
+// operatorOptionalStateTarget resolves an optional workspace filter (-L) and
+// the host state.yaml path without requiring a workspace when -L is omitted.
+func operatorOptionalStateTarget(cmd *cobra.Command) (server, path string, explicit bool, err error) {
+	server, explicit, err = operatorOptionalWorkspace(cmd)
+	if err != nil {
+		return "", "", false, err
+	}
+	path, err = operator.HostStatePath()
+	if err != nil {
+		return "", "", false, err
+	}
+	return server, path, explicit, nil
 }
 
 // operatorTrackError maps a library error onto the exit classes: a caller
@@ -473,14 +525,22 @@ func runOperatorTrackAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
-	server, path, err := operatorStateTarget(cmd)
-	if err != nil {
-		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
-	}
-
-	workspace := ""
-	if f.Changed("server") || wk == operator.WatchKindPane {
+	var server, path, workspace string
+	if wk == operator.WatchKindPane {
+		server, path, err = operatorStateTarget(cmd)
+		if err != nil {
+			return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+		}
 		workspace = server
+	} else {
+		var explicit bool
+		server, path, explicit, err = operatorOptionalStateTarget(cmd)
+		if err != nil {
+			return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+		}
+		if explicit {
+			workspace = server
+		}
 	}
 
 	spec := operator.AddSpec{ID: args[0], Workspace: workspace, Kind: wk, Server: server, Scope: scope}
@@ -516,7 +576,7 @@ func runOperatorTrackUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
-	server, path, err := operatorStateTarget(cmd)
+	server, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
@@ -552,7 +612,7 @@ func runOperatorTrackObserve(cmd *cobra.Command, args []string) error {
 		}
 		spec.Fields = obj
 	}
-	_, path, err := operatorStateTarget(cmd)
+	_, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return err
 	}
@@ -565,7 +625,7 @@ func runOperatorTrackObserve(cmd *cobra.Command, args []string) error {
 
 func runOperatorTrackRm(cmd *cobra.Command, args []string) error {
 	receipt := operatorTrackReceipt{ID: args[0], Action: "removed"}
-	_, path, err := operatorStateTarget(cmd)
+	_, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
@@ -578,7 +638,7 @@ func runOperatorTrackPause(cmd *cobra.Command, id string, pause bool) error {
 	if pause {
 		receipt.Action, op = "paused", operator.Pause
 	}
-	_, path, err := operatorStateTarget(cmd)
+	_, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
@@ -596,7 +656,7 @@ func runOperatorTrackNote(cmd *cobra.Command, args []string) error {
 		text = string(b)
 	}
 	by, _ := cmd.Flags().GetString("by")
-	_, path, err := operatorStateTarget(cmd)
+	_, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
@@ -615,7 +675,7 @@ func runOperatorTrackList(cmd *cobra.Command, args []string) error {
 		}
 		wk = parsed
 	}
-	server, path, err := operatorStateTarget(cmd)
+	server, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
@@ -626,7 +686,21 @@ func runOperatorTrackList(cmd *cobra.Command, args []string) error {
 	if asJSON {
 		return sink.Envelope(watches, nil)
 	}
-	for _, line := range operator.ListLines(attempts, watches) {
+	lines := operator.ListLines(attempts, watches)
+	if server == "" {
+		for i, a := range attempts {
+			if a.Workspace != "" {
+				lines[i] += " · [" + a.Workspace + "]"
+			}
+		}
+		offset := len(attempts)
+		for i, w := range watches {
+			if w.Workspace != "" {
+				lines[offset+i] += " · [" + w.Workspace + "]"
+			}
+		}
+	}
+	for _, line := range lines {
 		sink.Dataf("%s\n", line)
 	}
 	return nil
@@ -635,7 +709,7 @@ func runOperatorTrackList(cmd *cobra.Command, args []string) error {
 func runOperatorTrackShow(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
-	_, path, err := operatorStateTarget(cmd)
+	_, path, _, err := operatorOptionalStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}

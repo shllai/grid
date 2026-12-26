@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"hexokit/internal/operator"
@@ -165,6 +166,63 @@ func Status(ctx context.Context, env Env) (StatusResult, error) {
 		lookupErr = errors.Join(lookupErr, errors.New(w))
 	}
 	return res, lookupErr
+}
+
+// StatusHost derives the read-only attempt status view across all workspaces
+// present in state.yaml, sorted by workspace name.
+func StatusHost(ctx context.Context, statePath string, envForWorkspace func(workspace string) (Env, error)) (StatusResult, error) {
+	st, err := operator.Load(statePath)
+	if err != nil {
+		return StatusResult{Items: []StatusItem{}}, err
+	}
+	seen := make(map[string]bool)
+	var workspaces []string
+	for _, a := range st.Attempts {
+		if a.Workspace == "" || seen[a.Workspace] {
+			continue
+		}
+		seen[a.Workspace] = true
+		workspaces = append(workspaces, a.Workspace)
+	}
+	sort.Strings(workspaces)
+
+	out := StatusResult{Items: []StatusItem{}}
+	if len(workspaces) == 0 {
+		return out, nil
+	}
+
+	allComplete := true
+	var totalErr error
+	seenMerge := make(map[string]bool)
+	for _, ws := range workspaces {
+		env, envErr := envForWorkspace(ws)
+		if envErr != nil {
+			return StatusResult{Items: []StatusItem{}}, envErr
+		}
+		env.StatePath = statePath
+		env.Server = ws
+		wsRes, lookupErr := Status(ctx, env)
+		out.Items = append(out.Items, wsRes.Items...)
+		if !wsRes.Complete {
+			allComplete = false
+		}
+		out.SummaryItems = append(out.SummaryItems, wsRes.SummaryItems...)
+		for _, m := range wsRes.MergeOrder {
+			if !seenMerge[m] {
+				seenMerge[m] = true
+				out.MergeOrder = append(out.MergeOrder, m)
+			}
+		}
+		if lookupErr != nil {
+			totalErr = errors.Join(totalErr, lookupErr)
+		}
+	}
+	if len(out.Items) > 0 && allComplete {
+		out.Complete = true
+		out.Summary = fmt.Sprintf("Queue complete. %d PRs ready for review:\n%s\nMerge per-repo: %s. Or ask me to merge all.",
+			len(out.Items), strings.Join(out.SummaryItems, "\n"), strings.Join(out.MergeOrder, ", "))
+	}
+	return out, totalErr
 }
 
 func (e *engine) completionSummary(ctx context.Context, st *operator.State, attempts []operator.Attempt) ([]string, []string) {
