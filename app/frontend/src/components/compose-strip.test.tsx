@@ -2673,7 +2673,7 @@ describe("ComposeStrip operator chat lane", () => {
   it("a plain submit rides the templated chat lane at the subject window and clears the draft", async () => {
     mountOperatorRoute();
 
-    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: @5 "origin"');
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: srv/@5 "origin"');
     act(() => fireEvent.change(input(), { target: { value: "check the deploy" } }));
     await act(async () => {
       fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
@@ -2683,6 +2683,33 @@ describe("ComposeStrip operator chat lane", () => {
     expect(operatorRequestMock).toHaveBeenCalledWith("srv", "@5", "user-message", "check the deploy");
     expect(sendToWindowMock).not.toHaveBeenCalled();
     expect(input().value).toBe("");
+  });
+
+  it("cross-server subject with matching windowId forks to chatSubject.server instead of rk-daemon", async () => {
+    const ws = makeWs();
+    render(
+      <Harness
+        focus={{
+          wsRef: ws.ref,
+          containerRef: { current: null },
+          server: "rk-daemon",
+          session: "_rk-operator",
+          windowId: "@9",
+        }}
+      />,
+    );
+    act(() => fireEvent.click(screen.getByTestId("set-focus")));
+    act(() => setOperatorChatSubject({ server: "p2p", windowId: "@9", name: "peer-win" }));
+
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: p2p/@9 "peer-win"');
+    act(() => fireEvent.change(input(), { target: { value: "check peer" } }));
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
+    });
+
+    expect(operatorRequestMock).toHaveBeenCalledTimes(1);
+    expect(operatorRequestMock).toHaveBeenCalledWith("p2p", "@9", "user-message", "check peer");
+    expect(sendToWindowMock).not.toHaveBeenCalled();
   });
 
   it("a dismissed chip returns the plain submit to the direct lane at the operator window", async () => {
@@ -2730,7 +2757,7 @@ describe("ComposeStrip operator chat lane", () => {
     mountOperatorRoute();
     navigateMock.mockReset();
 
-    fireEvent.click(screen.getByRole("button", { name: 'Back to @5 "origin"' }));
+    fireEvent.click(screen.getByRole("button", { name: 'Back to srv/@5 "origin"' }));
 
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/$server/$window",
