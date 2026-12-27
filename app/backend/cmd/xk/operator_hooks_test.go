@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
 	"hexokit/internal/daemon"
 	"hexokit/internal/ghhooks"
 	"hexokit/internal/operator"
@@ -70,11 +69,15 @@ func TestOperatorHooksSurface(t *testing.T) {
 // hooksSource is a fake world: one live server "work" tracking o/r#12.
 func hooksSource(t *testing.T) ghhooks.Source {
 	t.Helper()
-	it, err := operator.NewGitHubPRItem("pr-12", nil, map[string]interface{}{"pr": float64(12)}, "o/r")
-	if err != nil {
-		t.Fatal(err)
+	w := operator.Watch{
+		ID:        "pr-12",
+		Workspace: "work",
+		Kind:      operator.WatchKindGitHubPR,
+		Probe:     operator.ProbeSpec{Mode: "shell", Argv: []string{"gh", "pr", "view", "12", "--repo", "o/r", "--json", "state"}},
+		Scope:     map[string]interface{}{"pr": float64(12)},
+		Last:      map[string]interface{}{},
 	}
-	st := &operator.State{Tracked: []operator.TrackedItem{it}, BranchMap: map[string]operator.BranchMapEntry{}}
+	st := &operator.State{Watches: []operator.Watch{w}, BranchMap: map[string]operator.BranchMapEntry{}}
 	return ghhooks.Source{
 		Servers: func(context.Context) ([]string, error) { return []string{"work", "play"}, nil },
 		State: func(_ context.Context, server string) (*operator.State, error) {
@@ -120,25 +123,29 @@ func TestHooksReceiverWritesTheDoor(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	dir, _ := cron.DefaultDir()
+	wakePath, err := operator.HostWakePath()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if code := send("pull_request", `{"repository":{"full_name":"o/r"},"pull_request":{"number":99,"head":{"ref":"x"}}}`); code/100 != 2 {
 		t.Errorf("untracked PR status = %d", code)
 	}
 	recv.Wait()
-	if _, ok, _ := cron.ReadWakeMarker(dir, "work"); ok {
-		t.Error("an untracked PR wrote a marker")
+	if triggers, _ := operator.ReadHostWake(wakePath); len(triggers) != 0 {
+		t.Errorf("an untracked PR wrote host wake triggers: %+v", triggers)
 	}
 
 	if code := send("check_suite", `{"repository":{"full_name":"o/r"},"check_suite":{"head_branch":"b","pull_requests":[{"number":12}]}}`); code/100 != 2 {
 		t.Errorf("tracked PR status = %d", code)
 	}
 	recv.Wait()
-	m, ok, err := cron.ReadWakeMarker(dir, "work")
-	if err != nil || !ok || m.Reason != "pr:o/r#12:check_suite" || m.At != 1_700_000_000 {
-		t.Errorf("work marker = %+v ok=%v err=%v, want pr:o/r#12:check_suite at the pinned clock", m, ok, err)
+	triggers, err := operator.ReadHostWake(wakePath)
+	m := triggers["work"]
+	if err != nil || m.Reason != "pr:o/r#12:check_suite" || m.At != 1_700_000_000 {
+		t.Errorf("work host wake = %+v triggers=%+v err=%v, want pr:o/r#12:check_suite at the pinned clock", m, triggers, err)
 	}
-	if _, ok, _ := cron.ReadWakeMarker(dir, "play"); ok {
+	if _, ok := triggers["play"]; ok {
 		t.Error("a server that tracks nothing was woken")
 	}
 

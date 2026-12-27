@@ -26,6 +26,7 @@ import (
 	"hexokit/internal/daemon"
 	"hexokit/internal/homemigrate"
 	"hexokit/internal/mcp"
+	"hexokit/internal/operator"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/selfpath"
 	"hexokit/internal/sessions"
@@ -333,6 +334,17 @@ To run HexoKit as a background daemon, see 'xk daemon start' (and the rest of th
 
 func runServe(cmd *cobra.Command, args []string) error {
 		migrateHomesUnlessDev()
+		if !daemonPortBusyFn() {
+			if hostStatePath, err := operator.HostStatePath(); err != nil {
+				slog.Warn("operator state migration skipped: state path unresolvable", "err", err)
+			} else if res, err := operator.MigrateLegacy(hostStatePath); err != nil {
+				slog.Warn("operator legacy state migration failed", "path", hostStatePath, "err", err)
+			} else {
+				for _, w := range res.Warnings {
+					slog.Warn("operator legacy migration warning", "detail", w)
+				}
+			}
+		}
 		cfg := config.Load()
 
 		// Three-state managed tmux.conf refresh before starting (daemon start is
@@ -430,6 +442,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 		allowBackgroundActuation := managedPollingEnabled()
 		router, apiServer := api.NewRouterAndServer(ctx, logger, cfg, allowBackgroundActuation)
+		apiServer.SetPlanLinear(servePlanLinear)
+		planTickChangedFn = apiServer.PlanChanged
+		apiServer.SetPlanKick(ctx, kickBoundWorkspacePlanTick)
 		// Settings > Agents > Refresh models also reloads the agent-CLI facts.
 		apiServer.SetGigFactsRefresher(refreshGigFacts)
 		// Chats and capabilities from gig, both derived server-side from the
@@ -534,11 +549,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 			apiServer.SetSnapshotStore(snapStore)
 		}
 
-		// Cron ticker: the cron evaluator's daemon invoker — an isolated
-		// goroutine sharing no locks with the serving path, gated per
-		// iteration by the cron_ticker setting. Best-effort like the
-		// snapshotter: a state-dir resolution failure disables ticking with a
-		// warning — it must never block serving.
+		// Cron ticker: the cron evaluator's daemon invoker for user/agent cron
+		// entries — an isolated goroutine sharing no locks with the serving
+		// path, gated per iteration by the cron_ticker setting. Best-effort
+		// like the snapshotter: a state-dir resolution failure disables
+		// ticking with a warning — it must never block serving.
 		if cronDir, err := cron.DefaultDir(); err != nil {
 			slog.Warn("cron ticker disabled: state dir unresolvable", "err", err)
 		} else {
@@ -549,8 +564,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 				// degrade stands byte-identical.
 				deps.SessionRespawner = rkCronRespawnSession(snapStore)
 			}
-			wireOperatorLoop(&deps, selfpath.Stable)
 			cron.NewTicker(deps).Start(ctx)
+		}
+
+		// Host operator loop: decoupled deterministic PlanTick + unbound
+		// autopilot step + single CheckHost sweep + bounded-parallel triage
+		// runs on rk-daemon/_rk-operator.
+		if hostLoop, ok := buildHostOperatorLoop(selfpath.Stable); ok {
+			apiServer.SetHostWakeNotify(hostLoop.NotifyWake)
+			hostLoop.Start(ctx)
 		}
 
 		// The ChatGPT connector's settings watch: stops a tunnel-client a hand
@@ -653,6 +675,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			slog.Error("shutdown error", "err", err)
 		}
+		// Kicked ticks use the tmux pipes and the stdio pool closed below.
+		apiServer.StopPlanKicks(shutdownCtx)
 		// Close async ChatStats workers before tearing down tmux command pipes
 		// and stdioexec pools so in-flight calls drain cleanly.
 		chatStatsWorker.Close()

@@ -1,7 +1,6 @@
 import type { TerminalToolbar } from "@/contexts/top-bar-slot-context";
 import { TerminalHeading, type TerminalHeadingRename } from "./minimal-terminal";
 import { createPortal } from "react-dom";
-import { boardLabel, builtinBoard } from "@/lib/builtin-boards";
 import { useCallback, useState, useRef, useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { BreadcrumbDropdown } from "@/components/breadcrumb-dropdown";
@@ -12,7 +11,7 @@ import { STAGE_COLUMN_GAP_PX, STAGE_PADDING_PX } from "@/components/shell/shell"
 import { useOptimisticAction } from "@/hooks/use-optimistic-action";
 import { useSplitPane } from "@/hooks/use-split-pane";
 import { useToast } from "@/components/toast";
-import { useUpdateClick } from "@/hooks/use-update-click";
+import { useUpdateClick, updateWatchAriaLabel, updateWatchTipLabel } from "@/hooks/use-update-click";
 import { useUpdateNotification } from "@/contexts/session-context";
 import { updateChipToolSummary } from "@/lib/palette/update";
 import { closePane } from "@/api/client";
@@ -68,6 +67,8 @@ import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { buildCanonicalTabUrl } from "@/lib/tab-ref";
 import { copyToClipboard } from "@/lib/clipboard";
 import { LayoutChip, LayoutMenuRows } from "@/components/layout-chip";
+import { PlanMenuRow, PlanPill } from "@/components/plan-clear-queue/plan-pill";
+import { usePlanQueue } from "@/contexts/plan-context";
 import { QuakeLauncher, QuakeLauncherFocusCapture } from "@/components/quake-launcher";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -89,7 +90,7 @@ import type { ProjectSession, WindowInfo } from "@/types";
 import type { BreadcrumbDropdownItem } from "@/contexts/chrome-context";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-export type TopBarMode = "terminal" | "board" | "server" | "host";
+export type TopBarMode = "terminal" | "board" | "server" | "host" | "plan";
 
 /**
  * A right-cluster control's registry entry (260715-h1ck). Order in the registry
@@ -246,6 +247,10 @@ type TopBarProps = {
     visible: boolean;
     onVisibleChange: (visible: boolean) => void;
   };
+  /** Plan-mode metadata. Required when `mode === "plan"`. */
+  planId?: string;
+  planName?: string;
+  onRefreshPlan?: () => void;
   /** Board-mode metadata. Required when `mode === "board"`. */
   boardName?: string;
   paneCount?: number;
@@ -887,6 +892,9 @@ export function TopBar({
   onToggleSidebar,
   surfaceToggles,
   guiToolbar,
+  planId,
+  planName,
+  onRefreshPlan,
   boardName,
   paneCount,
   serverCount,
@@ -914,11 +922,13 @@ export function TopBar({
   // qualifying, undismissed, non-dev update). When it does but the chip's
   // registry entry is overflowed into the menu, the version row becomes the
   // update surface and the chevron shows an attention badge (change areas 2–3).
-  const { showChip, key: updateKey, daemonVersion } = useUpdateNotification();
+  const { showChip, key: updateKey, daemonVersion, updating } = useUpdateNotification();
   // The Restart HexoKit… confirm is mounted here, not in its menu row: the row
   // unmounts when the menu closes on click.
   const [restartOpen, setRestartOpen] = useState(false);
   const isMobile = useIsMobile();
+  const planQueue = usePlanQueue();
+  const planBound = planQueue?.row != null || (mode === "plan" && planQueue?.detail != null);
 
   // Brand-crumb logo hover: the white glow "detach, orbit, land" sweep over
   // the ring segments (JS-driven, logo-spinner.tsx). Triggered from the whole
@@ -1128,8 +1138,20 @@ export function TopBar({
   // the board is empty (no `focusedPane`); the Kill row is disabled then.
   const rightItems: RegistryEntry[] = [
     {
+      id: "plan",
+      modes: ["terminal", "server", "plan"],
+      menuGroup: "app",
+      hidden: !planBound,
+      dropLast: true,
+      barRender: (probe) => <PlanPill probe={probe} />,
+      compactBarRenders: (["label", "glyph"] as const).map((form) => (probe?: boolean) => (
+        <PlanPill form={form} probe={probe} />
+      )),
+      menuRender: () => <PlanMenuRow />,
+    },
+    {
       id: "new-split",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuGroup: "window",
       hidden: !twoRowDesktop,
       pinned: twoRowDesktop,
@@ -1138,7 +1160,7 @@ export function TopBar({
     },
     {
       id: "quake-terminal",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuGroup: "app",
       menuOnly: isMobile || twoRowDesktop || showAgentTab,
       dropLast: true,
@@ -1343,9 +1365,9 @@ export function TopBar({
     // 375px where no desktop SectionRail exists.
     {
       id: "update-chip",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuGroup: "app",
-      hidden: !showChip,
+      hidden: !showChip && !updating,
       barRender: () => <UpdateChip />,
       menuRender: () => null,
     },
@@ -1353,10 +1375,10 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "board", "server", "host"] as TopBarMode[],
+            modes: ["terminal", "board", "server", "host", "plan"] as TopBarMode[],
             menuGroup: "app" as const,
-            barRender: () => <RefreshButton />,
-            menuRender: () => <RefreshMenuRow />,
+            barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
+            menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
           },
         ]
       : []),
@@ -1367,7 +1389,7 @@ export function TopBar({
     // yields back to `menuOnly` so `SettingsGearButton` occupies the L3 slot.
     {
       id: "whats-new",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: showAgentTab || !headShown,
       menuGroup: "app",
       barRender: (probe) => <WhatsNewButton probe={probe} />,
@@ -1380,7 +1402,7 @@ export function TopBar({
     // it renders in-bar in L3.
     {
       id: "settings",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: headShown,
       menuGroup: "app",
       barRender: () => <SettingsGearButton />,
@@ -1390,10 +1412,10 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "board", "server", "host"] as TopBarMode[],
+            modes: ["terminal", "board", "server", "host", "plan"] as TopBarMode[],
             menuGroup: "app" as const,
-            barRender: () => <RefreshButton />,
-            menuRender: () => <RefreshMenuRow />,
+            barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
+            menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
           },
         ]
       : []),
@@ -1405,7 +1427,7 @@ export function TopBar({
     // retired — the row opens the theme selector.
     {
       id: "help",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1416,7 +1438,7 @@ export function TopBar({
     },
     {
       id: "keyboard",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1427,7 +1449,7 @@ export function TopBar({
     // (the palette gate; the backend's /api/restart 409s there).
     {
       id: "restart",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       hidden: daemonVersion === DEV_VERSION,
@@ -1555,7 +1577,7 @@ export function TopBar({
     if (pinnedRef.current) ro.observe(pinnedRef.current);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidateKey, compactDepth, mode, updateKey, showChip, showAgentTab, toolSlot]);
+  }, [candidateKey, compactDepth, mode, updateKey, showChip, updating, showAgentTab, toolSlot]);
 
   // Keep the LAST `visibleCount` entries of the fit ORDER in-bar (the L3-end
   // suffix plus any `dropLast` entries); the rest (L1-end prefix) overflow.
@@ -1600,7 +1622,7 @@ export function TopBar({
   // menu — drives the chevron attention badge, and is one of the menu's two
   // update-surface derivations (the other, dismissed-pending, is computed
   // inside TopBarOverflowMenu from context — 260720-ml7k).
-  const updateOverflowed = showChip && overflowItems.some((e) => e.id === "update-chip");
+  const updateOverflowed = (showChip || updating) && overflowItems.some((e) => e.id === "update-chip");
 
   return (
     // pt guard: viewport-fit=cover (safe-area work, 260724-2bmy) can expose the
@@ -1975,11 +1997,19 @@ export function TopBar({
                       caret (260813-kvk7) — the heading reads `Board: <name>`. */}
                   <PageHeadingDisplay
                     prefix={BOARD_PREFIX}
-                    name={boardLabel(boardName)}
-                    ariaLabel={`Board ${boardLabel(boardName)}`}
+                    name={boardName}
+                    ariaLabel={`Board ${boardName}`}
                   />
                   <BoardSwitcher boardName={boardName} boards={boards ?? []} />
                 </>
+              )}
+
+              {mode === "plan" && (planName || planId) && (
+                <PageHeadingDisplay
+                  prefix={PLAN_PREFIX}
+                  name={planName || planId || ""}
+                  ariaLabel={`Plan ${planName || planId || ""}`}
+                />
               )}
 
               {mode === "server" && server && (
@@ -2318,6 +2348,7 @@ function SweepCells({
 // `terminalHeadingPrefix()` + `WEB_PREFIX`/`CHAT_PREFIX` were removed with it.
 const WINDOW_PREFIX = "Tab:";
 const BOARD_PREFIX = "Board:";
+const PLAN_PREFIX = "Plan:";
 const TMUX_SERVER_PREFIX = "Workspace:";
 const HOST_SOLO = "Host";
 
@@ -2817,9 +2848,9 @@ function BoardSwitcher({
   const navigate = useNavigate();
 
   const boardItems: BreadcrumbDropdownItem[] = boards.map((b) => ({
-    label: b.label ?? boardLabel(b.name),
+    label: b.label ?? b.name,
     href: `/board/${encodeURIComponent(b.name)}`,
-    current: b.name === (builtinBoard(boardName)?.name ?? boardName),
+    current: b.name === boardName,
   }));
 
   const handleNavigate = useCallback(
@@ -3157,15 +3188,24 @@ function CopyLinkMenuRow({ server, windowId }: { server: string; windowId: strin
   );
 }
 
-function RefreshButton() {
+function RefreshButton({ onRefresh }: { onRefresh?: () => void }) {
+  const label = onRefresh ? "Refresh plan" : "Refresh page";
   return (
     // The old "(Shift+click: force reload)" parenthetical becomes the tip's
     // dim modifier note (the intake's canonical label + note example).
-    <Tip label="Refresh page" note="⇧click: force">
+    <Tip label={label} note="⇧click: force">
     <button
       type="button"
-      onClick={(e) => (e.shiftKey ? forceReload() : window.location.reload())}
-      aria-label="Refresh page"
+      onClick={(e) => {
+        if (e.shiftKey) {
+          forceReload();
+        } else if (onRefresh) {
+          onRefresh();
+        } else {
+          window.location.reload();
+        }
+      }}
+      aria-label={label}
       className={controlClass({ variant: "icon" })}
     >
       <RefreshGlyph />
@@ -3191,11 +3231,12 @@ function RefreshButton() {
 function UpdateChip() {
   const { showChip, tools, singleRunKit, latest, current, isMajorUpdate, dismissUpdate } =
     useUpdateNotification();
-  // Shared one-click-update behavior (updating state + catch/toast + major
-  // confirmation intercept) with the overflow menu's version-row update surface.
-  const { updating, triggerUpdate } = useUpdateClick();
+  // Shared one-click-update behavior (updating state + watchTarget + catch/toast
+  // + major confirmation intercept) with the overflow menu's version-row update
+  // surface.
+  const { updating, watchTarget, triggerUpdate } = useUpdateClick();
 
-  if (!showChip || tools.length === 0) return null;
+  if (!updating && (!showChip || tools.length === 0)) return null;
 
   // Presentation (R15): a single run-kit match keeps today's `⬆ v{latest}`
   // with the `v{current} → v{latest}` transition in the title/aria. Any other
@@ -3221,6 +3262,8 @@ function UpdateChip() {
   const chipColors = isMajorUpdate
     ? "border border-signal-yellow text-signal-yellow hover:border-signal-yellow"
     : "border border-accent-green text-accent-green hover:border-accent-green";
+  const tipLabel = updating ? updateWatchTipLabel(watchTarget) : restLabel;
+  const ariaLabel = updating ? updateWatchAriaLabel(watchTarget) : restLabel;
 
   // No `hidden sm:flex` (review M2 / R14): responsive gating is 100%
   // registry-driven now — below `sm` the chip's registry entry overflows into
@@ -3229,12 +3272,12 @@ function UpdateChip() {
   // copy corrupting the fit input and render in NEITHER bar nor menu.
   return (
     <span className="flex items-center">
-      <Tip label={updating ? "Updating\u2026" : restLabel}>
+      <Tip label={tipLabel}>
       <button
         type="button"
         onClick={triggerUpdate}
-        disabled={updating}
-        aria-label={updating ? "Updating HexoKit" : restLabel}
+        disabled={updating && !watchTarget}
+        aria-label={ariaLabel}
         className={`flex items-center gap-1 px-1.5 rounded transition-colors text-xs disabled:opacity-60 disabled:cursor-not-allowed ${controlClass({ variant: "icon", box: "height", rest: chipColors })}`}
       >
         {updating ? (
@@ -3550,18 +3593,27 @@ function ClosePaneMenuRow({
 /** Refresh-page row — plain click reloads, Shift+click force-reloads (same as
  *  the in-bar RefreshButton). Labeled "Refresh page" to disambiguate from the
  *  `Status: Refresh` palette action (260715-jykd), assumption #12. */
-function RefreshMenuRow() {
+function RefreshMenuRow({ onRefresh }: { onRefresh?: () => void }) {
+  const label = onRefresh ? "Refresh plan" : "Refresh page";
   return (
-    <Tip label="Refresh page" note="⇧click: force">
+    <Tip label={label} note="⇧click: force">
       <button
         type="button"
         role="menuitem"
         tabIndex={-1}
-        onClick={(e) => (e.shiftKey ? forceReload() : window.location.reload())}
+        onClick={(e) => {
+          if (e.shiftKey) {
+            forceReload();
+          } else if (onRefresh) {
+            onRefresh();
+          } else {
+            window.location.reload();
+          }
+        }}
         className={controlClass({ variant: "menu-row" })}
       >
         <RefreshGlyph />
-        Refresh page
+        {label}
       </button>
     </Tip>
   );

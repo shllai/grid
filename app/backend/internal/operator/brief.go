@@ -65,10 +65,6 @@ type BriefInput struct {
 	Server  string
 	Now     time.Time
 	Changed []ChangedItem
-	// Queue holds the autopilot queue entry of each queue item by id. The
-	// ledger projection of a queue item carries no queue marker, so this is
-	// the brief's only statement that an item is engine queue work.
-	Queue map[string]QueueEntry
 	// CanonicalOrigin is the host's normalized origin (e.g. "https://…"). When
 	// empty or invalid, pane items with a resolved window ID fall back to the
 	// short `{server}/@N` form.
@@ -78,25 +74,9 @@ type BriefInput struct {
 	PaneWindows map[string]string
 }
 
-// QueueEntry is an autopilot queue item's entry as the engine file holds it:
-// what was asked (a raw task or an existing change) and where it stops.
-type QueueEntry struct {
-	Task      string
-	Change    string
-	StopStage string
-	MergeMode string
-	// Plain marks a task run as a plain agent (no fab pipeline) even in a fab
-	// repo; Base is the branch it starts from and its PR targets.
-	Plain bool
-	Base  string
-}
-
-// briefLayout is one rendering pass's trim settings.
 type briefLayout struct {
-	showOthers bool
-	notesShown int
-	// userNotesDropped is how many of an item's oldest by-user/by-chat notes the
-	// size-cap trim has discarded, applied only once notesShown is zero.
+	showOthers       bool
+	notesShown       int
 	userNotesDropped int
 }
 
@@ -128,33 +108,88 @@ func RenderBrief(in BriefInput) string {
 	}
 }
 
-// maxUserNotes is the most by-user/by-chat notes any one item carries: the
-// bound on how far the trim's final pass can go.
 func maxUserNotes(in BriefInput) int {
 	most := 0
-	for _, it := range briefItems(in.State) {
+	attempts, watches := scopedItems(in.State, in.Server, in.Changed)
+	countUser := func(notes []Note) {
 		count := 0
-		for _, n := range it.Notes {
+		for _, n := range notes {
 			if n.By == ByUser || n.By == ByChat {
 				count++
 			}
 		}
 		most = max(most, count)
 	}
+	for _, a := range attempts {
+		countUser(a.Notes)
+	}
+	for _, w := range watches {
+		countUser(w.Notes)
+	}
 	return most
 }
 
+func isHostBriefScope(server string) bool {
+	return server == "" || server == HostScope
+}
+
+func briefHeaderServer(server string) string {
+	if isHostBriefScope(server) {
+		return "host"
+	}
+	return ServerLabel(server)
+}
+
+func briefFlagServer(server string) string {
+	if isHostBriefScope(server) {
+		return DefaultServer
+	}
+	return ServerLabel(server)
+}
+
+func scopedItems(st *State, server string, changed []ChangedItem) ([]Attempt, []Watch) {
+	if st == nil {
+		return nil, nil
+	}
+	changedSet := make(map[string]bool, len(changed))
+	for _, c := range changed {
+		if c.ID != "" {
+			changedSet[c.ID] = true
+		}
+	}
+	hostScope := isHostBriefScope(server)
+	var attempts []Attempt
+	for _, a := range st.Attempts {
+		if (!hostScope && a.Workspace == server) || changedSet[a.ID] {
+			attempts = append(attempts, a)
+		}
+	}
+	var watches []Watch
+	for _, w := range st.Watches {
+		if hostScope {
+			if w.Workspace == "" || changedSet[w.ID] {
+				watches = append(watches, w)
+			}
+			continue
+		}
+		if w.Workspace == server || changedSet[w.ID] {
+			watches = append(watches, w)
+		}
+	}
+	return attempts, watches
+}
+
 func renderBriefLayout(in BriefInput, layout briefLayout) string {
-	items := briefItems(in.State)
+	attempts, watches := scopedItems(in.State, in.Server, in.Changed)
 	now := in.Now.UTC()
-	affected := affectedSet(items, in.Changed)
+	affected := affectedSet(attempts, watches, in.Changed)
 
 	var b strings.Builder
 	writeBriefHeader(&b, in)
-	writeWhatChanged(&b, items, in.Changed)
-	writeAffected(&b, in, items, affected, now, layout)
-	writeOthers(&b, items, affected, now, layout.showOthers)
-	flag := "-L " + ServerLabel(in.Server)
+	writeWhatChanged(&b, in, attempts, watches, in.Changed)
+	writeAffected(&b, in, attempts, watches, affected, now, layout)
+	writeOthers(&b, attempts, watches, affected, layout.showOthers)
+	flag := "-L " + briefFlagServer(in.Server)
 	writeSection(&b, "Rules", withServerFlag(briefRules, flag))
 	writeSection(&b, "Exit contract", withServerFlag(briefExitContract, flag))
 	return b.String()
@@ -164,23 +199,16 @@ func withServerFlag(text, flag string) string {
 	return strings.ReplaceAll(text, briefServerFlag, flag)
 }
 
-func briefItems(st *State) []TrackedItem {
-	if st == nil {
-		return nil
-	}
-	return st.Tracked
-}
-
 func writeBriefHeader(b *strings.Builder, in BriefInput) {
 	fmt.Fprintf(b, "# Operator run brief\n\n- server: %s\n- rendered: %s\n\n%s\n\n",
-		ServerLabel(in.Server), in.Now.UTC().Format(time.RFC3339), briefRoleLine)
+		briefHeaderServer(in.Server), in.Now.UTC().Format(time.RFC3339), briefRoleLine)
 }
 
 func writeSection(b *strings.Builder, title, body string) {
 	fmt.Fprintf(b, "## %s\n\n%s\n\n", title, strings.TrimRight(body, "\n"))
 }
 
-func writeWhatChanged(b *strings.Builder, items []TrackedItem, changed []ChangedItem) {
+func writeWhatChanged(b *strings.Builder, in BriefInput, attempts []Attempt, watches []Watch, changed []ChangedItem) {
 	b.WriteString("## What changed\n\n")
 	if len(changed) == 0 {
 		b.WriteString(briefNoChangedLine + "\n\n")
@@ -188,8 +216,13 @@ func writeWhatChanged(b *strings.Builder, items []TrackedItem, changed []Changed
 	}
 	for _, c := range changed {
 		kind := briefGoneState
-		if i := indexOf(items, c.ID); i >= 0 {
-			kind = items[i].Kind
+		tabURL := ""
+		if i := indexOfAttempt(attempts, c.ID); i >= 0 {
+			kind = "attempt"
+			tabURL = attemptTabURL(in, attempts[i])
+		} else if i := indexOfWatch(watches, c.ID); i >= 0 {
+			kind = string(watches[i].Kind)
+			tabURL = watchTabURL(in, watches[i])
 		}
 		row := []string{c.ID, kind}
 		if len(c.Reasons) > 0 {
@@ -197,48 +230,62 @@ func writeWhatChanged(b *strings.Builder, items []TrackedItem, changed []Changed
 		} else if kind != briefGoneState {
 			row = append(row, briefNoReasons)
 		}
+		if tabURL != "" {
+			row = append(row, tabURL)
+		}
 		b.WriteString("- " + strings.Join(row, briefSep) + "\n")
 	}
 	b.WriteString("\n")
 }
 
-// affectedSet returns the ids of the changed items present in the state plus
-// their direct dependency neighbours in both directions.
-func affectedSet(items []TrackedItem, changed []ChangedItem) map[string]bool {
-	changedIDs := map[string]bool{}
-	for _, c := range changed {
-		if indexOf(items, c.ID) >= 0 {
-			changedIDs[c.ID] = true
-		}
+func attemptTabURL(in BriefInput, a Attempt) string {
+	srv := a.Workspace
+	if srv == "" {
+		srv = in.Server
 	}
+	return briefTabURL(srv, in.CanonicalOrigin, in.PaneWindows, a.Pane, "")
+}
+
+func watchTabURL(in BriefInput, w Watch) string {
+	if w.Kind != WatchKindPane {
+		return ""
+	}
+	srv := w.Workspace
+	if srv == "" {
+		srv = in.Server
+	}
+	win := strings.TrimSpace(scopeString(w.Scope, "window"))
+	if win == "" {
+		win = strings.TrimSpace(scopeString(w.Scope, "window_id"))
+	}
+	return briefTabURL(srv, in.CanonicalOrigin, in.PaneWindows, scopeString(w.Scope, "pane"), win)
+}
+
+func affectedSet(attempts []Attempt, watches []Watch, changed []ChangedItem) map[string]bool {
 	affected := map[string]bool{}
-	for _, it := range items {
-		if changedIDs[it.ID] {
-			affected[it.ID] = true
-			for _, dep := range it.DependsOn {
-				affected[dep] = true
-			}
-			continue
-		}
-		for _, dep := range it.DependsOn {
-			if changedIDs[dep] {
-				affected[it.ID] = true
-			}
+	for _, c := range changed {
+		if indexOfAttempt(attempts, c.ID) >= 0 || indexOfWatch(watches, c.ID) >= 0 {
+			affected[c.ID] = true
 		}
 	}
 	return affected
 }
 
-func writeAffected(b *strings.Builder, in BriefInput, items []TrackedItem, affected map[string]bool, now time.Time, layout briefLayout) {
+func writeAffected(b *strings.Builder, in BriefInput, attempts []Attempt, watches []Watch, affected map[string]bool, now time.Time, layout briefLayout) {
 	b.WriteString("## Affected items\n\n")
 	wrote := false
-	for _, it := range items {
-		if !affected[it.ID] {
+	for _, a := range attempts {
+		if !affected[a.ID] {
 			continue
 		}
-		entry, inQueue := in.Queue[it.ID]
-		tabURL := briefItemTabURL(in.Server, in.CanonicalOrigin, in.PaneWindows, it)
-		writeItemBlock(b, items, it, entry, inQueue, tabURL, now, layout)
+		writeAttemptBlock(b, a, attemptTabURL(in, a), layout)
+		wrote = true
+	}
+	for _, w := range watches {
+		if !affected[w.ID] {
+			continue
+		}
+		writeWatchBlock(b, w, watchTabURL(in, w), layout)
 		wrote = true
 	}
 	if !wrote {
@@ -246,20 +293,16 @@ func writeAffected(b *strings.Builder, in BriefInput, items []TrackedItem, affec
 	}
 }
 
-func briefItemTabURL(server, canonicalOrigin string, paneWindows map[string]string, it TrackedItem) string {
-	if it.Kind != KindPane {
+func briefTabURL(server, canonicalOrigin string, paneWindows map[string]string, paneID, fallbackWindow string) string {
+	if isHostBriefScope(server) {
 		return ""
 	}
 	var windowID string
-	if paneID := scopeString(it.Scope, "pane"); paneID != "" && len(paneWindows) > 0 {
+	if paneID != "" && len(paneWindows) > 0 {
 		windowID = strings.TrimSpace(paneWindows[paneID])
 	}
 	if windowID == "" {
-		if w := strings.TrimSpace(scopeString(it.Scope, "window")); w != "" {
-			windowID = w
-		} else if w := strings.TrimSpace(scopeString(it.Scope, "window_id")); w != "" {
-			windowID = w
-		}
+		windowID = fallbackWindow
 	}
 	if windowID == "" || validate.ValidateWindowID(windowID, "Window ID") != "" {
 		return ""
@@ -276,25 +319,107 @@ func briefItemTabURL(server, canonicalOrigin string, paneWindows map[string]stri
 	return tabaddr.FormatShort("", srv, windowID, "")
 }
 
-func writeItemBlock(b *strings.Builder, items []TrackedItem, it TrackedItem, entry QueueEntry, inQueue bool, tabURL string, now time.Time, layout briefLayout) {
-	fmt.Fprintf(b, "### %s (%s)\n\n", it.ID, it.Kind)
-	if inQueue {
-		fmt.Fprintf(b, "- queue: %s\n", briefQueueEntry(entry))
+func writeAttemptBlock(b *strings.Builder, a Attempt, tabURL string, layout briefLayout) {
+	fmt.Fprintf(b, "### %s (attempt)\n\n", a.ID)
+	fmt.Fprintf(b, "- queue: %s\n", briefAttemptLine(a))
+	fmt.Fprintf(b, "- state: %s\n", attemptListState(a))
+	if a.Workspace != "" {
+		fmt.Fprintf(b, "- workspace: %s\n", a.Workspace)
 	}
-	fmt.Fprintf(b, "- state: %s\n", listState(items, it, now))
+	if a.IssueKey != "" {
+		fmt.Fprintf(b, "- issue_key: %s\n", a.IssueKey)
+	}
 	if tabURL != "" {
 		fmt.Fprintf(b, "- tab_url: %s\n", tabURL)
 	}
-	fmt.Fprintf(b, "- probe: %s\n", it.Probe.Mode)
-	fmt.Fprintf(b, "- check_every: %s\n", briefOptional(it.CheckEvery))
-	fmt.Fprintf(b, "- done_when: %s\n", briefOptional(it.DoneWhen))
-	fmt.Fprintf(b, "- then: %s\n", briefOptional(it.Then))
-	fmt.Fprintf(b, "- depends_on: %s\n", briefList(it.DependsOn))
-	scope := it.Scope
+	scope := map[string]interface{}{}
+	if a.Pane != "" {
+		scope["pane"] = a.Pane
+	}
+	if a.Repo != "" {
+		scope["repo"] = a.Repo
+	}
+	if a.Session != "" {
+		scope["session"] = a.Session
+	}
+	if a.Branch != "" {
+		scope["branch"] = a.Branch
+	}
+	if a.Worktree != "" {
+		scope["worktree"] = a.Worktree
+	}
+	if a.Change != "" {
+		scope["change"] = a.Change
+	}
+	if a.Stage != "" {
+		scope["stage"] = a.Stage
+	}
+	if a.Agent != "" {
+		scope["agent"] = a.Agent
+	}
+	if a.StopStage != "" {
+		scope["stop_stage"] = a.StopStage
+	}
+	fmt.Fprintf(b, "- scope: %s\n", briefMap(scope, true))
+	if a.PR != nil {
+		fmt.Fprintf(b, "- pr: #%d (%s", a.PR.Number, a.PR.RepoNWO)
+		if a.PR.Terminal != "" {
+			fmt.Fprintf(b, ", terminal=%s", a.PR.Terminal)
+		}
+		b.WriteString(")\n")
+		if a.PR.Then != "" {
+			fmt.Fprintf(b, "- then: %s\n", a.PR.Then)
+		}
+		fmt.Fprintf(b, "- last: %s\n", briefMap(a.PR.Last, false))
+		fmt.Fprintf(b, "- unchanged: %d\n", a.PR.Unchanged)
+	}
+	writeNotes(b, a.Notes, layout)
+	b.WriteString("\n")
+}
+
+func briefAttemptLine(a Attempt) string {
+	mode := a.EffectiveMergeMode()
+	stop := a.StopStage
+	if stop == "" {
+		stop = "null"
+	}
+	line := fmt.Sprintf("mode %s; stop_stage %s", mode, stop)
+	if a.Plain {
+		line += "; plain"
+	}
+	if a.Base != "" {
+		line += "; base " + a.Base
+	}
+	switch {
+	case a.Task != "":
+		line += "; task " + strconv.Quote(a.Task)
+	case a.Change != "":
+		line += "; change " + a.Change
+	default:
+		line += "; bare agent"
+	}
+	line += fmt.Sprintf("; auto_merge %t", a.EffectiveAutoMerge())
+	return line
+}
+
+func writeWatchBlock(b *strings.Builder, w Watch, tabURL string, layout briefLayout) {
+	fmt.Fprintf(b, "### %s (%s)\n\n", w.ID, w.Kind)
+	fmt.Fprintf(b, "- state: %s\n", watchListState(w))
+	if w.Workspace != "" {
+		fmt.Fprintf(b, "- workspace: %s\n", w.Workspace)
+	}
+	if tabURL != "" {
+		fmt.Fprintf(b, "- tab_url: %s\n", tabURL)
+	}
+	fmt.Fprintf(b, "- probe: %s\n", w.Probe.Mode)
+	fmt.Fprintf(b, "- check_every: %s\n", briefOptional(w.CheckEvery))
+	fmt.Fprintf(b, "- done_when: %s\n", briefOptional(w.DoneWhen))
+	fmt.Fprintf(b, "- then: %s\n", briefOptional(w.Then))
+	scope := w.Scope
 	memo, _ := scope[ScopeMemo].(map[string]interface{})
 	if memo != nil {
-		scope = make(map[string]interface{}, len(it.Scope))
-		for k, v := range it.Scope {
+		scope = make(map[string]interface{}, len(w.Scope))
+		for k, v := range w.Scope {
 			if k != ScopeMemo {
 				scope[k] = v
 			}
@@ -304,45 +429,12 @@ func writeItemBlock(b *strings.Builder, items []TrackedItem, it TrackedItem, ent
 	if len(memo) > 0 {
 		fmt.Fprintf(b, "- memo: %s\n", briefMap(memo, true))
 	}
-	fmt.Fprintf(b, "- last: %s\n", briefMap(it.Last, false))
-	fmt.Fprintf(b, "- unchanged: %d\n", it.Unchanged)
-	writeNotes(b, it.Notes, layout)
+	fmt.Fprintf(b, "- last: %s\n", briefMap(w.Last, false))
+	fmt.Fprintf(b, "- unchanged: %d\n", w.Unchanged)
+	writeNotes(b, w.Notes, layout)
 	b.WriteString("\n")
 }
 
-// briefQueueEntry renders a queue entry as one line: mode, stop stage, the
-// plain and base markers when set, and the task (quoted) or change it was
-// queued with.
-func briefQueueEntry(e QueueEntry) string {
-	mode := e.MergeMode
-	if mode == "" {
-		mode = "cherry-pick-ladder"
-	}
-	stop := e.StopStage
-	if stop == "" {
-		stop = "null"
-	}
-	line := fmt.Sprintf("mode %s; stop_stage %s", mode, stop)
-	if e.Plain {
-		line += "; plain"
-	}
-	if e.Base != "" {
-		line += "; base " + e.Base
-	}
-	switch {
-	case e.Task != "":
-		line += "; task " + strconv.Quote(e.Task)
-	case e.Change != "":
-		line += "; change " + e.Change
-	default:
-		line += "; bare agent"
-	}
-	return line
-}
-
-// writeNotes shows the newest layout.notesShown notes plus every older
-// by-user/by-chat note (the user's instructions), oldest first. The earlier
-// count covers only the omitted notes.
 func writeNotes(b *strings.Builder, notes []Note, layout briefLayout) {
 	if len(notes) == 0 {
 		b.WriteString("- notes: none\n")
@@ -378,28 +470,39 @@ func writeNotes(b *strings.Builder, notes []Note, layout briefLayout) {
 	}
 }
 
-// ItemBlock renders one item's brief block with every note, for the verb that
-// re-reads a single item. all is the whole ledger the item's state derives from.
-// The block carries no queue line: the verb reads the ledger only, and queue
-// membership is the engine file's fact (the run brief's block shows it).
-func ItemBlock(all []TrackedItem, it TrackedItem) string {
+// AttemptBlock renders one attempt's brief block with every note.
+func AttemptBlock(a Attempt) string {
 	var b strings.Builder
-	writeItemBlock(&b, all, it, QueueEntry{}, false, "", clock().UTC(), briefLayout{notesShown: len(it.Notes)})
+	writeAttemptBlock(&b, a, "", briefLayout{notesShown: len(a.Notes)})
 	return b.String()
 }
 
-func writeOthers(b *strings.Builder, items []TrackedItem, affected map[string]bool, now time.Time, show bool) {
+// WatchBlock renders one watch's brief block with every note.
+func WatchBlock(w Watch) string {
+	var b strings.Builder
+	writeWatchBlock(&b, w, "", briefLayout{notesShown: len(w.Notes)})
+	return b.String()
+}
+
+func writeOthers(b *strings.Builder, attempts []Attempt, watches []Watch, affected map[string]bool, show bool) {
 	b.WriteString("## Other tracked items\n\n")
 	if !show {
 		b.WriteString("omitted\n\n")
 		return
 	}
 	wrote := false
-	for _, it := range items {
-		if affected[it.ID] {
+	for _, a := range attempts {
+		if affected[a.ID] {
 			continue
 		}
-		fmt.Fprintf(b, "- %s%s%s%s%s\n", it.ID, briefSep, it.Kind, briefSep, listState(items, it, now))
+		fmt.Fprintf(b, "- %s%s%s%s%s\n", a.ID, briefSep, "attempt", briefSep, attemptListState(a))
+		wrote = true
+	}
+	for _, w := range watches {
+		if affected[w.ID] {
+			continue
+		}
+		fmt.Fprintf(b, "- %s%s%s%s%s\n", w.ID, briefSep, w.Kind, briefSep, watchListState(w))
 		wrote = true
 	}
 	if !wrote {
@@ -415,15 +518,6 @@ func briefOptional(s *string) string {
 	return *s
 }
 
-func briefList(ss []string) string {
-	if len(ss) == 0 {
-		return "—"
-	}
-	return strings.Join(ss, ", ")
-}
-
-// briefMap renders a scope or last map as sorted `key: value` pairs. Scope
-// shows only non-null keys; last shows every key.
 func briefMap(m map[string]interface{}, skipNull bool) string {
 	keys := make([]string, 0, len(m))
 	for k, v := range m {

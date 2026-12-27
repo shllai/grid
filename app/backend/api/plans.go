@@ -1,0 +1,893 @@
+package api
+
+// plans.go — the Plan Machine's HTTP surface. Each request joins Linear (the
+// plan), tmux (workspace bindings and tabs) and the prstatus snapshot; the
+// daemon stores nothing of its own beyond the in-memory Linear cache.
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"hexokit/internal/hosts"
+	"hexokit/internal/linear"
+	"hexokit/internal/operator"
+	"hexokit/internal/planmachine"
+	"hexokit/internal/prstatus"
+	"hexokit/internal/settings"
+	"hexokit/internal/tmux"
+	"hexokit/internal/validate"
+)
+
+const (
+	// planReadTimeout and planWriteTimeout bound the Linear work of one request.
+	planReadTimeout  = 30 * time.Second
+	planWriteTimeout = 60 * time.Second
+	// planWorkspaceTimeout bounds one tmux read of one workspace, well inside
+	// a watcher pass; planWorkspaceReads bounds how many run at once.
+	planWorkspaceTimeout = 5 * time.Second
+	planWorkspaceReads   = 8
+	// maxPlanBodyBytes bounds every plan request body.
+	maxPlanBodyBytes = 64 * 1024
+
+	planAnswerWakePrefix = "plan-answer:"
+	planRejectWakePrefix = "plan-reject:"
+	planStateWakePrefix  = "plan-state:"
+	planPolicyWakePrefix = "plan-policy:"
+	planBindWakeReason   = "plan-bind"
+)
+
+// PlanLinear is the Linear surface the plan routes use.
+type PlanLinear interface {
+	linear.GraphFetcher
+	GetProject(ctx context.Context, idOrSlug string) (linear.Project, error)
+	GetIssue(ctx context.Context, keyOrID string) (linear.Issue, error)
+	CreateComment(ctx context.Context, issueID, body string) (linear.Comment, error)
+	UpdateProjectContent(ctx context.Context, projectID, content string) error
+	UpdateIssueState(ctx context.Context, issueID, stateID string) (linear.Issue, error)
+}
+
+// planPRSource is the read-only PR overlay the plan join uses.
+type planPRSource interface {
+	Snapshot() map[string]prstatus.PRStatus
+	FindByIssueKey(issueKey string) (prstatus.PRStatus, bool)
+}
+
+// planDeps holds the plan routes' dependencies and in-process locks. A nil
+// function field selects the production behavior, except linear: without it no
+// key is configured.
+type planDeps struct {
+	// linear builds a client from the currently stored key on every use, so a
+	// key set or changed after startup needs no restart.
+	linear       func() (PlanLinear, error)
+	prs          planPRSource
+	boundProject func(ctx context.Context, server string) (string, error)
+	bindProject  func(ctx context.Context, server, slug string) error
+	issueWindows func(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error)
+	operatorRoot func(ctx context.Context, server string) (string, error)
+	paneWindow   func(ctx context.Context, server, paneID string) (string, error)
+	capturePane  func(ctx context.Context, paneID string, lines int, server string) (string, error)
+	listServers      func(ctx context.Context) ([]string, error)
+	operatorAttempts func() ([]operator.Attempt, error)
+
+	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
+	workspaceTimeout time.Duration
+
+	// kicker is nil until SetPlanKick: without it a write only leaves markers.
+	kicker     *planKicker
+	cronTicker func() bool
+
+	cacheOnce sync.Once
+	cache     *linear.HostCache
+	locks     keyedLocks
+
+	// artifactFetchAt throttles miss-only git fetches per resolved repo root.
+	artifactFetchMu sync.Mutex
+	artifactFetchAt map[string]time.Time
+}
+
+// keyedLocks serializes work sharing a key. Keys are taken only for issues and
+// projects that exist, which bounds the map.
+type keyedLocks struct{ m sync.Map }
+
+func (k *keyedLocks) lock(key string) (unlock func()) {
+	v, _ := k.m.LoadOrStore(key, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// SetPlanLinear wires the Linear client the plan routes use.
+func (s *Server) SetPlanLinear(client func() (PlanLinear, error)) {
+	s.plans.linear = client
+}
+
+func (s *Server) planClient() (PlanLinear, error) {
+	if s.plans.linear == nil {
+		return nil, linear.ErrNoAPIKey
+	}
+	return s.plans.linear()
+}
+
+// planFetcher feeds the shared cache with whatever key is stored right now.
+type planFetcher struct{ s *Server }
+
+func (f planFetcher) ListProjects(ctx context.Context) ([]linear.ProjectSummary, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return nil, err
+	}
+	return c.ListProjects(ctx)
+}
+
+func (f planFetcher) GetProjectGraph(ctx context.Context, idOrSlug string) (*linear.PlanGraph, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return nil, err
+	}
+	return c.GetProjectGraph(ctx, idOrSlug)
+}
+
+func (f planFetcher) GetProjectRevision(ctx context.Context, projectID string) (time.Time, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return c.GetProjectRevision(ctx, projectID)
+}
+
+func (f planFetcher) GetTeamSchema(ctx context.Context, teamID string) (linear.TeamSchema, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return linear.TeamSchema{}, err
+	}
+	return c.GetTeamSchema(ctx, teamID)
+}
+
+// planCache is the one Linear cache shared by every workspace and viewer.
+func (s *Server) planCache() *linear.HostCache {
+	s.plans.cacheOnce.Do(func() { s.plans.cache = linear.NewHostCache(planFetcher{s}) })
+	return s.plans.cache
+}
+
+// PlanChanged drops the cached graph and project list for a plan and tells
+// clients to refetch it. The daemon's own tick calls it after writing to Linear.
+func (s *Server) PlanChanged(slug string) {
+	s.planCache().InvalidateGraph(slug)
+	s.planCache().InvalidateProjects()
+	s.NotifyPlansChanged(slug)
+}
+
+func (s *Server) planBoundProject(ctx context.Context, server string) (string, error) {
+	if s.plans.boundProject != nil {
+		return s.plans.boundProject(ctx, server)
+	}
+	return tmux.GetPlanProject(ctx, server)
+}
+
+func (s *Server) planBindProject(ctx context.Context, server, slug string) error {
+	if s.plans.bindProject != nil {
+		return s.plans.bindProject(ctx, server, slug)
+	}
+	return tmux.SetPlanProject(ctx, server, slug)
+}
+
+func (s *Server) planIssueWindows(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error) {
+	if s.plans.issueWindows != nil {
+		return s.plans.issueWindows(ctx, server)
+	}
+	return tmux.ListPlanIssueWindows(ctx, server)
+}
+
+func (s *Server) planOperatorRoot(ctx context.Context, server string) (string, error) {
+	if s.plans.operatorRoot != nil {
+		return s.plans.operatorRoot(ctx, server)
+	}
+	return tmux.GetOperatorRoot(ctx, server)
+}
+
+func (s *Server) planPaneWindow(ctx context.Context, server, paneID string) (string, error) {
+	if s.plans.paneWindow != nil {
+		return s.plans.paneWindow(ctx, server, paneID)
+	}
+	return tmux.WindowIDForPane(ctx, paneID, server)
+}
+
+func (s *Server) planCapturePane(ctx context.Context, paneID string, lines int, server string) (string, error) {
+	if s.plans.capturePane != nil {
+		return s.plans.capturePane(ctx, paneID, lines, server)
+	}
+	return tmux.CapturePanePlainCtx(ctx, paneID, lines, server)
+}
+
+// planListServers lists the live workspaces strictly: an unreadable socket
+// directory is an error, not an empty fleet that unbinds every plan.
+func (s *Server) planListServers(ctx context.Context) ([]string, error) {
+	if s.plans.listServers != nil {
+		return s.plans.listServers(ctx)
+	}
+	return tmux.ListServersStrict(ctx)
+}
+
+func (s *Server) planPRs() planPRSource {
+	if s.plans.prs != nil {
+		return s.plans.prs
+	}
+	if s.prStatus != nil {
+		return s.prStatus
+	}
+	return nil
+}
+
+// planBindings maps each live workspace to the project it is bound to. A
+// workspace whose option cannot be read is left out and reported in failed.
+func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, failed []string, err error) {
+	servers, err := s.planListServers(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list workspaces: %w", err)
+	}
+	bound := make([]string, len(servers))
+	errs := make([]error, len(servers))
+	s.eachWorkspace(ctx, servers, func(ctx context.Context, i int, server string) {
+		bound[i], errs[i] = s.planBoundProject(ctx, server)
+	})
+	bindings = map[string]string{}
+	for i, server := range servers {
+		if errs[i] != nil {
+			s.logger.Warn("plan binding unreadable", "server", server, "err", errs[i])
+			failed = append(failed, server)
+			continue
+		}
+		if ref := linear.ExtractProjectSlug(bound[i]); ref != "" {
+			bindings[server] = ref
+		}
+	}
+	return bindings, failed, nil
+}
+
+// eachWorkspace calls read for every workspace, at most planWorkspaceReads at a
+// time, and returns when all have. Each call has its own deadline, so a hung
+// tmux server costs only its own read. Callers store results by i, which keeps
+// completion order out of them.
+func (s *Server) eachWorkspace(ctx context.Context, workspaces []string, read func(ctx context.Context, i int, server string)) {
+	timeout := cmp.Or(s.plans.workspaceTimeout, planWorkspaceTimeout)
+	slots := make(chan struct{}, planWorkspaceReads)
+	var wg sync.WaitGroup
+	for i, server := range workspaces {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			read(ctx, i, server)
+		}()
+	}
+	wg.Wait()
+}
+
+// planWorkspaces lists the workspaces bound to the project, sorted.
+func planWorkspaces(bindings map[string]string, p linear.Project) []string {
+	out := []string{}
+	for server, ref := range bindings {
+		if ref == p.SlugID || ref == p.ID {
+			out = append(out, server)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// boundWorkspaces lists the workspaces bound to the project and those whose
+// binding could not be read, which may be bound to it too. Both are sorted.
+func (s *Server) boundWorkspaces(ctx context.Context, p linear.Project) (bound, unreadable []string, err error) {
+	bindings, failed, err := s.planBindings(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(failed)
+	return planWorkspaces(bindings, p), failed, nil
+}
+
+// planError is a failure with a chosen status. Any other error reaching
+// writePlanError came from Linear.
+type planError struct {
+	status int
+	msg    string
+}
+
+func (e *planError) Error() string { return e.msg }
+
+func planErrorf(status int, format string, args ...any) error {
+	return &planError{status: status, msg: fmt.Sprintf(format, args...)}
+}
+
+func planErrorStatus(err error) (int, string) {
+	var (
+		pe            *planError
+		notAnswerable *planmachine.NotAnswerableError
+		missingState  *planmachine.MissingStateError
+	)
+	switch {
+	case errors.As(err, &pe):
+		return pe.status, pe.msg
+	case errors.As(err, &notAnswerable), errors.As(err, &missingState):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, linear.ErrNoAPIKey):
+		return http.StatusServiceUnavailable, linear.ErrNoAPIKey.Error()
+	case errors.Is(err, linear.ErrProjectNotFound):
+		return http.StatusNotFound, "unknown plan"
+	default:
+		return http.StatusBadGateway, "Linear request failed: " + err.Error()
+	}
+}
+
+func (s *Server) writePlanError(w http.ResponseWriter, err error) {
+	status, msg := planErrorStatus(err)
+	if status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable {
+		s.logger.Warn("plan request failed", "status", status, "err", err)
+	}
+	writeError(w, status, msg)
+}
+
+// planContext outlives the request: a client that disconnects must not cancel
+// a fetch other viewers share or cut a sequence of writes short.
+func planContext(r *http.Request, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
+}
+
+// planIDParam reads and validates the {id} path segment.
+func planIDParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := chi.URLParam(r, "id")
+	if msg := validate.ValidatePlanID(id); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return "", false
+	}
+	return linear.ExtractProjectSlug(id), true
+}
+
+func planIssueParams(w http.ResponseWriter, r *http.Request) (slug, key string, ok bool) {
+	slug, ok = planIDParam(w, r)
+	if !ok {
+		return "", "", false
+	}
+	key = chi.URLParam(r, "key")
+	if msg := validate.ValidateIssueKey(key); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return "", "", false
+	}
+	return slug, key, true
+}
+
+// decodePlanBody reads a size-bounded JSON body. optional accepts no body.
+func decodePlanBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPlanBodyBytes)
+	err := json.NewDecoder(r.Body).Decode(dst)
+	if err == nil || (optional && errors.Is(err, io.EOF)) {
+		return true
+	}
+	writeError(w, http.StatusBadRequest, "Invalid JSON body")
+	return false
+}
+
+// decodePlanBodyStrict reads a size-bounded JSON object strictly, rejecting
+// unknown fields and trailing data.
+func decodePlanBodyStrict(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPlanBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: unexpected trailing data")
+		return false
+	}
+	return true
+}
+
+// loadPlan returns a client and the cached graph. The client is checked first
+// so a removed key is not masked by cached data.
+func (s *Server) loadPlan(ctx context.Context, slug string) (PlanLinear, *linear.PlanGraph, error) {
+	client, err := s.planClient()
+	if err != nil {
+		return nil, nil, err
+	}
+	g, err := s.planCache().GetGraph(ctx, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, g, nil
+}
+
+func findPlanIssue(g *linear.PlanGraph, key string) (linear.Issue, error) {
+	for _, iss := range g.Issues {
+		if iss.Identifier == key {
+			return iss, nil
+		}
+	}
+	return linear.Issue{}, planErrorf(http.StatusNotFound, "issue %s is not in this plan", key)
+}
+
+// planWake reports the wake of one workspace. Loop is false when nothing will
+// consume the marker: the workspace has no operator-loop cron entry.
+type planWake struct {
+	Workspace string `json:"workspace"`
+	Loop      bool   `json:"loop"`
+}
+
+// planWakes reports who was woken after a write. Unreadable workspaces are not
+// woken: they may belong to no plan.
+type planWakes struct {
+	Woke       []planWake `json:"woke"`
+	Unreadable []string   `json:"unreadable"`
+}
+
+// wakePlanWorkspaces writes each workspace's trigger into operator/host.wake
+// and notifies HostLoop. The Linear write it follows is already durable, so a
+// failure here is only logged. muted reflects !s.planCronTicker().
+func (s *Server) wakePlanWorkspaces(servers []string, reason string) (out []planWake, muted map[string]bool) {
+	out, muted = []planWake{}, map[string]bool{}
+	wakePath, err := s.hostWakePath()
+	tickerOn := s.planCronTicker()
+	wroteAny := false
+	for _, server := range servers {
+		wake := planWake{Workspace: server}
+		werr := err
+		if werr == nil {
+			werr = operator.WriteHostWake(wakePath, server, reason, s.now())
+		}
+		if werr != nil {
+			s.logger.Warn("plan wake marker not written", "server", server, "err", werr)
+		} else {
+			wake.Loop = tickerOn
+			wroteAny = true
+		}
+		muted[server] = !tickerOn
+		out = append(out, wake)
+	}
+	if wroteAny {
+		s.notifyHostWake()
+	}
+	return out, muted
+}
+
+type planBindBody struct {
+	Server   string `json:"server"`
+	Takeover bool   `json:"takeover,omitempty"`
+}
+
+type planBindResponse struct {
+	Workspace     string `json:"workspace"`
+	SlugID        string `json:"slug_id"`
+	Name          string `json:"name"`
+	Previous      string `json:"previous"`
+	OwnerHost     string `json:"owner_host,omitempty"`
+	PreviousOwner string `json:"previous_owner,omitempty"`
+}
+
+func (s *Server) selfOwnerIdentity() (string, func(string) bool) {
+	stored := settings.Load()
+	inst := strings.TrimSpace(stored.InstanceName)
+	hostShort := hosts.ShortHostLabel(s.hostname)
+	canon := s.canonicalURL()
+
+	info := hosts.HealthInfo{
+		Hostname:     s.hostname,
+		InstanceName: inst,
+		CanonicalURL: canon,
+	}
+	derived, err := hosts.DeriveName(info)
+	if err != nil {
+		derived = strings.ToLower(strings.TrimSpace(cmp.Or(inst, hostShort)))
+	}
+
+	seen := map[string]bool{}
+	var selfNames []string
+	add := func(raw string) {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		if lower == "" || seen[lower] {
+			return
+		}
+		seen[lower] = true
+		selfNames = append(selfNames, lower)
+	}
+	add(derived)
+	add(inst)
+	add(hostShort)
+	if canon != "" {
+		if u, uErr := url.Parse(canon); uErr == nil {
+			add(hosts.ShortHostLabel(u.Hostname()))
+		}
+	}
+
+	selfOrigins := s.selfOrigins()
+	matches := func(owner string) bool {
+		return hosts.MatchesOwnerHost(owner, selfNames, canon, selfOrigins)
+	}
+	return derived, matches
+}
+
+// handlePlanBind serves POST /api/plans/{id}/bind.
+func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
+	slug, ok := planIDParam(w, r)
+	if !ok {
+		return
+	}
+	var body planBindBody
+	if !decodePlanBody(w, r, &body, false) {
+		return
+	}
+	if msg := validate.ValidateServerName(body.Server); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if rejectDaemonWorkspaceCreate(w, body.Server) {
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	res, err := s.bindPlan(ctx, slug, body.Server, body.Takeover)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	s.planCache().InvalidateProjects()
+	s.wakePlanWorkspaces([]string{body.Server}, planBindWakeReason)
+	s.NotifyPlansChanged(res.SlugID, res.Previous)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover bool) (planBindResponse, error) {
+	client, err := s.planClient()
+	if err != nil {
+		return planBindResponse{}, err
+	}
+	// Setting an option would start a server that is not running.
+	live, err := s.planListServers(ctx)
+	if err != nil {
+		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "list workspaces: %v", err)
+	}
+	if !slices.Contains(live, server) {
+		return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
+	}
+	project, err := client.GetProject(ctx, slug)
+	if err != nil {
+		return planBindResponse{}, err
+	}
+	// Share the per-project content lock with answer, reject, and policy so
+	// owner_host stamping never clobbers concurrent Project.content edits.
+	unlock := s.plans.locks.lock("content:" + project.SlugID)
+	defer unlock()
+	project, err = client.GetProject(ctx, project.SlugID)
+	if err != nil {
+		return planBindResponse{}, err
+	}
+
+	selfHost, isSelf := s.selfOwnerIdentity()
+	currentOwner := strings.TrimSpace(project.Policy.OwnerHost)
+	previousOwner := ""
+	if currentOwner != "" && !isSelf(currentOwner) {
+		if !takeover {
+			return planBindResponse{}, planErrorf(
+				http.StatusConflict,
+				"plan %s is owned by host %q (this host: %q); pass takeover: true to transfer ownership",
+				project.SlugID, currentOwner, selfHost,
+			)
+		}
+		previousOwner = currentOwner
+	}
+	if selfHost != "" && (currentOwner == "" || !strings.EqualFold(currentOwner, selfHost)) {
+		updated := linear.UpdateProjectPolicy(project.Content, linear.PolicyPatch{OwnerHost: &selfHost})
+		if err := client.UpdateProjectContent(ctx, project.ID, updated); err != nil {
+			s.planCache().InvalidateGraph(project.SlugID)
+			return planBindResponse{}, err
+		}
+		s.planCache().InvalidateGraph(project.SlugID)
+	}
+
+	previous, err := s.planBoundProject(ctx, server)
+	if err != nil {
+		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", err)
+	}
+	if err := s.planBindProject(ctx, server, project.SlugID); err != nil {
+		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
+	}
+	return planBindResponse{
+		Workspace:     server,
+		SlugID:        project.SlugID,
+		Name:          project.Name,
+		Previous:      previous,
+		OwnerHost:     selfHost,
+		PreviousOwner: previousOwner,
+	}, nil
+}
+
+// handlePlanRefresh serves POST /api/plans/{id}/refresh.
+func (s *Server) handlePlanRefresh(w http.ResponseWriter, r *http.Request) {
+	slug, ok := planIDParam(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := planContext(r, planReadTimeout)
+	defer cancel()
+	if _, err := s.planClient(); err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	s.planCache().InvalidateProjects()
+	g, err := s.planCache().RefreshGraph(ctx, slug)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	s.kickStatusRefresh()
+	detail, err := s.planDetail(ctx, g)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	s.NotifyPlansChanged(g.Project.SlugID)
+	writeJSON(w, http.StatusOK, detail)
+}
+
+type planAnswerBody struct {
+	Result string `json:"result"`
+	Gist   string `json:"gist"`
+}
+
+type planAnswerResponse struct {
+	Issue  string               `json:"issue"`
+	State  string               `json:"state"`
+	Result *linear.ResultRecord `json:"result"`
+	planWakes
+}
+
+// handlePlanAnswer serves POST /api/plans/{id}/issues/{key}/answer.
+func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
+	slug, key, ok := planIssueParams(w, r)
+	if !ok {
+		return
+	}
+	var body planAnswerBody
+	if !decodePlanBody(w, r, &body, false) {
+		return
+	}
+	answer := planmachine.Answer{Result: body.Result, Gist: body.Gist}
+	if err := answer.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	client, g, err := s.loadPlan(ctx, slug)
+	if err == nil {
+		_, err = findPlanIssue(g, key)
+	}
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	// One content write per project at a time: ## Decisions So Far and ## Policy
+	// share Project.content and are written back whole.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
+	defer unlock()
+	record, err := planmachine.RecordAnswer(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, answer)
+	// Dropped on failure too: earlier steps may already be written.
+	s.planCache().InvalidateGraph(g.Project.SlugID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, g.Project, planAnswerWakePrefix+key)
+	s.NotifyPlansChanged(g.Project.SlugID)
+	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateDone, Result: record, planWakes: woke})
+}
+
+type planRejectBody struct {
+	Reason string `json:"reason"`
+}
+
+// handlePlanReject serves POST /api/plans/{id}/issues/{key}/reject.
+func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
+	slug, key, ok := planIssueParams(w, r)
+	if !ok {
+		return
+	}
+	var body planRejectBody
+	if !decodePlanBody(w, r, &body, false) {
+		return
+	}
+	if err := planmachine.ValidateRejectReason(body.Reason); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	client, g, err := s.loadPlan(ctx, slug)
+	if err == nil {
+		_, err = findPlanIssue(g, key)
+	}
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	// Share the per-project content lock with handlePlanAnswer and handlePlanPolicy.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
+	defer unlock()
+	record, err := planmachine.RecordReject(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, body.Reason)
+	s.planCache().InvalidateGraph(g.Project.SlugID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, g.Project, planRejectWakePrefix+key)
+	s.NotifyPlansChanged(g.Project.SlugID)
+	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateCanceled, Result: record, planWakes: woke})
+}
+
+func (s *Server) wakeBoundWorkspaces(ctx context.Context, p linear.Project, reason string) planWakes {
+	servers, unreadable, err := s.boundWorkspaces(ctx, p)
+	if err != nil {
+		s.logger.Warn("plan wake skipped", "project", p.SlugID, "err", err)
+	}
+	woke, muted := s.wakePlanWorkspaces(servers, reason)
+	for _, w := range woke {
+		s.kickPlanTick(w.Workspace, muted[w.Workspace])
+	}
+	return planWakes{Woke: woke, Unreadable: append([]string{}, unreadable...)}
+}
+
+// planAnswerClient serves team schemas from the shared cache.
+type planAnswerClient struct {
+	PlanLinear
+	s *Server
+}
+
+func (c planAnswerClient) GetTeamSchema(ctx context.Context, teamID string) (linear.TeamSchema, error) {
+	return c.s.planCache().GetTeamSchema(ctx, teamID)
+}
+
+// planTargetState is the closed set of states a human may move an issue to.
+type planTargetState string
+
+const (
+	planTargetBacklog    planTargetState = linear.StateBacklog
+	planTargetReady      planTargetState = linear.StateReady
+	planTargetNeedsInput planTargetState = linear.StateNeedsInput
+	planTargetCanceled   planTargetState = linear.StateCanceled
+)
+
+// parsePlanTargetState accepts the four permitted states and Todo for Ready.
+// Done needs an answer, and In Progress and In Review are claims Tick owns.
+func parsePlanTargetState(raw string) (planTargetState, error) {
+	switch raw {
+	case string(planTargetBacklog):
+		return planTargetBacklog, nil
+	case string(planTargetReady), "Todo":
+		return planTargetReady, nil
+	case string(planTargetNeedsInput):
+		return planTargetNeedsInput, nil
+	case string(planTargetCanceled):
+		return planTargetCanceled, nil
+	case linear.StateDone:
+		return "", errors.New("Done is recorded with an answer: POST .../issues/{key}/answer")
+	default:
+		return "", errors.New("state must be one of: Backlog, Ready, Needs Input, Canceled")
+	}
+}
+
+type planStateBody struct {
+	State string `json:"state"`
+}
+
+type planStateResponse struct {
+	Issue string `json:"issue"`
+	State string `json:"state"`
+	planWakes
+}
+
+// handlePlanState serves POST /api/plans/{id}/issues/{key}/state.
+func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
+	slug, key, ok := planIssueParams(w, r)
+	if !ok {
+		return
+	}
+	var body planStateBody
+	if !decodePlanBody(w, r, &body, false) {
+		return
+	}
+	target, err := parsePlanTargetState(body.State)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	client, g, err := s.loadPlan(ctx, slug)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	issue, err := findPlanIssue(g, key)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, issue, string(target))
+	s.planCache().InvalidateGraph(g.Project.SlugID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, g.Project, planStateWakePrefix+key)
+	s.NotifyPlansChanged(g.Project.SlugID)
+	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), planWakes: woke})
+}
+
+type planPolicyResponse struct {
+	ProjectSlug string               `json:"project_slug"`
+	Policy      linear.ProjectPolicy `json:"policy"`
+	planWakes
+}
+
+// handlePlanPolicy serves POST /api/plans/{id}/policy.
+func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
+	slug, ok := planIDParam(w, r)
+	if !ok {
+		return
+	}
+	var patch linear.PolicyPatch
+	if !decodePlanBodyStrict(w, r, &patch) {
+		return
+	}
+	if err := patch.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	client, g, err := s.loadPlan(ctx, slug)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	// Share the per-project content lock with handlePlanAnswer so concurrent
+	// ## Policy and ## Decisions So Far edits never clobber each other.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
+	defer unlock()
+
+	proj, err := client.GetProject(ctx, g.Project.SlugID)
+	if err != nil {
+		s.planCache().InvalidateGraph(g.Project.SlugID)
+		s.writePlanError(w, err)
+		return
+	}
+	updated := linear.UpdateProjectPolicy(proj.Content, patch)
+	err = client.UpdateProjectContent(ctx, proj.ID, updated)
+	s.planCache().InvalidateGraph(g.Project.SlugID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, proj, planPolicyWakePrefix+proj.SlugID)
+	s.NotifyPlansChanged(proj.SlugID)
+	writeJSON(w, http.StatusOK, planPolicyResponse{
+		ProjectSlug: proj.SlugID,
+		Policy:      linear.ParseProjectPolicy(updated),
+		planWakes:   woke,
+	})
+}

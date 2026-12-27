@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup, act, within } from "@testing-library/react";
 import { Sidebar } from "./index";
+import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import { OptimisticProvider, useOptimisticContext } from "@/contexts/optimistic-context";
 import { HostMetricsProvider, MetricsProvider, StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
@@ -45,8 +46,14 @@ vi.mock("@/components/new-split-button", () => ({
     <div data-testid="new-split" data-mode={mode} data-align={align} />
   ),
 }));
+let mockTopBarMode: { mode: string; serverParam: string | undefined; boardName: string | undefined; planId: string | undefined } = {
+  mode: "terminal",
+  serverParam: undefined,
+  boardName: undefined,
+  planId: undefined,
+};
 vi.mock("@/hooks/use-top-bar-mode", () => ({
-  useTopBarMode: () => ({ mode: "terminal", serverParam: undefined, boardName: undefined }),
+  useTopBarMode: () => mockTopBarMode,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -1398,6 +1405,185 @@ describe("Sidebar", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("PLANS section & bound workspace header badge", () => {
+    it("mounts PLANS above BOARDS, removes boxed WORK plan cards, adds sibling ◈ badge on bound headers, and omits retired FleetStrip + pinned operator rows", () => {
+      localStorage.setItem("hexokit-panel-sessions-scope", "all");
+      mockTopBarMode = {
+        mode: "plan",
+        serverParam: undefined,
+        boardName: undefined,
+        planId: "573761b6c268",
+      };
+      const boundPlan = {
+        slug_id: "573761b6c268",
+        name: "Plan to Plan",
+        workspaces: ["runkit"],
+        counts: {
+          needs_you: 4,
+          ai_ready: 1,
+          running: 1,
+          in_review: 0,
+          waiting_capacity: 0,
+          blocked: 0,
+          backlog: 0,
+          done: 2,
+        },
+      };
+      const unboundPlan = {
+        slug_id: "9a4f12e01234",
+        name: "Multi-Host Sync",
+        workspaces: [],
+        counts: {
+          needs_you: 0,
+          ai_ready: 1,
+          running: 0,
+          in_review: 0,
+          waiting_capacity: 0,
+          blocked: 0,
+          backlog: 0,
+          done: 0,
+        },
+      };
+      const fakePlanQueue = {
+        row: null,
+        unknownReason: null,
+        detail: null,
+        detailError: null,
+        detailLoading: false,
+        refreshDetail: vi.fn(),
+        setDetail: vi.fn(),
+        server: null,
+        planId: "573761b6c268",
+        plans: [boundPlan, unboundPlan],
+        boundPlans: [boundPlan],
+        plansConfigured: true,
+        isOpen: false,
+        openQueue: vi.fn(),
+        closeQueue: vi.fn(),
+        sweep: {} as PlanQueueState["sweep"],
+      } satisfies PlanQueueState;
+
+      const sessionsByServer = new Map<string, import("@/types").ProjectSession[]>([
+        [
+          "runkit",
+          [
+            { name: "run-kit", windows: [] },
+            {
+              name: "_rk-operator",
+              hidden: true,
+              windows: [
+                {
+                  windowId: "@99",
+                  index: 0,
+                  name: "operator",
+                  role: "operator",
+                  worktreePath: "/tmp",
+                  activity: "idle",
+                  isActiveWindow: false,
+                  activityTimestamp: 0,
+                  panes: [],
+                },
+              ],
+            },
+          ],
+        ],
+        ["sandbox", [{ name: "play", windows: [] }]],
+      ]);
+
+      const { container } = render(
+        <ThemeProvider>
+          <ChromeProvider>
+            <ToastProvider>
+              <StandaloneSessionContextProvider
+                value={{
+                  servers: [
+                    { name: "runkit", sessionCount: 1 },
+                    { name: "sandbox", sessionCount: 1 },
+                  ],
+                  sessionsByServer,
+                }}
+              >
+                <OptimisticProvider>
+                  <FocusedPaneProvider>
+                    <InstanceAccentValueProvider value={NULL_ACCENT}>
+                      <InstanceNameValueProvider value={NULL_NAME}>
+                        <PlanQueueContext.Provider value={fakePlanQueue}>
+                          <HostMetricsProvider value={null}>
+                            <MetricsProvider value={null}>
+                              <Sidebar
+                                currentServer="runkit"
+                                currentSession="run-kit"
+                                currentWindowId={null}
+                                isConnected={true}
+                                onSelectWindow={vi.fn()}
+                                onCreateWindow={vi.fn()}
+                                onCreateSession={vi.fn()}
+                                onKillServer={vi.fn()}
+                              />
+                            </MetricsProvider>
+                          </HostMetricsProvider>
+                        </PlanQueueContext.Provider>
+                      </InstanceNameValueProvider>
+                    </InstanceAccentValueProvider>
+                  </FocusedPaneProvider>
+                </OptimisticProvider>
+              </StandaloneSessionContextProvider>
+            </ToastProvider>
+          </ChromeProvider>
+        </ThemeProvider>,
+      );
+
+      // Retired FleetStrip and pinned operator row are absent.
+      expect(screen.queryByTestId("fleet-strip")).toBeNull();
+      expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
+      expect(screen.queryByText("operator")).toBeNull();
+
+      // PLANS section renders above BOARDS.
+      const plansItem = screen.getByTestId("sidebar-plan-item-573761b6c268");
+      const boardsHeading = screen.getByText("Boards");
+      expect(
+        plansItem.compareDocumentPosition(boardsHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      // Legacy boxed WORK plan card is removed.
+      expect(screen.queryByTestId("sidebar-plan-row-runkit")).toBeNull();
+      // Zero-waiting unbound plan renders no Needs You (0) pill.
+      expect(screen.queryByTestId("sidebar-plan-needs-9a4f12e01234")).toBeNull();
+      expect(screen.queryByText("Needs You (0)")).toBeNull();
+
+      // Bound workspace header carries subtle clickable sibling ◈ badge; unbound does not.
+      const headerBadge = screen.getByTestId("workspace-plan-badge-runkit");
+      expect(headerBadge).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByTestId("workspace-plan-badge-sandbox")).toBeNull();
+      const overviewBtn = screen.getByRole("button", { name: /^Open runkit overview/ });
+      expect(overviewBtn.contains(headerBadge)).toBe(false);
+
+      fireEvent.click(headerBadge);
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: "/plan/$id",
+        params: { id: "573761b6c268" },
+      });
+
+      const needsPill = screen.getByTestId("sidebar-plan-needs-573761b6c268");
+      expect(needsPill).toHaveTextContent("Needs You (4)");
+      fireEvent.click(needsPill);
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: "/plan/$id",
+        params: { id: "573761b6c268" },
+        search: { plan: "queue" },
+      });
+
+      expect(container).toBeTruthy();
+
+      mockTopBarMode = {
+        mode: "terminal",
+        serverParam: undefined,
+        boardName: undefined,
+        planId: undefined,
+      };
     });
   });
 });

@@ -1,0 +1,188 @@
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { useMatches, useNavigate, useSearch } from "@tanstack/react-router";
+import type { PlanDetail, PlanRow } from "@/api/client";
+import { useSweep, type SweepController } from "@/components/plan-clear-queue/use-sweep";
+import { useSessionContext } from "@/contexts/session-context";
+import {
+  unknownReason as deriveUnknownReason,
+  usePlanDetail,
+  usePlanList,
+  type WorkspacePlan,
+} from "@/hooks/use-plan";
+import { useTopBarMode } from "@/hooks/use-top-bar-mode";
+import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
+import type { PlanArtifact } from "@/lib/plan-artifacts";
+
+export type PlanQueueState = WorkspacePlan & {
+  /** The workspace on screen; `null` off a workspace route. */
+  server: string | null;
+  /** The plan slug on `/plan/$id`; `null` off `/plan/$id`. */
+  planId?: string | null;
+  /** All discovered plans (bound + unbound) shared across Sidebar, Host Overview, and Cmd+K. */
+  plans?: PlanRow[];
+  /** Bound plans shared across Sidebar, Host Overview, and Cmd+K. */
+  boundPlans?: PlanRow[];
+  plansConfigured?: boolean;
+  detailLoading?: boolean;
+  refreshDetail?: () => Promise<PlanDetail | null>;
+  setDetail?: (next: PlanDetail | null) => void;
+  previewArtifact?: PlanArtifact | null;
+  setPreviewArtifact?: (artifact: PlanArtifact | null) => void;
+  isOpen: boolean;
+  openQueue: (focusKey?: string) => void;
+  closeQueue: () => void;
+  sweep: SweepController;
+};
+
+export const PlanQueueContext = createContext<PlanQueueState | null>(null);
+
+/** The session of the window on screen, if the route names one. */
+function useCurrentSession(server: string | null): string | undefined {
+  const { sessionsByServer } = useSessionContext();
+  const windowId = useMatches()
+    .map((m): Record<string, unknown> => m.params)
+    .find((params) => typeof params.window === "string")?.window;
+  if (server === null || windowId === undefined) return undefined;
+  return sessionsByServer.get(server)?.find((s) => s.windows.some((w) => w.windowId === windowId))?.name;
+}
+
+/** One read of the current workspace's or `/plan/$id` route's plan, shared by
+ *  the pill, the drawer, the DAG page, the sidebar, and the palette. */
+export function PlanProvider({ children, onOpenRequest }: {
+  children: ReactNode;
+  onOpenRequest?: () => void;
+}) {
+  const navigate = useNavigate();
+  const { serverParam, planId: routePlanId } = useTopBarMode();
+  const server = serverParam ?? null;
+  const planId = routePlanId ?? null;
+  const search: Record<string, unknown> = useSearch({ strict: false });
+  const isOpen = (server !== null || planId !== null) && search[PLAN_SEARCH_KEY] === PLAN_QUEUE;
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
+
+  const {
+    list,
+    plans,
+    configured: plansConfigured,
+    error: listError,
+  } = usePlanList(true, { includeUnbound: true });
+  const boundPlans = useMemo(
+    () => plans.filter((p) => p.workspaces.length > 0),
+    [plans],
+  );
+  const row = useMemo(() => {
+    if (planId !== null) return plans.find((p) => p.slug_id === planId) ?? null;
+    if (server !== null) return boundPlans.find((p) => p.workspaces.includes(server)) ?? null;
+    return null;
+  }, [plans, boundPlans, planId, server]);
+
+  const unknownReason = useMemo(
+    () => (row && list ? deriveUnknownReason(list, row, listError) : null),
+    [list, listError, row],
+  );
+
+  const activeSlug = planId ?? row?.slug_id ?? null;
+  const {
+    detail,
+    loading: detailLoading,
+    error: detailError,
+    refresh: refreshDetail,
+    setDetail,
+  } = usePlanDetail(activeSlug, { enabled: planId !== null || isOpen });
+
+  const setOpen = useCallback(
+    (open: boolean) => {
+      void navigate({
+        // Stays on the route showing: only the search changes.
+        to: ".",
+        unsafeRelative: "path",
+        hash: true,
+        resetScroll: false,
+        hashScrollIntoView: false,
+        search: (previous: Record<string, unknown>) => {
+          const next = { ...previous };
+          if (open) next[PLAN_SEARCH_KEY] = PLAN_QUEUE;
+          else delete next[PLAN_SEARCH_KEY];
+          return next;
+        },
+        replace: !open,
+      });
+    },
+    [navigate],
+  );
+  const openQueue = useCallback(
+    (nextFocusKey?: string) => {
+      setFocusKey(typeof nextFocusKey === "string" && nextFocusKey ? nextFocusKey : null);
+      onOpenRequest?.();
+      setOpen(true);
+    },
+    [onOpenRequest, setOpen],
+  );
+  const closeQueue = useCallback(() => {
+    setFocusKey(null);
+    setPreviewArtifact(null);
+    setOpen(false);
+  }, [setOpen]);
+
+  const targetServer = server ?? detail?.workspaces[0] ?? row?.workspaces[0] ?? null;
+  const currentSession = useCurrentSession(targetServer);
+  const sweep = useSweep({
+    row,
+    detail,
+    server: targetServer,
+    isOpen,
+    focusKey,
+    currentSession,
+  });
+
+  // Keyed on the fields: a session update must not re-render every consumer.
+  const value = useMemo<PlanQueueState>(
+    () => ({
+      row,
+      unknownReason,
+      detail,
+      detailError,
+      detailLoading,
+      refreshDetail,
+      setDetail,
+      previewArtifact,
+      setPreviewArtifact,
+      server,
+      planId,
+      plans,
+      boundPlans,
+      plansConfigured,
+      isOpen,
+      openQueue,
+      closeQueue,
+      sweep,
+    }),
+    [
+      row,
+      unknownReason,
+      detail,
+      detailError,
+      detailLoading,
+      refreshDetail,
+      setDetail,
+      previewArtifact,
+      setPreviewArtifact,
+      server,
+      planId,
+      plans,
+      boundPlans,
+      plansConfigured,
+      isOpen,
+      openQueue,
+      closeQueue,
+      sweep,
+    ],
+  );
+  return <PlanQueueContext.Provider value={value}>{children}</PlanQueueContext.Provider>;
+}
+
+/** `null` outside `PlanProvider`, where nothing plan-related renders. */
+export function usePlanQueue(): PlanQueueState | null {
+  return useContext(PlanQueueContext);
+}

@@ -1,4 +1,5 @@
 import { PRESET_NONE } from "@/lib/agent-presets-editor";
+import { validatePlanSearch } from "@/lib/plan-address";
 
 export const SETTINGS_SEARCH_KEY = "settings";
 export const AGENT_PRESET_SELECT_ID = "agent-preset-select";
@@ -37,7 +38,7 @@ export const SETTINGS_PLACES = {
   prWatch: { tab: "general", section: "pr-watch" },
   easterEggs: { tab: "general", section: "easter-eggs" },
   theme: { tab: "appearance", section: "theme" },
-  hostColor: { tab: "appearance", section: "host-color" },
+  hostColor: { tab: "hosts", section: "host-color" },
   strip: { tab: "appearance", section: "strip" },
   zoom: { tab: "appearance", section: "zoom" },
   terminalFont: { tab: "appearance", section: "terminal-font" },
@@ -109,6 +110,9 @@ export function parseSettingsAddress(value: unknown): SettingsAddress {
     if (section === "ssh-host") return SETTINGS_PLACES.sshHost;
     if (section === "instance-name") return SETTINGS_PLACES.hostsList;
   }
+  if (tab === "appearance" && item === undefined && section === "host-color") {
+    return SETTINGS_PLACES.hostColor;
+  }
   return { tab, section, ...(item ? { item } : {}) };
 }
 
@@ -124,8 +128,9 @@ export function settingsAnchorPath(address: SettingsAddress): string | undefined
   return address.item ? `${section}/${encodeURIComponent(address.item)}` : section;
 }
 
-export function validateAppLayoutSearch(search: Record<string, unknown>): { settings?: string } {
-  if (!(SETTINGS_SEARCH_KEY in search)) return {};
+export function validateAppLayoutSearch(search: Record<string, unknown>): { settings?: string; plan?: "queue" } {
+  const plan = validatePlanSearch(search);
+  if (!(SETTINGS_SEARCH_KEY in search)) return plan;
   const value = search[SETTINGS_SEARCH_KEY];
-  return { [SETTINGS_SEARCH_KEY]: typeof value === "string" ? value : SETTINGS_PLACES.general.tab };
+  return { ...plan, [SETTINGS_SEARCH_KEY]: typeof value === "string" ? value : SETTINGS_PLACES.general.tab };
 }

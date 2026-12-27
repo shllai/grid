@@ -10,14 +10,15 @@ import (
 func newOperatorAutopilotRemoveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "rm <id> [--all] [--json]",
-		Short: "Remove an unspawned queue item",
-		Long: `Remove one unspawned queue item (no pane and no spawning marker) and its
-identity-only projection. A queue item with unfinished dependents is refused. Any
-other id, including a PR's, is an unknown id. Engine state and the projection are
-updated under the pass lock, then one pass runs.
+		Short: "Remove a queue item that has no pane",
+		Long: `Remove one queue item with no pane and its identity-only projection. An item
+whose spawn was interrupted counts: check for an orphaned window first. A queue
+item with unfinished dependents is refused. Any other id, including a PR's, is an
+unknown id. Engine state and the projection are updated under the pass lock, then
+one pass runs.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          machine-readable envelope on stdout
 
@@ -27,7 +28,7 @@ Examples:
 Exit codes:
   0  removed, or busy
   1  operational failure or a pass error
-  2  usage error (unknown id, spawned or spawning item, or unfinished dependents)`,
+  2  usage error (unknown id, spawned item, or unfinished dependents)`,
 		Args:         usageArgs(cobra.ExactArgs(1)),
 		SilenceUsage: true,
 		RunE:         runAutopilotRemove,
@@ -42,7 +43,7 @@ func newOperatorAutopilotResumeCmd() *cobra.Command {
 projection, then run one pass.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          machine-readable envelope on stdout
 
@@ -89,7 +90,7 @@ error: a live pane is not held by a flag (stop its agent instead). An already
 paused item is a no-op.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --json          machine-readable envelope on stdout
 
 Examples:

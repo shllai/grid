@@ -92,6 +92,14 @@ var skillMessagingTopic []byte
 //go:embed skill/mux.md
 var skillMuxTopic []byte
 
+// skillPlanTopic holds the `plan` topic page, canonical at
+// docs/site/skill/plan.md and synced beside the other topic pages. It teaches
+// agent CLIs Plan Machine drafting, Chart in Tab, fog graduation, the full
+// `xk plan` CLI surface, and `/plan/$id` URLs within the ≤250-line budget.
+//
+//go:embed skill/plan.md
+var skillPlanTopic []byte
+
 // skillRestoreTopic holds the `restore` topic page, canonical at
 // docs/site/skill/restore.md and synced into skill/restore.md alongside the
 // core bundle. Same embed + drift-guard mechanism as the display topic, same
@@ -106,20 +114,11 @@ var skillRestoreTopic []byte
 // skillOperatorTopic holds the `operator` topic page, canonical at
 // docs/site/skill/operator.md and synced into skill/operator.md alongside the
 // core bundle. Same embed + drift-guard mechanism as the display topic, same
-// static-only rules, exempt from the ≤150-line budget (skillTopicsOverBudget in skill_test.go). It is the operator
-// chat's skill: the ledger verbs, spawn rules and queue recipe.
+// static-only rules, exempt from the ≤150-line budget (skillTopicsOverBudget in skill_test.go). It is the Host Operator
+// chat's skill: workspace lifecycle, Plan Machine coordination, ledger verbs, spawn rules and queue recipe.
 //
 //go:embed skill/operator.md
 var skillOperatorTopic []byte
-
-// skillConductorTopic holds the `conductor` topic page, canonical at
-// docs/site/skill/conductor.md and synced beside the other topic pages. It is
-// the machine Conductor's skill; `rk conductor`'s kickoff tells the agent to
-// run `rk skill conductor`. Same embed + drift-guard mechanism and static-only
-// rules as the other topics, and within the ≤150-line budget.
-//
-//go:embed skill/conductor.md
-var skillConductorTopic []byte
 
 // skillTutorialTopic holds the guided first-run tour, canonical at
 // docs/site/skill/tutorial.md and synced beside the other topic pages.
@@ -137,15 +136,15 @@ var skillTopics = map[string][]byte{
 	"address":         skillAddressTopic,
 	"change":          skillChangeTopic,
 	"code":            skillCodeTopic,
-	"conductor":       skillConductorTopic,
 	"context":         skillContextTopic,
 	"cron":            skillCronTopic,
 	"display":         skillDisplayTopic,
 	"gui":             skillGuiTopic,
 	"messaging":       skillMessagingTopic,
 	"mux":             skillMuxTopic,
-	"restore":         skillRestoreTopic,
 	"operator":        skillOperatorTopic,
+	"plan":            skillPlanTopic,
+	"restore":         skillRestoreTopic,
 	tutorialTopicName: skillTutorialTopic,
 }
 
@@ -198,6 +197,11 @@ func newSkillCmd() *cobra.Command {
 				if topic == reservedTopicsName {
 					_, err := fmt.Fprint(cmd.OutOrStdout(),
 						strings.Join(skillTopicNames(), "\n")+"\n")
+					return err
+				}
+				if topic == "conductor" {
+					fmt.Fprintln(cmd.ErrOrStderr(), "xk skill conductor is deprecated; printing 'xk skill operator' instead.")
+					_, err := fmt.Fprint(cmd.OutOrStdout(), string(skillOperatorTopic))
 					return err
 				}
 				b, ok := skillTopics[topic]

@@ -21,47 +21,36 @@ const (
 	SourceDefault = "default"
 )
 
-// Engine-file field names. Ledger projections never carry these keys.
-const (
-	scopeTask      = "task"
-	scopePlain     = "plain"
-	scopeBase      = "base"
-	scopeGroup     = "group"
-	scopeBare      = "bare"
-	scopeRespawned = "respawned"
-	scopeSkipped   = "skipped"
-	scopeSpawning  = "spawning"
-	scopeQueue     = "queue"
-	scopeEscalated = "escalated"
-	scopeMergeMode = "merge_mode"
-	scopeProjected = "projected"
-	// scopePRTracked records that a queue item's PR was handled: the id of
-	// the ledger item that tracks it, or the PR's terminal state.
-	scopePRTracked = "pr_tracked"
-	// scopeEngineDone distinguishes the engine file's own done_at from an
-	// overlaid projection timestamp in the decision snapshot.
-	scopeEngineDone = "engine_done_at"
-)
-
 var itemIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// Entry is one queue entry as it arrives on stdin. Exactly one of Change (an
-// existing fab change) and Task (raw text) names the work; neither is a bare
-// agent, which nothing may depend on. Plain makes a Task run as a plain agent
-// even in a fab repo; Base is the branch the worktree starts from and the PR
-// targets (the default branch when empty).
+// InvalidError shares operator's usage-error classification so CLI doors and
+// callers matching *operator.InvalidError or *autopilot.InvalidError both match.
+type InvalidError = operator.InvalidError
+
+func operatorInvalid(format string, a ...interface{}) error {
+	return operator.NewInvalidError(format, a...)
+}
+
+// Entry is one attempt entry as it arrives on stdin (or from Plan Machine).
 type Entry struct {
-	ID        string    `json:"id"`
-	Repo      string    `json:"repo"`
-	Change    string    `json:"change,omitempty"`
-	Task      string    `json:"task,omitempty"`
-	Plain     bool      `json:"plain,omitempty"`
-	Base      string    `json:"base,omitempty"`
-	DependsOn *[]string `json:"depends_on,omitempty"`
-	StopStage *string   `json:"stop_stage,omitempty"`
-	// Paused queues the entry held: the spawn gate skips it until
-	// `autopilot resume` — a plan step behind a user gate.
-	Paused bool `json:"paused,omitempty"`
+	ID            string          `json:"id"`
+	Repo          string          `json:"repo"`
+	Change        string          `json:"change,omitempty"`
+	Task          string          `json:"task,omitempty"`
+	Plain         bool            `json:"plain,omitempty"`
+	Runner        RunnerKind      `json:"runner,omitempty"`
+	Deliverable   DeliverableKind `json:"deliverable,omitempty"`
+	Base          string          `json:"base,omitempty"`
+	DependsOn     *[]string       `json:"depends_on,omitempty"`
+	NeedsCodeFrom []string        `json:"needs_code_from,omitempty"`
+	StackStrategy StackStrategy   `json:"stack_strategy,omitempty"`
+	AutoMerge     *bool           `json:"auto_merge,omitempty"`
+	StopStage     *string         `json:"stop_stage,omitempty"`
+	Paused        bool            `json:"paused,omitempty"`
+	Leftover      Leftover        `json:"-"`
+	// UpstreamResults stores direct upstream ## Result SHA-256 snapshots at
+	// dispatch for Plan Machine drift detection.
+	UpstreamResults map[string]UpstreamResultSnapshot `json:"-"`
 }
 
 // ParseEntries decodes the stdin document: a JSON array of entries, strictly.
@@ -81,23 +70,10 @@ func ParseEntries(data []byte) ([]Entry, error) {
 	return entries, nil
 }
 
-// InvalidError marks a caller mistake; the CLI maps it to the usage class.
-type InvalidError struct{ msg string }
-
-func (e *InvalidError) Error() string { return e.msg }
-
-func operatorInvalid(format string, a ...interface{}) error {
-	return &InvalidError{msg: fmt.Sprintf(format, a...)}
-}
-
 // QueueOptions are the queue verb's inputs.
 type QueueOptions struct {
-	// Mode is the --mode flag ("" = not given).
-	Mode    string
-	ModeSet bool
-	// Group is the --group flag: the tmux session every item of the call
-	// spawns into ("" = not given). GroupSet distinguishes an explicit empty
-	// value, which is refused.
+	Mode     string
+	ModeSet  bool
 	Group    string
 	GroupSet bool
 }
@@ -115,8 +91,7 @@ type QueueReceipt struct {
 }
 
 // ResolveMode applies the ladder --mode flag > operator.merge_mode setting >
-// cherry-pick-ladder. An invalid value from either source is an error naming
-// the valid set: the destructive tier never falls back silently.
+// cherry-pick-ladder.
 func ResolveMode(flag, setting string) (mode, source string, err error) {
 	valid := strings.Join(operator.MergeModes, ", ")
 	switch {
@@ -134,30 +109,34 @@ func ResolveMode(flag, setting string) (mode, source string, err error) {
 	return operator.MergeModeCherryPickLadder, SourceDefault, nil
 }
 
-// modeOf reads an item's stored mode; null reads as cherry-pick-ladder for
-// items created before queues stamped one.
-func modeOf(it operator.TrackedItem) string {
-	if m := operator.ScopeString(it.Scope, scopeMergeMode); m != "" {
-		return m
+func boolPtrCopy(p *bool) *bool {
+	if p == nil {
+		return nil
 	}
-	return operator.MergeModeCherryPickLadder
+	b := *p
+	return &b
 }
 
-func scopeBool(it operator.TrackedItem, key string) bool {
-	b, _ := it.Scope[key].(bool)
-	return b
+func defaultStackStrategyForMode(mode string) StackStrategy {
+	switch mode {
+	case operator.MergeModeMergeAuto:
+		return StackStrategyNone
+	case operator.MergeModeStackedPRs:
+		return StackStrategyStacked
+	default:
+		return StackStrategyCherryPick
+	}
 }
 
-func isBare(it operator.TrackedItem) bool {
-	b, _ := it.Scope[scopeBare].(bool)
-	return b
+func defaultAutoMergeForMode(mode string) bool {
+	return mode == operator.MergeModeMergeAuto
 }
 
 // ErrQueueBusy reports that no queue was written because another pass holds the lock.
 var ErrQueueBusy = errors.New("busy: another autopilot pass is running on this server; queue not written, retry")
 
-// Enqueue validates and writes the engine file under the pass lock, then runs
-// one pass. Dry runs resolve and validate only; they take no lock and write nothing.
+// Enqueue validates and writes Attempt records directly into state.yaml under
+// the workspace pass lock, then runs one pass.
 func Enqueue(ctx context.Context, env Env, entries []Entry, opts QueueOptions, settingValue string) (QueueReceipt, error) {
 	return enqueue(ctx, env, entries, opts, settingValue, true)
 }
@@ -181,35 +160,23 @@ func enqueue(ctx context.Context, env Env, entries []Entry, opts QueueOptions, s
 		if err != nil {
 			return nil, err
 		}
-		items, misfits, err := e.buildQueue(ctx, st, entries, mode, opts.Group)
+		attempts, err := e.buildAttempts(ctx, st, entries, mode, opts.Group)
 		if err != nil {
 			return nil, err
 		}
-		if len(misfits) > 0 {
-			rec.Misfits = misfits
-		}
-		for _, it := range items {
-			rec.Items = append(rec.Items, it.ID)
+		for _, a := range attempts {
+			rec.Items = append(rec.Items, a.ID)
 		}
 		if env.DryRun {
 			return newResult(true), nil
 		}
-		if err := e.mutateEngine(func(fresh *engineState) error {
-			view, _, err := engineView(env.StatePath)
-			if err != nil {
-				return err
-			}
-			for _, it := range items {
-				if fresh.has(it.ID) || operator.IndexOf(view.Tracked, it.ID) >= 0 {
-					return operatorInvalid("tracked item %s already exists", it.ID)
+		if err := operator.Mutate(env.StatePath, func(fresh *operator.State) error {
+			for _, a := range attempts {
+				if fresh.HasID(a.ID) {
+					return operatorInvalid("tracked item %s already exists", a.ID)
 				}
 			}
-			for _, it := range items {
-				if err := operator.ValidateDeps(it, append(append([]operator.TrackedItem(nil), view.Tracked...), items...)); err != nil {
-					return err
-				}
-				fresh.upsert(engineItemFromTracked(it, false))
-			}
+			fresh.Attempts = append(fresh.Attempts, attempts...)
 			return nil
 		}); err != nil {
 			return nil, err
@@ -233,9 +200,6 @@ func enqueue(ctx context.Context, env Env, entries []Entry, opts QueueOptions, s
 	return rec, nil
 }
 
-// validateGroup refuses a --group that is not a usable new session name or
-// that sits in the reserved session namespace. Group names reach tmux argv, so
-// this runs before anything is written.
 func validateGroup(opts QueueOptions) error {
 	if opts.GroupSet && opts.Group == "" {
 		return operatorInvalid("--group must not be empty")
@@ -249,103 +213,194 @@ func validateGroup(opts QueueOptions) error {
 	return nil
 }
 
-// buildQueue validates the entries against the loaded state and returns the
-// items with implicit chaining applied.
-func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []Entry, mode, group string) ([]operator.TrackedItem, []string, error) {
-	byID := map[string]Entry{}
-	pos := map[string]int{}
-	for i, en := range entries {
-		if !itemIDRe.MatchString(en.ID) {
-			return nil, nil, operatorInvalid("invalid id %q (letters, digits, '.', '_', '-'; at most 64)", en.ID)
+func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries []Entry, mode, group string) ([]operator.Attempt, error) {
+	ws := e.workspace()
+	byID := map[string]bool{}
+	attempts := make([]operator.Attempt, 0, len(entries))
+	queueID := e.queueID(entries[0].ID)
+	now := operator.NowRFC3339()
+
+	for _, en := range entries {
+		if en.DependsOn != nil && len(*en.DependsOn) > 0 {
+			return nil, operatorInvalid("entry %s: standalone autopilot depends_on queues are retired; use Linear Plan Machine blocks edges for multi-step DAGs", en.ID)
 		}
-		if _, dup := byID[en.ID]; dup {
-			return nil, nil, operatorInvalid("duplicate id %q in the queue", en.ID)
+		entryWS := ws
+		issueKey := ""
+		if pws, pkey, ok := operator.ParseAttemptID(en.ID); ok {
+			if e.env.Server != "" && pws != ws {
+				return nil, operatorInvalid("entry %s belongs to workspace %q, not %q", en.ID, pws, ws)
+			}
+			entryWS = pws
+			issueKey = pkey
+		} else if !itemIDRe.MatchString(en.ID) {
+			return nil, operatorInvalid("invalid id %q (letters, digits, '.', '_', '-', or plan:<ws>:<KEY>; at most 64)", en.ID)
 		}
-		if operator.IndexOf(st.Tracked, en.ID) >= 0 {
-			return nil, nil, operatorInvalid("tracked item %s already exists", en.ID)
+		if byID[en.ID] {
+			return nil, operatorInvalid("duplicate id %q in the queue", en.ID)
+		}
+		if st.HasID(en.ID) {
+			return nil, operatorInvalid("tracked item %s already exists", en.ID)
 		}
 		if en.Change != "" && !changeIDRe.MatchString(en.Change) {
-			return nil, nil, operatorInvalid("entry %s: invalid change %q", en.ID, en.Change)
+			return nil, operatorInvalid("entry %s: invalid change %q", en.ID, en.Change)
 		}
 		if en.Change != "" && en.Task != "" {
-			return nil, nil, operatorInvalid("entry %s names both a change and a task", en.ID)
+			return nil, operatorInvalid("entry %s names both a change and a task", en.ID)
 		}
 		en.Repo = cleanRepo(en.Repo)
 		if err := e.validateRepo(ctx, en.Repo); err != nil {
-			return nil, nil, operatorInvalid("entry %s: %v", en.ID, err)
+			return nil, operatorInvalid("entry %s: %v", en.ID, err)
 		}
 		if en.StopStage != nil && *en.StopStage != "" && !validStage(*en.StopStage) {
-			return nil, nil, operatorInvalid("entry %s: invalid stop_stage %q", en.ID, *en.StopStage)
+			return nil, operatorInvalid("entry %s: invalid stop_stage %q", en.ID, *en.StopStage)
 		}
-		if err := e.validatePlainBase(ctx, en); err != nil {
-			return nil, nil, err
-		}
-		byID[en.ID] = en
-		pos[en.ID] = i
-	}
-
-	queueID := e.queueID(entries[0].ID)
-	var misfits []string
-	items := make([]operator.TrackedItem, 0, len(entries))
-	for i, en := range entries {
-		en.Repo = cleanRepo(en.Repo)
-		deps, _ := e.depsFor(entries, i, mode)
-		if en.DependsOn != nil {
-			deps = append([]string{}, *en.DependsOn...)
-		}
-		for _, d := range deps {
-			if err := checkDep(st, byID, en, d); err != nil {
-				return nil, nil, err
-			}
-			if j, inQueue := pos[d]; inQueue && j >= i {
-				return nil, nil, operatorInvalid("entry %s depends on %s, which is not an earlier entry in the queue: a dependency must come before its dependent", en.ID, d)
-			}
-			if err := checkDepBase(st, byID, en, d, mode); err != nil {
-				return nil, nil, err
-			}
-		}
-		scope := map[string]interface{}{
-			"repo": en.Repo, scopeMergeMode: mode, scopeBare: en.Change == "" && en.Task == "", scopeQueue: queueID,
-		}
-		if en.Change != "" {
-			scope["change"] = en.Change
-		}
-		if en.Task != "" {
-			scope[scopeTask] = en.Task
-		}
-		if en.Plain && en.Task != "" {
-			scope[scopePlain] = true
-		}
-		if en.Base != "" {
-			scope[scopeBase] = en.Base
-		}
-		if group != "" {
-			scope[scopeGroup] = group
-		}
-		if en.StopStage != nil && *en.StopStage != "" {
-			scope["stop_stage"] = *en.StopStage
-		}
-		it, err := operator.NewPaneItem(en.ID, deps, scope)
+		r, d, ss, am, err := e.resolveAndValidateEntry(ctx, en, mode)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		it.Paused = en.Paused
-		items = append(items, it)
+		if err := e.validatePlainBase(ctx, en, r, d); err != nil {
+			return nil, err
+		}
+		stopStage := ""
+		if en.StopStage != nil {
+			stopStage = *en.StopStage
+		}
+		a := operator.Attempt{
+			ID:              en.ID,
+			Workspace:       entryWS,
+			IssueKey:        issueKey,
+			Group:           group,
+			Queue:           queueID,
+			Repo:            en.Repo,
+			Change:          en.Change,
+			Task:            en.Task,
+			Plain:           en.Plain && en.Task != "",
+			Bare:            en.Change == "" && en.Task == "",
+			Runner:          r,
+			Deliverable:     d,
+			NeedsCodeFrom:   append([]string(nil), en.NeedsCodeFrom...),
+			StackStrategy:   ss,
+			AutoMerge:       &am,
+			MergeMode:       mode,
+			Base:            en.Base,
+			StopStage:       stopStage,
+			ReuseWorktree:   en.Leftover.Worktree,
+			ReuseBranch:     en.Leftover.Branch,
+			Paused:          en.Paused,
+			Escalated:       map[string]interface{}{},
+			UpstreamResults: cloneUpstreamResults(en.UpstreamResults),
+			AddedAt:         now,
+			UpdatedAt:       now,
+		}
+		if err := operator.ValidateAttempt(a); err != nil {
+			return nil, err
+		}
+		byID[en.ID] = true
+		attempts = append(attempts, a)
 	}
-	return items, misfits, nil
+	return attempts, nil
 }
 
-// validatePlainBase checks an entry's plain and base fields. A plain entry has
-// no change and no pipeline stages to stop at; a base must be a valid branch
-// name that exists on the repo's origin, probed authoritatively with ls-remote
-// rather than a possibly stale remote-tracking ref.
-func (e *engine) validatePlainBase(ctx context.Context, en Entry) error {
+func (e *engine) resolveAndValidateEntry(_ context.Context, en Entry, mode string) (RunnerKind, DeliverableKind, StackStrategy, bool, error) {
+	var r RunnerKind
+	if en.Runner != "" {
+		parsed, err := ParseRunnerKind(string(en.Runner))
+		if err != nil {
+			return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+		}
+		if en.Plain && parsed == RunnerFab {
+			return "", "", "", false, operatorInvalid("entry %s: plain cannot be combined with runner %q", en.ID, RunnerFab)
+		}
+		r = parsed
+	} else {
+		switch {
+		case en.Change != "":
+			r = RunnerFab
+		case en.Plain && en.Task != "":
+			r = RunnerPlain
+		case en.Task != "":
+			hasFab, err := fabPresent(en.Repo)
+			if err != nil {
+				return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+			}
+			if hasFab {
+				r = RunnerFab
+			} else {
+				r = RunnerPlain
+			}
+		}
+	}
+
+	d := DeliverablePR
+	if en.Deliverable != "" {
+		parsed, err := ParseDeliverableKind(string(en.Deliverable))
+		if err != nil {
+			return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+		}
+		d = parsed
+	}
+
+	ss := defaultStackStrategyForMode(mode)
+	if en.StackStrategy != "" {
+		parsed, err := ParseStackStrategy(string(en.StackStrategy))
+		if err != nil {
+			return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+		}
+		ss = parsed
+	}
+
+	am := defaultAutoMergeForMode(mode)
+	if en.AutoMerge != nil {
+		am = *en.AutoMerge
+	}
+
+	for _, ref := range en.NeedsCodeFrom {
+		if safeBranch(ref) == "" {
+			return "", "", "", false, operatorInvalid("entry %s: invalid needs_code_from branch %q", en.ID, ref)
+		}
+	}
+	switch ss {
+	case StackStrategyNone:
+		if len(en.NeedsCodeFrom) > 0 {
+			return "", "", "", false, operatorInvalid("entry %s: stack_strategy %q cannot be combined with needs_code_from", en.ID, ss)
+		}
+	case StackStrategyStacked:
+		if len(en.NeedsCodeFrom) > 1 {
+			return "", "", "", false, operatorInvalid("entry %s: stack_strategy %q accepts at most 1 needs_code_from ref, got %d", en.ID, ss, len(en.NeedsCodeFrom))
+		}
+		if len(en.NeedsCodeFrom) == 1 && en.Base != "" {
+			return "", "", "", false, operatorInvalid("entry %s: base %s conflicts with needs_code_from %s under stack_strategy %q", en.ID, en.Base, en.NeedsCodeFrom[0], ss)
+		}
+	case StackStrategyCherryPick:
+		// 0..N refs permitted.
+	}
+
+	return r, d, ss, am, nil
+}
+
+func (e *engine) validatePlainBase(ctx context.Context, en Entry, _ RunnerKind, d DeliverableKind) error {
 	if en.Plain {
 		if en.Change != "" {
 			return operatorInvalid("entry %s: plain cannot be combined with a change", en.ID)
 		}
 		if en.StopStage != nil && *en.StopStage != "" {
 			return operatorInvalid("entry %s: plain cannot be combined with a stop_stage (a plain agent has no pipeline stages)", en.ID)
+		}
+	}
+	if en.Runner == RunnerPlain {
+		if en.Change != "" {
+			return operatorInvalid("entry %s: runner %q cannot be combined with a change", en.ID, en.Runner)
+		}
+		if en.StopStage != nil && *en.StopStage != "" {
+			return operatorInvalid("entry %s: runner %q cannot be combined with a stop_stage", en.ID, en.Runner)
+		}
+	}
+	if d == DeliverableResult {
+		if en.Change != "" {
+			return operatorInvalid("entry %s: deliverable %q cannot be combined with a change", en.ID, d)
+		}
+		if en.StopStage != nil && *en.StopStage != "" {
+			return operatorInvalid("entry %s: deliverable %q cannot be combined with a stop_stage", en.ID, d)
 		}
 	}
 	if en.Base == "" {
@@ -363,110 +418,9 @@ func (e *engine) validatePlainBase(ctx context.Context, en Entry) error {
 	return nil
 }
 
-// queueID names one `queue` call: the first entry's id plus the call time, so
-// the items of a queue can be told apart from user-tracked panes and from other
-// queues.
 func (e *engine) queueID(first string) string {
-	return fmt.Sprintf("%s-%x", first, e.env.now().Unix())
-}
-
-// depsFor is the implicit chaining for entry i: the nearest earlier entry in
-// the same repo, else the immediately previous entry (a cross-repo,
-// ordering-only barrier). merge-auto chains every entry to its predecessor as
-// a barrier only.
-func (e *engine) depsFor(entries []Entry, i int, mode string) ([]string, bool) {
-	if i == 0 {
-		return []string{}, false
-	}
-	if mode == operator.MergeModeMergeAuto {
-		return []string{entries[i-1].ID}, false
-	}
-	repo := cleanRepo(entries[i].Repo)
-	for j := i - 1; j >= 0; j-- {
-		if cleanRepo(entries[j].Repo) == repo {
-			return []string{entries[j].ID}, false
-		}
-	}
-	return []string{entries[i-1].ID}, false
-}
-
-// checkDep rejects a dependency that is unknown or names a bare agent.
-func checkDep(st *operator.State, byID map[string]Entry, en Entry, dep string) error {
-	if dep == en.ID {
-		return operatorInvalid("entry %s depends on itself", en.ID)
-	}
-	if d, ok := byID[dep]; ok {
-		if d.Change == "" && d.Task == "" {
-			return operatorInvalid("entry %s depends on %s, a bare agent with no task: nothing can depend on it", en.ID, dep)
-		}
-		return nil
-	}
-	i := operator.IndexOf(st.Tracked, dep)
-	if i < 0 {
-		return operatorInvalid("entry %s depends on %q, which is neither in this queue nor tracked", en.ID, dep)
-	}
-	if isBare(st.Tracked[i]) {
-		return operatorInvalid("entry %s depends on %s, a bare agent with no task: nothing can depend on it", en.ID, dep)
-	}
-	return nil
-}
-
-// checkDepBase refuses a base that cannot sit with a same-repo dependency: a
-// stacked-prs entry bases on its dependency's branch, and a cherry-pick-ladder
-// entry cherry-picks origin/<base>..<dep>, which carries the dependency's whole
-// history unless both start from the same base ("" is the default branch). A
-// merge-auto barrier only orders the two, so any bases are fine.
-func checkDepBase(st *operator.State, byID map[string]Entry, en Entry, dep, mode string) error {
-	if !sameRepoDep(st, byID, en, dep) {
-		return nil
-	}
-	switch mode {
-	case operator.MergeModeStackedPRs:
-		if en.Base != "" {
-			return operatorInvalid("entry %s: base %s conflicts with its stacked-prs dependency %s: a stacked entry bases on its dependency's branch", en.ID, en.Base, dep)
-		}
-	case operator.MergeModeCherryPickLadder:
-		if db := depBaseOf(st, byID, dep); db != en.Base {
-			return operatorInvalid("entry %s: base %q differs from its dependency %s's base %q: a cherry-pick-ladder entry and its same-repo dependencies must start from the same base", en.ID, en.Base, dep, db)
-		}
-	}
-	return nil
-}
-
-// depBaseOf is a dependency's base: its queue entry's, else its tracked scope's.
-func depBaseOf(st *operator.State, byID map[string]Entry, dep string) string {
-	if d, ok := byID[dep]; ok {
-		return d.Base
-	}
-	if i := operator.IndexOf(st.Tracked, dep); i >= 0 {
-		return operator.ScopeString(st.Tracked[i].Scope, scopeBase)
-	}
-	return ""
-}
-
-func sameRepoDep(st *operator.State, byID map[string]Entry, en Entry, dep string) bool {
-	repo := cleanRepo(en.Repo)
-	if d, ok := byID[dep]; ok {
-		return cleanRepo(d.Repo) == repo
-	}
-	if i := operator.IndexOf(st.Tracked, dep); i >= 0 {
-		return cleanRepo(depRepo(st, st.Tracked[i])) == repo
-	}
-	return false
-}
-
-// depRepo is the repo of a dependency: its scope.repo, else its branch_map
-// entry's.
-func depRepo(st *operator.State, dep operator.TrackedItem) string {
-	if r := operator.ScopeString(dep.Scope, "repo"); r != "" {
-		return r
-	}
-	for _, key := range []string{operator.ScopeString(dep.Scope, "change"), dep.ID} {
-		if be, ok := st.BranchMap[key]; ok && be.Repo != "" {
-			return be.Repo
-		}
-	}
-	return ""
+	safeFirst := strings.ReplaceAll(first, ":", "-")
+	return fmt.Sprintf("%s-%x", safeFirst, e.env.now().Unix())
 }
 
 func validStage(s string) bool {

@@ -37,7 +37,7 @@ var autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.En
 	return autopilot.Env{
 		Server: server, StatePath: path, Run: run,
 		Spawn: autopilot.RiffSpawner{Server: server, Run: run},
-		Panes: autopilotPanes{server: server},
+		Panes: autopilotPanes{server: server}, HostPaneCwds: hostPaneCwds,
 		Session: func(ctx context.Context, repo string) (string, error) {
 			session, _, _, err := resolveLandingSession(ctx, "", server, repo)
 			return strings.TrimPrefix(session, "="), err
@@ -56,6 +56,26 @@ var autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.En
 	}, nil
 }
 
+// hostPaneCwds lists the working directory of every pane of every tmux server.
+// One unreadable server is an error: a pane there could be the one that matters.
+func hostPaneCwds(ctx context.Context) ([]string, error) {
+	servers, err := tmux.ListServersStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var cwds []string
+	for _, server := range servers {
+		panes, err := operator.SnapshotPanes(ctx, server)
+		if err != nil {
+			return nil, fmt.Errorf("panes of tmux server %s: %w", server, err)
+		}
+		for _, p := range panes {
+			cwds = append(cwds, p.Cwd)
+		}
+	}
+	return cwds, nil
+}
+
 // autopilotPanes is the production pane view: the operator's pane snapshot
 // (with each pane's derived fab change) and a pane's process id.
 type autopilotPanes struct{ server string }
@@ -72,39 +92,36 @@ func newOperatorAutopilotCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "autopilot",
 		Short: "Run operator queues: readiness, spawn, respawn, completion",
-		Long: `Run operator queues deterministically. A queue is N pane items chained by
-depends_on. Every verb re-reads the operator state file, acts, and writes back
-under a lock, so nothing is held in memory and a fresh run picks up exactly where
-the last one stopped.
+		Long: `Run operator attempts deterministically. Every verb re-reads the host-level
+operator state.yaml, acts, and writes back under a lock, so nothing is held in
+memory and a fresh run picks up exactly where the last one stopped.
 
-Each pass observes the facts of the items that can act, derives a status per
-item, picks at most one rule row per item, and executes the chosen actions in
-queue order. step --dry-run prints the chosen rows and runs nothing.
+Each pass observes the workspace's attempts, derives a status per attempt, picks
+at most one rule row per attempt (Q1-Q5), and executes the chosen actions in
+order. step --dry-run prints the chosen rows and runs nothing.
 
-The engine does queue work only: readiness, SHA-pinned spawn, one respawn and
-completion. Readying, arming, merging and restacking PRs and fixing red CI or
-conflicts are the operator run's work, under the queue's mode as its merge
-authority.
+Verbs: queue, step, stop, status, rm, resume, pause. Attempt state and inline
+PR tracking live directly in $XDG_STATE_HOME/hexokit/operator/state.yaml.
+Escalations become by: run notes and xk notify calls. Only status is a pure read
+(defaulting to all workspaces when -L is omitted). Mutating verbs require
+-L/--server when run outside a workspace pane or inside rk-daemon.
 
-Verbs: queue, step, stop, status, rm, resume, pause. Engine intent lives in a
-per-server YAML file beside the ledger; ledger items are projections only.
-Escalations become by: run notes and xk notify calls. Only status is a pure read.
-All verbs take -L/--server (default: the caller's own server from $TMUX).
-
-Every writing verb is single-writer: it takes a per-server pass lock for the
-whole intent write and following pass. A second one that finds the lock held
-writes nothing and reports busy. Step, stop, rm, resume and pause exit 0 on busy;
+Every writing verb takes a per-workspace pass lock (pass-<ws>.lock) for the
+intent write and following pass. A second one that finds the lock held writes
+nothing and reports busy. Step, stop, rm, resume and pause exit 0 on busy;
 queue exits 1 without queueing and asks for a retry. status takes no lock.
+
+Standalone multi-step depends_on queues are retired per decision D2: use Linear
+Plan Machine blocks edges for multi-step DAGs, and needs_code_from +
+stack_strategy for code inheritance.
 
 Merge modes (--mode, or the operator.merge_mode setting) shape how an item is
 spawned and tell the operator its merge authority:
-  cherry-pick-ladder  chained PRs; each change gets its dependencies cherry-picked
-                      in; the operator merges only on the user's word
-  stacked-prs         chained PRs; each is cut from its dependency's branch and
-                      records that base; the operator merges only on the user's
-                      word
-  merge-auto          every PR is based on the default branch, unchained; the next
-                      change waits until the previous PR is merged; the operator
+  cherry-pick-ladder  PRs stand on base; needs_code_from cherry-picked in;
+                      operator merges only on the user's word
+  stacked-prs         stacked PRs; needs_code_from used as base;
+                      operator merges only on the user's word
+  merge-auto          independent PRs based on default branch; operator
                       merges green PRs without asking`,
 		Example: `  echo '[{"id":"ab12","repo":"/src/app","change":"ab12"}]' | xk operator autopilot queue
   xk operator autopilot step --json
@@ -115,8 +132,8 @@ spawned and tell the operator its merge authority:
 
 	queueCmd := &cobra.Command{
 		Use:   "queue [--mode <mode>] [--group <name>] [--dry-run] [--all] [--json] < entries.json",
-		Short: "Persist a queue of pending pane items from JSON entries on stdin",
-		Long: `Persist a queue as N pending items in one engine-file write under the pass
+		Short: "Persist pending attempts in state.yaml from JSON entries on stdin",
+		Long: `Persist one or more pending attempts in state.yaml under the workspace pass
 lock, then run one pass. If another pass holds the lock, nothing is written:
 print "busy: another autopilot pass is running on this server; queue not
 written, retry" and exit 1. A --dry-run takes no lock and writes nothing.
@@ -125,22 +142,12 @@ Entries arrive as a JSON array on stdin:
   [
     {"id": "ab12", "repo": "/src/app", "change": "ab12"},
     {"id": "fix-login", "repo": "/src/web", "task": "fix login after password reset"},
-    {"id": "ef56", "repo": "/src/app", "change": "ef56", "depends_on": ["ab12"], "stop_stage": null},
     {"id": "deps", "repo": "/src/loom", "task": "bump deps", "plain": true, "base": "eng-v2"}
   ]
 
-An entry names an existing fab change (change), raw text (task), or neither (a
-bare agent, which nothing may depend on). Two optional fields shape it. base
-names the branch the worktree starts from and the PR targets (default: the
-repo's default branch); it applies to a change or a task entry and must exist on
-the repo's origin. plain (true) runs a task as a plain agent in a fab repo too:
-the task text plus "commit, push and open a draft PR", no /fab-new, finished
-when its PR merges or is green; it is refused with a change or a stop_stage.
-In stacked-prs, base is refused on an entry that has a same-repo dependency
-(it bases on that dependency's branch). In cherry-pick-ladder, an entry and its
-same-repo dependencies must share one base, else the entry is refused. In
-merge-auto, a barrier across different bases only orders the two; the dependent
-starts from its own base.
+Standalone depends_on queues are retired per decision D2: any non-empty
+depends_on is rejected with exit 2 pointing to Linear Plan Machine blocks edges.
+Code inheritance uses needs_code_from + stack_strategy.
 
 The mode resolves as --mode, then the operator.merge_mode setting, then
 cherry-pick-ladder, and is stamped on every item; the receipt prints it as
@@ -148,26 +155,15 @@ cherry-pick-ladder, and is stamped on every item; the receipt prints it as
 never a silent fallback.
 
 --group <name> puts every item of this call in one tmux session, a group: each
-spawn and respawn opens its agent window there, and status shows it. The
-session is created when absent and joined when present, and a session the
-engine creates holds only agent tabs. The name must be a valid new session name
-(no spaces, ':' or '.') and may not start with _rk-; it is checked before
-anything is written, also under --dry-run. Items of other queue calls keep their
-own group, or none. Without --group, spawns land in the usual landing session.
-The receipt prints "group: <name>" when set.
-
-Every entry after the first depends on the nearest earlier entry in its repo,
-else on the previous entry (an ordering-only barrier across repos). An explicit
-depends_on replaces that. In merge-auto each entry depends on the previous one as
-a barrier only: a same-repo depends_on, implicit or explicit, waits for the
-dependency's PR to merge. Preview with --dry-run, confirm the mode, then queue
-once with --mode.
+spawn and respawn opens its agent window there, and status shows it. The name
+must be a valid new session name (no spaces, ':' or '.') and may not start
+with _rk-; it is checked before anything is written, also under --dry-run.
 
 Flags:
   --mode          merge mode: cherry-pick-ladder, stacked-prs, merge-auto
   --group         tmux session (group) every item spawns into
   --dry-run       validate and report without writing
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -180,12 +176,9 @@ Exit codes:
   0  queued
   1  operational failure (another pass holds the lock; queue not written,
      state file busy or unreadable, a state write failed)
-  2  usage error (bad entries, id already tracked, invalid mode or setting,
-                  invalid group, bare dependency, forward or cyclic dependency, relative or
-                  non-git repo, plain with a change or stop_stage, base that
-                  is invalid, not on origin, set on a stacked-prs entry
-                  with a same-repo dependency, or differing from a
-                  cherry-pick-ladder dependency's base)`,
+  2  usage error (bad entries, id already tracked, non-empty depends_on,
+                  invalid mode or setting, invalid group, relative or non-git
+                  repo, plain with a change or stop_stage, invalid base)`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE:         runAutopilotQueue,
@@ -193,21 +186,19 @@ Exit codes:
 
 	stepCmd := &cobra.Command{
 		Use:   "step [--dry-run] [--all] [--json]",
-		Short: "Advance every queue one idempotent pass",
-		Long: `Run one pass over the server's queue items: observe, derive each item's
-status, pick at most one rule row per item, and execute the chosen actions. A
-queue item whose completion is observed is recorded done; a pending item whose
-dependencies are satisfied is spawned; a dead pane is respawned once. No call
-waits for CI or a merge; call step again later.
+		Short: "Advance workspace attempts one idempotent pass",
+		Long: `Run one pass over the workspace's attempts in state.yaml: observe, derive each
+attempt's status, pick at most one rule row per attempt (Q1-Q5), and execute
+the chosen actions. An attempt whose completion is observed is recorded done; a
+pending attempt is spawned; a dead pane is respawned once. No call waits for CI
+or a merge; call step again later.
 
-A merge-auto item waits until its predecessor is done and that predecessor's PR
-reads merged. A same-repo successor of an item with no stop_stage waits until the
-predecessor's PR exists. When an item is done, step tracks its branch's open PR
-as a github-pr ledger item (pr-<n>) in every mode. The merge-auto mode projects
-merge guidance. The cherry-pick-ladder and stacked-prs modes project guidance
-to watch for conflicts and red checks. The operator run handles PR actions.
+When an attempt is done, step records its branch's open PR inline on the
+attempt's pr field in every mode. Merge-auto sets merge guidance;
+cherry-pick-ladder and stacked-prs set watch guidance for routing conflicts and
+red checks. The operator run handles PR actions.
 
-step takes the per-server pass lock (a --dry-run does not). If another pass
+step takes the per-workspace pass lock (a --dry-run does not). If another pass
 holds it, step does nothing, prints "busy" and exits 0.
 
 The output lists actions taken (spawned, respawned, cherry-picked, paused, done,
@@ -217,7 +208,7 @@ pr-tracked, removed, resumed) and escalations. The engine writes each escalation
 
 Flags:
   --dry-run       report the plan without side effects
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -246,7 +237,7 @@ stop takes the per-server pass lock. If another pass holds it, stop does
 nothing, prints "busy" and exits 0.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -264,23 +255,20 @@ Exit codes:
 
 	statusCmd := &cobra.Command{
 		Use:   "status [--all] [--json]",
-		Short: "Show queue items with their derived status",
-		Long: `Queue view: per item the derived status (done, paused, skipped, held,
-pending, spawn-unknown, spawned, dead), mode, repo and branch. Status writes
-nothing, takes no pass lock and reports no escalations. It lists queue items
-only; PRs are read with xk operator track list.
+		Short: "Show workspace attempts with their derived status",
+		Long: `Attempt view: per item the derived status (done, paused, skipped, pending,
+spawn-unknown, spawned, dead), mode, repo and branch. Status writes nothing,
+takes no pass lock and reports no escalations.
 
 Statuses are derived by the same observe and derive stages as step, so status
-makes read-only GitHub calls: whether a same-repo dependency's PR exists (a
-dependency with no PR yet is simply held), whether a merge-auto predecessor's PR
-is merged, and a plain agent's PR state. The Queue Completion Summary (shown
-when every item is done) reads each PR link. If a gh lookup fails, the failures
-are printed as plain text, nothing else is listed in the human view, and the
-command exits 1; with --json the envelope reports ok:false with that error and
-still carries the items it derived.
+makes read-only GitHub calls for plain-agent PR readiness and the Queue
+Completion Summary (shown when every attempt is done). If a gh lookup fails,
+the failures are printed as plain text, nothing else is listed in the human
+view, and the command exits 1; with --json the envelope reports ok:false with
+that error and still carries the items it derived.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    filter to one workspace (default: all workspaces in state.yaml)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout (items carry
                   state, mode, task, change, stop_stage and group)
@@ -298,7 +286,7 @@ Exit codes:
 		RunE:         runAutopilotStatus,
 	}
 
-	cmd.PersistentFlags().StringP("server", "L", "", "tmux server whose operator state to use (default: the caller's own server from $TMUX, else default)")
+	cmd.PersistentFlags().StringP("server", "L", "", "tmux workspace (required for mutations outside a workspace pane; status defaults to all workspaces)")
 
 	f := queueCmd.Flags()
 	f.String("mode", "", "merge mode: "+strings.Join(operator.MergeModes, ", ")+" (default: the operator.merge_mode setting, else cherry-pick-ladder)")
@@ -442,14 +430,37 @@ func runAutopilotStop(cmd *cobra.Command, args []string) error {
 }
 
 func runAutopilotStatus(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	_, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Status(operatorTrackContext(cmd), env)
+	ctx := operatorTrackContext(cmd)
+	var res autopilot.StatusResult
+	if explicit {
+		env, envErr := autopilotEnvFn(cmd, operator.ByChat, false)
+		if envErr != nil {
+			return autopilotFinish(cmd, nil, nil, envErr)
+		}
+		res, err = autopilot.Status(ctx, env)
+	} else {
+		path, pathErr := operator.HostStatePath()
+		if pathErr != nil {
+			return autopilotFinish(cmd, nil, nil, pathErr)
+		}
+		res, err = autopilot.StatusHost(ctx, path, func(workspace string) (autopilot.Env, error) {
+			wsCmd := &cobra.Command{}
+			wsCmd.SetContext(ctx)
+			wsCmd.Flags().StringP("server", "L", workspace, "")
+			_ = wsCmd.Flags().Set("server", workspace)
+			return autopilotEnvFn(wsCmd, operator.ByChat, false)
+		})
+	}
 	return autopilotFinish(cmd, res, func(s outputSink) {
 		for _, it := range res.Items[:autopilotShown(cmd, len(res.Items))] {
 			line := fmt.Sprintf("%s · %s · %s · %s", it.ID, it.State, it.Mode, it.Repo)
+			if !explicit && it.Workspace != "" {
+				line = fmt.Sprintf("[%s] %s", it.Workspace, line)
+			}
 			if it.Branch != "" {
 				line += " · " + it.Branch
 			}

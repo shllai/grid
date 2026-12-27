@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/sessions"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -58,17 +59,18 @@ const (
 // Guarded by its own mutex, independent of the hub lock (delivery fan-out runs
 // outside any hub critical section).
 type autoNameTracker struct {
-	mu        sync.Mutex
-	prev      map[string]tmux.AgentState // waitingKey(server, windowID) → last observed rollup AgentState
-	attempted map[string]time.Time       // waitingKey → last auto-request attempt (stamps even on busy-skip)
-	lastSent  map[string]time.Time       // server → last emitted auto-delivery candidate
-	cooldown  time.Duration
-	minGap    time.Duration
-	now       func() time.Time // clock seam for tests
+	mu           sync.Mutex
+	prev         map[string]tmux.AgentState // waitingKey(server, windowID) → last observed rollup AgentState
+	attempted    map[string]time.Time       // waitingKey → last auto-request attempt (stamps even on busy-skip)
+	lastSent     map[string]time.Time       // server → last emitted auto-delivery candidate
+	hostOperator *tmux.WindowInfo           // latest RoleOperator observed on rk-daemon (nil when absent)
+	cooldown     time.Duration
+	minGap       time.Duration
+	now          func() time.Time // clock seam for tests
 	// deliver is the delivery seam (waiting-push `notify` pattern), wired at hub
 	// construction over deliverOperatorRequest; nil in test hubs — tracking and
 	// live keys still advance, fan-out is skipped.
-	deliver func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error
+	deliver func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error
 }
 
 func newAutoNameTracker() *autoNameTracker {
@@ -84,10 +86,11 @@ func newAutoNameTracker() *autoNameTracker {
 
 // autoNameCandidate is the pure decision output (before fan-out): the ONE
 // window that earns an auto-name request this tick, plus the operator window
-// delivery targets.
+// and its owning server.
 type autoNameCandidate struct {
-	subject  *tmux.WindowInfo
-	operator *tmux.WindowInfo
+	subject        *tmux.WindowInfo
+	operator       *tmux.WindowInfo
+	operatorServer string
 }
 
 // decide advances the tracker for one server's windows at `now` and returns the
@@ -108,13 +111,23 @@ func (t *autoNameTracker) decide(server string, wins []*tmux.WindowInfo) *autoNa
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// The operator window comes from the same tick's snapshot — no fetch.
-	var operator *tmux.WindowInfo
+	// Resolve operator: local RoleOperator in this server's snapshot, or the
+	// cached Host Operator from rk-daemon when running cross-server.
+	var localOp *tmux.WindowInfo
 	for _, w := range wins {
 		if w.Role == validate.RoleOperator {
-			operator = w
+			localOp = w
 			break
 		}
+	}
+	if server == daemon.ServerSocket {
+		t.hostOperator = localOp
+	}
+	operatorServer := server
+	operator := localOp
+	if server != daemon.ServerSocket && t.hostOperator != nil {
+		operatorServer = daemon.ServerSocket
+		operator = t.hostOperator
 	}
 
 	var cand *autoNameCandidate
@@ -144,7 +157,7 @@ func (t *autoNameTracker) decide(server string, wins []*tmux.WindowInfo) *autoNa
 		// busy operator can't accumulate deferred transitions into a later burst.
 		t.attempted[key] = now
 		t.lastSent[server] = now
-		cand = &autoNameCandidate{subject: w, operator: operator}
+		cand = &autoNameCandidate{subject: w, operator: operator, operatorServer: operatorServer}
 	}
 	return cand
 }
@@ -185,6 +198,19 @@ func (t *autoNameTracker) retain(live map[string]bool, polled map[string]bool) {
 			delete(t.lastSent, server)
 		}
 	}
+	if polled[daemon.ServerSocket] {
+		hasDaemonWindows := false
+		for key := range live {
+			server, _, _ := strings.Cut(key, "\x00")
+			if server == daemon.ServerSocket {
+				hasDaemonWindows = true
+				break
+			}
+		}
+		if !hasDaemonWindows {
+			t.hostOperator = nil
+		}
+	}
 }
 
 // advance runs one server's auto-name decision on the tick and fans out any
@@ -206,7 +232,7 @@ func (t *autoNameTracker) advance(server string, wins []*tmux.WindowInfo) {
 		// its window pointers ride the tick's snapshot, which the poll loop
 		// treats as read-only after assembly.
 		go func(c *autoNameCandidate) {
-			if err := t.deliver(context.Background(), server, c.subject, c.operator); err != nil {
+			if err := t.deliver(context.Background(), server, c.operatorServer, c.subject, c.operator); err != nil {
 				slog.Debug("auto-name delivery skipped", "err", err, "server", server, "window", c.subject.WindowID)
 			}
 		}(cand)

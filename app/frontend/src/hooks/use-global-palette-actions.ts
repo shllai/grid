@@ -4,6 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
+import { usePlanQueue } from "@/contexts/plan-context";
+import { buildDiscussPrompt, extractIssueArtifacts } from "@/lib/plan-artifacts";
+import { buildPlanActions, buildPlanGlobalActions } from "@/lib/palette/plan";
+import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { useNewSheet } from "@/contexts/new-sheet-context";
 import { useCurrentServerFromRoute, useOpenAIMCP, useSessionContext, useTailscale, useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
@@ -20,7 +24,7 @@ import { useSidebarSectionVisible } from "@/hooks/use-sidebar-sections";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { buildStatusBarToggleAction } from "@/lib/palette/view";
 import { useToast } from "@/components/toast";
-import { deleteCron, getCron, getHopRepos, getSettingsEntries, muteCron, postSettings, restartOpenAIMCP, type CronEntry, type HopReposResponse } from "@/api/client";
+import { DAEMON_SERVER, deleteCron, getCron, getHopRepos, getSettingsEntries, muteCron, postSettings, restartOpenAIMCP, type CronEntry, type HopReposResponse } from "@/api/client";
 import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
 import type { PaletteAction } from "@/components/command-palette";
 import { HELP_URL } from "@/components/global-chrome";
@@ -31,8 +35,8 @@ import { focusSidebarCurrentRow, toggleSidebarServerSection, useSidebarHostAvail
 import { adjacentShellServer, HOST_MENU_OPEN_EVENT, HOST_STRIP_FOCUS_EVENT } from "@/lib/shell-strip";
 import { buildNavActions, type NavMode } from "@/lib/palette/nav";
 import { buildShellHostCycleActions } from "@/lib/palette/shell";
-import { buildOperatorCheckNowAction, buildQuakeTerminalAction, buildQuakeTerminalActivityAction, buildQuakeTerminalCronAction, buildQuakeTerminalOpenOperatorsBoardAction, buildQuakeTerminalPinAction, buildQuakeTerminalResetSizeAction, buildQuakeTerminalTasksAction, buildOperatorStartAction } from "@/lib/palette/quake-terminal";
-import { useQuakeDrawerTarget, useQuakeMachineState, useQuakePinned, useQuakeTerminalContext } from "@/lib/quake-terminal";
+import { buildOperatorCheckNowAction, buildQuakeTerminalAction, buildQuakeTerminalActivityAction, buildQuakeTerminalCronAction, buildQuakeTerminalPinAction, buildQuakeTerminalResetSizeAction, buildQuakeTerminalTasksAction, buildOperatorStartAction } from "@/lib/palette/quake-terminal";
+import { useQuakeMachineState, useQuakePinned, useQuakeTerminalContext } from "@/lib/quake-terminal";
 import { buildUpdateActions, buildMaintenanceActions, buildCheckActions } from "@/lib/palette/update";
 import { buildVersionAction, displayVersion } from "@/lib/palette/version";
 import { buildEasterEggActions } from "@/lib/palette/easter-eggs";
@@ -342,18 +346,20 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
 
   // Sidebar section-visibility toggles (iha5 R6) + WORK filter toggle — the
   // keyboard recovery path for the section rail and WORK header (Constitution V).
+  const [plansVisible, setPlansVisible] = useSidebarSectionVisible("plans");
   const [boardsVisible, setBoardsVisible] = useSidebarSectionVisible("boards");
   const [workFilterOpen, setWorkFilterOpen] = useWorkFilterOpen();
   const [paneVisible, setPaneVisible] = useSidebarSectionVisible("pane");
   const [hostVisible, setHostVisible] = useSidebarSectionVisible("host");
   const panelActions: PaletteAction[] = useMemo(
     () => [
+      { id: "panel-toggle-plans", label: "Panel: Toggle Plans", onSelect: () => setPlansVisible(!plansVisible) },
       { id: "panel-toggle-boards", label: "Panel: Toggle Boards", onSelect: () => setBoardsVisible(!boardsVisible) },
       { id: "work-toggle-filter", label: "Work: Toggle workspace filter", onSelect: () => setWorkFilterOpen(!workFilterOpen) },
       { id: "panel-toggle-pane", label: "Panel: Toggle Pane", onSelect: () => setPaneVisible(!paneVisible) },
       { id: "panel-toggle-host", label: "Panel: Toggle Host", onSelect: () => setHostVisible(!hostVisible) },
     ],
-    [boardsVisible, setBoardsVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
+    [plansVisible, setPlansVisible, boardsVisible, setBoardsVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
   );
 
   // Cron entry actions (wuiu R14) — the keyboard-first mute/delete path for
@@ -512,25 +518,15 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     () => buildQuakeTerminalPinAction(quakePinned),
     [quakePinned],
   );
-  const drawerTarget = useQuakeDrawerTarget();
-  const openOperatorsBoardEntry: PaletteAction | null = useMemo(
-    () => drawerTarget ? buildQuakeTerminalOpenOperatorsBoardAction(drawerTarget, navigate) : null,
-    [drawerTarget, navigate],
-  );
-  // Start operator — listed only while the resolved server has NO operator
-  // window (degrade to absent, never disabled), on both form factors: it is
-  // the mobile Start path (no drawer exists there). Success (or a racing
-  // 409 carrying the window) navigates to the operator window's route — the
-  // palette has no drawer to retarget. The POST carries the viewed window
-  // when the Terminal route's server is the one being started, so the
-  // operator opens where the user is.
+  // Start operator — listed only while the singleton Host Operator on
+  // rk-daemon has NO running window (degrade to absent, never disabled).
   const quakeCtx = useQuakeTerminalContext();
   const operatorStartEntry: PaletteAction | null = useMemo(
     () =>
-      quakeCtx.server && !quakeCtx.target
+      !quakeCtx.target
         ? buildOperatorStartAction(
-            quakeCtx.server,
-            windowParam !== undefined && serverParam === quakeCtx.server ? windowParam : undefined,
+            serverParam ?? DAEMON_SERVER,
+            windowParam,
             (result) =>
               void navigate({
                 to: "/$server/$window",
@@ -539,21 +535,20 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
             (message) => addToast(message, "error"),
           )
         : null,
-    [quakeCtx.server, quakeCtx.target, serverParam, windowParam, navigate, addToast],
+    [quakeCtx.target, serverParam, windowParam, navigate, addToast],
   );
 
-  // Check now — the Activity header button's palette twin, listed whenever a
-  // server resolves (the operator loop needs no operator window).
-  const operatorCheckNowEntry: PaletteAction | null = useMemo(
+  // Check now — the Activity header button's palette twin, waking the current
+  // workspace when on one or host-wide ("") on Host/daemon/Plan routes.
+  const wakeServer = serverParam && serverParam !== DAEMON_SERVER ? serverParam : "";
+  const operatorCheckNowEntry: PaletteAction = useMemo(
     () =>
-      quakeCtx.server
-        ? buildOperatorCheckNowAction(
-            quakeCtx.server,
-            () => addToast("Check queued", "info"),
-            (message) => addToast(message, "error"),
-          )
-        : null,
-    [quakeCtx.server, addToast],
+      buildOperatorCheckNowAction(
+        wakeServer,
+        () => addToast("Check queued", "info"),
+        (message) => addToast(message, "error"),
+      ),
+    [wakeServer, addToast],
   );
 
   // Host strip actions — reach the desktop-shell titlebar strip through
@@ -983,6 +978,107 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     return actions;
   }, [hopData, sessionServers, createWorkspace, cloneHopWorkspace]);
 
+  const planQueue = usePlanQueue();
+  const planBound =
+    planQueue?.row != null || (planQueue?.planId != null && planQueue?.detail != null);
+  const planOpen = planQueue?.isOpen ?? false;
+  const openQueue = planQueue?.openQueue;
+  const closeQueue = planQueue?.closeQueue;
+  const refreshDetail = planQueue?.refreshDetail;
+  const allPlans = planQueue?.plans ?? planQueue?.boundPlans ?? [];
+  const planDetail = planQueue?.detail;
+  const planRow = planQueue?.row;
+  const planServer = planQueue?.server ?? null;
+  const setPreviewArtifact = planQueue?.setPreviewArtifact;
+  const save = planQueue?.sweep.save;
+  const skip = planQueue?.sweep.skip;
+  const chart = planQueue?.sweep.chart;
+  const retry = planQueue?.sweep.retry;
+  const askReject = planQueue?.sweep.askReject;
+  const askCancel = planQueue?.sweep.askCancel;
+  const currentCard = planQueue?.sweep.current ?? null;
+  const cardActions = currentCard?.actions;
+  const currentIssue = useMemo(
+    () =>
+      currentCard && planDetail
+        ? planDetail.issues.find((i) => i.identifier === currentCard.key)
+        : undefined,
+    [currentCard, planDetail],
+  );
+  const currentArtifacts = useMemo(
+    () => (currentCard ? extractIssueArtifacts(planDetail, currentIssue, currentCard) : []),
+    [currentCard, currentIssue, planDetail],
+  );
+  const planActions: PaletteAction[] = useMemo(() => {
+    const targetServer =
+      planServer ?? planDetail?.workspaces[0] ?? planRow?.workspaces[0] ?? null;
+    const onDiscuss =
+      planOpen && currentCard && closeQueue
+        ? () => {
+            const prompt = planDetail
+              ? buildDiscussPrompt(
+                  planDetail,
+                  currentIssue ?? { identifier: currentCard.key, title: currentCard.title },
+                )
+              : `Let's discuss ${currentCard.key} (${currentCard.title}).`;
+            closeQueue();
+            requestQuakeTerminal({
+              action: "open",
+              server: targetServer ?? undefined,
+              draft: prompt,
+            });
+          }
+        : undefined;
+    const onPreviewArtifact =
+      planOpen && currentArtifacts.length > 0 && setPreviewArtifact
+        ? () => setPreviewArtifact(currentArtifacts[0])
+        : undefined;
+    const activeActions =
+      openQueue && save && skip && chart && retry && askCancel
+        ? buildPlanActions({
+            bound: planBound,
+            isOpen: planOpen,
+            actions: cardActions ?? [],
+            openQueue,
+            save,
+            skip,
+            chart,
+            retry,
+            reject: askReject,
+            cancel: askCancel,
+            onRefresh: refreshDetail ? () => void refreshDetail() : undefined,
+            onDiscuss,
+            onPreviewArtifact,
+          })
+        : [];
+    const globalNav = buildPlanGlobalActions(allPlans, (slug) => {
+      void navigate({ to: "/plan/$id", params: { id: slug } });
+    });
+    return [...activeActions, ...globalNav];
+  }, [
+    planBound,
+    planOpen,
+    planServer,
+    planDetail,
+    planRow,
+    currentCard,
+    currentIssue,
+    currentArtifacts,
+    cardActions,
+    openQueue,
+    closeQueue,
+    setPreviewArtifact,
+    refreshDetail,
+    allPlans,
+    navigate,
+    save,
+    skip,
+    chart,
+    retry,
+    askReject,
+    askCancel,
+  ]);
+
   return useMemo(
     () =>
       // Every registered action with a palette entry renders its EFFECTIVE
@@ -990,10 +1086,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       // formatted per platform and reflecting overrides; disabled bindings
       // (user-disabled or browser-reserved) render no hint (260730-g40a).
       withShortcutHints(
-        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, ...(operatorCheckNowEntry ? [operatorCheckNowEntry] : []), quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(quakeMachine === "open" && openOperatorsBoardEntry ? [openOperatorsBoardEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : [])],
+        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions],
         bindingByAction,
         bindingHost.platform,
       ),
-    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, openOperatorsBoardEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, bindingByAction, bindingHost],
+    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, bindingByAction, bindingHost],
   );
 }

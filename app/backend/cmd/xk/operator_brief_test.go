@@ -9,21 +9,22 @@ import (
 	"time"
 )
 
-const operatorBriefStateYAML = `tracked:
+const operatorBriefStateYAML = `version: 2
+attempts: []
+watches:
   - id: a
     kind: github-pr
     probe: {mode: shell, argv: [gh, pr, view, "1"], fields: [state]}
     check_every: 5m
     done_when: state == "MERGED"
-    depends_on: []
     scope: {pr: 1}
     last: {state: OPEN}
     added_at: "2026-11-10T08:00:00Z"
     updated_at: "2026-11-10T08:00:00Z"
   - id: b
+    workspace: default
     kind: pane
     probe: {mode: pane}
-    depends_on: [a]
     scope: {pane: null}
     added_at: "2026-11-10T08:05:00Z"
     updated_at: "2026-11-10T08:05:00Z"
@@ -53,7 +54,7 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 	state := briefStateFile(t, operatorBriefStateYAML)
 	before, _ := os.ReadFile(state)
 
-	out, errOut, err := runBrief(t, "--state", state, "--changed", "a=merged", "--changed", "a=ci-green")
+	out, errOut, err := runBrief(t, "-L", "default", "--state", state, "--changed", "a=merged", "--changed", "a=ci-green")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,11 +65,11 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 		t.Errorf("stdout should be the brief only, starts %q", out[:40])
 	}
 	for _, want := range []string{
+		"- server: default",
 		"- rendered: 2026-11-11T12:00:00Z",
 		"- a · github-pr · merged; ci-green\n",
 		"### a (github-pr)",
-		"### b (pane)",
-		"- state: held",
+		"- b · pane · pending",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief missing %q", want)
@@ -79,6 +80,18 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(state); string(after) != string(before) {
 		t.Error("the state file changed")
+	}
+
+	// Omitting -L defaults to host-wide _rk-host brief.
+	hostOut, _, hostErr := runBrief(t, "--state", state, "--changed", "a=merged")
+	if hostErr != nil {
+		t.Fatal(hostErr)
+	}
+	if !strings.Contains(hostOut, "- server: host\n") || !strings.Contains(hostOut, "### a (github-pr)") {
+		t.Errorf("host brief = %q", hostOut)
+	}
+	if strings.Contains(hostOut, "- b · pane · pending") {
+		t.Errorf("host brief without --changed b must not include workspace default item b:\n%s", hostOut)
 	}
 }
 
@@ -203,11 +216,13 @@ func TestOperatorBriefIsRegisteredAndInHelpDump(t *testing.T) {
 }
 
 func TestOperatorBriefCanonicalTabURLAndOfflineFallback(t *testing.T) {
-	const livePaneYAML = `tracked:
+	const livePaneYAML = `version: 2
+attempts: []
+watches:
   - id: w1
+    workspace: work
     kind: pane
     probe: {mode: pane}
-    depends_on: []
     scope: {pane: "%7", repo: "/src/app"}
     added_at: "2026-11-10T08:05:00Z"
     updated_at: "2026-11-10T08:05:00Z"

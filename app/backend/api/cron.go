@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"sort"
 	"time"
 
 	"hexokit/internal/cron"
@@ -31,6 +33,7 @@ import (
 // camelCase per the API convention (the on-disk YAML's snake_case never
 // crosses the HTTP edge).
 type cronEntryJSON struct {
+	Server        string           `json:"server,omitempty"`
 	ID            string           `json:"id"`
 	Name          string           `json:"name,omitempty"`
 	Run           string           `json:"run,omitempty"` // "operator-loop" for a target-less loop entry
@@ -153,13 +156,12 @@ func cronLogDiagnostics(server string, diags []cron.Diagnostic) {
 // the feed's practical scroll depth, well under the log's own trim posture.
 const maxCronDeliveries = 50
 
-const cronIdleRecheckTimeout = 5 * time.Second
-
 // cronDeliveryJSON is the wire shape for one delivery-log line, with `name`
 // joined from the current entries; for a since-deleted entry it falls back to
 // the name the line itself carries (a one-shot's lines do — the tick removes
 // the entry after its fire) and is otherwise empty.
 type cronDeliveryJSON struct {
+	Server       string `json:"server,omitempty"`
 	TS           int64  `json:"ts"`
 	Entry        string `json:"entry"`
 	Name         string `json:"name,omitempty"`
@@ -245,45 +247,37 @@ func cronDeliveriesToJSON(log []cron.LogLine, entries []cron.Entry, runs func(ru
 
 const cronFactsTimeout = 5 * time.Second
 
-// handleCronList serves GET /api/cron?server=<slug> — every entry joined with
-// its derived next-fire/rung/orphaned/last-fired, plus the recent delivery
-// log (most-recent-first, capped). An absent or empty entry/log file yields
-// {"entries": [], "deliveries": []} at 200, never a 404.
-func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
-	server := serverFromRequest(r)
-	dir, err := cron.DefaultDir()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+// loadCronServerView loads one workspace's cron entries + derived facts +
+// recent deliveries using a caller-bounded factsCtx. When tagServer is true
+// (server=all), each entry and delivery carries its owning Server slug.
+func (s *Server) loadCronServerView(
+	factsCtx, runsCtx context.Context,
+	dir, server string,
+	now time.Time,
+	tagServer bool,
+) ([]cronEntryJSON, []cronDeliveryJSON, error) {
 	entriesPath, err := cron.EntriesPath(dir, server)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, nil, err
 	}
 	entries, diags := cron.LoadEntries(entriesPath)
 	cronLogDiagnostics(server, diags)
+
 	logPath, err := cron.LogPath(dir, server)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, nil, err
 	}
 	log := cron.ReadLog(logPath)
 
 	facts := map[string]cron.TargetFacts{}
 	var recheckAt time.Time
-	if s.cronFactsFn != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
-		gathered := s.cronFactsFn(ctx, server, entries)
-		cancel()
+	if s.cronFactsFn != nil && len(entries) > 0 {
+		gathered := s.cronFactsFn(factsCtx, server, entries)
 		facts = gathered.Targets
 		cronLogDiagnostics(server, gathered.Diags)
-		recheckCtx, recheckCancel := context.WithTimeout(r.Context(), cronIdleRecheckTimeout)
-		recheckAt = operatorloop.IdleRecheck(recheckCtx, server, gathered.LoopWindows)
-		recheckCancel()
+		recheckAt = operatorloop.IdleRecheck(factsCtx, server, gathered.LoopWindows)
 	}
 
-	now := s.now()
 	out := make([]cronEntryJSON, 0, len(entries))
 	for _, e := range entries {
 		// A zero TargetFacts reads as resolved (Unresolved == ""), so a
@@ -296,13 +290,87 @@ func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
 		} else if !ok {
 			f = cron.TargetFacts{Unresolved: "no target facts gathered"}
 		}
-		out = append(out, cronEntryToJSON(server, e, cron.DeriveEntry(e, log, f, now), now))
+		item := cronEntryToJSON(server, e, cron.DeriveEntry(e, log, f, now), now)
+		if tagServer {
+			item.Server = server
+		}
+		out = append(out, item)
 	}
 	var runFiles cronRunFiles
 	runs := func(runID string) (string, string) {
-		return runFiles.lookup(r.Context(), s.cronRunsDirFn, server, runID)
+		return runFiles.lookup(runsCtx, s.cronRunsDirFn, server, runID)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "deliveries": cronDeliveriesToJSON(log, entries, runs)})
+	delivs := cronDeliveriesToJSON(log, entries, runs)
+	if tagServer {
+		for i := range delivs {
+			delivs[i].Server = server
+		}
+	}
+	return out, delivs, nil
+}
+
+// handleCronList serves GET /api/cron?server=<slug> — every entry joined with
+// its derived next-fire/rung/orphaned/last-fired, plus the recent delivery
+// log (most-recent-first, capped). An absent or empty entry/log file yields
+// {"entries": [], "deliveries": []} at 200, never a 404.
+func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
+	server := serverFromRequest(r)
+	dir, err := s.cronDir()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if server == serverAll {
+		s.handleCronListAll(w, r, dir)
+		return
+	}
+	factsCtx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
+	defer cancel()
+	entries, delivs, err := s.loadCronServerView(factsCtx, r.Context(), dir, server, s.now(), false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "deliveries": delivs})
+}
+
+func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir string) {
+	slugs, err := listCronServerSlugs(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"entries":    []cronEntryJSON{},
+				"deliveries": []cronDeliveryJSON{},
+			})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	factsCtx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
+	defer cancel()
+	now := s.now()
+	allEntries := []cronEntryJSON{}
+	allDeliveries := []cronDeliveryJSON{}
+
+	for _, srv := range slugs {
+		entries, delivs, err := s.loadCronServerView(factsCtx, r.Context(), dir, srv, now, true)
+		if err != nil {
+			continue
+		}
+		allEntries = append(allEntries, entries...)
+		allDeliveries = append(allDeliveries, delivs...)
+	}
+
+	sort.SliceStable(allDeliveries, func(i, j int) bool {
+		return allDeliveries[i].TS > allDeliveries[j].TS
+	})
+	if len(allDeliveries) > maxCronDeliveries {
+		allDeliveries = allDeliveries[:maxCronDeliveries]
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"entries": allEntries, "deliveries": allDeliveries})
 }
 
 // cronScheduleBody is the schedule field shape of the create and edit bodies:

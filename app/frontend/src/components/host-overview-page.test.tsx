@@ -44,6 +44,7 @@ vi.mock("@/api/client", async () => {
     scanHopRepos: vi.fn().mockResolvedValue({ status: "ready", repos: [] }),
     cloneHopRepo: vi.fn(),
     cloneHopWorkspace: vi.fn().mockResolvedValue({ ok: true, group: "planner", windowId: "@0" }),
+    listPlans: vi.fn().mockResolvedValue({ configured: true, plans: [] }),
   };
 });
 
@@ -73,6 +74,7 @@ vi.mock("@/contexts/session-context", () => ({
   useHostMetrics: () => mockHostMetrics,
   useHostServices: () => mockServices,
   useTailscale: () => null,
+  usePlansGen: () => 0,
   // The status bar (260814-ldbs) leaf-subscribes to these at the page bottom.
   useMetrics: () => null,
   useUpdateNotification: () => ({ daemonVersion: null }),
@@ -109,10 +111,6 @@ vi.mock("@/components/host-metrics", () => ({
 let mockBoards: { name: string; pinCount: number }[] = [];
 vi.mock("@/hooks/use-boards", () => ({
   useBoards: () => ({ boards: mockBoards, isLoading: false, error: null }),
-  useBuiltinBoardSummaries: () => [
-    { name: "conductors", label: "Conductors", memberCount: 1 },
-    { name: "operators", label: "Operators", memberCount: 2 },
-  ],
 }));
 
 import { HostOverviewPage } from "./host-overview-page";
@@ -687,16 +685,14 @@ describe("HostOverviewPage — BOARDS & zone ordering", () => {
     expect(screen.queryByText(/→ Pin:/)).not.toBeInTheDocument();
   });
 
-  it("shows the role boards before pinned boards with member counts", () => {
+  it("shows only user-pinned boards with pin counts (no built-in role boards)", () => {
     mockBoards = [{ name: "main", pinCount: 3 }];
     renderPage();
     const zone = screen.getByRole("region", { name: "Boards" });
     const tiles = Array.from(zone.querySelectorAll("button"));
-    expect(tiles.map((tile) => tile.textContent)).toEqual(["Conductors1 member", "Operators2 members", "main3 pins"]);
-    expect(tiles[0]).not.toHaveAttribute("draggable");
-    expect(tiles[1]).not.toHaveAttribute("draggable");
-    fireEvent.click(tiles[1]);
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "operators" } });
+    expect(tiles.map((tile) => tile.textContent)).toEqual(["main3 pins"]);
+    fireEvent.click(tiles[0]);
+    expect(navigateMock).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "main" } });
   });
 
   it("makes board tiles draggable for reorder (board-list-reorder wiring)", () => {
@@ -1068,5 +1064,77 @@ describe("HostOverviewPage — REPOS (HOP) section", () => {
     await waitFor(() =>
       expect(cloneHopWorkspace).toHaveBeenCalledWith({ server: "planner", name: "planner" }),
     );
+  });
+});
+
+describe("HostOverviewPage — Plans section", () => {
+  it("omits the Plans section when zero plans exist and renders bound + unbound tiles with strict Needs You > 0", async () => {
+    const { listPlans } = await import("@/api/client");
+    vi.mocked(listPlans).mockResolvedValueOnce({ configured: true, plans: [] });
+    const first = renderPage();
+    await waitFor(() => expect(listPlans).toHaveBeenCalledWith({ includeUnbound: true }));
+    expect(screen.queryByTestId("host-plans-section")).toBeNull();
+    first.unmount();
+
+    vi.mocked(listPlans).mockResolvedValueOnce({
+      configured: true,
+      plans: [
+        {
+          slug_id: "573761b6c268",
+          name: "Plan to Plan",
+          workspaces: ["plan-to-plan"],
+          counts: {
+            needs_you: 0,
+            ai_ready: 2,
+            running: 1,
+            in_review: 2,
+            waiting_capacity: 1,
+            blocked: 2,
+            backlog: 1,
+            done: 4,
+          },
+          hitl_quiescent: true,
+          plan_complete: false,
+        },
+        {
+          slug_id: "9a4f12e01234",
+          name: "Multi-Host Sync",
+          workspaces: [],
+          counts: {
+            needs_you: 3,
+            ai_ready: 0,
+            running: 0,
+            in_review: 0,
+            waiting_capacity: 0,
+            blocked: 1,
+            backlog: 0,
+            done: 0,
+          },
+          hitl_quiescent: false,
+          plan_complete: false,
+        },
+      ],
+    });
+    renderPage();
+    const section = await screen.findByTestId("host-plans-section");
+    expect(within(section).getByText("2 plans (1 bound, 1 unbound)")).toBeInTheDocument();
+
+    const boundTile = within(section).getByTestId("host-plan-tile-573761b6c268");
+    expect(within(boundTile).getByText("◈ Plan to Plan")).toBeInTheDocument();
+    expect(within(boundTile).queryByText(/Needs You:/)).toBeNull();
+    expect(within(boundTile).getByText("Waiting Cap: 1")).toBeInTheDocument();
+
+    const unboundTile = within(section).getByTestId("host-plan-tile-9a4f12e01234");
+    expect(within(unboundTile).getByText("◇ Multi-Host Sync")).toBeInTheDocument();
+    expect(within(unboundTile).getByTestId("host-plan-unbound-9a4f12e01234")).toHaveTextContent(
+      "Unbound",
+    );
+    expect(within(unboundTile).getByText("Needs You: 3")).toBeInTheDocument();
+
+    fireEvent.click(unboundTile);
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/plan/$id",
+      params: { id: "9a4f12e01234" },
+    });
   });
 });

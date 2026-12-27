@@ -75,7 +75,35 @@ function sessionsPayload() {
   ]);
 }
 
-async function mockBackend(page: Page, sessionsJson?: string) {
+const DAEMON = "rk-daemon";
+
+function daemonOperatorSessionsPayload() {
+  return JSON.stringify([
+    {
+      name: "_rk-operator",
+      hidden: true,
+      windows: [
+        {
+          windowId: "@9",
+          index: 0,
+          name: "operator",
+          worktreePath: "/tmp/op",
+          activity: "idle",
+          isActiveWindow: false,
+          activityTimestamp: 0,
+          role: "operator",
+          agentState: "idle",
+        },
+      ],
+    },
+  ]);
+}
+
+async function mockBackend(
+  page: Page,
+  sessionsJson?: string,
+  withHostOperator = false,
+) {
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
@@ -91,7 +119,10 @@ async function mockBackend(page: Page, sessionsJson?: string) {
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
+      body: JSON.stringify([
+        { name: SERVER, sessionCount: 1 },
+        ...(withHostOperator ? [{ name: DAEMON, sessionCount: 1 }] : []),
+      ]),
     }),
   );
   // Curated tmux keybindings for the overlay's read-only TMUX section
@@ -107,7 +138,12 @@ async function mockBackend(page: Page, sessionsJson?: string) {
       ]),
     }),
   );
-  await mockStateSocket(page, { sessions: sessionsJson ?? sessionsPayload() });
+  await mockStateSocket(page, {
+    sessions: sessionsJson ?? sessionsPayload(),
+    ...(withHostOperator
+      ? { sessionsByServer: { [DAEMON]: daemonOperatorSessionsPayload() } }
+      : {}),
+  });
 }
 
 /** The default payload with `gitRoot` stamped on window @1 — code-capable
@@ -1197,30 +1233,21 @@ test.describe("reopen closed tab chord", () => {
   });
 
   /**
-   * Proves: the sidebar toggle button and FleetStrip pills expose their
-   * shortcuts via tooltips (`Toggle sidebar` + `⌘S`, `Conductors` + `⌘O`,
-   * `Operators` + `⇧⌘O`), `⌘O`/`⇧⌘O` toggle into `/board/conductors` and
-   * `/board/operators` and return to the prior tab on a second press, and the
-   * Shortcuts tab renders the 4-row key map including the number row and ANSI
-   * punctuation cells.
+   * Proves: the sidebar toggle button exposes its shortcut via tooltip
+   * (`Toggle sidebar` + `⌘S`), and the Shortcuts tab renders the 4-row key map
+   * including the number row and ANSI punctuation cells without retired
+   * `conductors`/`operators` entries.
    *
    * Steps:
    * 1. Spoof the mac platform; mock the backend; open `/default/1`.
    * 2. Hover the top-bar `Toggle navigation` button and assert the tooltip
    *    shows `Toggle sidebar` and `⌘S`.
-   * 3. Hover the `Conductors` pill in `FleetStrip` and assert the tooltip
-   *    shows `Conductors` and `⌘O`.
-   * 4. Press Meta+O to enter `/board/conductors`, then Shift+Meta+O to switch
-   *    to `/board/operators`, then Shift+Meta+O again to return to
-   *    `/default/1`.
-   * 5. Open Settings → Shortcuts (`Meta+Slash`) and assert the 4-row key map
-   *    renders `split h` on `\`, `sidebar` on `S`, `conductors` on `O`,
-   *    `split tab` on `D`, `fork` on `B`, `fix name` on `E`, and switches to
-   *    `⇧ ⌘` to verify `split v` on `\`, `operators` on `O`, `fork wt` on `B`,
-   *    `rename` on `E`, and individual number-row cells `3`, `4`, `5`
-   *    (`screenshot`).
+   * 3. Open Settings → Shortcuts (`Meta+Slash`) and assert the 4-row key map
+   *    renders `split h` on `\`, `sidebar` on `S`, `split tab` on `D`, `fix name` on `E`,
+   *    omits retired `conductors`/`operators`/`fork`, and switches to `⇧ ⌘` to
+   *    verify `split v` on `\`, `rename` on `E`, and number-row cells `screenshot`.
    */
-  test("sidebar and FleetStrip tooltips, ⌘O/⇧⌘O role-board toggle, and 4-row key map", async ({ page }) => {
+  test("sidebar tooltip and 4-row key map reflect retired role-board shortcuts", async ({ page }) => {
     await spoofMacPlatform(page);
     await mockBackend(page);
     await gotoWindowOne(page);
@@ -1230,35 +1257,18 @@ test.describe("reopen closed tab chord", () => {
     await expect(toggleTip).toContainText("Toggle sidebar");
     await expect(toggleTip).toContainText("⌘S");
 
-    await page.getByTestId("fleet-strip").getByRole("button", { name: /Conductors/ }).hover();
-    await expect(toggleTip).toContainText("Conductors");
-    await expect(toggleTip).toContainText("⌘O");
-
-    await page.keyboard.press("Meta+KeyO");
-    await expect(page).toHaveURL(/\/board\/conductors$/);
-    await expect(page.getByRole("group", { name: "Board Conductors" })).toBeVisible();
-    await expect(page.getByRole("main")).toBeVisible();
-
-    await page.keyboard.press("Shift+Meta+KeyO");
-    await expect(page).toHaveURL(/\/board\/operators$/);
-    await expect(page.getByRole("group", { name: "Board Operators" })).toBeVisible();
-    await expect(page.getByRole("main")).toBeVisible();
-
-    await page.keyboard.press("Shift+Meta+KeyO");
-    await expect(page).toHaveURL(new RegExp(`/${SERVER}/1(?:$|[/?#])`));
-
     await page.keyboard.press("Meta+Slash");
     const panel = page.getByTestId("settings-shortcuts-panel");
     await expect(panel).toBeVisible();
     await expect(panel.locator('[title="split h"]')).toContainText("\\");
     await expect(panel.locator('[title="sidebar"]')).toContainText("S");
-    await expect(panel.locator('[title="conductors"]')).toContainText("O");
+    await expect(panel.locator('[title="conductors"]')).toHaveCount(0);
     await expect(panel.locator('[title="split tab"]')).toContainText("D");
     await expect(panel.locator('[title="fork"]')).toHaveCount(0);
     await expect(panel.locator('[title="fix name"]')).toContainText("E");
     await panel.getByRole("group", { name: "Keyboard map modifier" }).getByText("⇧ ⌘").click();
     await expect(panel.locator('[title="split v"]')).toContainText("\\");
-    await expect(panel.locator('[title="operators"]')).toContainText("O");
+    await expect(panel.locator('[title="operators"]')).toHaveCount(0);
     await expect(panel.locator('[title="fork wt"]')).toHaveCount(0);
     await expect(panel.locator('[title="rename"]')).toContainText("E");
     await expect(panel.locator('[title="screenshot"]')).toHaveCount(3);
@@ -1312,21 +1322,10 @@ test.describe("reopen closed tab chord", () => {
             agentPaneAvailable: true,
             conversationAvailable: true,
           },
-          {
-            windowId: "@9",
-            index: 2,
-            name: "operator",
-            worktreePath: "/tmp/op",
-            activity: "idle",
-            isActiveWindow: false,
-            activityTimestamp: 0,
-            agentState: "idle",
-            role: "operator",
-          },
         ],
       },
     ]);
-    await mockBackend(page, forkPayload);
+    await mockBackend(page, forkPayload, true);
     const opUrls: string[] = [];
     await page.route("**/api/windows/*/operator-request*", (route) => {
       opUrls.push(route.request().url());
@@ -1396,21 +1395,10 @@ test.describe("docked compose strip shortcut carve-out", () => {
             agentPaneAvailable: true,
             conversationAvailable: true,
           },
-          {
-            windowId: "@9",
-            index: 1,
-            name: "operator",
-            worktreePath: "/tmp/op",
-            activity: "idle",
-            isActiveWindow: false,
-            activityTimestamp: 0,
-            agentState: "idle",
-            role: "operator",
-          },
         ],
       },
     ]);
-    await mockBackend(page, payload);
+    await mockBackend(page, payload, true);
 
     const operatorRequests: { url: string; template?: string }[] = [];
     await page.route("**/api/windows/*/operator-request*", async (route) => {
@@ -1492,21 +1480,10 @@ test.describe("docked compose strip shortcut carve-out", () => {
             agentPaneAvailable: true,
             conversationAvailable: true,
           },
-          {
-            windowId: "@9",
-            index: 1,
-            name: "operator",
-            worktreePath: "/tmp/op",
-            activity: "idle",
-            isActiveWindow: false,
-            activityTimestamp: 0,
-            agentState: "idle",
-            role: "operator",
-          },
         ],
       },
     ]);
-    await mockBackend(page, payload);
+    await mockBackend(page, payload, true);
 
     const operatorRequests: { url: string; template?: string }[] = [];
     await page.route("**/api/windows/*/operator-request*", async (route) => {

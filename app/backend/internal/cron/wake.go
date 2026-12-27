@@ -153,6 +153,11 @@ func fingerprintExcluding(states map[string]string, pane string) string {
 	return Fingerprint(view)
 }
 
+// FingerprintExcludingSet renders states without any pane in exclude.
+func FingerprintExcludingSet(states map[string]string, exclude map[string]bool) string {
+	return fingerprintExcludingSet(states, exclude)
+}
+
 // fingerprintExcludingSet renders states without any pane in exclude — the
 // loop entry's view, which drops every run-window pane. The shared map is
 // never mutated.
@@ -196,6 +201,12 @@ func classifyDiff(prevFP, curFP string) bool {
 		}
 	}
 	return false
+}
+
+// WakeEdge applies the delta-vs-cursor rule for one wake_on entry.
+func WakeEdge(debounce time.Duration, fp string, obs WakeObservation, hasObs bool,
+	lastDelivery time.Time, hasDelivery bool, now time.Time) (edge bool, next WakeObservation, diag string) {
+	return wakeEdge(debounce, fp, obs, hasObs, lastDelivery, hasDelivery, now)
 }
 
 // wakeEdge applies the delta-vs-cursor rule for one wake_on entry.

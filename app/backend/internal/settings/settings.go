@@ -45,9 +45,6 @@ import (
 // Settings holds user preferences persisted at ~/.config/hexokit/config.yaml
 // (a legacy ~/.rk/settings.yaml is fallback-read and migrated on first save).
 type Settings struct {
-	Theme      string
-	ThemeDark  string
-	ThemeLight string
 	// InstanceColor is the per-instance accent color ("host color") — one of
 	// the fixed, theme-independent palette cells written as "{hue}-{step}"
 	// (e.g. "blue-2", configs/host-colors.json), or a legacy alias kept
@@ -114,11 +111,6 @@ type Settings struct {
 	// default; read by the ticker at every iteration, so a flip takes effect
 	// without a daemon restart.
 	CronTicker bool
-	// EasterEggs shows the screen-break Easter eggs' AUTOMATIC occasions (the
-	// fist when the viewed tab's PR merges, the eye when an update chip lights).
-	// On by default. Read by the frontend on page load and applied live in the
-	// browser that flips it; the palette's explicit Easter egg entries ignore it.
-	EasterEggs bool
 	// TelemetryEnabled is HexoKit's own switch for usage pings and defaults to
 	// true. The machine-wide shll opt-out is separate and also stops them.
 	// The sender reads it live.
@@ -176,10 +168,23 @@ type Settings struct {
 	// Empty (the default) turns the feature off. Entries are validated on
 	// parse and apply and duplicates collapse, first order kept.
 	OperatorPRHooks []string
+	// OperatorMaxConcurrentRuns bounds how many headless operator triage runs
+	// can execute concurrently across all workspaces on this host (1..16,
+	// default 3).
+	OperatorMaxConcurrentRuns int
 	// LogLevel is the daemon log verbosity: "info" or "debug". Read at serve
 	// startup (the LOG_LEVEL env escape wins when set), so a change applies on
 	// the next daemon restart.
 	LogLevel string
+}
+
+// EffectiveOperatorMaxConcurrentRuns returns the configured host triage
+// concurrency cap, clamping invalid/zero values to DefaultOperatorMaxConcurrentRuns.
+func (s Settings) EffectiveOperatorMaxConcurrentRuns() int {
+	if s.OperatorMaxConcurrentRuns >= MinOperatorMaxConcurrentRuns && s.OperatorMaxConcurrentRuns <= MaxOperatorMaxConcurrentRuns {
+		return s.OperatorMaxConcurrentRuns
+	}
+	return DefaultOperatorMaxConcurrentRuns
 }
 
 // TailscaleConfig projects the tailscale.* settings into the leaf tailnet
@@ -196,18 +201,15 @@ func (s Settings) TailscaleConfig() tailnet.Config {
 // Default returns the default settings.
 func Default() Settings {
 	return Settings{
-		Theme:            "system",
-		ThemeDark:        "default-dark",
-		ThemeLight:       "default-light",
 		CronTicker:       true,
 		PRNudge:          true,
-		EasterEggs:       true,
 		TelemetryEnabled: true,
 		WhatsNew:         true,
 		GUIGeometry:      gui.GeometryDefault,
 		LogLevel:         "info",
 
-		OperatorMergeMode: DefaultOperatorMergeMode,
+		OperatorMergeMode:         DefaultOperatorMergeMode,
+		OperatorMaxConcurrentRuns: DefaultOperatorMaxConcurrentRuns,
 	}
 }
 
@@ -223,6 +225,13 @@ const DaemonAutorestoreKey = "daemon.autorestore"
 // DefaultOperatorMergeMode is the merge mode a queue gets when neither a flag
 // nor the setting names one.
 const DefaultOperatorMergeMode = "cherry-pick-ladder"
+
+// Host-level operator triage concurrency bounds.
+const (
+	DefaultOperatorMaxConcurrentRuns = 3
+	MinOperatorMaxConcurrentRuns     = 1
+	MaxOperatorMaxConcurrentRuns     = 16
+)
 
 // OperatorMergeModes is the closed set of operator.merge_mode values. It
 // mirrors operator.MergeModes (settings cannot import operator: tmux imports
@@ -441,50 +450,10 @@ type registryEntry struct {
 }
 
 // registry is the single source of truth for every settings key. Slice order
-// IS serialization order: scalar keys first (theme … log_level), then the
-// nested sections. Descriptions/defaults/flags are data for the settings API
-// and pane that later phases build on this table.
+// IS serialization order: scalar keys first (instance_color … log_level), then
+// the nested sections. Descriptions/defaults/flags are data for the settings
+// API and pane that later phases build on this table.
 var registry = []registryEntry{
-	{
-		key: "theme", kind: "enum", def: "system",
-		desc:     "UI color mode — system, dark, light, or a named theme.",
-		category: "appearance", ui: true, live: true,
-		options: []string{"system", "dark", "light"},
-		parse: func(s *Settings, value string) {
-			if value != "" {
-				s.Theme = value
-			}
-		},
-		serialize: func(s *Settings) string { return "theme: " + s.Theme + "\n" },
-		read:      func(s *Settings) any { v := s.Theme; return &v },
-		apply:     nonEmptyString(func(s *Settings) *string { return &s.Theme }, "system"),
-	},
-	{
-		key: "theme_dark", kind: "string", def: "default-dark",
-		desc:     "Theme applied when the UI is in dark mode.",
-		category: "appearance", ui: true, live: true,
-		parse: func(s *Settings, value string) {
-			if value != "" {
-				s.ThemeDark = value
-			}
-		},
-		serialize: func(s *Settings) string { return "theme_dark: " + s.ThemeDark + "\n" },
-		read:      func(s *Settings) any { v := s.ThemeDark; return &v },
-		apply:     nonEmptyString(func(s *Settings) *string { return &s.ThemeDark }, "default-dark"),
-	},
-	{
-		key: "theme_light", kind: "string", def: "default-light",
-		desc:     "Theme applied when the UI is in light mode.",
-		category: "appearance", ui: true, live: true,
-		parse: func(s *Settings, value string) {
-			if value != "" {
-				s.ThemeLight = value
-			}
-		},
-		serialize: func(s *Settings) string { return "theme_light: " + s.ThemeLight + "\n" },
-		read:      func(s *Settings) any { v := s.ThemeLight; return &v },
-		apply:     nonEmptyString(func(s *Settings) *string { return &s.ThemeLight }, "default-light"),
-	},
 	{
 		key: "instance_color", kind: "color", def: "",
 		desc:     "Fixed host color cell (for example \"blue-2\") or a legacy family/index alias.",
@@ -634,26 +603,6 @@ var registry = []registryEntry{
 		},
 		read:  func(s *Settings) any { return s.CronTicker },
 		apply: boolValue(func(s *Settings) *bool { return &s.CronTicker }, true),
-	},
-	{
-		key: "easter_eggs", kind: "bool", def: "true",
-		desc:     "Shows the screen-break Easter eggs: the fist when the viewed tab's PR merges, the eye when an update is available. Off hides the automatic ones; the palette's Easter egg entries still work.",
-		category: "behavior", ui: true, live: true,
-		// Tolerant read: any strconv.ParseBool value; anything else keeps the
-		// default (on) — the safe direction for a cosmetic default-on feature.
-		parse: func(s *Settings, value string) {
-			if b, err := strconv.ParseBool(strings.Trim(value, "\"")); err == nil {
-				s.EasterEggs = b
-			}
-		},
-		serialize: func(s *Settings) string {
-			if !s.EasterEggs {
-				return "easter_eggs: false\n"
-			}
-			return ""
-		},
-		read:  func(s *Settings) any { return s.EasterEggs },
-		apply: boolValue(func(s *Settings) *bool { return &s.EasterEggs }, true),
 	},
 	{
 		key: TelemetryEnabledKey, kind: "bool", def: "true",
@@ -849,6 +798,40 @@ var registry = []registryEntry{
 		serialize: quotedScalarOmittingDefault("operator.merge_mode", DefaultOperatorMergeMode, func(s *Settings) *string { return &s.OperatorMergeMode }),
 		read:      func(s *Settings) any { v := s.OperatorMergeMode; return &v },
 		apply:     validatedScalar(func(s *Settings) *string { return &s.OperatorMergeMode }, validateOperatorMergeMode, DefaultOperatorMergeMode),
+	},
+	{
+		key: "operator.max_concurrent_runs", kind: "int", def: strconv.Itoa(DefaultOperatorMaxConcurrentRuns),
+		desc:     "Maximum concurrent headless operator triage runs across all workspaces on this host (1-16).",
+		category: "behavior", ui: false, live: true,
+		parse: func(s *Settings, value string) {
+			if n, err := strconv.Atoi(strings.TrimSpace(strings.Trim(value, "\""))); err == nil && n >= MinOperatorMaxConcurrentRuns && n <= MaxOperatorMaxConcurrentRuns {
+				s.OperatorMaxConcurrentRuns = n
+			}
+		},
+		serialize: func(s *Settings) string {
+			if s.OperatorMaxConcurrentRuns != 0 && s.OperatorMaxConcurrentRuns != DefaultOperatorMaxConcurrentRuns {
+				return "operator.max_concurrent_runs: " + strconv.Itoa(s.OperatorMaxConcurrentRuns) + "\n"
+			}
+			return ""
+		},
+		read: func(s *Settings) any {
+			return s.EffectiveOperatorMaxConcurrentRuns()
+		},
+		apply: func(s *Settings, raw json.RawMessage) error {
+			if jsonNull(raw) {
+				s.OperatorMaxConcurrentRuns = DefaultOperatorMaxConcurrentRuns
+				return nil
+			}
+			var n int
+			if err := json.Unmarshal(raw, &n); err != nil {
+				return fmt.Errorf("operator.max_concurrent_runs must be an integer %d-%d or null: %w", MinOperatorMaxConcurrentRuns, MaxOperatorMaxConcurrentRuns, err)
+			}
+			if n < MinOperatorMaxConcurrentRuns || n > MaxOperatorMaxConcurrentRuns {
+				return fmt.Errorf("operator.max_concurrent_runs must be an integer %d-%d, got %d", MinOperatorMaxConcurrentRuns, MaxOperatorMaxConcurrentRuns, n)
+			}
+			s.OperatorMaxConcurrentRuns = n
+			return nil
+		},
 	},
 	{
 		key: "tmux_conf", kind: "path", def: "",
@@ -1267,32 +1250,8 @@ func plainScalar(target func(*Settings) *string) func(*Settings, json.RawMessage
 	return validatedScalar(target, func(string) string { return "" }, "")
 }
 
-// nonEmptyString builds the apply hook for a string scalar that must carry a
-// non-empty value (theme, theme_dark, theme_light): trimmed; null unsets to
-// the registry default; a trimmed-to-empty non-null value is rejected —
-// unlike the unsettable scalars there is no meaningful "unset" state, since
-// the file format omits these keys only at their defaults.
-func nonEmptyString(target func(*Settings) *string, def string) func(*Settings, json.RawMessage) error {
-	return func(s *Settings, raw json.RawMessage) error {
-		if jsonNull(raw) {
-			*target(s) = def
-			return nil
-		}
-		var v string
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return fmt.Errorf("value must be a string or null: %w", err)
-		}
-		v = strings.TrimSpace(v)
-		if v == "" {
-			return fmt.Errorf("value must be a non-empty string")
-		}
-		*target(s) = v
-		return nil
-	}
-}
-
 // boolValue builds the apply hook for a bool scalar (auto_name, cron_ticker,
-// easter_eggs): a JSON bool sets; null unsets to the key's registry default.
+// etc.): a JSON bool sets; null unsets to the key's registry default.
 func boolValue(target func(*Settings) *bool, def bool) func(*Settings, json.RawMessage) error {
 	return func(s *Settings, raw json.RawMessage) error {
 		if jsonNull(raw) {

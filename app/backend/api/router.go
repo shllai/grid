@@ -367,10 +367,24 @@ type Server struct {
 	// transcript paths). Nil (the test router) joins nothing.
 	cronRunsDirFn func(ctx context.Context, server string) (string, error)
 
-	// cronDirFn resolves the cron state dir POST /api/operator/wake writes its
-	// trigger marker under. Nil selects cron.DefaultDir; tests point it at a
-	// temp dir.
+	// plans holds the /api/plans dependencies (see api/plans.go).
+	plans planDeps
+
+	// cronDirFn resolves the cron state dir for legacy cron routes. Nil selects
+	// cron.DefaultDir; tests point it at a temp dir.
 	cronDirFn func() (string, error)
+
+	// hostWakePathFn resolves operator/host.wake for POST /api/operator/wake
+	// and plan wakes. Nil selects operator.HostWakePath.
+	hostWakePathFn func() (string, error)
+
+	// hostLoopLogPathFn resolves operator/loop.log for GET /api/operator/activity.
+	// Nil selects operatorloop.HostLogPath.
+	hostLoopLogPathFn func() (string, error)
+
+	// hostWakeNotify, when wired by `xk serve`, signals the HostLoop
+	// goroutine immediately after an HTTP wake write lands on disk.
+	hostWakeNotify func()
 
 	// listRunWindowsFn lists a server's live operator run windows for GET
 	// /api/operator/activity's in-flight run. Nil falls back to
@@ -382,9 +396,9 @@ type Server struct {
 	// (a live tmux socket-path query); tests inject a fixed state.
 	operatorStateFn func(ctx context.Context, server string) (cron.OperatorState, bool)
 
-	// operatorStatePathFn resolves rk's operator state file for POST
-	// /api/operator/notes. Nil falls back to operator.StatePathForServer (a
-	// live tmux socket-path query); tests point it at a temp file.
+	// operatorStatePathFn resolves rk's host operator state file for POST
+	// /api/operator/notes and workspace GC on server kill. Nil falls back to
+	// operator.HostStatePath; tests point it at a temp file.
 	operatorStatePathFn func(ctx context.Context, server string) (string, error)
 
 	// The gui*Fn group is the injectable seam layer behind GET /api/gui/{id},
@@ -528,53 +542,55 @@ func (s *Server) SetChatStatsObserver(obs ChatStatsObserver) {
 // worker, revalidates the queued request, renders current facts, and enters the
 // shared prompt-level delivery core.
 func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
-	return func(ctx context.Context, server string, request queuedOperatorRequest) error {
+	return func(ctx context.Context, operatorServer string, request queuedOperatorRequest) error {
 		tmpl, ok := operatorTemplates[request.template]
 		if !ok {
 			return fmt.Errorf("operator template %q is no longer registered", request.template)
 		}
-		if msg, ok := validateOperatorMode(tmpl, request.template, request.mode); !ok {
-			return errors.New(msg)
+		subjectServer := request.subjectServer
+		if subjectServer == "" {
+			subjectServer = operatorServer
 		}
-		if tmpl.checkText != nil {
-			text, reject := tmpl.checkText(request.text)
-			if reject != nil {
-				return reject
-			}
-			request.text = text
-		}
-		snapshot, err := s.sessions.FetchSessions(ctx, server)
+		opSnapshot, err := s.sessions.FetchSessions(ctx, operatorServer)
 		if err != nil {
 			return fmt.Errorf("%w: %v", errOperatorQueueFetch, err)
 		}
-		operator := findOperatorWindow(snapshot)
+		operator := findOperatorWindow(opSnapshot)
 		if operator == nil {
 			return &operatorReject{http.StatusNotFound, "no operator on this server"}
+		}
+		subjectSnapshot := opSnapshot
+		if subjectServer != operatorServer {
+			subjectSnapshot, err = s.sessions.FetchSessions(ctx, subjectServer)
+			if err != nil {
+				return fmt.Errorf("%w: %v", errOperatorQueueFetch, err)
+			}
 		}
 		if request.windowID != "" {
 			if tmpl.serverScoped {
 				return fmt.Errorf("operator template %q is not window-scoped", request.template)
 			}
-			subject := findOperatorSubject(snapshot, request.windowID)
+			subject := findOperatorSubject(subjectSnapshot, request.windowID)
 			if subject == nil {
 				return &operatorReject{http.StatusNotFound, "window not found"}
 			}
-			if subject.Role == "operator" || subject == operator {
+			if subject.Role == validate.RoleOperator || subject == operator {
 				return errors.New("operator window cannot be its own request subject")
 			}
-			return s.deliverOperatorRequest(ctx, server, subject, operator, tmpl, request.text)
+			return s.deliverOperatorRequest(ctx, subjectServer, operatorServer, subject, operator, tmpl, request.text)
 		}
 		if !tmpl.serverScoped {
 			return fmt.Errorf("operator template %q is not server-scoped", request.template)
 		}
-		facts := s.buildServerOperatorFacts(ctx, snapshot, request.text)
-		facts.Mode = request.mode
+		facts := s.buildServerOperatorFacts(ctx, subjectSnapshot, request.text)
+		facts.Server = subjectServer
+		facts.OperatorServer = operatorServer
 		if request.session != "" {
 			if !tmpl.acceptsSession {
 				return fmt.Errorf("operator template %q does not accept a session scope", request.template)
 			}
 			var known bool
-			facts, known = filterServerOperatorFacts(snapshot, facts, request.session)
+			facts, known = filterServerOperatorFacts(subjectSnapshot, facts, request.session)
 			if !known {
 				return fmt.Errorf("no session %s on this server", request.session)
 			}
@@ -582,18 +598,42 @@ func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
 		if tmpl.requiresWaiting && !hasWaitingOperatorFacts(facts) {
 			return errors.New("nothing is waiting on this server")
 		}
-		return s.deliverOperatorPrompt(ctx, server, operator, tmpl.renderServer(facts), tmpl.chatDelivery)
+		return s.deliverOperatorPrompt(ctx, operatorServer, operator, tmpl.renderServer(facts), tmpl.chatDelivery)
 	}
 }
 
 // autoNameDeliver builds the auto-name delivery closure: the shared
 // operator-request delivery core (fact derivation, busy gate, pane resolution,
 // injection — the same path the HTTP endpoint takes), always with the
-// fix-tab-name template. The single builder keeps initSSEHub's startup apply
-// and the settings POST's live re-apply on identical wiring.
-func (s *Server) autoNameDeliver() func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-	return func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		return s.deliverOperatorRequest(ctx, server, subject, operator, operatorTemplates["fix-tab-name"], "")
+// fix-tab-name template. Resolves the Host Operator on rk-daemon first,
+// falling back only to a verified local RoleOperator on subjectServer (never
+// reusing rk-daemon's WindowInfo against subjectServer).
+func (s *Server) autoNameDeliver() func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
+	return func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
+		resolvedServer := operatorServer
+		resolvedOp := operator
+		if subjectServer != daemon.ServerSocket {
+			if hostSess, err := s.sessions.FetchSessions(ctx, daemon.ServerSocket); err == nil {
+				if hostOp := findOperatorWindow(hostSess); hostOp != nil {
+					return s.deliverOperatorRequest(ctx, subjectServer, daemon.ServerSocket, subject, hostOp, operatorTemplates["fix-tab-name"], "")
+				}
+			}
+			// Host Operator on rk-daemon is absent or unreachable. Never reuse
+			// rk-daemon's WindowInfo against subjectServer; verify a local
+			// RoleOperator on subjectServer before falling back.
+			if resolvedServer == daemon.ServerSocket {
+				subjSess, err := s.sessions.FetchSessions(ctx, subjectServer)
+				if err != nil {
+					return &operatorReject{http.StatusNotFound, "no operator on this server"}
+				}
+				resolvedOp = findOperatorWindow(subjSess)
+				resolvedServer = subjectServer
+			}
+		}
+		if resolvedOp == nil {
+			return &operatorReject{http.StatusNotFound, "no operator on this server"}
+		}
+		return s.deliverOperatorRequest(ctx, subjectServer, resolvedServer, subject, resolvedOp, operatorTemplates["fix-tab-name"], "")
 	}
 }
 
@@ -1101,19 +1141,30 @@ func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Con
 			pc.Snapshot(),
 		)
 	})
-	det.SetOnChange(func(ctx context.Context, changed []prstatus.DetectedChange) {
+	watch := newPlanWatcher(s)
+	det.SetOnChange(s.onPRChange(watch))
+	s.initSSEHub()
+	go s.sseHub.poll(ctx)
+	det.Start(ctx)
+	go watch.run(ctx)
+	return s.buildRouter(), s
+}
+
+// onPRChange is the PR detector's handler: it re-derives the changed PRs, wakes
+// the hub, then has the plan watcher announce the plans affected.
+func (s *Server) onPRChange(watch *planWatcher) func(context.Context, []prstatus.DetectedChange) {
+	return func(ctx context.Context, changed []prstatus.DetectedChange) {
 		urls := make([]string, 0, len(changed))
 		for _, ch := range changed {
 			urls = append(urls, ch.URL)
 		}
-		pc.RefreshNow(ctx)
+		if s.refreshCollectorFn != nil {
+			s.refreshCollectorFn(ctx)
+		}
 		prstatus.DefaultBranchRefresher.RefreshURLs(ctx, urls)
 		s.wakeAllSSE()
-	})
-	s.initSSEHub()
-	go s.sseHub.poll(ctx)
-	det.Start(ctx)
-	return s.buildRouter(), s
+		watch.pass(ctx)
+	}
 }
 
 // NewTestRouter creates a chi router with injectable dependencies for testing.
@@ -1235,6 +1286,31 @@ func (s *Server) NotifyHostsChanged() {
 		return
 	}
 	h.notifyHostsChanged()
+}
+
+// hasStateClients reports whether any /ws/state connection is open.
+func (s *Server) hasStateClients() bool {
+	h := s.sseHubRef.Load()
+	return h != nil && h.stateClientCount() > 0
+}
+
+// NotifyPlansChanged broadcasts `event: plans` for the named project slugs to
+// all connected /ws/state clients. Safe to call before the hub exists.
+func (s *Server) NotifyPlansChanged(slugs ...string) {
+	if h := s.sseHubRef.Load(); h != nil && len(slugs) > 0 {
+		h.notifyPlansChanged(slugs)
+	}
+}
+
+// SetHostWakeNotify wires the HostLoop's immediate-wake callback onto Server.
+func (s *Server) SetHostWakeNotify(fn func()) {
+	s.hostWakeNotify = fn
+}
+
+func (s *Server) notifyHostWake() {
+	if s.hostWakeNotify != nil {
+		s.hostWakeNotify()
+	}
 }
 
 // SetTailscaleStatus updates the SSE hub's host-global `event: tailscale` slot
@@ -1385,6 +1461,16 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/tmux/reload-config", s.handleTmuxReloadConfig)
 	r.Post("/api/tmux/init-conf", s.handleTmuxInitConf)
 	r.Post("/api/status/refresh", s.handleStatusRefresh)
+	r.Get("/api/plans", s.handlePlanList)
+	r.Get("/api/plans/{id}", s.handlePlanGet)
+	r.Get("/api/plans/{id}/artifacts/*", s.handlePlanArtifact)
+	r.Post("/api/plans/{id}/bind", s.handlePlanBind)
+	r.Post("/api/plans/{id}/refresh", s.handlePlanRefresh)
+	r.Post("/api/plans/{id}/policy", s.handlePlanPolicy)
+	r.Post("/api/plans/{id}/issues/{key}/answer", s.handlePlanAnswer)
+	r.Post("/api/plans/{id}/issues/{key}/reject", s.handlePlanReject)
+	r.Post("/api/plans/{id}/issues/{key}/state", s.handlePlanState)
+	r.Post("/api/plans/{id}/issues/{key}/chart", s.handlePlanChart)
 	r.Post("/api/update", s.handleUpdate)
 	r.Post("/api/updates/check", s.handleUpdatesCheck)
 	r.Post("/api/announcements/{id}/shown", s.handleAnnouncementShown)

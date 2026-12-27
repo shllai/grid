@@ -71,28 +71,6 @@ export function HeadsetIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** Conductor identity glyph for the sidebar FleetStrip — a 4-point command
- *  star silhouette in the file's fixed stroke-SVG idiom (`currentColor`
- *  stroke, `strokeWidth={2}`, 24-unit viewBox, 13px default size). */
-export function ConductorIcon({ size = 13 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      data-testid="conductor-icon"
-    >
-      <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z" />
-    </svg>
-  );
-}
-
 /** Small gear icon for the settings trigger (the top-bar right-cluster chip
  *  since 260812-d1at, the sidebar footer before) — a lucide
  *  `settings` silhouette (cog outline + hub dot). Line-art matching the
@@ -352,6 +330,27 @@ export function prGlyphIcon(win: WindowInfo) {
   if (win.prState === "closed") return <GitPullRequestClosedIcon />;
   if (win.prState === "open" && win.prIsDraft) return <GitPullRequestDraftIcon />;
   return <GitPullRequestIcon />;
+}
+
+/** Plans-section toggle glyph for the section rail — a stroked diamond with
+ *  a centered diamond core matching `◈`. Same fixed idiom as the sibling icons. */
+export function PlansSectionIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 2.5 21.5 12 12 21.5 2.5 12Z" />
+      <path d="M12 8.5 15.5 12 12 15.5 8.5 12Z" fill="currentColor" stroke="none" />
+    </svg>
+  );
 }
 
 /** Boards-section toggle glyph for the section rail — a lucide `layout-grid`

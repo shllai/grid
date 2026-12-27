@@ -13,8 +13,10 @@ const adoptFabFile = `clock_override:
   schedule: {kind: every, every: 10m}
 tracked:
   - id: a
-    kind: task
-    probe: {mode: none}
+    kind: shell
+    probe: {mode: shell, argv: [true], fields: [ok]}
+    check_every: 5m
+    done_when: 'ok == true'
     depends_on: []
     scope: {}
     last: {}
@@ -194,6 +196,11 @@ func TestOperatorAdoptUsageErrors(t *testing.T) {
 	wantExit(t, err, 2, "unknown flag")
 	_, _, err = adopt(t, "-L", "bad name")
 	wantExit(t, err, 2, "Server name")
+	_, _, err = adopt(t, "-L", "rk-daemon")
+	wantExit(t, err, 2, "rk-daemon")
+	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/rk-daemon,123,0" }
+	_, _, err = adopt(t)
+	wantExit(t, err, 2, "rk-daemon")
 }
 
 func TestOperatorAdoptUnparsableSourceIsOperational(t *testing.T) {

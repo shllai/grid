@@ -12,6 +12,7 @@ import (
 
 	"hexokit/internal/present"
 	"hexokit/internal/push"
+	"hexokit/internal/textclip"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 )
@@ -69,7 +70,7 @@ func (s *Server) handleOpenURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	target, err := present.ParseTargetWithOrigins(arg, "", []string{requestOrigin(r)})
+	target, err := present.ParseTargetWithOrigins(arg, "", s.webTargetOrigins(r))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -114,7 +115,7 @@ func (s *Server) handleOpenURL(w http.ResponseWriter, r *http.Request) {
 // not kept: present serves files by path and owns their query for its
 // cache-buster, which it re-parses on refresh and slot comparison.
 func restoreBrowserURLParts(webURL string, original *url.URL) string {
-	if original.Fragment != "" {
+	if original.Fragment != "" && !strings.Contains(webURL, "#") {
 		webURL += "#" + original.EscapedFragment()
 	}
 	return webURL
@@ -159,19 +160,11 @@ func (s *Server) deliverOpenURL(notice openURLNotice) {
 }
 
 func openURLPushBody(notice openURLNotice) string {
-	host := truncatePushField(notice.Host, openURLPushHostMax)
-	tab := truncatePushField(notice.TabName, openURLPushTabMax)
+	host := textclip.Truncate(notice.Host, openURLPushHostMax)
+	tab := textclip.Truncate(notice.TabName, openURLPushTabMax)
 	if notice.FullURL == "" {
 		return fmt.Sprintf("Agent opened %s in %s", host, tab)
 	}
-	link := truncatePushField(notice.FullURL, openURLPushLinkMax)
+	link := textclip.Truncate(notice.FullURL, openURLPushLinkMax)
 	return fmt.Sprintf("Web strip is full in %s. Agent link from %s: %s", tab, host, link)
-}
-
-func truncatePushField(value string, limit int) string {
-	const ellipsis = "…"
-	if len(value) <= limit {
-		return value
-	}
-	return strings.ToValidUTF8(value[:limit-len(ellipsis)], "") + ellipsis
 }
