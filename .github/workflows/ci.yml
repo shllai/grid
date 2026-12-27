@@ -58,6 +58,19 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
 
+      - name: Cache pinned hexomux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/hexokit/hexomux
+          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+
+      - name: Install pinned hexomux
+        timeout-minutes: 5
+        run: |
+          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/hexomuxd" --version
+
       # The whole backend suite runs once, under the race detector — there is no
       # separate plain run.
       - name: Run backend tests under -race
@@ -148,6 +161,19 @@ jobs:
           bin_dir="$(scripts/ensure-pinned-tmux.sh)"
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
+
+      - name: Cache pinned hexomux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/hexokit/hexomux
+          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+
+      - name: Install pinned hexomux
+        timeout-minutes: 5
+        run: |
+          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/hexomuxd" --version
 
       # golangci-lint at the version pinned in scripts/lint.sh; config lives in
       # app/backend/.golangci.yml.
@@ -295,6 +321,19 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
 
+      - name: Cache pinned hexomux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/hexokit/hexomux
+          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+
+      - name: Install pinned hexomux
+        timeout-minutes: 5
+        run: |
+          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/hexomuxd" --version
+
       # Cache the Playwright chromium download. `playwright install chromium`
       # skips the download when the browser is already present; ubuntu-24.04
       # already ships every shared library Chromium links against, so skipping
@@ -387,6 +426,19 @@ jobs:
           bin_dir="$(scripts/ensure-pinned-tmux.sh)"
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
+
+      - name: Cache pinned hexomux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/hexokit/hexomux
+          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+
+      - name: Install pinned hexomux
+        timeout-minutes: 5
+        run: |
+          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/hexomuxd" --version
 
       - name: Set up desktop e2e (frontend + desktop deps, .env.local)
         run: |

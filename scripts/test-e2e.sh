@@ -30,6 +30,11 @@ if [[ "${RK_TEST_STOCK_TMUX:-}" != "1" ]]; then
   export PATH
 fi
 
+if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-hexomux.sh" ]]; then
+  PATH="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh"):$PATH"
+  export PATH
+fi
+
 # Rig count. 1 (the default) is the single-rig lane: one tmux server + one
 # `just dev` shared by a serial Playwright run — what developers run locally.
 # RK_E2E_WORKERS=N (N>1) is the multi-rig lane: N complete rigs on this box

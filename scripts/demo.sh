@@ -312,6 +312,11 @@ configure_cli_rig() {
     pinned_tmux_dir="$("$SCRIPT_DIR/ensure-pinned-tmux.sh")" || return 1
     export PATH="$pinned_tmux_dir:$PATH"
   fi
+  if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-hexomux.sh" ]]; then
+    local pinned_hexomux_dir
+    pinned_hexomux_dir="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh")" || return 1
+    export PATH="$pinned_hexomux_dir:$PATH"
+  fi
   cli_tmux="$(type -P tmux)" && cli_git="$(type -P git)" || {
     echo "ERROR: CLI demos require tmux and git" >&2
     return 1

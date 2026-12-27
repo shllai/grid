@@ -43,7 +43,13 @@ if [[ -z "${E2E_HARNESS:-}" && "$RK_PORT" == "$E2E_PORT" ]] && command -v flock 
 fi
 
 # Ensure cwd is repo root (supports invocation from any directory)
-cd "$(dirname "$0")/.." || exit 1
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
+
+if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-hexomux.sh" ]]; then
+  PATH="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh"):$PATH"
+  export PATH
+fi
 
 # Ensure tmux.conf exists for Go embed (canonical source: configs/tmux/default.conf)
 cp "$PWD/configs/tmux/default.conf" "$PWD/app/backend/build/tmux.conf"

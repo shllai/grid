@@ -17,5 +17,10 @@ if [[ "${RK_TEST_STOCK_TMUX:-}" != "1" ]]; then
   export PATH
 fi
 
+if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-hexomux.sh" ]]; then
+  PATH="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh"):$PATH"
+  export PATH
+fi
+
 cd "$SCRIPT_DIR/../app/frontend"
 exec env RK_PORT="$E2E_PORT" E2E_PORT="$E2E_PORT" E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" RK_CODE_SERVER_PORT="$E2E_CODE_SERVER_PORT" RK_E2E_PERF=1 pnpm exec playwright "$@"

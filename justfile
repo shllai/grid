@@ -19,6 +19,7 @@ _ensure-tmux-conf:
 # Copy default config files for local development
 setup: _ensure-tmux-conf
     scripts/ensure-pinned-tmux.sh >/dev/null
+    scripts/ensure-pinned-hexomux.sh >/dev/null
     cd app/frontend && pnpm install
     cd app/code-bridge && pnpm install
     [ -f .env.local ] || cp .env .env.local
