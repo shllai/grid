@@ -5,7 +5,7 @@ import { emitSessions, mockStateSocket } from "./_state-socket-mock";
 // TabLauncherOverlay W1 Worktree (`wt`) options pill & 4-tab searchable popover.
 //
 // Shared setup: runs against mocked `/ws/state`, `/ws/terminals`, `/api/servers`,
-// `/api/boards`, `/api/git/wt-targets`, `/api/riff`, and `/api/windows/*/fork`
+// `/api/git/wt-targets`, `/api/riff`, and `/api/windows/*/fork`
 // routes so no live tmux or `wt` process is required. `beforeEach` disables the
 // compose strip so keyboard shortcuts reach the launcher directly.
 
@@ -78,7 +78,6 @@ async function setupWtLauncherMocks(page: Page, inGit = true) {
   await page.route("**/api/servers", (route) =>
     route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
   );
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/git/wt-targets*", (route) =>
     route.fulfill({ json: inGit ? WT_TARGETS : { inGitRepo: false } }),
   );

@@ -12,7 +12,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 // Shared setup: fully mocked — no live tmux or host `hop.yaml` required.
 // `mockBackend(page, hopStatus)` intercepts `/api/servers` (GET and POST),
 // `/api/hop/repos` (supporting `?trees=1`), `/api/hop/scan`, `/api/hop/add`,
-// `/api/hop/clone`, `/api/hop/rm`, `/api/hop/clone-workspace`, `/api/boards`,
+// `/api/hop/clone`, `/api/hop/rm`, `/api/hop/clone-workspace`,
 // `/api/directories`, `/api/worktrees`, `/ws/terminals`, and `/ws/state`
 // (serving workspace `hexokit` at `/home/u/code/sahil87/hexokit.worktrees/sunny-merlin`).
 // `spoofMacShell(page)` sets `Navigator.prototype.platform = "MacIntel"` and
@@ -104,9 +104,6 @@ async function mockBackend(
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
-  );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
   await page.route("**/api/worktrees*", (route) =>
     route.fulfill({

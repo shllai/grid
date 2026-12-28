@@ -9,8 +9,8 @@ vi.mock("@tanstack/react-router", () => ({ useMatches: () => mockMatches }));
 vi.mock("@/contexts/top-bar-slot-context", () => ({ useTopBarNotFound: () => mockNotFound }));
 
 function Probe() {
-  const { mode, serverParam, boardName, planId } = useTopBarMode();
-  return <span data-testid="out">{JSON.stringify({ mode, serverParam, boardName, planId })}</span>;
+  const { mode, serverParam, planId } = useTopBarMode();
+  return <span data-testid="out">{JSON.stringify({ mode, serverParam, planId })}</span>;
 }
 
 function read(matches: Array<{ params: Record<string, string> }>, notFound = false) {
@@ -29,20 +29,24 @@ describe("useTopBarMode", () => {
     expect(read([{ params: {} }]).mode).toBe("host");
     expect(read([{ params: { server: "a" } }])).toMatchObject({ mode: "server", serverParam: "a" });
     expect(read([{ params: { server: "a" } }, { params: { server: "a", window: "@1" } }]).mode).toBe("terminal");
-    expect(read([{ params: { name: "b" } }])).toMatchObject({ mode: "board", boardName: "b" });
     expect(read([{ params: { id: "573761b6c268" } }])).toMatchObject({
       mode: "plan",
       planId: "573761b6c268",
     });
   });
 
-  it("forces host and withholds the board name and plan id while the not-found page renders (retained fuzzy params must not win)", () => {
-    const boardOut = read([{ params: { name: "x" } }], true);
-    expect(boardOut.mode).toBe("host");
-    expect(boardOut.boardName).toBeUndefined();
-
+  it("forces host and withholds route params while the not-found page renders (retained fuzzy params must not win)", () => {
     const planOut = read([{ params: { id: "573761b6c268" } }], true);
     expect(planOut.mode).toBe("host");
     expect(planOut.planId).toBeUndefined();
+
+    const boardOut = read([{ params: { server: "board" } }, { params: { server: "board", window: "x" } }], true);
+    expect(boardOut.mode).toBe("host");
+    expect(boardOut.serverParam).toBeUndefined();
+
+    // Even before NotFoundPage's effect sets notFound=true, reserved "board" never drives server/terminal mode.
+    const boardImmediateOut = read([{ params: { server: "board" } }, { params: { server: "board", window: "work" } }], false);
+    expect(boardImmediateOut.mode).toBe("host");
+    expect(boardImmediateOut.serverParam).toBeUndefined();
   });
 });

@@ -2,7 +2,7 @@
  * Fresh-install `home` workspace snappy first-open landing redirect (`/` →
  * `/home/0`).
  *
- * Shared setup: `/api/servers`, `/api/recovery`, `/api/boards`, `/api/windows/*\/select*`,
+ * Shared setup: `/api/servers`, `/api/recovery`, `/api/windows/*\/select*`,
  * `/ws/terminals`, and `/ws/state` (via `mockStateSocket`) are stubbed per test
  * because the throwaway e2e rig scopes `RK_SERVER_ALLOWLIST` to
  * `rk-test-e2e-<token>-*` and must never touch a real `home` tmux socket on the
@@ -70,7 +70,6 @@ async function stubFreshHomeHost(
   await page.route("**/api/windows/*/select*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
   );
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/recovery", (route) => route.fulfill({ json: { offers: recovery } }));
   await page.route("**/api/servers", (route) => route.fulfill({ json: servers }));
   await mockStateSocket(page, {

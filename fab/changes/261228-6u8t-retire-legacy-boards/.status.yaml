@@ -1,0 +1,59 @@
+id: 6u8t
+name: 261228-6u8t-retire-legacy-boards
+created: 2026-12-28T03:46:08Z
+created_by: sahil-noon
+change_type: refactor
+issues:
+    - SHL-109
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 12
+    acceptance_count: 19
+    acceptance_completed: 19
+confidence:
+    certain: 7
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 87.9
+        reversibility: 90.0
+        competence: 93.6
+        disambiguation: 88.6
+stage_metrics:
+    intake: {started_at: "2026-12-28T03:46:08Z", driver: fab-new, iterations: 1, completed_at: "2026-12-28T03:52:55Z", first_started_at: "2026-12-28T03:46:08Z", active_s: 137}
+    apply: {started_at: "2026-12-28T06:58:23Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-28T07:02:54Z", first_started_at: "2026-12-28T03:52:55Z", active_s: 8642}
+    review: {started_at: "2026-12-28T07:02:54Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-28T07:07:07Z", first_started_at: "2026-12-28T06:04:34Z", active_s: 3010}
+    hydrate: {started_at: "2026-12-28T07:07:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T07:51:06Z", first_started_at: "2026-12-28T07:07:07Z", active_s: 2639}
+    ship: {started_at: "2026-12-28T07:51:06Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T07:56:27Z", first_started_at: "2026-12-28T07:51:06Z", active_s: 321}
+prs:
+    - https://github.com/shllai/hexokit/pull/1560
+change_type_source: explicit
+base_branch: grid
+true_impact:
+    added: 1997
+    deleted: 18413
+    net: -16416
+    excluding:
+        added: 995
+        deleted: 17270
+        net: -16275
+    tests:
+        added: 471
+        deleted: 7431
+        net: -6960
+    computed_at: "2026-12-28T07:56:28Z"
+    computed_at_stage: ship
+summary: Retired legacy Boards (/board route, UI, API, CLI, MCP, board_order setting, _rk-pin-* plumbing, and docs) on grid
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-28T07:56:28Z

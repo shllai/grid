@@ -7,7 +7,7 @@ import { emitTailscale, mockStateSocket } from "./_state-socket-mock";
 // Shared setup:
 // - Stubs `GET /api/health` (`hostname: "loom1"`, `canonicalUrl: "https://hk-loom1.tail1234.ts.net"`),
 //   `GET /api/hosts` (peer host `loom2` at `https://hk-loom2.tail1234.ts.net`),
-//   `GET /api/servers` (`default`), `GET /api/boards` (`[]`), `POST /api/windows/*/select*`,
+//   `GET /api/servers` (`default`), `POST /api/windows/*/select*`,
 //   `/ws/terminals`, and `/ws/state` via `mockStateSocket` with session `dev` containing
 //   `@1` (`alpha-tab`, pane `%7`) and `@2` (`beta-tab`, pane `%8`).
 // - Grants `clipboard-read` and `clipboard-write` permissions per test so real
@@ -52,9 +52,6 @@ async function mockBackend(page: Page) {
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
-  );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
   await page.route("**/api/servers", (route) =>
     route.fulfill({

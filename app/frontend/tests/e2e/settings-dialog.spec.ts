@@ -10,15 +10,15 @@ import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "
  * Appearance / Shortcuts, one `role="tablist"`: a left rail ≥480px, a
  * horizontal strip under the title below; riding a stage-filling absolute
  * overlay), mounted once at AppLayout so it opens on every route
- * (server routes AND `/board/$name`, which renders no AppShell), triggered
+ * (server routes, Host Overview `/`, and fallback Not Found routes), triggered
  * from the command palette and the top-bar gear, with a visible
  * scope strip and per-row storage marks inside Settings, and
  * host-scoped edits persisting through `/api/settings`. These tests prove the
  * intake-level behaviors:
  *   1. palette-open on a server route — General by default (name/SSH/
  *      notifications), Appearance carrying theme/accent/font,
- *   2. palette-open on /board/$name (the AppLayout mount's whole point —
- *      the board route renders no AppShell),
+ *   2. palette-open on Host Overview `/` and Not Found routes (verifying the
+ *      AppLayout mount outside AppShell),
  *   3. top-bar gear open (the gear lives in the top-bar right cluster),
  *   4. a host-scoped edit (instance name) persists through the API.
  *   5. 375px: the horizontal tab strip fits, and the tall Shortcuts panel
@@ -36,10 +36,10 @@ import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "
  * against a `just dev` rig with no RK_CONFIG_DIR — there SETTINGS_PATH is
  * the REAL ~/.config/hexokit/config.yaml and the snapshot still protects
  * it; under the harness the same snapshot/restore is a harmless no-op on
- * the temp file — the board-list-reorder.spec.ts pattern. `beforeAll` also
+ * the temp file. `beforeAll` also
  * creates an `e2e-settings-<timestamp>` tmux session on `rk-test-e2e` with
- * one named window (`win-a`); `afterAll` kills it. A unique board name and
- * instance name are generated per run so reruns
+ * one named window (`win-a`); `afterAll` kills it. A unique
+ * instance name is generated per run so reruns
  * don't collide. `openPaletteSettings` opens the palette through the shared
  * `openPalette` helper, which gates on the palette and retries — a chord
  * reaching a focused xterm is consumed, not merely delayed, so a single long
@@ -57,8 +57,6 @@ let settingsSnapshot: Buffer | undefined;
 let settingsExisted = false;
 
 const TEST_SESSION = `e2e-settings-${Date.now()}`;
-// Board names are constrained to alphanumeric/-/_ — fresh per run.
-const BOARD_NAME = `set${Date.now().toString().slice(-6)}`;
 const TEST_INSTANCE_NAME = `e2e-name-${Date.now().toString().slice(-6)}`;
 
 async function openPaletteSettings(page: Page) {
@@ -400,80 +398,6 @@ test.describe("Settings dialog", () => {
     await page.keyboard.press("Enter");
     await expect(local).toHaveAttribute("aria-pressed", "false");
     await expect(dialog.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "1");
-  });
-
-  /**
-   * Proves: the dialog is reachable on the board route — the whole point of
-   * the AppLayout mount, since `/board/$name` does not render AppShell and
-   * mounts its own palette (`boardRouteActions`) — and the BOARD shell's
-   * `shortcuts-overlay` chord handler resolves the same layout-global entry:
-   * ⇧Ctrl+/ switches the open dialog to the Shortcuts tab and re-firing
-   * closes it. On the sessionless board route the macro add flow stays gated
-   * off and the TMUX section renders its "No workspace running" empty
-   * state.
-   *
-   * Steps:
-   * 1. Read `win-a`'s `#{window_id}` via `tmux list-windows -F` and
-   *    `POST /api/boards/<name>/pin` so the board exists.
-   * 2. Navigate to `/board/<name>` (`domcontentloaded`); wait for the `win-a`
-   *    pane header.
-   * 3. `openPalette` → type `Settings: Open` → Enter.
-   * 4. Assert the `Settings` dialog is visible with both scope sections.
-   * 5. Press the `shortcuts-overlay` chord (`Meta+Slash` on macOS,
-   *    `Shift+Control+Slash` elsewhere) → the dialog stays open on the
-   *    Shortcuts tab (`settings-shortcuts-panel` visible); assert the add-flow
-   *    button is absent and the TMUX empty state renders.
-   * 6. Press the `shortcuts-overlay` chord again → the dialog closes.
-   * 7. Finally: `POST /api/boards/<name>/unpin` so the board does not outlive
-   *    the run.
-   */
-  test("palette opens the same dialog on /board/$name (no AppShell there)", async ({ page }) => {
-    test.setTimeout(30_000);
-    // Pin win-a via the API so the board exists (the deterministic path the
-    // boards-pin-flow spec established).
-    const winId = listWindows(TEST_SESSION).find((w) => w.name === "win-a")?.windowId;
-    expect(winId).toBeTruthy();
-    const pinRes = await page.request.post(`/api/boards/${BOARD_NAME}/pin`, {
-      data: { server: TMUX_SERVER, windowId: winId },
-    });
-    expect(pinRes.ok()).toBeTruthy();
-
-    try {
-      await page.goto(`/board/${BOARD_NAME}`, { waitUntil: "domcontentloaded" });
-      await expect(page.getByText("win-a").first()).toBeVisible({ timeout: 10_000 });
-
-      await openPaletteSettings(page);
-      await expectDialogOpen(page);
-      const dialog = page.getByRole("dialog", { name: "Settings" });
-      await expect(dialog.getByRole("button", { name: "This browser" })).toBeVisible();
-      await expect(dialog.getByRole("region", { name: "Behaviour" })).toBeVisible();
-
-      // The board shell's `shortcuts-overlay` chord handler resolves the same
-      // global entry: pressing it switches the open dialog to the Shortcuts tab
-      // here too, and re-firing closes (260818-bncw three-state toggle).
-      const shortcutsChord = process.platform === "darwin" ? "Meta+Slash" : "Shift+Control+Slash";
-      await page.keyboard.press(shortcutsChord);
-      await expect(dialog.getByRole("tab", { name: "Shortcuts" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      await expect(page.getByTestId("settings-shortcuts-panel")).toBeVisible();
-      // Board route: no session context — the add flow stays gated off and
-      // the TMUX section renders its empty state, not a crash/spinner.
-      await expect(
-        page.getByText("+ bind a key to a palette action or riff preset…"),
-      ).toHaveCount(0);
-      await expect(page.getByTestId("tmux-section").getByText("No workspace running")).toBeVisible();
-      await page.keyboard.press(shortcutsChord);
-      await expect(dialog).toHaveCount(0);
-    } finally {
-      // Unpin so the board (and its _rk-pin-* session) does not outlive the run.
-      await page.request
-        .post(`/api/boards/${BOARD_NAME}/unpin`, {
-          data: { server: TMUX_SERVER, windowId: winId },
-        })
-        .catch(() => {});
-    }
   });
 
   /**

@@ -8,7 +8,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 // `TabLauncherOverlay` (`⌘T` / `⌘D`) and `⌘K`.
 //
 // Shared setup: fully mocked — no live tmux, no real `gig` or backend state.
-// `mockBackend(page)` stubs `/api/servers`, `/api/boards`, `/api/riff`,
+// `mockBackend(page)` stubs `/api/servers`, `/api/riff`,
 // `/api/windows/*/fork` (recording request URLs and returning switch receipts
 // with `mode` and `targetCli`), `/api/windows/*/select`, `/api/windows/*/options`,
 // `/ws/terminals`, and `/ws/state` with session `dev` containing `@1`
@@ -121,9 +121,6 @@ async function mockBackend(page: Page, activeId: "@1" | "@2" | "@3" = "@1") {
       contentType: "application/json",
       body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
     }),
-  );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
   await page.route("**/api/windows/*/fork*", async (route) => {
     const reqUrl = route.request().url();
