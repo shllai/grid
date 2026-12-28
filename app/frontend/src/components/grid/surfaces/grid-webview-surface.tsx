@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Control } from "@/components/control";
 import { WebFrameIframe } from "@/components/web-frame-iframe";
-import { isAllowedUrl, normalizeAddressInput, toProxySrc } from "@/lib/web-url";
+import {
+  normalizeAddressInput,
+  toProxySrc,
+  validateGridWebviewUrl,
+} from "@/lib/web-url";
 import type { FrameChromeState, WebFrameEngineHandle } from "@/lib/web-frame-engine";
 import type { ReconciledSurface, Resource, Surface } from "@/types/grid";
 import { GridSurfaceStateOverlay } from "./grid-surface-state-overlay";
@@ -63,11 +67,22 @@ export function GridWebviewSurface({
     return toProxySrc(storedUrl);
   }, [storedUrl]);
 
+  const storedValidation = useMemo(() => {
+    if (!storedUrl) return null;
+    const direct = validateGridWebviewUrl(storedUrl);
+    if (!direct.allowed) return direct;
+    if (normalizedStored && normalizedStored !== storedUrl) {
+      return validateGridWebviewUrl(normalizedStored);
+    }
+    return direct;
+  }, [storedUrl, normalizedStored]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const candidate = normalizeAddressInput(addressDraft);
-    if (!isAllowedUrl(candidate)) {
-      setAddressError("Enter an http://, https://, or root-relative / path");
+    const verdict = validateGridWebviewUrl(candidate);
+    if (!verdict.allowed) {
+      setAddressError(verdict.reason);
       return;
     }
     setAddressError(null);
@@ -85,6 +100,7 @@ export function GridWebviewSurface({
   }, [storedUrl]);
 
   const overlayState = useMemo(() => {
+    if (storedValidation && !storedValidation.allowed) return "blocked" as const;
     if (reconciled?.state === "blocked") return "blocked" as const;
     if (reconciled?.state === "unreachable") return "unreachable" as const;
     if (!storedUrl) return "unreachable" as const;
@@ -92,7 +108,7 @@ export function GridWebviewSurface({
       return frameState.tileError.kind === "refused" ? ("blocked" as const) : ("unreachable" as const);
     }
     return null;
-  }, [frameState?.tileError, reconciled?.state, storedUrl]);
+  }, [frameState?.tileError, reconciled?.state, storedUrl, storedValidation]);
 
   return (
     <div
@@ -175,6 +191,9 @@ export function GridWebviewSurface({
             surfaceTitle={surface.title || "Webview"}
             url={storedUrl}
             reason={
+              (storedValidation && !storedValidation.allowed
+                ? storedValidation.reason
+                : undefined) ||
               reconciled?.reason ||
               (frameState?.tileError && "reason" in frameState.tileError
                 ? frameState.tileError.reason
