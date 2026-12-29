@@ -442,7 +442,7 @@ describe("useGlobalPaletteActions", () => {
     ["a browser", undefined],
     ["a shell without prefs", { version: "1", platform: "linux" }],
   ])("omits Strip appearance in %s", (_label, bridge) => {
-    vi.stubGlobal("runkitShell", bridge);
+    vi.stubGlobal("gridShell", bridge);
     renderHook();
     expect(ids()).not.toContain("settings-strip");
   });
@@ -559,14 +559,14 @@ describe("useGlobalPaletteActions", () => {
 
     // Defaults: plans/filter on, pane/host off.
     act(() => byId.get("panel-toggle-plans")?.onSelect());
-    expect(localStorage.getItem("hexokit-sidebar-section-plans")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-section-plans")).toBe("false");
 
     act(() => byId.get("panel-toggle-pane")?.onSelect());
-    expect(localStorage.getItem("hexokit-sidebar-section-pane")).toBe("true");
-    expect(localStorage.getItem("hexokit-sidebar-section-host")).toBeNull();
+    expect(localStorage.getItem("grid-sidebar-section-pane")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-section-host")).toBeNull();
 
     act(() => byId.get("work-toggle-filter")?.onSelect());
-    expect(localStorage.getItem("hexokit-panel-server")).toBe("false");
+    expect(localStorage.getItem("grid-panel-server")).toBe("false");
   });
 
   it("registers Plan: Open <name> for both bound and unbound plans", () => {
@@ -651,9 +651,9 @@ describe("useGlobalPaletteActions", () => {
 
     // Toggle flips the persisted boolean both ways (jsdom default: open).
     act(() => fire("sidebar-toggle"));
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
     act(() => fire("sidebar-toggle"));
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("true");
 
     // Focus on a visible sidebar routes through the registered row focuser
     // without touching visibility.
@@ -661,15 +661,15 @@ describe("useGlobalPaletteActions", () => {
     const unregister = registerSidebarRowFocuser(focus);
     act(() => fire("sidebar-focus"));
     expect(focus).toHaveBeenCalledOnce();
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("true");
 
     // Focus on a hidden sidebar opens it first, then focuses on the deferred
     // frame (the focuser registers on the sidebar's mount).
     focus.mockClear();
     act(() => fire("sidebar-toggle")); // hide
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
     act(() => fire("sidebar-focus"));
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("true");
     expect(focus).toHaveBeenCalledOnce();
     unregister();
   });
@@ -677,7 +677,7 @@ describe("useGlobalPaletteActions", () => {
 
 describe("useGlobalPaletteActions — Host strip actions", () => {
   afterEach(() => {
-    delete window.runkitShell;
+    delete window.gridShell;
   });
 
   it("registers no host-menu-open or host-strip-focus entry in a plain browser (bridge absent → empty list)", () => {
@@ -690,7 +690,7 @@ describe("useGlobalPaletteActions — Host strip actions", () => {
   });
 
   it("registers Host: Switcher when the bridge lists hosts, dispatching the open-event seam", async () => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -717,7 +717,7 @@ describe("useGlobalPaletteActions — Host strip actions", () => {
   });
 
   it("registers Host: Focus Squares beside it, dispatching the focus-event seam", async () => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -771,7 +771,7 @@ describe("useGlobalPaletteActions — Host strip actions", () => {
     ),
     sw = vi.fn(() => Promise.resolve({ ok: true })),
   ) => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: sw },
@@ -963,7 +963,7 @@ describe("useGlobalPaletteActions — operator page entries", () => {
             <NewSheetProvider>
             <StandaloneSessionContextProvider
               value={{
-                servers: [{ name: "srv1", sessionCount: 1 }, { name: "rk-daemon", sessionCount: 1 }],
+                servers: [{ name: "srv1", sessionCount: 1 }, { name: "grid-daemon", sessionCount: 1 }],
                 serversLoaded: true,
                 sessionsByServer,
               }}
@@ -993,28 +993,28 @@ describe("useGlobalPaletteActions — operator page entries", () => {
   });
 
   it("lists Operator: Start operator iff rk-daemon has no Host Operator window", () => {
-    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]));
+    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["grid-daemon", []]]));
     expect(ids()).toContain("operator-start");
 
     cleanup();
-    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", WITH_OPERATOR]]));
+    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["grid-daemon", WITH_OPERATOR]]));
     expect(ids()).not.toContain("operator-start");
   });
 
   it("Start operator onSelect posts and does not navigate to legacy tmux routes", async () => {
-    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "rk-daemon" });
-    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]));
+    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "grid-daemon" });
+    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["grid-daemon", []]]));
 
     act(() => captured.find((a) => a.id === "operator-start")?.onSelect());
 
-    await waitFor(() => expect(mockStartOperator).toHaveBeenCalledWith("rk-daemon", undefined));
+    await waitFor(() => expect(mockStartOperator).toHaveBeenCalledWith("grid-daemon", undefined));
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("Start operator on a workspace route posts the workspace slug", async () => {
-    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "rk-daemon" });
+    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "grid-daemon" });
     renderWithSessions(
-      new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]),
+      new Map([["srv1", NO_OPERATOR], ["grid-daemon", []]]),
       [{ params: { workspace: "alpha" } }],
     );
 
@@ -1070,7 +1070,7 @@ describe("useGlobalPaletteActions — Grid workspace switch entries", () => {
 
   it("closes the mobile drawer when switching workspaces", async () => {
     stubMatchMedia((q) => q.includes("max-width") || q.includes("pointer: coarse"));
-    localStorage.setItem("hexokit-sidebar-open", "true");
+    localStorage.setItem("grid-sidebar-open", "true");
     mockMatches = [{ params: { workspace: "alpha" } }];
     renderHook();
 
@@ -1080,27 +1080,27 @@ describe("useGlobalPaletteActions — Grid workspace switch entries", () => {
       to: "/workspace/$workspace",
       params: { workspace: "beta" },
     });
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
     stubMatchMedia(() => false);
   });
 });
 
 describe("useGlobalPaletteActions — App zoom actions", () => {
   afterEach(() => {
-    delete window.runkitShell;
+    delete window.gridShell;
   });
 
   it("registers no app-zoom entry in a plain browser or on a shell without view.change", () => {
     renderHook();
     expect(ids()).not.toContain("app-zoom-in");
-    window.runkitShell = { version: "1.2.3", platform: "darwin", view: { onZoomChanged: () => () => {} } };
+    window.gridShell = { version: "1.2.3", platform: "darwin", view: { onZoomChanged: () => () => {} } };
     renderHook();
     expect(ids()).not.toContain("app-zoom-out");
   });
 
   it("registers App zoom in / out and Reset app zoom when the bridge steps the zoom", () => {
     const change = vi.fn((_step: string) => Promise.resolve({ ok: true }));
-    window.runkitShell = { version: "1.2.3", platform: "darwin", view: { change } };
+    window.gridShell = { version: "1.2.3", platform: "darwin", view: { change } };
     renderHook();
     const labels = ["app-zoom-in", "app-zoom-out", "app-zoom-reset"].map(
       (id) => captured.find((a) => a.id === id)?.label,

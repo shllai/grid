@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // ParseOriginURL reduces a git remote URL to the GitHub owner/name it points

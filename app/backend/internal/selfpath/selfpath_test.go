@@ -7,20 +7,19 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/buildid"
 )
 
 func TestStableForMapsCellarPathToBrewPrefixSymlink(t *testing.T) {
 	cases := []struct {
 		name, in, want string
 	}{
-		{"linuxbrew hexokit cellar", "/home/linuxbrew/.linuxbrew/Cellar/hexokit/3.20.22/bin/hexokit", "/home/linuxbrew/.linuxbrew/bin/hexokit"},
-		{"macos hexokit cellar", "/opt/homebrew/Cellar/hexokit/3.20.22/bin/hexokit", "/opt/homebrew/bin/hexokit"},
-		{"linuxbrew legacy run-kit cellar", "/home/linuxbrew/.linuxbrew/Cellar/run-kit/3.19.42/bin/run-kit", "/home/linuxbrew/.linuxbrew/bin/run-kit"},
-		{"macos legacy run-kit cellar", "/opt/homebrew/Cellar/run-kit/0.5.3/bin/run-kit", "/opt/homebrew/bin/run-kit"},
-		{"shll default libexec", "/home/u/.local/share/shll/libexec/hexokit/4.0.0/hexokit", "/home/u/.local/share/shll/bin/hexokit"},
-		{"shll custom SHLL_HOME libexec", "/tmp/custom-shll/libexec/hexokit/4.0.0/hexokit", "/tmp/custom-shll/bin/hexokit"},
-		{"shll bin direct", "/home/u/.local/share/shll/bin/hexokit", "/home/u/.local/share/shll/bin/hexokit"},
+		{"linuxbrew hexokit cellar", "/home/linuxbrew/.linuxbrew/Cellar/grid/3.20.22/bin/grid", "/home/linuxbrew/.linuxbrew/bin/grid"},
+		{"macos hexokit cellar", "/opt/homebrew/Cellar/grid/3.20.22/bin/grid", "/opt/homebrew/bin/grid"},
+		{"linuxbrew legacy run-kit cellar", "/home/linuxbrew/.linuxbrew/Cellar/grid/3.19.42/bin/grid", "/home/linuxbrew/.linuxbrew/bin/grid"},
+		{"macos legacy run-kit cellar", "/opt/homebrew/Cellar/grid/0.5.3/bin/grid", "/opt/homebrew/bin/grid"},
+		{"shll default libexec", "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit", "/home/u/.local/share/shll/bin/grid"},
+		{"shll custom SHLL_HOME libexec", "/tmp/custom-shll/libexec/grid/4.0.0/hexokit", "/tmp/custom-shll/bin/grid"},
+		{"shll bin direct", "/home/u/.local/share/shll/bin/grid", "/home/u/.local/share/shll/bin/grid"},
 		{"usr local rk", "/usr/local/bin/rk", "/usr/local/bin/rk"},
 		{"go bin rk", "/home/u/go/bin/rk", "/home/u/go/bin/rk"},
 		{"empty", "", ""},
@@ -41,12 +40,12 @@ func TestIsShllInstalledAndRoot(t *testing.T) {
 		wantOK   bool
 		wantRoot string
 	}{
-		{"default libexec", "/home/u/.local/share/shll/libexec/hexokit/4.0.0/hexokit", true, "/home/u/.local/share/shll"},
-		{"custom SHLL_HOME libexec", "/tmp/test-shll/libexec/hexokit/4.0.0/hexokit", true, "/tmp/test-shll"},
-		{"legacy run-kit libexec", "/home/u/.local/share/shll/libexec/run-kit/4.0.0/run-kit", true, "/home/u/.local/share/shll"},
-		{"shll bin direct", "/home/u/.local/share/shll/bin/hexokit", true, "/home/u/.local/share/shll"},
-		{"rootless libexec rejected", "/libexec/hexokit/4.0.0/hexokit", false, ""},
-		{"brew cellar", "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit", false, ""},
+		{"default libexec", "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit", true, "/home/u/.local/share/shll"},
+		{"custom SHLL_HOME libexec", "/tmp/test-shll/libexec/grid/4.0.0/hexokit", true, "/tmp/test-shll"},
+		{"legacy run-kit libexec", "/home/u/.local/share/shll/libexec/grid/4.0.0/run-kit", true, "/home/u/.local/share/shll"},
+		{"shll bin direct", "/home/u/.local/share/shll/bin/grid", true, "/home/u/.local/share/shll"},
+		{"rootless libexec rejected", "/libexec/grid/4.0.0/hexokit", false, ""},
+		{"brew cellar", "/opt/homebrew/Cellar/grid/3.44.0/bin/grid", false, ""},
 		{"dev build", "/home/u/code/hexokit/dist/hexokit", false, ""},
 		{"empty", "", false, ""},
 	}
@@ -65,11 +64,11 @@ func TestIsShllInstalledAndRoot(t *testing.T) {
 
 func TestShllBinDirFor(t *testing.T) {
 	for resolved, want := range map[string]string{
-		"/h/.local/share/shll/libexec/hexokit/4.0.1/hexokit":    "/h/.local/share/shll/bin",
-		"/opt/tools/libexec/hexokit/4.0.1/hexokit":              "/opt/tools/bin",
-		"/h/.local/share/shll/bin/hexokit":                      "/h/.local/share/shll/bin",
-		"/home/linuxbrew/.linuxbrew/Cellar/hexokit/4.0.1/bin/x": "",
-		"/src/hexokit/bin/hexokit":                              "",
+		"/h/.local/share/shll/libexec/grid/4.0.1/hexokit":    "/h/.local/share/shll/bin",
+		"/opt/tools/libexec/grid/4.0.1/hexokit":              "/opt/tools/bin",
+		"/h/.local/share/shll/bin/grid":                      "/h/.local/share/shll/bin",
+		"/home/linuxbrew/.linuxbrew/Cellar/grid/4.0.1/bin/x": "",
+		"/src/hexokit/bin/grid":                              "",
 	} {
 		if got := shllBinDirFor(resolved); got != want {
 			t.Errorf("shllBinDirFor(%q) = %q, want %q", resolved, got, want)
@@ -83,9 +82,9 @@ func TestIsManagedInstalled(t *testing.T) {
 		in   string
 		want bool
 	}{
-		{"shll libexec", "/home/u/.local/share/shll/libexec/hexokit/4.0.0/hexokit", true},
-		{"shll bin", "/home/u/.local/share/shll/bin/hexokit", true},
-		{"brew cellar", "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit", true},
+		{"shll libexec", "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit", true},
+		{"shll bin", "/home/u/.local/share/shll/bin/grid", true},
+		{"brew cellar", "/opt/homebrew/Cellar/grid/3.44.0/bin/grid", true},
 		{"dev build", "/home/u/code/hexokit/dist/hexokit", false},
 		{"empty", "", false},
 	}
@@ -104,12 +103,12 @@ func TestIsBrewInstalled(t *testing.T) {
 		in   string
 		want bool
 	}{
-		{"hexokit keg", "/opt/homebrew/Cellar/hexokit/3.20.22/bin/hexokit", true},
-		{"linuxbrew hexokit keg", "/home/linuxbrew/.linuxbrew/Cellar/hexokit/3.20.22/bin/hexokit", true},
-		{"legacy run-kit keg", "/opt/homebrew/Cellar/run-kit/3.20.21/bin/run-kit", true},
+		{"hexokit keg", "/opt/homebrew/Cellar/grid/3.20.22/bin/grid", true},
+		{"linuxbrew hexokit keg", "/home/linuxbrew/.linuxbrew/Cellar/grid/3.20.22/bin/grid", true},
+		{"legacy run-kit keg", "/opt/homebrew/Cellar/grid/3.20.21/bin/grid", true},
 		{"retired rk keg", "/opt/homebrew/Cellar/rk/1.0.0/bin/rk", false},
 		{"dev build", "/home/u/code/run-kit/app/backend/bin/rk", false},
-		{"brew prefix symlink", "/opt/homebrew/bin/hexokit", false},
+		{"brew prefix symlink", "/opt/homebrew/bin/grid", false},
 		{"empty", "", false},
 	}
 	for _, tc := range cases {
@@ -139,11 +138,8 @@ func TestStableComposesResolveAndStableFor(t *testing.T) {
 }
 
 func TestLauncherFor(t *testing.T) {
-	if got := LauncherFor("/home/u"); got != "/home/u/.local/share/hexokit/bin/hexokit" {
-		t.Errorf("LauncherFor = %q, want /home/u/.local/share/hexokit/bin/hexokit", got)
-	}
-	if got := LegacyLauncherFor("/home/u"); got != "/home/u/.local/share/rk/bin/run-kit" {
-		t.Errorf("LegacyLauncherFor = %q, want /home/u/.local/share/rk/bin/run-kit", got)
+	if got := LauncherFor("/home/u"); got != "/home/u/.local/share/grid/bin/grid" {
+		t.Errorf("LauncherFor = %q, want /home/u/.local/share/grid/bin/grid", got)
 	}
 }
 
@@ -393,7 +389,7 @@ func TestResolveShll(t *testing.T) {
 
 func TestResolveRestartHexokit(t *testing.T) {
 	t.Run("live non-managed binary returns itself", func(t *testing.T) {
-		exe := filepath.Join(t.TempDir(), "hexokit")
+		exe := filepath.Join(t.TempDir(), "grid")
 		writeFakeExe(t, exe)
 
 		t.Setenv("PATH", t.TempDir())
@@ -412,8 +408,8 @@ func TestResolveRestartHexokit(t *testing.T) {
 
 	t.Run("live shll libexec binary returns StableFor symlink when live", func(t *testing.T) {
 		root := t.TempDir()
-		libexec := filepath.Join(root, "libexec", "hexokit", "4.0.5", "hexokit")
-		stable := filepath.Join(root, "bin", "hexokit")
+		libexec := filepath.Join(root, "libexec", "grid", "4.0.5", "grid")
+		stable := filepath.Join(root, "bin", "grid")
 		writeFakeExe(t, libexec)
 		if err := os.MkdirAll(filepath.Dir(stable), 0o755); err != nil {
 			t.Fatal(err)
@@ -433,7 +429,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 
 	t.Run("deleted Cellar path falls back to default shll bin", func(t *testing.T) {
 		home := t.TempDir()
-		want := filepath.Join(home, ".local", "share", "shll", "bin", "hexokit")
+		want := filepath.Join(home, ".local", "share", "shll", "bin", "grid")
 		writeFakeExe(t, want)
 
 		t.Setenv("PATH", t.TempDir())
@@ -441,7 +437,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "")
 		t.Setenv("HOME", home)
 
-		deletedCellar := filepath.Join(t.TempDir(), "Cellar", "hexokit", "3.43.4", "bin", "hexokit")
+		deletedCellar := filepath.Join(t.TempDir(), "Cellar", "grid", "3.43.4", "bin", "grid")
 		got, err := ResolveRestartHexokit(deletedCellar)
 		if err != nil {
 			t.Fatalf("ResolveRestartHexokit() error = %v", err)
@@ -453,7 +449,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 
 	t.Run("linux deleted suffix falls back to SHLL_HOME", func(t *testing.T) {
 		shllHome := t.TempDir()
-		want := filepath.Join(shllHome, "bin", "hexokit")
+		want := filepath.Join(shllHome, "bin", "grid")
 		writeFakeExe(t, want)
 		// Even if a file literally named "... (deleted)" existed, the suffix must be rejected.
 		literalDeleted := filepath.Join(t.TempDir(), "hexokit (deleted)")
@@ -475,7 +471,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 
 	t.Run("falls back to PATH when shll candidates absent", func(t *testing.T) {
 		pathDir := t.TempDir()
-		want := filepath.Join(pathDir, "hexokit")
+		want := filepath.Join(pathDir, "grid")
 		writeFakeExe(t, want)
 
 		t.Setenv("PATH", pathDir)
@@ -483,7 +479,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "")
 		t.Setenv("HOME", t.TempDir())
 
-		got, err := ResolveRestartHexokit("/gone/Cellar/hexokit/3.43.4/bin/hexokit")
+		got, err := ResolveRestartHexokit("/gone/Cellar/grid/3.43.4/bin/grid")
 		if err != nil {
 			t.Fatalf("ResolveRestartHexokit() error = %v", err)
 		}
@@ -494,7 +490,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 
 	t.Run("live Cellar binary with missing stable symlink prefers shll else returns live current", func(t *testing.T) {
 		brewRoot := t.TempDir()
-		cellarBin := filepath.Join(brewRoot, "Cellar", "hexokit", "3.43.4", "bin", "hexokit")
+		cellarBin := filepath.Join(brewRoot, "Cellar", "grid", "3.43.4", "bin", "grid")
 		writeFakeExe(t, cellarBin)
 
 		t.Setenv("PATH", t.TempDir())
@@ -513,7 +509,7 @@ func TestResolveRestartHexokit(t *testing.T) {
 		}
 
 		// With shll fallback present, prefers the shll binary over the unlinked Cellar keg.
-		shllBin := filepath.Join(home, ".local", "share", "shll", "bin", "hexokit")
+		shllBin := filepath.Join(home, ".local", "share", "shll", "bin", "grid")
 		writeFakeExe(t, shllBin)
 		got, err = ResolveRestartHexokit(cellarBin)
 		if err != nil {
@@ -536,31 +532,34 @@ func TestResolveRestartHexokit(t *testing.T) {
 	})
 }
 
-func TestSelfpathGridChannel(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	libexec := "/home/u/.local/share/shll/libexec/hexokit-grid/4.1.0-grid.1/hexokit-grid"
+func TestSelfpathIgnoresForeignLaunchers(t *testing.T) {
+	libexec := "/home/u/.local/share/shll/libexec/grid/0.1.0/grid"
 	if !IsShllInstalled(libexec) {
 		t.Fatalf("IsShllInstalled(%q) = false, want true", libexec)
 	}
-	if got := StableFor(libexec); got != "/home/u/.local/share/shll/bin/hexokit-grid" {
-		t.Errorf("StableFor(%q) = %q, want /home/u/.local/share/shll/bin/hexokit-grid", libexec, got)
+	if got := StableFor(libexec); got != "/home/u/.local/share/shll/bin/grid" {
+		t.Errorf("StableFor(%q) = %q, want /home/u/.local/share/shll/bin/grid", libexec, got)
 	}
-	if got := LauncherFor("/home/u"); got != "/home/u/.local/share/hexokit-grid/bin/hexokit-grid" {
-		t.Errorf("LauncherFor = %q, want /home/u/.local/share/hexokit-grid/bin/hexokit-grid", got)
+	if got := LauncherFor("/home/u"); got != "/home/u/.local/share/grid/bin/grid" {
+		t.Errorf("LauncherFor = %q, want /home/u/.local/share/grid/bin/grid", got)
 	}
 
-	// Legacy ~/.local/share/rk/bin/run-kit launcher must be ignored on channel=grid.
+	// Foreign hexokit / legacy rk launchers must be ignored by standalone Grid.
 	home := t.TempDir()
-	target := filepath.Join(t.TempDir(), "run-kit")
+	target := filepath.Join(t.TempDir(), "hexokit")
 	writeFakeExe(t, target)
-	if err := os.MkdirAll(filepath.Dir(LegacyLauncherFor(home)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, LegacyLauncherFor(home)); err != nil {
-		t.Fatal(err)
+	for _, foreign := range []string{
+		filepath.Join(home, ".local", "share", "rk", "bin", "run-kit"),
+		filepath.Join(home, ".local", "share", "hexokit", "bin", "hexokit"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, foreign); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, ok := LiveLauncherFor(home); ok {
-		t.Error("LiveLauncherFor on grid accepted legacy launcher, want false")
+		t.Error("LiveLauncherFor accepted foreign launcher, want false")
 	}
 }

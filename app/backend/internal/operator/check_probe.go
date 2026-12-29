@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/ghprobe"
+	"grid/internal/ghprobe"
 )
 
 var checkEveryDefault, _ = time.ParseDuration(checkEveryDefaultText)

@@ -19,9 +19,9 @@ import (
 	"github.com/sahil87/shll/src/telemetry/telemetrytest"
 	"github.com/sahil87/shll/src/telemetry/upload"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/clientkind"
-	"hexokit/internal/settings"
+	"grid/internal/apphome"
+	"grid/internal/clientkind"
+	"grid/internal/settings"
 )
 
 const releaseVersion = "v2.14.0"

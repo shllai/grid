@@ -35,7 +35,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/hosts"
+	"grid/internal/hosts"
 )
 
 // Kind classifies a parsed target.

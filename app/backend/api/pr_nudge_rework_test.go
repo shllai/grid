@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/inject"
+	"grid/internal/prstatus"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 type nudgeFetcherFunc func(context.Context, string) ([]sessions.ProjectSession, error)

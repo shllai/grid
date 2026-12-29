@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/ghhooks"
-	"hexokit/internal/portpolicy"
+	"grid/internal/ghhooks"
+	"grid/internal/portpolicy"
 )
 
 // fakeGHHooksTmux models the rk-gh-hooks session: its windows, and every tmux
@@ -129,7 +129,7 @@ func withGHHooksSeams(t *testing.T, repos ...string) *fakeGHHooksTmux {
 	ghHooksExtension = func(context.Context) bool { f.extChecks++; return f.extension }
 
 	dir := t.TempDir()
-	t.Setenv("RK_CONFIG_DIR", dir)
+	t.Setenv("GRID_CONFIG_DIR", dir)
 	var b strings.Builder
 	if len(repos) > 0 {
 		b.WriteString("operator.pr_hooks:\n")
@@ -162,8 +162,8 @@ func TestEnsureGHHooksBuildsReceiverAndAdminForwardersOnly(t *testing.T) {
 	}
 	port := fmt.Sprint(portpolicy.GHHooks)
 	want := [][]string{
-		{"new-session", "-d", "-s", "rk-gh-hooks", "-n", "receiver", "/opt/rk dir/rk", "operator", "hooks", "serve", "--port", port},
-		{"new-window", "-d", "-t", "=rk-gh-hooks:", "-n", "fwd-a--admin", "/opt/rk dir/rk", "operator", "hooks", "forward", "--repo", "a/admin", "--port", port},
+		{"new-session", "-d", "-s", "grid-gh-hooks", "-n", "receiver", "/opt/rk dir/rk", "operator", "hooks", "serve", "--port", port},
+		{"new-window", "-d", "-t", "=grid-gh-hooks:", "-n", "fwd-a--admin", "/opt/rk dir/rk", "operator", "hooks", "forward", "--repo", "a/admin", "--port", port},
 	}
 	if got := f.spawned(); !reflect.DeepEqual(got, want) {
 		t.Errorf("spawns = %v\nwant %v", got, want)
@@ -194,7 +194,7 @@ func TestEnsureGHHooksEmptyListKillsStaleSession(t *testing.T) {
 	if len(f.windows) != 0 {
 		t.Errorf("windows = %v, want the session killed", f.names())
 	}
-	want := []string{"kill-session", "-t", "=rk-gh-hooks"}
+	want := []string{"kill-session", "-t", "=grid-gh-hooks"}
 	if last := f.argv[len(f.argv)-1]; !reflect.DeepEqual(last, want) {
 		t.Errorf("last tmux call = %v, want an exact-match kill %v", last, want)
 	}
@@ -352,7 +352,7 @@ func TestKillGHHooksSession(t *testing.T) {
 	if err != nil || !killed {
 		t.Fatalf("killed=%v err=%v", killed, err)
 	}
-	if want := []string{"kill-session", "-t", "=rk-gh-hooks"}; !reflect.DeepEqual(f.argv[len(f.argv)-1], want) {
+	if want := []string{"kill-session", "-t", "=grid-gh-hooks"}; !reflect.DeepEqual(f.argv[len(f.argv)-1], want) {
 		t.Errorf("last tmux call = %v, want %v", f.argv[len(f.argv)-1], want)
 	}
 }
@@ -370,7 +370,7 @@ func TestClassifyGHHooks(t *testing.T) {
 		{"no admin", mut(func(p *ghHooksRepoProbe) { p.probe = probeNoAdmin }), GHHooksStatePolledNoAdmin, ""},
 		{"probe failed reads as no admin", mut(func(p *ghHooksRepoProbe) { p.probe = ghhooks.ProbeResult{Err: errors.New("gh: auth")} }), GHHooksStatePolledNoAdmin, "probe failed: gh: auth"},
 		{"no admin wins over a down daemon", mut(func(p *ghHooksRepoProbe) { p.probe = probeNoAdmin; p.daemonDown = true }), GHHooksStatePolledNoAdmin, ""},
-		{"daemon down", mut(func(p *ghHooksRepoProbe) { p.daemonDown = true }), GHHooksStateForwarderLost, "xk serve -d"},
+		{"daemon down", mut(func(p *ghHooksRepoProbe) { p.daemonDown = true }), GHHooksStateForwarderLost, "grid serve -d"},
 		{"extension absent", mut(func(p *ghHooksRepoProbe) { p.extensionAbsent = true }), GHHooksStateForwarderLost, "gh extension install cli/gh-webhook"},
 		{"receiver missing", mut(func(p *ghHooksRepoProbe) { p.receiverLive = false }), GHHooksStateForwarderLost, "receiver"},
 		{"forwarder missing", mut(func(p *ghHooksRepoProbe) { p.forwarderLive = false }), GHHooksStateForwarderLost, "forwarder window"},
@@ -417,7 +417,7 @@ func TestProbeGHHooks(t *testing.T) {
 		f.probes["a/admin"] = probeAdmin
 		f.daemonUp = false
 		got := ProbeGHHooks(context.Background())
-		if got[0].State != GHHooksStateForwarderLost || !strings.Contains(got[0].Detail, "xk serve -d") {
+		if got[0].State != GHHooksStateForwarderLost || !strings.Contains(got[0].Detail, "grid serve -d") {
 			t.Errorf("status = %+v", got[0])
 		}
 		if len(f.argv) != 0 {

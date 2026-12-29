@@ -667,7 +667,7 @@ export function GridWebviewSurface({
                   <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
                     localhost:3000
                   </code>{" "}
-                  — preview a local dev server via HexoKit proxy
+                  — preview a local dev server via Grid proxy
                 </span>
               </div>
               <div className="flex gap-2 items-start">

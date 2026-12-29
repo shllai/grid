@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/daemon"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // Auto-name on idle (260822-q675; operator-session.md Phase 3 item 9). Window

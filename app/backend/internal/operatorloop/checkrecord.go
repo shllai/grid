@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"os"
 
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/operator"
+	"grid/internal/fsatomic"
+	"grid/internal/operator"
 )
 
 // checkrecord.go — one durable record per fire whose check ran, beside the run

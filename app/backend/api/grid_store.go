@@ -13,13 +13,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/gridstore"
-	"hexokit/internal/hexomux"
-	"hexokit/internal/tabaddr"
+	"grid/internal/gridstore"
+	"grid/internal/gmux"
+	"grid/internal/tabaddr"
 )
 
 type viewerLookupAdapter struct {
-	reg *HexomuxViewerRegistry
+	reg *GmuxViewerRegistry
 }
 
 func (a viewerLookupAdapter) ViewersFor(muxID string, terminalID uint64) []gridstore.ViewerSummary {
@@ -80,7 +80,7 @@ func (s *Server) getGridService() *gridstore.Service {
 	}
 	muxMgr := gridstore.NewDefaultMuxManager()
 	s.gridService = gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
-		Viewers: viewerLookupAdapter{reg: s.HexomuxViewers()},
+		Viewers: viewerLookupAdapter{reg: s.GmuxViewers()},
 		Probes: gridstore.ServiceProbes{
 			CodeServerAvailable: s.probeGridCodeServer,
 			GUIAvailable:        s.probeGridGUI,
@@ -169,7 +169,7 @@ func (s *Server) writeGridError(w http.ResponseWriter, err error) {
 		errors.Is(err, gridstore.ErrValidation),
 		errors.Is(err, gridstore.ErrLayoutNotFound),
 		errors.Is(err, gridstore.ErrLayoutInvalid),
-		errors.Is(err, hexomux.ErrInvalidMuxID):
+		errors.Is(err, gmux.ErrInvalidMuxID):
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		s.logger.Error("grid store request failed", "error", err)

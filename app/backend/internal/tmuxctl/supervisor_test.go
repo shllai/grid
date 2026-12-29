@@ -17,8 +17,8 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // Discovery tracks socket paths through attachment failure, removal, and rebirth.

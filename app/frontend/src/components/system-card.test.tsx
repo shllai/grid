@@ -63,7 +63,7 @@ afterEach(() => {
 describe("SystemCard — daemon line", () => {
   it("renders version, uptime, and port from the context fields", () => {
     renderCard();
-    const card = screen.getByLabelText("HexoKit system");
+    const card = screen.getByLabelText("Grid system");
     expect(card).toHaveTextContent("v3.9.1");
     expect(card).toHaveTextContent("up 1d 1h");
     expect(card).toHaveTextContent(":3000");
@@ -71,7 +71,7 @@ describe("SystemCard — daemon line", () => {
 
   it("omits the uptime and port segments when the fields are null (older daemon) — no NaN/0 garbage", () => {
     renderCard({ daemonStarted: null, daemonPort: null });
-    const card = screen.getByLabelText("HexoKit system");
+    const card = screen.getByLabelText("Grid system");
     expect(card).toHaveTextContent("v3.9.1");
     expect(card).not.toHaveTextContent("up");
     expect(card).not.toHaveTextContent(":3000");
@@ -97,10 +97,10 @@ describe("SystemCard — daemon line", () => {
 describe("SystemCard — service rows", () => {
   it("derives running statuses from the daemon server's sessions without dead View links", () => {
     const sessions: ProjectSession[] = [
-      { name: "rk-jobs", windows: [daemonWindow("@7", "job-a", true)] },
-      { name: "rk-code-server", windows: [daemonWindow("@9", "code")] },
+      { name: "grid-jobs", windows: [daemonWindow("@7", "job-a", true)] },
+      { name: "grid-code-server", windows: [daemonWindow("@9", "code")] },
     ];
-    renderCard({ sessionsByServer: new Map([["rk-daemon", sessions]]) });
+    renderCard({ sessionsByServer: new Map([["grid-daemon", sessions]]) });
 
     expect(screen.getByText("jobs")).toBeInTheDocument();
     expect(screen.getByText("1 job")).toBeInTheDocument();
@@ -110,7 +110,7 @@ describe("SystemCard — service rows", () => {
   });
 
   it("renders absent sibling sessions as not-running", () => {
-    renderCard({ sessionsByServer: new Map([["rk-daemon", []]]) });
+    renderCard({ sessionsByServer: new Map([["grid-daemon", []]]) });
 
     expect(screen.getAllByText("not running")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "View" })).not.toBeInTheDocument();
@@ -124,9 +124,9 @@ describe("SystemCard — service rows", () => {
 
   it("mixes running and not-running rows independently", () => {
     const sessions: ProjectSession[] = [
-      { name: "rk-jobs", windows: [daemonWindow("@7", "job-a", true)] },
+      { name: "grid-jobs", windows: [daemonWindow("@7", "job-a", true)] },
     ];
-    renderCard({ sessionsByServer: new Map([["rk-daemon", sessions]]) });
+    renderCard({ sessionsByServer: new Map([["grid-daemon", sessions]]) });
 
     expect(screen.getByText("1 job")).toBeInTheDocument();
     expect(screen.getAllByText("not running")).toHaveLength(1);
@@ -194,10 +194,10 @@ describe("SystemCard — autostart row", () => {
   });
 
   it("hides the row when the fetch rejects and leaves the rest of the card intact", async () => {
-    renderCard({ sessionsByServer: new Map([["rk-daemon", []]]) });
+    renderCard({ sessionsByServer: new Map([["grid-daemon", []]]) });
     await waitFor(() => expect(getDaemonAutostartMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId("system-card-autostart")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("HexoKit system")).toHaveTextContent("v3.9.1");
+    expect(screen.getByLabelText("Grid system")).toHaveTextContent("v3.9.1");
     expect(screen.getAllByText("not running")).toHaveLength(2);
   });
 

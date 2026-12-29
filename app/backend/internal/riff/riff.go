@@ -44,11 +44,11 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/settings"
-	"hexokit/internal/stdioexec"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/gigfacts"
+	"grid/internal/settings"
+	"grid/internal/stdioexec"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // Subprocess timeouts — `wt create` is the slowest step (matches constitution

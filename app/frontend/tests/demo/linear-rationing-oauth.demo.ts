@@ -13,7 +13,7 @@ import { mockPlanDag, PLAN_ID } from "../e2e/_plan-dag-mock";
 const READY_TIMEOUT = 30_000;
 
 /**
- * Proves: when Linear returns 429 and HexoKit serves cached plan data
+ * Proves: when Linear returns 429 and Grid serves cached plan data
  * stale-while-error, the sidebar keeps the plan title and Needs You pill
  * intact with a non-fatal amber stale indicator (no red `!`), and `/plan/$id`
  * renders the full DAG alongside a non-fatal `Cached · rate-limited` badge on

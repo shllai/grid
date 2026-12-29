@@ -16,7 +16,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // Backoff bounds for the reconnect FSM. The sequence is 250ms → 500ms → 1s →
@@ -100,7 +100,7 @@ var setServerOriginFn = tmux.SetServerOrigin
 // (from productionDial), which is what heals the value across daemon restarts
 // and stamps servers born after startup. Skipped when no origin was injected
 // (non-serve consumers) or the socket is not admitted by this deployment's
-// RK_SERVER_ALLOWLIST (tmux.ServerAllowed) — an allowlisted deployment (e.g.
+// GRID_SERVER_ALLOWLIST (tmux.ServerAllowed) — an allowlisted deployment (e.g.
 // the e2e backend) must never overwrite a host server's origin. Non-fatal on
 // error: a momentarily unreachable server must not abort the dial (same
 // contract as the SetExitEmptyOff backstop it rides beside). Unconditional

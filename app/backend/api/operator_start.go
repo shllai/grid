@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/sessions"
-	"hexokit/internal/validate"
+	"grid/internal/daemon"
+	"grid/internal/gitinfo"
+	"grid/internal/sessions"
+	"grid/internal/validate"
 )
 
 // operatorStartProcessTimeout bounds the spawned `rk operator` process itself.

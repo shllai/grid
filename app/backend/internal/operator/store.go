@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/filelock"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/tmux"
+	"grid/internal/apphome"
+	"grid/internal/filelock"
+	"grid/internal/fsatomic"
+	"grid/internal/tmux"
 
 	"gopkg.in/yaml.v3"
 )

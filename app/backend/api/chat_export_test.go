@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/sessions"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/sessions"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 const testChatExportRef = "5d80479e-8f25-46cd-a0d4-e51435508a37"

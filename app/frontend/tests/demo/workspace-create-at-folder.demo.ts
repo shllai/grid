@@ -23,7 +23,7 @@ import { TMUX_FAMILY, killServer } from "../e2e/_tmux";
 
 const SUFFIX = `${process.pid}-${Date.now().toString().slice(-6)}`;
 const FOLDER_ROOT = join(homedir(), ".cache", "rk-demo-qm52");
-const FOLDER_BASENAME = "hexokit-demo";
+const FOLDER_BASENAME = "grid-demo";
 const FOLDER_TILDE = `~/.cache/rk-demo-qm52/${FOLDER_BASENAME}`;
 const WORKSPACE = `${TMUX_FAMILY}qmd-${SUFFIX}`;
 

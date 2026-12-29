@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-
-	"hexokit/internal/buildid"
 )
 
 // Release is a resolved desktop-app release: the version plus the platform
@@ -99,12 +97,8 @@ func (ins *Installer) ResolveRelease(ctx context.Context, tag string) (Release, 
 		return Release{}, err
 	}
 
-	ch := ins.effectiveChannel()
-	listPrereleases := tag == "" && ch == buildid.ChannelGrid
 	endpoint := ins.APIBase + "/repos/" + ins.Repo + "/releases/latest"
-	if listPrereleases {
-		endpoint = ins.APIBase + "/repos/" + ins.Repo + "/releases?per_page=100"
-	} else if tag != "" {
+	if tag != "" {
 		tag = normalizeReleaseTag(tag)
 		endpoint = ins.APIBase + "/repos/" + ins.Repo + "/releases/tags/" + url.PathEscape(tag)
 	}
@@ -143,58 +137,23 @@ func (ins *Installer) ResolveRelease(ctx context.Context, tag string) (Release, 
 	}
 
 	var rel ghRelease
-	if listPrereleases {
-		var releases []ghRelease
-		if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-			return Release{}, fmt.Errorf("decoding GitHub releases response: %w", err)
-		}
-		best, ok := selectLatestPrerelease(releases, ch)
-		if !ok {
-			return Release{}, fmt.Errorf("no grid prerelease found in %s", ins.Repo)
-		}
-		rel = best
-	} else {
-		if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-			return Release{}, fmt.Errorf("decoding GitHub release response: %w", err)
-		}
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return Release{}, fmt.Errorf("decoding GitHub release response: %w", err)
 	}
 
 	assetSuffix := "-" + label + suffix
-	prefixes := []string{ins.assetPrefix()}
-	if ins.useLegacyDesktopFallback() {
-		prefixes = append(prefixes, legacyAssetPrefix)
-	}
-	for _, prefix := range prefixes {
-		for _, a := range rel.Assets {
-			if strings.HasPrefix(a.Name, prefix) && strings.HasSuffix(a.Name, assetSuffix) {
-				return Release{
-					Version:   strings.TrimPrefix(rel.TagName, "v"),
-					AssetName: a.Name,
-					AssetURL:  a.BrowserDownloadURL,
-					Digest:    parseSHA256Digest(a.Digest),
-				}, nil
-			}
+	prefix := ins.assetPrefix()
+	for _, a := range rel.Assets {
+		if strings.HasPrefix(a.Name, prefix) && strings.HasSuffix(a.Name, assetSuffix) {
+			return Release{
+				Version:   strings.TrimPrefix(rel.TagName, "v"),
+				AssetName: a.Name,
+				AssetURL:  a.BrowserDownloadURL,
+				Digest:    parseSHA256Digest(a.Digest),
+			}, nil
 		}
 	}
-	if ins.useLegacyDesktopFallback() {
-		return Release{}, fmt.Errorf("release %s has no %s %s asset (looked for %s*%s or %s*%s)", rel.TagName, label, assetKind(ins.GOOS), ins.assetPrefix(), assetSuffix, legacyAssetPrefix, assetSuffix)
-	}
-	return Release{}, fmt.Errorf("release %s has no %s %s asset (looked for %s*%s)", rel.TagName, label, assetKind(ins.GOOS), ins.assetPrefix(), assetSuffix)
-}
-
-func selectLatestPrerelease(releases []ghRelease, ch buildid.Channel) (ghRelease, bool) {
-	var best ghRelease
-	found := false
-	for _, r := range releases {
-		if r.Draft || !r.Prerelease || !buildid.MatchesPrereleaseTag(r.TagName, ch) {
-			continue
-		}
-		if !found || buildid.ComparePrereleaseTags(r.TagName, best.TagName) > 0 {
-			best = r
-			found = true
-		}
-	}
-	return best, found
+	return Release{}, fmt.Errorf("release %s has no %s %s asset (looked for %s*%s)", rel.TagName, label, assetKind(ins.GOOS), prefix, assetSuffix)
 }
 
 // parseSHA256Digest extracts the hex digest from a GitHub asset digest value

@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/inject"
-	"hexokit/internal/proctree"
-	"hexokit/internal/promptscan"
-	"hexokit/internal/testutil"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/inject"
+	"grid/internal/proctree"
+	"grid/internal/promptscan"
+	"grid/internal/testutil"
 )
 
 // TestMain post-sweeps dead-PID test sockets AFTER all tests run, self-healing

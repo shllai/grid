@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"runtime"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/settings"
+	"grid/internal/buildid"
+	"grid/internal/settings"
 )
 
 // handleHealth is the frontend's one-shot bootstrap surface as well as a
@@ -40,9 +40,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// The daemon's operating system (runtime.GOOS — derived, never
 		// configured) feeds the desktop shell's host nameplate.
 		"os": runtime.GOOS,
-		// Build release channel ("stable" or "grid") so the SPA and desktop
-		// shell adapt brand marks and titles to the running binary.
-		"channel": string(buildid.Current().Channel),
+		// Product identity for clients probing /api/health.
+		"product": buildid.Current().DesktopProductName,
 	}
 	stored := settings.Load()
 	if stored.SSHHost != "" {

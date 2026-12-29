@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/codebridge"
-	"hexokit/internal/tmux"
+	"grid/internal/codebridge"
+	"grid/internal/tmux"
 )
 
 func postCodeOpen(t *testing.T, router http.Handler, path string, body any) *httptest.ResponseRecorder {
@@ -175,8 +175,8 @@ func TestCodeOpenPathResolutionLadderAndFallbacks(t *testing.T) {
 	if okBody.ResolvedPath != cwdFile || !okBody.LineSupported {
 		t.Errorf("got %+v, want resolvedPath=%q lineSupported=true", okBody, cwdFile)
 	}
-	if lastReq.Command != "rk.openFile" {
-		t.Errorf("bridge command = %q, want rk.openFile", lastReq.Command)
+	if lastReq.Command != "grid.openFile" {
+		t.Errorf("bridge command = %q, want grid.openFile", lastReq.Command)
 	}
 	var arg openFileBridgeArg
 	_ = json.Unmarshal(lastReq.Args[0], &arg)
@@ -345,11 +345,11 @@ func TestCodeOpenFallbackToVSCodeOpenOnUnknownCommand(t *testing.T) {
 	var seen []codebridge.Request
 	codeBridgeCallFn = func(_ context.Context, _ string, req codebridge.Request) (codebridge.Response, error) {
 		seen = append(seen, req)
-		if req.Command == "rk.openFile" {
+		if req.Command == "grid.openFile" {
 			return codebridge.Response{
 				ID:    req.ID,
 				OK:    false,
-				Error: &codebridge.BridgeError{Kind: codebridge.ErrKindUnknownCommand, Message: "command 'rk.openFile' not found"},
+				Error: &codebridge.BridgeError{Kind: codebridge.ErrKindUnknownCommand, Message: "command 'grid.openFile' not found"},
 			}, nil
 		}
 		return codebridge.Response{ID: req.ID, OK: true}, nil
@@ -368,8 +368,8 @@ func TestCodeOpenFallbackToVSCodeOpenOnUnknownCommand(t *testing.T) {
 	if !body.OK || body.LineSupported || body.ResolvedPath != filePath {
 		t.Errorf("got %+v, want ok=true lineSupported=false resolvedPath=%q", body, filePath)
 	}
-	if len(seen) != 2 || seen[0].Command != "rk.openFile" || seen[1].Command != "vscode.open" {
-		t.Fatalf("bridge calls = %+v, want rk.openFile then vscode.open", seen)
+	if len(seen) != 2 || seen[0].Command != "grid.openFile" || seen[1].Command != "vscode.open" {
+		t.Fatalf("bridge calls = %+v, want grid.openFile then vscode.open", seen)
 	}
 	var uriArg map[string]string
 	_ = json.Unmarshal(seen[1].Args[0], &uriArg)

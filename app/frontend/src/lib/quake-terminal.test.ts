@@ -87,17 +87,17 @@ describe("resolveHostOperatorTarget", () => {
   it("resolves only from rk-daemon sessions", () => {
     const map = new Map<string, ProjectSession[]>([
       ["work", [session("_rk-operator", [win({ windowId: "@1", role: "operator" })])]],
-      ["rk-daemon", [session("_rk-operator", [win({ windowId: "@9", role: "operator" })])]],
+      ["grid-daemon", [session("_rk-operator", [win({ windowId: "@9", role: "operator" })])]],
     ]);
     const resolved = resolveHostOperatorTarget(map);
-    expect(resolved.server).toBe("rk-daemon");
+    expect(resolved.server).toBe("grid-daemon");
     expect(resolved.target?.window.windowId).toBe("@9");
 
     const withoutDaemon = new Map<string, ProjectSession[]>([
       ["work", [session("_rk-operator", [win({ windowId: "@1", role: "operator" })])]],
     ]);
     expect(resolveHostOperatorTarget(withoutDaemon)).toEqual({
-      server: "rk-daemon",
+      server: "grid-daemon",
       target: undefined,
     });
   });
@@ -122,14 +122,14 @@ describe("OperatorChatContext & formatPlanContextMessage", () => {
     };
 
     setOperatorChatContext({ kind: "window", server: "p2p", windowId: "@63", name: "worker" });
-    await sendOperatorMessage("rk-daemon", target, "check tests");
+    await sendOperatorMessage("grid-daemon", target, "check tests");
     expect(mockOperatorRequest).toHaveBeenCalledWith("p2p", "@63", "user-message", "check tests");
     expect(mockSend).not.toHaveBeenCalled();
 
     dismissOperatorChatChip();
     expect(getActiveOperatorChatContext()).toBeNull();
-    await sendOperatorMessage("rk-daemon", target, "direct message");
-    expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "direct message", "submit", "agent", {
+    await sendOperatorMessage("grid-daemon", target, "direct message");
+    expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "direct message", "submit", "agent", {
       append: true,
     });
 
@@ -143,9 +143,9 @@ describe("OperatorChatContext & formatPlanContextMessage", () => {
 
     mockSend.mockClear();
     setOperatorChatContext({ kind: "plan", slugId: "shl-25", name: "Host Operator", workspace: null });
-    await sendOperatorMessage("rk-daemon", target, "brainstorm wave 0");
+    await sendOperatorMessage("grid-daemon", target, "brainstorm wave 0");
     expect(mockSend).toHaveBeenCalledWith(
-      "rk-daemon",
+      "grid-daemon",
       "@9",
       '[plan: shl-25 "Host Operator" (unbound)]\n\nbrainstorm wave 0',
       "submit",
@@ -363,7 +363,7 @@ describe("shared compose seam", () => {
     const { result } = renderHook(() => useOperatorCompose("srvA", undefined));
     act(() => setOperatorComposeText("srvA", undefined, "typed into the void"));
     expect(result.current.text).toBe("");
-    expect(localStorage.getItem("hexokit-compose-drafts")).toBeNull();
+    expect(localStorage.getItem("grid-compose-drafts")).toBeNull();
   });
 
   it("the returned state is reference-stable while neither text nor flags changed", () => {

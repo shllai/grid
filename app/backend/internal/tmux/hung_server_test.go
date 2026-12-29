@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 // stoppedServer starts an isolated server and returns its name and a func that

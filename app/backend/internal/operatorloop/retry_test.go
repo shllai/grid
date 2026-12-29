@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/shellq"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/shellq"
+	"grid/internal/tmux"
 )
 
 // TestFailedRunIsRetriedOnTheNextFire runs the loop's real check → launch →

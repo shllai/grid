@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/gigsettings"
+	"grid/internal/gigsettings"
 )
 
 // missRetryDelay is how long a not-found reference stays unanswered before a

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/tmux"
+	"grid/internal/inject"
+	"grid/internal/tmux"
 )
 
 // fakeDeliverer records every delivered fire.

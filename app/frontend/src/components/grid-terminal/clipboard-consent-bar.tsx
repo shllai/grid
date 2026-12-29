@@ -1,4 +1,4 @@
-import type { PendingClipboardRequest } from "@/lib/hexomux/clipboard-consent";
+import type { PendingClipboardRequest } from "@/lib/gmux/clipboard-consent";
 
 export interface ClipboardConsentBarProps {
   request: PendingClipboardRequest;

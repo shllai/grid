@@ -297,7 +297,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   resetUnreadStoreForTests();
-  delete (window as unknown as { runkitShell?: unknown }).runkitShell;
+  delete (window as unknown as { gridShell?: unknown }).gridShell;
   vi.useRealTimers();
 });
 
@@ -496,8 +496,8 @@ describe("GridSidebar", () => {
 
     // Hiding plans section unmounts PlansSection
     act(() => {
-      localStorage.setItem("hexokit-sidebar-section-plans", "false");
-      notifyLocalStorageKey("hexokit-sidebar-section-plans", "false");
+      localStorage.setItem("grid-sidebar-section-plans", "false");
+      notifyLocalStorageKey("grid-sidebar-section-plans", "false");
     });
     expect(screen.queryByTestId("sidebar-plan-item-grid-polish")).toBeNull();
   });
@@ -553,7 +553,7 @@ describe("GridSidebar", () => {
   });
 
   it("wires NewSplitButton (+ Workspace / + New ▾) and capture-phase Cmd+N / Cmd+T to Grid launchers", async () => {
-    (window as unknown as { runkitShell?: unknown }).runkitShell = {
+    (window as unknown as { gridShell?: unknown }).gridShell = {
       version: "1.0.0",
       platform: "linux",
     };

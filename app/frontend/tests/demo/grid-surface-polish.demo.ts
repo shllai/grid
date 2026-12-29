@@ -4,7 +4,7 @@
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` clear all Grid workspaces on the isolated rig
- *   so recordings start cleanly and leave no stray `hexomuxd` daemons.
+ *   so recordings start cleanly and leave no stray `gmuxd` daemons.
  */
 import type { APIRequestContext } from "@playwright/test";
 import { beat, expect, test } from "./_demo";
@@ -128,7 +128,7 @@ test("grid terminal compose + find, webview empty prompt + zoom, shortcuts regis
 
   // Mobile (375x812): single-row bottom bar with terminal keys + compose toggle + stack pills
   await page.addInitScript(() => {
-    localStorage.setItem("hexokit-compose-strip", "false");
+    localStorage.setItem("grid-compose-strip", "false");
   });
   await page.goto(`/workspace/${ws.slug}/${tBody.tab.id}`);
   await page.getByTestId("grid-mobile-stack-pill-0").click();

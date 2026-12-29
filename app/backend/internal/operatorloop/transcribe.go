@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"sort"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 // transcribe.go — turns finished run records into the one cron-log line per

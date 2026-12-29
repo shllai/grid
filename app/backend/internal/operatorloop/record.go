@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/operator"
-	"hexokit/internal/riff"
-	"hexokit/internal/validate"
+	"grid/internal/cron"
+	"grid/internal/fsatomic"
+	"grid/internal/operator"
+	"grid/internal/riff"
+	"grid/internal/validate"
 )
 
 // record.go — the per-run durable files under

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/apphome"
+	"grid/internal/apphome"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"hexokit/internal/settings"
+	"grid/internal/settings"
 )
 
 // ticker.go — the daemon ticker: the evaluator's default invoker. An isolated

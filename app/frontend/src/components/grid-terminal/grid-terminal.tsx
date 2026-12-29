@@ -15,31 +15,31 @@ import { copyToClipboard } from "@/lib/clipboard";
 import {
   ClipboardConsentController,
   type PendingClipboardRequest,
-} from "@/lib/hexomux/clipboard-consent";
+} from "@/lib/gmux/clipboard-consent";
 import {
   getGridTerminalMux,
   type GridStreamHandle,
   type GridTerminalMux,
-} from "@/lib/hexomux/grid-mux";
+} from "@/lib/gmux/grid-mux";
 import {
   GridTerminalState,
   mouseTrackingFromModes,
-} from "@/lib/hexomux/grid-state";
+} from "@/lib/gmux/grid-state";
 import {
   acquireGridRendererEngine,
   releaseGridRendererEngine,
   type GridRendererEngine,
-} from "@/lib/hexomux/renderer/engine";
-import { DEFAULT_TERMINAL_FONT_FAMILY } from "@/lib/hexomux/renderer/glyph-atlas";
-import { ResolvedPalette } from "@/lib/hexomux/renderer/palette";
-import type { PreferredBackend } from "@/lib/hexomux/renderer/types-renderer";
-import { openSafeTerminalUrl, validateSafeTerminalUrl } from "@/lib/hexomux/safe-url";
-import { ScrollbackManager } from "@/lib/hexomux/scrollback-manager";
+} from "@/lib/gmux/renderer/engine";
+import { DEFAULT_TERMINAL_FONT_FAMILY } from "@/lib/gmux/renderer/glyph-atlas";
+import { ResolvedPalette } from "@/lib/gmux/renderer/palette";
+import type { PreferredBackend } from "@/lib/gmux/renderer/types-renderer";
+import { openSafeTerminalUrl, validateSafeTerminalUrl } from "@/lib/gmux/safe-url";
+import { ScrollbackManager } from "@/lib/gmux/scrollback-manager";
 import {
   exportGridTranscript,
   findMatchesInRows,
   type SearchMatch,
-} from "@/lib/hexomux/terminal-search";
+} from "@/lib/gmux/terminal-search";
 import {
   CellContentKind,
   CellWidth,
@@ -53,7 +53,7 @@ import {
   type MouseTrackingMode,
   type StreamPriority,
   type TerminalStateKind,
-} from "@/lib/hexomux/types";
+} from "@/lib/gmux/types";
 import { isHostCycleChord, shouldRefuseTerminalChord } from "@/lib/keybindings";
 import {
   classifyTerminalLink,

@@ -60,7 +60,7 @@ exit 1
 STUB
 chmod +x bin/{fab,pnpm,tmux}
 export PATH="$fixture/bin:$PATH" DEMO_TEST_FIXTURE="$fixture"
-export GH_TOKEN=fixture-credential RK_PORT=42001 RK_HOST=fixture-host RK_CONFIG_DIR="$fixture/config"
+export GH_TOKEN=fixture-credential GRID_PORT=42001 GRID_HOST=fixture-host GRID_CONFIG_DIR="$fixture/config"
 export TMUX_TMPDIR="$fixture/ambient-tmux" TMUX=fixture-socket TMUX_PANE=%9
 export E2E_TMUX_FAMILY=fixture-family E2E_TMUX_SERVER=fixture-server
 
@@ -71,15 +71,15 @@ cat > app/backend/tests/demo/test-cli.demo <<'DEMO'
 printf 'out'; printf 'err' >&2; exit 3
 printf 'plain\n'
 printf 'home=%s\nconfig=%s\nstate=%s\ndata=%s\ncache=%s\ntmux=%s\nwork=%s\n' "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$TMUX_TMPDIR" "$PWD"
-printf 'port=%s\nhost=%s\nfamily=%s\nserver=%s\n' "$RK_PORT" "$RK_HOST" "$E2E_TMUX_FAMILY" "$DEMO_TMUX_SERVER"
-printf 'inherited=%s,%s,%s,%s\n' "${TMUX-unset}" "${TMUX_PANE-unset}" "${GH_TOKEN-unset}" "${RK_CONFIG_DIR-unset}"
+printf 'port=%s\nhost=%s\nfamily=%s\nserver=%s\n' "$GRID_PORT" "$GRID_HOST" "$E2E_TMUX_FAMILY" "$DEMO_TMUX_SERVER"
+printf 'inherited=%s,%s,%s,%s\n' "${TMUX-unset}" "${TMUX_PANE-unset}" "${GH_TOKEN-unset}" "${GRID_CONFIG_DIR-unset}"
 printf 'settings=%s,%s,%s\n' "$TERM" "$LANG" "$NO_COLOR"
 printf 'path=%s\n' "$PATH"
 if read -r value; then echo 'stdin was open'; else echo 'stdin was closed'; fi
-test "$(command -v rk)" = "${HOME%/home}/bin/rk" && test "$(readlink "$(command -v rk)")" = hexokit && rk completion --help
+test "$(command -v grid)" = "${HOME%/home}/bin/grid" && grid completion --help
 gh pr view && gig roster && fab status && wt list && code-server --help && claude --help && codex --help
 command -v launchctl systemctl
-rk daemon start && tmux -L rk-daemon show-environment -g PATH
+grid daemon start && tmux -L grid-daemon show-environment -g PATH
 printf '```\n'
 tmux -f /dev/null -L "$DEMO_TMUX_SERVER" new-session -d -s demo 'sleep 60' && tmux -L "$DEMO_TMUX_SERVER" display-message -p 'pid=#{pid}'
 tmux -f /dev/null -S "$TMUX_TMPDIR/extra" new-session -d -s demo 'sleep 60' && tmux -S "$TMUX_TMPDIR/extra" display-message -p 'pid=#{pid}'
@@ -129,7 +129,7 @@ done
 
 # Verify default demo.sh invocation prepends the pinned shllai/tmux bin dir
 # ahead of /usr/bin:/bin (overriding both /usr/bin/tmux and any ambient shim).
-env -u RK_TEST_STOCK_TMUX just demo test-cli > pinned.out
+env -u GRID_TEST_STOCK_TMUX just demo test-cli > pinned.out
 transcript=.demo/test-cli-cli.md
 pinned_home="$(sed -n 's/^home=//p' "$transcript")"
 pinned_rig="${pinned_home%/home}"
@@ -141,7 +141,7 @@ assert_cleanup "$transcript"
 # Opt out of pinned-tmux prepending for the remaining fixture passes so the
 # fake bin/tmux guard-shim wrapper stays first on PATH and exercises teardown
 # through a non-system PATH entry.
-export RK_TEST_STOCK_TMUX=1
+export GRID_TEST_STOCK_TMUX=1
 
 just demo test-cli > after.out
 transcript=.demo/test-cli-cli.md
@@ -173,11 +173,11 @@ assert_line "$transcript" 'inherited=unset,unset,unset,unset'
 assert_line "$transcript" 'settings=xterm-256color,C.UTF-8,1'
 assert_line "$transcript" 'stdin was closed'
 family="$(sed -n 's/^family=//p' "$transcript")"
-[[ "$family" =~ ^rk-test-e2e-[a-z0-9]+-$ ]] || fail "Unexpected tmux family: $family"
+[[ "$family" =~ ^grid-test-e2e-[a-z0-9]+-$ ]] || fail "Unexpected tmux family: $family"
 assert_line "$transcript" "server=${family}0"
 tmux_bin="$(type -P tmux)"
 assert_line "$transcript" "path=$rig/bin:${tmux_bin%/*}:/usr/bin:/bin:${git_bin%/*}"
-# A rig `rk daemon start` keeps the rig's stub PATH in the rk-daemon server's
+# A rig `rk daemon start` keeps the rig's stub PATH in the grid-daemon server's
 # global env: the rig's HOME is not the account home, so no login shell
 # replaces it with the host's PATH.
 assert_line "$transcript" "PATH=$rig/bin:${tmux_bin%/*}:/usr/bin:/bin:${git_bin%/*}"
@@ -219,7 +219,7 @@ assert_cleanup "$after_md"
 touch app/frontend/tests/demo/test-cli.demo.ts
 cat > scripts/test-e2e.sh <<'STUB'
 #!/bin/sh
-[ "$RK_E2E_LANE" != shell-demo ] || exit 8
+[ "$GRID_E2E_LANE" != shell-demo ] || exit 8
 printf 'partial recording\n' > "$DEMO_OUT_DIR/$DEMO_NAME-desktop.webm"
 exit 7
 STUB
@@ -245,7 +245,7 @@ assert_line mixed.out '  gh pr edit --attach .demo/test-cli-desktop.webm'
 assert_cleanup "$transcript"
 rm app/frontend/tests/demo/test-cli.demo.ts
 
-mv app/backend/cmd/xk/main.go app/backend/cmd/xk/main.go.disabled
+mv app/backend/cmd/grid/main.go app/backend/cmd/grid/main.go.disabled
 if just demo test-cli --before "$base" > failure.out 2> failure.err; then
   fail "After build failure returned success"
 fi

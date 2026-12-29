@@ -67,21 +67,21 @@ describe("SectionRail", () => {
     const plans = screen.getByRole("button", { name: "Toggle Plans section" });
     fireEvent.click(plans);
     expect(plans.getAttribute("aria-pressed")).toBe("false");
-    expect(localStorage.getItem("hexokit-sidebar-section-plans")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-section-plans")).toBe("false");
 
     const pane = screen.getByRole("button", { name: "Toggle Pane section" });
 
     fireEvent.click(pane);
     expect(pane.getAttribute("aria-pressed")).toBe("true");
-    expect(localStorage.getItem("hexokit-sidebar-section-pane")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-section-pane")).toBe("true");
 
     fireEvent.click(pane);
     expect(pane.getAttribute("aria-pressed")).toBe("false");
-    expect(localStorage.getItem("hexokit-sidebar-section-pane")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-section-pane")).toBe("false");
   });
 
   it("reads persisted values", () => {
-    localStorage.setItem("hexokit-sidebar-section-plans", "false");
+    localStorage.setItem("grid-sidebar-section-plans", "false");
     render(<SectionRail />);
     expect(screen.getByRole("button", { name: "Toggle Plans section" }).getAttribute("aria-pressed")).toBe("false");
   });

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // MaxNameLength bounds host names in hosts.yaml.

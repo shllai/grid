@@ -6,8 +6,8 @@ import {
   useState,
   type Ref,
 } from "react";
-import { gridRowToText } from "@/lib/hexomux/codec";
-import type { GridRow } from "@/lib/hexomux/types";
+import { gridRowToText } from "@/lib/gmux/codec";
+import type { GridRow } from "@/lib/gmux/types";
 
 export const ACCESSIBLE_SYNC_INTERVAL_MS = 250;
 

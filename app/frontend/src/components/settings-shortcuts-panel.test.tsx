@@ -313,7 +313,7 @@ describe("SettingsShortcutsPanel merged view (260801-sm6g)", () => {
 describe("SettingsShortcutsPanel desktop-pill rows (260823-c5yq)", () => {
   // The desktop pill gates on the PHYSICAL host's reserved resolution, so
   // these spoof `navigator.platform` (the header-hint test's pattern) and,
-  // for the shell case, inject the `window.runkitShell` bridge marker.
+  // for the shell case, inject the `window.gridShell` bridge marker.
   function spoofMacHost() {
     Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
   }
@@ -344,7 +344,7 @@ describe("SettingsShortcutsPanel desktop-pill rows (260823-c5yq)", () => {
 
   it("mac SHELL host: rows render plain — no desktop pill, no reserved pills", () => {
     spoofMacHost();
-    window.runkitShell = { version: "1", platform: "darwin" };
+    window.gridShell = { version: "1", platform: "darwin" };
     try {
       renderPanel();
       expect(screen.queryByText("desktop")).toBeNull();
@@ -356,7 +356,7 @@ describe("SettingsShortcutsPanel desktop-pill rows (260823-c5yq)", () => {
       expect(screen.getByLabelText("Change binding for Reopen closed tab")).toBeInTheDocument();
       expect(screen.getByLabelText("Change binding for Settings")).toBeInTheDocument();
     } finally {
-      delete window.runkitShell;
+      delete window.gridShell;
       unspoofMacHost();
     }
   });
@@ -404,12 +404,12 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
   });
 
   it("renders macro rows with the command preview and an unbound state", () => {
-    localStorage.setItem("hexokit-macros", JSON.stringify([DISCUSS]));
+    localStorage.setItem("grid-macros", JSON.stringify([DISCUSS]));
     renderWithTargets();
     expect(screen.getByText("CUSTOM")).toBeInTheDocument();
     const row = screen.getByText("riff: discuss").closest("[data-setting-scope]");
     expect(row).toHaveAttribute("data-setting-scope", "local");
-    expect(screen.getByText("hexokit-macros")).toBeInTheDocument();
+    expect(screen.getByText("grid-macros")).toBeInTheDocument();
     expect(screen.getByText("xk riff --riff-preset discuss")).toBeInTheDocument();
     // No combo diff stored → unbound affordance.
     expect(screen.getByTitle("unbound — click to bind")).toBeInTheDocument();
@@ -418,7 +418,7 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
 
   it("shows the missing-riff-preset badge when the preset is absent from the known list", () => {
     localStorage.setItem(
-      "hexokit-macros",
+      "grid-macros",
       JSON.stringify([{ ...DISCUSS, target: { type: "riff", riff_preset: "gone" } }]),
     );
     renderWithTargets({ presets: ["discuss"] });
@@ -426,7 +426,7 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
   });
 
   it("shows no missing-riff-preset badge when the preset list is unknown (null)", () => {
-    localStorage.setItem("hexokit-macros", JSON.stringify([DISCUSS]));
+    localStorage.setItem("grid-macros", JSON.stringify([DISCUSS]));
     renderWithTargets({ presets: null });
     expect(screen.queryByText("missing riff preset")).toBeNull();
   });
@@ -443,7 +443,7 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
     expect(screen.getByLabelText("Macro name")).toHaveValue("riff: discuss");
     fireEvent.click(screen.getByText("add + capture key"));
 
-    const stored = JSON.parse(localStorage.getItem("hexokit-macros") ?? "[]");
+    const stored = JSON.parse(localStorage.getItem("grid-macros") ?? "[]");
     expect(stored).toEqual([
       {
         actionId: "macro:riff-discuss",
@@ -462,7 +462,7 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
   });
 
   it("delete removes the macro definition and its keybindings diff", () => {
-    localStorage.setItem("hexokit-macros", JSON.stringify([DISCUSS]));
+    localStorage.setItem("grid-macros", JSON.stringify([DISCUSS]));
     localStorage.setItem(
       KEYBINDINGS_STORAGE_KEY,
       JSON.stringify({ "macro:discuss": { code: "KeyD", tier: "shifted" } }),
@@ -470,12 +470,12 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
     renderWithTargets();
     fireEvent.click(screen.getByLabelText("Delete macro riff: discuss"));
     expect(screen.queryByText("xk riff --riff-preset discuss")).toBeNull();
-    expect(localStorage.getItem("hexokit-macros")).toBeNull();
+    expect(localStorage.getItem("grid-macros")).toBeNull();
     expect(localStorage.getItem(KEYBINDINGS_STORAGE_KEY)).toBeNull();
   });
 
   it("capturing a builtin's combo for a macro steals it and flags the victim", () => {
-    localStorage.setItem("hexokit-macros", JSON.stringify([DISCUSS]));
+    localStorage.setItem("grid-macros", JSON.stringify([DISCUSS]));
     renderWithTargets();
     fireEvent.click(screen.getByTitle("unbound — click to bind"));
     fireEvent.keyDown(window, { code: "ArrowDown", key: "ArrowDown", shiftKey: true, ctrlKey: true });
@@ -488,7 +488,7 @@ describe("SettingsShortcutsPanel CUSTOM section (260730-hbyh)", () => {
   });
 
   it("hides the add row when no paletteTargets prop is provided (board mount)", () => {
-    localStorage.setItem("hexokit-macros", JSON.stringify([DISCUSS]));
+    localStorage.setItem("grid-macros", JSON.stringify([DISCUSS]));
     renderPanel();
     // Rows still render (view/rebind/delete), but no add flow.
     expect(screen.getByText("xk riff --riff-preset discuss")).toBeInTheDocument();

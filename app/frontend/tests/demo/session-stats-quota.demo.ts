@@ -77,7 +77,7 @@ test.describe("session-stats-quota demo", () => {
    */
   test("inspect cumulative session stats and local CLI quota", async ({ page }, info) => {
     await page.addInitScript(() => {
-      localStorage.setItem("hexokit-sidebar-section-pane", "true");
+      localStorage.setItem("grid-sidebar-section-pane", "true");
     });
     await stubGig(page);
     await stubFabConfig(page);

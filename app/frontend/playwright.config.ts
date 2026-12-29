@@ -8,19 +8,19 @@ import { applyWorkerRig, rigCount } from "./tests/e2e/_rig";
 applyWorkerRig();
 
 // The harness-port read lives in _harness.ts (harness-set E2E_PORT, else the
-// policy's fail-closed sentinel; never the ambient RK_PORT) and MUST be
+// policy's fail-closed sentinel; never the ambient GRID_PORT) and MUST be
 // called after applyWorkerRig() so the worker's rewrite is already applied.
 const port = harnessPort();
 
 // Worker pool size = the number of rigs the harness actually started
-// (E2E_RIGS rows), never RK_E2E_WORKERS by itself: a worker with no rig of
+// (E2E_RIGS rows), never GRID_E2E_WORKERS by itself: a worker with no rig of
 // its own would share rig 0 and reintroduce the SSE cross-talk race. No rig
 // table (bare `playwright test`, `just pw`) means one worker.
 const workers = Math.max(1, rigCount());
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  grepInvert: process.env.RK_E2E_PERF === "1" ? undefined : /@perf/,
+  grepInvert: process.env.GRID_E2E_PERF === "1" ? undefined : /@perf/,
   // Per-test timeout. Wider on CI: the SSE-driven UI updates that most specs
   // assert on are noticeably slower on a 4-vCPU shared runner where two rigs'
   // Go, Vite, Chromium and tmux all contend for the box. Specs gate on real readiness
@@ -28,12 +28,12 @@ export default defineConfig({
   timeout: process.env.CI ? 30_000 : 10_000,
   retries: 1,
   // Serial within a rig: every spec targets its rig's one tmux server (the
-  // worktree's derived e2e primary, rk-test-e2e-<token>-0, in the single-rig
+  // worktree's derived e2e primary, grid-test-e2e-<token>-0, in the single-rig
   // lane) and one dev server, and the SSE stream broadcasts session changes to
   // ALL connected clients. Two workers on ONE rig would therefore see each
   // other's sessions in their sidebars — a correctness race, not just load —
   // so the pool is only ever as wide as the number of rigs the harness
-  // started (RK_E2E_WORKERS, one rig per worker; default one). Tests inside a
+  // started (GRID_E2E_WORKERS, one rig per worker; default one). Tests inside a
   // file stay serial either way (fullyParallel off): a file's beforeAll seeds
   // tmux state the file's tests share. CI adds sharding across runners on top,
   // see .github/workflows/ci.yml.

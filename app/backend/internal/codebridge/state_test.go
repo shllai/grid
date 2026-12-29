@@ -13,7 +13,7 @@ func TestStateDirXDGOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(state, "hexokit", "cb") {
+	if dir != filepath.Join(state, "grid", "cb") {
 		t.Errorf("dir = %s", dir)
 	}
 
@@ -24,7 +24,7 @@ func TestStateDirXDGOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(home, ".local", "state", "hexokit", "cb") {
+	if dir != filepath.Join(home, ".local", "state", "grid", "cb") {
 		t.Errorf("default dir = %s", dir)
 	}
 }
@@ -36,7 +36,7 @@ func TestHostsDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(state, "hexokit", "cb", "hosts") {
+	if dir != filepath.Join(state, "grid", "cb", "hosts") {
 		t.Errorf("hosts dir = %s", dir)
 	}
 }
@@ -48,7 +48,7 @@ func TestBootsDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(state, "hexokit", "cb", "boots") {
+	if dir != filepath.Join(state, "grid", "cb", "boots") {
 		t.Errorf("boots dir = %s", dir)
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 var fxNow = time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)

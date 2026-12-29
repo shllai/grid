@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/hexomux"
+	"grid/internal/apphome"
+	"grid/internal/fsatomic"
+	"grid/internal/gmux"
 )
 
 const (
@@ -26,23 +26,23 @@ const (
 	muxLockPoll               = 10 * time.Millisecond
 )
 
-// MuxManager supervises lazy per-workspace hexomuxd instances addressed by mux_id.
-// Empty workspaces and non-terminal tabs never start hexomuxd; running hexomuxd
+// MuxManager supervises lazy per-workspace gmuxd instances addressed by mux_id.
+// Empty workspaces and non-terminal tabs never start gmuxd; running gmuxd
 // processes are spawned in their own session (Setsid) so they survive Go daemon
 // restarts and shutdowns (Constitution II & VI).
 type MuxManager struct {
-	resolver     hexomux.SocketResolver
+	resolver     gmux.SocketResolver
 	muxDir       string
 	binPath      string
-	dialOpts     hexomux.DialOptions
+	dialOpts     gmux.DialOptions
 	startTimeout time.Duration
 }
 
 // NewDefaultMuxManager constructs a MuxManager using apphome.MuxDir().
 func NewDefaultMuxManager() *MuxManager {
 	return &MuxManager{
-		resolver:     hexomux.StateDirResolver{},
-		dialOpts:     hexomux.DialOptions{Capabilities: hexomux.CapAllV1, ClientName: "hexokit-gridstore"},
+		resolver:     gmux.StateDirResolver{},
+		dialOpts:     gmux.DialOptions{Capabilities: gmux.CapAllV1, ClientName: "hexokit-gridstore"},
 		startTimeout: defaultDaemonStartTimeout,
 	}
 }
@@ -50,17 +50,17 @@ func NewDefaultMuxManager() *MuxManager {
 // NewMuxManager constructs a MuxManager rooted at muxDir (used in tests and custom layouts).
 func NewMuxManager(muxDir, binPath string) *MuxManager {
 	return &MuxManager{
-		resolver:     hexomux.BaseDirResolver{BaseDir: muxDir},
+		resolver:     gmux.BaseDirResolver{BaseDir: muxDir},
 		muxDir:       muxDir,
 		binPath:      binPath,
-		dialOpts:     hexomux.DialOptions{Capabilities: hexomux.CapAllV1, ClientName: "hexokit-gridstore"},
+		dialOpts:     gmux.DialOptions{Capabilities: gmux.CapAllV1, ClientName: "hexokit-gridstore"},
 		startTimeout: defaultDaemonStartTimeout,
 	}
 }
 
-// SocketPath validates muxID and returns its hexomux.sock path.
+// SocketPath validates muxID and returns its gmux.sock path.
 func (m *MuxManager) SocketPath(muxID string) (string, error) {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return "", err
 	}
 	return m.resolver.SocketPath(muxID)
@@ -84,7 +84,7 @@ func (m *MuxManager) resolvedMuxDir() (string, error) {
 
 // StartLockPath returns <muxDir>/<mux_id>.start.lock after validating muxID.
 func (m *MuxManager) StartLockPath(muxID string) (string, error) {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return "", err
 	}
 	dir, err := m.resolvedMuxDir()
@@ -94,7 +94,7 @@ func (m *MuxManager) StartLockPath(muxID string) (string, error) {
 	return filepath.Join(dir, muxID+".start.lock"), nil
 }
 
-// IsSocketPresent reports whether hexomux.sock exists for muxID without dialing or spawning.
+// IsSocketPresent reports whether gmux.sock exists for muxID without dialing or spawning.
 func (m *MuxManager) IsSocketPresent(muxID string) bool {
 	sockPath, err := m.SocketPath(muxID)
 	if err != nil {
@@ -104,8 +104,8 @@ func (m *MuxManager) IsSocketPresent(muxID string) bool {
 	return err == nil
 }
 
-// DialExisting connects to an already-running hexomuxd socket without ever spawning one.
-func (m *MuxManager) DialExisting(ctx context.Context, muxID string) (*hexomux.Client, error) {
+// DialExisting connects to an already-running gmuxd socket without ever spawning one.
+func (m *MuxManager) DialExisting(ctx context.Context, muxID string) (*gmux.Client, error) {
 	sockPath, err := m.SocketPath(muxID)
 	if err != nil {
 		return nil, err
@@ -119,13 +119,13 @@ func (m *MuxManager) DialExisting(ctx context.Context, muxID string) (*hexomux.C
 		dialCtx, cancel = context.WithTimeout(ctx, defaultDialTimeout)
 		defer cancel()
 	}
-	return hexomux.Dial(dialCtx, sockPath, m.dialOpts)
+	return gmux.Dial(dialCtx, sockPath, m.dialOpts)
 }
 
 // EnsureRunning returns an active HMXP client for muxID, lazily spawning a
-// detached hexomuxd (--state-dir <dir> --shards 2 [--no-manifest]) if not running.
-func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral bool) (*hexomux.Client, error) {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+// detached gmuxd (--state-dir <dir> --shards 2 [--no-manifest]) if not running.
+func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral bool) (*gmux.Client, error) {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return nil, err
 	}
 
@@ -150,7 +150,7 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	}
 	defer unlock()
 
-	// Double-check after acquiring lock in case another caller just spawned hexomuxd.
+	// Double-check after acquiring lock in case another caller just spawned gmuxd.
 	if c, err := m.tryDialPing(ctx, muxID); err == nil {
 		return c, nil
 	}
@@ -173,11 +173,11 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 		argv = append(argv, "--no-manifest")
 	}
 
-	// Context is Background intentionally: hexomuxd runs detached (Setsid) so
+	// Context is Background intentionally: gmuxd runs detached (Setsid) so
 	// it survives Go daemon restarts/shutdowns per Constitution §II & §VI.
 	cmd := exec.CommandContext(context.Background(), bin, argv...)
 	cmd.Stdin = nil
-	logFile, logErr := os.OpenFile(filepath.Join(stateDir, "hexomuxd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
+	logFile, logErr := os.OpenFile(filepath.Join(stateDir, "gmuxd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if logErr == nil {
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
@@ -190,12 +190,12 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 		if logFile != nil {
 			_ = logFile.Close()
 		}
-		return nil, fmt.Errorf("gridstore: start hexomuxd for %s: %w", muxID, err)
+		return nil, fmt.Errorf("gridstore: start gmuxd for %s: %w", muxID, err)
 	}
 	if logFile != nil {
 		_ = logFile.Close()
 	}
-	_ = os.WriteFile(filepath.Join(stateDir, "hexomuxd.pid"), []byte(fmt.Sprintf("%d\n", cmd.Process.Pid)), fileMode)
+	_ = os.WriteFile(filepath.Join(stateDir, "gmuxd.pid"), []byte(fmt.Sprintf("%d\n", cmd.Process.Pid)), fileMode)
 	go func() { _ = cmd.Wait() }()
 
 	waitTimeout := m.startTimeout
@@ -226,10 +226,10 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	if lastErr == nil {
 		lastErr = errors.New("socket did not become ready")
 	}
-	return nil, fmt.Errorf("gridstore: timed out waiting for hexomuxd %s: %w", muxID, lastErr)
+	return nil, fmt.Errorf("gridstore: timed out waiting for gmuxd %s: %w", muxID, lastErr)
 }
 
-func (m *MuxManager) tryDialPing(ctx context.Context, muxID string) (*hexomux.Client, error) {
+func (m *MuxManager) tryDialPing(ctx context.Context, muxID string) (*gmux.Client, error) {
 	pingCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	c, err := m.DialExisting(pingCtx, muxID)
@@ -247,26 +247,26 @@ func (m *MuxManager) resolveBinary() (string, error) {
 	if m.binPath != "" {
 		return m.binPath, nil
 	}
-	bin, err := exec.LookPath("hexomuxd")
+	bin, err := exec.LookPath("gmuxd")
 	if err != nil {
-		return "", fmt.Errorf("gridstore: locate hexomuxd: %w", err)
+		return "", fmt.Errorf("gridstore: locate gmuxd: %w", err)
 	}
 	return bin, nil
 }
 
-// Stop terminates the detached hexomuxd recorded in hexomuxd.pid for muxID
+// Stop terminates the detached gmuxd recorded in gmuxd.pid for muxID
 // (SIGTERM to process group and PID, escalating to SIGKILL after 2s) and
-// removes stale hexomuxd.pid / hexomux.sock files best-effort.
+// removes stale gmuxd.pid / gmux.sock files best-effort.
 func (m *MuxManager) Stop(muxID string) error {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return err
 	}
 	stateDir, err := m.StateDir(muxID)
 	if err != nil {
 		return err
 	}
-	pidPath := filepath.Join(stateDir, "hexomuxd.pid")
-	sockPath := filepath.Join(stateDir, "hexomux.sock")
+	pidPath := filepath.Join(stateDir, "gmuxd.pid")
+	sockPath := filepath.Join(stateDir, "gmux.sock")
 
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
@@ -274,7 +274,7 @@ func (m *MuxManager) Stop(muxID string) error {
 			_ = os.Remove(sockPath)
 			return nil
 		}
-		return fmt.Errorf("gridstore: read hexomuxd.pid for %s: %w", muxID, err)
+		return fmt.Errorf("gridstore: read gmuxd.pid for %s: %w", muxID, err)
 	}
 
 	pid, perr := strconv.Atoi(strings.TrimSpace(string(data)))
@@ -306,8 +306,8 @@ func (m *MuxManager) Stop(muxID string) error {
 	return nil
 }
 
-// StopForTest terminates the detached hexomuxd recorded in hexomuxd.pid for
-// muxID (used by test t.Cleanup hooks so no hexomuxd processes outlive tests).
+// StopForTest terminates the detached gmuxd recorded in gmuxd.pid for
+// muxID (used by test t.Cleanup hooks so no gmuxd processes outlive tests).
 func (m *MuxManager) StopForTest(muxID string) {
 	_ = m.Stop(muxID)
 }

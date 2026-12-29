@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
 )
 
 type gigQuotaDocument struct {

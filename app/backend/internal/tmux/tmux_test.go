@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // Helper to build a tab-delimited tmux line.
@@ -2244,9 +2244,9 @@ func TestSanitizeEnv(t *testing.T) {
 			input: []string{
 				"HOME=/home/user",
 				"PATH=/usr/bin",
-				"RK_DAEMON_LOG=/tmp/daemon.log",
-				"RK_PORT=3000",
-				"RK_HOST=0.0.0.0",
+				"GRID_DAEMON_LOG=/tmp/daemon.log",
+				"GRID_PORT=3000",
+				"GRID_HOST=0.0.0.0",
 				"DIRENV_DIR=/run-kit",
 				"DIRENV_FILE=/run-kit/.envrc",
 			},
@@ -2260,7 +2260,7 @@ func TestSanitizeEnv(t *testing.T) {
 			input: []string{
 				"HOME=/home/user",
 				"PATH=/home/user/.local/bin:/usr/bin",
-				"RK_PORT=3000",
+				"GRID_PORT=3000",
 				"SHELL=/bin/zsh",
 			},
 			wantHas: []string{
@@ -2276,7 +2276,7 @@ func TestSanitizeEnv(t *testing.T) {
 			input: []string{
 				"HOME=/home/user",
 				"PATH=/home/user/.local/bin:/usr/bin",
-				"RK_DAEMON_LOG=/tmp/x",
+				"GRID_DAEMON_LOG=/tmp/x",
 				"DIRENV_DIFF=not-valid-base64!!!",
 			},
 			wantHas: []string{"HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin"},
@@ -2491,9 +2491,9 @@ func TestForceWriteConfigCreatesDropInDir(t *testing.T) {
 
 func TestDefaultConfigContainsSourceDirective(t *testing.T) {
 	content := string(DefaultConfigBytes())
-	want := `if-shell '[ -d "$HOME/.config/hexokit" ] || [ ! -d "$HOME/.config/run-kit" ]' 'source-file -q ~/.config/hexokit/tmux.d/*.conf' 'source-file -q ~/.config/run-kit/tmux.d/*.conf'`
+	want := `source-file -q ~/.config/grid/tmux.d/*.conf`
 	if !strings.Contains(content, want) {
-		t.Error("embedded default config missing the if-shell dual-source directive for tmux.d/")
+		t.Error("embedded default config missing source-file directive for ~/.config/grid/tmux.d/*.conf")
 	}
 }
 
@@ -2530,7 +2530,7 @@ func TestEnsureDropInDirNoHomeDir(t *testing.T) {
 	ensureDropInDir()
 }
 
-// The config-path resolution chain is RK_TMUX_CONF env → tmux_conf config.yaml
+// The config-path resolution chain is GRID_TMUX_CONF env → tmux_conf config.yaml
 // key → DefaultConfigPath. HOME is isolated so settings.Load reads only the
 // config.yaml the test writes.
 func TestResolveConfigPathPrecedence(t *testing.T) {
@@ -2541,7 +2541,7 @@ func TestResolveConfigPathPrecedence(t *testing.T) {
 	defer func() { DefaultConfigPath = origDefault }()
 	DefaultConfigPath = filepath.Join(home, ".rk", "tmux.conf")
 
-	confDir := filepath.Join(home, ".config", "hexokit")
+	confDir := filepath.Join(home, ".config", "grid")
 	if err := os.MkdirAll(confDir, 0o755); err != nil {
 		t.Fatalf("mkdir config dir: %v", err)
 	}
@@ -2550,12 +2550,12 @@ func TestResolveConfigPathPrecedence(t *testing.T) {
 		t.Fatalf("write config.yaml: %v", err)
 	}
 
-	t.Setenv("RK_TMUX_CONF", "/from/env")
+	t.Setenv("GRID_TMUX_CONF", "/from/env")
 	if got := resolveConfigPath(); got != "/from/env" {
 		t.Errorf("env + config key: resolveConfigPath() = %q, want %q", got, "/from/env")
 	}
 
-	t.Setenv("RK_TMUX_CONF", "")
+	t.Setenv("GRID_TMUX_CONF", "")
 	if got := resolveConfigPath(); got != "/from/config.yaml" {
 		t.Errorf("config key only: resolveConfigPath() = %q, want %q", got, "/from/config.yaml")
 	}
@@ -5340,78 +5340,17 @@ func TestSanitizeEnvReappliesUTF8Locale(t *testing.T) {
 	}
 }
 
-// TestRefreshDefaultConfigPath covers the serve-time re-resolution: package
-// init resolves DefaultConfigPath before the home migration can publish the
-// new config home, so the first post-upgrade boot must re-resolve or the
-// managed-conf refresh would rewrite the legacy file. A legacy-only home is
-// a no-op; once the new home exists the managed resolution follows it, while
-// a user-owned configPath (tmux_conf key / RK_TMUX_CONF) stays put.
 func TestRefreshDefaultConfigPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	legacyDir := filepath.Join(home, ".config", "run-kit")
-	newDir := filepath.Join(home, ".config", "hexokit")
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
-		t.Fatal(err)
+	origDef, origCfg := DefaultConfigPath, configPath
+	t.Cleanup(func() { DefaultConfigPath, configPath = origDef, origCfg })
+
+	RefreshDefaultConfigPath()
+	want := filepath.Join(home, ".config", "grid", "tmux.conf")
+	if DefaultConfigPath != want {
+		t.Errorf("DefaultConfigPath = %q, want %q", DefaultConfigPath, want)
 	}
-
-	origDefault, origConfig, origManaged := DefaultConfigPath, configPath, managedConfigPath
-	t.Cleanup(func() {
-		DefaultConfigPath, configPath, managedConfigPath = origDefault, origConfig, origManaged
-	})
-
-	t.Run("legacy-only home is a no-op", func(t *testing.T) {
-		DefaultConfigPath = filepath.Join(legacyDir, "tmux.conf")
-		configPath = DefaultConfigPath
-		managedConfigPath = true
-
-		RefreshDefaultConfigPath()
-
-		if DefaultConfigPath != filepath.Join(legacyDir, "tmux.conf") {
-			t.Errorf("DefaultConfigPath = %q, want unchanged legacy path", DefaultConfigPath)
-		}
-	})
-
-	t.Run("managed resolution follows the published home", func(t *testing.T) {
-		DefaultConfigPath = filepath.Join(legacyDir, "tmux.conf")
-		configPath = DefaultConfigPath
-		managedConfigPath = true
-		if err := os.MkdirAll(newDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		RefreshDefaultConfigPath()
-
-		want := filepath.Join(newDir, "tmux.conf")
-		if DefaultConfigPath != want {
-			t.Errorf("DefaultConfigPath = %q, want %q", DefaultConfigPath, want)
-		}
-		if configPath != want {
-			t.Errorf("configPath = %q, want %q (managed path follows)", configPath, want)
-		}
-		if !managedConfigPath {
-			t.Error("managedConfigPath flipped; want still managed")
-		}
-	})
-
-	t.Run("user-owned config path stays put", func(t *testing.T) {
-		DefaultConfigPath = filepath.Join(legacyDir, "tmux.conf")
-		userPath := filepath.Join(home, "my-tmux.conf")
-		configPath = userPath
-		managedConfigPath = false
-
-		RefreshDefaultConfigPath()
-
-		if DefaultConfigPath != filepath.Join(newDir, "tmux.conf") {
-			t.Errorf("DefaultConfigPath = %q, want the new home's path", DefaultConfigPath)
-		}
-		if configPath != userPath {
-			t.Errorf("configPath = %q, want user-owned %q", configPath, userPath)
-		}
-		if managedConfigPath {
-			t.Error("managedConfigPath flipped; want still user-owned")
-		}
-	})
 }
 
 func TestEnsureSessionOnServer(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func TestDetectHostTailscaleServe(t *testing.T) {

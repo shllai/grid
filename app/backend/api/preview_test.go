@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 func TestActivePaneID(t *testing.T) {

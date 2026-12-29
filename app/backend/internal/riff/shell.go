@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"hexokit/internal/shellq"
-	"hexokit/internal/tmux"
+	"grid/internal/shellq"
+	"grid/internal/tmux"
 )
 
 // buildSkillShellString composes the shell string for a skill-type pane in

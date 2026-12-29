@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/config"
-	"hexokit/internal/ports"
-	"hexokit/internal/tmux"
+	"grid/internal/config"
+	"grid/internal/ports"
+	"grid/internal/tmux"
 )
 
 // RestartOptions selects the optional legs of the single restart sequencer.

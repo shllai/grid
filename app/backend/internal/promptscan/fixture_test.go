@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
 )
 
 // TestMain runs the cold-start check FIRST, in the package's true initial

@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/stdioexec"
+	"grid/internal/stdioexec"
 )
 
 const (

@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"hexokit/internal/gitinfo"
+	"grid/internal/gitinfo"
 )
 
 type worktreeEntry struct {

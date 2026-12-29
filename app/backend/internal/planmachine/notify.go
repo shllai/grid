@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 func hitlKey(slug, issueKey string) string {
@@ -24,10 +23,7 @@ func completeKey(slug string) string {
 // queueLink opens the workspace's Clear Queue.
 func queueLink(env Env) string {
 	ws := url.PathEscape(env.Workspace)
-	if env.GridMode || buildid.Current().Channel == buildid.ChannelGrid {
-		return "/workspace/" + ws + "?plan=queue"
-	}
-	return "/" + ws + "?plan=queue"
+	return "/workspace/" + ws + "?plan=queue"
 }
 
 // notifyHuman sends at most one push for the pass: the plan completed, or a

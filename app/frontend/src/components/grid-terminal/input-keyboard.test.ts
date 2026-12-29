@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { KeyModifier, TerminalMode } from "@/lib/hexomux/types";
+import { KeyModifier, TerminalMode } from "@/lib/gmux/types";
 import {
   chunkPastePayloads,
   chunkUtf8Text,

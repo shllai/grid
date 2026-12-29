@@ -184,11 +184,11 @@ describe("InstanceAccentProvider setColor", () => {
 // neutral chrome under any strip effect but Flat.
 describe("InstanceAccentProvider in the desktop shell", () => {
   afterEach(() => {
-    delete window.runkitShell;
+    delete window.gridShell;
   });
 
   function shellWithPrefs(effect: string) {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "linux",
       prefs: {
@@ -201,7 +201,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   const meta = () => document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
 
   it("resolves an alias to its exact fixed cell without rewriting it", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     vi.mocked(getInstanceColor).mockResolvedValue("1+3");
     renderProvider();
     const orange = deriveAccentHexes("1+3", DEFAULT_DARK_THEME)?.stripeHex;
@@ -219,7 +219,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   });
 
   it("assigns one random fixed cell after an authoritative colorless read", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     vi.mocked(getInstanceColor).mockResolvedValue(null);
     renderProvider();
@@ -230,7 +230,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   });
 
   it("issues a user pick after an in-flight automatic write so the user value persists", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     vi.mocked(getInstanceColor).mockResolvedValue(null);
     let releaseAuto!: () => void;
@@ -256,7 +256,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   });
 
   it("adopts one existing value across two providers with different random candidates", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.999999);
     vi.mocked(getInstanceColor).mockResolvedValue(null);
     let stored: string | null = null;
@@ -279,7 +279,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   });
 
   it("adopts an external value written between the empty read and initialization", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     vi.mocked(getInstanceColor).mockResolvedValue(null);
     vi.mocked(initInstanceColor).mockResolvedValue("blue-4");
@@ -290,7 +290,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   });
 
   it("does not auto-assign after a failed settings read", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     vi.mocked(getInstanceColor).mockRejectedValue(new Error("offline"));
     renderProvider();
     await waitFor(() => expect(screen.getByTestId("explicit").textContent).toBe("false"));
@@ -300,7 +300,7 @@ describe("InstanceAccentProvider in the desktop shell", () => {
   });
 
   it("never auto-assigns over a user's later clear", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     const random = vi.spyOn(Math, "random");
     vi.mocked(getInstanceColor).mockResolvedValue("4");
     renderProvider();

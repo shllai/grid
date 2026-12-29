@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/autopilot"
-	"hexokit/internal/linear"
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/autopilot"
+	"grid/internal/linear"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 // fakeLinear is an in-memory LinearClient for deterministic multi-pass loop tests.

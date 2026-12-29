@@ -1,22 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useToast } from "@/components/toast";
-import { getHealth, setInstanceName as setInstanceNameApi, type BuildChannel } from "@/api/client";
+import { getHealth, setInstanceName as setInstanceNameApi } from "@/api/client";
 import { shortHostLabel } from "@/lib/host-label";
 
-/**
- * Instance display name (260723-o7q8) — root-mounted provider owning the
- * health-fetched `{hostname, instanceName}` pair and the optimistic
- * `setInstanceName` write seam. Display surfaces (browser tab title, HOST
- * panel hostname line, host-overview hostname line) consume `displayName`
- * from this single instance, so a settings-dialog edit repaints all of them
- * without a reload. Mirrors `InstanceAccentProvider` (fetch once, optimistic
- * set, toast on write failure).
- *
- * Deliberately NOT consumed by the accent-hash fallback (`instance-accent.ts`)
- * or the SSH deeplink derivation (`open-in-app.ts`) — those key on the REAL
- * hostname: renaming the instance must not change its color, and deeplinks
- * need the reachable name, not a vanity label.
- */
 export type InstanceName = {
   /** The real hostname reported by GET /api/health (empty until fetched). */
   hostname: string;
@@ -28,8 +14,6 @@ export type InstanceName = {
   /** Optional canonical HTTPS URL reported by GET /api/health (tsnet ready URL
    *  or active host tailscale serve URL), or null when unavailable. */
   canonicalUrl?: string | null;
-  /** Build release channel reported by GET /api/health ("stable" or "grid"). */
-  channel?: BuildChannel;
   /** Set (non-empty string) or clear (null) the display-name override.
    *  Optimistic; POSTs to the instance host, toasting on failure. */
   setInstanceName: (name: string | null) => void;
@@ -42,11 +26,7 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
   const [hostname, setHostname] = useState("");
   const [instanceName, setInstanceNameState] = useState<string | null>(null);
   const [canonicalUrl, setCanonicalUrl] = useState<string | null>(null);
-  const [channel, setChannel] = useState<BuildChannel>("stable");
 
-  // Fetch once on mount (guarded for StrictMode double-invoke, matching the
-  // InstanceAccentProvider pattern). deduplicatedFetch coalesces this with any
-  // other same-tick /api/health consumer.
   const didFetchRef = useRef(false);
   useEffect(() => {
     if (didFetchRef.current) return;
@@ -56,7 +36,6 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
         setHostname(data.hostname ?? "");
         setInstanceNameState(data.instanceName ?? null);
         setCanonicalUrl(typeof data.canonicalUrl === "string" && data.canonicalUrl !== "" ? data.canonicalUrl : null);
-        setChannel(data.channel === "grid" ? "grid" : "stable");
       })
       .catch(() => {});
   }, []);
@@ -74,11 +53,10 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
   const displayName = instanceName ?? shortHostLabel(hostname);
 
   useEffect(() => {
-    if (channel !== "grid") return;
-    if (document.title === "HexoKit" || document.title === "HexoKit Grid" || document.title.startsWith("HexoKit Grid \u2014 ")) {
-      document.title = displayName ? `HexoKit Grid \u2014 ${displayName}` : "HexoKit Grid";
+    if (document.title === "Grid" || document.title.startsWith("Grid \u2014 ")) {
+      document.title = displayName ? `Grid \u2014 ${displayName}` : "Grid";
     }
-  }, [channel, displayName]);
+  }, [displayName]);
 
   const value = useMemo<InstanceName>(
     () => ({
@@ -86,17 +64,14 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
       instanceName,
       displayName,
       canonicalUrl,
-      channel,
       setInstanceName,
     }),
-    [hostname, instanceName, displayName, canonicalUrl, channel, setInstanceName],
+    [hostname, instanceName, displayName, canonicalUrl, setInstanceName],
   );
 
   return <InstanceNameContext.Provider value={value}>{children}</InstanceNameContext.Provider>;
 }
 
-/** Test seam: inject a fixed value without the fetching provider. Mirrors
- *  `InstanceAccentValueProvider`. */
 export function InstanceNameValueProvider({
   value,
   children,
@@ -113,20 +88,10 @@ export function useInstanceName(): InstanceName {
   return ctx;
 }
 
-/** Tolerant reader for the health-reported canonical URL (returns null outside
- *  InstanceNameProvider so layout palette tests without it degrade cleanly). */
 export function useHealthCanonicalUrl(): string | null {
   return useContext(InstanceNameContext)?.canonicalUrl ?? null;
 }
 
-/** Tolerant reader for InstanceNameContext (returns null outside
- *  InstanceNameProvider so unit tests and chrome surfaces degrade cleanly). */
 export function useOptionalInstanceName(): InstanceName | null {
   return useContext(InstanceNameContext);
-}
-
-/** Tolerant reader for the daemon build channel (defaults to "stable" outside
- *  InstanceNameProvider so isolated tests and older daemons stay unchanged). */
-export function useBuildChannel(): BuildChannel {
-  return useContext(InstanceNameContext)?.channel ?? "stable";
 }

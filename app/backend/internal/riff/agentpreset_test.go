@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func TestPickAgentPreset(t *testing.T) {

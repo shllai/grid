@@ -705,9 +705,9 @@ func TestSQLiteLegacyImportMissingHostAndCorruptAbort(t *testing.T) {
 	}
 }
 
-func TestSQLiteHotPathIsolationFromHexomux(t *testing.T) {
+func TestSQLiteHotPathIsolationFromGmux(t *testing.T) {
 	forbidden := map[string]bool{
-		"hexokit/internal/gridstore": true,
+		"grid/internal/gridstore": true,
 		"database/sql":               true,
 		"modernc.org/sqlite":         true,
 		"modernc.org/sqlite/lib":     true,
@@ -739,8 +739,8 @@ func TestSQLiteHotPathIsolationFromHexomux(t *testing.T) {
 		}
 	}
 
-	checkDir(filepath.Join("..", "hexomux"), nil)
+	checkDir(filepath.Join("..", "gmux"), nil)
 	checkDir(filepath.Join("..", "..", "api"), func(name string) bool {
-		return strings.HasPrefix(name, "hexomux_")
+		return strings.HasPrefix(name, "gmux_")
 	})
 }

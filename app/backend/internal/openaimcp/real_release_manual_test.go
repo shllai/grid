@@ -13,10 +13,10 @@ import (
 // TestInstallRealReleaseManual installs the REAL latest tunnel-client release
 // from GitHub into a temp layout and runs the installed binary, so the
 // synthetic-archive tests cannot drift from the published asset layout.
-// Network-bound; runs only when RK_REAL_TUNNEL_CLIENT=1.
+// Network-bound; runs only when GRID_REAL_TUNNEL_CLIENT=1.
 func TestInstallRealReleaseManual(t *testing.T) {
-	if os.Getenv("RK_REAL_TUNNEL_CLIENT") != "1" {
-		t.Skip("RK_REAL_TUNNEL_CLIENT not set")
+	if os.Getenv("GRID_REAL_TUNNEL_CLIENT") != "1" {
+		t.Skip("GRID_REAL_TUNNEL_CLIENT not set")
 	}
 	l := Layout{Root: t.TempDir()}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

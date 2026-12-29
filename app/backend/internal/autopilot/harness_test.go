@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/riff"
+	"grid/internal/operator"
+	"grid/internal/riff"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {

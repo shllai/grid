@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/riff"
-	"hexokit/internal/validate"
+	"grid/internal/gitinfo"
+	"grid/internal/riff"
+	"grid/internal/validate"
 )
 
 const wtOptionGitTimeout = 3 * time.Second

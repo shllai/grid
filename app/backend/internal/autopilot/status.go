@@ -3,7 +3,7 @@ package autopilot
 import (
 	"strings"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // QueueStatus is an attempt's derived status, never stored: every pass

@@ -1,6 +1,6 @@
 package tmux
 
-import "hexokit/build"
+import "grid/build"
 
 // DefaultConfigBytes returns the embedded tmux.conf content.
 func DefaultConfigBytes() []byte {

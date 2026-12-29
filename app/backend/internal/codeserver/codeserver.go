@@ -26,7 +26,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"hexokit/internal/apphome"
+	"grid/internal/apphome"
 )
 
 // currentLinkName is the symlink beside the version dirs pointing at the

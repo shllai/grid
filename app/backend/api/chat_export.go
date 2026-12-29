@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"hexokit/internal/boundedfile"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/sessions"
+	"grid/internal/boundedfile"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/sessions"
 )
 
 const (

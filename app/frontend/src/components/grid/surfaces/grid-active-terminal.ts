@@ -1,4 +1,4 @@
-import type { KeyEventKind } from "@/lib/hexomux/types";
+import type { KeyEventKind } from "@/lib/gmux/types";
 
 export interface ActiveGridTerminalEntry {
   surfaceId: string;

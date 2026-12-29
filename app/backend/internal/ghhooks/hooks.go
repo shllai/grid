@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // The shape `gh webhook forward` registers on a repository (cli/gh-webhook

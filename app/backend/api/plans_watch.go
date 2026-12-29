@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/linear"
-	"hexokit/internal/prstatus"
+	"grid/internal/linear"
+	"grid/internal/prstatus"
 )
 
 const (

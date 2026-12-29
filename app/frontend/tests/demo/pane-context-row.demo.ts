@@ -4,7 +4,7 @@
  * 9t/s`, `85% · 170k/200k · 92t/s`) register rows in the sidebar PANE section
  * across desktop and mobile viewports.
  *
- * Shared setup: seeds `hexokit-sidebar-section-pane = "true"` and mocks
+ * Shared setup: seeds `grid-sidebar-section-pane = "true"` and mocks
  * `/api/servers` and `/ws/state` with two agent sessions (`api/@1` running pi
  * on `google-vertex/gemini-4-argon` with `high` effort at 39% occupancy,
  * `exhausted/@2` running claude on `claude-opus-4-6` with `high` effort at 85%
@@ -106,7 +106,7 @@ const sessionsPayload = JSON.stringify([
 test.describe("pane-context-row demo", () => {
   test("shows run, mdl, and ctx register rows in normal and high-occupancy states", async ({ page }, info) => {
     await page.addInitScript(() => {
-      localStorage.setItem("hexokit-sidebar-section-pane", "true");
+      localStorage.setItem("grid-sidebar-section-pane", "true");
     });
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
     await page.route("**/api/windows/*/select*", (route) =>

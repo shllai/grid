@@ -233,7 +233,7 @@ export function resolveFromOrigin(
 /** localStorage key for the desktop drawer geometry
  *  (`{heightVh, widthPx, centerOffsetPx}`; a stored record without the offset
  *  reads as offset 0). */
-export const QUAKE_GEOMETRY_KEY = "hexokit-quake-terminal-geometry";
+export const QUAKE_GEOMETRY_KEY = "grid-quake-terminal-geometry";
 /** Geometry reads the retired key until the next write. */
 export const LEGACY_QUAKE_GEOMETRY_KEY = "runkit-operator-console-geometry";
 export { QUAKE_OPACITY_KEY, LEGACY_QUAKE_OPACITY_KEY };
@@ -979,7 +979,7 @@ export function resolveHostOperatorTarget(
  * The singleton Host Operator target on `rk-daemon` for read-only surfaces
  * (`QuakeTerminalTongue`, palette actions).
  *
- * Tolerant of a missing provider: degrades to `{ server: "rk-daemon", target: undefined }`.
+ * Tolerant of a missing provider: degrades to `{ server: "grid-daemon", target: undefined }`.
  */
 export function useQuakeTerminalContext(): {
   server: string;

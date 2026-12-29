@@ -10,8 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/portpolicy"
+	"grid/internal/portpolicy"
 )
 
 func TestRegistry_orderAndMetadata(t *testing.T) {
@@ -87,10 +86,9 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 }
 
 func TestRegistry_gridPortDefault(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
 	for _, info := range Registry() {
 		if info.Key == "port" {
-			if want := strconv.Itoa(portpolicy.DaemonGridDefault); info.Default != want {
+			if want := strconv.Itoa(portpolicy.DaemonDefault); info.Default != want {
 				t.Fatalf("grid Registry()[port].Default = %q, want %q", info.Default, want)
 			}
 			return

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/codeserver"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/testutil"
+	"grid/internal/codeserver"
+	"grid/internal/selfpath"
+	"grid/internal/testutil"
 )
 
 // withCodeServerSeams substitutes the session-exists, spawn, home-dir,
@@ -65,10 +65,10 @@ func freeLoopbackPort(t *testing.T) int {
 }
 
 // profileDirFor is the profile dir a test home resolves to:
-// <home>/.local/state/hexokit/code-server/profile (the apphome state home with
+// <home>/.local/state/grid/code-server/profile (the apphome state home with
 // the XDG fallback and neither dual-read dir present).
 func profileDirFor(home string) string {
-	return filepath.Join(home, ".local", "state", "hexokit", "code-server", "profile")
+	return filepath.Join(home, ".local", "state", "grid", "code-server", "profile")
 }
 
 // seededSettingsPath is the profile settings file under a test home.
@@ -79,7 +79,7 @@ func seededSettingsPath(home string) string {
 func TestEnsureCodeServerSpawnsSiblingSession(t *testing.T) {
 	stubDir := testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
 	port := freeLoopbackPort(t)
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(port))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(port))
 	t.Setenv("XDG_DATA_HOME", "") // force the ~/.local/share fallback
 	spawned, _, home := withCodeServerSeams(t, false)
 
@@ -90,7 +90,7 @@ func TestEnsureCodeServerSpawnsSiblingSession(t *testing.T) {
 	}
 	got := strings.Join((*spawned)[0], " ")
 	want := fmt.Sprintf(
-		"new-session -d -s rk-code-server -n code-server env -u VSCODE_IPC_HOOK_CLI RK_BIN=/usr/local/bin/rk %s --bind-addr 127.0.0.1:%d --auth none --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --app-name HexoKit --user-data-dir %s --extensions-dir %s",
+		"new-session -d -s grid-code-server -n code-server env -u VSCODE_IPC_HOOK_CLI GRID_BIN=/usr/local/bin/rk %s --bind-addr 127.0.0.1:%d --auth none --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --app-name Grid --user-data-dir %s --extensions-dir %s",
 		filepath.Join(stubDir, "code-server"), // the ladder's PATH rung resolves absolute
 		port,
 		profileDirFor(home),
@@ -101,11 +101,11 @@ func TestEnsureCodeServerSpawnsSiblingSession(t *testing.T) {
 	}
 }
 
-// --- R3: RK_BIN in the spawn argv ---
+// --- R3: GRID_BIN in the spawn argv ---
 
 func TestEnsureCodeServerSpawnCarriesRkBin(t *testing.T) {
 	stubDir := testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, _ := withCodeServerSeams(t, false)
 	codeServerSelfPath = func() (string, error) { return "/x/bin/rk", nil }
 
@@ -115,7 +115,7 @@ func TestEnsureCodeServerSpawnCarriesRkBin(t *testing.T) {
 		t.Fatalf("spawn calls = %d, want 1", len(*spawned))
 	}
 	args := (*spawned)[0]
-	// RK_BIN must sit immediately after `-u VSCODE_IPC_HOOK_CLI` and before the
+	// GRID_BIN must sit immediately after `-u VSCODE_IPC_HOOK_CLI` and before the
 	// code-server binary: env assignments precede the command they apply to.
 	i := -1
 	for j, a := range args {
@@ -124,19 +124,19 @@ func TestEnsureCodeServerSpawnCarriesRkBin(t *testing.T) {
 		}
 	}
 	if i < 0 || i+2 >= len(args) {
-		t.Fatalf("spawn argv = %v, want `-u VSCODE_IPC_HOOK_CLI RK_BIN=… <binary>`", args)
+		t.Fatalf("spawn argv = %v, want `-u VSCODE_IPC_HOOK_CLI GRID_BIN=… <binary>`", args)
 	}
-	if args[i+1] != "RK_BIN=/x/bin/rk" {
-		t.Errorf("element after VSCODE_IPC_HOOK_CLI = %q, want RK_BIN=/x/bin/rk", args[i+1])
+	if args[i+1] != "GRID_BIN=/x/bin/rk" {
+		t.Errorf("element after VSCODE_IPC_HOOK_CLI = %q, want GRID_BIN=/x/bin/rk", args[i+1])
 	}
 	if want := filepath.Join(stubDir, "code-server"); args[i+2] != want {
-		t.Errorf("element after RK_BIN = %q, want the code-server binary %q", args[i+2], want)
+		t.Errorf("element after GRID_BIN = %q, want the code-server binary %q", args[i+2], want)
 	}
 }
 
 func TestEnsureCodeServerSpawnCarriesLauncherRkBinOnBrew(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, _ := withCodeServerSeams(t, false)
 	// The default seam is selfpath.LauncherOrStable; stub the launcher-half
 	// derivation over a synthetic home so the assertion pins the rk-owned
@@ -158,10 +158,10 @@ func TestEnsureCodeServerSpawnCarriesLauncherRkBinOnBrew(t *testing.T) {
 		}
 	}
 	if i < 0 || i+1 >= len(args) {
-		t.Fatalf("spawn argv = %v, want `-u VSCODE_IPC_HOOK_CLI RK_BIN=… <binary>`", args)
+		t.Fatalf("spawn argv = %v, want `-u VSCODE_IPC_HOOK_CLI GRID_BIN=… <binary>`", args)
 	}
-	if args[i+1] != "RK_BIN=/h/.local/share/hexokit/bin/hexokit" {
-		t.Errorf("element after VSCODE_IPC_HOOK_CLI = %q, want RK_BIN=/h/.local/share/hexokit/bin/hexokit", args[i+1])
+	if args[i+1] != "GRID_BIN=/h/.local/share/grid/bin/grid" {
+		t.Errorf("element after VSCODE_IPC_HOOK_CLI = %q, want GRID_BIN=/h/.local/share/grid/bin/grid", args[i+1])
 	}
 	for _, a := range args {
 		if strings.Contains(a, "/Cellar/") {
@@ -173,17 +173,17 @@ func TestEnsureCodeServerSpawnCarriesLauncherRkBinOnBrew(t *testing.T) {
 func TestEnsureCodeServerInstallJobCarriesStableRkPathOnBrew(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	_, jobs, _ := withCodeServerSeams(t, false)
 	// The install chain resolves through its own stable-path seam — never the
 	// launcher, which may not exist (setup is optional) and whose Cellar target
 	// a mid-download brew upgrade can delete. The launcher stubbed on the
-	// RK_BIN seam must NOT leak into the job argv.
+	// GRID_BIN seam must NOT leak into the job argv.
 	codeServerSelfPath = func() (string, error) {
 		return selfpath.LauncherFor("/h"), nil
 	}
 	codeServerInstallSelfPath = func() (string, error) {
-		return selfpath.StableFor("/opt/homebrew/Cellar/run-kit/1.2.3/bin/run-kit"), nil
+		return selfpath.StableFor("/opt/homebrew/Cellar/grid/1.2.3/bin/grid"), nil
 	}
 
 	ensureCodeServer()
@@ -191,7 +191,7 @@ func TestEnsureCodeServerInstallJobCarriesStableRkPathOnBrew(t *testing.T) {
 	if len(*jobs) != 1 {
 		t.Fatalf("job spawns = %d, want 1", len(*jobs))
 	}
-	want := `'/opt/homebrew/bin/run-kit' code-server install && '/opt/homebrew/bin/run-kit' code-server start`
+	want := `'/opt/homebrew/bin/grid' code-server install && '/opt/homebrew/bin/grid' code-server start`
 	if got := (*jobs)[0][1]; got != want {
 		t.Errorf("job argv = %q, want the stable-path chain %q", got, want)
 	}
@@ -199,26 +199,26 @@ func TestEnsureCodeServerInstallJobCarriesStableRkPathOnBrew(t *testing.T) {
 
 func TestEnsureCodeServerSpawnOmitsRkBinOnSelfPathError(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, _ := withCodeServerSeams(t, false)
 	codeServerSelfPath = func() (string, error) { return "", fmt.Errorf("no self path") }
 
 	ensureCodeServer()
 
-	// The spawn still runs; only the RK_BIN element is dropped.
+	// The spawn still runs; only the GRID_BIN element is dropped.
 	if len(*spawned) != 1 {
 		t.Fatalf("spawn calls = %d, want 1 (self-path failure must not block the spawn)", len(*spawned))
 	}
 	for _, a := range (*spawned)[0] {
-		if strings.HasPrefix(a, "RK_BIN=") {
-			t.Errorf("spawn argv = %v, want no RK_BIN= element when self-path resolution fails", (*spawned)[0])
+		if strings.HasPrefix(a, "GRID_BIN=") {
+			t.Errorf("spawn argv = %v, want no GRID_BIN= element when self-path resolution fails", (*spawned)[0])
 		}
 	}
 }
 
 func TestEnsureCodeServerSeedsSettingsWhenAbsent(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, home := withCodeServerSeams(t, false)
 
 	ensureCodeServer()
@@ -233,14 +233,14 @@ func TestEnsureCodeServerSeedsSettingsWhenAbsent(t *testing.T) {
 	if string(got) != codeServerSeedSettings {
 		t.Errorf("seeded settings.json =\n%s\nwant:\n%s", got, codeServerSeedSettings)
 	}
-	if !strings.Contains(string(got), `"rk.bridge.enabled": true`) {
+	if !strings.Contains(string(got), `"grid.bridge.enabled": true`) {
 		t.Errorf("seeded settings.json must enable the code bridge, got:\n%s", got)
 	}
 }
 
 func TestEnsureCodeServerPreservesExistingSettings(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, home := withCodeServerSeams(t, false)
 
 	const userContent = `{"workbench.startupEditor": "welcomePage"}`
@@ -268,7 +268,7 @@ func TestEnsureCodeServerPreservesExistingSettings(t *testing.T) {
 
 func TestEnsureCodeServerExtensionsDirHonorsXDGDataHome(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	t.Setenv("XDG_DATA_HOME", "/custom/data")
 	spawned, _, _ := withCodeServerSeams(t, false)
 
@@ -286,7 +286,7 @@ func TestEnsureCodeServerExtensionsDirHonorsXDGDataHome(t *testing.T) {
 
 func TestEnsureCodeServerSeedFailureKeepsProfileFlags(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	t.Setenv("XDG_DATA_HOME", "") // deterministic extensions-dir fallback
 	spawned, _, home := withCodeServerSeams(t, false)
 
@@ -317,7 +317,7 @@ func TestEnsureCodeServerSeedFailureKeepsProfileFlags(t *testing.T) {
 
 func TestEnsureCodeServerHomeFailureDropsProfileFlags(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, _ := withCodeServerSeams(t, false)
 	codeServerUserHomeDir = func() (string, error) { return "", fmt.Errorf("no home") }
 
@@ -330,7 +330,7 @@ func TestEnsureCodeServerHomeFailureDropsProfileFlags(t *testing.T) {
 	if strings.Contains(got, "--user-data-dir") || strings.Contains(got, "--extensions-dir") {
 		t.Errorf("spawn argv = %q, want the pre-profile argv when home is unresolvable", got)
 	}
-	if !strings.HasSuffix(got, "--app-name HexoKit") {
+	if !strings.HasSuffix(got, "--app-name Grid") {
 		t.Errorf("spawn argv = %q, want it to end at the curation flags", got)
 	}
 }
@@ -356,7 +356,7 @@ func TestEnsureCodeServerSkipsWhenPortListening(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(ln.Addr().(*net.TCPAddr).Port))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(ln.Addr().(*net.TCPAddr).Port))
 	spawned, jobs, home := withCodeServerSeams(t, false)
 
 	ensureCodeServer()
@@ -376,11 +376,11 @@ func TestEnsureCodeServerSkipsWhenPortListening(t *testing.T) {
 
 func TestEnsureCodeServerConventionPort(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	// Convention resolution: no preset, RK_PORT+2 must be free — pick a free
-	// port P and set RK_PORT=P-2.
+	// Convention resolution: no preset, GRID_PORT+2 must be free — pick a free
+	// port P and set GRID_PORT=P-2.
 	port := freeLoopbackPort(t)
-	t.Setenv("RK_PORT", fmt.Sprint(port-2))
-	t.Setenv("RK_CODE_SERVER_PORT", "")
+	t.Setenv("GRID_PORT", fmt.Sprint(port-2))
+	t.Setenv("GRID_CODE_SERVER_PORT", "")
 	spawned, _, _ := withCodeServerSeams(t, false)
 
 	ensureCodeServer()
@@ -396,7 +396,7 @@ func TestEnsureCodeServerConventionPort(t *testing.T) {
 
 func TestEnsureCodeServerSpawnFailureNeverPropagates(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	_, _, _ = withCodeServerSeams(t, false)
 	codeServerSpawn = func(context.Context, ...string) error { return fmt.Errorf("tmux exploded") }
 
@@ -459,7 +459,7 @@ func TestResolveCodeServerBinaryMissing(t *testing.T) {
 
 func TestEnsureCodeServerSpawnsManagedAbsolutePath(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n") // PATH also has one — managed still wins
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, home := withCodeServerSeams(t, false)
 	managed := installManagedBinary(t, home, "4.132.0")
 
@@ -478,7 +478,7 @@ func TestEnsureCodeServerSpawnsManagedAbsolutePath(t *testing.T) {
 
 func TestEnsureCodeServerProfileDirHonorsXDGStateHome(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, _ := withCodeServerSeams(t, false)
 	xdg := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", xdg)
@@ -488,7 +488,7 @@ func TestEnsureCodeServerProfileDirHonorsXDGStateHome(t *testing.T) {
 	if len(*spawned) != 1 {
 		t.Fatalf("spawn calls = %d, want 1", len(*spawned))
 	}
-	profileDir := filepath.Join(xdg, "hexokit", "code-server", "profile")
+	profileDir := filepath.Join(xdg, "grid", "code-server", "profile")
 	got := strings.Join((*spawned)[0], " ")
 	if !strings.Contains(got, "--user-data-dir "+profileDir) {
 		t.Errorf("spawn argv = %q, want --user-data-dir %q", got, profileDir)
@@ -500,7 +500,7 @@ func TestEnsureCodeServerProfileDirHonorsXDGStateHome(t *testing.T) {
 
 func TestEnsureCodeServerProfileDirFallsBackToLocalState(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, home := withCodeServerSeams(t, false) // XDG_STATE_HOME cleared by the seam helper
 
 	ensureCodeServer()
@@ -523,7 +523,7 @@ func TestEnsureCodeServerSpawnsInstallJobWhenBinaryMissing(t *testing.T) {
 	// PATH replacement (not StubOnPath): code-server must NOT resolve.
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, jobs, _ := withCodeServerSeams(t, false)
 
 	// Must not panic or error-propagate — the caller (startSession) still
@@ -549,7 +549,7 @@ func TestEnsureCodeServerSpawnsInstallJobWhenBinaryMissing(t *testing.T) {
 func TestEnsureCodeServerInstallJobQuotesExePath(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	_, jobs, _ := withCodeServerSeams(t, false)
 	codeServerInstallSelfPath = func() (string, error) { return "/Users/Jane Doe/bin/rk", nil }
 
@@ -567,7 +567,7 @@ func TestEnsureCodeServerInstallJobQuotesExePath(t *testing.T) {
 func TestEnsureCodeServerInstallJobDedupLeavesLiveWindow(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	spawned, _, _ := withCodeServerSeams(t, false)
 	codeServerRunJob = func(_ context.Context, window string, argv []string) (JobTarget, bool, error) {
 		return JobTarget{Session: JobsSessionName, Window: window, WindowID: "@9"}, false, nil // live ⇒ in-flight
@@ -595,8 +595,8 @@ func TestStartCodeServerDaemonDown(t *testing.T) {
 	withDaemonGate(t, false)
 
 	_, err := StartCodeServer()
-	if err == nil || !strings.Contains(err.Error(), "xk serve -d") {
-		t.Errorf("err = %v, want an operational error naming `rk serve -d`", err)
+	if err == nil || !strings.Contains(err.Error(), "grid serve -d") {
+		t.Errorf("err = %v, want an operational error naming `grid serve -d`", err)
 	}
 }
 
@@ -619,7 +619,7 @@ func TestStartCodeServerAlreadyRunning(t *testing.T) {
 func TestStartCodeServerMissingBinaryIsOperationalError(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	_, jobs, _ := withCodeServerSeams(t, false)
 
@@ -634,7 +634,7 @@ func TestStartCodeServerMissingBinaryIsOperationalError(t *testing.T) {
 
 func TestStartCodeServerSpawns(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	spawned, _, _ := withCodeServerSeams(t, false)
 
@@ -850,7 +850,7 @@ func TestCodeServerSessionCommandQueryErrorIsUncertain(t *testing.T) {
 
 func TestRestartCodeServerMissingBinarySpawnsInstallJob(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	_, jobs, _ := withCodeServerSeams(t, false)
 
@@ -865,7 +865,7 @@ func TestRestartCodeServerMissingBinarySpawnsInstallJob(t *testing.T) {
 
 func TestRestartCodeServerWaitsForPortUp(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	spawned, _, _ := withCodeServerSeams(t, false)
 	shrinkPortFreeWait(t)
@@ -882,7 +882,7 @@ func TestRestartCodeServerWaitsForPortUp(t *testing.T) {
 
 func TestRestartCodeServerNeverComesUpIsError(t *testing.T) {
 	testutil.StubOnPath(t, "code-server", "#!/bin/sh\nexit 0\n")
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	withCodeServerSeams(t, false)
 	shrinkPortFreeWait(t)
@@ -900,7 +900,7 @@ func TestRestartCodeServerNeverComesUpIsError(t *testing.T) {
 // port-free wait) must not starve the install-job spawn that follows.
 func TestRestartCodeServerInstallJobGetsFreshBudget(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	withCodeServerSeams(t, false)
 	exists := 0
@@ -926,7 +926,7 @@ func TestRestartCodeServerInstallJobGetsFreshBudget(t *testing.T) {
 
 func TestRestartCodeServerInstallJobFailureIsError(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("RK_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
+	t.Setenv("GRID_CODE_SERVER_PORT", fmt.Sprint(freeLoopbackPort(t)))
 	withDaemonGate(t, true)
 	withCodeServerSeams(t, false)
 	codeServerRunJob = func(context.Context, string, []string) (JobTarget, bool, error) {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/proctree"
-	"hexokit/internal/tmux"
+	"grid/internal/proctree"
+	"grid/internal/tmux"
 )
 
 const tmuxStateActive = tmux.AgentStateActive

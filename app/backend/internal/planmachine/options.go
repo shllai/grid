@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 // gateApproval is the only option of a gate that names none. It is not marked

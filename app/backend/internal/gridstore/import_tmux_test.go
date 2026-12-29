@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/snapshot"
-	"hexokit/internal/validate"
+	"grid/internal/snapshot"
+	"grid/internal/validate"
 )
 
 func TestImportTmuxSnapshotPropagatesSessionPresetAndLegacyIDs(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"hexokit/internal/layoutspec"
+	"grid/internal/layoutspec"
 )
 
 func TestDeriveAwayIn(t *testing.T) {

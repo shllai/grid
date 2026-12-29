@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/daemon"
+	"grid/internal/daemon"
 )
 
 func postCodeServerRestart(t *testing.T, version string, fn func() (daemon.EnsureOutcome, error)) *httptest.ResponseRecorder {

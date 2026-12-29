@@ -21,13 +21,13 @@ func TestDefaultPath_IgnoresXDGAndHonorsOverride(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DefaultPath() error = %v", err)
 		}
-		want := filepath.Join(home, ".config", "hexokit", FileName)
+		want := filepath.Join(home, ".config", "grid", FileName)
 		if got != want {
 			t.Errorf("DefaultPath() = %q, want %q", got, want)
 		}
 	})
 
-	t.Run("honors RK_CONFIG_DIR override", func(t *testing.T) {
+	t.Run("honors GRID_CONFIG_DIR override", func(t *testing.T) {
 		override := t.TempDir()
 		t.Setenv(ConfigDirEnv, override)
 
@@ -41,7 +41,7 @@ func TestDefaultPath_IgnoresXDGAndHonorsOverride(t *testing.T) {
 		}
 	})
 
-	t.Run("errors when $HOME and RK_CONFIG_DIR are unset", func(t *testing.T) {
+	t.Run("errors when $HOME and GRID_CONFIG_DIR are unset", func(t *testing.T) {
 		t.Setenv("HOME", "")
 		t.Setenv(ConfigDirEnv, "")
 

@@ -15,7 +15,7 @@ import type { WindowInfo } from "@/types";
 
 export { dotLabel };
 
-// H1: Exact 9-polygon HexoKit brand mark geometry (logo-spinner.tsx) —
+// H1: Exact 9-polygon Grid brand mark geometry (logo-spinner.tsx) —
 // 6 outer bevel segments + 3 inner isometric cube faces.
 const LOGO_RING_SEGMENTS: readonly { points: string; delayMs: number }[] = [
   "44,11.2 56,32 47.5,32 39.5,17.2",

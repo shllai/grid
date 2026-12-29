@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 // The desktop Electron lane: specs launch the shell themselves via
 // _electron.launch (tests/e2e/_shell.ts) against the rig the harness
-// (scripts/test-e2e.sh, RK_E2E_LANE=desktop) already started — so there is
+// (scripts/test-e2e.sh, GRID_E2E_LANE=desktop) already started — so there is
 // no webServer block and no baseURL here; specs build URLs from E2E_PORT
 // (the frontend harness helper's fail-closed sentinel fallback applies to
 // bare runs).

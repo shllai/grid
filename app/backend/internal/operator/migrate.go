@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/validate"
+	"grid/internal/fsatomic"
+	"grid/internal/validate"
 
 	"gopkg.in/yaml.v3"
 )

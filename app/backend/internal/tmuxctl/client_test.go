@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // recordingSink captures sink callbacks for assertions.
@@ -488,7 +488,7 @@ func TestClient_DispatchOrderPreserved(t *testing.T) {
 // exact argv shape.
 func TestAnchorCommand(t *testing.T) {
 	// Sentinels that MUST be stripped by the sanitized environment.
-	t.Setenv("RK_TEST_SENTINEL", "leak")
+	t.Setenv("GRID_TEST_SENTINEL", "leak")
 	t.Setenv("DIRENV_TEST_SENTINEL", "leak")
 
 	cmd, stderr := anchorCommand(context.Background(), "sock1")
@@ -522,7 +522,7 @@ func TestAnchorCommand(t *testing.T) {
 
 // TestStampServerOrigin_gate covers the productionDial origin-stamp gate
 // pty-free: no write when no origin was injected, no write on a non-admitted
-// socket (RK_SERVER_ALLOWLIST), write with the injected origin on an admitted
+// socket (GRID_SERVER_ALLOWLIST), write with the injected origin on an admitted
 // socket, and non-fatal behavior when the write fails.
 func TestStampServerOrigin_gate(t *testing.T) {
 	type write struct {

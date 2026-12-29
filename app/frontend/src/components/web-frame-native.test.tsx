@@ -10,7 +10,7 @@ import type {
   WebFrameEngineProps,
 } from "@/lib/web-frame-engine";
 
-// The shell bridge is installed on window.runkitShell by hand (the preload's
+// The shell bridge is installed on window.gridShell by hand (the preload's
 // job in production): vi.fn() invokers resolve { ok: true }, onEvent captures
 // the relay handler and returns a disposer spy. The default bridge lacks the
 // additive `mode` invoker, so the engine reads the host's web mode as
@@ -106,13 +106,13 @@ async function flushMount() {
  *  given result (or rejecting when given a function returning a rejected
  *  promise). */
 function installModeBridge(mode: () => Promise<unknown>) {
-  window.runkitShell = { version: "1.2.3", platform: "linux", web: { ...bridge, mode: vi.fn(mode) } };
+  window.gridShell = { version: "1.2.3", platform: "linux", web: { ...bridge, mode: vi.fn(mode) } };
 }
 
 /** Install the shell bridge with the additive `park` invoker — a shell new
  *  enough to retain guests across tile unmounts. */
 function installParkBridge() {
-  window.runkitShell = { version: "1.2.3", platform: "linux", web: { ...bridge, park: parkFn } };
+  window.gridShell = { version: "1.2.3", platform: "linux", web: { ...bridge, park: parkFn } };
 }
 
 interface Rig {
@@ -226,7 +226,7 @@ beforeEach(() => {
     relayHandler = handler;
     return relayDisposer;
   });
-  window.runkitShell = { version: "1.2.3", platform: "linux", web: bridge };
+  window.gridShell = { version: "1.2.3", platform: "linux", web: bridge };
   setRect({ x: 10, y: 20, width: 800, height: 600 });
   roCallbacks = [];
   class MockResizeObserver {
@@ -253,7 +253,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();

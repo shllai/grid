@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/shellq"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/gigfacts"
+	"grid/internal/shellq"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // restoreOps is the tmux mutation surface the restore engine drives.

@@ -136,11 +136,11 @@ function renderQuake(opts: {
   isConnectedByServer?: Map<string, boolean>;
   withToasts?: boolean;
 } = {}) {
-  const serverList = opts.servers ?? ["srv1", "rk-daemon"];
+  const serverList = opts.servers ?? ["srv1", "grid-daemon"];
   const servers = serverList.map((name) => ({ name, sessionCount: 1 }));
   const defaultSessions = new Map<string, ProjectSession[]>([
     ["srv1", [{ name: "main", windows: [win({ windowId: "@1" })] }]],
-    ["rk-daemon", operatorSessions()],
+    ["grid-daemon", operatorSessions()],
   ]);
   const tree = (
     <StandaloneSessionContextProvider
@@ -286,7 +286,7 @@ describe("QuakeTerminal", () => {
   );
 
   it("delivers an explicit request through the drawer when the operator route is already current", async () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     renderQuake({ withToasts: true });
 
     act(() => requestQuakeTerminal({ action: "open", send: "hello operator" }));
@@ -311,7 +311,7 @@ describe("QuakeTerminal", () => {
 
   it("renders no ⤢ control or workspace picker in the header", () => {
     renderQuake({
-      sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]),
+      sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]),
     });
     openDrawer();
 
@@ -319,18 +319,18 @@ describe("QuakeTerminal", () => {
     expect(screen.queryByRole("combobox", { name: "Operator workspace" })).toBeNull();
   });
 
-  it("Start operator posts once, stays pending, and the body unmounts when rk-daemon carries the operator", async () => {
+  it("Start operator posts once, stays pending, and the body unmounts when grid-daemon carries the operator", async () => {
     let resolveStart: (result: { windowId: string; server: string }) => void = () => {};
     mockStartOperator.mockReturnValue(
       new Promise<{ windowId: string; server: string }>((resolve) => {
         resolveStart = resolve;
       }),
     );
-    const noOperator = new Map([["rk-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]);
+    const noOperator = new Map([["grid-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]);
     const view = render(
       <StandaloneSessionContextProvider
         value={{
-          servers: [{ name: "rk-daemon", sessionCount: 1 }],
+          servers: [{ name: "grid-daemon", sessionCount: 1 }],
           serversLoaded: true,
           sessionsByServer: noOperator,
         }}
@@ -348,7 +348,7 @@ describe("QuakeTerminal", () => {
 
     fireEvent.click(button);
     expect(mockStartOperator).toHaveBeenCalledTimes(1);
-    expect(mockStartOperator).toHaveBeenCalledWith("rk-daemon", undefined);
+    expect(mockStartOperator).toHaveBeenCalledWith("grid-daemon", undefined);
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("aria-busy", "true");
     expect(button).toHaveTextContent("starting…");
@@ -357,15 +357,15 @@ describe("QuakeTerminal", () => {
     fireEvent.click(button);
     expect(mockStartOperator).toHaveBeenCalledTimes(1);
 
-    resolveStart({ windowId: "@9", server: "rk-daemon" });
+    resolveStart({ windowId: "@9", server: "grid-daemon" });
     // Success itself changes nothing locally — the SSE-equivalent rerender
     // (the sessions payload now carrying the operator window) swaps the body.
     view.rerender(
       <StandaloneSessionContextProvider
         value={{
-          servers: [{ name: "rk-daemon", sessionCount: 1 }],
+          servers: [{ name: "grid-daemon", sessionCount: 1 }],
           serversLoaded: true,
-          sessionsByServer: new Map([["rk-daemon", operatorSessions()]]),
+          sessionsByServer: new Map([["grid-daemon", operatorSessions()]]),
         }}
       >
         <QuakeTerminal />
@@ -377,12 +377,12 @@ describe("QuakeTerminal", () => {
   });
 
   it("Start operator on a terminal route sends the route server and viewed window for --dir derivation", async () => {
-    mockStartOperator.mockResolvedValue({ windowId: "@9", server: "rk-daemon" });
+    mockStartOperator.mockResolvedValue({ windowId: "@9", server: "grid-daemon" });
     mockMatches = [{ params: { server: "srv1", window: "@1" } }];
     renderQuake({
       sessionsByServer: new Map([
         ["srv1", [{ name: "main", windows: [win({ windowId: "@1" })] }]],
-        ["rk-daemon", []],
+        ["grid-daemon", []],
       ]),
     });
     openDrawer();
@@ -397,7 +397,7 @@ describe("QuakeTerminal", () => {
       new ApiError("operator already present", 409, "operator_exists", "@9"),
     );
     renderQuake({
-      sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]),
+      sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]),
     });
     openDrawer();
 
@@ -414,7 +414,7 @@ describe("QuakeTerminal", () => {
       new ApiError("run-kit operator: tmux list-windows failed: exit status 1", 502),
     );
     renderQuake({
-      sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]),
+      sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({ windowId: "@1" })] }]]]),
     });
     openDrawer();
 
@@ -428,19 +428,19 @@ describe("QuakeTerminal", () => {
   });
 
   it("Start operator re-arms when the operator window appears and later vanishes", async () => {
-    mockStartOperator.mockResolvedValue({ windowId: "@9", server: "rk-daemon" });
-    const view = render(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+    mockStartOperator.mockResolvedValue({ windowId: "@9", server: "grid-daemon" });
+    const view = render(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
     openDrawer();
 
     fireEvent.click(screen.getByTestId("quake-terminal-start-operator"));
     expect(screen.getByTestId("quake-terminal-start-operator")).toHaveTextContent("starting…");
 
-    view.rerender(quakeTree(["rk-daemon"], new Map([["rk-daemon", operatorSessions()]])));
+    view.rerender(quakeTree(["grid-daemon"], new Map([["grid-daemon", operatorSessions()]])));
     await screen.findByTestId("embedded-terminal");
 
     // The operator died (trust wall, agent exit, closed pane): the body comes
     // back idle, not stuck on the previous request's pending.
-    view.rerender(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+    view.rerender(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
     const button = await screen.findByTestId("quake-terminal-start-operator");
     expect(button).toBeEnabled();
     expect(button).toHaveTextContent("Start operator");
@@ -451,8 +451,8 @@ describe("QuakeTerminal", () => {
   it("Start operator re-arms with an inline note when no window appears within the pending timeout", async () => {
     vi.useFakeTimers();
     try {
-      mockStartOperator.mockResolvedValue({ windowId: "@9", server: "rk-daemon" });
-      render(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+      mockStartOperator.mockResolvedValue({ windowId: "@9", server: "grid-daemon" });
+      render(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
       openDrawer();
 
       fireEvent.click(screen.getByTestId("quake-terminal-start-operator"));
@@ -483,21 +483,21 @@ describe("QuakeTerminal", () => {
   it("an operator window arriving before the pending timeout cancels it — no note", async () => {
     vi.useFakeTimers();
     try {
-      mockStartOperator.mockResolvedValue({ windowId: "@9", server: "rk-daemon" });
-      const view = render(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+      mockStartOperator.mockResolvedValue({ windowId: "@9", server: "grid-daemon" });
+      const view = render(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
       openDrawer();
 
       fireEvent.click(screen.getByTestId("quake-terminal-start-operator"));
       await act(async () => {
         vi.advanceTimersByTime(10_000);
       });
-      view.rerender(quakeTree(["rk-daemon"], new Map([["rk-daemon", operatorSessions()]])));
+      view.rerender(quakeTree(["grid-daemon"], new Map([["grid-daemon", operatorSessions()]])));
       await act(async () => {});
       expect(screen.getByTestId("embedded-terminal")).toBeInTheDocument();
 
       // Past the original deadline, with the window gone again: the timer was
       // cleared on resolution, so nothing fires and no note renders.
-      view.rerender(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+      view.rerender(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
       await act(async () => {
         vi.advanceTimersByTime(60_000);
       });
@@ -518,7 +518,7 @@ describe("QuakeTerminal", () => {
         }),
       );
       mockStartOperator.mockReturnValue(new Promise(() => {}));
-      render(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+      render(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
       openDrawer();
 
       fireEvent.click(screen.getByTestId("quake-terminal-start-operator"));
@@ -547,8 +547,8 @@ describe("QuakeTerminal", () => {
   it("the timeout note is retired once the operator window appears and does not resurface when it later vanishes", async () => {
     vi.useFakeTimers();
     try {
-      mockStartOperator.mockResolvedValue({ windowId: "@9", server: "rk-daemon" });
-      const view = render(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+      mockStartOperator.mockResolvedValue({ windowId: "@9", server: "grid-daemon" });
+      const view = render(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
       openDrawer();
 
       fireEvent.click(screen.getByTestId("quake-terminal-start-operator"));
@@ -558,11 +558,11 @@ describe("QuakeTerminal", () => {
       expect(screen.getByTestId("quake-terminal-start-error")).toBeInTheDocument();
 
       // The operator was slow, not absent.
-      view.rerender(quakeTree(["rk-daemon"], new Map([["rk-daemon", operatorSessions()]])));
+      view.rerender(quakeTree(["grid-daemon"], new Map([["grid-daemon", operatorSessions()]])));
       await act(async () => {});
       expect(screen.getByTestId("embedded-terminal")).toBeInTheDocument();
 
-      view.rerender(quakeTree(["rk-daemon"], operatorLess(["rk-daemon"])));
+      view.rerender(quakeTree(["grid-daemon"], operatorLess(["grid-daemon"])));
       await act(async () => {});
       expect(screen.getByTestId("quake-terminal-start-operator")).toBeEnabled();
       expect(screen.queryByTestId("quake-terminal-start-error")).toBeNull();
@@ -760,33 +760,33 @@ describe("QuakeTerminal", () => {
     await waitFor(() => expect(screen.queryByTestId("quake-terminal-compose")).toBeNull());
   });
 
-  it("always targets singleton Host Operator on rk-daemon regardless of route (no picker)", () => {
+  it("always targets singleton Host Operator on grid-daemon regardless of route (no picker)", () => {
     mockMatches = [{ params: { server: "srv1", window: "@1" } }];
     renderQuake();
     openDrawer();
 
     expect(screen.queryByRole("combobox", { name: "Operator workspace" })).toBeNull();
-    expect(terminalMounts[0]).toMatchObject({ server: "rk-daemon", windowId: "@9", sessionName: "_rk-operator" });
+    expect(terminalMounts[0]).toMatchObject({ server: "grid-daemon", windowId: "@9", sessionName: "_rk-operator" });
   });
 
-  it("targets singleton Host Operator on rk-daemon on Host route without a picker", () => {
+  it("targets singleton Host Operator on grid-daemon on Host route without a picker", () => {
     renderQuake({
-      servers: ["a", "b", "rk-daemon"],
+      servers: ["a", "b", "grid-daemon"],
       sessionsByServer: new Map([
         ["a", [{ name: "main", windows: [win({ windowId: "@1" })] }]],
         ["b", [{ name: "main", windows: [win({ windowId: "@2" })] }]],
-        ["rk-daemon", operatorSessions()],
+        ["grid-daemon", operatorSessions()],
       ]),
     });
     openDrawer();
 
     expect(screen.queryByRole("combobox", { name: "Operator workspace" })).toBeNull();
-    expect(terminalMounts[0]?.server).toBe("rk-daemon");
+    expect(terminalMounts[0]?.server).toBe("grid-daemon");
     expect(screen.getByTestId("quake-terminal-host-wide")).toBeInTheDocument();
   });
 
-  it("renders the hint line (no stream) when rk-daemon has no host operator; the strip's Enter sends nothing", () => {
-    renderQuake({ sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]) });
+  it("renders the hint line (no stream) when grid-daemon has no host operator; the strip's Enter sends nothing", () => {
+    renderQuake({ sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({})] }]]]) });
     openDrawer();
 
     expect(screen.getByTestId("quake-terminal-empty")).toHaveTextContent(
@@ -853,7 +853,7 @@ describe("QuakeTerminal", () => {
     renderQuake({
       sessionsByServer: new Map([
         [
-          "rk-daemon",
+          "grid-daemon",
           [
             {
               name: "_rk-operator",
@@ -874,7 +874,7 @@ describe("QuakeTerminal", () => {
     renderQuake({
       sessionsByServer: new Map([
         [
-          "rk-daemon",
+          "grid-daemon",
           [
             {
               name: "_rk-operator",
@@ -901,13 +901,13 @@ describe("QuakeTerminal", () => {
 
     expect(screen.getByTestId("quake-terminal")).toBeInTheDocument();
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "find the stuck deploy", "submit", "agent", {
+    expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "find the stuck deploy", "submit", "agent", {
       append: true,
     });
   });
 
-  it("a fallback send against an operator-less rk-daemon is dropped (the hint is the answer)", async () => {
-    renderQuake({ sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]) });
+  it("a fallback send against an operator-less grid-daemon is dropped (the hint is the answer)", async () => {
+    renderQuake({ sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({})] }]]]) });
     act(() => {
       requestQuakeTerminal({ action: "open", send: "anything at all" });
     });
@@ -1002,7 +1002,7 @@ describe("QuakeTerminal", () => {
     expect(el.style.backgroundColor).toContain("100%");
   });
 
-  const storedGeometry = () => JSON.parse(localStorage.getItem("hexokit-quake-terminal-geometry")!);
+  const storedGeometry = () => JSON.parse(localStorage.getItem("grid-quake-terminal-geometry")!);
 
   it("dragging the bottom grip resizes only the height and persists the geometry on release", async () => {
     renderQuake();
@@ -1160,7 +1160,7 @@ describe("QuakeTerminal", () => {
     expect(el.style.width).toBe("760px");
     fireEvent.pointerUp(grip, { pointerId: 2 });
     expect(el.className).toContain("rk-quake-dragging");
-    expect(localStorage.getItem("hexokit-quake-terminal-geometry")).toBeNull();
+    expect(localStorage.getItem("grid-quake-terminal-geometry")).toBeNull();
 
     // The first pointer still owns the drag.
     fireEvent.pointerMove(grip, { clientX: 540, clientY: 100, pointerId: 1 });
@@ -1187,7 +1187,7 @@ describe("QuakeTerminal", () => {
 
   it("double-clicking any grip resets the geometry to the defaults", async () => {
     localStorage.setItem(
-      "hexokit-quake-terminal-geometry",
+      "grid-quake-terminal-geometry",
       JSON.stringify({ heightVh: 70, widthPx: 900, centerOffsetPx: 40 }),
     );
     renderQuake();
@@ -1206,7 +1206,7 @@ describe("QuakeTerminal", () => {
 
   it("a viewport resize re-clamps the displayed offset without writing the store", async () => {
     localStorage.setItem(
-      "hexokit-quake-terminal-geometry",
+      "grid-quake-terminal-geometry",
       JSON.stringify({ heightVh: 55, widthPx: 760, centerOffsetPx: 100 }),
     );
     const originalWidth = window.innerWidth;
@@ -1237,14 +1237,14 @@ describe("QuakeTerminal", () => {
     fireEvent.paste(root, { clipboardData: { files: [file] } });
 
     await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(1));
-    expect(mockUpload).toHaveBeenCalledWith("rk-daemon", "_rk-operator", file, "@9");
+    expect(mockUpload).toHaveBeenCalledWith("grid-daemon", "_rk-operator", file, "@9");
     await waitFor(() =>
-      expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "/tmp/op/.uploads/shot.png ", "raw", "agent"),
+      expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "/tmp/op/.uploads/shot.png ", "raw", "agent"),
     );
   });
 
-  it("file paste when rk-daemon has no operator is a no-op", async () => {
-    renderQuake({ sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]) });
+  it("file paste when grid-daemon has no operator is a no-op", async () => {
+    renderQuake({ sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({})] }]]]) });
     openDrawer();
     const root = await screen.findByTestId("quake-terminal");
 
@@ -1281,7 +1281,7 @@ describe("QuakeTerminal", () => {
 
     expect(proceeded).toBe(false);
     await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(1));
-    expect(mockUpload).toHaveBeenCalledWith("rk-daemon", "_rk-operator", file, "@9");
+    expect(mockUpload).toHaveBeenCalledWith("grid-daemon", "_rk-operator", file, "@9");
   });
 
   it("a non-file drop inside the drawer is canceled (no browser navigation) and uploads nothing", async () => {
@@ -1323,7 +1323,7 @@ describe("QuakeTerminal (docked compose)", () => {
 
   it("entering open focuses the docked textarea, caret at the end of any draft", () => {
     renderQuake();
-    act(() => setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "half-written"));
+    act(() => setOperatorComposeText("grid-daemon", OPERATOR_TARGET, "half-written"));
 
     openDrawer();
     const textarea = screen.getByTestId("quake-terminal-compose-input") as HTMLTextAreaElement;
@@ -1332,15 +1332,15 @@ describe("QuakeTerminal (docked compose)", () => {
     expect(textarea.selectionStart).toBe("half-written".length);
   });
 
-  it("the docked draft persists across workspace switches under rk-daemon", () => {
+  it("the docked draft persists across workspace switches under grid-daemon", () => {
     mockMatches = [{ params: { server: "a", window: "@1" } }];
     const view = render(
       quakeTree(
-        ["a", "b", "rk-daemon"],
+        ["a", "b", "grid-daemon"],
         new Map([
           ["a", [{ name: "main", windows: [win({ windowId: "@1" })] }]],
           ["b", [{ name: "main", windows: [win({ windowId: "@2" })] }]],
-          ["rk-daemon", operatorSessions()],
+          ["grid-daemon", operatorSessions()],
         ]),
       ),
     );
@@ -1352,11 +1352,11 @@ describe("QuakeTerminal (docked compose)", () => {
     mockMatches = [{ params: { server: "b", window: "@2" } }];
     view.rerender(
       quakeTree(
-        ["a", "b", "rk-daemon"],
+        ["a", "b", "grid-daemon"],
         new Map([
           ["a", [{ name: "main", windows: [win({ windowId: "@1" })] }]],
           ["b", [{ name: "main", windows: [win({ windowId: "@2" })] }]],
-          ["rk-daemon", operatorSessions()],
+          ["grid-daemon", operatorSessions()],
         ]),
       ),
     );
@@ -1426,7 +1426,7 @@ describe("QuakeTerminal (docked compose)", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
 
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "Is peui done?", "submit", "agent", {
+    expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "Is peui done?", "submit", "agent", {
       append: true,
     });
     await waitFor(() => expect(textarea).toHaveValue(""));
@@ -1456,11 +1456,11 @@ describe("QuakeTerminal (docked compose)", () => {
 
     fireEvent.keyDown(textarea, { key: "Enter" });
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenLastCalledWith("rk-daemon", "@9", "", "enter", "agent");
+    expect(mockSend).toHaveBeenLastCalledWith("grid-daemon", "@9", "", "enter", "agent");
 
     fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
-    expect(mockSend).toHaveBeenLastCalledWith("rk-daemon", "@9", "", "enter", "agent");
+    expect(mockSend).toHaveBeenLastCalledWith("grid-daemon", "@9", "", "enter", "agent");
 
     // Switch to Tasks segment: empty Enter / Cmd+Enter must not send blindly into hidden pane.
     fireEvent.click(within(screen.getByTestId("terminal-activity-tabs")).getByRole("tab", { name: "Tasks" }));
@@ -1488,7 +1488,7 @@ describe("QuakeTerminal (docked compose)", () => {
     fireEvent.keyDown(textarea, { key: "Enter", altKey: true });
 
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "check logs", "insert-line", "agent", {
+    expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "check logs", "insert-line", "agent", {
       append: true,
     });
     expect(mockOperatorRequest).not.toHaveBeenCalled();
@@ -1507,13 +1507,13 @@ describe("QuakeTerminal (docked compose)", () => {
 
     // Empty Send on Terminal segment triggers bare enter.
     fireEvent.click(sendBtn);
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "", "enter", "agent"));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "", "enter", "agent"));
 
     fireEvent.change(textarea, { target: { value: "stage me" } });
     expect(insertBtn).toBeEnabled();
     fireEvent.click(insertBtn);
     await waitFor(() =>
-      expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "stage me", "insert-line", "agent", {
+      expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "stage me", "insert-line", "agent", {
         append: true,
       }),
     );
@@ -1521,7 +1521,7 @@ describe("QuakeTerminal (docked compose)", () => {
     fireEvent.change(textarea, { target: { value: "send me" } });
     fireEvent.click(sendBtn);
     await waitFor(() =>
-      expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "send me", "submit", "agent", {
+      expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "send me", "submit", "agent", {
         append: true,
       }),
     );
@@ -1575,7 +1575,7 @@ describe("QuakeTerminal (docked compose)", () => {
     expect(drawer.querySelectorAll('[data-testid="quake-terminal-header"]')).toHaveLength(1);
     expect(within(header).getByTestId("terminal-activity-tabs")).toBeInTheDocument();
     expect(within(header).getByTestId("quake-terminal-host-label")).toHaveTextContent(
-      "Host Operator · rk-daemon",
+      "Host Operator · grid-daemon",
     );
     expect(within(header).getByTestId("quake-terminal-pin")).toBeInTheDocument();
     expect(within(header).getByRole("button", { name: "Collapse quake terminal" })).toBeInTheDocument();
@@ -1647,7 +1647,7 @@ describe("QuakeTerminal (docked compose)", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
 
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "plain message", "submit", "agent", {
+    expect(mockSend).toHaveBeenCalledWith("grid-daemon", "@9", "plain message", "submit", "agent", {
       append: true,
     });
     expect(mockOperatorRequest).not.toHaveBeenCalled();
@@ -1835,12 +1835,12 @@ describe("QuakeTerminal (cron segments)", () => {
     expect(screen.queryByTestId("cron-console")).toBeNull();
   });
 
-  it("the header row carries the tick-age stamp from rk-daemon's first session with operatorLastTickAt > 0", () => {
+  it("the header row carries the tick-age stamp from grid-daemon's first session with operatorLastTickAt > 0", () => {
     const nowSec = Math.floor(Date.now() / 1000);
     renderQuake({
       sessionsByServer: new Map([
         [
-          "rk-daemon",
+          "grid-daemon",
           [
             { name: "_rk-operator", windows: [OPERATOR_WINDOW], hidden: true, operatorLastTickAt: nowSec - 90 },
           ],
@@ -1859,7 +1859,7 @@ describe("QuakeTerminal (cron segments)", () => {
     renderQuake({
       sessionsByServer: new Map([
         [
-          "rk-daemon",
+          "grid-daemon",
           [
             { name: "_rk-operator", windows: [OPERATOR_WINDOW], hidden: true, operatorLastTickAt: nowSec - 120, operatorStale: true },
           ],
@@ -1947,7 +1947,7 @@ describe("QuakeTerminal (tasks segment)", () => {
     renderQuake({
       sessionsByServer: new Map([
         ["srv1", WATCHED_SESSIONS],
-        ["rk-daemon", operatorSessions()],
+        ["grid-daemon", operatorSessions()],
       ]),
     });
     openDrawer();
@@ -1973,7 +1973,7 @@ describe("QuakeTerminal (tasks segment)", () => {
     renderQuake({
       sessionsByServer: new Map([
         ["srv1", WATCHED_SESSIONS],
-        ["rk-daemon", operatorSessions()],
+        ["grid-daemon", operatorSessions()],
       ]),
     });
     act(() => {
@@ -1987,7 +1987,7 @@ describe("QuakeTerminal (tasks segment)", () => {
   });
 
   it("opens the drawer on Tasks from the desktop operator route", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     renderQuake({ withToasts: true });
     act(() => requestQuakeTerminal({ action: "open", segment: "tasks" }));
 
@@ -2018,7 +2018,7 @@ describe("QuakeTerminal (tasks segment)", () => {
     renderQuake({
       sessionsByServer: new Map([
         ["srv1", WATCHED_SESSIONS],
-        ["rk-daemon", operatorSessions()],
+        ["grid-daemon", operatorSessions()],
       ]),
     });
     act(() => {
@@ -2059,7 +2059,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("a quake terminal request navigates to rk-daemon's Host Operator route — no sheet mounts", () => {
+  it("a quake terminal request navigates to grid-daemon's Host Operator route — no sheet mounts", () => {
     renderQuake();
     act(() => {
       requestQuakeTerminal({ action: "open" });
@@ -2067,7 +2067,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
     expect(getQuakeMachineState()).toBe("rest");
@@ -2083,7 +2083,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledTimes(2);
     for (const call of mockNavigate.mock.calls) {
-      expect(call[0]).toMatchObject({ to: "/workspace/$workspace", params: { workspace: "rk-daemon" } });
+      expect(call[0]).toMatchObject({ to: "/workspace/$workspace", params: { workspace: "grid-daemon" } });
     }
   });
 
@@ -2096,12 +2096,12 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
   });
 
   it("already on the Host Operator route, re-activation is a true no-op — the existing ?from= survives", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "srv1/@1" };
     renderQuake();
     act(() => {
@@ -2117,7 +2117,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
       requestQuakeTerminal({ action: "open", send: "still broken" });
     });
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(getComposeDraft("rk-daemon:@9").text).toBe("still broken");
+    expect(getComposeDraft("grid-daemon:@9").text).toBe("still broken");
   });
 
   it("the palette fallback query seeds the Host Operator route's compose draft instead of auto-sending", async () => {
@@ -2129,9 +2129,9 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
-    expect(getComposeDraft("rk-daemon:@9").text).toBe("find the stuck deploy");
+    expect(getComposeDraft("grid-daemon:@9").text).toBe("find the stuck deploy");
     await new Promise((r) => setTimeout(r, 20));
     expect(mockSend).not.toHaveBeenCalled();
     expect(mockOperatorRequest).not.toHaveBeenCalled();
@@ -2146,13 +2146,13 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
   });
 
   it("already on the Host Operator route, segment: cron updates the tab search param in place", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "srv1/@1" };
     renderQuake();
     act(() => {
@@ -2180,13 +2180,13 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
   });
 
   it("already on the Host Operator route, segment: tasks updates the tab search param in place", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "srv1/@1" };
     renderQuake();
     act(() => {
@@ -2205,10 +2205,10 @@ describe("QuakeTerminal (mobile navigation)", () => {
     expect(call.search({ from: "srv1/@1" })).toEqual({ from: "srv1/@1", tab: "tasks" });
   });
 
-  it("when rk-daemon has no host operator, toasts the hint once and never navigates", () => {
+  it("when grid-daemon has no host operator, toasts the hint once and never navigates", () => {
     renderQuake({
       withToasts: true,
-      sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]),
+      sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({})] }]]]),
     });
     act(() => {
       requestQuakeTerminal({ action: "toggle" });
@@ -2228,7 +2228,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
       withToasts: true,
       sessionsByServer: new Map([
         ["srv1", [{ name: "main", windows: [win({})] }]],
-        ["rk-daemon", []],
+        ["grid-daemon", []],
       ]),
     });
     act(() => {
@@ -2242,13 +2242,13 @@ describe("QuakeTerminal (mobile navigation)", () => {
     expect(screen.queryByText("no host operator running — run xk operator")).toBeNull();
   });
 
-  it("terminal and tasks requests when rk-daemon has no operator still toast and never navigate", () => {
+  it("terminal and tasks requests when grid-daemon has no operator still toast and never navigate", () => {
     mockMatches = [{ params: { server: "srv1" } }];
     renderQuake({
       withToasts: true,
       sessionsByServer: new Map([
         ["srv1", [{ name: "main", windows: [win({})] }]],
-        ["rk-daemon", []],
+        ["grid-daemon", []],
       ]),
     });
     act(() => {
@@ -2278,11 +2278,11 @@ describe("QuakeTerminal (mobile navigation)", () => {
       withToasts: true,
       sessionsByServer: new Map([
         ["srv1", []],
-        ["rk-daemon", []],
+        ["grid-daemon", []],
       ]),
       isConnectedByServer: new Map([
         ["srv1", false],
-        ["rk-daemon", false],
+        ["grid-daemon", false],
       ]),
     });
     act(() => {
@@ -2323,10 +2323,10 @@ describe("QuakeTerminalTongue", () => {
         value={{
           servers: [
             { name: "srv1", sessionCount: 1 },
-            { name: "rk-daemon", sessionCount: 1 },
+            { name: "grid-daemon", sessionCount: 1 },
           ],
           serversLoaded: true,
-          sessionsByServer: new Map([["rk-daemon", daemonSessions], ...extra]),
+          sessionsByServer: new Map([["grid-daemon", daemonSessions], ...extra]),
         }}
       >
         <QuakeTerminal />
@@ -2335,7 +2335,7 @@ describe("QuakeTerminalTongue", () => {
     );
   }
 
-  it("is the standing affordance on mobile: a tap navigates to rk-daemon's operator route", () => {
+  it("is the standing affordance on mobile: a tap navigates to grid-daemon's operator route", () => {
     stubMatchMedia(() => true);
     renderTongue();
 
@@ -2343,14 +2343,14 @@ describe("QuakeTerminalTongue", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
   });
 
   it("renders the return state on the Host Operator window's route, waiting dot suppressed", () => {
     stubMatchMedia(() => true);
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     renderTongue([
       {
         name: "_rk-operator",
@@ -2366,7 +2366,7 @@ describe("QuakeTerminalTongue", () => {
 
   it("return tap navigates to the validated ?from= origin window", () => {
     stubMatchMedia(() => true);
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "srv1/@1" };
     renderTongue();
 
@@ -2381,7 +2381,7 @@ describe("QuakeTerminalTongue", () => {
 
   it("return tap with an unknown ?from= falls through to history back", () => {
     stubMatchMedia(() => true);
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "@404" };
     vi.stubGlobal("history", { length: 2 });
     renderTongue();
@@ -2394,17 +2394,17 @@ describe("QuakeTerminalTongue", () => {
 
   it("return tap with no ?from= and no back entry lands on the server route", () => {
     stubMatchMedia(() => true);
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     vi.stubGlobal("history", { length: 1 });
     renderTongue();
 
     fireEvent.click(screen.getByTestId("quake-terminal-tongue"));
 
     expect(mockHistoryBack).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace/$workspace", params: { workspace: "rk-daemon" } });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace/$workspace", params: { workspace: "grid-daemon" } });
   });
 
-  it("hides when no operator window resolves on rk-daemon", () => {
+  it("hides when no operator window resolves on grid-daemon", () => {
     stubMatchMedia(() => true);
     renderTongue([{ name: "main", windows: [win({})] }]);
 
@@ -2456,32 +2456,32 @@ describe("QuakeTerminal (chat subject stamping)", () => {
     mockMatches = [{ params: { server: "srv1", window: "@1" } }];
     renderQuake();
 
-    expect(getOperatorChatTarget("rk-daemon")).toMatchObject({ server: "srv1", windowId: "@1", name: "win" });
+    expect(getOperatorChatTarget("grid-daemon")).toMatchObject({ server: "srv1", windowId: "@1", name: "win" });
   });
 
   it("on the Host Operator window's own route the validated ?from= origin is stamped instead", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "srv1/@1" };
     renderQuake();
 
-    expect(getOperatorChatTarget("rk-daemon")).toMatchObject({ server: "srv1", windowId: "@1" });
+    expect(getOperatorChatTarget("grid-daemon")).toMatchObject({ server: "srv1", windowId: "@1" });
   });
 
   it("the numeric segment form of ?from= resolves like the path parse", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     mockSearch = { from: "srv1/1" };
     renderQuake();
 
-    expect(getOperatorChatTarget("rk-daemon")).toMatchObject({ server: "srv1", windowId: "@1" });
+    expect(getOperatorChatTarget("grid-daemon")).toMatchObject({ server: "srv1", windowId: "@1" });
   });
 
   it("an absent, unknown, or self ?from= on the operator route stamps no subject", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
-    for (const from of [undefined, "@42", "@9", "rk-daemon/@9"]) {
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
+    for (const from of [undefined, "@42", "@9", "grid-daemon/@9"]) {
       setOperatorChatSubject(null);
       mockSearch = from === undefined ? {} : { from };
       const { unmount } = renderQuake();
-      expect(getOperatorChatTarget("rk-daemon")).toBeNull();
+      expect(getOperatorChatTarget("grid-daemon")).toBeNull();
       unmount();
     }
   });
@@ -2499,41 +2499,41 @@ describe("QuakeTerminal (chat subject stamping)", () => {
     const view = renderQuake();
     openDrawer();
     act(() => dismissOperatorChatChip());
-    expect(getOperatorChatTarget("rk-daemon")).toBeNull();
+    expect(getOperatorChatTarget("grid-daemon")).toBeNull();
 
     // Close and re-open: the machine leaving rest re-attaches.
     act(() => setQuakeMachineState("rest"));
     openDrawer();
-    expect(getOperatorChatTarget("rk-daemon")?.windowId).toBe("@1");
+    expect(getOperatorChatTarget("grid-daemon")?.windowId).toBe("@1");
 
     // Dismiss again; a route-window change resets the dismissal in the store.
     act(() => dismissOperatorChatChip());
-    expect(getOperatorChatTarget("rk-daemon")).toBeNull();
+    expect(getOperatorChatTarget("grid-daemon")).toBeNull();
     mockMatches = [{ params: { server: "srv1", window: "@2" } }];
     view.rerender(
       <StandaloneSessionContextProvider
         value={{
           servers: [
             { name: "srv1", sessionCount: 1 },
-            { name: "rk-daemon", sessionCount: 1 },
+            { name: "grid-daemon", sessionCount: 1 },
           ],
           serversLoaded: true,
           sessionsByServer: new Map([
             ["srv1", [{ name: "main", windows: [win({ windowId: "@1" }), win({ windowId: "@2" })] }]],
-            ["rk-daemon", operatorSessions()],
+            ["grid-daemon", operatorSessions()],
           ]),
         }}
       >
         <QuakeTerminal />
       </StandaloneSessionContextProvider>,
     );
-    expect(getOperatorChatTarget("rk-daemon")?.windowId).toBe("@2");
+    expect(getOperatorChatTarget("grid-daemon")?.windowId).toBe("@2");
   });
 
   it("no subject is stamped on a route without a window", () => {
     renderQuake();
 
-    expect(getOperatorChatTarget("rk-daemon")).toBeNull();
+    expect(getOperatorChatTarget("grid-daemon")).toBeNull();
   });
 });
 
@@ -2601,7 +2601,7 @@ describe("QuakeTerminal (activity segment)", () => {
 
   const STALE_SESSIONS = new Map([
     [
-      "rk-daemon",
+      "grid-daemon",
       [
         { name: "_rk-operator", windows: [OPERATOR_WINDOW], hidden: true, operatorLastTickAt: 1_700_000_000, operatorStale: true },
       ],
@@ -2638,7 +2638,7 @@ describe("QuakeTerminal (activity segment)", () => {
   });
 
   it("opens the drawer on Activity from the desktop operator route", () => {
-    mockMatches = [{ params: { server: "rk-daemon", window: "@9" } }];
+    mockMatches = [{ params: { server: "grid-daemon", window: "@9" } }];
     renderQuake({ withToasts: true });
     act(() => requestQuakeTerminal({ action: "open", segment: "activity" }));
 
@@ -2659,8 +2659,8 @@ describe("QuakeTerminal (activity segment)", () => {
     expect(screen.queryByTestId("cron-activity-banner")).toBeNull();
   });
 
-  it("the activity segment renders even when rk-daemon has no operator", () => {
-    renderQuake({ sessionsByServer: new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]) });
+  it("the activity segment renders even when grid-daemon has no operator", () => {
+    renderQuake({ sessionsByServer: new Map([["grid-daemon", [{ name: "main", windows: [win({})] }]]]) });
     act(() => {
       requestQuakeTerminal({ action: "open", segment: "activity" });
     });
@@ -2688,9 +2688,9 @@ describe("QuakeTerminal (activity segment)", () => {
     });
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "rk-daemon" },
+      params: { workspace: "grid-daemon" },
     });
-    expect(getComposeDraft(entryKey("rk-daemon", "@9"))?.text).toBe("Discuss SHL-18 on mobile");
+    expect(getComposeDraft(entryKey("grid-daemon", "@9"))?.text).toBe("Discuss SHL-18 on mobile");
     expect(mockSend).not.toHaveBeenCalled();
   });
 });

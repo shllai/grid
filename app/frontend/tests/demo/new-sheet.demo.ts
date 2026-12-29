@@ -25,7 +25,7 @@ import { TMUX_SERVER, createSession, killSession } from "../e2e/_tmux";
 
 const SEED_SESSION = `demo-newsheet-${process.pid}`;
 const FOLDER_ROOT = join(homedir(), ".cache", "rk-demo-6d2o");
-const FOLDER_BASENAME = "hexokit-demo";
+const FOLDER_BASENAME = "grid-demo";
 const FOLDER_PARENT_TILDE = "~/.cache/rk-demo-6d2o/";
 const FOLDER_TILDE = `${FOLDER_PARENT_TILDE}${FOLDER_BASENAME}`;
 const GROUP = FOLDER_BASENAME.replace(/-/g, "_");

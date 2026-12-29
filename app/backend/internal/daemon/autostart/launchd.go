@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/buildid"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/loginshell"
+	"grid/internal/apphome"
+	"grid/internal/buildid"
+	"grid/internal/fsatomic"
+	"grid/internal/loginshell"
 )
 
 // The macOS backend: a per-user LaunchAgent in the gui/<uid> domain, run once
@@ -27,13 +27,13 @@ import (
 // run as root, which the autostart plan rules out, so macOS only ever starts
 // at login.
 const (
-	launchdLabel         = "ai.shll.hexokit.daemon"
+	launchdLabel         = "ai.shll.grid.daemon"
 	launchdAgentsRelDir  = "Library/LaunchAgents"
 	launchdLogName       = "autostart.log"
 	launchdFallbackShell = "/bin/zsh"
 	// launchdAutostartWriter names the owner of the autostart plist in the
 	// foreign-plist refusal.
-	launchdAutostartWriter = "rk daemon autostart"
+	launchdAutostartWriter = "grid daemon autostart"
 	launchdCmdTimeout = 10 * time.Second
 )
 
@@ -385,14 +385,14 @@ func (l *launchd) Status(ctx context.Context) (Status, error) {
 	}
 	have, err := os.ReadFile(want.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		st.Hints = []string{"Turn it on with: xk daemon autostart on"}
+		st.Hints = []string{"Turn it on with: grid daemon autostart on"}
 		return st, nil
 	}
 	if err != nil {
 		return Status{}, err
 	}
 	if !bytes.Contains(have, []byte(ManagedMarker)) {
-		st.Hints = []string{"A plist at " + want.path + " was not written by xk daemon autostart; HexoKit will not modify it. Remove it yourself to let `xk daemon autostart on` register."}
+		st.Hints = []string{"A plist at " + want.path + " was not written by grid daemon autostart; Grid will not modify it. Remove it yourself to let `grid daemon autostart on` register."}
 		return st, nil
 	}
 	st.Registered = true
@@ -407,10 +407,10 @@ func (l *launchd) Status(ctx context.Context) (Status, error) {
 	}
 
 	if !st.Enabled {
-		st.Hints = append(st.Hints, "launchd has this job disabled; re-run: xk daemon autostart on")
+		st.Hints = append(st.Hints, "launchd has this job disabled; re-run: grid daemon autostart on")
 	}
 	if st.Stale {
-		st.Hints = append(st.Hints, "The registration differs from what HexoKit would write now (binary path or login shell changed); refresh it with: xk daemon autostart on")
+		st.Hints = append(st.Hints, "The registration differs from what Grid would write now (binary path or login shell changed); refresh it with: grid daemon autostart on")
 	}
 	if st.LastExitCode != nil && *st.LastExitCode != 0 {
 		st.Hints = append(st.Hints, "The last start failed; see "+want.log)

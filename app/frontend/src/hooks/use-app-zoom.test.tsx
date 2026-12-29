@@ -3,14 +3,14 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { appZoomChords, useAppZoom } from "./use-app-zoom";
 
 afterEach(() => {
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 function installShell(options: { change?: boolean; level?: number } = {}) {
   const { change = true, level = 0.5 } = options;
   let broadcast: (level: unknown) => void = () => {};
   const changeFn = vi.fn().mockResolvedValue({ ok: true });
-  window.runkitShell = {
+  window.gridShell = {
     version: "1.0.0",
     platform: "darwin",
     prefs: {

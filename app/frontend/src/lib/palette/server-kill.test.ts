@@ -4,7 +4,7 @@ import { buildServerKillActions } from "./server-kill";
 describe("buildServerKillActions", () => {
   it("builds one Workspace: Kill entry per server, preserving order", () => {
     const actions = buildServerKillActions(
-      ["default", "work", "rk-daemon"],
+      ["default", "work", "grid-daemon"],
       "default",
       vi.fn(),
     );
@@ -12,12 +12,12 @@ describe("buildServerKillActions", () => {
     expect(actions.map((a) => a.label)).toEqual([
       "Workspace: Kill default (current)",
       "Workspace: Kill work",
-      "Workspace: Kill rk-daemon",
+      "Workspace: Kill grid-daemon",
     ]);
     expect(actions.map((a) => a.id)).toEqual([
       "kill-server-default",
       "kill-server-work",
-      "kill-server-rk-daemon",
+      "kill-server-grid-daemon",
     ]);
   });
 

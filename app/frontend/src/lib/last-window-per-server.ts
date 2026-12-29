@@ -8,17 +8,17 @@ import type { ProjectSession } from "@/types";
  *
  * Per-client only (Constitution II — no backend persistence); the `hexokit-*`
  * key family mirrors the other navigation/preference keys
- * (`hexokit-last-pinned-board`, `hexokit-open-last-used`). The stored value is
+ * (`grid-last-pinned-board`, `grid-open-last-used`). The stored value is
  * the canonical `@N` window id — the URL-segment `N` form is a router-codec
  * concern (`lib/router-url.ts`), never stored here. Reads/writes are
  * best-effort with the try/catch-noop pattern from `lib/window-view.ts` so
  * private mode / quota / SSR never throw.
  */
-export const LAST_WINDOW_KEY_PREFIX = "hexokit-last-window:";
-export const RECENT_SERVERS_KEY = "hexokit-recent-servers";
+export const LAST_WINDOW_KEY_PREFIX = "grid-last-window:";
+export const RECENT_SERVERS_KEY = "grid-recent-servers";
 const MAX_RECENT_SERVERS = 20;
 
-/** Per-server storage key: `hexokit-last-window:{server}`. */
+/** Per-server storage key: `grid-last-window:{server}`. */
 export function lastWindowStorageKey(server: string): string {
   return `${LAST_WINDOW_KEY_PREFIX}${server}`;
 }
@@ -81,7 +81,7 @@ export function recordRecentServer(server: string): void {
 
 /**
  * Select the fallback workspace to navigate to when `killedServer` is killed or
- * exits externally. Excludes infrastructure servers (`rk-daemon`, `rk-test-*`)
+ * exits externally. Excludes infrastructure servers (`rk-daemon`, `grid-test-*`)
  * so killing the last user workspace lands on Host Overview instead of the
  * daemon workspace.
  *

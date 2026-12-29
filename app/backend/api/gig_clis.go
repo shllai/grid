@@ -8,9 +8,9 @@ import (
 	"os"
 	"os/exec"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/riff"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/riff"
 )
 
 // gig_clis.go — the Settings > Agents > Agent CLIs routes over gig's CLI

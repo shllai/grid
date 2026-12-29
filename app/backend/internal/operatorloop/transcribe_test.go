@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 const (

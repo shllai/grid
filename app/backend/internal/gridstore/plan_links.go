@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/hexomux"
-	"hexokit/internal/validate"
+	"grid/internal/gmux"
+	"grid/internal/validate"
 )
 
 const (
@@ -511,10 +511,10 @@ func (sv *Service) SnapshotHostPaneCwds(ctx context.Context) ([]string, error) {
 }
 
 // CaptureTerminalTail captures up to lines trailing plain-text lines from a
-// hexomuxd terminal via initial screen snapshot + scrollback. Degrades
-// gracefully (returns "", nil) when hexomuxd is offline or the terminal is gone.
+// gmuxd terminal via initial screen snapshot + scrollback. Degrades
+// gracefully (returns "", nil) when gmuxd is offline or the terminal is gone.
 func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, terminalID uint64, lines int) (string, error) {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return "", err
 	}
 	if terminalID == 0 {
@@ -523,8 +523,8 @@ func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, termin
 	if lines <= 0 {
 		lines = defaultTailLines
 	}
-	if lines > int(hexomux.MaxScrollbackPageRows) {
-		lines = int(hexomux.MaxScrollbackPageRows)
+	if lines > int(gmux.MaxScrollbackPageRows) {
+		lines = int(gmux.MaxScrollbackPageRows)
 	}
 	if sv == nil || sv.mux == nil {
 		return "", nil
@@ -540,11 +540,11 @@ func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, termin
 	cctx, cancel := context.WithTimeout(ctx, reconcileRPCTimeout)
 	defer cancel()
 
-	snapCh := make(chan hexomux.GridSnapshotMsg, 1)
-	client, err := hexomux.Dial(cctx, sockPath, hexomux.DialOptions{
-		Capabilities: hexomux.CapAllV1,
+	snapCh := make(chan gmux.GridSnapshotMsg, 1)
+	client, err := gmux.Dial(cctx, sockPath, gmux.DialOptions{
+		Capabilities: gmux.CapAllV1,
 		ClientName:   "hexokit-plan-tail",
-		OnGridSnapshot: func(msg hexomux.GridSnapshotMsg, _ []byte) {
+		OnGridSnapshot: func(msg gmux.GridSnapshotMsg, _ []byte) {
 			if msg.Ref.TerminalID != terminalID {
 				return
 			}
@@ -563,7 +563,7 @@ func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, termin
 	if err != nil {
 		return "", nil
 	}
-	var targetRef *hexomux.TerminalRef
+	var targetRef *gmux.TerminalRef
 	for i := range terms {
 		if terms[i].Ref.TerminalID == terminalID {
 			ref := terms[i].Ref
@@ -575,12 +575,12 @@ func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, termin
 		return "", nil
 	}
 
-	var screenRows []hexomux.GridRow
-	if _, serr := client.Subscribe(cctx, hexomux.SubscribeMsg{
+	var screenRows []gmux.GridRow
+	if _, serr := client.Subscribe(cctx, gmux.SubscribeMsg{
 		TerminalID:  targetRef.TerminalID,
 		Incarnation: &targetRef.Incarnation,
-		Priority:    hexomux.PriorityLow,
-		Flags:       hexomux.SubscribeReadOnly | hexomux.SubscribeRequestInitialSnapshot,
+		Priority:    gmux.PriorityLow,
+		Flags:       gmux.SubscribeReadOnly | gmux.SubscribeRequestInitialSnapshot,
 	}); serr == nil {
 		waitTimer := time.NewTimer(tailCaptureWait)
 		select {
@@ -593,21 +593,21 @@ func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, termin
 		_ = client.Unsubscribe(cctx, targetRef.TerminalID)
 	}
 
-	var scrollRows []hexomux.GridRow
-	if sb, _, berr := client.GetScrollback(cctx, *targetRef, hexomux.ScrollbackAnchor{
-		Kind:   hexomux.ScrollbackAnchorOffsetFromBottom,
+	var scrollRows []gmux.GridRow
+	if sb, _, berr := client.GetScrollback(cctx, *targetRef, gmux.ScrollbackAnchor{
+		Kind:   gmux.ScrollbackAnchorOffsetFromBottom,
 		Offset: 0,
 	}, uint16(lines)); berr == nil {
 		scrollRows = sb.Rows
 	}
 
-	allRows := make([]hexomux.GridRow, 0, len(scrollRows)+len(screenRows))
+	allRows := make([]gmux.GridRow, 0, len(scrollRows)+len(screenRows))
 	allRows = append(allRows, scrollRows...)
 	allRows = append(allRows, screenRows...)
 	return formatGridTailLines(allRows, lines), nil
 }
 
-func formatGridTailLines(rows []hexomux.GridRow, maxLines int) string {
+func formatGridTailLines(rows []gmux.GridRow, maxLines int) string {
 	if len(rows) == 0 || maxLines <= 0 {
 		return ""
 	}
@@ -615,7 +615,7 @@ func formatGridTailLines(rows []hexomux.GridRow, maxLines int) string {
 	var cur strings.Builder
 	for _, row := range rows {
 		line := gridRowPlainText(row)
-		if (row.Flags & hexomux.RowFlagWrapped) != 0 {
+		if (row.Flags & gmux.RowFlagWrapped) != 0 {
 			cur.WriteString(line)
 			continue
 		}
@@ -639,16 +639,16 @@ func formatGridTailLines(rows []hexomux.GridRow, maxLines int) string {
 	return strings.Join(out, "\n")
 }
 
-func gridRowPlainText(row hexomux.GridRow) string {
+func gridRowPlainText(row gmux.GridRow) string {
 	var sb strings.Builder
 	for _, cell := range row.Cells {
 		//exhaustive:enforce
 		switch cell.Content.Kind {
-		case hexomux.CellContentEmpty:
+		case gmux.CellContentEmpty:
 			sb.WriteByte(' ')
-		case hexomux.CellContentASCII, hexomux.CellContentRune:
+		case gmux.CellContentASCII, gmux.CellContentRune:
 			sb.WriteRune(cell.Content.Char)
-		case hexomux.CellContentGrapheme:
+		case gmux.CellContentGrapheme:
 			sb.WriteString(cell.Content.Grapheme)
 		}
 	}

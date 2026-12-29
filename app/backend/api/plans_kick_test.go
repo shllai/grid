@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 const statePath = planPath + "/issues/SHL-4/state"

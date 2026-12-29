@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gridstore"
-	"hexokit/internal/operator"
+	"grid/internal/gridstore"
+	"grid/internal/operator"
 )
 
 type fakeGridRunner struct {
@@ -33,8 +33,8 @@ func (f fakeGridRunner) Run(_ context.Context, _ string, argv ...string) (string
 }
 
 func TestGridSpawnerPreservesGroupAndPlanDone(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH")
 	}
 
 	store := gridstore.NewStore(t.TempDir())

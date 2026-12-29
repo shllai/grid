@@ -276,7 +276,7 @@ describe("ScreenBreakController — client-side easterEggs preference", () => {
   });
   afterEach(() => {
     cleanup();
-    delete window.runkitShell;
+    delete window.gridShell;
     _resetForTests();
     localStorage.clear();
     vi.restoreAllMocks();
@@ -309,7 +309,7 @@ describe("ScreenBreakController — client-side easterEggs preference", () => {
     );
   }
 
-  it("hexokit-easter-eggs: false in localStorage disables automatic occasions immediately with zero fetch calls", () => {
+  it("grid-easter-eggs: false in localStorage disables automatic occasions immediately with zero fetch calls", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "false");
     renderControllerWithUpdate();
@@ -319,7 +319,7 @@ describe("ScreenBreakController — client-side easterEggs preference", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("absent or unrecognized hexokit-easter-eggs keeps the store enabled (default on)", () => {
+  it("absent or unrecognized grid-easter-eggs keeps the store enabled (default on)", () => {
     renderController();
     expect(easterEggsEnabled()).toBe(true);
   });
@@ -334,7 +334,7 @@ describe("ScreenBreakController — client-side easterEggs preference", () => {
   it("in Desktop App, triggers stay unmounted until prefs.get settles — a lit update chip cannot outrun viewer.easterEggs: false", async () => {
     let resolveGet: (v: unknown) => void = () => {};
     let push: (payload: unknown) => void = () => {};
-    window.runkitShell = {
+    window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {

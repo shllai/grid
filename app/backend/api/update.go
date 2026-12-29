@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/updatecheck"
+	"grid/internal/daemon"
+	"grid/internal/selfpath"
+	"grid/internal/updatecheck"
 )
 
 // postRemediationRecheckDelay is how long after a scoped `shll update` spawn the
@@ -302,7 +302,7 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request, force 
 
 	if !selfpath.IsBrewInstalled(selfPath) {
 		writeError(w, http.StatusConflict,
-			"hexokit was not installed via Homebrew — update manually with `xk update` in a shell, or `brew install "+selfpath.BrewFormula+"`")
+			"grid was not installed via Homebrew — update manually with `grid update` in a shell, or `brew install "+selfpath.BrewFormula+"`")
 		return
 	}
 

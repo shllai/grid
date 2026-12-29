@@ -121,7 +121,7 @@ func TestLaunchHint(t *testing.T) {
 }
 
 func TestLaunchEnvReplaceNeverDuplicate(t *testing.T) {
-	base := []string{"HOME=/home/u", "DISPLAY=:0", "RK_GUI_SOCKET=/old.sock", "PATH=/usr/bin"}
+	base := []string{"HOME=/home/u", "DISPLAY=:0", "GRID_GUI_SOCKET=/old.sock", "PATH=/usr/bin"}
 	env := LaunchEnv(base, ":10", "/s/host.sock")
 
 	var displays, sockets int
@@ -131,18 +131,18 @@ func TestLaunchEnvReplaceNeverDuplicate(t *testing.T) {
 			displays++
 		case strings.HasPrefix(kv, "DISPLAY="):
 			t.Errorf("stale DISPLAY entry survived: %q", kv)
-		case kv == "RK_GUI_SOCKET=/s/host.sock":
+		case kv == "GRID_GUI_SOCKET=/s/host.sock":
 			sockets++
-		case strings.HasPrefix(kv, "RK_GUI_SOCKET="):
-			t.Errorf("stale RK_GUI_SOCKET entry survived: %q", kv)
+		case strings.HasPrefix(kv, "GRID_GUI_SOCKET="):
+			t.Errorf("stale GRID_GUI_SOCKET entry survived: %q", kv)
 		}
 	}
 	if displays != 1 || sockets != 1 {
-		t.Errorf("env carries DISPLAY ×%d, RK_GUI_SOCKET ×%d, want exactly one each: %v", displays, sockets, env)
+		t.Errorf("env carries DISPLAY ×%d, GRID_GUI_SOCKET ×%d, want exactly one each: %v", displays, sockets, env)
 	}
 	// A base without either key gains both.
 	env = LaunchEnv([]string{"HOME=/home/u"}, ":10", "/s/host.sock")
-	if !reflect.DeepEqual(env, []string{"HOME=/home/u", "DISPLAY=:10", "RK_GUI_SOCKET=/s/host.sock"}) {
+	if !reflect.DeepEqual(env, []string{"HOME=/home/u", "DISPLAY=:10", "GRID_GUI_SOCKET=/s/host.sock"}) {
 		t.Errorf("LaunchEnv(no prior keys) = %v, want both appended", env)
 	}
 }

@@ -13,30 +13,30 @@ import {
   type ViewerPrefs,
 } from "./viewer-prefs";
 
-export const SIDEBAR_OPEN_STORAGE_KEY = "hexokit-sidebar-open";
-export const SIDEBAR_WIDTH_STORAGE_KEY = "hexokit-sidebar-width";
-export const TERMINAL_FONT_STORAGE_KEY = "hexokit-terminal-font-size";
-export const SHELL_NOTIFICATIONS_KEY = "hexokit-shell-notifications";
-export const QUAKE_OPACITY_KEY = "hexokit-quake-terminal-opacity";
+export const SIDEBAR_OPEN_STORAGE_KEY = "grid-sidebar-open";
+export const SIDEBAR_WIDTH_STORAGE_KEY = "grid-sidebar-width";
+export const TERMINAL_FONT_STORAGE_KEY = "grid-terminal-font-size";
+export const SHELL_NOTIFICATIONS_KEY = "grid-shell-notifications";
+export const QUAKE_OPACITY_KEY = "grid-quake-terminal-opacity";
 export const LEGACY_QUAKE_OPACITY_KEY = "runkit-operator-console-opacity";
-export const SIDEBAR_SECTION_BOARDS_KEY = "hexokit-sidebar-section-boards";
-export const SIDEBAR_SECTION_SERVER_KEY = "hexokit-sidebar-section-server";
-export const SIDEBAR_SECTION_PANE_KEY = "hexokit-sidebar-section-pane";
-export const SIDEBAR_SECTION_HOST_KEY = "hexokit-sidebar-section-host";
-export const PANEL_BOARDS_OPEN_KEY = "hexokit-panel-boards";
-export const PANEL_SERVER_OPEN_KEY = "hexokit-panel-server";
-export const PANEL_WINDOW_OPEN_KEY = "hexokit-panel-window";
-export const PANEL_HOST_OPEN_KEY = "hexokit-panel-host";
-export const PANEL_BOARDS_HEIGHT_KEY = "hexokit-panel-boards-height";
-export const PANEL_SERVER_HEIGHT_KEY = "hexokit-panel-server-height";
-export const PANEL_WINDOW_HEIGHT_KEY = "hexokit-panel-window-height";
-export const PANEL_HOST_HEIGHT_KEY = "hexokit-panel-host-height";
-export const SESSIONS_SCOPE_STORAGE_KEY = "hexokit-panel-sessions-scope";
-export const THEME_STORAGE_KEY = "hexokit-theme";
-export const THEME_DARK_STORAGE_KEY = "hexokit-theme-dark";
-export const THEME_LIGHT_STORAGE_KEY = "hexokit-theme-light";
-export const STATUS_BADGE_STYLE_KEY = "hexokit-status-badge-style";
-export const EASTER_EGGS_STORAGE_KEY = "hexokit-easter-eggs";
+export const SIDEBAR_SECTION_BOARDS_KEY = "grid-sidebar-section-boards";
+export const SIDEBAR_SECTION_SERVER_KEY = "grid-sidebar-section-server";
+export const SIDEBAR_SECTION_PANE_KEY = "grid-sidebar-section-pane";
+export const SIDEBAR_SECTION_HOST_KEY = "grid-sidebar-section-host";
+export const PANEL_BOARDS_OPEN_KEY = "grid-panel-boards";
+export const PANEL_SERVER_OPEN_KEY = "grid-panel-server";
+export const PANEL_WINDOW_OPEN_KEY = "grid-panel-window";
+export const PANEL_HOST_OPEN_KEY = "grid-panel-host";
+export const PANEL_BOARDS_HEIGHT_KEY = "grid-panel-boards-height";
+export const PANEL_SERVER_HEIGHT_KEY = "grid-panel-server-height";
+export const PANEL_WINDOW_HEIGHT_KEY = "grid-panel-window-height";
+export const PANEL_HOST_HEIGHT_KEY = "grid-panel-host-height";
+export const SESSIONS_SCOPE_STORAGE_KEY = "grid-panel-sessions-scope";
+export const THEME_STORAGE_KEY = "grid-theme";
+export const THEME_DARK_STORAGE_KEY = "grid-theme-dark";
+export const THEME_LIGHT_STORAGE_KEY = "grid-theme-light";
+export const STATUS_BADGE_STYLE_KEY = "grid-status-badge-style";
+export const EASTER_EGGS_STORAGE_KEY = "grid-easter-eggs";
 const NOTIFICATIONS_ON = "on";
 
 const BOOLEAN_STORAGE_TO_VIEWER: Readonly<Record<string, ViewerBooleanKey>> = {

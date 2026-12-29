@@ -16,11 +16,11 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/clientkind"
-	"hexokit/internal/metrics"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/updatecheck"
+	"grid/internal/clientkind"
+	"grid/internal/metrics"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/updatecheck"
 )
 
 // String renders a hubEvent as an SSE-style frame. Used ONLY by tests that

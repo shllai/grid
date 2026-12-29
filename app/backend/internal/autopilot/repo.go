@@ -10,8 +10,8 @@ import (
 	"regexp"
 	"strings"
 
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/operator"
+	"grid/internal/gitinfo"
+	"grid/internal/operator"
 )
 
 type repoMeta struct {

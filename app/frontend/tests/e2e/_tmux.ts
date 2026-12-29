@@ -16,7 +16,7 @@
  * EPHEMERAL + MANAGED MARKING: `createSession` sets the `@rk_srv_ephemeral 1`
  * creator opt-out mark and the `@rk_srv_managed 1` provenance mark (both
  * server-scoped) on the target server after its `new-session` succeeds —
- * one seam covering the primary and every `rk-test-e2e-<role>-<pid>-<epoch>`
+ * one seam covering the primary and every `grid-test-e2e-<role>-<pid>-<epoch>`
  * secondary the multi-server specs spin up. Idempotent; re-marking an
  * already-marked server is a no-op. The managed mark keeps the WS-attach
  * conf reload sourcing rk's tmux.conf into rig servers (unmarked = external
@@ -30,11 +30,11 @@
 import { execFileSync } from "node:child_process";
 
 /** The isolated tmux server socket the e2e suite runs against. */
-export const TMUX_SERVER = process.env.E2E_TMUX_SERVER ?? "rk-test-e2e";
+export const TMUX_SERVER = process.env.E2E_TMUX_SERVER ?? "grid-test-e2e";
 
 /** This worktree's socket family anchor (trailing hyphen included). Specs
  *  name secondary servers `${TMUX_FAMILY}<role>-<pid>-<epoch>` so the cleanup
- *  glob, global-teardown scan, and RK_SERVER_ALLOWLIST all match the family
+ *  glob, global-teardown scan, and GRID_SERVER_ALLOWLIST all match the family
  *  by prefix; hyphen-free tokens make cross-worktree prefix collisions
  *  impossible by construction (see scripts/e2e-env.sh). */
 export const TMUX_FAMILY = process.env.E2E_TMUX_FAMILY ?? `${TMUX_SERVER}-`;

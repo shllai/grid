@@ -9,7 +9,7 @@ test("the maximum includes cleanup and a caller can only shorten it", () => {
   assert.equal(budget(), 360_000);
   assert.equal(budget("60"), 60_000);
   for (const invalid of ["0", "-1", "361", "", "1m", "NaN"]) {
-    assert.throws(() => budget(invalid), /RK_CHECK_SECONDS/);
+    assert.throws(() => budget(invalid), /GRID_CHECK_SECONDS/);
   }
 });
 

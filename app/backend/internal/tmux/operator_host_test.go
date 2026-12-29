@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 func TestParseHostOperatorPanes(t *testing.T) {
@@ -266,11 +266,11 @@ func TestLaunchHostOperatorWindowTimeoutBeforeBirthPreservesNotesAndRuns(t *test
 		}
 	}
 	bin := t.TempDir()
-	shim := "#!/bin/sh\nif [ \"$4\" = has-session ]; then exec sleep 5; fi\nexec \"$RK_TEST_OP_TMUX\" \"$@\"\n"
+	shim := "#!/bin/sh\nif [ \"$4\" = has-session ]; then exec sleep 5; fi\nexec \"$GRID_TEST_OP_TMUX\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("RK_TEST_OP_TMUX", realTmux)
+	t.Setenv("GRID_TEST_OP_TMUX", realTmux)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	launchCtx, cancelLaunch := context.WithTimeout(t.Context(), time.Second)
@@ -418,26 +418,26 @@ func TestLaunchHostOperatorWindowLeavesReplacementServerAlone(t *testing.T) {
 	}
 	bin := t.TempDir()
 	shim := `#!/bin/sh
-if [ "$1" = -N ] && [ "$2" = -L ] && [ "$3" = "$RK_TEST_OP_ORIGINAL" ]; then
+if [ "$1" = -N ] && [ "$2" = -L ] && [ "$3" = "$GRID_TEST_OP_ORIGINAL" ]; then
   if [ "$4" = has-session ]; then
-    "$RK_TEST_OP_TMUX" "$@" || exit
-    : > "$RK_TEST_OP_SWITCH"
+    "$GRID_TEST_OP_TMUX" "$@" || exit
+    : > "$GRID_TEST_OP_SWITCH"
     exit
   fi
-  if [ -f "$RK_TEST_OP_SWITCH" ]; then
+  if [ -f "$GRID_TEST_OP_SWITCH" ]; then
     shift 3
-    set -- -N -L "$RK_TEST_OP_REPLACEMENT" "$@"
+    set -- -N -L "$GRID_TEST_OP_REPLACEMENT" "$@"
   fi
 fi
-exec "$RK_TEST_OP_TMUX" "$@"
+exec "$GRID_TEST_OP_TMUX" "$@"
 `
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("RK_TEST_OP_TMUX", realTmux)
-	t.Setenv("RK_TEST_OP_ORIGINAL", original)
-	t.Setenv("RK_TEST_OP_REPLACEMENT", replacement)
-	t.Setenv("RK_TEST_OP_SWITCH", filepath.Join(bin, "switched"))
+	t.Setenv("GRID_TEST_OP_TMUX", realTmux)
+	t.Setenv("GRID_TEST_OP_ORIGINAL", original)
+	t.Setenv("GRID_TEST_OP_REPLACEMENT", replacement)
+	t.Setenv("GRID_TEST_OP_SWITCH", filepath.Join(bin, "switched"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	if _, err := LaunchHostOperatorWindow(ctx, original, t.TempDir(), "sleep 30", "boot"); err == nil ||

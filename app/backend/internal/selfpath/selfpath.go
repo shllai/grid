@@ -12,12 +12,12 @@
 // flips libexec/hexokit/current and prunes old version dirs) and Homebrew (which
 // deletes the old Cellar keg) invalidate the resolved versioned path, so any
 // process spawned to outlive this binary's version (a tmux session's argv, an
-// RK_BIN env element, a shell chain) must carry the stable bin symlink instead.
+// GRID_BIN env element, a shell chain) must carry the stable bin symlink instead.
 // Launcher names the rk-owned symlink in the per-machine launcher directory; its
 // target is the resolved binary, which Homebrew deletes only in cleanup, AFTER
 // the new keg is linked — so the launcher is live during the unlink→install→link
 // window in which the brew stable symlink dangles. Callers that must keep
-// working mid-upgrade (the installed hook wrapper, code-server's RK_BIN) exec
+// working mid-upgrade (the installed hook wrapper, code-server's GRID_BIN) exec
 // the launcher first and the stable path as fallback; LauncherOrStable codifies
 // that ladder for single-path consumers.
 package selfpath
@@ -32,19 +32,14 @@ import (
 	"strings"
 	"syscall"
 
-	"hexokit/internal/buildid"
+	"grid/internal/buildid"
 )
 
-// BrewKegs are the package names a managed HexoKit binary can live under,
-// primary first: `hexokit`, `hexokit-grid`, then the pre-rename `run-kit` name
-// a binary may still occupy under Homebrew Cellar or shll libexec. Used by
-// both Homebrew Cellar detection and shll libexec path matching.
-var BrewKegs = []string{"hexokit", "hexokit-grid", "run-kit"}
+// BrewKegs are the package names a managed Grid binary can live under.
+var BrewKegs = []string{"grid"}
 
-// BrewFormula is the fully qualified formula `rk update` queries and upgrades,
-// and the one install guidance names. Qualified because the shll toolkit
-// always installs from the tap, never homebrew-core.
-const BrewFormula = "sahil87/tap/hexokit"
+// BrewFormula is the formula `grid update` references when Homebrew-managed.
+const BrewFormula = "sahil87/tap/grid"
 
 // cellarKeg returns the index of the "/Cellar/<keg>/" segment in resolved and
 // the matched keg, or -1 when resolved is not under any BrewKegs keg.
@@ -157,7 +152,7 @@ func StableFor(resolved string) string {
 }
 
 // Stable is Resolve followed by StableFor: the path to hand to processes that
-// outlive this binary's version (spawn argv, env such as RK_BIN, shell chains).
+// outlive this binary's version (spawn argv, env such as GRID_BIN, shell chains).
 // Callers that need the real on-disk binary (brew detection, the daemon's own
 // respawn) keep using Resolve.
 func Stable() (string, error) {
@@ -245,30 +240,17 @@ func ResolveRestartHexokit(currentExe string) (string, error) {
 
 // LauncherRelDir is the per-machine launcher directory relative to $HOME. It
 // MUST stay off PATH: callers resolve the stable path with
-// exec.LookPath("hexokit") first, so a launcher on PATH would resolve to itself
+// exec.LookPath("grid") first, so a launcher on PATH would resolve to itself
 // on the next re-run and the link would loop.
-const LauncherRelDir = ".local/share/hexokit/bin"
+const LauncherRelDir = ".local/share/grid/bin"
 
 // LauncherName is the symlink filename inside LauncherRelDir.
-const LauncherName = "hexokit"
+const LauncherName = "grid"
 
-// LegacyLauncherRelDir and LegacyLauncherName name the pre-rename launcher
-// path (~/.local/share/rk/bin/run-kit), checked as a read-only fallback by
-// LiveLauncherFor during upgrades.
-const (
-	LegacyLauncherRelDir = ".local/share/rk/bin"
-	LegacyLauncherName   = "run-kit"
-)
-
-// LauncherFor returns the HexoKit-owned launcher symlink path for a given home.
+// LauncherFor returns the Grid-owned launcher symlink path for a given home.
 func LauncherFor(home string) string {
 	p := buildid.Current()
 	return filepath.Join(home, ".local", "share", p.HomeName, "bin", p.BinaryName)
-}
-
-// LegacyLauncherFor returns the pre-rename launcher symlink path for a given home.
-func LegacyLauncherFor(home string) string {
-	return filepath.Join(home, filepath.FromSlash(LegacyLauncherRelDir), LegacyLauncherName)
 }
 
 // Launcher is LauncherFor(os.UserHomeDir()).
@@ -281,30 +263,21 @@ func Launcher() (string, error) {
 }
 
 // LiveLauncherFor returns the launcher path for home when it is a live
-// HexoKit-owned pointer — a symlink (HexoKit only ever places symlinks there;
-// a regular file is the user's and never HexoKit's) whose target currently
-// resolves. Checks LauncherFor first and falls back to LegacyLauncherFor across
-// upgrades on channels with legacy fallback enabled.
+// Grid-owned pointer — a symlink whose target currently resolves.
 func LiveLauncherFor(home string) (path string, ok bool) {
-	candidates := []string{LauncherFor(home)}
-	if buildid.Current().UseLegacyHomeFallback {
-		candidates = append(candidates, LegacyLauncherFor(home))
+	p := LauncherFor(home)
+	info, err := os.Lstat(p)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return "", false
 	}
-	for _, p := range candidates {
-		info, err := os.Lstat(p)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		if _, err := os.Stat(p); err != nil {
-			continue
-		}
-		return p, true
+	if _, err := os.Stat(p); err != nil {
+		return "", false
 	}
-	return "", false
+	return p, true
 }
 
 // LauncherOrStable resolves the rk path for a long-lived consumer handed a
-// single path (code-server's RK_BIN): the launcher when LiveLauncherFor
+// single path (code-server's GRID_BIN): the launcher when LiveLauncherFor
 // accepts it, Stable otherwise. The launcher wins when live because its
 // Cellar target survives the mid-upgrade window in which the stable symlink
 // dangles; a missing/foreign/dangling launcher must not be exported, so the

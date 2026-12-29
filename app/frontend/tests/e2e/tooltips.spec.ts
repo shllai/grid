@@ -43,7 +43,7 @@ test.describe("Tier-1 tooltips (Tip)", () => {
    *
    * Steps:
    * 1. Navigate to `/` and wait for `Refresh page`.
-   * 2. Press Tab until `HexoKit home` receives focus.
+   * 2. Press Tab until `Grid home` receives focus.
    * 3. Assert `role="tooltip"` is visible reading "Host" and `aria-describedby` is set.
    */
   test("keyboard focus opens the styled tip immediately", async ({ page }) => {
@@ -51,7 +51,7 @@ test.describe("Tier-1 tooltips (Tip)", () => {
     const refresh = page.getByRole("button", { name: "Refresh page" });
     await expect(refresh).toBeVisible({ timeout: 10_000 });
 
-    const brand = page.getByRole("link", { name: "HexoKit home" });
+    const brand = page.getByRole("link", { name: "Grid home" });
     let focused = false;
     for (let i = 0; i < 12 && !focused; i++) {
       await page.keyboard.press("Tab");
@@ -59,9 +59,8 @@ test.describe("Tier-1 tooltips (Tip)", () => {
     }
     expect(focused, "brand link never received keyboard focus").toBe(true);
 
-    const tooltip = page.getByRole("tooltip");
+    const tooltip = page.getByRole("tooltip", { name: /Host/ });
     await expect(tooltip).toBeVisible();
-    await expect(tooltip).toHaveText(/Host/);
     await expect(brand).toHaveAttribute("aria-describedby", /.+/);
   });
 

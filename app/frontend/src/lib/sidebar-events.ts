@@ -84,7 +84,7 @@ export function restoreWindowFocus(): boolean {
 /**
  * Module-level registry for "fold or unfold a server's group list" — the
  * palette path for the GROUPS-header chevron. The fold state lives in the
- * Sidebar (React state + its `hexokit-panel-sessions-{server}` keys), so the
+ * Sidebar (React state + its `grid-panel-sessions-{server}` keys), so the
  * Sidebar registers its toggle on mount; a hidden (unmounted) sidebar has no
  * toggler. Same slot shape as the row focuser above.
  */

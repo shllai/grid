@@ -10,8 +10,8 @@ import (
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/fsatomic"
+	"grid/internal/apphome"
+	"grid/internal/fsatomic"
 )
 
 // VAPIDKeys holds the server's VAPID keypair. Only Public is ever served to a

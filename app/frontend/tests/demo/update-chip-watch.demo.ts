@@ -2,7 +2,7 @@
  * Before and after use the same mocked workspace (`work`) + `rk-daemon`
  * (`rk-jobs:update` window `@5`) setup with a released Homebrew daemon v3.44.0,
  * a pending update to v3.45.0, and a stubbed `POST /api/update` returning
- * `202` with `watch: { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" }`.
+ * `202` with `watch: { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" }`.
  * - Before: clicking the update control flips `updating…` to a disabled,
  *   unclickable state (`disabled:cursor-not-allowed`) once the toast fades.
  * - After: `updating…` stays enabled and clickable with tooltip
@@ -38,7 +38,7 @@ const WORK_SESSIONS = JSON.stringify([
 
 const DAEMON_SESSIONS = JSON.stringify([
   {
-    name: "rk-daemon",
+    name: "grid-daemon",
     windows: [
       {
         windowId: "@1",
@@ -52,7 +52,7 @@ const DAEMON_SESSIONS = JSON.stringify([
     ],
   },
   {
-    name: "rk-jobs",
+    name: "grid-jobs",
     windows: [
       {
         windowId: "@5",
@@ -79,7 +79,7 @@ test("updating… button links to rk-daemon rk-jobs:update tab", async ({ page }
       contentType: "application/json",
       body: JSON.stringify([
         { name: "work", sessionCount: 1 },
-        { name: "rk-daemon", sessionCount: 2, protected: true, managed: true },
+        { name: "grid-daemon", sessionCount: 2, protected: true, managed: true },
       ]),
     }),
   );
@@ -90,7 +90,7 @@ test("updating… button links to rk-daemon rk-jobs:update tab", async ({ page }
       contentType: "application/json",
       body: JSON.stringify({
         status: "updating",
-        watch: { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" },
+        watch: { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" },
       }),
     });
   });
@@ -98,7 +98,7 @@ test("updating… button links to rk-daemon rk-jobs:update tab", async ({ page }
   await mockStateSocket(page, {
     sessionsByServer: {
       work: WORK_SESSIONS,
-      "rk-daemon": DAEMON_SESSIONS,
+      "grid-daemon": DAEMON_SESSIONS,
     },
     version: { version: "3.44.0", boot: "b1", brew: true },
     updateAvailable: MINOR_UPDATE_PAYLOAD,
@@ -107,11 +107,11 @@ test("updating… button links to rk-daemon rk-jobs:update tab", async ({ page }
   await page.goto("/work/1");
   const isMobile = testInfo.project.name === "mobile";
 
-  const chip = page.getByRole("button", { name: "Update HexoKit: v3.44.0 → v3.45.0" });
+  const chip = page.getByRole("button", { name: "Update Grid: v3.44.0 → v3.45.0" });
   if (isMobile && !(await chip.isVisible().catch(() => false))) {
     await page.getByRole("button", { name: "More controls" }).click();
     const menu = page.getByRole("menu", { name: "More controls" });
-    const row = menu.getByRole("menuitem", { name: "Update HexoKit: v3.44.0 → v3.45.0" });
+    const row = menu.getByRole("menuitem", { name: "Update Grid: v3.44.0 → v3.45.0" });
     await expect(row).toBeVisible();
     await beat(page, 1000);
     await row.click();
@@ -133,7 +133,7 @@ test("updating… button links to rk-daemon rk-jobs:update tab", async ({ page }
       await expect(menu).toBeVisible();
       await beat(page, 1600);
     } else {
-      const disabledChip = page.getByRole("button", { name: "Updating HexoKit" });
+      const disabledChip = page.getByRole("button", { name: "Updating Grid" });
       await expect(disabledChip).toBeDisabled();
       await disabledChip.hover({ force: true });
       await beat(page, 1600);

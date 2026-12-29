@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/testutil"
+	"grid/internal/gigfacts"
+	"grid/internal/testutil"
 )
 
 func TestGigMcpGet(t *testing.T) {
@@ -35,7 +35,7 @@ func TestGigMcpGet(t *testing.T) {
 					{
 						"name":      "linear",
 						"transport": "stdio",
-						"owner":     "hexokit",
+						"owner":     "grid",
 						"command":   []string{"npx", "-y", "linear-mcp"},
 						"env_keys":  []string{"LINEAR_API_KEY"},
 					},
@@ -51,14 +51,14 @@ func TestGigMcpGet(t *testing.T) {
 		statusPayload := testutil.GigResult([]map[string]any{
 			{
 				"cli":      "claude",
-				"tool":     "hexokit",
+				"tool":     "grid",
 				"server":   "linear",
 				"path":     "~/.claude.json",
 				"present":  true,
 				"current":  false,
 				"runnable": true,
 				"state":    "stale",
-				"detail":   "differs from mcp.d/hexokit.yaml",
+				"detail":   "differs from mcp.d/grid.yaml",
 			},
 		}, "shared warning", "status warning")
 
@@ -127,7 +127,7 @@ func TestGigMcpInstall(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &stdioRes); err != nil {
 			t.Fatalf("decode stdio: %v", err)
 		}
-		if stdioRes.By != "hexokit" || stdioRes.Name != "linear" || stdioRes.Spec.Transport != "stdio" || len(stdioRes.CLIs) != 2 {
+		if stdioRes.By != "grid" || stdioRes.Name != "linear" || stdioRes.Spec.Transport != "stdio" || len(stdioRes.CLIs) != 2 {
 			t.Fatalf("stdioRes = %+v", stdioRes)
 		}
 
@@ -188,7 +188,7 @@ func TestGigMcpRemove(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if res.By != "hexokit" || res.Name != "linear" || len(res.CLIs) != 1 || res.CLIs[0].Action != "removed" {
+		if res.By != "grid" || res.Name != "linear" || len(res.CLIs) != 1 || res.CLIs[0].Action != "removed" {
 			t.Fatalf("res = %+v", res)
 		}
 

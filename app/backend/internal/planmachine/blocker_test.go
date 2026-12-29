@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 func planGraph(authority string, issues ...linear.Issue) *linear.PlanGraph {

@@ -308,11 +308,11 @@ describe("NewSheetHost", () => {
 
   it("restricts rk-daemon to Workspace level only while keeping regular workspaces unrestricted", async () => {
     renderHost(
-      { level: "tab", server: "rk-daemon", group: "rk-daemon" },
+      { level: "tab", server: "grid-daemon", group: "grid-daemon" },
       {
-        currentServer: "rk-daemon",
+        currentServer: "grid-daemon",
         sessionsByServer: new Map([
-          ["rk-daemon", [{ name: "rk-daemon", windows: [win("@1", "/home/u", true)] }] as ProjectSession[]],
+          ["grid-daemon", [{ name: "grid-daemon", windows: [win("@1", "/home/u", true)] }] as ProjectSession[]],
         ]),
       },
     );

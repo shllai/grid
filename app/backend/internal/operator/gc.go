@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // DefaultStaleWorkspaceGrace is how long a workspace must stay absent from

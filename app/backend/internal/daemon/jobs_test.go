@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/shellq"
+	"grid/internal/shellq"
 )
 
 // jobCall records one seam invocation: the tmux argv (minus the runner's own
@@ -131,7 +131,7 @@ func TestRunJobFreshSpawnEnsuresSessionAndSpawns(t *testing.T) {
 	if !started {
 		t.Error("started = false, want true on a fresh spawn")
 	}
-	want := JobTarget{Server: ActiveServerSocket(), Session: "rk-jobs", Window: "update", WindowID: "@7"}
+	want := JobTarget{Server: ActiveServerSocket(), Session: "grid-jobs", Window: "update", WindowID: "@7"}
 	if target != want {
 		t.Errorf("target = %+v, want %+v", target, want)
 	}
@@ -140,11 +140,11 @@ func TestRunJobFreshSpawnEnsuresSessionAndSpawns(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("run calls = %v, want [set-option, pipe-pane] — session creation rides the spawn itself", runs)
 	}
-	if got := strings.Join(runs[0], " "); got != "set-option -w -t =rk-jobs:=update remain-on-exit on" {
+	if got := strings.Join(runs[0], " "); got != "set-option -w -t =grid-jobs:=update remain-on-exit on" {
 		t.Errorf("remain-on-exit argv = %q", got)
 	}
-	wantLog := filepath.Join(f.stateHome, "hexokit", "logs", "update.log")
-	wantPipe := []string{"pipe-pane", "-o", "-t", "=rk-jobs:=update", "cat >> " + shellq.Quote(wantLog)}
+	wantLog := filepath.Join(f.stateHome, "grid", "logs", "update.log")
+	wantPipe := []string{"pipe-pane", "-o", "-t", "=grid-jobs:=update", "cat >> " + shellq.Quote(wantLog)}
 	if got := runs[1]; !slices.Equal(got, wantPipe) {
 		t.Errorf("pipe-pane argv = %v, want %v — the tee targets <state>/logs/<window>.log", got, wantPipe)
 	}
@@ -156,7 +156,7 @@ func TestRunJobFreshSpawnEnsuresSessionAndSpawns(t *testing.T) {
 	if len(outputs) != 1 {
 		t.Fatalf("output calls = %v, want the one session-creating spawn", outputs)
 	}
-	if got := strings.Join(outputs[0], " "); got != "new-session -d -s rk-jobs -n update -P -F #{window_id} shll update wt" {
+	if got := strings.Join(outputs[0], " "); got != "new-session -d -s grid-jobs -n update -P -F #{window_id} shll update wt" {
 		t.Errorf("spawn argv = %q, want the job window created AS the session's first window (no idle default window)", got)
 	}
 
@@ -186,7 +186,7 @@ func TestRunJobQuotesLogPathForPipePane(t *testing.T) {
 	if pipe == nil {
 		t.Fatal("no pipe-pane call recorded")
 	}
-	want := "cat >> '" + filepath.Join(spacey, "hexokit", "logs", "update.log") + "'"
+	want := "cat >> '" + filepath.Join(spacey, "grid", "logs", "update.log") + "'"
 	if got := pipe[len(pipe)-1]; got != want {
 		t.Errorf("pipe-pane command = %q, want %q", got, want)
 	}
@@ -212,7 +212,7 @@ func TestRunJobToleratesDuplicateSessionRace(t *testing.T) {
 	f := &jobFixture{daemonRunning: true, sessionExists: false}
 	f.outputFn = func(args []string) ([]byte, error) {
 		if args[0] == "new-session" {
-			return nil, fmt.Errorf("exit status 1: duplicate session: rk-jobs")
+			return nil, fmt.Errorf("exit status 1: duplicate session: grid-jobs")
 		}
 		return []byte("@7\n"), nil
 	}
@@ -284,7 +284,7 @@ func TestRunJobDeadPaneWindowIsReapedAndRespawned(t *testing.T) {
 		t.Errorf("target.WindowID = %q, want the respawned window's own id @4", target.WindowID)
 	}
 	runs := callsOf(*f.calls, "run")
-	if len(runs) == 0 || strings.Join(runs[0], " ") != "respawn-window -k -t =rk-jobs:=update shll update" {
+	if len(runs) == 0 || strings.Join(runs[0], " ") != "respawn-window -k -t =grid-jobs:=update shll update" {
 		t.Errorf("first run call = %v, want respawn-window -k in the dead window (kill-window on a session's last window would kill the session)", runs)
 	}
 	if n := len(callsOf(*f.calls, "output")); n != 0 {
@@ -606,7 +606,7 @@ func TestRunJobFailsClosedOnVanishedWindow(t *testing.T) {
 	for _, msg := range []string{
 		"can't find window: restart",
 		"no such window",
-		"can't find session: rk-jobs",
+		"can't find session: grid-jobs",
 		"no such session",
 	} {
 		t.Run(msg, func(t *testing.T) {

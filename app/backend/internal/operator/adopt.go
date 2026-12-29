@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 
 	"gopkg.in/yaml.v3"
 )

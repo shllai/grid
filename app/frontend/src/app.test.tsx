@@ -117,7 +117,7 @@ describe("top-bar wash wrapper — chrome paint + inline wash precedence", () =>
   afterEach(() => {
     cleanup();
     localStorage.clear();
-    delete window.runkitShell;
+    delete window.gridShell;
   });
 
   const accented: InstanceAccent = {
@@ -138,7 +138,7 @@ describe("top-bar wash wrapper — chrome paint + inline wash precedence", () =>
   });
 
   it("in the desktop shell neither the wash nor the stripe renders", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "darwin" };
+    window.gridShell = { version: "1.0.0", platform: "darwin" };
     renderLayout(accented);
     const wrapper = await washWrapper();
     expect(wrapper.className).toContain("bg-bg-chrome");
@@ -250,7 +250,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout)", () => {
   }
 
   afterEach(() => {
-    delete window.runkitShell;
+    delete window.gridShell;
     cleanup();
     vi.restoreAllMocks();
     localStorage.clear();
@@ -346,7 +346,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout)", () => {
         },
       ],
     });
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {
@@ -503,7 +503,7 @@ describe("AppLayout WorkspaceLauncherOverlay wiring", () => {
   });
 
   it("restores H2 hold-dial on create-server: quick tap opens NewSheet, hold + ArrowDown blooms WorkspaceLauncherOverlay", async () => {
-    window.runkitShell = { version: "1.0.0", platform: "linux" };
+    window.gridShell = { version: "1.0.0", platform: "linux" };
     try {
       const { unmount } = renderLauncherApp();
       await waitFor(() => screen.getByTestId("host-leaf"));
@@ -534,7 +534,7 @@ describe("AppLayout WorkspaceLauncherOverlay wiring", () => {
         await new Promise((r) => setTimeout(r, 30));
       });
     } finally {
-      delete window.runkitShell;
+      delete window.gridShell;
     }
   });
 });

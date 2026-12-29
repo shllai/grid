@@ -9,10 +9,9 @@ import (
 	"runtime"
 	"testing"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/portpolicy"
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
+	"grid/internal/portpolicy"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 func TestHealthEndpoint(t *testing.T) {
@@ -77,7 +76,7 @@ func TestHealthEndpointEmptyHostname(t *testing.T) {
 }
 
 // The optional sshHost field rides the health response, resolved per request
-// from the `ssh_host` setting — the ONLY source: an RK_SSH_HOST env value is
+// from the `ssh_host` setting — the ONLY source: an GRID_SSH_HOST env value is
 // ignored, and the field is absent (not empty-valued) when the setting is
 // unset.
 func TestHealthEndpointSSHHost(t *testing.T) {
@@ -121,9 +120,9 @@ func TestHealthEndpointSSHHost(t *testing.T) {
 		}
 	})
 
-	t.Run("RK_SSH_HOST env is ignored", func(t *testing.T) {
+	t.Run("GRID_SSH_HOST env is ignored", func(t *testing.T) {
 		isolateSettings(t)
-		t.Setenv("RK_SSH_HOST", "envbox")
+		t.Setenv("GRID_SSH_HOST", "envbox")
 		router := NewTestRouter(logger, nil, nil, "test-host")
 
 		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
@@ -135,7 +134,7 @@ func TestHealthEndpointSSHHost(t *testing.T) {
 			t.Fatalf("failed to decode response: %v", err)
 		}
 		if _, present := body["sshHost"]; present {
-			t.Errorf("body.sshHost present (%q) with only RK_SSH_HOST set, want absent", body["sshHost"])
+			t.Errorf("body.sshHost present (%q) with only GRID_SSH_HOST set, want absent", body["sshHost"])
 		}
 	})
 
@@ -264,9 +263,9 @@ func TestHealthEndpointSSHUser(t *testing.T) {
 func TestHealthEndpointTunnel(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	t.Run("carries the RK_PORT listen port as a number", func(t *testing.T) {
+	t.Run("carries the GRID_PORT listen port as a number", func(t *testing.T) {
 		isolateSettings(t)
-		t.Setenv("RK_PORT", "3001")
+		t.Setenv("GRID_PORT", "3001")
 		router := NewTestRouter(logger, nil, nil, "test-host")
 
 		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
@@ -291,7 +290,7 @@ func TestHealthEndpointTunnel(t *testing.T) {
 
 	t.Run("always present, defaulting to the policy default", func(t *testing.T) {
 		isolateSettings(t)
-		t.Setenv("RK_PORT", "")
+		t.Setenv("GRID_PORT", "")
 		router := NewTestRouter(logger, nil, nil, "test-host")
 
 		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
@@ -476,39 +475,19 @@ func TestHealthEndpointInstanceColor(t *testing.T) {
 	})
 }
 
-func TestHealthEndpointChannel(t *testing.T) {
+func TestHealthEndpointProduct(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	isolateSettings(t)
+	router := NewTestRouter(logger, nil, nil, "test-host")
 
-	t.Run("stable channel by default", func(t *testing.T) {
-		isolateSettings(t)
-		router := NewTestRouter(logger, nil, nil, "test-host")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
 
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-
-		var body map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if body["channel"] != "stable" {
-			t.Errorf("body.channel = %v, want %q", body["channel"], "stable")
-		}
-	})
-
-	t.Run("grid channel when ChannelGrid active", func(t *testing.T) {
-		t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-		isolateSettings(t)
-		router := NewTestRouter(logger, nil, nil, "test-host")
-
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-
-		var body map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if body["channel"] != "grid" {
-			t.Errorf("body.channel = %v, want %q", body["channel"], "grid")
-		}
-	})
+	var body map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body["product"] != "Grid" {
+		t.Errorf("body.product = %v, want %q", body["product"], "Grid")
+	}
 }

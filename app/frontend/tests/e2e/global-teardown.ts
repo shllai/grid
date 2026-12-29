@@ -9,8 +9,8 @@ export default function globalTeardown() {
   // No identity, no teardown: the harness (test-e2e.sh / pw.sh) always
   // exports both vars, so unset env means an unmanaged direct
   // `playwright test` run that owns no server of its own. A literal
-  // "rk-test-e2e" fallback here would prefix-match EVERY derived family
-  // (rk-test-e2e-<token>-…) and kill sibling worktrees' in-flight servers —
+  // "grid-test-e2e" fallback here would prefix-match EVERY derived family
+  // (grid-test-e2e-<token>-…) and kill sibling worktrees' in-flight servers —
   // the exact cross-worktree bleed the derived naming exists to prevent.
   const family = process.env.E2E_TMUX_FAMILY;
   const server = process.env.E2E_TMUX_SERVER;
@@ -36,12 +36,12 @@ export default function globalTeardown() {
   const sockets = new Set<string>([primary]);
 
   // A token-less anchor is never a valid single-worktree family: it is a strict
-  // prefix of EVERY derived family (rk-test-e2e-<token>-…), so the scan below
+  // prefix of EVERY derived family (grid-test-e2e-<token>-…), so the scan below
   // would reap sibling worktrees' in-flight servers. It reaches here when
   // E2E_TMUX_SERVER is preset to a bare default with no family — e2e-env.sh
   // then collapses E2E_TMUX_FAMILY to the server name as-is. The primary stays
   // in the kill set: it is an exact name, not a prefix.
-  const bareAnchor = prefix === "rk-test-e2e" || prefix === "rk-test-e2e-";
+  const bareAnchor = prefix === "grid-test-e2e" || prefix === "grid-test-e2e-";
   const uid = process.getuid?.();
   // Same rule as tmux and the daemon: <TMUX_TMPDIR or /tmp>/tmux-<uid>.
   const sockDir =

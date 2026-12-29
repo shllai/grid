@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/sessions"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // --- Window Options endpoint tests (POST /api/windows/{id}/options) ---
@@ -2244,7 +2244,7 @@ func TestHandleWindowCreate_DaemonRefusedWith403(t *testing.T) {
 			ops := &mockTmuxOps{listWindowsErr: errors.New("ListWindows must not be called")}
 			router := newTestRouter(&mockSessionFetcher{}, ops)
 
-			req := httptest.NewRequest(http.MethodPost, "/api/sessions/main/windows?server=rk-daemon", strings.NewReader(tc.body))
+			req := httptest.NewRequest(http.MethodPost, "/api/sessions/main/windows?server=grid-daemon", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
@@ -2289,7 +2289,7 @@ func TestHandleWindowCreate_ProtectedNonDaemonAllowedAndDaemonSplitAllowed(t *te
 		ops := &mockTmuxOps{}
 		router := newTestRouter(&mockSessionFetcher{}, ops)
 
-		req := httptest.NewRequest(http.MethodPost, "/api/windows/%405/split?server=rk-daemon", strings.NewReader(`{"horizontal":true}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/windows/%405/split?server=grid-daemon", strings.NewReader(`{"horizontal":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)

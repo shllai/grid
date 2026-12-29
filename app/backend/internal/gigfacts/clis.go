@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/validate"
+	"grid/internal/gigsettings"
+	"grid/internal/validate"
 )
 
 const (

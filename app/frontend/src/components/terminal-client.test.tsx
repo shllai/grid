@@ -2112,7 +2112,7 @@ describe("TerminalClient terminal-font change syncs the grid to tmux", () => {
   beforeEach(() => {
     stubConnectionEnv();
     vi.mocked(FitAddon).mockClear();
-    try { localStorage.removeItem("hexokit-terminal-font-size"); } catch { /* noop */ }
+    try { localStorage.removeItem("grid-terminal-font-size"); } catch { /* noop */ }
   });
 
   afterEach(() => {
@@ -2571,7 +2571,7 @@ describe("TerminalClient WebGL fallback telemetry", () => {
 describe("TerminalClient — shell host-cycling chord", () => {
   afterEach(() => {
     cleanup();
-    delete window.runkitShell;
+    delete window.gridShell;
     vi.mocked(Terminal).mockClear();
   });
 
@@ -2589,7 +2589,7 @@ describe("TerminalClient — shell host-cycling chord", () => {
     new KeyboardEvent("keydown", { key: "PageDown", code: "PageDown", altKey: true });
 
   it("inside the shell, xterm refuses the cycle chord so it reaches the Hosts-menu accelerator", async () => {
-    window.runkitShell = { version: "1", platform: "linux" };
+    window.gridShell = { version: "1", platform: "linux" };
     const handler = await keyHandler();
     expect(handler(altPageDown())).toBe(false);
     // Plain PageDown and Alt+→ (shell word-jump) stay with the pane.

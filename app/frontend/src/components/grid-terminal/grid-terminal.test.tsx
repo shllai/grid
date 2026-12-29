@@ -7,7 +7,7 @@ import type {
   GridStreamHandle,
   GridTerminalMux,
   SubscribeStreamOpts,
-} from "@/lib/hexomux/grid-mux";
+} from "@/lib/gmux/grid-mux";
 import {
   CellContentKind,
   CellWidth,
@@ -20,9 +20,9 @@ import {
   type GridSnapshotMsg,
   type GridUpdateMsg,
   type StreamPriority,
-} from "@/lib/hexomux/types";
-import { GridRendererEngine } from "@/lib/hexomux/renderer/engine";
-import type { PaneRenderFrame } from "@/lib/hexomux/renderer/types-renderer";
+} from "@/lib/gmux/types";
+import { GridRendererEngine } from "@/lib/gmux/renderer/engine";
+import type { PaneRenderFrame } from "@/lib/gmux/renderer/types-renderer";
 import { ACCESSIBLE_SYNC_INTERVAL_MS } from "./accessible-layer";
 import { GridTerminal } from "./grid-terminal";
 

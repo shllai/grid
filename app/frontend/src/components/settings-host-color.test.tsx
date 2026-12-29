@@ -49,7 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
   vi.unstubAllGlobals();
 });
 
@@ -66,7 +66,7 @@ describe("HostColorControl", () => {
   });
 
   it("previews every shell host and advises only on the exact occupied cell", () => {
-    window.runkitShell = { version: "1", platform: "linux" };
+    window.gridShell = { version: "1", platform: "linux" };
     const blue = hostColorCell("blue-2")!;
     shellServers = [
       { id: "self", name: "self", url: "", active: true, current: true },

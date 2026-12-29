@@ -15,14 +15,14 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/loginshell"
-	"hexokit/internal/tmux"
+	"grid/internal/buildid"
+	"grid/internal/fsatomic"
+	"grid/internal/loginshell"
+	"grid/internal/tmux"
 )
 
 // systemdUnitName is the stable user unit name kept for test compatibility.
-const systemdUnitName = "hexokit-daemon.service"
+const systemdUnitName = "grid-daemon.service"
 
 func activeSystemdUnitName() string {
 	return buildid.Current().SystemdUnitName
@@ -350,7 +350,7 @@ func (s *systemd) Status(ctx context.Context) (Status, error) {
 	if st.Registered && shellErr == nil && rkErr == nil {
 		if want, err := systemdRenderUnit(shell, rk); err == nil && want != string(data) {
 			st.Stale = true
-			st.Hints = append(st.Hints, "the unit differs from what `xk daemon autostart on` would write now (the rk path or login shell changed): re-run it to refresh")
+			st.Hints = append(st.Hints, "the unit differs from what `grid daemon autostart on` would write now (the rk path or login shell changed): re-run it to refresh")
 		}
 	}
 
@@ -499,7 +499,7 @@ func (s *systemd) ensureLingering(ctx context.Context, username, unitPath string
 	}
 
 	rollbackErr := s.rollbackUnit(ctx, unitPath)
-	err := fmt.Errorf("daemon autostart: could not enable lingering for %s, so the daemon would not start at boot; nothing was installed.\nLast error: %v\nRun this, then re-run 'xk daemon autostart on':\n  sudo loginctl enable-linger %s", username, lastErr, username)
+	err := fmt.Errorf("daemon autostart: could not enable lingering for %s, so the daemon would not start at boot; nothing was installed.\nLast error: %v\nRun this, then re-run 'grid daemon autostart on':\n  sudo loginctl enable-linger %s", username, lastErr, username)
 	if rollbackErr != nil {
 		err = fmt.Errorf("%w\nRollback also failed: %v", err, rollbackErr)
 	}
@@ -534,9 +534,9 @@ func systemdHints(username, shell string, linger *bool) []string {
 	var hints []string
 	switch {
 	case linger == nil:
-		hints = append(hints, "cannot read the lingering state (loginctl); re-run `xk daemon autostart on` to enable it for boot, or run: sudo loginctl enable-linger "+username)
+		hints = append(hints, "cannot read the lingering state (loginctl); re-run `grid daemon autostart on` to enable it for boot, or run: sudo loginctl enable-linger "+username)
 	case !*linger:
-		hints = append(hints, "lingering is off, so the daemon starts at login, not at boot; re-run `xk daemon autostart on` to enable it, or run: sudo loginctl enable-linger "+username)
+		hints = append(hints, "lingering is off, so the daemon starts at login, not at boot; re-run `grid daemon autostart on` to enable it, or run: sudo loginctl enable-linger "+username)
 	}
 	if shell != "" {
 		hints = append(hints, systemdProfileHint(shell))
@@ -629,7 +629,7 @@ func systemdRenderUnit(shell, rkPath string) (string, error) {
 	}
 	script := StartScript(rkPath, systemdInjectedEnv)
 	p := buildid.Current()
-	return fmt.Sprintf(systemdUnitTemplate, ManagedMarker, p.ShortAlias, p.DesktopProductName, systemdEscape(shell), systemdEscape(script)), nil
+	return fmt.Sprintf(systemdUnitTemplate, ManagedMarker, p.BinaryName, p.DesktopProductName, systemdEscape(shell), systemdEscape(script)), nil
 }
 
 var systemdEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`)
@@ -646,7 +646,7 @@ func systemdIsManaged(data []byte) bool {
 }
 
 func systemdForeignError(path string) error {
-	return fmt.Errorf("%s exists and is not managed by xk daemon autostart; remove or rename it first", path)
+	return fmt.Errorf("%s exists and is not managed by grid daemon autostart; remove or rename it first", path)
 }
 
 // systemdWriteUnit writes unit to path unless the file already holds exactly those

@@ -204,7 +204,7 @@ describe("useUpdateCheck manual-feed persistence (260807-s6zs)", () => {
 });
 
 describe("useUpdateCheck — major-update confirm intercept on toast Update Now", () => {
-  it("intercepts Update Now with confirm dialog when check finds a major HexoKit update", async () => {
+  it("intercepts Update Now with confirm dialog when check finds a major Grid update", async () => {
     checkForUpdates.mockResolvedValue({
       tools: [
         { tool: "hexokit", current: "3.44.0", latest: "4.0.0", updateAvailable: true, notable: true },
@@ -289,7 +289,7 @@ describe("useUpdateCheck — major-update confirm intercept on toast Update Now"
   });
 
   it("wires consumeUpdateWatchTarget on toast Update Now (shows Watch toast on 202 and navigates on already-running)", async () => {
-    const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+    const WATCH = { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" };
     checkForUpdates.mockResolvedValue({
       tools: [
         { tool: "hexokit", current: "3.44.0", latest: "3.45.0", updateAvailable: true, notable: true },
@@ -318,7 +318,7 @@ describe("useUpdateCheck — major-update confirm intercept on toast Update Now"
       { label: string; onSelect: () => void },
     ];
     expect(watchKind).toBe("info");
-    expect(watchMsg).toContain("rk-jobs:update");
+    expect(watchMsg).toContain("grid-jobs:update");
     expect(watchAction.label).toBe("Watch");
     watchAction.onSelect();
     expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });

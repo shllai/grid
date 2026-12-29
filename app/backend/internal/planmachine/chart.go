@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/linear"
+	"grid/internal/inject"
+	"grid/internal/linear"
 )
 
 // MaxChartPacketBytes bounds a chart packet as riff puts it on the tmux command

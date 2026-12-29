@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // lifecycle_test.go — the wrapper's end-of-run ledger writes (answered
@@ -201,7 +201,7 @@ func TestExecQuietRunCountsAndActiveRunClears(t *testing.T) {
 	}
 
 	// A delivered notify naming the item in the run log is activity.
-	notify := cleanScript + `; printf "%s\n" "--- rk 2026-11-12T10:16:00Z pid=1 exit=0" "argv: 'rk' 'notify' 'waiting on #1' '--title' 'a'" >> "$RK_OPERATOR_RUN_LOG"`
+	notify := cleanScript + `; printf "%s\n" "--- rk 2026-11-12T10:16:00Z pid=1 exit=0" "argv: 'rk' 'notify' 'waiting on #1' '--title' 'a'" >> "$GRID_OPERATOR_RUN_LOG"`
 	lifecycleExec(t, r, change, notify)
 	if q := r.item("a").Quiet; q != nil {
 		t.Errorf("quiet = %+v after a run that notified, want it cleared", q)
@@ -209,7 +209,7 @@ func TestExecQuietRunCountsAndActiveRunClears(t *testing.T) {
 
 	// A suppressed notify is not activity.
 	lifecycleExec(t, r, change, cleanScript)
-	suppressed := cleanScript + `; printf "%s\n" "notify suppressed: a (2×)" "--- rk 2026-11-12T10:16:00Z pid=1 exit=0" "argv: 'rk' 'notify' 'waiting on #1' '--title' 'a'" >> "$RK_OPERATOR_RUN_LOG"`
+	suppressed := cleanScript + `; printf "%s\n" "notify suppressed: a (2×)" "--- rk 2026-11-12T10:16:00Z pid=1 exit=0" "argv: 'rk' 'notify' 'waiting on #1' '--title' 'a'" >> "$GRID_OPERATOR_RUN_LOG"`
 	lifecycleExec(t, r, change, suppressed)
 	if q := r.item("a").Quiet; q == nil || q.Kinds["agent_aged"] != 2 {
 		t.Errorf("quiet = %+v, want a suppressed notify to count as a quiet run", q)
@@ -270,7 +270,7 @@ func TestExecExportsRunIdentityToTheLauncher(t *testing.T) {
 	r := newRig(t)
 	r.seedItem("a", nil, nil)
 	_, _, stdout := lifecycleExec(t, r, []ChangeRecord{{ID: "a", Reasons: []string{"due 5m"}}},
-		`cat >/dev/null; echo "ident $RK_OPERATOR_RUN $RK_OPERATOR_SERVER"; echo 'outcome: ok'`)
+		`cat >/dev/null; echo "ident $GRID_OPERATOR_RUN $GRID_OPERATOR_SERVER"; echo 'outcome: ok'`)
 	if want := "ident " + runA + " " + testServer; !strings.Contains(stdout, want) {
 		t.Errorf("launcher stdout = %q, want %q", stdout, want)
 	}

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 type mockTailnetController struct {
@@ -80,7 +80,7 @@ func (m *mockTailnetController) Rename(_ context.Context, hostname string) (tail
 	}
 	m.status.DesiredHostname = hostname
 	if hostname == "" {
-		m.status.DesiredHostname = "hk-test-host"
+		m.status.DesiredHostname = "grid-test-host"
 	}
 	return m.status, nil
 }
@@ -132,7 +132,7 @@ func TestTailscaleStatusRoute(t *testing.T) {
 		if err := json.NewDecoder(rec.Body).Decode(&st); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if st.State != tailnet.StateOff || st.DesiredHostname != "hk-test-host" {
+		if st.State != tailnet.StateOff || st.DesiredHostname != "grid-test-host" {
 			t.Errorf("status = %+v", st)
 		}
 	})
@@ -257,7 +257,7 @@ func TestTailscaleLogoutRoute(t *testing.T) {
 
 func TestTailscaleRenameRoute(t *testing.T) {
 	tc := &mockTailnetController{
-		status: tailnet.Status{State: tailnet.StateReady, Enabled: true, DesiredHostname: "hk-test-host"},
+		status: tailnet.Status{State: tailnet.StateReady, Enabled: true, DesiredHostname: "grid-test-host"},
 	}
 	_, router := newTailscaleTestServer(t, tc)
 

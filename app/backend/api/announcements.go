@@ -7,8 +7,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/announce"
-	"hexokit/internal/settings"
+	"grid/internal/announce"
+	"grid/internal/settings"
 )
 
 type announcementsPayload struct {

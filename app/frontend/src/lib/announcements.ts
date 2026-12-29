@@ -20,7 +20,7 @@ export type AnnouncementSlot = {
   welcome: boolean;
 };
 
-/** The compiled notice whose shown mark gates HexoKit's telemetry grace period. */
+/** The compiled notice whose shown mark gates Grid's telemetry grace period. */
 export const TELEMETRY_NOTICE_ID = "shared-telemetry-notice";
 
 const NOTICE_ID = /^[a-z0-9-]{1,48}$/;

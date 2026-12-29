@@ -83,9 +83,9 @@ test("two-row desktop chrome refinements: active host ring, multi-surface split,
     await page.addInitScript((servers) => {
       const origin = window.location.origin;
       const list = servers.map((s) => (s.id === "h6" ? { ...s, url: origin, origin } : s));
-      localStorage.setItem("hexokit-sidebar-width", "248");
-      localStorage.setItem("hexokit-sidebar-open", "true");
-      (window as unknown as Record<string, unknown>).runkitShell = {
+      localStorage.setItem("grid-sidebar-width", "248");
+      localStorage.setItem("grid-sidebar-open", "true");
+      (window as unknown as Record<string, unknown>).gridShell = {
         platform: "darwin",
         version: "3.42.0",
         titlebarInsets: { left: 72, right: 0, top: 32 },

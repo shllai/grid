@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/settings"
+	"grid/internal/operator"
+	"grid/internal/settings"
 )
 
 func ptr(s string) *string { return &s }

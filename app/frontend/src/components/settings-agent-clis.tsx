@@ -107,7 +107,7 @@ function OperatorAgentNote({ cli }: { cli: GigCliStatusRow }) {
       {cli.auth.status === "not_installed" && " It isn't installed, so runs will fail."}
       {cli.auth.status === "unauthenticated" && (
         <>
-          {" "}HexoKit found no sign-in for it, so runs will fail unless the workspace&apos;s environment has its API key.
+          {" "}Grid found no sign-in for it, so runs will fail unless the workspace&apos;s environment has its API key.
           {login && (
             <>
               {" "}Run <code>{login}</code> on this host.
@@ -118,7 +118,7 @@ function OperatorAgentNote({ cli }: { cli: GigCliStatusRow }) {
       {cli.auth.status === "unknown" && " Its sign-in state can't be checked from here."}
       {cli.auth.status === "ready" &&
         cli.auth.method === "env" &&
-        " It is ready through an API key in HexoKit's environment; the workspace's tmux server needs that key too."}
+        " It is ready through an API key in Grid's environment; the workspace's tmux server needs that key too."}
     </div>
   );
 }

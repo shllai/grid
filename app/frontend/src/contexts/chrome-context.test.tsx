@@ -7,7 +7,7 @@ import {
   TERMINAL_FONT_BOUNDS,
 } from "./chrome-context";
 
-const FONT_KEY = "hexokit-terminal-font-size";
+const FONT_KEY = "grid-terminal-font-size";
 
 function FontConsumer() {
   const { terminalFontSize } = useChromeState();
@@ -155,8 +155,8 @@ describe("ChromeProvider terminal font size", () => {
 // Each preference names its DEFAULT: the compose strip is on by default (only
 // an explicit stored "false" reads off), scroll lock is off by default.
 const booleanPreferences = [
-  { name: "compose strip", key: "hexokit-compose-strip", defaultValue: true },
-  { name: "scroll lock", key: "hexokit-scroll-lock", defaultValue: false },
+  { name: "compose strip", key: "grid-compose-strip", defaultValue: true },
+  { name: "scroll lock", key: "grid-scroll-lock", defaultValue: false },
 ] as const;
 
 type BooleanPreferenceName = (typeof booleanPreferences)[number]["name"];
@@ -238,19 +238,19 @@ describe("ChromeProvider boolean preferences", () => {
   });
 
   it("scroll lock degrades to false for a corrupt stored value", () => {
-    localStorage.setItem("hexokit-scroll-lock", "banana");
+    localStorage.setItem("grid-scroll-lock", "banana");
     renderBooleanPreference("scroll lock");
     expect(booleanValue()).toBe("false");
   });
 
   it("compose strip: an explicit stored \"false\" is the only opt-out", () => {
-    localStorage.setItem("hexokit-compose-strip", "false");
+    localStorage.setItem("grid-compose-strip", "false");
     renderBooleanPreference("compose strip");
     expect(booleanValue()).toBe("false");
   });
 
   it("compose strip: a corrupt stored value reads as the default (on)", () => {
-    localStorage.setItem("hexokit-compose-strip", "banana");
+    localStorage.setItem("grid-compose-strip", "banana");
     renderBooleanPreference("compose strip");
     expect(booleanValue()).toBe("true");
   });
@@ -271,10 +271,10 @@ describe("ChromeProvider boolean preferences", () => {
     expect(screen.getByTestId("compose-defaulted").textContent).toBe("true");
     // A toggle writes the key, but the read-once flag never changes.
     click("toggle");
-    expect(localStorage.getItem("hexokit-compose-strip")).toBe("false");
+    expect(localStorage.getItem("grid-compose-strip")).toBe("false");
     expect(screen.getByTestId("compose-defaulted").textContent).toBe("true");
     cleanup();
-    localStorage.setItem("hexokit-compose-strip", "true");
+    localStorage.setItem("grid-compose-strip", "true");
     renderBooleanPreference("compose strip");
     expect(screen.getByTestId("compose-defaulted").textContent).toBe("false");
   });
@@ -288,7 +288,7 @@ describe("ChromeProvider desktop viewer preferences", () => {
 
   afterEach(() => {
     cleanup();
-    delete window.runkitShell;
+    delete window.gridShell;
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -301,7 +301,7 @@ describe("ChromeProvider desktop viewer preferences", () => {
     const seed = vi.fn().mockResolvedValue({ ok: true });
     const set = vi.fn().mockResolvedValue({ ok: true });
     Object.assign(window, {
-      runkitShell: {
+      gridShell: {
         version: "test", platform: "linux",
         prefs: {
           get: () => pending,
@@ -336,7 +336,7 @@ describe("ChromeProvider desktop viewer preferences", () => {
 
   it("paints cached values, honors a saved reset, and follows app changes", async () => {
     localStorage.setItem(FONT_KEY, "17");
-    localStorage.setItem("hexokit-sidebar-width", "250");
+    localStorage.setItem("grid-sidebar-width", "250");
     const app = shell();
     renderConsumer();
     expect(size()).toBe(17);
@@ -414,7 +414,7 @@ describe("ChromeProvider desktop viewer preferences", () => {
     click("dismiss");
     expect(screen.getByTestId("sidebar")).toHaveTextContent("closed 235");
     expect(app.set).not.toHaveBeenCalled();
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("true");
     app.push({ sidebarOpen: true, sidebarWidth: 240 });
     expect(screen.getByTestId("sidebar")).toHaveTextContent("closed 240");
     app.pushDesktopViewer({ sidebarOpen: true, sidebarWidth: 240, quakeOpacity: 0.75, shellNotifications: true });
@@ -439,7 +439,7 @@ describe("ChromeProvider desktop viewer preferences", () => {
     click("dismiss");
     await app.reply({ strip: { effect: "glow", motion: "slide" } });
     click("inc");
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
     expect(localStorage.getItem(FONT_KEY)).toBe("14");
     expect(app.set).not.toHaveBeenCalled();
     expect(app.seed).not.toHaveBeenCalled();
@@ -450,7 +450,7 @@ describe("ChromeProvider desktop viewer preferences", () => {
     const pending = new Promise((resolve) => { reply = resolve; });
     const set = vi.fn();
     Object.assign(window, {
-      runkitShell: { version: "test", platform: "linux", prefs: { get: () => pending, set } },
+      gridShell: { version: "test", platform: "linux", prefs: { get: () => pending, set } },
     });
 
     const first = renderConsumer();
@@ -467,6 +467,6 @@ describe("ChromeProvider desktop viewer preferences", () => {
   it("still persists an automatic close in a browser", () => {
     render(<ChromeProvider><SidebarConsumer /></ChromeProvider>);
     click("dismiss");
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("false");
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
   });
 });

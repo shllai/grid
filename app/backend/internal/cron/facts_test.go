@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // fakeTmux records every call (per server) so tests can pin which servers were

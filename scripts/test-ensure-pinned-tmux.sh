@@ -70,9 +70,9 @@ write_pin "$work/pin-good.env" "$good_sha"
 
 # 1. Checksum mismatch fails closed and installs nothing.
 if out="$(
-  RK_TMUX_PIN_FILE="$work/pin-bad.env" \
-  RK_TMUX_CACHE_DIR="$work/cache" \
-  RK_TMUX_DOWNLOAD_BASE_URL="file://$work/releases" \
+  GRID_TMUX_PIN_FILE="$work/pin-bad.env" \
+  GRID_TMUX_CACHE_DIR="$work/cache" \
+  GRID_TMUX_DOWNLOAD_BASE_URL="file://$work/releases" \
   "$ENSURE" 2>"$work/bad.err"
 )"; then
   fail "checksum mismatch unexpectedly succeeded (stdout=$out)"
@@ -82,9 +82,9 @@ grep -Fq "SHA256 mismatch" "$work/bad.err" || fail "missing SHA256 mismatch erro
 
 # 2. Valid tarball downloads, verifies SHA256, installs atomically, and prints bin dir.
 bin_dir="$(
-  RK_TMUX_PIN_FILE="$work/pin-good.env" \
-  RK_TMUX_CACHE_DIR="$work/cache" \
-  RK_TMUX_DOWNLOAD_BASE_URL="file://$work/releases" \
+  GRID_TMUX_PIN_FILE="$work/pin-good.env" \
+  GRID_TMUX_CACHE_DIR="$work/cache" \
+  GRID_TMUX_DOWNLOAD_BASE_URL="file://$work/releases" \
   "$ENSURE"
 )"
 [[ "$bin_dir" == "$work/cache/$version/bin" ]] || fail "unexpected bin_dir: $bin_dir"
@@ -101,9 +101,9 @@ chmod 0755 "$work/nocurl/curl"
 
 cached_dir="$(
   PATH="$work/nocurl:$PATH" \
-  RK_TMUX_PIN_FILE="$work/pin-good.env" \
-  RK_TMUX_CACHE_DIR="$work/cache" \
-  RK_TMUX_DOWNLOAD_BASE_URL="http://127.0.0.1:1/unreachable" \
+  GRID_TMUX_PIN_FILE="$work/pin-good.env" \
+  GRID_TMUX_CACHE_DIR="$work/cache" \
+  GRID_TMUX_DOWNLOAD_BASE_URL="http://127.0.0.1:1/unreachable" \
   "$ENSURE"
 )"
 [[ "$cached_dir" == "$bin_dir" ]] || fail "cache hit returned unexpected dir: $cached_dir"
@@ -116,9 +116,9 @@ EOF
 chmod 0755 "$bin_dir/tmux"
 
 repaired_dir="$(
-  RK_TMUX_PIN_FILE="$work/pin-good.env" \
-  RK_TMUX_CACHE_DIR="$work/cache" \
-  RK_TMUX_DOWNLOAD_BASE_URL="file://$work/releases" \
+  GRID_TMUX_PIN_FILE="$work/pin-good.env" \
+  GRID_TMUX_CACHE_DIR="$work/cache" \
+  GRID_TMUX_DOWNLOAD_BASE_URL="file://$work/releases" \
   "$ENSURE"
 )"
 [[ "$repaired_dir" == "$bin_dir" ]] || fail "repair returned unexpected dir: $repaired_dir"

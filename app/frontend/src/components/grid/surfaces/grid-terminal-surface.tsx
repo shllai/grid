@@ -15,11 +15,11 @@ import {
   type GridStreamHandle,
   type GridTerminalMux,
   type SubscribeStreamOpts,
-} from "@/lib/hexomux/grid-mux";
+} from "@/lib/gmux/grid-mux";
 import {
   MAX_PASTE_LEN,
   type StreamPriority,
-} from "@/lib/hexomux/types";
+} from "@/lib/gmux/types";
 import { findMatches } from "@/lib/keybindings";
 import { tabRefFragment } from "@/lib/tab-ref";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";

@@ -10,45 +10,13 @@ import (
 	"strings"
 )
 
-// legacyAppPath returns the pre-rename bundle path (<root>/Run Kit.app) beside
-// AppPath — darwin only (the Linux layout is versioned under one root and was
-// never keyed on the product name). It resolves the root like AppPath does,
-// so an empty InstallDir means the platform default, never the CWD.
-func (ins *Installer) legacyAppPath() string {
-	root, err := ins.effectiveInstallDir()
-	if err != nil {
-		root = defaultInstallDirDisplay(ins.GOOS)
-	}
-	return filepath.Join(root, legacyAppBundleName)
-}
-
 // installedBundlePath returns the bundle path status reads and process probes
-// target: the current-name bundle when its Info.plist exists, else the legacy
-// pre-rename bundle when only it exists, else the current-name path (so a
-// not-installed read resolves to a clean NotExist on the canonical path). The
-// legacy fallback exists for one release window — a pre-rename install is the
-// same rk-installed app and must read as "installed (older version)", never as
-// "not installed". Darwin only.
+// target: Grid.app under the install root. Darwin only.
 func (ins *Installer) installedBundlePath() string {
-	newPath := ins.AppPath()
-	if _, err := os.Stat(filepath.Join(newPath, "Contents", "Info.plist")); err == nil {
-		return newPath
-	}
-	if ins.useLegacyDesktopFallback() {
-		legacyPath := ins.legacyAppPath()
-		if _, err := os.Stat(filepath.Join(legacyPath, "Contents", "Info.plist")); err == nil {
-			return legacyPath
-		}
-	}
-	return newPath
+	return ins.AppPath()
 }
 
-// CurrentBundleInstalled reports whether the current-name bundle
-// (HexoKit.app) is present. The install/update no-op short-circuits key on
-// it: InstalledVersion alone falls back to the legacy pre-rename bundle, so a
-// same-version legacy-only install would otherwise read as complete and never
-// migrate. Linux has no legacy bundle concept — its versioned layout was
-// never keyed on the product name — so it reports true.
+// CurrentBundleInstalled reports whether Grid.app is present.
 func (ins *Installer) CurrentBundleInstalled() bool {
 	if ins.GOOS == "linux" {
 		return true
@@ -58,10 +26,7 @@ func (ins *Installer) CurrentBundleInstalled() bool {
 }
 
 // installedAppName is the installed application's name as osascript
-// addresses it and messages show it — derived from the installed bundle path
-// on darwin so the quit target can never drift from the bundle the installer
-// manages (a legacy install is addressed by its own name). Linux has no
-// bundle name; it reads the product name.
+// addresses it and messages show it.
 func (ins *Installer) installedAppName() string {
 	if ins.GOOS == "linux" {
 		return ins.productName()
@@ -69,29 +34,9 @@ func (ins *Installer) installedAppName() string {
 	return strings.TrimSuffix(filepath.Base(ins.installedBundlePath()), ".app")
 }
 
-// installedBundlePaths lists every installed bundle path (a bundle counts
-// when its Info.plist exists), current name first, then legacy. During the
-// rename window both can exist side by side, and process probes must cover
-// both — probing only installedBundlePath would miss a live legacy process
-// and the swap would delete the running app. When neither exists it returns
-// the canonical current-name path so not-installed reads behave as before.
-// Darwin only.
+// installedBundlePaths returns Grid.app's bundle path on darwin.
 func (ins *Installer) installedBundlePaths() []string {
-	paths := make([]string, 0, 2)
-	newPath := ins.AppPath()
-	if _, err := os.Stat(filepath.Join(newPath, "Contents", "Info.plist")); err == nil {
-		paths = append(paths, newPath)
-	}
-	if ins.useLegacyDesktopFallback() {
-		legacyPath := ins.legacyAppPath()
-		if _, err := os.Stat(filepath.Join(legacyPath, "Contents", "Info.plist")); err == nil {
-			paths = append(paths, legacyPath)
-		}
-	}
-	if len(paths) == 0 {
-		return []string{newPath}
-	}
-	return paths
+	return []string{ins.AppPath()}
 }
 
 // runningBundlePath probes each installed bundle for a live process and
@@ -109,15 +54,6 @@ func (ins *Installer) runningBundlePath(ctx context.Context) string {
 	return ""
 }
 
-// runningAppName is the osascript quit target: the name of the bundle with a
-// live process, falling back to installedAppName when nothing probes live
-// (message-only contexts).
-func (ins *Installer) runningAppName(ctx context.Context) string {
-	if path := ins.runningBundlePath(ctx); path != "" {
-		return strings.TrimSuffix(filepath.Base(path), ".app")
-	}
-	return ins.installedAppName()
-}
 
 // InstalledVersion derives the installed desktop app's version at check time.
 // On darwin it reads <root>/HexoKit.app/Contents/Info.plist (or the legacy

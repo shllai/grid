@@ -45,7 +45,7 @@ type IdempotencyEntry struct {
 }
 
 // CheckOpReplay inspects SQLite idempotency for scope ("host" or ws_id) without
-// mutating state. Used by Service before spawning hexomuxd PTYs.
+// mutating state. Used by Service before spawning gmuxd PTYs.
 func (s *Store) CheckOpReplay(scope string, op OpSpec) ([]byte, bool, error) {
 	if op.OpID == "" {
 		return nil, false, nil

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // Admin is the outcome of the admin probe.

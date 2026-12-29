@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gridstore"
+	"grid/internal/gridstore"
 )
 
 func setupGridRiffTest(t *testing.T) (*gridstore.Store, *gridstore.MuxManager, string) {
 	t.Helper()
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 	store := gridstore.NewStore(t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
@@ -175,7 +175,7 @@ func TestSpawnGridCommitFailureRollsBackTerminals(t *testing.T) {
 		},
 		WtCreateFn: func(_ context.Context, _ GridOptions) (string, string, error) {
 			// Advance workspace rev behind SpawnGrid's back so MutateWorkspace fails
-			// with RevConflictError AFTER CreateTerminal has spawned on hexomuxd.
+			// with RevConflictError AFTER CreateTerminal has spawned on gmuxd.
 			cur, rerr := store.ReadWorkspace(wsID)
 			if rerr != nil {
 				return "", "", rerr
@@ -207,7 +207,7 @@ func TestSpawnGridCommitFailureRollsBackTerminals(t *testing.T) {
 			defer c.Close()
 			terms, lerr := c.ListTerminals(ctx)
 			if lerr == nil && len(terms) != 0 {
-				t.Fatalf("expected rolled-back hexomuxd terminals closed, still found %d", len(terms))
+				t.Fatalf("expected rolled-back gmuxd terminals closed, still found %d", len(terms))
 			}
 		}
 	}

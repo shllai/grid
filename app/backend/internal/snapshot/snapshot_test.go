@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // stubLayoutReads swaps the tmux read seams for the duration of a test.

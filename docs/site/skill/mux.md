@@ -27,7 +27,7 @@ xk mux send %5 "yes, go ahead" --answer               # answer a WAITING agent's
 xk mux send %5 --key Enter                            # raw tmux key names (no paste/probe)
 ```
 
-**Targets**: canonical tab URLs (`https://…/{server}/{N}[#%P]`, plus `#tty`), slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`), `%N` (pane), `@N` (window — resolves to the pane carrying `@rk_pane_agent_state`, else active pane), and `=session:window` (exact; bare `session:window` rejected). Non-`tty` surface targets (`#web`, `#code`, `#gui`) exit `2`. `-L <server>` targets another tmux server (default: `$TMUX`). Self-targeting URLs (`IsSelf`) run locally with zero HTTP hop; remote URLs/hosts dispatch over `/mcp` (`#tty` rewrites to `@N`); combining a host/server-bearing target with a conflicting `--host`/`-L` exits `2` (and inside `RK_MCP_TOOL_CHILD=1`, non-self targets exit `2`). Depth: [`xk skill address`](address.md).
+**Targets**: canonical tab URLs (`https://…/{server}/{N}[#%P]`, plus `#tty`), slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`), `%N` (pane), `@N` (window — resolves to the pane carrying `@rk_pane_agent_state`, else active pane), and `=session:window` (exact; bare `session:window` rejected). Non-`tty` surface targets (`#web`, `#code`, `#gui`) exit `2`. `-L <server>` targets another tmux server (default: `$TMUX`). Self-targeting URLs (`IsSelf`) run locally with zero HTTP hop; remote URLs/hosts dispatch over `/mcp` (`#tty` rewrites to `@N`); combining a host/server-bearing target with a conflicting `--host`/`-L` exits `2` (and inside `GRID_MCP_TOOL_CHILD=1`, non-self targets exit `2`). Depth: [`xk skill address`](address.md).
 
 **The gate** (reads the target's `@rk_pane_agent_state`):
 

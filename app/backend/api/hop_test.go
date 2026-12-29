@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/hop"
-	"hexokit/internal/sessions"
+	"grid/internal/hop"
+	"grid/internal/sessions"
 )
 
 type mockHopOps struct {
@@ -460,7 +460,7 @@ func TestHopRm(t *testing.T) {
 }
 
 func TestHopCloneWorkspace(t *testing.T) {
-	t.Setenv("RK_CONFIG_DIR", t.TempDir())
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 
 	t.Run("validates server name, rk-daemon, duplicate server, and targets", func(t *testing.T) {
 		ops := &mockHopOps{
@@ -476,7 +476,7 @@ func TestHopCloneWorkspace(t *testing.T) {
 			body string
 			want int
 		}{
-			{`{"server":"rk-daemon","name":"outbox"}`, http.StatusBadRequest},
+			{`{"server":"grid-daemon","name":"outbox"}`, http.StatusBadRequest},
 			{`{"server":"bad:name","name":"outbox"}`, http.StatusBadRequest},
 			{`{"server":"existing-ws","name":"outbox"}`, http.StatusConflict},
 			{`{"server":"fresh-ws","name":"unknown-repo"}`, http.StatusBadRequest},

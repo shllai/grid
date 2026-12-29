@@ -22,7 +22,7 @@ import {
   subscribeComposeStripFocus,
 } from "@/lib/compose-strip-events";
 import { surfaceKindMeta } from "@/lib/grid-layout";
-import { KeyModifier } from "@/lib/hexomux/types";
+import { KeyModifier } from "@/lib/gmux/types";
 import { chordHintFor } from "@/lib/keybindings";
 import type { LayoutStackNode, Surface } from "@/types/grid";
 import {

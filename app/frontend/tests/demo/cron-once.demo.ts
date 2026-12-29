@@ -94,7 +94,7 @@ function resetCronState(): void {
 }
 
 function subscribeToPlan() {
-  const appRoot = process.env.RK_E2E_APP_ROOT ?? resolve(process.cwd(), "../..");
+  const appRoot = process.env.GRID_E2E_APP_ROOT ?? resolve(process.cwd(), "../..");
   return spawnSync(
     join(appRoot, "app/backend/tmp/rk"),
     ["cron", "add", PLAN.payload, "-L", TMUX_SERVER, "--name", PLAN.name,

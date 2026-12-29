@@ -54,7 +54,7 @@ describe("TerminalLinkBar (Mobile M2)", () => {
     expect(onDismiss).toHaveBeenCalledTimes(4);
   });
 
-  it("uses Jump to tab label for canonical HexoKit tab URLs", () => {
+  it("uses Jump to tab label for canonical Grid tab URLs", () => {
     const tab: TerminalLinkClassification = {
       kind: "tab",
       scope: "self",

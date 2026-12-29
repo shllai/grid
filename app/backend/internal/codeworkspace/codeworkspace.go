@@ -16,8 +16,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/validate"
 )
 
 // StateDir resolves the code-workspace state root: <state home>/code, where
@@ -58,8 +58,8 @@ type workspaceFolder struct {
 }
 
 type workspaceSettings struct {
-	Tab    string `json:"rk.tab"`
-	Server string `json:"rk.server"`
+	Tab    string `json:"grid.tab"`
+	Server string `json:"grid.server"`
 }
 
 // Content renders the workspace document via json.MarshalIndent plus a

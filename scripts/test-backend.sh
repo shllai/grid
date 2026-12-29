@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Run Go backend unit & integration tests with pinned shllai/tmux and
-# shllai/hexomux prepended to PATH (skipped when RK_TEST_STOCK_TMUX=1 or
-# RK_TEST_STOCK_HEXOMUX=1).
+# shllai/gmux prepended to PATH (skipped when GRID_TEST_STOCK_TMUX=1 or
+# GRID_TEST_STOCK_GMUX=1).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if [[ "${RK_TEST_STOCK_TMUX:-}" != "1" ]]; then
+if [[ "${GRID_TEST_STOCK_TMUX:-}" != "1" ]]; then
   PATH="$("$SCRIPT_DIR/ensure-pinned-tmux.sh"):$PATH"
   export PATH
 fi
 
-if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" ]]; then
-  PATH="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh"):$PATH"
+if [[ "${GRID_TEST_STOCK_GMUX:-}" != "1" ]]; then
+  PATH="$("$SCRIPT_DIR/ensure-pinned-gmux.sh"):$PATH"
   export PATH
 fi
 

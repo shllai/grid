@@ -1,11 +1,11 @@
-// HexoKit service worker — Web Push delivery.
+// Grid service worker — Web Push delivery.
 //
 // Served at the origin root (/sw.js) so its scope covers the whole app. It is
 // registered on app load (see src/lib/push.ts). Web Push requires a secure
 // context (HTTPS or localhost); registration is skipped silently otherwise.
 
 const DEFAULT_ICON = "/generated-icons/icon-192.png";
-const DEFAULT_TITLE = "HexoKit";
+const DEFAULT_TITLE = "Grid";
 const TAB_ROUTE_RE = /^\/[^/]+\/\d+$/;
 
 // Normalize an untrusted deep-link value to `{ url, sameOrigin }`.
@@ -87,7 +87,7 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// `notificationclick`: focus an already-open HexoKit tab and navigate it when
+// `notificationclick`: focus an already-open Grid tab and navigate it when
 // the target shares the SW's origin; for cross-origin canonical HTTPS tab links
 // (e.g. a localhost SW receiving `https://*.ts.net/{server}/{N}`), open a new
 // window directly without attempting a cross-origin `client.navigate`.

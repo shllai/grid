@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // panePIDTimeout bounds the tmux pane_pid lookup at add/update.

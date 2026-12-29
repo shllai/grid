@@ -149,7 +149,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   stubMatchMedia();
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
   vi.mocked(getTailscaleStatus).mockResolvedValue(makeStatus());
   vi.mocked(getHosts).mockResolvedValue({ self: { hostname: "loom", os: "linux" }, hosts: [] });
   vi.mocked(checkHosts).mockResolvedValue({ results: [] });
@@ -185,7 +185,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("SettingsRemotePanel — Section 1 (This host)", () => {
@@ -411,7 +411,7 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
       });
     });
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       servers: {
@@ -469,7 +469,7 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
       }),
     );
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       servers: {
@@ -847,7 +847,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     const switchFn = vi.fn().mockResolvedValue({ ok: true });
     const addDirectFn = vi.fn().mockResolvedValue({ ok: true });
     const removeConfirmedFn = vi.fn().mockResolvedValue({ ok: true });
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       servers: {
@@ -876,7 +876,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(within(remoteRow).getByText("tailnet")).toBeInTheDocument();
 
     const otherHostsSection = screen.getByRole("region", { name: "Hosts in this app" });
-    expect(within(otherHostsSection).getByRole("img", { name: /Stored in HexoKit Desktop/ })).toBeInTheDocument();
+    expect(within(otherHostsSection).getByRole("img", { name: /Stored in Grid Desktop/ })).toBeInTheDocument();
 
     // Local shell host must NOT render Peers subsection.
     expect(screen.queryByTestId("remote-host-peers")).not.toBeInTheDocument();
@@ -902,7 +902,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
         serversList.push({ id: "box3-id", name: name || "Box 3", url, active: false, current: false });
         return { ok: true };
       });
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       servers: {
@@ -939,7 +939,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
 
   it("renders Peers on {hostName} with + Share from this computer ONLY when Desktop Shell views a remote host", async () => {
     let onChanged: (() => void) | null = null;
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       servers: {
@@ -1020,7 +1020,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(onChanged).not.toBeNull();
   });
 
-  it("uses runkitShell.hosts for probe, offline-warning add, duplicate error, and reachability/drift", async () => {
+  it("uses gridShell.hosts for probe, offline-warning add, duplicate error, and reachability/drift", async () => {
     const hostList: ShellServer[] = [
       {
         id: "local-id",
@@ -1093,7 +1093,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
       return { ok: true };
     });
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {
@@ -1120,7 +1120,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(within(lanRow).getByLabelText("Unreachable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check reachability" })).toBeInTheDocument();
 
-    // Add host probes through main-process runkitShell.hosts.probe (not fetch probeRemoteHealth).
+    // Add host probes through main-process gridShell.hosts.probe (not fetch probeRemoteHealth).
     fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
     fireEvent.change(screen.getByLabelText("Host URL"), {
       target: { value: "https://hk-box3.tail1234.ts.net" },
@@ -1143,7 +1143,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(await screen.findByRole("status")).toHaveTextContent("Added offline — timeout");
     expect(await screen.findByTestId("other-host-row-box3")).toBeInTheDocument();
 
-    // Remove deletes via runkitShell.hosts.remove.
+    // Remove deletes via gridShell.hosts.remove.
     const box3Row = screen.getByTestId("other-host-row-box3");
     fireEvent.click(within(box3Row).getByRole("button", { name: "Remove" }));
     fireEvent.click(within(box3Row).getByRole("button", { name: "Confirm remove" }));
@@ -1186,7 +1186,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
         current: false,
       },
     ];
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {
@@ -1299,7 +1299,7 @@ describe("SettingsRemotePanel — Link new host", () => {
     cleanup();
 
     // 3. Desktop Shell -> opens directly without any tab strip or SSH form.
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "linux",
       hosts: {
@@ -1461,7 +1461,7 @@ describe("SettingsRemotePanel — Link new host", () => {
       },
     ];
     const listFn = vi.fn().mockImplementation(async () => ({ ok: true, hosts: [...hostList] }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {
@@ -1534,7 +1534,7 @@ describe("SettingsRemotePanel — Link new host", () => {
       { id: "local", name: "macbook", url: "http://127.0.0.1:6123", active: true, current: true },
     ];
     const listFn = vi.fn().mockImplementation(async () => ({ ok: true, hosts: [...shellList] }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {
@@ -1660,7 +1660,7 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
     const setInstanceName = vi.fn();
     const renameFn = vi.fn().mockResolvedValue({ ok: true });
     const setUrlFn = vi.fn().mockResolvedValue({ ok: true, url: "https://hk-loom2-v2.tail1234.ts.net" });
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       servers: {

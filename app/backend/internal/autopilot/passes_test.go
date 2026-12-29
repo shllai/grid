@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func TestALongRunningQueueNeverEscalatesFromThePass(t *testing.T) {

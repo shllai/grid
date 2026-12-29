@@ -51,7 +51,7 @@ export interface CodeStub {
 }
 
 /** The code-server port the e2e backend is configured with, or `undefined`
- *  for an ephemeral bind. Under the harness `RK_CODE_SERVER_PORT` carries the
+ *  for an ephemeral bind. Under the harness `GRID_CODE_SERVER_PORT` carries the
  *  derived `E2E_PORT+2` and the backend forwards the stable `/code/` route to
  *  it, so the stub MUST bind exactly that port. Bare runs (env unset) get a
  *  port-0 bind instead of a fixed fallback, so two runs never collide on the
@@ -62,12 +62,12 @@ export interface CodeStub {
  *  fallback), so a bad value would surface as unrelated missing-content
  *  failures. */
 function resolveCodePort(): number | undefined {
-  const raw = process.env.RK_CODE_SERVER_PORT;
+  const raw = process.env.GRID_CODE_SERVER_PORT;
   if (raw === undefined || raw === "") return undefined;
   const port = Number(raw);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(
-      `RK_CODE_SERVER_PORT="${raw}" is not a valid port (1-65535). The backend ` +
+      `GRID_CODE_SERVER_PORT="${raw}" is not a valid port (1-65535). The backend ` +
         `ignores it and disables the code lens, so this spec cannot pass. Run ` +
         `via \`just test-e2e <spec>\`, which seeds a valid port.`,
     );
@@ -76,7 +76,7 @@ function resolveCodePort(): number | undefined {
 }
 
 /** Start the stub "code-server" serving `html` on every request. Binds the
- *  harness-configured `RK_CODE_SERVER_PORT` when set (see `resolveCodePort`),
+ *  harness-configured `GRID_CODE_SERVER_PORT` when set (see `resolveCodePort`),
  *  else an ephemeral port; read the bound port from the returned `port`, not
  *  from a constant. Two code specs never contend for one stub port: tests
  *  within a file run serially, and each Playwright worker owns its own rig

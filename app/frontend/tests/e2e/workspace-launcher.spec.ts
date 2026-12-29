@@ -16,7 +16,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 // `/api/directories`, `/api/worktrees`, `/ws/terminals`, and `/ws/state`
 // (serving workspace `hexokit` at `/home/u/code/sahil87/hexokit.worktrees/sunny-merlin`).
 // `spoofMacShell(page)` sets `Navigator.prototype.platform = "MacIntel"` and
-// `window.runkitShell` so `⌘N` (`create-server`) resolves live in Chromium.
+// `window.gridShell` so `⌘N` (`create-server`) resolves live in Chromium.
 
 const SERVER = "hexokit";
 
@@ -86,7 +86,7 @@ async function spoofMacShell(page: Page) {
       get: () => "MacIntel",
       configurable: true,
     });
-    window.runkitShell = { version: "1", platform: "darwin" };
+    window.gridShell = { version: "1", platform: "darwin" };
   });
 }
 

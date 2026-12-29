@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/config"
-	"hexokit/internal/testutil"
+	"grid/internal/config"
+	"grid/internal/testutil"
 )
 
 // withLoginShell points the capture at shell (a path) for the test and

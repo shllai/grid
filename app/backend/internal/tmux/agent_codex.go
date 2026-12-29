@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"hexokit/internal/codexstate"
-	"hexokit/internal/codexstatus"
-	"hexokit/internal/proctree"
+	"grid/internal/codexstate"
+	"grid/internal/codexstatus"
+	"grid/internal/proctree"
 )
 
 // Codex can change conversations with /new or /resume while argv still

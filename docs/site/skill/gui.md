@@ -20,13 +20,13 @@ Every `xk gui` verb below refuses with exit 1 and the same hints when the gate f
 ## `xk gui env` / `xk gui exec` — DISPLAY into your shell, any command on the display
 
 ```sh
-eval "$(xk gui env)"    # exports DISPLAY=:N and RK_GUI_SOCKET=<path>
+eval "$(xk gui env)"    # exports DISPLAY=:N and GRID_GUI_SOCKET=<path>
 xk gui exec xterm                                  # foreground: xk is replaced by the app
 xk gui exec --detach chromium https://example.com  # launch and return
 xk gui exec -- xdotool key --clearmodifiers minus  # `--` ends flag parsing
 ```
 
-`env` prints the two export lines when the display is live (exit 1 with the hint otherwise); `xk agent setup` installs exactly this eval into the user's shell startup files (gated on `$TMUX_PANE` and an unset `DISPLAY`), so **new shells inside panes land on the display automatically once the user runs `xk gui on`** — a shell started before that needs the eval run by hand. `exec` runs a command with `DISPLAY` pointed at the HexoKit display (an existing `DISPLAY` is **overridden** — the HexoKit display is the point) and `RK_GUI_SOCKET` set: foreground is a process-replacing passthrough (the app's tty, signals, and exit status are its own), `--detach` (`-d`) starts it as its own session with stdio on `/dev/null` and prints `started <pid> on :N` (`--json` — which requires `--detach`, since the foreground path replaces the process and can print no receipt — prints `{"pid","display"}`); unknown program → `error: <cmd>: not found on PATH`, exit 1. Prefer the dedicated verbs below over `exec xdotool …` — they gate, guard, and name windows for you.
+`env` prints the two export lines when the display is live (exit 1 with the hint otherwise); `xk agent setup` installs exactly this eval into the user's shell startup files (gated on `$TMUX_PANE` and an unset `DISPLAY`), so **new shells inside panes land on the display automatically once the user runs `xk gui on`** — a shell started before that needs the eval run by hand. `exec` runs a command with `DISPLAY` pointed at the HexoKit display (an existing `DISPLAY` is **overridden** — the HexoKit display is the point) and `GRID_GUI_SOCKET` set: foreground is a process-replacing passthrough (the app's tty, signals, and exit status are its own), `--detach` (`-d`) starts it as its own session with stdio on `/dev/null` and prints `started <pid> on :N` (`--json` — which requires `--detach`, since the foreground path replaces the process and can print no receipt — prints `{"pid","display"}`); unknown program → `error: <cmd>: not found on PATH`, exit 1. Prefer the dedicated verbs below over `exec xdotool …` — they gate, guard, and name windows for you.
 
 ## Windows: `xk gui windows` / `xk gui focus`
 

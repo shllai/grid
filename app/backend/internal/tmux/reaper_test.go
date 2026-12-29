@@ -579,7 +579,7 @@ func TestEphemeralServers_markedLiveServerListedSorted(t *testing.T) {
 }
 
 func TestClassifyReap_SymmetricDaemonProtection(t *testing.T) {
-	for _, srv := range []string{"rk-daemon", "rk-grid-daemon"} {
+	for _, srv := range []string{"rk-daemon", "grid-daemon"} {
 		ephem := map[string]bool{srv: true}
 		if got := classifyReap(srv, "rk", ephem, nil, true); got != ReapActionSkip {
 			t.Errorf("classifyReap(%q) = %v, want ReapActionSkip", srv, got)

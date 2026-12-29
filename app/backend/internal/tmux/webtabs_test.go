@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/layoutspec"
-	"hexokit/internal/present"
+	"grid/internal/layoutspec"
+	"grid/internal/present"
 )
 
 // webHeld reads a web-family option on the test server's window (thin wrapper

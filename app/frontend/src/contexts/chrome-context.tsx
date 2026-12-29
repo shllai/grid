@@ -30,9 +30,9 @@ export type BreadcrumbDropdownItem = {
   icon?: ReactNode;
 };
 
-const FIXED_WIDTH_STORAGE_KEY = "hexokit-fixed-width";
-const COMPOSE_STRIP_STORAGE_KEY = "hexokit-compose-strip";
-const SCROLL_LOCK_STORAGE_KEY = "hexokit-scroll-lock";
+const FIXED_WIDTH_STORAGE_KEY = "grid-fixed-width";
+const COMPOSE_STRIP_STORAGE_KEY = "grid-compose-strip";
+const SCROLL_LOCK_STORAGE_KEY = "grid-scroll-lock";
 
 // Device defaults used when no font preference is stored.
 const TERMINAL_FONT_DEFAULT_MOBILE = 11;
@@ -120,7 +120,7 @@ type ChromeState = {
    * reads and what the top-bar combo control displays. */
   terminalFontSize: number;
   /** Whether the docked compose strip is enabled — a global chrome preference
-   * persisted to `hexokit-compose-strip`, ON by default. The compose surface
+   * persisted to `grid-compose-strip`, ON by default. The compose surface
    * always mounts; this picks the expanded strip over the collapsed tongue. */
   composeStripEnabled: boolean;
   /** True when `composeStripEnabled` came from the default rather than a
@@ -128,7 +128,7 @@ type ChromeState = {
    * one-time "on by default" notice. */
   composeStripDefaulted: boolean;
   /** Whether terminal scroll-lock is engaged — a global chrome preference
-   * persisted to `hexokit-scroll-lock` so the lock survives remounts, route
+   * persisted to `grid-scroll-lock` so the lock survives remounts, route
    * changes, and mobile tab reloads. Every TerminalClient (single-terminal
    * and board panes) suppresses tap-to-focus while this is on. */
   scrollLocked: boolean;

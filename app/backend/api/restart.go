@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"hexokit/internal/selfpath"
+	"grid/internal/selfpath"
 )
 
 // resolveRestartHexokitFn resolves a live executable hexokit path from the
@@ -61,7 +61,7 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 
 	restartPath, err := resolveRestartHexokitFn(selfPath)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "could not resolve executable hexokit binary for restart — "+err.Error())
+		writeError(w, http.StatusBadGateway, "could not resolve executable grid binary for restart — "+err.Error())
 		return
 	}
 

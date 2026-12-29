@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/testutil"
+	"grid/internal/gigsettings"
+	"grid/internal/testutil"
 )
 
 func TestParseMCPStatusState(t *testing.T) {
@@ -46,7 +46,7 @@ func TestMCPList(t *testing.T) {
 					{
 						"name":      "linear",
 						"transport": "stdio",
-						"owner":     "hexokit",
+						"owner":     "grid",
 						"command":   []string{"npx", "-y", "linear-mcp"},
 						"env_keys":  []string{"LINEAR_API_KEY"},
 					},
@@ -71,7 +71,7 @@ func TestMCPList(t *testing.T) {
 		if len(rows) != 2 {
 			t.Fatalf("len(rows) = %d, want 2", len(rows))
 		}
-		if rows[0].Servers[0].Owner != "hexokit" || !reflect.DeepEqual(rows[0].Servers[0].EnvKeys, []string{"LINEAR_API_KEY"}) {
+		if rows[0].Servers[0].Owner != "grid" || !reflect.DeepEqual(rows[0].Servers[0].EnvKeys, []string{"LINEAR_API_KEY"}) {
 			t.Errorf("row[0].Servers[0] = %+v", rows[0].Servers[0])
 		}
 		if rows[1].Servers == nil || len(rows[1].Servers) != 0 {
@@ -96,18 +96,18 @@ func TestMCPStatus(t *testing.T) {
 		payload := testutil.GigResult([]map[string]any{
 			{
 				"cli":      "claude",
-				"tool":     "hexokit",
+				"tool":     "grid",
 				"server":   "linear",
 				"path":     "~/.claude.json",
 				"present":  true,
 				"current":  false,
 				"runnable": false,
 				"state":    "stale",
-				"detail":   "spec differs from mcp.d/hexokit.yaml",
+				"detail":   "spec differs from mcp.d/grid.yaml",
 			},
 			{
 				"cli":      "codex",
-				"tool":     "hexokit",
+				"tool":     "grid",
 				"server":   "remote",
 				"path":     "~/.codex/config.toml",
 				"present":  true,
@@ -203,12 +203,12 @@ func TestMCPInstall_ValidationAndArgv(t *testing.T) {
 		if err != nil {
 			t.Fatalf("MCPInstall: %v", err)
 		}
-		if res.By != "hexokit" || res.Name != "linear" || !res.DryRun || res.Spec.Transport != "stdio" {
+		if res.By != "grid" || res.Name != "linear" || !res.DryRun || res.Spec.Transport != "stdio" {
 			t.Errorf("res = %+v", res)
 		}
 		calls := testutil.ReadGigCalls(t, log)
 		wantArgv := []string{
-			"mcp", "install", "--by", "hexokit", "linear",
+			"mcp", "install", "--by", "grid", "linear",
 			"--cli", "claude", "--cli", "codex",
 			"--dry-run",
 			"--env", "DEBUG=1",
@@ -236,7 +236,7 @@ func TestMCPInstall_ValidationAndArgv(t *testing.T) {
 			t.Errorf("res.Spec = %+v", res.Spec)
 		}
 		calls := testutil.ReadGigCalls(t, log)
-		wantArgv := []string{"mcp", "install", "--by", "hexokit", "remote", "--json", "--url", "https://mcp.example.com/sse"}
+		wantArgv := []string{"mcp", "install", "--by", "grid", "remote", "--json", "--url", "https://mcp.example.com/sse"}
 		if len(calls) != 1 || !reflect.DeepEqual(calls[0].Argv, wantArgv) {
 			t.Fatalf("argv = %v, want %v", calls[0].Argv, wantArgv)
 		}
@@ -295,7 +295,7 @@ func TestMCPRemove(t *testing.T) {
 		if err != nil {
 			t.Fatalf("MCPRemove: %v", err)
 		}
-		if res.By != "hexokit" || res.Name != "linear" || !res.DryRun || res.RecordRemoved {
+		if res.By != "grid" || res.Name != "linear" || !res.DryRun || res.RecordRemoved {
 			t.Errorf("res = %+v", res)
 		}
 
@@ -311,10 +311,10 @@ func TestMCPRemove(t *testing.T) {
 		if len(calls) != 2 {
 			t.Fatalf("calls = %d, want 2", len(calls))
 		}
-		if !reflect.DeepEqual(calls[0].Argv, []string{"mcp", "rm", "--by", "hexokit", "linear", "--cli", "claude", "--dry-run", "--json"}) {
+		if !reflect.DeepEqual(calls[0].Argv, []string{"mcp", "rm", "--by", "grid", "linear", "--cli", "claude", "--dry-run", "--json"}) {
 			t.Errorf("call[0] = %v", calls[0].Argv)
 		}
-		if !reflect.DeepEqual(calls[1].Argv, []string{"mcp", "rm", "--by", "hexokit", "--json"}) {
+		if !reflect.DeepEqual(calls[1].Argv, []string{"mcp", "rm", "--by", "grid", "--json"}) {
 			t.Errorf("call[1] = %v", calls[1].Argv)
 		}
 	})

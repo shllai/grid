@@ -19,7 +19,7 @@ import (
 	"sort"
 	"strings"
 
-	"hexokit/internal/gigsettings"
+	"grid/internal/gigsettings"
 )
 
 // CLI is the subset of one `gig clis --json --full` row hexokit reads. Unknown

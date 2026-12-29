@@ -59,8 +59,8 @@ func TestGridPresetsPrecedenceListAndUpdate(t *testing.T) {
 }
 
 func TestSpawnOperatorTabBridge(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH")
 	}
 
 	store := NewStore(t.TempDir())

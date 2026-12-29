@@ -20,11 +20,10 @@ import (
 
 	"github.com/creack/pty"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/config"
-	"hexokit/internal/settings"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/config"
+	"grid/internal/settings"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // testSocketName builds a unified test socket name: rk-test-<role>-<pid>-<ns>.
@@ -80,14 +79,11 @@ func withStopTiming(t *testing.T, grace, poll time.Duration) {
 }
 
 func TestConstants(t *testing.T) {
-	if ServerSocket != "rk-daemon" {
-		t.Errorf("ServerSocket = %q, want %q", ServerSocket, "rk-daemon")
+	if ServerSocket != "grid-daemon" {
+		t.Errorf("ServerSocket = %q, want %q", ServerSocket, "grid-daemon")
 	}
-	if SessionName != "rk-daemon" {
-		t.Errorf("SessionName = %q, want %q", SessionName, "rk-daemon")
-	}
-	if LegacySessionName != "rk" {
-		t.Errorf("LegacySessionName = %q, want %q", LegacySessionName, "rk")
+	if SessionName != "grid-daemon" {
+		t.Errorf("SessionName = %q, want %q", SessionName, "grid-daemon")
 	}
 	if WindowName != "serve" {
 		t.Errorf("WindowName = %q, want %q", WindowName, "serve")
@@ -96,15 +92,15 @@ func TestConstants(t *testing.T) {
 
 func TestTarget(t *testing.T) {
 	got := target()
-	want := "=rk-daemon:=serve"
+	want := "=grid-daemon:=serve"
 	if got != want {
 		t.Errorf("target() = %q, want %q", got, want)
 	}
 }
 
 func TestTargetFor_Legacy(t *testing.T) {
-	got := targetFor(LegacySessionName)
-	want := "=rk:=serve"
+	got := targetFor("custom")
+	want := "=custom:=serve"
 	if got != want {
 		t.Errorf("targetFor(legacy) = %q, want %q", got, want)
 	}
@@ -285,12 +281,12 @@ func TestStartWithBinary_InvalidPath(t *testing.T) {
 		t.Skip("skipping — production daemon is running")
 	}
 
-	// Pin RK_HOST/RK_PORT to a known-free port so the port-probe guard
+	// Pin GRID_HOST/GRID_PORT to a known-free port so the port-probe guard
 	// (added by the deterministic-daemon-lifecycle change) passes and we
 	// reach the symlink-resolution path this test is asserting against.
 	port := freeTCPPort(t)
-	t.Setenv("RK_HOST", "127.0.0.1")
-	t.Setenv("RK_PORT", fmt.Sprintf("%d", port))
+	t.Setenv("GRID_HOST", "127.0.0.1")
+	t.Setenv("GRID_PORT", fmt.Sprintf("%d", port))
 
 	// Satisfy the tmux-presence precheck hermetically — this test asserts
 	// the symlink-resolution path and must pass on tmux-less hosts too.
@@ -450,10 +446,10 @@ func TestRestart_BinaryInvalidPath(t *testing.T) {
 		t.Skip("skipping — production daemon is running")
 	}
 
-	// Pin RK_HOST/RK_PORT to a known-free port (see TestStartWithBinary_InvalidPath).
+	// Pin GRID_HOST/GRID_PORT to a known-free port (see TestStartWithBinary_InvalidPath).
 	port := freeTCPPort(t)
-	t.Setenv("RK_HOST", "127.0.0.1")
-	t.Setenv("RK_PORT", fmt.Sprintf("%d", port))
+	t.Setenv("GRID_HOST", "127.0.0.1")
+	t.Setenv("GRID_PORT", fmt.Sprintf("%d", port))
 
 	// Satisfy the tmux-presence precheck hermetically (see TestStartWithBinary_InvalidPath).
 	stubTmuxLookPath(t, "tmux")
@@ -493,34 +489,6 @@ func TestIsRunning_IgnoresPrefixCollision(t *testing.T) {
 	}
 }
 
-// TestStop_LegacySessionName verifies the upgrade path: a daemon started by
-// an older binary under the legacy name "rk" can still be stopped by the new
-// Stop() implementation.
-func TestStop_LegacySessionName(t *testing.T) {
-	if !hasTmux() {
-		t.Skip("tmux not in PATH")
-	}
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	useTestSocket(t)
-	withServerSocket(t, testSocket)
-
-	// Simulate a legacy daemon running under the old session name.
-	if err := startOn(testSocket, LegacySessionName); err != nil {
-		t.Fatalf("startOn(legacy) error: %v", err)
-	}
-	if !IsRunning() {
-		t.Fatal("IsRunning() = false; expected true for legacy-named daemon")
-	}
-
-	if err := Stop(); err != nil {
-		t.Fatalf("Stop() error: %v", err)
-	}
-	if IsRunning() {
-		t.Error("IsRunning() = true after Stop(); legacy session should be gone")
-	}
-}
 
 // TestStop_TimeoutThenSessionVanished is the regression test for the rk-update
 // restart bug: Stop() reported a non-nil error on a graceful shutdown that
@@ -543,7 +511,7 @@ func TestStop_LegacySessionName(t *testing.T) {
 //     reliably gone (≈1.8s margin) before the grace timer fires and Stop()
 //     re-probes. No event-ordering race remains even under CPU/tmux load.
 //
-// Why this is the real guard: the PRE-EXISTING TestStop_LegacySessionName uses
+// Why this is the real guard: the PRE-EXISTING TestStop_"rk" uses
 // `sleep 300` (ignores C-c) and always hits the kill path with a LIVE session,
 // which old code handled fine. The very first version of THIS test used the full
 // 12s grace, so the session vanished in the happy-path poll loop and the test
@@ -967,47 +935,6 @@ func TestStop_SignalFailureFallsBackToKeys(t *testing.T) {
 	}
 }
 
-// TestStop_LegacySessionSignalDelivery proves the signal path targets the
-// RESOLVED session: a legacy-named (`rk`) daemon's pane PID is looked up via
-// targetFor(session), not the current-name target.
-func TestStop_LegacySessionSignalDelivery(t *testing.T) {
-	if !hasTmux() {
-		t.Skip("tmux not in PATH")
-	}
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	useTestSocket(t)
-	withServerSocket(t, testSocket)
-	grace := 3 * time.Second
-	withStopTiming(t, grace, 20*time.Millisecond)
-
-	calls := 0
-	withSignalPID(t, func(pid int, sig syscall.Signal) error {
-		calls++
-		return syscall.Kill(pid, sig)
-	})
-
-	if err := startIntHonoringOn(testSocket, LegacySessionName); err != nil {
-		t.Fatalf("startIntHonoringOn(legacy) error: %v", err)
-	}
-
-	start := time.Now()
-	if err := Stop(); err != nil {
-		t.Fatalf("Stop() = %v", err)
-	}
-	elapsed := time.Since(start)
-
-	if calls != 1 {
-		t.Errorf("signalPID called %d times, want 1 (legacy session PID must resolve)", calls)
-	}
-	if IsRunning() {
-		t.Error("IsRunning() = true after Stop(); the legacy session should be gone")
-	}
-	if elapsed >= grace/2 {
-		t.Errorf("Stop() took %v (grace=%v); legacy-session signal delivery should finish well under grace", elapsed, grace)
-	}
-}
 
 // TestProbeHost verifies loopback substitution for wildcard/empty/IPv6
 // unspecified hosts. A serve bound to those wildcards is reachable on
@@ -1110,15 +1037,15 @@ func TestStart_RefusesWhenPortInUse(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	t.Setenv("RK_HOST", "127.0.0.1")
-	t.Setenv("RK_PORT", fmt.Sprintf("%d", port))
+	t.Setenv("GRID_HOST", "127.0.0.1")
+	t.Setenv("GRID_PORT", fmt.Sprintf("%d", port))
 
 	err = Start()
 	if err == nil {
 		t.Fatal("Start() returned nil; expected port-in-use refusal")
 	}
 	msg := err.Error()
-	for _, want := range []string{"already serving on", "not under the rk-daemon", "RK_PORT"} {
+	for _, want := range []string{"already serving on", "not under the grid-daemon", "GRID_PORT"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("Start() error = %q; want it to contain %q", msg, want)
 		}
@@ -1152,7 +1079,7 @@ func TestReapStaleDaemonSocket_NoOp(t *testing.T) {
 
 // TestReapStaleDaemonSocket_SparesSiblings asserts the reap is session-scoped:
 // sibling sessions on the daemon socket (rk-jobs, rk-code-server — plus
-// plus anything a prefix-match could hijack, e.g. rk-daemon-x) survive, while
+// plus anything a prefix-match could hijack, e.g. grid-daemon-x) survive, while
 // stale current-name and legacy-name daemon sessions are killed. The historical
 // `kill-server` here destroyed the siblings on every restart — the rk-jobs
 // update window SIGHUPed itself mid-run and code-server never came back after
@@ -1164,8 +1091,8 @@ func TestReapStaleDaemonSocket_SparesSiblings(t *testing.T) {
 	useTestSocket(t)
 	withServerSocket(t, testSocket)
 
-	siblings := []string{"rk-jobs", "rk-code-server", "rk-daemon-x"}
-	stale := []string{SessionName, LegacySessionName}
+	siblings := []string{"grid-jobs", "grid-code-server", "grid-daemon-x"}
+	stale := []string{SessionName}
 	for _, session := range append(append([]string{}, siblings...), stale...) {
 		if err := startOn(testSocket, session); err != nil {
 			t.Fatalf("startOn(%q): %v", session, err)
@@ -1229,7 +1156,7 @@ func TestReapStaleDaemonSocket_AuditsOnlyExistingSessions(t *testing.T) {
 	}
 	useTestSocket(t)
 	withServerSocket(t, testSocket)
-	for _, session := range []string{"rk-jobs", SessionName} {
+	for _, session := range []string{"grid-jobs", SessionName} {
 		if err := startOn(testSocket, session); err != nil {
 			t.Fatalf("startOn(%q): %v", session, err)
 		}
@@ -1247,13 +1174,10 @@ func TestReapStaleDaemonSocket_AuditsOnlyExistingSessions(t *testing.T) {
 	if !strings.Contains(out, "target="+SessionName) {
 		t.Errorf("audit line does not target %q:\n%s", SessionName, out)
 	}
-	if strings.Contains(out, "target="+LegacySessionName+" ") {
-		t.Errorf("absent legacy session %q was audited:\n%s", LegacySessionName, out)
-	}
 	if hasSessionOn(testSocket, SessionName) {
 		t.Errorf("stale daemon session %q survived the reap", SessionName)
 	}
-	if !hasSessionOn(testSocket, "rk-jobs") {
+	if !hasSessionOn(testSocket, "grid-jobs") {
 		t.Error("sibling session rk-jobs was killed by the reap; want it spared")
 	}
 }
@@ -1468,7 +1392,7 @@ func TestKillServer_KillsLiveServerAndSiblings(t *testing.T) {
 	if err := exec.Command("tmux", "-L", socket, "has-session", "-t", "="+SessionName).Run(); err == nil {
 		t.Error("daemon session still present after KillServer")
 	}
-	if err := exec.Command("tmux", "-L", socket, "has-session", "-t", "=rk-jobs-sibling").Run(); err == nil {
+	if err := exec.Command("tmux", "-L", socket, "has-session", "-t", "=grid-jobs-sibling").Run(); err == nil {
 		t.Error("sibling session still present after KillServer (whole server should be gone)")
 	}
 	// Idempotent re-run against the now-dead server.
@@ -1534,17 +1458,17 @@ func TestKillServer_NoWaitWhenSiblingNeverExisted(t *testing.T) {
 
 // --- born-with-environment probe (the resolved-port -e pass) ----------------
 
-// envProbeStub writes a stub "serve" script that records its RK_PORT,
-// RK_HOST, and RK_CODE_SERVER_PORT into files in a temp dir and then stays
+// envProbeStub writes a stub "serve" script that records its GRID_PORT,
+// GRID_HOST, and GRID_CODE_SERVER_PORT into files in a temp dir and then stays
 // alive, returning (scriptPath, outputDir). An unset variable records as an
 // empty file.
 func envProbeStub(t *testing.T) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	testutil.WriteStub(t, dir, "fake-serve", "#!/bin/sh\n"+
-		"printf '%s' \"$RK_PORT\" > "+filepath.Join(dir, "port")+"\n"+
-		"printf '%s' \"$RK_HOST\" > "+filepath.Join(dir, "host")+"\n"+
-		"printf '%s' \"$RK_CODE_SERVER_PORT\" > "+filepath.Join(dir, "codeserver")+"\n"+
+		"printf '%s' \"$GRID_PORT\" > "+filepath.Join(dir, "port")+"\n"+
+		"printf '%s' \"$GRID_HOST\" > "+filepath.Join(dir, "host")+"\n"+
+		"printf '%s' \"$GRID_CODE_SERVER_PORT\" > "+filepath.Join(dir, "codeserver")+"\n"+
 		"sleep 300\n")
 	return filepath.Join(dir, "fake-serve"), dir
 }
@@ -1588,7 +1512,7 @@ func globalEnvOn(t *testing.T, socket, key string) (string, bool) {
 }
 
 // birthPlaceholderWithEnv births the test server (via a placeholder session)
-// so its global environment carries the caller's current RK_PORT.
+// so its global environment carries the caller's current GRID_PORT.
 func birthPlaceholderWithEnv(t *testing.T, socket string) {
 	t.Helper()
 	if err := exec.Command("tmux", "-L", socket, "new-session", "-d", "-s", "placeholder", "sleep", "300").Run(); err != nil {
@@ -1599,8 +1523,8 @@ func birthPlaceholderWithEnv(t *testing.T, socket string) {
 // TestNewSession_BornWithEnvHazard is the empirical probe for the
 // born-with-environment hazard: a tmux server builds a new session's
 // environment from the GLOBAL environment it was born with, ignoring client
-// env outside update-environment. The server is birthed with RK_PORT=A; a
-// later new-session from a caller whose env has RK_PORT=B — WITHOUT an
+// env outside update-environment. The server is birthed with GRID_PORT=A; a
+// later new-session from a caller whose env has GRID_PORT=B — WITHOUT an
 // explicit -e — is expected to yield A in the pane. If this tmux does not
 // behave that way the observed value is logged instead of failing (the -e
 // pass stays as defense in depth).
@@ -1628,18 +1552,18 @@ func TestNewSession_BornWithEnvHazard(t *testing.T) {
 	case "3990":
 		// Hazard confirmed: the pane saw the server's born-with value.
 	case "3991":
-		t.Logf("born-with-env hazard did not reproduce on this tmux: the new session saw the caller's RK_PORT")
+		t.Logf("born-with-env hazard did not reproduce on this tmux: the new session saw the caller's GRID_PORT")
 	default:
-		t.Errorf("pane RK_PORT = %q, want the born-with 3990 (hazard) or the caller 3991 (not reproduced)", got)
+		t.Errorf("pane GRID_PORT = %q, want the born-with 3990 (hazard) or the caller 3991 (not reproduced)", got)
 	}
 }
 
 // TestStartSession_ResolvedPortReachesPane proves the fix: against a server
-// born with RK_PORT=A, startSession from a caller whose env has RK_PORT=B
+// born with GRID_PORT=A, startSession from a caller whose env has GRID_PORT=B
 // passes the resolved value via -e, so the spawned serve sees B — and the
 // caller's raw env is mirrored into the server's global environment, so later
-// rk-jobs windows re-resolve the same value. The same -e pass covers RK_HOST
-// (always) and RK_CODE_SERVER_PORT (an explicit override).
+// rk-jobs windows re-resolve the same value. The same -e pass covers GRID_HOST
+// (always) and GRID_CODE_SERVER_PORT (an explicit override).
 func TestStartSession_ResolvedPortReachesPane(t *testing.T) {
 	if !hasTmux() {
 		t.Skip("tmux not in PATH")
@@ -1682,12 +1606,12 @@ func TestStartSession_ResolvedPortReachesPane(t *testing.T) {
 }
 
 // TestStartSession_ConfigOnlyPort proves the config.yaml rung end to end: a
-// caller with no RK_PORT whose config.yaml pins port: C spawns a serve that
-// sees C (via -e, against a server born with RK_PORT=A), and the sync REMOVES
-// the stale born-with RK_PORT from the server's global env, so job windows
+// caller with no GRID_PORT whose config.yaml pins port: C spawns a serve that
+// sees C (via -e, against a server born with GRID_PORT=A), and the sync REMOVES
+// the stale born-with GRID_PORT from the server's global env, so job windows
 // re-resolve from config like the caller did. The same pass covers the other
-// two keys: RK_HOST still goes via -e (the default, since the caller has no
-// override), while RK_CODE_SERVER_PORT gets no -e (no override) and is
+// two keys: GRID_HOST still goes via -e (the default, since the caller has no
+// override), while GRID_CODE_SERVER_PORT gets no -e (no override) and is
 // rescued from the born-with value by the sync's -gu arm alone.
 func TestStartSession_ConfigOnlyPort(t *testing.T) {
 	if !hasTmux() {
@@ -1726,13 +1650,13 @@ func TestStartSession_ConfigOnlyPort(t *testing.T) {
 		t.Fatalf("startSession: %v", err)
 	}
 	if got := probeValue(t, dir, "port"); got != "4000" {
-		t.Errorf("pane RK_PORT = %q, want 4000 (config.yaml via -e)", got)
+		t.Errorf("pane GRID_PORT = %q, want 4000 (config.yaml via -e)", got)
 	}
 	if got := probeValue(t, dir, "host"); got != localhostAddr {
-		t.Errorf("pane RK_HOST = %q, want %q (the default — RK_HOST passes via -e even without an override)", got, localhostAddr)
+		t.Errorf("pane GRID_HOST = %q, want %q (the default — GRID_HOST passes via -e even without an override)", got, localhostAddr)
 	}
 	if got := probeValue(t, dir, "codeserver"); got != "" {
-		t.Errorf("pane RK_CODE_SERVER_PORT = %q, want unset (no override → no -e; the +2 convention stays a convention, and the sync's -gu removed the born-with 4990)", got)
+		t.Errorf("pane GRID_CODE_SERVER_PORT = %q, want unset (no override → no -e; the +2 convention stays a convention, and the sync's -gu removed the born-with 4990)", got)
 	}
 	for _, key := range []string{config.PortEnvVar, config.HostEnvVar, config.CodeServerPortEnvVar} {
 		if val, set := globalEnvOn(t, socket, key); set {
@@ -1757,7 +1681,7 @@ func TestGuardPortAvailable_MessageNamesBothHomes(t *testing.T) {
 	if err == nil {
 		t.Fatal("guardPortAvailable on a held port = nil, want the refusal error")
 	}
-	for _, sub := range []string{"already serving on", "not under the rk-daemon", "RK_PORT", "port:"} {
+	for _, sub := range []string{"already serving on", "not under the grid-daemon", "GRID_PORT", "port:"} {
 		if !strings.Contains(err.Error(), sub) {
 			t.Errorf("refusal %q missing substring %q", err, sub)
 		}
@@ -1765,30 +1689,29 @@ func TestGuardPortAvailable_MessageNamesBothHomes(t *testing.T) {
 }
 
 func TestGridDaemonIdentityAndNoLegacySessionTouch(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
 
-	if got := ActiveServerSocket(); got != "rk-grid-daemon" {
-		t.Errorf("ActiveServerSocket() on grid = %q, want rk-grid-daemon", got)
+	if got := ActiveServerSocket(); got != "grid-daemon" {
+		t.Errorf("ActiveServerSocket() on grid = %q, want grid-daemon", got)
 	}
-	if got := ActiveSessionName(); got != "rk-grid-daemon" {
-		t.Errorf("ActiveSessionName() on grid = %q, want rk-grid-daemon", got)
+	if got := ActiveSessionName(); got != "grid-daemon" {
+		t.Errorf("ActiveSessionName() on grid = %q, want grid-daemon", got)
 	}
-	if got := target(); got != "=rk-grid-daemon:=serve" {
-		t.Errorf("target() on grid = %q, want =rk-grid-daemon:=serve", got)
+	if got := target(); got != "=grid-daemon:=serve" {
+		t.Errorf("target() on grid = %q, want =grid-daemon:=serve", got)
 	}
 
 	logPath, ok := resolveDaemonLogPath()
-	if !ok || !strings.Contains(logPath, filepath.Join("rk-grid", daemonLogFilename)) {
-		t.Errorf("resolveDaemonLogPath() = (%q, %v), want path containing rk-grid/%s", logPath, ok, daemonLogFilename)
+	if !ok || !strings.Contains(logPath, filepath.Join("grid", daemonLogFilename)) {
+		t.Errorf("resolveDaemonLogPath() = (%q, %v), want path containing grid/%s", logPath, ok, daemonLogFilename)
 	}
 
-	// On channel=grid, Stop() and ProbeRunningSession() must ignore LegacySessionName ("rk").
+	// On channel=grid, Stop() and ProbeRunningSession() must ignore "rk" ("rk").
 	sock := testSocketName("grid-legacy")
 	withServerSocket(t, sock)
 	t.Cleanup(func() {
 		_ = exec.Command("tmux", "-L", sock, "kill-server").Run()
 	})
-	if err := startOn(sock, LegacySessionName); err != nil {
+	if err := startOn(sock, "rk"); err != nil {
 		t.Fatalf("start legacy session: %v", err)
 	}
 	if IsRunning() {
@@ -1800,7 +1723,7 @@ func TestGridDaemonIdentityAndNoLegacySessionTouch(t *testing.T) {
 	if err := Stop(); err != nil {
 		t.Fatalf("Stop() on grid: %v", err)
 	}
-	if !hasSessionOn(sock, LegacySessionName) {
+	if !hasSessionOn(sock, "rk") {
 		t.Error("Stop() on grid killed legacy 'rk' session")
 	}
 }

@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/gigfacts"
+	"grid/internal/buildid"
+	"grid/internal/gigfacts"
 )
 
 // Offer is one restorable server: a member of the pre-shutdown active cohort
@@ -57,19 +57,17 @@ type OfferWindow struct {
 	Resumable bool `json:"resumable"`
 }
 
-// infraServerName mirrors the frontend isInfraServer idiom (exact `rk-daemon`,
-// any `rk-test-` prefix) plus the daemon-sibling session names, excluded
-// defensively as names: infrastructure servers never produce recovery offers.
-// `rk-test-*` sockets never snapshot at all (snapshotter scope), so the prefix
-// rule is a second line of defense.
+// infraServerName excludes Grid's own daemon socket, stable HexoKit's daemon
+// socket, sibling infra session names, and test sockets from recovery offers.
 func infraServerName(name string) bool {
 	switch name {
-	case buildid.For(buildid.ChannelStable).DaemonSocket,
-		buildid.For(buildid.ChannelGrid).DaemonSocket,
+	case buildid.Current().DaemonSocket,
+		"rk-daemon",
+		"grid-jobs", "grid-code-server",
 		"rk-jobs", "rk-code-server":
 		return true
 	}
-	return strings.HasPrefix(name, "rk-test-")
+	return strings.HasPrefix(name, "grid-test-") || strings.HasPrefix(name, "rk-test-")
 }
 
 // resumableCommand is the daemon-applied predicate behind OfferWindow.Resumable

@@ -189,7 +189,7 @@ export function Shell({
    * Zen mode (260820-o8cr R3): the terminal route's transient render-time
    * sidebar hide. Composes `sidebarOpen && !zenActive` for the desktop stage
    * columns, the aside, and the resize handle — the persisted preference
-   * (`hexokit-sidebar-open`) is NEVER written on a zen path, so exiting zen
+   * (`grid-sidebar-open`) is NEVER written on a zen path, so exiting zen
    * restores exactly what the preference says. The column-gap collapses with
    * the column for free (the existing hidden-sidebar geometry), and the 150ms
    * ease-out transition animates the zen collapse like any sidebar toggle.

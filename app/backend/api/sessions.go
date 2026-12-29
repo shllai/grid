@@ -7,7 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 func (s *Server) handleSessionsList(w http.ResponseWriter, r *http.Request) {

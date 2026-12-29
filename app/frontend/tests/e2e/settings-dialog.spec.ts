@@ -26,17 +26,17 @@ import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "
  *      `/api/daemon/autostart` (route stubbed, never touching the host's
  *      service manager), plus inline remediation when enabling fails.
  *
- * Shared setup: SETTINGS_PATH (from ./_settings) derives from RK_CONFIG_DIR
+ * Shared setup: SETTINGS_PATH (from ./_settings) derives from GRID_CONFIG_DIR
  * when set — under `just test-e2e` the harness points backend and specs at
  * a per-run temp config root, so the instance-name/auto_name writes through
  * the live API never touch the developer's real file. The `beforeAll`
  * snapshot / `afterAll` verbatim-restore (or delete-if-absent) pattern is
  * KEPT as the fallback for the interactive `just pw` lane, which runs
- * against a `just dev` rig with no RK_CONFIG_DIR — there SETTINGS_PATH is
+ * against a `just dev` rig with no GRID_CONFIG_DIR — there SETTINGS_PATH is
  * the REAL ~/.config/hexokit/config.yaml and the snapshot still protects
  * it; under the harness the same snapshot/restore is a harmless no-op on
  * the temp file. `beforeAll` also
- * creates an `e2e-settings-<timestamp>` tmux session on `rk-test-e2e` with
+ * creates an `e2e-settings-<timestamp>` tmux session on `grid-test-e2e` with
  * one named window (`win-a`); `afterAll` kills it. A unique
  * instance name is generated per run so reruns
  * don't collide. `openPaletteSettings` opens the palette through the shared
@@ -136,7 +136,7 @@ test.describe("Settings dialog", () => {
    * Escape closes the dialog (keyboard-first contract).
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
+   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
    * 2. `openPalette` → type `Settings: Open` → Enter.
    * 3. Assert the `Settings` dialog is visible with the General tab
    *    `aria-selected`.
@@ -216,7 +216,7 @@ test.describe("Settings dialog", () => {
    * are asserted here (state-by-state behavior is unit-tested).
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
+   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
    * 2. Open the dialog via the palette (`Settings: Open`).
    * 3. Assert the dialog carries `absolute inset-0 z-30` and not `max-w-sm`.
    * 4. Assert the tablist (`Settings sections`) renders and the General tab
@@ -286,7 +286,7 @@ test.describe("Settings dialog", () => {
    * chevron is the readiness signal.
    *
    * Steps:
-   * 1. Set the viewport to 375×667 and navigate to `/rk-test-e2e`; wait for
+   * 1. Set the viewport to 375×667 and navigate to `/grid-test-e2e`; wait for
    *    the top-bar `More controls` chevron.
    * 2. Open the dialog via the palette (`Settings: Open`).
    * 3. Assert the dialog `boundingBox()` lies fully within
@@ -404,7 +404,7 @@ test.describe("Settings dialog", () => {
    * native `title=` attribute.
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
+   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
    * 2. Locate the `Open settings` button (the in-bar top-bar gear); assert it
    *    is visible and has no `title` attribute.
    * 3. Click it; assert the `Settings` dialog is visible.
@@ -431,7 +431,7 @@ test.describe("Settings dialog", () => {
    * search key, and leaves focus on the gear.
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e`; click the gear; assert Settings is open,
+   * 1. Navigate to `/grid-test-e2e`; click the gear; assert Settings is open,
    *    the gear is pressed, and the URL carries `settings=general`.
    * 2. Click the gear again; assert the overlay is gone, the gear is no longer
    *    pressed, the URL has no `settings` key, and the gear holds focus.
@@ -463,7 +463,7 @@ test.describe("Settings dialog", () => {
    * clearing the field clears the setting.
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e`; open the dialog via the top-bar gear and switch to `Hosts`.
+   * 1. Navigate to `/grid-test-e2e`; open the dialog via the top-bar gear and switch to `Hosts`.
    * 2. Open `Edit` on `self-host-row`, fill the Name input with the unique test name, and click Save.
    * 3. Poll `GET /api/settings` until its `instance_name` entry carries the test name.
    * 4. Assert the status bar's host segment (`status-bar-host`) shows the test name.
@@ -532,7 +532,7 @@ test.describe("Settings dialog", () => {
    * snapshot/restore covers it byte-identically.
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
+   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
    * 2. `openPalette` → type `Settings: All` → Enter; assert the dialog opens with
    *    the All settings tab `aria-selected` and `settings-all-panel` visible.
    * 3. Fill the search field with `log`; assert `setting-row-log_level` stays
@@ -600,14 +600,14 @@ test.describe("Settings dialog", () => {
 
   /**
    * Proves: the General tab's `Easter eggs` switch (Behaviour, viewer-scoped)
-   * persists client-side to `localStorage` (`hexokit-easter-eggs`) without
+   * persists client-side to `localStorage` (`grid-easter-eggs`) without
    * issuing a `POST /api/settings` write, and survives a page reload.
    *
    * Steps:
-   * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
+   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
    * 2. Open the dialog via the top-bar gear; assert the General tab is
    *    selected and the `Easter eggs` row carries `data-setting-scope="local"`.
-   * 3. Click the switch off (`false`); verify `hexokit-easter-eggs` is
+   * 3. Click the switch off (`false`); verify `grid-easter-eggs` is
    *    `"false"` in `localStorage` and survives a page reload.
    * 4. Finally: toggle the switch back on (`true`) and remove the test key.
    */
@@ -634,7 +634,7 @@ test.describe("Settings dialog", () => {
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await expect
-        .poll(() => page.evaluate(() => localStorage.getItem("hexokit-easter-eggs")))
+        .poll(() => page.evaluate(() => localStorage.getItem("grid-easter-eggs")))
         .toBe("false");
 
       await page.reload();
@@ -644,7 +644,7 @@ test.describe("Settings dialog", () => {
         "false",
       );
     } finally {
-      await page.evaluate(() => localStorage.removeItem("hexokit-easter-eggs"));
+      await page.evaluate(() => localStorage.removeItem("grid-easter-eggs"));
     }
   });
 
@@ -658,7 +658,7 @@ test.describe("Settings dialog", () => {
    *
    * Steps:
    * 1. Stub GET and POST `/api/daemon/autostart` starting at Linux `off`;
-   *    navigate to `/rk-test-e2e` and wait for Connected.
+   *    navigate to `/grid-test-e2e` and wait for Connected.
    * 2. Open Settings via the top-bar gear; assert General is selected and the
    *    Daemon autostart switch starts unchecked with state `off`.
    * 3. Click the switch; assert POST `{ enabled: true }` flips the switch to
@@ -739,7 +739,7 @@ test.describe("Settings dialog", () => {
    *
    * Steps:
    * 1. Stub GET and POST `/api/daemon/autostart` starting at Linux `off`;
-   *    navigate to `/rk-test-e2e` and open Settings via the top-bar gear.
+   *    navigate to `/grid-test-e2e` and open Settings via the top-bar gear.
    * 2. Assert `settings-daemon-autorestore-toggle` is disabled, `aria-checked`
    *    is `false`, and `"Requires Daemon autostart to be enabled."` is visible.
    * 3. Click `Daemon autostart` to turn it on (`on (boot)`); assert the
@@ -980,7 +980,7 @@ test.describe("Settings dialog", () => {
   test("active titlebar square is a no-op; HostMenu Add Host and self-row color popover open canonical Settings", async ({ page }) => {
     test.setTimeout(25_000);
     await page.addInitScript(() => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "1",
         platform: "linux",
         servers: {

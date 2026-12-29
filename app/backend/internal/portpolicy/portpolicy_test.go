@@ -1,20 +1,10 @@
 package portpolicy
 
-import (
-	"testing"
-
-	"hexokit/internal/buildid"
-)
+import "testing"
 
 func TestCommittedValues(t *testing.T) {
-	if DaemonDefault != 6123 {
-		t.Errorf("DaemonDefault = %d, want 6123", DaemonDefault)
-	}
-	if DaemonLegacy != 3000 {
-		t.Errorf("DaemonLegacy = %d, want 3000", DaemonLegacy)
-	}
-	if DaemonDefault == DaemonLegacy {
-		t.Errorf("DaemonDefault and DaemonLegacy both %d — pin mechanism requires distinct values", DaemonDefault)
+	if DaemonDefault != 6133 {
+		t.Errorf("DaemonDefault = %d, want 6133", DaemonDefault)
 	}
 	if Rig != (Block{Name: "rig", Start: 21000, End: 21299}) {
 		t.Errorf("Rig = %+v, want {rig 21000 21299}", Rig)
@@ -22,40 +12,17 @@ func TestCommittedValues(t *testing.T) {
 	if Sentinel != 21999 {
 		t.Errorf("Sentinel = %d, want 21999", Sentinel)
 	}
-	if GHHooks != 21900 {
-		t.Errorf("GHHooks = %d, want 21900", GHHooks)
+	if GHHooks != 21901 {
+		t.Errorf("GHHooks = %d, want 21901", GHHooks)
 	}
-	if DaemonGridDefault != 6133 {
-		t.Errorf("DaemonGridDefault = %d, want 6133", DaemonGridDefault)
-	}
-	if GHHooksGrid != 21901 {
-		t.Errorf("GHHooksGrid = %d, want 21901", GHHooksGrid)
-	}
-}
-
-func TestChannelPortResolution(t *testing.T) {
-	if got := DaemonDefaultFor(buildid.ChannelStable); got != 6123 {
-		t.Errorf("DaemonDefaultFor(stable) = %d, want 6123", got)
-	}
-	if got := DaemonDefaultFor(buildid.ChannelGrid); got != 6133 {
-		t.Errorf("DaemonDefaultFor(grid) = %d, want 6133", got)
-	}
-	if got := GHHooksFor(buildid.ChannelStable); got != 21900 {
-		t.Errorf("GHHooksFor(stable) = %d, want 21900", got)
-	}
-	if got := GHHooksFor(buildid.ChannelGrid); got != 21901 {
-		t.Errorf("GHHooksFor(grid) = %d, want 21901", got)
-	}
-
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
 	if got := ActiveDaemonDefault(); got != 6133 {
-		t.Errorf("ActiveDaemonDefault() on grid = %d, want 6133", got)
+		t.Errorf("ActiveDaemonDefault() = %d, want 6133", got)
 	}
 	if got := ActiveGHHooks(); got != 21901 {
-		t.Errorf("ActiveGHHooks() on grid = %d, want 21901", got)
+		t.Errorf("ActiveGHHooks() = %d, want 21901", got)
 	}
 	if want := "rig 21000–21299, sentinel 21999, gh-hooks 21901"; Summary() != want {
-		t.Errorf("Summary() on grid = %q, want %q", Summary(), want)
+		t.Errorf("Summary() = %q, want %q", Summary(), want)
 	}
 }
 
@@ -63,7 +30,7 @@ func TestGHHooksOutsideOtherBlocks(t *testing.T) {
 	if Rig.Contains(GHHooks) {
 		t.Errorf("gh-hooks port %d lies inside the rig block", GHHooks)
 	}
-	if GHHooks == Sentinel || GHHooks == DaemonDefault || GHHooks == DaemonLegacy {
+	if GHHooks == Sentinel || GHHooks == DaemonDefault {
 		t.Errorf("gh-hooks port %d collides with a default port", GHHooks)
 	}
 }
@@ -84,10 +51,10 @@ func TestRigBlockInvariant(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing key":      "PORTPOLICY_DAEMON_DEFAULT=3000\n",
-		"non-integer":      "PORTPOLICY_DAEMON_DEFAULT=abc\nPORTPOLICY_RIG_START=21000\nPORTPOLICY_RIG_END=21299\nPORTPOLICY_SENTINEL=21999\nPORTPOLICY_GH_HOOKS=21900\n",
-		"not KEY=VALUE":    "PORTPOLICY_DAEMON_DEFAULT 3000\n",
-		"missing gh-hooks": "PORTPOLICY_DAEMON_DEFAULT=3000\nPORTPOLICY_DAEMON_LEGACY=3000\nPORTPOLICY_RIG_START=21000\nPORTPOLICY_RIG_END=21299\nPORTPOLICY_SENTINEL=21999\n",
+		"missing key":      "PORTPOLICY_DAEMON_DEFAULT=6133\n",
+		"non-integer":      "PORTPOLICY_DAEMON_DEFAULT=abc\nPORTPOLICY_RIG_START=21000\nPORTPOLICY_RIG_END=21299\nPORTPOLICY_SENTINEL=21999\nPORTPOLICY_GH_HOOKS=21901\n",
+		"not KEY=VALUE":    "PORTPOLICY_DAEMON_DEFAULT 6133\n",
+		"missing gh-hooks": "PORTPOLICY_DAEMON_DEFAULT=6133\nPORTPOLICY_RIG_START=21000\nPORTPOLICY_RIG_END=21299\nPORTPOLICY_SENTINEL=21999\n",
 	}
 	for name, data := range cases {
 		if _, err := parse(data); err == nil {
@@ -98,69 +65,29 @@ func TestParseErrors(t *testing.T) {
 
 func TestCollisions(t *testing.T) {
 	cases := []struct {
-		name                 string
-		port, codeServerPort int
-		want                 []string
+		name           string
+		port           int
+		codeServerPort int
+		wantNames      []string
 	}{
-		{"default no hit", 3000, 3002, nil},
-		{"zero code-server ignored", 3000, 0, nil},
-		{"former tunnel range no longer reserved", 3150, 3152, nil},
-		{"rig start", 21000, 21002, []string{"rig"}},
-		{"rig end", 21299, 21301, []string{"rig"}},
-		{"sentinel", 21999, 22001, []string{"sentinel"}},
-		{"sentinel via code-server", 21997, 21999, []string{"sentinel"}},
-		{"no double report", 21000, 21001, []string{"rig"}},
-		{"gh-hooks", 21900, 21902, []string{"gh-hooks"}},
-		{"gh-hooks via code-server", 21898, 21900, []string{"gh-hooks"}},
+		{"default clean", DaemonDefault, DaemonDefault + 2, nil},
+		{"port in rig", Rig.Start, Rig.Start + 2, []string{"rig"}},
+		{"code-server reaches rig", Rig.Start - 2, Rig.Start, []string{"rig"}},
+		{"sentinel hit", Sentinel, 0, []string{"sentinel"}},
+		{"gh-hooks hit", GHHooks, GHHooks + 2, []string{"gh-hooks"}},
+		{"both hit distinct blocks", Rig.End, Sentinel, []string{"rig", "sentinel"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hits := Collisions(tc.port, tc.codeServerPort)
-			if len(hits) != len(tc.want) {
-				t.Fatalf("Collisions(%d, %d) = %+v, want %d blocks", tc.port, tc.codeServerPort, hits, len(tc.want))
+			got := Collisions(tc.port, tc.codeServerPort)
+			if len(got) != len(tc.wantNames) {
+				t.Fatalf("Collisions(%d, %d) = %v, want %v", tc.port, tc.codeServerPort, got, tc.wantNames)
 			}
-			for i, name := range tc.want {
-				if hits[i].Name != name {
-					t.Errorf("hit %d = %q, want %q", i, hits[i].Name, name)
+			for i, name := range tc.wantNames {
+				if got[i].Name != name {
+					t.Errorf("hit[%d].Name = %q, want %q", i, got[i].Name, name)
 				}
 			}
 		})
-	}
-}
-
-func TestReserved(t *testing.T) {
-	res := Reserved()
-	if len(res) != 3 {
-		t.Fatalf("Reserved() returned %d blocks, want 3", len(res))
-	}
-	sentinel := res[1]
-	if sentinel.Start != Sentinel || sentinel.End != Sentinel {
-		t.Errorf("sentinel block = %+v, want one-port block at %d", sentinel, Sentinel)
-	}
-	hooks := res[2]
-	if hooks.Name != "gh-hooks" || hooks.Start != GHHooks || hooks.End != GHHooks {
-		t.Errorf("gh-hooks block = %+v, want one-port block at %d", hooks, GHHooks)
-	}
-}
-
-func TestSummary(t *testing.T) {
-	want := "rig 21000–21299, sentinel 21999, gh-hooks 21900"
-	if got := Summary(); got != want {
-		t.Errorf("Summary() = %q, want %q", got, want)
-	}
-}
-
-func TestBlockString(t *testing.T) {
-	cases := []struct {
-		b    Block
-		want string
-	}{
-		{Block{Name: "rig", Start: 21000, End: 21299}, "rig 21000–21299"},
-		{Block{Name: "sentinel", Start: 21999, End: 21999}, "sentinel 21999"},
-	}
-	for _, c := range cases {
-		if got := c.b.String(); got != c.want {
-			t.Errorf("%+v.String() = %q, want %q", c.b, got, c.want)
-		}
 	}
 }

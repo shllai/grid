@@ -15,7 +15,7 @@ const notice: AnnouncementNotice = {
   id: TELEMETRY_NOTICE_ID,
   kind: "must-see",
   since: "3.28.5",
-  title: "HexoKit sends anonymous usage pings",
+  title: "Grid sends anonymous usage pings",
   body: "First paragraph.\n\nSecond paragraph with shll telemetry disable.",
   links: [
     { label: "Details and public numbers", href: "https://telemetry.hexokit.com" },
@@ -85,7 +85,7 @@ it("dismisses on Got it", () => {
 
 it("turns telemetry off and then dismisses", async () => {
   const { props } = renderStrip();
-  fireEvent.click(screen.getByRole("button", { name: "Turn off for HexoKit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn off for Grid" }));
   await waitFor(() => expect(props.onDismiss).toHaveBeenCalledOnce());
   expect(spies.commit).toHaveBeenCalledExactlyOnceWith(false);
 });
@@ -93,14 +93,14 @@ it("turns telemetry off and then dismisses", async () => {
 it("keeps the strip up and explains a failed turn-off", async () => {
   spies.commit.mockRejectedValue(new Error("Could not save settings"));
   const { props } = renderStrip();
-  fireEvent.click(screen.getByRole("button", { name: "Turn off for HexoKit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn off for Grid" }));
   await waitFor(() => expect(spies.addToast).toHaveBeenCalledWith("Could not save settings", "error"));
   expect(props.onDismiss).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Turn off for HexoKit" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Turn off for Grid" })).toBeEnabled();
 });
 
 it("shows the telemetry action only on the telemetry notice", () => {
   renderStrip({ notice: { ...notice, id: "another-notice" } });
-  expect(screen.queryByRole("button", { name: "Turn off for HexoKit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Turn off for Grid" })).toBeNull();
   expect(screen.getByRole("button", { name: "Got it" })).toBeVisible();
 });

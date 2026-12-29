@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/selfpath"
+	"grid/internal/selfpath"
 )
 
 // guiSeamRec records what the gui seams observed in one test.
@@ -55,12 +55,12 @@ func withGUISeams(t *testing.T, sessionExists bool) *guiSeamRec {
 	return rec
 }
 
-// withGUISetting isolates the settings root (RK_CONFIG_DIR) and, when
+// withGUISetting isolates the settings root (GRID_CONFIG_DIR) and, when
 // enabled, writes the single `gui.enabled: true` line.
 func withGUISetting(t *testing.T, enabled bool) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("RK_CONFIG_DIR", dir)
+	t.Setenv("GRID_CONFIG_DIR", dir)
 	if enabled {
 		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("gui.enabled: true\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -108,7 +108,7 @@ func TestEnsureGUISpawnsSuperviseSession(t *testing.T) {
 	// The spawn pins the daemon's XDG_STATE_HOME into the pane (the tmux
 	// server-env fork would otherwise split the socket path between supervise
 	// and the probe/relay).
-	want := "new-session -d -e XDG_STATE_HOME=" + os.Getenv("XDG_STATE_HOME") + " -s rk-gui -n host /usr/local/bin/rk gui supervise host --display :10"
+	want := "new-session -d -e XDG_STATE_HOME=" + os.Getenv("XDG_STATE_HOME") + " -s grid-gui -n host /usr/local/bin/rk gui supervise host --display :10"
 	if got != want {
 		t.Errorf("spawn argv =\n%s\nwant:\n%s", got, want)
 	}
@@ -118,7 +118,7 @@ func TestEnsureGUISpawnCarriesStableRkPathOnBrew(t *testing.T) {
 	withGUISetting(t, true)
 	rec := withGUISeams(t, false)
 	guiSelfPath = func() (string, error) {
-		return selfpath.StableFor("/opt/homebrew/Cellar/run-kit/1.2.3/bin/run-kit"), nil
+		return selfpath.StableFor("/opt/homebrew/Cellar/grid/1.2.3/bin/grid"), nil
 	}
 
 	if _, err := ensureGUICore(false); err != nil {
@@ -138,8 +138,8 @@ func TestEnsureGUISpawnCarriesStableRkPathOnBrew(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("spawn argv = %v, want `<rk-exe> gui supervise …`", args)
 	}
-	if args[i] != "/opt/homebrew/bin/run-kit" {
-		t.Errorf("rk exe element = %q, want the brew-prefix symlink /opt/homebrew/bin/run-kit", args[i])
+	if args[i] != "/opt/homebrew/bin/grid" {
+		t.Errorf("rk exe element = %q, want the brew-prefix symlink /opt/homebrew/bin/grid", args[i])
 	}
 	for _, a := range args {
 		if strings.Contains(a, "/Cellar/") {
@@ -304,7 +304,7 @@ func TestKillGUISessionPresentKillsExactMatch(t *testing.T) {
 	if len(rec.killArgs) != 1 {
 		t.Fatalf("kill calls = %d, want 1", len(rec.killArgs))
 	}
-	want := []string{"kill-session", "-t", "=rk-gui"}
+	want := []string{"kill-session", "-t", "=grid-gui"}
 	if strings.Join(rec.killArgs[0], " ") != strings.Join(want, " ") {
 		t.Errorf("kill argv = %v, want the exact-match %v", rec.killArgs[0], want)
 	}
@@ -365,8 +365,8 @@ func TestEnsureGUIDaemonDown(t *testing.T) {
 	rec := withGUISeams(t, false)
 
 	_, err := EnsureGUI()
-	if err == nil || !strings.Contains(err.Error(), "xk serve -d") {
-		t.Errorf("err = %v, want an operational error naming `rk serve -d`", err)
+	if err == nil || !strings.Contains(err.Error(), "grid serve -d") {
+		t.Errorf("err = %v, want an operational error naming `grid serve -d`", err)
 	}
 	if rec.existsProbes != 0 || len(rec.spawnArgs) != 0 {
 		t.Errorf("seams touched (probes=%d spawns=%d) with the daemon down — the gate must fire first", rec.existsProbes, len(rec.spawnArgs))
@@ -521,10 +521,10 @@ func TestSetGUILockArgv(t *testing.T) {
 	if len(calls) != 2 {
 		t.Fatalf("set-option calls = %v, want 2", calls)
 	}
-	if got, want := strings.Join(calls[0], " "), "set-option -t =rk-gui: @rk_gui_lock 1"; got != want {
+	if got, want := strings.Join(calls[0], " "), "set-option -t =grid-gui: @rk_gui_lock 1"; got != want {
 		t.Errorf("lock argv = %q, want %q (session-scoped exact target)", got, want)
 	}
-	if got, want := strings.Join(calls[1], " "), "set-option -u -t =rk-gui: @rk_gui_lock"; got != want {
+	if got, want := strings.Join(calls[1], " "), "set-option -u -t =grid-gui: @rk_gui_lock"; got != want {
 		t.Errorf("unlock argv = %q, want %q", got, want)
 	}
 }

@@ -48,7 +48,7 @@ test.describe("tab-link-ui-surfaces web demo", () => {
   }, info) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.addInitScript(() => {
-      localStorage.setItem("hexokit-compose-strip", "true");
+      localStorage.setItem("grid-compose-strip", "true");
     });
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
     await page.route("**/api/windows/*/select*", (route) =>

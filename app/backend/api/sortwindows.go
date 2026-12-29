@@ -10,8 +10,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // statusRank maps a window's enriched rollup signals to its attention-first

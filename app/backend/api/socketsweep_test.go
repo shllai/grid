@@ -22,7 +22,7 @@ func TestParseTestSocketPID(t *testing.T) {
 		{"runkit", 0, false},
 		{"rk-relay-3f9a1c2b", 0, false},
 		{"rk-e2e", 0, false},
-		{"rk-daemon", 0, false},
+		{"grid-daemon", 0, false},
 		{"default", 0, false},
 		{"rk-test-unit", 0, false},
 		{"rk-test", 0, false},

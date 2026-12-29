@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"hexokit/internal/hop"
+	"grid/internal/hop"
 )
 
 func TestResolveRepoRoot(t *testing.T) {

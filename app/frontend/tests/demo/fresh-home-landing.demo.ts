@@ -68,14 +68,14 @@ test.describe("fresh-home-landing demo", () => {
       route.fulfill({
         json: [
           { name: "home", sessionCount: 1 },
-          { name: "rk-daemon", sessionCount: 1 },
+          { name: "grid-daemon", sessionCount: 1 },
         ],
       }),
     );
     await mockStateSocket(page, {
       sessionsByServer: {
         home: HOME_SESSIONS,
-        "rk-daemon": "[]",
+        "grid-daemon": "[]",
       },
     });
 

@@ -19,8 +19,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/gui"
-	"hexokit/internal/settings"
+	"grid/internal/gui"
+	"grid/internal/settings"
 )
 
 // fakeGuiBackend is an in-process echoing RFB stand-in on a temp unix

@@ -5,10 +5,10 @@ import (
 	"log/slog"
 	"strings"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/tmuxctl"
-	"hexokit/internal/updatecheck"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/tmuxctl"
+	"grid/internal/updatecheck"
 )
 
 // NewSupervisorSubscriber adapts a tmuxctl.Supervisor to the

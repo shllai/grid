@@ -12,13 +12,13 @@ import { getHealth } from "@/api/client";
 
 function bridge(): ReturnType<typeof vi.fn> {
   const set = vi.fn().mockResolvedValue({ ok: true });
-  window.runkitShell = { version: "1.2.3", platform: "linux", nameplate: { set } };
+  window.gridShell = { version: "1.2.3", platform: "linux", nameplate: { set } };
   return set;
 }
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
   vi.mocked(getHealth).mockReset();
 });
 
@@ -72,7 +72,7 @@ describe("ShellNameplateReporter", () => {
     await Promise.resolve();
     expect(set).not.toHaveBeenCalled();
     cleanup();
-    delete window.runkitShell;
+    delete window.gridShell;
     vi.mocked(getHealth).mockResolvedValue({ status: "ok", hostname: "ws-01" });
     expect(() => render(<ShellNameplateReporter />)).not.toThrow();
   });

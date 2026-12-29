@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 const (

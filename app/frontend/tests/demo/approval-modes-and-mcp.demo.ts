@@ -136,10 +136,10 @@ test.describe("approval-modes-and-mcp demo", () => {
 
     await form.getByLabel("Env var value").fill("$GITHUB_TOKEN");
     await form.getByRole("button", { name: "Install" }).click();
-    await expect(page.getByTestId("agent-mcp-row-hexokit-github")).toBeVisible();
+    await expect(page.getByTestId("agent-mcp-row-grid-github")).toBeVisible();
     await beat(page);
 
-    const linearRow = page.getByTestId("agent-mcp-row-hexokit-linear");
+    const linearRow = page.getByTestId("agent-mcp-row-grid-linear");
     await linearRow.getByRole("button", { name: "Remove" }).click();
     await expect(linearRow).toHaveCount(0);
     await beat(page, 1_500);

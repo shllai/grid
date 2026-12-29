@@ -21,7 +21,7 @@ func isolateHome(t *testing.T) string {
 // isolated HOME.
 func stateFile(t *testing.T, home string, parts ...string) string {
 	t.Helper()
-	return filepath.Join(append([]string{home, ".local", "state", "hexokit"}, parts...)...)
+	return filepath.Join(append([]string{home, ".local", "state", "grid"}, parts...)...)
 }
 
 func TestVAPIDKeys_generateOnceAndReuse(t *testing.T) {

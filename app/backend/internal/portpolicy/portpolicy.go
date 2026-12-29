@@ -1,4 +1,4 @@
-// Package portpolicy is the single source of truth for run-kit's reserved
+// Package portpolicy is the single source of truth for Grid's reserved
 // and default ports. The values live in the committed ports.env data file,
 // embedded here and also sourced by scripts/e2e-env.sh + scripts/test-e2e.sh
 // and parsed by the Playwright e2e helpers — every consumer reads the same
@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"hexokit/internal/buildid"
 )
 
 //go:embed ports.env
@@ -36,15 +34,9 @@ func (b Block) String() string {
 }
 
 var (
-	// DaemonDefault is the default daemon (Vite/serve) port. Dev backend is
-	// +1, code-server +2 by convention.
+	// DaemonDefault is the default Grid daemon (Vite/serve) port (6133).
+	// Dev backend is +1 (6134), code-server +2 (6135) by convention.
 	DaemonDefault int
-	// DaemonGridDefault is the canary Grid daemon default port (channel=grid).
-	DaemonGridDefault int
-	// DaemonLegacy is the pre-rename daemon default. Existing installs are
-	// pinned here through the HexoKit rename; only fresh installs take
-	// DaemonDefault once it moves.
-	DaemonLegacy int
 	// Rig is the e2e rig block, allocated in triples (Vite, Go backend,
 	// code-server stub).
 	Rig Block
@@ -52,11 +44,8 @@ var (
 	// connects here and finds nothing listening.
 	Sentinel int
 	// GHHooks is the loopback port of the GitHub-webhook receiver
-	// (`rk operator hooks serve`).
+	// (`grid operator hooks serve`, 21901).
 	GHHooks int
-	// GHHooksGrid is the canary Grid loopback port of the GitHub-webhook
-	// receiver (`xk-grid operator hooks serve`).
-	GHHooksGrid int
 )
 
 func init() {
@@ -65,12 +54,9 @@ func init() {
 		panic(fmt.Sprintf("portpolicy: %v", err))
 	}
 	DaemonDefault = vals["PORTPOLICY_DAEMON_DEFAULT"]
-	DaemonGridDefault = vals["PORTPOLICY_DAEMON_GRID_DEFAULT"]
-	DaemonLegacy = vals["PORTPOLICY_DAEMON_LEGACY"]
 	Rig = Block{Name: "rig", Start: vals["PORTPOLICY_RIG_START"], End: vals["PORTPOLICY_RIG_END"]}
 	Sentinel = vals["PORTPOLICY_SENTINEL"]
 	GHHooks = vals["PORTPOLICY_GH_HOOKS"]
-	GHHooksGrid = vals["PORTPOLICY_GH_HOOKS_GRID"]
 }
 
 // parse reads bash-sourceable KEY=integer lines; '#' comments and blank
@@ -95,13 +81,10 @@ func parse(data string) (map[string]int, error) {
 	}
 	for _, key := range []string{
 		"PORTPOLICY_DAEMON_DEFAULT",
-		"PORTPOLICY_DAEMON_GRID_DEFAULT",
-		"PORTPOLICY_DAEMON_LEGACY",
 		"PORTPOLICY_RIG_START",
 		"PORTPOLICY_RIG_END",
 		"PORTPOLICY_SENTINEL",
 		"PORTPOLICY_GH_HOOKS",
-		"PORTPOLICY_GH_HOOKS_GRID",
 	} {
 		if _, ok := vals[key]; !ok {
 			return nil, fmt.Errorf("ports.env: missing key %s", key)
@@ -110,56 +93,28 @@ func parse(data string) (map[string]int, error) {
 	return vals, nil
 }
 
-// DaemonDefaultFor returns the default daemon port for ch.
-func DaemonDefaultFor(ch buildid.Channel) int {
-	//exhaustive:enforce
-	switch ch {
-	case buildid.ChannelStable:
-		return DaemonDefault
-	case buildid.ChannelGrid:
-		return DaemonGridDefault
-	}
+// ActiveDaemonDefault returns Grid's default daemon port (6133).
+func ActiveDaemonDefault() int {
 	return DaemonDefault
 }
 
-// ActiveDaemonDefault returns the default daemon port for the active build channel.
-func ActiveDaemonDefault() int {
-	return DaemonDefaultFor(buildid.Current().Channel)
-}
-
-// GHHooksFor returns the gh-hooks loopback receiver port for ch.
-func GHHooksFor(ch buildid.Channel) int {
-	//exhaustive:enforce
-	switch ch {
-	case buildid.ChannelStable:
-		return GHHooks
-	case buildid.ChannelGrid:
-		return GHHooksGrid
-	}
+// ActiveGHHooks returns Grid's gh-hooks loopback receiver port (21901).
+func ActiveGHHooks() int {
 	return GHHooks
 }
 
-// ActiveGHHooks returns the gh-hooks loopback receiver port for the active build channel.
-func ActiveGHHooks() int {
-	return GHHooksFor(buildid.Current().Channel)
-}
-
 // Reserved returns every block a daemon must not land in: the rig block,
-// the sentinel, and the active channel's webhook receiver port as one-port
-// blocks.
+// the sentinel, and the webhook receiver port as one-port blocks.
 func Reserved() []Block {
-	hooksPort := ActiveGHHooks()
 	return []Block{
 		Rig,
 		{Name: "sentinel", Start: Sentinel, End: Sentinel},
-		{Name: "gh-hooks", Start: hooksPort, End: hooksPort},
+		{Name: "gh-hooks", Start: GHHooks, End: GHHooks},
 	}
 }
 
 // Summary renders the reserved blocks as a one-line list
-// ("rig 21000–21299, sentinel 21999, gh-hooks 21900"). It is the single
-// formatter for that list — `rk ports` and the doctor ports row both use it
-// so the two surfaces can never disagree.
+// ("rig 21000–21299, sentinel 21999, gh-hooks 21901").
 func Summary() string {
 	parts := make([]string, 0, len(Reserved()))
 	for _, b := range Reserved() {
@@ -170,7 +125,7 @@ func Summary() string {
 
 // Collisions reports which reserved blocks the daemon footprint overlaps.
 // The footprint is the daemon port plus its resolved code-server port
-// (port+2 by convention, or the explicit RK_CODE_SERVER_PORT; a 0
+// (port+2 by convention, or the explicit GRID_CODE_SERVER_PORT; a 0
 // code-server port is ignored). Each block is reported at most once.
 func Collisions(port, codeServerPort int) []Block {
 	var hits []Block

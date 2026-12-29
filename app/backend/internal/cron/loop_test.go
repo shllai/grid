@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 func loopEntry(created time.Time) Entry {

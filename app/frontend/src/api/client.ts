@@ -79,15 +79,11 @@ export interface HealthResponse {
   version?: string;
   /** Configured host color (`instance_color` setting) when set. */
   instanceColor?: string;
-  /** Build release channel reported by the daemon ("stable" or "grid"). */
-  channel?: BuildChannel;
-  /** The daemon's startup-bound listen port. Always emitted by current
-   *  daemons; optional here so an older/unexpected response degrades rather
-   *  than throws (the native web tile derives its loopback origin from it). */
+  /** Product identity reported by the daemon (always "Grid"). */
+  product?: string;
+  /** The daemon's startup-bound listen port. */
   tunnel?: number;
 }
-
-export type BuildChannel = "stable" | "grid";
 
 export async function getHealth(): Promise<HealthResponse> {
   const res = await deduplicatedFetch("/api/health");
@@ -1727,10 +1723,10 @@ export type ServerInfo = {
 /** The tmux server socket hosting the run-kit daemon itself (infrastructure,
  *  not a workspace). Mirrors the backend `ServerSocket` constant
  *  (app/backend/internal/daemon/daemon.go). */
-export const DAEMON_SERVER = "rk-daemon";
+export const DAEMON_SERVER = "grid-daemon";
 // Mirrors backend IsTestServerName (app/backend/internal/tmux/tmux.go:1342) —
-// the one frontend home of the "rk-test-" literal.
-const TEST_SERVER_PREFIX = "rk-test-";
+// the one frontend home of the "grid-test-" literal.
+const TEST_SERVER_PREFIX = "grid-test-";
 
 /** True for infrastructure servers (the daemon socket and any test socket),
  *  which are de-emphasized and sorted last in every server list. */

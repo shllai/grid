@@ -11,8 +11,8 @@
 #
 # Usage: scripts/demo.sh <name> [--before [<ref>]] [--desktop-only|--mobile-only] [--mp4]
 #
-# Visual passes run through scripts/test-e2e.sh (RK_E2E_LANE=demo / shell-demo)
-# — the rig (derived ports, the isolated rk-test-e2e-<token>-* tmux socket
+# Visual passes run through scripts/test-e2e.sh (GRID_E2E_LANE=demo / shell-demo)
+# — the rig (derived ports, the isolated grid-test-e2e-<token>-* tmux socket
 # family, per-run temp state, the per-worktree lock, EXIT cleanup) is reused,
 # never re-implemented, so a demo can never land on a live rk serve or the
 # user's tmux server. CLI passes build only the Go binary and use a private
@@ -26,7 +26,7 @@
 # ffmpeg-with-x11grab is missing.
 #
 # --before [<ref>] runs the same inputs twice: once against a temporary
-# detached worktree at <ref> (served via RK_E2E_APP_ROOT while the CURRENT
+# detached worktree at <ref> (served via GRID_E2E_APP_ROOT while the CURRENT
 # tree's harness and demo spec run — the base ref has no demo lane of its
 # own; a shell before pass additionally installs+compiles the base tree's
 # app/desktop and launches THAT shell via DEMO_SHELL_APP_DIR — the old
@@ -271,28 +271,28 @@ run_pass() {
   local -a env_args=(
     "DEMO_OUT_DIR=$OUT_DIR"
     "DEMO_NAME=$name"
-    "RK_E2E_LANE=demo"
+    "GRID_E2E_LANE=demo"
   )
   [[ -n "$variant" ]] && env_args+=("DEMO_VARIANT=$variant")
-  [[ -n "$app_root" ]] && env_args+=("RK_E2E_APP_ROOT=$app_root")
+  [[ -n "$app_root" ]] && env_args+=("GRID_E2E_APP_ROOT=$app_root")
   env "${env_args[@]}" "$SCRIPT_DIR/test-e2e.sh" "$name.demo.ts" ${pw_project_args[@]+"${pw_project_args[@]}"}
 }
 
 # One shell demo pass: the current tree's spec drives the Electron shell
 # under a private Xvfb (ALWAYS — even with a real DISPLAY set, so the grab
 # can never capture a developer's desktop). $2 is the --before temp worktree:
-# RK_E2E_APP_ROOT serves its SPA/backend and DEMO_SHELL_APP_DIR makes the
+# GRID_E2E_APP_ROOT serves its SPA/backend and DEMO_SHELL_APP_DIR makes the
 # fixture launch ITS compiled shell with ITS Electron binary.
 run_shell_pass() {
   local variant="$1" app_root="${2:-}"
   local -a env_args=(
     "DEMO_OUT_DIR=$OUT_DIR"
     "DEMO_NAME=$name"
-    "RK_E2E_LANE=shell-demo"
+    "GRID_E2E_LANE=shell-demo"
   )
   [[ -n "$variant" ]] && env_args+=("DEMO_VARIANT=$variant")
   if [[ -n "$app_root" ]]; then
-    env_args+=("RK_E2E_APP_ROOT=$app_root" "DEMO_SHELL_APP_DIR=$app_root/app/desktop")
+    env_args+=("GRID_E2E_APP_ROOT=$app_root" "DEMO_SHELL_APP_DIR=$app_root/app/desktop")
   fi
   xvfb-run -a -s "-screen 0 1280x800x24" env "${env_args[@]}" "$SCRIPT_DIR/test-e2e.sh" "$name.demo.ts"
 }
@@ -307,15 +307,15 @@ cli_runner=(env)
 
 configure_cli_rig() {
   local timeout_bin
-  if [[ "${RK_TEST_STOCK_TMUX:-}" != "1" ]]; then
+  if [[ "${GRID_TEST_STOCK_TMUX:-}" != "1" ]]; then
     local pinned_tmux_dir
     pinned_tmux_dir="$("$SCRIPT_DIR/ensure-pinned-tmux.sh")" || return 1
     export PATH="$pinned_tmux_dir:$PATH"
   fi
-  if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-hexomux.sh" ]]; then
-    local pinned_hexomux_dir
-    pinned_hexomux_dir="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh")" || return 1
-    export PATH="$pinned_hexomux_dir:$PATH"
+  if [[ "${GRID_TEST_STOCK_GMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-gmux.sh" ]]; then
+    local pinned_gmux_dir
+    pinned_gmux_dir="$("$SCRIPT_DIR/ensure-pinned-gmux.sh")" || return 1
+    export PATH="$pinned_gmux_dir:$PATH"
   fi
   cli_tmux="$(type -P tmux)" && cli_git="$(type -P git)" || {
     echo "ERROR: CLI demos require tmux and git" >&2
@@ -323,7 +323,7 @@ configure_cli_rig() {
   }
   local derived
   derived="$(
-    unset E2E_TMUX_FAMILY E2E_TMUX_SERVER RK_E2E_PORT RK_CODE_SERVER_PORT
+    unset E2E_TMUX_FAMILY E2E_TMUX_SERVER GRID_E2E_PORT GRID_CODE_SERVER_PORT
     source "$SCRIPT_DIR/e2e-env.sh" || exit 1
     printf '%s %s\n' "$E2E_TMUX_FAMILY" "$E2E_CODE_SERVER_PORT"
   )" || return 1
@@ -372,13 +372,13 @@ case "\$1" in
     case "\$2" in
       install)
         case "\$*" in
-          *--dry-run*) printf '%s\n' '{"schema":1,"result":{"by":"gig","adopted":["hexokit"],"dry_run":true,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"would-write","entries":[{"moment":"session_start","event":"SessionStart"},{"moment":"turn_start","event":"UserPromptSubmit"},{"moment":"compact","event":"PreCompact"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
-          *) printf '%s\n' '{"schema":1,"result":{"by":"gig","adopted":["hexokit"],"dry_run":false,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"written","entries":[{"moment":"session_start","event":"SessionStart"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
+          *--dry-run*) printf '%s\n' '{"schema":1,"result":{"by":"gig","adopted":["grid"],"dry_run":true,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"would-write","entries":[{"moment":"session_start","event":"SessionStart"},{"moment":"turn_start","event":"UserPromptSubmit"},{"moment":"compact","event":"PreCompact"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
+          *) printf '%s\n' '{"schema":1,"result":{"by":"gig","adopted":["grid"],"dry_run":false,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"written","entries":[{"moment":"session_start","event":"SessionStart"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
         esac ;;
-      rm) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","dry_run":true,"clis":[{"cli":"claude","action":"absent"}]}}' ;;
-      subscribe) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","path":"~/.config/gig/subscribers.d/hexokit.yaml","argv":["xk","agent","hook","--gig-event"],"moments":[],"clis":[],"hooks_installed":true}}' ;;
-      unsubscribe) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","path":"~/.config/gig/subscribers.d/hexokit.yaml","removed":true}}' ;;
-      status) printf '%s\n' '{"schema":1,"result":{"clis":[{"cli":"claude","tool":"gig","path":"~/.claude/settings.json","present":true,"current":true,"runnable":true,"detail":""}],"subscribers":[{"tool":"hexokit","argv":["xk","agent","hook","--gig-event"],"moments":[],"clis":[],"runnable":true,"detail":""}]}}' ;;
+      rm) printf '%s\n' '{"schema":1,"result":{"by":"grid","dry_run":true,"clis":[{"cli":"claude","action":"absent"}]}}' ;;
+      subscribe) printf '%s\n' '{"schema":1,"result":{"by":"grid","path":"~/.config/gig/subscribers.d/grid.yaml","argv":["grid","agent","hook","--gig-event"],"moments":[],"clis":[],"hooks_installed":true}}' ;;
+      unsubscribe) printf '%s\n' '{"schema":1,"result":{"by":"grid","path":"~/.config/gig/subscribers.d/grid.yaml","removed":true}}' ;;
+      status) printf '%s\n' '{"schema":1,"result":{"clis":[{"cli":"claude","tool":"gig","path":"~/.claude/settings.json","present":true,"current":true,"runnable":true,"detail":""}],"subscribers":[{"tool":"grid","argv":["grid","agent","hook","--gig-event"],"moments":[],"clis":[],"runnable":true,"detail":""}]}}' ;;
     esac ;;
   # Everything else keeps the harness's generic stub contract (the isolation
   # probe expects the generic "fake gig:" line).
@@ -393,8 +393,8 @@ build_cli() (
   version="$(git -C "$app_root" describe --tags --always 2>/dev/null || printf 'dev')"
   cd "$app_root/app/backend" || return 1
   cp "$app_root/configs/tmux/default.conf" build/tmux.conf || return 1
-  local cmd_pkg="./cmd/xk"
-  [ -d "$app_root/app/backend/cmd/xk" ] || cmd_pkg="./cmd/rk"
+  local cmd_pkg="./cmd/grid"
+  [ -d "$app_root/app/backend/cmd/grid" ] || cmd_pkg="./cmd/rk"
   TEST_TELEMETRY_DIR="$cli_scratch/go-telemetry" \
     go build -ldflags "-X main.version=$version -X main.planEndpoint=http://127.0.0.1:$cli_linear_port/graphql" -o "$binary" "$cmd_pkg"
 )
@@ -406,7 +406,7 @@ run_cli_pass() {
     return 1
   fi
   printf 'Building the CLI for %s\n' "${variant:-after}" >&2
-  if ! build_cli "$app_root" "$rig/bin/hexokit" >&2 || ! ln -s hexokit "$rig/bin/xk" || ! ln -s hexokit "$rig/bin/rk"; then
+  if ! build_cli "$app_root" "$rig/bin/grid" >&2; then
     cli_problem="the CLI build failed"
     return 1
   fi
@@ -428,7 +428,7 @@ run_cli_command() (
     HOME="$rig/home" XDG_CONFIG_HOME="$rig/home/.config" XDG_STATE_HOME="$rig/home/.local/state" \
     XDG_DATA_HOME="$rig/home/.local/share" XDG_CACHE_HOME="$rig/home/.cache" \
     TMUX_TMPDIR="$rig/tmux" E2E_TMUX_FAMILY="$cli_family" DEMO_TMUX_SERVER="${cli_family}0" \
-    RK_PORT="$cli_port" RK_HOST=127.0.0.1 \
+    GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 \
     DEMO_FIXTURES="$CLI_DEMO_DIR" DEMO_LINEAR_PORT="$cli_linear_port" \
     PATH="$(cli_rig_path "$rig")" \
     TERM=xterm-256color LANG=C.UTF-8 NO_COLOR=1 bash -c "$cmd" </dev/null

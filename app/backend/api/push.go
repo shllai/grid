@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"hexokit/internal/hosts"
-	"hexokit/internal/push"
+	"grid/internal/hosts"
+	"grid/internal/push"
 )
 
 var pushNotifyFn = push.Notify

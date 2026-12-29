@@ -31,20 +31,20 @@ export function isAutostartEnabled(autostart: DaemonAutostartResponse): boolean 
 function autostartSublabel(platform: string | undefined): string {
   switch (platform) {
     case "linux":
-      return "Start the HexoKit daemon automatically at system boot via systemd (enables lingering for your user). Turning off removes the unit and leaves lingering and the running daemon alone.";
+      return "Start the Grid daemon automatically at system boot via systemd (enables lingering for your user). Turning off removes the unit and leaves lingering and the running daemon alone.";
     case "darwin":
-      return "Start the HexoKit daemon automatically at login via launchd (on macOS, LaunchAgents start at login only, not before login at boot). Turning off removes the registration and leaves the running daemon alone.";
+      return "Start the Grid daemon automatically at login via launchd (on macOS, LaunchAgents start at login only, not before login at boot). Turning off removes the registration and leaves the running daemon alone.";
     default:
-      return "Start the HexoKit daemon automatically when the system starts. Turning off removes the registration and leaves the running daemon alone.";
+      return "Start the Grid daemon automatically when the system starts. Turning off removes the registration and leaves the running daemon alone.";
   }
 }
 
 function autorestoreSublabel(platform: string | undefined): string {
   switch (platform) {
     case "darwin":
-      return "Automatically restore your previous workspaces and resume agent conversations when HexoKit starts after a reboot and login.";
+      return "Automatically restore your previous workspaces and resume agent conversations when Grid starts after a reboot and login.";
     default:
-      return "Automatically restore your previous workspaces and resume agent conversations when HexoKit starts after a system reboot.";
+      return "Automatically restore your previous workspaces and resume agent conversations when Grid starts after a system reboot.";
   }
 }
 
@@ -60,7 +60,7 @@ function extractSudoLingerCommand(message: string): string | null {
 
 function formatAutostartError(err: unknown): string {
   if (err instanceof ApiError && err.status === 405) {
-    return "This host's daemon is too old to toggle autostart from Settings. Update HexoKit or run the command below in a terminal on that host.";
+    return "This host's daemon is too old to toggle autostart from Settings. Update Grid or run the command below in a terminal on that host.";
   }
   return err instanceof Error && err.message ? err.message : "Failed to update daemon autostart";
 }

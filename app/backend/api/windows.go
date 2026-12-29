@@ -14,10 +14,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/layoutspec"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/layoutspec"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 func (s *Server) handleWindowCreate(w http.ResponseWriter, r *http.Request) {

@@ -3,8 +3,6 @@ package tailnet
 import (
 	"strings"
 	"testing"
-
-	"hexokit/internal/buildid"
 )
 
 func TestParseState(t *testing.T) {
@@ -72,15 +70,15 @@ func TestDefaultHostname(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"Loom2.local", "hk-loom2"},
-		{"macbook-pro", "hk-macbook-pro"},
-		{"my_dev__box.corp.internal", "hk-my-dev-box"},
-		{"---weird---.local", "hk-weird"},
-		{"", "hk-host"},
-		{"...", "hk-host"},
-		{"___", "hk-host"},
-		{strings.Repeat("a", 80) + ".local", "hk-" + strings.Repeat("a", 60)},
-		{strings.Repeat("a", 59) + "-b.local", "hk-" + strings.Repeat("a", 59)},
+		{"Loom2.local", "grid-loom2"},
+		{"macbook-pro", "grid-macbook-pro"},
+		{"my_dev__box.corp.internal", "grid-my-dev-box"},
+		{"---weird---.local", "grid-weird"},
+		{"", "grid-host"},
+		{"...", "grid-host"},
+		{"___", "grid-host"},
+		{strings.Repeat("a", 80) + ".local", "grid-" + strings.Repeat("a", 58)},
+		{strings.Repeat("a", 57) + "-b.local", "grid-" + strings.Repeat("a", 57)},
 	}
 	for _, tc := range cases {
 		got := DefaultHostname(tc.in)
@@ -99,17 +97,17 @@ func TestDefaultHostnameFrom(t *testing.T) {
 		osHostname   string
 		want         string
 	}{
-		{"ws-03", "dev-ws-sahil-03.local", "hk-ws-03"},
-		{"ws.03", "dev-ws-sahil-03.local", "hk-ws-03"},
-		{"My Dev Box (1)", "host.local", "hk-my-dev-box-1"},
-		{"  Studio Mac  ", "macbook.local", "hk-studio-mac"},
-		{"", "dev-box.local", "hk-dev-box"},
-		{"   ", "dev-box.local", "hk-dev-box"},
-		{"!!!", "dev-box.local", "hk-dev-box"},
-		{"...", "dev-box.local", "hk-dev-box"},
-		{"!!!", "!!!", "hk-host"},
-		{strings.Repeat("a", 80), "dev-box.local", "hk-" + strings.Repeat("a", 60)},
-		{strings.Repeat("a", 59) + "-b", "dev-box.local", "hk-" + strings.Repeat("a", 59)},
+		{"ws-03", "dev-ws-sahil-03.local", "grid-ws-03"},
+		{"ws.03", "dev-ws-sahil-03.local", "grid-ws-03"},
+		{"My Dev Box (1)", "host.local", "grid-my-dev-box-1"},
+		{"  Studio Mac  ", "macbook.local", "grid-studio-mac"},
+		{"", "dev-box.local", "grid-dev-box"},
+		{"   ", "dev-box.local", "grid-dev-box"},
+		{"!!!", "dev-box.local", "grid-dev-box"},
+		{"...", "dev-box.local", "grid-dev-box"},
+		{"!!!", "!!!", "grid-host"},
+		{strings.Repeat("a", 80), "dev-box.local", "grid-" + strings.Repeat("a", 58)},
+		{strings.Repeat("a", 57) + "-b", "dev-box.local", "grid-" + strings.Repeat("a", 57)},
 	}
 	for _, tc := range cases {
 		got := DefaultHostnameFrom(tc.instanceName, tc.osHostname)
@@ -153,26 +151,5 @@ func TestValidateControlURL(t *testing.T) {
 		if msg := ValidateControlURL(u); msg == "" {
 			t.Errorf("ValidateControlURL(%q) = \"\", want error message", u)
 		}
-	}
-}
-
-func TestDefaultHostnameGridChannel(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	if got := DefaultHostname("devbox.local"); got != "hk-grid-devbox" {
-		t.Errorf("DefaultHostname(devbox.local) = %q, want hk-grid-devbox", got)
-	}
-	if got := DefaultHostname("..."); got != "hk-grid-host" {
-		t.Errorf("DefaultHostname(...) = %q, want hk-grid-host", got)
-	}
-	if got := DefaultHostnameFrom("My Box", "devbox.local"); got != "hk-grid-my-box" {
-		t.Errorf("DefaultHostnameFrom = %q, want hk-grid-my-box", got)
-	}
-	if got := DefaultHostnameFrom("", "devbox.local"); got != "hk-grid-devbox" {
-		t.Errorf("DefaultHostnameFrom empty = %q, want hk-grid-devbox", got)
-	}
-	long := DefaultHostname(strings.Repeat("a", 80))
-	if msg := ValidateHostname(long); msg != "" || len(long) != maxDNSLabelLen || !strings.HasPrefix(long, "hk-grid-") {
-		t.Errorf("long grid hostname = %q (len %d, validate=%q)", long, len(long), ValidateHostname(long))
 	}
 }

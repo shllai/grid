@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gridstore"
-	"hexokit/internal/snapshot"
+	"grid/internal/gridstore"
+	"grid/internal/snapshot"
 )
 
 func newTestGridImportAPI(
@@ -37,7 +37,7 @@ func newTestGridImportAPI(
 		"test-host",
 	)
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
-		Viewers: viewerLookupAdapter{reg: srv.HexomuxViewers()},
+		Viewers: viewerLookupAdapter{reg: srv.GmuxViewers()},
 	})
 	srv.SetGridService(svc)
 	srv.gridImportCaptureFn = captureFn

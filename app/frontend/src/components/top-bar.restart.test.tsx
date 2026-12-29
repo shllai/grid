@@ -59,63 +59,63 @@ function openMenu(): HTMLElement {
   return screen.getByRole("menu");
 }
 
-describe("Restart HexoKit… menu row", () => {
+describe("Restart Grid… menu row", () => {
   it("renders in the App section after Help and Keyboard shortcuts, above the version row", () => {
     renderBar({ daemonVersion: "0.5.3" });
     const menu = openMenu();
     const labels = within(menu)
       .getAllByRole("menuitem")
       .map((el) => el.textContent ?? "");
-    const restart = labels.findIndex((l) => l.includes("Restart HexoKit…"));
+    const restart = labels.findIndex((l) => l.includes("Restart Grid…"));
     expect(restart).toBeGreaterThan(-1);
     expect(restart).toBeGreaterThan(labels.findIndex((l) => l.includes("Keyboard shortcuts")));
     expect(restart).toBeGreaterThan(labels.findIndex((l) => l.includes("Help")));
     // The version row rides the App section's tail, after the restart row.
     const rows = Array.from(menu.querySelectorAll("button, a"));
-    const restartEl = within(menu).getByRole("menuitem", { name: /Restart HexoKit…/ });
-    const versionEl = within(menu).getByLabelText(/^HexoKit .*\(copy\)$/);
+    const restartEl = within(menu).getByRole("menuitem", { name: /Restart Grid…/ });
+    const versionEl = within(menu).getByLabelText(/^Grid .*\(copy\)$/);
     expect(rows.indexOf(restartEl)).toBeLessThan(rows.indexOf(versionEl));
   });
 
   it("is hidden on a dev build", () => {
     renderBar({ daemonVersion: "dev" });
     const menu = openMenu();
-    expect(within(menu).queryByRole("menuitem", { name: /Restart HexoKit/ })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: /Restart Grid/ })).not.toBeInTheDocument();
   });
 
   it("asks for confirmation first, then calls restartNow and watches the job on confirm", async () => {
     const restartNow = vi.fn().mockResolvedValue({
       status: "restarting",
-      watch: { server: "rk-daemon", session: "rk-jobs", window: "restart", window_id: "@7" },
+      watch: { server: "grid-daemon", session: "grid-jobs", window: "restart", window_id: "@7" },
     });
     renderBar({ daemonVersion: "0.5.3", restartNow });
-    fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Restart HexoKit…/ }));
+    fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Restart Grid…/ }));
 
     // Nothing fires until the confirm.
-    const dialog = screen.getByRole("dialog", { name: "Restart HexoKit?" });
+    const dialog = screen.getByRole("dialog", { name: "Restart Grid?" });
     expect(within(dialog).getByText(/fresh environment from your login shell/)).toBeInTheDocument();
     expect(restartNow).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Restart" }));
     await waitFor(() => expect(restartNow).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("dialog", { name: "Restart HexoKit?" })).not.toBeInTheDocument();
-    expect(await screen.findByText("rk-jobs:restart is running")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Restart Grid?" })).not.toBeInTheDocument();
+    expect(await screen.findByText("grid-jobs:restart is running")).toBeInTheDocument();
   });
 
   it("Cancel closes the confirm without restarting", () => {
     const restartNow = vi.fn();
     renderBar({ daemonVersion: "0.5.3", restartNow });
-    fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Restart HexoKit…/ }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Restart HexoKit?" })).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog", { name: "Restart HexoKit?" })).not.toBeInTheDocument();
+    fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Restart Grid…/ }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Restart Grid?" })).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Restart Grid?" })).not.toBeInTheDocument();
     expect(restartNow).not.toHaveBeenCalled();
   });
 
   it("toasts the error message when the restart call fails", async () => {
     const restartNow = vi.fn().mockRejectedValue(new Error("daemon is down"));
     renderBar({ daemonVersion: "0.5.3", restartNow });
-    fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Restart HexoKit…/ }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Restart HexoKit?" })).getByRole("button", { name: "Restart" }));
+    fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Restart Grid…/ }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Restart Grid?" })).getByRole("button", { name: "Restart" }));
     expect(await screen.findByText("daemon is down")).toBeInTheDocument();
   });
 });

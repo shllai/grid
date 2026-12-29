@@ -10,9 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/config"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/settings"
+	"grid/internal/config"
+	"grid/internal/prstatus"
+	"grid/internal/settings"
 )
 
 // Proves callers cannot construct a production router without an explicit
@@ -28,7 +28,7 @@ func TestNewRouterRequiresPRNudgeGate(t *testing.T) {
 // snapshot must not move listenPort/codeServerPort — the advertised tunnel
 // port and the /code/ target have to match the bound listener.
 func TestNewRouterAndServer_UsesInjectedConfigSnapshot(t *testing.T) {
-	// On-disk config says 6001; the caller's snapshot (e.g. its RK_PORT rung
+	// On-disk config says 6001; the caller's snapshot (e.g. its GRID_PORT rung
 	// won) says 6123. The constructor must honor the snapshot.
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("port: 6001\n"), 0o644); err != nil {

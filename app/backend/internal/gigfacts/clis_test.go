@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/testutil"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/gigsettings"
+	"grid/internal/testutil"
 )
 
 func TestParseCLIMetadataV07(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // PresetBinding represents one workspace-level or tab-level agent_preset setting in Grid.

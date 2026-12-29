@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/fabstatus"
-	"hexokit/internal/proctree"
-	"hexokit/internal/tmux"
+	"grid/internal/fabstatus"
+	"grid/internal/proctree"
+	"grid/internal/tmux"
 )
 
 // terminusStage is the pipeline stage at which an item with no stop_stage

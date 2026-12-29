@@ -4,17 +4,17 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * End-to-end verification of the mixed-surface Grid workspace UI (`/workspace`,
  * `/workspace/$workspace`, `/workspace/$workspace/$tab`, plus `/grid*`
  * transition redirects) wired to the live Go `gridstore` API (`/api/grid/*`),
- * real isolated `hexomuxd` daemons, and `/ws/grid/terminals` HMXP v1 streams.
+ * real isolated `gmuxd` daemons, and `/ws/grid/terminals` HMXP v1 streams.
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` clear all existing Grid workspaces via
  *   `GET /api/grid/host` and `POST /api/grid/workspaces/{id}/delete`
  *   (`force: true`) so every test starts with a clean store and leaves no
- *   orphaned `hexomuxd` processes on the throwaway rig.
+ *   orphaned `gmuxd` processes on the throwaway rig.
  * - Desktop tests run at the default 1280×720+ viewport; the mobile test sets
  *   a 375×812 viewport to verify drawer overlay placement, Single Active Stack
  *   rendering, and bottom Stack Switcher Pill Bar behavior.
- * - Zero backend mocks: terminals spawn real shells inside `hexomuxd` under
+ * - Zero backend mocks: terminals spawn real shells inside `gmuxd` under
  *   the rig's isolated `$XDG_STATE_HOME`.
  */
 
@@ -127,7 +127,7 @@ async function dragChipTo(
   await page.mouse.up();
 }
 
-test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
+test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
   test.beforeEach(async ({ request }) => {
     await cleanGridWorkspaces(request);
   });
@@ -419,13 +419,13 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
   });
 
   /**
-   * Proves: Empty workspaces and webview-only tabs start zero `hexomuxd`
+   * Proves: Empty workspaces and webview-only tabs start zero `gmuxd`
    * daemons (`mux_running: false`), and an exited terminal renders an honest
    * overlay whose Respawn action increments incarnation and restores live I/O.
    *
    * Steps:
    * 1. Create an empty workspace via `/workspace` Empty Host onboarding and verify
-   *    the Empty Workspace state reports `hexomuxd: stopped (lazy)`.
+   *    the Empty Workspace state reports `gmuxd: stopped (lazy)`.
    * 2. Click `+ Webview` to create a webview-only tab and assert `/api/grid/host`
    *    still reports `mux_running: false`.
    * 3. Add a terminal via API that prints `BYE_TERM` and exits (`exit 0`),
@@ -638,7 +638,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
   });
 
   /**
-   * Proves: Grid webview surfaces block same-origin HexoKit SPA routes from
+   * Proves: Grid webview surfaces block same-origin Grid SPA routes from
    * recursive self-embedding both on address-bar submission and when rendering
    * a stored disallowed URL.
    *
@@ -687,7 +687,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     for (const badUrl of [`/workspace/${ws.slug}`, "/plan/p1", "/present/../workspace/ws_1"]) {
       await urlInput.fill(badUrl);
       await urlInput.press("Enter");
-      await expect(allowedPane).toContainText("Cannot embed HexoKit app routes");
+      await expect(allowedPane).toContainText("Cannot embed Grid app routes");
       await expect(allowedPane.locator("iframe")).toHaveCount(1);
     }
   });

@@ -211,9 +211,9 @@ func TestTintSVG_badHex(t *testing.T) {
 }
 
 func TestTintSVG_gridIconTintsAllEightFills(t *testing.T) {
-	svg, err := os.ReadFile("../../../frontend/public/icon-grid.svg")
+	svg, err := os.ReadFile("../../../frontend/public/icon.svg")
 	if err != nil {
-		t.Fatalf("read icon-grid.svg: %v", err)
+		t.Fatalf("read icon.svg: %v", err)
 	}
 	for _, hex := range []string{blueHex, "#7d8792"} { // blue-3 and slate-3
 		tinted, err := TintSVG(svg, hex)

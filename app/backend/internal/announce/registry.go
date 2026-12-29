@@ -46,12 +46,12 @@ func Registry() []Entry {
 		ID:    TelemetryNoticeID,
 		Since: "3.28.5",
 		Kind:  KindMustSee,
-		Title: "HexoKit and the other shll tools send anonymous usage pings",
-		Body: "HexoKit and the other shll tools (shll, fab-kit, gig, wt, idea, tu, hop) send anonymous usage pings. " +
+		Title: "Grid and the other shll tools send anonymous usage pings",
+		Body: "Grid and the other shll tools (shll, fab-kit, gig, wt, idea, tu, hop) send anonymous usage pings. " +
 			"Each day of use a tool reports its name and version, this machine's OS and CPU type, how it was installed, and a random ID shared by the shll tools on this machine. " +
-			"Command-line tools report once. HexoKit reports when a client first connects and again for each new kind of client, with the kinds connected. No names, paths, commands or content.\n\n" +
-			"HexoKit's own pings wait 24 hours after this notice first appears. " +
-			"To turn it off for every tool, run shll telemetry disable or set DO_NOT_TRACK=1. The Settings switch turns it off for HexoKit.",
+			"Command-line tools report once. Grid reports when a client first connects and again for each new kind of client, with the kinds connected. No names, paths, commands or content.\n\n" +
+			"Grid's own pings wait 24 hours after this notice first appears. " +
+			"To turn it off for every tool, run shll telemetry disable or set DO_NOT_TRACK=1. The Settings switch turns it off for Grid.",
 		Links: []Link{
 			{Label: "Details and public numbers", Href: "https://telemetry.hexokit.com"},
 			{Label: "Settings", Href: "?settings=all/telemetry.enabled"},

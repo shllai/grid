@@ -4,7 +4,7 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
  * End-to-end verification of `/workspace` top-bar chrome parity, solo-surface
  * header promotion vs. split delegation, single-border framing, shared SVG
  * icons, expandable StatusBar, on-demand diagnostics popover, and Quake
- * Terminal launcher on the live Go `gridstore` API and isolated `hexomuxd` rig.
+ * Terminal launcher on the live Go `gridstore` API and isolated `gmuxd` rig.
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` delete all Grid workspaces via

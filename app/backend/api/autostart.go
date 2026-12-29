@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"hexokit/internal/daemon/autostart"
+	"grid/internal/daemon/autostart"
 )
 
 // autostartProbeTimeout bounds the service-manager probe behind

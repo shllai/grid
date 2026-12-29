@@ -15,7 +15,7 @@ func TestStateDirXDGRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StateDir: %v", err)
 	}
-	if want := filepath.Join(state, "hexokit", "code"); dir != want {
+	if want := filepath.Join(state, "grid", "code"); dir != want {
 		t.Errorf("StateDir = %q, want %q", dir, want)
 	}
 }
@@ -28,7 +28,7 @@ func TestStateDirDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StateDir: %v", err)
 	}
-	if want := filepath.Join(home, ".local", "state", "hexokit", "code"); dir != want {
+	if want := filepath.Join(home, ".local", "state", "grid", "code"); dir != want {
 		t.Errorf("StateDir = %q, want %q", dir, want)
 	}
 }
@@ -82,8 +82,8 @@ func TestContentExactShape(t *testing.T) {
 		"    }\n" +
 		"  ],\n" +
 		"  \"settings\": {\n" +
-		"    \"rk.tab\": \"@7\",\n" +
-		"    \"rk.server\": \"default\"\n" +
+		"    \"grid.tab\": \"@7\",\n" +
+		"    \"grid.server\": \"default\"\n" +
 		"  }\n" +
 		"}\n"
 	if string(got) != want {

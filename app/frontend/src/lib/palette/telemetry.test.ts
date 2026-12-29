@@ -3,8 +3,8 @@ import { buildTelemetryActions, buildTelemetryDetailsAction, TELEMETRY_DETAILS_U
 
 describe("buildTelemetryActions", () => {
   it.each([
-    [true, "Telemetry: Disable for HexoKit"],
-    [false, "Telemetry: Enable for HexoKit"],
+    [true, "Telemetry: Disable for Grid"],
+    [false, "Telemetry: Enable for Grid"],
   ])("offers the action opposite the current setting %s", (enabled, label) => {
     const commit = vi.fn();
     const actions = buildTelemetryActions(enabled, commit);

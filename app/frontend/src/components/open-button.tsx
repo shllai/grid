@@ -30,7 +30,7 @@ import { SETTINGS_PLACES } from "@/lib/settings-address";
  * split-button interaction:
  *
  *  - PRIMARY segment: re-runs the last-used target (localStorage
- *    `hexokit-open-last-used`) and leads with that target's glyph (260723-l317
+ *    `grid-open-last-used`) and leads with that target's glyph (260723-l317
  *    — `aria-hidden` decoration next to the kept "Open" text, so the segment
  *    shows WHICH app a primary click launches); with no stored — or no longer
  *    available — preference it opens the menu instead and carries no glyph.

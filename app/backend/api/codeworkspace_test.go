@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/codeworkspace"
-	"hexokit/internal/tmux"
+	"grid/internal/codeworkspace"
+	"grid/internal/tmux"
 )
 
 // stubCodeRootOption installs the shared handler tmux read seam (the
@@ -195,7 +195,7 @@ func TestCodeWorkspaceEnsureFailure(t *testing.T) {
 	// A file (not a dir) at the hexokit state path makes the server-dir
 	// MkdirAll fail, surfacing the Ensure error text as a 500.
 	state := t.TempDir()
-	if err := os.WriteFile(filepath.Join(state, "hexokit"), []byte("x"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "grid"), []byte("x"), 0600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	t.Setenv("XDG_STATE_HOME", state)

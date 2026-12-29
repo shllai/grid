@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/announce"
+	"grid/internal/announce"
 )
 
 func announcementTestServer(t *testing.T, version string, entries []announce.Entry) *Server {

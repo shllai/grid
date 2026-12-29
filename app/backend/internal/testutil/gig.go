@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigfacts/gigfactstest"
+	"grid/internal/gigfacts/gigfactstest"
 )
 
 // GigWho describes the `result` of a canned `gig who --json` envelope.
@@ -1284,10 +1284,10 @@ func fixtureEvents(g GigStub, install, dryRun, relay bool) string {
 		}
 		actions = append(actions, row)
 	}
-	res := map[string]any{"by": "hexokit", "dry_run": dryRun, "clis": actions}
+	res := map[string]any{"by": "grid", "dry_run": dryRun, "clis": actions}
 	if install && relay {
 		res["by"] = "gig"
-		res["adopted"] = []string{"hexokit"}
+		res["adopted"] = []string{"grid"}
 	}
 	return GigResult(res)
 }
@@ -1571,9 +1571,9 @@ func fixtureHooksSubscribe(g GigStub) string {
 		return g.HooksSubscribe
 	}
 	return GigResult(map[string]any{
-		"by":              "hexokit",
-		"path":            "~/.config/gig/subscribers.d/hexokit.yaml",
-		"argv":            []string{"/usr/bin/xk", "agent", "hook", "--gig-event"},
+		"by":              "grid",
+		"path":            "~/.config/gig/subscribers.d/grid.yaml",
+		"argv":            []string{"/usr/bin/grid", "agent", "hook", "--gig-event"},
 		"moments":         []string{},
 		"clis":            []string{},
 		"hooks_installed": true,
@@ -1585,8 +1585,8 @@ func fixtureHooksUnsubscribe(g GigStub) string {
 		return g.HooksUnsubscribe
 	}
 	return GigResult(map[string]any{
-		"by":      "hexokit",
-		"path":    "~/.config/gig/subscribers.d/hexokit.yaml",
+		"by":      "grid",
+		"path":    "~/.config/gig/subscribers.d/grid.yaml",
 		"removed": true,
 	})
 }

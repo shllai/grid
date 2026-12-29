@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/testutil"
+	"grid/internal/gigsettings"
+	"grid/internal/testutil"
 )
 
 func TestParseFixtureDecodesEventsPayload(t *testing.T) {
@@ -82,7 +82,7 @@ func TestEventsInstallArgv(t *testing.T) {
 		t.Fatalf("EventsInstall: %v", err)
 	}
 	want := []string{
-		"events", "install", "--by", "hexokit", "--json", "--dry-run", "--",
+		"events", "install", "--by", "grid", "--json", "--dry-run", "--",
 		"/usr/bin/rk", "agent", "hook", "--agent", "{cli}",
 		"--chat-field={chat_field}", "--mid-turn-sources={mid_turn_sources}",
 		"--idle-field={idle_field}", "--hook-format=" + HookFormat, "{moment}",
@@ -105,7 +105,7 @@ func TestEventsRemoveArgv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EventsRemove: %v", err)
 	}
-	want := []string{"events", "rm", "--by", "hexokit", "--json", "--dry-run"}
+	want := []string{"events", "rm", "--by", "grid", "--json", "--dry-run"}
 	calls := testutil.ReadGigCalls(t, log)
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0].Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", calls[0].Argv, want)
@@ -117,7 +117,7 @@ func TestEventsRemoveArgv(t *testing.T) {
 
 func TestEventsInstallParsesFailedRowOnExitOne(t *testing.T) {
 	stub := testutil.GigStub{
-		EventsInstall:     testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{{"cli": "claude", "action": "failed", "error": "unreadable"}}}),
+		EventsInstall:     testutil.GigResult(map[string]any{"by": "grid", "clis": []map[string]any{{"cli": "claude", "action": "failed", "error": "unreadable"}}}),
 		EventsInstallExit: 1,
 	}
 	testutil.GigOnPath(t, stub)
@@ -147,7 +147,7 @@ func TestEventsStatusParsesExitOneRows(t *testing.T) {
 	stale := false
 	stub := testutil.GigStub{
 		EventsStatus: testutil.GigResult([]map[string]any{{
-			"cli": "claude", "tool": "hexokit", "path": "/home/u/.claude/settings.json",
+			"cli": "claude", "tool": "grid", "path": "/home/u/.claude/settings.json",
 			"present": true, "current": false, "runnable": &stale, "detail": "entries differ",
 		}}),
 		EventsStatusExit: 1,
@@ -173,7 +173,7 @@ func TestEventsInstallMissingGig(t *testing.T) {
 func TestEventsInstallSurfacesRecordError(t *testing.T) {
 	stub := testutil.GigStub{
 		EventsInstall: testutil.GigResult(map[string]any{
-			"by": "hexokit", "record": "/home/u/.config/gig/events.d/hexokit.yaml",
+			"by": "grid", "record": "/home/u/.config/gig/events.d/grid.yaml",
 			"record_error": "events.d is read-only",
 			"clis":         []map[string]any{{"cli": "claude", "path": "/x", "action": "written"}},
 		}),
@@ -206,7 +206,7 @@ func TestEventsInstallPassesExplicitCLIList(t *testing.T) {
 		t.Fatalf("EventsInstall: %v", err)
 	}
 	want := []string{
-		"events", "install", "--by", "hexokit", "--cli", "codex", "--cli", "kimi", "--json", "--",
+		"events", "install", "--by", "grid", "--cli", "codex", "--cli", "kimi", "--json", "--",
 		"/usr/bin/rk", "agent", "hook", "--agent", "{cli}",
 		"--chat-field={chat_field}", "--mid-turn-sources={mid_turn_sources}",
 		"--idle-field={idle_field}", "--hook-format=" + HookFormat, "{moment}",
@@ -227,7 +227,7 @@ func TestHooksStatusDecodesV07ObjectAndLegacyArray(t *testing.T) {
 					"present": true, "current": false, "runnable": &runnable, "detail": "stale",
 				}},
 				"subscribers": []map[string]any{{
-					"tool": "hexokit", "argv": []string{"/usr/bin/xk", "agent", "hook", "--gig-event"},
+					"tool": "grid", "argv": []string{"/usr/bin/xk", "agent", "hook", "--gig-event"},
 					"moments": []string{}, "clis": []string{}, "runnable": true, "detail": "",
 				}},
 			}),
@@ -257,7 +257,7 @@ func TestHooksStatusDecodesV07ObjectAndLegacyArray(t *testing.T) {
 	t.Run("v0.6 array fallback", func(t *testing.T) {
 		stub := testutil.GigStub{
 			EventsStatus: testutil.GigResult([]map[string]any{{
-				"cli": "claude", "tool": "hexokit", "path": "/home/u/.claude/settings.json",
+				"cli": "claude", "tool": "grid", "path": "/home/u/.claude/settings.json",
 				"present": true, "current": true, "runnable": true, "detail": "",
 			}}),
 		}
@@ -266,7 +266,7 @@ func TestHooksStatusDecodesV07ObjectAndLegacyArray(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HooksStatus legacy array: %v", err)
 		}
-		if len(res.CLIs) != 1 || res.CLIs[0].Tool != "hexokit" || len(res.Subscribers) != 0 {
+		if len(res.CLIs) != 1 || res.CLIs[0].Tool != "grid" || len(res.Subscribers) != 0 {
 			t.Fatalf("res = %+v", res)
 		}
 	})
@@ -299,7 +299,7 @@ func TestHooksInstallRelayArgvAndAdopted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HooksInstallRelay: %v", err)
 	}
-	want := []string{"hooks", "install", "--adopt", "hexokit", "--cli", "claude", "--json", "--dry-run"}
+	want := []string{"hooks", "install", "--adopt", "grid", "--cli", "claude", "--json", "--dry-run"}
 	calls := testutil.ReadGigCalls(t, log)
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0].Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", calls[0].Argv, want)
@@ -311,11 +311,11 @@ func TestHooksInstallRelayArgvAndAdopted(t *testing.T) {
 
 func TestHooksSubscribeAndUnsubscribe(t *testing.T) {
 	_, log := testutil.GigOnPath(t, testutil.GigStub{})
-	sub, err := HooksSubscribe(context.Background(), ToolName, RelayHookArgv("/usr/bin/xk"))
+	sub, err := HooksSubscribe(context.Background(), ToolName, RelayHookArgv("/usr/bin/grid"))
 	if err != nil {
 		t.Fatalf("HooksSubscribe: %v", err)
 	}
-	if sub.By != ToolName || !sub.HooksInstalled || !reflect.DeepEqual(sub.Argv, RelayHookArgv("/usr/bin/xk")) {
+	if sub.By != ToolName || !sub.HooksInstalled || !reflect.DeepEqual(sub.Argv, RelayHookArgv("/usr/bin/grid")) {
 		t.Fatalf("sub = %+v", sub)
 	}
 	unsub, err := HooksUnsubscribe(context.Background(), ToolName)
@@ -326,8 +326,8 @@ func TestHooksSubscribeAndUnsubscribe(t *testing.T) {
 		t.Fatalf("unsub = %+v", unsub)
 	}
 	calls := testutil.ReadGigCalls(t, log)
-	wantSub := []string{"hooks", "subscribe", "--by", "hexokit", "--json", "--", "/usr/bin/xk", "agent", "hook", "--gig-event"}
-	wantUnsub := []string{"hooks", "unsubscribe", "--by", "hexokit", "--json"}
+	wantSub := []string{"hooks", "subscribe", "--by", "grid", "--json", "--", "/usr/bin/grid", "agent", "hook", "--gig-event"}
+	wantUnsub := []string{"hooks", "unsubscribe", "--by", "grid", "--json"}
 	if len(calls) != 2 || !reflect.DeepEqual(calls[0].Argv, wantSub) || !reflect.DeepEqual(calls[1].Argv, wantUnsub) {
 		t.Fatalf("calls = %+v", calls)
 	}
@@ -335,7 +335,7 @@ func TestHooksSubscribeAndUnsubscribe(t *testing.T) {
 
 func TestHooksUnsubscribeNotSubscribedIsRefusedError(t *testing.T) {
 	testutil.GigOnPath(t, testutil.GigStub{
-		HooksUnsubscribe:     testutil.GigRefusal("operational", `subscriber "hexokit" is not subscribed`),
+		HooksUnsubscribe:     testutil.GigRefusal("operational", `subscriber "grid" is not subscribed`),
 		HooksUnsubscribeExit: 1,
 	})
 	_, err := HooksUnsubscribe(context.Background(), ToolName)

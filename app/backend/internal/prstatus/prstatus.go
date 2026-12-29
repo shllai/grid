@@ -35,7 +35,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/ghprobe"
+	"grid/internal/ghprobe"
 )
 
 // ghTimeout bounds the single batched gh call so a hung gh can never block the

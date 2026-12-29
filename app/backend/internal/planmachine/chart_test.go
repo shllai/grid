@@ -5,9 +5,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"hexokit/internal/linear"
-	"hexokit/internal/riff"
-	"hexokit/internal/shellq"
+	"grid/internal/linear"
+	"grid/internal/riff"
+	"grid/internal/shellq"
 )
 
 func TestBuildChartPacketContent(t *testing.T) {

@@ -1,20 +1,20 @@
 /**
- * Demo: Channel-aware HexoKit Grid logo mark (C3 Stock-Floor Bright 18-polygon
- * 2×2 chess cube), monochrome `GRID` brand crumb pill badge, `HexoKit Grid`
+ * Demo: Channel-aware Grid logo mark (C3 Stock-Floor Bright 18-polygon
+ * 2×2 chess cube), monochrome `GRID` brand crumb pill badge, `Grid`
  * browser title, and Grid SVG asset on desktop (`1280×800`) and mobile
  * (`375×812`) viewports (`just demo grid-brand-assets`).
  *
  * Shared setup:
  * - Intercepts `GET /api/health` to stamp `channel: "grid"` onto the live rig
  *   response so both Before (base `grid` branch without channel-aware UI) and
- *   After (C3 Grid logo + `GRID` badge + `HexoKit Grid` title) run through the
+ *   After (C3 Grid logo + `GRID` badge + `Grid` title) run through the
  *   same scenario on the isolated rig.
  */
 import { beat, expect, test } from "./_demo";
 
 /**
- * Proves: On `channel=grid`, HexoKit renders the distinct 18-polygon C3 Grid
- * logo mark, monochrome `GRID` brand crumb badge, and `HexoKit Grid` dashboard
+ * Proves: On `channel=grid`, Grid renders the distinct 18-polygon C3 Grid
+ * logo mark, monochrome `GRID` brand crumb badge, and `Grid` dashboard
  * title on desktop and mobile while preserving hover orbit sweep and clean
  * Grid SVG asset serving.
  *
@@ -22,15 +22,15 @@ import { beat, expect, test } from "./_demo";
  * 1. Route-intercept `GET /api/health` to inject `channel: "grid"` into the
  *    live rig health payload.
  * 2. Load `/` (Host Overview) and dwell to display the top-bar brand mark and
- *    document title (`HexoKit` on Before vs `HexoKit Grid` + C3 mark + `GRID`
+ *    document title (`Grid` on Before vs `Grid` + C3 mark + `GRID`
  *    badge on After).
- * 3. On desktop, hover the `HexoKit home` brand link to trigger the ring orbit
+ * 3. On desktop, hover the `Grid home` brand link to trigger the ring orbit
  *    sweep on the Grid logo; on mobile, navigate to a server view and open the
  *    mobile sidebar drawer to display the `SidebarBrand` Grid logo and badge.
- * 4. On After, verify the 18-polygon C3 mark, `GRID` badge, `HexoKit Grid`
+ * 4. On After, verify the 18-polygon C3 mark, `GRID` badge, `Grid`
  *    title, and `/icon-grid.svg` asset availability.
  */
-test("channel-aware HexoKit Grid logo, brand badge, and title on desktop and mobile", async ({
+test("channel-aware Grid logo, brand badge, and title on desktop and mobile", async ({
   page,
   request,
 }, testInfo) => {
@@ -52,13 +52,13 @@ test("channel-aware HexoKit Grid logo, brand badge, and title on desktop and mob
   await beat(page, 1_000);
 
   if (isBefore) {
-    await expect(page).toHaveTitle(/^HexoKit( — |$)/);
+    await expect(page).toHaveTitle(/^Grid( — |$)/);
   } else {
-    await expect(page).toHaveTitle(/^HexoKit Grid( — |$)/);
+    await expect(page).toHaveTitle(/^Grid( — |$)/);
   }
 
   if (!isMobile) {
-    const brand = page.getByLabel("HexoKit home");
+    const brand = page.getByLabel("Grid home");
     await expect(brand).toBeVisible();
 
     if (isBefore) {

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 func (s *Server) handleDirectories(w http.ResponseWriter, r *http.Request) {

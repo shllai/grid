@@ -1,7 +1,7 @@
 /**
  * Demo: recover from a dead saved host without opening a terminal or the SPA.
  * A loopback port is closed before launch so the shell takes its real failed-
- * load path. RK_HOST/RK_PORT point the local daemon lookup at that same dead
+ * load path. GRID_HOST/GRID_PORT point the local daemon lookup at that same dead
  * origin, making this a stopped-local recovery with the autostart checkbox.
  * The after pass shows Start at boot, healthy/unreachable alternates, folded
  * add forms, inline edit, and confirmed removal. The base-compatible branch
@@ -10,7 +10,7 @@
  * Shared setup: beforeEach reserves a closed port, seeds that host plus a
  * healthy alternate, and opens a second recording window on the real rig so
  * the display recorder has its usual healthy starting page;
- * afterEach restores RK_HOST/RK_PORT; the shell and fixture cleanup stay in
+ * afterEach restores GRID_HOST/GRID_PORT; the shell and fixture cleanup stay in
  * `_demo.ts`, which also owns display recording and pacing. This spec is
  * authored for the Linux/Xvfb `just demo`
  * lane and does not attempt macOS recording.
@@ -37,10 +37,10 @@ test.beforeEach(async ({ configHome }) => {
   });
   await new Promise<void>((resolve) => server.close(() => resolve()));
   deadOrigin = `http://127.0.0.1:${port}`;
-  previousRkHost = process.env.RK_HOST;
-  previousRkPort = process.env.RK_PORT;
-  process.env.RK_HOST = "127.0.0.1";
-  process.env.RK_PORT = String(port);
+  previousRkHost = process.env.GRID_HOST;
+  previousRkPort = process.env.GRID_PORT;
+  process.env.GRID_HOST = "127.0.0.1";
+  process.env.GRID_PORT = String(port);
   const dir = userDataDir(configHome);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "hosts.json"), JSON.stringify({
@@ -62,10 +62,10 @@ test.beforeEach(async ({ configHome }) => {
 });
 
 test.afterEach(() => {
-  if (previousRkHost === undefined) delete process.env.RK_HOST;
-  else process.env.RK_HOST = previousRkHost;
-  if (previousRkPort === undefined) delete process.env.RK_PORT;
-  else process.env.RK_PORT = previousRkPort;
+  if (previousRkHost === undefined) delete process.env.GRID_HOST;
+  else process.env.GRID_HOST = previousRkHost;
+  if (previousRkPort === undefined) delete process.env.GRID_PORT;
+  else process.env.GRID_PORT = previousRkPort;
 });
 
 test.describe("dead-host recovery demo", () => {

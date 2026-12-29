@@ -152,7 +152,7 @@ describe("Nameplate", () => {
   });
 
   it("shows quick host-switcher squares in HostDetails when showQuickHostSwitcher is true in multi-host shell", async () => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -188,7 +188,7 @@ describe("Nameplate", () => {
       const switcher = await screen.findByTestId("host-details-quick-switcher");
       expect(within(switcher).getAllByTestId("shell-host-square")).toHaveLength(2);
     } finally {
-      delete window.runkitShell;
+      delete window.gridShell;
     }
   });
 });

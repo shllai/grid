@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/autopilot"
-	"hexokit/internal/linear"
-	"hexokit/internal/operator"
-	"hexokit/internal/textclip"
-	"hexokit/internal/tmux"
+	"grid/internal/autopilot"
+	"grid/internal/linear"
+	"grid/internal/operator"
+	"grid/internal/textclip"
+	"grid/internal/tmux"
 )
 
 // LinearClient is the minimal Linear API surface required by Tick.

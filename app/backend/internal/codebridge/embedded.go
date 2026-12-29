@@ -3,7 +3,7 @@ package codebridge
 import (
 	"strings"
 
-	"hexokit/build"
+	"grid/build"
 )
 
 // Embedded returns the packaged rk-code-bridge VSIX and its VERSION sidecar
@@ -11,7 +11,7 @@ import (
 // dev build without the extension step has only .gitkeep in the embed dir,
 // and callers skip the install with a note — ok=false, never a failure.
 func Embedded() (vsix []byte, version string, ok bool) {
-	data, err := build.CodeBridge.ReadFile("codebridge/rk-code-bridge.vsix")
+	data, err := build.CodeBridge.ReadFile("codebridge/grid-code-bridge.vsix")
 	if err != nil {
 		return nil, "", false
 	}

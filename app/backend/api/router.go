@@ -19,34 +19,34 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
-	"hexokit/internal/announce"
-	"hexokit/internal/config"
-	"hexokit/internal/cron"
-	"hexokit/internal/daemon"
-	"hexokit/internal/daemon/autostart"
-	"hexokit/internal/fabsysconfig"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/gridstore"
-	"hexokit/internal/gui"
-	"hexokit/internal/hexomux"
-	"hexokit/internal/hop"
-	"hexokit/internal/hosts"
-	"hexokit/internal/mcp"
-	"hexokit/internal/metrics"
-	"hexokit/internal/openaimcp"
-	"hexokit/internal/operatorloop"
-	"hexokit/internal/ports"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/riff"
-	"hexokit/internal/sessions"
-	"hexokit/internal/settings"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tailnet"
-	"hexokit/internal/tmux"
-	"hexokit/internal/updatecheck"
-	"hexokit/internal/validate"
-	"hexokit/internal/wt"
+	"grid/internal/announce"
+	"grid/internal/config"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/daemon/autostart"
+	"grid/internal/fabsysconfig"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/gridstore"
+	"grid/internal/gui"
+	"grid/internal/gmux"
+	"grid/internal/hop"
+	"grid/internal/hosts"
+	"grid/internal/mcp"
+	"grid/internal/metrics"
+	"grid/internal/openaimcp"
+	"grid/internal/operatorloop"
+	"grid/internal/ports"
+	"grid/internal/prstatus"
+	"grid/internal/riff"
+	"grid/internal/sessions"
+	"grid/internal/settings"
+	"grid/internal/snapshot"
+	"grid/internal/tailnet"
+	"grid/internal/tmux"
+	"grid/internal/updatecheck"
+	"grid/internal/validate"
+	"grid/internal/wt"
 )
 
 const (
@@ -268,13 +268,13 @@ type Server struct {
 	// config. Empty on lookup failure = the frontend omits the `user@` prefix.
 	sshUser string
 	// codeServerPort is the RESOLVED code-server port (preset
-	// RK_CODE_SERVER_PORT, else the RK_PORT+2 convention). Seeded from
+	// GRID_CODE_SERVER_PORT, else the GRID_PORT+2 convention). Seeded from
 	// config.Load() at startup; handed to the SSE hub, which probes it and
 	// broadcasts the host-level {"reachable"} signal. Never leaves the server
 	// — the frontend embeds via the stable /code/ route.
 	codeServerPort int
 	// listenPort is the RESOLVED daemon listen port (code default <
-	// config.yaml `port` < RK_PORT), seeded from the same startup
+	// config.yaml `port` < GRID_PORT), seeded from the same startup
 	// config.Load() as codeServerPort. handleHealth advertises it as the
 	// `tunnel` capability signal. Startup-fixed on purpose: the listener is
 	// bound at startup, so a mid-run config.yaml edit must not move the
@@ -466,11 +466,11 @@ type Server struct {
 	peerResolverOnce sync.Once
 	peerResolver     *peerResolver
 
-	// HexoMux Grid relay dependencies (/ws/grid/terminals).
-	hexomuxResolver    hexomux.SocketResolver
-	hexomuxViewersOnce sync.Once
-	hexomuxViewers     *HexomuxViewerRegistry
-	hexomuxSchedCfg    HexomuxSchedConfig
+	// Gmux Grid relay dependencies (/ws/grid/terminals).
+	gmuxResolver    gmux.SocketResolver
+	gmuxViewersOnce sync.Once
+	gmuxViewers     *GmuxViewerRegistry
+	gmuxSchedCfg    GmuxSchedConfig
 
 	// Grid plain-file workspace/tab/layout store (/api/grid/*).
 	gridServiceMu       sync.Mutex
@@ -1182,29 +1182,29 @@ func (s *Server) SetTailnet(tc tailnetController) {
 	s.tailnet = tc
 }
 
-// SetHexomuxResolver sets the SocketResolver used by /ws/grid/terminals.
-func (s *Server) SetHexomuxResolver(r hexomux.SocketResolver) {
-	s.hexomuxResolver = r
+// SetGmuxResolver sets the SocketResolver used by /ws/grid/terminals.
+func (s *Server) SetGmuxResolver(r gmux.SocketResolver) {
+	s.gmuxResolver = r
 }
 
-func (s *Server) getHexomuxResolver() hexomux.SocketResolver {
-	if s.hexomuxResolver != nil {
-		return s.hexomuxResolver
+func (s *Server) getGmuxResolver() gmux.SocketResolver {
+	if s.gmuxResolver != nil {
+		return s.gmuxResolver
 	}
-	return hexomux.StateDirResolver{}
+	return gmux.StateDirResolver{}
 }
 
-// HexomuxViewers returns the Server's ephemeral HexomuxViewerRegistry.
-func (s *Server) HexomuxViewers() *HexomuxViewerRegistry {
-	s.hexomuxViewersOnce.Do(func() {
-		s.hexomuxViewers = NewHexomuxViewerRegistry()
+// GmuxViewers returns the Server's ephemeral GmuxViewerRegistry.
+func (s *Server) GmuxViewers() *GmuxViewerRegistry {
+	s.gmuxViewersOnce.Do(func() {
+		s.gmuxViewers = NewGmuxViewerRegistry()
 	})
-	return s.hexomuxViewers
+	return s.gmuxViewers
 }
 
-// SetHexomuxSchedConfig overrides /ws/grid/terminals queue bounds (used in tests).
-func (s *Server) SetHexomuxSchedConfig(cfg HexomuxSchedConfig) {
-	s.hexomuxSchedCfg = cfg
+// SetGmuxSchedConfig overrides /ws/grid/terminals queue bounds (used in tests).
+func (s *Server) SetGmuxSchedConfig(cfg GmuxSchedConfig) {
+	s.gmuxSchedCfg = cfg
 }
 
 // NotifyHostsChanged broadcasts a host-global `event: hosts` frame with a
@@ -1545,7 +1545,7 @@ func (s *Server) buildRouter() chi.Router {
 	r.Get("/ws/terminals", s.handleTerminalsWS)
 
 	// Grid terminals socket — authenticated multiplexed HMXP v1 relay to
-	// hexomuxd Unix domain sockets (see api/hexomux_ws.go).
+	// gmuxd Unix domain sockets (see api/gmux_ws.go).
 	r.Get("/ws/grid/terminals", s.handleGridTerminalsWS)
 
 	// Grid plain-file workspace/tab/layout store API (uniform GET/POST per Constitution §IX).

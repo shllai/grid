@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/buildid"
 )
 
 const (
@@ -121,9 +120,9 @@ func newSystemdTestBackend(t *testing.T, f *systemdFakeRun) (*systemd, string) {
 	return s, filepath.Join(dir, "systemd", "user", systemdUnitName)
 }
 
-const systemdGoldenUnit = `# Managed by rk daemon autostart — rewritten by ` + "`xk daemon autostart on`" + `, removed by ` + "`off`" + `. Do not edit.
+const systemdGoldenUnit = `# Managed by rk daemon autostart — rewritten by ` + "`grid daemon autostart on`" + `, removed by ` + "`off`" + `. Do not edit.
 [Unit]
-Description=HexoKit daemon (started once at boot/login, not supervised)
+Description=Grid daemon (started once at boot/login, not supervised)
 
 [Service]
 Type=oneshot
@@ -817,7 +816,7 @@ func TestSystemdStatus(t *testing.T) {
 			if got := st.Summary(); got != c.wantSummary {
 				t.Errorf("summary = %q, want %q", got, c.wantSummary)
 			}
-			if c.linger == "no" && !systemdHasHint(st.Hints, "re-run `xk daemon autostart on`") {
+			if c.linger == "no" && !systemdHasHint(st.Hints, "re-run `grid daemon autostart on`") {
 				t.Errorf("hints = %v, want re-run remediation", st.Hints)
 			}
 			if got := f.mutating(); c.install == false && len(got) != 0 {
@@ -843,39 +842,6 @@ func TestSystemdStatusStale(t *testing.T) {
 	}
 	if !systemdHasHint(st.Hints, "~/.bashrc") {
 		t.Errorf("profile hint does not follow the new shell: %v", st.Hints)
-	}
-}
-
-func TestSystemdGridChannelUnitAndDescription(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	f := newSystemdFakeRun()
-	const gridUnit = "hexokit-grid.daemon.service"
-	f.out["systemctl --user is-enabled "+gridUnit] = "not-found\n"
-	f.fail["systemctl --user is-enabled "+gridUnit] = true
-	s, _ := newSystemdTestBackend(t, f)
-	s.rkPath = func() (string, error) { return "/usr/local/bin/xk-grid", nil }
-
-	res, err := s.On(context.Background(), OnOptions{})
-	if err != nil {
-		t.Fatalf("grid On: %v", err)
-	}
-	if res.Name != gridUnit || !strings.HasSuffix(res.Path, filepath.Join("systemd", "user", gridUnit)) {
-		t.Fatalf("grid Result = %+v, want unit %s", res, gridUnit)
-	}
-	data, err := os.ReadFile(res.Path)
-	if err != nil {
-		t.Fatalf("read unit: %v", err)
-	}
-	text := string(data)
-	for _, want := range []string{
-		"Description=HexoKit Grid daemon (started once at boot/login, not supervised)",
-		"xk-grid daemon autostart on",
-		"/usr/local/bin/xk-grid",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("unit missing %q:\n%s", want, text)
-		}
 	}
 }
 

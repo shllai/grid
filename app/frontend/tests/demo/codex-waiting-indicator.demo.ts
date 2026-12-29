@@ -1,6 +1,6 @@
 /**
  * Codex 0.164.0 event replay recorded on the just demo throwaway rig. The real
- * rk binary/installer/backend/UI come from RK_E2E_APP_ROOT for Before and the
+ * rk binary/installer/backend/UI come from GRID_E2E_APP_ROOT for Before and the
  * working tree for After. HookReplay owns a temporary home and harmless pane;
  * teardown removes both. A private control socket replays runtime status;
  * external live-Codex approval verification is recorded separately.

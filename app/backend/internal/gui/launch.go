@@ -87,7 +87,7 @@ func LaunchHint(role AppRole, lookPath func(string) (string, error)) string {
 }
 
 // LaunchEnv composes the launched app's environment: base with DISPLAY and
-// RK_GUI_SOCKET set — existing entries are replaced, never duplicated (the rk
+// GRID_GUI_SOCKET set — existing entries are replaced, never duplicated (the rk
 // display is the point of the launch).
 func LaunchEnv(base []string, display, socket string) []string {
 	env := make([]string, 0, len(base)+2)
@@ -99,9 +99,9 @@ func LaunchEnv(base []string, display, socket string) []string {
 				env = append(env, "DISPLAY="+display)
 				seenDisplay = true
 			}
-		case strings.HasPrefix(kv, "RK_GUI_SOCKET="):
+		case strings.HasPrefix(kv, "GRID_GUI_SOCKET="):
 			if !seenSocket {
-				env = append(env, "RK_GUI_SOCKET="+socket)
+				env = append(env, "GRID_GUI_SOCKET="+socket)
 				seenSocket = true
 			}
 		default:
@@ -112,7 +112,7 @@ func LaunchEnv(base []string, display, socket string) []string {
 		env = append(env, "DISPLAY="+display)
 	}
 	if !seenSocket {
-		env = append(env, "RK_GUI_SOCKET="+socket)
+		env = append(env, "GRID_GUI_SOCKET="+socket)
 	}
 	return env
 }

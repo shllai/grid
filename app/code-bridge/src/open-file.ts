@@ -11,11 +11,11 @@ export interface ClampedPosition {
 
 export function parseOpenFileArg(raw: unknown): OpenFileArg {
   if (typeof raw !== 'object' || raw === null || !('path' in raw)) {
-    throw new Error('rk.openFile requires an object argument with a non-empty path');
+    throw new Error('grid.openFile requires an object argument with a non-empty path');
   }
   const candidate = raw as { path?: unknown; line?: unknown; col?: unknown };
   if (typeof candidate.path !== 'string' || candidate.path.length === 0) {
-    throw new Error('rk.openFile requires a non-empty path string');
+    throw new Error('grid.openFile requires a non-empty path string');
   }
   const line =
     typeof candidate.line === 'number' && Number.isFinite(candidate.line) && candidate.line >= 1

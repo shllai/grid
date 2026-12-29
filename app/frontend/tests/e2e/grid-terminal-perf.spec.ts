@@ -5,15 +5,15 @@
  * `requestAnimationFrame` p99, active rendering backend, `webglContextCount`,
  * and focused typing-to-canvas-paint latency (20 single-keystroke probes into
  * `cat` while all `V-1` neighbor visible splits stream ANSI output at 10 Hz)
- * on the live `/workspace` route backed by real `hexomuxd`.
+ * on the live `/workspace` route backed by real `gmuxd`.
  *
  * Excluded from default `just test-e2e` via `@perf`; run on demand with:
- *   RK_E2E_PERF=1 just test-e2e grid-terminal-perf
+ *   GRID_E2E_PERF=1 just test-e2e grid-terminal-perf
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` clear all Grid workspaces via
  *   `/api/grid/host` and `/api/grid/workspaces/{id}/delete` (`force: true`)
- *   so no `hexomuxd` daemons outlive the benchmark.
+ *   so no `gmuxd` daemons outlive the benchmark.
  * - Uses Chromium desktop viewport `1440×900` with `reducedMotion: "no-preference"`.
  */
 import { expect, test, type APIRequestContext, type CDPSession, type Page } from "@playwright/test";

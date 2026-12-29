@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/hop"
-	"hexokit/internal/operator"
+	"grid/internal/hop"
+	"grid/internal/operator"
 )
 
 type stubPlanHop struct {
@@ -211,11 +211,11 @@ func TestPlanArtifactsSourceWorktreeResolution(t *testing.T) {
 	rig.srv.plans.operatorAttempts = func() ([]operator.Attempt, error) { return nil, nil }
 
 	parent := t.TempDir()
-	root := filepath.Join(parent, "hexomux")
+	root := filepath.Join(parent, "gmux")
 	initTestGitRepo(t, root)
 	rig.srv.plans.operatorRoot = func(context.Context, string) (string, error) { return root, nil }
 
-	wtDir := filepath.Join(parent, "hexomux.worktrees", "plan-shl-82")
+	wtDir := filepath.Join(parent, "gmux.worktrees", "plan-shl-82")
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		t.Fatal(err)
 	}

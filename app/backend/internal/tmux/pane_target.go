@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // pane_target.go — the pane-level primitives the `rk mux` pane-scoped verbs

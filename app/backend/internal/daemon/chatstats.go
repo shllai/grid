@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/tmux"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/tmux"
 )
 
 const (

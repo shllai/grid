@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func TestExecMechanicalOnlySkipsLauncherAndRecordsOutcome(t *testing.T) {

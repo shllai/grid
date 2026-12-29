@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/fsatomic"
+	"grid/internal/validate"
 )
 
 const (

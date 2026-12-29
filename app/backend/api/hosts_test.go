@@ -17,9 +17,9 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/hosts"
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
+	"grid/internal/hosts"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 func newTestHostsServer(t *testing.T) (http.Handler, *Server, string) {

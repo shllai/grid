@@ -28,7 +28,7 @@ export function announcementFrameKey(
   if (!frame || event.source !== frame) return null;
   const data: unknown = event.data;
   if (!data || typeof data !== "object" || Object.keys(data).length !== 3 ||
-    !("source" in data) || data.source !== "hexokit-whats-new" ||
+    !("source" in data) || data.source !== "grid-whats-new" ||
     !("type" in data) || data.type !== "key" || !("key" in data)) return null;
   return data.key === "Escape" || data.key === "ArrowLeft" || data.key === "ArrowRight" ? data.key : null;
 }

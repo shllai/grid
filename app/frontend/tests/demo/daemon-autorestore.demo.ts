@@ -38,7 +38,7 @@ async function stubAutostart(
         summary,
         status: {
           platform,
-          name: platform === "linux" ? "hexokit-daemon.service" : "ai.shll.hexokit.daemon",
+          name: platform === "linux" ? "grid-daemon.service" : "ai.shll.hexokit.daemon",
           registered: enabled,
           enabled,
           starts_at: enabled ? (platform === "linux" ? "boot" : "login") : "",

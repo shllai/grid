@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/hosts"
-	"hexokit/internal/settings"
+	"grid/internal/hosts"
+	"grid/internal/settings"
 )
 
 const (

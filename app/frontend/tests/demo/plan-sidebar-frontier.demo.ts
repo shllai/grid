@@ -44,7 +44,7 @@ test("plan sidebar collapse fix, Option A frontier strip, and header cleanup", a
   const mobile = testInfo.project.name.includes("mobile");
   if (!mobile) {
     await page.addInitScript(() => {
-      window.localStorage.setItem("hexokit-sidebar-open", "true");
+      window.localStorage.setItem("grid-sidebar-open", "true");
     });
   }
   await mockPlanDag(page, {

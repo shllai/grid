@@ -6,17 +6,17 @@ import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 
 describe("useBrowserTitle", () => {
   beforeEach(() => {
-    document.title = "HexoKit";
+    document.title = "Grid";
   });
 
   it("sets dashboard title with hostname", () => {
     renderHook(() => useBrowserTitle(undefined, undefined, "arbaaz-dev-01"));
-    expect(document.title).toBe("HexoKit \u2014 arbaaz-dev-01");
+    expect(document.title).toBe("Grid \u2014 arbaaz-dev-01");
   });
 
   it("sets dashboard title without hostname", () => {
     renderHook(() => useBrowserTitle(undefined, undefined, ""));
-    expect(document.title).toBe("HexoKit");
+    expect(document.title).toBe("Grid");
   });
 
   it("sets terminal title with hostname", () => {
@@ -34,20 +34,19 @@ describe("useBrowserTitle", () => {
       ({ session, window, hostname }) => useBrowserTitle(session, window, hostname),
       { initialProps: { session: undefined as string | undefined, window: undefined as string | undefined, hostname: "arbaaz-dev-01" } },
     );
-    expect(document.title).toBe("HexoKit \u2014 arbaaz-dev-01");
+    expect(document.title).toBe("Grid \u2014 arbaaz-dev-01");
 
     rerender({ session: "agent-work", window: "2", hostname: "arbaaz-dev-01" });
     expect(document.title).toBe("agent-work/2 \u2014 arbaaz-dev-01");
   });
 
-  it("uses 'HexoKit Grid' for dashboard titles on channel=grid", () => {
+  it("respects override title for popouts", () => {
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(InstanceNameValueProvider, {
         value: {
           hostname: "arbaaz-dev-01",
           instanceName: null,
           displayName: "arbaaz-dev-01",
-          channel: "grid",
           setInstanceName: () => {},
         },
         children,
@@ -57,10 +56,10 @@ describe("useBrowserTitle", () => {
       ({ hostname, override }) => useBrowserTitle(undefined, undefined, hostname, override),
       { wrapper, initialProps: { hostname: "arbaaz-dev-01", override: undefined as string | undefined } },
     );
-    expect(document.title).toBe("HexoKit Grid \u2014 arbaaz-dev-01");
+    expect(document.title).toBe("Grid \u2014 arbaaz-dev-01");
 
     rerender({ hostname: "", override: undefined });
-    expect(document.title).toBe("HexoKit Grid");
+    expect(document.title).toBe("Grid");
 
     rerender({ hostname: "arbaaz-dev-01", override: "Popout Tab" });
     expect(document.title).toBe("Popout Tab");

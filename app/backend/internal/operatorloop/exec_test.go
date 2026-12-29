@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
+	"grid/internal/cron"
+	"grid/internal/operator"
 )
 
 // execRig stores a launched-run record + brief and returns the run's paths.
@@ -304,7 +304,7 @@ func stubTMUX(t *testing.T, value string) {
 // TMUX and the run-log path, because internal/tmux stripped TMUX from the
 // wrapper's own environment.
 func TestExecLauncherEnvRestoresTMUX(t *testing.T) {
-	const script = `echo "TMUX=${TMUX-unset}"; echo "LOG=${RK_OPERATOR_RUN_LOG-unset}"; echo "outcome: ok"`
+	const script = `echo "TMUX=${TMUX-unset}"; echo "LOG=${GRID_OPERATOR_RUN_LOG-unset}"; echo "outcome: ok"`
 	t.Run("set", func(t *testing.T) {
 		r := newRig(t)
 		_, logPath := execRig(t, r, "pr-41")
@@ -503,8 +503,8 @@ func TestLastLoopOutcomePrefersHostLoopLog(t *testing.T) {
 func TestExecDaemonHostStripsTMUXAndSuppressesWarning(t *testing.T) {
 	r := newRig(t)
 	execRig(t, r, "pr-41")
-	stubTMUX(t, "/tmp/tmux-1000/rk-daemon,123,0")
-	t.Setenv("TMUX", "/tmp/tmux-1000/rk-daemon,123,0")
+	stubTMUX(t, "/tmp/tmux-1000/grid-daemon,123,0")
+	t.Setenv("TMUX", "/tmp/tmux-1000/grid-daemon,123,0")
 	t.Setenv("TMUX_PANE", "%9")
 
 	var stdout, stderr bytes.Buffer
@@ -523,11 +523,11 @@ func TestExecDaemonHostStripsTMUXAndSuppressesWarning(t *testing.T) {
 	}
 	out := stdout.String()
 	if !strings.Contains(out, "TMUX=unset\n") || !strings.Contains(out, "PANE=unset\n") {
-		t.Errorf("rk-daemon TMUX/TMUX_PANE leaked into launcher:\n%s", out)
+		t.Errorf("grid-daemon TMUX/TMUX_PANE leaked into launcher:\n%s", out)
 	}
 	head := firstLine(out)
-	if !strings.Contains(head, "host=rk-daemon") {
-		t.Errorf("header missing host=rk-daemon: %q", head)
+	if !strings.Contains(head, "host=grid-daemon") {
+		t.Errorf("header missing host=grid-daemon: %q", head)
 	}
 	if strings.Contains(head, "WARNING") {
 		t.Errorf("header emitted spurious socket-mismatch warning: %q", head)

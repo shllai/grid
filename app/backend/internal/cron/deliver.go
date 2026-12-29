@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/tmux"
+	"grid/internal/inject"
+	"grid/internal/tmux"
 )
 
 // deliver.go — the injection-engine Deliverer. Delivery goes through the

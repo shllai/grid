@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/buildid"
 )
 
 // launchdFakeResp is one canned command outcome.
@@ -60,11 +59,11 @@ func (f *launchdFake) mutations() []string {
 
 const (
 	launchdTestRK      = "/opt/homebrew/bin/hexokit"
-	launchdTestService = "gui/501/ai.shll.hexokit.daemon"
+	launchdTestService = "gui/501/ai.shll.grid.daemon"
 )
 
 // launchdNotLoaded is launchctl's answer for an unknown service.
-var launchdNotLoaded = launchdFakeResp{out: "Could not find service \"ai.shll.hexokit.daemon\" in domain for user gui: 501", code: 113}
+var launchdNotLoaded = launchdFakeResp{out: "Could not find service \"ai.shll.grid.daemon\" in domain for user gui: 501", code: 113}
 
 func newLaunchdTest(t *testing.T, f *launchdFake) (*launchd, string) {
 	t.Helper()
@@ -155,7 +154,7 @@ func TestLaunchdPlist_Shape(t *testing.T) {
 	}
 	got := launchdParsePlist(t, data)
 	want := map[string]any{
-		"Label":               "ai.shll.hexokit.daemon",
+		"Label":               "ai.shll.grid.daemon",
 		"ProgramArguments":    []string{"/bin/zsh", "-lc", `exec env -u 'XPC_SERVICE_NAME' -u 'XPC_FLAGS' -u 'OSLogRateLimit' '/opt/homebrew/bin/hexokit' daemon start --if-not-running`},
 		"RunAtLoad":           true,
 		"AbandonProcessGroup": true,
@@ -348,7 +347,7 @@ func TestLaunchdOn_RefusesForeignPlist(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := l.On(context.Background(), OnOptions{Now: true}); err == nil || !strings.Contains(err.Error(), "not written by rk daemon autostart") {
+	if _, err := l.On(context.Background(), OnOptions{Now: true}); err == nil || !strings.Contains(err.Error(), "not written by grid daemon autostart") {
 		t.Fatalf("On over a foreign plist: err = %v", err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != string(foreign) {
@@ -464,12 +463,12 @@ func TestLaunchdStatus(t *testing.T) {
 		{
 			name:   "not registered",
 			want:   Status{},
-			checks: []check{noExit, hint("xk daemon autostart on")},
+			checks: []check{noExit, hint("grid daemon autostart on")},
 		},
 		{
 			name:     "loaded, last start succeeded",
 			register: true,
-			print:    &launchdFakeResp{out: "gui/501/ai.shll.hexokit.daemon = {\n\tstate = not running\n\tlast exit code = 0\n}\n"},
+			print:    &launchdFakeResp{out: "gui/501/ai.shll.grid.daemon = {\n\tstate = not running\n\tlast exit code = 0\n}\n"},
 			want:     Status{Registered: true, Enabled: true, StartsAt: StartsAtLogin, LastResult: "success"},
 			checks:   []check{exit(0), hint("~/.zprofile but not ~/.zshrc")},
 		},
@@ -496,14 +495,14 @@ func TestLaunchdStatus(t *testing.T) {
 		{
 			name:     "disabled by launchctl",
 			register: true,
-			disabled: "disabled services = {\n\t\"com.apple.x\" => enabled\n\t\"ai.shll.hexokit.daemon\" => disabled\n}\n",
+			disabled: "disabled services = {\n\t\"com.apple.x\" => enabled\n\t\"ai.shll.grid.daemon\" => disabled\n}\n",
 			want:     Status{Registered: true, StartsAt: StartsAtLogin, LastResult: "not loaded"},
 			checks:   []check{hint("disabled")},
 		},
 		{
 			name:     "disabled on an older macOS",
 			register: true,
-			disabled: "\t\"ai.shll.hexokit.daemon\" => true\n",
+			disabled: "\t\"ai.shll.grid.daemon\" => true\n",
 			want:     Status{Registered: true, StartsAt: StartsAtLogin, LastResult: "not loaded"},
 		},
 		{
@@ -629,47 +628,8 @@ func TestLaunchdStatus_ForeignPlistIsNotRegistered(t *testing.T) {
 	if st.Registered || st.Stale {
 		t.Errorf("foreign plist reported registered=%v stale=%v", st.Registered, st.Stale)
 	}
-	if len(st.Hints) != 1 || !strings.Contains(st.Hints[0], "not written by xk daemon autostart") {
+	if len(st.Hints) != 1 || !strings.Contains(st.Hints[0], "not written by grid daemon autostart") {
 		t.Errorf("hints = %q", st.Hints)
 	}
 }
 
-func TestLaunchdGridChannelLabelAndPlistPath(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	f := &launchdFake{resp: map[string]launchdFakeResp{}}
-	home := t.TempDir()
-	logs := filepath.Join(home, ".local", "state", "hexokit-grid", "logs")
-	l := &launchd{
-		run:      f.run,
-		homeDir:  func() (string, error) { return home, nil },
-		uid:      func() int { return 501 },
-		username: func() (string, error) { return "sahil", nil },
-		rkPath:   func() (string, error) { return "/opt/homebrew/bin/xk-grid", nil },
-		logsDir:  func() (string, error) { return logs, nil },
-	}
-
-	res, err := l.On(context.Background(), OnOptions{})
-	if err != nil {
-		t.Fatalf("grid On: %v", err)
-	}
-	wantPath := filepath.Join(home, "Library", "LaunchAgents", "hexokit-grid.daemon.plist")
-	if res.Name != "hexokit-grid.daemon" || res.Path != wantPath {
-		t.Fatalf("grid Result = %+v, want Name=hexokit-grid.daemon Path=%s", res, wantPath)
-	}
-	data, err := os.ReadFile(wantPath)
-	if err != nil {
-		t.Fatalf("read plist: %v", err)
-	}
-	parsed := launchdParsePlist(t, data)
-	if parsed["Label"] != "hexokit-grid.daemon" {
-		t.Errorf("plist Label = %v, want hexokit-grid.daemon", parsed["Label"])
-	}
-	st, err := l.Status(context.Background())
-	if err != nil {
-		t.Fatalf("grid Status: %v", err)
-	}
-	if st.Name != "hexokit-grid.daemon" || !st.Registered {
-		t.Errorf("grid Status = %+v", st)
-	}
-}

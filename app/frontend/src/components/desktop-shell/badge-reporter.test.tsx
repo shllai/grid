@@ -28,7 +28,7 @@ function byServer(states: Record<string, (string | undefined)[]>): Map<string, P
 
 function bridgeWithBadge(): ReturnType<typeof vi.fn> {
   const set = vi.fn().mockResolvedValue({ ok: true });
-  window.runkitShell = { version: "1.2.3", platform: "darwin", badge: { set } };
+  window.gridShell = { version: "1.2.3", platform: "darwin", badge: { set } };
   return set;
 }
 
@@ -42,7 +42,7 @@ function renderReporter(sessions: Map<string, ProjectSession[]>) {
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("ShellBadgeReporter", () => {

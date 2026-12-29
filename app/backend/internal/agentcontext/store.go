@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/validate"
+	"grid/internal/fsatomic"
+	"grid/internal/validate"
 )
 
 const (

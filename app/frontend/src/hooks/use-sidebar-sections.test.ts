@@ -8,13 +8,13 @@ import {
 
 beforeEach(() => {
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 function renderSection(section: SidebarSection) {
@@ -27,9 +27,9 @@ describe("SIDEBAR_SECTIONS", () => {
     expect(SIDEBAR_SECTIONS.map((e) => e.label)).toEqual(["Plans", "Pane", "Host"]);
   });
 
-  it("uses hexokit-sidebar-section-{section} keys with plans on, pane/host off by default", () => {
+  it("uses grid-sidebar-section-{section} keys with plans on, pane/host off by default", () => {
     for (const entry of SIDEBAR_SECTIONS) {
-      expect(entry.key).toBe(`hexokit-sidebar-section-${entry.section}`);
+      expect(entry.key).toBe(`grid-sidebar-section-${entry.section}`);
     }
     expect(SIDEBAR_SECTIONS.map((e) => e.defaultValue)).toEqual([true, false, false]);
   });
@@ -40,11 +40,11 @@ describe("useSidebarSectionVisible", () => {
     expect(renderSection("plans").result.current[0]).toBe(true);
     expect(renderSection("pane").result.current[0]).toBe(false);
     expect(renderSection("host").result.current[0]).toBe(false);
-    expect(localStorage.getItem("hexokit-sidebar-section-pane")).toBeNull();
+    expect(localStorage.getItem("grid-sidebar-section-pane")).toBeNull();
   });
 
   it("reads a persisted value", () => {
-    localStorage.setItem("hexokit-sidebar-section-pane", "true");
+    localStorage.setItem("grid-sidebar-section-pane", "true");
     expect(renderSection("pane").result.current[0]).toBe(true);
   });
 
@@ -52,7 +52,7 @@ describe("useSidebarSectionVisible", () => {
     const { result } = renderSection("host");
     act(() => result.current[1](true));
     expect(result.current[0]).toBe(true);
-    expect(localStorage.getItem("hexokit-sidebar-section-host")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-section-host")).toBe("true");
   });
 
   it("notifies sibling subscribers of the same section in the same tab", () => {
@@ -86,13 +86,13 @@ describe("useSidebarSectionVisible", () => {
     expect(renderSection("pane").result.current[0]).toBe(true);
   });
 
-  it("syncs through desktop viewer prefs when runkitShell.prefs.onViewerChange is present", async () => {
+  it("syncs through desktop viewer prefs when gridShell.prefs.onViewerChange is present", async () => {
     let push: (payload: unknown) => void = () => {};
     const set = vi.fn(async (_key: string, val: boolean) => {
       push({ viewer: { sidebarSectionHost: val } });
       return { ok: true };
     });
-    window.runkitShell = {
+    window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {
@@ -114,6 +114,6 @@ describe("useSidebarSectionVisible", () => {
     await act(async () => host.result.current[1](true));
     expect(set).toHaveBeenCalledWith("viewer.sidebarSectionHost", true);
     expect(host.result.current[0]).toBe(true);
-    expect(localStorage.getItem("hexokit-sidebar-section-host")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-section-host")).toBe("true");
   });
 });

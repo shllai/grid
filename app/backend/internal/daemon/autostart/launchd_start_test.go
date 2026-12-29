@@ -11,12 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/buildid"
 )
 
 const (
 	startTestPath    = "/usr/bin:/opt/homebrew/bin:/a&b"
-	startTestService = "gui/501/ai.shll.hexokit.daemon-start"
+	startTestService = "gui/501/ai.shll.grid.daemon-start"
 	startTestDomain  = "gui/501"
 )
 
@@ -81,7 +80,7 @@ func (f *startFake) mutations() []string {
 // with a nested endpoint block whose `state =` line must not be mistaken for
 // the job's.
 func startPrint(runs int, state string, lastExit string) string {
-	out := "ai.shll.hexokit.daemon-start = {\n\tactive count = 0\n\tstate = " + state + "\n\truns = " + strconv.Itoa(runs) + "\n"
+	out := "ai.shll.grid.daemon-start = {\n\tactive count = 0\n\tstate = " + state + "\n\truns = " + strconv.Itoa(runs) + "\n"
 	if lastExit != "" {
 		out += "\tlast exit code = " + lastExit + "\n"
 	}
@@ -177,7 +176,7 @@ func TestStartViaLaunchd_PlistShape(t *testing.T) {
 	}
 	got := launchdParsePlist(t, data)
 	want := map[string]any{
-		"Label":               "ai.shll.hexokit.daemon-start",
+		"Label":               "ai.shll.grid.daemon-start",
 		"ProgramArguments":    []string{"/bin/zsh", "-lc", StartScript(launchdTestRK, launchdInjectedEnv)},
 		"RunAtLoad":           true,
 		"AbandonProcessGroup": true,
@@ -494,36 +493,3 @@ func mustWrite(t *testing.T, path, body string) {
 	}
 }
 
-func TestStartViaLaunchd_GridChannelLabel(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	f := &startFake{}
-	home := t.TempDir()
-	state := filepath.Join(home, ".local", "state", "hexokit-grid")
-	logs := filepath.Join(state, "logs")
-	s := &launchdStart{
-		launchd: &launchd{
-			run:      f.run,
-			homeDir:  func() (string, error) { return home, nil },
-			uid:      func() int { return 501 },
-			username: func() (string, error) { return "sahil", nil },
-			rkPath:   func() (string, error) { return "/opt/homebrew/bin/xk-grid", nil },
-			logsDir:  func() (string, error) { return logs, nil },
-		},
-		stateDir: func() (string, error) { return state, nil },
-		now:      time.Now,
-		sleep:    func(context.Context, time.Duration) error { return nil },
-		pathEnv:  func() string { return "/opt/homebrew/bin:/usr/bin:/bin" },
-	}
-	j, err := s.job(context.Background())
-	if err != nil {
-		t.Fatalf("grid job: %v", err)
-	}
-	wantPlist := filepath.Join(state, "launchd", "hexokit-grid.daemon-start.plist")
-	if j.label != "hexokit-grid.daemon-start" || j.plistPath != wantPlist {
-		t.Fatalf("grid job = %+v, want label=hexokit-grid.daemon-start path=%s", j, wantPlist)
-	}
-	if parsed := launchdParsePlist(t, j.plist); parsed["Label"] != "hexokit-grid.daemon-start" {
-		t.Errorf("grid start plist Label = %v, want hexokit-grid.daemon-start", parsed["Label"])
-	}
-}

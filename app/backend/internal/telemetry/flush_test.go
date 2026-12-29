@@ -13,7 +13,7 @@ import (
 
 	shared "github.com/sahil87/shll/src/telemetry"
 
-	"hexokit/internal/settings"
+	"grid/internal/settings"
 )
 
 // recordedVersion is the release a command-line tool recorded its use under.

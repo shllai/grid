@@ -14,9 +14,9 @@ export const SIDEBAR_SECTIONS: readonly {
   defaultValue: boolean;
   label: string;
 }[] = [
-  { section: "plans", key: "hexokit-sidebar-section-plans", defaultValue: true, label: "Plans" },
-  { section: "pane", key: "hexokit-sidebar-section-pane", defaultValue: false, label: "Pane" },
-  { section: "host", key: "hexokit-sidebar-section-host", defaultValue: false, label: "Host" },
+  { section: "plans", key: "grid-sidebar-section-plans", defaultValue: true, label: "Plans" },
+  { section: "pane", key: "grid-sidebar-section-pane", defaultValue: false, label: "Pane" },
+  { section: "host", key: "grid-sidebar-section-host", defaultValue: false, label: "Host" },
 ];
 
 const SECTION_ENTRY = Object.fromEntries(

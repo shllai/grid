@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
+	"grid/internal/cron"
+	"grid/internal/operator"
 )
 
 // Hit is one live server that tracks the event's PR.

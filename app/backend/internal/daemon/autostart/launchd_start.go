@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/buildid"
+	"grid/internal/apphome"
+	"grid/internal/buildid"
 )
 
 // A one-off launchd job that starts the daemon on demand. Unlike the autostart
@@ -24,12 +24,12 @@ import (
 // caller's: macOS bills energy to the coalition a process was born into, and
 // a daemon started as a child of an app would charge every agent to that app.
 const (
-	launchdStartLabel    = "ai.shll.hexokit.daemon-start"
+	launchdStartLabel    = "ai.shll.grid.daemon-start"
 	launchdStartPlistDir = "launchd"
 	launchdStartLogName  = "daemon-start.log"
 
 	// launchdStartWaitBudget fits inside the desktop shell's 30 s
-	// RK_DAEMON_TIMEOUT_MS, leaving it room to report the failure.
+	// GRID_DAEMON_TIMEOUT_MS, leaving it room to report the failure.
 	launchdStartWaitBudget = 25 * time.Second
 	launchdStartPollEvery  = 250 * time.Millisecond
 	launchdStartTailLines  = 20

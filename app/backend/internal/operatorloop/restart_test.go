@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/shellq"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/shellq"
+	"grid/internal/tmux"
 )
 
 // testSocketName follows the repo's unified test-socket naming

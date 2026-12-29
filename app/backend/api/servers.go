@@ -11,11 +11,11 @@ import (
 	"sort"
 	"sync"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/operator"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/daemon"
+	"grid/internal/operator"
+	"grid/internal/settings"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 func activeDaemonServerName() string {

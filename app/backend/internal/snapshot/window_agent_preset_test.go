@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 func opValue(ops []tmux.WindowOptionOp, key string) (string, bool) {

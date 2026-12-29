@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 // newTestAutoNameTracker builds a tracker with a controllable clock (the
@@ -494,7 +494,7 @@ func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
 		AgentState: "active",
 	}
 	sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
-		"rk-daemon": hostSess,
+		"grid-daemon": hostSess,
 		"work":      {{Name: "s1", Windows: []tmux.WindowInfo{*workWin}}},
 	}}
 	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
@@ -510,7 +510,7 @@ func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
 	}
 
 	// Observe Host Operator on rk-daemon, then busy -> idle on work.
-	tr.advance("rk-daemon", windowsInSessions(hostSess))
+	tr.advance("grid-daemon", windowsInSessions(hostSess))
 	tr.advance("work", []*tmux.WindowInfo{workWin})
 	workWin.AgentState = "idle"
 	tr.advance("work", []*tmux.WindowInfo{workWin})
@@ -553,19 +553,19 @@ func TestAutoName_CrossServerNeverInjectsSubjectPaneWhenHostOperatorGoneOrFetchF
 		daemonRes []sessions.ProjectSession
 		daemonErr error
 	}{
-		{"host operator disappeared", []sessions.ProjectSession{{Name: "rk-daemon"}}, nil},
+		{"host operator disappeared", []sessions.ProjectSession{{Name: "grid-daemon"}}, nil},
 		{"rk-daemon FetchSessions fails", nil, errors.New("daemon socket gone")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sf := &flakyFetcher{
 				result: map[string][]sessions.ProjectSession{
-					"rk-daemon": tc.daemonRes,
+					"grid-daemon": tc.daemonRes,
 					"work":      {{Name: "s1", Windows: []tmux.WindowInfo{*workWin, unrelatedWin}}},
 				},
 				fail: map[string]bool{},
 			}
 			if tc.daemonErr != nil {
-				sf.fail["rk-daemon"] = true
+				sf.fail["grid-daemon"] = true
 			}
 			ops := &mockTmuxOps{}
 			s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
@@ -581,7 +581,7 @@ func TestAutoName_CrossServerNeverInjectsSubjectPaneWhenHostOperatorGoneOrFetchF
 
 			// First observe Host Operator on rk-daemon, then simulate disappearance/failure
 			// before the work busy->idle transition fires.
-			tr.advance("rk-daemon", windowsInSessions(hostSess))
+			tr.advance("grid-daemon", windowsInSessions(hostSess))
 			workWin.AgentState = "active"
 			tr.advance("work", []*tmux.WindowInfo{workWin})
 			workWin.AgentState = "idle"

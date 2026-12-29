@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/gridstore"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/gigsettings"
+	"grid/internal/gridstore"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // gig_presets_test.go — the /api/gig/* Settings routes and the tab preset

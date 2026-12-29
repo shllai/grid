@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/gui"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
+	"grid/internal/gui"
+	"grid/internal/selfpath"
+	"grid/internal/settings"
+	"grid/internal/tmux"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	// It is a SIBLING session on the rk-daemon socket (the rk-code-server
 	// precedent), never a window inside rk-daemon: the desktop must survive
 	// `rk serve` exits and `daemon stop`.
-	GUISessionName = "rk-gui"
+	GUISessionName = "grid-gui"
 	// GUIWindowName is the single window inside the rk-gui session — the
 	// supervisor pane whose stdout/stderr IS the GUI log.
 	GUIWindowName = "host"
@@ -67,7 +67,7 @@ var guiKillRun = func(ctx context.Context, args ...string) error {
 // guiSelfPath resolves the version-stable rk path for the spawn argv's
 // supervise command — the brew-prefix symlink on a Homebrew install, the
 // resolved binary elsewhere — because the rk-gui session outlives the binary
-// version that spawned it (the code-server RK_BIN precedent). A package seam
+// version that spawned it (the code-server GRID_BIN precedent). A package seam
 // so tests return a fixed path.
 var guiSelfPath = selfpath.Stable
 
@@ -191,7 +191,7 @@ func ensureGUICore(cli bool) (GUIEnsureOutcome, error) {
 		// without the pin a daemon launched under a different state home than
 		// the tmux server's birth env forks the socket path — supervise writes
 		// host.sock under one root while the probe/relay reads the other. The
-		// daemon session's RK_DAEMON_LOG pin (startSession) is the precedent.
+		// daemon session's GRID_DAEMON_LOG pin (startSession) is the precedent.
 		// An empty value sets the var empty, which StateDir treats as unset —
 		// aligned with the daemon either way.
 		"-e", "XDG_STATE_HOME=" + os.Getenv("XDG_STATE_HOME"),
@@ -225,7 +225,7 @@ func EnsureGUI() (GUIEnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return GUIEnsureDisabled, fmt.Errorf("HexoKit daemon is not running — start it with `xk serve -d`")
+		return GUIEnsureDisabled, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
 	}
 	return ensureGUICore(true)
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func (e *engine) execute(ctx context.Context, ds []Decision) error {

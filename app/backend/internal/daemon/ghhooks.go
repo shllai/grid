@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/ghhooks"
-	"hexokit/internal/portpolicy"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/settings"
+	"grid/internal/ghhooks"
+	"grid/internal/portpolicy"
+	"grid/internal/selfpath"
+	"grid/internal/settings"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	// the rk-daemon socket (the rk-openai-mcp precedent): it outlives `rk
 	// serve` exits, so the forwarders and their repository hooks survive a
 	// daemon restart.
-	GHHooksSessionName = "rk-gh-hooks"
+	GHHooksSessionName = "grid-gh-hooks"
 	// GHHooksReceiverWindow runs `rk operator hooks serve`.
 	GHHooksReceiverWindow = "receiver"
 	// ghHooksForwarderPrefix starts every forwarder window's name; the rest is
@@ -45,7 +45,7 @@ const (
 	GHHooksStateRunning         = "running"
 	GHHooksStatePolledNoAdmin   = "polled — no admin"
 	GHHooksStateForwarderLost   = "forwarder missing"
-	ghHooksDaemonDownHint       = "HexoKit daemon is not running (xk serve -d)"
+	ghHooksDaemonDownHint       = "Grid daemon is not running (grid serve -d)"
 	ghHooksReceiverMissingNote  = "receiver window is not running"
 	ghHooksForwarderMissingNote = "forwarder window is not running"
 )
@@ -122,7 +122,7 @@ func ghHooksProbes(ctx context.Context, repos []string) map[string]ghhooks.Probe
 	return out
 }
 
-var errGHHooksDaemonDown = errors.New("HexoKit daemon is not running; start it with `xk serve -d`")
+var errGHHooksDaemonDown = errors.New("Grid daemon is not running; start it with `grid serve -d`")
 
 // ensureGHHooksCore reconciles the rk-gh-hooks session with the setting:
 //

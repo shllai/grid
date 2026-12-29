@@ -27,13 +27,13 @@ export { TAILSCALE_STATES, narrowTailscaleSignal, type TailscaleSignal, type Tai
 const AnnouncementSlotContext = createContext<AnnouncementSlot | null>(null);
 export const useAnnouncementSlot = () => useContext(AnnouncementSlotContext);
 
-const SERVER_STORAGE_KEY = "hexokit-server";
+const SERVER_STORAGE_KEY = "grid-server";
 // localStorage key for composite update-notice dismissal. The value is the
 // dismissed composite `key` — the sorted `tool@latest` pairs (e.g.
 // "fab-kit@2.17.0,run-kit@3.9.0"); any change to the matched set (a newer latest
 // or a newly-matching tool) changes the key and re-shows the chip. No server
 // state (Constitution II).
-const UPDATE_DISMISSED_KEY = "hexokit-update-dismissed";
+const UPDATE_DISMISSED_KEY = "grid-update-dismissed";
 // Sentinel running version for local (non-ldflags) builds — the update chip and
 // palette actions are suppressed for it.
 const DEV_VERSION = "dev";
@@ -247,7 +247,7 @@ export type SessionContextType = {
    *  clean re-check must not leave a lying chip lit. */
   applyManualCheckResult: (tools: UpdateTool[], source: string) => void;
   /** The composite `key` the user dismissed the update notice for (localStorage
-   *  `hexokit-update-dismissed`), or `null` when none. The chip hides when this
+   *  `grid-update-dismissed`), or `null` when none. The chip hides when this
    *  equals the EFFECTIVE displayed key (the ambient `updateAvailable.key`, or
    *  the client-computed manual key when the manual feed is the lit one); the
    *  palette action ignores it. */
@@ -263,7 +263,7 @@ export type SessionContextType = {
   dismissUpdate: () => void;
   /** Whether the daemon is a Homebrew install, from the server-global
    *  `event: version` `brew` field. `false` until the first version event —
-   *  gates the palette-only `HexoKit: Update Now` (force-update) entry. */
+   *  gates the palette-only `Grid: Update Now` (force-update) entry. */
   brew: boolean;
   /** Force a self-upgrade regardless of the qualifying snapshot: POST
    *  /api/update `{"force":true}`. Best-effort — the ensuing restart drops the
@@ -529,7 +529,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const [hostServices, setHostServices] = useState<Service[]>([]);
   // Latest host-global code-server signal (the `code-server` event) — just
   // `{reachable}` since 260811-a2bo. `null` until the first event; the port
-  // now resolves by convention (RK_PORT+2), so the broadcast is always on and
+  // now resolves by convention (GRID_PORT+2), so the broadcast is always on and
   // `null` means "no signal yet", never "feature off".
   const [codeServer, setCodeServer] = useState<CodeServerSignal | null>(null);
   // Latest ChatGPT connector status (the `openai-mcp` event). `null` until
@@ -554,7 +554,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const [daemonPort, setDaemonPort] = useState<number | null>(null);
   // Whether the daemon is a Homebrew install, from the server-global
   // `event: version` `brew` field. `false` until the first version event (the
-  // brew-gated `HexoKit: Update Now` palette entry stays hidden until observed).
+  // brew-gated `Grid: Update Now` palette entry stays hidden until observed).
   const [isBrew, setIsBrew] = useState(false);
   const [announcementSlot, setAnnouncementSlot] = useState<AnnouncementSlot | null>(null);
   // Pending toolkit update from the server-global `event: update-available`.

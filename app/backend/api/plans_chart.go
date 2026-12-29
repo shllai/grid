@@ -14,12 +14,12 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/gridstore"
-	"hexokit/internal/linear"
-	"hexokit/internal/planmachine"
-	"hexokit/internal/riff"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/gridstore"
+	"grid/internal/linear"
+	"grid/internal/planmachine"
+	"grid/internal/riff"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 type planChartBody struct {

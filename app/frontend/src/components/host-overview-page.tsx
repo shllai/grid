@@ -1008,7 +1008,7 @@ export function HostOverviewPage() {
 
             {daemonVersion && (
               <div className="mt-2 text-xs text-text-secondary font-mono">
-                HexoKit {displayVersion(daemonVersion)}
+                Grid {displayVersion(daemonVersion)}
               </div>
             )}
           </div>

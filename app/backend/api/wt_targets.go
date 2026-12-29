@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"time"
 
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/validate"
+	"grid/internal/gitinfo"
+	"grid/internal/prstatus"
+	"grid/internal/validate"
 )
 
 // wtTargetsTimeout bounds the local tmux + git target collection per request

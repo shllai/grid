@@ -10,9 +10,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/cron"
-	"hexokit/internal/fsatomic"
+	"grid/internal/apphome"
+	"grid/internal/cron"
+	"grid/internal/fsatomic"
 )
 
 const (

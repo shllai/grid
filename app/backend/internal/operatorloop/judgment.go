@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // quietSuppressAfter is the consecutive quiet runs after which a reason kind

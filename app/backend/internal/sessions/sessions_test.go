@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/proctree"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/cron"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/proctree"
+	"grid/internal/prstatus"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // TestMain installs gig's v0.5.3 process facts, so the command-pane test runs

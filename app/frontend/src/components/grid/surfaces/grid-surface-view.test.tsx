@@ -5,10 +5,10 @@ import { ToastProvider } from "@/components/toast";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
 import { hydrateComposeDrafts, hydrateComposeSentHistory } from "@/lib/compose-draft-store";
-import type { GridTerminalMux } from "@/lib/hexomux/grid-mux";
-import { openSafeTerminalUrl } from "@/lib/hexomux/safe-url";
+import type { GridTerminalMux } from "@/lib/gmux/grid-mux";
+import { openSafeTerminalUrl } from "@/lib/gmux/safe-url";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
-import { Opcode } from "@/lib/hexomux/types";
+import { Opcode } from "@/lib/gmux/types";
 import { validateGridWebviewUrl } from "@/lib/web-url";
 import type { FrameChromeState, WebFrameEngineHandle } from "@/lib/web-frame-engine";
 import { WEB_NATIVE_ENGINE_PREF_KEY } from "@/lib/web-engine-pref";
@@ -61,7 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  delete (window as unknown as { runkitShell?: unknown }).runkitShell;
+  delete (window as unknown as { gridShell?: unknown }).gridShell;
   vi.restoreAllMocks();
 });
 
@@ -117,8 +117,8 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
   },
 }));
 
-vi.mock("@/lib/hexomux/grid-mux", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/hexomux/grid-mux")>();
+vi.mock("@/lib/gmux/grid-mux", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/gmux/grid-mux")>();
   const fakeMux = new actual.GridTerminalMux();
   fakeMux.subscribe = (opts) => ({
     id: 1,
@@ -543,7 +543,7 @@ describe("GridSurfaceView", () => {
       fireEvent.change(input, { target: { value: badInput } });
       fireEvent.submit(input.closest("form")!);
       expect(onUpdateWebviewUrl).not.toHaveBeenCalled();
-      expect(screen.getByText(/Cannot embed HexoKit app routes/i)).toBeInTheDocument();
+      expect(screen.getByText(/Cannot embed Grid app routes/i)).toBeInTheDocument();
     }
 
     // Stored disallowed URL renders blocked overlay with zero iframe mounted
@@ -629,7 +629,7 @@ describe("GridSurfaceView", () => {
   });
 
   it("wires docked ComposeStrip (submit, insert, enter, and read-only draft retention) + active terminal registry", async () => {
-    localStorage.setItem("hexokit-compose-strip", "true");
+    localStorage.setItem("grid-compose-strip", "true");
     const sfc: Surface = { id: "sfc_cmp", kind: "terminal", resource_id: "res_cmp", title: "Agent Shell" };
     const res: Resource = { id: "res_cmp", kind: "terminal", terminal: { mux_id: "ws_1", terminal_id: 11, last_incarnation: 2 } };
     const rec: ReconciledSurface = {
@@ -814,8 +814,8 @@ describe("GridSurfaceView", () => {
     expect(screen.queryByText("◀")).toBeNull();
     expect(screen.queryByText("▶")).toBeNull();
 
-    // 2. Desktop Shell with runkitShell.web mounts WebFrameNative + retentionScope + WebOverflowMenu zoom
-    (window as unknown as { runkitShell?: unknown }).runkitShell = {
+    // 2. Desktop Shell with gridShell.web mounts WebFrameNative + retentionScope + WebOverflowMenu zoom
+    (window as unknown as { gridShell?: unknown }).gridShell = {
       web: {
         create: vi.fn(),
         destroy: vi.fn(),

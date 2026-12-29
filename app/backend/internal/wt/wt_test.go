@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func TestParseApps(t *testing.T) {

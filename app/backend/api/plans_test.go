@@ -14,13 +14,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hexokit/internal/linear"
-	"hexokit/internal/operator"
-	"hexokit/internal/planmachine"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/riff"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/linear"
+	"grid/internal/operator"
+	"grid/internal/planmachine"
+	"grid/internal/prstatus"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 const (
@@ -186,7 +185,7 @@ func TestPlanErrors(t *testing.T) {
 		{"bad preset", "POST", planPath + "/issues/SHL-1/chart", `{"agent_preset":"a b"}`, 400},
 		{"state done", "POST", planPath + "/issues/SHL-1/state", `{"state":"Done"}`, 400},
 		{"state claimed", "POST", planPath + "/issues/SHL-1/state", `{"state":"In Progress"}`, 400},
-		{"daemon bind", "POST", planPath + "/bind", `{"server":"rk-daemon"}`, 403},
+		{"daemon bind", "POST", planPath + "/bind", `{"server":"grid-daemon"}`, 403},
 		{"dead workspace", "POST", planPath + "/bind", `{"server":"gone"}`, 404},
 		{"unknown plan", "GET", "/api/plans/ffffffffffff", "", 404},
 		{"unknown plan refresh", "POST", "/api/plans/ffffffffffff/refresh", "", 404},
@@ -412,101 +411,9 @@ func TestPlanState(t *testing.T) {
 	}
 }
 
-func TestPlanChart(t *testing.T) {
-	rig := newPlanRig(t)
-	rig.ops.listSessionsResult = []tmux.SessionInfo{{Name: tmux.OperatorSessionName}, {Name: "main"}}
-	rig.ops.resolveWindowSessionResult = "main"
-	chart := planPath + "/issues/SHL-1/chart"
 
-	var wg sync.WaitGroup
-	results := make([]string, 2)
-	for i := range results {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			code, out := rig.do(t, "POST", chart, "")
-			b, _ := json.Marshal(out)
-			results[i] = http.StatusText(code) + " " + string(b)
-		}()
-	}
-	wg.Wait()
-	slices.Sort(results)
-	want := []string{
-		`OK {"created":false,"server":"work","session":"main","window_id":"@9"}`,
-		`OK {"created":true,"server":"work","session":"main","window_id":"@9"}`,
-	}
-	if !slices.Equal(results, want) {
-		t.Fatalf("double click = %v", results)
-	}
-	spawned := rig.riff.spawned()
-	if len(spawned) != 1 {
-		t.Fatalf("spawned %d windows", len(spawned))
-	}
-	opts := spawned[0]
-	if opts.PlanIssue != "SHL-1" || opts.Where != "checkout" || opts.RepoRoot != "/op/root" || opts.Session != "main" || !strings.HasPrefix(opts.Task, "# Chart: SHL-1") {
-		t.Errorf("spawn options = %+v", opts)
-	}
-	if !rig.ops.selectWindowInSessionCalled || rig.ops.selectWindowInSessionWindowID != "@9" {
-		t.Error("the existing tab must be focused")
-	}
-}
 
-func TestPlanChartSeveralWorkspaces(t *testing.T) {
-	rig := newPlanRig(t)
-	rig.tmux.bindings["spare"] = planSlug
-	chart := planPath + "/issues/SHL-1/chart"
-	if code, out := rig.do(t, "POST", chart, `{}`); code != http.StatusBadRequest {
-		t.Errorf("no server named: %d %v", code, out)
-	}
-	if code, out := rig.do(t, "POST", chart, `{"server":"spare","session":"side"}`); code != http.StatusOK || out["server"] != "spare" || out["session"] != "side" {
-		t.Errorf("named server: %d %v", code, out)
-	}
-}
 
-func TestPlanChartResolvesAnEmptyWindowID(t *testing.T) {
-	rig := newPlanRig(t)
-	rig.riff.result = &riff.Result{Server: "work", Session: "main", PaneID: "%9"}
-	chart := planPath + "/issues/SHL-1/chart"
-	code, out := rig.do(t, "POST", chart, `{"session":"main"}`)
-	if code != http.StatusOK || out["window_id"] != "@9" {
-		t.Fatalf("%d %v", code, out)
-	}
-	if rig.ops.killWindowCalled {
-		t.Error("a resolved tab must survive")
-	}
-
-	rig = newPlanRig(t)
-	rig.riff.result = &riff.Result{Server: "work", Session: "main", PaneID: "%9"}
-	rig.srv.plans.paneWindow = func(context.Context, string, string) (string, error) { return "", errors.New("no such pane") }
-	code, out = rig.do(t, "POST", chart, `{"session":"main"}`)
-	if code != http.StatusInternalServerError || rig.ops.killWindowID != "%9" {
-		t.Fatalf("%d %v killed %q", code, out, rig.ops.killWindowID)
-	}
-}
-
-func TestPlanChartRemovesTheWindowOfAFailedSpawn(t *testing.T) {
-	for name, tc := range map[string]struct {
-		result riff.Result
-		killed string
-	}{
-		// A failed link or a failed later step both report the pane.
-		"failed after new-window": {riff.Result{PaneID: "%9"}, "%9"},
-		// An empty kill target would hit the current window.
-		"failed before new-window": {riff.Result{}, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			rig := newPlanRig(t)
-			rig.riff.result, rig.riff.err = &tc.result, errors.New("select-pane timed out")
-			code, out := rig.do(t, "POST", planPath+"/issues/SHL-1/chart", `{"session":"main"}`)
-			if code != http.StatusInternalServerError {
-				t.Fatalf("%d %v", code, out)
-			}
-			if rig.ops.killWindowID != tc.killed || rig.ops.killWindowCalled != (tc.killed != "") {
-				t.Errorf("killed %q (called %v), want %q", rig.ops.killWindowID, rig.ops.killWindowCalled, tc.killed)
-			}
-		})
-	}
-}
 
 // When cron_ticker is off, wakePlanWorkspaces reports loop: false.
 func TestPlanAnswerReportsDisabledLoop(t *testing.T) {

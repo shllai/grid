@@ -4,7 +4,7 @@
 // plan reaches HITL Quiescence or Plan Completion.
 package planmachine
 
-import "hexokit/internal/linear"
+import "grid/internal/linear"
 
 // DefaultMaxWorkers bounds concurrent AI tabs per bound workspace when
 // TickOptions.MaxWorkers is unset.

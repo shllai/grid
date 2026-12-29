@@ -301,9 +301,9 @@ func TestPlanLinksCRUDProtectedCascadeAndTwoWorkspaceMove(t *testing.T) {
 	}
 }
 
-func TestServicePlanSnapshotsAndCaptureTailWithHexomuxd(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+func TestServicePlanSnapshotsAndCaptureTailWithGmuxd(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	store := NewStore(t.TempDir())
@@ -384,7 +384,7 @@ func TestServicePlanSnapshotsAndCaptureTailWithHexomuxd(t *testing.T) {
 		t.Fatalf("unexpected SnapshotHostPaneCwds: %v", cwds)
 	}
 
-	// Wait briefly for the printf output to hit hexomuxd screen, then capture tail.
+	// Wait briefly for the printf output to hit gmuxd screen, then capture tail.
 	var tail string
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {

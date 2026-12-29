@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gui"
-	"hexokit/internal/settings"
+	"grid/internal/gui"
+	"grid/internal/settings"
 )
 
 // guiProbeStub is a scripted gui.Probe stand-in counting its invocations.
@@ -510,7 +510,7 @@ func TestGuiTickEmitsOnReachableFlip(t *testing.T) {
 // NOT re-parsed, while a moved mtime re-parses on the next tick.
 func TestGuiTickReloadsSettingsOnlyWhenStampChanges(t *testing.T) {
 	isolateSettings(t)
-	configFile := filepath.Join(os.Getenv("HOME"), ".config", "hexokit", "config.yaml")
+	configFile := filepath.Join(os.Getenv("HOME"), ".config", "grid", "config.yaml")
 
 	st := settings.Load()
 	st.GUIEnabled = true

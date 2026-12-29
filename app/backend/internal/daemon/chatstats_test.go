@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/tmux"
+	"grid/internal/gigfacts"
+	"grid/internal/tmux"
 )
 
 func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool) {

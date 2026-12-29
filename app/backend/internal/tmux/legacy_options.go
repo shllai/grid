@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // optionScope selects the set-option flag and the carrier enumeration for a

@@ -12,11 +12,11 @@
 # script's own checkout (git -C on the script dir), never on the caller's cwd,
 # so it is stable regardless of where the sourcing command runs.
 #
-# The ambient RK_PORT is deliberately NOT an override input: direnv exports
-# RK_PORT into every shell on this box, so consulting it would mean the
-# derivation never applies. Overrides are dedicated: RK_E2E_PORT (port-triple
+# The ambient GRID_PORT is deliberately NOT an override input: direnv exports
+# GRID_PORT into every shell on this box, so consulting it would mean the
+# derivation never applies. Overrides are dedicated: GRID_E2E_PORT (port-triple
 # base), preset E2E_TMUX_SERVER / E2E_TMUX_FAMILY (socket family), and preset
-# RK_CODE_SERVER_PORT (read as an override but NEVER assigned here — the
+# GRID_CODE_SERVER_PORT (read as an override but NEVER assigned here — the
 # derived code-server/stub port is exposed as E2E_CODE_SERVER_PORT so sourcing
 # cannot masquerade as the "externally managed" preset dev.sh keys on).
 
@@ -28,8 +28,8 @@ _e2e_toplevel="$(git -C "$_e2e_script_dir" rev-parse --show-toplevel 2>/dev/null
 # Token: lowercase alphanumerics from the worktree basename (hyphens stripped)
 # plus a 2-char hash tail of the absolute toplevel path, so two same-named
 # checkouts still diverge. Hyphen-free is load-bearing: every socket matcher
-# (cleanup glob, global-teardown scan, RK_SERVER_ALLOWLIST) anchors on
-# "rk-test-e2e-<token>-" WITH the trailing hyphen, so `familyA` can prefix a
+# (cleanup glob, global-teardown scan, GRID_SERVER_ALLOWLIST) anchors on
+# "grid-test-e2e-<token>-" WITH the trailing hyphen, so `familyA` can prefix a
 # `familyB` socket name only when the tokens are equal — cross-worktree
 # matching is impossible by construction under glob and HasPrefix alike.
 _e2e_wt="$(basename "$_e2e_toplevel" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
@@ -46,7 +46,7 @@ E2E_TOKEN="$(printf '%s%02x' "$_e2e_wt" "$(( _e2e_path_hash % 256 ))")"
 # PORTPOLICY_RIG_START..PORTPOLICY_RIG_END as triples of (Vite, Go backend,
 # code-server stub): Vite on E2E_PORT, Go backend on E2E_PORT+1 (the justfile
 # dev convention), code-server/stub on E2E_PORT+2. The stub port is
-# E2E_CODE_SERVER_PORT — assigning RK_CODE_SERVER_PORT here would read as a
+# E2E_CODE_SERVER_PORT — assigning GRID_CODE_SERVER_PORT here would read as a
 # genuine preset to dev.sh's externally-managed carve-out. The policy
 # variables are temporaries; the derived bounds stay (unexported) for
 # test-e2e.sh's wrap/alignment arithmetic.
@@ -55,8 +55,8 @@ E2E_RIG_START="$PORTPOLICY_RIG_START"
 E2E_RIG_END="$PORTPOLICY_RIG_END"
 E2E_RIG_TRIPLES=$(( (PORTPOLICY_RIG_END - PORTPOLICY_RIG_START + 1) / 3 ))
 _e2e_hash="$(printf '%s' "$E2E_TOKEN" | cksum | awk '{print $1}')"
-E2E_PORT="${RK_E2E_PORT:-$(( PORTPOLICY_RIG_START + (_e2e_hash % E2E_RIG_TRIPLES) * 3 ))}"
-E2E_CODE_SERVER_PORT="${RK_CODE_SERVER_PORT:-$(( E2E_PORT + 2 ))}"
+E2E_PORT="${GRID_E2E_PORT:-$(( PORTPOLICY_RIG_START + (_e2e_hash % E2E_RIG_TRIPLES) * 3 ))}"
+E2E_CODE_SERVER_PORT="${GRID_CODE_SERVER_PORT:-$(( E2E_PORT + 2 ))}"
 
 # Socket family: every member carries a role segment after the token — the
 # primary is "${E2E_TMUX_FAMILY}0", spec secondaries append "<role>-<pid>-<epoch>".
@@ -70,11 +70,11 @@ if [ -z "${E2E_TMUX_FAMILY:-}" ]; then
   if [ -n "${E2E_TMUX_SERVER:-}" ]; then
     E2E_TMUX_FAMILY="$E2E_TMUX_SERVER"
   else
-    E2E_TMUX_FAMILY="rk-test-e2e-${E2E_TOKEN}-"
+    E2E_TMUX_FAMILY="grid-test-e2e-${E2E_TOKEN}-"
   fi
 fi
 E2E_TMUX_SERVER="${E2E_TMUX_SERVER:-${E2E_TMUX_FAMILY}0}"
 
 unset _e2e_script_dir _e2e_toplevel _e2e_wt _e2e_path_hash _e2e_hash \
-  PORTPOLICY_DAEMON_DEFAULT PORTPOLICY_DAEMON_LEGACY PORTPOLICY_RIG_START PORTPOLICY_RIG_END \
+  PORTPOLICY_DAEMON_DEFAULT PORTPOLICY_RIG_START PORTPOLICY_RIG_END \
   PORTPOLICY_SENTINEL PORTPOLICY_GH_HOOKS

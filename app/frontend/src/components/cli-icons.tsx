@@ -7,7 +7,7 @@ import type { WindowInfo } from "@/types";
  * all 8 shipped `gig` CLIs (`claude`, `codex`, `pi`, `gemini`, `copilot`,
  * `kimi`, `opencode`, `agy`), popular `tu` CLIs (`amp`, `goose`, `kilocode`,
  * `qwen`, `cursor`), a generic `agent` fallback (so custom user-defined CLIs in
- * `gig` work without a HexoKit release per Constitution III), and `terminal`
+ * `gig` work without a Grid release per Constitution III), and `terminal`
  * (Lucide's `square-terminal`) when no agent is running.
  */
 export type CliIconId =
@@ -114,7 +114,7 @@ function resolveRawProvider(win: WindowInfo): string {
 /**
  * Resolve the canonical CLI icon for an arbitrary gig CLI name or alias
  * (used by preset chips and search popovers). Falls back to `"agent"` for
- * custom user-defined CLIs without requiring a HexoKit release.
+ * custom user-defined CLIs without requiring a Grid release.
  */
 export function resolveCliIcon(cli: string | undefined): CliIconId {
   const token = normalizeToken(cli);
@@ -167,7 +167,7 @@ export function resolveWindowCli(win: WindowInfo): CliIconId {
  * Resolve the Proper Case display label for a window's active CLI or shell.
  * Known CLIs use `CLI_DISPLAY_NAME`; custom `gig`-defined providers hitting the
  * generic `"agent"` icon title-case their normalized provider basename so they
- * display by name without a HexoKit release.
+ * display by name without a Grid release.
  */
 export function resolveWindowCliDisplayName(win: WindowInfo): string {
   const cli = resolveWindowCli(win);

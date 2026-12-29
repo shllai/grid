@@ -22,32 +22,33 @@ function tmpDir(): string {
   return mkdtempSync(join(tmpdir(), "rk-desktop-hosts-yaml-"));
 }
 
-test("resolveHostsYamlPath honors RK_CONFIG_DIR over HOME and XDG_CONFIG_HOME", () => {
+test("resolveHostsYamlPath honors GRID_CONFIG_DIR over HOME and XDG_CONFIG_HOME", () => {
   const path = resolveHostsYamlPath(
-    { RK_CONFIG_DIR: "  /tmp/e2e-config  ", XDG_CONFIG_HOME: "/tmp/custom-xdg" },
+    { GRID_CONFIG_DIR: "  /tmp/e2e-config  ", XDG_CONFIG_HOME: "/tmp/custom-xdg" },
     "/Users/tester",
     () => false,
   );
   assert.equal(path, join("/tmp/e2e-config", "hosts.yaml"));
 });
 
-test("resolveHostsYamlPath uses dual-read hexokit vs run-kit and ignores XDG_CONFIG_HOME", () => {
+test("resolveHostsYamlPath resolves ~/.config/grid/hosts.yaml and ignores XDG_CONFIG_HOME and foreign homes", () => {
   const home = "/Users/tester";
+  const gridDir = join(home, ".config", "grid");
   const hexokitDir = join(home, ".config", "hexokit");
   const legacyDir = join(home, ".config", "run-kit");
   const env = { XDG_CONFIG_HOME: "/tmp/custom-xdg" };
 
   assert.equal(
     resolveHostsYamlPath(env, home, () => false),
-    join(hexokitDir, "hosts.yaml"),
+    join(gridDir, "hosts.yaml"),
   );
   assert.equal(
-    resolveHostsYamlPath(env, home, (p) => p === legacyDir),
-    join(legacyDir, "hosts.yaml"),
+    resolveHostsYamlPath(env, home, (p) => p === legacyDir || p === hexokitDir),
+    join(gridDir, "hosts.yaml"),
   );
   assert.equal(
-    resolveHostsYamlPath(env, home, (p) => p === hexokitDir || p === legacyDir),
-    join(hexokitDir, "hosts.yaml"),
+    resolveHostsYamlPath(env, home, (p) => p === gridDir || p === legacyDir),
+    join(gridDir, "hosts.yaml"),
   );
 });
 
@@ -270,18 +271,18 @@ test("loadHostsYaml, saveHostsYaml, and mutateHostsYaml persist atomically and n
   assert.equal(readFileSync(yamlPath, "utf8"), corruptContent);
 });
 
-test("resolveHostsYamlPath with channel=grid options resolves hexokit-grid and skips run-kit fallback", () => {
+test("resolveHostsYamlPath with channel=grid options resolves grid and skips run-kit fallback", () => {
   const home = "/Users/tester";
   const legacyDir = join(home, ".config", "run-kit");
-  const gridDir = join(home, ".config", "hexokit-grid");
-  const opts = { homeName: "hexokit-grid", useLegacyFallback: false };
+  const gridDir = join(home, ".config", "grid");
+  const opts = { homeName: "grid", useLegacyFallback: false };
 
   assert.equal(
     resolveHostsYamlPath({}, home, (p) => p === legacyDir, opts),
     join(gridDir, "hosts.yaml"),
   );
   assert.equal(
-    resolveHostsYamlPath({ RK_CONFIG_DIR: "/tmp/custom" }, home, () => false, opts),
+    resolveHostsYamlPath({ GRID_CONFIG_DIR: "/tmp/custom" }, home, () => false, opts),
     join("/tmp/custom", "hosts.yaml"),
   );
 });

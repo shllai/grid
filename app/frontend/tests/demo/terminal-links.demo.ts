@@ -87,7 +87,7 @@ test.beforeAll(async () => {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(
       "<!doctype html><html><body style='font-family:monospace;padding:24px;background:#0f1117;color:#e8eaf0'>" +
-        "<h2 style='color:#22c55e'>HexoKit Local Preview</h2><p>Opened once in the integrated Web Tile.</p></body></html>",
+        "<h2 style='color:#22c55e'>Grid Local Preview</h2><p>Opened once in the integrated Web Tile.</p></body></html>",
     );
   });
   await new Promise<void>((resolve) => {

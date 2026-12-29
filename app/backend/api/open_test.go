@@ -11,9 +11,9 @@ import (
 	"os"
 	"testing"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/wt"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/wt"
 )
 
 // mockWtOps stubs the WtOps seam for the open handlers.

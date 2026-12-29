@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
+	"grid/internal/cron"
 )
 
 func TestHostLogPath(t *testing.T) {
@@ -17,7 +17,7 @@ func TestHostLogPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, "hexokit", "operator", "loop.log")
+	want := filepath.Join(home, "grid", "operator", "loop.log")
 	if p != want {
 		t.Errorf("HostLogPath = %q, want %q", p, want)
 	}

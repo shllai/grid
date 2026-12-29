@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/shellq"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/shellq"
+	"grid/internal/validate"
 )
 
 // JobsSessionName is the tmux session hosting daemon-managed job windows
@@ -20,7 +20,7 @@ import (
 // session: daemon.Stop()'s exact-match =rk-daemon kill never touches it, so a
 // job window survives the daemon restart the job itself triggers (the
 // load-bearing property for `rk daemon restart` running as a job).
-const JobsSessionName = "rk-jobs"
+const JobsSessionName = "grid-jobs"
 
 // JobTarget identifies a spawned (or found in-flight) job window — enough for
 // callers (API handlers, the CLI) to build a dashboard link or a one-line
@@ -199,7 +199,7 @@ func RunJob(ctx context.Context, window string, argv []string) (target JobTarget
 
 	// 1. Daemon gate — never birth a tmux server as a side effect.
 	if !jobDaemonRunning(cmdCtx) {
-		return target, false, fmt.Errorf("HexoKit daemon is not running — start it with `xk serve -d`")
+		return target, false, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
 	}
 
 	// 1b. Pre-spawn executable validation — fail closed before creating or

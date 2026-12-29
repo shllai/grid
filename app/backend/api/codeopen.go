@@ -3,7 +3,7 @@ package api
 // POST /api/windows/{windowId}/code-open?server=<server> — resolve a terminal
 // file reference against the window's tmux-derived candidate roots, verify it
 // exists as a non-directory file on disk, and open it inside the tab's live
-// code-server editor via rk-code-bridge (`rk.openFile` with automatic
+// code-server editor via rk-code-bridge (`grid.openFile` with automatic
 // `vscode.open` fallback on older installed VSIX builds).
 
 import (
@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/codebridge"
-	"hexokit/internal/codeserver"
-	"hexokit/internal/config"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/codebridge"
+	"grid/internal/codeserver"
+	"grid/internal/config"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 const (
@@ -426,7 +426,7 @@ func callCodeOpenBridge(ctx context.Context, sock, absPath string, line, col int
 	defer cancel()
 	resp, err := codeBridgeCallFn(callCtx, sock, codebridge.Request{
 		ID:        "code-open",
-		Command:   "rk.openFile",
+		Command:   "grid.openFile",
 		Args:      []json.RawMessage{argBytes},
 		TimeoutMs: int64(codeOpenBridgeTimeout / time.Millisecond),
 	})
@@ -437,14 +437,14 @@ func callCodeOpenBridge(ctx context.Context, sock, absPath string, line, col int
 		return true, nil
 	}
 	if resp.Error == nil {
-		return false, fmt.Errorf("code bridge command rk.openFile failed")
+		return false, fmt.Errorf("code bridge command grid.openFile failed")
 	}
 	if resp.Error.Kind != codebridge.ErrKindUnknownCommand {
 		return false, fmt.Errorf("code bridge %s: %s", resp.Error.Kind, resp.Error.Message)
 	}
 
 	// Backward compatibility for older installed rk-code-bridge VSIX builds
-	// that do not yet register `rk.openFile`.
+	// that do not yet register `grid.openFile`.
 	uriArg, err := json.Marshal(map[string]string{
 		"$uri": (&url.URL{Scheme: "file", Path: filepath.ToSlash(absPath)}).String(),
 	})

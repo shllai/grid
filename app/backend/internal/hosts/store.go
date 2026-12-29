@@ -11,8 +11,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/fsatomic"
+	"grid/internal/apphome"
+	"grid/internal/fsatomic"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	FileName = "hosts.yaml"
 	// ConfigDirEnv is the test-isolation env var that relocates the config
 	// root verbatim (mirrors internal/settings.ConfigDirEnv).
-	ConfigDirEnv = "RK_CONFIG_DIR"
+	ConfigDirEnv = "GRID_CONFIG_DIR"
 
 	lockWait = 5 * time.Second
 	lockPoll = 25 * time.Millisecond
@@ -100,7 +100,7 @@ func emptyFile() File {
 }
 
 // DefaultPath resolves the canonical store path (~/.config/hexokit/hosts.yaml)
-// via apphome.ConfigDir(), honoring RK_CONFIG_DIR when set to a non-whitespace
+// via apphome.ConfigDir(), honoring GRID_CONFIG_DIR when set to a non-whitespace
 // value. It never honors $XDG_CONFIG_HOME or os.UserConfigDir().
 func DefaultPath() (string, error) {
 	if override := strings.TrimSpace(os.Getenv(ConfigDirEnv)); override != "" {

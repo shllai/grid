@@ -4,7 +4,7 @@ import { readCachedShellNotifications, SHELL_NOTIFICATIONS_KEY, writeCachedShell
 import { getViewerPrefsSnapshot } from "@/lib/viewer-prefs-store";
 
 export { SHELL_NOTIFICATIONS_KEY } from "@/lib/viewer-prefs-cache";
-const CLAIM_PREFIX = "hexokit-notify-claim-";
+const CLAIM_PREFIX = "grid-notify-claim-";
 const CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const CLAIM_KEEP_LIMIT = 32;
 const NOTIFICATION_ICON = "/generated-icons/icon-192.png";
@@ -114,7 +114,7 @@ export function showShellNotification(
   const rawID = stringField(source, "id");
   const id = rawID?.trim() ? rawID.trim() : null;
   const rawTitle = stringField(source, "title");
-  const title = rawTitle?.trim() || "HexoKit";
+  const title = rawTitle?.trim() || "Grid";
   const body = stringField(source, "body") ?? "";
   const url = stringField(source, "url");
 

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/prstatus"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/prstatus"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 // The tracker fields do not change the wire payload or persist across a join miss.

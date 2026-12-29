@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func withShllBinDir(t *testing.T, dir string) {
@@ -18,7 +18,7 @@ func withShllBinDir(t *testing.T, dir string) {
 
 func TestWithManagedBin(t *testing.T) {
 	const bin = "/h/.local/share/shll/bin"
-	const shims = "/h/.local/share/rk/shims"
+	const shims = "/h/.local/share/grid/shims"
 	cases := []struct {
 		name, path, bin, want string
 	}{

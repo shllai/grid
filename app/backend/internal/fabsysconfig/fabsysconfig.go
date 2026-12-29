@@ -37,7 +37,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/stdioexec"
+	"grid/internal/stdioexec"
 )
 
 // FabTimeout bounds each fab invocation (matches riff.FabTimeout).

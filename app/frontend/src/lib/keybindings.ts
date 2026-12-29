@@ -8,7 +8,7 @@
  * unchanged), the
  * claimed-key map (shell menu accelerators, OS keys, browser-reserved keys —
  * per tier), the per-device override layer
- * (`localStorage["hexokit-keybindings"]`, diffs
+ * (`localStorage["grid-keybindings"]`, diffs
  * only), conflict detection, chord capture, and per-platform formatting.
  *
  * Everything here is pure and DOM-light (the localStorage read/write are thin
@@ -156,7 +156,7 @@ export type BindingOverride = BindingCombo | null;
 /** The persisted shape: diffs only, keyed by actionId. */
 export type BindingOverrides = Record<string, BindingOverride>;
 
-export const KEYBINDINGS_STORAGE_KEY = "hexokit-keybindings";
+export const KEYBINDINGS_STORAGE_KEY = "grid-keybindings";
 
 /**
  * The default registry. Order is display order within each overlay group.

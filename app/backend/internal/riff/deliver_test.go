@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 // TestTaskDeliveryMode pins the delivery rule on gig's start_prompt fact: a

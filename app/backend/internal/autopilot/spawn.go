@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/riff"
+	"grid/internal/operator"
+	"grid/internal/riff"
 
 	"gopkg.in/yaml.v3"
 )

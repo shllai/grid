@@ -18,11 +18,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/gridstore"
-	"hexokit/internal/linear"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/riff"
+	"grid/internal/gridstore"
+	"grid/internal/linear"
+	"grid/internal/prstatus"
+	"grid/internal/riff"
 )
 
 type panicOnTmuxOps struct {
@@ -61,11 +60,10 @@ type gridPlanRig struct {
 
 func newGridPlanRig(t *testing.T) *gridPlanRig {
 	t.Helper()
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-	t.Setenv("RK_CONFIG_DIR", t.TempDir())
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 	t.Setenv("TMUX", "")
 
 	store := gridstore.NewStore(t.TempDir())
@@ -217,7 +215,7 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 		t.Fatalf("unexpected GET /api/plans response: %+v", listBody)
 	}
 
-	// 4. Create a live stuck_agent Grid terminal linked to SHL-2 on hexomuxd.
+	// 4. Create a live stuck_agent Grid terminal linked to SHL-2 on gmuxd.
 	rig.linear.setState("SHL-2", "Needs Input")
 	rig.srv.planCache().InvalidateGraph(planSlug)
 	wsDoc, err := rig.store.ReadWorkspace(rig.wsID)
@@ -253,7 +251,7 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Wait until hexomuxd terminal prints STUCK_GRID_LINE, then verify GET /api/plans/{id}.
+	// Wait until gmuxd terminal prints STUCK_GRID_LINE, then verify GET /api/plans/{id}.
 	var detailBody struct {
 		Workspaces []string `json:"workspaces"`
 		Issues     []struct {
@@ -333,7 +331,7 @@ func TestGridPlanWatcherEmitsEventsAndOfflineTailDegradesGracefully(t *testing.T
 		t.Fatal(err)
 	}
 
-	// Create a terminal tab WITHOUT running hexomuxd (or stop hexomuxd) to verify offline tail degradation.
+	// Create a terminal tab WITHOUT running gmuxd (or stop gmuxd) to verify offline tail degradation.
 	wsDoc, err := rig.store.ReadWorkspace(rig.wsID)
 	if err != nil {
 		t.Fatal(err)
@@ -356,10 +354,10 @@ func TestGridPlanWatcherEmitsEventsAndOfflineTailDegradesGracefully(t *testing.T
 	rig.muxMgr.StopForTest(wsDoc.MuxID)
 	rig.linear.setState("SHL-2", "Needs Input")
 
-	// Offline hexomuxd degrades silently to empty pane_tail and HTTP 200.
+	// Offline gmuxd degrades silently to empty pane_tail and HTTP 200.
 	detRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
 	if detRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/plans/{id} with offline hexomuxd status = %d: %s", detRec.Code, detRec.Body.String())
+		t.Fatalf("GET /api/plans/{id} with offline gmuxd status = %d: %s", detRec.Code, detRec.Body.String())
 	}
 
 	// Watcher pass detects Grid tabs & links without tmux and pushes plans frames to /ws/state.
@@ -569,7 +567,7 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ensure offline hexomuxd is fine — spawn cwd still lives on the resource/tab.
+	// Ensure offline gmuxd is fine — spawn cwd still lives on the resource/tab.
 	rig.muxMgr.StopForTest(wsDoc.MuxID)
 
 	detRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")

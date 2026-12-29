@@ -15,10 +15,10 @@ import (
 	"sync"
 	"testing"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/portpolicy"
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
+	"grid/internal/daemon"
+	"grid/internal/portpolicy"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 // isolateSettings points settings persistence at a throwaway HOME so the tests
@@ -914,8 +914,8 @@ func TestPostSettingsInstanceNamePropagatesToTailnetPreEnrollment(t *testing.T) 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := mgr.Status().DesiredHostname; got != "hk-ws-03" {
-		t.Errorf("DesiredHostname = %q, want hk-ws-03", got)
+	if got := mgr.Status().DesiredHostname; got != "grid-ws-03" {
+		t.Errorf("DesiredHostname = %q, want grid-ws-03", got)
 	}
 
 	// Once enrolled state exists on disk, editing instance_name never renames.
@@ -929,7 +929,7 @@ func TestPostSettingsInstanceNamePropagatesToTailnetPreEnrollment(t *testing.T) 
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec2.Code, rec2.Body.String())
 	}
-	if got := mgr.Status().DesiredHostname; got != "hk-ws-03" {
-		t.Errorf("DesiredHostname changed after enrollment to %q, want hk-ws-03", got)
+	if got := mgr.Status().DesiredHostname; got != "grid-ws-03" {
+		t.Errorf("DesiredHostname changed after enrollment to %q, want grid-ws-03", got)
 	}
 }

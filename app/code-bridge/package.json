@@ -1,8 +1,8 @@
 {
-  "name": "rk-code-bridge",
-  "publisher": "run-kit",
-  "displayName": "HexoKit Code Bridge",
-  "description": "Serves vscode.commands.executeCommand over a same-user Unix socket so the HexoKit CLI can drive the editor from a shell.",
+  "name": "grid-code-bridge",
+  "publisher": "shll",
+  "displayName": "Grid Code Bridge",
+  "description": "Serves vscode.commands.executeCommand over a same-user Unix socket so the Grid CLI can drive the editor from a shell.",
   "version": "0.0.0-dev",
   "license": "MIT",
   "private": true,
@@ -16,128 +16,128 @@
   "main": "./dist/extension.js",
   "contributes": {
     "configuration": {
-      "title": "HexoKit Code Bridge",
+      "title": "Grid Code Bridge",
       "properties": {
-        "rk.bridge.enabled": {
+        "grid.bridge.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable the HexoKit code bridge Unix socket. When off, the extension activates with no side effects."
+          "description": "Enable the Grid code bridge Unix socket. When off, the extension activates with no side effects."
         },
-        "rk.tab": {
+        "grid.tab": {
           "type": "string",
           "default": "",
-          "description": "The HexoKit tab (@N) this window belongs to — written into the derived workspace file by HexoKit; not user-set."
+          "description": "The Grid tab (@N) this window belongs to — written into the derived workspace file by Grid; not user-set."
         },
-        "rk.server": {
+        "grid.server": {
           "type": "string",
           "default": "",
-          "description": "The HexoKit tmux server this window belongs to — written into the derived workspace file by HexoKit; not user-set."
+          "description": "The Grid tmux server this window belongs to — written into the derived workspace file by Grid; not user-set."
         },
-        "rk.bridge.rkPath": {
+        "grid.bridge.gridPath": {
           "type": "string",
           "default": "",
-          "description": "Absolute path of the HexoKit binary; empty resolves $RK_BIN, then xk/rk on PATH."
+          "description": "Absolute path of the Grid binary; empty resolves $GRID_BIN, then xk/rk on PATH."
         }
       }
     },
     "commands": [
       {
-        "command": "rk.openInWebTile",
+        "command": "grid.openInWebTile",
         "title": "Open in Web Tile",
-        "category": "HexoKit"
+        "category": "Grid"
       },
       {
-        "command": "rk.openFolderInWebTile",
+        "command": "grid.openFolderInWebTile",
         "title": "Open Folder in Web Tile",
-        "category": "HexoKit"
+        "category": "Grid"
       },
       {
-        "command": "rk.openInWebTileAndNotify",
+        "command": "grid.openInWebTileAndNotify",
         "title": "Open in Web Tile and Notify",
-        "category": "HexoKit"
+        "category": "Grid"
       },
       {
-        "command": "rk.sendToAgent",
+        "command": "grid.sendToAgent",
         "title": "Send to Agent",
-        "category": "HexoKit"
+        "category": "Grid"
       },
       {
-        "command": "rk.copyReferenceForAgent",
+        "command": "grid.copyReferenceForAgent",
         "title": "Copy Reference for Agent",
-        "category": "HexoKit"
+        "category": "Grid"
       },
       {
-        "command": "rk.openPortInWebTile",
+        "command": "grid.openPortInWebTile",
         "title": "Open Port in Web Tile",
-        "category": "HexoKit"
+        "category": "Grid"
       }
     ],
     "menus": {
       "explorer/context": [
         {
-          "command": "rk.openInWebTile",
-          "when": "rk.hasTab && !explorerResourceIsFolder",
+          "command": "grid.openInWebTile",
+          "when": "grid.hasTab && !explorerResourceIsFolder",
           "group": "navigation"
         },
         {
-          "command": "rk.openInWebTileAndNotify",
-          "when": "rk.hasTab && !explorerResourceIsFolder",
+          "command": "grid.openInWebTileAndNotify",
+          "when": "grid.hasTab && !explorerResourceIsFolder",
           "group": "navigation"
         },
         {
-          "command": "rk.openFolderInWebTile",
-          "when": "rk.hasTab && explorerResourceIsFolder",
+          "command": "grid.openFolderInWebTile",
+          "when": "grid.hasTab && explorerResourceIsFolder",
           "group": "navigation"
         }
       ],
       "editor/title/context": [
         {
-          "command": "rk.openInWebTile",
-          "when": "rk.hasTab",
+          "command": "grid.openInWebTile",
+          "when": "grid.hasTab",
           "group": "navigation"
         },
         {
-          "command": "rk.openInWebTileAndNotify",
-          "when": "rk.hasTab",
+          "command": "grid.openInWebTileAndNotify",
+          "when": "grid.hasTab",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
-          "command": "rk.sendToAgent",
-          "when": "rk.hasTab && editorHasSelection",
+          "command": "grid.sendToAgent",
+          "when": "grid.hasTab && editorHasSelection",
           "group": "navigation"
         },
         {
-          "command": "rk.copyReferenceForAgent",
-          "when": "rk.hasTab && editorHasSelection",
+          "command": "grid.copyReferenceForAgent",
+          "when": "grid.hasTab && editorHasSelection",
           "group": "navigation"
         }
       ],
       "commandPalette": [
         {
-          "command": "rk.openInWebTile",
-          "when": "rk.hasTab"
+          "command": "grid.openInWebTile",
+          "when": "grid.hasTab"
         },
         {
-          "command": "rk.openFolderInWebTile",
-          "when": "rk.hasTab"
+          "command": "grid.openFolderInWebTile",
+          "when": "grid.hasTab"
         },
         {
-          "command": "rk.openInWebTileAndNotify",
-          "when": "rk.hasTab"
+          "command": "grid.openInWebTileAndNotify",
+          "when": "grid.hasTab"
         },
         {
-          "command": "rk.sendToAgent",
-          "when": "rk.hasTab"
+          "command": "grid.sendToAgent",
+          "when": "grid.hasTab"
         },
         {
-          "command": "rk.copyReferenceForAgent",
-          "when": "rk.hasTab"
+          "command": "grid.copyReferenceForAgent",
+          "when": "grid.hasTab"
         },
         {
-          "command": "rk.openPortInWebTile",
-          "when": "rk.hasTab"
+          "command": "grid.openPortInWebTile",
+          "when": "grid.hasTab"
         }
       ]
     }

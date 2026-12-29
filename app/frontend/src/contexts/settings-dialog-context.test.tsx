@@ -65,7 +65,7 @@ afterEach(() => {
   cleanup();
   cancelArrival.mockClear();
   setQuakeMachineState("rest");
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("SettingsDialogContext URL adapter", () => {
@@ -194,7 +194,7 @@ describe("SettingsDialogContext URL adapter", () => {
 
   it("opens Settings -> Hosts in place when desktop shell emits hosts:open-settings (including legacy remote)", async () => {
     let listener: ((payload: unknown) => void) | null = null;
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {

@@ -1,4 +1,4 @@
-import { CellContentKind, CellWidth, RowFlag, type GridCell, type GridRow } from "@/lib/hexomux/types";
+import { CellContentKind, CellWidth, RowFlag, type GridCell, type GridRow } from "@/lib/gmux/types";
 
 export interface GridPoint {
   absRow: number;

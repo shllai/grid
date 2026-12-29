@@ -28,8 +28,8 @@ export { EASTER_EGGS_STORAGE_KEY };
 
 export type ScreenBreakEgg = "smash" | "peek";
 
-export const SMASH_KEY = "hexokit-egg-smash";
-export const PEEK_KEY = "hexokit-egg-peek";
+export const SMASH_KEY = "grid-egg-smash";
+export const PEEK_KEY = "grid-egg-peek";
 
 /** The eggs need room for the shards to fall — no-op below this width. */
 const MIN_VIEWPORT_WIDTH = 640;

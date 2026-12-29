@@ -96,7 +96,7 @@ test.describe("web-tile-unresolvable-origin demo", () => {
     await beat(hostPage);
 
     await hostPage.evaluate((id) => {
-      const shell = (window as unknown as { runkitShell: ShellBridge }).runkitShell;
+      const shell = (window as unknown as { gridShell: ShellBridge }).gridShell;
       return shell.servers.switch(id);
     }, rig.host.id);
     const unresPage = await pageByOrigin(app, rig.host.url, READY_TIMEOUT);

@@ -70,7 +70,7 @@ test.describe("cron target server demo", () => {
     setWindowOption(entry.windowId, "@rk_win_role", "operator");
     setWindowOption(target.windowId, "@rk_win_role", "conductor", { server: TARGET_SERVER });
 
-    const appRoot = process.env.RK_E2E_APP_ROOT ?? resolve(process.cwd(), "../..");
+    const appRoot = process.env.GRID_E2E_APP_ROOT ?? resolve(process.cwd(), "../..");
     const add = spawnSync(
       join(appRoot, "app/backend/tmp/rk"),
       [

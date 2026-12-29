@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/filelock"
+	"grid/internal/filelock"
 )
 
 // LoadTelemetryPreference reads the atomically saved preference without
@@ -68,17 +67,10 @@ func lockSwitchDir(dir *os.File, wait time.Duration) error {
 	return filelock.Exclusive(ctx, dir)
 }
 
-// loadConfigAt falls back only when the primary file is missing. A registry
-// writer must not overwrite an unreadable settings file with defaults.
+// loadConfigAt reads path directly without legacy fallback. A registry writer
+// must not overwrite an unreadable settings file with defaults.
 func loadConfigAt(path string) (Settings, error) {
 	data, err := readRegularFile(path)
-	if errors.Is(err, os.ErrNotExist) && !ConfigRootOverridden() && buildid.Current().UseLegacyHomeFallback {
-		legacy, pathErr := legacySettingsPath()
-		if pathErr != nil {
-			return Settings{}, pathErr
-		}
-		data, err = readRegularFile(legacy)
-	}
 	if errors.Is(err, os.ErrNotExist) {
 		return Default(), nil
 	}

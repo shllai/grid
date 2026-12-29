@@ -4,13 +4,13 @@ import { CollapsiblePanel } from "./collapsible-panel";
 
 beforeEach(() => {
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("CollapsiblePanel", () => {
@@ -368,7 +368,7 @@ describe("CollapsiblePanel", () => {
       const { container } = render(
         <CollapsiblePanel
           title="Plans"
-          storageKey="hexokit-panel-plans"
+          storageKey="grid-panel-plans"
           defaultOpen={true}
           resizable
           defaultHeight={200}
@@ -395,7 +395,7 @@ describe("CollapsiblePanel", () => {
       fireEvent.pointerMove(document, { clientY: 260 }); // +60 -> 132px
       fireEvent.pointerUp(document, { clientY: 260 });
 
-      expect(localStorage.getItem("hexokit-panel-plans-height")).toBe("132");
+      expect(localStorage.getItem("grid-panel-plans-height")).toBe("132");
       const afterDrag = container.querySelector("[class*='transition-[height]']") as HTMLElement;
       expect(afterDrag).toBeTruthy();
       expect(afterDrag.style.height).toBe("132px");
@@ -408,7 +408,7 @@ describe("CollapsiblePanel", () => {
         if (key === "viewer.panelServerOpen") push({ viewer: { panelServerOpen: val } });
         return { ok: true };
       });
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {
@@ -425,7 +425,7 @@ describe("CollapsiblePanel", () => {
       const { container } = render(
         <CollapsiblePanel
           title="Workspaces"
-          storageKey="hexokit-panel-server"
+          storageKey="grid-panel-server"
           defaultOpen={true}
           resizable
           defaultHeight={50}

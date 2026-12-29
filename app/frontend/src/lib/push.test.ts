@@ -214,7 +214,7 @@ describe("sendTestNotification", () => {
     expect(await sendTestNotification()).toBe(true);
     expect(showNotification).toHaveBeenCalledTimes(1);
     expect(showNotification).toHaveBeenCalledWith(
-      "HexoKit",
+      "Grid",
       expect.objectContaining({ body: expect.any(String) }),
     );
   });

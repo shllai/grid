@@ -39,29 +39,19 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/buildid"
-	"hexokit/internal/ghprobe"
+	"grid/internal/apphome"
+	"grid/internal/buildid"
+	"grid/internal/ghprobe"
 )
 
 const (
-	// DefaultRepo is the GitHub repository the desktop DMGs are released from.
-	DefaultRepo = "shllai/hexokit"
-	// AppBundleName is the installed bundle name (electron-builder's
-	// productName "HexoKit" + .app).
-	AppBundleName = "HexoKit.app"
-	// legacyAppBundleName is the pre-rename bundle name. One release window:
-	// status/install detect it so the rk-installed app upgrades in place
-	// instead of leaving two Dock entries.
-	legacyAppBundleName = "Run Kit.app"
+	// DefaultRepo is the GitHub repository Grid desktop releases come from.
+	DefaultRepo = "shllai/grid"
+	// AppBundleName is the installed macOS bundle name (Grid.app).
+	AppBundleName = "Grid.app"
 	// assetPrefix is the leading segment of every desktop asset name
-	// (hexokit-desktop-{version}-{arch}.{dmg,AppImage}, per the release CI's
-	// artifactName convention).
-	assetPrefix = "hexokit-desktop-"
-	// legacyAssetPrefix covers releases published under the pre-rename
-	// artifactName (run-kit-desktop-…); matched only when no assetPrefix
-	// asset fits the host arch.
-	legacyAssetPrefix = "run-kit-desktop-"
+	// (grid-desktop-{version}-{arch}.{dmg,AppImage}).
+	assetPrefix = "grid-desktop-"
 	// defaultAPIBase is the GitHub REST API origin.
 	defaultAPIBase = "https://api.github.com"
 )
@@ -165,10 +155,7 @@ type Installer struct {
 	// QuitPoll is the cadence of the AppRunning poll during that wait.
 	QuitPoll time.Duration
 
-	// Channel-derived desktop identity fields (populated by New() from
-	// buildid.Current() so parallel tests can exercise both stable and grid
-	// Installer instances without racing on package globals).
-	Channel               buildid.Channel
+	// Desktop identity fields populated by New() from buildid.Current().
 	ProductName           string
 	AppBundleName         string
 	BundleID              string
@@ -178,7 +165,7 @@ type Installer struct {
 	LinuxIconName         string
 }
 
-// New returns an Installer with production defaults for the active build channel.
+// New returns an Installer with Grid production defaults.
 func New() *Installer {
 	p := buildid.Current()
 	return &Installer{
@@ -187,7 +174,7 @@ func New() *Installer {
 		RunInDir:              runCommandInDir,
 		Signal:                syscall.Kill,
 		UserHome:              os.UserHomeDir,
-		Repo:                  DefaultRepo,
+		Repo:                  p.Repo,
 		GOOS:                  runtime.GOOS,
 		Arch:                  runtime.GOARCH,
 		APIBase:               defaultAPIBase,
@@ -195,7 +182,6 @@ func New() *Installer {
 		Progress:              io.Discard,
 		QuitWait:              quitWaitTimeout,
 		QuitPoll:              quitPollInterval,
-		Channel:               p.Channel,
 		ProductName:           p.DesktopProductName,
 		AppBundleName:         p.DesktopAppBundleName,
 		BundleID:              p.DesktopBundleID,
@@ -206,57 +192,46 @@ func New() *Installer {
 	}
 }
 
-func (ins *Installer) effectiveChannel() buildid.Channel {
-	if ins.Channel != "" {
-		return ins.Channel
-	}
-	return buildid.Current().Channel
-}
-
-func (ins *Installer) useLegacyDesktopFallback() bool {
-	return ins.effectiveChannel() == buildid.ChannelStable
-}
-
 func (ins *Installer) productName() string {
 	if ins.ProductName != "" {
 		return ins.ProductName
 	}
-	return buildid.For(ins.effectiveChannel()).DesktopProductName
+	return buildid.Current().DesktopProductName
 }
 
 func (ins *Installer) appBundleName() string {
 	if ins.AppBundleName != "" {
 		return ins.AppBundleName
 	}
-	return buildid.For(ins.effectiveChannel()).DesktopAppBundleName
+	return buildid.Current().DesktopAppBundleName
 }
 
 func (ins *Installer) assetPrefix() string {
 	if ins.AssetPrefix != "" {
 		return ins.AssetPrefix
 	}
-	return buildid.For(ins.effectiveChannel()).DesktopAssetPrefix
+	return buildid.Current().DesktopAssetPrefix
 }
 
 func (ins *Installer) linuxDesktopEntryName() string {
 	if ins.LinuxDesktopEntryName != "" {
 		return ins.LinuxDesktopEntryName
 	}
-	return buildid.For(ins.effectiveChannel()).DesktopLinuxEntryName
+	return buildid.Current().DesktopLinuxEntryName
 }
 
 func (ins *Installer) linuxBinName() string {
 	if ins.LinuxBinName != "" {
 		return ins.LinuxBinName
 	}
-	return buildid.For(ins.effectiveChannel()).DesktopLinuxBinName
+	return buildid.Current().DesktopLinuxBinName
 }
 
 func (ins *Installer) linuxIconName() string {
 	if ins.LinuxIconName != "" {
 		return ins.LinuxIconName
 	}
-	return buildid.For(ins.effectiveChannel()).DesktopLinuxIconName
+	return buildid.Current().DesktopLinuxIconName
 }
 
 // githubToken resolves a token for rate-limit headroom via ghprobe.Token.

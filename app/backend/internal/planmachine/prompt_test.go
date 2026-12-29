@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 func packetGraph() *linear.PlanGraph {

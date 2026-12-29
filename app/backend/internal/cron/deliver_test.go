@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/tmux"
+	"grid/internal/inject"
+	"grid/internal/tmux"
 )
 
 // sendCall records one engine send invocation.

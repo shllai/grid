@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gui"
-	"hexokit/internal/settings"
+	"grid/internal/gui"
+	"grid/internal/settings"
 )
 
 // newGuiAPIServer builds a routed test server with gui.enabled persisted as

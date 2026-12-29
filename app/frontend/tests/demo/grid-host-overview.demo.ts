@@ -6,7 +6,7 @@
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` clear all Grid workspaces on the isolated rig
- *   so recordings start cleanly and leave no stray `hexomuxd` daemons.
+ *   so recordings start cleanly and leave no stray `gmuxd` daemons.
  */
 import type { APIRequestContext } from "@playwright/test";
 import { beat, expect, test } from "./_demo";

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 type testSocketInventory struct {
@@ -521,7 +521,7 @@ func TestSSEProductionFetchReapsStaleSocket(t *testing.T) {
 	if err := os.MkdirAll(tmux.SocketDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	const server = "rk-daemon"
+	const server = "grid-daemon"
 	t.Setenv(tmux.ServerAllowlistEnv, server)
 	path := filepath.Join(tmux.SocketDir(), server)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})

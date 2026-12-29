@@ -29,8 +29,8 @@ test("telemetry notice and its Settings row on desktop and mobile", async ({ pag
   await beat(page, 3000);
   await strip.getByRole("button", { name: "Details" }).click();
   const covers = strip.getByText(before
-    ? "The Settings switch stops HexoKit's pings only."
-    : "The Settings switch turns it off for HexoKit.");
+    ? "The Settings switch stops Grid's pings only."
+    : "The Settings switch turns it off for Grid.");
   await expect(covers).toBeVisible();
   await covers.scrollIntoViewIfNeeded();
   await beat(page, 6000);
@@ -42,8 +42,8 @@ test("telemetry notice and its Settings row on desktop and mobile", async ({ pag
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(toggle).toBeInViewport();
   await expect(settings.getByText(before
-    ? "Off stops HexoKit's pings only."
-    : "Off turns telemetry off for HexoKit only: it sends nothing, and the other tools stay on.")).toBeVisible();
+    ? "Off stops Grid's pings only."
+    : "Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on.")).toBeVisible();
   await beat(page, 6000);
   await settings.getByRole("button", { name: "Close settings" }).click();
   await expect(settings).toBeHidden();

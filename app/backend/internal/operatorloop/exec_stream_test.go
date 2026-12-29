@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/riff"
+	"grid/internal/gigfacts"
+	"grid/internal/riff"
 )
 
 func installFakeStreamGig(t *testing.T, script string) {
@@ -32,7 +32,7 @@ func TestExecStreamSuccessRecordsProgressOutcomeMetaAndTranscript(t *testing.T) 
 	stdinCapture := filepath.Join(t.TempDir(), "stdin.txt")
 	installFakeStreamGig(t, fmt.Sprintf(`
 cat > %q
-printf 'TMUX=%%s\nRUN_LOG=%%s\n' "$TMUX" "$RK_OPERATOR_RUN_LOG" > %q
+printf 'TMUX=%%s\nRUN_LOG=%%s\n' "$TMUX" "$GRID_OPERATOR_RUN_LOG" > %q
 printf '{"schema":1,"type":"start","cli":"claude","role":"fast","model":"claude-sonnet-4-6","effort":"low","transport":"acp","session_id":"6f1c2a9e-1111-2222-3333-444455556666"}\n'
 printf '{"schema":1,"type":"thought","text":"thinking...\\noutcome: fake thought outcome\\n"}\n'
 printf '{"schema":1,"type":"tool_start","id":"t1","name":"bash","title":"check pr"}\n'

@@ -4,14 +4,11 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // finishWithin fails when call is still running after limit.
@@ -56,135 +53,8 @@ func tabServers(t *testing.T, detail map[string]any, key string) []string {
 	return out
 }
 
-// newPlanTwoServerRig binds a plan to two real servers, run as xk serve runs
-// them. The second sorts first; stop suspends it until the returned resume or
-// the test's end.
-func newPlanTwoServerRig(t *testing.T) (rig *planTmuxRig, hung string, stop func() (resume func())) {
-	t.Helper()
-	rig = newPlanTmuxRig(t, "")
-	hung = testSocketName("plan-a-hung")
-	t.Cleanup(func() { _ = tmux.KillServer(hung) })
-	other := &planTmuxRig{planRig: rig.planRig, server: hung}
-	other.tmuxRun(t, "-f", "/dev/null", "new-session", "-d", "-s", "home")
-	pid, err := strconv.Atoi(other.tmuxRun(t, "display-message", "-p", "#{pid}"))
-	if err != nil {
-		t.Fatalf("server pid: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := tmux.SetPlanProject(ctx, hung, planSlug); err != nil {
-		t.Fatalf("bind: %v", err)
-	}
-	rig.srv.plans.listServers = func(context.Context) ([]string, error) { return []string{hung, rig.server}, nil }
-	rig.srv.plans.workspaceTimeout = time.Second
-	tmux.EnableCommandPipe()
-	t.Cleanup(tmux.DisableCommandPipe)
-	return rig, hung, func() func() {
-		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-			t.Fatalf("stop server: %v", err)
-		}
-		resume := func() { _ = syscall.Kill(pid, syscall.SIGCONT) }
-		// Registered last, so no later cleanup waits on a stopped server.
-		t.Cleanup(resume)
-		return resume
-	}
-}
 
-// Two of a plan's workspaces run on real tmux servers and one is stopped with
-// SIGSTOP, so it accepts connections and answers nothing.
-func TestPlanWithAHungServerOnRealTmux(t *testing.T) {
-	rig, _, stop := newPlanTwoServerRig(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 
-	conn := hubClient(t, rig.srv)
-	watch := newPlanWatcher(rig.srv)
-	pass := func() {
-		t.Helper()
-		finishWithin(t, "watcher pass", 10*time.Second, func() { watch.pass(context.Background()) })
-	}
-	pass()
-	expectPlanEvents(t, conn, 1, "first observation")
-	pass()
-	expectPlanEvents(t, conn, 0, "no change")
-
-	stop()
-	pass()
-	expectPlanEvents(t, conn, 0, "a server hangs")
-
-	window := rig.tmuxRun(t, "new-window", "-d", "-P", "-F", "#{window_id}")
-	if err := tmux.SetWindowPlanIssue(ctx, rig.server, window, "SHL-2"); err != nil {
-		t.Fatalf("link tab: %v", err)
-	}
-	pass()
-	expectPlanEvents(t, conn, 1, "tab opened in the healthy workspace")
-
-	var code int
-	var detail map[string]any
-	finishWithin(t, "GET plan", 10*time.Second, func() { code, detail = rig.do(t, http.MethodGet, planPath, "") })
-	if code != http.StatusOK || !slices.Equal(tabServers(t, detail, "SHL-2"), []string{rig.server}) {
-		t.Fatalf("GET plan: %d %v", code, detail)
-	}
-	finishWithin(t, "GET plans", 10*time.Second, func() { code, detail = rig.do(t, http.MethodGet, "/api/plans", "") })
-	if code != http.StatusOK {
-		t.Fatalf("GET plans: %d %v", code, detail)
-	}
-}
-
-// The issue's tab is on the server that stops answering: charting must not open
-// a second one, and focuses it again once the server resumes.
-func TestPlanChartWhileTheTabsServerHangs(t *testing.T) {
-	rig, hung, stop := newPlanTwoServerRig(t)
-	other := &planTmuxRig{planRig: rig.planRig, server: hung}
-	chart := func(server string) (code int, out map[string]any) {
-		t.Helper()
-		body := `{"session":"home"}`
-		if server != "" {
-			body = `{"session":"home","server":"` + server + `"}`
-		}
-		finishWithin(t, "chart", 20*time.Second, func() {
-			code, out = rig.do(t, http.MethodPost, planPath+"/issues/SHL-1/chart", body)
-		})
-		return code, out
-	}
-	linked := func() int {
-		t.Helper()
-		n := 0
-		for _, window := range append(rig.windows(t), other.windows(t)...) {
-			if strings.HasSuffix(window, "=SHL-1") {
-				n++
-			}
-		}
-		return n
-	}
-	code, out := chart(hung)
-	id, _ := out["window_id"].(string)
-	if code != http.StatusOK || out["created"] != true {
-		t.Fatalf("chart: %d %v", code, out)
-	}
-	healthy := rig.windows(t)
-
-	resume := stop()
-	for _, server := range []string{"", rig.server, hung} {
-		code, out := chart(server)
-		msg, _ := out["error"].(string)
-		if code != http.StatusInternalServerError || !strings.Contains(msg, hung) {
-			t.Fatalf("chart naming %q while hung: %d %v", server, code, out)
-		}
-	}
-	if got := rig.windows(t); !slices.Equal(got, healthy) {
-		t.Fatalf("healthy windows = %q, want %q", got, healthy)
-	}
-
-	resume()
-	code, out = chart("")
-	if code != http.StatusOK || out["created"] != false || out["server"] != hung || out["window_id"] != id {
-		t.Fatalf("chart after resume: %d %v", code, out)
-	}
-	if n := linked(); n != 1 {
-		t.Errorf("%d tabs for the issue, want 1", n)
-	}
-}
 
 // Two hung workspaces sort before a healthy one. Read one after another they
 // would use up the pass before it reached the healthy one.

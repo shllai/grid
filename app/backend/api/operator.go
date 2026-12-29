@@ -9,13 +9,13 @@ import (
 	"sort"
 	"strings"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/inject"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/daemon"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/inject"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // operatorTextLimit caps the client-supplied text an acceptsText template will

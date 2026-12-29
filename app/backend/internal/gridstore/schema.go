@@ -121,7 +121,7 @@ type TerminalSpawnSpec struct {
 	Rows uint16            `json:"rows,omitempty"`
 }
 
-// TerminalResource binds a Surface to a hexomuxd terminal instance.
+// TerminalResource binds a Surface to a gmuxd terminal instance.
 type TerminalResource struct {
 	MuxID           string             `json:"mux_id"`
 	TerminalID      uint64             `json:"terminal_id"`

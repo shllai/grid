@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/buildid"
 )
 
 // releaseJSON is a canned GitHub release document with per-arch DMG assets
@@ -15,30 +14,17 @@ import (
 const releaseJSON = `{
   "tag_name": "v3.13.0",
   "assets": [
-    {"name": "hexokit-desktop-3.13.0-arm64.dmg",
+    {"name": "grid-desktop-3.13.0-arm64.dmg",
      "browser_download_url": "https://example.invalid/arm64.dmg",
      "digest": "sha256:aabbcc"},
-    {"name": "hexokit-desktop-3.13.0-x64.dmg",
+    {"name": "grid-desktop-3.13.0-x64.dmg",
      "browser_download_url": "https://example.invalid/x64.dmg",
      "digest": "sha256:ddeeff"},
-    {"name": "hexokit-desktop-3.13.0-arm64.dmg.blockmap",
+    {"name": "grid-desktop-3.13.0-arm64.dmg.blockmap",
      "browser_download_url": "https://example.invalid/arm64.dmg.blockmap"}
   ]
 }`
 
-// legacyReleaseJSON carries only the pre-rename asset names; resolution must
-// still find them via the legacy-prefix fallback.
-const legacyReleaseJSON = `{
-  "tag_name": "v3.12.2",
-  "assets": [
-    {"name": "run-kit-desktop-3.12.2-arm64.dmg",
-     "browser_download_url": "https://example.invalid/legacy-arm64.dmg",
-     "digest": "sha256:112233"},
-    {"name": "run-kit-desktop-3.12.2-x64.dmg",
-     "browser_download_url": "https://example.invalid/legacy-x64.dmg",
-     "digest": "sha256:445566"}
-  ]
-}`
 
 // newTestInstaller returns an Installer pointed at the given httptest server
 // with a runner that fails the test if any subprocess runs. It pins the
@@ -61,8 +47,8 @@ func TestResolveReleaseLatestSelectsArchAsset(t *testing.T) {
 	cases := []struct {
 		goarch, wantAsset, wantDigest string
 	}{
-		{"arm64", "hexokit-desktop-3.13.0-arm64.dmg", "aabbcc"},
-		{"amd64", "hexokit-desktop-3.13.0-x64.dmg", "ddeeff"},
+		{"arm64", "grid-desktop-3.13.0-arm64.dmg", "aabbcc"},
+		{"amd64", "grid-desktop-3.13.0-x64.dmg", "ddeeff"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.goarch, func(t *testing.T) {
@@ -79,8 +65,8 @@ func TestResolveReleaseLatestSelectsArchAsset(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ResolveRelease: %v", err)
 			}
-			if gotPath != "/repos/shllai/hexokit/releases/latest" {
-				t.Errorf("request path = %q, want /repos/shllai/hexokit/releases/latest", gotPath)
+			if gotPath != "/repos/shllai/grid/releases/latest" {
+				t.Errorf("request path = %q, want /repos/shllai/grid/releases/latest", gotPath)
 			}
 			if rel.Version != "3.13.0" {
 				t.Errorf("version = %q, want 3.13.0", rel.Version)
@@ -95,25 +81,6 @@ func TestResolveReleaseLatestSelectsArchAsset(t *testing.T) {
 	}
 }
 
-func TestResolveReleaseLegacyPrefixFallback(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(legacyReleaseJSON))
-	}))
-	defer srv.Close()
-
-	ins := newTestInstaller(t, srv)
-	ins.Arch = "arm64"
-	rel, err := ins.ResolveRelease(context.Background(), "")
-	if err != nil {
-		t.Fatalf("ResolveRelease: %v", err)
-	}
-	if rel.AssetName != "run-kit-desktop-3.12.2-arm64.dmg" {
-		t.Errorf("asset = %q, want the legacy-prefixed run-kit-desktop asset", rel.AssetName)
-	}
-	if rel.Version != "3.12.2" {
-		t.Errorf("version = %q, want 3.12.2", rel.Version)
-	}
-}
 
 func TestResolveReleasePrefersCurrentPrefix(t *testing.T) {
 	// A release carrying BOTH namings resolves to the current prefix.
@@ -123,7 +90,7 @@ func TestResolveReleasePrefersCurrentPrefix(t *testing.T) {
 		  "assets": [
 		    {"name": "run-kit-desktop-3.13.0-arm64.dmg",
 		     "browser_download_url": "https://example.invalid/legacy-arm64.dmg"},
-		    {"name": "hexokit-desktop-3.13.0-arm64.dmg",
+		    {"name": "grid-desktop-3.13.0-arm64.dmg",
 		     "browser_download_url": "https://example.invalid/arm64.dmg"}
 		  ]
 		}`))
@@ -136,8 +103,8 @@ func TestResolveReleasePrefersCurrentPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveRelease: %v", err)
 	}
-	if rel.AssetName != "hexokit-desktop-3.13.0-arm64.dmg" {
-		t.Errorf("asset = %q, want the current-prefix hexokit-desktop asset", rel.AssetName)
+	if rel.AssetName != "grid-desktop-3.13.0-arm64.dmg" {
+		t.Errorf("asset = %q, want the current-prefix grid-desktop asset", rel.AssetName)
 	}
 }
 
@@ -155,8 +122,8 @@ func TestResolveReleaseNeitherPrefixNamesBoth(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a missing-asset error, got nil")
 	}
-	if !strings.Contains(err.Error(), assetPrefix) || !strings.Contains(err.Error(), legacyAssetPrefix) {
-		t.Errorf("error = %v, want it to name both asset prefixes (%s and %s)", err, assetPrefix, legacyAssetPrefix)
+	if !strings.Contains(err.Error(), assetPrefix) {
+		t.Errorf("error = %v, want it to name asset prefix (%s)", err, assetPrefix)
 	}
 }
 
@@ -173,7 +140,7 @@ func TestResolveReleaseTagNormalizesBareSemver(t *testing.T) {
 	if _, err := ins.ResolveRelease(context.Background(), "3.13.0"); err != nil {
 		t.Fatalf("ResolveRelease: %v", err)
 	}
-	if gotPath != "/repos/shllai/hexokit/releases/tags/v3.13.0" {
+	if gotPath != "/repos/shllai/grid/releases/tags/v3.13.0" {
 		t.Errorf("request path = %q, want the v-prefixed tag endpoint", gotPath)
 	}
 }
@@ -257,48 +224,22 @@ func TestResolveReleaseUnsupportedArch(t *testing.T) {
 const releaseJSONLinux = `{
   "tag_name": "v3.13.0",
   "assets": [
-    {"name": "hexokit-desktop-3.13.0-arm64.AppImage",
+    {"name": "grid-desktop-3.13.0-arm64.AppImage",
      "browser_download_url": "https://example.invalid/arm64.AppImage",
      "digest": "sha256:aabbcc"},
-    {"name": "hexokit-desktop-3.13.0-x86_64.AppImage",
+    {"name": "grid-desktop-3.13.0-x86_64.AppImage",
      "browser_download_url": "https://example.invalid/x86_64.AppImage",
      "digest": "sha256:ddeeff"},
-    {"name": "hexokit-desktop-3.13.0-x64.dmg",
+    {"name": "grid-desktop-3.13.0-x64.dmg",
      "browser_download_url": "https://example.invalid/x64.dmg"}
   ]
 }`
 
-func TestResolveReleaseLinuxLegacyPrefixFallback(t *testing.T) {
-	// A release published under the pre-rename artifactName still resolves on
-	// linux — the prefix fallback is shared across both package formats.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{
-		  "tag_name": "v3.12.2",
-		  "assets": [
-		    {"name": "run-kit-desktop-3.12.2-x86_64.AppImage",
-		     "browser_download_url": "https://example.invalid/legacy-x86_64.AppImage",
-		     "digest": "sha256:ddeeff"}
-		  ]
-		}`))
-	}))
-	defer srv.Close()
-
-	ins := newTestInstaller(t, srv)
-	ins.GOOS = "linux"
-	ins.Arch = "amd64"
-	rel, err := ins.ResolveRelease(context.Background(), "")
-	if err != nil {
-		t.Fatalf("ResolveRelease: %v", err)
-	}
-	if rel.AssetName != "run-kit-desktop-3.12.2-x86_64.AppImage" {
-		t.Errorf("asset = %q, want the legacy-prefixed run-kit-desktop AppImage", rel.AssetName)
-	}
-}
 
 func TestResolveReleaseLinuxSelectsAppImage(t *testing.T) {
 	cases := []struct{ goarch, wantAsset, wantDigest string }{
-		{"amd64", "hexokit-desktop-3.13.0-x86_64.AppImage", "ddeeff"},
-		{"arm64", "hexokit-desktop-3.13.0-arm64.AppImage", "aabbcc"},
+		{"amd64", "grid-desktop-3.13.0-x86_64.AppImage", "ddeeff"},
+		{"arm64", "grid-desktop-3.13.0-arm64.AppImage", "aabbcc"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.goarch, func(t *testing.T) {
@@ -334,7 +275,7 @@ func TestResolveReleaseLinuxMissingArchAsset(t *testing.T) {
 	ins.GOOS = "linux"
 	ins.Arch = "amd64"
 	_, err := ins.ResolveRelease(context.Background(), "")
-	want := "no x86_64 AppImage asset (looked for hexokit-desktop-*-x86_64.AppImage or run-kit-desktop-*-x86_64.AppImage)"
+	want := "no x86_64 AppImage asset (looked for grid-desktop-*-x86_64.AppImage)"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %v, want a missing-asset error naming the AppImage arch", err)
 	}
@@ -362,99 +303,4 @@ func TestParseSHA256Digest(t *testing.T) {
 	}
 }
 
-func TestResolveReleaseGridPrereleaseFeed(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
 
-	var gotPath string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.RequestURI()
-		w.Write([]byte(`[
-		  {
-		    "tag_name": "v4.1.0",
-		    "draft": false,
-		    "prerelease": false,
-		    "assets": [
-		      {"name": "hexokit-grid-desktop-4.1.0-arm64.dmg", "browser_download_url": "https://example.invalid/stable.dmg"}
-		    ]
-		  },
-		  {
-		    "tag_name": "v4.1.0-grid.9",
-		    "draft": true,
-		    "prerelease": true,
-		    "assets": [
-		      {"name": "hexokit-grid-desktop-4.1.0-grid.9-arm64.dmg", "browser_download_url": "https://example.invalid/draft.dmg"}
-		    ]
-		  },
-		  {
-		    "tag_name": "v4.1.0-grid.2",
-		    "draft": false,
-		    "prerelease": true,
-		    "assets": [
-		      {"name": "hexokit-grid-desktop-4.1.0-grid.2-arm64.dmg", "browser_download_url": "https://example.invalid/grid2.dmg"}
-		    ]
-		  },
-		  {
-		    "tag_name": "v4.1.0-grid.10",
-		    "draft": false,
-		    "prerelease": true,
-		    "assets": [
-		      {"name": "hexokit-grid-desktop-4.1.0-grid.10-arm64.dmg", "browser_download_url": "https://example.invalid/grid10.dmg", "digest": "sha256:beef"}
-		    ]
-		  }
-		]`))
-	}))
-	defer srv.Close()
-
-	ins := newTestInstaller(t, srv)
-	ins.GOOS = "darwin"
-	ins.Arch = "arm64"
-	rel, err := ins.ResolveRelease(context.Background(), "")
-	if err != nil {
-		t.Fatalf("grid ResolveRelease: %v", err)
-	}
-	if !strings.HasSuffix(gotPath, "/repos/shllai/hexokit/releases?per_page=100") {
-		t.Errorf("endpoint = %q, want /repos/shllai/hexokit/releases?per_page=100", gotPath)
-	}
-	if rel.Version != "4.1.0-grid.10" || rel.AssetName != "hexokit-grid-desktop-4.1.0-grid.10-arm64.dmg" || rel.Digest != "beef" {
-		t.Errorf("grid Release = %+v, want v4.1.0-grid.10", rel)
-	}
-}
-
-func TestResolveReleaseGridNoLegacyAssetPrefixAndNoPrereleaseError(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	t.Run("ignores legacy run-kit-desktop prefix", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`[{
-			  "tag_name": "v4.1.0-grid.1",
-			  "draft": false,
-			  "prerelease": true,
-			  "assets": [
-			    {"name": "run-kit-desktop-4.1.0-grid.1-arm64.dmg", "browser_download_url": "https://example.invalid/legacy.dmg"}
-			  ]
-			}]`))
-		}))
-		defer srv.Close()
-
-		ins := newTestInstaller(t, srv)
-		ins.GOOS = "darwin"
-		ins.Arch = "arm64"
-		if _, err := ins.ResolveRelease(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "hexokit-grid-desktop-") {
-			t.Errorf("err = %v, want missing hexokit-grid-desktop- asset error", err)
-		}
-	})
-
-	t.Run("no matching grid prerelease", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`[{"tag_name": "v4.1.0", "draft": false, "prerelease": false, "assets": []}]`))
-		}))
-		defer srv.Close()
-
-		ins := newTestInstaller(t, srv)
-		ins.GOOS = "darwin"
-		ins.Arch = "arm64"
-		if _, err := ins.ResolveRelease(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "no grid prerelease found") {
-			t.Errorf("err = %v, want 'no grid prerelease found'", err)
-		}
-	})
-}

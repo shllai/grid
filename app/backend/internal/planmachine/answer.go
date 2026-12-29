@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/linear"
-	"hexokit/internal/textclip"
+	"grid/internal/linear"
+	"grid/internal/textclip"
 )
 
 // MaxGistBytes bounds the one-line bullet an answer adds to the plan map.

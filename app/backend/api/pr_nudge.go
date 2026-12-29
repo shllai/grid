@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/inject"
+	"grid/internal/prstatus"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 const (

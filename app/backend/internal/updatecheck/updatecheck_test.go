@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/buildid"
 )
 
 func TestNormalizeTag(t *testing.T) {
@@ -112,10 +109,10 @@ func TestComputeKey(t *testing.T) {
 	// Composite key = sorted "tool@latest" pairs, comma-joined. Sorts by the
 	// joined pair (tool name first), NOT by roster order.
 	matched := []ToolUpdate{
-		{Tool: "run-kit", Installed: "3.8.0", Latest: "3.9.0"},
+		{Tool: "grid", Installed: "3.8.0", Latest: "3.9.0"},
 		{Tool: "fab-kit", Installed: "2.16.0", Latest: "2.17.0"},
 	}
-	if got, want := computeKey(matched), "fab-kit@2.17.0,run-kit@3.9.0"; got != want {
+	if got, want := computeKey(matched), "fab-kit@2.17.0,grid@3.9.0"; got != want {
 		t.Errorf("computeKey = %q, want %q", got, want)
 	}
 	if got := computeKey(nil); got != "" {
@@ -210,7 +207,7 @@ func TestVerdictsRunKitRowLocalComparison(t *testing.T) {
 	c := checkerWith(t, "3.8.1", true, fixtureReport(t))
 	c.CheckOnceForTest()
 	snap := c.Snapshot()
-	rk := findVerdict(snap.Tools, "run-kit")
+	rk := findVerdict(snap.Tools, "grid")
 	if rk == nil {
 		t.Fatalf("run-kit verdict missing, tools=%v", snap.Tools)
 	}
@@ -227,10 +224,10 @@ func TestVerdictsRunKitRowLocalComparison(t *testing.T) {
 	// A go-install/dev rk (selfBrew=false) must omit its own row entirely.
 	c2 := checkerWith(t, "3.8.1", false, fixtureReport(t))
 	c2.CheckOnceForTest()
-	if findVerdict(c2.Snapshot().Tools, "run-kit") != nil {
+	if findVerdict(c2.Snapshot().Tools, "grid") != nil {
 		t.Errorf("non-brew run-kit must not list its own row")
 	}
-	if hasTool(c2.Snapshot().Matched, "run-kit") {
+	if hasTool(c2.Snapshot().Matched, "grid") {
 		t.Errorf("non-brew run-kit must not self-match")
 	}
 }
@@ -241,14 +238,14 @@ func TestVerdictsRunKitRowLocalComparison(t *testing.T) {
 // brew-visible version) so a sibling-branch fallthrough would drop the row.
 func TestVerdictsHexokitSelfRow(t *testing.T) {
 	report := CheckReport{Schema: 1, Source: "released", Tools: []CheckTool{
-		{Name: "hexokit", Formula: "sahil87/tap/hexokit", Installed: "3.9.0", Latest: "3.9.0", Notify: "minor", UpdateAvailable: false, Notable: false},
+		{Name: "grid", Formula: "sahil87/tap/grid", Installed: "3.9.0", Latest: "3.9.0", Notify: "minor", UpdateAvailable: false, Notable: false},
 		{Name: "fab-kit", Formula: "fab-kit", Installed: "2.17.0", Latest: "2.17.0", Notify: "minor"},
 	}}
 	// brew already carries 3.9.0 but the daemon still RUNS 3.8.1.
 	c := checkerWith(t, "3.8.1", true, report)
 	c.CheckOnceForTest()
 	snap := c.Snapshot()
-	hk := findVerdict(snap.Tools, "hexokit")
+	hk := findVerdict(snap.Tools, "grid")
 	if hk == nil {
 		t.Fatalf("hexokit self verdict missing, tools=%v", snap.Tools)
 	}
@@ -261,21 +258,21 @@ func TestVerdictsHexokitSelfRow(t *testing.T) {
 	if snap.Current != "3.8.1" || snap.Latest != "3.9.0" {
 		t.Errorf("legacy fields = (%q,%q), want (3.8.1,3.9.0)", snap.Current, snap.Latest)
 	}
-	if snap.Key != "hexokit@3.9.0" {
-		t.Errorf("Key = %q, want hexokit@3.9.0 (the name shll reported)", snap.Key)
+	if snap.Key != "grid@3.9.0" {
+		t.Errorf("Key = %q, want grid@3.9.0 (the name shll reported)", snap.Key)
 	}
 
 	// The brew-install gate holds under the new name: a non-brew binary omits
 	// its own row even when shll's row claims an update.
 	gated := CheckReport{Schema: 1, Tools: []CheckTool{
-		{Name: "hexokit", Installed: "3.8.0", Latest: "3.9.0", Notify: "minor", UpdateAvailable: true, Notable: true},
+		{Name: "grid", Installed: "3.8.0", Latest: "3.9.0", Notify: "minor", UpdateAvailable: true, Notable: true},
 	}}
 	c2 := checkerWith(t, "3.8.1", false, gated)
 	c2.CheckOnceForTest()
-	if v := findVerdict(c2.Snapshot().Tools, "hexokit"); v != nil {
+	if v := findVerdict(c2.Snapshot().Tools, "grid"); v != nil {
 		t.Errorf("non-brew hexokit must not list its own row, got %+v", v)
 	}
-	if hasTool(c2.Snapshot().Matched, "hexokit") {
+	if hasTool(c2.Snapshot().Matched, "grid") {
 		t.Errorf("non-brew hexokit must not self-match")
 	}
 }
@@ -284,14 +281,15 @@ func TestVerdictsHexokitSelfRow(t *testing.T) {
 // shll releases report for the same row.
 func TestIsSelfTool(t *testing.T) {
 	for name, want := range map[string]bool{
-		"hexokit":   true,
-		"run-kit":   true,
-		"rk":        true,
-		"fab-kit":   false,
-		"shll":      false,
-		"":          false,
-		"hexokit-x": false,
-		"Hexokit":   false,
+		"grid":    true,
+		"hexokit": false,
+		"run-kit": false,
+		"rk":      false,
+		"fab-kit": false,
+		"shll":    false,
+		"":        false,
+		"grid-x":  false,
+		"Grid":    false,
 	} {
 		if got := isSelfTool(name); got != want {
 			t.Errorf("isSelfTool(%q) = %v, want %v", name, got, want)
@@ -304,12 +302,12 @@ func TestIsSelfTool(t *testing.T) {
 // notable — it rides Tools but never Matched/Key.
 func TestVerdictsRunKitSubThreshold(t *testing.T) {
 	report := CheckReport{Schema: 1, Tools: []CheckTool{
-		{Name: "run-kit", Formula: "run-kit", Installed: "3.8.0", Latest: "3.8.2", Notify: "minor", UpdateAvailable: true, Notable: false},
+		{Name: "grid", Formula: "grid", Installed: "3.8.0", Latest: "3.8.2", Notify: "minor", UpdateAvailable: true, Notable: false},
 	}}
 	c := checkerWith(t, "3.8.1", true, report)
 	c.CheckOnceForTest()
 	snap := c.Snapshot()
-	rk := findVerdict(snap.Tools, "run-kit")
+	rk := findVerdict(snap.Tools, "grid")
 	if rk == nil {
 		t.Fatalf("run-kit sub-threshold verdict missing, tools=%v", snap.Tools)
 	}
@@ -346,7 +344,7 @@ func TestVerdictsSiblingsTrustedVerbatim(t *testing.T) {
 	if findVerdict(snap.Tools, "wt") != nil {
 		t.Errorf("up-to-date wt must be omitted from the verdict list")
 	}
-	if findVerdict(snap.Tools, "run-kit") != nil {
+	if findVerdict(snap.Tools, "grid") != nil {
 		t.Errorf("run-kit at latest must be omitted")
 	}
 
@@ -368,7 +366,7 @@ func TestVerdictsSiblingsTrustedVerbatim(t *testing.T) {
 func TestVerdictsSortedOrder(t *testing.T) {
 	report := CheckReport{Schema: 1, Tools: []CheckTool{
 		{Name: "tu", Installed: "0.9.1", Latest: "0.9.2", UpdateAvailable: true, Notable: false},
-		{Name: "run-kit", Installed: "3.8.0", Latest: "3.9.0", Notify: "minor", UpdateAvailable: true, Notable: true},
+		{Name: "grid", Installed: "3.8.0", Latest: "3.9.0", Notify: "minor", UpdateAvailable: true, Notable: true},
 		{Name: "fab-kit", Installed: "2.16.0", Latest: "2.17.0", UpdateAvailable: true, Notable: true},
 	}}
 	c := checkerWith(t, "3.8.0", true, report)
@@ -378,7 +376,7 @@ func TestVerdictsSortedOrder(t *testing.T) {
 	for _, v := range snap.Tools {
 		names = append(names, v.Tool)
 	}
-	want := []string{"fab-kit", "run-kit", "tu"}
+	want := []string{"fab-kit", "grid", "tu"}
 	if len(names) != len(want) {
 		t.Fatalf("verdict names = %v, want %v", names, want)
 	}
@@ -387,8 +385,8 @@ func TestVerdictsSortedOrder(t *testing.T) {
 			t.Errorf("verdict order[%d] = %q, want %q", i, names[i], want[i])
 		}
 	}
-	if snap.Key != "fab-kit@2.17.0,run-kit@3.9.0" {
-		t.Errorf("Key = %q, want fab-kit@2.17.0,run-kit@3.9.0", snap.Key)
+	if snap.Key != "fab-kit@2.17.0,grid@3.9.0" {
+		t.Errorf("Key = %q, want fab-kit@2.17.0,grid@3.9.0", snap.Key)
 	}
 }
 
@@ -401,7 +399,7 @@ func TestCheckOnceFiresOnKeyChange(t *testing.T) {
 	var latest string
 	c.SetCheckForTest(func(string) (CheckReport, error) {
 		return CheckReport{Schema: 1, Tools: []CheckTool{
-			{Name: "run-kit", Latest: latest, Notify: "minor", Formula: "run-kit"},
+			{Name: "grid", Latest: latest, Notify: "minor", Formula: "grid"},
 		}}, nil
 	})
 
@@ -424,7 +422,7 @@ func TestCheckOnceFiresOnKeyChange(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"run-kit@3.9.0", "run-kit@3.10.0"}
+	want := []string{"grid@3.9.0", "grid@3.10.0"}
 	if len(keys) != len(want) {
 		t.Fatalf("OnQualify fired %d times, want %d (%v)", len(keys), len(want), keys)
 	}
@@ -446,7 +444,7 @@ func TestCheckOnceClearThenReMatchRefires(t *testing.T) {
 	var latest string
 	c.SetCheckForTest(func(string) (CheckReport, error) {
 		return CheckReport{Schema: 1, Tools: []CheckTool{
-			{Name: "run-kit", Latest: latest, Notify: "minor", Formula: "run-kit"},
+			{Name: "grid", Latest: latest, Notify: "minor", Formula: "grid"},
 		}}, nil
 	})
 	var mu sync.Mutex
@@ -469,18 +467,18 @@ func TestCheckOnceClearThenReMatchRefires(t *testing.T) {
 	if len(fired) != 3 {
 		t.Fatalf("OnQualify fired %d times, want 3 (match + clear + re-match), keys=%v", len(fired), firedKeys(fired))
 	}
-	if fired[0].Key != "run-kit@3.9.0" {
-		t.Errorf("fire 0 key = %q, want run-kit@3.9.0", fired[0].Key)
+	if fired[0].Key != "grid@3.9.0" {
+		t.Errorf("fire 0 key = %q, want grid@3.9.0", fired[0].Key)
 	}
 	// The cleared verdict: empty key AND empty matched set (first-class R7 fire).
 	if fired[1].Key != "" || len(fired[1].Matched) != 0 {
 		t.Errorf("fire 1 (clear) = {Key:%q, Matched:%v}, want empty key + empty matched", fired[1].Key, fired[1].Matched)
 	}
-	if fired[2].Key != "run-kit@3.9.0" {
-		t.Errorf("fire 2 key = %q, want run-kit@3.9.0", fired[2].Key)
+	if fired[2].Key != "grid@3.9.0" {
+		t.Errorf("fire 2 key = %q, want grid@3.9.0", fired[2].Key)
 	}
-	if c.Snapshot().Key != "run-kit@3.9.0" {
-		t.Errorf("final key = %q, want run-kit@3.9.0", c.Snapshot().Key)
+	if c.Snapshot().Key != "grid@3.9.0" {
+		t.Errorf("final key = %q, want grid@3.9.0", c.Snapshot().Key)
 	}
 }
 
@@ -492,7 +490,7 @@ func TestCheckOnceEmptyToEmptyNoFire(t *testing.T) {
 	c.SetSelfBrewForTest(true)
 	c.SetCheckForTest(func(string) (CheckReport, error) {
 		return CheckReport{Schema: 1, Tools: []CheckTool{
-			{Name: "run-kit", Latest: "3.9.0", Notify: "minor", Formula: "run-kit"},
+			{Name: "grid", Latest: "3.9.0", Notify: "minor", Formula: "grid"},
 		}}, nil
 	})
 	fires := 0
@@ -570,8 +568,8 @@ func TestCheckNowReturnsFreshVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckNow error: %v", err)
 	}
-	if got.Key != "fab-kit@2.17.0,run-kit@3.9.0" {
-		t.Errorf("CheckNow key = %q, want fab-kit@2.17.0,run-kit@3.9.0", got.Key)
+	if got.Key != "fab-kit@2.17.0,grid@3.9.0" {
+		t.Errorf("CheckNow key = %q, want fab-kit@2.17.0,grid@3.9.0", got.Key)
 	}
 	if len(got.Tools) != 3 { // run-kit + fab-kit notable, tu sub-threshold
 		t.Errorf("CheckNow tools = %v, want 3 verdicts", got.Tools)
@@ -652,7 +650,7 @@ func TestCheckNowGithubSideChannel(t *testing.T) {
 	// Seed the shared cache from the released path.
 	c.CheckOnceForTest()
 	seeded := c.Snapshot()
-	if seeded.Key != "fab-kit@2.17.0,run-kit@3.9.0" || fires != 1 {
+	if seeded.Key != "fab-kit@2.17.0,grid@3.9.0" || fires != 1 {
 		t.Fatalf("precondition: seeded released verdict key=%q fires=%d", seeded.Key, fires)
 	}
 
@@ -691,8 +689,8 @@ func TestCheckNowGithubSideChannel(t *testing.T) {
 	if _, err := c.CheckNow(context.Background(), SourceReleased); err != nil {
 		t.Fatalf("released CheckNow error: %v", err)
 	}
-	if snap := c.Snapshot(); snap.Key != "fab-kit@2.17.0,run-kit@3.10.0" {
-		t.Errorf("released re-check key = %q, want fab-kit@2.17.0,run-kit@3.10.0", snap.Key)
+	if snap := c.Snapshot(); snap.Key != "fab-kit@2.17.0,grid@3.10.0" {
+		t.Errorf("released re-check key = %q, want fab-kit@2.17.0,grid@3.10.0", snap.Key)
 	}
 	if fires != 2 {
 		t.Errorf("OnQualify fired %d times, want 2 — the released path must still fire", fires)
@@ -790,7 +788,7 @@ func TestRecheckAfterRunsDelayedCheck(t *testing.T) {
 	var latest string
 	c.SetCheckForTest(func(string) (CheckReport, error) {
 		return CheckReport{Schema: 1, Tools: []CheckTool{
-			{Name: "run-kit", Latest: latest, Notify: "minor", Formula: "run-kit"},
+			{Name: "grid", Latest: latest, Notify: "minor", Formula: "grid"},
 		}}, nil
 	})
 	fires := 0
@@ -817,8 +815,8 @@ func TestRecheckAfterRunsDelayedCheck(t *testing.T) {
 	if fires != 1 {
 		t.Errorf("delayed re-check fired OnQualify %d times, want 1", fires)
 	}
-	if c.Snapshot().Key != "run-kit@3.9.0" {
-		t.Errorf("post-recheck key = %q, want run-kit@3.9.0", c.Snapshot().Key)
+	if c.Snapshot().Key != "grid@3.9.0" {
+		t.Errorf("post-recheck key = %q, want grid@3.9.0", c.Snapshot().Key)
 	}
 }
 
@@ -935,7 +933,7 @@ func TestIsMajorIncrease(t *testing.T) {
 }
 
 func TestFindAndHasSelfMajorIncrease(t *testing.T) {
-	for _, selfName := range []string{"hexokit", "rk", "run-kit"} {
+	for _, selfName := range []string{"grid"} {
 		tools := []ToolVerdict{
 			{Tool: "fab-kit", Installed: "2.17.0", Latest: "3.0.0", UpdateAvailable: true, Notable: true},
 			{Tool: selfName, Installed: "3.44.0", Latest: "4.0.0", UpdateAvailable: true, Notable: true},
@@ -952,7 +950,7 @@ func TestFindAndHasSelfMajorIncrease(t *testing.T) {
 	// Sibling-only major bump + minor self bump -> false.
 	siblingOnly := []ToolVerdict{
 		{Tool: "fab-kit", Installed: "2.17.0", Latest: "3.0.0", UpdateAvailable: true, Notable: true},
-		{Tool: "hexokit", Installed: "3.44.0", Latest: "3.45.0", UpdateAvailable: true, Notable: true},
+		{Tool: "grid", Installed: "3.44.0", Latest: "3.45.0", UpdateAvailable: true, Notable: true},
 	}
 	if got, ok := FindSelfMajorIncrease(siblingOnly); ok {
 		t.Errorf("FindSelfMajorIncrease(siblingOnly) = (%+v, true), want false", got)
@@ -1007,51 +1005,3 @@ func TestDefaultCheckResolvesShllFallbackOffPATH(t *testing.T) {
 	})
 }
 
-func TestGridPrereleaseCheckAndAnyIncrease(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	if !AnyIncrease("4.1.0-grid.2", "4.1.0-grid.10") {
-		t.Error("AnyIncrease(4.1.0-grid.2, 4.1.0-grid.10) = false, want true")
-	}
-	if AnyIncrease("4.1.0-grid.10", "4.1.0-grid.10") {
-		t.Error("AnyIncrease(4.1.0-grid.10, 4.1.0-grid.10) = true, want false")
-	}
-	if AnyIncrease("4.1.0-grid.10", "4.1.0-grid.2") {
-		t.Error("AnyIncrease(4.1.0-grid.10, 4.1.0-grid.2) = true, want false")
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.RequestURI(), "/repos/shllai/hexokit/releases?per_page=100") {
-			t.Errorf("unexpected path %q", r.URL.RequestURI())
-		}
-		_, _ = w.Write([]byte(`[
-		  {"tag_name": "v4.1.0", "draft": false, "prerelease": false},
-		  {"tag_name": "v4.1.0-grid.9", "draft": true, "prerelease": true},
-		  {"tag_name": "v4.1.0-grid.2", "draft": false, "prerelease": true},
-		  {"tag_name": "v4.1.0-grid.10", "draft": false, "prerelease": true}
-		]`))
-	}))
-	defer srv.Close()
-
-	// selfBrew=false on channel=grid must still detect hexokit-grid prerelease updates.
-	c := New("v4.1.0-grid.2", false)
-	c.SetGridFeedForTest(srv.URL, srv.Client())
-	res, err := c.CheckNow(context.Background(), SourceReleased)
-	if err != nil {
-		t.Fatalf("CheckNow on grid: %v", err)
-	}
-	if res.Latest != "4.1.0-grid.10" || res.Current != "4.1.0-grid.2" || res.Key != "hexokit-grid@4.1.0-grid.10" {
-		t.Errorf("grid Result = %+v, want hexokit-grid 4.1.0-grid.2 -> 4.1.0-grid.10", res)
-	}
-
-	// Already at latest prerelease -> no match.
-	c2 := New("v4.1.0-grid.10", false)
-	c2.SetGridFeedForTest(srv.URL, srv.Client())
-	res2, err := c2.CheckNow(context.Background(), SourceReleased)
-	if err != nil {
-		t.Fatalf("CheckNow up-to-date on grid: %v", err)
-	}
-	if len(res2.Matched) != 0 || res2.Key != "" {
-		t.Errorf("up-to-date grid Result = %+v, want empty match", res2)
-	}
-}

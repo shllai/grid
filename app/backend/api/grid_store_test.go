@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"hexokit/internal/gridstore"
+	"grid/internal/gridstore"
 )
 
 func newTestGridAPI(t *testing.T) (http.Handler, *gridstore.Service, *gridstore.MuxManager) {
@@ -27,7 +27,7 @@ func newTestGridAPI(t *testing.T) (http.Handler, *gridstore.Service, *gridstore.
 	muxMgr := gridstore.NewMuxManager(muxDir, "")
 	router, srv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, nil, "test-host")
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
-		Viewers: viewerLookupAdapter{reg: srv.HexomuxViewers()},
+		Viewers: viewerLookupAdapter{reg: srv.GmuxViewers()},
 	})
 	srv.SetGridService(svc)
 	return router, svc, muxMgr
@@ -53,8 +53,8 @@ func doGridJSON(t *testing.T, router http.Handler, method, path string, body any
 }
 
 func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	router, svc, muxMgr := newTestGridAPI(t)
@@ -65,7 +65,7 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 		t.Fatalf("GET /api/grid/host = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 2. POST /api/grid/workspaces creates empty workspace (no hexomuxd started)
+	// 2. POST /api/grid/workspaces creates empty workspace (no gmuxd started)
 	rec = doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces", map[string]any{
 		"expected_rev": 0,
 		"op_id":        "ws-create-1",
@@ -89,7 +89,7 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 		_ = svc
 	})
 
-	// 3. Create Tab A (webview-only, zero hexomuxd) and Tab B (terminal)
+	// 3. Create Tab A (webview-only, zero gmuxd) and Tab B (terminal)
 	rec = doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/tabs", map[string]any{
 		"expected_rev": 1,
 		"op_id":        "tab-a-1",

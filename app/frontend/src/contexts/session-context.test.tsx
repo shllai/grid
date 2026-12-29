@@ -550,8 +550,8 @@ describe("SessionProvider — single state socket, per-server subscriptions", ()
   it("sorts fetched servers infra-last (daemon + test sockets after regular)", async () => {
     vi.mocked(listServers).mockResolvedValue([
       { name: "alpha", sessionCount: 0 },
-      { name: "rk-daemon", sessionCount: 0 },
-      { name: "rk-test-e2e", sessionCount: 0 },
+      { name: "grid-daemon", sessionCount: 0 },
+      { name: "grid-test-e2e", sessionCount: 0 },
       { name: "zeta", sessionCount: 0 },
     ]);
     setMockMatches([{ params: { server: "alpha" } }]);
@@ -561,8 +561,8 @@ describe("SessionProvider — single state socket, per-server subscriptions", ()
     expect(result.current.servers.map((s) => s.name)).toEqual([
       "alpha",
       "zeta",
-      "rk-daemon",
-      "rk-test-e2e",
+      "grid-daemon",
+      "grid-test-e2e",
     ]);
   });
 
@@ -1395,7 +1395,7 @@ describe("SessionProvider — tab-local manual-check feed (260807-s6zs)", () => 
     ).toBe(false);
     // The only update-related key the surface writes is the shared dismissal one,
     // and dismissal was not invoked here.
-    expect(setItem).not.toHaveBeenCalledWith("hexokit-update-dismissed", expect.anything());
+    expect(setItem).not.toHaveBeenCalledWith("grid-update-dismissed", expect.anything());
     setItem.mockRestore();
   });
 
@@ -1560,7 +1560,7 @@ describe("SessionProvider — dismissUpdate writes the EFFECTIVE key (260807-s6z
     await act(async () => {
       result.current.dismissUpdate();
     });
-    expect(setItem).toHaveBeenCalledWith("hexokit-update-dismissed", "run-kit@3.9.1");
+    expect(setItem).toHaveBeenCalledWith("grid-update-dismissed", "run-kit@3.9.1");
     expect(result.current.updateDismissedKey).toBe("run-kit@3.9.1");
     setItem.mockRestore();
   });
@@ -1586,21 +1586,21 @@ describe("SessionProvider — dismissUpdate writes the EFFECTIVE key (260807-s6z
     await act(async () => {
       result.current.dismissUpdate();
     });
-    expect(setItem).toHaveBeenCalledWith("hexokit-update-dismissed", "run-kit@3.9.0");
+    expect(setItem).toHaveBeenCalledWith("grid-update-dismissed", "run-kit@3.9.0");
     setItem.mockRestore();
   });
 
   it("is a no-op when neither feed has anything to dismiss", async () => {
     // The dismissal key is localStorage-backed and read lazily on mount, so a
     // prior test's write would otherwise seed this provider.
-    localStorage.removeItem("hexokit-update-dismissed");
+    localStorage.removeItem("grid-update-dismissed");
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     const { result } = renderHook(() => useSessionContext(), { wrapper: Wrapper });
     await settle();
     await act(async () => {
       result.current.dismissUpdate();
     });
-    expect(setItem).not.toHaveBeenCalledWith("hexokit-update-dismissed", expect.anything());
+    expect(setItem).not.toHaveBeenCalledWith("grid-update-dismissed", expect.anything());
     expect(result.current.updateDismissedKey).toBeNull();
     setItem.mockRestore();
   });
@@ -1781,7 +1781,7 @@ describe("useUpdateNotification — majorHexokitUpdate & isMajorUpdate", () => {
     expect(result.current.isMajorUpdate).toBe(false);
   });
 
-  it("detects a major HexoKit update from ambient or fallback ambient tools", () => {
+  it("detects a major Grid update from ambient or fallback ambient tools", () => {
     const { result } = renderHook(() => useUpdateNotification(), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <StandaloneSessionContextProvider
@@ -1827,7 +1827,7 @@ describe("useUpdateNotification — majorHexokitUpdate & isMajorUpdate", () => {
 });
 
 describe("SessionProvider: shared updating & updateWatchTarget state", () => {
-  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+  const WATCH = { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" };
 
   it("defaults updating=false and updateWatchTarget=null outside SessionProvider", () => {
     const { result } = renderHook(() => useUpdateNotification());

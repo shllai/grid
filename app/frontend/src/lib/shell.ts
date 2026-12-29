@@ -1,6 +1,6 @@
 /**
  * Desktop-shell detection seam. The Electron viewer shell (`app/desktop`)
- * exposes `window.runkitShell` from its sandboxed preload via contextBridge;
+ * exposes `window.gridShell` from its sandboxed preload via contextBridge;
  * the SPA uses this module to detect it, read shell metadata, and drive the
  * shell's `servers` bridge group (list/switch the shell-registered rk
  * servers — the command palette's `Server: Switch to "<name>"` entries, the
@@ -71,7 +71,7 @@ interface ShellServersReorderBridge extends ShellServersBridge {
 declare global {
   interface Window {
     /** Injected by the desktop shell's preload; absent in plain browsers. */
-    runkitShell?: unknown;
+    gridShell?: unknown;
   }
 }
 
@@ -87,7 +87,7 @@ function isRunkitShell(value: unknown): value is RunkitShell {
  * bridge's extra members (e.g. its welcome-page IPC namespace) are not leaked.
  */
 export function shellInfo(): RunkitShell | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (!isRunkitShell(candidate)) return null;
   return { version: candidate.version, platform: candidate.platform };
 }
@@ -105,7 +105,7 @@ function isServersBridge(value: unknown): value is ShellServersBridge {
 
 /** The `servers` group when the bridge carries one — absent on older shells. */
 function serversBridge(): ShellServersBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("servers" in candidate)) return null;
   return isServersBridge(candidate.servers) ? candidate.servers : null;
@@ -544,7 +544,7 @@ function isPopoutOk(value: unknown): value is { ok: true; windowId: number } {
 
 /** The `windows` group when the bridge carries one — absent on older shells. */
 function windowsBridge(): ShellWindowsBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("windows" in candidate)) return null;
   return isWindowsBridge(candidate.windows) ? candidate.windows : null;
@@ -654,7 +654,7 @@ function isBadgeBridge(value: unknown): value is ShellBadgeBridge {
 
 /** The `badge` group when the bridge carries one — absent on older shells. */
 function badgeBridge(): ShellBadgeBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("badge" in candidate)) return null;
   return isBadgeBridge(candidate.badge) ? candidate.badge : null;
@@ -692,7 +692,7 @@ function isAccentBridge(value: unknown): value is ShellAccentBridge {
 
 /** The `accent` group when the bridge carries one — absent on older shells. */
 function accentBridge(): ShellAccentBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("accent" in candidate)) return null;
   return isAccentBridge(candidate.accent) ? candidate.accent : null;
@@ -726,7 +726,7 @@ export async function setShellAccent(hex: string): Promise<boolean> {
 
 /** Narrow a bridge group member to a function without asserting. */
 function bridgeGroup(name: string): Record<string, unknown> | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null || !(name in candidate)) return null;
   const group: unknown = Reflect.get(candidate, name);
   if (typeof group !== "object" || group === null) return null;
@@ -881,13 +881,13 @@ function isHostsBridge(value: unknown): value is ShellHostsBridge {
 }
 
 function hostsBridge(): ShellHostsBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("hosts" in candidate)) return null;
   return isHostsBridge(candidate.hosts) ? candidate.hosts : null;
 }
 
-/** True when the shell exposes the `hosts.yaml`-aligned `runkitShell.hosts` group. */
+/** True when the shell exposes the `hosts.yaml`-aligned `gridShell.hosts` group. */
 export function canUseShellHosts(): boolean {
   return hostsBridge() !== null;
 }
@@ -916,7 +916,7 @@ export type AddShellHostEntryResult =
   | { ok: true; host: ShellServer | null; warning?: string }
   | { ok: false; error: string };
 
-/** Add a host via `runkitShell.hosts.add` (default non-switching, offline-with-name supported). */
+/** Add a host via `gridShell.hosts.add` (default non-switching, offline-with-name supported). */
 export async function addShellHostEntry(input: {
   url: string;
   name?: string;
@@ -948,7 +948,7 @@ export async function addShellHostEntry(input: {
   return { ok: false, error: "The desktop app could not add the host" };
 }
 
-/** Remove a host via `runkitShell.hosts.remove` (updates `hosts.yaml` and `hosts.json`). */
+/** Remove a host via `gridShell.hosts.remove` (updates `hosts.yaml` and `hosts.json`). */
 export async function removeShellHostEntry(id: string): Promise<boolean> {
   const bridge = hostsBridge();
   if (!bridge) return false;
@@ -959,7 +959,7 @@ export async function removeShellHostEntry(id: string): Promise<boolean> {
   }
 }
 
-/** Switch to a host via `runkitShell.hosts.switch`. */
+/** Switch to a host via `gridShell.hosts.switch`. */
 export async function switchShellHostEntry(id: string): Promise<boolean> {
   const bridge = hostsBridge();
   if (!bridge) return false;
@@ -970,12 +970,12 @@ export async function switchShellHostEntry(id: string): Promise<boolean> {
   }
 }
 
-/** True when the shell exposes additive `runkitShell.hosts.configure`. */
+/** True when the shell exposes additive `gridShell.hosts.configure`. */
 export function canConfigureShellHost(): boolean {
   return typeof bridgeGroup("hosts")?.configure === "function";
 }
 
-/** Switch to a host and open Settings -> Remote (`runkitShell.hosts.configure`). */
+/** Switch to a host and open Settings -> Remote (`gridShell.hosts.configure`). */
 export async function configureShellHost(id: string): Promise<boolean> {
   const fn = bridgeGroup("hosts")?.configure;
   if (typeof fn !== "function") return false;
@@ -986,7 +986,7 @@ export async function configureShellHost(id: string): Promise<boolean> {
   }
 }
 
-/** Subscribe to `runkitShell.hosts.onOpenSettings` (validating payload `{ tab }`). */
+/** Subscribe to `gridShell.hosts.onOpenSettings` (validating payload `{ tab }`). */
 export function onShellOpenSettings(handler: (tab: SettingsTab) => void): () => void {
   return subscribe("hosts", "onOpenSettings", (payload) => {
     if (typeof payload !== "object" || payload === null || !("tab" in payload)) return;
@@ -997,12 +997,12 @@ export function onShellOpenSettings(handler: (tab: SettingsTab) => void): () => 
   });
 }
 
-/** True when the shell exposes additive `runkitShell.hosts.openPath`. */
+/** True when the shell exposes additive `gridShell.hosts.openPath`. */
 export function canOpenShellHostPath(): boolean {
   return typeof bridgeGroup("hosts")?.openPath === "function";
 }
 
-/** Switch to a host and navigate to a relative SPA path via `runkitShell.hosts.openPath`. */
+/** Switch to a host and navigate to a relative SPA path via `gridShell.hosts.openPath`. */
 export async function openShellHostPath(hostId: string, path: string): Promise<boolean> {
   const fn = bridgeGroup("hosts")?.openPath;
   if (typeof fn !== "function") return false;
@@ -1013,7 +1013,7 @@ export async function openShellHostPath(hostId: string, path: string): Promise<b
   }
 }
 
-/** Subscribe to `runkitShell.hosts.onNavigate` (validating relative `{ path }`). */
+/** Subscribe to `gridShell.hosts.onNavigate` (validating relative `{ path }`). */
 export function onShellNavigate(handler: (path: string) => void): () => void {
   return subscribe("hosts", "onNavigate", (payload) => {
     if (typeof payload !== "object" || payload === null || !("path" in payload)) return;
@@ -1028,7 +1028,7 @@ export function onShellNavigate(handler: (path: string) => void): () => void {
   });
 }
 
-/** True when the shell exposes additive `runkitShell.hosts.setUrl` (probe-gated in-place migration). */
+/** True when the shell exposes additive `gridShell.hosts.setUrl` (probe-gated in-place migration). */
 export function canSetShellHostEntryUrl(): boolean {
   return typeof bridgeGroup("hosts")?.setUrl === "function";
 }
@@ -1037,7 +1037,7 @@ export type SetShellHostEntryUrlResult =
   | { ok: true; url: string }
   | { ok: false; error: string };
 
-/** Probe-gated in-place URL migration via `runkitShell.hosts.setUrl`. */
+/** Probe-gated in-place URL migration via `gridShell.hosts.setUrl`. */
 export async function setShellHostEntryUrl(
   id: string,
   url: string,
@@ -1161,7 +1161,7 @@ export async function checkShellHosts(ids?: string[]): Promise<ShellHostCheckRes
   return isHostsCheckOk(result) ? result.results : null;
 }
 
-/** Subscribe to `runkitShell.hosts.onChanged` (with no-op fallback outside capable shells). */
+/** Subscribe to `gridShell.hosts.onChanged` (with no-op fallback outside capable shells). */
 export function onShellHostsChanged(handler: () => void): () => void {
   return subscribe("hosts", "onChanged", () => handler());
 }
@@ -1366,13 +1366,13 @@ function isWebBridge(value: unknown): value is ShellWebBridge {
 
 /** The `web` group when the bridge carries one — absent on older shells. */
 function webBridge(): ShellWebBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("web" in candidate)) return null;
   return isWebBridge(candidate.web) ? candidate.web : null;
 }
 
-/** True when the shell can host web-tile guests (`runkitShell.web` present). */
+/** True when the shell can host web-tile guests (`gridShell.web` present). */
 export function canShellWeb(): boolean {
   return webBridge() !== null;
 }
@@ -1819,7 +1819,7 @@ function isPowerBridge(value: unknown): value is ShellPowerBridge {
 }
 
 function powerBridge(): ShellPowerBridge | null {
-  const candidate = typeof window === "undefined" ? undefined : window.runkitShell;
+  const candidate = typeof window === "undefined" ? undefined : window.gridShell;
   if (typeof candidate !== "object" || candidate === null) return null;
   if (!("power" in candidate)) return null;
   return isPowerBridge(candidate.power) ? candidate.power : null;
@@ -1831,7 +1831,7 @@ function parseShellPowerState(payload: unknown): ShellPowerState | null {
   return { suspended: payload.suspended };
 }
 
-/** True when the desktop shell exposes `runkitShell.power.onChange`. */
+/** True when the desktop shell exposes `gridShell.power.onChange`. */
 export function canSubscribeShellPower(): boolean {
   return powerBridge() !== null;
 }

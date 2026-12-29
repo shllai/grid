@@ -239,8 +239,8 @@ export function RefreshGlyph() {
   );
 }
 
-/** Restart HexoKit — lucide power (a broken ring with a vertical bar), the
- *  overflow menu's `Restart HexoKit…` row. Distinct from RefreshGlyph, which
+/** Restart Grid — lucide power (a broken ring with a vertical bar), the
+ *  overflow menu's `Restart Grid…` row. Distinct from RefreshGlyph, which
  *  reloads only the page and sits one row above it. */
 export function RestartGlyph() {
   return (

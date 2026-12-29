@@ -45,8 +45,8 @@ test("compact single-row PLANS sidebar, row-hover flyout card, and portalled Bin
 }, testInfo) => {
   const mobile = testInfo.project.name.includes("mobile");
   await page.addInitScript((isMob: boolean) => {
-    window.localStorage.setItem("hexokit-sidebar-open", isMob ? "false" : "true");
-    window.localStorage.setItem("hexokit-panel-sessions-scope", "all");
+    window.localStorage.setItem("grid-sidebar-open", isMob ? "false" : "true");
+    window.localStorage.setItem("grid-panel-sessions-scope", "all");
   }, mobile);
   await mockPlanDag(page, {
     extraServers: ["sandbox"],

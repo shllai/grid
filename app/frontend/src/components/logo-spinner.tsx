@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, type Ref, type RefObject } from "react";
-import type { BuildChannel } from "@/api/client";
-import { useBuildChannel } from "@/contexts/instance-name-context";
 import { prefersReducedMotion } from "@/lib/motion";
 
 // Rest pattern of the border ring: lit trio {5, 0, 1}, dark trio {2, 3, 4}
@@ -18,14 +16,8 @@ const BORDER_SEGMENTS = [
   { points: "20,11.2 44,11.2 39.5,17.2 24.5,17.2", staticFill: LIT_FILL },
 ];
 
-const INNER_FACES = [
-  { points: "24.5,17.2 39.5,17.2 47.5,32 32,32", fill: "#888888" },
-  { points: "47.5,32 39.5,46.8 24.5,46.8 32,32", fill: "#737373" },
-  { points: "24.5,46.8 16.5,32 24.5,17.2 32,32", fill: "#545454" },
-];
-
-// C3 Stock-Floor Bright (12 polygons: seamless 2x2 grayscale chess across Up,
-// Right, and Left faces — mirrors app/frontend/public/icon-grid.svg).
+// Grid C3 mark (12 polygons: seamless 2x2 grayscale chess across Up,
+// Right, and Left faces — mirrors app/frontend/public/icon.svg).
 const GRID_INNER_FACES = [
   // Up (top): #b0b0b0 / #888888
   { points: "24.5,17.2 32,17.2 35.875,24.6 28.25,24.6", fill: "#b0b0b0" },
@@ -186,26 +178,19 @@ export function LogoSpinner({
   size = 16,
   loading = true,
   svgRef,
-  variant,
 }: {
   size?: number;
   loading?: boolean;
   /** Lets JS reach the border segments (the brand crumb's hover sweep). */
   svgRef?: Ref<SVGSVGElement>;
-  /** Explicit mark variant override; defaults to the active build channel. */
-  variant?: BuildChannel;
 }) {
-  const contextChannel = useBuildChannel();
-  const resolvedVariant: BuildChannel = variant ?? contextChannel;
-  const innerFaces = resolvedVariant === "grid" ? GRID_INNER_FACES : INNER_FACES;
-
   return (
     <svg
       ref={svgRef}
       viewBox="7 10 50 44"
       width={size}
       height={size}
-      data-logo-variant={resolvedVariant}
+      data-logo-variant="grid"
       aria-hidden="true"
       role="img"
     >
@@ -228,26 +213,9 @@ export function LogoSpinner({
           }}
         />
       ))}
-      {innerFaces.map((face, i) => (
+      {GRID_INNER_FACES.map((face, i) => (
         <polygon key={`face-${i}`} points={face.points} fill={face.fill} />
       ))}
     </svg>
-  );
-}
-
-/**
- * Compact monochrome `GRID` channel badge rendered beside the `HexoKit`
- * wordmark on `channel=grid` builds (renders nothing on `stable`).
- */
-export function GridBrandBadge({ variant }: { variant?: BuildChannel } = {}) {
-  const contextChannel = useBuildChannel();
-  if ((variant ?? contextChannel) !== "grid") return null;
-  return (
-    <span
-      data-testid="grid-brand-badge"
-      className="px-1 py-[1px] rounded-[3px] text-[9px] leading-none font-bold uppercase tracking-[0.08em] border border-border bg-bg-inset text-text-secondary shrink-0"
-    >
-      GRID
-    </span>
   );
 }

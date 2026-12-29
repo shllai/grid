@@ -103,7 +103,7 @@ describe("matchGridChord (registry-backed)", () => {
     ).toBeNull();
   });
 
-  it("honors localStorage['hexokit-keybindings'] user overrides including during GUI capture", () => {
+  it("honors localStorage['grid-keybindings'] user overrides including during GUI capture", () => {
     localStorage.setItem(
       KEYBINDINGS_STORAGE_KEY,
       JSON.stringify({

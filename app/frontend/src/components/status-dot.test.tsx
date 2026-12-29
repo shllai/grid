@@ -36,7 +36,7 @@ describe("StatusDot — Lobe CLI icons & 4×4 circular LED dot-matrix Execution 
     expect(screen.queryByTestId("status-matrix")).toBeNull();
   });
 
-  it("renders [Working] with a 9-polygon blue H1 mini HexoKit cube running clockwise chase", () => {
+  it("renders [Working] with a 9-polygon blue H1 mini Grid cube running clockwise chase", () => {
     render(<StatusDot win={makeWindow({ agentProvider: "pi", agentState: "active" })} />);
     const dot = screen.getByLabelText("pi — working");
     expect(dot).toBeInTheDocument();
@@ -52,7 +52,7 @@ describe("StatusDot — Lobe CLI icons & 4×4 circular LED dot-matrix Execution 
     expect(dot.className).not.toContain("rk-waiting-halo");
   });
 
-  it("renders [Waiting] with a yellow H1 pulsing 9-polygon mini HexoKit cube and NO .rk-waiting-halo", () => {
+  it("renders [Waiting] with a yellow H1 pulsing 9-polygon mini Grid cube and NO .rk-waiting-halo", () => {
     render(
       <StatusDot
         win={makeWindow({ agentProvider: "codex", agentState: "waiting", agentIdleDuration: "3m" })}
@@ -67,7 +67,7 @@ describe("StatusDot — Lobe CLI icons & 4×4 circular LED dot-matrix Execution 
     expect(badge.querySelectorAll("polygon.rk-hex-wait")).toHaveLength(9);
   });
 
-  it("renders [Failed] with a red H1 static 9-polygon mini HexoKit cube with a cutout × mask", () => {
+  it("renders [Failed] with a red H1 static 9-polygon mini Grid cube with a cutout × mask", () => {
     render(
       <StatusDot
         win={makeWindow({ agentProvider: "codex", agentFailed: true })}

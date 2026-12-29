@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 // stubSubscriber is a test WindowChangeSubscriber: callers manually advance

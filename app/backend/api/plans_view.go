@@ -14,14 +14,14 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/config"
-	"hexokit/internal/fabstatus"
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/gridstore"
-	"hexokit/internal/linear"
-	"hexokit/internal/planmachine"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/tmux"
+	"grid/internal/config"
+	"grid/internal/fabstatus"
+	"grid/internal/gitinfo"
+	"grid/internal/gridstore"
+	"grid/internal/linear"
+	"grid/internal/planmachine"
+	"grid/internal/prstatus"
+	"grid/internal/tmux"
 )
 
 type planCounts struct {

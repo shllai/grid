@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useOccludes } from "@/hooks/use-occludes";
 
-export const PLAN_INSPECTOR_WIDTH_STORAGE_KEY = "hexokit-plan-inspector-width";
+export const PLAN_INSPECTOR_WIDTH_STORAGE_KEY = "grid-plan-inspector-width";
 export const PLAN_INSPECTOR_DEFAULT_WIDTH = 342;
 export const PLAN_INSPECTOR_MIN_WIDTH = 280;
 export const PLAN_INSPECTOR_MAX_WIDTH = 680;
@@ -69,7 +69,7 @@ export interface PlanInspectorResizeState {
  * Captures the pointer on the divider element, registers transient overlay
  * occlusion while dragging, clamps rendered width to `[280, min(680, 60%)]`
  * on container/window resize, and persists the viewer's preferred width to
- * `localStorage["hexokit-plan-inspector-width"]`.
+ * `localStorage["grid-plan-inspector-width"]`.
  */
 export function usePlanInspectorResize(): PlanInspectorResizeState {
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);

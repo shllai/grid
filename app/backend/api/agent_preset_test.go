@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/riff"
-	"hexokit/internal/testutil"
+	"grid/internal/riff"
+	"grid/internal/testutil"
 )
 
 var testAgentPresets = []riff.GigPreset{

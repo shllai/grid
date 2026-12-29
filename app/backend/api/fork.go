@@ -8,11 +8,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hexokit/internal/config"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/riff"
-	"hexokit/internal/sessions"
-	"hexokit/internal/validate"
+	"grid/internal/config"
+	"grid/internal/gigfacts"
+	"grid/internal/riff"
+	"grid/internal/sessions"
+	"grid/internal/validate"
 )
 
 // fork.go — the conversation-FORK surface (260806-s4av). One endpoint:

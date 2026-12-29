@@ -96,7 +96,7 @@ export function WhatsNewMenuRow() {
   );
 }
 
-/** Restart HexoKit — opens the top bar's confirm dialog (the trailing `…`).
+/** Restart Grid — opens the top bar's confirm dialog (the trailing `…`).
  *  The dialog is mounted by the top bar, not here: this row unmounts as the
  *  menu closes on click, so `onRequest` hands the confirm to a surface that
  *  outlives it. */
@@ -110,13 +110,13 @@ export function RestartMenuRow({ onRequest }: { onRequest: () => void }) {
       className={controlClass({ variant: "menu-row" })}
     >
       <RestartGlyph />
-      <span className="flex-1">Restart HexoKit…</span>
+      <span className="flex-1">Restart Grid…</span>
     </button>
   );
 }
 
 /**
- * Help — an inline disclosure holding the HexoKit docs link first, then a
+ * Help — an inline disclosure holding the Grid docs link first, then a
  * divider, then the curated `HELP_TOPICS` pages. The menu is a single-level
  * `role="menu"` list with no submenu primitive, so the rows expand IN PLACE
  * (the row toggles a `role="group"` beneath it) rather than in a second
@@ -150,7 +150,7 @@ export function HelpMenuRow({ external }: { external: boolean }) {
         rel="noopener noreferrer"
         className={controlClass({ variant: "menu-row" })}
       >
-        <span className="flex-1">HexoKit docs</span>
+        <span className="flex-1">Grid docs</span>
         <span aria-hidden="true">↗</span>
       </a>
       <div role="separator" className="border-t border-border my-1" />
@@ -332,7 +332,7 @@ type Props = {
  * also lights the chevron's accent attention badge (R7). At rest the row is the
  * unified update button's resting form (260720-ml7k): version + a dev-gated ⟳
  * "Check for updates" affordance running the incl.-patches check (the palette's
- * `HexoKit: Check for Updates (incl. patches)` behavior) — placement
+ * `Grid: Check for Updates (incl. patches)` behavior) — placement
  * between this row and the in-bar chip is always DERIVED from the verdict
  * state, never imperatively moved.
  */
@@ -476,13 +476,13 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
   // handler so a menu-row click dismisses the panel like BreadcrumbDropdown.
   const close = useCallback(() => setOpen(false), []);
 
-  // Version-row plain form: `HexoKit v{version}` (plain `HexoKit` when the
+  // Version-row plain form: `Grid v{version}` (plain `Grid` when the
   // version is unknown — no `event: version` yet — never `vundefined`).
-  const versionText = daemonVersion ? `HexoKit ${displayVersion(daemonVersion)}` : "HexoKit";
+  const versionText = daemonVersion ? `Grid ${displayVersion(daemonVersion)}` : "Grid";
 
   // Copy the displayed version form (matches app.tsx buildVersionAction body).
   const handleCopy = useCallback(() => {
-    if (!daemonVersion) return; // plain `HexoKit` — nothing meaningful to copy
+    if (!daemonVersion) return; // plain `Grid` — nothing meaningful to copy
     void copyToClipboard(displayVersion(daemonVersion)).then((ok) => {
       addToast(ok ? "Version copied" : "Copy failed", ok ? "info" : "error");
     });
@@ -502,7 +502,7 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
   // surface is showing, EXCEPT on the dev sentinel (a dev daemon never checks —
   // same gate as the palette check entries; a null version counts as non-dev).
   const showCheck = !asUpdateSurface && daemonVersion !== DEV_VERSION;
-  // Single run-kit match keeps today's `HexoKit v{current} → v{latest} ⬆` row +
+  // Single run-kit match keeps today's `Grid v{current} → v{latest} ⬆` row +
   // aria; any other single tool or multiple tools show a count row naming each
   // per-tool transition in the aria (R15). The row triggers a SCOPED update of
   // exactly the matched tools. The per-tool summary is the shared
@@ -511,17 +511,17 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
   const toolSummary = updateChipToolSummary(tools);
   const updateRowText = isMajorUpdate
     ? singleRunKit && current && latest
-      ? `HexoKit v${current} → v${latest} (major) ⬆`
+      ? `Grid v${current} → v${latest} (major) ⬆`
       : `Toolkit updates (${tools.length}) · major ⬆`
     : singleRunKit && current && latest
-      ? `HexoKit v${current} → v${latest} ⬆`
+      ? `Grid v${current} → v${latest} ⬆`
       : `Toolkit updates (${tools.length}) ⬆`;
   const updateLabel = isMajorUpdate
     ? singleRunKit && current
-      ? `Major update HexoKit: v${current} → v${latest} — cycles all tmux sessions on this host`
+      ? `Major update Grid: v${current} → v${latest} — cycles all tmux sessions on this host`
       : `Major update (${toolSummary}) — cycles all tmux sessions on this host`
     : singleRunKit && current
-      ? `Update HexoKit: v${current} → v${latest}`
+      ? `Update Grid: v${current} → v${latest}`
       : `Update: ${toolSummary}`;
 
   // Section partition (260731-oiho): non-empty sections render in the fixed
@@ -577,7 +577,7 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
           onFocus={() => setVersionRowFocused(true)}
           onBlur={() => setVersionRowFocused(false)}
           onClick={handleCopy}
-          aria-label={daemonVersion ? `${versionText} (copy)` : "HexoKit"}
+          aria-label={daemonVersion ? `${versionText} (copy)` : "Grid"}
           className={controlClass({ variant: "menu-row", className: "w-auto! flex-1 min-w-0" })}
         >
           {versionText}

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 // BlockerType is what a human is being asked for on one card.

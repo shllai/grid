@@ -56,40 +56,28 @@ export type MutateHostsYamlResult =
 
 export interface ResolveHostsYamlOptions {
   homeName?: string;
-  useLegacyFallback?: boolean;
 }
 
 /**
- * Resolve the shared `hosts.yaml` path identically to Go's
+ * Resolve Grid's shared `hosts.yaml` path identically to Go's
  * `internal/hosts.DefaultPath()` and `internal/apphome.ConfigDir()`:
- *   1. Non-whitespace `RK_CONFIG_DIR` -> `<RK_CONFIG_DIR>/hosts.yaml`
- *   2. `$HOME/.config/<homeName>` if present (or always when
- *      `useLegacyFallback` is false), else `$HOME/.config/run-kit` if
- *      present, else `$HOME/.config/<homeName>`
- * Never consults `$XDG_CONFIG_HOME` or Electron's `userData` directory.
+ *   1. Non-whitespace `GRID_CONFIG_DIR` -> `<GRID_CONFIG_DIR>/hosts.yaml`
+ *   2. `$HOME/.config/<homeName>/hosts.yaml` (default `"grid"`)
+ * Never consults `$XDG_CONFIG_HOME`, Electron's `userData`, or foreign
+ * Grid / Run Kit directories.
  */
 export function resolveHostsYamlPath(
   env: NodeJS.ProcessEnv = process.env,
   homeDir: string = os.homedir(),
-  exists: (p: string) => boolean = existsSync,
+  _exists: (p: string) => boolean = existsSync,
   options?: ResolveHostsYamlOptions,
 ): string {
-  const override = env.RK_CONFIG_DIR?.trim();
+  const override = env.GRID_CONFIG_DIR?.trim();
   if (override) {
     return join(override, "hosts.yaml");
   }
-  const homeName = options?.homeName ?? "hexokit";
-  const useLegacyFallback = options?.useLegacyFallback ?? true;
-  const configRoot = join(homeDir, ".config");
-  const newDir = join(configRoot, homeName);
-  if (!useLegacyFallback || exists(newDir)) {
-    return join(newDir, "hosts.yaml");
-  }
-  const legacyDir = join(configRoot, "run-kit");
-  if (exists(legacyDir)) {
-    return join(legacyDir, "hosts.yaml");
-  }
-  return join(newDir, "hosts.yaml");
+  const homeName = options?.homeName ?? "grid";
+  return join(homeDir, ".config", homeName, "hosts.yaml");
 }
 
 function hasAuthorityAtSign(trimmedUrl: string): boolean {

@@ -5,16 +5,16 @@ tmux -L "$DEMO_TMUX_SERVER" new-session -d -s demo -x 80 -y 24
 rk daemon start >/dev/null 2>&1; rk daemon status | head -n 1
 
 # An ordinary verb and a text tool, run over there.
-rk mux panes -L "$DEMO_TMUX_SERVER" --json --host "http://127.0.0.1:$RK_PORT"
-rk skill mux --host "http://127.0.0.1:$RK_PORT" | head -n 1
+rk mux panes -L "$DEMO_TMUX_SERVER" --json --host "http://127.0.0.1:$GRID_PORT"
+rk skill mux --host "http://127.0.0.1:$GRID_PORT" | head -n 1
 
 # Refused on this machine, before any request.
-rk mux panes -L "$DEMO_TMUX_SERVER" --host "http://127.0.0.1:$RK_PORT"
-rk mux panes --json --host "http://127.0.0.1:$RK_PORT"
-rk mux send %0 hi --force -L "$DEMO_TMUX_SERVER" --json --host "http://127.0.0.1:$RK_PORT"
-rk daemon status --host "http://127.0.0.1:$RK_PORT"
-rk gui shot --json --host "http://127.0.0.1:$RK_PORT"
+rk mux panes -L "$DEMO_TMUX_SERVER" --host "http://127.0.0.1:$GRID_PORT"
+rk mux panes --json --host "http://127.0.0.1:$GRID_PORT"
+rk mux send %0 hi --force -L "$DEMO_TMUX_SERVER" --json --host "http://127.0.0.1:$GRID_PORT"
+rk daemon status --host "http://127.0.0.1:$GRID_PORT"
+rk gui shot --json --host "http://127.0.0.1:$GRID_PORT"
 rk mux panes -L "$DEMO_TMUX_SERVER" --json --host build-1
 
 # The other machine is down.
-rk daemon stop >/dev/null 2>&1; rk mux panes -L "$DEMO_TMUX_SERVER" --json --host "http://127.0.0.1:$RK_PORT"
+rk daemon stop >/dev/null 2>&1; rk mux panes -L "$DEMO_TMUX_SERVER" --json --host "http://127.0.0.1:$GRID_PORT"

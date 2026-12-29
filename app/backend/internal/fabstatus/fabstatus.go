@@ -7,7 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // linkName is the symlink fab maintains at a worktree root pointing

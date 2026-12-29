@@ -230,8 +230,8 @@ func TestManagerDisabledDefaultAndHostServeFallback(t *testing.T) {
 	if st.State != StateOff {
 		t.Fatalf("State = %q, want off", st.State)
 	}
-	if st.DesiredHostname != "hk-loom2" {
-		t.Errorf("DesiredHostname = %q, want hk-loom2", st.DesiredHostname)
+	if st.DesiredHostname != "grid-loom2" {
+		t.Errorf("DesiredHostname = %q, want grid-loom2", st.DesiredHostname)
 	}
 	if st.HostTailscaleServeURL != "https://box.tail1234.ts.net" || st.CanonicalURL != "https://box.tail1234.ts.net" {
 		t.Errorf("fallback URLs = (%q, %q), want https://box.tail1234.ts.net", st.HostTailscaleServeURL, st.CanonicalURL)
@@ -310,11 +310,11 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	// Transition to Running while EnsureCert is gated: must stop at StateWaitingCert with empty URL.
 	fb.setSnap(BackendSnapshot{
 		BackendState: "Running",
-		FQDN:         "hk-box-1.tail1234.ts.net.",
+		FQDN:         "grid-box-1.tail1234.ts.net.",
 		Tailnet:      "tail1234.ts.net",
 		Account:      "alice@example.com",
 		SelfUserID:   100,
-		CertDomains:  []string{"hk-box-1.tail1234.ts.net"},
+		CertDomains:  []string{"grid-box-1.tail1234.ts.net"},
 	})
 	st = waitForState(t, m, StateWaitingCert)
 	if st.URL != "" {
@@ -323,7 +323,7 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	if st.CanonicalURL != "https://host-serve.tail1234.ts.net" {
 		t.Errorf("WaitingCert CanonicalURL = %q, want host-serve fallback", st.CanonicalURL)
 	}
-	if !st.HostnameSuffixed || st.AssignedHostname != "hk-box-1" || st.DesiredHostname != "hk-box" {
+	if !st.HostnameSuffixed || st.AssignedHostname != "grid-box-1" || st.DesiredHostname != "grid-box" {
 		t.Errorf("suffixing mismatch: %+v", st)
 	}
 	if m.MCPAllowedOrigins() != nil {
@@ -333,10 +333,10 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	// Unblock cert provisioning -> StateReady.
 	close(certGate)
 	st = waitForState(t, m, StateReady)
-	if st.URL != "https://hk-box-1.tail1234.ts.net" || st.CanonicalURL != "https://hk-box-1.tail1234.ts.net" {
+	if st.URL != "https://grid-box-1.tail1234.ts.net" || st.CanonicalURL != "https://grid-box-1.tail1234.ts.net" {
 		t.Fatalf("Ready URLs = (%q, %q)", st.URL, st.CanonicalURL)
 	}
-	if !reflect.DeepEqual(m.MCPAllowedOrigins(), []string{"https://hk-box-1.tail1234.ts.net:443"}) {
+	if !reflect.DeepEqual(m.MCPAllowedOrigins(), []string{"https://grid-box-1.tail1234.ts.net:443"}) {
 		t.Errorf("MCPAllowedOrigins = %v", m.MCPAllowedOrigins())
 	}
 
@@ -350,17 +350,17 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	}
 
 	// Live rename while signed in.
-	st, err = m.Rename(context.Background(), "hk-custom")
+	st, err = m.Rename(context.Background(), "grid-custom")
 	if err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
-	if st.State != StateReady || st.FQDN != "hk-custom.tail1234.ts.net" || st.URL != "https://hk-custom.tail1234.ts.net" {
+	if st.State != StateReady || st.FQDN != "grid-custom.tail1234.ts.net" || st.URL != "https://grid-custom.tail1234.ts.net" {
 		t.Errorf("after Rename: %+v", st)
 	}
 	if st.HostnameSuffixed {
 		t.Errorf("HostnameSuffixed = true after matching rename, want false")
 	}
-	if !reflect.DeepEqual(m.MCPAllowedOrigins(), []string{"https://hk-custom.tail1234.ts.net:443"}) {
+	if !reflect.DeepEqual(m.MCPAllowedOrigins(), []string{"https://grid-custom.tail1234.ts.net:443"}) {
 		t.Errorf("MCPAllowedOrigins after rename = %v", m.MCPAllowedOrigins())
 	}
 
@@ -371,7 +371,7 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	}
 
 	// Turn off: stops server WITHOUT calling Logout or deleting stateFile.
-	m.ApplyConfig(context.Background(), Config{Enabled: false, Hostname: "hk-custom"})
+	m.ApplyConfig(context.Background(), Config{Enabled: false, Hostname: "grid-custom"})
 	if st := m.Status(); st.State != StateOff || st.Enabled {
 		t.Errorf("after off: %+v", st)
 	}
@@ -383,7 +383,7 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	}
 
 	// Turn back on, then Logout: must call Logout and delete state files.
-	m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "hk-custom"})
+	m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "grid-custom"})
 	waitForState(t, m, StateNeedsLogin)
 	st, err = m.Logout(context.Background())
 	if err != nil {
@@ -421,8 +421,8 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				} else {
 					fb.snap = BackendSnapshot{
 						BackendState: "Running",
-						FQDN:         "hk-box.tail1234.ts.net.",
-						CertDomains:  []string{"hk-box.tail1234.ts.net"},
+						FQDN:         "grid-box.tail1234.ts.net.",
+						CertDomains:  []string{"grid-box.tail1234.ts.net"},
 					}
 				}
 				return fb
@@ -440,7 +440,7 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 			t.Fatalf("Retry: %v", err)
 		}
 		st = waitForState(t, m, StateReady)
-		if st.URL != "https://hk-box.tail1234.ts.net" {
+		if st.URL != "https://grid-box.tail1234.ts.net" {
 			t.Errorf("after Retry URL = %q", st.URL)
 		}
 	})
@@ -501,7 +501,7 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				fb := newFakeBackend(opts)
 				fb.snap = BackendSnapshot{
 					BackendState: "Running",
-					FQDN:         "hk-box.tail1234.ts.net.",
+					FQDN:         "grid-box.tail1234.ts.net.",
 					CertDomains:  nil,
 				}
 				return fb
@@ -567,8 +567,8 @@ func TestManagerApplyConfigHostnameResolutionAndHaltedRestart(t *testing.T) {
 				fb = newFakeBackend(opts)
 				fb.snap = BackendSnapshot{
 					BackendState: "Running",
-					FQDN:         "hk-loom2.tail1234.ts.net.",
-					CertDomains:  []string{"hk-loom2.tail1234.ts.net"},
+					FQDN:         "grid-loom2.tail1234.ts.net.",
+					CertDomains:  []string{"grid-loom2.tail1234.ts.net"},
 				}
 				return fb
 			},
@@ -579,23 +579,23 @@ func TestManagerApplyConfigHostnameResolutionAndHaltedRestart(t *testing.T) {
 		m.Start(context.Background(), Config{Enabled: true})
 		waitForState(t, m, StateReady)
 
-		// "" -> "hk-loom2" (same effective hostname): must NOT call SetHostname.
-		m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "hk-loom2"})
+		// "" -> "grid-loom2" (same effective hostname): must NOT call SetHostname.
+		m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "grid-loom2"})
 		fb.mu.Lock()
 		callsAfterDefault := append([]string(nil), fb.setHostCalls...)
 		fb.mu.Unlock()
 		if len(callsAfterDefault) != 0 {
-			t.Fatalf("\"\" -> hk-loom2 called SetHostname(%v), want no-op", callsAfterDefault)
+			t.Fatalf("\"\" -> grid-loom2 called SetHostname(%v), want no-op", callsAfterDefault)
 		}
 
-		// "hk-loom2" -> "hk-custom" -> "": reset must pass "hk-loom2", never "".
-		m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "hk-custom"})
+		// "grid-loom2" -> "grid-custom" -> "": reset must pass "grid-loom2", never "".
+		m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "grid-custom"})
 		m.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: ""})
 		fb.mu.Lock()
 		calls := append([]string(nil), fb.setHostCalls...)
 		fb.mu.Unlock()
-		if !reflect.DeepEqual(calls, []string{"hk-custom", "hk-loom2"}) {
-			t.Fatalf("SetHostname calls = %v, want [hk-custom hk-loom2]", calls)
+		if !reflect.DeepEqual(calls, []string{"grid-custom", "grid-loom2"}) {
+			t.Fatalf("SetHostname calls = %v, want [grid-custom grid-loom2]", calls)
 		}
 	})
 
@@ -613,8 +613,8 @@ func TestManagerApplyConfigHostnameResolutionAndHaltedRestart(t *testing.T) {
 				} else {
 					fb.snap = BackendSnapshot{
 						BackendState: "Running",
-						FQDN:         "hk-box.tail1234.ts.net.",
-						CertDomains:  []string{"hk-box.tail1234.ts.net"},
+						FQDN:         "grid-box.tail1234.ts.net.",
+						CertDomains:  []string{"grid-box.tail1234.ts.net"},
 					}
 				}
 				return fb
@@ -640,7 +640,7 @@ func TestManagerApplyConfigHostnameResolutionAndHaltedRestart(t *testing.T) {
 
 		m.ApplyConfig(context.Background(), Config{Enabled: true, AllowTailnetMembers: true})
 		st := waitForState(t, m, StateReady)
-		if !st.AllowTailnetMembers || st.URL != "https://hk-box.tail1234.ts.net" {
+		if !st.AllowTailnetMembers || st.URL != "https://grid-box.tail1234.ts.net" {
 			t.Errorf("status after halted restart = %+v", st)
 		}
 	})
@@ -691,7 +691,7 @@ func TestManagerTsnetSelfListenerNoDeadlock(t *testing.T) {
 			_, _ = w.Write([]byte("disabled"))
 		})
 		mux.HandleFunc("/rename", func(w http.ResponseWriter, r *http.Request) {
-			if _, err := mgr.Rename(r.Context(), "hk-renamed"); err != nil {
+			if _, err := mgr.Rename(r.Context(), "grid-renamed"); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -760,11 +760,11 @@ func TestManagerTsnetSelfListenerNoDeadlock(t *testing.T) {
 			t.Fatalf("/rename took %s, expected < 500ms (no self-deadlock)", elapsed)
 		}
 		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) && mgr.Status().FQDN != "hk-renamed.tail1234.ts.net" {
+		for time.Now().Before(deadline) && mgr.Status().FQDN != "grid-renamed.tail1234.ts.net" {
 			time.Sleep(5 * time.Millisecond)
 		}
-		if mgr.Status().FQDN != "hk-renamed.tail1234.ts.net" {
-			t.Fatalf("FQDN after tsnet rename = %q, want hk-renamed.tail1234.ts.net", mgr.Status().FQDN)
+		if mgr.Status().FQDN != "grid-renamed.tail1234.ts.net" {
+			t.Fatalf("FQDN after tsnet rename = %q, want grid-renamed.tail1234.ts.net", mgr.Status().FQDN)
 		}
 
 		// 2. Disable over tsnet must return 200 immediately without 5s shutdown deadlock.
@@ -785,7 +785,7 @@ func TestManagerTsnetSelfListenerNoDeadlock(t *testing.T) {
 		}
 
 		// 3. Re-enable, then Login(authKey) over tsnet must return 200 immediately and restart.
-		mgr.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "hk-renamed"})
+		mgr.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "grid-renamed"})
 		waitForState(t, mgr, StateReady)
 		mu.Lock()
 		fb2 := backends[len(backends)-1]
@@ -911,7 +911,7 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 
 		m := NewManager(ManagerOptions{
 			StateDir:        stateDir,
-			OSHostname:      "hk-dev-ws-sahil-03.local",
+			OSHostname:      "grid-dev-ws-sahil-03.local",
 			InstanceName:    "ws-03",
 			Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 			DetectHostServe: func(context.Context, int) string { return "" },
@@ -925,20 +925,20 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 		})
 
 		m.Start(context.Background(), Config{Enabled: false})
-		if got := m.Status().DesiredHostname; got != "hk-ws-03" {
-			t.Fatalf("initial DesiredHostname = %q, want hk-ws-03", got)
+		if got := m.Status().DesiredHostname; got != "grid-ws-03" {
+			t.Fatalf("initial DesiredHostname = %q, want grid-ws-03", got)
 		}
 
 		// Live update before enrollment emits new off status with updated default.
 		m.SetInstanceName("studio-box")
-		if got := m.Status().DesiredHostname; got != "hk-studio-box" {
-			t.Fatalf("after SetInstanceName DesiredHostname = %q, want hk-studio-box", got)
+		if got := m.Status().DesiredHostname; got != "grid-studio-box" {
+			t.Fatalf("after SetInstanceName DesiredHostname = %q, want grid-studio-box", got)
 		}
 
 		// Clearing instance_name falls back to OS hostname.
 		m.SetInstanceName("")
-		if got := m.Status().DesiredHostname; got != "hk-hk-dev-ws-sahil-03" {
-			t.Fatalf("after clearing InstanceName DesiredHostname = %q, want hk-hk-dev-ws-sahil-03", got)
+		if got := m.Status().DesiredHostname; got != "grid-grid-dev-ws-sahil-03" {
+			t.Fatalf("after clearing InstanceName DesiredHostname = %q, want grid-grid-dev-ws-sahil-03", got)
 		}
 
 		mu.Lock()
@@ -961,8 +961,8 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 				fb = newFakeBackend(opts)
 				fb.snap = BackendSnapshot{
 					BackendState: "Running",
-					FQDN:         "hk-ws-03.tail1234.ts.net.",
-					CertDomains:  []string{"hk-ws-03.tail1234.ts.net"},
+					FQDN:         "grid-ws-03.tail1234.ts.net.",
+					CertDomains:  []string{"grid-ws-03.tail1234.ts.net"},
 				}
 				return fb
 			},
@@ -972,8 +972,8 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 
 		m.Start(context.Background(), Config{Enabled: true})
 		st := waitForState(t, m, StateReady)
-		if st.DesiredHostname != "hk-ws-03" {
-			t.Fatalf("Ready DesiredHostname = %q, want hk-ws-03", st.DesiredHostname)
+		if st.DesiredHostname != "grid-ws-03" {
+			t.Fatalf("Ready DesiredHostname = %q, want grid-ws-03", st.DesiredHostname)
 		}
 
 		// Editing instance_name while running must be a strict no-op.
@@ -984,8 +984,8 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 		if len(calls) != 0 {
 			t.Fatalf("SetInstanceName while running called SetHostname(%v), want none", calls)
 		}
-		if got := m.Status().DesiredHostname; got != "hk-ws-03" {
-			t.Fatalf("DesiredHostname changed while running to %q, want hk-ws-03", got)
+		if got := m.Status().DesiredHostname; got != "grid-ws-03" {
+			t.Fatalf("DesiredHostname changed while running to %q, want grid-ws-03", got)
 		}
 
 		// Turn off, write enrolled tailscaled.state, and verify SetInstanceName is still a no-op.
@@ -994,8 +994,8 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 		}
 		m.ApplyConfig(context.Background(), Config{Enabled: false})
 		m.SetInstanceName("other-name")
-		if got := m.Status().DesiredHostname; got != "hk-ws-03" {
-			t.Fatalf("DesiredHostname changed with enrolled state to %q, want hk-ws-03", got)
+		if got := m.Status().DesiredHostname; got != "grid-ws-03" {
+			t.Fatalf("DesiredHostname changed with enrolled state to %q, want grid-ws-03", got)
 		}
 	})
 }
@@ -1006,7 +1006,7 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 		if m.CanDial() {
 			t.Fatal("nil Manager.CanDial() = true, want false")
 		}
-		if _, err := m.DialContext(context.Background(), "tcp", "hk-peer.tail1234.ts.net:443"); !errors.Is(err, ErrDisabled) {
+		if _, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443"); !errors.Is(err, ErrDisabled) {
 			t.Fatalf("nil Manager.DialContext err = %v, want ErrDisabled", err)
 		}
 	})
@@ -1025,8 +1025,8 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 				fb.certGate = certGate
 				fb.snap = BackendSnapshot{
 					BackendState: "Running",
-					FQDN:         "hk-box.tail1234.ts.net.",
-					CertDomains:  []string{"hk-box.tail1234.ts.net"},
+					FQDN:         "grid-box.tail1234.ts.net.",
+					CertDomains:  []string{"grid-box.tail1234.ts.net"},
 				}
 				fb.dialFn = func(ctx context.Context, network, addr string) (net.Conn, error) {
 					// Calling m.Status() acquires m.mu.RLock(); calling m.mu.Lock() proves
@@ -1051,7 +1051,7 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 		if m.CanDial() {
 			t.Fatal("CanDial() in StateOff = true, want false")
 		}
-		if _, err := m.DialContext(context.Background(), "tcp", "hk-peer.tail1234.ts.net:443"); !errors.Is(err, ErrDisabled) {
+		if _, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443"); !errors.Is(err, ErrDisabled) {
 			t.Fatalf("DialContext in StateOff err = %v, want ErrDisabled", err)
 		}
 
@@ -1061,7 +1061,7 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 		if m.CanDial() {
 			t.Fatal("CanDial() in StateWaitingCert = true, want false")
 		}
-		if _, err := m.DialContext(context.Background(), "tcp", "hk-peer.tail1234.ts.net:443"); !errors.Is(err, ErrNotReady) {
+		if _, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443"); !errors.Is(err, ErrNotReady) {
 			t.Fatalf("DialContext in StateWaitingCert err = %v, want ErrNotReady", err)
 		}
 		fb.mu.Lock()
@@ -1077,7 +1077,7 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 		if !m.CanDial() {
 			t.Fatal("CanDial() in StateReady = false, want true")
 		}
-		conn, err := m.DialContext(context.Background(), "tcp", "hk-peer.tail1234.ts.net:443")
+		conn, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443")
 		if err != nil {
 			t.Fatalf("DialContext in StateReady err = %v", err)
 		}
@@ -1086,8 +1086,8 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 		fb.mu.Lock()
 		callsAfterReady := append([]string(nil), fb.dialCalls...)
 		fb.mu.Unlock()
-		if !reflect.DeepEqual(callsAfterReady, []string{"tcp:hk-peer.tail1234.ts.net:443"}) {
-			t.Fatalf("dialCalls = %v, want [tcp:hk-peer.tail1234.ts.net:443]", callsAfterReady)
+		if !reflect.DeepEqual(callsAfterReady, []string{"tcp:grid-peer.tail1234.ts.net:443"}) {
+			t.Fatalf("dialCalls = %v, want [tcp:grid-peer.tail1234.ts.net:443]", callsAfterReady)
 		}
 
 		// Close -> CanDial false, DialContext returns ErrDisabled.
@@ -1097,7 +1097,7 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 		if m.CanDial() {
 			t.Fatal("CanDial() after Close = true, want false")
 		}
-		if _, err := m.DialContext(context.Background(), "tcp", "hk-peer.tail1234.ts.net:443"); !errors.Is(err, ErrDisabled) {
+		if _, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443"); !errors.Is(err, ErrDisabled) {
 			t.Fatalf("DialContext after Close err = %v, want ErrDisabled", err)
 		}
 	})
@@ -1114,7 +1114,7 @@ func TestManagerRenameAndApplyConfigClearPrematureHostnameSuffixed(t *testing.T)
 		var immediate Status
 		var renameErr error
 		mux.HandleFunc("/rename-suffixed", func(w http.ResponseWriter, r *http.Request) {
-			immediate, renameErr = mgr.Rename(r.Context(), "hk-build-02")
+			immediate, renameErr = mgr.Rename(r.Context(), "grid-build-02")
 			w.WriteHeader(http.StatusOK)
 		})
 
@@ -1128,9 +1128,9 @@ func TestManagerRenameAndApplyConfigClearPrematureHostnameSuffixed(t *testing.T)
 				fb.whoisResp = &CallerIdentity{UserID: 100, LoginName: "alice@example.com"}
 				fb.snap = BackendSnapshot{
 					BackendState: "Running",
-					FQDN:         "hk-aws-02.tail1234.ts.net.",
+					FQDN:         "grid-aws-02.tail1234.ts.net.",
 					Tailnet:      "tail1234.ts.net",
-					CertDomains:  []string{"hk-aws-02.tail1234.ts.net"},
+					CertDomains:  []string{"grid-aws-02.tail1234.ts.net"},
 					SelfUserID:   100,
 					Account:      "alice@example.com",
 				}
@@ -1169,28 +1169,28 @@ func TestManagerRenameAndApplyConfigClearPrematureHostnameSuffixed(t *testing.T)
 		if renameErr != nil {
 			t.Fatalf("Rename err = %v", renameErr)
 		}
-		if immediate.DesiredHostname != "hk-build-02" {
-			t.Errorf("immediate DesiredHostname = %q, want hk-build-02", immediate.DesiredHostname)
+		if immediate.DesiredHostname != "grid-build-02" {
+			t.Errorf("immediate DesiredHostname = %q, want grid-build-02", immediate.DesiredHostname)
 		}
 		if immediate.HostnameSuffixed {
 			t.Errorf("immediate HostnameSuffixed = true, want false before control-plane evaluation")
 		}
 
-		// Wait for deferred evaluation to reach Ready with hk-build-02.
+		// Wait for deferred evaluation to reach Ready with grid-build-02.
 		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) && mgr.Status().FQDN != "hk-build-02.tail1234.ts.net" {
+		for time.Now().Before(deadline) && mgr.Status().FQDN != "grid-build-02.tail1234.ts.net" {
 			time.Sleep(5 * time.Millisecond)
 		}
-		if got := mgr.Status(); got.FQDN != "hk-build-02.tail1234.ts.net" || got.HostnameSuffixed {
+		if got := mgr.Status(); got.FQDN != "grid-build-02.tail1234.ts.net" || got.HostnameSuffixed {
 			t.Fatalf("post-rename non-suffixed status = %+v", got)
 		}
 
 		// Simulate Tailscale control plane assigning a suffixed hostname.
 		fb.setSnap(BackendSnapshot{
 			BackendState: "Running",
-			FQDN:         "hk-build-02-1.tail1234.ts.net.",
+			FQDN:         "grid-build-02-1.tail1234.ts.net.",
 			Tailnet:      "tail1234.ts.net",
-			CertDomains:  []string{"hk-build-02-1.tail1234.ts.net"},
+			CertDomains:  []string{"grid-build-02-1.tail1234.ts.net"},
 			SelfUserID:   100,
 			Account:      "alice@example.com",
 		})
@@ -1198,20 +1198,20 @@ func TestManagerRenameAndApplyConfigClearPrematureHostnameSuffixed(t *testing.T)
 		for time.Now().Before(deadline) && !mgr.Status().HostnameSuffixed {
 			time.Sleep(5 * time.Millisecond)
 		}
-		if got := mgr.Status(); !got.HostnameSuffixed || got.AssignedHostname != "hk-build-02-1" {
-			t.Fatalf("suffixed snapshot status = %+v, want HostnameSuffixed=true AssignedHostname=hk-build-02-1", got)
+		if got := mgr.Status(); !got.HostnameSuffixed || got.AssignedHostname != "grid-build-02-1" {
+			t.Fatalf("suffixed snapshot status = %+v, want HostnameSuffixed=true AssignedHostname=grid-build-02-1", got)
 		}
 
 		// Applying a new rename must clear HostnameSuffixed immediately (before eval).
 		mu.Lock()
 		history = nil
 		mu.Unlock()
-		mgr.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "hk-build-03"})
+		mgr.ApplyConfig(context.Background(), Config{Enabled: true, Hostname: "grid-build-03"})
 		mu.Lock()
 		first := history[0]
 		mu.Unlock()
-		if first.DesiredHostname != "hk-build-03" || first.HostnameSuffixed {
-			t.Errorf("first ApplyConfig transition = %+v, want DesiredHostname=hk-build-03 HostnameSuffixed=false", first)
+		if first.DesiredHostname != "grid-build-03" || first.HostnameSuffixed {
+			t.Errorf("first ApplyConfig transition = %+v, want DesiredHostname=grid-build-03 HostnameSuffixed=false", first)
 		}
 	})
 }

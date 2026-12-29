@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
+	"grid/internal/operator"
+	"grid/internal/settings"
+	"grid/internal/tmux"
 )
 
 // serversTmuxMock extends mockTmuxOps with configurable ListServers/ListSessions
@@ -596,7 +596,7 @@ func TestHandleServerKill_ProtectedRefusedWithoutForce(t *testing.T) {
 	router := s.buildRouter()
 
 	// Daemon, no force → 409 with the structured protected flag, no notify.
-	req := httptest.NewRequest("POST", "/api/servers/kill", strings.NewReader(`{"name":"rk-daemon"}`))
+	req := httptest.NewRequest("POST", "/api/servers/kill", strings.NewReader(`{"name":"grid-daemon"}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != 409 {
@@ -628,13 +628,13 @@ func TestHandleServerKill_ProtectedRefusedWithoutForce(t *testing.T) {
 	}
 
 	// Daemon with force → kill proceeds (audited).
-	req = httptest.NewRequest("POST", "/api/servers/kill", strings.NewReader(`{"name":"rk-daemon","force":true}`))
+	req = httptest.NewRequest("POST", "/api/servers/kill", strings.NewReader(`{"name":"grid-daemon","force":true}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("daemon force: status = %d, want 200. body=%s", rec.Code, rec.Body.String())
 	}
-	if len(notified) != 1 || notified[0] != "rk-daemon" {
+	if len(notified) != 1 || notified[0] != "grid-daemon" {
 		t.Errorf("notifier calls = %v, want [rk-daemon]", notified)
 	}
 
@@ -658,10 +658,10 @@ func TestHandleServerKill_ProtectedRefusedWithoutForce(t *testing.T) {
 func TestHandleServersList_IncludesProtectedField(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	mock := &serversTmuxMock{
-		servers: []string{"work", "rk-daemon"},
+		servers: []string{"work", "grid-daemon"},
 		sessions: map[string][]tmux.SessionInfo{
 			"work":      {{Name: "s1"}},
-			"rk-daemon": {{Name: "s1"}},
+			"grid-daemon": {{Name: "s1"}},
 		},
 	}
 	mock.readServerMarksByServer = map[string]tmux.ServerMarks{"work": {Protected: true}}
@@ -685,7 +685,7 @@ func TestHandleServersList_IncludesProtectedField(t *testing.T) {
 	if !byName["work"].Protected {
 		t.Errorf("work protected = false, want true (marked)")
 	}
-	if !byName["rk-daemon"].Protected {
+	if !byName["grid-daemon"].Protected {
 		t.Errorf("rk-daemon protected = false, want true (derived)")
 	}
 	if !strings.Contains(rec.Body.String(), "\"protected\":true") {
@@ -861,7 +861,7 @@ func TestHandleServerProtect_DaemonRejected(t *testing.T) {
 	mock := &serversTmuxMock{}
 
 	router := NewTestRouter(logger, nil, mock, "test-host")
-	req := httptest.NewRequest("POST", "/api/servers/protect", strings.NewReader(`{"name":"rk-daemon","protected":false}`))
+	req := httptest.NewRequest("POST", "/api/servers/protect", strings.NewReader(`{"name":"grid-daemon","protected":false}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -908,10 +908,10 @@ func TestHandleServerProtect_WriteFailureSurfaces500(t *testing.T) {
 func TestHandleServersList_IncludesManagedField(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	mock := &serversTmuxMock{
-		servers: []string{"work", "rk-daemon", "ext"},
+		servers: []string{"work", "grid-daemon", "ext"},
 		sessions: map[string][]tmux.SessionInfo{
 			"work":      {{Name: "s1"}},
-			"rk-daemon": {{Name: "s1"}},
+			"grid-daemon": {{Name: "s1"}},
 			"ext":       {{Name: "s1"}},
 		},
 	}
@@ -936,7 +936,7 @@ func TestHandleServersList_IncludesManagedField(t *testing.T) {
 	if !byName["work"].Managed {
 		t.Errorf("work managed = false, want true (marked)")
 	}
-	if !byName["rk-daemon"].Managed {
+	if !byName["grid-daemon"].Managed {
 		t.Errorf("rk-daemon managed = false, want true (derived)")
 	}
 	if byName["ext"].Managed {
@@ -979,10 +979,10 @@ func TestHandleServersList_ManagedReadErrorYieldsFalse(t *testing.T) {
 func TestHandleServersList_DaemonMarksReadErrorKeepsDerivedFlags(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	mock := &serversTmuxMock{
-		servers:  []string{"rk-daemon"},
-		sessions: map[string][]tmux.SessionInfo{"rk-daemon": {{Name: "s1"}}},
+		servers:  []string{"grid-daemon"},
+		sessions: map[string][]tmux.SessionInfo{"grid-daemon": {{Name: "s1"}}},
 	}
-	mock.readServerMarksErrByServer = map[string]error{"rk-daemon": errors.New("boom")}
+	mock.readServerMarksErrByServer = map[string]error{"grid-daemon": errors.New("boom")}
 
 	router := NewTestRouter(logger, nil, mock, "test-host")
 	req := httptest.NewRequest("GET", "/api/servers", nil)
@@ -1107,7 +1107,7 @@ func TestHandleServerAdopt_AlreadyManaged(t *testing.T) {
 	mock.isManagedByServer = map[string]bool{"mine": true}
 
 	router := NewTestRouter(logger, nil, mock, "test-host")
-	for _, name := range []string{"mine", "rk-daemon"} {
+	for _, name := range []string{"mine", "grid-daemon"} {
 		req := httptest.NewRequest("POST", "/api/servers/adopt", strings.NewReader(`{"name":"`+name+`"}`))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -1430,7 +1430,7 @@ func TestHandleServersList_IncludesAgentPreset(t *testing.T) {
 
 func TestHandleServerCreate_DaemonRefusedWith403(t *testing.T) {
 	mock := &serversTmuxMock{listErr: errors.New("ListServers must not be called")}
-	rec := postServerCreate(t, mock, `{"name":"rk-daemon"}`)
+	rec := postServerCreate(t, mock, `{"name":"grid-daemon"}`)
 
 	if rec.Code != 403 {
 		t.Fatalf("status = %d, want 403. body=%s", rec.Code, rec.Body.String())

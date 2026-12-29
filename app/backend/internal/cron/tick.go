@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/push"
-	"hexokit/internal/tmux"
+	"grid/internal/push"
+	"grid/internal/tmux"
 )
 
 // tick.go — the tick driver (R12–R15). Tick is short-lived, idempotent,

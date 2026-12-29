@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/hexomux"
+	"grid/internal/gmux"
 )
 
 // ResolvedTarget is the result of resolving a canonical or legacy Grid tab/surface reference.
@@ -184,7 +184,7 @@ func resolveFragmentInTab(doc WorkspaceDoc, tab Tab, frag string) (Surface, erro
 // ResolveTerminalOwner locates the WorkspaceDoc, Tab (if currently placed), and
 // Surface owning (muxID, terminalID) by scanning grid/workspaces/*.json.
 func (s *Store) ResolveTerminalOwner(muxID string, terminalID uint64) (WorkspaceDoc, *Tab, *Surface, bool, error) {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return WorkspaceDoc{}, nil, nil, false, err
 	}
 	if terminalID == 0 {

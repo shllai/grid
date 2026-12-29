@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 // IdleRecheck is the live cron seam. A missing ledger or pane snapshot leaves

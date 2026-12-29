@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/tmux"
+	"grid/internal/inject"
+	"grid/internal/tmux"
 )
 
 // Task delivery: a skill pane's non-empty Value is the task. A start command

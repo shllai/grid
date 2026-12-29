@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/hosts"
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
+	"grid/internal/hosts"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 const (

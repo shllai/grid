@@ -85,7 +85,7 @@ function shellBridge(
   const removeConfirmed = vi.fn(() => Promise.resolve({ ok: true }));
   const rename = vi.fn(() => Promise.resolve({ ok: true }));
   const setUrl = vi.fn(() => Promise.resolve({ ok: true }));
-  window.runkitShell = {
+  window.gridShell = {
     version: "1.2.3",
     platform,
     servers: {
@@ -201,7 +201,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
   vi.unstubAllGlobals();
   document.documentElement.classList.remove(SHELL_STRIP_MARKER_CLASS);
 });
@@ -284,7 +284,7 @@ describe("ShellTitlebarStrip in a popout window", () => {
 
 describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
   it("keeps the static non-interactive label on an older shell without the servers group", async () => {
-    window.runkitShell = { version: "0.9.0", platform: "darwin" };
+    window.gridShell = { version: "0.9.0", platform: "darwin" };
     renderStrip();
     await waitFor(() => {
       expect(screen.getByText(window.location.hostname)).toBeInTheDocument();
@@ -399,7 +399,7 @@ describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
       .mockImplementationOnce(() => Promise.resolve({ ok: true, servers: hosts }))
       .mockImplementation(() => Promise.reject(new Error("ipc gone")));
     const switchFn = vi.fn(() => Promise.resolve({ ok: true }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: switchFn },
@@ -431,7 +431,7 @@ describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
       .fn<() => Promise<unknown>>()
       .mockImplementationOnce(() => Promise.resolve({ ok: true, servers: three }))
       .mockImplementation(() => Promise.resolve({ ok: true, servers: one }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: vi.fn(() => Promise.resolve({ ok: true })) },
@@ -458,7 +458,7 @@ describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
       .fn<() => Promise<unknown>>()
       .mockImplementationOnce(() => Promise.resolve({ ok: true, servers: hosts }))
       .mockImplementation(() => Promise.resolve({ ok: true, servers: [] }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: vi.fn(() => Promise.resolve({ ok: true })) },
@@ -489,7 +489,7 @@ describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
           resolvers.push(resolve);
         }),
     );
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: vi.fn(() => Promise.resolve({ ok: true })) },
@@ -523,7 +523,7 @@ describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
   it("surfaces an error toast when the switch is denied", async () => {
     const switchFn = vi.fn(() => Promise.resolve({ ok: false, error: "Unknown host" }));
     const list = vi.fn(() => Promise.resolve({ ok: true, servers: hosts }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: switchFn },
@@ -1155,7 +1155,7 @@ describe("ShellTitlebarStrip host menu — Remove + Edit Host dialog", () => {
       .mockImplementationOnce(() => Promise.resolve({ ok: true, servers: hosts }))
       .mockImplementation(() => Promise.resolve({ ok: true, servers: [hosts[1]] }));
     const remove = vi.fn(() => Promise.resolve({ ok: true }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: vi.fn(() => Promise.resolve({ ok: true })), removeConfirmed: remove },
@@ -1190,7 +1190,7 @@ describe("ShellTitlebarStrip host menu — Remove + Edit Host dialog", () => {
       .mockImplementationOnce(() => Promise.resolve({ ok: true, servers: hosts }))
       .mockImplementation(() => Promise.resolve({ ok: true, servers: [] }));
     const remove = vi.fn(() => Promise.resolve({ ok: true }));
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: { list, switch: vi.fn(() => Promise.resolve({ ok: true })), removeConfirmed: remove },
@@ -1353,7 +1353,7 @@ function squaresBridge(opts: SquaresBridgeOptions = {}) {
         }
       : {}),
   };
-  window.runkitShell = {
+  window.gridShell = {
     version: "1.2.3",
     platform: opts.platform ?? "darwin",
     servers,
@@ -2173,7 +2173,7 @@ describe("ShellTitlebarStrip degraded branches", () => {
   });
 
   it("without the servers group the band shows the static name: no squares or pill, still draggable", async () => {
-    window.runkitShell = { version: "0.9.0", platform: "darwin" };
+    window.gridShell = { version: "0.9.0", platform: "darwin" };
     renderStrip();
     await waitFor(() => {
       expect(screen.getByTestId("shell-titlebar-host-name")).toHaveTextContent(window.location.hostname);

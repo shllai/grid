@@ -22,7 +22,7 @@ test("desktop scope labels and live View menu zoom", async ({ app, hostPage: pag
   const strip = settings.getByRole("group", { name: "Where settings are stored" });
   await expect(strip).toHaveCount(BEFORE ? 0 : 1);
   if (!BEFORE) {
-    await expect(strip.getByRole("button", { name: /HexoKit Desktop/ })).toBeVisible();
+    await expect(strip.getByRole("button", { name: /Grid Desktop/ })).toBeVisible();
     await expect(settings.getByText("OS notifications for ws-02")).toBeVisible();
   }
   await beat(page, 1_400);

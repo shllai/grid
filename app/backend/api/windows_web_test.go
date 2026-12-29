@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/tailnet"
-	"hexokit/internal/tmux"
+	"grid/internal/tailnet"
+	"grid/internal/tmux"
 )
 
 // stubWebAdd pins the WebAdd seam; the returned pointer records the (url, root)

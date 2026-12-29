@@ -39,26 +39,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os/exec"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/ghprobe"
-	"hexokit/internal/selfpath"
+	"grid/internal/buildid"
+	"grid/internal/selfpath"
 )
 
 const (
-	// selfToolName is the roster name shll (>= v0.1.34) reports for this
-	// binary's own row — the one row compared against the RUNNING ldflags
-	// version (not the brew-visible version shll reports) and gated on this
-	// binary being a brew install.
-	selfToolName = "hexokit"
+	// selfToolName is the roster name shll reports for Grid's own row.
+	selfToolName = "grid"
 	// checkTimeout bounds the `shll check-updates` exec (Constitution I). One
 	// subprocess wraps a network fetch plus brew reads, so it gets the
 	// constitution's 30s build-op tier rather than the 10s tmux tier.
@@ -97,14 +91,9 @@ const (
 	SourceGithub = "github"
 )
 
-// selfToolLegacyNames are the roster names older shll releases (< v0.1.34)
-// report for the same row. Mirrors shll's own LegacyNames for the tool, so the
-// self row is still recognized while a box runs a pre-rename shll.
-var selfToolLegacyNames = []string{"rk", "run-kit"}
-
-// isSelfTool reports whether a roster name is this binary's own row.
+// isSelfTool reports whether a roster name is Grid's own row.
 func isSelfTool(name string) bool {
-	return name == selfToolName || name == buildid.Current().BinaryName || slices.Contains(selfToolLegacyNames, name)
+	return name == selfToolName || name == buildid.Current().BinaryName
 }
 
 // CheckTool is one tool's entry in the `shll check-updates --json` report
@@ -210,10 +199,6 @@ type Checker struct {
 	// don't race a shared seam.
 	checkFn func(ctx context.Context, source string) (CheckReport, error)
 
-	// Grid prerelease feed configuration (used when channel == ChannelGrid).
-	gridAPIBase    string
-	gridHTTPClient *http.Client
-
 	// OnQualify, when set, is invoked with the new verdict whenever a check
 	// changes Key at all — to a non-empty value (first match, re-match after
 	// clearing, any newer latest or newly-matching tool) OR to empty (all
@@ -239,10 +224,8 @@ type Checker struct {
 func New(current string, selfBrew bool) *Checker {
 	norm := normalizeTag(current)
 	c := &Checker{
-		current:        norm,
-		selfBrew:       selfBrew,
-		gridAPIBase:    "https://api.github.com",
-		gridHTTPClient: &http.Client{},
+		current:  norm,
+		selfBrew: selfBrew,
 	}
 	c.result = Result{}
 	if current == devVersion {
@@ -395,7 +378,7 @@ func (c *Checker) computeVerdicts(report CheckReport) []ToolVerdict {
 	var verdicts []ToolVerdict
 	for _, tool := range tools {
 		if isSelfTool(tool.Name) {
-			if !c.selfBrew && buildid.Current().Channel != buildid.ChannelGrid {
+			if !c.selfBrew {
 				continue
 			}
 			latest := normalizeTag(tool.Latest)
@@ -451,18 +434,7 @@ func (c *Checker) SetCheckForTest(fn func(source string) (CheckReport, error)) {
 	c.suppressed = false
 }
 
-// SetGridFeedForTest configures the GitHub API origin and HTTP client used
-// by channel=grid prerelease checks in tests.
-func (c *Checker) SetGridFeedForTest(apiBase string, client *http.Client) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.gridAPIBase = apiBase
-	if client != nil {
-		c.gridHTTPClient = client
-	}
-}
-
-// SetSelfBrewForTest overrides the run-kit brew-install gate.
+// SetSelfBrewForTest overrides the grid brew-install gate.
 func (c *Checker) SetSelfBrewForTest(brew bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -534,73 +506,7 @@ func (c *Checker) SetRecheckHookForTest(fn func(time.Duration)) {
 // surfaces honestly), unparseable JSON, or an unsupported schema all fail the
 // pass.
 func (c *Checker) defaultCheck(ctx context.Context, source string) (CheckReport, error) {
-	if buildid.Current().Channel == buildid.ChannelGrid {
-		return c.checkGridPrerelease(ctx)
-	}
 	return defaultShllCheck(ctx, source)
-}
-
-func (c *Checker) checkGridPrerelease(ctx context.Context) (CheckReport, error) {
-	c.mu.RLock()
-	apiBase := c.gridAPIBase
-	client := c.gridHTTPClient
-	current := c.current
-	c.mu.RUnlock()
-
-	endpoint := strings.TrimRight(apiBase, "/") + "/repos/shllai/hexokit/releases?per_page=100"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return CheckReport{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if tok := ghprobe.Token(ctx); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return CheckReport{}, fmt.Errorf("querying GitHub grid prereleases: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return CheckReport{}, fmt.Errorf("GitHub API returned HTTP %d for %s", resp.StatusCode, endpoint)
-	}
-
-	var releases []struct {
-		TagName    string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return CheckReport{}, fmt.Errorf("decoding GitHub releases response: %w", err)
-	}
-
-	bestTag := ""
-	for _, r := range releases {
-		if r.Draft || !r.Prerelease || !buildid.MatchesPrereleaseTag(r.TagName, buildid.ChannelGrid) {
-			continue
-		}
-		if bestTag == "" || buildid.ComparePrereleaseTags(r.TagName, bestTag) > 0 {
-			bestTag = r.TagName
-		}
-	}
-	if bestTag == "" {
-		return CheckReport{Schema: checkUpdatesSchema, Source: "github-prerelease"}, nil
-	}
-	return CheckReport{
-		Schema: checkUpdatesSchema,
-		Source: "github-prerelease",
-		Tools: []CheckTool{
-			{
-				Name:            buildid.For(buildid.ChannelGrid).BinaryName,
-				Installed:       current,
-				Latest:          strings.TrimPrefix(bestTag, "v"),
-				Notify:          notifyPatch,
-				UpdateAvailable: true,
-				Notable:         true,
-			},
-		},
-	}, nil
 }
 
 func defaultShllCheck(ctx context.Context, source string) (CheckReport, error) {
@@ -799,10 +705,6 @@ func AnyIncrease(installed, latest string) bool {
 // anyIncrease reports whether latest is any increase (major, minor, or patch)
 // over installed — the run-kit row's local `update_available` evaluation.
 func anyIncrease(installed, latest string) bool {
-	if buildid.MatchesPrereleaseTag("v"+installed, buildid.ChannelGrid) &&
-		buildid.MatchesPrereleaseTag("v"+latest, buildid.ChannelGrid) {
-		return buildid.ComparePrereleaseTags("v"+latest, "v"+installed) > 0
-	}
 	iMaj, iMin, err := parseMajorMinor(installed)
 	if err != nil {
 		return false

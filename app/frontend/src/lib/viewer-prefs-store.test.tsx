@@ -40,7 +40,7 @@ function shell(initial: object, registration: Registration = "working") {
     }
     return dispose;
   };
-  window.runkitShell = {
+  window.gridShell = {
     version: "test",
     platform: "linux",
     prefs: {
@@ -57,7 +57,7 @@ describe("notifications and opacity viewer preferences", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-    delete window.runkitShell;
+    delete window.gridShell;
     localStorage.clear();
   });
 

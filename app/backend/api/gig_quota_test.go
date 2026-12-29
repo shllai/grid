@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func TestGigQuota_missingGigReturnsInstalledFalse(t *testing.T) {

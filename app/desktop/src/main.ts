@@ -48,7 +48,7 @@
  * is no auto-start and no auto-update anywhere; the tmux/server layer stays
  * independent of this process, and the CLI (not the shell) is the updater.
  *
- * Dev override: `RK_DESKTOP_URL=http://localhost:6123 just dev-desktop`
+ * Dev override: `GRID_DESKTOP_URL=http://localhost:6123 just dev-desktop`
  * loads that URL directly without persisting it to hosts.json (or
  * windows.json — sentinel windows are never persisted).
  */
@@ -73,7 +73,7 @@ import {
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -166,7 +166,7 @@ import {
   resolveHostsYamlPath as resolveSharedHostsYamlPath,
   shortHostLabel,
 } from "./hosts-yaml";
-import { channelProfile, readPackageChannel, resolveUserDataIsolation } from "./channel";
+import { desktopProfile, resolveUserDataIsolation } from "./channel";
 import {
   parseExpectRenameOrigin,
   parseHostIdentityPayload,
@@ -250,7 +250,6 @@ import {
   WindowBounds,
   WindowRecord,
 } from "./windows";
-import { carryForwardLegacyUserData, retireLegacyUserData } from "./user-data-migration";
 import { connectingAction, connectingPageUrl } from "./connecting";
 import {
   captureWindowRecord,
@@ -267,15 +266,15 @@ const WELCOME_URL = pathToFileURL(WELCOME_PATH).toString();
 const RECOVER_HOST_HEALTH_TIMEOUT_MS = 2000;
 const HEALTH_TIMEOUT_MS = 5000;
 /** Read-only rk queries (`rk url`, `rk --version`) — quick, config-derived. */
-const RK_QUERY_TIMEOUT_MS = 5000;
+const GRID_QUERY_TIMEOUT_MS = 5000;
 /** Avoid re-running `rk url` for every recovery classification and status gate. */
 const LOCAL_DAEMON_ORIGIN_CACHE_TTL_MS = 15_000;
 /** `rk desktop status` — read-only, but round-trips the GitHub releases API. */
-const RK_STATUS_TIMEOUT_MS = 10_000;
+const GRID_STATUS_TIMEOUT_MS = 10_000;
 /** Daemon start/stop commands — bounded tmux work. */
-const RK_DAEMON_TIMEOUT_MS = 30_000;
+const GRID_DAEMON_TIMEOUT_MS = 30_000;
 /** A full restart includes stop grace, port release, and start. */
-const RK_DAEMON_RESTART_TIMEOUT_MS = 60_000;
+const GRID_DAEMON_RESTART_TIMEOUT_MS = 60_000;
 /** Cadence + cap for the post-start "waiting for the port to answer" poll. */
 const DAEMON_START_POLL_MS = 1000;
 const DAEMON_START_WAIT_MS = 30_000;
@@ -289,7 +288,7 @@ const ALLOWED_PERMISSIONS = new Set([
  *  `normalizeOrigin` rejects (no scheme, non-http) is ignored — it could
  *  neither load nor pass the origin allowlist. The raw value (which may
  *  carry a path) is kept for loading; only its origin joins the allowlist. */
-const rawDevUrl = process.env.RK_DESKTOP_URL;
+const rawDevUrl = process.env.GRID_DESKTOP_URL;
 const devUrl =
   rawDevUrl && normalizeOrigin(rawDevUrl).ok ? rawDevUrl : undefined;
 
@@ -442,25 +441,24 @@ function reloadFailedView(
  *  their view. */
 const rawAccentReported = new Map<string, boolean>();
 
-/** Sentinel registry hostId for the RK_DESKTOP_URL dev view — never a store
+/** Sentinel registry hostId for the GRID_DESKTOP_URL dev view — never a store
  *  entry, so nothing about it (activeId, lastPath, window records) is ever
  *  persisted. */
 const DEV_HOST_ID = "__dev__";
 
-const DESKTOP_PROFILE = channelProfile(readPackageChannel());
+const DESKTOP_PROFILE = desktopProfile();
 const PRODUCT_NAME = DESKTOP_PROFILE.productName;
 
 const resolveHostsYamlPath = (): string =>
   resolveSharedHostsYamlPath(process.env, homedir(), existsSync, {
     homeName: DESKTOP_PROFILE.configHomeName,
-    useLegacyFallback: DESKTOP_PROFILE.useLegacyFallback,
   });
 
 const userDataDir = (): string => app.getPath("userData");
 
 // Isolate userData (and therefore Chromium's SingletonLock) for non-stable
 // channels BEFORE requesting the single-instance lock, unless an explicit
-// --user-data-dir / RK_DESKTOP_USER_DATA override is already active (e.g. e2e).
+// --user-data-dir / GRID_DESKTOP_USER_DATA override is already active (e.g. e2e).
 // setName runs before setPath so Electron never overwrites userData to productName.
 const userDataIsolation = resolveUserDataIsolation(
   DESKTOP_PROFILE,
@@ -825,11 +823,10 @@ function hostWebPreferences(): Electron.WebPreferences {
     sandbox: true,
     // Sandboxed preloads read process.argv — this carries version + channel identity.
     additionalArguments: [
-      `--runkit-shell-version=${app.getVersion()}`,
-      `--runkit-shell-channel=${DESKTOP_PROFILE.channel}`,
-      `--runkit-shell-product=${DESKTOP_PROFILE.productName}`,
-      `--runkit-shell-cli=${DESKTOP_PROFILE.cliDisplayName}`,
-      `--runkit-shell-port=${DESKTOP_PROFILE.defaultPort}`,
+      `--grid-shell-version=${app.getVersion()}`,
+      `--grid-shell-product=${DESKTOP_PROFILE.productName}`,
+      `--grid-shell-cli=${DESKTOP_PROFILE.cliDisplayName}`,
+      `--grid-shell-port=${DESKTOP_PROFILE.defaultPort}`,
     ],
   };
 }
@@ -875,7 +872,7 @@ function guestSession(host: ViewHost): Electron.Session {
   return s;
 }
 
-/** Guest hardening — NO preload: a guest never sees runkitShell. */
+/** Guest hardening — NO preload: a guest never sees gridShell. */
 function guestWebPreferences(host: ViewHost): Electron.WebPreferences {
   return {
     session: guestSession(host),
@@ -1129,7 +1126,7 @@ async function localDaemonOrigin(): Promise<string | null> {
   }
   if (localDaemonOriginQuery) return localDaemonOriginQuery;
   localDaemonOriginQuery = (async () => {
-    const run = await runRk(["url"], RK_QUERY_TIMEOUT_MS);
+    const run = await runRk(["url"], GRID_QUERY_TIMEOUT_MS);
     if (!run.ok) return null;
     const normalized = normalizeOrigin(run.stdout.trim());
     return normalized.ok ? normalized.origin : null;
@@ -1217,11 +1214,11 @@ function stopLoadGraceRetry(windowId: number, hostId: string): void {
   retry.cancel();
 }
 
-/** Read-only probe: true iff `xk daemon status --json` reports the rk-daemon
+/** Read-only probe: true iff `xk daemon status --json` reports the grid-daemon
  *  tmux session running (distinguishes a booting daemon from a stopped one). */
 async function isLocalDaemonSessionRunning(): Promise<boolean> {
   if (process.platform === "win32") return false;
-  const run = await runRk(["daemon", "status", "--json"], RK_QUERY_TIMEOUT_MS);
+  const run = await runRk(["daemon", "status", "--json"], GRID_QUERY_TIMEOUT_MS);
   return run.ok && parseDaemonStatusRunning(run.stdout) === true;
 }
 
@@ -2651,7 +2648,7 @@ async function runRk(args: string[], timeout: number): Promise<RkRunResult> {
 async function daemonActionRkArgs(action: "start" | "restart" | "restart-full"): Promise<string[]> {
   if (process.platform !== "darwin") return daemonActionArgs(action, process.platform, null);
   const verb = action === "start" ? "start" : "restart";
-  const help = await runRk(["daemon", verb, "--help"], RK_QUERY_TIMEOUT_MS);
+  const help = await runRk(["daemon", verb, "--help"], GRID_QUERY_TIMEOUT_MS);
   return daemonActionArgs(action, process.platform, help.ok ? help.stdout : null);
 }
 
@@ -2681,13 +2678,13 @@ async function probeDaemonStatus(): Promise<DaemonStatusResult> {
 
 async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
   if (process.platform === "win32") return { ok: true, status: { installed: false } };
-  const versionRun = await runRk(["--version"], RK_QUERY_TIMEOUT_MS);
+  const versionRun = await runRk(["--version"], GRID_QUERY_TIMEOUT_MS);
   if (!versionRun.ok) {
     if (versionRun.notInstalled) return { ok: true, status: { installed: false } };
     return { ok: false, error: versionRun.error };
   }
   const version = parseRkVersion(versionRun.stdout);
-  const urlRun = await runRk(["url"], RK_QUERY_TIMEOUT_MS);
+  const urlRun = await runRk(["url"], GRID_QUERY_TIMEOUT_MS);
   if (!urlRun.ok) return { ok: false, error: urlRun.error };
   const normalized = normalizeOrigin(urlRun.stdout.trim());
   if (!normalized.ok) {
@@ -2699,7 +2696,7 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
   const origin = normalized.origin;
   const ping = await pingServer(origin);
   if (!ping.ok) {
-    const daemonRun = await runRk(["daemon", "status", "--json"], RK_QUERY_TIMEOUT_MS);
+    const daemonRun = await runRk(["daemon", "status", "--json"], GRID_QUERY_TIMEOUT_MS);
     const state =
       daemonRun.ok && parseDaemonStatusRunning(daemonRun.stdout) === true
         ? "wedged"
@@ -2842,7 +2839,7 @@ async function startAndConnectLocal(
         accentColor = health.instanceColor;
       }
     } else {
-      const started = await runRk(await daemonActionRkArgs("start"), RK_DAEMON_TIMEOUT_MS);
+      const started = await runRk(await daemonActionRkArgs("start"), GRID_DAEMON_TIMEOUT_MS);
       const alreadyRunning = !started.ok && isDaemonAlreadyRunning(started.error);
       if (!started.ok && !alreadyRunning) return { ok: false, error: started.error };
       const ping = await waitForHealth(status.origin);
@@ -2860,7 +2857,7 @@ async function startAndConnectLocal(
 
 /**
  * Restart followed by the same health/connect tail as Start. `full` runs
- * `rk daemon restart --full` — the whole rk-daemon tmux server dies (sibling
+ * `rk daemon restart --full` — the whole grid-daemon tmux server dies (sibling
  * sessions included). The renderer recovery paths (wedged welcome card,
  * dead-host recover page) and the not-responding dialog stay full; the menu's
  * plain Restart is the non-full daemon-only bounce.
@@ -2876,7 +2873,7 @@ async function restartAndConnectLocal(
     if (!probe.status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
     const restarted = await runRk(
       await daemonActionRkArgs(full ? "restart-full" : "restart"),
-      RK_DAEMON_RESTART_TIMEOUT_MS,
+      GRID_DAEMON_RESTART_TIMEOUT_MS,
     );
     if (!restarted.ok) return { ok: false, error: restarted.error };
     const ping = await waitForHealth(probe.status.origin);
@@ -2913,7 +2910,7 @@ async function confirmAndStopDaemon(
   });
   if (response !== 0) return { ok: true, outcome: "declined" };
   return runDaemonAction("stop", async () => {
-    const stopped = await runRk(["daemon", "stop"], RK_DAEMON_TIMEOUT_MS);
+    const stopped = await runRk(["daemon", "stop"], GRID_DAEMON_TIMEOUT_MS);
     return stopped.ok ? { ok: true } : { ok: false, error: stopped.error };
   });
 }
@@ -2981,7 +2978,7 @@ async function refreshUpdateMenu(): Promise<void> {
   if (updateMenuInfo?.updating) return;
   if (!isUpdateCheckDue(lastUpdateCheckAt, Date.now())) return;
   lastUpdateCheckAt = Date.now();
-  const run = await runRk(["desktop", "status"], RK_STATUS_TIMEOUT_MS);
+  const run = await runRk(["desktop", "status"], GRID_STATUS_TIMEOUT_MS);
   // Re-check after the await: "Restart to Update" may have been clicked while
   // the status probe was in flight — writing here would clobber the updating
   // state and re-enable the item mid-update (same invariant as the pre-await
@@ -3026,7 +3023,7 @@ function restartToUpdate(): void {
 /**
  * Privilege gate: `welcome:*` calls are honored only from the welcome
  * file:// page. Pages loaded from registered hosts can read
- * `runkitShell.version`/`platform` but never invoke privileged calls.
+ * `gridShell.version`/`platform` but never invoke privileged calls.
  */
 function isWelcomeSender(event: IpcMainInvokeEvent): boolean {
   return event.senderFrame?.url.startsWith(WELCOME_URL) ?? false;
@@ -3468,7 +3465,7 @@ function registerIpcHandlers(): void {
     let autostartError: string | null = null;
     const started = await startAndConnectLocal(win, async (origin, _hostname) => {
       if (autostart === true) {
-        const registered = await runRk(["daemon", "autostart", "on"], RK_DAEMON_TIMEOUT_MS);
+        const registered = await runRk(["daemon", "autostart", "on"], GRID_DAEMON_TIMEOUT_MS);
         if (!registered.ok) autostartError = registered.error;
       }
       const existing = findHostByOrigin(loadHosts(userDataDir()), origin);
@@ -4642,7 +4639,7 @@ function createWindow(bounds: WindowBounds | null): BrowserWindow {
 /**
  * Cold start + macOS dock-reopen: restore the recorded window set
  * (one window per record, in order — the last-created takes focus), or the
- * single dev-sentinel window under RK_DESKTOP_URL, or one fallback window
+ * single dev-sentinel window under GRID_DESKTOP_URL, or one fallback window
  * when nothing is recorded (active host via the cosmetic activeId, else
  * welcome).
  */
@@ -4760,23 +4757,6 @@ app.on("web-contents-created", (_event, contents) => {
 // No 'certificate-error' handler: TLS errors fail closed (no bypass).
 
 void app.whenReady().then(() => {
-  // userData is keyed on the app name, so the rename moved the stores to a
-  // fresh directory — carry the legacy "Run Kit" sibling's stores forward
-  // once, before any loadHosts/loadWindows read, then retire the sibling
-  // (./user-data-migration). A failed carry-forward may be partial, so the
-  // sibling survives that start. Canary builds skip legacy migration so they
-  // never touch stable's or Run Kit's userData.
-  if (!DESKTOP_PROFILE.skipLegacyUserDataMigration) {
-    const legacyUserDataDir = join(dirname(userDataDir()), "Run Kit");
-    const { copied, failed } = carryForwardLegacyUserData(userDataDir(), legacyUserDataDir);
-    if (copied.length > 0) {
-      console.log(`carried forward legacy userData stores: ${copied.join(", ")}`);
-    }
-    if (!failed && retireLegacyUserData(userDataDir(), legacyUserDataDir).removed) {
-      console.log(`removed legacy userData dir: ${legacyUserDataDir}`);
-    }
-  }
-
   reconcileHostsYaml();
 
   appZoomLevel = loadPrefs(userDataDir()).view.zoomLevel;

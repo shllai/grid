@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 // The production spawner hands wt the engine's base ref with a fetch, tells wt

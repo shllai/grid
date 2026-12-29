@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/inject"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/sessions"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/inject"
+	"grid/internal/prstatus"
+	"grid/internal/sessions"
+	"grid/internal/settings"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // The live settings route re-arms with a fresh tracker after opt-out and
@@ -32,7 +32,7 @@ func TestPRNudgeLiveSetting(t *testing.T) {
 	}{{"release or opted-in dev", true}, {"dev without opt-in", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateSettings(t)
-			t.Setenv("RK_CONFIG_DIR", t.TempDir())
+			t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 			s := &Server{
 				logger: slog.Default(), sessions: &mockSessionFetcher{}, tmux: &mockTmuxOps{},
 				prNudgeAllowed: tc.allow, prNudgeEnabled: settings.Load().PRNudge,

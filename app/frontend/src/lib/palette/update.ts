@@ -1,6 +1,6 @@
 /**
- * Pure builders for the command-palette update surface (`HexoKit: Check for
- * Updates` / `… (incl. patches)`, `HexoKit: Dismiss Update Notice`, and the
+ * Pure builders for the command-palette update surface (`Grid: Check for
+ * Updates` / `… (incl. patches)`, `Grid: Dismiss Update Notice`, and the
  * maintenance entries) plus the check-result toast composition. Extracted from
  * app.tsx so the gating and label/summary composition are unit-testable without
  * mounting the whole shell — mirroring lib/palette/move.ts. The action bodies
@@ -26,7 +26,7 @@ export const SELF_TOOL_NAMES: ReadonlySet<string> = new Set([
   "run-kit",
 ]);
 
-/** Detected major-version update for HexoKit itself (normalized without leading "v"). */
+/** Detected major-version update for Grid itself (normalized without leading "v"). */
 export type MajorHexokitUpdate = { current: string; latest: string };
 
 function stripLeadingV(tag: string): string {
@@ -87,7 +87,7 @@ export function updateChipToolSummary(tools: UpdateActionTool[]): string {
  * composes the `key` the ambient `update-available` payload carries. The MANUAL
  * check feed has no server-computed key of its own (the github source is a
  * side channel the daemon deliberately never caches), so the manual-fed chip
- * derives its key here — which is what lets the existing `hexokit-update-dismissed`
+ * derives its key here — which is what lets the existing `grid-update-dismissed`
  * localStorage dismissal machinery work unchanged against it (§ Update
  * Notification). An empty set composes `""` (the cleared-key sentinel the
  * dismissal path already no-ops on). Context-free, so it stays unit-testable
@@ -108,9 +108,9 @@ export type UpdatePaletteAction = {
 
 /**
  * Build the qualifying-gated update palette actions. Since the dynamic
- * `HexoKit: Update to v{X}` entry was deleted (multi-tool ambiguous + stale
- * between checks — `HexoKit: Update Now` in buildMaintenanceActions is THE
- * single update action), only `HexoKit: Dismiss Update Notice` remains: the
+ * `Grid: Update to v{X}` entry was deleted (multi-tool ambiguous + stale
+ * between checks — `Grid: Update Now` in buildMaintenanceActions is THE
+ * single update action), only `Grid: Dismiss Update Notice` remains: the
  * keyboard mirror of the chip's `✕`. Returns an empty array when no qualifying
  * update is pending (`qualifies` false, or `tools` empty — e.g. the `dev`
  * version or no update-available event yet).
@@ -124,7 +124,7 @@ export function buildUpdateActions(
   return [
     {
       id: "run-kit-dismiss-update",
-      label: "HexoKit: Dismiss Update Notice",
+      label: "Grid: Dismiss Update Notice",
       onSelect: onDismiss,
     },
   ];
@@ -206,14 +206,14 @@ const DEV_VERSION = "dev";
 /**
  * Build the always-available maintenance palette actions, independent of the
  * qualifying-update gate (unlike buildUpdateActions):
- *   - `HexoKit: Update Now` — THE single update action: a force update
+ *   - `Grid: Update Now` — THE single update action: a force update
  *     (full-roster `shll update`; idempotent, and it picks up patch-only bumps
  *     a scoped match set would skip). Included ONLY when the daemon is a
  *     Homebrew install (`brew`) AND the version is not the `dev` sentinel. NOT
  *     gated on a qualifying update, so it reaches patch releases and works
  *     before any check has run.
- *   - `HexoKit: Restart` — bounce the daemon (the overflow menu's `Restart
- *     HexoKit…` row names it the same way). Included whenever the version is
+ *   - `Grid: Restart` — bounce the daemon (the overflow menu's `Restart
+ *     Grid…` row names it the same way). Included whenever the version is
  *     not `dev` (no brew requirement).
  * Both fire immediately on select (no confirmation dialog).
  */
@@ -228,14 +228,14 @@ export function buildMaintenanceActions(
   if (brew && !isDev) {
     actions.push({
       id: "run-kit-force-update",
-      label: "HexoKit: Update Now",
+      label: "Grid: Update Now",
       onSelect: onForceUpdate,
     });
   }
   if (!isDev) {
     actions.push({
       id: "run-kit-restart",
-      label: "HexoKit: Restart",
+      label: "Grid: Restart",
       onSelect: onRestart,
     });
   }
@@ -244,9 +244,9 @@ export function buildMaintenanceActions(
 
 /**
  * Build the two on-demand check palette actions:
- *   - `HexoKit: Check for Updates` — reports tools crossing their notify
+ *   - `Grid: Check for Updates` — reports tools crossing their notify
  *     threshold (`notable`);
- *   - `HexoKit: Check for Updates (incl. patches)` — reports every tool with
+ *   - `Grid: Check for Updates (incl. patches)` — reports every tool with
  *     any pending update, annotating sub-threshold rows.
  * Both POST the same /api/updates/check (the difference is client-side
  * filtering — see composeCheckToast) and report via toast. Hidden on the `dev`
@@ -263,12 +263,12 @@ export function buildCheckActions(
   return [
     {
       id: "run-kit-check-updates",
-      label: "HexoKit: Check for Updates",
+      label: "Grid: Check for Updates",
       onSelect: onCheck,
     },
     {
       id: "run-kit-check-updates-patches",
-      label: "HexoKit: Check for Updates (incl. patches)",
+      label: "Grid: Check for Updates (incl. patches)",
       onSelect: onCheckIncludingPatches,
     },
   ];
