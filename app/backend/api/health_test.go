@@ -1,14 +1,17 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
+	"grid/internal/buildid"
 	"grid/internal/portpolicy"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
@@ -490,4 +493,90 @@ func TestHealthEndpointProduct(t *testing.T) {
 	if body["product"] != "Grid" {
 		t.Errorf("body.product = %v, want %q", body["product"], "Grid")
 	}
+}
+
+func TestHealthEndpointRuntimeCapabilities(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	t.Run("includes gmux and tmux capabilities", func(t *testing.T) {
+		isolateSettings(t)
+
+		origGmux := probeHealthGmuxFn
+		origTmux := probeHealthTmuxFn
+		t.Cleanup(func() {
+			probeHealthGmuxFn = origGmux
+			probeHealthTmuxFn = origTmux
+		})
+
+		probeHealthGmuxFn = func(context.Context) HealthGmuxCapability {
+			return HealthGmuxCapability{
+				Available: true,
+				Version:   "gmuxd version v0.1.3",
+				Running:   2,
+			}
+		}
+		probeHealthTmuxFn = func(context.Context) HealthTmuxCapability {
+			return HealthTmuxCapability{
+				Available: false,
+				Optional:  true,
+			}
+		}
+
+		router := NewTestRouter(logger, nil, nil, "test-host")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var body struct {
+			Status  string               `json:"status"`
+			Product string               `json:"product"`
+			Gmux    HealthGmuxCapability `json:"gmux"`
+			Tmux    HealthTmuxCapability `json:"tmux"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body.Product != "Grid" {
+			t.Errorf("product = %q, want Grid", body.Product)
+		}
+		if !body.Gmux.Available || body.Gmux.Version != "gmuxd version v0.1.3" || body.Gmux.Running != 2 {
+			t.Errorf("gmux = %+v", body.Gmux)
+		}
+		if body.Tmux.Available || !body.Tmux.Optional {
+			t.Errorf("tmux = %+v, want available=false optional=true", body.Tmux)
+		}
+	})
+
+	t.Run("real probe counts sockets under MuxDir without spawning", func(t *testing.T) {
+		isolateSettings(t)
+		stateHome := t.TempDir()
+		t.Setenv("XDG_STATE_HOME", stateHome)
+		muxSocketDir := filepath.Join(stateHome, buildid.Current().HomeName, "mux", "ws_1")
+		if err := os.MkdirAll(muxSocketDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(muxSocketDir, "gmux.sock"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		router := NewTestRouter(logger, nil, nil, "test-host")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+
+		var body struct {
+			Gmux HealthGmuxCapability `json:"gmux"`
+			Tmux HealthTmuxCapability `json:"tmux"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body.Gmux.Running != 1 {
+			t.Errorf("gmux.running = %d, want 1", body.Gmux.Running)
+		}
+		if !body.Tmux.Optional {
+			t.Errorf("tmux.optional = false on standalone Grid, want true")
+		}
+	})
 }

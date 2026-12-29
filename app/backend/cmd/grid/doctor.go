@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"grid/internal/apphome"
 	"grid/internal/codebridge"
 	"grid/internal/codeserver"
 	"grid/internal/config"
@@ -23,6 +24,7 @@ import (
 	"grid/internal/daemon/autostart"
 	"grid/internal/fabconfig"
 	"grid/internal/gigfacts"
+	"grid/internal/gmux"
 	"grid/internal/gui"
 	"grid/internal/hop"
 	"grid/internal/linear"
@@ -53,6 +55,77 @@ var (
 // substitute it to drive the nonzero/zero/enumeration-error branches without
 // live tmux servers.
 var ephemeralServersList = tmux.EphemeralServers
+
+// gmuxd / Grid seams — tests substitute these to drive gmuxd primary and
+// optional-tmux doctor verdicts without host-dependent binaries.
+var (
+	gmuxdLookPathFn = exec.LookPath
+	gmuxdVersionFn  = probeGmuxdVersion
+	gmuxdMuxDirFn   = apphome.MuxDir
+	gridStoreDirFn  = apphome.GridDir
+	tmuxRealFindFn  = findRealTmux
+)
+
+const gmuxdVersionTimeout = 5 * time.Second
+
+func probeGmuxdVersion(ctx context.Context, bin string) (string, error) {
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func probeGridStoreNote() string {
+	dir, err := gridStoreDirFn()
+	if err != nil {
+		return fmt.Sprintf("store unresolvable: %v", err)
+	}
+	dbPath := filepath.Join(dir, "state.db")
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "store uninitialized"
+		}
+		return fmt.Sprintf("store error: %v", err)
+	}
+	if info.IsDir() {
+		return "store error: state.db is a directory"
+	}
+	return "store ok"
+}
+
+func gmuxdCheck() doctorCheck {
+	check := doctorCheck{Name: "gmuxd", OK: true}
+	bin, err := gmuxdLookPathFn("gmuxd")
+	if err != nil {
+		check.OK = false
+		check.Hint = "install gmuxd from shllai/gmux (`scripts/ensure-pinned-gmux.sh` or `shll install gmux`) and ensure it is on PATH"
+		return check
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), gmuxdVersionTimeout)
+	defer cancel()
+	ver, verErr := gmuxdVersionFn(ctx, bin)
+	if verErr != nil {
+		check.OK = false
+		check.failLabel = "gmuxd"
+		check.Hint = fmt.Sprintf("gmuxd --version failed (%v) — reinstall from shllai/gmux", verErr)
+		return check
+	}
+	if ver == "" {
+		ver = bin
+	}
+
+	running := 0
+	if muxDir, dirErr := gmuxdMuxDirFn(); dirErr == nil {
+		running = gmux.CountActiveSockets(muxDir)
+	}
+	storeNote := probeGridStoreNote()
+	check.Note = fmt.Sprintf("%s (primary; %d active workspace daemon(s); %s)", ver, running, storeNote)
+	return check
+}
 
 // doctorCheck is one dependency check in the --json report. `ok` is the pass
 // flag; `warn` marks an advisory warning that renders [WARN] while keeping
@@ -85,18 +158,44 @@ type doctorReport struct {
 func runDoctorChecks() doctorReport {
 	report := doctorReport{OK: true}
 
-	if _, err := findRealTmux(os.Getenv("PATH"), ""); err != nil {
-		report.Checks = append(report.Checks, doctorCheck{Name: "tmux", OK: false, Hint: tmux.InstallHint(runtime.GOOS, exec.LookPath)})
+	gm := gmuxdCheck()
+	report.Checks = append(report.Checks, gm)
+	if !gm.OK {
 		report.OK = false
+	}
+
+	_, tmuxErr := tmuxRealFindFn(os.Getenv("PATH"), "")
+	tmuxPresent := tmuxErr == nil
+	if !tmuxPresent {
+		report.Checks = append(report.Checks, doctorCheck{
+			Name: "tmux",
+			OK:   true,
+			Note: "not installed (optional — internal sibling services & tmux import)",
+		})
 	} else {
-		report.Checks = append(report.Checks, tmuxVersionCheck())
+		c := tmuxVersionCheck()
+		if c.Note != "" {
+			c.Note += " (optional — internal sibling services & tmux import)"
+		} else {
+			c.Note = "optional — internal sibling services & tmux import"
+		}
+		report.Checks = append(report.Checks, c)
 	}
 
 	if home, err := os.UserHomeDir(); err == nil {
-		for _, c := range []doctorCheck{
-			tmuxGuardShimCheck(home, os.Getenv("PATH"), exec.LookPath),
-			browserShimCheck(home, os.Getenv("PATH"), exec.LookPath, os.Getenv),
-		} {
+		var shimChecks []doctorCheck
+		if !tmuxPresent {
+			shimChecks = []doctorCheck{
+				{Name: "tmux guard", OK: true, Note: "skipped (tmux optional and not installed)"},
+				browserShimCheck(home, os.Getenv("PATH"), exec.LookPath, os.Getenv),
+			}
+		} else {
+			shimChecks = []doctorCheck{
+				tmuxGuardShimCheck(home, os.Getenv("PATH"), exec.LookPath),
+				browserShimCheck(home, os.Getenv("PATH"), exec.LookPath, os.Getenv),
+			}
+		}
+		for _, c := range shimChecks {
 			report.Checks = append(report.Checks, c)
 			report.OK = report.OK && c.OK
 		}
@@ -166,7 +265,11 @@ func runDoctorChecks() doctorReport {
 	// Ephemeral servers — informational hygiene count, always OK-shaped (the
 	// code-server/drift posture): scratch servers are deliberate creator
 	// opt-in, never a dependency failure.
-	report.Checks = append(report.Checks, ephemeralServersCheck())
+	if !tmuxPresent {
+		report.Checks = append(report.Checks, doctorCheck{Name: "ephemeral servers", OK: true, Note: "skipped (tmux optional and not installed)"})
+	} else {
+		report.Checks = append(report.Checks, ephemeralServersCheck())
+	}
 
 	// Agent hooks — the rk-owned settings.json hook entries' install state:
 	// stale generations still write the retired option names, a gen-3 hook
@@ -183,11 +286,19 @@ func runDoctorChecks() doctorReport {
 	// Legacy tmux options — informational count of live servers still carrying
 	// the pre-scope-named option keys, always OK-shaped: the attach/adopt-time
 	// sweep is the healer, doctor only reports.
-	report.Checks = append(report.Checks, legacyOptionsCheck())
+	if !tmuxPresent {
+		report.Checks = append(report.Checks, doctorCheck{Name: "legacy tmux options", OK: true, Note: "skipped (tmux optional and not installed)"})
+	} else {
+		report.Checks = append(report.Checks, legacyOptionsCheck())
+	}
 
 	// tmux config — the managed-conf ownership/drift row, always OK-shaped
 	// (informational only: remediation is the note's recipe, never a failure).
-	report.Checks = append(report.Checks, tmuxConfigCheck())
+	if !tmuxPresent {
+		report.Checks = append(report.Checks, doctorCheck{Name: "tmux config", OK: true, Note: "skipped (tmux optional and not installed)"})
+	} else {
+		report.Checks = append(report.Checks, tmuxConfigCheck())
+	}
 
 	// Cron ticker — configuration + disk facts only (the setting state and
 	// the cron state dir's resolvability), always OK-shaped: doctor runs in a
@@ -200,12 +311,18 @@ func runDoctorChecks() doctorReport {
 	// row can never flip the verdict.
 	report.Checks = append(report.Checks, autostartCheck(autostartStatusFn))
 
-	// Locale — whether this process and the rk-daemon server's global env pass
+	// Locale — whether this process and the grid-daemon server's global env pass
 	// tmux's client UTF-8 rule, always OK-shaped: the process side is already
 	// repaired at startup (only the forced record can say the host lacked a
 	// locale) and a locale-less server is a state its panes inherit, never a
 	// dependency failure.
-	report.Checks = append(report.Checks, localeCheck(localeForced, os.LookupEnv, daemonGlobalEnv))
+	if !tmuxPresent {
+		report.Checks = append(report.Checks, localeCheck(localeForced, os.LookupEnv, func(context.Context) (map[string]string, error) {
+			return nil, nil
+		}))
+	} else {
+		report.Checks = append(report.Checks, localeCheck(localeForced, os.LookupEnv, daemonGlobalEnv))
+	}
 
 	// Set-but-ignored env vars: GRID_SSH_HOST no longer has any reader (the
 	// ssh_host setting is the only source), so a row appears ONLY when it is
