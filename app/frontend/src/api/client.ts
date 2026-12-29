@@ -54,6 +54,18 @@ export async function throwOnError(res: Response): Promise<never> {
   throw new ApiError(message, res.status, code, windowId, field);
 }
 
+export interface HealthGmuxCapability {
+  available: boolean;
+  version?: string;
+  running: number;
+}
+
+export interface HealthTmuxCapability {
+  available: boolean;
+  version?: string;
+  optional: boolean;
+}
+
 export interface HealthResponse {
   status: string;
   hostname: string;
@@ -83,6 +95,10 @@ export interface HealthResponse {
   product?: string;
   /** The daemon's startup-bound listen port. */
   tunnel?: number;
+  /** Request-derived gmuxd runtime capability summary. */
+  gmux?: HealthGmuxCapability;
+  /** Request-derived tmux capability summary (optional on Grid). */
+  tmux?: HealthTmuxCapability;
 }
 
 export async function getHealth(): Promise<HealthResponse> {

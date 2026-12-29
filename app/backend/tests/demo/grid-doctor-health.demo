@@ -1,0 +1,8 @@
+# Stand-in gmuxd binary so doctor reports gmuxd primary availability deterministically alongside optional tmux.
+mkdir -p "$HOME/t" && printf '%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "gmuxd version v0.1.3"; fi' > "$HOME/t/gmuxd" && chmod +x "$HOME/t/gmuxd"
+# Standalone Grid reports gmuxd as primary and tmux as optional.
+PATH="$HOME/t:$PATH" grid doctor 2>&1 | grep -E '\] (gmuxd|tmux) —'
+# Missing gmuxd on standalone Grid fails with a shllai/gmux remediation hint.
+bin=$(mktemp -d); ln -s "$(command -v grid)" "$bin/grid"; for t in git sh grep; do p=$(command -v "$t") && ln -s "$p" "$bin/$t"; done; PATH="$bin" "$bin/grid" doctor 2>&1 | grep -E '(\[FAIL\]|gmuxd|shllai/gmux)'
+# Structured JSON report includes the gmuxd check entry.
+PATH="$HOME/t:$PATH" grid doctor --json 2>/dev/null | grep -A3 '"name": "gmuxd"' || true

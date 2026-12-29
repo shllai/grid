@@ -1,12 +1,82 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"os/exec"
 	"runtime"
+	"strings"
+	"time"
 
+	"grid/internal/apphome"
 	"grid/internal/buildid"
+	"grid/internal/gmux"
 	"grid/internal/settings"
+	"grid/internal/tmux"
 )
+
+const healthProbeTimeout = 2 * time.Second
+
+// HealthGmuxCapability reports request-derived gmuxd availability,
+// version, and active workspace daemon count.
+type HealthGmuxCapability struct {
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	Running   int    `json:"running"`
+}
+
+// HealthTmuxCapability reports request-derived tmux availability, version, and
+// whether tmux is optional on standalone Grid.
+type HealthTmuxCapability struct {
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	Optional  bool   `json:"optional"`
+}
+
+var (
+	probeHealthGmuxFn = probeHealthGmux
+	probeHealthTmuxFn = probeHealthTmux
+)
+
+func probeHealthGmux(ctx context.Context) HealthGmuxCapability {
+	running := 0
+	if muxDir, err := apphome.MuxDir(); err == nil {
+		running = gmux.CountActiveSockets(muxDir)
+	}
+	bin, err := exec.LookPath("gmuxd")
+	if err != nil {
+		return HealthGmuxCapability{Available: false, Running: running}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, bin, "--version").Output()
+	if err != nil {
+		return HealthGmuxCapability{Available: false, Running: running}
+	}
+	return HealthGmuxCapability{
+		Available: true,
+		Version:   strings.TrimSpace(string(out)),
+		Running:   running,
+	}
+}
+
+func probeHealthTmux(ctx context.Context) HealthTmuxCapability {
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	v, ok := tmux.CurrentVersion(probeCtx)
+	if !ok {
+		return HealthTmuxCapability{Available: false, Optional: true}
+	}
+	ver := v.Raw
+	if ver != "" && !strings.HasPrefix(ver, "tmux ") {
+		ver = "tmux " + ver
+	}
+	return HealthTmuxCapability{
+		Available: true,
+		Version:   ver,
+		Optional:  true,
+	}
+}
 
 // handleHealth is the frontend's one-shot bootstrap surface as well as a
 // liveness probe: alongside `status`/`hostname` it carries the optional
@@ -42,6 +112,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"os": runtime.GOOS,
 		// Product identity for clients probing /api/health.
 		"product": buildid.Current().DesktopProductName,
+		"gmux":    probeHealthGmuxFn(r.Context()),
+		"tmux":    probeHealthTmuxFn(r.Context()),
 	}
 	stored := settings.Load()
 	if stored.SSHHost != "" {
