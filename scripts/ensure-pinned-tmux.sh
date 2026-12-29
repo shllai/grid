@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-PIN_FILE="${RK_TMUX_PIN_FILE:-$REPO_ROOT/configs/tmux/pinned-version.env}"
+PIN_FILE="${GRID_TMUX_PIN_FILE:-$REPO_ROOT/configs/tmux/pinned-version.env}"
 
 if [[ ! -f "$PIN_FILE" ]]; then
   echo "ERROR: pinned tmux manifest not found at $PIN_FILE" >&2
@@ -40,7 +40,7 @@ if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
-cache_root="${RK_TMUX_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hexokit/tmux}"
+cache_root="${GRID_TMUX_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/grid/tmux}"
 bin_dir="$cache_root/$TMUX_VERSION/bin"
 target_bin="$bin_dir/tmux"
 want_version="tmux $TMUX_VERSION"
@@ -61,7 +61,7 @@ sha256_file() {
   fi
 }
 
-tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rk-pinned-tmux.XXXXXXXX")"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/grid-pinned-tmux.XXXXXXXX")"
 staged_bin=""
 cleanup() {
   rm -rf -- "$tmp_dir"
@@ -71,7 +71,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-base_url="${RK_TMUX_DOWNLOAD_BASE_URL:-https://github.com/shllai/tmux/releases/download}"
+base_url="${GRID_TMUX_DOWNLOAD_BASE_URL:-https://github.com/shllai/tmux/releases/download}"
 tarball_name="tmux-${TMUX_VERSION}-${os}-${arch}.tar.gz"
 url="${base_url%/}/v${TMUX_VERSION}/${tarball_name}"
 archive="$tmp_dir/$tarball_name"

@@ -96,7 +96,7 @@ func TestMuxManagerStopEdgeCases(t *testing.T) {
 		t.Fatal("expected error for invalid mux_id")
 	}
 
-	// Missing hexomuxd.pid with stale socket cleans socket and returns nil
+	// Missing gmuxd.pid with stale socket cleans socket and returns nil
 	muxID1 := NewWorkspaceID()
 	stateDir1, err := mgr.StateDir(muxID1)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestMuxManagerStopEdgeCases(t *testing.T) {
 	if err := os.MkdirAll(stateDir1, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sock1 := filepath.Join(stateDir1, "hexomux.sock")
+	sock1 := filepath.Join(stateDir1, "gmux.sock")
 	if err := os.WriteFile(sock1, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +149,8 @@ func TestMuxManagerStopEdgeCases(t *testing.T) {
 		t.Fatalf("stubborn process did not become ready: %v", rerr)
 	}
 
-	pidFile2 := filepath.Join(stateDir2, "hexomuxd.pid")
-	sockFile2 := filepath.Join(stateDir2, "hexomux.sock")
+	pidFile2 := filepath.Join(stateDir2, "gmuxd.pid")
+	sockFile2 := filepath.Join(stateDir2, "gmux.sock")
 	if err := os.WriteFile(pidFile2, []byte(fmt.Sprintf("%d\n", pid)), 0o600); err != nil {
 		t.Fatal(err)
 	}

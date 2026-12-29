@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/openaimcp"
+	"grid/internal/openaimcp"
 )
 
 const testOpenAIKey = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"
@@ -69,8 +69,8 @@ func withOpenAIMCPSeams(t *testing.T, sessionExists bool, onPath string) *openAI
 	}
 	openAIMCPSelfPath = func() (string, error) { return "/opt/rk dir/rk", nil }
 	openAIMCPLayout = func() (openaimcp.Layout, error) { return rec.layout, nil }
-	t.Setenv("RK_PORT", "6123")
-	t.Setenv("RK_HOST", "127.0.0.1")
+	t.Setenv("GRID_PORT", "6123")
+	t.Setenv("GRID_HOST", "127.0.0.1")
 	return rec
 }
 
@@ -79,7 +79,7 @@ func withOpenAIMCPSeams(t *testing.T, sessionExists bool, onPath string) *openAI
 func withOpenAIMCPSetting(t *testing.T, enabled bool, tunnelID string) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("RK_CONFIG_DIR", dir)
+	t.Setenv("GRID_CONFIG_DIR", dir)
 	var b strings.Builder
 	if enabled {
 		b.WriteString("openai_mcp.enabled: true\n")
@@ -259,8 +259,8 @@ func TestEnsureOpenAIMCPFallsBackToPath(t *testing.T) {
 func TestEnsureOpenAIMCPMapsUnspecifiedBindToLoopback(t *testing.T) {
 	withOpenAIMCPSetting(t, true, "tunnel_abc123")
 	rec := withOpenAIMCPSeams(t, false, "/usr/bin/tunnel-client")
-	t.Setenv("RK_HOST", "0.0.0.0")
-	t.Setenv("RK_PORT", "7001")
+	t.Setenv("GRID_HOST", "0.0.0.0")
+	t.Setenv("GRID_PORT", "7001")
 	if err := rec.layout.WriteKey(testOpenAIKey); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestEnsureOpenAIMCPRestartsOnProfileChange(t *testing.T) {
 		t.Fatalf("unchanged profile touched the session: kills %v spawns %v", rec.killArgs, rec.spawnArgs)
 	}
 
-	t.Setenv("RK_PORT", "7001")
+	t.Setenv("GRID_PORT", "7001")
 	if outcome, err := ensureOpenAIMCPCore(openAIMCPFromCLI); err != nil || outcome != OpenAIMCPEnsureAlreadyRunning || len(rec.killArgs) != 0 {
 		t.Fatalf("CLI posture with a changed port = %v, %v, kills %v; want it to leave the running session alone", outcome, err, rec.killArgs)
 	}
@@ -618,7 +618,7 @@ func TestWatchOpenAIMCPSettingsReconcilesHandEdit(t *testing.T) {
 	}
 	mu.Unlock()
 
-	path := filepath.Join(os.Getenv("RK_CONFIG_DIR"), "config.yaml")
+	path := filepath.Join(os.Getenv("GRID_CONFIG_DIR"), "config.yaml")
 	if err := os.WriteFile(path, []byte("openai_mcp.tunnel_id: \"tunnel_abc123\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

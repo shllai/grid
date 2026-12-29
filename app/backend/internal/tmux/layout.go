@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // LayoutSession is one user-facing session in a layout snapshot read.

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/stdioexec"
+	"grid/internal/stdioexec"
 )
 
 // WtVersionTimeout bounds the `wt --version` probe.

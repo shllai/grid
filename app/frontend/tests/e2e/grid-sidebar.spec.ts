@@ -10,13 +10,13 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * - `beforeEach` and `afterEach` clear all existing Grid workspaces via
  *   `GET /api/grid/host` and `POST /api/grid/workspaces/{id}/delete`
  *   (`force: true`) so every test starts with a clean store and leaves no
- *   orphaned `hexomuxd` daemons on the throwaway rig.
+ *   orphaned `gmuxd` daemons on the throwaway rig.
  * - Desktop tests run at `1280×800`.
  * - Test 3 intercepts `/api/grid/workspaces/*` via `page.route` to inject
  *   deterministic `agent` sidecar transitions (`waiting` + incrementing
  *   `agent_result`) without requiring a live LLM process.
  * - Test 6 stubs `/api/plans*` and `/api/hop/repos*` via `page.route` and
- *   injects `window.runkitShell` + `Navigator.prototype.platform = "MacIntel"`
+ *   injects `window.gridShell` + `Navigator.prototype.platform = "MacIntel"`
  *   via `addInitScript` so `⌘N` and `⌘T` resolve live in Chromium without
  *   modifying host-global config or leaking tmux workspaces.
  */
@@ -424,16 +424,16 @@ test.describe("Grid Sidebar Chrome & Launcher Parity", () => {
 
   /**
    * Proves: `PlansSection` mounts at the top of `GridSidebar` (respecting the
-   * `hexokit-sidebar-section-plans` toggle) and `+ Workspace` / `+ New ▾` /
+   * `grid-sidebar-section-plans` toggle) and `+ Workspace` / `+ New ▾` /
    * `⌘N` / `⌘T` invoke Grid's `WorkspaceLauncherOverlay` and `TabLauncherOverlay`
    * flows rather than tmux workspace creation.
    *
    * Steps:
-   * 1. Inject `window.runkitShell` and mac platform via `addInitScript`, stub
+   * 1. Inject `window.gridShell` and mac platform via `addInitScript`, stub
    *    `/api/plans*` and `/api/hop/repos*`, and seed one Grid workspace (`launch-ws`)
    *    with one tab.
    * 2. Navigate to `/workspace/launch-ws/<tab>`, verify `PlansSection` renders
-   *    at the top of the sidebar, toggle `hexokit-sidebar-section-plans` to
+   *    at the top of the sidebar, toggle `grid-sidebar-section-plans` to
    *    `"false"` via `localStorage` + reload to verify it unmounts cleanly,
    *    then restore it to `"true"`.
    * 3. Click `+ Workspace` (`new-split-primary`) to open Grid's
@@ -454,7 +454,7 @@ test.describe("Grid Sidebar Chrome & Launcher Parity", () => {
         get: () => "MacIntel",
         configurable: true,
       });
-      (window as unknown as { runkitShell?: unknown }).runkitShell = {
+      (window as unknown as { gridShell?: unknown }).gridShell = {
         version: "1.0.0",
         platform: "darwin",
       };
@@ -522,13 +522,13 @@ test.describe("Grid Sidebar Chrome & Launcher Parity", () => {
 
     // Toggling plans visibility off unmounts PlansSection cleanly
     await page.evaluate(() => {
-      localStorage.setItem("hexokit-sidebar-section-plans", "false");
+      localStorage.setItem("grid-sidebar-section-plans", "false");
     });
     await page.reload();
     await expect(page.getByTestId("sidebar-plan-item-grid-ui-polish")).toHaveCount(0);
 
     await page.evaluate(() => {
-      localStorage.setItem("hexokit-sidebar-section-plans", "true");
+      localStorage.setItem("grid-sidebar-section-plans", "true");
     });
     await page.reload();
     await expect(page.getByTestId("sidebar-plan-item-grid-ui-polish")).toBeVisible();

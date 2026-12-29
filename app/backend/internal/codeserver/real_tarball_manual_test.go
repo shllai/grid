@@ -7,11 +7,11 @@ import (
 )
 
 // Throwaway manual verification against the REAL release tarball (the
-// synthetic-fixture lesson). Runs only when RK_REAL_TARBALL points at one.
+// synthetic-fixture lesson). Runs only when GRID_REAL_TARBALL points at one.
 func TestExtractRealTarballManual(t *testing.T) {
-	src := os.Getenv("RK_REAL_TARBALL")
+	src := os.Getenv("GRID_REAL_TARBALL")
 	if src == "" {
-		t.Skip("RK_REAL_TARBALL not set")
+		t.Skip("GRID_REAL_TARBALL not set")
 	}
 	dest := t.TempDir()
 	if err := extractTarball(src, dest); err != nil {

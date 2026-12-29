@@ -3,7 +3,7 @@ import { readTabIdentity, TabIdentity } from './tab';
 /**
  * Derive the tab identity from a .code-workspace file's contents: the
  * top-level `settings` block is fed through the shared `readTabIdentity`
- * validator (rk.tab / rk.server). On the broken first boot VS Code boots from
+ * validator (grid.tab / grid.server). On the broken first boot VS Code boots from
  * its empty cached configuration, so the live configuration carries no
  * identity — the workspace file the daemon wrote is the only place it exists.
  * Any defect — non-JSON contents, a missing or non-object `settings`, invalid

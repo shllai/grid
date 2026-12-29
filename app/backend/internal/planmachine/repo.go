@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/hop"
+	"grid/internal/hop"
 )
 
 // RepoSources are the two places a plan issue's repo can be resolved from.

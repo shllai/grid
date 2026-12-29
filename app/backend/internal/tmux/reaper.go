@@ -10,21 +10,22 @@ import (
 	"sort"
 	"strings"
 
-	"hexokit/internal/buildid"
+	"grid/internal/buildid"
 )
 
-// productionDaemonServer is the tmux server name of the live production daemon
-// (mirrors internal/daemon.ServerSocket). The reaper hard-skips it
-// unconditionally — even under an explicit --prefix --force — so a broad or
-// mistyped prefix can never take down production. Kept as a local literal
-// rather than importing internal/daemon: there is no existing import edge
-// between internal/tmux and internal/daemon, and the reaper only needs the
-// name to refuse it.
-const productionDaemonServer = "rk-daemon"
+// productionDaemonServer is Grid's tmux server socket for its live daemon
+// (mirrors internal/daemon.ServerSocket). Both Grid's daemon socket and stable
+// HexoKit's rk-daemon socket are hard-skipped unconditionally so a broad or
+// mistyped prefix can never take down either daemon.
+const (
+	productionDaemonServer        = "grid-daemon"
+	hexokitProductionDaemonServer = "rk-daemon"
+)
 
 func isProductionDaemonServer(name string) bool {
-	return name == buildid.For(buildid.ChannelStable).DaemonSocket ||
-		name == buildid.For(buildid.ChannelGrid).DaemonSocket
+	return name == buildid.Current().DaemonSocket ||
+		name == productionDaemonServer ||
+		name == hexokitProductionDaemonServer
 }
 
 // minSafePrefixLen is the shortest prefix the reaper will act on without

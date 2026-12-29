@@ -1,4 +1,4 @@
-# HexoKit task runner
+# Grid task runner
 # Usage: just <recipe>    List all: just --list
 
 # This is automatically done by direnv
@@ -19,7 +19,7 @@ _ensure-tmux-conf:
 # Copy default config files for local development
 setup: _ensure-tmux-conf
     scripts/ensure-pinned-tmux.sh >/dev/null
-    scripts/ensure-pinned-hexomux.sh >/dev/null
+    scripts/ensure-pinned-gmux.sh >/dev/null
     cd app/frontend && pnpm install
     cd app/code-bridge && pnpm install
     [ -f .env.local ] || cp .env .env.local
@@ -27,23 +27,23 @@ setup: _ensure-tmux-conf
 
 # Start Go backend (live-reload) + Vite dev server concurrently (just dev --port 4000)
 # Backend runs at Frontend port + 1; code-server (when installed) at Frontend
-# port + 2 with RK_CODE_SERVER_PORT exported — enables the `code` lens.
+# port + 2 with GRID_CODE_SERVER_PORT exported — enables the `code` lens.
 # Default: the worktree's derived e2e port (scripts/e2e-env.sh)
 dev *args:
     scripts/dev.sh {{args}}
 
-# Run any xk CLI command from source (just dev-xk serve -d)
+# Run any grid CLI command from source (just dev-grid serve -d)
 # Port default comes from ports.env (the one source of truth).
-dev-xk *args:
-    . app/backend/internal/portpolicy/ports.env && cd app/backend && RK_PORT=$(( ${RK_PORT:-$PORTPOLICY_DAEMON_DEFAULT} + 1 )) go run ./cmd/xk {{args}}
+dev-grid *args:
+    . app/backend/internal/portpolicy/ports.env && cd app/backend && GRID_PORT=$(( ${GRID_PORT:-$PORTPOLICY_DAEMON_DEFAULT} + 1 )) go run ./cmd/grid {{args}}
 
-# Start only the Go backend with live-reload (port RK_PORT+1, default 6124)
+# Start only the Go backend with live-reload (port GRID_PORT+1, default 6124)
 dev-backend:
-    . app/backend/internal/portpolicy/ports.env && cd app/backend && LOG_LEVEL=debug RK_PORT=$(( ${RK_PORT:-$PORTPOLICY_DAEMON_DEFAULT} + 1 )) air
+    . app/backend/internal/portpolicy/ports.env && cd app/backend && LOG_LEVEL=debug GRID_PORT=$(( ${GRID_PORT:-$PORTPOLICY_DAEMON_DEFAULT} + 1 )) air
 
-# Start only the Vite dev server (port RK_PORT, default 6123)
+# Start only the Vite dev server (port GRID_PORT, default 6123)
 dev-frontend:
-    . app/backend/internal/portpolicy/ports.env && cd app/frontend && pnpm dev --port "${RK_PORT:-$PORTPOLICY_DAEMON_DEFAULT}"
+    . app/backend/internal/portpolicy/ports.env && cd app/frontend && pnpm dev --port "${GRID_PORT:-$PORTPOLICY_DAEMON_DEFAULT}"
 
 # ─── Prod & Daemon mode ────────────────────────────────────────────────────
 
@@ -66,25 +66,25 @@ whats-new-preview:
 # Build and run production binary
 prod:
     just build
-    ./dist/hexokit
+    ./dist/grid
 
 # Start HexoKit daemon in background tmux session
 up:
     just build
-    ./dist/hexokit serve -d
+    ./dist/grid serve -d
 
 # Stop HexoKit daemon
 down:
-    ./dist/hexokit serve --stop
+    ./dist/grid serve --stop
 
 # Restart HexoKit daemon
 restart:
     just build
-    ./dist/hexokit serve --restart
+    ./dist/grid serve --restart
 
 # ─── Desktop shell ───────────────────────────────────────────
 
-# Compile + launch the Electron desktop shell (RK_DESKTOP_URL=http://… loads a URL directly)
+# Compile + launch the Electron desktop shell (GRID_DESKTOP_URL=http://… loads a URL directly)
 dev-desktop:
     scripts/dev-desktop.sh
 
@@ -106,9 +106,13 @@ test:
 test-release:
     node scripts/run-check.mjs scripts/test-release-suite.sh
 
-# Run the pinned shllai/tmux fetcher verification tests
+# Test the pinned shllai/tmux fetcher verification tests
 test-pinned-tmux:
     node scripts/run-check.mjs scripts/test-ensure-pinned-tmux.sh
+
+# Test the pinned shllai/gmux fetcher verification tests
+test-pinned-gmux:
+    node scripts/run-check.mjs scripts/test-ensure-pinned-gmux.sh
 
 # Test CLI evidence generation on a throwaway rig
 test-demo:
@@ -154,7 +158,7 @@ test-desktop-e2e *args:
 # Run ad-hoc Playwright commands (just pw test, just pw test mobile-layout, just pw test --ui)
 # Targets this worktree's derived rig — the same identity `just dev` and
 # `just test-e2e` use here, so the externally-managed dev server is found
-# deterministically. RK_E2E_PORT / E2E_TMUX_SERVER override.
+# deterministically. GRID_E2E_PORT / E2E_TMUX_SERVER override.
 [positional-arguments]
 pw *args:
     node scripts/run-check.mjs scripts/pw.sh "$@"

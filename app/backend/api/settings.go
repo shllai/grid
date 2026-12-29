@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"sort"
 
-	"hexokit/internal/settings"
-	"hexokit/internal/telemetry"
-	"hexokit/internal/validate"
+	"grid/internal/settings"
+	"grid/internal/telemetry"
+	"grid/internal/validate"
 )
 
 // settingEntry is one registry row in the GET /api/settings payload: the

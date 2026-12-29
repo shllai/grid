@@ -42,7 +42,7 @@ xk tab url --json              # {url, short, host, canonical, server, window, p
 - **Ad-hoc remote HTTPS URLs**: any `https://<peer>/{server}/{N}[#<frag>]` works directly without prior `hosts.yaml` registration; Tailscale / HTTPS auth at the remote endpoint is the trust boundary.
 - **Host aliases (`[host/]{server}/…`)**: `host` resolves via `hosts.yaml` (`xk hosts list`) or local self-names; unknown aliases exit `2` before any network call.
 - **Fail-closed conflict checks**: combining a target that carries a host or workspace with a conflicting `--host` or `-L`/`--server` flag exits `2` before any tmux or network call.
-- **No transitive hops**: inside an MCP tool child (`RK_MCP_TOOL_CHILD=1`), non-self targets exit `2` (`cross-host tab targets are not available inside an MCP tool call`).
+- **No transitive hops**: inside an MCP tool child (`GRID_MCP_TOOL_CHILD=1`), non-self targets exit `2` (`cross-host tab targets are not available inside an MCP tool call`).
 
 ## Verb compatibility matrix
 

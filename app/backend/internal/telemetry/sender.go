@@ -14,8 +14,8 @@ import (
 	shared "github.com/sahil87/shll/src/telemetry"
 	"github.com/sahil87/shll/src/telemetry/upload"
 
-	"hexokit/internal/clientkind"
-	"hexokit/internal/settings"
+	"grid/internal/clientkind"
+	"grid/internal/settings"
 )
 
 // tool is HexoKit's name in the shared contract's tool allowlist.

@@ -21,7 +21,7 @@ const STARTED = Math.floor(Date.now() / 1000) - 3600;
 
 const DAEMON_SESSIONS = JSON.stringify([
   {
-    name: "rk-jobs",
+    name: "grid-jobs",
     windows: [
       {
         windowId: "@7",
@@ -99,20 +99,20 @@ async function mockBackend(
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([{ name: "rk-daemon", sessionCount: 2 }]),
+      body: JSON.stringify([{ name: "grid-daemon", sessionCount: 2 }]),
     }),
   );
 
   await mockStateSocket(page, {
     sessionsByServer: {
-      "rk-daemon": DAEMON_SESSIONS,
+      "grid-daemon": DAEMON_SESSIONS,
       regular: REGULAR_SESSIONS,
     },
     version: { version: "3.9.1", boot: "b1", brew: false, started: STARTED, port: 3000 },
   });
 }
 
-test.describe("HexoKit system card (HOST HEALTH zone)", () => {
+test.describe("Grid system card (HOST HEALTH zone)", () => {
   /**
    * Proves: the system card renders inside the Host health zone with the
    * version/uptime/port daemon line and a Restart control; the service rows
@@ -122,7 +122,7 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
    *
    * Steps:
    * 1. Install the mocked backend, navigate to `/`.
-   * 2. Assert the `HexoKit system` card is visible inside the `Host health` region.
+   * 2. Assert the `Grid system` card is visible inside the `Host health` region.
    * 3. Assert the daemon line shows `v3.9.1`, an `up 1h…` uptime, and `:3000`.
    * 4. Assert the Restart button is visible.
    * 5. Assert the service rows: `1 job` visible, one `not running` row, no
@@ -137,7 +137,7 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
     await page.goto("/");
 
     const zone = page.getByRole("region", { name: "Host health" });
-    const card = zone.getByLabel("HexoKit system");
+    const card = zone.getByLabel("Grid system");
     await expect(card).toBeVisible({ timeout: 10_000 });
     await expect(card).toContainText("v3.9.1");
     await expect(card).toContainText("up 1h");
@@ -163,7 +163,7 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
    * 1. Install the mocked backend with the autostart endpoint stubbed to the
    *    login-only summary, navigate to `/`.
    * 2. Assert the `system-card-autostart` row is visible inside the
-   *    `HexoKit system` card and reads `autostart` + the full login-only
+   *    `Grid system` card and reads `autostart` + the full login-only
    *    summary.
    * 3. Assert the row contains no button or link.
    * 4. Assert the Restart button and the service rows are still present.
@@ -175,7 +175,7 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
     });
     await page.goto("/");
 
-    const card = page.getByLabel("HexoKit system");
+    const card = page.getByLabel("Grid system");
     await expect(card).toBeVisible({ timeout: 10_000 });
     const row = card.getByTestId("system-card-autostart");
     await expect(row).toBeVisible();
@@ -259,7 +259,7 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
     await mockBackend(page, null);
     await page.goto("/");
 
-    const card = page.getByLabel("HexoKit system");
+    const card = page.getByLabel("Grid system");
     await expect(card).toBeVisible({ timeout: 10_000 });
     await expect(card).toContainText("v3.9.1");
     await expect(card.getByText("1 job")).toBeVisible();

@@ -17,24 +17,18 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/config"
-	"hexokit/internal/ports"
-	"hexokit/internal/tmux"
+	"grid/internal/buildid"
+	"grid/internal/config"
+	"grid/internal/ports"
+	"grid/internal/tmux"
 )
 
 const (
-	// ServerSocket is the tmux server socket for the daemon (separate from agent sessions).
-	ServerSocket = "rk-daemon"
-	// SessionName is the tmux session name for the daemon. Matches the socket
-	// name so the combined exact-match target (=rk-daemon) is unambiguous and
-	// cannot collide with user-facing sessions via tmux prefix matching.
-	SessionName = "rk-daemon"
-	// LegacySessionName is the pre-rename session name. Stop/Restart consult
-	// this so a daemon started by an older binary can be shut down cleanly
-	// during the first upgrade.
-	LegacySessionName = "rk"
-	// WindowName is the tmux window name where `rk serve` runs.
+	// ServerSocket is the tmux server socket for the Grid daemon.
+	ServerSocket = "grid-daemon"
+	// SessionName is the tmux session name for the Grid daemon.
+	SessionName = "grid-daemon"
+	// WindowName is the tmux window name where `grid serve` runs.
 	WindowName = "serve"
 
 	// cmdTimeout is the default timeout for one-shot tmux commands
@@ -47,7 +41,7 @@ const (
 	// startSession on the inner `rk serve` invocation, read by cmd/xk/serve.go.
 	// Exported as the single source of truth so cmd/xk does not duplicate the
 	// literal.
-	LogEnvVar = "RK_DAEMON_LOG"
+	LogEnvVar = "GRID_DAEMON_LOG"
 	// daemonLogFilename is the basename of the daemon log file.
 	daemonLogFilename = "daemon.log"
 	// portProbeTimeout bounds the net.DialTimeout liveness probe added before
@@ -163,17 +157,12 @@ func sessionExists(name string) bool {
 	return sessionExistsCtx(ctx, name)
 }
 
-// runningSessionCtx returns the name of the live daemon session — preferring
-// the active channel's session name, falling back to LegacySessionName when
-// legacy fallback is enabled for daemons started by older binaries. Returns ""
-// if neither exists.
+// runningSessionCtx returns the name of the live daemon session, or "" if
+// absent.
 func runningSessionCtx(ctx context.Context) string {
 	active := ActiveSessionName()
 	if sessionExistsCtx(ctx, active) {
 		return active
-	}
-	if buildid.Current().UseLegacyHomeFallback && sessionExistsCtx(ctx, LegacySessionName) {
-		return LegacySessionName
 	}
 	return ""
 }
@@ -209,19 +198,12 @@ func ProbeRunningSession(ctx context.Context, server string) (string, error) {
 		return "", err
 	}
 	active := ActiveSessionName()
-	useLegacy := buildid.Current().UseLegacyHomeFallback
-	legacy := ""
 	for _, name := range strings.Split(string(out), "\n") {
-		switch name {
-		case active:
+		if name == active {
 			return name, nil
-		case LegacySessionName:
-			if useLegacy {
-				legacy = name
-			}
 		}
 	}
-	return legacy, nil
+	return "", nil
 }
 
 // A loader or shim can also report ENOENT. Match tmux's diagnostic, including
@@ -264,7 +246,7 @@ func portInUse(host string, port int) bool {
 	return true
 }
 
-// PortBusy reports whether the resolved daemon RK_HOST:RK_PORT already has a
+// PortBusy reports whether the resolved daemon GRID_HOST:GRID_PORT already has a
 // listener — the serve-start home migration's live-daemon guard. Before the
 // migration, config.Load resolves an existing install's virtually pinned
 // port, which is exactly the port a still-running old-binary daemon holds.
@@ -273,11 +255,11 @@ func PortBusy() bool {
 	return portInUse(cfg.Host, cfg.Port)
 }
 
-// guardPortAvailable refuses daemon startup when the configured RK_HOST:RK_PORT
+// guardPortAvailable refuses daemon startup when the configured GRID_HOST:GRID_PORT
 // already has a listener that is not the daemon itself. Runs AFTER IsRunning()
 // in Start/StartWithBinary so the "daemon already running" path takes priority.
 // The error message intentionally contains the substrings `already serving on`,
-// `not under the rk-daemon`, and `RK_PORT` so scripts can pattern-match the
+// `not under the rk-daemon`, and `GRID_PORT` so scripts can pattern-match the
 // refusal mode.
 func guardPortAvailable() error {
 	cfg := config.Load()
@@ -288,8 +270,8 @@ func guardPortAvailable() error {
 	return fmt.Errorf(
 		"something is already serving on %s:%d, but not under the %s tmux session "+
 			"(likely a foreground `%s serve`, or another process holding the port). "+
-			"Stop it first, or set a different port (port: in ~/.config/%s/config.yaml, or RK_PORT).",
-		probeHost(cfg.Host), cfg.Port, p.DaemonSession, p.ShortAlias, p.HomeName,
+			"Stop it first, or set a different port (port: in ~/.config/%s/config.yaml, or GRID_PORT).",
+		probeHost(cfg.Host), cfg.Port, p.DaemonSession, p.BinaryName, p.HomeName,
 	)
 }
 
@@ -313,19 +295,14 @@ func guardPortAvailable() error {
 // block startup — if anything is genuinely broken, the subsequent
 // startSession call will surface it.
 func reapStaleDaemonSocket(ctx context.Context) {
-	sessions := []string{ActiveSessionName()}
-	if buildid.Current().UseLegacyHomeFallback {
-		sessions = append(sessions, LegacySessionName)
-	}
+	session := ActiveSessionName()
 	sock := ActiveServerSocket()
-	for _, session := range sessions {
-		if !sessionExistsCtx(ctx, session) {
-			continue
-		}
-		slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", sock, "target", session, "callers", "daemon.reapStaleDaemonSocket")
-		if err := runTmux(ctx, "kill-session", "-t", "="+session); err != nil {
-			slog.Debug("daemon session reap finished with error", "session", session, "err", err)
-		}
+	if !sessionExistsCtx(ctx, session) {
+		return
+	}
+	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", sock, "target", session, "callers", "daemon.reapStaleDaemonSocket")
+	if err := runTmux(ctx, "kill-session", "-t", "="+session); err != nil {
+		slog.Debug("daemon session reap finished with error", "session", session, "err", err)
 	}
 }
 
@@ -475,7 +452,7 @@ func StartWithBinary(binPath string) error {
 
 // startSession creates the daemon tmux session with the given resolved binary path.
 // When os.UserCacheDir() resolves successfully, the inner serve is spawned with
-// RK_DAEMON_LOG=<cache>/rk/daemon.log in its environment so it can tee slog
+// GRID_DAEMON_LOG=<cache>/rk/daemon.log in its environment so it can tee slog
 // output to a durable log file (read by cmd/xk/serve.go). On UserCacheDir
 // failure we proceed without the env var — file logging is best-effort and
 // MUST NOT block daemon creation.
@@ -492,7 +469,7 @@ func StartWithBinary(binPath string) error {
 // serve` is CWD-independent (config comes from config.yaml + env, the exe is
 // absolute), so running it from home is safe.
 //
-// The resolved deployment binding (RK_PORT, RK_HOST, and RK_CODE_SERVER_PORT
+// The resolved deployment binding (GRID_PORT, GRID_HOST, and GRID_CODE_SERVER_PORT
 // when overridden) is passed to the new session explicitly via -e, resolved in
 // THIS process at call time: the rk-daemon tmux server is long-lived
 // (sibling sessions and the _rk-ctl anchor keep it up across ordinary
@@ -518,7 +495,7 @@ func startSession(exe string) error {
 	}
 	args = append(args, "-e", config.PortEnvVar+"="+strconv.Itoa(cfg.Port))
 	args = append(args, "-e", config.HostEnvVar+"="+cfg.Host)
-	// RK_CODE_SERVER_PORT passes only when an explicit override is set:
+	// GRID_CODE_SERVER_PORT passes only when an explicit override is set:
 	// passing the +2 convention value would turn the convention into an
 	// override.
 	if cfg.CodeServerPort != 0 {
@@ -608,8 +585,8 @@ func applyDaemonEnv() []string {
 	return nil
 }
 
-// syncServerDeploymentEnv mirrors the caller's raw RK_PORT / RK_HOST /
-// RK_CODE_SERVER_PORT deployment env into the LIVE rk-daemon server's global
+// syncServerDeploymentEnv mirrors the caller's raw GRID_PORT / GRID_HOST /
+// GRID_CODE_SERVER_PORT deployment env into the LIVE rk-daemon server's global
 // environment: `set-environment -g KEY VALUE` when the caller has it set
 // non-empty, otherwise `set-environment -gu KEY`. New sessions on a live
 // server build their environment from the server's global env, not from the
@@ -639,7 +616,7 @@ func syncServerDeploymentEnv(ctx context.Context) {
 // resolveDaemonLogPath returns the absolute path to the daemon log file and
 // true on success. On any error (UserCacheDir unsupported on the host),
 // emits a single slog.Warn and returns "", false so the caller can spawn the
-// inner serve without RK_DAEMON_LOG — file logging is diagnostic, not
+// inner serve without GRID_DAEMON_LOG — file logging is diagnostic, not
 // load-bearing.
 func resolveDaemonLogPath() (string, bool) {
 	cache, err := os.UserCacheDir()

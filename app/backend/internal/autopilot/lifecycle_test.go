@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func readOnlyState(t *testing.T, h *harness) {

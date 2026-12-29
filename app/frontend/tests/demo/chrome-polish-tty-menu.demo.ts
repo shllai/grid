@@ -78,11 +78,11 @@ test("chrome polish: StatusBar rail lock, Row 1 Refresh & host pill, slim ⋮ an
     await page.addInitScript((servers) => {
       const origin = window.location.origin;
       const list = servers.map((s) => (s.id === "h2" ? { ...s, url: origin, origin } : s));
-      localStorage.setItem("hexokit-sidebar-width", "236");
-      localStorage.setItem("hexokit-sidebar-open", "true");
-      localStorage.setItem("hexokit-status-bar-expanded", "false");
-      localStorage.setItem("hexokit-strip-effect", "hex");
-      (window as unknown as Record<string, unknown>).runkitShell = {
+      localStorage.setItem("grid-sidebar-width", "236");
+      localStorage.setItem("grid-sidebar-open", "true");
+      localStorage.setItem("grid-status-bar-expanded", "false");
+      localStorage.setItem("grid-strip-effect", "hex");
+      (window as unknown as Record<string, unknown>).gridShell = {
         platform: "darwin",
         version: "3.42.0",
         titlebarInsets: { left: 72, right: 0, top: 32 },

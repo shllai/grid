@@ -1,6 +1,6 @@
 import { render, fireEvent, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { GridBrandBadge, LogoSpinner, sweepSegmentFill, useBrandLogoSweep } from "./logo-spinner";
+import { LogoSpinner, sweepSegmentFill, useBrandLogoSweep } from "./logo-spinner";
 import { InstanceNameValueProvider, type InstanceName } from "@/contexts/instance-name-context";
 
 // jsdom has no `matchMedia`, so `prefersReducedMotion()`'s capability guard
@@ -175,41 +175,13 @@ describe("useBrandLogoSweep", () => {
   });
 });
 
-function makeInstanceName(channel?: "stable" | "grid"): InstanceName {
-  return {
-    hostname: "dev-box",
-    instanceName: null,
-    displayName: "dev-box",
-    channel,
-    setInstanceName: () => {},
-  };
-}
-
-describe("LogoSpinner & GridBrandBadge channel variants", () => {
+describe("LogoSpinner Grid mark", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("renders the 9-polygon stock mark and hides GridBrandBadge on stable channel by default", () => {
-    const { container } = render(
-      <>
-        <LogoSpinner loading={false} />
-        <GridBrandBadge />
-      </>,
-    );
-    const svg = container.querySelector("svg")!;
-    expect(svg.getAttribute("data-logo-variant")).toBe("stable");
-    expect(svg.querySelectorAll("polygon")).toHaveLength(9);
-    expect(container.querySelector('[data-testid="grid-brand-badge"]')).toBeNull();
-  });
-
-  it("renders the 18-polygon C3 Grid mark and GridBrandBadge when channel=grid via InstanceNameContext", () => {
-    const { container, getByTestId } = render(
-      <InstanceNameValueProvider value={makeInstanceName("grid")}>
-        <LogoSpinner loading={false} />
-        <GridBrandBadge />
-      </InstanceNameValueProvider>,
-    );
+  it("renders the 18-polygon C3 Grid mark by default", () => {
+    const { container } = render(<LogoSpinner loading={false} />);
     const svg = container.querySelector("svg")!;
     expect(svg.getAttribute("data-logo-variant")).toBe("grid");
     expect(svg.querySelectorAll("polygon")).toHaveLength(18);
@@ -219,11 +191,9 @@ describe("LogoSpinner & GridBrandBadge channel variants", () => {
     for (const expected of ["#b4b4b4", "#2a2a2a", "#b0b0b0", "#888888", "#969696", "#737373", "#747474", "#545454"]) {
       expect(fills.has(expected), `missing C3 fill ${expected}`).toBe(true);
     }
-
-    expect(getByTestId("grid-brand-badge")).toHaveTextContent("GRID");
   });
 
-  it("keeps hover sweep working on the Grid variant's 6 border segments", () => {
+  it("keeps hover sweep working on the Grid mark's 6 border segments", () => {
     let rafQueue: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
       rafQueue.push(cb);
@@ -235,7 +205,7 @@ describe("LogoSpinner & GridBrandBadge channel variants", () => {
         const sweep = useBrandLogoSweep();
         return (
           <a data-testid="grid-brand" onMouseEnter={sweep.onMouseEnter}>
-            <LogoSpinner size={20} loading={false} variant="grid" svgRef={sweep.svgRef} />
+            <LogoSpinner size={20} loading={false} svgRef={sweep.svgRef} />
           </a>
         );
       }

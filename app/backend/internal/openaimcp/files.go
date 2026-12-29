@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/fsatomic"
+	"grid/internal/apphome"
+	"grid/internal/fsatomic"
 )
 
 // ProfileName is the tunnel-client profile the daemon writes and runs

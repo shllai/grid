@@ -46,7 +46,7 @@ describe("screen-break store", () => {
   });
   afterEach(() => {
     cleanup();
-    delete window.runkitShell;
+    delete window.gridShell;
     _resetForTests();
     localStorage.clear();
     vi.unstubAllGlobals();
@@ -139,7 +139,7 @@ describe("screen-break store", () => {
     expect(easterEggsEnabled()).toBe(true);
   });
 
-  it("readEasterEggsEnabled defaults to true and respects hexokit-easter-eggs", () => {
+  it("readEasterEggsEnabled defaults to true and respects grid-easter-eggs", () => {
     expect(readEasterEggsEnabled()).toBe(true);
     localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "false");
     expect(readEasterEggsEnabled()).toBe(false);
@@ -163,7 +163,7 @@ describe("screen-break store", () => {
     _resetForTests();
     let push: (payload: unknown) => void = () => {};
     const set = vi.fn().mockResolvedValue({ ok: true });
-    window.runkitShell = {
+    window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {

@@ -16,8 +16,8 @@ type ServiceRow = {
 const AUTOSTART_OFF_PREFIX = "off";
 
 function deriveServiceRows(sessions: ProjectSession[]): ServiceRow[] {
-  const jobs = sessions.find((s) => s.name === "rk-jobs");
-  const codeServer = sessions.find((s) => s.name === "rk-code-server");
+  const jobs = sessions.find((s) => s.name === "grid-jobs");
+  const codeServer = sessions.find((s) => s.name === "grid-code-server");
   return [
     {
       key: "jobs",
@@ -35,7 +35,7 @@ function deriveServiceRows(sessions: ProjectSession[]): ServiceRow[] {
 }
 
 /**
- * The HexoKit system card (mounted inside the Host Overview HOST HEALTH zone):
+ * The Grid system card (mounted inside the Host Overview HOST HEALTH zone):
  * daemon version / uptime / port with Restart, read-only autostart summary +
  * Settings shortcut, and live status of sibling daemon services (jobs,
  * code-server).
@@ -54,11 +54,11 @@ export function SystemCard() {
 
   return (
     <div
-      aria-label="HexoKit system"
+      aria-label="Grid system"
       className="bg-bg-card border border-border rounded p-3 mb-2 text-xs font-mono flex flex-col gap-1"
     >
       <div className="flex items-center gap-[1ch]">
-        <span className="text-text-primary shrink-0">HexoKit</span>
+        <span className="text-text-primary shrink-0">Grid</span>
         <span className="text-text-secondary truncate">
           {daemonVersion ? `v${daemonVersion}` : "v…"}
           {uptime !== null && ` · up ${uptime}`}
@@ -68,7 +68,7 @@ export function SystemCard() {
           type="button"
           onClick={() =>
             void restartNow().catch((err: unknown) => {
-              addToast(err instanceof Error ? err.message : "Failed to restart HexoKit");
+              addToast(err instanceof Error ? err.message : "Failed to restart Grid");
             })
           }
           className="ml-auto shrink-0 border border-border rounded px-1.5 text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors"

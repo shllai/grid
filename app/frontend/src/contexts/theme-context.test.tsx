@@ -72,7 +72,7 @@ describe("ThemeProvider", () => {
 
   afterEach(() => {
     cleanup();
-    delete window.runkitShell;
+    delete window.gridShell;
     vi.restoreAllMocks();
     delete document.documentElement.dataset.theme;
     // Clear inline styles set by applyThemeToDOM
@@ -94,9 +94,9 @@ describe("ThemeProvider", () => {
   });
 
   it("reads stored per-mode preferences from localStorage", () => {
-    localStorage.setItem("hexokit-theme", "system");
-    localStorage.setItem("hexokit-theme-dark", "dracula");
-    localStorage.setItem("hexokit-theme-light", "default-light");
+    localStorage.setItem("grid-theme", "system");
+    localStorage.setItem("grid-theme-dark", "dracula");
+    localStorage.setItem("grid-theme-light", "default-light");
     render(
       <ThemeProvider>
         <TestConsumer />
@@ -110,7 +110,7 @@ describe("ThemeProvider", () => {
   });
 
   it("reads stored theme ID from localStorage", () => {
-    localStorage.setItem("hexokit-theme", "dracula");
+    localStorage.setItem("grid-theme", "dracula");
     render(
       <ThemeProvider>
         <TestConsumer />
@@ -123,7 +123,7 @@ describe("ThemeProvider", () => {
   });
 
   it.each(["invalid", "dark", "light"])("treats stored %s as system", (stored) => {
-    localStorage.setItem("hexokit-theme", stored);
+    localStorage.setItem("grid-theme", stored);
     render(
       <ThemeProvider>
         <TestConsumer />
@@ -144,8 +144,8 @@ describe("ThemeProvider", () => {
       screen.getByText("Set Light").click();
     });
     // Preference is the theme ID, per-mode slot is also updated
-    expect(localStorage.getItem("hexokit-theme")).toBe("default-light");
-    expect(localStorage.getItem("hexokit-theme-light")).toBe("default-light");
+    expect(localStorage.getItem("grid-theme")).toBe("default-light");
+    expect(localStorage.getItem("grid-theme-light")).toBe("default-light");
     expect(screen.getByTestId("preference").textContent).toBe("default-light");
     expect(screen.getByTestId("theme-light").textContent).toBe("default-light");
     expect(screen.getByTestId("resolved").textContent).toBe("light");
@@ -217,9 +217,9 @@ describe("ThemeProvider", () => {
   });
 
   it("uses per-mode prefs when OS changes in system mode", () => {
-    localStorage.setItem("hexokit-theme", "system");
-    localStorage.setItem("hexokit-theme-dark", "dracula");
-    localStorage.setItem("hexokit-theme-light", "default-light");
+    localStorage.setItem("grid-theme", "system");
+    localStorage.setItem("grid-theme-dark", "dracula");
+    localStorage.setItem("grid-theme-light", "default-light");
     const { simulateChange } = mockMatchMedia(true);
 
     render(
@@ -239,7 +239,7 @@ describe("ThemeProvider", () => {
   });
 
   it("ignores matchMedia changes when preference is explicit theme", () => {
-    localStorage.setItem("hexokit-theme", "dracula");
+    localStorage.setItem("grid-theme", "dracula");
     const { simulateChange } = mockMatchMedia(true);
 
     render(
@@ -273,7 +273,7 @@ describe("ThemeProvider", () => {
       expect(screen.getByTestId("theme-id").textContent).toBe("nord");
       expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("#2e3440");
       // localStorage should still be "system" (the default)
-      expect(localStorage.getItem("hexokit-theme")).toBeNull();
+      expect(localStorage.getItem("grid-theme")).toBeNull();
     });
 
     it("cancelPreview reverts to persisted theme", () => {
@@ -316,8 +316,8 @@ describe("ThemeProvider", () => {
 
       expect(screen.getByTestId("theme-id").textContent).toBe("dracula");
       // Preference is the theme ID, per-mode dark is also updated
-      expect(localStorage.getItem("hexokit-theme")).toBe("dracula");
-      expect(localStorage.getItem("hexokit-theme-dark")).toBe("dracula");
+      expect(localStorage.getItem("grid-theme")).toBe("dracula");
+      expect(localStorage.getItem("grid-theme-dark")).toBe("dracula");
     });
   });
 
@@ -410,7 +410,7 @@ describe("ThemeProvider", () => {
       let push: (payload: unknown) => void = () => {};
       const set = vi.fn().mockResolvedValue({ ok: true });
       const seed = vi.fn().mockResolvedValue({ ok: true });
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {
@@ -454,7 +454,7 @@ describe("ThemeProvider", () => {
     });
 
     it("falls back cleanly when prefs.json holds unrecognized theme IDs", async () => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {

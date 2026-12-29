@@ -21,13 +21,13 @@ describe("MajorUpdateConfirmDialog", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "Major update: HexoKit v3.44.0 → v4.0.0" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Major update: Grid v3.44.0 → v4.0.0" })).toBeInTheDocument();
     expect(screen.getByText("tmux >= 3.8")).toBeInTheDocument();
     expect(
       screen.getByText(/will cycle all running tmux sessions and agents on this computer/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/HexoKit will snapshot your workspaces first/),
+      screen.getByText(/Grid will snapshot your workspaces first/),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Only continue when you are ready to cycle every session on this computer."),
@@ -111,7 +111,7 @@ describe("MajorUpdateConfirmProvider", () => {
     );
 
     fireEvent.click(screen.getByText("open-4"));
-    expect(screen.getByRole("heading", { name: "Major update: HexoKit v3.44.0 → v4.0.0" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Major update: Grid v3.44.0 → v4.0.0" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cycle sessions & update to v4.0.0" }));
     await waitFor(() => expect(results).toEqual([true]));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -132,13 +132,13 @@ describe("MajorUpdateConfirmProvider", () => {
     act(() => {
       fireEvent.click(screen.getByText("open-4"));
     });
-    expect(screen.getByRole("heading", { name: "Major update: HexoKit v3.44.0 → v4.0.0" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Major update: Grid v3.44.0 → v4.0.0" })).toBeInTheDocument();
 
     act(() => {
       fireEvent.click(screen.getByText("open-5"));
     });
     await waitFor(() => expect(results).toEqual([false]));
-    expect(screen.getByRole("heading", { name: "Major update: HexoKit v3.44.0 → v5.0.0" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Major update: Grid v3.44.0 → v5.0.0" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Cycle sessions & update to v5.0.0" }));
     await waitFor(() => expect(results).toEqual([false, true]));

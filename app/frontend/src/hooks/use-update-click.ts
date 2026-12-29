@@ -11,7 +11,7 @@ import type { UpdateTriggerResult, UpdateWatchTarget } from "@/api/client";
 export function updateWatchAriaLabel(watchTarget: UpdateWatchTarget | null): string {
   return watchTarget
     ? `Updating\u2026 \u2014 click to watch ${watchTarget.session}:${watchTarget.window}`
-    : "Updating HexoKit";
+    : "Updating Grid";
 }
 
 /** Tooltip label for the in-progress `updating…` chip. */

@@ -20,7 +20,7 @@ func TestHostStatePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "/x/hexokit/operator/state.yaml"; got != want {
+	if want := "/x/grid/operator/state.yaml"; got != want {
 		t.Errorf("HostStatePath = %q, want %q", got, want)
 	}
 }

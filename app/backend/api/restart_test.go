@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/selfpath"
+	"grid/internal/daemon"
+	"grid/internal/selfpath"
 )
 
 func newRestartServer(version string) *Server {
@@ -99,7 +99,7 @@ func TestHandleRestartDaemonDown409(t *testing.T) {
 func TestHandleRestartAlreadyRunning200(t *testing.T) {
 	withSeams(t, "/usr/local/bin/run-kit", nil, "", errNoShll,
 		func(_ context.Context, window string, _ []string) (daemon.JobTarget, bool, error) {
-			return daemon.JobTarget{Server: "rk-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, false, nil
+			return daemon.JobTarget{Server: "grid-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, false, nil
 		})
 	s := newRestartServer("0.5.3")
 
@@ -133,10 +133,10 @@ func TestHandleRestartSpawnError502(t *testing.T) {
 
 // TestHandleRestartDeletedCellarFallsBackToShll verifies that a daemon whose
 // original Homebrew Cellar binary was deleted during a Brew → shll migration
-// restarts using ~/.local/share/shll/bin/hexokit instead of spawning a dead path.
+// restarts using ~/.local/share/shll/bin/grid instead of spawning a dead path.
 func TestHandleRestartDeletedCellarFallsBackToShll(t *testing.T) {
 	home := t.TempDir()
-	shllBin := filepath.Join(home, ".local", "share", "shll", "bin", "hexokit")
+	shllBin := filepath.Join(home, ".local", "share", "shll", "bin", "grid")
 	if err := os.MkdirAll(filepath.Dir(shllBin), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestHandleRestartDeletedCellarFallsBackToShll(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	var rec jobRecord
-	deletedCellar := filepath.Join(t.TempDir(), "Cellar", "hexokit", "3.43.4", "bin", "hexokit")
+	deletedCellar := filepath.Join(t.TempDir(), "Cellar", "grid", "3.43.4", "bin", "grid")
 	withSeams(t, deletedCellar, nil, "", errNoShll, recordingJob(&rec))
 	resolveRestartHexokitFn = selfpath.ResolveRestartHexokit
 	s := newRestartServer("3.43.4")
@@ -175,7 +175,7 @@ func TestHandleRestartUnresolvableBinaryReturns502(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
 	var rec jobRecord
-	withSeams(t, "/gone/Cellar/hexokit/3.43.4/bin/hexokit", nil, "", errNoShll, recordingJob(&rec))
+	withSeams(t, "/gone/Cellar/grid/3.43.4/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 	resolveRestartHexokitFn = selfpath.ResolveRestartHexokit
 	s := newRestartServer("3.43.4")
 

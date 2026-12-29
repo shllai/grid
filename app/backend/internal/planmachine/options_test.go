@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 func TestBlockerQuestion(t *testing.T) {

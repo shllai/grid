@@ -113,11 +113,11 @@ test("approved stopped, wedged, missing and URL copy is preserved", () => {
   const host = { name: "This Mac", url: "http://127.0.0.1:6123" };
   assert.equal(
     recoverCopy(host, recoverFacts(host, "darwin", stopped.origin, stopped)).headline,
-    "The HexoKit daemon isn't running on this Mac",
+    "The Grid daemon isn't running on this Mac",
   );
   assert.equal(
     recoverCopy(host, recoverFacts(host, "linux", wedged.origin, wedged)).headline,
-    "The HexoKit daemon on this machine isn't responding",
+    "The Grid daemon on this machine isn't responding",
   );
   const missing = recoverCopy(host, recoverFacts(host, "darwin", null, { installed: false }));
   assert.equal(missing.primary, "Copy command");
@@ -158,20 +158,20 @@ test("recoverCopy uses channel productName when supplied", () => {
   const gridStopped = { installed: true as const, state: "stopped" as const, version: "4.1.0-grid.2", origin: "http://127.0.0.1:6133" };
   const gridWedged = { installed: true as const, state: "wedged" as const, version: "4.1.0-grid.2", origin: "http://127.0.0.1:6133" };
   assert.equal(
-    recoverCopy(host, recoverFacts(host, "darwin", gridStopped.origin, gridStopped), "HexoKit Grid").headline,
-    "The HexoKit Grid daemon isn't running on this Mac",
+    recoverCopy(host, recoverFacts(host, "darwin", gridStopped.origin, gridStopped), "Grid").headline,
+    "The Grid daemon isn't running on this Mac",
   );
   assert.equal(
-    recoverCopy(host, recoverFacts(host, "linux", gridWedged.origin, gridWedged), "HexoKit Grid").headline,
-    "The HexoKit Grid daemon on this machine isn't responding",
+    recoverCopy(host, recoverFacts(host, "linux", gridWedged.origin, gridWedged), "Grid").headline,
+    "The Grid daemon on this machine isn't responding",
   );
   assert.equal(
-    recoverCopy(host, recoverFacts(host, "darwin", null, { installed: false }), "HexoKit Grid").headline,
-    "The HexoKit Grid daemon isn't installed on this Mac",
+    recoverCopy(host, recoverFacts(host, "darwin", null, { installed: false }), "Grid").headline,
+    "The Grid daemon isn't installed on this Mac",
   );
   const staleHost = { name: "This Mac", url: "http://127.0.0.1:3000" };
   assert.match(
-    recoverCopy(staleHost, recoverFacts(staleHost, "darwin", gridStopped.origin, gridStopped), "HexoKit Grid").detail,
-    /^The HexoKit Grid daemon on this Mac is set up for 127\.0\.0\.1:6133/,
+    recoverCopy(staleHost, recoverFacts(staleHost, "darwin", gridStopped.origin, gridStopped), "Grid").detail,
+    /^The Grid daemon on this Mac is set up for 127\.0\.0\.1:6133/,
   );
 });

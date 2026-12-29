@@ -1,6 +1,6 @@
 /**
  * Main-process preload (`-r`) for the unresolvable-origin rig: maps the
- * hostnames listed in RK_E2E_HOST_MAP (`name=ip[,name=ip…]`) to fixed
+ * hostnames listed in GRID_E2E_HOST_MAP (`name=ip[,name=ip…]`) to fixed
  * addresses in Node's `dns.lookup`.
  *
  * Constraint the launcher cannot show: Chromium's `--host-resolver-rules`
@@ -14,7 +14,7 @@
 const dns = require("node:dns");
 
 const entries = new Map();
-for (const pair of (process.env.RK_E2E_HOST_MAP || "").split(",")) {
+for (const pair of (process.env.GRID_E2E_HOST_MAP || "").split(",")) {
   const eq = pair.indexOf("=");
   if (eq > 0) entries.set(pair.slice(0, eq), pair.slice(eq + 1));
 }

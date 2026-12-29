@@ -57,7 +57,7 @@ describe("resolveScopeServer", () => {
     expect(resolveScopeServer(null, [], "alpha", "beta")).toBeNull();
   });
 
-  it("readStoredServer reads hexokit-server and returns null when unset or empty", () => {
+  it("readStoredServer reads grid-server and returns null when unset or empty", () => {
     expect(readStoredServer()).toBeNull();
     localStorage.setItem(LAST_SERVER_STORAGE_KEY, "beta");
     expect(readStoredServer()).toBe("beta");

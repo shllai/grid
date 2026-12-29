@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/layoutspec"
-	"hexokit/internal/present"
+	"grid/internal/layoutspec"
+	"grid/internal/present"
 )
 
 // webNowFn is the clock behind WebAdd's ?v= refresh — a seam so tests can pin

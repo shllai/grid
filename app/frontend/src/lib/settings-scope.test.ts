@@ -16,10 +16,10 @@ describe("settings scopes", () => {
       accessibleName: "Stored on ws-02 (this host)",
     });
     expect(scopeInfo("app", context)).toEqual({
-      name: "HexoKit Desktop",
+      name: "Grid Desktop",
       role: "this app",
       hint: "saved on this computer · same on every host",
-      accessibleName: "Stored in HexoKit Desktop (this app)",
+      accessibleName: "Stored in Grid Desktop (this app)",
     });
   });
 

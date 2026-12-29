@@ -54,7 +54,7 @@ test.beforeEach(async ({ configHome }) => {
 
 test.describe("shll-ai install url demo", () => {
   /**
-   * Proves: When the local HexoKit CLI is not installed, both the dead-host
+   * Proves: When the local Grid CLI is not installed, both the dead-host
    * recovery screen (`recover.ts`) and the Welcome local-daemon hint
    * (`welcome.html`) display the canonical install one-liner.
    *
@@ -78,7 +78,7 @@ test.describe("shll-ai install url demo", () => {
     await recoverPage.waitForLoadState("load");
     await recoverPage.bringToFront();
 
-    await expect(recoverPage.getByText(/HexoKit daemon isn't installed/i)).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(recoverPage.getByText(/Grid daemon isn't installed/i)).toBeVisible({ timeout: READY_TIMEOUT });
     const recoverInstall = recoverPage.locator("#recover-install");
     await expect(recoverInstall).toBeVisible({ timeout: READY_TIMEOUT });
     await expect(recoverInstall).toHaveText(expectedCmd);

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 const hostOperatorWindowName = "operator"

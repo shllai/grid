@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/push"
-	"hexokit/internal/tailnet"
-	"hexokit/internal/tmux"
+	"grid/internal/push"
+	"grid/internal/tailnet"
+	"grid/internal/tmux"
 )
 
 func TestOpenURLShowsBeforeRespondingAndNotifiesViewer(t *testing.T) {

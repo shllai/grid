@@ -31,13 +31,13 @@ function Wrapper({ children }: { children: ReactNode }) {
 
 function setShell(on: boolean) {
   if (on) {
-    Object.defineProperty(window, "runkitShell", {
+    Object.defineProperty(window, "gridShell", {
       value: { version: "test", platform: "linux" },
       configurable: true,
       writable: true,
     });
   } else {
-    delete window.runkitShell;
+    delete window.gridShell;
   }
 }
 
@@ -75,7 +75,7 @@ describe("usePushSubscription", () => {
       "Notifications: Enabled ✓",
       "Notifications: Send test notification",
     ]);
-    expect(localStorage.getItem("hexokit-shell-notifications")).toBe("on");
+    expect(localStorage.getItem("grid-shell-notifications")).toBe("on");
     expect(enablePushSubscription).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("Notifications enabled");
   });
@@ -105,7 +105,7 @@ describe("usePushSubscription", () => {
     });
 
     expect(notifications).toHaveLength(1);
-    expect(notifications[0].title).toBe("HexoKit");
+    expect(notifications[0].title).toBe("Grid");
     expect(notifications[0].options?.body).toContain("delivery works");
     expect(sendTestNotification).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -121,7 +121,7 @@ describe("usePushSubscription", () => {
         push({ viewer: { shellNotifications: true } });
         return { ok: true };
       });
-    window.runkitShell = {
+    window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {
@@ -136,17 +136,17 @@ describe("usePushSubscription", () => {
     expect(set).toHaveBeenCalledWith("viewer.shellNotifications", true);
     expect(result.current.state).toBe("default");
     expect(screen.getByRole("alert")).toHaveTextContent("Could not save the notification preference");
-    expect(localStorage.getItem("hexokit-shell-notifications")).toBeNull();
+    expect(localStorage.getItem("grid-shell-notifications")).toBeNull();
 
     await act(async () => result.current.enable());
     expect(result.current.state).toBe("subscribed");
     expect(result.current.actions[0]?.label).toBe("Notifications: Enabled ✓");
-    localStorage.removeItem("hexokit-shell-notifications");
+    localStorage.removeItem("grid-shell-notifications");
     expect(showShellNotification({ title: "Delivered" }, vi.fn())).toBe(true);
 
     act(() => push({ viewer: { shellNotifications: false } }));
     expect(result.current.state).toBe("default");
-    localStorage.setItem("hexokit-shell-notifications", "on");
+    localStorage.setItem("grid-shell-notifications", "on");
     expect(showShellNotification({ title: "Suppressed" }, vi.fn())).toBe(false);
     expect(notifications.map(({ title }) => title)).toEqual(["Delivered"]);
   });

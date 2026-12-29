@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"hexokit/internal/settings"
+	"grid/internal/settings"
 )
 
 // switchLockWait outlasts one hold of the lock by the sender: its own

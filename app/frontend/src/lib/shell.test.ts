@@ -77,13 +77,13 @@ import {
   switchShellServer,
 } from "./shell";
 
-// The desktop shell injects window.runkitShell at runtime via its preload
+// The desktop shell injects window.gridShell at runtime via its preload
 // contextBridge — nothing type-level guarantees the shape, so these tests
 // prove the structural narrowing: well-formed bridges are read, everything
 // else (absent, null, primitives, wrong field types) reads as "not a shell".
 
 afterEach(() => {
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("shellInfo / isShell", () => {
@@ -93,13 +93,13 @@ describe("shellInfo / isShell", () => {
   });
 
   it("returns the shell metadata for a well-formed bridge", () => {
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(shellInfo()).toEqual({ version: "1.2.3", platform: "darwin" });
     expect(isShell()).toBe(true);
   });
 
   it("does not leak extra bridge members (e.g. the welcome IPC namespace)", () => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       __welcome: { testServer: () => Promise.resolve() },
@@ -108,20 +108,20 @@ describe("shellInfo / isShell", () => {
   });
 
   it("rejects a malformed bridge with a non-string version", () => {
-    window.runkitShell = { version: 123, platform: "darwin" };
+    window.gridShell = { version: 123, platform: "darwin" };
     expect(shellInfo()).toBeNull();
     expect(isShell()).toBe(false);
   });
 
   it("rejects a bridge missing the platform field", () => {
-    window.runkitShell = { version: "1.2.3" };
+    window.gridShell = { version: "1.2.3" };
     expect(shellInfo()).toBeNull();
   });
 
   it("rejects null and primitive bridge values", () => {
-    window.runkitShell = null;
+    window.gridShell = null;
     expect(isShell()).toBe(false);
-    window.runkitShell = "1.2.3";
+    window.gridShell = "1.2.3";
     expect(isShell()).toBe(false);
   });
 });
@@ -135,7 +135,7 @@ const serverA = { id: "a", name: "studio-mac", url: "http://a:3000", active: tru
 const serverB = { id: "b", name: "lab", url: "http://b:3000", active: false };
 
 function bridgeWith(servers: unknown): void {
-  window.runkitShell = { version: "1.2.3", platform: "darwin", servers };
+  window.gridShell = { version: "1.2.3", platform: "darwin", servers };
 }
 
 describe("listShellServers", () => {
@@ -152,7 +152,7 @@ describe("listShellServers", () => {
   });
 
   it("resolves null on a shell without the servers group (older shell)", async () => {
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(await listShellServers()).toBeNull();
   });
 
@@ -206,7 +206,7 @@ const bridgeCases: BridgeCase[] = [
     name: "switch",
     invoke: () => switchShellServer("b"),
     install: (member) => bridgeWith({ ...baseServersBridge, switch: member }),
-    installOlder: () => { window.runkitShell = { version: "1.2.3", platform: "darwin" }; },
+    installOlder: () => { window.gridShell = { version: "1.2.3", platform: "darwin" }; },
     args: ["b"],
   },
   {
@@ -230,18 +230,18 @@ const bridgeCases: BridgeCase[] = [
     name: "badge",
     invoke: () => setShellBadge(3),
     install: (member) => {
-      window.runkitShell = { version: "1.2.3", platform: "darwin", badge: { set: member } };
+      window.gridShell = { version: "1.2.3", platform: "darwin", badge: { set: member } };
     },
-    installOlder: () => { window.runkitShell = { version: "1.2.3", platform: "darwin" }; },
+    installOlder: () => { window.gridShell = { version: "1.2.3", platform: "darwin" }; },
     args: [3],
   },
   {
     name: "accent",
     invoke: () => setShellAccent("#8b7ff0"),
     install: (member) => {
-      window.runkitShell = { version: "1.2.3", platform: "darwin", accent: { set: member } };
+      window.gridShell = { version: "1.2.3", platform: "darwin", accent: { set: member } };
     },
-    installOlder: () => { window.runkitShell = { version: "1.2.3", platform: "darwin" }; },
+    installOlder: () => { window.gridShell = { version: "1.2.3", platform: "darwin" }; },
     args: ["#8b7ff0"],
   },
   {
@@ -249,9 +249,9 @@ const bridgeCases: BridgeCase[] = [
     available: canNewShellWindow,
     invoke: () => newShellWindow(),
     install: (member) => {
-      window.runkitShell = { version: "1.2.3", platform: "darwin", windows: { newWindow: member } };
+      window.gridShell = { version: "1.2.3", platform: "darwin", windows: { newWindow: member } };
     },
-    installOlder: () => { window.runkitShell = { version: "1.2.3", platform: "darwin" }; },
+    installOlder: () => { window.gridShell = { version: "1.2.3", platform: "darwin" }; },
     args: [],
   },
   {
@@ -259,14 +259,14 @@ const bridgeCases: BridgeCase[] = [
     available: canCloseShellWindow,
     invoke: () => closeShellWindow(),
     install: (member) => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "1.2.3",
         platform: "darwin",
         windows: { newWindow: () => Promise.resolve({ ok: true }), close: member },
       };
     },
     installOlder: () => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "1.2.3",
         platform: "darwin",
         windows: { newWindow: () => Promise.resolve({ ok: true }) },
@@ -392,7 +392,7 @@ describe("optional shell bridge invokers", () => {
 // resolves the id — everything else is null, and the wrapper never throws.
 
 function windowsBridgeWith(windows: unknown): void {
-  window.runkitShell = { version: "1.2.3", platform: "darwin", windows };
+  window.gridShell = { version: "1.2.3", platform: "darwin", windows };
 }
 
 const baseWindowsBridge = {
@@ -402,7 +402,7 @@ const baseWindowsBridge = {
 describe("canShellPopout", () => {
   it("is false in a plain browser and on a shell without the windows group", () => {
     expect(canShellPopout()).toBe(false);
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(canShellPopout()).toBe(false);
   });
 
@@ -575,13 +575,13 @@ function legacyWebBridge() {
 }
 
 function webBridgeWith(web: unknown): void {
-  window.runkitShell = { version: "1.2.3", platform: "darwin", web };
+  window.gridShell = { version: "1.2.3", platform: "darwin", web };
 }
 
 describe("canShellWeb", () => {
   it("is false in a plain browser and on a shell without the web group", () => {
     expect(canShellWeb()).toBe(false);
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(canShellWeb()).toBe(false);
   });
 
@@ -674,7 +674,7 @@ describe("web bridge invokers", () => {
     expect(await setShellWebViewVisible("web-1", true)).toBe(false);
     expect(await loadShellWebView("web-1", "https://example.com")).toBe(false);
     expect(await reloadShellWebView("web-1")).toBe(false);
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(await createShellWebView("web-1", "https://github.com")).toBe(false);
     expect(await reloadShellWebView("web-1")).toBe(false);
   });
@@ -782,7 +782,7 @@ describe("shellWebMode", () => {
 
   it("resolves legacy outside the shell and on an older shell without the mode invoker", async () => {
     expect(await shellWebMode()).toBe("legacy");
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(await shellWebMode()).toBe("legacy");
     webBridgeWith(fullWebBridge());
     expect(await shellWebMode()).toBe("legacy");
@@ -986,7 +986,7 @@ describe("onShellWebEvent", () => {
 });
 
 function shellWith(extra: object): void {
-  window.runkitShell = { version: "1.0.0", platform: "linux", ...extra };
+  window.gridShell = { version: "1.0.0", platform: "linux", ...extra };
 }
 
 // The strip's subscriptions, nameplate report and app prefs are additive
@@ -1205,7 +1205,7 @@ describe("shell viewer prefs", () => {
 
 describe("app zoom stepper bridge", () => {
   function viewBridgeWith(view: unknown) {
-    window.runkitShell = { version: "1.2.3", platform: "darwin", view };
+    window.gridShell = { version: "1.2.3", platform: "darwin", view };
   }
 
   it("is unavailable in a browser and on a shell whose view group lacks change", async () => {
@@ -1239,12 +1239,12 @@ describe("canonicalUrl and hosts bridges", () => {
     expect(await setShellCanonicalUrl("https://hk-mac.tail1234.ts.net")).toBe(false);
 
     const set = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, error: "bad" });
-    window.runkitShell = { version: "1.2.3", platform: "darwin", canonicalUrl: { set } };
+    window.gridShell = { version: "1.2.3", platform: "darwin", canonicalUrl: { set } };
     expect(await setShellCanonicalUrl("https://hk-mac.tail1234.ts.net")).toBe(true);
     expect(set).toHaveBeenCalledWith("https://hk-mac.tail1234.ts.net");
     expect(await setShellCanonicalUrl("")).toBe(false);
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       canonicalUrl: { set: () => Promise.reject(new Error("boom")) },
@@ -1265,7 +1265,7 @@ describe("canonicalUrl and hosts bridges", () => {
       .mockResolvedValueOnce({ ok: true })
       .mockResolvedValueOnce({ ok: false, error: "bad" });
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       hostIdentity: { set: setIdentity },
@@ -1280,7 +1280,7 @@ describe("canonicalUrl and hosts bridges", () => {
     expect(expectRename).toHaveBeenCalledWith("https://hk-build-02.bat-ordinal.ts.net");
     expect(await expectShellTailscaleRename("http://not-tsnet")).toBe(false);
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       hostIdentity: { set: () => Promise.reject(new Error("boom")) },
@@ -1291,7 +1291,7 @@ describe("canonicalUrl and hosts bridges", () => {
   });
 
   it("narrows ShellServer optional canonicalUrl and remote strictly when present", async () => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -1323,7 +1323,7 @@ describe("canonicalUrl and hosts bridges", () => {
       },
     ]);
 
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -1339,8 +1339,8 @@ describe("canonicalUrl and hosts bridges", () => {
     expect(await listShellServers()).toBeNull();
   });
 
-  it("falls back cleanly on older shells lacking runkitShell.hosts", async () => {
-    window.runkitShell = { version: "1.2.3", platform: "darwin" };
+  it("falls back cleanly on older shells lacking gridShell.hosts", async () => {
+    window.gridShell = { version: "1.2.3", platform: "darwin" };
     expect(canUseShellHosts()).toBe(false);
     expect(await listShellHosts()).toBeNull();
     expect(await addShellHostEntry({ url: "https://hk-box.tail1234.ts.net" })).toEqual({
@@ -1355,10 +1355,10 @@ describe("canonicalUrl and hosts bridges", () => {
     expect(() => unsub()).not.toThrow();
   });
 
-  it("wraps all runkitShell.hosts operations with structural narrowing and never throws", async () => {
+  it("wraps all gridShell.hosts operations with structural narrowing and never throws", async () => {
     let changedCb: (() => void) | undefined;
     const dispose = vi.fn();
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "linux",
       hosts: {
@@ -1453,8 +1453,8 @@ describe("canonicalUrl and hosts bridges", () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
-  it("narrows additive runkitShell.hosts.{openPath,onNavigate} and validates paths", async () => {
-    window.runkitShell = {
+  it("narrows additive gridShell.hosts.{openPath,onNavigate} and validates paths", async () => {
+    window.gridShell = {
       version: "1.2.3",
       platform: "linux",
       hosts: {
@@ -1472,7 +1472,7 @@ describe("canonicalUrl and hosts bridges", () => {
     let navCb: ((payload: unknown) => void) | undefined;
     const dispose = vi.fn();
     const openPath = vi.fn().mockResolvedValue({ ok: true });
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "linux",
       hosts: {
@@ -1520,7 +1520,7 @@ describe("canonicalUrl and hosts bridges", () => {
 
     let powerCb: ((payload: unknown) => void) | undefined;
     const dispose = vi.fn();
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       power: {

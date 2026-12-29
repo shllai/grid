@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/gridstore"
+	"grid/internal/gridstore"
 )
 
 // GridSpawner implements Spawner targeting a Grid workspace via gridstore.Service.

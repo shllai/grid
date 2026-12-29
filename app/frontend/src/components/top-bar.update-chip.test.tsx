@@ -91,7 +91,7 @@ describe("UpdateChip", () => {
     // The rest-state aria shows the transition (both versions), not only
     // the target (260715-ifco R9). The hover hint is a styled Tip now
     // (260722-73al) — no native title attribute.
-    const chip = screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0");
+    const chip = screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0");
     expect(chip).toBeInTheDocument();
     expect(chip).not.toHaveAttribute("title");
     // The visible chip label is unchanged — still `⬆ v{latest}`.
@@ -104,7 +104,7 @@ describe("UpdateChip", () => {
       updateAvailable: updateAvailable([{ tool: "hexokit", current: "0.5.3", latest: "0.6.0" }]),
     });
     expect(screen.getByText("⬆ v0.6.0")).toBeInTheDocument();
-    expect(screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0")).toBeInTheDocument();
+    expect(screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0")).toBeInTheDocument();
   });
 
   it("renders a count form + per-tool transitions in the title for a multi-tool match", () => {
@@ -171,7 +171,7 @@ describe("UpdateChip", () => {
       },
     });
     expect(screen.getByText("⬆ v0.6.0")).toBeInTheDocument();
-    expect(screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0")).toBeInTheDocument();
+    expect(screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0")).toBeInTheDocument();
   });
 
   it("hides when the daemon reports the dev version", () => {
@@ -236,7 +236,7 @@ describe("UpdateChip", () => {
       daemonVersion: "0.5.3",
       updateAvailable: updateAvailable([runKit("0.5.3", "0.6.0")]),
     });
-    const root = screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0").parentElement;
+    const root = screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0").parentElement;
     expect(root).not.toHaveClass("hidden");
   });
 
@@ -253,11 +253,11 @@ describe("UpdateChip", () => {
       updateAvailable: updateAvailable([runKit("0.5.3", "0.6.0")]),
       updateNow,
     });
-    fireEvent.click(screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0"));
+    fireEvent.click(screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0"));
     expect(updateNow).toHaveBeenCalledTimes(1);
-    // The chip flips to its disabled "Updating HexoKit" state (accessible label);
+    // The chip flips to its disabled "Updating Grid" state (accessible label);
     // the ✕ dismiss button is hidden while updating.
-    await waitFor(() => expect(screen.getByLabelText("Updating HexoKit")).toBeDisabled());
+    await waitFor(() => expect(screen.getByLabelText("Updating Grid")).toBeDisabled());
     // The VISIBLE busy label must be exactly "updating…" (real ellipsis, U+2026) —
     // guards against a JS escape sequence leaking into JSX text as literal chars.
     expect(screen.getByText("updating…")).toBeInTheDocument();
@@ -272,10 +272,10 @@ describe("UpdateChip", () => {
       updateAvailable: updateAvailable([runKit("0.5.3", "0.6.0")]),
       updateNow,
     });
-    fireEvent.click(screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0"));
+    fireEvent.click(screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0"));
     // After the rejection settles, the chip is back to its rest label.
     await waitFor(() =>
-      expect(screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0")).toBeInTheDocument(),
+      expect(screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0")).toBeInTheDocument(),
     );
     expect(screen.getByText("not brew-installed")).toBeInTheDocument();
   });
@@ -342,7 +342,7 @@ describe("UpdateChip", () => {
 
     fireEvent.click(screen.getByLabelText("Update: fab-kit v2.16.0 → v2.17.0"));
     resolveUpdate({ status: "updating" }); // the POST resolves 202; no reload follows (siblings-only)
-    await waitFor(() => expect(screen.getByLabelText("Updating HexoKit")).toBeDisabled());
+    await waitFor(() => expect(screen.getByLabelText("Updating Grid")).toBeDisabled());
 
     // A later verdict with a DIFFERENT key (fab-kit now updated further) arrives.
     const after = updateAvailable([{ tool: "fab-kit", current: "2.17.0", latest: "2.18.0" }]);
@@ -383,18 +383,18 @@ describe("UpdateChip", () => {
 // therefore reflects the update-surface path whenever a qualifying update is
 // pending (the update-chip entry is "overflowed").
 describe("overflow menu version row (260715-h1ck)", () => {
-  it("shows `HexoKit v{version}` and copies the displayed form on click", async () => {
+  it("shows `Grid v{version}` and copies the displayed form on click", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     renderChip({ daemonVersion: "0.6.2", updateAvailable: null });
     fireEvent.click(screen.getByLabelText("More controls"));
     const menu = screen.getByRole("menu", { name: "More controls" });
-    const row = within(menu).getByText("HexoKit v0.6.2").closest("button")!;
+    const row = within(menu).getByText("Grid v0.6.2").closest("button")!;
     fireEvent.click(row);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("v0.6.2"));
   });
 
-  it("becomes the update surface (`HexoKit v{current} → v{latest} ⬆`) for a single run-kit match when overflowed", () => {
+  it("becomes the update surface (`Grid v{current} → v{latest} ⬆`) for a single run-kit match when overflowed", () => {
     renderChip({
       daemonVersion: "0.5.3",
       updateAvailable: updateAvailable([runKit("0.5.3", "0.6.0")]),
@@ -403,7 +403,7 @@ describe("overflow menu version row (260715-h1ck)", () => {
     expect(screen.getByTestId("overflow-attention")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("More controls"));
     const menu = screen.getByRole("menu", { name: "More controls" });
-    expect(within(menu).getByText("HexoKit v0.5.3 → v0.6.0 ⬆")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v0.5.3 → v0.6.0 ⬆")).toBeInTheDocument();
     // No separate UpdateChip menu row — its function merged into the version row.
     expect(within(menu).queryByText(/⬆ v/)).not.toBeInTheDocument();
   });
@@ -431,7 +431,7 @@ describe("overflow menu version row (260715-h1ck)", () => {
     });
     fireEvent.click(screen.getByLabelText("More controls"));
     const menu = screen.getByRole("menu", { name: "More controls" });
-    fireEvent.click(within(menu).getByText("HexoKit v0.5.3 → v0.6.0 ⬆").closest("button")!);
+    fireEvent.click(within(menu).getByText("Grid v0.5.3 → v0.6.0 ⬆").closest("button")!);
     expect(updateNow).toHaveBeenCalledTimes(1);
   });
 
@@ -440,7 +440,7 @@ describe("overflow menu version row (260715-h1ck)", () => {
     expect(screen.queryByTestId("overflow-attention")).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("More controls"));
     const menu = screen.getByRole("menu", { name: "More controls" });
-    expect(within(menu).getByText("HexoKit v0.6.2")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v0.6.2")).toBeInTheDocument();
   });
 });
 
@@ -455,7 +455,7 @@ describe("UpdateChip — manual-check feed (260807-s6zs)", () => {
       manualCheck: { tools: [manualRunKit], source: "github" },
     });
     expect(screen.getByText("⬆ v3.9.1")).toBeInTheDocument();
-    expect(screen.getByLabelText("Update HexoKit: v3.8.7 → v3.9.1")).toBeInTheDocument();
+    expect(screen.getByLabelText("Update Grid: v3.8.7 → v3.9.1")).toBeInTheDocument();
   });
 
   it("uses the count form + per-tool aria for a multi-tool manual result", () => {
@@ -531,7 +531,7 @@ describe("UpdateChip — manual-check feed (260807-s6zs)", () => {
       updateNow,
       forceUpdateNow,
     });
-    fireEvent.click(screen.getByLabelText("Update HexoKit: v3.8.7 → v3.9.1"));
+    fireEvent.click(screen.getByLabelText("Update Grid: v3.8.7 → v3.9.1"));
     expect(forceUpdateNow).toHaveBeenCalledTimes(1);
     expect(updateNow).not.toHaveBeenCalled();
   });
@@ -546,7 +546,7 @@ describe("UpdateChip — manual-check feed (260807-s6zs)", () => {
       updateNow,
       forceUpdateNow,
     });
-    fireEvent.click(screen.getByLabelText("Update HexoKit: v0.5.3 → v0.6.0"));
+    fireEvent.click(screen.getByLabelText("Update Grid: v0.5.3 → v0.6.0"));
     expect(updateNow).toHaveBeenCalledTimes(1);
     expect(forceUpdateNow).not.toHaveBeenCalled();
   });
@@ -572,7 +572,7 @@ describe("UpdateChip — manual-check feed (260807-s6zs)", () => {
     });
     fireEvent.click(screen.getByLabelText("More controls"));
     const menu = screen.getByRole("menu", { name: "More controls" });
-    expect(within(menu).getByText("HexoKit v3.8.7 → v3.9.1 ⬆")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v3.8.7 → v3.9.1 ⬆")).toBeInTheDocument();
   });
 });
 
@@ -582,25 +582,25 @@ describe("UpdateChip & overflow menu — major-update warning & confirm intercep
       daemonVersion: "3.44.0",
       updateAvailable: updateAvailable([{ tool: "hexokit", current: "3.44.0", latest: "3.45.0" }]),
     });
-    const chip = screen.getByLabelText("Update HexoKit: v3.44.0 → v3.45.0");
+    const chip = screen.getByLabelText("Update Grid: v3.44.0 → v3.45.0");
     expect(chip).toHaveClass("border-accent-green", "text-accent-green");
     expect(chip).not.toHaveClass("border-signal-yellow");
     expect(screen.getByText("⬆ v3.45.0")).toBeInTheDocument();
   });
 
-  it("renders amber styling, label, and session-cycling tooltip for a single major HexoKit update", () => {
+  it("renders amber styling, label, and session-cycling tooltip for a single major Grid update", () => {
     renderChip({
       daemonVersion: "3.44.0",
       updateAvailable: updateAvailable([{ tool: "hexokit", current: "3.44.0", latest: "4.0.0" }]),
     });
     const chip = screen.getByLabelText(
-      "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+      "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
     );
     expect(chip).toHaveClass("border-signal-yellow", "text-signal-yellow");
     expect(screen.getByText("⬆ v4.0.0 (major)")).toBeInTheDocument();
   });
 
-  it("renders amber count label and tooltip for a multi-tool update containing a major HexoKit bump", () => {
+  it("renders amber count label and tooltip for a multi-tool update containing a major Grid bump", () => {
     renderChip({
       daemonVersion: "3.44.0",
       updateAvailable: updateAvailable([
@@ -624,12 +624,12 @@ describe("UpdateChip & overflow menu — major-update warning & confirm intercep
     });
 
     const chip = screen.getByLabelText(
-      "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+      "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
     );
     fireEvent.click(chip);
 
     expect(
-      screen.getByRole("heading", { name: "Major update: HexoKit v3.44.0 → v4.0.0" }),
+      screen.getByRole("heading", { name: "Major update: Grid v3.44.0 → v4.0.0" }),
     ).toBeInTheDocument();
     expect(updateNow).not.toHaveBeenCalled();
     expect(screen.queryByText("updating…")).not.toBeInTheDocument();
@@ -659,18 +659,18 @@ describe("UpdateChip & overflow menu — major-update warning & confirm intercep
     fireEvent.click(screen.getByLabelText("More controls"));
     const menu = screen.getByRole("menu", { name: "More controls" });
     const row = within(menu)
-      .getByText("HexoKit v3.44.0 → v4.0.0 (major) ⬆")
+      .getByText("Grid v3.44.0 → v4.0.0 (major) ⬆")
       .closest("button")!;
     expect(row).toHaveClass("text-signal-yellow");
     expect(row).toHaveAttribute(
       "aria-label",
-      "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+      "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
     );
 
     fireEvent.click(row);
     expect(updateNow).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("heading", { name: "Major update: HexoKit v3.44.0 → v4.0.0" }),
+      screen.getByRole("heading", { name: "Major update: Grid v3.44.0 → v4.0.0" }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Cycle sessions & update to v4.0.0" }));
@@ -679,9 +679,9 @@ describe("UpdateChip & overflow menu — major-update warning & confirm intercep
 });
 
 describe("UpdateChip — clickable watch link while updating", () => {
-  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+  const WATCH = { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" };
 
-  it("stays disabled while POST is pending, then enables and navigates to rk-daemon/@5 on click once watch arrives", async () => {
+  it("stays disabled while POST is pending, then enables and navigates to grid-daemon/@5 on click once watch arrives", async () => {
     let resolveUpdate!: (v: { status: string; watch?: typeof WATCH }) => void;
     const updateNow = vi.fn(
       () =>
@@ -695,12 +695,12 @@ describe("UpdateChip — clickable watch link while updating", () => {
       updateNow,
     });
 
-    fireEvent.click(screen.getByLabelText("Update HexoKit: v3.44.0 → v3.45.0"));
+    fireEvent.click(screen.getByLabelText("Update Grid: v3.44.0 → v3.45.0"));
     expect(updateNow).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.getByLabelText("Updating HexoKit")).toBeDisabled());
+    await waitFor(() => expect(screen.getByLabelText("Updating Grid")).toBeDisabled());
 
     resolveUpdate({ status: "updating", watch: WATCH });
-    const watchChip = await screen.findByLabelText("Updating… — click to watch rk-jobs:update");
+    const watchChip = await screen.findByLabelText("Updating… — click to watch grid-jobs:update");
     expect(watchChip).not.toBeDisabled();
     expect(screen.getByText("updating…")).toBeInTheDocument();
 
@@ -717,7 +717,7 @@ describe("UpdateChip — clickable watch link while updating", () => {
       updateWatchTarget: WATCH,
     });
 
-    const watchChip = screen.getByLabelText("Updating… — click to watch rk-jobs:update");
+    const watchChip = screen.getByLabelText("Updating… — click to watch grid-jobs:update");
     expect(watchChip).not.toBeDisabled();
     expect(screen.getByText("updating…")).toBeInTheDocument();
 

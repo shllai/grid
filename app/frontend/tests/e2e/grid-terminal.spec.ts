@@ -1,27 +1,27 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startIsolatedHexomux, type IsolatedHexomux } from "./_hexomux";
+import { startIsolatedGmux, type IsolatedGmux } from "./_gmux";
 
 /**
  * End-to-end verification of the `<GridTerminal>` renderer, HMXP v1 client,
  * shared GPU glyph-atlas engine, and full interaction inventory wired directly
- * to a real isolated `hexomuxd` daemon via `/ws/grid/terminals`.
+ * to a real isolated `gmuxd` daemon via `/ws/grid/terminals`.
  *
  * Shared setup:
- * - `beforeAll` spawns an isolated `hexomuxd` instance under the rig's
- *   `$XDG_STATE_HOME/hexokit/mux/<muxId>` directory (`startIsolatedHexomux`) so
+ * - `beforeAll` spawns an isolated `gmuxd` instance under the rig's
+ *   `$XDG_STATE_HOME/hexokit/mux/<muxId>` directory (`startIsolatedGmux`) so
  *   every test talks to a real daemon over the rig's Go `/ws/grid/terminals`
  *   relay without touching live `xk serve` or user tmux servers.
- * - `afterAll` stops the isolated `hexomuxd` process and removes its temp dir.
+ * - `afterAll` stops the isolated `gmuxd` process and removes its temp dir.
  * - Tests navigate to the dev-only `/__grid-terminal` harness route with
  *   explicit `muxId` and terminal IDs (`t=...`), collecting any uncaught
  *   `pageerror` exceptions to guarantee zero runtime errors.
  */
 
-let mux: IsolatedHexomux;
+let mux: IsolatedGmux;
 const MUX_ID = `e2e-grid-${process.pid}`;
 
 test.beforeAll(async () => {
-  mux = await startIsolatedHexomux(MUX_ID);
+  mux = await startIsolatedGmux(MUX_ID);
 });
 
 test.afterAll(async () => {
@@ -43,7 +43,7 @@ async function gotoHarness(
   return errors;
 }
 
-test.describe("Grid Terminal Renderer (real hexomuxd)", () => {
+test.describe("Grid Terminal Renderer (real gmuxd)", () => {
   /**
    * Proves: Multiple mounted `<GridTerminal>` panes share at most one GPU
    * context while faithfully rendering truecolor ANSI, wide CJK, color emoji,
@@ -268,7 +268,7 @@ test.describe("Grid Terminal Renderer (real hexomuxd)", () => {
    * Proves: Full interaction stack (keyboard typing, IME composition, paged
    * scrollback + FindBar across history + `.txt` export, default software-GL
    * Canvas2D selection under `auto`, and explicit WebGL2 context loss ->
-   * Canvas2D fallback -> restore) operates end-to-end against `hexomuxd`.
+   * Canvas2D fallback -> restore) operates end-to-end against `gmuxd`.
    *
    * Steps:
    * 1. Create a fresh interactive terminal and open it in `/__grid-terminal`

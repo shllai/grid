@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/codeserver"
-	"hexokit/internal/config"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/shellq"
+	"grid/internal/apphome"
+	"grid/internal/codeserver"
+	"grid/internal/config"
+	"grid/internal/selfpath"
+	"grid/internal/shellq"
 )
 
 const (
@@ -27,7 +27,7 @@ const (
 	// exact-match =rk-daemon target and its kill-session fallback never touch
 	// it), because server-side terminals and hot-exit state live in that
 	// process (260811-a2bo, Constitution VI's spirit).
-	CodeServerSessionName = "rk-code-server"
+	CodeServerSessionName = "grid-code-server"
 	// CodeServerWindowName is the single window inside the code-server session.
 	CodeServerWindowName = "code-server"
 	// CodeServerInstallJobWindow is the rk-jobs window the missing-binary
@@ -70,13 +70,13 @@ var codeServerRunJob = func(ctx context.Context, window string, argv []string) (
 	return RunJob(ctx, window, argv)
 }
 
-// codeServerSelfPath resolves the rk path for the spawn argv's RK_BIN env
+// codeServerSelfPath resolves the rk path for the spawn argv's GRID_BIN env
 // element: the rk-owned launcher symlink when it is a live owned pointer,
 // the version-stable path otherwise (`rk agent setup` is optional, so an
 // absent, foreign, or dangling launcher must not be exported — every bridge
 // action would fail, or worse, exec the foreign file). The rk-code-server
 // session outlives the binary version that spawned it, and the code-bridge
-// extension execs $RK_BIN per editor action — the launcher (targeting the
+// extension execs $GRID_BIN per editor action — the launcher (targeting the
 // Cellar binary, deleted only in Homebrew's post-link cleanup) is the path
 // that stays live through a `brew upgrade` window, when the brew-prefix
 // stable symlink dangles. A package seam (mirroring codeServerUserHomeDir) so
@@ -107,7 +107,7 @@ const codeServerSeedSettings = `{
     "chat.disableAIFeatures": true,
     "workbench.startupEditor": "none",
     "workbench.activityBar.compact": true,
-    "rk.bridge.enabled": true
+    "grid.bridge.enabled": true
 }
 `
 
@@ -165,7 +165,7 @@ type EnsureOutcome int
 const (
 	// EnsureAlreadyRunning: the rk-code-server session exists — silent skip.
 	EnsureAlreadyRunning EnsureOutcome = iota
-	// EnsureNoPort: the resolved port is unresolvable (degenerate RK_PORT).
+	// EnsureNoPort: the resolved port is unresolvable (degenerate GRID_PORT).
 	EnsureNoPort
 	// EnsureExternallyManaged: the port already serves — a user-managed
 	// instance is respected, not shadowed.
@@ -200,9 +200,9 @@ func ensureCodeServerCore(cli bool) (EnsureOutcome, error) {
 	port := config.Load().ResolvedCodeServerPort()
 	if port == 0 {
 		if cli {
-			return EnsureNoPort, fmt.Errorf("no resolvable code-server port (RK_PORT+2 out of range and no valid RK_CODE_SERVER_PORT)")
+			return EnsureNoPort, fmt.Errorf("no resolvable code-server port (GRID_PORT+2 out of range and no valid GRID_CODE_SERVER_PORT)")
 		}
-		slog.Warn("code-server not started: no resolvable port (RK_PORT+2 out of range)")
+		slog.Warn("code-server not started: no resolvable port (GRID_PORT+2 out of range)")
 		return EnsureNoPort, nil
 	}
 	if portInUse(localhostAddr, port) {
@@ -229,14 +229,14 @@ func ensureCodeServerCore(cli bool) (EnsureOutcome, error) {
 		return EnsureInstallJobSpawned, nil
 	}
 
-	// RK_BIN hands the code-server environment the version-stable rk path (the
-	// bridge extension's $RK_BIN rung). Resolution failure drops the element —
+	// GRID_BIN hands the code-server environment the version-stable rk path (the
+	// bridge extension's $GRID_BIN rung). Resolution failure drops the element —
 	// the spawn proceeds without it, matching the home-dir posture.
 	envPrefix := []string{"env", "-u", "VSCODE_IPC_HOOK_CLI"}
 	if self, selfErr := codeServerSelfPath(); selfErr != nil {
-		slog.Warn("code-server spawn: could not resolve the rk binary path; spawning without RK_BIN", "err", selfErr)
+		slog.Warn("code-server spawn: could not resolve the rk binary path; spawning without GRID_BIN", "err", selfErr)
 	} else {
-		envPrefix = append(envPrefix, "RK_BIN="+self)
+		envPrefix = append(envPrefix, "GRID_BIN="+self)
 	}
 
 	args := []string{
@@ -248,7 +248,7 @@ func ensureCodeServerCore(cli bool) (EnsureOutcome, error) {
 	args = append(args,
 		binary, "--bind-addr", fmt.Sprintf("%s:%d", localhostAddr, port), "--auth", "none",
 		"--disable-telemetry", "--disable-update-check", "--disable-workspace-trust",
-		"--disable-getting-started-override", "--app-name", "HexoKit",
+		"--disable-getting-started-override", "--app-name", "Grid",
 	)
 	if homeErr == nil {
 		profileDir, err := codeServerProfileDir()
@@ -286,8 +286,8 @@ func ensureCodeServerCore(cli bool) (EnsureOutcome, error) {
 func spawnCodeServerInstallJob(ctx context.Context) error {
 	exe, err := codeServerInstallSelfPath()
 	if err != nil {
-		slog.Warn("code-server install job skipped: could not resolve the HexoKit binary path — run `xk code-server install` manually", "err", err)
-		return fmt.Errorf("code-server binary not found and the HexoKit path is unresolvable — run `xk code-server install`: %w", err)
+		slog.Warn("code-server install job skipped: could not resolve the Grid binary path — run `grid code-server install` manually", "err", err)
+		return fmt.Errorf("code-server binary not found and the Grid path is unresolvable — run `grid code-server install`: %w", err)
 	}
 	// tmux joins the trailing argv words with spaces into its own sh -c, so the
 	// chain is one argv element and the exe path is single-quoted (the
@@ -312,7 +312,7 @@ func spawnCodeServerInstallJob(ctx context.Context) error {
 // (Start/StartWithBinary both funnel through startSession):
 //
 //  1. the rk-code-server session already exists ⇒ skip silently;
-//  2. no resolvable port (degenerate RK_PORT whose +2 is out of range) ⇒
+//  2. no resolvable port (degenerate GRID_PORT whose +2 is out of range) ⇒
 //     warn and skip;
 //  3. the resolved port already accepts connections ⇒ skip with a note (an
 //     externally managed instance is respected — the mirror of dev.sh's
@@ -326,7 +326,7 @@ func spawnCodeServerInstallJob(ctx context.Context) error {
 // `env -u` (inside a VS Code integrated terminal that var flips code-server
 // into `code`-CLI mode — "open in existing instance" → exits with "Please
 // specify at least one file or folder"; the dev.sh lesson). The same env
-// prefix sets RK_BIN to the long-lived rk path (the rk-owned launcher symlink
+// prefix sets GRID_BIN to the long-lived rk path (the rk-owned launcher symlink
 // when it is a live owned pointer, else the brew-prefix stable symlink on a
 // Homebrew install — never the bare Cellar path, which `brew upgrade` deletes
 // while this session keeps running) so the bridge extension can run rk
@@ -483,7 +483,7 @@ var codeServerPortUpTimeout = 15 * time.Second
 // RestartCodeServer is the lens empty state's "Restart code-server" action
 // (POST /api/code-server/restart): kill the session (a hung or stale instance —
 // e.g. one spawned from a binary path a `brew upgrade` has since removed), then
-// re-run the full ensure ladder, so the binary and RK_BIN are re-resolved from
+// re-run the full ensure ladder, so the binary and GRID_BIN are re-resolved from
 // scratch. A missing binary spawns the install-then-start job (the daemon
 // posture) and reports EnsureInstallJobSpawned. On EnsureStarted it blocks —
 // bounded by codeServerPortUpTimeout — until the port serves, so a spawn that

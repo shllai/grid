@@ -5,7 +5,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 export type RestartStub = { posts: number };
 
 /**
- * Fully-mocked Host page for the Restart HexoKit… flow: the state socket
+ * Fully-mocked Host page for the Restart Grid… flow: the state socket
  * reports a released (non-dev) daemon version so the menu row is offered, and
  * `POST /api/restart` is answered by a stub — the rig must never restart a
  * real daemon. `daemonVersion` "dev" exercises the hidden-row case.
@@ -25,7 +25,7 @@ export async function mockRestartBackend(page: Page, daemonVersion = "9.9.9"): P
       contentType: "application/json",
       body: JSON.stringify({
         status: "restarting",
-        watch: { server: "rk-daemon", session: "rk-jobs", window: "restart", window_id: "@7" },
+        watch: { server: "grid-daemon", session: "grid-jobs", window: "restart", window_id: "@7" },
       }),
     });
   });

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func withGig(t *testing.T, g testutil.GigStub) (calls func() []testutil.GigCall) {
@@ -849,7 +849,7 @@ func TestPrepareChatSwitch(t *testing.T) {
 
 func TestGigContextSubcommands(t *testing.T) {
 	calls := withGig(t, testutil.GigStub{
-		HookLs: `{"schema":1,"result":[{"name":"hexokit","argv":["xk","gig-context"],"path":"/cfg/gig/context.d/hexokit.yaml"}]}`,
+		HookLs: `{"schema":1,"result":[{"name":"grid","argv":["grid","gig-context"],"path":"/cfg/gig/context.d/grid.yaml"}]}`,
 	})
 	hooks, err := GigHooks(context.Background())
 	if err != nil {
@@ -867,8 +867,8 @@ func TestGigContextSubcommands(t *testing.T) {
 	cs := calls()
 	want := [][]string{
 		{"context", "ls", "--json"},
-		{"context", "add", "hexokit", "--", "xk", "gig-context"},
-		{"context", "rm", "hexokit"},
+		{"context", "add", "grid", "--", "grid", "gig-context"},
+		{"context", "rm", "grid"},
 	}
 	if len(cs) != len(want) {
 		t.Fatalf("calls = %+v, want %d", cs, len(want))

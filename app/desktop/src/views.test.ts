@@ -474,7 +474,7 @@ test("loadGracePlan bridges booting local daemons, warm reloads, and remote rest
   // Cold launch with genuinely stopped local daemon: immediate recover.
   assert.deepEqual(loadGracePlan(localBase), { graceMs: 0, promoteOnDaemonRunning: false });
 
-  // Cold launch with booting local daemon (rk-daemon session already live): 12 s grace.
+  // Cold launch with booting local daemon (grid-daemon session already live): 12 s grace.
   assert.deepEqual(
     loadGracePlan({ ...localBase, localDaemonRunning: true }),
     { graceMs: LOCAL_BOOTING_GRACE_MS, promoteOnDaemonRunning: false },

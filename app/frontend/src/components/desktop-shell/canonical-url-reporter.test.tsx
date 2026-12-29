@@ -7,7 +7,7 @@ import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-sig
 
 function bridgeWithCanonicalUrl(): ReturnType<typeof vi.fn> {
   const set = vi.fn().mockResolvedValue({ ok: true });
-  window.runkitShell = { version: "1.2.3", platform: "darwin", canonicalUrl: { set } };
+  window.gridShell = { version: "1.2.3", platform: "darwin", canonicalUrl: { set } };
   return set;
 }
 
@@ -41,7 +41,7 @@ function renderReporter(tailscale: TailscaleSignal | null, healthCanonicalUrl: s
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("ShellCanonicalUrlReporter", () => {
@@ -167,7 +167,7 @@ describe("ShellCanonicalUrlReporter", () => {
 
   it("reports resolved displayName via hostIdentity.set, skips empty, and dedupes identical values", async () => {
     const setIdentity = vi.fn().mockResolvedValue({ ok: true });
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       hostIdentity: { set: setIdentity },

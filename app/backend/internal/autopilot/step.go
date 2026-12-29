@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // Step runs one idempotent pass over the workspace's attempts in state.yaml.

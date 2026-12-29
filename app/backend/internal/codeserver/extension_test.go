@@ -15,11 +15,11 @@ import (
 // layout).
 func writeBridgeFixture(t *testing.T, extensionsDir, version string) {
 	t.Helper()
-	pkgDir := filepath.Join(extensionsDir, "run-kit.rk-code-bridge-"+version)
+	pkgDir := filepath.Join(extensionsDir, "shll.grid-code-bridge-"+version)
 	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := fmt.Sprintf(`{"name":"rk-code-bridge","publisher":"run-kit","version":%q}`, version)
+	manifest := fmt.Sprintf(`{"name":"grid-code-bridge","publisher":"shll","version":%q}`, version)
 	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestInstalledBridgeVersionPicksNumericMax(t *testing.T) {
 
 func TestInstalledBridgeVersionMalformedManifest(t *testing.T) {
 	dir := t.TempDir()
-	pkgDir := filepath.Join(dir, "run-kit.rk-code-bridge-1.2.3")
+	pkgDir := filepath.Join(dir, "shll.grid-code-bridge-1.2.3")
 	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -127,8 +127,8 @@ func TestInstallBridgeExtensionInstallsWhenAbsent(t *testing.T) {
 		}
 	}
 	vsixPath := argv[1]
-	if !strings.HasPrefix(filepath.Base(vsixPath), "rk-code-bridge-") || !strings.HasSuffix(vsixPath, ".vsix") {
-		t.Errorf("staged VSIX path = %q, want an rk-code-bridge-*.vsix name", vsixPath)
+	if !strings.HasPrefix(filepath.Base(vsixPath), "grid-code-bridge-") || !strings.HasSuffix(vsixPath, ".vsix") {
+		t.Errorf("staged VSIX path = %q, want an grid-code-bridge-*.vsix name", vsixPath)
 	}
 	// The staged VSIX and its private temp dir are removed after the install.
 	if _, err := os.Stat(vsixPath); !os.IsNotExist(err) {

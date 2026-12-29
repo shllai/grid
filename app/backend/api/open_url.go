@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/present"
-	"hexokit/internal/push"
-	"hexokit/internal/textclip"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/present"
+	"grid/internal/push"
+	"grid/internal/textclip"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 const (

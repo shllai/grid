@@ -48,7 +48,7 @@ jobs:
       - name: Cache pinned tmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/tmux
+          path: ~/.cache/grid/tmux
           key: pinned-tmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/tmux/pinned-version.env') }}
 
       - name: Install pinned tmux
@@ -58,18 +58,19 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
 
-      - name: Cache pinned hexomux
+      - name: Cache pinned gmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/hexomux
-          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+          path: ~/.cache/grid/gmux
+          key: pinned-gmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/gmux/pinned-version.env') }}
 
-      - name: Install pinned hexomux
+      - name: Install pinned gmux
         timeout-minutes: 5
         run: |
-          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          bin_dir="$(scripts/ensure-pinned-gmux.sh)"
           echo "$bin_dir" >> "$GITHUB_PATH"
-          "$bin_dir/hexomuxd" --version
+          "$bin_dir/gmux" --version
+          "$bin_dir/gmuxd" --version
 
       # The whole backend suite runs once, under the race detector — there is no
       # separate plain run.
@@ -110,7 +111,7 @@ jobs:
       - name: Run tmux compatibility tests under -race
         timeout-minutes: 6
         env:
-          RK_TEST_STOCK_TMUX: "1"
+          GRID_TEST_STOCK_TMUX: "1"
         run: |
           cp configs/tmux/default.conf app/backend/build/tmux.conf
           cd app/backend
@@ -152,7 +153,7 @@ jobs:
       - name: Cache pinned tmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/tmux
+          path: ~/.cache/grid/tmux
           key: pinned-tmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/tmux/pinned-version.env') }}
 
       - name: Install pinned tmux
@@ -162,18 +163,18 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
 
-      - name: Cache pinned hexomux
+      - name: Cache pinned gmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/hexomux
-          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+          path: ~/.cache/grid/gmux
+          key: pinned-gmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/gmux/pinned-version.env') }}
 
-      - name: Install pinned hexomux
+      - name: Install pinned gmux
         timeout-minutes: 5
         run: |
-          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          bin_dir="$(scripts/ensure-pinned-gmux.sh)"
           echo "$bin_dir" >> "$GITHUB_PATH"
-          "$bin_dir/hexomuxd" --version
+          "$bin_dir/gmuxd" --version
 
       # golangci-lint at the version pinned in scripts/lint.sh; config lives in
       # app/backend/.golangci.yml.
@@ -185,6 +186,9 @@ jobs:
 
       - name: Test pinned tmux script
         run: just test-pinned-tmux
+
+      - name: Test pinned gmux script
+        run: just test-pinned-gmux
 
       - name: Test release reminders
         run: just test-release
@@ -295,13 +299,13 @@ jobs:
       # the Go backend (built directly — no air needed) and Vite serve the app.
       # Each shard is its own runner with its own /tmp/tmux-* socket dir, so
       # every shard derives the same per-worktree e2e identity
-      # (rk-test-e2e-<token>-*, scripts/e2e-env.sh) in an isolated VM. Inside a
-      # shard, RK_E2E_WORKERS (below) has the harness start that many complete
+      # (grid-test-e2e-<token>-*, scripts/e2e-env.sh) in an isolated VM. Inside a
+      # shard, GRID_E2E_WORKERS (below) has the harness start that many complete
       # rigs — one tmux sub-family + backend + Vite per Playwright worker — so a
       # shard runs two spec files at once without the SSE cross-talk a shared
       # rig would cause.
       - name: Runner shape
-        # RK_E2E_WORKERS below is sized to the runner's vCPU count (4 on the
+        # GRID_E2E_WORKERS below is sized to the runner's vCPU count (4 on the
         # public-repo ubuntu-24.04); this keeps the real shape visible in the
         # log so a runner change is noticed rather than felt as flakes.
         run: |
@@ -311,7 +315,7 @@ jobs:
       - name: Cache pinned tmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/tmux
+          path: ~/.cache/grid/tmux
           key: pinned-tmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/tmux/pinned-version.env') }}
 
       - name: Install pinned tmux
@@ -321,18 +325,18 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
 
-      - name: Cache pinned hexomux
+      - name: Cache pinned gmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/hexomux
-          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+          path: ~/.cache/grid/gmux
+          key: pinned-gmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/gmux/pinned-version.env') }}
 
-      - name: Install pinned hexomux
+      - name: Install pinned gmux
         timeout-minutes: 5
         run: |
-          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          bin_dir="$(scripts/ensure-pinned-gmux.sh)"
           echo "$bin_dir" >> "$GITHUB_PATH"
-          "$bin_dir/hexomuxd" --version
+          "$bin_dir/gmuxd" --version
 
       # Cache the Playwright chromium download. `playwright install chromium`
       # skips the download when the browser is already present; ubuntu-24.04
@@ -360,7 +364,7 @@ jobs:
         # gates already feel runner contention; more workers than that on a
         # 4-vCPU runner would trade wall-clock for flakes.
         env:
-          RK_E2E_WORKERS: 2
+          GRID_E2E_WORKERS: 2
         run: just test-e2e --shard=${{ matrix.shard }}/10
 
       - name: Upload Playwright report on failure
@@ -417,7 +421,7 @@ jobs:
       - name: Cache pinned tmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/tmux
+          path: ~/.cache/grid/tmux
           key: pinned-tmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/tmux/pinned-version.env') }}
 
       - name: Install pinned tmux
@@ -427,18 +431,18 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/tmux" -V
 
-      - name: Cache pinned hexomux
+      - name: Cache pinned gmux
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/hexokit/hexomux
-          key: pinned-hexomux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/hexomux/pinned-version.env') }}
+          path: ~/.cache/grid/gmux
+          key: pinned-gmux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/gmux/pinned-version.env') }}
 
-      - name: Install pinned hexomux
+      - name: Install pinned gmux
         timeout-minutes: 5
         run: |
-          bin_dir="$(scripts/ensure-pinned-hexomux.sh)"
+          bin_dir="$(scripts/ensure-pinned-gmux.sh)"
           echo "$bin_dir" >> "$GITHUB_PATH"
-          "$bin_dir/hexomuxd" --version
+          "$bin_dir/gmuxd" --version
 
       - name: Set up desktop e2e (frontend + desktop deps, .env.local)
         run: |

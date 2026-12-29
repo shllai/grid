@@ -1,6 +1,6 @@
 /**
- * Restart HexoKit… menu row e2e: the top-bar overflow menu offers a
- * `Restart HexoKit…` row in its App section, which asks for confirmation before
+ * Restart Grid… menu row e2e: the top-bar overflow menu offers a
+ * `Restart Grid…` row in its App section, which asks for confirmation before
  * the daemon restart request is sent.
  *
  * Shared setup: `beforeEach` runs on the Host page with a fully mocked backend
@@ -18,26 +18,26 @@ let stub: RestartStub;
 test.beforeEach(async ({ page }) => {
   stub = await mockRestartBackend(page);
   await page.goto("/");
-  await expect(page.getByLabel("HexoKit home")).toBeVisible();
+  await expect(page.getByLabel("Grid home")).toBeVisible();
 });
 
 /**
- * Proves: choosing `Restart HexoKit…` only opens a confirm dialog; confirming
+ * Proves: choosing `Restart Grid…` only opens a confirm dialog; confirming
  * sends exactly one restart request and offers a watch toast for the restart
  * job.
  *
  * Steps:
- * 1. Open the `More controls` menu and click `Restart HexoKit…`.
- * 2. Assert the `Restart HexoKit?` dialog is up and no request has been sent.
+ * 1. Open the `More controls` menu and click `Restart Grid…`.
+ * 2. Assert the `Restart Grid?` dialog is up and no request has been sent.
  * 3. Click `Restart`; assert the dialog closes and one `POST /api/restart` was
  *    made.
  * 4. Assert the `rk-jobs:restart is running` watch toast appears.
  */
-test("confirming Restart HexoKit… sends one restart request", async ({ page }) => {
+test("confirming Restart Grid… sends one restart request", async ({ page }) => {
   await page.getByRole("button", { name: "More controls" }).click();
-  await page.getByRole("menuitem", { name: /Restart HexoKit…/ }).click();
+  await page.getByRole("menuitem", { name: /Restart Grid…/ }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Restart HexoKit?" });
+  const dialog = page.getByRole("dialog", { name: "Restart Grid?" });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("fresh environment from your login shell");
   expect(stub.posts).toBe(0);
@@ -53,15 +53,15 @@ test("confirming Restart HexoKit… sends one restart request", async ({ page })
  * accident.
  *
  * Steps:
- * 1. Open the `More controls` menu and click `Restart HexoKit…`.
+ * 1. Open the `More controls` menu and click `Restart Grid…`.
  * 2. Click `Cancel`; assert the dialog closes.
  * 3. Assert no `POST /api/restart` was made.
  */
-test("cancelling the Restart HexoKit… confirm sends nothing", async ({ page }) => {
+test("cancelling the Restart Grid… confirm sends nothing", async ({ page }) => {
   await page.getByRole("button", { name: "More controls" }).click();
-  await page.getByRole("menuitem", { name: /Restart HexoKit…/ }).click();
+  await page.getByRole("menuitem", { name: /Restart Grid…/ }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Restart HexoKit?" });
+  const dialog = page.getByRole("dialog", { name: "Restart Grid?" });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   // The row's click has long settled by the time the dialog is gone; one

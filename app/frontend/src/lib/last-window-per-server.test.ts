@@ -27,13 +27,13 @@ describe("readLastWindow / writeLastWindow", () => {
   });
 
   it("composes the per-server key from the named prefix", () => {
-    expect(LAST_WINDOW_KEY_PREFIX).toBe("hexokit-last-window:");
-    expect(lastWindowStorageKey("work")).toBe("hexokit-last-window:work");
+    expect(LAST_WINDOW_KEY_PREFIX).toBe("grid-last-window:");
+    expect(lastWindowStorageKey("work")).toBe("grid-last-window:work");
   });
 
   it("round-trips a written window id per server", () => {
     writeLastWindow("work", "@3");
-    expect(localStorage.getItem("hexokit-last-window:work")).toBe("@3");
+    expect(localStorage.getItem("grid-last-window:work")).toBe("@3");
     expect(readLastWindow("work")).toBe("@3");
     expect(readLastWindow("home")).toBeNull();
   });
@@ -183,7 +183,7 @@ describe("readRecentServers / recordRecentServer", () => {
   });
 
   it("records most recent servers deduplicated and capped at 20", () => {
-    expect(RECENT_SERVERS_KEY).toBe("hexokit-recent-servers");
+    expect(RECENT_SERVERS_KEY).toBe("grid-recent-servers");
     for (let i = 1; i <= 22; i++) {
       recordRecentServer(`ws-${i}`);
     }
@@ -209,7 +209,7 @@ describe("resolveFallbackWorkspace", () => {
     { name: "alpha", sessionCount: 1, defaultWindowId: "@0" },
     { name: "beta", sessionCount: 1, defaultWindowId: "@1" },
     { name: "gamma", sessionCount: 1, defaultWindowId: "@2" },
-    { name: "rk-daemon", sessionCount: 2, defaultWindowId: "@9" },
+    { name: "grid-daemon", sessionCount: 2, defaultWindowId: "@9" },
   ];
 
   it("prefers the most recently visited surviving non-infra workspace", () => {
@@ -217,7 +217,7 @@ describe("resolveFallbackWorkspace", () => {
       resolveFallbackWorkspace({
         killedServer: "beta",
         servers,
-        recentServers: ["beta", "rk-daemon", "gamma", "alpha"],
+        recentServers: ["beta", "grid-daemon", "gamma", "alpha"],
       })?.name,
     ).toBe("gamma");
   });
@@ -242,16 +242,16 @@ describe("resolveFallbackWorkspace", () => {
     ).toBe("beta");
   });
 
-  it("excludes rk-daemon and rk-test-* infra servers and returns null when none remain", () => {
+  it("excludes rk-daemon and grid-test-* infra servers and returns null when none remain", () => {
     expect(
       resolveFallbackWorkspace({
         killedServer: "alpha",
         servers: [
           { name: "alpha", sessionCount: 1 },
-          { name: "rk-daemon", sessionCount: 2 },
-          { name: "rk-test-e2e-1", sessionCount: 1 },
+          { name: "grid-daemon", sessionCount: 2 },
+          { name: "grid-test-e2e-1", sessionCount: 1 },
         ],
-        recentServers: ["rk-daemon", "rk-test-e2e-1"],
+        recentServers: ["grid-daemon", "grid-test-e2e-1"],
       }),
     ).toBeNull();
   });

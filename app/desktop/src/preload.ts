@@ -1,6 +1,6 @@
 /**
  * Sandboxed preload — the only bridge between renderer pages and the main
- * process. Exposes `window.runkitShell`:
+ * process. Exposes `window.gridShell`:
  *
  *   - `version` / `platform`: readable by EVERY page (including pages loaded
  *     from registered rk servers) — this is the SPA's shell-detection seam
@@ -87,11 +87,10 @@
  */
 import { contextBridge, ipcRenderer } from "electron";
 
-const VERSION_ARG_PREFIX = "--runkit-shell-version=";
-const CHANNEL_ARG_PREFIX = "--runkit-shell-channel=";
-const PRODUCT_ARG_PREFIX = "--runkit-shell-product=";
-const CLI_ARG_PREFIX = "--runkit-shell-cli=";
-const PORT_ARG_PREFIX = "--runkit-shell-port=";
+const VERSION_ARG_PREFIX = "--grid-shell-version=";
+const PRODUCT_ARG_PREFIX = "--grid-shell-product=";
+const CLI_ARG_PREFIX = "--grid-shell-cli=";
+const PORT_ARG_PREFIX = "--grid-shell-port=";
 
 function shellArg(prefix: string, fallback: string): string {
   const arg = process.argv.find((a) => a.startsWith(prefix));
@@ -99,8 +98,8 @@ function shellArg(prefix: string, fallback: string): string {
 }
 
 function shellDefaultPort(): number {
-  const parsed = Number(shellArg(PORT_ARG_PREFIX, "6123"));
-  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 6123;
+  const parsed = Number(shellArg(PORT_ARG_PREFIX, "6133"));
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 6133;
 }
 
 // Buffer the latest main-initiated `hosts:navigate` payload if it arrives
@@ -119,12 +118,11 @@ ipcRenderer.on("hosts:navigate", (_event: unknown, payload: unknown): void => {
   for (const listener of navigateListeners) listener(payload);
 });
 
-contextBridge.exposeInMainWorld("runkitShell", {
+contextBridge.exposeInMainWorld("gridShell", {
   version: shellArg(VERSION_ARG_PREFIX, "0.0.0"),
   platform: process.platform,
-  channel: shellArg(CHANNEL_ARG_PREFIX, "stable"),
-  productName: shellArg(PRODUCT_ARG_PREFIX, "HexoKit"),
-  cliName: shellArg(CLI_ARG_PREFIX, "xk"),
+  productName: shellArg(PRODUCT_ARG_PREFIX, "Grid"),
+  cliName: shellArg(CLI_ARG_PREFIX, "grid"),
   defaultPort: shellDefaultPort(),
   servers: {
     list: (): Promise<unknown> => ipcRenderer.invoke("servers:list"),

@@ -17,7 +17,7 @@ import (
 // an UNMIGRATED install (only ~/.config/run-kit/ exists) whose conf was
 // rewritten with the new embed — a dev/e2e rig's EnsureConfig, a manual
 // `rk mux init-conf --force` — still sources its legacy tmux.d drop-ins, and
-// once ~/.config/hexokit exists, ONLY the hexokit dir is sourced (no
+// once ~/.config/grid exists, ONLY the hexokit dir is sourced (no
 // double-source post-migration).
 //
 // Each scenario runs a throwaway tmux server on a private -S socket under
@@ -45,7 +45,7 @@ func TestManagedConfDualSourcesDropInDir(t *testing.T) {
 		}
 	}
 	legacyDropIns := filepath.Join(home, ".config", "run-kit", "tmux.d")
-	newDropIns := filepath.Join(home, ".config", "hexokit", "tmux.d")
+	newDropIns := filepath.Join(home, ".config", "grid", "tmux.d")
 
 	run := func(sock string, args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -95,18 +95,11 @@ func TestManagedConfDualSourcesDropInDir(t *testing.T) {
 		return marker, legacyErr == nil, newErr == nil
 	}
 
-	// Legacy-only home: the legacy drop-in must be sourced even though the
-	// conf is the new embed.
+	// Foreign run-kit drop-ins must NOT be sourced; only ~/.config/grid/tmux.d/ is sourced.
 	writeDropIn(legacyDropIns, "legacy", "set -g @rk_dropin_legacy 1\n")
-	marker, legacySet, newSet := startServer("legacy")
-	if marker != "legacy" || !legacySet || newSet {
-		t.Errorf("legacy-only home: marker=%q legacySet=%v newSet=%v — want the legacy tmux.d sourced", marker, legacySet, newSet)
-	}
-
-	// Both homes exist (post-migration): only the hexokit dir is sourced.
-	writeDropIn(newDropIns, "hexokit", "set -g @rk_dropin_new 1\n")
-	marker, legacySet, newSet = startServer("migrated")
-	if marker != "hexokit" || legacySet || !newSet {
-		t.Errorf("both homes: marker=%q legacySet=%v newSet=%v — want only the hexokit tmux.d sourced", marker, legacySet, newSet)
+	writeDropIn(newDropIns, "grid", "set -g @rk_dropin_new 1\n")
+	marker, legacySet, newSet := startServer("grid-only")
+	if marker != "grid" || legacySet || !newSet {
+		t.Errorf("grid drop-ins: marker=%q legacySet=%v newSet=%v — want only ~/.config/grid/tmux.d sourced", marker, legacySet, newSet)
 	}
 }

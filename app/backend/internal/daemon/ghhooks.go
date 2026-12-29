@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/ghhooks"
-	"hexokit/internal/portpolicy"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/settings"
+	"grid/internal/ghhooks"
+	"grid/internal/portpolicy"
+	"grid/internal/selfpath"
+	"grid/internal/settings"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	// the rk-daemon socket (the rk-openai-mcp precedent): it outlives `rk
 	// serve` exits, so the forwarders and their repository hooks survive a
 	// daemon restart.
-	GHHooksSessionName = "rk-gh-hooks"
+	GHHooksSessionName = "grid-gh-hooks"
 	// GHHooksReceiverWindow runs `rk operator hooks serve`.
 	GHHooksReceiverWindow = "receiver"
 	// ghHooksForwarderPrefix starts every forwarder window's name; the rest is

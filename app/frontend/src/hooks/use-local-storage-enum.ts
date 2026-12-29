@@ -30,7 +30,7 @@ function readPersisted<T extends string>(
 /**
  * Persisted string-enum backed by `localStorage[storageKey]`, and synced
  * across desktop hosts via `viewer.sessionsScope` when `storageKey` is
- * `hexokit-panel-sessions-scope`. Values outside `allowedValues` (including
+ * `grid-panel-sessions-scope`. Values outside `allowedValues` (including
  * unset) resolve to `defaultValue`. Multiple components subscribing to the same
  * key stay in sync within a single tab via an in-module pub/sub; cross-tab sync
  * rides the native `storage` event for free. Mirrors `useLocalStorageBoolean`.

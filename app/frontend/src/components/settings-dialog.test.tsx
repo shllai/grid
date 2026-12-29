@@ -316,15 +316,15 @@ function renderDialogLiveName(tab?: "general" | "appearance" | "agents" | "hosts
 }
 
 beforeEach(() => {
-  delete window.runkitShell;
+  delete window.gridShell;
   resetOverlayPresence();
   localStorage.clear();
   // Belt-and-braces: the theme context's storage keys must never leak between
   // tests (a stored named-theme preference changes what the real provider
   // resolves before the API preference lands).
-  localStorage.removeItem("hexokit-theme");
-  localStorage.removeItem("hexokit-theme-dark");
-  localStorage.removeItem("hexokit-theme-light");
+  localStorage.removeItem("grid-theme");
+  localStorage.removeItem("grid-theme-dark");
+  localStorage.removeItem("grid-theme-light");
   mockMatchMedia();
   vi.mocked(getSettingsEntries).mockReset();
   vi.mocked(getSettingsEntries).mockResolvedValue([]);
@@ -342,7 +342,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("SettingsDialog", () => {
@@ -372,7 +372,7 @@ describe("SettingsDialog", () => {
     expect(autoName).toHaveAttribute("data-setting-scope", "host");
     const easterEggsRow = within(behaviour).getByRole("switch", { name: "Easter eggs" }).closest("[data-setting-scope]")!;
     expect(easterEggsRow).toHaveAttribute("data-setting-scope", "local");
-    expect(within(behaviour).getByText("hexokit-easter-eggs")).toBeInTheDocument();
+    expect(within(behaviour).getByText("grid-easter-eggs")).toBeInTheDocument();
     expect(within(behaviour).getAllByRole("img", { name: "Stored on mac-mini (this host)" }).length).toBeGreaterThanOrEqual(2);
     expect(within(behaviour).getByText("auto_name")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Notifications" })).getByText("Web Push to this browser for mac-mini")).toBeInTheDocument();
@@ -411,7 +411,7 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("region", { name: "Theme" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Theme mode" })).toBeInTheDocument();
-    expect(screen.getByText("hexokit-theme · hexokit-theme-dark · hexokit-theme-light").closest("[data-setting-scope]"))
+    expect(screen.getByText("grid-theme · grid-theme-dark · grid-theme-light").closest("[data-setting-scope]"))
       .toHaveAttribute("data-setting-scope", "local");
     // The theme picker is the shared searchable core rendered inline — the
     // per-mode <select>s are gone. At rest a trigger shows the ACTIVE theme;
@@ -424,14 +424,14 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("tabpanel").querySelector('[data-setting-scope="host"]')).toBeNull();
     expect(screen.getByRole("button", { name: "Increase terminal font" })).toBeInTheDocument();
     const zoom = screen.getByRole("region", { name: "Zoom" });
-    expect(within(zoom).getByText("hexokit-terminal-font-size")).toBeInTheDocument();
+    expect(within(zoom).getByText("grid-terminal-font-size")).toBeInTheDocument();
     expect(within(zoom).getByText("Terminal text")).toBeInTheDocument();
     expect(within(zoom).getByText("Your browser controls this")).toBeInTheDocument();
     expect(within(zoom).queryByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
     const terminal = screen.getByRole("region", { name: "Terminal" });
     expect(within(zoom).getAllByRole("img", { name: "Stored in this browser, for mac-mini" })).toHaveLength(1);
     expect(within(terminal).getAllByRole("img", { name: "Stored in this browser, for mac-mini" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /HexoKit Desktop/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Grid Desktop/ })).not.toBeInTheDocument();
 
     const badgeGroup = screen.getByRole("group", { name: "Status badge style" });
     expect(within(badgeGroup).getByRole("button", { name: "Hexagon" })).toHaveAttribute("aria-pressed", "true");
@@ -439,16 +439,16 @@ describe("SettingsDialog", () => {
     expect(within(badgeGroup).getByRole("button", { name: "3×3 matrix" })).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(within(badgeGroup).getByRole("button", { name: "4×4 matrix" }));
     expect(within(badgeGroup).getByRole("button", { name: "4×4 matrix" })).toHaveAttribute("aria-pressed", "true");
-    expect(localStorage.getItem("hexokit-status-badge-style")).toBe("matrix4");
+    expect(localStorage.getItem("grid-status-badge-style")).toBe("matrix4");
     fireEvent.click(within(badgeGroup).getByRole("button", { name: "3×3 matrix" }));
     expect(within(badgeGroup).getByRole("button", { name: "3×3 matrix" })).toHaveAttribute("aria-pressed", "true");
-    expect(localStorage.getItem("hexokit-status-badge-style")).toBe("matrix3");
-    localStorage.removeItem("hexokit-status-badge-style");
+    expect(localStorage.getItem("grid-status-badge-style")).toBe("matrix3");
+    localStorage.removeItem("grid-status-badge-style");
   });
 
   it("marks the terminal font as app storage after the shell reports viewer support", async () => {
     Object.assign(window, {
-      runkitShell: {
+      gridShell: {
         version: "test", platform: "linux",
         prefs: {
           get: async () => ({ ok: true, prefs: { viewer: {}, strip: { effect: "glow", motion: "slide" } } }),
@@ -462,7 +462,7 @@ describe("SettingsDialog", () => {
     const terminal = within(screen.getByRole("region", { name: "Terminal" }));
     const key = await zoom.findByText("viewer.terminalFontSize");
     expect(key.closest("[data-setting-scope]")).toHaveAttribute("data-setting-scope", "app");
-    expect(terminal.getByText("hexokit-quake-terminal-opacity").closest("[data-setting-scope]"))
+    expect(terminal.getByText("grid-quake-terminal-opacity").closest("[data-setting-scope]"))
       .toHaveAttribute("data-setting-scope", "local");
   });
 
@@ -477,14 +477,14 @@ describe("SettingsDialog", () => {
     expect(slider).toHaveAttribute("max", "1");
 
     fireEvent.change(slider, { target: { value: "0.8" } });
-    expect(localStorage.getItem("hexokit-quake-terminal-opacity")).toBe("0.8");
+    expect(localStorage.getItem("grid-quake-terminal-opacity")).toBe("0.8");
     // Per-viewer resident: nothing rides the registry seam.
     expect(postSettings).not.toHaveBeenCalled();
   });
 
   it("marks notifications, opacity, easter eggs, theme, and status badge as app-wide after the dedicated subscription registers", async () => {
     let receive: (payload: unknown) => void = () => {};
-    window.runkitShell = {
+    window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {
@@ -571,8 +571,8 @@ describe("SettingsDialog", () => {
       openAppearance();
       const list = screen.getByRole("listbox", { name: "Themes" });
       fireEvent.click(within(list).getByText("Dracula"));
-      expect(localStorage.getItem("hexokit-theme")).toBe("dracula");
-      expect(localStorage.getItem("hexokit-theme-dark")).toBe("dracula");
+      expect(localStorage.getItem("grid-theme")).toBe("dracula");
+      expect(localStorage.getItem("grid-theme-dark")).toBe("dracula");
       // The dialog stays open; the commit closes the popover and the trigger
       // now names the committed theme.
       expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
@@ -611,7 +611,7 @@ describe("SettingsDialog", () => {
       const input = openAppearance();
       fireEvent.change(input, { target: { value: "drac" } });
       fireEvent.keyDown(input, { key: "Enter" });
-      expect(localStorage.getItem("hexokit-theme")).toBe("dracula");
+      expect(localStorage.getItem("grid-theme")).toBe("dracula");
     });
   });
 
@@ -817,12 +817,12 @@ describe("SettingsDialog", () => {
 
       fireEvent.click(toggle);
       expect(toggle).toHaveAttribute("aria-checked", "false");
-      expect(localStorage.getItem("hexokit-easter-eggs")).toBe("false");
+      expect(localStorage.getItem("grid-easter-eggs")).toBe("false");
       expect(postSettings).not.toHaveBeenCalled();
     });
 
-    it("reads hexokit-easter-eggs: false from localStorage on mount", () => {
-      localStorage.setItem("hexokit-easter-eggs", "false");
+    it("reads grid-easter-eggs: false from localStorage on mount", () => {
+      localStorage.setItem("grid-easter-eggs", "false");
       renderDialog();
       expect(screen.getByRole("switch", { name: "Easter eggs" })).toHaveAttribute(
         "aria-checked",
@@ -858,7 +858,7 @@ describe("SettingsDialog", () => {
   });
 
   it("shows the registry telemetry preference and persists the toggle", async () => {
-    const description = "Off turns telemetry off for HexoKit only: it sends nothing, and the other tools stay on. To turn telemetry off for every shll tool, run shll telemetry disable or set DO_NOT_TRACK=1.";
+    const description = "Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on. To turn telemetry off for every shll tool, run shll telemetry disable or set DO_NOT_TRACK=1.";
     vi.mocked(getSettingsEntries).mockResolvedValue([
       { ...registryEntry("telemetry.enabled", "bool", true), description },
     ]);
@@ -927,7 +927,7 @@ describe("SettingsDialog", () => {
 
     it("steps the app zoom from the row when the shell carries view.change", async () => {
       const change = vi.fn(async (_step: string) => ({ ok: true }));
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: zoomPrefs(0.5),
@@ -945,7 +945,7 @@ describe("SettingsDialog", () => {
     });
 
     it("points an older shell at the View menu with no buttons", async () => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: zoomPrefs(0),
@@ -1024,7 +1024,7 @@ describe("SettingsDialog", () => {
 
     it("in the shell, an exact cell another host uses carries its strip number and a non-blocking advisory", async () => {
       const blueHex = hostColorCell("blue-3")!.hex;
-      window.runkitShell = {
+      window.gridShell = {
         version: "1.0.0",
         platform: "linux",
         servers: {
@@ -1054,7 +1054,7 @@ describe("SettingsDialog", () => {
   describe("Titlebar topic (desktop shell only)", () => {
     function shellWithPrefs(prefs = { strip: { effect: "glow", motion: "slide" } }) {
       const set = vi.fn().mockResolvedValue({ ok: true });
-      window.runkitShell = {
+      window.gridShell = {
         version: "1.0.0",
         platform: "linux",
         prefs: { get: () => Promise.resolve({ ok: true, prefs }), set },
@@ -1070,7 +1070,7 @@ describe("SettingsDialog", () => {
       expect(screen.getByRole("group", { name: "On switch" })).toBeInTheDocument();
       expect(within(screen.getByRole("group", { name: "Where settings are stored" })).getAllByRole("button"))
         .toEqual([
-          screen.getByRole("button", { name: "HexoKit Desktop · this app" }),
+          screen.getByRole("button", { name: "Grid Desktop · this app" }),
           screen.getByRole("button", { name: "mac-mini · this host" }),
           screen.getByRole("button", { name: "Only here" }),
         ]);
@@ -1099,9 +1099,9 @@ describe("SettingsDialog", () => {
     });
 
     it("is hidden on a shell without the prefs invokers (defaults apply)", () => {
-      window.runkitShell = { version: "1.0.0", platform: "linux" };
+      window.gridShell = { version: "1.0.0", platform: "linux" };
       renderDialog(undefined, "appearance");
-      expect(screen.queryByRole("button", { name: /HexoKit Desktop/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Grid Desktop/ })).not.toBeInTheDocument();
     });
   });
 
@@ -1177,7 +1177,7 @@ describe("SettingsDialog", () => {
     });
 
     it("renders shell-specific copy and suppresses browser guidance", async () => {
-      Object.defineProperty(window, "runkitShell", {
+      Object.defineProperty(window, "gridShell", {
         value: { version: "test", platform: "linux" },
         configurable: true,
         writable: true,
@@ -1186,7 +1186,7 @@ describe("SettingsDialog", () => {
 
       expect(await screen.findByText("Not enabled")).toBeInTheDocument();
       expect(screen.getByText("OS notifications for mac-mini")).toBeInTheDocument();
-      expect(screen.getByText("hexokit-shell-notifications").closest("[data-setting-scope]"))
+      expect(screen.getByText("grid-shell-notifications").closest("[data-setting-scope]"))
         .toHaveAttribute("data-setting-scope", "local");
       expect(screen.queryByText(/Re-allow notifications for this site/)).not.toBeInTheDocument();
       expect(
@@ -1196,12 +1196,12 @@ describe("SettingsDialog", () => {
     });
 
     it("reports an enabled shell preference on this device", async () => {
-      Object.defineProperty(window, "runkitShell", {
+      Object.defineProperty(window, "gridShell", {
         value: { version: "test", platform: "linux" },
         configurable: true,
         writable: true,
       });
-      localStorage.setItem("hexokit-shell-notifications", "on");
+      localStorage.setItem("grid-shell-notifications", "on");
       renderDialog();
       expect(await screen.findByText("Enabled on this device")).toBeInTheDocument();
     });
@@ -1301,7 +1301,7 @@ describe("SettingsDialog", () => {
     });
 
     it("shows where to change zoom on an older shell that returns a snapshot without live updates", async () => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {
@@ -1318,7 +1318,7 @@ describe("SettingsDialog", () => {
     });
 
     it("drops Overall zoom from Kept elsewhere once the shell can step its zoom", async () => {
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {
@@ -1344,7 +1344,7 @@ describe("SettingsDialog", () => {
       },
     ])("shows the View menu without a percentage when zoom registration $outcome", async ({ register }) => {
       const onZoomChanged = vi.fn(register);
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {
@@ -1367,7 +1367,7 @@ describe("SettingsDialog", () => {
       let prefsChanged: (prefs: unknown) => void = () => {};
       const set = vi.fn();
       const unsubscribe = vi.fn();
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: {
@@ -1400,7 +1400,7 @@ describe("SettingsDialog", () => {
       let zoomChanged: (level: number) => void = () => {};
       let reply: (snapshot: unknown) => void = () => {};
       const pending = new Promise((resolve) => { reply = resolve; });
-      window.runkitShell = {
+      window.gridShell = {
         version: "test",
         platform: "linux",
         prefs: { get: () => pending, set: vi.fn() },

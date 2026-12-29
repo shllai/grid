@@ -80,8 +80,8 @@ test.describe("workspace-palette-parity demo", () => {
   test("workspace palette entries on a workspace and on mobile", async ({ page }, info) => {
     const isMobile = info.project.name === "mobile";
     await page.addInitScript(() => {
-      localStorage.setItem("hexokit-panel-sessions-scope", "all");
-      localStorage.setItem("hexokit-sidebar-open", "false");
+      localStorage.setItem("grid-panel-sessions-scope", "all");
+      localStorage.setItem("grid-sidebar-open", "false");
     });
     await page.goto(`/${SERVER_A}`);
     const win = await resolveWindow(page, SERVER_A, SESSION_A);

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // Events are the GitHub event names the forwarder subscribes to. check_run is

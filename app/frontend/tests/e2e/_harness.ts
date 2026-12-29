@@ -12,7 +12,7 @@
  * E2E_PORT is set only by the harness (scripts/test-e2e.sh, scripts/pw.sh).
  * When unset, the fallback is the policy's PORTPOLICY_SENTINEL parsed from
  * ports.env — a bare `playwright test` connects there and finds nothing. The
- * ambient RK_PORT is never consulted: direnv exports it into every dev shell,
+ * ambient GRID_PORT is never consulted: direnv exports it into every dev shell,
  * so reading it would point a bare run at a live dev server.
  *
  * Module-system constraint: the frontend package is "type": "module" (files
@@ -77,7 +77,7 @@ export function harnessOrigin(): string {
 
 /** Resolve the backend origin for raw `request`-fixture calls:
  *  `baseURL ?? harnessOrigin()` — the harness-only E2E_PORT read and its
- *  fail-closed sentinel fallback live here (never the ambient RK_PORT). */
+ *  fail-closed sentinel fallback live here (never the ambient GRID_PORT). */
 export function apiBase(baseURL: string | undefined): string {
   return baseURL ?? harnessOrigin();
 }

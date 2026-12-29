@@ -2,7 +2,7 @@ import type { TerminalToolbar } from "@/contexts/top-bar-slot-context";
 import { createPortal } from "react-dom";
 import { useCallback, useState, useRef, useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { GridBrandBadge, LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
+import { LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
 import { useChromeState, useChromeDispatch, TERMINAL_FONT_BOUNDS } from "@/contexts/chrome-context";
 import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { STAGE_COLUMN_GAP_PX, STAGE_PADDING_PX } from "@/components/shell/shell";
@@ -320,13 +320,12 @@ function SidebarHead({
           <a
             ref={brandRef}
             href="/"
-            aria-label="HexoKit home"
+            aria-label="Grid home"
             className="rk-brand-glitch flex shrink-0 items-center gap-2 text-text-secondary hover:text-text-primary transition-colors"
             onMouseEnter={brandSweep.onMouseEnter}
           >
             <LogoSpinner size={18} loading={false} svgRef={brandSweep.svgRef} />
-            <span className="text-xs font-bold tracking-wide">HexoKit</span>
-            <GridBrandBadge />
+            <span className="text-xs font-bold tracking-wide">Grid</span>
           </a>
         </Tip>
         {shellHosts && servers && fold && (
@@ -364,15 +363,14 @@ function SidebarHead({
         <a
           ref={brandRef}
           href="/"
-          aria-label="HexoKit home"
+          aria-label="Grid home"
           className="rk-brand-glitch flex items-center gap-2 text-text-secondary hover:text-text-primary transition-colors"
           onMouseEnter={brandSweep.onMouseEnter}
         >
           <LogoSpinner size={20} loading={false} svgRef={brandSweep.svgRef} />
           {rung === 1 && (
             <>
-              <span className="text-xs font-bold tracking-wide">HexoKit</span>
-              <GridBrandBadge />
+              <span className="text-xs font-bold tracking-wide">Grid</span>
             </>
           )}
         </a>
@@ -503,7 +501,7 @@ function HistoryNav({ alwaysShow = false }: { alwaysShow?: boolean }) {
   );
 }
 
-/** Sentinel running version for local builds — hides the Restart HexoKit… row
+/** Sentinel running version for local builds — hides the Restart Grid… row
  *  (same local-const pattern as lib/palette/update.ts). */
 const DEV_VERSION = "dev";
 
@@ -527,7 +525,7 @@ export function TopBar({
   // registry entry is overflowed into the menu, the version row becomes the
   // update surface and the chevron shows an attention badge (change areas 2–3).
   const { showChip, key: updateKey, daemonVersion, updating } = useUpdateNotification();
-  // The Restart HexoKit… confirm is mounted here, not in its menu row: the row
+  // The Restart Grid… confirm is mounted here, not in its menu row: the row
   // unmounts when the menu closes on click.
   const [restartOpen, setRestartOpen] = useState(false);
   const isMobile = useIsMobile();
@@ -889,7 +887,7 @@ export function TopBar({
     // and macOS hidden-titlebar windows can report that band as
     // safe-area-inset-top — keeping the class would reserve the band twice
     // (260805-9hn1). isShell() is read once per render: the preload injects
-    // window.runkitShell before any SPA script runs, so it is stable for the
+    // window.gridShell before any SPA script runs, so it is stable for the
     // page's lifetime.
     <>
       <header
@@ -960,15 +958,14 @@ export function TopBar({
               <Tip label="Host">
                 <a
                   href="/"
-                  aria-label="HexoKit home"
+                  aria-label="Grid home"
                   className="rk-brand-glitch inline-flex shrink-0 items-center gap-1.5 rounded px-1 py-0.5 text-text-secondary hover:bg-bg-card hover:text-text-primary transition-colors"
                   onMouseEnter={brandSweep.onMouseEnter}
                 >
                   <LogoSpinner size={18} loading={false} svgRef={brandSweep.svgRef} />
                   {mode === "host" && (
                     <>
-                      <span className="text-xs font-bold tracking-wide">HexoKit</span>
-                      <GridBrandBadge />
+                      <span className="text-xs font-bold tracking-wide">Grid</span>
                     </>
                   )}
                 </a>
@@ -995,13 +992,12 @@ export function TopBar({
               <Tip label="Host">
               <a
                 href="/"
-                aria-label="HexoKit home"
+                aria-label="Grid home"
                 className={`gap-2 shrink-0 rk-brand-glitch ${LINK_CRUMB_CLASS}`}
                 onMouseEnter={brandSweep.onMouseEnter}
               >
                 <LogoSpinner size={20} loading={false} svgRef={brandSweep.svgRef} />
-                <span className="text-xs [text-decoration:inherit]">HexoKit</span>
-                <GridBrandBadge />
+                <span className="text-xs [text-decoration:inherit]">Grid</span>
               </a>
               </Tip>
               </span>
@@ -1909,7 +1905,7 @@ function RefreshButton({ onRefresh }: { onRefresh?: () => void }) {
  * button hover vocabulary). Clicking the chip body triggers POST /api/update and
  * enters a disabled `updating…` state; the daemon restart then drops SSE, and
  * the reconnect's differing `version` drives the reload guard (session-context).
- * A small `✕` dismisses per-version (localStorage `hexokit-update-dismissed`).
+ * A small `✕` dismisses per-version (localStorage `grid-update-dismissed`).
  * Renders nothing unless a qualifying, un-dismissed update is pending and the
  * daemon is not the `dev` version.
  */
@@ -1928,7 +1924,7 @@ function UpdateChip() {
   // single tool or multiple tools use a count form `⬆ updates (N)`, and the
   // title/aria names every per-tool transition — the button runs a SCOPED
   // update of exactly these tools, so it must say which tools move.
-  // Major HexoKit upgrades switch to amber `signal-yellow` warning styling
+  // Major Grid upgrades switch to amber `signal-yellow` warning styling
   // and surface the session-cycling warning in both label and tooltip.
   const visibleLabel = isMajorUpdate
     ? singleRunKit
@@ -1939,10 +1935,10 @@ function UpdateChip() {
       : `⬆ updates (${tools.length})`;
   const restLabel = isMajorUpdate
     ? singleRunKit && current
-      ? `Major update HexoKit: v${current} → v${latest} — cycles all tmux sessions on this host`
+      ? `Major update Grid: v${current} → v${latest} — cycles all tmux sessions on this host`
       : `Major update (${updateChipToolSummary(tools)}) — cycles all tmux sessions on this host`
     : singleRunKit && current
-      ? `Update HexoKit: v${current} → v${latest}`
+      ? `Update Grid: v${current} → v${latest}`
       : `Update: ${updateChipToolSummary(tools)}`;
   const chipColors = isMajorUpdate
     ? "border border-signal-yellow text-signal-yellow hover:border-signal-yellow"

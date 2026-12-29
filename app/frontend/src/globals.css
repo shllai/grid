@@ -1125,8 +1125,8 @@ nav[aria-label="Groups"] .overflow-y-auto::-webkit-scrollbar {
   animation: rk-waiting-halo 1.4s ease-in-out infinite;
 }
 
-/* HexoKit logo-inspired hexagon Execution badges on StatusDot (status-dot.tsx):
-   all three badged states share the exact 9-polygon H1 mini HexoKit cube —
+/* Grid logo-inspired hexagon Execution badges on StatusDot (status-dot.tsx):
+   all three badged states share the exact 9-polygon H1 mini Grid cube —
    blue clockwise logo-chase around the 3 inner faces (working), yellow
    breathing pulse (waiting — no .rk-waiting-halo), and static red cube with
    cutout `×` (failed), each with a subtle currentColor glow. Reduced motion
@@ -3435,7 +3435,7 @@ html[data-theme="light"] .rk-sb-shards polygon {
   }
   .rk-waiting-seam { border-color: var(--color-signal-yellow); }
   .rk-waiting-seam::after { display: none; }
-  /* HexoKit hexagon execution badges → static lit form (shape + color stay). */
+  /* Grid hexagon execution badges → static lit form (shape + color stay). */
   .rk-hex-work,
   .rk-hex-wait {
     animation: none;

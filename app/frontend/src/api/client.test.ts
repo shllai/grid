@@ -609,8 +609,8 @@ describe("API client", () => {
         return HttpResponse.json({ ok: true });
       }),
     );
-    await killServer("rk-daemon", true);
-    expect(capturedBody.name).toBe("rk-daemon");
+    await killServer("grid-daemon", true);
+    expect(capturedBody.name).toBe("grid-daemon");
     expect(capturedBody.force).toBe(true);
   });
 
@@ -1838,7 +1838,7 @@ describe("maintenance actions (force update + restart)", () => {
 });
 
 describe("update trigger watch-target parse", () => {
-  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+  const WATCH = { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" };
 
   it("triggerUpdate resolves the status + watch target from a 202", async () => {
     mswServer.use(
@@ -1872,7 +1872,7 @@ describe("update trigger watch-target parse", () => {
   it("a malformed watch key resolves with watch undefined", async () => {
     mswServer.use(
       http.post("/api/update", () =>
-        HttpResponse.json({ status: "updating", watch: { server: "rk-daemon" } }, { status: 202 }),
+        HttpResponse.json({ status: "updating", watch: { server: "grid-daemon" } }, { status: 202 }),
       ),
     );
     const result = await triggerUpdate();
@@ -1992,17 +1992,17 @@ describe("infra-server identification", () => {
   const si = (name: string): ServerInfo => ({ name, sessionCount: 0 });
 
   it("DAEMON_SERVER is the daemon socket name", () => {
-    expect(DAEMON_SERVER).toBe("rk-daemon");
+    expect(DAEMON_SERVER).toBe("grid-daemon");
   });
 
   it("isInfraServer matches the exact daemon socket", () => {
-    expect(isInfraServer("rk-daemon")).toBe(true);
+    expect(isInfraServer("grid-daemon")).toBe(true);
   });
 
-  it("isInfraServer matches any rk-test- prefixed name", () => {
-    expect(isInfraServer("rk-test-e2e")).toBe(true);
-    expect(isInfraServer("rk-test-e2e-web-123-456")).toBe(true);
-    expect(isInfraServer("rk-test-")).toBe(true);
+  it("isInfraServer matches any grid-test- prefixed name", () => {
+    expect(isInfraServer("grid-test-e2e")).toBe(true);
+    expect(isInfraServer("grid-test-e2e-web-123-456")).toBe(true);
+    expect(isInfraServer("grid-test-")).toBe(true);
   });
 
   it("isInfraServer rejects near-misses", () => {
@@ -2015,18 +2015,18 @@ describe("infra-server identification", () => {
   });
 
   it("compareServers sorts regular servers before infra servers", () => {
-    const sorted = [si("rk-daemon"), si("work"), si("default")]
+    const sorted = [si("grid-daemon"), si("work"), si("default")]
       .sort(compareServers)
       .map((s) => s.name);
-    expect(sorted).toEqual(["default", "work", "rk-daemon"]);
+    expect(sorted).toEqual(["default", "work", "grid-daemon"]);
   });
 
   it("compareServers sorts alphabetically within the infra class (byte order)", () => {
-    const sorted = [si("rk-test-b"), si("rk-daemon"), si("rk-test-a")]
+    const sorted = [si("grid-test-b"), si("grid-daemon"), si("grid-test-a")]
       .sort(compareServers)
       .map((s) => s.name);
-    // "rk-daemon" < "rk-test-a" < "rk-test-b" in byte order.
-    expect(sorted).toEqual(["rk-daemon", "rk-test-a", "rk-test-b"]);
+    // "grid-daemon" < "grid-test-a" < "grid-test-b" in byte order.
+    expect(sorted).toEqual(["grid-daemon", "grid-test-a", "grid-test-b"]);
   });
 
   it("compareServers keeps an all-regular list byte-alphabetical (unchanged from backend order)", () => {
@@ -2040,13 +2040,13 @@ describe("infra-server identification", () => {
     // Mirrors the backend's alphabetical /api/servers response.
     const sorted = [
       si("alpha"),
-      si("rk-daemon"),
-      si("rk-test-e2e"),
+      si("grid-daemon"),
+      si("grid-test-e2e"),
       si("zeta"),
     ]
       .sort(compareServers)
       .map((s) => s.name);
-    expect(sorted).toEqual(["alpha", "zeta", "rk-daemon", "rk-test-e2e"]);
+    expect(sorted).toEqual(["alpha", "zeta", "grid-daemon", "grid-test-e2e"]);
   });
 });
 
@@ -2074,19 +2074,19 @@ describe("rank-aware server ordering (compareServersRanked)", () => {
 
   it("mixes ranked and unranked correctly", () => {
     // b:1, a:null, a2:0, rk-daemon:null(infra) → a2, b, a, rk-daemon
-    const sorted = [sr("b", 1), sr("a"), sr("a2", 0), sr("rk-daemon")]
+    const sorted = [sr("b", 1), sr("a"), sr("a2", 0), sr("grid-daemon")]
       .sort(compareServersRanked)
       .map((s) => s.name);
-    expect(sorted).toEqual(["a2", "b", "a", "rk-daemon"]);
+    expect(sorted).toEqual(["a2", "b", "a", "grid-daemon"]);
   });
 
   it("keeps infra servers pinned last and ignores their rank", () => {
     // Even if an infra server somehow carries a low rank, it stays in the
     // infra class (last), and intra-infra order is byte-alphabetical.
-    const sorted = [sr("rk-test-b", 0), sr("work", 5), sr("rk-daemon", 1)]
+    const sorted = [sr("grid-test-b", 0), sr("work", 5), sr("grid-daemon", 1)]
       .sort(compareServersRanked)
       .map((s) => s.name);
-    expect(sorted).toEqual(["work", "rk-daemon", "rk-test-b"]);
+    expect(sorted).toEqual(["work", "grid-daemon", "grid-test-b"]);
   });
 
   it("keeps an all-regular-unranked list byte-alphabetical (unchanged from compareServers)", () => {
@@ -2102,10 +2102,10 @@ describe("rank-aware server ordering (compareServersRanked)", () => {
       { name: "alpha", sessionCount: 0, rank: null, ephemeral: true },
       sr("beta"),
       { name: "zeta", sessionCount: 0, rank: null, ephemeral: true },
-      sr("rk-daemon"),
+      sr("grid-daemon"),
     ];
     const sorted = input.sort(compareServersRanked).map((s) => s.name);
-    expect(sorted).toEqual(["beta", "alpha", "zeta", "rk-daemon"]);
+    expect(sorted).toEqual(["beta", "alpha", "zeta", "grid-daemon"]);
   });
 
   it("rank wins over the ephemeral key", () => {
@@ -2119,12 +2119,12 @@ describe("rank-aware server ordering (compareServersRanked)", () => {
 
   it("ignores ephemeral on infra servers (intra-infra order stays byte-alphabetical)", () => {
     const input = [
-      { name: "rk-test-b", sessionCount: 0, rank: null, ephemeral: true },
+      { name: "grid-test-b", sessionCount: 0, rank: null, ephemeral: true },
       sr("work"),
-      sr("rk-daemon"),
+      sr("grid-daemon"),
     ];
     const sorted = input.sort(compareServersRanked).map((s) => s.name);
-    expect(sorted).toEqual(["work", "rk-daemon", "rk-test-b"]);
+    expect(sorted).toEqual(["work", "grid-daemon", "grid-test-b"]);
   });
 });
 

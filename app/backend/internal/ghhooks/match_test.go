@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
+	"grid/internal/cron"
+	"grid/internal/operator"
 )
 
 func prWatch(id, workspace, nwo string, pr int, branch string) operator.Watch {

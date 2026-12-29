@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/layoutspec"
+	"grid/internal/layoutspec"
 )
 
 // LeafHeldError reports a layout write that would put a foreign leaf live in

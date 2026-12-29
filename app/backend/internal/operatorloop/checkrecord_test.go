@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 func readCheckJSON(t *testing.T, r *rig, id string) map[string]any {

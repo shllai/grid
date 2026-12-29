@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // reloadIsManaged / reloadConfigFn / reloadMigrateLegacy are the

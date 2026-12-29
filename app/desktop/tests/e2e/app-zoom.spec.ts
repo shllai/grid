@@ -121,7 +121,7 @@ test("View menu zoom leaves a dismissed drawer closed without a prefs snapshot",
     await expect(drawer).toHaveCount(0);
     await host.evaluate(() => {
       const snapshots: unknown[] = [];
-      Reflect.get(window, "runkitShell").prefs.onChange((snapshot: unknown) => snapshots.push(snapshot));
+      Reflect.get(window, "gridShell").prefs.onChange((snapshot: unknown) => snapshots.push(snapshot));
       Reflect.set(window, "testZoomPrefsSnapshots", snapshots);
     });
 
@@ -194,7 +194,7 @@ test("a first visit, reload and popout use the app level", async ({ shell }) => 
   const route = "/workspace/demo?pop=tty";
   await setChromiumZoom(app, other, 1.5);
   expect(await other.evaluate((route) =>
-    Reflect.get(window, "runkitShell").windows.popout({ route }), route,
+    Reflect.get(window, "gridShell").windows.popout({ route }), route,
   )).toMatchObject({ ok: true });
   const popout = await findPage(app, (url) => url.startsWith(b) && url.includes("?pop=tty"), READY_TIMEOUT);
   await expectZoom(app, popout, 0.5);
@@ -233,7 +233,7 @@ test("the welcome page uses the same zoom preference", async ({ profile }) => {
  */
 test("view.change steps and resets the app zoom and refuses an unknown step", async ({ shell }) => {
   const { app, host } = shell;
-  const change = (step: string) => host.evaluate((value) => Reflect.get(window, "runkitShell").view.change(value), step);
+  const change = (step: string) => host.evaluate((value) => Reflect.get(window, "gridShell").view.change(value), step);
 
   expect(await change("in")).toEqual({ ok: true });
   await expectZoom(app, host, 0.5);

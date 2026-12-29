@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 const (

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 func TestBlockTargetOrder(t *testing.T) {

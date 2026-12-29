@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/config"
-	"hexokit/internal/openaimcp"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/settings"
-	"hexokit/internal/shellq"
+	"grid/internal/config"
+	"grid/internal/openaimcp"
+	"grid/internal/selfpath"
+	"grid/internal/settings"
+	"grid/internal/shellq"
 )
 
 const (
@@ -25,7 +25,7 @@ const (
 	// for the ChatGPT connector. A SIBLING session on the rk-daemon socket
 	// (the rk-code-server / rk-gui precedent): it outlives `rk serve` exits,
 	// so ChatGPT's tunnel survives a daemon restart.
-	OpenAIMCPSessionName = "rk-openai-mcp"
+	OpenAIMCPSessionName = "grid-openai-mcp"
 	// OpenAIMCPWindowName is the single window inside the session; its pane
 	// output is the tunnel-client log.
 	OpenAIMCPWindowName = "tunnel"
@@ -128,7 +128,7 @@ type openAIMCPEnsureOptions struct {
 	// restartOnProfileChange restarts a running session whose derived profile
 	// differs from the one on disk (a new port, host, or tunnel ID). Only
 	// callers in the daemon's own deployment environment set it: a manual CLI
-	// call from another shell may resolve a different RK_PORT and must not
+	// call from another shell may resolve a different GRID_PORT and must not
 	// move a working tunnel onto it.
 	restartOnProfileChange bool
 }

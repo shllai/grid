@@ -37,7 +37,7 @@ func TestWrapStderr(t *testing.T) {
 func TestNewRunCmdEnvironment(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-1001/rk-daemon,5131,14")
 	t.Setenv("TMUX_PANE", "%14")
-	t.Setenv("RK_RUNCORE_KEEP", "keep-me")
+	t.Setenv("GRID_RUNCORE_KEEP", "keep-me")
 
 	cmd := newRunCmd(context.Background(), []string{"-V"}, RunOpts{})
 	for _, entry := range cmd.Env {
@@ -46,7 +46,7 @@ func TestNewRunCmdEnvironment(t *testing.T) {
 			t.Fatalf("inherited cmd env contains %q", entry)
 		}
 	}
-	if !slices.Contains(cmd.Env, "RK_RUNCORE_KEEP=keep-me") {
+	if !slices.Contains(cmd.Env, "GRID_RUNCORE_KEEP=keep-me") {
 		t.Fatalf("inherited cmd env omitted unrelated variable: %v", cmd.Env)
 	}
 
@@ -133,7 +133,7 @@ func TestRun_EnvAndDirOverrides(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	env := append(os.Environ(), "RK_RUNCORE_PROBE=probe42")
+	env := append(os.Environ(), "GRID_RUNCORE_PROBE=probe42")
 	if err := Run(ctx, []string{"-L", sock, "new-session", "-d", "-s", "runcore"}, RunOpts{Env: env, Dir: dir}); err != nil {
 		t.Skipf("could not start isolated tmux server %q: %v", sock, err)
 	}
@@ -145,12 +145,12 @@ func TestRun_EnvAndDirOverrides(t *testing.T) {
 
 	// Env: the server's global environment is seeded from the birthing
 	// client's environment — the override marker must be visible.
-	envOut, err := RunOutput(ctx, []string{"-L", sock, "show-environment", "-g", "RK_RUNCORE_PROBE"}, RunOpts{})
+	envOut, err := RunOutput(ctx, []string{"-L", sock, "show-environment", "-g", "GRID_RUNCORE_PROBE"}, RunOpts{})
 	if err != nil {
 		t.Fatalf("show-environment: %v", err)
 	}
 	if !strings.Contains(string(envOut), "probe42") {
-		t.Errorf("global env = %q, want RK_RUNCORE_PROBE=probe42 (RunOpts.Env not applied)", envOut)
+		t.Errorf("global env = %q, want GRID_RUNCORE_PROBE=probe42 (RunOpts.Env not applied)", envOut)
 	}
 
 	// Dir: a session created with no -c records the client's cwd — the

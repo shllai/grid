@@ -1959,7 +1959,7 @@ describe("link register row and Copy tab link action row", () => {
         content: () => (
           <WindowFlyoutContent
             win={makeWindow({ agentCanFork: true })}
-            server="rk-daemon"
+            server="grid-daemon"
             onFork={vi.fn()}
             onForkWorktree={vi.fn()}
           />

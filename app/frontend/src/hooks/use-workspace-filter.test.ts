@@ -168,7 +168,7 @@ describe("useWorkspaceFilter", () => {
     expect(localStorage.getItem(WORK_FILTER_WORKSPACES_KEY)).toBeNull();
   });
 
-  it("syncs filter open state via hexokit-panel-server", () => {
+  it("syncs filter open state via grid-panel-server", () => {
     const a = renderHook(() => useWorkFilterOpen());
     const b = renderHook(() => useWorkFilterOpen());
     expect(a.result.current[0]).toBe(true);

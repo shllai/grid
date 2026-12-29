@@ -29,7 +29,7 @@ let recordPath: string | undefined;
 let markerPath: string | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
-  const enabled = vscode.workspace.getConfiguration('rk.bridge').get<boolean>('enabled', true);
+  const enabled = vscode.workspace.getConfiguration('grid.bridge').get<boolean>('enabled', true);
   if (!enabled) return;
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (folder !== undefined) {
@@ -53,7 +53,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const identity = identityFromWorkspaceFile(contents);
   if (identity === null) return;
 
-  const output = vscode.window.createOutputChannel('HexoKit Code Bridge');
+  const output = vscode.window.createOutputChannel('Grid Code Bridge');
   context.subscriptions.push(output);
   const cbDir = stateDir();
   if (!ensurePrivateDir(cbDir, output)) return;
@@ -90,7 +90,7 @@ function startBridgeForFolder(context: vscode.ExtensionContext, folder: vscode.W
   const readConfig = (key: string): unknown => vscode.workspace.getConfiguration().get(key);
   let identity = readTabIdentity(readConfig);
   const setHasTab = (): void => {
-    void vscode.commands.executeCommand('setContext', 'rk.hasTab', identity !== null);
+    void vscode.commands.executeCommand('setContext', 'grid.hasTab', identity !== null);
   };
   setHasTab();
   context.subscriptions.push(
@@ -103,7 +103,7 @@ function startBridgeForFolder(context: vscode.ExtensionContext, folder: vscode.W
   );
   registerActions(context, () => identity);
   context.subscriptions.push(
-    vscode.commands.registerCommand('rk.openFile', async (rawArg?: unknown) => {
+    vscode.commands.registerCommand('grid.openFile', async (rawArg?: unknown) => {
       const arg = parseOpenFileArg(rawArg);
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(arg.path));
       const clamped = clampOpenPosition(
@@ -128,7 +128,7 @@ function startBridgeForFolder(context: vscode.ExtensionContext, folder: vscode.W
     }),
   );
 
-  const output = vscode.window.createOutputChannel('HexoKit Code Bridge');
+  const output = vscode.window.createOutputChannel('Grid Code Bridge');
   context.subscriptions.push(output);
 
   const cbDir = stateDir();
@@ -242,13 +242,13 @@ function removeIfOwned(file: string): void {
   }
 }
 
-// Every action no-ops without an identity; the rk.hasTab when-clauses already hide the entries.
+// Every action no-ops without an identity; the grid.hasTab when-clauses already hide the entries.
 function registerActions(
   context: vscode.ExtensionContext,
   getIdentity: () => TabIdentity | null,
 ): void {
   const rkPath = (): string =>
-    resolveRkPath(vscode.workspace.getConfiguration('rk.bridge').get<string>('rkPath', ''), process.env);
+    resolveRkPath(vscode.workspace.getConfiguration('grid.bridge').get<string>('gridPath', ''), process.env);
 
   // Context-menu invocations pass the clicked resource (a multi-select passes it first);
   // palette invocations pass nothing and fall back to the active editor.
@@ -264,11 +264,11 @@ function registerActions(
 
   const showRunError = (result: RunRkResult): void => {
     if (result.error === 'enoent') {
-      void vscode.window.showErrorMessage('HexoKit: xk not found — set rk.bridge.rkPath');
+      void vscode.window.showErrorMessage('Grid: grid not found — set grid.bridge.gridPath');
       return;
     }
     const detail = firstLine(result.stderr);
-    void vscode.window.showErrorMessage(`HexoKit: ${detail.length > 0 ? detail : `exit ${result.code}`}`);
+    void vscode.window.showErrorMessage(`Grid: ${detail.length > 0 ? detail : `exit ${result.code}`}`);
   };
 
   const openInWebTile = async (uri?: vscode.Uri): Promise<void> => {
@@ -369,18 +369,18 @@ function registerActions(
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('rk.openInWebTile', (uri?: vscode.Uri) => openInWebTile(uri)),
-    vscode.commands.registerCommand('rk.openFolderInWebTile', (uri?: vscode.Uri) =>
+    vscode.commands.registerCommand('grid.openInWebTile', (uri?: vscode.Uri) => openInWebTile(uri)),
+    vscode.commands.registerCommand('grid.openFolderInWebTile', (uri?: vscode.Uri) =>
       openInWebTile(uri),
     ),
-    vscode.commands.registerCommand('rk.openInWebTileAndNotify', (uri?: vscode.Uri) =>
+    vscode.commands.registerCommand('grid.openInWebTileAndNotify', (uri?: vscode.Uri) =>
       openInWebTileAndNotify(uri),
     ),
-    vscode.commands.registerCommand('rk.sendToAgent', (uri?: vscode.Uri) => sendToAgent(uri)),
-    vscode.commands.registerCommand('rk.copyReferenceForAgent', (uri?: vscode.Uri) =>
+    vscode.commands.registerCommand('grid.sendToAgent', (uri?: vscode.Uri) => sendToAgent(uri)),
+    vscode.commands.registerCommand('grid.copyReferenceForAgent', (uri?: vscode.Uri) =>
       copyReferenceForAgent(uri),
     ),
-    vscode.commands.registerCommand('rk.openPortInWebTile', () => openPortInWebTile()),
+    vscode.commands.registerCommand('grid.openPortInWebTile', () => openPortInWebTile()),
   );
 }
 

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/testutil"
+	"grid/internal/gigfacts"
+	"grid/internal/testutil"
 )
 
 func TestGigClisStatus_missingGigReturnsInstalledFalse(t *testing.T) {

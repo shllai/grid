@@ -118,7 +118,7 @@ export function recoverCycleHint(platform: string): string {
 export function recoverCopy(
   host: RecoverHost,
   facts: RecoverFacts,
-  productName: string = "HexoKit",
+  productName: string = "Grid",
 ): RecoverCopy {
   const saved = shortOrigin(host.url);
   const configured = facts.localOrigin === null ? null : shortOrigin(facts.localOrigin);

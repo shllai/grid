@@ -3,7 +3,7 @@ import { renderHook, act } from "@testing-library/react";
 import type { ServerInfo } from "@/api/client";
 
 // Mock the API client: spy on setServerOrder, keep isInfraServer real (the hook
-// relies on its rk-daemon / rk-test-* classification for infra exclusion).
+// relies on its rk-daemon / grid-test-* classification for infra exclusion).
 const setServerOrderMock = vi.fn<(order: string[]) => Promise<void>>(() =>
   Promise.resolve(),
 );
@@ -130,11 +130,11 @@ describe("useServerReorder", () => {
 
   describe("infra exclusion", () => {
     it("marks infra tiles non-draggable with no drop handlers", () => {
-      const servers = [srv("web"), srv("rk-daemon"), srv("rk-test-e2e")];
+      const servers = [srv("web"), srv("grid-daemon"), srv("grid-test-e2e")];
       const { result } = renderHook(() => useServerReorder(servers));
 
       expect(result.current.getTileProps("web").draggable).toBe(true);
-      const daemon = result.current.getTileProps("rk-daemon");
+      const daemon = result.current.getTileProps("grid-daemon");
       expect(daemon.draggable).toBe(false);
       expect(daemon.onDragStart).toBeUndefined();
       expect(daemon.onDragOver).toBeUndefined();
@@ -142,44 +142,44 @@ describe("useServerReorder", () => {
     });
 
     it("does not start a drag from an infra tile", () => {
-      const servers = [srv("web"), srv("api"), srv("rk-daemon")];
+      const servers = [srv("web"), srv("api"), srv("grid-daemon")];
       const { result } = renderHook(() => useServerReorder(servers));
       // Infra tiles have no onDragStart, so no drag can originate — draggingName
       // stays null.
-      expect(result.current.getTileProps("rk-daemon").onDragStart).toBeUndefined();
+      expect(result.current.getTileProps("grid-daemon").onDragStart).toBeUndefined();
       expect(result.current.draggingName).toBeNull();
     });
 
     it("attaches no drop handler to an infra tile (not a valid drop target)", () => {
-      const servers = [srv("web"), srv("api"), srv("rk-daemon")];
+      const servers = [srv("web"), srv("api"), srv("grid-daemon")];
       const { result } = renderHook(() => useServerReorder(servers));
 
       act(() => result.current.getTileProps("web").onDragStart!(makeDragEvent()));
       // The infra tile exposes no onDragOver/onDrop handler at all, so a drag can
       // never land on it — the exclusion holds at the props layer.
-      const daemon = result.current.getTileProps("rk-daemon");
+      const daemon = result.current.getTileProps("grid-daemon");
       expect(daemon.onDragOver).toBeUndefined();
       expect(daemon.onDrop).toBeUndefined();
     });
 
     it("keeps infra servers pinned last in the ordered output after a regular reorder", () => {
-      const servers = [srv("a"), srv("b"), srv("rk-daemon")];
+      const servers = [srv("a"), srv("b"), srv("grid-daemon")];
       const { result } = renderHook(() => useServerReorder(servers));
 
       act(() => result.current.getTileProps("a").onDragStart!(makeDragEvent()));
       act(() =>
         result.current.getTileProps("b").onDragOver!(makeDragEvent({ types: [MIME] })),
       );
-      // Regular order flips to [b, a]; infra "rk-daemon" stays last.
+      // Regular order flips to [b, a]; infra "grid-daemon" stays last.
       expect(result.current.orderedServers.map((s) => s.name)).toEqual([
         "b",
         "a",
-        "rk-daemon",
+        "grid-daemon",
       ]);
     });
 
     it("posts only the regular-class order (infra omitted) on drop", () => {
-      const servers = [srv("a"), srv("b"), srv("rk-daemon")];
+      const servers = [srv("a"), srv("b"), srv("grid-daemon")];
       const { result } = renderHook(() => useServerReorder(servers));
 
       act(() => result.current.getTileProps("a").onDragStart!(makeDragEvent()));

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

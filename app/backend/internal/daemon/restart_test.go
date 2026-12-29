@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/ports"
+	"grid/internal/ports"
 )
 
 // restartSeams stubs every sequencing-step seam Restart reaches and records
@@ -72,9 +72,9 @@ func TestInsideDaemonServer(t *testing.T) {
 	}{
 		{"", false},
 		{"/tmp/tmux-1001/default,12345,0", false},
-		{"/tmp/tmux-1001/rk-daemon,12345,0", true},
-		{"/private/tmp/tmux-501/rk-daemon,9,2", true},
-		{"/tmp/tmux-1001/rk-daemon-other,1,0", false},
+		{"/tmp/tmux-1001/grid-daemon,12345,0", true},
+		{"/private/tmp/tmux-501/grid-daemon,9,2", true},
+		{"/tmp/tmux-1001/grid-daemon-other,1,0", false},
 	}
 	for _, c := range cases {
 		if got := insideDaemonServer(c.tmuxEnv); got != c.want {
@@ -85,7 +85,7 @@ func TestInsideDaemonServer(t *testing.T) {
 
 func TestRestart_FullRefusesInsideDaemonServer(t *testing.T) {
 	s := stubRestartSeams(t, true)
-	restartOriginalTMUXFn = func() string { return "/tmp/tmux-1001/rk-daemon,4242,0" }
+	restartOriginalTMUXFn = func() string { return "/tmp/tmux-1001/grid-daemon,4242,0" }
 
 	err := Restart(RestartOptions{Full: true})
 	if err == nil {

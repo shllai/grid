@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/shellq"
-	"hexokit/internal/validate"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/shellq"
+	"grid/internal/validate"
 )
 
 // gig is the only owner of which agent CLI, model and effort a role gets and of
@@ -39,16 +39,16 @@ const (
 	// RoleFast is the role of unattended and small runs (the operator's
 	// headless runs, the tutorial tour agent).
 	RoleFast = "fast"
-	// GigHookName and GigHookArgv are the context hook `rk agent setup`
+	// GigHookName and GigHookArgv are the context hook `grid agent setup`
 	// registers: gig runs it in a pane to learn that pane's preset.
-	GigHookName = "hexokit"
+	GigHookName = "grid"
 	// reservedPresetNone is the spawn dialog's "no preset, even the machine
 	// default" pick; gig has no such preset, so it asks for its built-in default.
 	reservedPresetNone = "none"
 )
 
 // GigHookArgv returns a fresh copy of the context hook's argv.
-func GigHookArgv() []string { return []string{"xk", "gig-context"} }
+func GigHookArgv() []string { return []string{"grid", "gig-context"} }
 
 // ErrGigMissing reports that gig is not on PATH.
 var ErrGigMissing = gigsettings.ErrNotInstalled

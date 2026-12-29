@@ -21,9 +21,9 @@ import (
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // payload returns the frame's wire bytes regardless of tier — a test-only

@@ -98,7 +98,7 @@ interface ShellBridge {
 
 function switchHost(hostPage: Page, id: string): Promise<unknown> {
   return hostPage.evaluate((hostId) => {
-    const shell = (window as unknown as { runkitShell: ShellBridge }).runkitShell;
+    const shell = (window as unknown as { gridShell: ShellBridge }).gridShell;
     return shell.servers.switch(hostId);
   }, id);
 }

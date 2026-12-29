@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/layoutspec"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/layoutspec"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // Addr is a parsed tab address. WindowID is "" when the caller omitted @N

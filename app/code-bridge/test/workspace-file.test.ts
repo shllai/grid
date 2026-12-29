@@ -5,7 +5,7 @@ import { identityFromWorkspaceFile } from '../src/workspace-file';
 test('a workspace file whose settings carry a valid identity resolves it', () => {
   const contents = JSON.stringify({
     folders: [{ path: '/repo' }],
-    settings: { 'rk.tab': '@7', 'rk.server': 'default' },
+    settings: { 'grid.tab': '@7', 'grid.server': 'default' },
   });
   assert.deepEqual(identityFromWorkspaceFile(contents), { tab: '@7', server: 'default' });
 });
@@ -20,13 +20,13 @@ test('a non-object settings block yields null', () => {
   assert.equal(identityFromWorkspaceFile('{"settings":"x"}'), null);
 });
 
-test('invalid rk.tab / rk.server values yield null', () => {
+test('invalid grid.tab / grid.server values yield null', () => {
   assert.equal(
-    identityFromWorkspaceFile('{"settings":{"rk.tab":"7","rk.server":"default"}}'),
+    identityFromWorkspaceFile('{"settings":{"grid.tab":"7","grid.server":"default"}}'),
     null,
   );
   assert.equal(
-    identityFromWorkspaceFile('{"settings":{"rk.tab":"@7","rk.server":"a b"}}'),
+    identityFromWorkspaceFile('{"settings":{"grid.tab":"@7","grid.server":"a b"}}'),
     null,
   );
 });

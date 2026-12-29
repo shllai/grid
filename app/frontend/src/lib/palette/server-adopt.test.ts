@@ -15,8 +15,8 @@ describe("buildServerAdoptActions", () => {
       vi.fn(),
     );
     expect(actions.map((a) => a.label)).toEqual([
-      "Workspace: Adopt a into HexoKit",
-      "Workspace: Adopt c into HexoKit",
+      "Workspace: Adopt a into Grid",
+      "Workspace: Adopt c into Grid",
     ]);
     expect(actions.map((a) => a.id)).toEqual([
       "adopt-server-a",
@@ -33,7 +33,7 @@ describe("buildServerAdoptActions", () => {
       [srv("a", false), srv(DAEMON_SERVER, false)],
       vi.fn(),
     );
-    expect(actions.map((a) => a.label)).toEqual(["Workspace: Adopt a into HexoKit"]);
+    expect(actions.map((a) => a.label)).toEqual(["Workspace: Adopt a into Grid"]);
   });
 
   it("invokes onAdopt with the server name", () => {

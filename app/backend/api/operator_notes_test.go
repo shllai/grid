@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/sessions"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/sessions"
 )
 
 const notesTestSock = "/tmp/tmux-1001/runKit"

@@ -3,22 +3,22 @@
 // surface.
 //
 // Override order: code default < config.yaml < env < CLI flag. Env forms
-// exist ONLY for deployment-bootstrap keys (RK_PORT, RK_HOST,
-// RK_CODE_SERVER_PORT); the daemon port is the one bootstrap binding that is
-// also a config.yaml key here (the `port` entry — RK_PORT still wins over
-// it). RK_HOST and RK_CODE_SERVER_PORT stay env-only. The only other env
-// reads are the undocumented per-process escapes RK_TMUX_CONF, LOG_LEVEL, and
-// RK_CONFIG_DIR (below), which win over their config.yaml keys but are never
+// exist ONLY for deployment-bootstrap keys (GRID_PORT, GRID_HOST,
+// GRID_CODE_SERVER_PORT); the daemon port is the one bootstrap binding that is
+// also a config.yaml key here (the `port` entry — GRID_PORT still wins over
+// it). GRID_HOST and GRID_CODE_SERVER_PORT stay env-only. The only other env
+// reads are the undocumented per-process escapes GRID_TMUX_CONF, LOG_LEVEL, and
+// GRID_CONFIG_DIR (below), which win over their config.yaml keys but are never
 // user-facing.
 //
 // The config root is fixed under $HOME/.config — never $XDG_CONFIG_HOME,
 // never os.UserConfigDir: rk runs as daemon + CLI + agents-in-panes, and an
 // env-dependent path would silently fork which file each context reads. Only
-// $HOME moves the root, with one test-only carve-out: RK_CONFIG_DIR
+// $HOME moves the root, with one test-only carve-out: GRID_CONFIG_DIR
 // (ConfigDirEnv) relocates the root verbatim so the e2e harness can isolate
 // per-run config state — the same class of in-package,
-// unset-means-production-identical escape as RK_SERVER_ALLOWLIST and
-// RK_TMUX_CONF, never user-facing deployment configuration. The home dir name
+// unset-means-production-identical escape as GRID_SERVER_ALLOWLIST and
+// GRID_TMUX_CONF, never user-facing deployment configuration. The home dir name
 // itself resolves through internal/apphome (hexokit, dual-reading the legacy
 // run-kit dir on the skip-release path).
 package settings
@@ -34,13 +34,12 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/buildid"
-	"hexokit/internal/gui"
-	"hexokit/internal/openaimcp"
-	"hexokit/internal/portpolicy"
-	"hexokit/internal/tailnet"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/gui"
+	"grid/internal/openaimcp"
+	"grid/internal/portpolicy"
+	"grid/internal/tailnet"
+	"grid/internal/validate"
 )
 
 // Settings holds user preferences persisted at ~/.config/hexokit/config.yaml
@@ -63,7 +62,7 @@ type Settings struct {
 	SSHHost string
 	// Port is the daemon listen port pinned in config.yaml. 0 means "unset":
 	// the effective port falls back to the code default (portpolicy.DaemonDefault).
-	// RK_PORT, when set to a valid port, wins over this key. Read at serve
+	// GRID_PORT, when set to a valid port, wins over this key. Read at serve
 	// startup (and by every CLI that resolves the origin), so a change applies
 	// on the next daemon restart.
 	Port int
@@ -268,7 +267,7 @@ func validateLinearOAuthClientID(value string) string {
 // Unset or whitespace-only means production behavior (the fixed $HOME root);
 // set means the value is the config root verbatim. Test harnesses only —
 // never a user-facing deployment key.
-const ConfigDirEnv = "RK_CONFIG_DIR"
+const ConfigDirEnv = "GRID_CONFIG_DIR"
 
 // minPort/maxPort bound the valid TCP port range accepted by the port key's
 // parse and apply hooks.
@@ -286,7 +285,7 @@ const PortPinComment = "# port pinned during the HexoKit rename so remote access
 // Dir returns the config root: the resolved home under the fixed
 // $HOME/.config (apphome.ConfigDir — the dual-read rule picks the legacy
 // run-kit dir while an install is unmigrated), unless the test-only
-// RK_CONFIG_DIR override is set, which wins over the rule (see ConfigDirEnv
+// GRID_CONFIG_DIR override is set, which wins over the rule (see ConfigDirEnv
 // and the package doc comment). The only other environment input is $HOME.
 func Dir() (string, error) {
 	if ConfigRootOverridden() {
@@ -295,7 +294,7 @@ func Dir() (string, error) {
 	return apphome.ConfigDir()
 }
 
-// ConfigRootOverridden reports whether the RK_CONFIG_DIR test override is
+// ConfigRootOverridden reports whether the GRID_CONFIG_DIR test override is
 // active (set to a non-whitespace value). While active, the legacy
 // ~/.rk/settings.yaml fallback-read and migration rename are suppressed too —
 // an isolated run must neither import the developer's real legacy settings
@@ -315,24 +314,10 @@ func configPath() (string, error) {
 	return filepath.Join(dir, "config.yaml"), nil
 }
 
-// legacySettingsPath returns the pre-migration settings file location,
-// ~/.rk/settings.yaml — read as a fallback when config.yaml is absent, and
-// breadcrumb-renamed after a successful save.
-func legacySettingsPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".rk", "settings.yaml"), nil
-}
 
 // resolveSource names the settings file Load reads: config.yaml under the
-// config root when it can be opened as a regular file, else the legacy
-// ~/.rk/settings.yaml (skipped under the RK_CONFIG_DIR override), else
-// ("", false). Load and Stamp both go through it so they can never disagree
-// about the source — an unreadable or directory-shaped primary path falls
-// back to the legacy file for BOTH, otherwise Stamp would fingerprint a path
-// Load never parsed and later edits to the real source would go unnoticed.
+// resolveSource resolves config.yaml from the active config root when it can
+// be opened as a regular file, else ("", false).
 func resolveSource() (string, bool) {
 	p, err := configPath()
 	if err != nil {
@@ -340,16 +325,6 @@ func resolveSource() (string, bool) {
 	}
 	if readableFile(p) {
 		return p, true
-	}
-	if ConfigRootOverridden() || !buildid.Current().UseLegacyHomeFallback {
-		return "", false
-	}
-	legacy, lerr := legacySettingsPath()
-	if lerr != nil {
-		return "", false
-	}
-	if readableFile(legacy) {
-		return legacy, true
 	}
 	return "", false
 }
@@ -368,7 +343,7 @@ func readableFile(path string) bool {
 
 // Load reads config.yaml from the config root (see Dir) and returns the
 // parsed Settings. When that file is unreadable, it falls back to the legacy
-// ~/.rk/settings.yaml (same format — skipped under the RK_CONFIG_DIR
+// ~/.rk/settings.yaml (same format — skipped under the GRID_CONFIG_DIR
 // override); when both are absent or unreadable it returns Default().
 func Load() Settings {
 	p, ok := resolveSource()
@@ -503,7 +478,7 @@ var registry = []registryEntry{
 	{
 		key: "port", kind: "port", def: strconv.Itoa(portpolicy.DaemonDefault),
 		defFn: func() string { return strconv.Itoa(portpolicy.ActiveDaemonDefault()) },
-		desc:     "Daemon listen port. RK_PORT wins when set. Takes effect on the next daemon restart (xk daemon restart); re-point Tailscale Serve / bookmarks after a move.",
+		desc:     "Daemon listen port. GRID_PORT wins when set. Takes effect on the next daemon restart (xk daemon restart); re-point Tailscale Serve / bookmarks after a move.",
 		category: "connectivity", ui: false, live: false,
 		// Tolerant read: quote-stripped, trimmed, kept only when a valid port;
 		// anything else stays unset and never errors.
@@ -863,7 +838,7 @@ var registry = []registryEntry{
 	},
 	{
 		key: "tmux_conf", kind: "path", def: "",
-		desc:     "Path to the tmux.conf HexoKit passes to tmux; empty uses the built-in default. The RK_TMUX_CONF env escape wins when set.",
+		desc:     "Path to the tmux.conf HexoKit passes to tmux; empty uses the built-in default. The GRID_TMUX_CONF env escape wins when set.",
 		category: "advanced", ui: true, live: false,
 		parse:     quoteTrimmedScalar(func(s *Settings) *string { return &s.TmuxConf }),
 		serialize: quotedScalar("tmux_conf", func(s *Settings) *string { return &s.TmuxConf }),

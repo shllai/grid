@@ -112,9 +112,9 @@ describe("TopBar", () => {
 
   it("renders the brand as the left-most root crumb linking to /", () => {
     renderTopBar({ mode: "host" });
-    const homeLink = screen.getByRole("link", { name: "HexoKit home" });
+    const homeLink = screen.getByRole("link", { name: "Grid home" });
     expect(homeLink).toHaveAttribute("href", "/");
-    expect(screen.getByText("HexoKit")).toBeInTheDocument();
+    expect(screen.getByText("Grid")).toBeInTheDocument();
   });
 
   it("renders the hamburger as the first left-cluster element, before and OUTSIDE the breadcrumb nav", () => {
@@ -135,7 +135,7 @@ describe("TopBar", () => {
     it("paints the head over the bar's left end: brand link + toggle inside it, each once", () => {
       renderTopBar({ sidebarOpen: true });
       const header = screen.getByRole("banner");
-      expect(screen.getAllByRole("link", { name: "HexoKit home" })).toHaveLength(1);
+      expect(screen.getAllByRole("link", { name: "Grid home" })).toHaveLength(1);
       expect(screen.getAllByRole("button", { name: "Toggle navigation" })).toHaveLength(1);
       expect(header.style.paddingLeft).toBe(`${220 + STAGE_PADDING_PX + STAGE_COLUMN_GAP_PX + 12}px`);
     });
@@ -260,7 +260,7 @@ describe("TopBar", () => {
 
   describe("safe-area top padding gated on isShell()", () => {
     afterEach(() => {
-      delete window.runkitShell;
+      delete window.gridShell;
     });
 
     it("keeps pt-[env(safe-area-inset-top)] on the header in browsers/PWA", () => {
@@ -269,7 +269,7 @@ describe("TopBar", () => {
     });
 
     it("drops pt-[env(safe-area-inset-top)] inside the desktop shell", () => {
-      window.runkitShell = { version: "1.0.0", platform: "darwin" };
+      window.gridShell = { version: "1.0.0", platform: "darwin" };
       renderTopBar();
       expect(screen.getByRole("banner").className).not.toContain("pt-[env(safe-area-inset-top)]");
     });
@@ -349,11 +349,11 @@ describe("TopBar", () => {
 
     describe("View-section zoom rows in workspace mode", () => {
       afterEach(() => {
-        delete window.runkitShell;
+        delete window.gridShell;
       });
 
       function installZoomShell(change?: (step: string) => Promise<unknown>) {
-        window.runkitShell = {
+        window.gridShell = {
           version: "test",
           platform: "linux",
           prefs: {
@@ -407,7 +407,7 @@ describe("TopBar", () => {
       act(() => fireEvent.click(screen.getByLabelText("More controls")));
       const menu = screen.getByRole("menu", { name: "More controls" });
       fireEvent.click(within(menu).getByRole("menuitem", { name: "Help" }));
-      const help = within(menu).getByRole("menuitem", { name: /HexoKit docs/ });
+      const help = within(menu).getByRole("menuitem", { name: /Grid docs/ });
       expect(help).toHaveAttribute("href", "https://hexokit.com/docs/");
       expect(help).toHaveAttribute("target", "_blank");
 
@@ -515,7 +515,7 @@ describe("TopBar two-row desktop chrome portals", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-    delete window.runkitShell;
+    delete window.gridShell;
     localStorage.clear();
   });
 
@@ -594,7 +594,7 @@ describe("TopBar two-row desktop chrome portals", () => {
   });
 
   it("renders folded HostSquares in SidebarHead when inside Electron shell and [⬡] fallback when sidebar closed", async () => {
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -617,7 +617,7 @@ describe("TopBar two-row desktop chrome portals", () => {
 
     const closed = renderTwoRow({ mode: "workspace", sidebarOpen: false });
     expect(closed.queryByTestId("sidebar-head")).toBeNull();
-    expect(closed.getByRole("link", { name: "HexoKit home" })).toBeInTheDocument();
+    expect(closed.getByRole("link", { name: "Grid home" })).toBeInTheDocument();
     closed.cleanupPortals();
   });
 
@@ -630,7 +630,7 @@ describe("TopBar two-row desktop chrome portals", () => {
       { id: "h5", name: "echo", url: "http://h5:3000", active: false },
       { id: "h6", name: "foxtrot", url: "http://h6:3000", active: false },
     ];
-    window.runkitShell = {
+    window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
       servers: {
@@ -663,7 +663,7 @@ describe("TopBar two-row desktop chrome portals", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
       configurable: true,
       get() {
-        if (this.getAttribute("aria-label") === "HexoKit home") return 76;
+        if (this.getAttribute("aria-label") === "Grid home") return 76;
         return origOffsetWidth?.get ? origOffsetWidth.get.call(this) : 0;
       },
     });
@@ -970,7 +970,7 @@ describe("TopBar workspace mode", () => {
     res.cleanupPortals();
   });
 
-  it("renders the Grid logo variant and GRID brand badge on channel=grid while preserving HexoKit home aria-label", () => {
+  it("renders the Grid logo mark with Grid home aria-label", () => {
     const leftDiv = document.createElement("div");
     const toolDiv = document.createElement("div");
     document.body.appendChild(leftDiv);
@@ -982,7 +982,6 @@ describe("TopBar workspace mode", () => {
           hostname: "grid-box",
           instanceName: null,
           displayName: "grid-box",
-          channel: "grid",
           setInstanceName: () => {},
         }}
       >
@@ -1020,8 +1019,8 @@ describe("TopBar workspace mode", () => {
         ),
       );
 
-      const brand = screen.getByRole("link", { name: "HexoKit home" });
-      expect(within(brand).getByTestId("grid-brand-badge")).toHaveTextContent("GRID");
+      const brand = screen.getByRole("link", { name: "Grid home" });
+      expect(brand).toHaveTextContent("Grid");
       const svg = brand.querySelector("svg")!;
       expect(svg.getAttribute("data-logo-variant")).toBe("grid");
       expect(svg.querySelectorAll("polygon")).toHaveLength(18);
@@ -1047,7 +1046,7 @@ describe("TopBar workspace mode", () => {
           />,
         ),
       );
-      const iconOnlyBrand = screen.getByRole("link", { name: "HexoKit home" });
+      const iconOnlyBrand = screen.getByRole("link", { name: "Grid home" });
       expect(within(iconOnlyBrand).queryByTestId("grid-brand-badge")).toBeNull();
       expect(iconOnlyBrand.querySelector("svg")?.getAttribute("data-logo-variant")).toBe("grid");
     } finally {

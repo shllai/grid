@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/testutil"
+	"grid/internal/apphome"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/gigsettings"
+	"grid/internal/testutil"
 )
 
 func fixtureFacts(t *testing.T) Facts {

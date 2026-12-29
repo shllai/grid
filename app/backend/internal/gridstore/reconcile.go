@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/hexomux"
+	"grid/internal/gmux"
 )
 
 const (
@@ -19,7 +19,7 @@ const (
 	reconcileRPCTimeout  = 3 * time.Second
 )
 
-// ViewerSummary is an ephemeral view subscription summary injected from api.HexomuxViewerRegistry.
+// ViewerSummary is an ephemeral view subscription summary injected from api.GmuxViewerRegistry.
 type ViewerSummary struct {
 	ClientID     string    `json:"client_id"`
 	MuxID        string    `json:"mux_id"`
@@ -44,7 +44,7 @@ type ServiceProbes struct {
 	GUIAvailable        func(ctx context.Context) bool
 }
 
-// DaemonHealth reports whether a workspace's hexomuxd socket was reachable during reconciliation.
+// DaemonHealth reports whether a workspace's gmuxd socket was reachable during reconciliation.
 type DaemonHealth struct {
 	MuxID     string `json:"mux_id"`
 	Reachable bool   `json:"reachable"`
@@ -60,7 +60,7 @@ type ReconciledHost struct {
 	Workspaces []ReconciledHostWorkspace `json:"workspaces"`
 }
 
-// ReconciledHostWorkspace summarizes one workspace on the host without spawning hexomuxd.
+// ReconciledHostWorkspace summarizes one workspace on the host without spawning gmuxd.
 type ReconciledHostWorkspace struct {
 	ID         string      `json:"id"`
 	Slug       string      `json:"slug"`
@@ -77,7 +77,7 @@ type ReconciledHostWorkspace struct {
 	MuxRunning bool        `json:"mux_running"`
 }
 
-// ReconciledTerminal carries the joined durable + live hexomuxd + agent-sidecar state.
+// ReconciledTerminal carries the joined durable + live gmuxd + agent-sidecar state.
 type ReconciledTerminal struct {
 	MuxID           string             `json:"mux_id"`
 	TerminalID      uint64             `json:"terminal_id"`
@@ -117,7 +117,7 @@ type ReconciledResource struct {
 	SurfaceState SurfaceLiveState    `json:"surface_state,omitempty"`
 }
 
-// ReconciledWorkspace joins WorkspaceDoc with live hexomuxd, manifest.json, viewers, and agent sidecars.
+// ReconciledWorkspace joins WorkspaceDoc with live gmuxd, manifest.json, viewers, and agent sidecars.
 type ReconciledWorkspace struct {
 	StoreState          StoreHealth                  `json:"store_state"`
 	Error               string                       `json:"error,omitempty"`
@@ -129,13 +129,13 @@ type ReconciledWorkspace struct {
 	Daemons             map[string]DaemonHealth      `json:"daemons,omitempty"`
 }
 
-// hexomuxManifest mirrors hexomuxd's read-only manifest.json schema.
-type hexomuxManifest struct {
+// gmuxManifest mirrors gmuxd's read-only manifest.json schema.
+type gmuxManifest struct {
 	SchemaVersion int                    `json:"schema_version"`
-	Terminals     []hexomuxManifestEntry `json:"terminals"`
+	Terminals     []gmuxManifestEntry `json:"terminals"`
 }
 
-type hexomuxManifestEntry struct {
+type gmuxManifestEntry struct {
 	TerminalID  uint64            `json:"terminal_id"`
 	Incarnation uint64            `json:"incarnation"`
 	Cwd         string            `json:"cwd"`
@@ -147,13 +147,13 @@ type hexomuxManifestEntry struct {
 
 type muxSnapshot struct {
 	health    DaemonHealth
-	terminals map[uint64]hexomux.TerminalInfo
-	details   map[uint64]hexomux.TerminalDetails
-	manifest  map[uint64]hexomuxManifestEntry
+	terminals map[uint64]gmux.TerminalInfo
+	details   map[uint64]gmux.TerminalDetails
+	manifest  map[uint64]gmuxManifestEntry
 	agents    map[uint64]AgentStateSidecar
 }
 
-// ReconcileHost reads host.json and each workspace's disk metadata without ever spawning hexomuxd.
+// ReconcileHost reads host.json and each workspace's disk metadata without ever spawning gmuxd.
 func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 	host, err := sv.store.ReadHost()
 	if err != nil {
@@ -222,7 +222,7 @@ func (sv *Service) isMuxReachable(ctx context.Context, muxID string) bool {
 }
 
 // ReconcileWorkspace reads <ws_id>.json fresh from disk and joins it with
-// existing hexomuxd terminals (never spawning hexomuxd), manifest.json, viewer
+// existing gmuxd terminals (never spawning gmuxd), manifest.json, viewer
 // registry, and agent-state sidecars.
 func (sv *Service) ReconcileWorkspace(ctx context.Context, wsIDOrSlug string) (ReconciledWorkspace, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
@@ -302,7 +302,7 @@ func (sv *Service) ReconcileWorkspace(ctx context.Context, wsIDOrSlug string) (R
 		detached = append(detached, rr)
 	}
 
-	// Unattached terminals present on reachable hexomuxd daemons.
+	// Unattached terminals present on reachable gmuxd daemons.
 	var unattached []ReconciledTerminal
 	for _, muxID := range muxIDs {
 		snap := snapshots[muxID]
@@ -364,8 +364,8 @@ func collectReferencedMuxIDs(doc WorkspaceDoc, mux *MuxManager) []string {
 func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
 	snap := muxSnapshot{
 		health:    DaemonHealth{MuxID: muxID},
-		terminals: make(map[uint64]hexomux.TerminalInfo),
-		details:   make(map[uint64]hexomux.TerminalDetails),
+		terminals: make(map[uint64]gmux.TerminalInfo),
+		details:   make(map[uint64]gmux.TerminalDetails),
 		manifest:  sv.readManifest(muxID),
 		agents:    ReadAllAgentStates(sv.agentStateDir, muxID),
 	}
@@ -390,7 +390,7 @@ func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
 		return snap
 	}
 	snap.health.Reachable = true
-	hasMeta := client.NegotiatedCapabilities().Contains(hexomux.CapTerminalMetadata)
+	hasMeta := client.NegotiatedCapabilities().Contains(gmux.CapTerminalMetadata)
 	for _, t := range terms {
 		snap.terminals[t.Ref.TerminalID] = t
 		if hasMeta {
@@ -402,8 +402,8 @@ func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
 	return snap
 }
 
-func (sv *Service) readManifest(muxID string) map[uint64]hexomuxManifestEntry {
-	out := make(map[uint64]hexomuxManifestEntry)
+func (sv *Service) readManifest(muxID string) map[uint64]gmuxManifestEntry {
+	out := make(map[uint64]gmuxManifestEntry)
 	if sv.mux == nil {
 		return out
 	}
@@ -415,7 +415,7 @@ func (sv *Service) readManifest(muxID string) map[uint64]hexomuxManifestEntry {
 	if err != nil {
 		return out
 	}
-	var mf hexomuxManifest
+	var mf gmuxManifest
 	if err := json.Unmarshal(data, &mf); err != nil {
 		return out
 	}
@@ -551,15 +551,15 @@ func (sv *Service) reconcileTerminal(tr *TerminalResource, snap muxSnapshot) Rec
 	return sv.buildLiveTerminal(tr.MuxID, info, snap)
 }
 
-func (sv *Service) buildLiveTerminal(muxID string, info hexomux.TerminalInfo, snap muxSnapshot) ReconciledTerminal {
+func (sv *Service) buildLiveTerminal(muxID string, info gmux.TerminalInfo, snap muxSnapshot) ReconciledTerminal {
 	var state TerminalLiveState
 	//exhaustive:enforce
 	switch info.State.Kind {
-	case hexomux.TerminalStateRunning:
+	case gmux.TerminalStateRunning:
 		state = TerminalLive
-	case hexomux.TerminalStateExited:
+	case gmux.TerminalStateExited:
 		state = TerminalExited
-	case hexomux.TerminalStateRestorable:
+	case gmux.TerminalStateRestorable:
 		state = TerminalRestorable
 	}
 

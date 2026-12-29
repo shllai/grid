@@ -2,7 +2,7 @@
  * Demo: multi-PR tab list across the sidebar row, row flyout card, PANE panel,
  * status bar, command palette, and mobile drawer/rail.
  *
- * Shared setup: seeds `hexokit-sidebar-section-pane = "true"` and mocks
+ * Shared setup: seeds `grid-sidebar-section-pane = "true"` and mocks
  * `/api/servers` and `/ws/state` with a multi-PR tab (`swift-mink` `@1`) that
  * carries a primary open PR (`#1340`), a failing cross-repo open PR
  * (`fab-kit#512`), and three done PRs (`#1331` merged, `#1339` merged, `#1336`
@@ -99,7 +99,7 @@ test.describe("multi-pr-tabs demo", () => {
   }, info) => {
     const isMobile = info.project.name === "mobile";
     await page.addInitScript(() => {
-      localStorage.setItem("hexokit-sidebar-section-pane", "true");
+      localStorage.setItem("grid-sidebar-section-pane", "true");
     });
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
     await page.route("**/api/windows/*/select*", (route) =>

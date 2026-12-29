@@ -53,7 +53,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 import { useUpdateClick, consumeUpdateWatchTarget } from "./use-update-click";
 
-const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+const WATCH = { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" };
 
 beforeEach(() => {
   updateNow.mockReset().mockResolvedValue({ status: "updating" });
@@ -164,7 +164,7 @@ describe("useUpdateClick — watch-target affordance (260812-z1ya)", () => {
       { label: string; onSelect: () => void },
     ];
     expect(variant).toBe("info");
-    expect(message).toContain("rk-jobs:update");
+    expect(message).toContain("grid-jobs:update");
     expect(action.label).toBe("Watch");
     // The action navigates to /workspace.
     action.onSelect();

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // previewCaptureLines is the number of trailing lines captured per pane for the

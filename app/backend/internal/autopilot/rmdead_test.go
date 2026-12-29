@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func queuedPlanAttempt(t *testing.T) (*harness, string, string) {

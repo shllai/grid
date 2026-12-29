@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 func newTestOperatorQueueTracker() (*operatorQueueTracker, *time.Time) {
@@ -114,11 +114,11 @@ func TestOperatorQueueSeparatesSubjectServers(t *testing.T) {
 	tracker, _ := newTestOperatorQueueTracker()
 	for _, subj := range []string{"work", "play", "work"} {
 		request := queuedOperatorRequest{subjectServer: subj, template: "fix-tab-name", windowID: "@1"}
-		if err := tracker.enqueue("rk-daemon", request); err != nil {
+		if err := tracker.enqueue("grid-daemon", request); err != nil {
 			t.Fatal(err)
 		}
 	}
-	queue, _ := operatorQueueState(tracker, "rk-daemon")
+	queue, _ := operatorQueueState(tracker, "grid-daemon")
 	if len(queue) != 2 || queue[0].subjectServer != "work" || queue[1].subjectServer != "play" {
 		t.Fatalf("queued requests = %+v, want one per distinct subjectServer", queue)
 	}
@@ -141,20 +141,20 @@ func TestOperatorQueueDeliversCrossServerRequestOnDaemonIdle(t *testing.T) {
 		}},
 	}}
 	fetcher := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
-		"rk-daemon": opSnapshot,
+		"grid-daemon": opSnapshot,
 		"work":      workSnapshot,
 	}}
 	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
 	server := &Server{logger: slog.Default(), sessions: fetcher, tmux: ops, hostname: "host"}
 	tracker, _ := newTestOperatorQueueTracker()
 	tracker.deliver = server.operatorQueueDeliver()
-	if err := tracker.enqueue("rk-daemon", queuedOperatorRequest{subjectServer: "work", template: "fix-tab-name", windowID: "@7"}); err != nil {
+	if err := tracker.enqueue("grid-daemon", queuedOperatorRequest{subjectServer: "work", template: "fix-tab-name", windowID: "@7"}); err != nil {
 		t.Fatal(err)
 	}
 
-	tracker.advance("rk-daemon", opSnapshot)
-	waitForOperatorQueueSettled(t, tracker, "rk-daemon")
-	if queue, _ := operatorQueueState(tracker, "rk-daemon"); len(queue) != 0 {
+	tracker.advance("grid-daemon", opSnapshot)
+	waitForOperatorQueueSettled(t, tracker, "grid-daemon")
+	if queue, _ := operatorQueueState(tracker, "grid-daemon"); len(queue) != 0 {
 		t.Errorf("queue after delivery = %+v, want empty", queue)
 	}
 	if ops.pasteAgentPaneID != "%9" || ops.sendEnterPaneID != "%9" {

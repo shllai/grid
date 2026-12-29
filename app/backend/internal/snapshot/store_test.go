@@ -31,7 +31,7 @@ func TestDefaultDirXDGOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(state, "hexokit", "snapshots") {
+	if dir != filepath.Join(state, "grid", "snapshots") {
 		t.Errorf("dir = %s", dir)
 	}
 
@@ -42,7 +42,7 @@ func TestDefaultDirXDGOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(home, ".local", "state", "hexokit", "snapshots") {
+	if dir != filepath.Join(home, ".local", "state", "grid", "snapshots") {
 		t.Errorf("default dir = %s", dir)
 	}
 }
@@ -57,7 +57,7 @@ func TestMigrateLegacyDirMovesBackups(t *testing.T) {
 		t.Fatalf("seed legacy store: %v", err)
 	}
 
-	dir := filepath.Join(state, "hexokit", "snapshots")
+	dir := filepath.Join(state, "grid", "snapshots")
 	MigrateLegacyDir(dir)
 
 	snap, err := NewStore(dir).LoadLatest("srv")
@@ -84,7 +84,7 @@ func TestMigrateLegacyDirMovesBackups(t *testing.T) {
 func TestMigrateLegacyDirKeepsExistingTarget(t *testing.T) {
 	state := t.TempDir()
 	legacy := filepath.Join(state, "rk", "snapshots")
-	dir := filepath.Join(state, "hexokit", "snapshots")
+	dir := filepath.Join(state, "grid", "snapshots")
 	for _, d := range []string{legacy, dir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func TestMigrateLegacyDirKeepsExistingTarget(t *testing.T) {
 // that creates nothing.
 func TestMigrateLegacyDirNoLegacy(t *testing.T) {
 	state := t.TempDir()
-	MigrateLegacyDir(filepath.Join(state, "hexokit", "snapshots"))
+	MigrateLegacyDir(filepath.Join(state, "grid", "snapshots"))
 	entries, err := os.ReadDir(state)
 	if err != nil {
 		t.Fatal(err)
@@ -133,9 +133,9 @@ func TestMigrateLegacyDirFailureDegrades(t *testing.T) {
 	if _, err := NewStore(legacy).Write(testSnap("srv", time.Now(), "work")); err != nil {
 		t.Fatalf("seed legacy store: %v", err)
 	}
-	dir := filepath.Join(state, "hexokit", "snapshots")
+	dir := filepath.Join(state, "grid", "snapshots")
 
-	blocker := filepath.Join(state, "hexokit")
+	blocker := filepath.Join(state, "grid")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestRetireLatestRemovesLatestOnly(t *testing.T) {
 
 func TestHasRestorableSnapshot(t *testing.T) {
 	var nilStore *Store
-	if nilStore.HasRestorableSnapshot("hexokit") {
+	if nilStore.HasRestorableSnapshot("grid") {
 		t.Error("nil store must report false")
 	}
 
@@ -542,17 +542,17 @@ func TestHasRestorableSnapshot(t *testing.T) {
 	base := time.Date(2026, 12, 27, 11, 0, 0, 0, time.UTC)
 
 	// Missing, infra, and invalid names return false.
-	for _, name := range []string{"", "hexokit", "rk-daemon", "rk-test-1", "../bad"} {
+	for _, name := range []string{"", "grid", "rk-daemon", "rk-test-1", "../bad"} {
 		if s.HasRestorableSnapshot(name) {
 			t.Errorf("HasRestorableSnapshot(%q) = true before write, want false", name)
 		}
 	}
 
 	// Non-tombstoned latest snapshot is restorable (covers post-reboot pending restore).
-	if _, err := s.Write(testSnap("hexokit", base, "serve")); err != nil {
+	if _, err := s.Write(testSnap("grid", base, "serve")); err != nil {
 		t.Fatal(err)
 	}
-	if !s.HasRestorableSnapshot("hexokit") {
+	if !s.HasRestorableSnapshot("grid") {
 		t.Error("HasRestorableSnapshot(hexokit) = false with live latest, want true")
 	}
 
@@ -565,25 +565,25 @@ func TestHasRestorableSnapshot(t *testing.T) {
 	}
 
 	// Tombstoned snapshot is not restorable.
-	if _, err := s.Tombstone("hexokit", base.Add(time.Minute), false); err != nil {
+	if _, err := s.Tombstone("grid", base.Add(time.Minute), false); err != nil {
 		t.Fatal(err)
 	}
-	if s.HasRestorableSnapshot("hexokit") {
+	if s.HasRestorableSnapshot("grid") {
 		t.Error("HasRestorableSnapshot(hexokit) = true after Tombstone, want false")
 	}
 
 	// Dismissed snapshot is not restorable.
-	if _, err := s.Write(testSnap("hexomux", base, "serve")); err != nil {
+	if _, err := s.Write(testSnap("gmux", base, "serve")); err != nil {
 		t.Fatal(err)
 	}
-	if !s.HasRestorableSnapshot("hexomux") {
-		t.Fatal("HasRestorableSnapshot(hexomux) = false before Dismiss, want true")
+	if !s.HasRestorableSnapshot("gmux") {
+		t.Fatal("HasRestorableSnapshot(gmux) = false before Dismiss, want true")
 	}
-	if err := s.Dismiss("hexomux"); err != nil {
+	if err := s.Dismiss("gmux"); err != nil {
 		t.Fatal(err)
 	}
-	if s.HasRestorableSnapshot("hexomux") {
-		t.Error("HasRestorableSnapshot(hexomux) = true after Dismiss, want false")
+	if s.HasRestorableSnapshot("gmux") {
+		t.Error("HasRestorableSnapshot(gmux) = true after Dismiss, want false")
 	}
 
 	// Retired ephemeral snapshot is not restorable.

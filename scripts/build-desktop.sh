@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Build desktop-shell packages: DMGs (mac), NSIS installer (win), or
-# AppImage + deb (linux). Target comes from the optional argument
-# (mac|win|linux) and defaults to the host platform.
-#
-# Version comes from the latest git tag (fallback 0.0.0-dev) and is injected
-# via electron-builder --config.extraMetadata.version so the packaged
-# package.json → app.getVersion() → runkitShell.version all agree. There is
-# deliberately NO VERSION file in this repo.
+# Build standalone Grid desktop-shell packages: DMGs (mac), NSIS installer
+# (win), or AppImage (linux). Target defaults to the host platform.
 set -euo pipefail
 
 cd "$(dirname "$0")/../app/desktop"
@@ -43,31 +37,13 @@ VERSION="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 VERSION="${VERSION#v}"
 [ -n "$VERSION" ] || VERSION="0.0.0-dev"
 
-CHANNEL="${HEXOKIT_CHANNEL:-stable}"
-case "$CHANNEL" in
-  stable)
-    ICON_PATH="build/icon.png"
-    BUILDER_CONFIG_ARGS=()
-    BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION")
-    ;;
-  grid)
-    ICON_PATH="build-grid/icon.png"
-    BUILDER_CONFIG_ARGS=(--config electron-builder.grid.yml)
-    BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION" --config.extraMetadata.name=hexokit-grid-desktop --config.extraMetadata.hexokitChannel=grid)
-    ;;
-  *)
-    echo "error: invalid HEXOKIT_CHANNEL='$CHANNEL' (want 'stable' or 'grid')" >&2
-    exit 1
-    ;;
-esac
-
-if [ ! -f "$ICON_PATH" ]; then
-  echo "error: app/desktop/$ICON_PATH missing — run 'just icons' first" >&2
+if [ ! -f "build/icon.png" ]; then
+  echo "error: app/desktop/build/icon.png missing — run 'just icons' first" >&2
   exit 1
 fi
 
 pnpm install --frozen-lockfile
 pnpm run compile
-pnpm exec electron-builder "${BUILDER_CONFIG_ARGS[@]}" "$PLATFORM_FLAG" --publish never "${BUILDER_META_ARGS[@]}"
+pnpm exec electron-builder "$PLATFORM_FLAG" --publish never --config.extraMetadata.version="$VERSION"
 
-echo "Built $TARGET packages (version $VERSION, channel $CHANNEL) in app/desktop/release/"
+echo "Built $TARGET Grid desktop packages (version $VERSION) in app/desktop/release/"

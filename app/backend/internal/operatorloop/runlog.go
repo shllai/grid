@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/shellq"
+	"grid/internal/shellq"
 )
 
 // runlog.go — the self-log every rk invocation inside a run appends to the
@@ -18,12 +18,12 @@ import (
 const (
 	// RunLogEnv names the absolute run-log path the wrapper hands the
 	// launcher. Unset, empty or relative disables self-logging.
-	RunLogEnv = "RK_OPERATOR_RUN_LOG"
+	RunLogEnv = "GRID_OPERATOR_RUN_LOG"
 
 	// RunEnv and ServerEnv name the run id and tmux server label the wrapper
 	// hands the launcher; `rk notify` dedupes only when both are set.
-	RunEnv    = "RK_OPERATOR_RUN"
-	ServerEnv = "RK_OPERATOR_SERVER"
+	RunEnv    = "GRID_OPERATOR_RUN"
+	ServerEnv = "GRID_OPERATOR_SERVER"
 
 	// RunLogStderrCap and RunLogStdoutCap bound the stream tails one record
 	// keeps.

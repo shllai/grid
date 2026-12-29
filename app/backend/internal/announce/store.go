@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"hexokit/internal/filelock"
-	"hexokit/internal/fsatomic"
+	"grid/internal/filelock"
+	"grid/internal/fsatomic"
 )
 
 const (

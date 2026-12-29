@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/hosts"
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
+	"grid/internal/hosts"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 func TestResolvePeerName_Ladder(t *testing.T) {
-	t.Setenv("RK_CONFIG_DIR", t.TempDir())
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	newSrv := func(t *testing.T, hostname string, hostsPath string, whois func(context.Context, string) (tailscalePeerInfo, error), nowFn func() time.Time) *Server {

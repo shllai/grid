@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func (h *harness) queueGroup(group string, entries ...Entry) QueueReceipt {

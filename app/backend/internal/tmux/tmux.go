@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/buildid"
-	"hexokit/internal/settings"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/buildid"
+	"grid/internal/settings"
+	"grid/internal/validate"
 )
 
 // SessionOrderOption is the tmux server-scoped user option that stores the
@@ -57,7 +57,7 @@ const PlanIssueOption = "@rk_win_plan_issue"
 // covering this tmux server. The covering daemon stamps it on every supervisor
 // dial (see tmuxctl.productionDial), and pane-side CLI commands (`rk url`,
 // `rk notify`) read it at request time to resolve their server's origin when
-// no explicit RK_HOST/RK_PORT env is set. It is NOT an environment variable:
+// no explicit GRID_HOST/GRID_PORT env is set. It is NOT an environment variable:
 // nothing sprays into child process environments, and a daemon restarted on a
 // new port re-stamps on its next dial. Named "origin" (not the window-scoped
 // @rk_win_web_<n> present/iframe URL) after `rk url`'s origin convention.
@@ -396,13 +396,13 @@ var DefaultConfigPath string
 var configPath string
 
 // managedConfigPath records whether the resolved config path IS the rk-managed
-// default (false when tmux_conf or RK_TMUX_CONF redirected it). Computed once
+// default (false when tmux_conf or GRID_TMUX_CONF redirected it). Computed once
 // at init: in "you own everything" mode rk performs no ensure/refresh/doctor
 // drift analysis on the file.
 var managedConfigPath bool
 
 // UserOwnedConfigPath reports whether the resolved tmux config path came from
-// the tmux_conf key or RK_TMUX_CONF rather than the rk-managed default.
+// the tmux_conf key or GRID_TMUX_CONF rather than the rk-managed default.
 func UserOwnedConfigPath() bool {
 	return !managedConfigPath
 }
@@ -416,7 +416,7 @@ func init() {
 
 	if dir, err := apphome.ConfigDir(); err == nil {
 		// The resolved config home (apphome's dual-read rule) — the same root
-		// as settings.Dir()'s default: the RK_CONFIG_DIR test override
+		// as settings.Dir()'s default: the GRID_CONFIG_DIR test override
 		// deliberately does not move this path (only the settings file needs
 		// per-run isolation).
 		DefaultConfigPath = filepath.Join(dir, "tmux.conf")
@@ -436,7 +436,7 @@ func init() {
 // migration can publish the new home, so the first post-migration boot would
 // otherwise keep managing (and force-refreshing) the LEGACY tmux.conf while
 // every other resolver has moved on. When the resolved config path is the
-// managed default (no tmux_conf key, no RK_TMUX_CONF), configPath follows; in
+// managed default (no tmux_conf key, no GRID_TMUX_CONF), configPath follows; in
 // "you own everything" mode only the default moves.
 func RefreshDefaultConfigPath() {
 	dir, err := apphome.ConfigDir()
@@ -454,12 +454,12 @@ func RefreshDefaultConfigPath() {
 }
 
 // resolveConfigPath resolves the tmux config path once at package init:
-// RK_TMUX_CONF env (an undocumented per-process test escape — wins per the
+// GRID_TMUX_CONF env (an undocumented per-process test escape — wins per the
 // override order) → the tmux_conf config.yaml key → DefaultConfigPath.
 // Resolution is init-time only; a config.yaml change applies on the next
 // process start.
 func resolveConfigPath() string {
-	if p := os.Getenv("RK_TMUX_CONF"); p != "" {
+	if p := os.Getenv("GRID_TMUX_CONF"); p != "" {
 		return p
 	}
 	if p := settings.Load().TmuxConf; p != "" {
@@ -492,7 +492,7 @@ func configArgs() []string {
 // timer, no watcher.
 //
 // No-op when the resolved config path is not DefaultConfigPath (the tmux_conf
-// key or RK_TMUX_CONF is set): that is "you own everything" mode — rk performs
+// key or GRID_TMUX_CONF is set): that is "you own everything" mode — rk performs
 // no ensure/refresh on a user-owned file (see settings.TmuxConf).
 func EnsureConfig() (refreshed bool, err error) {
 	if DefaultConfigPath == "" || !managedConfigPath {
@@ -3071,7 +3071,7 @@ func ListActiveWindowsByGroup(ctx context.Context, server string) (map[string]st
 //     rk-owned (RK_*) and direnv-state (DIRENV_*) vars are stripped. Without
 //     this, a server first-touched by the rk daemon inherits run-kit's
 //     direnv-polluted environment (WORKTREE_INIT_SCRIPT, IDEAS_FILE,
-//     RK_PORT/RK_HOST, RK_DAEMON_LOG, a direnv-mangled PATH), leaking run-kit's
+//     GRID_PORT/GRID_HOST, GRID_DAEMON_LOG, a direnv-mangled PATH), leaking run-kit's
 //     project config into unrelated repos.
 //   - Working directory (see ServerBirthDir): the exec runs with cmd.Dir pinned
 //     to the operator's home, so a server this call births never inherits rk's
@@ -3163,7 +3163,7 @@ func CleanEnvForServer() []string {
 //  1. Reverse-apply direnv's DIRENV_DIFF (undoing run-kit's .envrc changes,
 //     including restoring the operator's true pre-direnv PATH). A malformed
 //     diff is logged and treated as absent — sanitization never fails hard.
-//  2. Strip all RK_*-prefixed vars (RK_DAEMON_LOG, RK_PORT, RK_HOST, ...): rk
+//  2. Strip all RK_*-prefixed vars (GRID_DAEMON_LOG, GRID_PORT, GRID_HOST, ...): rk
 //     adds these post-direnv so diff reversal does not catch them.
 //  3. Strip all DIRENV_*-prefixed vars (incl. DIRENV_DIFF itself): direnv
 //     excludes its own state vars from the diff, so reversal leaves them; a
@@ -3274,7 +3274,7 @@ func CreateWindowReturningID(session, name, cwd, server string, detached bool) (
 // deliberately WARN (not Debug) because the failures it diagnoses — a real
 // user session or whole server vanishing unexpectedly — are rare and we want
 // the evidence to survive the default log level and the daemon log tee
-// (RK_DAEMON_LOG). The `audit=kill` field makes every teardown greppable:
+// (GRID_DAEMON_LOG). The `audit=kill` field makes every teardown greppable:
 //
 //	grep 'audit=kill' ~/Library/Caches/rk/daemon.log
 //
@@ -4565,7 +4565,7 @@ func capturePaneArgs(paneID string, lines int, escape bool) []string {
 // handler — /api/servers surfaces every server so the operator sees
 // exactly what `rk mux reap` will reap.
 func IsTestServerName(name string) bool {
-	return strings.HasPrefix(name, "rk-test-")
+	return strings.HasPrefix(name, "grid-test-") || strings.HasPrefix(name, "rk-test-")
 }
 
 // SocketDir returns the tmux socket folder for the current user, resolved the
@@ -4747,7 +4747,7 @@ func ServerAlive(ctx context.Context, server string) error {
 
 // ServerAllowlistEnv is the environment variable that, when set, scopes
 // ListServers to only the live servers whose names prefix-match one of its
-// comma-separated tokens. It is read directly in-package (like RK_TMUX_CONF /
+// comma-separated tokens. It is read directly in-package (like GRID_TMUX_CONF /
 // OriginalTMUX above), NOT threaded through internal/config — ListServers is a
 // ctx-only free function and internal/tmux has no config dependency to carry it.
 //
@@ -4755,11 +4755,11 @@ func ServerAlive(ctx context.Context, server string) error {
 // server name so the backend's enumeration ignores the operator's live
 // kit/runWork servers. Production leaves it UNSET, in which case ListServers
 // behaves exactly as before (all live servers). See matchesServerAllowlist.
-const ServerAllowlistEnv = "RK_SERVER_ALLOWLIST"
+const ServerAllowlistEnv = "GRID_SERVER_ALLOWLIST"
 
 // matchesServerAllowlist reports whether a tmux server name is admitted by the
 // allowlist. An empty or whitespace-only allowlist is treated as UNSET and
-// admits every name (so an empty RK_SERVER_ALLOWLIST never means "match
+// admits every name (so an empty GRID_SERVER_ALLOWLIST never means "match
 // nothing"). Otherwise the allowlist is a comma-separated list of prefixes:
 // each token is trimmed of surrounding whitespace, empty tokens are ignored,
 // and name matches when it HasPrefix ANY remaining token (exact match is the
@@ -4784,7 +4784,7 @@ func matchesServerAllowlist(name, allowlist string) bool {
 }
 
 // ServerAllowed reports whether a tmux server name is admitted by this
-// deployment's RK_SERVER_ALLOWLIST (ServerAllowlistEnv), with semantics
+// deployment's GRID_SERVER_ALLOWLIST (ServerAllowlistEnv), with semantics
 // identical to the ListServers filter: unset/blank env admits everything,
 // otherwise matchesServerAllowlist decides. It is the shared "does this
 // deployment cover this server?" predicate — consumers beyond enumeration
@@ -4798,7 +4798,7 @@ func ServerAllowed(name string) bool {
 // (SocketDir). Probes each socket to confirm the server is alive.
 // Returns sorted server names.
 //
-// When the RK_SERVER_ALLOWLIST env var is set, the live-server list is further
+// When the GRID_SERVER_ALLOWLIST env var is set, the live-server list is further
 // narrowed to names that prefix-match the allowlist (see matchesServerAllowlist).
 // The filter lives HERE, not solely in the /api/servers handler, so every
 // ListServers-rooted caller observes the same narrowed server set. Production leaves the

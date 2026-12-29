@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/settings"
+	"grid/internal/settings"
 )
 
 // planKickTimeout bounds one kicked tick, which may open several worker tabs.

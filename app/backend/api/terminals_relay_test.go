@@ -18,8 +18,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // These tests exercise the terminals mux (/ws/terminals, api/terminals_ws.go),

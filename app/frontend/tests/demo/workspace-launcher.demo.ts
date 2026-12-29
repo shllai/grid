@@ -24,7 +24,7 @@ async function spoofMacShell(page: Page): Promise<void> {
       get: () => "MacIntel",
       configurable: true,
     });
-    window.runkitShell = { version: "1", platform: "darwin" };
+    window.gridShell = { version: "1", platform: "darwin" };
   });
 }
 

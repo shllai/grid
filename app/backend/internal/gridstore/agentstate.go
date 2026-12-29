@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/hexomux"
+	"grid/internal/apphome"
+	"grid/internal/fsatomic"
+	"grid/internal/gmux"
 )
 
 // AgentStateSidecar holds Constitution X ephemeral agent-hook telemetry for a
-// single hexomuxd terminal at $XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json.
+// single gmuxd terminal at $XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json.
 type AgentStateSidecar struct {
 	MuxID        string `json:"mux_id"`
 	TerminalID   uint64 `json:"terminal_id"`
@@ -41,7 +41,7 @@ func resolveAgentStateBase(baseDir string) (string, error) {
 
 // AgentStatePath validates muxID and terminalID and returns the sidecar path.
 func AgentStatePath(baseDir, muxID string, terminalID uint64) (string, error) {
-	if err := hexomux.ValidateMuxID(muxID); err != nil {
+	if err := gmux.ValidateMuxID(muxID); err != nil {
 		return "", err
 	}
 	if terminalID == 0 {
@@ -78,7 +78,7 @@ func ReadAgentState(baseDir, muxID string, terminalID uint64) (*AgentStateSideca
 // ReadAllAgentStates returns all readable sidecars for muxID keyed by terminal_id.
 func ReadAllAgentStates(baseDir, muxID string) map[uint64]AgentStateSidecar {
 	out := make(map[uint64]AgentStateSidecar)
-	if hexomux.ValidateMuxID(muxID) != nil {
+	if gmux.ValidateMuxID(muxID) != nil {
 		return out
 	}
 	root, err := resolveAgentStateBase(baseDir)

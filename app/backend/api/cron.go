@@ -13,8 +13,8 @@ import (
 	"sort"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operatorloop"
+	"grid/internal/cron"
+	"grid/internal/operatorloop"
 )
 
 // cron.go — the cron HTTP surface (docs/specs/cron.md § API & CLI): entries +

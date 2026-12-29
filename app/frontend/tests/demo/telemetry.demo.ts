@@ -30,8 +30,8 @@ test("telemetry controls in Settings and the palette", async ({ page }) => {
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await toggle.scrollIntoViewIfNeeded();
     await expect(dialog.getByText(process.env.DEMO_VARIANT === "before"
-      ? "Off stops HexoKit's pings only."
-      : "Off turns telemetry off for HexoKit only: it sends nothing, and the other tools stay on.")).toBeVisible();
+      ? "Off stops Grid's pings only."
+      : "Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on.")).toBeVisible();
     await beat(page, 5000);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");

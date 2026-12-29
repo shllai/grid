@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/settings"
-	"hexokit/internal/shellq"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/settings"
+	"grid/internal/shellq"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // testRef is the standard chat id the riff tests compose references from.

@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"strings"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/operatorloop"
-	"hexokit/internal/validate"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/operatorloop"
+	"grid/internal/validate"
 )
 
 // operator_wake.go — POST /api/operator/wake {"server": "<name>", "reason":

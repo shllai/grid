@@ -353,7 +353,7 @@ describe("HostOverviewPage — pure Grid Workspaces zone", () => {
 
 describe("HostOverviewPage — Import from tmux (conditional bridge)", () => {
   it("omits Import from tmux completely when zero non-infra tmux servers exist", async () => {
-    vi.mocked(listServers).mockResolvedValue([{ name: "rk-daemon", sessionCount: 2 }]);
+    vi.mocked(listServers).mockResolvedValue([{ name: "grid-daemon", sessionCount: 2 }]);
     renderPage();
 
     await waitFor(() => expect(listServers).toHaveBeenCalled());
@@ -362,7 +362,7 @@ describe("HostOverviewPage — Import from tmux (conditional bridge)", () => {
 
   it("renders Import from tmux for non-infra tmux servers and navigates to imported Grid workspace", async () => {
     vi.mocked(listServers).mockResolvedValue([
-      { name: "rk-daemon", sessionCount: 2 },
+      { name: "grid-daemon", sessionCount: 2 },
       { name: "legacy-dev", sessionCount: 2, windowCount: 4 },
     ]);
     vi.mocked(importTmuxToGrid).mockResolvedValue({
@@ -508,15 +508,15 @@ describe("HostOverviewPage — system card, chrome, Plans & Repos (hop)", () => 
   it("renders SystemCard without View buttons and attaches rk-daemon", () => {
     const sessions: ProjectSession[] = [
       {
-        name: "rk-jobs",
+        name: "grid-jobs",
         windows: [{ windowId: "@7", index: 0, name: "job-a", worktreePath: "/tmp", activity: "idle", isActiveWindow: true, activityTimestamp: 0 }],
       },
     ];
-    mockSessionsByServer = new Map([["rk-daemon", sessions]]);
+    mockSessionsByServer = new Map([["grid-daemon", sessions]]);
     renderPage();
 
-    expect(attachServerMock).toHaveBeenCalledWith("rk-daemon");
-    const card = screen.getByLabelText("HexoKit system");
+    expect(attachServerMock).toHaveBeenCalledWith("grid-daemon");
+    const card = screen.getByLabelText("Grid system");
     expect(within(card).getByText("1 job")).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "View" })).not.toBeInTheDocument();
   });
@@ -556,7 +556,7 @@ describe("HostOverviewPage — system card, chrome, Plans & Repos (hop)", () => 
         makeWorkspaceSummary({
           id: "ws_hk",
           slug: "hexokit",
-          name: "HexoKit",
+          name: "Grid",
           default_cwd: "/home/u/code/hexokit",
         }),
       ],
@@ -622,7 +622,7 @@ describe("HostOverviewPage — system card, chrome, Plans & Repos (hop)", () => 
       plans: [
         {
           slug_id: "573761b6c268",
-          name: "HexoKit Plan",
+          name: "Grid Plan",
           workspaces: ["alpha"],
           counts: {
             needs_you: 2,

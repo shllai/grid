@@ -174,14 +174,14 @@ test("host operator UI cutover across desktop and mobile", async ({ page }, test
   await mockStateSocket(page, {
     sessions: workspaceSessions("default", ""),
     sessionsByServer: {
-      "rk-daemon": DAEMON_SESSIONS,
+      "grid-daemon": DAEMON_SESSIONS,
       other: workspaceSessions("other", "-other"),
     },
   });
 
   if (!mobile) {
     await page.addInitScript(() => {
-      window.localStorage.setItem("hexokit-sidebar-open", "true");
+      window.localStorage.setItem("grid-sidebar-open", "true");
     });
 
     await page.goto("/");
@@ -240,7 +240,7 @@ test("host operator UI cutover across desktop and mobile", async ({ page }, test
   }
 
   await page.addInitScript(() => {
-    window.localStorage.setItem("hexokit-compose-strip", "true");
+    window.localStorage.setItem("grid-compose-strip", "true");
   });
   await page.goto("/default/%401");
   const tongue = page.getByTestId("quake-terminal-tongue");

@@ -72,7 +72,7 @@ test.afterAll(async () => {
  * Steps:
  * 1. Seed `hosts.json` + `hosts.yaml` with `e2e A`, `ip-10-12-4-88`, and `my-alias` (`nameOverride: true`) and trigger window focus reconciliation.
  * 2. Open Settings → Hosts and run `Check reachability`; dwell as `ip-10-12-4-88` auto-heals to `aws-02` while `my-alias` remains pinned.
- * 3. Invoke `runkitShell.hostIdentity.set` with `live-a` on the PR build and verify `hosts.json` updates live.
+ * 3. Invoke `gridShell.hostIdentity.set` with `live-a` on the PR build and verify `hosts.json` updates live.
  */
 test("Desktop Shell remote name sync and nameOverride preservation", async ({
   app,
@@ -120,7 +120,7 @@ test("Desktop Shell remote name sync and nameOverride preservation", async ({
 
   await page.evaluate(() =>
     (
-      window.runkitShell as {
+      window.gridShell as {
         hostIdentity?: { set: (p: { displayName: string; hasInstanceName?: boolean }) => Promise<unknown> };
       }
     ).hostIdentity?.set({ displayName: "live-a", hasInstanceName: true }),

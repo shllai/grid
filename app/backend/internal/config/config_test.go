@@ -5,9 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/portpolicy"
-	"hexokit/internal/settings"
+	"grid/internal/portpolicy"
+	"grid/internal/settings"
 )
 
 // isolateConfigRoot points settings.Load at an empty temp root so no test
@@ -126,14 +125,14 @@ func TestLoad(t *testing.T) {
 
 			cfg := Load()
 			if cfg.CodeServerPort != 0 {
-				t.Errorf("RK_CODE_SERVER_PORT=%q: codeServerPort = %d, want 0 (unset)", v, cfg.CodeServerPort)
+				t.Errorf("GRID_CODE_SERVER_PORT=%q: codeServerPort = %d, want 0 (unset)", v, cfg.CodeServerPort)
 			}
 		}
 	})
 }
 
 // TestLoadConfigYamlRung pins the port precedence chain: code default <
-// config.yaml `port:` < a valid RK_PORT, with an invalid RK_PORT ignored back
+// config.yaml `port:` < a valid GRID_PORT, with an invalid GRID_PORT ignored back
 // down to the config.yaml rung.
 func TestLoadConfigYamlRung(t *testing.T) {
 	t.Run("config.yaml port applies when no env", func(t *testing.T) {
@@ -149,7 +148,7 @@ func TestLoadConfigYamlRung(t *testing.T) {
 		}
 	})
 
-	t.Run("valid RK_PORT wins over config.yaml", func(t *testing.T) {
+	t.Run("valid GRID_PORT wins over config.yaml", func(t *testing.T) {
 		isolateConfigRoot(t, "port: 4000\n")
 		t.Setenv(PortEnvVar, "5000")
 
@@ -158,7 +157,7 @@ func TestLoadConfigYamlRung(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid RK_PORT falls back to config.yaml", func(t *testing.T) {
+	t.Run("invalid GRID_PORT falls back to config.yaml", func(t *testing.T) {
 		isolateConfigRoot(t, "port: 4000\n")
 		t.Setenv(PortEnvVar, "junk")
 
@@ -167,7 +166,7 @@ func TestLoadConfigYamlRung(t *testing.T) {
 		}
 	})
 
-	t.Run("out-of-range RK_PORT falls back to config.yaml", func(t *testing.T) {
+	t.Run("out-of-range GRID_PORT falls back to config.yaml", func(t *testing.T) {
 		isolateConfigRoot(t, "port: 4000\n")
 		t.Setenv(PortEnvVar, "70000")
 
@@ -216,13 +215,13 @@ func TestResolvedCodeServerPort(t *testing.T) {
 		}
 	})
 
-	t.Run("pinned RK_PORT=3000 keeps code-server at 3002", func(t *testing.T) {
+	t.Run("pinned GRID_PORT=3000 keeps code-server at 3002", func(t *testing.T) {
 		isolateConfigRoot(t, "")
 		t.Setenv(PortEnvVar, "3000")
 		t.Setenv(CodeServerPortEnvVar, "")
 
 		if got := Load().ResolvedCodeServerPort(); got != 3002 {
-			t.Errorf("ResolvedCodeServerPort = %d, want 3002 (RK_PORT+2)", got)
+			t.Errorf("ResolvedCodeServerPort = %d, want 3002 (GRID_PORT+2)", got)
 		}
 	})
 
@@ -236,187 +235,42 @@ func TestResolvedCodeServerPort(t *testing.T) {
 		}
 	})
 
-	t.Run("degenerate RK_PORT resolves to 0 (feature off)", func(t *testing.T) {
+	t.Run("degenerate GRID_PORT resolves to 0 (feature off)", func(t *testing.T) {
 		isolateConfigRoot(t, "")
 		t.Setenv(PortEnvVar, "65535")
 		t.Setenv(CodeServerPortEnvVar, "")
 
 		if got := Load().ResolvedCodeServerPort(); got != 0 {
-			t.Errorf("ResolvedCodeServerPort = %d, want 0 (RK_PORT+2 out of range)", got)
+			t.Errorf("ResolvedCodeServerPort = %d, want 0 (GRID_PORT+2 out of range)", got)
 		}
 	})
 }
 
-// TestDaemonDefaultPortVirtualPin pins R8: an install whose config home still
-// resolves to the legacy pre-rename dir gets portpolicy.DaemonLegacy as the
-// code-default rung, while fresh and migrated installs keep
-// portpolicy.DaemonDefault. RK_CONFIG_DIR suppresses the pin (isolated runs
-// behave as fresh installs); config.yaml and RK_PORT still win above it.
-func TestDaemonDefaultPortVirtualPin(t *testing.T) {
-	// isolateHomes points HOME and XDG_STATE_HOME at a temp root so apphome
-	// resolution and settings.Load see only what the test seeds. RK_PORT and
-	// RK_CONFIG_DIR start unset.
-	isolateHomes := func(t *testing.T) (configRoot, stateRoot string) {
-		t.Helper()
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		stateRoot = filepath.Join(home, "xdg-state")
-		t.Setenv("XDG_STATE_HOME", stateRoot)
-		t.Setenv(PortEnvVar, "")
-		return filepath.Join(home, ".config"), stateRoot
-	}
-	mkLegacyConfigHome := func(t *testing.T, configRoot, configYAML string) {
-		t.Helper()
-		dir := filepath.Join(configRoot, "run-kit")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir legacy config home: %v", err)
-		}
-		if configYAML != "" {
-			if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(configYAML), 0o644); err != nil {
-				t.Fatalf("writing legacy config.yaml: %v", err)
-			}
-		}
-	}
+func TestDaemonDefaultPortStandaloneGridIsolation(t *testing.T) {
+	home := t.TempDir()
+	stateRoot := filepath.Join(home, "xdg-state")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", stateRoot)
+	t.Setenv(PortEnvVar, "")
 
-	t.Run("legacy-only home resolves the legacy default", func(t *testing.T) {
-		configRoot, _ := isolateHomes(t)
-		mkLegacyConfigHome(t, configRoot, "theme: dark\n")
-
-		if cfg := Load(); cfg.Port != portpolicy.DaemonLegacy {
-			t.Errorf("port = %d, want portpolicy.DaemonLegacy %d", cfg.Port, portpolicy.DaemonLegacy)
-		}
-	})
-
-	// State-only legacy install: the migration will pin 3000 (its
-	// existing-install test counts the legacy state dir), so the virtual pin
-	// must match or the first `rk daemon restart` would pass
-	// `-e RK_PORT=<DaemonDefault>` and beat the later pin.
-	t.Run("state-only legacy install resolves the legacy default", func(t *testing.T) {
-		_, stateRoot := isolateHomes(t)
-		if err := os.MkdirAll(filepath.Join(stateRoot, "run-kit", "cron"), 0o700); err != nil {
-			t.Fatalf("mkdir legacy state home: %v", err)
-		}
-
-		if cfg := Load(); cfg.Port != portpolicy.DaemonLegacy {
-			t.Errorf("port = %d, want portpolicy.DaemonLegacy %d", cfg.Port, portpolicy.DaemonLegacy)
-		}
-	})
-
-	// A migrated config home (new dir present) with the legacy state dir
-	// still lying around is NOT an unmigrated install: the pin is already
-	// written into the new home's config.yaml.
-	t.Run("migrated config home with leftover legacy state resolves the default", func(t *testing.T) {
-		configRoot, stateRoot := isolateHomes(t)
-		if err := os.MkdirAll(filepath.Join(configRoot, "hexokit"), 0o755); err != nil {
-			t.Fatalf("mkdir new config home: %v", err)
-		}
-		if err := os.MkdirAll(filepath.Join(stateRoot, "run-kit"), 0o755); err != nil {
-			t.Fatalf("mkdir legacy state home: %v", err)
-		}
-
-		if cfg := Load(); cfg.Port != portpolicy.DaemonDefault {
-			t.Errorf("port = %d, want portpolicy.DaemonDefault %d", cfg.Port, portpolicy.DaemonDefault)
-		}
-	})
-
-	t.Run("fresh home resolves the default", func(t *testing.T) {
-		isolateHomes(t)
-
-		if cfg := Load(); cfg.Port != portpolicy.DaemonDefault {
-			t.Errorf("port = %d, want portpolicy.DaemonDefault %d", cfg.Port, portpolicy.DaemonDefault)
-		}
-	})
-
-	t.Run("migrated home (new dir present) resolves the default", func(t *testing.T) {
-		configRoot, _ := isolateHomes(t)
-		mkLegacyConfigHome(t, configRoot, "")
-		if err := os.MkdirAll(filepath.Join(configRoot, "hexokit"), 0o755); err != nil {
-			t.Fatalf("mkdir new config home: %v", err)
-		}
-
-		if cfg := Load(); cfg.Port != portpolicy.DaemonDefault {
-			t.Errorf("port = %d, want portpolicy.DaemonDefault %d", cfg.Port, portpolicy.DaemonDefault)
-		}
-	})
-
-	t.Run("RK_CONFIG_DIR suppresses the virtual pin", func(t *testing.T) {
-		configRoot, _ := isolateHomes(t)
-		mkLegacyConfigHome(t, configRoot, "")
-		t.Setenv(settings.ConfigDirEnv, t.TempDir())
-
-		if cfg := Load(); cfg.Port != portpolicy.DaemonDefault {
-			t.Errorf("port = %d, want portpolicy.DaemonDefault %d (isolated run)", cfg.Port, portpolicy.DaemonDefault)
-		}
-	})
-
-	t.Run("config.yaml port wins over the virtual pin", func(t *testing.T) {
-		configRoot, _ := isolateHomes(t)
-		mkLegacyConfigHome(t, configRoot, "port: 4100\n")
-
-		if cfg := Load(); cfg.Port != 4100 {
-			t.Errorf("port = %d, want 4100 (config.yaml)", cfg.Port)
-		}
-	})
-
-	t.Run("RK_PORT wins over the virtual pin", func(t *testing.T) {
-		configRoot, _ := isolateHomes(t)
-		mkLegacyConfigHome(t, configRoot, "")
-		t.Setenv(PortEnvVar, "5050")
-
-		if cfg := Load(); cfg.Port != 5050 {
-			t.Errorf("port = %d, want 5050 (RK_PORT)", cfg.Port)
-		}
-	})
-
-	// The flip is in force: DaemonDefault (6123) moved off DaemonLegacy
-	// (3000), so these cases exercise the real embedded policy values — a
-	// regression in ports.env fails them.
-	t.Run("real values keep legacy homes pinned", func(t *testing.T) {
-		if portpolicy.DaemonDefault == portpolicy.DaemonLegacy {
-			t.Fatal("DaemonDefault == DaemonLegacy: the flip is not in force")
-		}
-
-		t.Run("legacy home", func(t *testing.T) {
-			configRoot, _ := isolateHomes(t)
-			mkLegacyConfigHome(t, configRoot, "")
-
-			if cfg := Load(); cfg.Port != portpolicy.DaemonLegacy {
-				t.Errorf("port = %d, want portpolicy.DaemonLegacy %d", cfg.Port, portpolicy.DaemonLegacy)
-			}
-		})
-		t.Run("state-only legacy home", func(t *testing.T) {
-			_, stateRoot := isolateHomes(t)
-			if err := os.MkdirAll(filepath.Join(stateRoot, "run-kit"), 0o755); err != nil {
-				t.Fatalf("mkdir legacy state home: %v", err)
-			}
-
-			if cfg := Load(); cfg.Port != portpolicy.DaemonLegacy {
-				t.Errorf("port = %d, want portpolicy.DaemonLegacy %d", cfg.Port, portpolicy.DaemonLegacy)
-			}
-		})
-		t.Run("fresh home", func(t *testing.T) {
-			isolateHomes(t)
-
-			if cfg := Load(); cfg.Port != portpolicy.DaemonDefault {
-				t.Errorf("port = %d, want portpolicy.DaemonDefault %d", cfg.Port, portpolicy.DaemonDefault)
-			}
-		})
-	})
-
-	t.Run("channel=grid defaults to 6133/6135 and ignores legacy run-kit dir", func(t *testing.T) {
-		t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-		configRoot, stateRoot := isolateHomes(t)
-		mkLegacyConfigHome(t, configRoot, "port: 4100\n")
-		if err := os.MkdirAll(filepath.Join(stateRoot, "run-kit"), 0o755); err != nil {
+	// Foreign run-kit / hexokit homes with custom ports must be completely ignored.
+	for _, foreign := range []string{
+		filepath.Join(home, ".config", "run-kit"),
+		filepath.Join(home, ".config", "hexokit"),
+	} {
+		if err := os.MkdirAll(foreign, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(foreign, "config.yaml"), []byte("port: 4100\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-		cfg := Load()
-		if cfg.Port != portpolicy.DaemonGridDefault {
-			t.Errorf("grid port = %d, want %d", cfg.Port, portpolicy.DaemonGridDefault)
-		}
-		if got := cfg.ResolvedCodeServerPort(); got != portpolicy.DaemonGridDefault+2 {
-			t.Errorf("grid ResolvedCodeServerPort = %d, want %d", got, portpolicy.DaemonGridDefault+2)
-		}
-	})
+	cfg := Load()
+	if cfg.Port != 6133 {
+		t.Errorf("grid port = %d, want 6133", cfg.Port)
+	}
+	if got := cfg.ResolvedCodeServerPort(); got != 6135 {
+		t.Errorf("grid ResolvedCodeServerPort = %d, want 6135", got)
+	}
 }

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/operatorloop"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/operatorloop"
+	"grid/internal/tmux"
 )
 
 // operatorstate_test.go — the rk-first / fab-fallback source selection. Every

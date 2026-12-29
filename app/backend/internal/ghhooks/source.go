@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"time"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 const gitTimeout = 5 * time.Second

@@ -3,7 +3,7 @@ import { MajorUpdateConfirmDialog } from "@/components/major-update-dialog";
 import type { MajorHexokitUpdate } from "@/lib/palette/update";
 
 /**
- * Layout-level confirmation seam for major HexoKit upgrades that cycle all
+ * Layout-level confirmation seam for major Grid upgrades that cycle all
  * tmux sessions on the host. Mirrors `GuiRestartRequest` / `GuiOffRequest` so
  * transient triggers (top-bar chip, overflow menu, command palette, check toast)
  * hand off to a single dialog that survives menu/palette/toast teardown.

@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"hexokit/internal/fsatomic"
+	"grid/internal/fsatomic"
 )
 
 // wake_marker.go — the trigger door's pending-trigger file. A writer (the

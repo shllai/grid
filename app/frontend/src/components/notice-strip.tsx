@@ -57,7 +57,7 @@ export function NoticeStrip({ notice, expanded, onToggleDetails, onDismiss, onSh
           </button>
           {notice.id === TELEMETRY_NOTICE_ID && (
             <button type="button" className={BUTTON} disabled={turningOff} onClick={() => void turnOff()}>
-              Turn off for HexoKit
+              Turn off for Grid
             </button>
           )}
           <button type="button" className={BUTTON} onClick={onDismiss}>Got it</button>

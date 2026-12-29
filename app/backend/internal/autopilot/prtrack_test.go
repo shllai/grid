@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func TestTrackPR_PopulatesInlineAttemptPRWithoutSyntheticWatch(t *testing.T) {

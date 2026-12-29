@@ -71,8 +71,8 @@ describe("NewSplitButton trigger", () => {
     const createServer = action("create-server");
     mockActions = [createServer, action("create-window"), action("create-session-instant")];
 
-    mockRouteServer = "rk-daemon";
-    mockSlot = { server: "rk-daemon", sessionName: "rk-daemon" };
+    mockRouteServer = "grid-daemon";
+    mockSlot = { server: "grid-daemon", sessionName: "grid-daemon" };
     const { rerender } = render(<NewSplitButton mode="workspace" />);
     expect(screen.getByTestId("new-split-primary")).toHaveTextContent("+ Workspace");
     expect(screen.queryByTestId("new-split-caret")).not.toBeInTheDocument();

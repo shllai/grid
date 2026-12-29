@@ -12,7 +12,7 @@ set -euo pipefail
 # Run from the repo root regardless of caller CWD.
 cd "$(dirname "$0")/.."
 
-DEST_DIR="app/backend/cmd/xk/skill"
+DEST_DIR="app/backend/cmd/grid/skill"
 mkdir -p "$DEST_DIR"
 
 # core bundle + each topic page under docs/site/skill/. Add a row per topic page.

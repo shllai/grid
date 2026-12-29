@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/metrics"
-	"hexokit/internal/ports"
-	"hexokit/internal/push"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tailnet"
-	"hexokit/internal/tmux"
-	"hexokit/internal/updatecheck"
+	"grid/internal/metrics"
+	"grid/internal/ports"
+	"grid/internal/push"
+	"grid/internal/sessions"
+	"grid/internal/tailnet"
+	"grid/internal/tmux"
+	"grid/internal/updatecheck"
 )
 
 // addTestClient wires a state-socket-style test connection into the hub: it

@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"hexokit/internal/hexomux"
+	"grid/internal/gmux"
 )
 
 const weightSumTolerance = 1e-6
@@ -52,7 +52,7 @@ func ValidateHost(doc HostDoc) error {
 		if strings.TrimSpace(summary.Name) == "" || hasUnsafeControlOnly(summary.Name) {
 			return fmt.Errorf("%w: invalid workspace summary name %q", ErrValidation, summary.Name)
 		}
-		if err := hexomux.ValidateMuxID(summary.MuxID); err != nil {
+		if err := gmux.ValidateMuxID(summary.MuxID); err != nil {
 			return fmt.Errorf("%w: workspace summary mux_id %v", ErrValidation, err)
 		}
 		if prevID, dup := seenSlugs[summary.Slug]; dup {
@@ -82,7 +82,7 @@ func ValidateWorkspace(doc WorkspaceDoc) error {
 	if strings.TrimSpace(doc.Name) == "" || hasUnsafeControlOnly(doc.Name) {
 		return fmt.Errorf("%w: invalid workspace name %q", ErrValidation, doc.Name)
 	}
-	if err := hexomux.ValidateMuxID(doc.MuxID); err != nil {
+	if err := gmux.ValidateMuxID(doc.MuxID); err != nil {
 		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	for tag := range doc.TagStyles {
@@ -201,7 +201,7 @@ func validateResource(res Resource) error {
 		if res.Terminal == nil || res.Webview != nil || res.VSCode != nil || res.GUI != nil {
 			return fmt.Errorf("%w: resource %s terminal payload mismatch", ErrValidation, res.ID)
 		}
-		if err := hexomux.ValidateMuxID(res.Terminal.MuxID); err != nil {
+		if err := gmux.ValidateMuxID(res.Terminal.MuxID); err != nil {
 			return fmt.Errorf("%w: resource %s mux_id %v", ErrValidation, res.ID, err)
 		}
 		if res.Terminal.TerminalID == 0 {

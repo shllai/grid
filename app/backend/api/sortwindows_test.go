@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 // win builds an enriched WindowInfo fixture entry. The variadic mutators set

@@ -14,7 +14,7 @@ import { beat, expect, pace, test as base } from "./_demo";
 
 const BEFORE = process.env.DEMO_VARIANT === "before";
 const { a, b } = hostOrigins();
-const SAMPLE = ["HexoKit viewer preferences", "", "The same terminal is open on both hosts."];
+const SAMPLE = ["Grid viewer preferences", "", "The same terminal is open on both hosts."];
 
 async function useDemoIdentity(page: Page, name: string): Promise<void> {
   await page.route("**/api/health", (route) =>

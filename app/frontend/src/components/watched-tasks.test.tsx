@@ -150,7 +150,7 @@ describe("WatchedTasks", () => {
         ],
       ],
       [
-        "rk-daemon",
+        "grid-daemon",
         [
           makeSession({
             name: "_rk-operator",

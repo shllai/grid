@@ -7,8 +7,8 @@ xk daemon start
 xk operator --json
 xk operator -L work --json
 xk conductor --json
-xk mux sessions --all -L rk-daemon
-window=$(sed -n 's/.*"window": "\(@[0-9][0-9]*\)".*/\1/p' op-receipt.json); test -n "$window" && xk tab show "$window" -L rk-daemon
+xk mux sessions --all -L grid-daemon
+window=$(sed -n 's/.*"window": "\(@[0-9][0-9]*\)".*/\1/p' op-receipt.json); test -n "$window" && xk tab show "$window" -L grid-daemon
 
 # Host-level defaults across track, wake, brief, and retired surfaces.
 xk operator track add w-host --kind note --text "host watch"
@@ -22,6 +22,6 @@ xk skill conductor | head -n 5; exit "${PIPESTATUS[0]}"
 xk operator request --list
 
 # Close the rig-only operator session so the pending kickoff resolves promptly.
-tmux -L rk-daemon kill-session -t '=_rk-operator'
+tmux -L grid-daemon kill-session -t '=_rk-operator'
 for ((i=0; i<50; i++)); do [ -s op-exit ] && break; sleep 0.1; done; test -s op-exit && cat op-kickoff.log && exit "$(cat op-exit)"
 xk daemon stop

@@ -63,7 +63,7 @@ const (
 	// not version reporting.
 	detectAcceptHeader = "application/vnd.github+json"
 	detectAPIVersion   = "2022-11-28"
-	detectUserAgent    = "hexokit/dev"
+	detectUserAgent    = "grid/dev"
 
 	// detectMaxBody bounds one response-body read. The bodies are discarded
 	// except for the PR endpoint's head.sha field; the read exists

@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 import type { WindowInfo } from "@/types";
 
-export const UNREAD_STORAGE_KEY = "hexokit-unread-tabs";
+export const UNREAD_STORAGE_KEY = "grid-unread-tabs";
 
 const listeners = new Set<() => void>();
 const prevAgentState = new Map<string, string>();
-const resultKey = "hexokit-observed-results";
+const resultKey = "grid-observed-results";
 const observed = new Map<string, string>();
 let restored = false;
 

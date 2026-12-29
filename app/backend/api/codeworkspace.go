@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"strings"
 
-	"hexokit/internal/codeworkspace"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/codeworkspace"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // handleCodeWorkspace serves GET /api/windows/{windowId}/code-workspace:

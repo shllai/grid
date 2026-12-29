@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // envNameRe is the set of variable names the tmux config parser can carry in a

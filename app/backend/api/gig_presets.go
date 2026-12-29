@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/gridstore"
-	"hexokit/internal/tmux"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
+	"grid/internal/gridstore"
+	"grid/internal/tmux"
 )
 
 // gig_presets.go — the Settings > Agents routes over gig's preset, role, CLI

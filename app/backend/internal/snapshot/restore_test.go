@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // fakeRestore records the engine's tmux mutations.

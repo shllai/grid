@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 func installFakeGigScript(t *testing.T, script string) string {

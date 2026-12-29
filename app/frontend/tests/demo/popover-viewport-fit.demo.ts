@@ -142,7 +142,7 @@ test.describe("popover-viewport-fit demo", () => {
     await beat(page, 2_500);
     await page.keyboard.press("Escape");
 
-    await page.evaluate(() => window.localStorage.setItem("hexokit-sidebar-width", "160"));
+    await page.evaluate(() => window.localStorage.setItem("grid-sidebar-width", "160"));
     await page.reload();
     const tabRow = page.locator('[data-window-id="@1"]');
     await expect(tabRow).toBeVisible({ timeout: 10_000 });

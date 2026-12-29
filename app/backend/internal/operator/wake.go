@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/cron"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/cron"
+	"grid/internal/fsatomic"
+	"grid/internal/validate"
 )
 
 const (

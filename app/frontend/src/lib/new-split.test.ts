@@ -15,7 +15,7 @@ describe("newSplitPrimary", () => {
 
   it("falls back to plain + Workspace when targeting rk-daemon", () => {
     for (const mode of ["workspace", "plan", "host"] as const) {
-      expect(newSplitPrimary(mode, "rk-daemon")).toMatchObject({
+      expect(newSplitPrimary(mode, "grid-daemon")).toMatchObject({
         label: "+ Workspace",
         actionId: "create-server",
         caret: false,
@@ -54,7 +54,7 @@ describe("newSplitSections", () => {
 
   it("omits IN rk-daemon sections and returns only Workspace… for rk-daemon", () => {
     for (const mode of ["workspace", "plan"] as const) {
-      const sections = newSplitSections(mode, { server: "rk-daemon", group: "rk-daemon" });
+      const sections = newSplitSections(mode, { server: "grid-daemon", group: "grid-daemon" });
       expect(sections.map((s) => s.header)).toEqual([undefined]);
       expect(ids(sections)).toEqual(["create-server"]);
     }

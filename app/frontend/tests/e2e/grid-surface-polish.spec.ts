@@ -9,9 +9,9 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * - `beforeEach` and `afterEach` clear all existing Grid workspaces via
  *   `GET /api/grid/host` and `POST /api/grid/workspaces/{id}/delete`
  *   (`force: true`) so each test runs against an isolated workspace store and
- *   leaves zero stray `hexomuxd` processes on the throwaway rig.
+ *   leaves zero stray `gmuxd` processes on the throwaway rig.
  * - Tests seed workspaces/tabs directly through `/api/grid/*` against real
- *   `hexomuxd` PTYs and `/ws/grid/terminals` HMXP v1 streams.
+ *   `gmuxd` PTYs and `/ws/grid/terminals` HMXP v1 streams.
  * - Mobile test creates a `375×812` context with `hasTouch: true` so
  *   `(pointer: coarse)` media queries and touch-target sizing activate.
  */
@@ -243,7 +243,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
 
   /**
    * Proves: Grid stack/surface bindings appear in `Settings → Shortcuts`, honor
-   * `localStorage["hexokit-keybindings"]` user overrides on `/workspace`, and
+   * `localStorage["grid-keybindings"]` user overrides on `/workspace`, and
    * legacy ad-hoc `Alt+*` chords no longer trigger Grid actions.
    *
    * Steps:
@@ -252,7 +252,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
    *    `Shortcuts` tab, and verify `Focus previous stack` and `Maximize / restore stack`
    *    are listed under `TERMINAL`.
    * 3. Rebind `Maximize / restore stack` (`grid-toggle-maximize`) in
-   *    `localStorage["hexokit-keybindings"]` to `Shift+Control+KeyU` and reload.
+   *    `localStorage["grid-keybindings"]` to `Shift+Control+KeyU` and reload.
    * 4. Press legacy `Alt+KeyM` and assert maximize does NOT trigger; press
    *    `Shift+Control+KeyU` and assert the stack maximizes, then `Escape` restores.
    */
@@ -296,7 +296,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
     // Persist a user override for grid-toggle-maximize
     await page.evaluate(() => {
       localStorage.setItem(
-        "hexokit-keybindings",
+        "grid-keybindings",
         JSON.stringify({ "grid-toggle-maximize": { code: "KeyU", tier: "shifted" } }),
       );
     });
@@ -319,7 +319,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
    * (`[data-testid="grid-webview-empty"]`) instead of `https://example.com` or
    * a red unreachable error, render `main`'s SVG URL bar + `webKindChip` +
    * `WebOverflowMenu` zoom stepper + `FindBar`, and select `WebFrameNative`
-   * when `runkitShell.web` is present.
+   * when `gridShell.web` is present.
    *
    * Steps:
    * 1. Seed an empty workspace and create a new Webview tab via `+ Webview`.
@@ -329,7 +329,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
    *    `web-kind-chip` displays `present`, `iframe` mounts with `data-web-engine="iframe"`,
    *    and opening `More actions` (`WebOverflowMenu`) lets `Zoom in` render
    *    `[data-testid="web-zoom-chip"]` (`110%`).
-   * 4. Inject a complete `window.runkitShell.web` stub before navigation and
+   * 4. Inject a complete `window.gridShell.web` stub before navigation and
    *    verify `GridWebviewSurface` switches to `data-web-engine="native"`.
    */
   test("webview renders clean empty prompt, SVG URL-bar diet with zoom menu, and native engine selection", async ({
@@ -366,9 +366,9 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
     await expect(webPane.getByTestId("web-zoom-chip")).toHaveText("110%");
     await page.keyboard.press("Escape");
 
-    // Verify native engine selection when runkitShell.web is injected
+    // Verify native engine selection when gridShell.web is injected
     await page.addInitScript(() => {
-      (window as unknown as { runkitShell?: unknown }).runkitShell = {
+      (window as unknown as { gridShell?: unknown }).gridShell = {
         web: {
           create: async () => true,
           destroy: async () => {},
@@ -403,7 +403,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
    * Steps:
    * 1. Seed a workspace with 2 split stacks (live Terminal + Webview).
    * 2. Open a `375×812` `hasTouch: true` context with compose initially off
-   *    (`hexokit-compose-strip: "false"`) and navigate to the tab.
+   *    (`grid-compose-strip: "false"`) and navigate to the tab.
    * 3. Assert `document.documentElement.scrollWidth <= 375`, `Terminal keys`
    *    toolbar is visible on one row, and touch targets are `>= 36px`.
    * 4. Tap `F▴` to open `grid-mobile-fn-menu`, tap `Esc`, then tap `a▏`
@@ -436,7 +436,7 @@ test.describe("Grid Surface Polish, Keybinding Registry & Mobile Parity", () => 
     const page: Page = await context.newPage();
     try {
       await page.addInitScript(() => {
-        localStorage.setItem("hexokit-compose-strip", "false");
+        localStorage.setItem("grid-compose-strip", "false");
       });
       await page.goto(`/workspace/${ws.slug}/${t1.tabId}`);
       const bar = page.getByTestId("grid-mobile-stack-bar");

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/autopilot"
-	"hexokit/internal/operator"
-	"hexokit/internal/riff"
-	"hexokit/internal/tmux"
+	"grid/internal/autopilot"
+	"grid/internal/operator"
+	"grid/internal/riff"
+	"grid/internal/tmux"
 )
 
 // TestMain doubles as the run window's wrapper binary for the integration

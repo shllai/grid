@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"hexokit/internal/buildid"
+	"grid/internal/buildid"
 )
 
 // ReintegrateLinux rewrites the user-scope Linux desktop integration — the
@@ -26,7 +26,6 @@ func ReintegrateLinux(ctx context.Context, root string, progress io.Writer) {
 		Run:                   runCommand,
 		UserHome:              os.UserHomeDir,
 		Progress:              progress,
-		Channel:               p.Channel,
 		ProductName:           p.DesktopProductName,
 		AppBundleName:         p.DesktopAppBundleName,
 		BundleID:              p.DesktopBundleID,

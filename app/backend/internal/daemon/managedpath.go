@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/selfpath"
-	"hexokit/internal/tmux"
+	"grid/internal/selfpath"
+	"grid/internal/tmux"
 )
 
 // shllBinDirFn is the seam over the running binary's shll bin directory.
@@ -28,11 +28,10 @@ func withManagedBin(pathVar, binDir string) string {
 		return pathVar
 	}
 	shimsSuffix := string(filepath.Separator) + filepath.FromSlash(tmux.ShimsRelDir)
-	legacyShimsSuffix := string(filepath.Separator) + filepath.FromSlash(tmux.LegacyShimsRelDir)
 	var shims, rest []string
 	for _, d := range dirs {
 		clean := filepath.Clean(d)
-		if !strings.HasSuffix(clean, shimsSuffix) && !strings.HasSuffix(clean, legacyShimsSuffix) {
+		if !strings.HasSuffix(clean, shimsSuffix) {
 			rest = append(rest, d)
 		} else if len(shims) == 0 {
 			shims = append(shims, d)

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/tabaddr"
-	"hexokit/internal/validate"
+	"grid/internal/tabaddr"
+	"grid/internal/validate"
 )
 
 const (

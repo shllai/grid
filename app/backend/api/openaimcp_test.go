@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/metrics"
-	"hexokit/internal/openaimcp"
-	"hexokit/internal/ports"
-	"hexokit/internal/sessions"
-	"hexokit/internal/settings"
+	"grid/internal/daemon"
+	"grid/internal/metrics"
+	"grid/internal/openaimcp"
+	"grid/internal/ports"
+	"grid/internal/sessions"
+	"grid/internal/settings"
 )
 
 const testOpenAIKey = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"

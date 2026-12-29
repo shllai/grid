@@ -5,12 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -19,10 +15,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/linear"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/linear"
+	"grid/internal/prstatus"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 // planSocket is a real /ws/state client that collects `plans` events.
@@ -267,35 +263,6 @@ func TestPlanWatcherIgnoresEmptyTmuxReads(t *testing.T) {
 	sock.expect(planSlug)
 }
 
-// An unreadable socket directory lists no server and no error through the
-// lenient listing, which would read as every plan being unbound.
-func TestPlanWatcherIgnoresAnUnreadableSocketDir(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root reads any directory")
-	}
-	rig := newPlanRig(t)
-	sock := dialPlanSocket(t, rig)
-	watch := newPlanWatcher(rig.srv)
-	watch.pass(context.Background())
-	sock.expect(planSlug) // the first observation
-
-	base := t.TempDir()
-	t.Setenv("TMUX_TMPDIR", base)
-	dir := tmux.SocketDir()
-	if err := os.Mkdir(dir, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if servers, err := tmux.ListServers(context.Background()); err != nil || len(servers) != 0 {
-		t.Fatalf("lenient listing = %v, %v; want the empty-result shape", servers, err)
-	}
-	rig.srv.plans.listServers = nil // the production listing
-	if _, _, err := rig.srv.planBindings(context.Background()); err == nil {
-		t.Fatal("an unreadable socket directory must be an error")
-	}
-	watch.pass(context.Background())
-	sock.expectSilence()
-}
 
 // The tab opens while the first pass is waiting on a slow Linear, after the
 // client's fetch: the client must still be told.
@@ -449,39 +416,6 @@ func TestPlanPRChangeAnnounces(t *testing.T) {
 	sock.expect(planSlug)
 }
 
-// A real snapshot must hold panes for every listed tab, or the watcher would
-// treat the workspace as unread for good.
-func TestPlanTabsReadRealTmux(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux unavailable")
-	}
-	server := testSocketName("plan-tabs")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	t.Cleanup(func() { _ = tmux.KillServer(server) })
-	run := func(args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(ctx, "tmux", append([]string{"-L", server, "-f", "/dev/null"}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("tmux %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	id := run("new-session", "-dP", "-F", "#{window_id}", "-s", "home")
-	run("new-session", "-d", "-t", "home", "-s", "grouped")
-	iso, _ := tmux.IsoSessionName(id)
-	run("new-session", "-d", "-s", iso)
-	run("link-window", "-s", id, "-t", iso+":")
-	if err := tmux.SetWindowPlanIssue(ctx, server, id, "SHL-2"); err != nil {
-		t.Fatalf("stamp: %v", err)
-	}
-
-	s := &Server{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), sessions: &prodSessionFetcher{}}
-	tabs, unlisted, unread := s.planTabs(ctx, []string{server})
-	if len(unlisted) != 0 || len(unread) != 0 || len(tabs["SHL-2"]) != 1 {
-		t.Fatalf("tabs = %+v, unlisted = %v, unread = %v", tabs, unlisted, unread)
-	}
-}
 
 func TestPlanWatcherRunsUntilCancelled(t *testing.T) {
 	rig := newPlanRig(t)

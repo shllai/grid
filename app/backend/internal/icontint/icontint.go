@@ -13,7 +13,7 @@ import (
 	"image/png"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // hostHexByCell mirrors configs/host-colors.json. Host identity colors are

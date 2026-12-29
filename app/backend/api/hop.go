@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/hop"
-	"hexokit/internal/settings"
-	"hexokit/internal/validate"
+	"grid/internal/hop"
+	"grid/internal/settings"
+	"grid/internal/validate"
 )
 
 // HopOps defines the hop CLI seam used by /api/hop/* handlers.

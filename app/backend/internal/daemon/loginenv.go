@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/config"
-	"hexokit/internal/daemon/autostart"
-	"hexokit/internal/loginshell"
+	"grid/internal/config"
+	"grid/internal/daemon/autostart"
+	"grid/internal/loginshell"
 )
 
 const (
@@ -315,8 +315,8 @@ func envHas(env []string, key string) bool {
 	return false
 }
 
-// withDeploymentBinding appends the caller's raw RK_PORT / RK_HOST /
-// RK_CODE_SERVER_PORT to env when set non-empty. Raw rather than resolved so
+// withDeploymentBinding appends the caller's raw GRID_PORT / GRID_HOST /
+// GRID_CODE_SERVER_PORT to env when set non-empty. Raw rather than resolved so
 // config-only installs stay config-driven; startSession passes the resolved
 // values to the new session via -e.
 func withDeploymentBinding(env []string) []string {

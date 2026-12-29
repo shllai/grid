@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/openaimcp"
-	"hexokit/internal/settings"
+	"grid/internal/daemon"
+	"grid/internal/openaimcp"
+	"grid/internal/settings"
 )
 
 // openAIMCPKeyRequest is the POST /api/openai-mcp/key body. Key is a pointer

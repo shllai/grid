@@ -313,12 +313,12 @@ beforeEach(() => {
   mocks.isMobile = false;
   mocks.plansGen = 0;
   mocks.servers = [
-    { name: "rk-daemon", sessionCount: 1 },
+    { name: "grid-daemon", sessionCount: 1 },
     { name: "hexokit", sessionCount: 1 },
   ];
   mocks.sessionsByServer = new Map([
     [
-      "rk-daemon",
+      "grid-daemon",
       [
         {
           name: "_rk-operator",
@@ -822,7 +822,7 @@ describe("PlanPage", () => {
     expect(pane).toBeInTheDocument();
     expect(screen.queryByTestId("frontier-strip")).toBeNull();
     expect(screen.getByTestId("plan-operator-unbound-banner")).toBeInTheDocument();
-    expect(screen.getByTestId("embedded-terminal")).toHaveAttribute("data-server", "rk-daemon");
+    expect(screen.getByTestId("embedded-terminal")).toHaveAttribute("data-server", "grid-daemon");
     const input = screen.getByTestId("plan-operator-compose-input") as HTMLTextAreaElement;
     expect(input.value).toBe("Let's discuss SHL-13 (Title SHL-13) in plan Plan to Plan (573761b6c268).");
     expect(input).toHaveFocus();

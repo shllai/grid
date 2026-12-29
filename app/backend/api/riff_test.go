@@ -14,10 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/riff"
-	"hexokit/internal/settings"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/riff"
+	"grid/internal/settings"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // mockRiffEngine records the Options it was called with and returns a canned
@@ -838,7 +838,7 @@ func TestHandleRiffSpawn_DaemonRefusedWith403(t *testing.T) {
 	engine := &mockRiffEngine{}
 	router := newTestRouterWithRiff(t, &mockSessionFetcher{}, ops, engine)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/riff?server=rk-daemon", strings.NewReader(`{"session":"rk-daemon","task":"test"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/riff?server=grid-daemon", strings.NewReader(`{"session":"grid-daemon","task":"test"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

@@ -131,23 +131,23 @@ for (const { name, width, height, touch } of [
     });
 
     /**
-     * Proves: Turn off for HexoKit flips the persisted preference and then
+     * Proves: Turn off for Grid flips the persisted preference and then
      * dismisses the notice.
      *
      * Steps:
      * 1. Read the initial telemetry preference from the rig and load the Host page with an undismissed notice.
-     * 2. Press Turn off for HexoKit.
+     * 2. Press Turn off for Grid.
      * 3. Verify the preference is off, the strip cleared, and the dismissal was reported.
      * 4. Restore the starting preference in a finally block.
      */
-    test("Turn off for HexoKit flips the switch and dismisses", async ({ page }) => {
+    test("Turn off for Grid flips the switch and dismisses", async ({ page }) => {
       const initial = await telemetryEnabled(page);
       expect(typeof initial).toBe("boolean");
       try {
         const fake = await mockAnnouncements(page, { slot: { entries: [telemetryNotice], whats_new: false } });
         await page.goto("/");
         const strip = page.getByRole("complementary", { name: "Notice" });
-        await strip.getByRole("button", { name: "Turn off for HexoKit" }).click();
+        await strip.getByRole("button", { name: "Turn off for Grid" }).click();
 
         await expect.poll(() => telemetryEnabled(page)).toBe(false);
         await expect(strip).toBeHidden();
@@ -161,9 +161,9 @@ for (const { name, width, height, touch } of [
 
     /**
      * Proves: the notice this build's daemon compiles in limits its 24-hour
-     * wait to HexoKit's own pings, and it and the Settings row it links to
-     * both say the switch turns telemetry off for HexoKit, not that it stops
-     * HexoKit's pings only: with the switch off the daemon also stops sending
+     * wait to Grid's own pings, and it and the Settings row it links to
+     * both say the switch turns telemetry off for Grid, not that it stops
+     * Grid's pings only: with the switch off the daemon also stops sending
      * the pings the other shll tools record.
      *
      * Steps:
@@ -176,14 +176,14 @@ for (const { name, width, height, touch } of [
       await page.goto("/");
       const strip = page.getByRole("complementary", { name: "Notice" });
       await strip.getByRole("button", { name: "Details" }).click();
-      await expect(strip.getByText("HexoKit's own pings wait 24 hours after this notice first appears.")).toBeVisible();
-      await expect(strip.getByText("The Settings switch turns it off for HexoKit.")).toBeVisible();
+      await expect(strip.getByText("Grid's own pings wait 24 hours after this notice first appears.")).toBeVisible();
+      await expect(strip.getByText("The Settings switch turns it off for Grid.")).toBeVisible();
       await expect(strip.getByText("pings only")).toHaveCount(0);
 
       await strip.getByRole("button", { name: "Settings", exact: true }).click();
       const settings = page.getByRole("dialog", { name: "Settings" });
-      await expect(settings.getByText("HexoKit also sends the daily pings the other shll tools record on this machine.")).toBeVisible();
-      await expect(settings.getByText("Off turns telemetry off for HexoKit only: it sends nothing, and the other tools stay on.")).toBeVisible();
+      await expect(settings.getByText("Grid also sends the daily pings the other shll tools record on this machine.")).toBeVisible();
+      await expect(settings.getByText("Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on.")).toBeVisible();
     });
   });
 }

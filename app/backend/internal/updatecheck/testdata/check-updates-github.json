@@ -4,8 +4,8 @@
   "generated_at": "2026-07-20T05:00:00Z",
   "tools": [
     {
-      "name": "run-kit",
-      "formula": "run-kit",
+      "name": "grid",
+      "formula": "grid",
       "installed": "3.8.0",
       "latest": "3.9.1",
       "update_available": true

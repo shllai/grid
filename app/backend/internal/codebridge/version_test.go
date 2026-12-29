@@ -3,7 +3,7 @@ package codebridge
 import (
 	"testing"
 
-	"hexokit/build"
+	"grid/build"
 )
 
 func TestOlderThan(t *testing.T) {
@@ -41,7 +41,7 @@ func TestEmbeddedMatchesEmbedDir(t *testing.T) {
 	}
 	hasVsix := false
 	for _, e := range entries {
-		if e.Name() == "rk-code-bridge.vsix" {
+		if e.Name() == "grid-code-bridge.vsix" {
 			hasVsix = true
 		}
 	}

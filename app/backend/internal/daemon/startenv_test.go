@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/config"
-	"hexokit/internal/testutil"
+	"grid/internal/config"
+	"grid/internal/testutil"
 )
 
 // startEnvRig is the shared setup for the startSession environment tests: a
@@ -150,7 +150,7 @@ func TestStartSession_BirthUsesCapturedEnv(t *testing.T) {
 }
 
 // The caller's deployment binding beats a profile export, through the real
-// capture path (fake login shell that emits RK_PORT).
+// capture path (fake login shell that emits GRID_PORT).
 func TestStartSession_CallerBindingBeatsProfile(t *testing.T) {
 	rig := newStartEnvRig(t)
 	rig.birthWith(t)
@@ -166,16 +166,16 @@ func TestStartSession_CallerBindingBeatsProfile(t *testing.T) {
 		t.Fatalf("startSession: %v", err)
 	}
 	if v, _ := globalEnvOn(t, rig.socket, config.PortEnvVar); v != "3991" {
-		t.Errorf("global RK_PORT = %q, want the caller's 3991 over the profile's 555", v)
+		t.Errorf("global GRID_PORT = %q, want the caller's 3991 over the profile's 555", v)
 	}
 	if v, set := globalEnvOn(t, rig.socket, config.HostEnvVar); set {
-		t.Errorf("global RK_HOST = %q, want unset (the profile's value must not leak)", v)
+		t.Errorf("global GRID_HOST = %q, want unset (the profile's value must not leak)", v)
 	}
 	if v, _ := globalEnvOn(t, rig.socket, "PROFILE_VAR"); v != "p" {
 		t.Errorf("global PROFILE_VAR = %q, want p", v)
 	}
 	if got := rig.serveEnv(t)[config.PortEnvVar]; got != "3991" {
-		t.Errorf("serve RK_PORT = %q, want 3991", got)
+		t.Errorf("serve GRID_PORT = %q, want 3991", got)
 	}
 }
 

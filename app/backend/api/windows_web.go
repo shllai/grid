@@ -19,8 +19,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/present"
-	"hexokit/internal/tmux"
+	"grid/internal/present"
+	"grid/internal/tmux"
 )
 
 // Package-level seams so the verb handlers (and the /options family-relative

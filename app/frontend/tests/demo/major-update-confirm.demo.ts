@@ -34,7 +34,7 @@ test("major-version update amber warning and confirmation dialog", async ({ page
       contentType: "application/json",
       body: JSON.stringify({
         status: "updating",
-        watch: { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" },
+        watch: { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" },
       }),
     });
   });
@@ -49,11 +49,11 @@ test("major-version update amber warning and confirmation dialog", async ({ page
   const isMobile = testInfo.project.name === "mobile";
 
   if (process.env.DEMO_VARIANT === "before") {
-    const chip = page.getByRole("button", { name: "Update HexoKit: v3.44.0 → v4.0.0" });
+    const chip = page.getByRole("button", { name: "Update Grid: v3.44.0 → v4.0.0" });
     if (isMobile && !(await chip.isVisible().catch(() => false))) {
       await page.getByRole("button", { name: "More controls" }).click();
       const menu = page.getByRole("menu", { name: "More controls" });
-      const row = menu.getByRole("menuitem", { name: /Update HexoKit: v3.44.0 → v4.0.0/ });
+      const row = menu.getByRole("menuitem", { name: /Update Grid: v3.44.0 → v4.0.0/ });
       await expect(row).toBeVisible();
       await beat(page, 1400);
       await row.click();
@@ -69,13 +69,13 @@ test("major-version update amber warning and confirmation dialog", async ({ page
 
   const triggerUpdateSurface = async () => {
     const chip = page.getByRole("button", {
-      name: "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+      name: "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
     });
     if (isMobile && !(await chip.isVisible().catch(() => false))) {
       await page.getByRole("button", { name: "More controls" }).click();
       const menu = page.getByRole("menu", { name: "More controls" });
       const row = menu.getByRole("menuitem", {
-        name: "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+        name: "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
       });
       await expect(row).toBeVisible();
       await beat(page, 1000);
@@ -88,7 +88,7 @@ test("major-version update amber warning and confirmation dialog", async ({ page
   };
 
   await triggerUpdateSurface();
-  const dialog = page.getByRole("dialog", { name: "Major update: HexoKit v3.44.0 → v4.0.0" });
+  const dialog = page.getByRole("dialog", { name: "Major update: Grid v3.44.0 → v4.0.0" });
   await expect(dialog).toBeVisible();
   expect(posts).toHaveLength(0);
   await beat(page, 1400);

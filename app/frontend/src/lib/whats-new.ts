@@ -8,7 +8,7 @@ export const RELEASE_MINOR = /^[0-9]+\.[0-9]+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 5_000;
 const CLAIM_SETTLE_MS = 25;
-const ATTEMPT_DB = "hexokit-whats-new";
+const ATTEMPT_DB = "grid-whats-new";
 const ATTEMPT_STORE = "attempts";
 
 export type WhatsNewPost = {
@@ -135,7 +135,7 @@ function publishFeed(key: string, feed: CachedFeed) {
 }
 
 function feedKey(minor: string): string {
-  return `hexokit-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
+  return `grid-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
 }
 
 function visiblePosts(feed: CachedFeed | undefined): WhatsNewPost[] | null {

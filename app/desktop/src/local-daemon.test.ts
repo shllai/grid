@@ -51,17 +51,17 @@ test("shllBinDir is null where shll has no installs", () => {
 
 test("darwin candidates are shll, then homebrew, then /usr/local", () => {
   assert.deepEqual(rkCandidatePaths("darwin", SHLL_BIN), [
-    `${SHLL_BIN}/rk`,
-    "/opt/homebrew/bin/rk",
-    "/usr/local/bin/rk",
+    `${SHLL_BIN}/grid`,
+    "/opt/homebrew/bin/grid",
+    "/usr/local/bin/grid",
   ]);
 });
 
 test("linux candidates are shll, then linuxbrew, then /usr/local", () => {
   assert.deepEqual(rkCandidatePaths("linux", "/home/me/.local/share/shll/bin"), [
-    "/home/me/.local/share/shll/bin/rk",
-    "/home/linuxbrew/.linuxbrew/bin/rk",
-    "/usr/local/bin/rk",
+    "/home/me/.local/share/shll/bin/grid",
+    "/home/linuxbrew/.linuxbrew/bin/grid",
+    "/usr/local/bin/grid",
   ]);
 });
 
@@ -73,24 +73,24 @@ test("win32 has no candidates (no rk daemon concept)", () => {
 
 test("resolveRkBinary picks the first existing candidate", () => {
   const resolved = resolveRkBinary(
-    ["/opt/homebrew/bin/rk", "/usr/local/bin/rk"],
-    (path) => path === "/usr/local/bin/rk",
+    ["/opt/homebrew/bin/grid", "/usr/local/bin/grid"],
+    (path) => path === "/usr/local/bin/grid",
   );
-  assert.equal(resolved, "/usr/local/bin/rk");
+  assert.equal(resolved, "/usr/local/bin/grid");
 });
 
 test("resolveRkBinary prefers the earlier candidate when both exist", () => {
-  const resolved = resolveRkBinary(["/opt/homebrew/bin/rk", "/usr/local/bin/rk"], () => true);
-  assert.equal(resolved, "/opt/homebrew/bin/rk");
+  const resolved = resolveRkBinary(["/opt/homebrew/bin/grid", "/usr/local/bin/grid"], () => true);
+  assert.equal(resolved, "/opt/homebrew/bin/grid");
 });
 
 test("resolveRkBinary falls back to a bare PATH lookup when no candidate exists", () => {
-  const resolved = resolveRkBinary(["/opt/homebrew/bin/rk", "/usr/local/bin/rk"], () => false);
-  assert.equal(resolved, "rk");
+  const resolved = resolveRkBinary(["/opt/homebrew/bin/grid", "/usr/local/bin/grid"], () => false);
+  assert.equal(resolved, "grid");
 });
 
 test("resolveRkBinary with no candidates (win32) is the bare PATH lookup", () => {
-  assert.equal(resolveRkBinary([], () => true), "rk");
+  assert.equal(resolveRkBinary([], () => true), "grid");
 });
 
 // ─── augmentPath ────────────────────────────────────────────────────────────
@@ -200,10 +200,10 @@ test("parseDaemonStatusRunning reads full rk daemon status reports", () => {
   const running = `{
   "daemon": {
     "running": true,
-    "socket": "rk-daemon",
-    "session": "rk-daemon",
+    "socket": "grid-daemon",
+    "session": "grid-daemon",
     "window": "serve",
-    "target": "=rk-daemon:=serve",
+    "target": "=grid-daemon:=serve",
     "pid": 4242
   },
   "port": {
@@ -211,7 +211,7 @@ test("parseDaemonStatusRunning reads full rk daemon status reports", () => {
     "port": 3000,
     "state": "held-by-daemon",
     "holder_pid": 4242,
-    "holder_command": "rk"
+    "holder_command": "grid"
   }
 }
 `;
@@ -234,7 +234,7 @@ test("parseDaemonStatusRunning reads the envelope form from current rk", () => {
   const running = `{
   "ok": true,
   "result": {
-    "daemon": { "running": true, "socket": "rk-daemon", "pid": 4242 },
+    "daemon": { "running": true, "socket": "grid-daemon", "pid": 4242 },
     "port": { "host": "127.0.0.1", "port": 3000, "state": "held-by-daemon" }
   }
 }
@@ -347,7 +347,7 @@ test("the timeout kill shape (SIGTERM + null code) is classified as a timeout", 
   // The verified execFile error shape when the `timeout` option fires:
   // message="Command failed: …", signal="SIGTERM", code=null, stderr=undefined.
   assert.equal(
-    isExecTimeout({ message: "Command failed: /opt/homebrew/bin/rk daemon start", killed: true, signal: "SIGTERM", code: null }),
+    isExecTimeout({ message: "Command failed: /opt/homebrew/bin/grid daemon start", killed: true, signal: "SIGTERM", code: null }),
     true,
   );
 });
@@ -365,7 +365,7 @@ test("non-timeout failures are NOT classified as timeouts", () => {
 
 test("rkTimeoutMessage names the xk args and the timeout, never the binary path", () => {
   const message = rkTimeoutMessage(["daemon", "start"], 30_000);
-  assert.equal(message, "`xk daemon start` timed out after 30s");
+  assert.equal(message, "`grid daemon start` timed out after 30s");
   assert.ok(!message.includes("/"));
 });
 
@@ -373,26 +373,26 @@ test("rk timeout and fallback errors hide restart implementation details", () =>
   const args = ["daemon", "restart", "--full"];
   const timeout = rkInvocationErrorMessage(
     {
-      message: "Command failed: /opt/homebrew/bin/rk daemon restart --full",
+      message: "Command failed: /opt/homebrew/bin/grid daemon restart --full",
       signal: "SIGTERM",
       code: null,
     },
     args,
     60_000,
-    "/opt/homebrew/bin/rk",
+    "/opt/homebrew/bin/grid",
   );
   const fallback = rkInvocationErrorMessage(
     {
-      message: "Command failed: /opt/homebrew/bin/rk daemon restart --full",
+      message: "Command failed: /opt/homebrew/bin/grid daemon restart --full",
       signal: null,
       code: 1,
     },
     args,
     60_000,
-    "/opt/homebrew/bin/rk",
+    "/opt/homebrew/bin/grid",
   );
-  assert.equal(timeout, "`xk daemon restart` timed out after 60s");
-  assert.equal(fallback, "`xk daemon restart` failed");
+  assert.equal(timeout, "`grid daemon restart` timed out after 60s");
+  assert.equal(fallback, "`grid daemon restart` failed");
   for (const message of [timeout, fallback]) {
     assert.equal(message.includes("--full"), false);
     assert.equal(message.includes("/opt/homebrew"), false);
@@ -404,13 +404,13 @@ test("rk stderr stays useful while private flags and the binary path are redacte
     {
       signal: null,
       code: 1,
-      stderr: "Error: /opt/homebrew/bin/rk daemon restart --full failed",
+      stderr: "Error: /opt/homebrew/bin/grid daemon restart --full failed",
     },
     ["daemon", "restart", "--full"],
     60_000,
-    "/opt/homebrew/bin/rk",
+    "/opt/homebrew/bin/grid",
   );
-  assert.equal(message, "Error: xk daemon restart failed");
+  assert.equal(message, "Error: grid daemon restart failed");
 });
 
 test("an unsupported private restart flag becomes actionable version-skew guidance", () => {
@@ -418,11 +418,11 @@ test("an unsupported private restart flag becomes actionable version-skew guidan
     { signal: null, code: 1, stderr: "Error: unknown flag: --full" },
     ["daemon", "restart", "--full"],
     60_000,
-    "/opt/homebrew/bin/rk",
+    "/opt/homebrew/bin/grid",
   );
   assert.equal(
     message,
-    "`xk daemon restart` requires a newer HexoKit version; update HexoKit and try again",
+    "`grid daemon restart` requires a newer Grid version; update Grid and try again",
   );
   assert.equal(message.includes("--full"), false);
 });
@@ -432,9 +432,9 @@ test("private flag text embedded in another token falls back without leaking it"
     { signal: null, code: 1, stderr: "restart mode --full-preview failed" },
     ["daemon", "restart", "--full"],
     60_000,
-    "rk",
+    "grid",
   );
-  assert.equal(message, "`xk daemon restart` failed");
+  assert.equal(message, "`grid daemon restart` failed");
   assert.equal(message.includes("--full"), false);
 });
 
@@ -505,26 +505,26 @@ test("the launchd flag never appears in user-facing failure text", () => {
     { signal: "SIGTERM", code: null },
     ["daemon", "start", "--via-launchd"],
     30_000,
-    "/opt/homebrew/bin/rk",
+    "/opt/homebrew/bin/grid",
   );
   assert.equal(message.includes("--via-launchd"), false);
 });
 
 test("rkCandidatePaths and resolveRkBinary support grid binary names", () => {
-  const candidates = rkCandidatePaths("darwin", SHLL_BIN, ["xk-grid", "hexokit-grid"]);
+  const candidates = rkCandidatePaths("darwin", SHLL_BIN, ["grid", "grid"]);
   assert.deepEqual(candidates, [
-    `${SHLL_BIN}/xk-grid`,
-    `${SHLL_BIN}/hexokit-grid`,
-    "/opt/homebrew/bin/xk-grid",
-    "/opt/homebrew/bin/hexokit-grid",
-    "/usr/local/bin/xk-grid",
-    "/usr/local/bin/hexokit-grid",
+    `${SHLL_BIN}/grid`,
+    `${SHLL_BIN}/grid`,
+    "/opt/homebrew/bin/grid",
+    "/opt/homebrew/bin/grid",
+    "/usr/local/bin/grid",
+    "/usr/local/bin/grid",
   ]);
   assert.equal(
-    resolveRkBinary(candidates, (p) => p === `${SHLL_BIN}/hexokit-grid`, "xk-grid"),
-    `${SHLL_BIN}/hexokit-grid`,
+    resolveRkBinary(candidates, (p) => p === `${SHLL_BIN}/grid`, "grid"),
+    `${SHLL_BIN}/grid`,
   );
-  assert.equal(resolveRkBinary(candidates, () => false, "xk-grid"), "xk-grid");
+  assert.equal(resolveRkBinary(candidates, () => false, "grid"), "grid");
 });
 
 test("rkInvocationErrorMessage uses channel-specific CLI and product names when provided", () => {
@@ -533,35 +533,35 @@ test("rkInvocationErrorMessage uses channel-specific CLI and product names when 
       { signal: "SIGTERM", code: null },
       ["daemon", "start"],
       30_000,
-      "/usr/local/bin/xk-grid",
+      "/usr/local/bin/grid",
       undefined,
-      "xk-grid",
-      "HexoKit Grid",
+      "grid",
+      "Grid",
     ),
-    "`xk-grid daemon start` timed out after 30s",
+    "`grid daemon start` timed out after 30s",
   );
   assert.equal(
     rkInvocationErrorMessage(
       { stderr: "unknown flag: --full" },
       ["daemon", "restart", "--full"],
       60_000,
-      "/usr/local/bin/xk-grid",
+      "/usr/local/bin/grid",
       undefined,
-      "xk-grid",
-      "HexoKit Grid",
+      "grid",
+      "Grid",
     ),
-    "`xk-grid daemon restart` requires a newer HexoKit Grid version; update HexoKit Grid and try again",
+    "`grid daemon restart` requires a newer Grid version; update Grid and try again",
   );
   assert.equal(
     rkInvocationErrorMessage(
-      { stderr: "/opt/homebrew/bin/hexokit-grid: port busy" },
+      { stderr: "/opt/homebrew/bin/grid: port busy" },
       ["daemon", "start"],
       30_000,
-      "/opt/homebrew/bin/hexokit-grid",
+      "/opt/homebrew/bin/grid",
       undefined,
-      "xk-grid",
-      "HexoKit Grid",
+      "grid",
+      "Grid",
     ),
-    "xk-grid: port busy",
+    "grid: port busy",
   );
 });

@@ -4,8 +4,8 @@ import { evaluateIsMobile } from "@/hooks/use-is-mobile";
 import {
   getActiveGridRendererEngine,
   type GridRendererDiagnostics,
-} from "@/lib/hexomux/renderer/engine";
-import type { PreferredBackend } from "@/lib/hexomux/renderer/types-renderer";
+} from "@/lib/gmux/renderer/engine";
+import type { PreferredBackend } from "@/lib/gmux/renderer/types-renderer";
 import { IDLE_PROGRESS, type TtyProgress } from "@/lib/tty-progress";
 import { GridTerminal } from "./grid-terminal";
 

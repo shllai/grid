@@ -9,7 +9,7 @@ export type MajorUpdateConfirmDialogProps = {
 };
 
 /**
- * Confirmation modal shown before any UI update trigger fires a major HexoKit
+ * Confirmation modal shown before any UI update trigger fires a major Grid
  * upgrade that requires cycling all running tmux sessions on the host.
  * Built on `<Dialog>` (which owns focus trap, Escape/backdrop dismissal, and
  * `useOccludes("modal", true)` so Desktop Shell native web guests hide).
@@ -25,7 +25,7 @@ export function MajorUpdateConfirmDialog({
 
   return (
     <Dialog
-      title={`Major update: HexoKit v${cleanCurrent} → v${cleanLatest}`}
+      title={`Major update: Grid v${cleanCurrent} → v${cleanLatest}`}
       onClose={onCancel}
     >
       <div className="space-y-2 text-text-secondary mb-3">
@@ -37,7 +37,7 @@ export function MajorUpdateConfirmDialog({
           .
         </p>
         <p>
-          HexoKit will snapshot your workspaces first so you can restore windows afterwards, but all
+          Grid will snapshot your workspaces first so you can restore windows afterwards, but all
           live terminal processes and active agent runs on this host will stop.
         </p>
         <p>Only continue when you are ready to cycle every session on this computer.</p>

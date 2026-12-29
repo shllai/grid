@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/hexomux"
+	"grid/internal/gmux"
 )
 
 func newShortMuxDir(t *testing.T) string {
@@ -28,7 +28,7 @@ func newShortMuxDir(t *testing.T) string {
 
 func killDaemonForMux(t *testing.T, muxDir, muxID string) {
 	t.Helper()
-	pidPath := filepath.Join(muxDir, muxID, "hexomuxd.pid")
+	pidPath := filepath.Join(muxDir, muxID, "gmuxd.pid")
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
 		return
@@ -62,7 +62,7 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Create empty workspace -> 0 hexomuxd processes.
+	// Create empty workspace -> 0 gmuxd processes.
 	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "empty-ws",
@@ -72,10 +72,10 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 		t.Fatalf("CreateWorkspace: %v", err)
 	}
 	if muxMgr.IsSocketPresent(ws.MuxID) {
-		t.Fatal("hexomuxd socket must not exist for empty workspace")
+		t.Fatal("gmuxd socket must not exist for empty workspace")
 	}
 
-	// Create webview-only tab + add vscode/gui surfaces -> still 0 hexomuxd processes.
+	// Create webview-only tab + add vscode/gui surfaces -> still 0 gmuxd processes.
 	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
 		ExpectedRev: ws.Rev,
 		Title:       "web-only",
@@ -133,8 +133,8 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 }
 
 func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	gridDir := t.TempDir()
@@ -277,7 +277,7 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 		t.Fatalf("reattached terminal shell_pid changed: got %+v, want %d", got, origPID)
 	}
 
-	// CloseTerminate closes PTY on hexomuxd and records undo entry in grid/closed/<ws_id>/.
+	// CloseTerminate closes PTY on gmuxd and records undo entry in grid/closed/<ws_id>/.
 	ws, _, err = svc2.CloseSurface(ctx, ws.ID, reattachedSfc.ID, CloseReq{
 		ExpectedRev: ws.Rev,
 		Mode:        string(CloseTerminate),
@@ -291,9 +291,9 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	}
 }
 
-func TestIntegration_HexomuxdRestartManifestRestorableAndRespawn(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	store := NewStore(t.TempDir())
@@ -304,7 +304,7 @@ func TestIntegration_HexomuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// Persistent (non-ephemeral) workspace -> hexomuxd runs WITH manifest.json enabled.
+	// Persistent (non-ephemeral) workspace -> gmuxd runs WITH manifest.json enabled.
 	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "persist-ws",
@@ -336,7 +336,7 @@ func TestIntegration_HexomuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	origTermID := ws.Resources[resID].Terminal.TerminalID
 	origInc := ws.Resources[resID].Terminal.LastIncarnation
 
-	// Wait briefly for hexomuxd to flush manifest.json.
+	// Wait briefly for gmuxd to flush manifest.json.
 	manifestPath := filepath.Join(muxDir, ws.MuxID, "manifest.json")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -346,9 +346,9 @@ func TestIntegration_HexomuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 
-	// Kill hexomuxd -> offline reconciliation reports daemon_unavailable + manifest metadata.
+	// Kill gmuxd -> offline reconciliation reports daemon_unavailable + manifest metadata.
 	killDaemonForMux(t, muxDir, ws.MuxID)
-	_ = os.Remove(filepath.Join(muxDir, ws.MuxID, "hexomux.sock"))
+	_ = os.Remove(filepath.Join(muxDir, ws.MuxID, "gmux.sock"))
 
 	recOffline, err := svc.ReconcileWorkspace(ctx, ws.ID)
 	if err != nil {
@@ -359,10 +359,10 @@ func TestIntegration_HexomuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 		t.Fatalf("expected daemon_unavailable with manifest cwd %q, got %+v", termCwd, offTerm)
 	}
 
-	// Restart hexomuxd on the same state dir -> loads manifest.json -> terminal is restorable (never auto-launched).
+	// Restart gmuxd on the same state dir -> loads manifest.json -> terminal is restorable (never auto-launched).
 	c, err := muxMgr.EnsureRunning(ctx, ws.MuxID, false)
 	if err != nil {
-		t.Fatalf("restart hexomuxd: %v", err)
+		t.Fatalf("restart gmuxd: %v", err)
 	}
 	_ = c.Close()
 
@@ -450,8 +450,8 @@ func TestIntegration_CorruptJSONPreserved(t *testing.T) {
 }
 
 func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	store := NewStore(t.TempDir())
@@ -501,7 +501,7 @@ func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
 		t.Fatalf("ReopenClosed = (replay=%v, tabs=%v, err=%v)", wasReplay, wsAfter.TabOrder, err)
 	}
 
-	// Verify hexomuxd label matches persisted Resource.ID.
+	// Verify gmuxd label matches persisted Resource.ID.
 	reopenedTab := wsAfter.Tabs[wsAfter.TabOrder[0]]
 	reopenedSfc := wsAfter.Surfaces[DFSSurfaces(reopenedTab.Layout)[0]]
 	reopenedRes := wsAfter.Resources[reopenedSfc.ResourceID]
@@ -510,7 +510,7 @@ func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if gotLabel := rec.Surfaces[reopenedSfc.ID].Terminal.Labels["resource"]; gotLabel != reopenedRes.ID {
-		t.Fatalf("hexomuxd resource label = %q, want %q", gotLabel, reopenedRes.ID)
+		t.Fatalf("gmuxd resource label = %q, want %q", gotLabel, reopenedRes.ID)
 	}
 
 	// Idempotent retry after DeleteClosed replays cleanly without spawning a duplicate terminal.
@@ -575,8 +575,8 @@ func TestIntegration_UpdateWorkspaceSlugCollisionAtomicity(t *testing.T) {
 }
 
 func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	store := NewStore(t.TempDir())
@@ -611,7 +611,7 @@ func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.
 		t.Fatal(err)
 	}
 
-	// Stale expected_rev on CreateTab & AddSurface must roll back the spawned PTY on hexomuxd.
+	// Stale expected_rev on CreateTab & AddSurface must roll back the spawned PTY on gmuxd.
 	if _, _, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
 		ExpectedRev: 1, // stale!
 		Title:       "leaked",
@@ -644,8 +644,8 @@ func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.
 		t.Fatalf("expected exactly 1 terminal after CAS rollbacks, got %d (err=%v)", len(terms), err)
 	}
 
-	// Create an unreferenced PTY directly on hexomuxd -> must appear in unattached_terminals.
-	extra, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{
+	// Create an unreferenced PTY directly on gmuxd -> must appear in unattached_terminals.
+	extra, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{
 		Cols: 80,
 		Rows: 24,
 		Argv: []string{"/bin/sh", "-c", "sleep 30"},
@@ -710,8 +710,8 @@ func TestIntegration_MoveSurfaceSelfStackNoOpAndIndexZero(t *testing.T) {
 }
 
 func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	store := NewStore(t.TempDir())
@@ -809,9 +809,9 @@ func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
 	}
 }
 
-func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSharedMuxID(t *testing.T) {
-	if _, err := exec.LookPath("hexomuxd"); err != nil {
-		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesSharedMuxID(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
 	store := NewStore(t.TempDir())
@@ -823,7 +823,7 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSh
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. Protected workspace with running hexomuxd -> DeleteWorkspace(force: true) terminates daemon + removes socket/pid.
+	// 1. Protected workspace with running gmuxd -> DeleteWorkspace(force: true) terminates daemon + removes socket/pid.
 	host, wsA, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "del-ws-a",
@@ -848,15 +848,15 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSh
 		t.Fatal(err)
 	}
 
-	pidPathA := filepath.Join(muxDir, wsA.MuxID, "hexomuxd.pid")
-	sockPathA := filepath.Join(muxDir, wsA.MuxID, "hexomux.sock")
+	pidPathA := filepath.Join(muxDir, wsA.MuxID, "gmuxd.pid")
+	sockPathA := filepath.Join(muxDir, wsA.MuxID, "gmux.sock")
 	pidBytesA, err := os.ReadFile(pidPathA)
 	if err != nil {
-		t.Fatalf("expected hexomuxd.pid for wsA: %v", err)
+		t.Fatalf("expected gmuxd.pid for wsA: %v", err)
 	}
 	pidA, err := strconv.Atoi(strings.TrimSpace(string(pidBytesA)))
 	if err != nil || pidA <= 0 || syscall.Kill(pidA, 0) != nil {
-		t.Fatalf("expected alive hexomuxd pid for wsA, got %q", string(pidBytesA))
+		t.Fatalf("expected alive gmuxd pid for wsA, got %q", string(pidBytesA))
 	}
 
 	host, _, err = svc.DeleteWorkspace(ctx, wsA.ID, DeleteWorkspaceReq{
@@ -867,13 +867,13 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSh
 		t.Fatalf("DeleteWorkspace(force=true) wsA: %v", err)
 	}
 	if syscall.Kill(pidA, 0) == nil {
-		t.Fatalf("expected hexomuxd pid %d to be terminated after DeleteWorkspace", pidA)
+		t.Fatalf("expected gmuxd pid %d to be terminated after DeleteWorkspace", pidA)
 	}
 	if _, err := os.Stat(pidPathA); !os.IsNotExist(err) {
-		t.Fatalf("expected hexomuxd.pid removed, got err=%v", err)
+		t.Fatalf("expected gmuxd.pid removed, got err=%v", err)
 	}
 	if _, err := os.Stat(sockPathA); !os.IsNotExist(err) {
-		t.Fatalf("expected hexomux.sock removed, got err=%v", err)
+		t.Fatalf("expected gmux.sock removed, got err=%v", err)
 	}
 
 	// 2. Shared mux_id across workspaces (terminal moved from wsB -> wsC):
@@ -953,13 +953,13 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSh
 		t.Fatalf("MutateTwoWorkspaces: %v", err)
 	}
 
-	pidBytesB, err := os.ReadFile(filepath.Join(muxDir, wsB.MuxID, "hexomuxd.pid"))
+	pidBytesB, err := os.ReadFile(filepath.Join(muxDir, wsB.MuxID, "gmuxd.pid"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	pidB, err := strconv.Atoi(strings.TrimSpace(string(pidBytesB)))
 	if err != nil || pidB <= 0 || syscall.Kill(pidB, 0) != nil {
-		t.Fatalf("expected alive hexomuxd pid for wsB, got %q", string(pidBytesB))
+		t.Fatalf("expected alive gmuxd pid for wsB, got %q", string(pidBytesB))
 	}
 
 	// Delete wsB: wsC still references wsB.MuxID on its moved terminal resource, so daemon MUST stay alive.
@@ -971,7 +971,7 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSh
 		t.Fatalf("DeleteWorkspace wsB: %v", err)
 	}
 	if syscall.Kill(pidB, 0) != nil {
-		t.Fatalf("shared hexomuxd pid %d was killed prematurely while still referenced by wsC", pidB)
+		t.Fatalf("shared gmuxd pid %d was killed prematurely while still referenced by wsC", pidB)
 	}
 	recC, err := svc.ReconcileWorkspace(ctx, wsC.ID)
 	if err != nil {
@@ -990,6 +990,6 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSh
 		t.Fatalf("DeleteWorkspace wsC: %v", err)
 	}
 	if syscall.Kill(pidB, 0) == nil {
-		t.Fatalf("expected shared hexomuxd pid %d to terminate after last referencing workspace wsC deleted", pidB)
+		t.Fatalf("expected shared gmuxd pid %d to terminate after last referencing workspace wsC deleted", pidB)
 	}
 }

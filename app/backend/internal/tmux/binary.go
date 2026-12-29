@@ -9,23 +9,15 @@ import (
 	"strings"
 	"sync"
 
-	"hexokit/internal/selfpath"
+	"grid/internal/selfpath"
 )
 
-// ShimMarker is the frozen ownership marker embedded in the PATH shim written
-// by `rk agent setup` (see cmd/rk/tmux_guard.go). FindRealBinary sniffs it so
-// neither the guard nor rk's own subprocess calls ever resolve the shim as the
-// real tmux binary.
-const ShimMarker = "managed-by: rk agent-setup (tmux guard shim)"
+// ShimMarker is the ownership marker embedded in the PATH shim written
+// by `grid agent setup` (see cmd/grid/tmux_guard.go).
+const ShimMarker = "managed-by: grid agent-setup (tmux guard shim)"
 
-// ShimsRelDir is the HexoKit shims directory relative to $HOME. Shared between
-// the installed shim script, `xk mux guard`, and internal/tmux so the skipped
-// directory can never drift.
-const ShimsRelDir = ".local/share/hexokit/shims"
-
-// LegacyShimsRelDir is the pre-rename shims directory (~/.local/share/rk/shims),
-// also skipped during real-tmux and managed-PATH resolution across upgrades.
-const LegacyShimsRelDir = ".local/share/rk/shims"
+// ShimsRelDir is the Grid shims directory relative to $HOME.
+const ShimsRelDir = ".local/share/grid/shims"
 
 // ShimSniffLimit bounds how many bytes of a candidate binary head are read
 // when sniffing for an rk PATH shim marker.

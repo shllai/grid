@@ -197,9 +197,9 @@ export class HookReplay {
   private readonly runtimeSocket?: string;
 
   constructor(readonly agent: "codex" | "claude" = "codex", runtimeReplay = false) {
-    if (!TMUX_SERVER.startsWith("rk-test-")) throw new Error("hook replay requires an isolated rk-test-* socket");
+    if (!TMUX_SERVER.startsWith("grid-test-")) throw new Error("hook replay requires an isolated grid-test-* socket");
     this.session = `hook-replay-${agent}`;
-    const root = process.env.RK_E2E_APP_ROOT ?? resolve(process.cwd(), "../..");
+    const root = process.env.GRID_E2E_APP_ROOT ?? resolve(process.cwd(), "../..");
     const bin = join(this.directory, "bin");
     const home = join(this.directory, "home");
     mkdirSync(bin);
@@ -227,9 +227,9 @@ export class HookReplay {
     this.subscriberArgv = parseSubscriberArgv(join(home, ".config/gig/subscribers.d/hexokit.yaml"));
     killSession(this.session);
     // Multiple command arguments use tmux's direct-exec form, not sh -c.
-    const runtimeHome = process.env.RK_CODEX_REPLAY_HOME;
-    if (runtimeReplay && (!runtimeHome || runtimeHome !== process.env.CODEX_HOME || !runtimeHome.startsWith(join(tmpdir(), "rk-test-codex-")))) {
-      throw new Error("runtime replay requires an explicit isolated RK_CODEX_REPLAY_HOME=CODEX_HOME");
+    const runtimeHome = process.env.GRID_CODEX_REPLAY_HOME;
+    if (runtimeReplay && (!runtimeHome || runtimeHome !== process.env.CODEX_HOME || !runtimeHome.startsWith(join(tmpdir(), "grid-test-codex-")))) {
+      throw new Error("runtime replay requires an explicit isolated GRID_CODEX_REPLAY_HOME=CODEX_HOME");
     }
     if (runtimeReplay && runtimeHome) this.runtimeSocket = join(runtimeHome, "app-server-control/app-server-control.sock");
     this.setRuntimeStatus("active");

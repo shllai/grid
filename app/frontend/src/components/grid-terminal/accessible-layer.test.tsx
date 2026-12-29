@@ -8,7 +8,7 @@ import {
   RowFlag,
   type GridCell,
   type GridRow,
-} from "@/lib/hexomux/types";
+} from "@/lib/gmux/types";
 import {
   ACCESSIBLE_SYNC_INTERVAL_MS,
   AccessibleTextLayer,

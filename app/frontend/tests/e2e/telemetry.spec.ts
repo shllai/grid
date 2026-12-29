@@ -55,11 +55,11 @@ for (const { name, viewport, hasTouch } of [
         const dialog = page.getByRole("dialog", { name: "Settings" });
         const toggle = dialog.getByRole("switch", { name: "Anonymous usage telemetry" });
         await expect(toggle).toHaveAttribute("aria-checked", String(initial));
-        await expect(dialog.getByText("Off turns telemetry off for HexoKit only: it sends nothing, and the other tools stay on.")).toBeVisible();
+        await expect(dialog.getByText("Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on.")).toBeVisible();
         await toggle.click();
         await expect.poll(() => telemetryEnabled(page)).toBe(!initial);
 
-        await chooseAction(page, initial ? "Telemetry: Enable for HexoKit" : "Telemetry: Disable for HexoKit");
+        await chooseAction(page, initial ? "Telemetry: Enable for Grid" : "Telemetry: Disable for Grid");
         await expect.poll(() => telemetryEnabled(page)).toBe(initial);
 
         await expect(dialog).toBeVisible();

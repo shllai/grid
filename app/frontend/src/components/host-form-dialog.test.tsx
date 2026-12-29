@@ -2,12 +2,12 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { HostFormDialog, INVALID_HOST_URL_MESSAGE } from "./host-form-dialog";
 
-// addShellHostDirect reads window.runkitShell at call time — install a bridge
+// addShellHostDirect reads window.gridShell at call time — install a bridge
 // whose servers group carries the additive addDirect invoker (the new-shell
 // shape); the spy drives the resolved result per test.
 function bridgeWithAddDirect(addDirect: (name: string, url: string) => Promise<unknown>) {
   const spy = vi.fn(addDirect);
-  window.runkitShell = {
+  window.gridShell = {
     version: "1.2.3",
     platform: "darwin",
     servers: {
@@ -21,7 +21,7 @@ function bridgeWithAddDirect(addDirect: (name: string, url: string) => Promise<u
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("HostFormDialog — edit mode", () => {

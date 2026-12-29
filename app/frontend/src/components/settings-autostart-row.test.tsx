@@ -195,7 +195,7 @@ describe("DaemonAutostartRow", () => {
       expect(toggle).toBeDisabled();
       expect(toggle).toHaveAttribute("aria-checked", "false");
       expect(screen.getByText("Requires Daemon autostart to be enabled.")).toBeInTheDocument();
-      expect(screen.getByText(/when HexoKit starts after a system reboot\./)).toBeInTheDocument();
+      expect(screen.getByText(/when Grid starts after a system reboot\./)).toBeInTheDocument();
 
       fireEvent.click(toggle);
       expect(toggle).toHaveAttribute("aria-checked", "false");

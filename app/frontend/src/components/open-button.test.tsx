@@ -283,7 +283,7 @@ describe("OpenButton primary tip kbd (260811-ke2s)", () => {
   });
 
   it("carries the registry-resolved open-last-used keycap on the primary tip when bound", () => {
-    localStorage.setItem("hexokit-keybindings", JSON.stringify({ "open-last-used": { code: "KeyO", tier: "shifted" } }));
+    localStorage.setItem("grid-keybindings", JSON.stringify({ "open-last-used": { code: "KeyO", tier: "shifted" } }));
     localStorage.setItem(LAST_USED_OPEN_TARGET_KEY, "host:iterm");
     renderButton([deeplinkTarget, hostTarget]);
     const primary = screen.getByRole("button", { name: "Open in iTerm" });

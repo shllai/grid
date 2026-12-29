@@ -12,14 +12,14 @@ import (
 
 // linuxDesktopEntryName is the desktop-entry filename the installer writes;
 // the shell's app.setDesktopName and the LauncherEntry badge key on it.
-const linuxDesktopEntryName = "hexokit-desktop.desktop"
+const linuxDesktopEntryName = "grid-desktop.desktop"
 
 // linuxDesktopEntry renders the user-scope launcher entry. Exec is quoted —
 // the install root may contain spaces.
 func linuxDesktopEntry(productName, appRun, iconName string) string {
 	return "[Desktop Entry]\n" +
 		"Name=" + productName + "\n" +
-		"Comment=" + productName + " desktop viewer shell — loads an existing HexoKit URL (client only, never spawns or supervises the daemon)\n" +
+		"Comment=" + productName + " desktop viewer shell — loads an existing Grid URL (client only, never spawns or supervises the daemon)\n" +
 		"Exec=\"" + appRun + "\" %U\n" +
 		"Terminal=false\n" +
 		"Type=Application\n" +

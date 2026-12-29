@@ -437,7 +437,7 @@ function TailscaleAccessRow({
   return (
     <PreferenceRow
       label="Access control"
-      sublabel="Who on your tailnet can open HexoKit"
+      sublabel="Who on your tailnet can open Grid"
       meta="tailscale.allow_tailnet_members"
       scope="host"
     >
@@ -755,7 +755,7 @@ export function SettingsRemoteThisHost({
       <HostColorControl />
       <PreferenceRow
         label="Built-in Tailscale"
-        sublabel="Run an embedded Tailscale node inside HexoKit"
+        sublabel="Run an embedded Tailscale node inside Grid"
         meta="tailscale.enabled"
         scope="host"
         htmlFor="settings-tailscale-enabled"

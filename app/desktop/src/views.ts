@@ -454,7 +454,7 @@ export function isTransientLoadError(errorCode: number): boolean {
   return TRANSIENT_LOAD_ERROR_CODES.has(errorCode);
 }
 
-/** Max wait for a local daemon whose rk-daemon tmux session is already live. */
+/** Max wait for a local daemon whose grid-daemon tmux session is already live. */
 export const LOCAL_BOOTING_GRACE_MS = 12_000;
 /** Max wait for a warm local view reloading across the daemon Stop→Start gap. */
 export const LOCAL_HANDOFF_GRACE_MS = 3_000;
@@ -472,7 +472,7 @@ export interface LoadGraceInput {
   devSentinel: boolean;
   /** Configured local daemon origin from `xk url`, or null when unavailable. */
   localOrigin: string | null;
-  /** True when `xk daemon status --json` reports the rk-daemon session running. */
+  /** True when `xk daemon status --json` reports the grid-daemon session running. */
   localDaemonRunning: boolean;
   /** True when this view previously committed a real (non-recover) host page. */
   viewHasLoaded: boolean;
@@ -481,7 +481,7 @@ export interface LoadGraceInput {
 export interface LoadGracePlan {
   /** Milliseconds to hold the connecting overlay while retrying /api/health (0 = recover immediately). */
   graceMs: number;
-  /** When true (warm local handoff), extend to LOCAL_BOOTING_GRACE_MS if rk-daemon appears. */
+  /** When true (warm local handoff), extend to LOCAL_BOOTING_GRACE_MS if grid-daemon appears. */
   promoteOnDaemonRunning: boolean;
 }
 

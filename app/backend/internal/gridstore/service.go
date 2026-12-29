@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/hexomux"
-	"hexokit/internal/validate"
+	"grid/internal/gmux"
+	"grid/internal/validate"
 )
 
 func expandSpawnCwd(raw string) string {
@@ -33,7 +33,7 @@ const (
 	serviceTimeout         = 8 * time.Second
 )
 
-// Service orchestrates durable Store mutations, lazy hexomuxd
+// Service orchestrates durable Store mutations, lazy gmuxd
 // spawning/control, and live reconciliation.
 type Service struct {
 	store         *Store
@@ -75,7 +75,7 @@ func (sv *Service) Close() error {
 	return sv.store.Close()
 }
 
-// CreateWorkspaceReq creates a new workspace (empty by default, zero hexomuxd spawned).
+// CreateWorkspaceReq creates a new workspace (empty by default, zero gmuxd spawned).
 type CreateWorkspaceReq struct {
 	ExpectedRev  int64               `json:"expected_rev"`
 	OpID         string              `json:"op_id,omitempty"`
@@ -90,7 +90,7 @@ type CreateWorkspaceReq struct {
 	TagStyles    map[string]TagStyle `json:"tag_styles,omitempty"`
 }
 
-// CreateWorkspace creates an empty workspace on disk with zero hexomuxd daemons started.
+// CreateWorkspace creates an empty workspace on disk with zero gmuxd daemons started.
 func (sv *Service) CreateWorkspace(_ context.Context, req CreateWorkspaceReq) (HostDoc, WorkspaceDoc, bool, error) {
 	digest, err := DigestPayload(req)
 	if err != nil {
@@ -211,7 +211,7 @@ type DeleteWorkspaceReq struct {
 }
 
 // DeleteWorkspace deletes the workspace, best-effort closes any live terminals,
-// and stops the workspace's hexomuxd daemon when no remaining workspace references it.
+// and stops the workspace's gmuxd daemon when no remaining workspace references it.
 func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req DeleteWorkspaceReq) (HostDoc, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -223,7 +223,7 @@ func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req D
 	}
 
 	// Capture workspace mux_id and terminal resources prior to delete so we can
-	// close PTYs and terminate any unreferenced hexomuxd daemons if delete succeeds.
+	// close PTYs and terminate any unreferenced gmuxd daemons if delete succeeds.
 	var candidateMuxIDs []string
 	seenMuxID := map[string]struct{}{}
 	addMuxCandidate := func(id string) {
@@ -323,7 +323,7 @@ type CreateTabReq struct {
 }
 
 // CreateTab creates a new tab in wsIDOrSlug. When req.Surface is nil or non-terminal,
-// zero hexomuxd processes are started.
+// zero gmuxd processes are started.
 func (sv *Service) CreateTab(ctx context.Context, wsIDOrSlug string, req CreateTabReq) (WorkspaceDoc, Tab, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -567,7 +567,7 @@ type AddSurfaceReq struct {
 	Surface       SurfaceSpec `json:"surface"`
 }
 
-// AddSurface adds a typed surface to tab_id, lazily starting hexomuxd only for terminal surfaces.
+// AddSurface adds a typed surface to tab_id, lazily starting gmuxd only for terminal surfaces.
 func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSurfaceReq) (WorkspaceDoc, Surface, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -1110,7 +1110,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		return WorkspaceDoc{}, ReconciledTerminal{}, false, err
 	}
 
-	var existing *hexomux.TerminalInfo
+	var existing *gmux.TerminalInfo
 	for i := range list {
 		if list[i].Ref.TerminalID == tr.TerminalID {
 			existing = &list[i]
@@ -1132,14 +1132,14 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		cwd = wsDoc.DefaultCwd
 	}
 
-	var info hexomux.TerminalInfo
+	var info gmux.TerminalInfo
 	createdNew := false
 	if existing != nil {
 		var cwdPtr *string
 		if cwd != "" {
 			cwdPtr = &cwd
 		}
-		info, err = client.RespawnTerminal(tctx, hexomux.TerminalRespawnMsg{
+		info, err = client.RespawnTerminal(tctx, gmux.TerminalRespawnMsg{
 			Ref:  existing.Ref,
 			Argv: argv,
 			Cwd:  cwdPtr,
@@ -1150,7 +1150,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 	} else {
 		cols := defaultTermCols
 		rows := defaultTermRows
-		var env []hexomux.EnvVar
+		var env []gmux.EnvVar
 		if tr.Spawn != nil {
 			if tr.Spawn.Cols > 0 {
 				cols = tr.Spawn.Cols
@@ -1165,7 +1165,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 			expanded := expandSpawnCwd(cwd)
 			cwdPtr = &expanded
 		}
-		info, err = client.CreateTerminal(tctx, hexomux.TerminalCreateMsg{
+		info, err = client.CreateTerminal(tctx, gmux.TerminalCreateMsg{
 			Cols: cols,
 			Rows: rows,
 			Argv: argv,
@@ -1178,7 +1178,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		createdNew = true
 	}
 
-	_ = client.SetLabels(tctx, hexomux.TerminalSetLabelsMsg{
+	_ = client.SetLabels(tctx, gmux.TerminalSetLabelsMsg{
 		TerminalID: info.Ref.TerminalID,
 		Set: map[string]string{
 			"workspace": wsDoc.ID,
@@ -1242,7 +1242,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 	return updated, rt, wasReplay, nil
 }
 
-// AttachResourceReq re-attaches a detached resource OR adopts an unattached hexomuxd terminal.
+// AttachResourceReq re-attaches a detached resource OR adopts an unattached gmuxd terminal.
 type AttachResourceReq struct {
 	ExpectedRev   int64   `json:"expected_rev"`
 	OpID          string  `json:"op_id,omitempty"`
@@ -1254,14 +1254,14 @@ type AttachResourceReq struct {
 	SplitRatio    float64 `json:"split_ratio,omitempty"`
 	Title         string  `json:"title,omitempty"`
 
-	// For adopting an unattached hexomuxd terminal when resource_id == "adopt":
+	// For adopting an unattached gmuxd terminal when resource_id == "adopt":
 	MuxID       string `json:"mux_id,omitempty"`
 	TerminalID  uint64 `json:"terminal_id,omitempty"`
 	Incarnation uint64 `json:"incarnation,omitempty"`
 }
 
 // AttachResource attaches an unattached Resource (from CloseDetach) or adopts
-// an unattached hexomuxd terminal into tab_id.
+// an unattached gmuxd terminal into tab_id.
 func (sv *Service) AttachResource(_ context.Context, wsIDOrSlug, resID string, req AttachResourceReq) (WorkspaceDoc, Surface, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -1300,7 +1300,7 @@ func (sv *Service) AttachResource(_ context.Context, wsIDOrSlug, resID string, r
 		var targetResID string
 		var kind SurfaceKind
 		if resID == "adopt" {
-			if err := hexomux.ValidateMuxID(req.MuxID); err != nil {
+			if err := gmux.ValidateMuxID(req.MuxID); err != nil {
 				return nil, err
 			}
 			if req.TerminalID == 0 {
@@ -1406,7 +1406,7 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 	op := OpSpec{OpID: req.OpID, Digest: digest}
 
 	// Check idempotency BEFORE LoadClosed so retries after closed-row delete replay cleanly
-	// without failing with ErrNotFound or spawning duplicate hexomuxd terminals.
+	// without failing with ErrNotFound or spawning duplicate gmuxd terminals.
 	if resBytes, found, rerr := sv.store.CheckOpReplay(wsID, op); rerr != nil {
 		return WorkspaceDoc{}, false, rerr
 	} else if found {
@@ -1428,7 +1428,7 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		return WorkspaceDoc{}, false, err
 	}
 
-	// Recreate terminal resources via hexomuxd (best-effort rollback on store failure).
+	// Recreate terminal resources via gmuxd (best-effort rollback on store failure).
 	newResources := make(map[string]Resource, len(entry.Resources))
 	var spawned []TerminalResource
 	for _, oldRes := range entry.Resources {
@@ -1609,7 +1609,7 @@ func (sv *Service) prepareSurfaceResourceWithID(ctx context.Context, ws Workspac
 			expanded := expandSpawnCwd(spawnSpec.Cwd)
 			cwdPtr = &expanded
 		}
-		info, err := client.CreateTerminal(tctx, hexomux.TerminalCreateMsg{
+		info, err := client.CreateTerminal(tctx, gmux.TerminalCreateMsg{
 			Cols: spawnSpec.Cols,
 			Rows: spawnSpec.Rows,
 			Argv: spawnSpec.Argv,
@@ -1619,7 +1619,7 @@ func (sv *Service) prepareSurfaceResourceWithID(ctx context.Context, ws Workspac
 		if err != nil {
 			return Surface{}, Resource{}, err
 		}
-		_ = client.SetLabels(tctx, hexomux.TerminalSetLabelsMsg{
+		_ = client.SetLabels(tctx, gmux.TerminalSetLabelsMsg{
 			TerminalID: info.Ref.TerminalID,
 			Set: map[string]string{
 				"workspace": ws.ID,
@@ -1676,13 +1676,13 @@ func (sv *Service) bestEffortCloseTerminal(ctx context.Context, tr TerminalResou
 		return
 	}
 	defer client.Close()
-	_ = client.CloseTerminal(cctx, hexomux.TerminalRef{
+	_ = client.CloseTerminal(cctx, gmux.TerminalRef{
 		TerminalID:  tr.TerminalID,
 		Incarnation: tr.LastIncarnation,
 	}, true)
 }
 
-func envMapToSlice(m map[string]string) []hexomux.EnvVar {
+func envMapToSlice(m map[string]string) []gmux.EnvVar {
 	if len(m) == 0 {
 		return nil
 	}
@@ -1691,9 +1691,9 @@ func envMapToSlice(m map[string]string) []hexomux.EnvVar {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	out := make([]hexomux.EnvVar, 0, len(keys))
+	out := make([]gmux.EnvVar, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, hexomux.EnvVar{Key: k, Val: m[k]})
+		out = append(out, gmux.EnvVar{Key: k, Val: m[k]})
 	}
 	return out
 }

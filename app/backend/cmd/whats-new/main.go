@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"hexokit/internal/announce"
+	"grid/internal/announce"
 )
 
 // errUsage marks a usage failure the flag package has already reported; main

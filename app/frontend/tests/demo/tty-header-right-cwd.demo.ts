@@ -25,7 +25,7 @@ const sessionsPayload = JSON.stringify([
       {
         windowId: "@1",
         index: 0,
-        name: "hexokit-shell",
+        name: "grid-shell",
         worktreePath: "/home/sahil/code/sahil87/hexokit",
         activity: "idle",
         isActiveWindow: true,

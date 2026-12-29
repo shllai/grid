@@ -8,11 +8,11 @@
  * - Linux honors XDG_CONFIG_HOME for appData; macOS does not, so the launcher
  *   passes `--user-data-dir=<configHome>` explicitly. That switch sets
  *   `app.getPath("userData")` to `<configHome>` itself on EVERY platform (it
- *   overrides the `<appData>/hexokit-desktop/` derivation). Seeding a two-host `hosts.json`
+ *   overrides the `<appData>/grid-desktop/` derivation). Seeding a two-host `hosts.json`
  *   there gives a real host switch against ONE rig (two origins: `localhost`
  *   and `127.0.0.1` on the same port) and keeps the developer's real userData
  *   — and the single-instance lock a running installed shell holds — untouched.
- *   `RK_DESKTOP_URL` is never set: its sentinel host is single-host and
+ *   `GRID_DESKTOP_URL` is never set: its sentinel host is single-host and
  *   cannot exercise a switch.
  * - `--no-sandbox` is required on userns-restricted runners (CI's
  *   ubuntu-latest, xvfb boxes); it is confined to this launcher and never
@@ -23,7 +23,7 @@
  *   `electronApp.evaluate` — `src/main.ts` exports nothing for tests; a hook
  *   would test the hook.
  * - Guest classification: the seeded e2e-a host IS the lane's local daemon
- *   (`rk url` under the harness env — `RK_PORT` set, `RK_HOST` unset —
+ *   (`rk url` under the harness env — `GRID_PORT` set, `GRID_HOST` unset —
  *   resolves `http://127.0.0.1:<E2E_PORT>`, e2e-a's origin), so its web mode
  *   is `direct` and its guests load the stub's LITERAL URL
  *   (`http://127.0.0.1:<stubPort>/`) straight from the guest session — no
@@ -52,7 +52,7 @@ import { dirname, join } from "node:path";
 import { harnessPort } from "../../../frontend/tests/e2e/_harness";
 
 /** The rig's Vite port, set only by the harness (scripts/test-e2e.sh). Never
- *  reads the ambient RK_PORT: direnv exports it into every shell, so a bare
+ *  reads the ambient GRID_PORT: direnv exports it into every shell, so a bare
  *  `playwright test` resolves the policy's fail-closed sentinel instead (the
  *  frontend config's convention — see the frontend's _harness.ts). The
  *  desktop lane is single-rig (workers: 1, no per-worker rewrite), so a
@@ -63,8 +63,8 @@ const DESKTOP_DIR = join(__dirname, "..", "..");
 
 /** The two host origins the seeded hosts.json registers — same rig, two
  *  origins, so `servers:switch` is a real host switch. e2e-a carries the
- *  127.0.0.1 form deliberately: `rk url` under the harness env (`RK_PORT`
- *  set, `RK_HOST` unset) prints `http://127.0.0.1:<E2E_PORT>`, so e2e-a is
+ *  127.0.0.1 form deliberately: `rk url` under the harness env (`GRID_PORT`
+ *  set, `GRID_HOST` unset) prints `http://127.0.0.1:<E2E_PORT>`, so e2e-a is
  *  the host the shell's local-daemon detection (`localDaemonOrigin`)
  *  resolves as THIS machine's daemon — web mode `direct`, literal-URL
  *  guests. */
@@ -135,7 +135,7 @@ export function unresolvableHostRig(): {
     launch: {
       args: [`--host-resolver-rules=MAP ${UNRESOLVABLE_HOST_NAME} 127.0.0.1`],
       preloads: [join(__dirname, "_host-map.cjs")],
-      env: { RK_E2E_HOST_MAP: `${UNRESOLVABLE_HOST_NAME}=127.0.0.1` },
+      env: { GRID_E2E_HOST_MAP: `${UNRESOLVABLE_HOST_NAME}=127.0.0.1` },
     },
   };
 }
@@ -159,7 +159,7 @@ export function launchShell(
 ): Promise<ElectronApplication> {
   const preloads = (opts.preloads ?? []).flatMap((file) => ["-r", file]);
   const userData = `--user-data-dir=${configHome}`;
-  const env = { ...process.env, RK_CONFIG_DIR: configHome, ...opts.env, XDG_CONFIG_HOME: configHome };
+  const env = { ...process.env, GRID_CONFIG_DIR: configHome, ...opts.env, XDG_CONFIG_HOME: configHome };
   if (!opts.appDir) {
     return _electron.launch({
       args: [...preloads, ".", "--no-sandbox", userData, ...(opts.args ?? [])],

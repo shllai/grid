@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // Remove drops an unspawned Attempt from state.yaml and runs one pass.

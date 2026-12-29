@@ -11,8 +11,8 @@ export function buildTelemetryActions(
   if (typeof enabled !== "boolean") return [];
   return [{
     id: "telemetry-toggle",
-    // The switch is HexoKit's own. The machine-wide shll opt-out is not changed here.
-    label: enabled ? "Telemetry: Disable for HexoKit" : "Telemetry: Enable for HexoKit",
+    // The switch is Grid's own. The machine-wide shll opt-out is not changed here.
+    label: enabled ? "Telemetry: Disable for Grid" : "Telemetry: Enable for Grid",
     onSelect: () => setEnabled(!enabled),
   }];
 }

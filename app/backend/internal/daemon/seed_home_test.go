@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
 )
 
 func seedTestSnapshot(server string) *snapshot.Snapshot {
@@ -238,7 +238,7 @@ func TestSeedHomeWorkspaceIfFresh_FreshInstallSeedsAndWritesMarker(t *testing.T)
 
 	seeded, err := SeedHomeWorkspaceIfFresh(context.Background(), SeedHomeOptions{
 		MarkerPath:  marker,
-		LiveServers: []string{ServerSocket, "rk-jobs", "rk-code-server", "rk-test-e2e-1"},
+		LiveServers: []string{ServerSocket, "grid-jobs", "grid-code-server", "rk-test-e2e-1"},
 		SnapStore:   snapshot.NewStore(t.TempDir()),
 		HomeDir:     func() string { return "/Users/tester" },
 		CreateSession: func(server, session, window, cwd string) error {

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/updatecheck"
+	"grid/internal/daemon"
+	"grid/internal/updatecheck"
 )
 
 // qualifyingChecker returns a checker whose cached snapshot reports a pending
@@ -24,7 +24,7 @@ func qualifyingChecker(t *testing.T) *updatecheck.Checker {
 	c := updatecheck.New("3.8.0", true)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
 		return updatecheck.CheckReport{Schema: 1, Tools: []updatecheck.CheckTool{
-			{Name: "run-kit", Formula: "run-kit", Latest: "3.9.0", Notify: "minor"},
+			{Name: "grid", Formula: "grid", Latest: "3.9.0", Notify: "minor"},
 		}}, nil
 	})
 	c.CheckOnceForTest()
@@ -41,7 +41,7 @@ func multiToolChecker(t *testing.T) *updatecheck.Checker {
 	c := updatecheck.New("3.8.0", true)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
 		return updatecheck.CheckReport{Schema: 1, Tools: []updatecheck.CheckTool{
-			{Name: "run-kit", Formula: "run-kit", Latest: "3.9.0", Notify: "minor"},
+			{Name: "grid", Formula: "grid", Latest: "3.9.0", Notify: "minor"},
 			{Name: "fab-kit", Formula: "fab-kit", Installed: "2.16.0", Latest: "2.17.0", Notify: "minor", UpdateAvailable: true, Notable: true},
 		}}, nil
 	})
@@ -93,7 +93,7 @@ func recordingJob(rec *jobRecord) func(context.Context, string, []string) (daemo
 		rec.called = true
 		rec.window = window
 		rec.argv = argv
-		return daemon.JobTarget{Server: "rk-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, true, nil
+		return daemon.JobTarget{Server: "grid-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, true, nil
 	}
 }
 
@@ -108,7 +108,7 @@ func assertJobBody(t *testing.T, res *httptest.ResponseRecorder, wantStatus, wan
 	if body.Status != wantStatus {
 		t.Errorf("body status = %q, want %q", body.Status, wantStatus)
 	}
-	want := jobWatchPayload{Server: "rk-daemon", Session: "rk-jobs", Window: wantWindow, WindowID: "@5"}
+	want := jobWatchPayload{Server: "grid-daemon", Session: "rk-jobs", Window: wantWindow, WindowID: "@5"}
 	if body.Watch != want {
 		t.Errorf("watch = %+v, want %+v", body.Watch, want)
 	}
@@ -139,7 +139,7 @@ func postUpdate(t *testing.T, s *Server, body string) *httptest.ResponseRecorder
 // never reaches the spawn (intake decision 1 — no detached-spawn fallback).
 func TestHandleUpdateDaemonDown409(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	daemonRunningFn = func() bool { return false }
 	s := newUpdateServer(multiToolChecker(t))
 
@@ -164,7 +164,7 @@ func TestHandleUpdateDaemonDown409(t *testing.T) {
 // tool names), and the 202 carries the watch target.
 func TestHandleUpdateShllSpawnsFullRoster(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	s := newUpdateServer(multiToolChecker(t))
 
 	res := postUpdate(t, s, "")
@@ -188,7 +188,7 @@ func TestHandleUpdateShllSpawnsFullRoster(t *testing.T) {
 // full-roster update.
 func TestHandleUpdateShllNeverForwardsManifestNamesToArgv(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	c := updatecheck.New("3.9.0", true)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
 		return updatecheck.CheckReport{Schema: 1, Tools: []updatecheck.CheckTool{
@@ -217,7 +217,7 @@ func TestHandleUpdateShllNeverForwardsManifestNamesToArgv(t *testing.T) {
 // 409 before any spawn (the non-force qualify gate).
 func TestHandleUpdateShllNoMatch409(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	// A checker at latest — no match.
 	c := updatecheck.New("3.9.0", true)
 	s := newUpdateServer(c)
@@ -236,7 +236,7 @@ func TestHandleUpdateShllNoMatch409(t *testing.T) {
 // runs a full-roster `shll update` (no tool args) and skips the match 409.
 func TestHandleUpdateShllForceFullRoster(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	// No matching update — force must bypass the match 409.
 	s := newUpdateServer(updatecheck.New("3.9.0", true))
 
@@ -261,7 +261,7 @@ func TestHandleUpdateShllPresentIgnoresBrew409(t *testing.T) {
 	var rec jobRecord
 	// resolveSelfPathFn returns a NON-brew path, but the shll-present path never
 	// consults it.
-	withSeams(t, "/usr/local/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/usr/local/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	// A checker matching fab-kit only (run-kit not brew, so its row is gated off).
 	c := updatecheck.New("3.9.0", false)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
@@ -288,9 +288,9 @@ func TestHandleUpdateShllPresentIgnoresBrew409(t *testing.T) {
 // 200 already-running with the EXISTING window's watch target — the second
 // click becomes navigation, not an error and not a duplicate spawn.
 func TestHandleUpdateAlreadyRunning200(t *testing.T) {
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil,
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil,
 		func(_ context.Context, window string, _ []string) (daemon.JobTarget, bool, error) {
-			return daemon.JobTarget{Server: "rk-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, false, nil
+			return daemon.JobTarget{Server: "grid-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, false, nil
 		})
 	s := newUpdateServer(multiToolChecker(t))
 
@@ -306,7 +306,7 @@ func TestHandleUpdateAlreadyRunning200(t *testing.T) {
 // is a reportable 502 (the window survives the daemon restart, so the handler
 // no longer has to commit 202 before spawning).
 func TestHandleUpdateSpawnError502(t *testing.T) {
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil,
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil,
 		func(context.Context, string, []string) (daemon.JobTarget, bool, error) {
 			return daemon.JobTarget{}, false, errors.New("tmux exploded")
 		})
@@ -326,7 +326,7 @@ func TestHandleUpdateSpawnError502(t *testing.T) {
 // `shll update` spawn triggers a post-remediation re-check on the checker with
 // the ~2min delay, so a consumed match clears without waiting for the 6h tick.
 func TestHandleUpdateShllScopedSchedulesRecheck(t *testing.T) {
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&jobRecord{}))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&jobRecord{}))
 	c := multiToolChecker(t)
 	var gotDelays []time.Duration
 	c.SetRecheckHookForTest(func(d time.Duration) { gotDelays = append(gotDelays, d) })
@@ -346,7 +346,7 @@ func TestHandleUpdateShllScopedSchedulesRecheck(t *testing.T) {
 // TestHandleUpdateShllForceSchedulesRecheck verifies R17 for the force sweep:
 // a full-roster `shll update` also schedules the post-remediation re-check.
 func TestHandleUpdateShllForceSchedulesRecheck(t *testing.T) {
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&jobRecord{}))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&jobRecord{}))
 	c := updatecheck.New("3.9.0", true) // no match — force bypasses the 409
 	var scheduled int
 	c.SetRecheckHookForTest(func(time.Duration) { scheduled++ })
@@ -363,7 +363,7 @@ func TestHandleUpdateShllForceSchedulesRecheck(t *testing.T) {
 // TestHandleUpdateSelfPathNoRecheck verifies R17: the shll-absent `rk update`
 // fallback schedules NO re-check (the restart resets state on its own).
 func TestHandleUpdateSelfPathNoRecheck(t *testing.T) {
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "", errNoShll, recordingJob(&jobRecord{}))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "", errNoShll, recordingJob(&jobRecord{}))
 	c := qualifyingChecker(t)
 	scheduled := 0
 	c.SetRecheckHookForTest(func(time.Duration) { scheduled++ })
@@ -381,8 +381,8 @@ func TestHandleUpdateSelfPathNoRecheck(t *testing.T) {
 
 func TestHandleUpdateAcceptedSpawns(t *testing.T) {
 	for _, exe := range []string{
-		"/opt/homebrew/Cellar/hexokit/3.8.0/bin/hexokit",
-		"/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit",
+		"/opt/homebrew/Cellar/grid/3.8.0/bin/grid",
+		"/opt/homebrew/Cellar/grid/3.8.0/bin/grid",
 	} {
 		t.Run(exe, func(t *testing.T) {
 			var rec jobRecord
@@ -405,7 +405,7 @@ func TestHandleUpdateAcceptedSpawns(t *testing.T) {
 
 func TestHandleUpdateNotBrewInstalled(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/usr/local/bin/run-kit", nil, "", errNoShll, recordingJob(&rec))
+	withSeams(t, "/usr/local/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 	s := newUpdateServer(qualifyingChecker(t))
 
 	res := postUpdate(t, s, "")
@@ -413,8 +413,8 @@ func TestHandleUpdateNotBrewInstalled(t *testing.T) {
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409 for non-brew install (body=%s)", res.Code, res.Body.String())
 	}
-	if !strings.Contains(res.Body.String(), "brew install sahil87/tap/hexokit") {
-		t.Errorf("error body = %q, want it to name brew install sahil87/tap/hexokit", res.Body.String())
+	if !strings.Contains(res.Body.String(), "brew install sahil87/tap/grid") {
+		t.Errorf("error body = %q, want it to name brew install sahil87/tap/grid", res.Body.String())
 	}
 	if rec.called {
 		t.Errorf("must not spawn rk update when not brew-installed")
@@ -423,7 +423,7 @@ func TestHandleUpdateNotBrewInstalled(t *testing.T) {
 
 func TestHandleUpdateNoUpdateAvailable(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "", errNoShll, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 	// A checker with no matching update (never checked / same version).
 	c := updatecheck.New("3.9.0", true)
 	s := newUpdateServer(c)
@@ -439,7 +439,7 @@ func TestHandleUpdateNoUpdateAvailable(t *testing.T) {
 }
 
 func TestHandleUpdateNilCheckerNoUpdate(t *testing.T) {
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "", errNoShll, func(context.Context, string, []string) (daemon.JobTarget, bool, error) {
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "", errNoShll, func(context.Context, string, []string) (daemon.JobTarget, bool, error) {
 		t.Fatalf("must not spawn with a nil checker")
 		return daemon.JobTarget{}, false, nil
 	})
@@ -458,12 +458,12 @@ func TestHandleUpdateNilCheckerNoUpdate(t *testing.T) {
 // target (intake decision 4; no duplicate window is ever spawned).
 func TestHandleUpdateSecondClick(t *testing.T) {
 	spawns := 0
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.8.0/bin/run-kit", nil, "", errNoShll,
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.8.0/bin/grid", nil, "", errNoShll,
 		func(_ context.Context, window string, _ []string) (daemon.JobTarget, bool, error) {
 			spawns++
 			// The first call reports a fresh spawn; every later call finds the
 			// live window (RunJob's dedup branch).
-			return daemon.JobTarget{Server: "rk-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, spawns == 1, nil
+			return daemon.JobTarget{Server: "grid-daemon", Session: "rk-jobs", Window: window, WindowID: "@5"}, spawns == 1, nil
 		})
 	s := newUpdateServer(qualifyingChecker(t))
 
@@ -483,7 +483,7 @@ func TestHandleUpdateSecondClick(t *testing.T) {
 // for a brew install.
 func TestHandleUpdateForceSkipsQualifyKeepsBrew(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "", errNoShll, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 	// A checker with NO matching update — force must bypass the qualify 409.
 	s := newUpdateServer(updatecheck.New("3.9.0", true))
 
@@ -495,7 +495,7 @@ func TestHandleUpdateForceSkipsQualifyKeepsBrew(t *testing.T) {
 	if !rec.called {
 		t.Errorf("force=true must spawn rk update even without a matching update")
 	}
-	want := []string{"/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", "update"}
+	want := []string{"/opt/homebrew/Cellar/grid/3.9.0/bin/grid", "update"}
 	if strings.Join(rec.argv, " ") != strings.Join(want, " ") {
 		t.Errorf("force job argv = %v, want %v", rec.argv, want)
 	}
@@ -506,7 +506,7 @@ func TestHandleUpdateForceSkipsQualifyKeepsBrew(t *testing.T) {
 // !force).
 func TestHandleUpdateForceNilChecker(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "", errNoShll, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 	s := newUpdateServer(nil)
 
 	res := postUpdate(t, s, `{"force":true}`)
@@ -523,7 +523,7 @@ func TestHandleUpdateForceNilChecker(t *testing.T) {
 // does NOT bypass the brew 409 — a non-brew install is still refused.
 func TestHandleUpdateForceKeepsBrew409(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/usr/local/bin/run-kit", nil, "", errNoShll, recordingJob(&rec))
+	withSeams(t, "/usr/local/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 	s := newUpdateServer(nil)
 
 	res := postUpdate(t, s, `{"force":true}`)
@@ -560,7 +560,7 @@ func TestHandleUpdatesCheckReturnsFreshVerdict(t *testing.T) {
 	c := updatecheck.New("3.8.0", true)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
 		return updatecheck.CheckReport{Schema: 1, Tools: []updatecheck.CheckTool{
-			{Name: "run-kit", Formula: "run-kit", Latest: "3.9.0", Notify: "minor"},
+			{Name: "grid", Formula: "grid", Latest: "3.9.0", Notify: "minor"},
 			{Name: "tu", Formula: "tu", Installed: "0.9.1", Latest: "0.9.2", Notify: "minor", UpdateAvailable: true, Notable: false},
 		}}, nil
 	})
@@ -587,18 +587,18 @@ func TestHandleUpdatesCheckReturnsFreshVerdict(t *testing.T) {
 	if len(body.Tools) != 2 {
 		t.Fatalf("tools = %+v, want 2 verdicts (notable run-kit + sub-threshold tu)", body.Tools)
 	}
-	if body.Tools[0].Tool != "run-kit" || !body.Tools[0].Notable || !body.Tools[0].UpdateAvailable {
+	if body.Tools[0].Tool != "grid" || !body.Tools[0].Notable || !body.Tools[0].UpdateAvailable {
 		t.Errorf("run-kit verdict = %+v, want notable+updateAvailable", body.Tools[0])
 	}
 	if body.Tools[1].Tool != "tu" || body.Tools[1].Notable || !body.Tools[1].UpdateAvailable {
 		t.Errorf("tu verdict = %+v, want sub-threshold updateAvailable", body.Tools[1])
 	}
-	if body.Key != "run-kit@3.9.0" {
-		t.Errorf("key = %q, want run-kit@3.9.0 (notable set only)", body.Key)
+	if body.Key != "grid@3.9.0" {
+		t.Errorf("key = %q, want grid@3.9.0 (notable set only)", body.Key)
 	}
 	// The pass converged the shared cached verdict (chip source).
-	if snap := c.Snapshot(); snap.Key != "run-kit@3.9.0" {
-		t.Errorf("cached snapshot key = %q, want run-kit@3.9.0", snap.Key)
+	if snap := c.Snapshot(); snap.Key != "grid@3.9.0" {
+		t.Errorf("cached snapshot key = %q, want grid@3.9.0", snap.Key)
 	}
 }
 
@@ -648,11 +648,11 @@ func sourceRecordingChecker(seen *[]string) *updatecheck.Checker {
 		*seen = append(*seen, source)
 		if source == updatecheck.SourceGithub {
 			return updatecheck.CheckReport{Schema: 1, Source: "github", Tools: []updatecheck.CheckTool{
-				{Name: "run-kit", Formula: "run-kit", Installed: "3.8.0", Latest: "3.9.1", UpdateAvailable: true},
+				{Name: "grid", Formula: "grid", Installed: "3.8.0", Latest: "3.9.1", UpdateAvailable: true},
 			}}, nil
 		}
 		return updatecheck.CheckReport{Schema: 1, Source: "released", Tools: []updatecheck.CheckTool{
-			{Name: "run-kit", Formula: "run-kit", Latest: "3.9.0", Notify: "minor"},
+			{Name: "grid", Formula: "grid", Latest: "3.9.0", Notify: "minor"},
 		}}, nil
 	})
 	return c
@@ -763,7 +763,7 @@ func TestHandleUpdateBodyVariantsPreserveNonForce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rec jobRecord
-			withSeams(t, "/opt/homebrew/Cellar/run-kit/3.9.0/bin/run-kit", nil, "", errNoShll, recordingJob(&rec))
+			withSeams(t, "/opt/homebrew/Cellar/grid/3.9.0/bin/grid", nil, "", errNoShll, recordingJob(&rec))
 			s := newUpdateServer(updatecheck.New("3.9.0", true)) // no matching update
 
 			res := postUpdate(t, s, body)
@@ -785,7 +785,7 @@ func majorSelfChecker(t *testing.T, withSibling bool) *updatecheck.Checker {
 	c := updatecheck.New("3.44.0", true)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
 		tools := []updatecheck.CheckTool{
-			{Name: "hexokit", Formula: "hexokit", Latest: "4.0.0", Notify: "minor"},
+			{Name: "grid", Formula: "grid", Latest: "4.0.0", Notify: "minor"},
 		}
 		if withSibling {
 			tools = append(tools, updatecheck.CheckTool{
@@ -802,7 +802,7 @@ func TestHandleUpdateMajorSelfBlockedWithoutAllowMajor(t *testing.T) {
 	for _, body := range []string{"", `{}`, `{"force":true}`, `{"allowMajor":false}`} {
 		t.Run("body_"+body, func(t *testing.T) {
 			var rec jobRecord
-			withSeams(t, "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+			withSeams(t, "/opt/homebrew/Cellar/grid/3.44.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 			s := newUpdateServer(majorSelfChecker(t, true))
 
 			res := postUpdate(t, s, body)
@@ -823,12 +823,12 @@ func TestHandleUpdateMajorSelfBlockedWithoutAllowMajor(t *testing.T) {
 
 func TestHandleUpdateSiblingMajorNotBlocked(t *testing.T) {
 	var rec jobRecord
-	withSeams(t, "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+	withSeams(t, "/opt/homebrew/Cellar/grid/3.44.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 	c := updatecheck.New("3.44.0", true)
 	c.SetCheckForTest(func(string) (updatecheck.CheckReport, error) {
 		return updatecheck.CheckReport{Schema: 1, Tools: []updatecheck.CheckTool{
 			{Name: "fab-kit", Formula: "fab-kit", Installed: "2.16.0", Latest: "3.0.0", Notify: "minor", UpdateAvailable: true, Notable: true},
-			{Name: "hexokit", Formula: "hexokit", Latest: "3.45.0", Notify: "minor"},
+			{Name: "grid", Formula: "grid", Latest: "3.45.0", Notify: "minor"},
 		}}, nil
 	})
 	c.CheckOnceForTest()
@@ -848,7 +848,7 @@ func TestHandleUpdateSiblingMajorNotBlocked(t *testing.T) {
 func TestHandleUpdateMajorSelfAllowedForwardsAllowMajorFlag(t *testing.T) {
 	t.Run("non-force", func(t *testing.T) {
 		var rec jobRecord
-		withSeams(t, "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+		withSeams(t, "/opt/homebrew/Cellar/grid/3.44.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 		s := newUpdateServer(majorSelfChecker(t, true))
 
 		res := postUpdate(t, s, `{"allowMajor":true}`)
@@ -864,7 +864,7 @@ func TestHandleUpdateMajorSelfAllowedForwardsAllowMajorFlag(t *testing.T) {
 
 	t.Run("force", func(t *testing.T) {
 		var rec jobRecord
-		withSeams(t, "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
+		withSeams(t, "/opt/homebrew/Cellar/grid/3.44.0/bin/grid", nil, "/opt/homebrew/bin/shll", nil, recordingJob(&rec))
 		s := newUpdateServer(majorSelfChecker(t, false))
 
 		res := postUpdate(t, s, `{"force":true,"allowMajor":true}`)
@@ -880,7 +880,7 @@ func TestHandleUpdateMajorSelfAllowedForwardsAllowMajorFlag(t *testing.T) {
 }
 
 func TestHandleUpdateMajorSelfShllAbsentFallback(t *testing.T) {
-	exe := "/opt/homebrew/Cellar/hexokit/3.44.0/bin/hexokit"
+	exe := "/opt/homebrew/Cellar/grid/3.44.0/bin/grid"
 
 	t.Run("blocked-without-allowMajor", func(t *testing.T) {
 		var rec jobRecord
@@ -909,7 +909,7 @@ func TestHandleUpdateMajorSelfShllAbsentFallback(t *testing.T) {
 		}
 		want := []string{exe, "update"}
 		if strings.Join(rec.argv, " ") != strings.Join(want, " ") {
-			t.Errorf("job argv = %v, want %v (must not pass --allow-major to xk update in H3.5)", rec.argv, want)
+			t.Errorf("job argv = %v, want %v (must not pass --allow-major to grid update in H3.5)", rec.argv, want)
 		}
 	})
 }

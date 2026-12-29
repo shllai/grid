@@ -147,8 +147,8 @@ describe("ThemeSelector", () => {
     fireEvent.keyDown(input, { key: "Enter" });
 
     // Preference is the theme ID, per-mode dark slot also updated
-    expect(localStorage.getItem("hexokit-theme")).toBe("dracula");
-    expect(localStorage.getItem("hexokit-theme-dark")).toBe("dracula");
+    expect(localStorage.getItem("grid-theme")).toBe("dracula");
+    expect(localStorage.getItem("grid-theme-dark")).toBe("dracula");
     expect(screen.queryByPlaceholderText("Search themes...")).not.toBeInTheDocument();
   });
 
@@ -166,8 +166,8 @@ describe("ThemeSelector", () => {
     const lightThemes = THEMES.filter((t) => t.category === "light");
     const flatThemes = [...darkThemes, ...lightThemes];
     const lastTheme = flatThemes[flatThemes.length - 1];
-    expect(localStorage.getItem("hexokit-theme")).toBe(lastTheme.id);
-    const storageKey = lastTheme.category === "dark" ? "hexokit-theme-dark" : "hexokit-theme-light";
+    expect(localStorage.getItem("grid-theme")).toBe(lastTheme.id);
+    const storageKey = lastTheme.category === "dark" ? "grid-theme-dark" : "grid-theme-light";
     expect(localStorage.getItem(storageKey)).toBe(lastTheme.id);
   });
 

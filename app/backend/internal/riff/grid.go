@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/gridstore"
-	"hexokit/internal/hexomux"
-	"hexokit/internal/shellq"
-	"hexokit/internal/tabaddr"
-	"hexokit/internal/validate"
+	"grid/internal/gridstore"
+	"grid/internal/gmux"
+	"grid/internal/shellq"
+	"grid/internal/tabaddr"
+	"grid/internal/validate"
 )
 
 // GridOptions configures a Grid-backed `xk riff` multi-terminal split-tab spawn.
@@ -63,7 +63,7 @@ type GridResult struct {
 }
 
 // SpawnGrid creates a worktree via wt create (or uses RepoRoot in "checkout" mode),
-// lazily starts the workspace hexomuxd, spawns N terminals via TERMINAL_CREATE,
+// lazily starts the workspace gmuxd, spawns N terminals via TERMINAL_CREATE,
 // and commits ONE Grid Tab with a SplitNode matching autoLayout(N) and one Stack per terminal.
 func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 	if opts.Where != "" && opts.Where != whereWorktree && opts.Where != whereCheckout {
@@ -195,7 +195,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 	}
 	defer client.Close()
 
-	var created []hexomux.TerminalInfo
+	var created []gmux.TerminalInfo
 	cleanupTerminals := func() {
 		for _, info := range created {
 			_ = client.CloseTerminal(context.Background(), info.Ref, true)
@@ -205,7 +205,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 
 	cwdPtr := &worktreePath
 	for _, argv := range argvs {
-		info, cerr := client.CreateTerminal(ctx, hexomux.TerminalCreateMsg{
+		info, cerr := client.CreateTerminal(ctx, gmux.TerminalCreateMsg{
 			Cols: 120,
 			Rows: 36,
 			Argv: argv,
@@ -278,7 +278,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		}
 		sfcIDs[i] = sfcID
 		termIDs[i] = info.Ref.TerminalID
-		_ = client.SetLabels(ctx, hexomux.TerminalSetLabelsMsg{
+		_ = client.SetLabels(ctx, gmux.TerminalSetLabelsMsg{
 			TerminalID: info.Ref.TerminalID,
 			Set: map[string]string{
 				"workspace": wsDoc.ID,
@@ -501,14 +501,26 @@ func defaultGridWtCreate(ctx context.Context, opts GridOptions) (string, string,
 	if err := cmd.Run(); err != nil {
 		return "", "", fmt.Errorf("wt create: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	var receipt struct {
+	var envelope struct {
+		OK     *bool  `json:"ok"`
 		Path   string `json:"path"`
 		Branch string `json:"branch"`
+		Result *struct {
+			Path   string `json:"path"`
+			Branch string `json:"branch"`
+		} `json:"result"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt.Path == "" {
+	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
 		return "", "", fmt.Errorf("parse wt create output: %w (%s)", err, stdout.String())
 	}
-	return receipt.Path, receipt.Branch, nil
+	wtPath, wtBranch := envelope.Path, envelope.Branch
+	if envelope.Result != nil && envelope.Result.Path != "" {
+		wtPath, wtBranch = envelope.Result.Path, envelope.Result.Branch
+	}
+	if wtPath == "" {
+		return "", "", fmt.Errorf("parse wt create output: missing path (%s)", stdout.String())
+	}
+	return wtPath, wtBranch, nil
 }
 
 func defaultGridPaneArgv(ctx context.Context, pane PaneSpec, preset string, approval ApprovalMode, worktree string) ([]string, error) {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/codexstatus"
+	"grid/internal/codexstatus"
 )
 
 func TestParsePaneTarget(t *testing.T) {

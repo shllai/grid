@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/snapshot"
+	"grid/internal/snapshot"
 )
 
 // ImportTmuxOptions customizes how a tmux Snapshot is imported into Grid.

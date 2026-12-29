@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"hexokit/internal/linear"
-	"hexokit/internal/operator"
+	"grid/internal/linear"
+	"grid/internal/operator"
 )
 
 // AutopilotItemID returns the canonical host-level Attempt id for a workspace

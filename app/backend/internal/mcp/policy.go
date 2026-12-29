@@ -12,9 +12,9 @@ package mcp
 import (
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/layoutspec"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/layoutspec"
+	"grid/internal/tmux"
 )
 
 // ToolTimeoutCap bounds every tool call's subprocess (docs/specs/mcp.md

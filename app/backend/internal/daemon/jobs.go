@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/shellq"
-	"hexokit/internal/validate"
+	"grid/internal/apphome"
+	"grid/internal/shellq"
+	"grid/internal/validate"
 )
 
 // JobsSessionName is the tmux session hosting daemon-managed job windows
@@ -20,7 +20,7 @@ import (
 // session: daemon.Stop()'s exact-match =rk-daemon kill never touches it, so a
 // job window survives the daemon restart the job itself triggers (the
 // load-bearing property for `rk daemon restart` running as a job).
-const JobsSessionName = "rk-jobs"
+const JobsSessionName = "grid-jobs"
 
 // JobTarget identifies a spawned (or found in-flight) job window — enough for
 // callers (API handlers, the CLI) to build a dashboard link or a one-line

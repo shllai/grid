@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"hexokit/internal/snapshot"
-	"hexokit/internal/validate"
+	"grid/internal/snapshot"
+	"grid/internal/validate"
 )
 
 // recoveryRestoreTimeout bounds the synchronous restore drive. Explicit,

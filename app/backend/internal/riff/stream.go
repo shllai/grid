@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/validate"
+	"grid/internal/gigsettings"
+	"grid/internal/validate"
 )
 
 // StreamEventType is the closed vocabulary of schema-1 NDJSON event types

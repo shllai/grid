@@ -6,12 +6,12 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/daemon"
-	"hexokit/internal/operator"
-	"hexokit/internal/operatorloop"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/operator"
+	"grid/internal/operatorloop"
+	"grid/internal/settings"
+	"grid/internal/tmux"
 )
 
 // operatorstate.go — which operator state file the display reads use.

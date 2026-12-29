@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/daemon"
-	"hexokit/internal/operator"
-	"hexokit/internal/settings"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/operator"
+	"grid/internal/settings"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 const (

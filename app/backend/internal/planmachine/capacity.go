@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 // Capacity is the worker and review load that gates new AI dispatch. Tick and

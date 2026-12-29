@@ -3,7 +3,7 @@ package gigfacts
 import (
 	"context"
 
-	"hexokit/internal/gigsettings"
+	"grid/internal/gigsettings"
 )
 
 // QuotaTimeout bounds `gig quota --json`, matching AuthStatusTimeout.

@@ -31,7 +31,7 @@ export function createPinnedFitWindow(session: string): string {
 export async function openPinnedFitWindow(page: Page, windowId: string): Promise<void> {
   // Use the same readable font in both projects and keep their grids under
   // 50 rows so tmux clips vertically as well as horizontally.
-  await page.addInitScript(() => localStorage.setItem("hexokit-terminal-font-size", "16"));
+  await page.addInitScript(() => localStorage.setItem("grid-terminal-font-size", "16"));
   await page.goto(`/${TMUX_SERVER}/${encodeURIComponent(windowId)}`);
   await expect.poll(() => visibleTerminalText(page, windowId), { timeout: READY_TIMEOUT }).toContain(CURSOR_MARKER);
 }

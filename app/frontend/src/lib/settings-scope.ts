@@ -26,10 +26,10 @@ export function scopeInfo(scope: SettingScope, { surface, hostName }: ScopeConte
       };
     case "app":
       return {
-        name: "HexoKit Desktop",
+        name: "Grid Desktop",
         role: "this app",
         hint: "saved on this computer · same on every host",
-        accessibleName: "Stored in HexoKit Desktop (this app)",
+        accessibleName: "Stored in Grid Desktop (this app)",
       };
     case "local":
       return surface === "shell"

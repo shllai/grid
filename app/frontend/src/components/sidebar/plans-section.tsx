@@ -551,7 +551,7 @@ export function PlansSection({
   return (
     <CollapsiblePanel
       title="Plans"
-      storageKey="hexokit-panel-plans"
+      storageKey="grid-panel-plans"
       defaultOpen
       resizable
       defaultHeight={160}

@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
-	"hexokit/internal/selfpath"
-	"hexokit/internal/shellq"
+	"grid/internal/selfpath"
+	"grid/internal/shellq"
 )
 
 // ManagedMarker is written as a comment into every file a backend generates.

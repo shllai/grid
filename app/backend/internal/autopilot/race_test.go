@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func TestConcurrentMultiWorkspaceAutopilot_RaceSafe(t *testing.T) {

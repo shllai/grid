@@ -16,23 +16,23 @@ function withBase(fn: (base: string) => void): void {
 
 test('stateDir: fresh install (neither home exists) resolves the hexokit dir', () => {
   withBase((base) => {
-    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'hexokit', 'cb'));
+    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'grid', 'cb'));
   });
 });
 
 test('stateDir: a legacy-only home still resolves the hexokit dir', () => {
   withBase((base) => {
     fs.mkdirSync(path.join(base, 'run-kit'));
-    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'hexokit', 'cb'));
+    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'grid', 'cb'));
   });
 });
 
 test('stateDir: an existing hexokit home wins over the legacy one', () => {
   withBase((base) => {
     fs.mkdirSync(path.join(base, 'hexokit'));
-    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'hexokit', 'cb'));
+    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'grid', 'cb'));
     fs.mkdirSync(path.join(base, 'run-kit'));
-    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'hexokit', 'cb'));
+    assert.equal(stateDir({ XDG_STATE_HOME: base }), path.join(base, 'grid', 'cb'));
   });
 });
 
@@ -42,7 +42,7 @@ test('stateDir: XDG_STATE_HOME unset falls back to ~/.local/state', () => {
     fs.mkdirSync(path.join(home, '.local', 'state', 'run-kit'), { recursive: true });
     assert.equal(
       stateDir({}, () => home),
-      path.join(home, '.local', 'state', 'hexokit', 'cb'),
+      path.join(home, '.local', 'state', 'grid', 'cb'),
     );
   });
 });

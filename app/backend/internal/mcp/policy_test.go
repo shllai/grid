@@ -2,8 +2,8 @@ package mcp
 
 import (
 	"regexp"
-	"hexokit/internal/cron"
-	"hexokit/internal/layoutspec"
+	"grid/internal/cron"
+	"grid/internal/layoutspec"
 	"slices"
 	"strings"
 	"testing"

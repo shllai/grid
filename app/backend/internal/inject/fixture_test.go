@@ -4,10 +4,10 @@ import (
 	"os"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/promptscan"
-	"hexokit/internal/tmux"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/promptscan"
+	"grid/internal/tmux"
 )
 
 // The literal screen strings the corpora were written against; the fixture

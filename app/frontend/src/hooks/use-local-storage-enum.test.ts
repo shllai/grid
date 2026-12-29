@@ -13,13 +13,13 @@ function renderEnum(defaultValue: Value = "all") {
 
 beforeEach(() => {
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("useLocalStorageEnum", () => {
@@ -72,7 +72,7 @@ describe("useLocalStorageEnum", () => {
 });
 
 describe("useSessionsScope", () => {
-  it("defaults to 'current' and persists under hexokit-panel-sessions-scope", () => {
+  it("defaults to 'current' and persists under grid-panel-sessions-scope", () => {
     const { result } = renderHook(() => useSessionsScope());
     expect(result.current[0]).toBe("current");
 
@@ -86,13 +86,13 @@ describe("useSessionsScope", () => {
     expect(result.current[0]).toBe("current");
   });
 
-  it("syncs sessionsScope through desktop viewer prefs when runkitShell.prefs.onViewerChange is present", async () => {
+  it("syncs sessionsScope through desktop viewer prefs when gridShell.prefs.onViewerChange is present", async () => {
     let push: (payload: unknown) => void = () => {};
     const set = vi.fn(async (_key: string, val: string) => {
       push({ viewer: { sessionsScope: val } });
       return { ok: true };
     });
-    window.runkitShell = {
+    window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {

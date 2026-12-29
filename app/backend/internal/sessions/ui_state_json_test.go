@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // TestWindowUIStateJSON pins the shared-tab-state JSON shape: layout, the

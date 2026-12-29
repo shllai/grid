@@ -22,13 +22,13 @@ const notifications: NotificationStub[] = [];
 
 function setShell(on: boolean) {
   if (on) {
-    Object.defineProperty(window, "runkitShell", {
+    Object.defineProperty(window, "gridShell", {
       value: { version: "test", platform: "linux" },
       configurable: true,
       writable: true,
     });
   } else {
-    delete window.runkitShell;
+    delete window.gridShell;
   }
 }
 
@@ -85,13 +85,13 @@ describe("shell notifications", () => {
   it("prunes expired and excess claim keys opportunistically", () => {
     vi.spyOn(Date, "now").mockReturnValue(2_000_000_000);
     for (let index = 0; index < 40; index++) {
-      localStorage.setItem(`hexokit-notify-claim-old-${index}`, String(index));
+      localStorage.setItem(`grid-notify-claim-old-${index}`, String(index));
     }
     expect(claimNotification("fresh", localStorage)).toBe(true);
     const claimKeys = Object.keys(localStorage).filter((key) =>
-      key.startsWith("hexokit-notify-claim-"),
+      key.startsWith("grid-notify-claim-"),
     );
-    expect(claimKeys).toEqual(["hexokit-notify-claim-fresh"]);
+    expect(claimKeys).toEqual(["grid-notify-claim-fresh"]);
   });
 
   it("prunes claim keys even when unrelated storage entries precede them", () => {
@@ -101,15 +101,15 @@ describe("shell notifications", () => {
       localStorage.setItem(`unrelated-${index}`, "value");
     }
     for (let index = 0; index < 40; index++) {
-      localStorage.setItem(`hexokit-notify-claim-existing-${index}`, String(now - index));
+      localStorage.setItem(`grid-notify-claim-existing-${index}`, String(now - index));
     }
 
     expect(claimNotification("fresh", localStorage)).toBe(true);
     const claimKeys = Object.keys(localStorage).filter((key) =>
-      key.startsWith("hexokit-notify-claim-"),
+      key.startsWith("grid-notify-claim-"),
     );
     expect(claimKeys).toHaveLength(32);
-    expect(claimKeys).toContain("hexokit-notify-claim-fresh");
+    expect(claimKeys).toContain("grid-notify-claim-fresh");
   });
 
   it("is inert outside the shell and while the pref is off", () => {
@@ -150,8 +150,8 @@ describe("shell notifications", () => {
     setShell(true);
     setShellNotificationsEnabled(true);
     vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) => {
-      if (key === "hexokit-shell-notifications") return "on";
-      if (key.startsWith("hexokit-notify-claim-")) throw new Error("blocked");
+      if (key === "grid-shell-notifications") return "on";
+      if (key.startsWith("grid-notify-claim-")) throw new Error("blocked");
       return null;
     });
 
@@ -166,7 +166,7 @@ describe("shell notifications", () => {
     vi.spyOn(window, "focus").mockImplementation(() => {});
 
     expect(showShellNotification(null, navigate)).toBe(true);
-    expect(notifications[0].title).toBe("HexoKit");
+    expect(notifications[0].title).toBe("Grid");
     expect(notifications[0].options?.body).toBe("");
 
     expect(showShellNotification({ id: 9, url: "/default/3" }, navigate)).toBe(true);
@@ -186,7 +186,7 @@ describe("shell notifications", () => {
 
     expect(showShellNotification(payload, vi.fn())).toBe(true);
     expect(notifications).toHaveLength(1);
-    expect(notifications[0].title).toBe("HexoKit");
+    expect(notifications[0].title).toBe("Grid");
     expect(notifications[0].options?.body).toBe("waiting");
 
     const proxy = new Proxy(
@@ -199,6 +199,6 @@ describe("shell notifications", () => {
     );
     expect(showShellNotification(proxy, vi.fn())).toBe(true);
     expect(notifications).toHaveLength(2);
-    expect(notifications[1].title).toBe("HexoKit");
+    expect(notifications[1].title).toBe("Grid");
   });
 });

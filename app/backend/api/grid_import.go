@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/gridstore"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/gridstore"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 const gridImportTmuxTimeout = 10 * time.Second

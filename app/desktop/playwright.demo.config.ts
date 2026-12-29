@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-// The desktop shell recording lane (RK_E2E_LANE=shell-demo, scripts/demo.sh):
+// The desktop shell recording lane (GRID_E2E_LANE=shell-demo, scripts/demo.sh):
 // demos under tests/demo/*.demo.ts launch the shell via _electron.launch
 // (tests/demo/_demo.ts) against the rig the harness (scripts/test-e2e.sh)
 // already started — no webServer block, no baseURL; specs build URLs from

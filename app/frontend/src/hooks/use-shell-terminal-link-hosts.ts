@@ -6,7 +6,7 @@ const EMPTY_HOSTS: TerminalLinkHost[] = [];
 
 /**
  * Shared reader for registered Desktop Shell hosts used to classify remote
- * canonical HexoKit tab URLs in `TerminalClient`, `AppShell`, and
+ * canonical Grid tab URLs in `TerminalClient`, `AppShell`, and
  * `AppLayoutContent`. Deduplicates concurrent IPC reads while mounted across
  * board panes or split tiles; resolves to an empty array in browser viewers.
  */

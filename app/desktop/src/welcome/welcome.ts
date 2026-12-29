@@ -178,9 +178,9 @@ type LocalDaemonStatus =
       sessions: number | null;
     };
 
-/** Narrow `window.runkitShell.__welcome` to the bridge shape. */
+/** Narrow `window.gridShell.__welcome` to the bridge shape. */
 function getWelcomeBridge(): WelcomeBridge | null {
-  const shell: unknown = Reflect.get(window, "runkitShell");
+  const shell: unknown = Reflect.get(window, "gridShell");
   if (typeof shell !== "object" || shell === null || !("__welcome" in shell)) return null;
   const candidate = shell.__welcome;
   if (typeof candidate !== "object" || candidate === null) return null;
@@ -209,9 +209,9 @@ function getWelcomeBridge(): WelcomeBridge | null {
   };
 }
 
-/** Narrow `window.runkitShell.__daemon` to the daemon-bridge shape. */
+/** Narrow `window.gridShell.__daemon` to the daemon-bridge shape. */
 function getDaemonBridge(): DaemonBridge | null {
-  const shell: unknown = Reflect.get(window, "runkitShell");
+  const shell: unknown = Reflect.get(window, "gridShell");
   if (typeof shell !== "object" || shell === null || !("__daemon" in shell)) return null;
   const candidate = shell.__daemon;
   if (typeof candidate !== "object" || candidate === null) return null;
@@ -228,11 +228,11 @@ function getDaemonBridge(): DaemonBridge | null {
   };
 }
 
-/** Narrow `window.runkitShell.servers` to the list/switch shape the hosts
+/** Narrow `window.gridShell.servers` to the list/switch shape the hosts
  *  rung consumes (the SPA's switcher group — an older preload without it
  *  narrows to null and the section stays hidden). */
 function getServersBridge(): ServersBridge | null {
-  const shell: unknown = Reflect.get(window, "runkitShell");
+  const shell: unknown = Reflect.get(window, "gridShell");
   if (typeof shell !== "object" || shell === null || !("servers" in shell)) return null;
   const candidate = shell.servers;
   if (typeof candidate !== "object" || candidate === null) return null;
@@ -262,7 +262,7 @@ function getServersBridge(): ServersBridge | null {
 }
 
 function getRecoverBridge(): RecoverBridge | null {
-  const shell: unknown = Reflect.get(window, "runkitShell");
+  const shell: unknown = Reflect.get(window, "gridShell");
   if (typeof shell !== "object" || shell === null || !("__recover" in shell)) return null;
   const candidate = shell.__recover;
   if (typeof candidate !== "object" || candidate === null) return null;
@@ -286,9 +286,9 @@ function getRecoverBridge(): RecoverBridge | null {
   };
 }
 
-/** Narrow `window.runkitShell.platform` (drives the local-section heading). */
+/** Narrow `window.gridShell.platform` (drives the local-section heading). */
 function getShellPlatform(): string | null {
-  const shell: unknown = Reflect.get(window, "runkitShell");
+  const shell: unknown = Reflect.get(window, "gridShell");
   if (typeof shell !== "object" || shell === null || !("platform" in shell)) return null;
   return typeof shell.platform === "string" ? shell.platform : null;
 }
@@ -299,12 +299,12 @@ interface ShellBrand {
   defaultPort: number;
 }
 
-/** Narrow optional channel identity fields on `window.runkitShell` (with stable defaults). */
+/** Narrow optional channel identity fields on `window.gridShell` (with stable defaults). */
 function getShellBrand(): ShellBrand {
-  const shell: unknown = Reflect.get(window, "runkitShell");
-  let productName = "HexoKit";
-  let cliName = "xk";
-  let defaultPort = 6123;
+  const shell: unknown = Reflect.get(window, "gridShell");
+  let productName = "Grid";
+  let cliName = "grid";
+  let defaultPort = 6133;
   if (typeof shell === "object" && shell !== null) {
     if ("productName" in shell && typeof shell.productName === "string" && shell.productName.trim() !== "") {
       productName = shell.productName;

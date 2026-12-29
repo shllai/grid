@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/apphome"
-	"hexokit/internal/boundedfile"
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/gigsettings"
+	"grid/internal/apphome"
+	"grid/internal/boundedfile"
+	"grid/internal/fsatomic"
+	"grid/internal/gigsettings"
 )
 
 // cacheVersion is the seed cache's own format version. It is bumped when the

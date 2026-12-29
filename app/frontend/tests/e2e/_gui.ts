@@ -7,7 +7,7 @@ import { harnessOrigin } from "./_harness";
 // gated half, gui-perf): capability probes, the rig-origin fetchers over
 // /api/settings and /api/gui/host, geometry settling, and the settings-file
 // snapshot/restore that keeps a developer's real config.yaml intact under the
-// interactive `just pw` lane (RK_CONFIG_DIR unset ⇒ SETTINGS_PATH is theirs).
+// interactive `just pw` lane (GRID_CONFIG_DIR unset ⇒ SETTINGS_PATH is theirs).
 
 /** True when the named binary resolves on PATH (`which`). */
 export function onPath(bin: string): boolean {

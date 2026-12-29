@@ -1,14 +1,14 @@
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
 
-// Ladder: a non-empty absolute rk.bridge.rkPath setting, then $RK_BIN, then rk on PATH.
+// Ladder: a non-empty absolute grid.bridge.gridPath setting, then $GRID_BIN, then rk on PATH.
 export function resolveRkPath(settingValue: unknown, env: NodeJS.ProcessEnv): string {
   if (typeof settingValue === 'string' && settingValue.length > 0 && path.isAbsolute(settingValue)) {
     return settingValue;
   }
-  const envPath = env.RK_BIN;
+  const envPath = env.GRID_BIN;
   if (typeof envPath === 'string' && envPath.length > 0) return envPath;
-  return 'rk';
+  return 'grid';
 }
 
 export interface RunRkResult {
@@ -19,7 +19,7 @@ export interface RunRkResult {
 }
 
 // argv arrays only — never a shell string. A non-zero exit is a result, not a throw;
-// a spawn ENOENT resolves as a distinguishable result so callers can point at rk.bridge.rkPath.
+// a spawn ENOENT resolves as a distinguishable result so callers can point at grid.bridge.gridPath.
 export function runRk(
   rkPath: string,
   argv: string[],

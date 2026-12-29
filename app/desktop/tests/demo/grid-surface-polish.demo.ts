@@ -1,5 +1,5 @@
 /**
- * Demo: Electron Desktop Shell native `WebContentsView` (`runkitShell.web`)
+ * Demo: Electron Desktop Shell native `WebContentsView` (`gridShell.web`)
  * mounted inside Grid `/workspace`'s `GridWebviewSurface`, recorded via ffmpeg
  * x11grab on the private Xvfb display (`just demo grid-surface-polish`).
  *

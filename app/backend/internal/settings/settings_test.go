@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/portpolicy"
+	"grid/internal/portpolicy"
 )
 
 func TestDefault(t *testing.T) {
@@ -128,7 +128,7 @@ func TestSaveAndLoad(t *testing.T) {
 	}
 
 	// Verify file was created at the fixed config root
-	p := filepath.Join(tmp, ".config", "hexokit", "config.yaml")
+	p := filepath.Join(tmp, ".config", "grid", "config.yaml")
 	data, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
@@ -152,10 +152,10 @@ func TestSaveCreatesDir(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	// .config/hexokit/ does not exist yet
-	configDir := filepath.Join(tmp, ".config", "hexokit")
+	// .config/grid/ does not exist yet
+	configDir := filepath.Join(tmp, ".config", "grid")
 	if _, err := os.Stat(configDir); !os.IsNotExist(err) {
-		t.Fatal("expected .config/hexokit/ to not exist initially")
+		t.Fatal("expected .config/grid/ to not exist initially")
 	}
 
 	if err := Save(Settings{InstanceName: "nord", CronTicker: true}); err != nil {
@@ -164,10 +164,10 @@ func TestSaveCreatesDir(t *testing.T) {
 
 	info, err := os.Stat(configDir)
 	if err != nil {
-		t.Fatalf("Stat .config/hexokit: %v", err)
+		t.Fatalf("Stat .config/grid: %v", err)
 	}
 	if !info.IsDir() {
-		t.Error(".config/hexokit should be a directory")
+		t.Error(".config/grid should be a directory")
 	}
 }
 
@@ -571,7 +571,7 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 		if err := SetServerFlair("default", nil); err != nil {
 			t.Fatalf("SetServerFlair clear: %v", err)
 		}
-		data, err := os.ReadFile(filepath.Join(tmp, ".config", "hexokit", "config.yaml"))
+		data, err := os.ReadFile(filepath.Join(tmp, ".config", "grid", "config.yaml"))
 		if err != nil {
 			t.Fatalf("ReadFile: %v", err)
 		}
@@ -936,7 +936,7 @@ func TestConfigRootIsFixedAndEnvImmune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dir: %v", err)
 	}
-	if want := filepath.Join(tmp, ".config", "hexokit"); dir != want {
+	if want := filepath.Join(tmp, ".config", "grid"); dir != want {
 		t.Errorf("Dir() = %q, want %q (XDG_CONFIG_HOME must not move the root)", dir, want)
 	}
 
@@ -944,13 +944,13 @@ func TestConfigRootIsFixedAndEnvImmune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("configPath: %v", err)
 	}
-	want := filepath.Join(tmp, ".config", "hexokit", "config.yaml")
+	want := filepath.Join(tmp, ".config", "grid", "config.yaml")
 	if p != want {
 		t.Errorf("configPath() = %q, want %q", p, want)
 	}
 }
 
-// TestConfigDirEnvOverride proves the RK_CONFIG_DIR test-isolation carve-out:
+// TestConfigDirEnvOverride proves the GRID_CONFIG_DIR test-isolation carve-out:
 // whitespace-only is unset (production-identical fixed root), a set value is
 // the config root verbatim and configPath follows it.
 func TestConfigDirEnvOverride(t *testing.T) {
@@ -963,7 +963,7 @@ func TestConfigDirEnvOverride(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Dir: %v", err)
 		}
-		if want := filepath.Join(tmp, ".config", "hexokit"); dir != want {
+		if want := filepath.Join(tmp, ".config", "grid"); dir != want {
 			t.Errorf("Dir() = %q, want %q (whitespace-only override must behave as unset)", dir, want)
 		}
 	})
@@ -1036,7 +1036,7 @@ func TestConfigDirEnvOverrideSaveCreatesDir(t *testing.T) {
 	if got := Load().InstanceName; got != "override-box" {
 		t.Errorf("Load().InstanceName = %q, want %q (load must read the override root)", got, "override-box")
 	}
-	if _, err := os.Stat(filepath.Join(tmp, ".config", "hexokit")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(tmp, ".config", "grid")); !os.IsNotExist(err) {
 		t.Errorf("fixed $HOME root was touched despite the override (stat err = %v)", err)
 	}
 }
@@ -1057,97 +1057,10 @@ func TestRoundTripByteIdentical(t *testing.T) {
 	}
 }
 
-// --- migration 1: ~/.rk/settings.yaml → ~/.config/hexokit/config.yaml (R3, R4) ---
+// --- migration 1: ~/.rk/settings.yaml → ~/.config/grid/config.yaml (R3, R4) ---
 
-func TestLoadFallsBackToLegacyPath(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv(ConfigDirEnv, "")
 
-	legacyDir := filepath.Join(tmp, ".rk")
-	if err := os.MkdirAll(legacyDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "settings.yaml"), []byte("instance_name: \"dracula\"\nssh_host: \"devbox\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
 
-	s := Load()
-	if s.InstanceName != "dracula" {
-		t.Errorf("Load (legacy fallback).InstanceName = %q, want %q", s.InstanceName, "dracula")
-	}
-	if s.SSHHost != "devbox" {
-		t.Errorf("Load (legacy fallback).SSHHost = %q, want %q", s.SSHHost, "devbox")
-	}
-}
-
-func TestSaveMigratesAndRenamesLegacyFile(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv(ConfigDirEnv, "")
-
-	legacy := filepath.Join(tmp, ".rk", "settings.yaml")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	legacyContent := "instance_name: \"old-box\"\nssh_host: \"devbox\"\n"
-	if err := os.WriteFile(legacy, []byte(legacyContent), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	// Load picks up legacy values via fallback; saving the merged state must
-	// land at the new path and breadcrumb-rename the old file.
-	s := Load()
-	s.InstanceName = "nord"
-	if err := Save(s); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	data, err := os.ReadFile(filepath.Join(tmp, ".config", "hexokit", "config.yaml"))
-	if err != nil {
-		t.Fatalf("ReadFile new path: %v", err)
-	}
-	want := "ssh_host: \"devbox\"\ninstance_name: \"nord\"\n"
-	if got := string(data); got != want {
-		t.Errorf("new file content = %q, want %q (merged state)", got, want)
-	}
-
-	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
-		t.Error("legacy settings.yaml should be gone after migration")
-	}
-	breadcrumb, err := os.ReadFile(legacy + ".migrated")
-	if err != nil {
-		t.Fatalf("ReadFile breadcrumb: %v", err)
-	}
-	if string(breadcrumb) != legacyContent {
-		t.Errorf("breadcrumb content = %q, want original %q", breadcrumb, legacyContent)
-	}
-}
-
-func TestLoadNewPathWinsWhenBothExist(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv(ConfigDirEnv, "")
-
-	legacyDir := filepath.Join(tmp, ".rk")
-	if err := os.MkdirAll(legacyDir, 0755); err != nil {
-		t.Fatalf("MkdirAll legacy: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "settings.yaml"), []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile legacy: %v", err)
-	}
-	newPath := filepath.Join(tmp, ".config", "hexokit", "config.yaml")
-	if err := os.MkdirAll(filepath.Dir(newPath), 0755); err != nil {
-		t.Fatalf("MkdirAll new: %v", err)
-	}
-	if err := os.WriteFile(newPath, []byte("instance_name: \"nord\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile new: %v", err)
-	}
-
-	if s := Load(); s.InstanceName != "nord" {
-		t.Errorf("Load (both exist).InstanceName = %q, want %q (new path wins)", s.InstanceName, "nord")
-	}
-}
 
 func TestLoadBothAbsentReturnsDefaults(t *testing.T) {
 	tmp := t.TempDir()
@@ -1168,7 +1081,7 @@ func TestSaveWithoutLegacyFileSucceeds(t *testing.T) {
 	if err := Save(Default()); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(tmp, ".config", "hexokit", "config.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(tmp, ".config", "grid", "config.yaml")); err != nil {
 		t.Fatalf("new path not written: %v", err)
 	}
 }
@@ -1212,26 +1125,6 @@ func TestStampChangesOnSave(t *testing.T) {
 	}
 }
 
-func TestStampLegacyFallback(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	// Absent primary + present legacy → the stamp mirrors Load's fallback.
-	legacy := filepath.Join(tmp, ".rk", "settings.yaml")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(legacy, []byte("theme: dracula\n"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	stamp := Stamp()
-	if stamp == "" {
-		t.Fatal("Stamp with only a legacy file must be non-empty")
-	}
-	if !strings.Contains(stamp, legacy) {
-		t.Errorf("Stamp = %q, want a fingerprint of the legacy path %q", stamp, legacy)
-	}
-}
 
 func TestStampConfigDirOverrideSkipsLegacy(t *testing.T) {
 	tmp := t.TempDir()
@@ -1251,38 +1144,6 @@ func TestStampConfigDirOverrideSkipsLegacy(t *testing.T) {
 	}
 }
 
-func TestStampUnreadablePrimaryFallsBackLikeLoad(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	// A directory where config.yaml should be: os.Stat succeeds but ReadFile
-	// cannot — Load falls back to the legacy file, and Stamp must follow it
-	// to the same source instead of fingerprinting the unreadable primary.
-	primary, err := configPath()
-	if err != nil {
-		t.Fatalf("configPath: %v", err)
-	}
-	if err := os.MkdirAll(primary, 0755); err != nil {
-		t.Fatalf("MkdirAll(primary as dir): %v", err)
-	}
-	legacy := filepath.Join(tmp, ".rk", "settings.yaml")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(legacy, []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	if got := Load().InstanceName; got != "dracula" {
-		t.Fatalf("Load with a directory-shaped primary = instance_name %q, want the legacy file's dracula", got)
-	}
-	stamp := Stamp()
-	if !strings.Contains(stamp, legacy) {
-		t.Errorf("Stamp = %q, want a fingerprint of the legacy path %q (the source Load read)", stamp, legacy)
-	}
-	if strings.Contains(stamp, primary+":") {
-		t.Errorf("Stamp = %q fingerprints the unreadable primary %q", stamp, primary)
-	}
-}
 
 // TestPortParse pins the port key's tolerant read: valid ports (bare or
 // quoted) set Port; anything else — out of range, non-numeric, empty — leaves
@@ -1418,79 +1279,7 @@ func TestPortApplyValue(t *testing.T) {
 
 // --- config-home dual-read (R2) ---
 
-// TestLegacyConfigDirDualRead proves the pre-migration window: when only the
-// legacy ~/.config/run-kit dir exists, Dir resolves to it, Load reads it, and
-// Save writes back to it — no hexokit dir is created.
-func TestLegacyConfigDirDualRead(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv(ConfigDirEnv, "")
 
-	legacyDir := filepath.Join(tmp, ".config", "run-kit")
-	if err := os.MkdirAll(legacyDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	legacyFile := filepath.Join(legacyDir, "config.yaml")
-	if err := os.WriteFile(legacyFile, []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	dir, err := Dir()
-	if err != nil {
-		t.Fatalf("Dir: %v", err)
-	}
-	if dir != legacyDir {
-		t.Errorf("Dir() = %q, want the legacy dir %q", dir, legacyDir)
-	}
-	if got := Load().InstanceName; got != "dracula" {
-		t.Errorf("Load().InstanceName = %q, want %q (read from the legacy file)", got, "dracula")
-	}
-
-	s := Load()
-	s.InstanceName = "nord"
-	if err := Save(s); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	data, err := os.ReadFile(legacyFile)
-	if err != nil {
-		t.Fatalf("ReadFile legacy: %v", err)
-	}
-	if !strings.Contains(string(data), "instance_name: \"nord\"\n") {
-		t.Errorf("legacy file after Save = %q, want the write to land there", data)
-	}
-	if _, err := os.Stat(filepath.Join(tmp, ".config", "hexokit")); !os.IsNotExist(err) {
-		t.Errorf("the hexokit dir was created while the legacy home was active (stat err = %v)", err)
-	}
-}
-
-// TestNewConfigDirWinsOverLegacy: once both homes exist (migrated), the new
-// dir is authoritative.
-func TestNewConfigDirWinsOverLegacy(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv(ConfigDirEnv, "")
-
-	legacyDir := filepath.Join(tmp, ".config", "run-kit")
-	newDir := filepath.Join(tmp, ".config", "hexokit")
-	for _, d := range []string{legacyDir, newDir} {
-		if err := os.MkdirAll(d, 0755); err != nil {
-			t.Fatalf("MkdirAll %s: %v", d, err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "config.yaml"), []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile legacy: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(newDir, "config.yaml"), []byte("instance_name: \"nord\"\n"), 0644); err != nil {
-		t.Fatalf("WriteFile new: %v", err)
-	}
-
-	if dir, err := Dir(); err != nil || dir != newDir {
-		t.Errorf("Dir() = %q, %v — want the new dir %q", dir, err, newDir)
-	}
-	if got := Load().InstanceName; got != "nord" {
-		t.Errorf("Load().InstanceName = %q, want %q (the new home wins)", got, "nord")
-	}
-}
 
 // --- port pin comment round-trip (R7) ---
 
@@ -1929,4 +1718,32 @@ func TestLinearOAuthClientID(t *testing.T) {
 			t.Errorf("parse kept invalid client_id: %q", got)
 		}
 	})
+}
+
+func TestSettingsIgnoresForeignHexokitAndLegacyHomes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, dir := range []string{
+		filepath.Join(home, ".rk"),
+		filepath.Join(home, ".config", "run-kit"),
+		filepath.Join(home, ".config", "hexokit"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		name := "config.yaml"
+		if filepath.Base(dir) == ".rk" {
+			name = "settings.yaml"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("instance_name: foreign\nport: 4100\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := Load()
+	if got.InstanceName != "" || got.Port != 0 {
+		t.Errorf("Load() leaked foreign settings: %+v", got)
+	}
+	if Stamp() != "" {
+		t.Errorf("Stamp() = %q, want empty when grid config.yaml is absent", Stamp())
+	}
 }

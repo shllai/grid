@@ -75,7 +75,7 @@ function renderPlansSection({
   configured = true,
   activePlanId = null,
   servers = [
-    { name: "rk-daemon", sessionCount: 1 },
+    { name: "grid-daemon", sessionCount: 1 },
     { name: "hexokit", sessionCount: 2 },
     { name: "sandbox", sessionCount: 1 },
   ],

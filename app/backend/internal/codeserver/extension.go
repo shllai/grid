@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/codebridge"
+	"grid/internal/codebridge"
 )
 
 // bridgeInstallTimeout bounds the code-server --install-extension subprocess:
@@ -41,7 +41,7 @@ func ExtensionsDir(home string) string {
 // Absence is a state, not an error: ("", nil). When a partial upgrade left
 // several version dirs behind, the numerically greatest version wins.
 func InstalledBridgeVersion(extensionsDir string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(extensionsDir, "run-kit.rk-code-bridge-*", "package.json"))
+	matches, err := filepath.Glob(filepath.Join(extensionsDir, "shll.grid-code-bridge-*", "package.json"))
 	if err != nil {
 		return "", err
 	}
@@ -91,15 +91,15 @@ func InstallBridgeExtension(ctx context.Context, home string, vsix []byte, versi
 
 	binary := ManagedBinary(home)
 	if binary == "" {
-		return false, fmt.Errorf("managed code-server binary not resolvable — install it with `xk code-server install`")
+		return false, fmt.Errorf("managed code-server binary not resolvable — install it with `grid code-server install`")
 	}
 
-	tmp, err := os.MkdirTemp("", "rk-code-bridge-")
+	tmp, err := os.MkdirTemp("", "grid-code-bridge-")
 	if err != nil {
 		return false, fmt.Errorf("creating the VSIX staging dir: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	vsixPath := filepath.Join(tmp, "rk-code-bridge-"+version+".vsix")
+	vsixPath := filepath.Join(tmp, "grid-code-bridge-"+version+".vsix")
 	if err := os.WriteFile(vsixPath, vsix, 0o600); err != nil {
 		return false, fmt.Errorf("staging the VSIX: %w", err)
 	}

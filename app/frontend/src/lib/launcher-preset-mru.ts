@@ -1,6 +1,6 @@
 import type { FabAgentPreset } from "@/api/client";
 
-export const LAUNCHER_PRESET_MRU_KEY = "hexokit-launcher-preset-mru";
+export const LAUNCHER_PRESET_MRU_KEY = "grid-launcher-preset-mru";
 export const LAUNCHER_PRESET_MRU_MAX = 3;
 
 function defaultStorage(): Storage | undefined {

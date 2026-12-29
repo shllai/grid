@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"hexokit/internal/tmuxctl"
+	"grid/internal/tmuxctl"
 )
 
 // newTestHubSink builds a hubSink bound to a fresh tracker with stubbed,

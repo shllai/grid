@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 // Go backend target for the dev proxy: the daemon default + 1 (the single
 // source of truth is app/backend/internal/portpolicy/ports.env).
-const backendPort = parseInt(process.env.RK_PORT ?? "6123") + 1;
+const backendPort = parseInt(process.env.GRID_PORT ?? "6133") + 1;
 const backendTarget = `http://127.0.0.1:${backendPort}`;
 const backendWsTarget = `ws://127.0.0.1:${backendPort}`;
 
@@ -41,7 +41,7 @@ export default defineConfig({
     },
   },
   server: {
-    host: process.env.RK_HOST ?? "127.0.0.1",
+    host: process.env.GRID_HOST ?? "127.0.0.1",
     allowedHosts: true,
     proxy: {
       "/api": {

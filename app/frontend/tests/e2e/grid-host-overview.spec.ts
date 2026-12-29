@@ -17,7 +17,7 @@ import { killServer } from "./_tmux";
  * - `beforeEach` and `afterEach` clear all Grid workspaces via
  *   `GET /api/grid/host` and `POST /api/grid/workspaces/{id}/delete`
  *   (`force: true`) so every test starts cleanly with zero orphaned
- *   `hexomuxd` daemons.
+ *   `gmuxd` daemons.
  * - Tmux import tests create and clean up a family-anchored isolated tmux
  *   server (`${TMUX_FAMILY}-imp-...`) via `tmux -L` without touching user
  *   sockets.
@@ -141,7 +141,7 @@ test.describe("Pure Grid Host Overview (/)", () => {
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify([{ name: "rk-daemon", sessionCount: 1 }]),
+        body: JSON.stringify([{ name: "grid-daemon", sessionCount: 1 }]),
       }),
     );
 

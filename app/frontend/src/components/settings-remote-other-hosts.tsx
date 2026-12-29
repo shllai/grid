@@ -424,7 +424,7 @@ function LinkHostPanel({
       {linkTargetCanonicalUrl !== "" ? (
         <div className="space-y-2.5">
           <p className="text-[11px] text-text-secondary">
-            Installs HexoKit if needed, enables Built-in Tailscale, and links the new machine back to this host.
+            Installs Grid if needed, enables Built-in Tailscale, and links the new machine back to this host.
           </p>
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Machine setup variant">
             <button
@@ -959,8 +959,8 @@ export function SettingsRemoteOtherHosts({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[10px] text-text-secondary">
             {surface === "shell"
-              ? "HexoKit hosts registered in this app"
-              : "This host and peer HexoKit hosts registered here"}
+              ? "Grid hosts registered in this app"
+              : "This host and peer Grid hosts registered here"}
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
             {showReachability && hasCheckTargets && (

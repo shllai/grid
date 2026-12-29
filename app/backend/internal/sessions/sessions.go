@@ -13,15 +13,15 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/config"
-	"hexokit/internal/cron"
-	"hexokit/internal/fabstatus"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/proctree"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/config"
+	"grid/internal/cron"
+	"grid/internal/fabstatus"
+	"grid/internal/gigfacts"
+	"grid/internal/gitinfo"
+	"grid/internal/proctree"
+	"grid/internal/prstatus"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // Viewer is one size-arbitrating client attached to a session — the

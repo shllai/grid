@@ -177,7 +177,7 @@ export function formatFileLinkChip(fileRef?: TerminalLinkFileRef): string {
 
 /**
  * Classify a terminal link URI (or file link) into a file link, a canonical
- * HexoKit tab URL (matching `selfOrigins` or a registered `remoteHosts` entry),
+ * Grid tab URL (matching `selfOrigins` or a registered `remoteHosts` entry),
  * a loopback proxy URL (`localhost:PORT`, `127.0.0.1:PORT`, `0.0.0.0:PORT`,
  * `[::1]:PORT`), or an ordinary external URL.
  */
@@ -298,7 +298,7 @@ export function classifyTerminalLink(
 
 /**
  * Option A (Adaptive) hover-card rule: show the destination URI header row for
- * OSC 8 masked links, wrapped multi-line URLs, canonical HexoKit tab URLs, and
+ * OSC 8 masked links, wrapped multi-line URLs, canonical Grid tab URLs, and
  * internal SPA app routes; omit it for single-line bare external URLs already
  * legible directly underneath.
  */

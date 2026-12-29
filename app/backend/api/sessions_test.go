@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // mockSessionFetcher returns canned session data.
@@ -1769,7 +1769,7 @@ func TestHandleSessionCreate_DaemonRefusedWith403(t *testing.T) {
 	ops := &mockTmuxOps{}
 	router := newTestRouter(&mockSessionFetcher{}, ops)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/sessions?server=rk-daemon", strings.NewReader(`{"name":"dev"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions?server=grid-daemon", strings.NewReader(`{"name":"dev"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

@@ -15,7 +15,7 @@ import { openPalette } from "../e2e/_ready";
 
 const DAEMON_SESSIONS = JSON.stringify([
   {
-    name: "rk-jobs",
+    name: "grid-jobs",
     windows: [
       {
         windowId: "@7",
@@ -73,13 +73,13 @@ test.describe("rk-daemon-no-create demo", () => {
         contentType: "application/json",
         body: JSON.stringify([
           { name: "work", sessionCount: 1, protected: true },
-          { name: "rk-daemon", sessionCount: 1, protected: true },
+          { name: "grid-daemon", sessionCount: 1, protected: true },
         ]),
       }),
     );
     await mockStateSocket(page, {
       sessionsByServer: {
-        "rk-daemon": DAEMON_SESSIONS,
+        "grid-daemon": DAEMON_SESSIONS,
         work: WORK_SESSIONS,
       },
     });

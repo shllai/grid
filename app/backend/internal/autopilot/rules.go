@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // ActionKind is one typed action of the fixed Q1-Q5 vocabulary.

@@ -15,10 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/sessions"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 // stubOperatorStartRun swaps the exec + self-path seams for the duration of a
@@ -74,7 +73,7 @@ func decodeOperatorStartBody(t *testing.T, rec *httptest.ResponseRecorder) map[s
 func TestOperatorStart_CreatedReturns202WakesHub(t *testing.T) {
 	server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 	gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-		return operatorStartReceipt{Window: "@7", Server: "rk-daemon", Created: true}, "", nil
+		return operatorStartReceipt{Window: "@7", Server: "grid-daemon", Created: true}, "", nil
 	})
 
 	before := tracker.count.Load()
@@ -84,7 +83,7 @@ func TestOperatorStart_CreatedReturns202WakesHub(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 	}
-	if body := decodeOperatorStartBody(t, rec); body["windowId"] != "@7" || body["server"] != "rk-daemon" {
+	if body := decodeOperatorStartBody(t, rec); body["windowId"] != "@7" || body["server"] != "grid-daemon" {
 		t.Errorf("body = %v, want {windowId:@7, server:rk-daemon}", body)
 	}
 	if want := []string{"/fake/rk", "operator", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
@@ -104,7 +103,7 @@ func TestOperatorStart_EmptyBodyKeepsBareArgv(t *testing.T) {
 	fetcher := &mockSessionFetcher{result: []sessions.ProjectSession{{Name: "s1"}}}
 	router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
 	gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-		return operatorStartReceipt{Window: "@7", Server: "rk-daemon", Created: true}, "", nil
+		return operatorStartReceipt{Window: "@7", Server: "grid-daemon", Created: true}, "", nil
 	})
 
 	rec, req := operatorStartRequestBody("default", "")
@@ -183,7 +182,7 @@ func TestOperatorStart_ViewedWindowNonRepoUsesCwdVerbatim(t *testing.T) {
 	router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
 	stubOperatorStartMainRoot(t, map[string]string{})
 	gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-		return operatorStartReceipt{Window: "@9", Server: "rk-daemon", Created: true}, "", nil
+		return operatorStartReceipt{Window: "@9", Server: "grid-daemon", Created: true}, "", nil
 	})
 
 	rec, req := operatorStartRequestBody("default", `{"window":"@1"}`)
@@ -217,7 +216,7 @@ func TestOperatorStart_UnresolvableWindowKeepsBareArgv(t *testing.T) {
 			router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
 			stubOperatorStartMainRoot(t, map[string]string{})
 			gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-				return operatorStartReceipt{Window: "@9", Server: "rk-daemon", Created: true}, "", nil
+				return operatorStartReceipt{Window: "@9", Server: "grid-daemon", Created: true}, "", nil
 			})
 
 			rec, req := operatorStartRequestBody("default", tc.body)
@@ -251,8 +250,8 @@ func TestOperatorStart_OperatorExistsPreCheck(t *testing.T) {
 		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
 	body := decodeOperatorStartBody(t, rec)
-	if body["code"] != "operator_exists" || body["windowId"] != "@3" || body["server"] != "rk-daemon" {
-		t.Errorf("body = %v, want code=operator_exists, windowId=@3, server=rk-daemon", body)
+	if body["code"] != "operator_exists" || body["windowId"] != "@3" || body["server"] != "grid-daemon" {
+		t.Errorf("body = %v, want code=operator_exists, windowId=@3, server=grid-daemon", body)
 	}
 }
 
@@ -781,9 +780,7 @@ func (f *recordingSessionFetcher) FetchSessions(_ context.Context, server string
 	return f.result, nil
 }
 
-func TestOperatorStart_GridChannelUsesGridDaemonSocket(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
+func TestOperatorStart_UsesGridDaemonSocket(t *testing.T) {
 	fetcher := &recordingSessionFetcher{result: []sessions.ProjectSession{{
 		Name:    "s1",
 		Windows: []tmux.WindowInfo{{WindowID: "@3", Name: "operator", Role: "operator"}},
@@ -796,19 +793,19 @@ func TestOperatorStart_GridChannelUsesGridDaemonSocket(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	if len(fetcher.servers) != 1 || fetcher.servers[0] != "rk-grid-daemon" {
-		t.Errorf("FetchSessions servers = %v, want [rk-grid-daemon]", fetcher.servers)
+	if len(fetcher.servers) != 1 || fetcher.servers[0] != "grid-daemon" {
+		t.Errorf("FetchSessions servers = %v, want [grid-daemon]", fetcher.servers)
 	}
 	body := decodeOperatorStartBody(t, rec)
-	if body["server"] != "rk-grid-daemon" {
-		t.Errorf("body[server] = %v, want rk-grid-daemon", body["server"])
+	if body["server"] != "grid-daemon" {
+		t.Errorf("body[server] = %v, want grid-daemon", body["server"])
 	}
 
-	// Server protect endpoint also guards rk-grid-daemon by derivation on channel=grid.
-	protReq := httptest.NewRequest(http.MethodPost, "/api/servers/protect", strings.NewReader(`{"name":"rk-grid-daemon","protected":true}`))
+	// Server protect endpoint also guards grid-daemon.
+	protReq := httptest.NewRequest(http.MethodPost, "/api/servers/protect", strings.NewReader(`{"name":"grid-daemon","protected":true}`))
 	protRec := httptest.NewRecorder()
 	router.ServeHTTP(protRec, protReq)
-	if protRec.Code != http.StatusBadRequest || !strings.Contains(protRec.Body.String(), "rk-grid-daemon") {
-		t.Errorf("protect rk-grid-daemon = %d %s, want 400 naming rk-grid-daemon", protRec.Code, protRec.Body.String())
+	if protRec.Code != http.StatusBadRequest || !strings.Contains(protRec.Body.String(), "grid-daemon") {
+		t.Errorf("protect grid-daemon = %d %s, want 400 naming grid-daemon", protRec.Code, protRec.Body.String())
 	}
 }

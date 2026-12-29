@@ -12,7 +12,7 @@ import { TMUX_SERVER, createSession, killSession, listWindows, setWindowOption }
 // whose fit scale is < 1 at any test viewport, and wide.md, a `graph LR`
 // mermaid fence chaining 14 nodes so the diagram outgrows the 52rem reading
 // column) into the OS temp dir, creates one detached session `e2e-present-viewer-<ts>` (80×24) with a
-// single window on the isolated rk-test-e2e socket (E2E_TMUX_SERVER, via
+// single window on the isolated grid-test-e2e socket (E2E_TMUX_SERVER, via
 // _tmux.ts), and declares the fixture root on that window via
 // `@rk_win_web_1_root` — the exact option the /present content-keyed arm
 // derives its serve roots from. The content-keyed URL's roothash segment is

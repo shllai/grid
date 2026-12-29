@@ -78,7 +78,7 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 	if err != nil {
 		return InstallResult{}, err
 	}
-	dmgFile, err := os.CreateTemp("", "hexokit-desktop-*.dmg")
+	dmgFile, err := os.CreateTemp("", "grid-desktop-*.dmg")
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("creating temp file: %w", err)
 	}
@@ -96,7 +96,7 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 		return InstallResult{}, fmt.Errorf("checksum mismatch for %s: downloaded sha256:%s, release digest sha256:%s — discarding download", rel.AssetName, sum, rel.Digest)
 	}
 
-	mount, err := os.MkdirTemp("", "hexokit-desktop-mnt-")
+	mount, err := os.MkdirTemp("", "grid-desktop-mnt-")
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("creating mountpoint: %w", err)
 	}
@@ -125,10 +125,7 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 		return InstallResult{}, err
 	}
 	expectedBundle := ins.appBundleName()
-	if base := filepath.Base(srcApp); base != expectedBundle && (!ins.useLegacyDesktopFallback() || base != legacyAppBundleName) {
-		if ins.useLegacyDesktopFallback() {
-			return InstallResult{}, fmt.Errorf("mounted DMG contains %q, expected %q (or pre-rename %q) — refusing to install an unexpected bundle", base, expectedBundle, legacyAppBundleName)
-		}
+	if base := filepath.Base(srcApp); base != expectedBundle {
 		return InstallResult{}, fmt.Errorf("mounted DMG contains %q, expected %q — refusing to install an unexpected bundle", base, expectedBundle)
 	}
 
@@ -185,21 +182,6 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 	if err := os.Rename(staged, dest); err != nil {
 		os.RemoveAll(staged)
 		return InstallResult{}, fmt.Errorf("moving staged bundle into place at %s: %w", dest, err)
-	}
-
-	// With the new bundle in place, drop the pre-rename install: it is the
-	// same rk-installed app under its old bundle name, and leaving it beside
-	// the new one yields two Dock entries. Removal is best-effort — a failure
-	// must not misreport the completed install.
-	if ins.useLegacyDesktopFallback() {
-		legacy := filepath.Join(root, legacyAppBundleName)
-		if _, err := os.Stat(legacy); err == nil {
-			if err := os.RemoveAll(legacy); err != nil {
-				fmt.Fprintf(ins.Progress, "warning: could not remove legacy %s: %v\n", legacy, err)
-			} else {
-				fmt.Fprintf(ins.Progress, "Removed legacy %s\n", legacy)
-			}
-		}
 	}
 
 	restarted := false

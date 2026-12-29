@@ -11,7 +11,7 @@ export function buildWebAddArgv(identity: TabIdentity, target: string): string[]
 }
 
 export function buildNotifyArgv(basename: string): string[] {
-  return ['notify', 'presenting ' + basename, '--title', 'HexoKit'];
+  return ['notify', 'presenting ' + basename, '--title', 'Grid'];
 }
 
 export function buildSendArgv(identity: TabIdentity, opts: { force: boolean }): string[] {

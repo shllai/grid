@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // Closed-set execution contract types live in internal/operator so Attempt owns

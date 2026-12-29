@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 export function budget(value = "360") {
   if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 360) {
-    throw new Error("RK_CHECK_SECONDS must be an integer from 1 to 360");
+    throw new Error("GRID_CHECK_SECONDS must be an integer from 1 to 360");
   }
   return Number(value) * 1000;
 }
@@ -75,7 +75,7 @@ export function runUnit([command, ...args], limit) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const limit = budget(process.env.RK_CHECK_SECONDS);
+  const limit = budget(process.env.GRID_CHECK_SECONDS);
   for (const command of units(process.argv.slice(2))) {
     process.exitCode = await runUnit(command, limit);
     if (process.exitCode) break;

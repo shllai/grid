@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/tmux"
 )
 
 // rig points every seam at a temp state home and returns it. Tests override

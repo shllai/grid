@@ -17,7 +17,7 @@ function accent(stripeHex: string | null): InstanceAccent {
 
 function bridgeWithAccent(): ReturnType<typeof vi.fn> {
   const set = vi.fn().mockResolvedValue({ ok: true });
-  window.runkitShell = { version: "1.2.3", platform: "darwin", accent: { set } };
+  window.gridShell = { version: "1.2.3", platform: "darwin", accent: { set } };
   return set;
 }
 
@@ -31,7 +31,7 @@ function renderReporter(value: InstanceAccent) {
 
 afterEach(() => {
   cleanup();
-  delete window.runkitShell;
+  delete window.gridShell;
 });
 
 describe("ShellAccentReporter", () => {

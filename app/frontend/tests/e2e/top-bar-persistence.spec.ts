@@ -9,7 +9,7 @@ import { mockStateSocket } from "./_state-socket-mock";
  *
  * Shared setup: `beforeEach` stubs `/api/grid/host`, `/api/grid/workspaces/*`,
  * `/api/servers`, `/ws/grid/terminals`, and `/ws/state` so navigation transitions
- * run deterministically without spawning hexomuxd.
+ * run deterministically without spawning gmuxd.
  */
 
 const WS_ID = "ws_01JH8888888888888888888888";
@@ -97,7 +97,7 @@ async function mockBackend(page: Page): Promise<void> {
   await mockStateSocket(page, { sessions: "[]" });
 }
 
-const brand = (page: Page) => page.getByLabel("HexoKit home");
+const brand = (page: Page) => page.getByLabel("Grid home");
 
 test.describe("TopBar persistence across pure Grid routes", () => {
   test.beforeEach(async ({ page }) => {
@@ -110,10 +110,10 @@ test.describe("TopBar persistence across pure Grid routes", () => {
    * route-derived heading updates cleanly.
    *
    * Steps:
-   * 1. Navigate to `/` and assert the `Host` heading and `HexoKit home` link are visible.
+   * 1. Navigate to `/` and assert the `Host` heading and `Grid home` link are visible.
    * 2. Click the `alpha` Grid workspace card and assert URL `/workspace/alpha/...`
-   *    and the `Webview` tab heading appear while `HexoKit home` stays visible.
-   * 3. Click `HexoKit home` and assert URL `/` and `Host` heading return.
+   *    and the `Webview` tab heading appear while `Grid home` stays visible.
+   * 3. Click `Grid home` and assert URL `/` and `Host` heading return.
    */
   test("the persistent bar stays present and updates across / → /workspace/$slug → /", async ({
     page,
@@ -141,7 +141,7 @@ test.describe("TopBar persistence across pure Grid routes", () => {
    *
    * Steps:
    * 1. Visit `/legacy-server`, `/legacy-server/0`, and `/board/work`.
-   * 2. Assert `Page not found`, `Host` heading, and `HexoKit home` link render on each.
+   * 2. Assert `Page not found`, `Host` heading, and `Grid home` link render on each.
    */
   test("legacy tmux and board URLs render NotFoundPage below persistent TopBar", async ({
     page,

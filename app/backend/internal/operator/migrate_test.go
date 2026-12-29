@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/cron"
+	"grid/internal/cron"
 )
 
 func TestWorkspaceFromSlug_Bijection(t *testing.T) {

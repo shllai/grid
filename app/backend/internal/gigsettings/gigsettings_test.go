@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/testutil"
+	"grid/internal/gigsettings"
+	"grid/internal/testutil"
 )
 
 const (

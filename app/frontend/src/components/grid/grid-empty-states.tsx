@@ -27,7 +27,7 @@ export function GridCorruptBanner({
         </div>
       )}
       <p className="text-[11px] text-text-muted">
-        HexoKit left the file on disk untouched so no workspace state is lost.
+        Grid left the file on disk untouched so no workspace state is lost.
       </p>
       {onRetry && (
         <Control variant="wide" type="button" onClick={onRetry} className="px-3 py-1">
@@ -85,7 +85,7 @@ export function GridEmptyHost({
           <h2 className="text-sm font-semibold text-text-primary">No Grid Workspaces Yet</h2>
           <p className="mt-1 text-text-secondary leading-relaxed">
             Create your first Grid workspace. Empty and webview-only workspaces start zero{" "}
-            <span className="text-text-primary">hexomuxd</span> processes until you add a terminal.
+            <span className="text-text-primary">gmuxd</span> processes until you add a terminal.
           </p>
         </div>
 
@@ -177,13 +177,13 @@ export function GridEmptyWorkspace({
                 : "border-border bg-bg-inset text-text-muted"
             }`}
           >
-            {muxRunning ? "hexomuxd: running" : "hexomuxd: stopped (lazy)"}
+            {muxRunning ? "gmuxd: running" : "gmuxd: stopped (lazy)"}
           </span>
         </div>
 
         <p className="text-text-secondary leading-relaxed">
           This workspace has zero tabs. Open a Webview, VS Code, or GUI tab without starting{" "}
-          <span className="text-text-primary">hexomuxd</span>, or launch a Terminal tab to
+          <span className="text-text-primary">gmuxd</span>, or launch a Terminal tab to
           lazy-start the workspace daemon.
         </p>
 

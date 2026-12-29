@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // PlanDone reports a durable queue group completion.

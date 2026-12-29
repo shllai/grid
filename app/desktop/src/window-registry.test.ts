@@ -18,7 +18,7 @@ import {
   windowTitle,
 } from "./window-registry";
 
-const PRODUCT = "HexoKit";
+const PRODUCT = "Grid";
 
 function twoHosts(): HostList {
   return {
@@ -124,7 +124,7 @@ test("quit-time accumulation keeps EVERY window's record in the final save", () 
 test("a sentinel window captures null and never persists", () => {
   let captured = new Map<number, WindowRecord>();
   captured = captureWindowRecord(captured, 1, record("host-a", "/a"));
-  captured = captureWindowRecord(captured, 2, null); // RK_DESKTOP_URL window
+  captured = captureWindowRecord(captured, 2, null); // GRID_DESKTOP_URL window
   const saved = windowSetForSave(captured, [1, 2], null);
   assert.deepEqual(
     saved.windows.map((r) => r.hostId),
@@ -238,10 +238,10 @@ test("hostRemovedFallback routes to welcome when no hosts remain", () => {
 test("windowListItems maps windows to checked-on-focus menu rows in order", () => {
   const items = windowListItems([
     { windowId: 1, title: "studio-mac — rk-dev", focused: false },
-    { windowId: 2, title: "HexoKit", focused: true },
+    { windowId: 2, title: "Grid", focused: true },
   ]);
   assert.deepEqual(items, [
     { windowId: 1, label: "studio-mac — rk-dev", focused: false },
-    { windowId: 2, label: "HexoKit", focused: true },
+    { windowId: 2, label: "Grid", focused: true },
   ]);
 });

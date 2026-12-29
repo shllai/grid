@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/versionprune"
+	"grid/internal/versionprune"
 )
 
 const (

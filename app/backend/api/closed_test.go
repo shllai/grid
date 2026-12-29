@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/riff"
-	"hexokit/internal/snapshot"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/riff"
+	"grid/internal/snapshot"
 )
 
 // Recently-closed surface coverage — GET /api/windows/closed and the
@@ -705,7 +705,7 @@ func TestClosedResumeOneSnapshotDecidesGateAndMode(t *testing.T) {
 func TestClosedReopenAndResume_DaemonRefusedWith403_DismissAllowed(t *testing.T) {
 	repo := gitRepoDir(t)
 	store := snapshot.NewStore(t.TempDir())
-	rec := pushClosed(t, store, resumeRecord("rk-daemon", repo))
+	rec := pushClosed(t, store, resumeRecord("grid-daemon", repo))
 	reopenCalled := false
 	prev := reopenWindowFn
 	reopenWindowFn = func(context.Context, string, snapshot.ClosedWindow) (string, error) {
@@ -719,7 +719,7 @@ func TestClosedReopenAndResume_DaemonRefusedWith403_DismissAllowed(t *testing.T)
 
 	t.Run("reopen refused 403", func(t *testing.T) {
 		r := httptest.NewRecorder()
-		router.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/windows/closed/"+rec.ID+"/reopen?server=rk-daemon", nil))
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/windows/closed/"+rec.ID+"/reopen?server=grid-daemon", nil))
 		if r.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403; body=%s", r.Code, r.Body.String())
 		}
@@ -730,7 +730,7 @@ func TestClosedReopenAndResume_DaemonRefusedWith403_DismissAllowed(t *testing.T)
 
 	t.Run("resume refused 403", func(t *testing.T) {
 		r := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/windows/closed/"+rec.ID+"/resume?server=rk-daemon", strings.NewReader(`{"replaceWindowId":"@41"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/windows/closed/"+rec.ID+"/resume?server=grid-daemon", strings.NewReader(`{"replaceWindowId":"@41"}`))
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(r, req)
 		if r.Code != http.StatusForbidden {
@@ -743,7 +743,7 @@ func TestClosedReopenAndResume_DaemonRefusedWith403_DismissAllowed(t *testing.T)
 
 	t.Run("dismiss remains allowed on rk-daemon", func(t *testing.T) {
 		r := httptest.NewRecorder()
-		router.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/windows/closed/"+rec.ID+"/dismiss?server=rk-daemon", nil))
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/windows/closed/"+rec.ID+"/dismiss?server=grid-daemon", nil))
 		if r.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", r.Code, r.Body.String())
 		}

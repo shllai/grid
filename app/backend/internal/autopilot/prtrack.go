@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/validate"
+	"grid/internal/operator"
+	"grid/internal/validate"
 )
 
 const (

@@ -1,11 +1,11 @@
-import { mouseTrackingFromModes } from "@/lib/hexomux/grid-state";
+import { mouseTrackingFromModes } from "@/lib/gmux/grid-state";
 import {
   KeyModifier,
   TerminalMode,
   type MouseButton,
   type MouseEventKind,
   type MouseTrackingMode,
-} from "@/lib/hexomux/types";
+} from "@/lib/gmux/types";
 
 export { mouseTrackingFromModes };
 

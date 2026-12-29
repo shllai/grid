@@ -9,9 +9,9 @@ import (
 	"regexp"
 	"strings"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
+	"grid/internal/operator"
+	"grid/internal/settings"
+	"grid/internal/tmux"
 )
 
 // Mode sources reported with the resolved merge mode.

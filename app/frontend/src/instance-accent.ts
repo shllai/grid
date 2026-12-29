@@ -19,7 +19,7 @@ import { resolveHostColor } from "@/lib/host-colors";
  *  is JSON `{"value": "<descriptor>", "hex": "#rrggbb"}` — `hex` is the final
  *  theme-color meta content so the index.html blocking script can tint the PWA
  *  titlebar before any fetch resolves. */
-export const INSTANCE_COLOR_STORAGE_KEY = "hexokit-instance-color";
+export const INSTANCE_COLOR_STORAGE_KEY = "grid-instance-color";
 
 /** Ratio of the accent blended into the chrome surface for the top-bar wash
  *  (intake latitude: ~6-7%; one trivially-tunable constant). */

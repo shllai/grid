@@ -14,19 +14,19 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/gui"
-	"hexokit/internal/hosts"
-	"hexokit/internal/metrics"
-	"hexokit/internal/ports"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/push"
-	"hexokit/internal/sessions"
-	"hexokit/internal/settings"
-	"hexokit/internal/tailnet"
-	"hexokit/internal/tmux"
-	"hexokit/internal/updatecheck"
-	"hexokit/internal/validate"
+	"grid/internal/daemon"
+	"grid/internal/gui"
+	"grid/internal/hosts"
+	"grid/internal/metrics"
+	"grid/internal/ports"
+	"grid/internal/prstatus"
+	"grid/internal/push"
+	"grid/internal/sessions"
+	"grid/internal/settings"
+	"grid/internal/tailnet"
+	"grid/internal/tmux"
+	"grid/internal/updatecheck"
+	"grid/internal/validate"
 )
 
 // SessionOrderFetcher reads the persisted session order for a tmux server.
@@ -284,7 +284,7 @@ type sseHub struct {
 	cachedUpdateAvailableJSON string
 	cachedAnnouncementsJSON   string
 	// codeServerPort is the RESOLVED code-server port (preset
-	// RK_CODE_SERVER_PORT, else the RK_PORT+2 convention; 0 = degenerate
+	// GRID_CODE_SERVER_PORT, else the GRID_PORT+2 convention; 0 = degenerate
 	// config = nothing is probed or broadcast). Set post-construction by
 	// initSSEHub from the Server's config seed (the hub's many test
 	// constructions keep the 4-arg newSSEHub shape). Probe-only since
@@ -1521,7 +1521,7 @@ func (h *sseHub) broadcastServerOrder(order []string) {
 // only `version` are unaffected. `boot` is a per-process id (regenerated on every
 // daemon start) that lets a tab detect a same-version restart and reload; `brew`
 // gates the palette's force-update / restart maintenance entries client-side.
-// `started` (process start, epoch seconds) + `port` (the bound RK_PORT) feed the
+// `started` (process start, epoch seconds) + `port` (the bound GRID_PORT) feed the
 // host page's daemon uptime/port readout — both are server-derived constants
 // known at boot.
 func (h *sseHub) setVersion(version, boot string, brew bool, started int64, port int) {

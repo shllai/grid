@@ -14,12 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/cron"
-	"hexokit/internal/daemon"
-	"hexokit/internal/operator"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/operator"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
 )
 
 type hostLoopRig struct {
@@ -743,18 +742,16 @@ func TestHostLoopPreRecordLaunchFailureLogsRunLost(t *testing.T) {
 	}
 }
 
-func TestHostLoop_GridChannelHostServerAndWorkspaceDiscovery(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
+func TestHostLoop_GridHostServerAndWorkspaceDiscovery(t *testing.T) {
 	r := newHostLoopRig(t)
 	deps := r.baseDeps()
 	deps.HostServer = ""
 	deps.ListServers = func(context.Context) ([]string, error) {
-		return []string{"rk-grid-daemon", "ws-alpha"}, nil
+		return []string{"grid-daemon", "ws-alpha"}, nil
 	}
 	hl := NewHostLoop(deps)
-	if hl.deps.HostServer != "rk-grid-daemon" {
-		t.Fatalf("HostServer = %q, want rk-grid-daemon", hl.deps.HostServer)
+	if hl.deps.HostServer != "grid-daemon" {
+		t.Fatalf("HostServer = %q, want grid-daemon", hl.deps.HostServer)
 	}
 	got, err := hl.discoverLiveWorkspaces(context.Background())
 	if err != nil {

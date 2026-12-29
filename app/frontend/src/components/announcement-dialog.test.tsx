@@ -21,7 +21,7 @@ it("only accepts a supported key from the current frame", () => {
   const iframe = document.createElement("iframe");
   document.body.append(iframe);
   const frame = iframe.contentWindow;
-  const data = { source: "hexokit-whats-new", type: "key", key: "ArrowLeft" };
+  const data = { source: "grid-whats-new", type: "key", key: "ArrowLeft" };
   expect(announcementFrameKey({ source: frame, data }, frame)).toBe("ArrowLeft");
   expect(announcementFrameKey({ source: window, data }, frame)).toBeNull();
   expect(announcementFrameKey({ source: frame, data: { ...data, source: "other" } }, frame)).toBeNull();

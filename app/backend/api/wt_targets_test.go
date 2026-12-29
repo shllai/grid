@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/prstatus"
-	"hexokit/internal/tmux"
+	"grid/internal/prstatus"
+	"grid/internal/tmux"
 )
 
 func getWtTargets(t *testing.T, router http.Handler, query string) (*httptest.ResponseRecorder, wtTargetsResponse) {

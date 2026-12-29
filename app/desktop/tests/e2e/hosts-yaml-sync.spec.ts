@@ -3,7 +3,7 @@
  * focus/demand reconciliation, and `canonicalUrl` self-dedupe/copy.
  *
  * Shared setup: each test allocates a private temp `configHome` directory
- * (used as both `--user-data-dir` and `RK_CONFIG_DIR` via `launchShell`),
+ * (used as both `--user-data-dir` and `GRID_CONFIG_DIR` via `launchShell`),
  * launches the Electron shell at the default desktop viewport against the
  * throwaway e2e rig, maps `.test` peer hostnames to `127.0.0.1` via
  * Chromium's `--host-resolver-rules` so non-loopback add/probe hits the real
@@ -183,7 +183,7 @@ test("external hosts.yaml rename, add, and removal reconcile on window focus pre
  * 1. Seed `e2e A` (loopback with `canonicalUrl`) and `e2e B` (`localhost`, active) and launch the shell.
  * 2. Open Settings → Hosts on `e2e B` and verify `e2e A` renders strictly one URL and one `Copy URL for e2e A` button (no duplicate canonical URL line).
  * 3. Open `+ Add host`, submit `e2e A`'s canonical URL, and verify the inline duplicate error names `e2e A`.
- * 4. Invoke `runkitShell.canonicalUrl.set` on `e2e B` and verify `hosts.json` persists the normalized canonical URL for `e2e B`.
+ * 4. Invoke `gridShell.canonicalUrl.set` on `e2e B` and verify `hosts.json` persists the normalized canonical URL for `e2e B`.
  */
 test("local host canonicalUrl blocks duplicate add while rendering strictly one URL and Copy button per row", async ({
   configHome,
@@ -225,7 +225,7 @@ test("local host canonicalUrl blocks duplicate add while rendering strictly one 
 
     const setRes = await pageB.evaluate(
       (url) =>
-        (window.runkitShell as { canonicalUrl: { set: (u: string) => Promise<unknown> } }).canonicalUrl.set(url),
+        (window.gridShell as { canonicalUrl: { set: (u: string) => Promise<unknown> } }).canonicalUrl.set(url),
       canonicalUrlB,
     );
     expect(setRes).toEqual({ ok: true });
@@ -252,8 +252,8 @@ test("local host canonicalUrl blocks duplicate add while rendering strictly one 
  * 1. Seed `e2e A` (active) and `e2e B` (cold with `lastPath: "/default"`) and launch the shell.
  * 2. Open Settings → Hosts on `e2e A` and click `Switch to Host` on `e2e B`.
  * 3. Verify `e2e B`'s cold view loads `/default` without opening Settings, and plant a `window.__warmMarker` JS flag.
- * 4. Invoke `runkitShell.hosts.configure("e2e-a")` and verify `e2e A` opens Settings → Hosts.
- * 5. Invoke `runkitShell.hosts.configure("e2e-b")` on the now-warm `e2e B`; verify `window.__warmMarker` survives (no reload) and Settings → Hosts opens in place.
+ * 4. Invoke `gridShell.hosts.configure("e2e-a")` and verify `e2e A` opens Settings → Hosts.
+ * 5. Invoke `gridShell.hosts.configure("e2e-b")` on the now-warm `e2e B`; verify `window.__warmMarker` survives (no reload) and Settings → Hosts opens in place.
  */
 test("Switch to Host keeps workspace while hosts.configure lands on ?settings=hosts for cold and warm views", async ({
   configHome,
@@ -296,7 +296,7 @@ test("Switch to Host keeps workspace while hosts.configure lands on ?settings=ho
 
     // hosts.configure back to e2e A opens Settings → Hosts.
     const cfgARes = await pageB.evaluate(() =>
-      (window.runkitShell as { hosts: { configure: (id: string) => Promise<unknown> } }).hosts.configure("e2e-a"),
+      (window.gridShell as { hosts: { configure: (id: string) => Promise<unknown> } }).hosts.configure("e2e-a"),
     );
     expect(cfgARes).toEqual({ ok: true });
     await expect(settingsA).toBeVisible({ timeout: READY_TIMEOUT });
@@ -304,7 +304,7 @@ test("Switch to Host keeps workspace while hosts.configure lands on ?settings=ho
 
     // Warm hosts.configure back to e2e B keeps JS state alive and opens Settings → Hosts in place.
     const cfgBRes = await pageA.evaluate(() =>
-      (window.runkitShell as { hosts: { configure: (id: string) => Promise<unknown> } }).hosts.configure("e2e-b"),
+      (window.gridShell as { hosts: { configure: (id: string) => Promise<unknown> } }).hosts.configure("e2e-b"),
     );
     expect(cfgBRes).toEqual({ ok: true });
     await expect(settingsB).toBeVisible({ timeout: READY_TIMEOUT });
@@ -527,7 +527,7 @@ test("*.ts.net auto-switches in place on reachable canonicalUrl while custom dom
  * 2. Seed `hosts.json` + `hosts.yaml` with `e2e A` (active), `ip-10-12-4-88` (`nameOverride` unset), and `my-alias` (`nameOverride: true`), and launch the shell.
  * 3. Open Settings → Hosts on `e2e A` so `hosts:check` runs.
  * 4. Verify `ip-10-12-4-88` auto-refreshes to `aws-02` in `hosts.json`, `hosts.yaml`, and UI, while `my-alias` remains `my-alias`.
- * 5. Invoke `runkitShell.hostIdentity.set({ displayName: "live-a", hasInstanceName: true })` and verify `e2e A` updates to `live-a`; invoke `runkitShell.tailscale.expectRename("http://not-ts.net")` and verify `{ ok: false }` rejection.
+ * 5. Invoke `gridShell.hostIdentity.set({ displayName: "live-a", hasInstanceName: true })` and verify `e2e A` updates to `live-a`; invoke `gridShell.tailscale.expectRename("http://not-ts.net")` and verify `{ ok: false }` rejection.
  */
 test("hosts:check refreshes stale EC2 hostname while preserving nameOverride, and hostIdentity/tailscale IPC validate inputs", async ({
   configHome,
@@ -611,7 +611,7 @@ test("hosts:check refreshes stale EC2 hostname while preserving nameOverride, an
 
     const identityRes = await pageA.evaluate(() =>
       (
-        window.runkitShell as {
+        window.gridShell as {
           hostIdentity: { set: (p: { displayName: string; hasInstanceName?: boolean }) => Promise<unknown> };
         }
       ).hostIdentity.set({ displayName: "live-a", hasInstanceName: true }),
@@ -628,7 +628,7 @@ test("hosts:check refreshes stale EC2 hostname while preserving nameOverride, an
 
     const badExpect = await pageA.evaluate(() =>
       (
-        window.runkitShell as { tailscale: { expectRename: (origin: string) => Promise<unknown> } }
+        window.gridShell as { tailscale: { expectRename: (origin: string) => Promise<unknown> } }
       ).tailscale.expectRename("http://not-ts.net"),
     );
     expect(badExpect).toEqual({ ok: false, error: "Invalid request" });

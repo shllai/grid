@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
 )
 
 func windowSendReq(windowID, body string) *http.Request {

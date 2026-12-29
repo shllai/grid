@@ -21,9 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/icontint"
-	"hexokit/internal/settings"
+	"grid/internal/icontint"
+	"grid/internal/settings"
 )
 
 // spaPublicFallbackDirs are filesystem locations for the stock frontend
@@ -75,48 +74,14 @@ func instanceAccent() (hex string, canonical string, ok bool) {
 	return icontint.Resolve(*c)
 }
 
-// gridIconAssets maps each public /generated-icons/<name> route to its Grid
-// channel counterpart under generated-icons/.
-var gridIconAssets = map[string]string{
-	"favicon.svg":           "favicon-grid.svg",
-	"icon-192.png":          "icon-grid-192.png",
-	"icon-512.png":          "icon-grid-512.png",
-	"icon-512-maskable.png": "icon-grid-512-maskable.png",
-}
-
-// channelIconAsset resolves the stock filename under generated-icons/ for the
-// active build channel. Stable keeps the route filename verbatim; Grid maps to
-// the distinct C3 chess-cube assets.
+// channelIconAsset resolves the stock filename under generated-icons/.
 func channelIconAsset(routeName string) string {
-	//exhaustive:enforce
-	switch buildid.Current().Channel {
-	case buildid.ChannelStable:
-		// Stable serves the stock filename unchanged.
-		return routeName
-	case buildid.ChannelGrid:
-		if mapped, ok := gridIconAssets[routeName]; ok {
-			return mapped
-		}
-		return routeName
-	}
 	return routeName
 }
 
-// applyChannelManifest rewrites manifest.json's product identity fields for
-// non-stable build channels while keeping stable byte-identical to stock.
+// applyChannelManifest returns stock manifest.json unchanged (Grid's canonical
+// manifest already carries Grid's product identity).
 func applyChannelManifest(stock []byte) []byte {
-	profile := buildid.Current()
-	//exhaustive:enforce
-	switch profile.Channel {
-	case buildid.ChannelStable:
-		// Stable serves the stock manifest identity unchanged.
-		return stock
-	case buildid.ChannelGrid:
-		text := string(stock)
-		text = strings.Replace(text, `"name": "HexoKit"`, `"name": "`+profile.DesktopProductName+`"`, 1)
-		text = strings.Replace(text, `"short_name": "HexoKit"`, `"short_name": "`+profile.DesktopProductName+`"`, 1)
-		return []byte(text)
-	}
 	return stock
 }
 

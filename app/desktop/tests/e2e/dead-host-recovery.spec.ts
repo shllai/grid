@@ -9,15 +9,15 @@
  * the real recover page produced by the main-frame failure, never a direct
  * file:// navigation or a mocked bridge. Dots and actions are exercised through
  * Playwright; persistence assertions read only the fixture's own hosts.json.
- * The autostart-failure test points RK_HOST/RK_PORT at its dead origin and
+ * The autostart-failure test points GRID_HOST/GRID_PORT at its dead origin and
  * preloads `_recover-xk-stub.cjs`, which emulates a successful daemon start
  * and a failed registration without touching the host's real service manager.
  * The booting-daemon test reuses `_recover-xk-stub.cjs` with
- * RK_E2E_DAEMON_RUNNING=1 so the initial launch sees a live rk-daemon session
+ * GRID_E2E_DAEMON_RUNNING=1 so the initial launch sees a live grid-daemon session
  * whose HTTP port starts listening only after the connecting overlay appears.
  * The shll-install test points SHLL_HOME at a temp root holding an `rk` stub and
  * launches with the bare PATH of an app opened from the Dock.
- * Each case snapshots RK_HOST and RK_PORT and restores them in afterEach.
+ * Each case snapshots GRID_HOST and GRID_PORT and restores them in afterEach.
  */
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
@@ -103,17 +103,17 @@ function storedHostIds(): string[] {
  * `url` — all the running-daemon path calls — with `rk url` naming the rig's
  * 127.0.0.1 origin. The shell resolves the fixed shll and brew locations
  * FIRST, so a machine with rk installed uses the real binary (same answers
- * under the harness RK_PORT).
+ * under the harness GRID_PORT).
  */
 function writeRkStub(binDir: string, origin: string): string {
   mkdirSync(binDir, { recursive: true });
-  const stub = join(binDir, "rk");
+  const stub = join(binDir, "grid");
   writeFileSync(stub, [
     "#!/bin/sh",
     'case "$1" in',
-    '  --version) echo "hexokit version v0.0.0-e2e" ;;',
+    '  --version) echo "grid version v0.0.0-e2e" ;;',
     `  url) echo "${origin}" ;;`,
-    '  *) echo "rk e2e stub: unsupported: $*" >&2; exit 2 ;;',
+    '  *) echo "grid e2e stub: unsupported: $*" >&2; exit 2 ;;',
     "esac",
     "",
   ].join("\n"));
@@ -131,8 +131,8 @@ async function recoverPage(timeout = READY_TIMEOUT): Promise<Page> {
 }
 
 test.beforeEach(async ({}, testInfo) => {
-  previousRkHost = process.env.RK_HOST;
-  previousRkPort = process.env.RK_PORT;
+  previousRkHost = process.env.GRID_HOST;
+  previousRkPort = process.env.GRID_PORT;
   // Decided from the title path, not a describe-scoped hook: Playwright runs
   // this outer hook FIRST, so a flag set by an inner hook would be too late.
   const stalePrimaryFixture = testInfo.titlePath.includes(STALE_PORT_DESCRIBE);
@@ -170,16 +170,16 @@ test.beforeEach(async ({}, testInfo) => {
   const autostartFixture = testInfo.titlePath.includes(AUTOSTART_DESCRIBE);
   const bootingDaemonFixture = testInfo.titlePath.includes(BOOTING_DAEMON_DESCRIBE);
   if (autostartFixture || bootingDaemonFixture) {
-    process.env.RK_HOST = "127.0.0.1";
-    process.env.RK_PORT = new URL(deadOrigin).port;
+    process.env.GRID_HOST = "127.0.0.1";
+    process.env.GRID_PORT = new URL(deadOrigin).port;
   }
   let launch: Parameters<typeof launchShell>[1] = {};
   if (autostartFixture) {
-    launch = { preloads: [join(__dirname, "_recover-xk-stub.cjs")], env: { RK_E2E_DEAD_ORIGIN: deadOrigin } };
+    launch = { preloads: [join(__dirname, "_recover-xk-stub.cjs")], env: { GRID_E2E_DEAD_ORIGIN: deadOrigin } };
   } else if (bootingDaemonFixture) {
     launch = {
       preloads: [join(__dirname, "_recover-xk-stub.cjs")],
-      env: { RK_E2E_DEAD_ORIGIN: deadOrigin, RK_E2E_DAEMON_RUNNING: "1" },
+      env: { GRID_E2E_DEAD_ORIGIN: deadOrigin, GRID_E2E_DAEMON_RUNNING: "1" },
     };
   } else if (stalePrimaryFixture) {
     const binDir = writeRkStub(join(configHome, "rk-stub-bin"), hostOrigins().a);
@@ -200,10 +200,10 @@ test.afterEach(async () => {
     await new Promise<void>((resolve) => delayedServer!.close(() => resolve()));
     delayedServer = null;
   }
-  if (previousRkHost === undefined) delete process.env.RK_HOST;
-  else process.env.RK_HOST = previousRkHost;
-  if (previousRkPort === undefined) delete process.env.RK_PORT;
-  else process.env.RK_PORT = previousRkPort;
+  if (previousRkHost === undefined) delete process.env.GRID_HOST;
+  else process.env.GRID_HOST = previousRkHost;
+  if (previousRkPort === undefined) delete process.env.GRID_PORT;
+  else process.env.GRID_PORT = previousRkPort;
   previousRkHost = undefined;
   previousRkPort = undefined;
   rmSync(configHome, { recursive: true, force: true });
@@ -296,7 +296,7 @@ test.describe(SHLL_INSTALL_DESCRIBE, () => {
   /**
    * Proves: an `rk` that exists only in shll's managed bin dir is found by an
    * app with no shell PATH, so a stopped daemon offers Start instead of
-   * claiming HexoKit is not installed.
+   * claiming Grid is not installed.
    *
    * Steps:
    * 1. Launch (via the outer hook's title-path check) with SHLL_HOME holding
@@ -306,7 +306,7 @@ test.describe(SHLL_INSTALL_DESCRIBE, () => {
    */
   test("an rk installed by shll is found without a shell PATH", async () => {
     const page = await recoverPage();
-    await expect(page.locator("#recover-headline")).toContainText("The HexoKit daemon isn't running on", {
+    await expect(page.locator("#recover-headline")).toContainText("The Grid daemon isn't running on", {
       timeout: READY_TIMEOUT,
     });
     await expect(page.locator("#recover-primary")).toHaveText("Start the daemon");
@@ -345,7 +345,7 @@ test.describe(STALE_PORT_DESCRIBE, () => {
           "webContents" in view && view.webContents.getURL().includes("welcome.html?recover=1")))?.id ?? null);
     expect(failedWindowId).not.toBeNull();
     await page.evaluate(async () => {
-      const shell = (window as unknown as { runkitShell?: { windows?: { newWindow?: () => Promise<unknown> } } }).runkitShell;
+      const shell = (window as unknown as { gridShell?: { windows?: { newWindow?: () => Promise<unknown> } } }).gridShell;
       const newWindow = shell?.windows?.newWindow;
       if (!newWindow) throw new Error("shell:new-window bridge missing");
       const result = await newWindow();
@@ -363,7 +363,7 @@ test.describe(STALE_PORT_DESCRIBE, () => {
         "webContents" in view ? view.webContents.getURL() : "plain"), secondWindowId),
     { timeout: READY_TIMEOUT }).toContainEqual(expect.stringContaining("welcome.html?recover=1"));
     const switched = await page.evaluate(async () => {
-      const shell = (window as unknown as { runkitShell?: { servers?: { switch?: (id: string) => Promise<unknown> } } }).runkitShell;
+      const shell = (window as unknown as { gridShell?: { servers?: { switch?: (id: string) => Promise<unknown> } } }).gridShell;
       const switchHost = shell?.servers?.switch;
       if (!switchHost) throw new Error("servers.switch bridge missing");
       return await switchHost("healthy");
@@ -475,7 +475,7 @@ test.describe(BOOTING_DAEMON_DESCRIBE, () => {
    *
    * Steps:
    * 1. Launch with `deadOrigin` closed and the rk stub reporting the daemon
-   *    session running (`RK_E2E_DAEMON_RUNNING=1`).
+   *    session running (`GRID_E2E_DAEMON_RUNNING=1`).
    * 2. Wait for the topmost visible view to show `Connecting to Dead local…`
    *    and assert no view has navigated to `welcome.html?recover=1`.
    * 3. Start an HTTP server on `deadOrigin` answering `/api/health` and `/`.
@@ -560,7 +560,7 @@ test.describe(UNRESPONSIVE_DESCRIBE, () => {
  * Steps:
  * 1. Open recover mode on the dead host.
  * 2. Call servers.list, then each servers mutator against the healthy host's
- *    id through the page's real runkitShell bridge.
+ *    id through the page's real gridShell bridge.
  * 3. Assert list succeeds, every mutator returns Not allowed, and hosts.json
  *    is unchanged (parsed — the shell may rewrite its formatting).
  */
@@ -577,7 +577,7 @@ test("recover page cannot mutate other hosts through the servers bridge", async 
       rename: (id: string, name: string) => Promise<unknown>;
       reorder: (id: string, toIndex: number) => Promise<unknown>;
     };
-    const servers = (window as unknown as { runkitShell?: { servers?: Servers } }).runkitShell?.servers;
+    const servers = (window as unknown as { gridShell?: { servers?: Servers } }).gridShell?.servers;
     if (!servers) throw new Error("servers bridge missing");
     return {
       list: await servers.list(),

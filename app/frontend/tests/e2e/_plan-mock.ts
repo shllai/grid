@@ -8,7 +8,7 @@ import type { Page } from "@playwright/test";
 import { emitPlans, mockStateSocket } from "./_state-socket-mock";
 
 export const SERVER = "default";
-export const DAEMON = "rk-daemon";
+export const DAEMON = "grid-daemon";
 
 function tmuxWindow(n: number, name: string) {
   return {

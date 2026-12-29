@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"hexokit/internal/gigsettings"
+	"grid/internal/gigsettings"
 )
 
 // Lifecycle events are gig's second caller-facing surface: `gig events
@@ -19,7 +19,7 @@ import (
 // legacy direct mode gig marks entries `gig-events:<ToolName>` and records the
 // argv in events.d/<ToolName>.yaml; in relay mode gig owns `gig-events:gig`
 // and records hexokit in subscribers.d/<ToolName>.yaml.
-const ToolName = "hexokit"
+const ToolName = "grid"
 
 // RelayToolName is the tool name gig uses for its own shared relay hook entries.
 const RelayToolName = "gig"

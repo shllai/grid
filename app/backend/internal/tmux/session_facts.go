@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hexokit/internal/validate"
+	"grid/internal/validate"
 )
 
 // Session role values returned by SessionRole. Roles are derived from the

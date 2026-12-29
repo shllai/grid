@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/mcp"
-	"hexokit/internal/testutil"
+	"grid/internal/mcp"
+	"grid/internal/testutil"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"

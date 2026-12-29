@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/riff"
+	"grid/internal/operator"
+	"grid/internal/riff"
 )
 
 func TestSpawnMarkerIsDurableBeforeTheLaunchAndClearedByTheAttach(t *testing.T) {

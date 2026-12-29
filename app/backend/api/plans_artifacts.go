@@ -25,10 +25,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/gitinfo"
-	"hexokit/internal/operator"
-	"hexokit/internal/planmachine"
-	"hexokit/internal/validate"
+	"grid/internal/gitinfo"
+	"grid/internal/operator"
+	"grid/internal/planmachine"
+	"grid/internal/validate"
 )
 
 const (

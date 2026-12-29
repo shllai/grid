@@ -144,7 +144,7 @@ function brewBinDirs(platform: string): string[] {
 export function rkCandidatePaths(
   platform: string,
   shllBin: string | null,
-  binaryNames: string[] = ["rk"],
+  binaryNames: string[] = ["grid"],
 ): string[] {
   const dirs = brewBinDirs(platform);
   const allDirs = shllBin === null ? dirs : [shllBin, ...dirs];
@@ -188,7 +188,7 @@ export function augmentPath(
 export function resolveRkBinary(
   candidates: string[],
   exists: (path: string) => boolean,
-  fallback: string = "rk",
+  fallback: string = "grid",
 ): string {
   return candidates.find((candidate) => exists(candidate)) ?? fallback;
 }
@@ -273,7 +273,7 @@ export const VIA_LAUNCHD_FLAG = "--via-launchd";
  * Args for the explicit daemon lifecycle verbs. On macOS the shell asks rk to
  * spawn the daemon through launchd, so the daemon, its tmux server and every
  * agent land in a launchd-owned resource coalition instead of the app's (the
- * Energy tab otherwise bills agent CPU to HexoKit). The flag is only added
+ * Energy tab otherwise bills agent CPU to Grid). The flag is only added
  * when the installed rk advertises it in the verb's `--help` — an older rk
  * rejects unknown flags — so a missing or unreadable help text (`null`) and
  * every other platform get today's args unchanged.
@@ -299,7 +299,7 @@ function helpAdvertisesFlag(helpText: string, flag: string): boolean {
   return new RegExp(`(^|[^A-Za-z0-9-])${flag}(?![A-Za-z0-9-])`).test(helpText);
 }
 
-function userFacingRkCommand(args: string[], cliName: string = "xk"): string {
+function userFacingRkCommand(args: string[], cliName: string = "grid"): string {
   const visibleArgs = args.filter((arg) => arg !== "--full" && arg !== VIA_LAUNCHD_FLAG);
   return visibleArgs.length === 0 ? cliName : `${cliName} ${visibleArgs.join(" ")}`;
 }
@@ -313,7 +313,7 @@ function reportsUnsupportedFullFlag(message: string): boolean {
   );
 }
 
-function sanitizeRkFailureText(message: string, binary: string, cliName: string = "xk"): string {
+function sanitizeRkFailureText(message: string, binary: string, cliName: string = "grid"): string {
   let safe = message.trim();
   if (binary !== cliName) safe = safe.split(binary).join(cliName);
   safe = safe.replace(/(^|[^A-Za-z0-9_-])--full(?=$|[^A-Za-z0-9_-])/g, "$1");
@@ -329,7 +329,7 @@ function sanitizeRkFailureText(message: string, binary: string, cliName: string 
 export function rkTimeoutMessage(
   args: string[],
   timeoutMs: number,
-  cliName: string = "xk",
+  cliName: string = "grid",
 ): string {
   return `\`${userFacingRkCommand(args, cliName)}\` timed out after ${Math.round(timeoutMs / 1000)}s`;
 }
@@ -341,8 +341,8 @@ export function rkInvocationErrorMessage(
   timeoutMs: number,
   binary: string,
   callbackStderr?: string,
-  cliName: string = "xk",
-  productName: string = "HexoKit",
+  cliName: string = "grid",
+  productName: string = "Grid",
 ): string {
   if (isExecTimeout(err)) return rkTimeoutMessage(args, timeoutMs, cliName);
   let stderr = callbackStderr?.trim() ?? "";

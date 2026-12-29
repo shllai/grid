@@ -28,7 +28,7 @@ function outcomeLabel(delivery: CronDelivery): string {
  * `DataTable` (components/data-table.tsx) in the API's most-recent-first
  * order as-is (`initialSort: null`). No upcoming fires, no "now" divider —
  * the registry half is CronList, stacked above it in CronConsole. A header
- * sort is an additive per-viewer override persisted under `hexokit-table-cron-log`; `Table: Reset
+ * sort is an additive per-viewer override persisted under `grid-table-cron-log`; `Table: Reset
  * columns` returns to API order. Data rides the mount fetch + state-socket
  * sessions cadence — no polling.
  *

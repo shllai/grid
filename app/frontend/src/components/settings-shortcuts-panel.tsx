@@ -440,7 +440,7 @@ export function SettingsShortcutsPanel({
   };
 
   const handleDeleteMacro = (macro: MacroAction) => {
-    removeMacro(macro.actionId); // also drops its hexokit-keybindings diff
+    removeMacro(macro.actionId); // also drops its grid-keybindings diff
     if (capturingId === macro.actionId) setCapturingId(null);
     if (notice?.actionId === macro.actionId) setNotice(null);
   };

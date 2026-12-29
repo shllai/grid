@@ -1,13 +1,13 @@
 /**
  * Demo: Mixed-surface Grid workspace UI (`/workspace/$workspace/$tab`) wired to live
- * `gridstore`, real isolated `hexomuxd`, and `<GridTerminal>` over
+ * `gridstore`, real isolated `gmuxd`, and `<GridTerminal>` over
  * `/ws/grid/terminals` — showcasing empty workspace -> webview -> mixed split
  * stacks (Terminal, Webview, VS Code, GUI), Smart Close detach & re-attach,
  * Command Palette parity, and Mobile Single Active Stack + Pill Bar (`just demo grid-workspace`).
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` clear all Grid workspaces on the isolated rig
- *   so recordings start cleanly and leave no stray `hexomuxd` daemons.
+ *   so recordings start cleanly and leave no stray `gmuxd` daemons.
  */
 import type { APIRequestContext } from "@playwright/test";
 import { beat, expect, test } from "./_demo";

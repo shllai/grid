@@ -6,11 +6,11 @@ import { useUpdateNotification } from "@/contexts/session-context";
 import { consumeUpdateWatchTarget } from "@/hooks/use-update-click";
 
 /**
- * Confirm for the overflow menu's `Restart HexoKit…` row. Mounted by the top
+ * Confirm for the overflow menu's `Restart Grid…` row. Mounted by the top
  * bar (not by the row): menu rows unmount when the menu closes after a click,
  * which would take the dialog with them. Confirm funnels through the same
  * `restartNow()` → `POST /api/restart` path and watch-toast the palette's
- * `HexoKit: Restart` action uses.
+ * `Grid: Restart` action uses.
  */
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   const { restartNow } = useUpdateNotification();
@@ -27,7 +27,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Restart HexoKit?" onClose={onClose}>
+    <Dialog title="Restart Grid?" onClose={onClose}>
       <p className="text-text-secondary mb-2.5">
         The daemon restarts with a fresh environment from your login shell. Open terminals and the
         dashboard reconnect in a few seconds; agents in tmux keep running.

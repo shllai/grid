@@ -1,22 +1,18 @@
 /**
- * Desktop Grid channel isolation e2e: stable HexoKit and canary HexoKit Grid
- * share one `XDG_CONFIG_HOME` (`appData`) root without colliding on Chromium's
- * `SingletonLock` or sharing `userData`, Grid's welcome surface renders Grid
- * channel branding (`HexoKit Grid`, `xk-grid`, `:6133`), and an explicit
- * `--user-data-dir` switch is preserved without clobbering.
- *
- * Shared setup: each test creates a fresh temp `appData` root (`XDG_CONFIG_HOME`)
- * plus a disposable Grid app directory containing a copy of the compiled
- * `app/desktop/dist` and a `package.json` with `"name": "hexokit-desktop"` and
- * `"hexokitChannel": "grid"` — deliberately keeping `"name": "hexokit-desktop"`
- * to prove `main.ts`'s pre-lock `resolveUserDataIsolation` isolates `userData`
- * and `SingletonLock` on its own even before `extraMetadata.name` is applied.
- * `afterEach` closes every launched Electron instance and removes all temp dirs.
- * No developer config, live daemon, or host-global state is touched.
+ * Standalone Grid desktop isolation e2e:
+ *   1. Grid launches with `userData` isolated to `<appData>/grid-desktop`,
+ *      completely ignoring any pre-existing stable HexoKit (`hexokit-desktop`)
+ *      or legacy `Run Kit` directories under the same `XDG_CONFIG_HOME`, and
+ *      ignores `~/.config/hexokit/hosts.yaml`.
+ *   2. Grid's welcome surface renders Grid branding (`Grid`, `grid`, `:6133`)
+ *      and exposes `window.gridShell` (never `window.runkitShell`).
+ *   3. A second Grid launch forwards `second-instance` to the running Grid
+ *      instance and opens a second window in the first process.
+ *   4. An explicit `--user-data-dir` switch is preserved without clobbering.
  */
 import { test, expect, _electron, type ElectronApplication } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,35 +31,19 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-/** Build a disposable Grid app directory pointing at the compiled dist/ with
- *  `package.json` keeping `"name": "hexokit-desktop"` and `hexokitChannel: "grid"`. */
-function createGridAppDir(): string {
-  const dir = makeTempDir("rk-desktop-grid-app-");
-  cpSync(join(DESKTOP_DIR, "dist"), join(dir, "dist"), { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({
-      name: "hexokit-desktop",
-      version: "4.1.0-grid.0",
-      main: "dist/main.js",
-      hexokitChannel: "grid",
-    }),
-  );
-  return dir;
-}
-
-async function launchChannelApp(
-  appDir: string,
+async function launchGridApp(
+  homeDir: string,
   xdgConfigHome: string,
   extraArgs: string[] = [],
 ): Promise<ElectronApplication> {
   const app = await _electron.launch({
     args: [".", "--no-sandbox", ...extraArgs],
-    cwd: appDir,
+    cwd: DESKTOP_DIR,
     env: {
       ...process.env,
+      HOME: homeDir,
       XDG_CONFIG_HOME: xdgConfigHome,
-      RK_CONFIG_DIR: join(xdgConfigHome, "rk-config"),
+      GRID_CONFIG_DIR: join(homeDir, ".config", "grid"),
     },
   });
   cleanupApps.push(app);
@@ -81,148 +61,95 @@ test.afterEach(async () => {
   }
 });
 
-/**
- * Proves: launching HexoKit Grid while stable HexoKit is running on the same
- * `appData` root isolates Grid's `userData` (`hexokit-grid-desktop`) and
- * `SingletonLock`, keeps both apps open side by side with Grid branding on the
- * welcome page, and routes a second Grid launch to Grid rather than stable.
- *
- * Steps:
- * 1. Launch stable HexoKit against a fresh `XDG_CONFIG_HOME` with no
- *    `--user-data-dir`; wait for its welcome window and verify `userData` is
- *    `<xdg>/hexokit-desktop` with 1 window.
- * 2. Launch HexoKit Grid (`hexokitChannel: "grid"`, `name: "hexokit-desktop"`)
- *    against the same `XDG_CONFIG_HOME`; wait for its welcome window.
- * 3. Verify Grid stays alive with `app.getName() === "HexoKit Grid"` and
- *    `userData === <xdg>/hexokit-grid-desktop`, while stable still has only 1 window.
- * 4. Assert Grid's welcome page displays `HexoKit Grid`, `:6133`, and exposes
- *    `runkitShell.{channel,productName,cliName,defaultPort}` for Grid.
- * 5. Spawn a second Grid process against the same `XDG_CONFIG_HOME`; verify it
- *    exits cleanly after triggering `second-instance` on Grid (2 Grid windows)
- *    while stable remains untouched at 1 window.
- */
-test("stable and Grid run side-by-side with isolated userData, locks, and Grid branding", async () => {
-  const xdgHome = makeTempDir("rk-desktop-shared-xdg-");
-  const gridAppDir = createGridAppDir();
+test("Grid isolates userData/hosts from stable HexoKit, renders Grid branding, and forwards second-instance", async () => {
+  const homeDir = makeTempDir("grid-desktop-home-");
+  const xdgConfigHome = makeTempDir("grid-desktop-appdata-");
 
-  const stableApp = await launchChannelApp(DESKTOP_DIR, xdgHome);
-  const stablePage = await stableApp.firstWindow();
-  await stablePage.waitForLoadState("load");
+  // Seed foreign stable HexoKit userData and ~/.config/hexokit/hosts.yaml.
+  const hexokitUserData = join(xdgConfigHome, "hexokit-desktop");
+  mkdirSync(hexokitUserData, { recursive: true });
+  const hexokitSentinel = JSON.stringify({ sentinel: "stable-hexokit" });
+  writeFileSync(join(hexokitUserData, "hosts.json"), hexokitSentinel);
 
-  const stableInfo = await stableApp.evaluate(({ app, BrowserWindow }) => ({
-    userData: app.getPath("userData"),
-    windows: BrowserWindow.getAllWindows().length,
-  }));
-  expect(stableInfo.userData).toBe(join(xdgHome, "hexokit-desktop"));
-  expect(stableInfo.windows).toBe(1);
+  const hexokitConfigDir = join(homeDir, ".config", "hexokit");
+  mkdirSync(hexokitConfigDir, { recursive: true });
+  writeFileSync(
+    join(hexokitConfigDir, "hosts.yaml"),
+    "version: 1\nhosts:\n  - name: stable-box\n    url: http://127.0.0.1:6123\n",
+  );
 
-  const gridApp = await launchChannelApp(gridAppDir, xdgHome);
+  const gridApp = await launchGridApp(homeDir, xdgConfigHome);
   const gridPage = await gridApp.firstWindow();
-  await gridPage.waitForLoadState("load");
+  await gridPage.waitForLoadState("domcontentloaded", { timeout: READY_TIMEOUT });
 
-  const gridInfo = await gridApp.evaluate(({ app, BrowserWindow }) => ({
+  // Verify userData resolved to <appData>/grid-desktop and app name is Grid.
+  const gridInfo = await gridApp.evaluate(({ app }) => ({
     name: app.getName(),
     userData: app.getPath("userData"),
-    windows: BrowserWindow.getAllWindows().length,
   }));
-  expect(gridInfo.name).toBe("HexoKit Grid");
-  expect(gridInfo.userData).toBe(join(xdgHome, "hexokit-grid-desktop"));
-  expect(gridInfo.windows).toBe(1);
+  expect(gridInfo.name).toBe("Grid");
+  expect(gridInfo.userData).toBe(join(xdgConfigHome, "grid-desktop"));
 
-  // Stable must NOT have received a second-instance duplicate window.
-  const stableWindowsAfterGrid = await stableApp.evaluate(
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
-  );
-  expect(stableWindowsAfterGrid).toBe(1);
-
-  // Grid welcome page renders Grid branding and preload channel metadata.
-  await expect(gridPage.locator("#welcome-title")).toHaveText("HexoKit Grid", {
-    timeout: READY_TIMEOUT,
-  });
-  await expect(gridPage.locator("#tagline")).toHaveText(
-    "Connect to a running HexoKit Grid instance.",
-  );
-  await expect(gridPage.locator("#url")).toHaveAttribute(
-    "placeholder",
-    "http://100.101.2.3:6133",
-  );
-  expect(await gridPage.title()).toBe("HexoKit Grid — Connect");
-
-  const gridShellMeta = await gridPage.evaluate(() => {
-    const s: unknown = Reflect.get(window, "runkitShell");
-    if (typeof s !== "object" || s === null) return null;
+  // Verify welcome branding + window.gridShell (and no window.runkitShell).
+  const welcomeState = await gridPage.evaluate(() => {
+    const gs = (window as unknown as { gridShell?: { productName?: string; cliName?: string; defaultPort?: number } }).gridShell;
+    const hasLegacy = "runkitShell" in window;
     return {
-      channel: Reflect.get(s, "channel"),
-      productName: Reflect.get(s, "productName"),
-      cliName: Reflect.get(s, "cliName"),
-      defaultPort: Reflect.get(s, "defaultPort"),
+      title: document.title,
+      productName: gs?.productName,
+      cliName: gs?.cliName,
+      defaultPort: gs?.defaultPort,
+      hasLegacy,
+      bodyText: document.body.textContent ?? "",
     };
   });
-  expect(gridShellMeta).toEqual({
-    channel: "grid",
-    productName: "HexoKit Grid",
-    cliName: "xk-grid",
-    defaultPort: 6133,
-  });
+  expect(welcomeState.title).toContain("Grid");
+  expect(welcomeState.productName).toBe("Grid");
+  expect(welcomeState.cliName).toBe("grid");
+  expect(welcomeState.defaultPort).toBe(6133);
+  expect(welcomeState.hasLegacy).toBe(false);
+  expect(welcomeState.bodyText).not.toContain("stable-box");
 
-  // Launching a second Grid instance forwards second-instance to Grid, not stable.
-  const secondGridExit = await new Promise<number | null>((resolve, reject) => {
-    const child = spawn(ELECTRON_BIN, [".", "--no-sandbox"], {
-      cwd: gridAppDir,
-      env: {
-        ...process.env,
-        XDG_CONFIG_HOME: xdgHome,
-        RK_CONFIG_DIR: join(xdgHome, "rk-config"),
-      },
-      stdio: "ignore",
-    });
+  // Stable HexoKit's userData stays completely untouched.
+  expect(readFileSync(join(hexokitUserData, "hosts.json"), "utf8")).toBe(hexokitSentinel);
+
+  // Second Grid launch forwards second-instance to the first Grid process.
+  const initialWindows = gridApp.windows().length;
+  const secondProc = spawn(ELECTRON_BIN, [".", "--no-sandbox"], {
+    cwd: DESKTOP_DIR,
+    env: {
+      ...process.env,
+      HOME: homeDir,
+      XDG_CONFIG_HOME: xdgConfigHome,
+      GRID_CONFIG_DIR: join(homeDir, ".config", "grid"),
+    },
+    stdio: "ignore",
+  });
+  await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error("second Grid launch did not quit after failing single-instance lock"));
+      secondProc.kill("SIGKILL");
+      reject(new Error("second Grid instance did not exit after single-instance handoff"));
     }, READY_TIMEOUT);
-    child.once("error", (err) => {
+    secondProc.on("exit", () => {
       clearTimeout(timer);
-      reject(err);
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      resolve(code);
+      resolve();
     });
   });
-  expect(secondGridExit).toBe(0);
 
   await expect
-    .poll(() => gridApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), {
-      timeout: READY_TIMEOUT,
-    })
-    .toBe(2);
-
-  const stableWindowsAfterSecondGrid = await stableApp.evaluate(
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
-  );
-  expect(stableWindowsAfterSecondGrid).toBe(1);
+    .poll(() => gridApp.windows().length, { timeout: READY_TIMEOUT })
+    .toBe(initialWindows + 1);
 });
 
-/**
- * Proves: an explicit `--user-data-dir` CLI flag passed to a Grid launch is
- * preserved untouched rather than being overwritten to `hexokit-grid-desktop`.
- *
- * Steps:
- * 1. Create a disposable Grid app directory and a custom temp `userData` path.
- * 2. Launch Grid with `--user-data-dir=<customDir>`.
- * 3. Verify `app.getPath("userData")` equals `<customDir>`.
- */
-test("explicit --user-data-dir override is preserved on Grid launches", async () => {
-  const xdgHome = makeTempDir("rk-desktop-xdg-");
-  const customUserData = makeTempDir("rk-desktop-custom-userdata-");
-  const gridAppDir = createGridAppDir();
+test("explicit --user-data-dir override is preserved by Grid without clobbering", async () => {
+  const homeDir = makeTempDir("grid-desktop-override-home-");
+  const xdgConfigHome = makeTempDir("grid-desktop-override-appdata-");
+  const customUserData = makeTempDir("grid-desktop-explicit-ud-");
 
-  const gridApp = await launchChannelApp(gridAppDir, xdgHome, [
-    `--user-data-dir=${customUserData}`,
-  ]);
-  const page = await gridApp.firstWindow();
-  await page.waitForLoadState("load");
+  const gridApp = await launchGridApp(homeDir, xdgConfigHome, [`--user-data-dir=${customUserData}`]);
+  const gridPage = await gridApp.firstWindow();
+  await gridPage.waitForLoadState("domcontentloaded", { timeout: READY_TIMEOUT });
 
-  const actualUserData = await gridApp.evaluate(({ app }) => app.getPath("userData"));
-  expect(actualUserData).toBe(customUserData);
+  const userData = await gridApp.evaluate(({ app }) => app.getPath("userData"));
+  expect(userData).toBe(customUserData);
 });

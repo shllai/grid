@@ -65,7 +65,7 @@ describe("what's-new feed", () => {
 
   it("keeps a peer tab's last good list while it refreshes, then follows its completed attempt", async () => {
     const minor = "7.2";
-    const key = `hexokit-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
+    const key = `grid-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
     const attemptedAt = Date.now();
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
@@ -94,7 +94,7 @@ describe("what's-new feed", () => {
 
   it("delivers a successful response when only the pending cache write fits", async () => {
     const minor = "7.3";
-    const key = `hexokit-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
+    const key = `grid-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
     const realSetItem = Storage.prototype.setItem;
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, itemKey, value) {
       if (itemKey === key && JSON.parse(value).status === "succeeded") {
@@ -122,7 +122,7 @@ describe("what's-new feed", () => {
     vi.resetModules();
     const otherTab = await import("./whats-new");
     const minor = "7.4";
-    const key = `hexokit-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
+    const key = `grid-whats-new-feed:${WHATS_NEW_BASE}:${minor}`;
     const realGetItem = Storage.prototype.getItem;
     let staleReads = 4;
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, itemKey) {

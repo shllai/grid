@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // observe reads state.yaml, takes one pane snapshot of the workspace server,

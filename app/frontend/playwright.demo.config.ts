@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { harnessPort } from "./tests/e2e/_harness";
 
 // The demo lane is single-rig by construction (scripts/test-e2e.sh forces one
-// worker for RK_E2E_LANE=demo), so there is no per-worker rig remap here —
+// worker for GRID_E2E_LANE=demo), so there is no per-worker rig remap here —
 // the port read is the same harness-contract read the e2e config makes.
 const port = harnessPort();
 

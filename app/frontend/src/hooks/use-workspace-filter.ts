@@ -15,7 +15,7 @@ export const WORK_FILTER_OPEN_KEY = PANEL_SERVER_OPEN_KEY;
 
 /** localStorage key holding an explicit workspace filter selection (JSON string
  *  array) when 2+ workspaces are pinned or during a single-workspace switch. */
-export const WORK_FILTER_WORKSPACES_KEY = "hexokit-work-filter-workspaces";
+export const WORK_FILTER_WORKSPACES_KEY = "grid-work-filter-workspaces";
 
 function readPinnedWorkspaces(): string[] {
   try {

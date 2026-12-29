@@ -72,7 +72,7 @@ func TestDefaultCachePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultCachePath: %v", err)
 	}
-	if want := filepath.Join(state, "hexokit", "prstatus.json"); got != want {
+	if want := filepath.Join(state, "grid", "prstatus.json"); got != want {
 		t.Errorf("path = %q, want %q", got, want)
 	}
 
@@ -83,7 +83,7 @@ func TestDefaultCachePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultCachePath (unset): %v", err)
 	}
-	if want := filepath.Join(home, ".local", "state", "hexokit", "prstatus.json"); got != want {
+	if want := filepath.Join(home, ".local", "state", "grid", "prstatus.json"); got != want {
 		t.Errorf("path = %q, want %q", got, want)
 	}
 }

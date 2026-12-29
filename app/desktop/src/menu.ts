@@ -133,7 +133,7 @@ export interface MenuCallbacks {
   /** Daemon menu — starts the daemon when stopped, then connects. */
   onDaemonStart: () => void;
   onDaemonRestart: () => void;
-  /** Full restart — kills the whole rk-daemon tmux server (sibling sessions included). */
+  /** Full restart — kills the whole grid-daemon tmux server (sibling sessions included). */
   onDaemonRestartFull: () => void;
   onDaemonStop: () => void;
   /** App-menu "Restart to Update" — spawns `rk desktop update` detached. */
@@ -337,7 +337,7 @@ function viewMenu(callbacks: MenuCallbacks): MenuItemConstructorOptions {
  * (like Remove) — the keyboard-tier seam is untouched. Start keeps the
  * existing start-and-connect tail; Restart is a plain `rk daemon restart`,
  * while Restart Full runs `rk daemon restart --full` (kills the whole
- * rk-daemon tmux server, sibling sessions included, and reconnects
+ * grid-daemon tmux server, sibling sessions included, and reconnects
  * previously-up remote tunnels). Labels and enablement come from the pure
  * decision in local-daemon.ts so the state matrix is node:test covered.
  */

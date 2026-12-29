@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // wakeServer builds a bare Server whose host.wake lives in a temp dir; the

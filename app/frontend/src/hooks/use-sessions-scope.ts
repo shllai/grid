@@ -1,13 +1,13 @@
 import { useLocalStorageEnum } from "./use-local-storage-enum";
 
 /** localStorage key for the sidebar sessions-pane scope. Deliberately NOT
- *  migrated from the old `hexokit-panel-server` coupling — that key encodes
+ *  migrated from the old `grid-panel-server` coupling — that key encodes
  *  the SERVER panel's own collapse state, not scope intent. */
-export const SESSIONS_SCOPE_KEY = "hexokit-panel-sessions-scope";
+export const SESSIONS_SCOPE_KEY = "grid-panel-sessions-scope";
 
 /** localStorage key holding the last-visited workspace name, written by
  *  SessionContext when visiting a workspace route. */
-export const LAST_SERVER_STORAGE_KEY = "hexokit-server";
+export const LAST_SERVER_STORAGE_KEY = "grid-server";
 
 export const SESSIONS_SCOPES = ["all", "current"] as const;
 

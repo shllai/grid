@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 type wakeLog struct {

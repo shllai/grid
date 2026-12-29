@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"strings"
 
-	"hexokit/internal/buildid"
+	"grid/internal/buildid"
 )
 
 const maxDNSLabelLen = 63

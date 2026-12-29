@@ -18,14 +18,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/daemon"
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/operator"
-	"hexokit/internal/riff"
-	"hexokit/internal/shellq"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/gigfacts"
+	"grid/internal/operator"
+	"grid/internal/riff"
+	"grid/internal/shellq"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // exec.go — the body of the hidden `rk operator run-exec` wrapper: it runs

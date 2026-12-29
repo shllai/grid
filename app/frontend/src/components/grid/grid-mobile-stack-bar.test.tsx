@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { setComposeStripFocused } from "@/lib/compose-strip-events";
-import { KeyModifier } from "@/lib/hexomux/types";
+import { KeyModifier } from "@/lib/gmux/types";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import type { LayoutStackNode, Surface } from "@/types/grid";
 import { GridMobileStackBar } from "./grid-mobile-stack-bar";
@@ -28,7 +28,7 @@ describe("GridMobileStackBar", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem("hexokit-compose-strip", "false");
+    localStorage.setItem("grid-compose-strip", "false");
     setComposeStripFocused(false);
     sendKey.mockClear().mockReturnValue(true);
     sendText.mockClear().mockReturnValue(true);

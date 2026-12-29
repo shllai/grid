@@ -1034,10 +1034,10 @@ describe("RelayMux noSelect on reconnect/resume and system power suspension", ()
     mux.close();
   });
 
-  it("subscribes to runkitShell.power.onChange and disposes on close()", async () => {
+  it("subscribes to gridShell.power.onChange and disposes on close()", async () => {
     let powerCb: ((payload: unknown) => void) | undefined;
     const dispose = vi.fn();
-    windowStub.runkitShell = {
+    windowStub.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       power: {

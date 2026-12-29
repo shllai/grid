@@ -4,23 +4,18 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 SVG="$REPO_ROOT/app/frontend/public/icon.svg"
-GRID_SVG="$REPO_ROOT/app/frontend/public/icon-grid.svg"
 OUT="$REPO_ROOT/app/frontend/public/generated-icons"
 
-for f in "$SVG" "$GRID_SVG"; do
-  if [ ! -f "$f" ]; then
-    echo "Error: $f not found" >&2
-    exit 1
-  fi
-done
+if [ ! -f "$SVG" ]; then
+  echo "Error: $SVG not found" >&2
+  exit 1
+fi
 
 mkdir -p "$OUT"
 mkdir -p "$REPO_ROOT/app/desktop/build"
-mkdir -p "$REPO_ROOT/app/desktop/build-grid"
 
-# Copy favicons (plain file copy, not symlink)
+# Copy favicon (plain file copy, not symlink)
 cp "$SVG" "$OUT/favicon.svg"
-cp "$GRID_SVG" "$OUT/favicon-grid.svg"
 
 # Generate PNGs with dark background and padding
 # Run from app/frontend/ so Node resolves sharp from its node_modules
@@ -44,16 +39,6 @@ const sets = [
       { name: "icon-192.png",          size: 192, padding: 0.20 },
       { name: "icon-512.png",          size: 512, padding: 0.20 },
       { name: "icon-512-maskable.png", size: 512, padding: 0.40 },
-    ],
-  },
-  {
-    svg: join(root, "app/frontend/public/icon-grid.svg"),
-    desktopOut: join(root, "app/desktop/build-grid/icon.png"),
-    desktopLabel: "app/desktop/build-grid/icon.png",
-    variants: [
-      { name: "icon-grid-192.png",          size: 192, padding: 0.20 },
-      { name: "icon-grid-512.png",          size: 512, padding: 0.20 },
-      { name: "icon-grid-512-maskable.png", size: 512, padding: 0.40 },
     ],
   },
 ];

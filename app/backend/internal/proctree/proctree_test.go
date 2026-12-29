@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
 )
 
 // TestMain installs gig's v0.5.3 process facts, the set every real process

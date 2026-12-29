@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func TestJudgmentSetReasonKinds(t *testing.T) {

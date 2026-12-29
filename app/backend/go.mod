@@ -1,4 +1,4 @@
-module hexokit
+module grid
 
 go 1.27.4
 

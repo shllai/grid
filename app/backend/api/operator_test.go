@@ -13,12 +13,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/gigfacts"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/gigsettings"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // operatorReq builds a POST /operator-request request for subject window @1
@@ -285,7 +285,7 @@ func TestOperatorRequestBusyGate(t *testing.T) {
 			if len(ops.agentSendCalls) != 0 {
 				t.Errorf("injection ran (%v) for a busy operator", ops.agentSendCalls)
 			}
-			queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "rk-daemon")
+			queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "grid-daemon")
 			if len(queue) != 1 || queue[0].template != "fix-tab-name" || queue[0].windowID != "@1" || queue[0].subjectServer != "default" {
 				t.Fatalf("queued requests = %+v, want fix-tab-name for @1 on default", queue)
 			}
@@ -308,7 +308,7 @@ func TestOperatorRequestBusyCoalescesDuplicate(t *testing.T) {
 			t.Fatalf("request %d status = %d, want 202; body=%s", i+1, rec.Code, rec.Body.String())
 		}
 	}
-	queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "rk-daemon")
+	queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "grid-daemon")
 	if len(queue) != 1 {
 		t.Fatalf("duplicate busy requests produced %d entries, want 1", len(queue))
 	}
@@ -324,7 +324,7 @@ func TestOperatorRequestQueueFull(t *testing.T) {
 	server.initSSEHub()
 	queue := server.sseHub.getOperatorQueue()
 	for i := 0; i < operatorQueueCap; i++ {
-		if err := queue.enqueue("rk-daemon", queuedOperatorRequest{
+		if err := queue.enqueue("grid-daemon", queuedOperatorRequest{
 			subjectServer: "default",
 			template:      "fix-tab-name",
 			windowID:      fmt.Sprintf("@%d", i+10),
@@ -649,7 +649,7 @@ func TestServerOperatorRequestBusyGate(t *testing.T) {
 			if len(ops.agentSendCalls) != 0 {
 				t.Errorf("injection ran (%v) for a busy operator", ops.agentSendCalls)
 			}
-			queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "rk-daemon")
+			queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "grid-daemon")
 			if len(queue) != 1 || queue[0].template != "spawn-task" || queue[0].text != "fix the flaky test" || queue[0].subjectServer != "default" {
 				t.Fatalf("queued requests = %+v, want spawn-task with its text", queue)
 			}
@@ -684,7 +684,7 @@ func TestServerOperatorRequestSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=rk-daemon", strings.NewReader(`{"template":"spawn-task","text":"fix the flaky test"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"spawn-task","text":"fix the flaky test"}`))
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1244,7 +1244,7 @@ func TestServerOperatorRequestColorTabsSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=rk-daemon", strings.NewReader(`{"template":"color-tabs"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"color-tabs"}`))
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1567,7 +1567,7 @@ func TestServerOperatorRequestUpdateAnnotationsSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=rk-daemon", strings.NewReader(`{"template":"update-annotations"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"update-annotations"}`))
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1842,7 +1842,7 @@ func TestUserMessageSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/windows/@1/operator-request?server=rk-daemon", strings.NewReader(`{"template":"user-message","text":"ship it"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/windows/@1/operator-request?server=grid-daemon", strings.NewReader(`{"template":"user-message","text":"ship it"}`))
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1932,7 +1932,7 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 
 	t.Run("window-scoped fix-tab-name delivers to rk-daemon with -L work", func(t *testing.T) {
 		sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
-			"rk-daemon": hostOpIdle,
+			"grid-daemon": hostOpIdle,
 			"work":      workSess,
 		}}
 		ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "❯ "}}
@@ -1951,7 +1951,7 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 
 	t.Run("server-scoped whats-stuck delivers to rk-daemon with -L work", func(t *testing.T) {
 		sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
-			"rk-daemon": hostOpIdle,
+			"grid-daemon": hostOpIdle,
 			"work":      workSess,
 		}}
 		ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "❯ "}}
@@ -1977,7 +1977,7 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 			}},
 		}}
 		sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
-			"rk-daemon": hostOpBusy,
+			"grid-daemon": hostOpBusy,
 			"work":      workSess,
 		}}
 		ops := &mockTmuxOps{}
@@ -1989,7 +1989,7 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":true`) {
 			t.Fatalf("status = %d body=%s, want 202 queued:true", rec.Code, rec.Body.String())
 		}
-		queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "rk-daemon")
+		queue, _ := operatorQueueState(server.sseHub.getOperatorQueue(), "grid-daemon")
 		if len(queue) != 1 || queue[0].subjectServer != "work" || queue[0].windowID != "@7" {
 			t.Fatalf("rk-daemon queue = %+v, want subjectServer=work windowID=@7", queue)
 		}

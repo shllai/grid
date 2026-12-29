@@ -9,14 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/buildid"
 )
 
 // withTempDefaultConfig points DefaultConfigPath at a temp dir for the test's
 // duration, returning the config path. It also stubs HOME (EnsureConfig runs
 // migrateLegacyConfPaths, which resolves ~/.rk from os.UserHomeDir at call
 // time — without the stub a test mutates the developer's real ~/.rk) and pins
-// the managed-path gate (init-time resolution of a real tmux_conf/RK_TMUX_CONF
+// the managed-path gate (init-time resolution of a real tmux_conf/GRID_TMUX_CONF
 // would otherwise turn EnsureConfig into a silent no-op).
 func withTempDefaultConfig(t *testing.T) string {
 	t.Helper()
@@ -61,8 +60,8 @@ func TestClassifyManagedConf(t *testing.T) {
 	}{
 		{"managed current", managed, ConfManagedCurrent},
 		{"managed stale", stale, ConfManagedStale},
-		{"legacy header, valid stamp, old body", legacyStale, ConfManagedStale},
-		{"legacy header, valid stamp, current body", legacyCurrentBody, ConfManagedStale},
+		{"legacy header, valid stamp, old body", legacyStale, ConfHandEdited},
+		{"legacy header, valid stamp, current body", legacyCurrentBody, ConfHandEdited},
 		{"legacy header, stamp mismatch", legacyTampered, ConfHandEdited},
 		{"no header", embed, ConfHandEdited},
 		{"hash mismatch", tampered, ConfHandEdited},
@@ -188,8 +187,8 @@ func TestEnsureConfigThreeState(t *testing.T) {
 
 	// A managed conf migrated from the pre-rename config home carries the
 	// legacy header suffix; it must classify managed-stale (never hand-edited)
-	// so the refresh puts it on the current header + embed.
-	t.Run("legacy-suffix managed conf force-writes and reports refreshed", func(t *testing.T) {
+	// A legacy run-kit header is treated as hand-edited (never overwritten).
+	t.Run("legacy-suffix conf is treated as hand-edited", func(t *testing.T) {
 		dest := withTempDefaultConfig(t)
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			t.Fatal(err)
@@ -203,12 +202,12 @@ func TestEnsureConfigThreeState(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EnsureConfig() error: %v", err)
 		}
-		if !refreshed {
-			t.Error("legacy-header stale file must report refreshed so the caller sweeps")
+		if refreshed {
+			t.Error("legacy-header file must not be overwritten by standalone Grid")
 		}
 		data, _ := os.ReadFile(dest)
-		if !bytes.Equal(data, ManagedConfigBytes(DefaultConfigBytes())) {
-			t.Error("legacy-header file must be force-written with the current stamped embed")
+		if !bytes.Equal(data, legacy) {
+			t.Error("legacy-header file was modified")
 		}
 	})
 
@@ -236,7 +235,7 @@ func TestEnsureConfigThreeState(t *testing.T) {
 }
 
 // TestEnsureConfigUserOwnedPathIsNoop pins the "you own everything" gate: when
-// the resolved config path is user-owned (tmux_conf or RK_TMUX_CONF redirected
+// the resolved config path is user-owned (tmux_conf or GRID_TMUX_CONF redirected
 // it), EnsureConfig writes nothing — no conf, no tmux.d/, no user.conf
 // scaffold, no refresh report. The gate rides the managedConfigPath package
 // var (fixed at init from the resolved path), flipped here the same way the
@@ -294,87 +293,6 @@ func TestEnsureConfigScaffoldsUserConf(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyConfPaths pins migration 2: legacy drop-ins move (a
-// same-name file at the new path wins), the old dir is breadcrumbed, and an
-// old tmux.conf is breadcrumb-renamed only when byte-equal to the embed.
-func TestMigrateLegacyConfPaths(t *testing.T) {
-	// DefaultConfigPath must live under the temp HOME for the migration to
-	// see the temp legacy root.
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	orig := DefaultConfigPath
-	DefaultConfigPath = filepath.Join(home, ".config", "run-kit", "tmux.conf")
-	t.Cleanup(func() { DefaultConfigPath = orig })
-
-	legacyDir := filepath.Join(home, ".rk", "tmux.d")
-	newDir := filepath.Join(home, ".config", "run-kit", "tmux.d")
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(newDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	legacyOnly := []byte("set -g status off\n")
-	conflictOld := []byte("# old version\n")
-	conflictNew := []byte("# new version — must win\n")
-	for name, content := range map[string][]byte{
-		"10-colors.conf": legacyOnly,
-		"user.conf":      conflictOld,
-	} {
-		if err := os.WriteFile(filepath.Join(legacyDir, name), content, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(newDir, "user.conf"), conflictNew, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("drop-ins move, conflicts keep the new file, old dir breadcrumbed", func(t *testing.T) {
-		migrateLegacyConfPaths()
-
-		got, err := os.ReadFile(filepath.Join(newDir, "10-colors.conf"))
-		if err != nil || !bytes.Equal(got, legacyOnly) {
-			t.Errorf("moved drop-in = %q, %v — want the legacy content", got, err)
-		}
-		got, err = os.ReadFile(filepath.Join(newDir, "user.conf"))
-		if err != nil || !bytes.Equal(got, conflictNew) {
-			t.Errorf("conflicting drop-in = %q, %v — the new path must win", got, err)
-		}
-		if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
-			t.Errorf("legacy tmux.d must be breadcrumbed away, stat err = %v", err)
-		}
-		if _, err := os.Stat(legacyDir + ".migrated"); err != nil {
-			t.Errorf("breadcrumb tmux.d.migrated missing: %v", err)
-		}
-	})
-
-	t.Run("byte-equal legacy conf is breadcrumb-renamed", func(t *testing.T) {
-		legacyConf := filepath.Join(home, ".rk", "tmux.conf")
-		if err := os.WriteFile(legacyConf, DefaultConfigBytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		migrateLegacyConfPaths()
-		if _, err := os.Stat(legacyConf); !os.IsNotExist(err) {
-			t.Errorf("byte-equal legacy conf must be renamed away, stat err = %v", err)
-		}
-		if _, err := os.Stat(legacyConf + ".migrated"); err != nil {
-			t.Errorf("breadcrumb tmux.conf.migrated missing: %v", err)
-		}
-	})
-
-	t.Run("non-embed legacy conf is left untouched", func(t *testing.T) {
-		legacyConf := filepath.Join(home, ".rk", "tmux.conf")
-		edited := []byte("# hand-tuned\nset -g prefix C-a\n")
-		if err := os.WriteFile(legacyConf, edited, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		migrateLegacyConfPaths()
-		got, err := os.ReadFile(legacyConf)
-		if err != nil || !bytes.Equal(got, edited) {
-			t.Errorf("hand-edited legacy conf = %q, %v — must stay untouched", got, err)
-		}
-	})
-}
 
 // TestRefreshSweep pins the sweep contract: exactly the enumerated (live)
 // managed servers are reloaded — external servers and managed-check read
@@ -517,12 +435,11 @@ func TestDefaultConfigMultiViewerSizingGuard(t *testing.T) {
 }
 
 func TestGridManagedConfHeaderAndNoLegacyMigration(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
 
 	body := []byte("set -g exit-empty off\n")
 	out := ManagedConfigBytes(body)
 	line, _, _ := bytes.Cut(out, []byte("\n"))
-	wantSuffix := " — DO NOT EDIT; overrides go in ~/.config/hexokit-grid/tmux.d/"
+	wantSuffix := " — DO NOT EDIT; overrides go in ~/.config/grid/tmux.d/"
 	if !strings.HasSuffix(string(line), wantSuffix) {
 		t.Errorf("grid header = %q, want suffix %q", line, wantSuffix)
 	}
@@ -540,7 +457,7 @@ func TestGridManagedConfHeaderAndNoLegacyMigration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	orig := DefaultConfigPath
-	DefaultConfigPath = filepath.Join(home, ".config", "hexokit-grid", "tmux.conf")
+	DefaultConfigPath = filepath.Join(home, ".config", "grid", "tmux.conf")
 	t.Cleanup(func() { DefaultConfigPath = orig })
 
 	legacyDropIn := filepath.Join(home, ".rk", "tmux.d", "10.conf")

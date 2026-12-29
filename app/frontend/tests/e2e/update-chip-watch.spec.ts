@@ -59,7 +59,7 @@ const WORK_SESSIONS = JSON.stringify([
 
 const DAEMON_SESSIONS = JSON.stringify([
   {
-    name: "rk-daemon",
+    name: "grid-daemon",
     windows: [
       {
         windowId: "@1",
@@ -73,7 +73,7 @@ const DAEMON_SESSIONS = JSON.stringify([
     ],
   },
   {
-    name: "rk-jobs",
+    name: "grid-jobs",
     windows: [
       {
         windowId: "@5",
@@ -148,7 +148,7 @@ async function setupUpdateWatchMock(
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([
-        { name: "rk-daemon", sessionCount: 2, protected: true, managed: true },
+        { name: "grid-daemon", sessionCount: 2, protected: true, managed: true },
       ]),
     }),
   );
@@ -160,7 +160,7 @@ async function setupUpdateWatchMock(
       contentType: "application/json",
       body: JSON.stringify({
         status: "updating",
-        watch: { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" },
+        watch: { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" },
       }),
     });
   });
@@ -168,7 +168,7 @@ async function setupUpdateWatchMock(
   await mockStateSocket(page, {
     sessionsByServer: {
       work: WORK_SESSIONS,
-      "rk-daemon": DAEMON_SESSIONS,
+      "grid-daemon": DAEMON_SESSIONS,
     },
     version: { version: "3.44.0", boot: "b1", brew: true },
     ...(withAmbientUpdate ? { updateAvailable: MINOR_UPDATE_PAYLOAD } : {}),
@@ -197,7 +197,7 @@ test.describe("UpdateChip click-to-watch navigation", () => {
     const mock = await setupUpdateWatchMock(page);
     await page.goto("/");
 
-    const chip = page.getByRole("button", { name: "Update HexoKit: v3.44.0 → v3.45.0" });
+    const chip = page.getByRole("button", { name: "Update Grid: v3.44.0 → v3.45.0" });
     await expect(chip).toBeVisible();
     await chip.click();
 
@@ -217,14 +217,14 @@ test.describe("UpdateChip click-to-watch navigation", () => {
   });
 
   /**
-   * Proves: triggering `HexoKit: Update Now` from the command palette with no
+   * Proves: triggering `Grid: Update Now` from the command palette with no
    * ambient update chip still lights the shared `updating…` chip in the top bar
    * and clicking it navigates to `/workspace`.
    *
    * Steps:
    * 1. Install the mocked state with no `update-available` payload and navigate
    *    to `/`.
-   * 2. Open the command palette, filter to `HexoKit: Update Now`, and select it.
+   * 2. Open the command palette, filter to `Grid: Update Now`, and select it.
    * 3. Assert `POST /api/update` fires once with `{ force: true }` and the
    *    enabled `updating…` chip appears in the top bar.
    * 4. Click the `updating…` chip and assert navigation to `/workspace`.
@@ -235,8 +235,8 @@ test.describe("UpdateChip click-to-watch navigation", () => {
     await expect(page.getByRole("button", { name: "More controls" })).toBeVisible();
 
     const input = await openCommandPalette(page);
-    await input.fill("HexoKit: Update Now");
-    await page.getByRole("option", { name: /HexoKit: Update Now/ }).click();
+    await input.fill("Grid: Update Now");
+    await page.getByRole("option", { name: /Grid: Update Now/ }).click();
 
     await expect.poll(() => mock.posts.length).toBe(1);
     expect(mock.posts[0]).toEqual({ force: true });
@@ -276,7 +276,7 @@ test.describe("UpdateChip click-to-watch navigation", () => {
 
     await page.getByRole("button", { name: "More controls" }).click();
     const menu = page.getByRole("menu", { name: "More controls" });
-    await menu.getByRole("menuitem", { name: "Update HexoKit: v3.44.0 → v3.45.0" }).click();
+    await menu.getByRole("menuitem", { name: "Update Grid: v3.44.0 → v3.45.0" }).click();
 
     await expect(page.getByText("rk-jobs:update is running")).toBeVisible();
     expect(mock.posts).toHaveLength(1);

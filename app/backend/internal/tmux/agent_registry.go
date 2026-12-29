@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	"hexokit/internal/proctree"
+	"grid/internal/proctree"
 )
 
 // Claude Code exposes interactive status in its per-PID session registry.

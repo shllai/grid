@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/buildid"
+	"grid/internal/buildid"
 )
 
 // Managed ownership of the default tmux.conf: rk declares ownership in-band
@@ -25,7 +25,7 @@ const (
 	// managedHeaderSuffix completes the managed header line. It doubles as the
 	// cheapest doc surface: the override pointer sits in the file at the
 	// moment of temptation.
-	managedHeaderSuffix = " — DO NOT EDIT; overrides go in ~/.config/hexokit/tmux.d/"
+	managedHeaderSuffix = " — DO NOT EDIT; overrides go in ~/.config/grid/tmux.d/"
 )
 
 // legacyManagedHeaderSuffixes holds prior suffixes a managed file may still
@@ -75,21 +75,14 @@ func ManagedConfigBytes(body []byte) []byte {
 }
 
 // matchManagedHeader splits a header line into its stamp and reports whether
-// the suffix is the current one. Only the prefix plus a known suffix (current
-// or legacy, when legacy fallback is active) qualify; anything else is not an
-// rk-managed header.
+// the suffix is the current one.
 func matchManagedHeader(header string) (stamp string, current bool, ok bool) {
 	if !strings.HasPrefix(header, managedHeaderPrefix) {
 		return "", false, false
 	}
-	suffixes := []string{activeManagedHeaderSuffix()}
-	if buildid.Current().UseLegacyHomeFallback {
-		suffixes = append(suffixes, legacyManagedHeaderSuffixes...)
-	}
-	for i, suffix := range suffixes {
-		if strings.HasSuffix(header, suffix) {
-			return strings.TrimSuffix(strings.TrimPrefix(header, managedHeaderPrefix), suffix), i == 0, true
-		}
+	suffix := activeManagedHeaderSuffix()
+	if strings.HasSuffix(header, suffix) {
+		return strings.TrimSuffix(strings.TrimPrefix(header, managedHeaderPrefix), suffix), true, true
 	}
 	return "", false, false
 }
@@ -169,71 +162,8 @@ func scaffoldUserConf() error {
 	return os.WriteFile(path, []byte(userConfStarter), 0o644)
 }
 
-// migrateLegacyConfPaths performs the ~/.rk → ~/.config/hexokit tmux migration
-// (migration 2), best-effort and never fatal: old tmux.d/*.conf drop-ins move
-// into the new tmux.d/ (a same-name file already at the new path wins — never
-// overwritten) and the old dir is breadcrumb-renamed; an old tmux.conf is
-// breadcrumb-renamed only when byte-equal to the current embed — the only
-// zero-false-positive managed-detector for pre-header files. Anything else may
-// carry user edits and is left untouched for the doctor recipe (hand-edited
-// confs are never auto-migrated).
-func migrateLegacyConfPaths() {
-	if !buildid.Current().UseLegacyHomeFallback {
-		return
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-	legacyRoot := filepath.Join(home, ".rk")
-	newRoot := filepath.Dir(DefaultConfigPath)
-	if filepath.Clean(legacyRoot) == filepath.Clean(newRoot) {
-		return
-	}
-	migrateLegacyDropIns(filepath.Join(legacyRoot, "tmux.d"), filepath.Join(newRoot, "tmux.d"))
-
-	legacyConf := filepath.Join(legacyRoot, "tmux.conf")
-	content, err := os.ReadFile(legacyConf)
-	if err != nil {
-		return
-	}
-	if !bytes.Equal(content, DefaultConfigBytes()) {
-		return
-	}
-	if err := os.Rename(legacyConf, legacyConf+".migrated"); err != nil {
-		slog.Warn("legacy tmux.conf breadcrumb failed; leaving in place", "path", legacyConf, "err", err)
-	}
-}
-
-// migrateLegacyDropIns moves legacy *.conf drop-ins into the new drop-in dir
-// and breadcrumb-renames the old dir. The old dir is renamed even when some
-// files stayed behind (name conflicts or move failures) — they remain
-// reachable under the renamed dir.
-func migrateLegacyDropIns(legacyDir, newDir string) {
-	entries, err := os.ReadDir(legacyDir)
-	if err != nil {
-		return // no legacy drop-in dir (or unreadable) — nothing to migrate
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".conf") {
-			continue
-		}
-		dst := filepath.Join(newDir, e.Name())
-		if _, err := os.Stat(dst); err == nil {
-			continue // the new path wins — never overwritten
-		}
-		if err := os.MkdirAll(newDir, 0o755); err != nil {
-			slog.Warn("legacy tmux.d migration: cannot create new drop-in dir", "dir", newDir, "err", err)
-			return
-		}
-		if err := os.Rename(filepath.Join(legacyDir, e.Name()), dst); err != nil {
-			slog.Warn("legacy tmux.d drop-in migration failed; leaving in place", "file", e.Name(), "err", err)
-		}
-	}
-	if err := os.Rename(legacyDir, legacyDir+".migrated"); err != nil {
-		slog.Warn("legacy tmux.d breadcrumb failed; leaving in place", "dir", legacyDir, "err", err)
-	}
-}
+// migrateLegacyConfPaths is a no-op for standalone Grid (no legacy migration).
+func migrateLegacyConfPaths() {}
 
 // sweepListServers / sweepReloadConfig / sweepIsManaged are the reload-sweep
 // seams — tests substitute them to prove the sweep only touches live-enumerated

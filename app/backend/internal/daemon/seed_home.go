@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/fsatomic"
-	"hexokit/internal/snapshot"
-	"hexokit/internal/tmux"
+	"grid/internal/fsatomic"
+	"grid/internal/snapshot"
+	"grid/internal/tmux"
 )
 
 const (
@@ -41,7 +41,7 @@ type SeedHomeOptions struct {
 
 // SeedHomeWorkspaceIfFresh seeds a one-time `home` workspace (server `home`,
 // session `home`, window `home` at $HOME) when all four fresh-install guards
-// pass: no RK_SERVER_ALLOWLIST, no <state>/home-seeded marker, no live
+// pass: no GRID_SERVER_ALLOWLIST, no <state>/home-seeded marker, no live
 // non-infra user workspaces, and no snapshot/tombstone/cohort history on disk.
 //
 // Errors are non-fatal to daemon startup; the marker is written atomically

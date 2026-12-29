@@ -10,7 +10,7 @@ const SERVER = "default";
 
 const SHELL_SERVERS = [
   { id: "h1", name: "Sahils-Mac-mini.local", url: "http://127.0.0.1:6123", origin: "http://127.0.0.1:6123", accentColor: "#2d8a4e", active: false, waiting: 0 },
-  { id: "h2", name: "agent1", url: "https://hexokit-agent1.ts.net", origin: "https://hexokit-agent1.ts.net", accentColor: "#d4a72c", active: false, waiting: 0 },
+  { id: "h2", name: "agent1", url: "https://grid-agent1.ts.net", origin: "https://grid-agent1.ts.net", accentColor: "#d4a72c", active: false, waiting: 0 },
   { id: "h3", name: "ws-01", url: "https://ws-01.bat-ordinal.ts.net", origin: "https://ws-01.bat-ordinal.ts.net", accentColor: "#e9d5ff", active: false, waiting: 0 },
   { id: "h4", name: "ws-02", url: "https://ws-02.bat-ordinal.ts.net", origin: "https://ws-02.bat-ordinal.ts.net", accentColor: "#c084fc", active: false, waiting: 0 },
   { id: "h5", name: "ws-03", url: "http://localhost", origin: "http://localhost", accentColor: "#9b5de5", active: true, waiting: 0 },
@@ -45,10 +45,10 @@ test("compact HostMenu density and Edit Hosts action", async ({ page }) => {
   await page.addInitScript((servers) => {
     const origin = window.location.origin;
     const list = servers.map((s) => (s.id === "h5" ? { ...s, url: origin, origin } : s));
-    localStorage.setItem("hexokit-sidebar-width", "248");
-    localStorage.setItem("hexokit-sidebar-open", "true");
-    localStorage.setItem("hexokit-strip-effect", "hex");
-    (window as unknown as Record<string, unknown>).runkitShell = {
+    localStorage.setItem("grid-sidebar-width", "248");
+    localStorage.setItem("grid-sidebar-open", "true");
+    localStorage.setItem("grid-strip-effect", "hex");
+    (window as unknown as Record<string, unknown>).gridShell = {
       platform: "darwin",
       version: "3.42.0",
       titlebarInsets: { left: 72, right: 0, top: 32 },

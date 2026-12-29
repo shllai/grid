@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/config"
-	"hexokit/internal/settings"
+	"grid/internal/config"
+	"grid/internal/settings"
 )
 
 func TestProxyInvalidPort(t *testing.T) {
@@ -366,7 +366,7 @@ func TestCodeRouteForwards(t *testing.T) {
 	defer upstream.Close()
 	portStr := strings.TrimPrefix(upstream.URL, "http://127.0.0.1:")
 
-	t.Setenv("RK_CODE_SERVER_PORT", portStr)
+	t.Setenv("GRID_CODE_SERVER_PORT", portStr)
 	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/code/?folder=/repo", nil)
@@ -415,7 +415,7 @@ func upstreamURL(r *http.Request) string {
 // probe, so a proxy attempt surfaces as 502 — anything but a redirect proves
 // the branch was skipped.
 func TestCodeRouteTrailingSlashRedirect(t *testing.T) {
-	t.Setenv("RK_CODE_SERVER_PORT", "3939")
+	t.Setenv("GRID_CODE_SERVER_PORT", "3939")
 	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/code?folder=/repo", nil)
@@ -448,8 +448,8 @@ func TestCodeRouteTrailingSlashRedirect(t *testing.T) {
 	}
 }
 
-// TestCodeRouteConventionPort proves the route resolves the RK_PORT+2
-// convention when RK_CODE_SERVER_PORT is unset (R1): the proxy target is the
+// TestCodeRouteConventionPort proves the route resolves the GRID_PORT+2
+// convention when GRID_CODE_SERVER_PORT is unset (R1): the proxy target is the
 // convention port, so a listener there is what answers.
 func TestCodeRouteConventionPort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -459,12 +459,12 @@ func TestCodeRouteConventionPort(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	t.Setenv("RK_PORT", strconv.Itoa(port-2))
-	t.Setenv("RK_CODE_SERVER_PORT", "")
+	t.Setenv("GRID_PORT", strconv.Itoa(port-2))
+	t.Setenv("GRID_CODE_SERVER_PORT", "")
 	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 
 	// Nothing serves the listener's socket at the HTTP layer, but a bare
-	// accept is enough: the proxy dials 127.0.0.1:RK_PORT+2 and the request
+	// accept is enough: the proxy dials 127.0.0.1:GRID_PORT+2 and the request
 	// fails differently (EOF/503-ish) than a connection-refused 502 would on
 	// an unserved port. The assertion that matters: NOT a redirect, NOT a 503
 	// from the unresolvable branch.
@@ -483,11 +483,11 @@ func TestCodeRouteConventionPort(t *testing.T) {
 }
 
 // TestCodeRouteUnresolvablePort proves the degenerate-config branch: an
-// RK_PORT whose +2 falls outside 1-65535 resolves to 0 and the route answers
+// GRID_PORT whose +2 falls outside 1-65535 resolves to 0 and the route answers
 // 503 rather than proxying nowhere.
 func TestCodeRouteUnresolvablePort(t *testing.T) {
-	t.Setenv("RK_PORT", "65535")
-	t.Setenv("RK_CODE_SERVER_PORT", "")
+	t.Setenv("GRID_PORT", "65535")
+	t.Setenv("GRID_CODE_SERVER_PORT", "")
 	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/code/", nil)
@@ -515,7 +515,7 @@ func TestCodeRouteFollowsResolvedPort(t *testing.T) {
 
 	get := func(t *testing.T, upstream *httptest.Server) string {
 		t.Helper()
-		t.Setenv("RK_CODE_SERVER_PORT", strings.TrimPrefix(upstream.URL, "http://127.0.0.1:"))
+		t.Setenv("GRID_CODE_SERVER_PORT", strings.TrimPrefix(upstream.URL, "http://127.0.0.1:"))
 		router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/code/", nil))

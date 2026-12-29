@@ -16,7 +16,7 @@ func TestHostWakePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HostWakePath: %v", err)
 	}
-	want := filepath.Join(stateHome, "hexokit", "operator", "host.wake")
+	want := filepath.Join(stateHome, "grid", "operator", "host.wake")
 	if p != want {
 		t.Errorf("HostWakePath = %q, want %q", p, want)
 	}

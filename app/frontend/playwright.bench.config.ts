@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { harnessPort } from "./tests/e2e/_harness";
 
 // The bench lane is single-rig by construction (scripts/test-e2e.sh forces one
-// worker for RK_E2E_LANE=bench). Uses full Chromium (`channel: "chromium"`) so
+// worker for GRID_E2E_LANE=bench). Uses full Chromium (`channel: "chromium"`) so
 // CDP SystemInfo.getProcessInfo and software WebGL are available.
 const port = harnessPort();
 

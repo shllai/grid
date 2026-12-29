@@ -5,7 +5,7 @@
  * the change tree routes the open into the calling tab.
  *
  * The opener is installed for real — `rk agent setup --yes` from the tree
- * being recorded (RK_E2E_APP_ROOT in the --before pass) into a temporary
+ * being recorded (GRID_E2E_APP_ROOT in the --before pass) into a temporary
  * home — and the agent shell runs in the rig's isolated tmux server with no
  * DISPLAY, as on a headless host. Every pane the demo shows runs a bash whose
  * rc file sets a neutral prompt last — Debian's bash reads /etc/bash.bashrc
@@ -32,7 +32,7 @@ const REPORT_HTML = `<!doctype html><html><head><title>${REPORT_TITLE}</title></
 </main></body></html>`;
 
 export function rigTmux(args: string[]): string {
-  if (!TMUX_SERVER.startsWith("rk-test-e2e-")) {
+  if (!TMUX_SERVER.startsWith("grid-test-e2e-")) {
     throw new Error("The agent opener demo requires the isolated e2e tmux socket");
   }
   return execFileSync("tmux", ["-L", TMUX_SERVER, ...args], { encoding: "utf8", timeout: 5_000 }).trim();
@@ -70,7 +70,7 @@ export function installAgentHome(cwdBackend: string): AgentHome {
   const bin = join(home, "bin");
   mkdirSync(bin);
   symlinkSync(realTmux(), join(bin, "tmux"));
-  const appRoot = process.env.RK_E2E_APP_ROOT;
+  const appRoot = process.env.GRID_E2E_APP_ROOT;
   const backend = appRoot ? join(appRoot, "app", "backend") : resolve(process.cwd(), cwdBackend);
   execFileSync("go", ["build", "-o", join(bin, "rk"), "./cmd/xk"], { cwd: backend, timeout: 120_000 });
   const path = [bin, "/usr/bin", "/bin"].join(delimiter);

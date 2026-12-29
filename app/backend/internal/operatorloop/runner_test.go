@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/operator"
-	"hexokit/internal/selfpath"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/operator"
+	"grid/internal/selfpath"
+	"grid/internal/tmux"
 )
 
 // launchCall captures what the runner asked tmux to create, plus whether the

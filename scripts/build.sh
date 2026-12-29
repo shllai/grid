@@ -17,8 +17,7 @@ cp -r "$REPO_ROOT/app/frontend/dist" "$REPO_ROOT/app/backend/build/frontend"
 touch "$REPO_ROOT/app/backend/build/frontend/.gitkeep"
 
 # Version comes from the latest git tag (fallback 0.0.0-dev), mirroring
-# build-desktop.sh — there is deliberately NO VERSION file in this repo
-# (tag-driven release flow, ea750837).
+# build-desktop.sh — there is deliberately NO VERSION file in this repo.
 VERSION="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 VERSION="${VERSION#v}"
 [ -n "$VERSION" ] || VERSION="0.0.0-dev"
@@ -30,32 +29,12 @@ pnpm run build
 pnpm run package -- "${VERSION}"
 
 echo "==> Copying code bridge VSIX to backend embed directory..."
-cp "rk-code-bridge-${VERSION}.vsix" "$REPO_ROOT/app/backend/build/codebridge/rk-code-bridge.vsix"
+cp "grid-code-bridge-${VERSION}.vsix" "$REPO_ROOT/app/backend/build/codebridge/grid-code-bridge.vsix"
 echo "${VERSION}" > "$REPO_ROOT/app/backend/build/codebridge/VERSION"
 
-CHANNEL="${HEXOKIT_CHANNEL:-stable}"
-case "$CHANNEL" in
-  stable)
-    BINARY_NAME="hexokit"
-    LDFLAGS="-X main.version=${VERSION}"
-    ;;
-  grid)
-    BINARY_NAME="hexokit-grid"
-    LDFLAGS="-X main.version=${VERSION} -X hexokit/internal/buildid.rawChannel=grid"
-    ;;
-  *)
-    echo "error: invalid HEXOKIT_CHANNEL='$CHANNEL' (want 'stable' or 'grid')" >&2
-    exit 1
-    ;;
-esac
-
-echo "==> Building ${BINARY_NAME} v${VERSION} (channel=${CHANNEL})..."
-
+echo "==> Building grid v${VERSION}..."
 cd "$REPO_ROOT/app/backend"
 mkdir -p "$REPO_ROOT/dist"
-CGO_ENABLED=0 go build -ldflags "$LDFLAGS" -o "$REPO_ROOT/dist/${BINARY_NAME}" ./cmd/xk
-if [ "$CHANNEL" = "grid" ]; then
-  ln -sf "$BINARY_NAME" "$REPO_ROOT/dist/xk-grid"
-fi
+CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o "$REPO_ROOT/dist/grid" ./cmd/grid
 
-echo "==> Built dist/${BINARY_NAME} (v${VERSION})"
+echo "==> Built dist/grid (v${VERSION})"

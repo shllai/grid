@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"hexokit/internal/gigfacts"
-	"hexokit/internal/gigsettings"
+	"grid/internal/gigfacts"
+	"grid/internal/gigsettings"
 )
 
 // gig_mcp.go — the Settings > Agents > MCP Servers routes over `gig mcp`.

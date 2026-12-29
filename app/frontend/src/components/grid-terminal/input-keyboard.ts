@@ -4,7 +4,7 @@ import {
   MAX_TEXT_INPUT_LEN,
   TerminalMode,
   type KeyEventKind,
-} from "@/lib/hexomux/types";
+} from "@/lib/gmux/types";
 
 export type KeyboardPlatform = "mac" | "other";
 
@@ -189,7 +189,7 @@ export function handleGridTerminalKeyDown(
     return false;
   }
 
-  // Yield to global HexoKit app chords (Cmd+K, workspace navigation, etc.)
+  // Yield to global Grid app chords (Cmd+K, workspace navigation, etc.)
   if (opts.actions.shouldYieldToAppChord?.(e)) {
     return false;
   }

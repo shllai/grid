@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/operator"
-	"hexokit/internal/stdioexec"
+	"grid/internal/operator"
+	"grid/internal/stdioexec"
 )
 
 // Subprocess bounds by class (Constitution I).

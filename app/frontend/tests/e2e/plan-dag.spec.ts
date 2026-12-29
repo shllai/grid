@@ -123,7 +123,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     page,
   }) => {
     await page.addInitScript(() => {
-      window.localStorage.setItem("hexokit-sidebar-open", "true");
+      window.localStorage.setItem("grid-sidebar-open", "true");
     });
     await mockPlanDag(page);
     await page.goto(`/plan/${PLAN_ID}`);
@@ -507,8 +507,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     page,
   }) => {
     await page.addInitScript(() => {
-      window.localStorage.setItem("hexokit-sidebar-open", "true");
-      window.localStorage.setItem("hexokit-panel-sessions-scope", "all");
+      window.localStorage.setItem("grid-sidebar-open", "true");
+      window.localStorage.setItem("grid-panel-sessions-scope", "all");
     });
     const stub = await mockPlanDag(page, {
       extraServers: ["sandbox"],
@@ -796,7 +796,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    *    and verify Clear Queue also renders one Preview button for `SHL-18`.
    * 3. Measure the default Issue Inspector width (`342px`), drag
    *    `issue-inspector-resize-handle` left by `160px`, assert the panel
-   *    widens to `~502px` and persists `"hexokit-plan-inspector-width"`.
+   *    widens to `~502px` and persists `"grid-plan-inspector-width"`.
    * 4. Reload `/plan/573761b6c268` and verify the widened width restores, then
    *    double-click the handle and verify reset to `342px`.
    */
@@ -861,7 +861,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     expect(Math.round(widenedBox!.width)).toBeLessThanOrEqual(510);
 
     const stored = await page.evaluate(() =>
-      window.localStorage.getItem("hexokit-plan-inspector-width"),
+      window.localStorage.getItem("grid-plan-inspector-width"),
     );
     expect(Number(stored)).toBeGreaterThanOrEqual(495);
 
@@ -877,7 +877,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     expect(resetBox).not.toBeNull();
     expect(Math.round(resetBox!.width)).toBe(342);
     const storedAfterReset = await page.evaluate(() =>
-      window.localStorage.getItem("hexokit-plan-inspector-width"),
+      window.localStorage.getItem("grid-plan-inspector-width"),
     );
     expect(storedAfterReset).toBe("342");
   });

@@ -2,42 +2,42 @@
 set -euo pipefail
 
 # Per-worktree derived identity (E2E_PORT / E2E_TMUX_FAMILY / E2E_TMUX_SERVER /
-# E2E_CODE_SERVER_PORT) — see scripts/e2e-env.sh. Ambient RK_PORT is not an
-# input; RK_E2E_PORT / preset E2E_TMUX_SERVER override. The derived stub port
-# is promoted to the RK_CODE_SERVER_PORT preset dev.sh keys on (the harness's
+# E2E_CODE_SERVER_PORT) — see scripts/e2e-env.sh. Ambient GRID_PORT is not an
+# input; GRID_E2E_PORT / preset E2E_TMUX_SERVER override. The derived stub port
+# is promoted to the GRID_CODE_SERVER_PORT preset dev.sh keys on (the harness's
 # externally-managed carve-out). The run holds the per-worktree lock
-# /tmp/rk-e2e-wt-<uid>-<token>.lock from before the stale-kill until exit, so
+# /tmp/grid-e2e-wt-<uid>-<token>.lock from before the stale-kill until exit, so
 # sibling runs started in the SAME worktree queue instead of colliding.
 #
-# RK_E2E_LANE selects which Playwright project runs against the rig: `web`
+# GRID_E2E_LANE selects which Playwright project runs against the rig: `web`
 # (default) is app/frontend's suite; `desktop` (via scripts/test-desktop-e2e.sh)
 # is app/desktop's Electron lane; `demo` (via scripts/demo.sh) is app/frontend's
 # recording lane under playwright.demo.config.ts; `shell-demo` (via
 # scripts/demo.sh) is app/desktop's recording lane under
 # playwright.demo.config.ts — one rig, one lock, one cleanup for all four.
 #
-# RK_E2E_APP_ROOT redirects the single-rig `just dev` launch to another
+# GRID_E2E_APP_ROOT redirects the single-rig `just dev` launch to another
 # checkout (the demo lane's --before pass serves a base ref's code from a
 # temporary worktree); the harness itself — identity, lock, cleanup, and the
 # Playwright run — always belongs to THIS tree.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/e2e-env.sh"
-RK_CODE_SERVER_PORT="$E2E_CODE_SERVER_PORT"
+GRID_CODE_SERVER_PORT="$E2E_CODE_SERVER_PORT"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if [[ "${RK_TEST_STOCK_TMUX:-}" != "1" ]]; then
+if [[ "${GRID_TEST_STOCK_TMUX:-}" != "1" ]]; then
   PATH="$("$SCRIPT_DIR/ensure-pinned-tmux.sh"):$PATH"
   export PATH
 fi
 
-if [[ "${RK_TEST_STOCK_HEXOMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-hexomux.sh" ]]; then
-  PATH="$("$SCRIPT_DIR/ensure-pinned-hexomux.sh"):$PATH"
+if [[ "${GRID_TEST_STOCK_GMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-gmux.sh" ]]; then
+  PATH="$("$SCRIPT_DIR/ensure-pinned-gmux.sh"):$PATH"
   export PATH
 fi
 
 # Rig count. 1 (the default) is the single-rig lane: one tmux server + one
 # `just dev` shared by a serial Playwright run — what developers run locally.
-# RK_E2E_WORKERS=N (N>1) is the multi-rig lane: N complete rigs on this box
+# GRID_E2E_WORKERS=N (N>1) is the multi-rig lane: N complete rigs on this box
 # (tmux server, Go backend, Vite, code-server stub port, state home), one per
 # Playwright worker, so N spec files run at once. Every rig gets its own
 # socket SUB-family (${E2E_TMUX_FAMILY}w<i>-) and its backend's allowlist is
@@ -47,19 +47,19 @@ fi
 # E2E_RIG_END); those
 # triples belong to OTHER worktrees' derivations on a shared dev box, which
 # is why this lane is meant for CI (one worktree per VM).
-E2E_WORKERS="${RK_E2E_WORKERS:-1}"
+E2E_WORKERS="${GRID_E2E_WORKERS:-1}"
 # `10#` forces decimal so a leading zero ("08") is neither an arithmetic error
 # nor octal.
 { [[ "$E2E_WORKERS" =~ ^[0-9]+$ ]] && [ $(( 10#$E2E_WORKERS )) -ge 1 ]; } && E2E_WORKERS=$(( 10#$E2E_WORKERS )) || E2E_WORKERS=1
-# The desktop lane (RK_E2E_LANE=desktop, scripts/test-desktop-e2e.sh) is
+# The desktop lane (GRID_E2E_LANE=desktop, scripts/test-desktop-e2e.sh) is
 # single-rig by construction — one shell over one rig's two-origin host pair —
 # so it always runs one worker against app/desktop's Playwright project. The
-# demo lanes (RK_E2E_LANE=demo / shell-demo, scripts/demo.sh) are likewise
+# demo lanes (GRID_E2E_LANE=demo / shell-demo, scripts/demo.sh) are likewise
 # single-rig: a recording is a serial, human-paced run under the lane's
 # playwright.demo.config.ts (app/frontend's and app/desktop's respectively).
 # The web lane is unchanged.
 PLAYWRIGHT_CONFIG_ARGS=()
-case "${RK_E2E_LANE:-web}" in
+case "${GRID_E2E_LANE:-web}" in
   desktop)
     E2E_WORKERS=1
     PLAYWRIGHT_DIR="app/desktop"
@@ -87,7 +87,7 @@ esac
 # below), so more rigs than triples would alias a rig onto rig 0's ports
 # undetected.
 if [ "$E2E_WORKERS" -gt "$E2E_RIG_TRIPLES" ]; then
-  echo "ERROR: RK_E2E_WORKERS=$E2E_WORKERS exceeds the $E2E_RIG_TRIPLES port triples of the e2e block ($E2E_RIG_START-$E2E_RIG_END); one rig per triple." >&2
+  echo "ERROR: GRID_E2E_WORKERS=$E2E_WORKERS exceeds the $E2E_RIG_TRIPLES port triples of the e2e block ($E2E_RIG_START-$E2E_RIG_END); one rig per triple." >&2
   exit 1
 fi
 
@@ -110,7 +110,7 @@ fi
 # the older run may be the user's — so contention waits, bounded.
 _wt_lock_fd=""
 if command -v flock >/dev/null 2>&1; then
-  _wt_lock_file="/tmp/rk-e2e-wt-$(id -u)-${E2E_TOKEN}.lock"
+  _wt_lock_file="/tmp/grid-e2e-wt-$(id -u)-${E2E_TOKEN}.lock"
   # Grouped so the 2>/dev/null scopes to the open: a bare `exec {fd}>>f
   # 2>/dev/null` redirects the SHELL's stderr permanently.
   if { exec {_wt_lock_fd}>>"$_wt_lock_file"; } 2>/dev/null; then
@@ -143,12 +143,12 @@ without_lock_fd() {
 # Hermetic per-run state: the backend's disk carve-outs (layout snapshots, the
 # PR-status seed cache) land under this temp dir instead of the developer's
 # real $XDG_STATE_HOME/hexokit, and the EXIT trap removes it. The config root
-# is isolated too: RK_CONFIG_DIR (exported to the backend launch and the
+# is isolated too: GRID_CONFIG_DIR (exported to the backend launch and the
 # playwright run below) points settings reads/writes at the per-run
 # $E2E_STATE_HOME/config instead of the developer's real
 # ~/.config/hexokit/config.yaml, so parallel worktree runs cannot race on it.
 # Specs that touch the file keep their snapshot/restore pattern as the
-# fallback for the interactive `just pw` lane, which sets no RK_CONFIG_DIR.
+# fallback for the interactive `just pw` lane, which sets no GRID_CONFIG_DIR.
 E2E_STATE_HOME="$(mktemp -d)"
 
 # Fixture gig for a host without one (CI). The daemon reads
@@ -175,7 +175,7 @@ fi
 # ONLY to the backend launch, never to the Playwright run.
 make_state_home() {
   local root="$1"
-  local ext_dir="$root/data/code-server/extensions/run-kit.rk-code-bridge-0.0.0-e2e"
+  local ext_dir="$root/data/code-server/extensions/shll.grid-code-bridge-0.0.0-e2e"
   local now
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$root/config" "$root/hexokit" "$ext_dir"
@@ -186,11 +186,11 @@ make_state_home() {
 {"schema":1,"entries":{"shared-telemetry-notice":{"first_shown_at":"$now","dismissed_at":"$now"},"telemetry-notice":{"first_shown_at":"$now","dismissed_at":"$now"}},"posts":{}}
 JSON
   )
-  printf '%s' '{"name":"rk-code-bridge","publisher":"run-kit","version":"0.0.0-e2e"}' \
+  printf '%s' '{"name":"grid-code-bridge","publisher":"shll","version":"0.0.0-e2e"}' \
     > "$ext_dir/package.json"
 }
 make_state_home "$E2E_STATE_HOME"
-RK_CONFIG_DIR="$E2E_STATE_HOME/config"
+GRID_CONFIG_DIR="$E2E_STATE_HOME/config"
 E2E_DATA_HOME="$E2E_STATE_HOME/data"
 
 # DEV_PGIDS holds the process-group IDs of the detached server launches (one
@@ -200,11 +200,11 @@ E2E_DATA_HOME="$E2E_STATE_HOME/data"
 DEV_PGIDS=()
 _bench_wan_active=0
 
-reap_hexomuxd_under() {
+reap_gmuxd_under() {
   local state_home="$1"
   local pidfile pid i
   [ -d "$state_home/hexokit/mux" ] || return 0
-  for pidfile in "$state_home"/hexokit/mux/*/hexomuxd.pid; do
+  for pidfile in "$state_home"/hexokit/mux/*/gmuxd.pid; do
     [ -f "$pidfile" ] || continue
     pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
     case "$pid" in
@@ -269,7 +269,7 @@ cleanup() {
   # the residue file (e.g. secondaries a spec's afterAll killed mid-run).
   local sock_dir="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
   case "$E2E_TMUX_FAMILY" in
-    rk-test-e2e | rk-test-e2e-)
+    rk-test-e2e | grid-test-e2e-)
       echo "WARNING: refusing the family socket sweep — anchor '$E2E_TMUX_FAMILY' is a bare default that prefixes every worktree's family. Reaping only the primary '$E2E_TMUX_SERVER'." >&2
       tmux -L "$E2E_TMUX_SERVER" kill-server 2>/dev/null || true
       rm -f "$sock_dir/$E2E_TMUX_SERVER" 2>/dev/null || true
@@ -282,11 +282,11 @@ cleanup() {
       done
       ;;
   esac
-  reap_hexomuxd_under "$E2E_STATE_HOME"
+  reap_gmuxd_under "$E2E_STATE_HOME"
   local _rs
   for _rs in ${RIG_STATE[@]+"${RIG_STATE[@]}"}; do
     [ "$_rs" = "$E2E_STATE_HOME" ] && continue
-    reap_hexomuxd_under "$_rs"
+    reap_gmuxd_under "$_rs"
   done
   rm -rf "$E2E_STATE_HOME"
 }
@@ -317,18 +317,18 @@ _steps=0
 # worktree owns dies to the kill above. Bounded to the rig block.
 while triple_busy; do
   if [ $(( E2E_PORT + 3 + 2 )) -gt "$E2E_RIG_END" ] || [ "$_steps" -ge 20 ]; then
-    echo "ERROR: no free port triple in the e2e block ($E2E_RIG_START-$E2E_RIG_END); set RK_E2E_PORT explicitly." >&2
+    echo "ERROR: no free port triple in the e2e block ($E2E_RIG_START-$E2E_RIG_END); set GRID_E2E_PORT explicitly." >&2
     exit 1
   fi
   E2E_PORT=$(( E2E_PORT + 3 ))
-  RK_CODE_SERVER_PORT=$(( E2E_PORT + 2 ))
+  GRID_CODE_SERVER_PORT=$(( E2E_PORT + 2 ))
   _steps=$(( _steps + 1 ))
   kill_triple
   sleep 1
 done
 if [ "$_steps" -gt 0 ]; then
   echo "NOTE: derived ports busy with an unkillable owner; stepped forward to :$E2E_PORT."
-  echo "      A stepped-forward rig is not derivable by 'just pw' — pass RK_E2E_PORT=$E2E_PORT to it."
+  echo "      A stepped-forward rig is not derivable by 'just pw' — pass GRID_E2E_PORT=$E2E_PORT to it."
 fi
 
 # Rig table, indexed by Playwright parallel index. The single-rig lane is one
@@ -343,10 +343,10 @@ RIG_FAMILY=()
 RIG_STATE=()
 if [ "$E2E_WORKERS" -eq 1 ]; then
   RIG_PORT+=("$E2E_PORT")
-  # The single rig's stub port is the derived +2 OR a preset RK_CODE_SERVER_PORT
+  # The single rig's stub port is the derived +2 OR a preset GRID_CODE_SERVER_PORT
   # (e2e-env.sh honors the preset); the row carries whichever applies so the
   # worker-side remap never re-derives it and discards the preset.
-  RIG_CODE_PORT+=("$RK_CODE_SERVER_PORT")
+  RIG_CODE_PORT+=("$GRID_CODE_SERVER_PORT")
   RIG_SERVER+=("$E2E_TMUX_SERVER")
   RIG_FAMILY+=("$E2E_TMUX_FAMILY")
   RIG_STATE+=("$E2E_STATE_HOME")
@@ -355,7 +355,7 @@ else
     # Rig i takes the i-th triple after the derived one, WRAPPING inside the
     # rig block so a worktree that hashes to the last triple still gets a
     # valid rig 1 (last triple → block start), rather than falling off the
-    # end. A preset RK_E2E_PORT outside (or misaligned inside) the block is
+    # end. A preset GRID_E2E_PORT outside (or misaligned inside) the block is
     # the caller's range: plain +3 per rig there.
     if [ "$i" -eq 0 ]; then
       _rig_port="$E2E_PORT"
@@ -372,7 +372,7 @@ else
       # sibling's live rig) and the run fails loud instead. On CI (one
       # worktree per VM) they are always free.
       if triple_busy "$_rig_port"; then
-        echo "ERROR: rig $i's port triple (:$_rig_port) is already in use; the multi-rig lane needs RK_E2E_WORKERS consecutive free triples and never kills a listener outside its own derived triple. Use RK_E2E_WORKERS=1 on a shared dev box." >&2
+        echo "ERROR: rig $i's port triple (:$_rig_port) is already in use; the multi-rig lane needs GRID_E2E_WORKERS consecutive free triples and never kills a listener outside its own derived triple. Use GRID_E2E_WORKERS=1 on a shared dev box." >&2
         exit 1
       fi
     fi
@@ -388,9 +388,9 @@ else
   # any worker whose rig lookup finds no row use these; workers re-point the
   # same vars at their own row (tests/e2e/_rig.ts).
   E2E_PORT="${RIG_PORT[0]}"
-  RK_CODE_SERVER_PORT="${RIG_CODE_PORT[0]}"
+  GRID_CODE_SERVER_PORT="${RIG_CODE_PORT[0]}"
   E2E_TMUX_SERVER="${RIG_SERVER[0]}"
-  RK_CONFIG_DIR="${RIG_STATE[0]}/config"
+  GRID_CONFIG_DIR="${RIG_STATE[0]}/config"
   echo "multi-rig lane: $E2E_WORKERS rigs — ports ${RIG_PORT[*]} — servers ${RIG_SERVER[*]}"
 fi
 
@@ -436,7 +436,7 @@ done
 # it back off immediately (after capturing the PGID) so the rest of the script
 # keeps its normal job behavior.
 #
-# RK_SERVER_ALLOWLIST scopes the backend's READ path: tmux.ListServers (and
+# GRID_SERVER_ALLOWLIST scopes the backend's READ path: tmux.ListServers (and
 # every consumer rooted at it — /api/servers, board enumeration) returns only
 # this worktree's e2e family, so board routes open one SSE per test server
 # instead of one per live operator server on a busy box. It is anchored on
@@ -444,7 +444,7 @@ done
 # are admitted. This is distinct from E2E_TMUX_SERVER, which scopes the WRITE
 # socket the tests target.
 #
-# RK_CODE_SERVER_PORT (260811-k3vp) configures the code lens/surface for the
+# GRID_CODE_SERVER_PORT (260811-k3vp) configures the code lens/surface for the
 # code-surface spec — the spec binds a stub HTTP server on this port and
 # toggles it to drive the reachable/not-running states. The value is the
 # derived triple's +2 (e2e-env.sh; a preset env var still wins), so parallel
@@ -486,10 +486,10 @@ spawn_group() {
   DEV_PGIDS+=("$pgid")
 }
 
-if [ -n "${RK_E2E_APP_ROOT:-}" ]; then
-  # RK_E2E_APP_ROOT (the demo lane's --before pass) serves another checkout's
+if [ -n "${GRID_E2E_APP_ROOT:-}" ]; then
+  # GRID_E2E_APP_ROOT (the demo lane's --before pass) serves another checkout's
   # code: `just dev` must resolve THAT tree's justfile and entrypoint.
-  spawn_group "cd \"$RK_E2E_APP_ROOT\" && RK_PORT=$E2E_PORT RK_SERVER_ALLOWLIST=$E2E_TMUX_FAMILY E2E_TMUX_FAMILY=$E2E_TMUX_FAMILY RK_CODE_SERVER_PORT=$RK_CODE_SERVER_PORT RK_TERMINAL_MUX=${RK_TERMINAL_MUX:-auto} XDG_STATE_HOME=$E2E_STATE_HOME XDG_DATA_HOME=$E2E_DATA_HOME RK_CONFIG_DIR=$RK_CONFIG_DIR E2E_HARNESS=1 exec just dev"
+  spawn_group "cd \"$GRID_E2E_APP_ROOT\" && GRID_PORT=$E2E_PORT GRID_SERVER_ALLOWLIST=$E2E_TMUX_FAMILY E2E_TMUX_FAMILY=$E2E_TMUX_FAMILY GRID_CODE_SERVER_PORT=$GRID_CODE_SERVER_PORT GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$E2E_STATE_HOME XDG_DATA_HOME=$E2E_DATA_HOME GRID_CONFIG_DIR=$GRID_CONFIG_DIR E2E_HARNESS=1 exec just dev"
 else
   # Build the backend binary once into the run's state home and run it directly
   # (no air / live-reload needed — the suite never edits Go sources mid-run,
@@ -499,13 +499,13 @@ else
   # keep Vite's default node_modules/.vite cache so repeated local runs stay warm.
   cp "$REPO_ROOT/configs/tmux/default.conf" "$REPO_ROOT/app/backend/build/tmux.conf"
   echo "e2e harness: building the backend once..."
-  (cd "$REPO_ROOT/app/backend" && go build -o "$E2E_STATE_HOME/rk" ./cmd/xk)
+  (cd "$REPO_ROOT/app/backend" && go build -o "$E2E_STATE_HOME/rk" ./cmd/grid)
   for (( i=0; i<E2E_WORKERS; i++ )); do
     _p="${RIG_PORT[$i]}"; _f="${RIG_FAMILY[$i]}"; _s="${RIG_STATE[$i]}"
-    spawn_group "cd $REPO_ROOT/app/backend && echo \$\$ > $_s/backend.pid && RK_PORT=$(( _p + 1 )) RK_HOST=127.0.0.1 LOG_LEVEL=debug RK_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f RK_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} RK_TERMINAL_MUX=${RK_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_s XDG_DATA_HOME=$_s/data RK_CONFIG_DIR=$_s/config exec $E2E_STATE_HOME/rk"
+    spawn_group "cd $REPO_ROOT/app/backend && echo \$\$ > $_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_s XDG_DATA_HOME=$_s/data GRID_CONFIG_DIR=$_s/config exec $E2E_STATE_HOME/rk"
     _vite_cache=""
     [ "$E2E_WORKERS" -gt 1 ] && _vite_cache="VITE_CACHE_DIR=$_s/vite"
-    spawn_group "cd $REPO_ROOT/app/frontend && RK_PORT=$_p RK_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"
+    spawn_group "cd $REPO_ROOT/app/frontend && GRID_PORT=$_p GRID_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"
   done
 fi
 
@@ -559,29 +559,29 @@ E2E_RIGS+="]"
 # args ("$@") to playwright so callers can scope the run (e.g. `just test-e2e
 # mobile-layout`) against the same seeded test server. Playwright reads the
 # base port from E2E_PORT — a variable only the harness sets (ambient direnv
-# exports RK_PORT, so a spec-side RK_PORT read would defeat the :21999
-# fail-closed sentinel on a bare `playwright test`); RK_PORT is still passed
+# exports GRID_PORT, so a spec-side GRID_PORT read would defeat the :21999
+# fail-closed sentinel on a bare `playwright test`); GRID_PORT is still passed
 # for any non-Playwright reader in the child env. XDG_STATE_HOME is forwarded
 # so a spec can write into the SAME per-run state home the backend reads
 # (e.g. a fake code-bridge host record under run-kit/cb/hosts/).
 #
-# E2E_RIGS + RK_E2E_WORKERS drive the multi-rig lane on the Playwright side:
-# the config sizes its worker pool from RK_E2E_WORKERS and each worker
+# E2E_RIGS + GRID_E2E_WORKERS drive the multi-rig lane on the Playwright side:
+# the config sizes its worker pool from GRID_E2E_WORKERS and each worker
 # re-points the harness vars above at its own rig row (tests/e2e/_rig.ts).
 # E2E_TMUX_FAMILY stays the worktree-level anchor so global teardown sweeps
 # every rig's sub-family; the other vars describe rig 0.
 run_playwright() {
-  if [ "${RK_BENCH_WAN:-0}" = "1" ]; then
-    "$SCRIPT_DIR/gui-perf-link.sh" on "$BENCH_BACKEND_PORT" "${RK_BENCH_WAN_RTT:-100}" "${RK_BENCH_WAN_MBIT:-20}" >&2
+  if [ "${GRID_BENCH_WAN:-0}" = "1" ]; then
+    "$SCRIPT_DIR/gui-perf-link.sh" on "$BENCH_BACKEND_PORT" "${GRID_BENCH_WAN_RTT:-100}" "${GRID_BENCH_WAN_MBIT:-20}" >&2
     _bench_wan_active=1
   fi
-  cd "$PLAYWRIGHT_DIR" && RK_PORT=$E2E_PORT E2E_PORT=$E2E_PORT E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" RK_CODE_SERVER_PORT="$RK_CODE_SERVER_PORT" XDG_STATE_HOME="${RIG_STATE[0]}" RK_CONFIG_DIR="$RK_CONFIG_DIR" E2E_RIGS="$E2E_RIGS" RK_E2E_WORKERS="$E2E_WORKERS" BENCH_BACKEND_PORT="$BENCH_BACKEND_PORT" BENCH_BACKEND_PID_FILE="$BENCH_BACKEND_PID_FILE" without_lock_fd pnpm exec playwright test ${PLAYWRIGHT_CONFIG_ARGS[@]+"${PLAYWRIGHT_CONFIG_ARGS[@]}"} "$@"
+  cd "$PLAYWRIGHT_DIR" && GRID_PORT=$E2E_PORT E2E_PORT=$E2E_PORT E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" GRID_CODE_SERVER_PORT="$GRID_CODE_SERVER_PORT" XDG_STATE_HOME="${RIG_STATE[0]}" GRID_CONFIG_DIR="$GRID_CONFIG_DIR" E2E_RIGS="$E2E_RIGS" GRID_E2E_WORKERS="$E2E_WORKERS" BENCH_BACKEND_PORT="$BENCH_BACKEND_PORT" BENCH_BACKEND_PID_FILE="$BENCH_BACKEND_PID_FILE" without_lock_fd pnpm exec playwright test ${PLAYWRIGHT_CONFIG_ARGS[@]+"${PLAYWRIGHT_CONFIG_ARGS[@]}"} "$@"
 }
 
 # Concurrency throttle (load, not correctness — the derived identity already
 # isolates across worktrees, and the per-worktree lock above is the
 # correctness lock within one; ordering and the no-deadlock argument live in
-# that block's comment): a flock counting semaphore over RK_E2E_SLOTS slot files
+# that block's comment): a flock counting semaphore over GRID_E2E_SLOTS slot files
 # (/tmp/rk-e2e-slot-<uid>-{0..N-1}, default N=2, 1 = strict series) shared by
 # every worktree on this box. The suite is timing-sensitive under parallel
 # Playwright+Vite+Go CPU load, so cross-worktree runs queue for a slot before
@@ -590,7 +590,7 @@ run_playwright() {
 # suffix keeps slots per-user — opening another user's slot file (or inheriting
 # their lock holder) must not abort this run under `set -e`.
 if command -v flock >/dev/null 2>&1; then
-  E2E_SLOTS="${RK_E2E_SLOTS:-2}"
+  E2E_SLOTS="${GRID_E2E_SLOTS:-2}"
   [[ "$E2E_SLOTS" =~ ^[0-9]+$ ]] || E2E_SLOTS=2
   [ "$E2E_SLOTS" -ge 1 ] || E2E_SLOTS=1
   # Slot-file opens are guarded and GROUPED — the `{ …; } 2>/dev/null` scopes the
@@ -608,7 +608,7 @@ if command -v flock >/dev/null 2>&1; then
   done
   if [ -z "$_e2e_lock_fd" ]; then
     if { exec {fd}>>"/tmp/rk-e2e-slot-$(id -u)-0"; } 2>/dev/null; then
-      echo "e2e throttle: all $E2E_SLOTS slot(s) busy — waiting up to 30s on slot 0 (tune via RK_E2E_SLOTS)"
+      echo "e2e throttle: all $E2E_SLOTS slot(s) busy — waiting up to 30s on slot 0 (tune via GRID_E2E_SLOTS)"
       if ! flock -w 30 "$fd"; then
         echo "ERROR: e2e throttle: slot 0 busy after 30s. Reschedule this shard." >&2
         exit 1

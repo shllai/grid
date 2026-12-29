@@ -38,7 +38,7 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 
 describe("launcher-preset-mru", () => {
   it("exports expected key and max constants", () => {
-    expect(LAUNCHER_PRESET_MRU_KEY).toBe("hexokit-launcher-preset-mru");
+    expect(LAUNCHER_PRESET_MRU_KEY).toBe("grid-launcher-preset-mru");
     expect(LAUNCHER_PRESET_MRU_MAX).toBe(3);
   });
 

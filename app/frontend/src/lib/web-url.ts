@@ -445,7 +445,7 @@ const ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE =
   /^\/api\/plans\/[^/]+\/artifacts(\/|$)/;
 
 const GRID_WEBVIEW_SELF_EMBED_REASON =
-  "Cannot embed HexoKit app routes inside a webview; same-origin URLs must use /present/, /proxy/, /files/, or /api/plans/<id>/artifacts/";
+  "Cannot embed Grid app routes inside a webview; same-origin URLs must use /present/, /proxy/, /files/, or /api/plans/<id>/artifacts/";
 
 export type SpaRouteFirstSegment = "" | "workspace" | "grid" | "plan";
 export type HostWebTileContentSegment = "present" | "proxy" | "files" | "plan-artifact";

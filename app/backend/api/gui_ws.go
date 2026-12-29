@@ -10,10 +10,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
-	"hexokit/internal/daemon"
-	"hexokit/internal/gui"
-	"hexokit/internal/settings"
-	"hexokit/internal/validate"
+	"grid/internal/daemon"
+	"grid/internal/gui"
+	"grid/internal/settings"
+	"grid/internal/validate"
 )
 
 // GUI relay — `/ws/gui/{id}`.

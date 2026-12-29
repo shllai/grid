@@ -16,9 +16,9 @@ import type { KeyBinding } from "@/lib/keybindings";
  * (`composePanes` in internal/riff), so per-macro dynamic args are not
  * expressible without a backend extension. Encode arguments in the preset.
  *
- * Persistence is per-device: definitions in `localStorage["hexokit-macros"]`
+ * Persistence is per-device: definitions in `localStorage["grid-macros"]`
  * (a JSON array of MacroAction); each macro's key combo lives as an ordinary
- * override entry in `localStorage["hexokit-keybindings"]` keyed by the macro's
+ * override entry in `localStorage["grid-keybindings"]` keyed by the macro's
  * actionId (see `hooks/use-keybindings.ts`) — a macro without an entry is
  * unbound. Pure + DOM-light, the `lib/keybindings.ts` convention; React
  * integration is `hooks/use-macros.ts`.
@@ -38,7 +38,7 @@ export type MacroAction = {
   target: MacroTarget;
 };
 
-export const MACROS_STORAGE_KEY = "hexokit-macros";
+export const MACROS_STORAGE_KEY = "grid-macros";
 export const MACRO_ID_PREFIX = "macro:";
 
 /** Whether an actionId belongs to a macro (used to exclude macros from target
@@ -175,7 +175,7 @@ export function makeMacroActionId(label: string, existingIds: Iterable<string>):
 
 /**
  * Project a macro into a registry KeyBinding. Macros ship NO default combo —
- * `code: ""` resolves unbound unless a `hexokit-keybindings` override supplies
+ * `code: ""` resolves unbound unless a `grid-keybindings` override supplies
  * one (see `resolveBindings`). Global scope: applicability is handler presence
  * at each dispatcher mount, exactly like the builtins.
  */

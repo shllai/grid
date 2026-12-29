@@ -223,16 +223,16 @@ export async function seedComposeStrip(page: Page, on: boolean): Promise<void> {
   // test itself stored (a chip click, a palette toggle) survives a reload,
   // which is exactly what a persistence assertion needs to observe.
   await page.addInitScript((value) => {
-    if (localStorage.getItem("hexokit-compose-strip") === null) {
-      localStorage.setItem("hexokit-compose-strip", value);
+    if (localStorage.getItem("grid-compose-strip") === null) {
+      localStorage.setItem("grid-compose-strip", value);
     }
   }, on ? "true" : "false");
 }
 
 export async function seedStatusBarExpanded(page: Page, expanded = true): Promise<void> {
   await page.addInitScript((value) => {
-    if (localStorage.getItem("hexokit-status-bar-expanded") === null) {
-      localStorage.setItem("hexokit-status-bar-expanded", value);
+    if (localStorage.getItem("grid-status-bar-expanded") === null) {
+      localStorage.setItem("grid-status-bar-expanded", value);
     }
   }, expanded ? "true" : "false");
 }

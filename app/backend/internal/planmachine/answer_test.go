@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"hexokit/internal/linear"
+	"grid/internal/linear"
 )
 
 // answerFake is one issue and one project map. fail names the step that fails

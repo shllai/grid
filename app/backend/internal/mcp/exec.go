@@ -21,7 +21,7 @@ type Runner interface {
 type toolChildKey struct{}
 
 // WithToolChild marks ctx as running inside an MCP tool call so in-process
-// handlers enforce the same target and --host isolation as RK_MCP_TOOL_CHILD=1.
+// handlers enforce the same target and --host isolation as GRID_MCP_TOOL_CHILD=1.
 func WithToolChild(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -58,7 +58,7 @@ type Outcome struct {
 const waitDelay = 2 * time.Second
 
 // ToolChildEnv marks an executor child so parsed CLI flags cannot redirect a tool call.
-const ToolChildEnv = "RK_MCP_TOOL_CHILD"
+const ToolChildEnv = "GRID_MCP_TOOL_CHILD"
 
 // Run executes Exe with argv under a fresh timeout context. Every argv element
 // is a separate slice entry — no joining, no quoting, no shell (Constitution

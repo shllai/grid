@@ -19,7 +19,7 @@ func isolateHome(t *testing.T) string {
 
 func TestLayoutPaths(t *testing.T) {
 	home := isolateHome(t)
-	binDir := filepath.Join(home, ".local", "state", "hexokit", "code-server", "bin")
+	binDir := filepath.Join(home, ".local", "state", "grid", "code-server", "bin")
 	if got := BinDir(home); got != binDir {
 		t.Errorf("BinDir = %q, want %q", got, binDir)
 	}
@@ -38,7 +38,7 @@ func TestLayoutPaths(t *testing.T) {
 func TestBinDirFollowsXDGStateHome(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", xdg)
-	want := filepath.Join(xdg, "hexokit", "code-server", "bin")
+	want := filepath.Join(xdg, "grid", "code-server", "bin")
 	if got := BinDir(t.TempDir()); got != want {
 		t.Errorf("BinDir = %q, want %q", got, want)
 	}

@@ -6,10 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
-	"hexokit/internal/buildid"
 )
 
 // writeFakeBundleNamed creates <dir>/<name>/Contents/Info.plist (content is
@@ -27,7 +25,7 @@ func writeFakeBundleNamed(t *testing.T, dir, name string) string {
 	return plist
 }
 
-// writeFakeBundle creates the current-name (HexoKit.app) fixture.
+// writeFakeBundle creates the current-name (Grid.app) fixture.
 func writeFakeBundle(t *testing.T, dir string) string {
 	t.Helper()
 	return writeFakeBundleNamed(t, dir, AppBundleName)
@@ -80,37 +78,11 @@ func TestInstalledVersionReadsPlist(t *testing.T) {
 	}
 }
 
-func TestInstalledVersionLegacyBundleFallback(t *testing.T) {
-	// A pre-rename install (only Run Kit.app exists) must read as installed —
-	// `rk desktop update` upgrades it rather than reporting "not installed".
-	dir := t.TempDir()
-	legacyPlist := writeFakeBundleNamed(t, dir, legacyAppBundleName)
-
-	ins := New()
-	ins.GOOS = "darwin"
-	ins.InstallDir = dir
-	var gotArgs []string
-	ins.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		gotArgs = args
-		return []byte("3.12.2\n"), nil
-	}
-
-	v, err := ins.InstalledVersion(context.Background())
-	if err != nil {
-		t.Fatalf("InstalledVersion: %v", err)
-	}
-	if v != "3.12.2" {
-		t.Errorf("version = %q, want 3.12.2 (the legacy install)", v)
-	}
-	if got := gotArgs[len(gotArgs)-1]; got != legacyPlist {
-		t.Errorf("plutil path = %q, want the legacy bundle's plist %q", got, legacyPlist)
-	}
-}
 
 func TestInstalledVersionPrefersCurrentBundle(t *testing.T) {
 	// Both bundles present: the current-name bundle wins.
 	dir := t.TempDir()
-	writeFakeBundleNamed(t, dir, legacyAppBundleName)
+	writeFakeBundleNamed(t, dir, "Run Kit.app")
 	newPlist := writeFakeBundle(t, dir)
 
 	ins := New()
@@ -130,89 +102,8 @@ func TestInstalledVersionPrefersCurrentBundle(t *testing.T) {
 	}
 }
 
-func TestAppRunningLegacyBundleFallback(t *testing.T) {
-	dir := t.TempDir()
-	writeFakeBundleNamed(t, dir, legacyAppBundleName)
 
-	ins := New()
-	ins.GOOS = "darwin"
-	ins.InstallDir = dir
-	var gotArgs []string
-	ins.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		gotArgs = args
-		return []byte("123\n"), nil
-	}
-	if !ins.AppRunning(context.Background()) {
-		t.Error("AppRunning = false with a matching pgrep on the legacy bundle, want true")
-	}
-	want := []string{"-f", filepath.Join(dir, legacyAppBundleName, "Contents", "MacOS")}
-	if !reflect.DeepEqual(gotArgs, want) {
-		t.Errorf("pgrep args = %v, want %v (legacy bundle path)", gotArgs, want)
-	}
-}
 
-func TestAppRunningProbesBothBundles(t *testing.T) {
-	// Both bundles exist but only the legacy one has a live process — the
-	// probe must not stop at the current-name bundle, or the swap would skip
-	// the graceful quit and delete the running legacy app mid-install.
-	dir := t.TempDir()
-	writeFakeBundleNamed(t, dir, legacyAppBundleName)
-	writeFakeBundle(t, dir)
-
-	ins := New()
-	ins.GOOS = "darwin"
-	ins.InstallDir = dir
-	var probed []string
-	ins.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		probed = append(probed, args[len(args)-1])
-		if strings.Contains(args[len(args)-1], legacyAppBundleName) {
-			return []byte("123\n"), nil
-		}
-		return nil, errors.New("exit status 1")
-	}
-	if !ins.AppRunning(context.Background()) {
-		t.Error("AppRunning = false with a live legacy process beside the current bundle, want true")
-	}
-	if len(probed) != 2 {
-		t.Fatalf("probed %d path(s) %v, want 2 (current then legacy)", len(probed), probed)
-	}
-	if !strings.Contains(probed[0], AppBundleName) || !strings.Contains(probed[1], legacyAppBundleName) {
-		t.Errorf("probe order = %v, want current bundle first, legacy second", probed)
-	}
-}
-
-func TestQuitAppTargetsRunningBundle(t *testing.T) {
-	// With both bundles installed and the legacy one live, the graceful quit
-	// must address "Run Kit" — quitting "HexoKit" would leave the legacy
-	// process running and the swap would remove it from under the user.
-	dir := t.TempDir()
-	writeFakeBundleNamed(t, dir, legacyAppBundleName)
-	writeFakeBundle(t, dir)
-
-	ins := New()
-	ins.GOOS = "darwin"
-	ins.InstallDir = dir
-	var osascriptArgs []string
-	ins.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
-		switch name {
-		case "pgrep":
-			if strings.Contains(args[len(args)-1], legacyAppBundleName) {
-				return []byte("123\n"), nil
-			}
-			return nil, errors.New("exit status 1")
-		case "osascript":
-			osascriptArgs = args
-		}
-		return nil, nil
-	}
-	if err := ins.quitApp(context.Background(), ins.runningAppName(context.Background())); err != nil {
-		t.Fatalf("quitApp: %v", err)
-	}
-	want := `tell application "Run Kit" to quit`
-	if len(osascriptArgs) != 2 || osascriptArgs[1] != want {
-		t.Errorf("osascript args = %v, want [-e %q]", osascriptArgs, want)
-	}
-}
 
 func TestInstalledVersionProbeFailure(t *testing.T) {
 	dir := t.TempDir()
@@ -266,7 +157,7 @@ func TestCurrentBundleInstalled(t *testing.T) {
 	// install exists — the version no-op short-circuits must not treat this as
 	// complete.
 	dir := t.TempDir()
-	writeFakeBundleNamed(t, dir, legacyAppBundleName)
+	writeFakeBundleNamed(t, dir, "Run Kit.app")
 
 	ins := New()
 	ins.GOOS = "darwin"
@@ -277,7 +168,7 @@ func TestCurrentBundleInstalled(t *testing.T) {
 
 	writeFakeBundle(t, dir)
 	if !ins.CurrentBundleInstalled() {
-		t.Error("CurrentBundleInstalled = false with HexoKit.app present, want true")
+		t.Error("CurrentBundleInstalled = false with Grid.app present, want true")
 	}
 
 	// Linux never had a name-keyed bundle — no legacy-only state exists.
@@ -287,34 +178,3 @@ func TestCurrentBundleInstalled(t *testing.T) {
 	}
 }
 
-func TestGridChannelBundleIdentityIgnoresRunKit(t *testing.T) {
-	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
-
-	dir := t.TempDir()
-	writeFakeBundleNamed(t, dir, legacyAppBundleName)
-	writeFakeBundleNamed(t, dir, AppBundleName)
-
-	ins := New()
-	ins.GOOS = "darwin"
-	ins.InstallDir = dir
-	if ins.BundleID != "ai.shll.hexokit.grid" {
-		t.Errorf("BundleID = %q, want ai.shll.hexokit.grid", ins.BundleID)
-	}
-	if want := filepath.Join(dir, "HexoKit Grid.app"); ins.AppPath() != want {
-		t.Errorf("AppPath() = %q, want %q", ins.AppPath(), want)
-	}
-	if ins.CurrentBundleInstalled() {
-		t.Error("CurrentBundleInstalled() = true when only HexoKit.app/Run Kit.app exist, want false")
-	}
-	if v, err := ins.InstalledVersion(context.Background()); err != nil || v != "" {
-		t.Errorf("InstalledVersion() = (%q, %v), want ('', nil)", v, err)
-	}
-
-	writeFakeBundleNamed(t, dir, "HexoKit Grid.app")
-	if !ins.CurrentBundleInstalled() {
-		t.Error("CurrentBundleInstalled() = false after creating HexoKit Grid.app")
-	}
-	if paths := ins.installedBundlePaths(); len(paths) != 1 || filepath.Base(paths[0]) != "HexoKit Grid.app" {
-		t.Errorf("installedBundlePaths() = %v, want only HexoKit Grid.app", paths)
-	}
-}

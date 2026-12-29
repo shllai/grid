@@ -1,5 +1,5 @@
 /**
- * Demo: the HexoKit system card's read-only autostart row. Before: an enabled
+ * Demo: the Grid system card's read-only autostart row. Before: an enabled
  * login-only registration misleadingly reads as on. After: the same missing
  * lingering state reads off, names the reason, and shows the CLI remediation.
  *
@@ -22,7 +22,7 @@ let autostartSummary = "off (lingering is off)";
 
 const DAEMON_SESSIONS = JSON.stringify([
   {
-    name: "rk-jobs",
+    name: "grid-jobs",
     windows: [
       {
         windowId: "@7",
@@ -46,7 +46,7 @@ async function mockBackend(page: Page): Promise<void> {
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([{ name: "rk-daemon", sessionCount: 1 }]),
+      body: JSON.stringify([{ name: "grid-daemon", sessionCount: 1 }]),
     }),
   );
   await page.route("**/api/daemon/autostart", (route) =>
@@ -60,14 +60,14 @@ async function mockBackend(page: Page): Promise<void> {
     }),
   );
   await mockStateSocket(page, {
-    sessionsByServer: { "rk-daemon": DAEMON_SESSIONS },
+    sessionsByServer: { "grid-daemon": DAEMON_SESSIONS },
     version: { version: "0.9.1", boot: "b1", brew: false, started: STARTED, port: 6123 },
   });
 }
 
 test.describe("daemon-autostart-row demo", () => {
   /**
-   * Proves: a reviewer can see the HexoKit system card on the Host page gain
+   * Proves: a reviewer can see the Grid system card on the Host page gain
    * an `autostart` row that names the daemon's boot-survival state, with no
    * control attached.
    *
@@ -83,7 +83,7 @@ test.describe("daemon-autostart-row demo", () => {
     await mockBackend(page);
     await page.goto("/");
 
-    const card = page.getByLabel("HexoKit system");
+    const card = page.getByLabel("Grid system");
     await expect(card).toBeVisible({ timeout: 15_000 });
     await beat(page, 1_500);
 

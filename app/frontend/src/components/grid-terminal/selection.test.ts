@@ -6,7 +6,7 @@ import {
   RowFlag,
   type GridCell,
   type GridRow,
-} from "@/lib/hexomux/types";
+} from "@/lib/gmux/types";
 import {
   extractSelectedText,
   selectLogicalLineAt,

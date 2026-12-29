@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 func fabPresent(repo string) (bool, error) {

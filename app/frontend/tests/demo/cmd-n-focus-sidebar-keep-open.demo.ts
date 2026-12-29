@@ -76,7 +76,7 @@ test.describe("cmd-n-focus-sidebar-keep-open demo", () => {
     const isMobile = info.project.name === "mobile";
     await seedComposeStrip(page, false);
     await page.addInitScript(() => {
-      localStorage.setItem("hexokit-panel-sessions-scope", "all");
+      localStorage.setItem("grid-panel-sessions-scope", "all");
     });
     await page.route("**/api/hop/repos*", (route) =>
       route.fulfill({

@@ -670,7 +670,7 @@ export async function mockPlanDag(
     workspaces: [...p.workspaces],
     counts: p.counts ? { ...p.counts } : undefined,
   }));
-  const serverNames = Array.from(new Set([PLAN_SERVER, "rk-daemon", ...(options?.extraServers ?? [])]));
+  const serverNames = Array.from(new Set([PLAN_SERVER, "grid-daemon", ...(options?.extraServers ?? [])]));
 
   const buildDetail = () => {
     recomputeReactive();
@@ -976,7 +976,7 @@ export async function mockPlanDag(
   );
   await mockStateSocket(page, {
     sessions: SESSIONS,
-    sessionsByServer: { "rk-daemon": DAEMON_SESSIONS },
+    sessionsByServer: { "grid-daemon": DAEMON_SESSIONS },
   });
   return stub;
 }

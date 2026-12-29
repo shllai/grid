@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
-	"hexokit/internal/daemon"
-	"hexokit/internal/operator"
-	"hexokit/internal/operatorloop"
-	"hexokit/internal/riff"
-	"hexokit/internal/tmux"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/operator"
+	"grid/internal/operatorloop"
+	"grid/internal/riff"
+	"grid/internal/tmux"
 )
 
 const (

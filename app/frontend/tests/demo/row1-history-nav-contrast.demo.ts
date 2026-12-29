@@ -52,10 +52,10 @@ test("Row 1 Back and Forward arrows stay crisp over the lit host-accent strip", 
     await page.addInitScript((servers) => {
       const origin = window.location.origin;
       const list = servers.map((s) => (s.id === "h4" ? { ...s, url: origin, origin } : s));
-      localStorage.setItem("hexokit-theme", "default-dark");
-      localStorage.setItem("hexokit-sidebar-width", "248");
-      localStorage.setItem("hexokit-sidebar-open", "true");
-      (window as unknown as Record<string, unknown>).runkitShell = {
+      localStorage.setItem("grid-theme", "default-dark");
+      localStorage.setItem("grid-sidebar-width", "248");
+      localStorage.setItem("grid-sidebar-open", "true");
+      (window as unknown as Record<string, unknown>).gridShell = {
         platform: "darwin",
         version: "3.42.0",
         titlebarInsets: { left: 72, right: 0, top: 32 },

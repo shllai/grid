@@ -5,21 +5,21 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { resolveRkPath, runRk } from '../src/xk';
 
-test('resolveRkPath: a non-empty absolute setting wins over RK_BIN', () => {
-  assert.equal(resolveRkPath('/opt/rk', { RK_BIN: '/x/rk' }), '/opt/rk');
+test('resolveRkPath: a non-empty absolute setting wins over GRID_BIN', () => {
+  assert.equal(resolveRkPath('/opt/rk', { GRID_BIN: '/x/rk' }), '/opt/rk');
 });
 
-test('resolveRkPath: RK_BIN wins when the setting is empty', () => {
-  assert.equal(resolveRkPath('', { RK_BIN: '/x/rk' }), '/x/rk');
+test('resolveRkPath: GRID_BIN wins when the setting is empty', () => {
+  assert.equal(resolveRkPath('', { GRID_BIN: '/x/rk' }), '/x/rk');
 });
 
-test('resolveRkPath: a non-absolute setting falls through to RK_BIN', () => {
-  assert.equal(resolveRkPath('rel/rk', { RK_BIN: '/x/rk' }), '/x/rk');
+test('resolveRkPath: a non-absolute setting falls through to GRID_BIN', () => {
+  assert.equal(resolveRkPath('rel/rk', { GRID_BIN: '/x/rk' }), '/x/rk');
 });
 
 test('resolveRkPath: the bare name is the last resort', () => {
-  assert.equal(resolveRkPath('', {}), 'rk');
-  assert.equal(resolveRkPath(undefined, {}), 'rk');
+  assert.equal(resolveRkPath('', {}), 'grid');
+  assert.equal(resolveRkPath(undefined, {}), 'grid');
 });
 
 let tmpDir: string;

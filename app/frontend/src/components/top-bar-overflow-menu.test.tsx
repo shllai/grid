@@ -71,7 +71,7 @@ describe("version-row check affordance (260720-ml7k)", () => {
   it("renders the ⟳ 'Check for updates' button on the resting version row", () => {
     renderMenu({ daemonVersion: "0.6.2", updateAvailable: null });
     const menu = openMenu();
-    expect(within(menu).getByText("HexoKit v0.6.2")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v0.6.2")).toBeInTheDocument();
     const check = within(menu).getByLabelText("Check for updates");
     expect(check).toBeInTheDocument();
     // Hover hint is a styled Tip now (260722-73al) — no native title.
@@ -84,14 +84,14 @@ describe("version-row check affordance (260720-ml7k)", () => {
   it("renders the affordance before any version event (null daemonVersion counts as non-dev)", () => {
     renderMenu({ daemonVersion: null, updateAvailable: null });
     const menu = openMenu();
-    expect(within(menu).getByText("HexoKit")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid")).toBeInTheDocument();
     expect(within(menu).getByLabelText("Check for updates")).toBeInTheDocument();
   });
 
   it("hides the affordance on the dev sentinel — a dev daemon never checks", () => {
     renderMenu({ daemonVersion: "dev", updateAvailable: null });
     const menu = openMenu();
-    expect(within(menu).getByText("HexoKit dev")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid dev")).toBeInTheDocument();
     expect(within(menu).queryByLabelText("Check for updates")).not.toBeInTheDocument();
   });
 
@@ -158,7 +158,7 @@ describe("version-row check affordance (260720-ml7k)", () => {
     );
     expect(screen.getByTestId("overflow-attention")).toBeInTheDocument();
     const menu = openMenu();
-    expect(within(menu).getByText("HexoKit v0.5.3 → v0.6.0 ⬆")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v0.5.3 → v0.6.0 ⬆")).toBeInTheDocument();
     expect(within(menu).queryByLabelText("Check for updates")).not.toBeInTheDocument();
   });
 
@@ -177,7 +177,7 @@ describe("version-row check affordance (260720-ml7k)", () => {
     // Dismissal silences ambient chrome: no attention badge.
     expect(screen.queryByTestId("overflow-attention")).not.toBeInTheDocument();
     const menu = openMenu();
-    expect(within(menu).getByText("HexoKit v0.5.3 → v0.6.0 ⬆")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v0.5.3 → v0.6.0 ⬆")).toBeInTheDocument();
     expect(within(menu).queryByLabelText("Check for updates")).not.toBeInTheDocument();
   });
 
@@ -191,7 +191,7 @@ describe("version-row check affordance (260720-ml7k)", () => {
     );
     expect(screen.queryByTestId("overflow-attention")).not.toBeInTheDocument();
     const menu = openMenu();
-    expect(within(menu).getByText("HexoKit v0.5.3")).toBeInTheDocument();
+    expect(within(menu).getByText("Grid v0.5.3")).toBeInTheDocument();
     expect(within(menu).queryByText(/⬆/)).not.toBeInTheDocument();
     expect(within(menu).getByLabelText("Check for updates")).toBeInTheDocument();
   });
@@ -243,12 +243,12 @@ describe("HelpMenuRow", () => {
     expect(screen.getByRole("menu", { name: "More controls" })).toBeInTheDocument();
   });
 
-  it("leads the group with the HexoKit docs link, then a divider, then the topics", () => {
+  it("leads the group with the Grid docs link, then a divider, then the topics", () => {
     renderMenu({ daemonVersion: "0.6.2", updateAvailable: null }, { rows: [helpTopicsRow(false)] });
     openMenu();
     fireEvent.click(disclosure());
     const [docs, ...rest] = groupRows();
-    expect(docs).toHaveTextContent("HexoKit docs");
+    expect(docs).toHaveTextContent("Grid docs");
     expect(docs.tagName).toBe("A");
     expect(docs).toHaveAttribute("href", "https://hexokit.com/docs/");
     expect(docs).toHaveAttribute("target", "_blank");
@@ -331,7 +331,7 @@ describe("HelpMenuRow", () => {
 });
 
 describe("TopBarOverflowMenu — clickable updating… watch row", () => {
-  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+  const WATCH = { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" };
 
   it("enables the updating… version row once watchTarget arrives, navigates on click, and closes the menu", async () => {
     renderMenu(
@@ -346,7 +346,7 @@ describe("TopBarOverflowMenu — clickable updating… watch row", () => {
 
     const menu = openMenu();
     const row = within(menu).getByRole("menuitem", {
-      name: "Updating… — click to watch rk-jobs:update",
+      name: "Updating… — click to watch grid-jobs:update",
     });
     expect(row).not.toBeDisabled();
     expect(row).toHaveTextContent("updating…");
@@ -370,7 +370,7 @@ describe("TopBarOverflowMenu — clickable updating… watch row", () => {
     expect(screen.queryByTestId("overflow-attention")).not.toBeInTheDocument();
     const menu = openMenu();
     const row = within(menu).getByRole("menuitem", {
-      name: "Updating… — click to watch rk-jobs:update",
+      name: "Updating… — click to watch grid-jobs:update",
     });
     expect(row).not.toBeDisabled();
     fireEvent.click(row);
@@ -389,7 +389,7 @@ describe("TopBarOverflowMenu — clickable updating… watch row", () => {
     );
 
     const menu = openMenu();
-    const row = within(menu).getByRole("menuitem", { name: "Updating HexoKit" });
+    const row = within(menu).getByRole("menuitem", { name: "Updating Grid" });
     expect(row).toBeDisabled();
   });
 });

@@ -18,7 +18,7 @@ function shellWithPrefs(prefs = { strip: { effect: "hex", motion: "sweep" } }) {
   const set = vi.fn().mockResolvedValue({ ok: true });
   let push: ((payload: unknown) => void) | undefined;
   const off = vi.fn();
-  window.runkitShell = {
+  window.gridShell = {
     version: "1.0.0",
     platform: "linux",
     prefs: {
@@ -34,7 +34,7 @@ function shellWithPrefs(prefs = { strip: { effect: "hex", motion: "sweep" } }) {
 }
 
 afterEach(() => {
-  delete window.runkitShell;
+  delete window.gridShell;
   vi.unstubAllGlobals();
 });
 

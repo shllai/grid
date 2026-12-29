@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/autopilot"
-	"hexokit/internal/cron"
-	"hexokit/internal/ghprobe"
-	"hexokit/internal/operator"
-	"hexokit/internal/testutil"
-	"hexokit/internal/tmux"
+	"grid/internal/autopilot"
+	"grid/internal/cron"
+	"grid/internal/ghprobe"
+	"grid/internal/operator"
+	"grid/internal/testutil"
+	"grid/internal/tmux"
 )
 
 const conflictAttemptID = "a"
@@ -80,7 +80,7 @@ func TestLadderPRConflictReachesJudgment(t *testing.T) {
 
 func installConflictProbe(t *testing.T, probePath string) {
 	t.Helper()
-	t.Setenv("RK_TEST_PR_PROBE_FILE", probePath)
+	t.Setenv("GRID_TEST_PR_PROBE_FILE", probePath)
 	ghprobe.Reset()
 	t.Cleanup(ghprobe.Reset)
 	testutil.StubOnPath(t, "gh", `#!/bin/sh
@@ -90,7 +90,7 @@ case "$*" in
     printf '%s\n' '{"number":41,"url":"https://example.test/pull/41","state":"OPEN","headRefName":"a-branch"}' ;;
   "repo view --json nameWithOwner -q .nameWithOwner") printf '%s\n' owner/name ;;
   "pr view 41 --repo owner/name --json state,mergedAt,mergeable,isDraft,mergeStateStatus")
-    cat "$RK_TEST_PR_PROBE_FILE" ;;
+    cat "$GRID_TEST_PR_PROBE_FILE" ;;
   *) printf 'unexpected gh call: %s\n' "$*" >&2; exit 1 ;;
 esac
 `)

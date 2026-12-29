@@ -86,12 +86,12 @@ export function GridSurfaceStateOverlay({
       break;
     case "missing":
       heading = "Terminal Missing";
-      detail = `Terminal #${terminalId ?? "?"} is absent from live hexomuxd and manifest.json.`;
+      detail = `Terminal #${terminalId ?? "?"} is absent from live gmuxd and manifest.json.`;
       toneClass = "text-amber-400";
       break;
     case "daemon_unavailable":
       heading = "Terminal Daemon Unavailable";
-      detail = `hexomuxd socket for ${muxId ?? "workspace"} is unreachable. Non-terminal surfaces (Webview, VS Code, GUI) remain unaffected.`;
+      detail = `gmuxd socket for ${muxId ?? "workspace"} is unreachable. Non-terminal surfaces (Webview, VS Code, GUI) remain unaffected.`;
       toneClass = "text-red-400";
       break;
     case "loading":
@@ -106,7 +106,7 @@ export function GridSurfaceStateOverlay({
       break;
     case "blocked":
       heading = "Webview Blocked";
-      detail = reason || "This URL scheme or frame policy cannot be embedded inside HexoKit.";
+      detail = reason || "This URL scheme or frame policy cannot be embedded inside Grid.";
       toneClass = "text-amber-400";
       break;
     case "unreachable":

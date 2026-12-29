@@ -1,7 +1,7 @@
 /**
  * Record the chevron menu's App section on the Host page of the throwaway rig,
  * on the desktop and mobile demo projects. The before pass shows the separate
- * `Help — HexoKit docs` row and the `Help topics` disclosure; the after pass
+ * `Help — Grid docs` row and the `Help topics` disclosure; the after pass
  * shows the one `Help` disclosure holding the docs link, a divider and the
  * topics. Nothing is clicked inside the group, so no page leaves the rig.
  */
@@ -28,7 +28,7 @@ test("Help folds the docs link into one disclosure", async ({ page }) => {
   const group = menu.getByRole("group", { name, exact: true });
   await expect(group).toBeVisible();
   if (!BEFORE) {
-    await expect(group.getByRole("menuitem").first()).toHaveText(/^HexoKit docs/);
+    await expect(group.getByRole("menuitem").first()).toHaveText(/^Grid docs/);
     await expect(group.getByRole("separator")).toHaveCount(1);
   }
   await beat(page, 2_200);

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"hexokit/internal/tmux"
+	"grid/internal/tmux"
 )
 
 // mkFabWorktree builds a worktree fixture: fab/changes/<name>/.status.yaml

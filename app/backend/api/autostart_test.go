@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/daemon/autostart"
+	"grid/internal/daemon/autostart"
 )
 
 func autostartRequest(t *testing.T, probe func(context.Context) (autostart.Status, error), method string) *httptest.ResponseRecorder {

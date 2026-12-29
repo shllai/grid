@@ -20,17 +20,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/buildid"
-	"hexokit/internal/gridstore"
-	"hexokit/internal/hosts"
-	"hexokit/internal/linear"
-	"hexokit/internal/operator"
-	"hexokit/internal/planmachine"
-	"hexokit/internal/prstatus"
-	"hexokit/internal/riff"
-	"hexokit/internal/settings"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/gridstore"
+	"grid/internal/hosts"
+	"grid/internal/linear"
+	"grid/internal/operator"
+	"grid/internal/planmachine"
+	"grid/internal/prstatus"
+	"grid/internal/riff"
+	"grid/internal/settings"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 const (
@@ -207,7 +206,7 @@ func (s *Server) PlanChanged(slug string) {
 }
 
 func (s *Server) useGridPlans() bool {
-	return buildid.Current().Channel == buildid.ChannelGrid
+	return true
 }
 
 func (s *Server) planBoundProject(ctx context.Context, server string) (string, error) {
@@ -629,6 +628,9 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	if s.useGridPlans() {
 		if gridstore.ValidateWorkspaceID(body.Server) != nil && gridstore.ValidateWorkspaceSlug(body.Server) != nil {
 			writeError(w, http.StatusBadRequest, "invalid workspace slug or id")
+			return
+		}
+		if rejectDaemonWorkspaceCreate(w, body.Server) {
 			return
 		}
 	} else {

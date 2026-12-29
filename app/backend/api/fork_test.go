@@ -14,10 +14,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"hexokit/internal/riff"
-	"hexokit/internal/sessions"
-	"hexokit/internal/tmux"
-	"hexokit/internal/validate"
+	"grid/internal/riff"
+	"grid/internal/sessions"
+	"grid/internal/tmux"
+	"grid/internal/validate"
 )
 
 // Fork endpoint coverage (260806-s4av) — POST /api/windows/{windowId}/fork.
@@ -615,7 +615,7 @@ func TestHandleWindowFork_DaemonRefusedWith403(t *testing.T) {
 	engine := &mockRiffEngine{}
 	router := newTestRouterWithRiff(t, sf, &mockTmuxOps{}, engine)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/windows/%407/fork?server=rk-daemon", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/windows/%407/fork?server=grid-daemon", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 

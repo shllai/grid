@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/snapshot"
+	"grid/internal/snapshot"
 )
 
 // recoverySnap builds a minimal one-session/one-window snapshot for the
@@ -64,7 +64,7 @@ func TestHandleRecoveryList_Offers(t *testing.T) {
 	if _, err := store.Write(recoverySnap("kit", base, "claude -c")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Write(recoverySnap("rk-daemon", base, "serve")); err != nil {
+	if _, err := store.Write(recoverySnap("grid-daemon", base, "serve")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Write(recoverySnap("old", base, "zsh")); err != nil {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"hexokit/internal/operator"
+	"grid/internal/operator"
 )
 
 // StateFileExists reports whether state.yaml exists and holds any Attempt,

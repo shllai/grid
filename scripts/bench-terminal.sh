@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified terminal-stack benchmark orchestrator (`just bench-terminal`).
-# Runs isolated browser workloads (via RK_E2E_LANE=bench in scripts/test-e2e.sh)
+# Runs isolated browser workloads (via GRID_E2E_LANE=bench in scripts/test-e2e.sh)
 # and backend Go microbenchmarks, writes Schema v1 JSON under .bench/, and
 # prints a paste-ready PR-body Markdown table. Never touches live `xk serve`
 # or user tmux servers.
@@ -25,9 +25,9 @@ usage: just bench-terminal [flags]
                              localhost-only if passwordless sudo/tc is unavailable
   --only <list>              Comma-separated subset of: switch,echo,flood,go
                              (default: switch,echo,flood,go)
-  --relay <auto|mux|legacy>  Pass RK_TERMINAL_MUX=<val> to backend (default: auto)
+  --relay <auto|mux|legacy>  Pass GRID_TERMINAL_MUX=<val> to backend (default: auto)
   --tmux-bin <path>          Use custom tmux binary (prepends dirname to PATH and
-                             sets RK_TEST_STOCK_TMUX=1)
+                             sets GRID_TEST_STOCK_TMUX=1)
   --label <name>             Human label recorded in JSON metadata
   -h, --help                 Show this help text
 EOF
@@ -183,8 +183,8 @@ if [[ -n "$tmux_bin" ]]; then
   fi
   tmux_bin_dir="$(cd "$(dirname "$tmux_bin")" && pwd)"
   export PATH="$tmux_bin_dir:$PATH"
-  export RK_TEST_STOCK_TMUX=1
-elif [[ "${RK_TEST_STOCK_TMUX:-}" != "1" ]]; then
+  export GRID_TEST_STOCK_TMUX=1
+elif [[ "${GRID_TEST_STOCK_TMUX:-}" != "1" ]]; then
   pinned_dir="$("$SCRIPT_DIR/ensure-pinned-tmux.sh")"
   export PATH="$pinned_dir:$PATH"
 fi
@@ -339,8 +339,8 @@ run_pass() {
     fi
     echo "bench-terminal: running Playwright benchmarks ($pass_label: $browser_only_csv)..." >&2
     local -a env_args=(
-      "RK_E2E_LANE=bench"
-      "RK_TERMINAL_MUX=$relay"
+      "GRID_E2E_LANE=bench"
+      "GRID_TERMINAL_MUX=$relay"
       "BENCH_BROWSER_OUT_JSON=$browser_file"
       "BENCH_ONLY=$browser_only_csv"
       "BENCH_RELAY=$relay"
@@ -349,11 +349,11 @@ run_pass() {
       "BENCH_WAN_MBIT=$wan_mbit"
       "BENCH_WAN_NOTE=$wan_note"
       "BENCH_LABEL=$pass_label"
-      "RK_BENCH_WAN=$rk_bench_wan"
-      "RK_BENCH_WAN_RTT=$wan_rtt"
-      "RK_BENCH_WAN_MBIT=$wan_mbit"
+      "GRID_BENCH_WAN=$rk_bench_wan"
+      "GRID_BENCH_WAN_RTT=$wan_rtt"
+      "GRID_BENCH_WAN_MBIT=$wan_mbit"
     )
-    [[ -n "$app_root" ]] && env_args+=("RK_E2E_APP_ROOT=$app_root")
+    [[ -n "$app_root" ]] && env_args+=("GRID_E2E_APP_ROOT=$app_root")
     env "${env_args[@]}" "$SCRIPT_DIR/test-e2e.sh" >&2
   fi
 

@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"testing"
 
-	"hexokit/internal/gigfacts/gigfactstest"
-	"hexokit/internal/gigsettings"
-	"hexokit/internal/testutil"
+	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/gigsettings"
+	"grid/internal/testutil"
 )
 
 func TestQuota(t *testing.T) {

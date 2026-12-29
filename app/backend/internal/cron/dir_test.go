@@ -9,25 +9,19 @@ import (
 func TestDefaultDirXDGOverride(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", xdg)
+	// Foreign run-kit / hexokit homes are ignored by standalone Grid.
+	if err := os.MkdirAll(filepath.Join(xdg, "run-kit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(xdg, "hexokit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	dir, err := DefaultDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(xdg, "hexokit", "cron"); dir != want {
+	if want := filepath.Join(xdg, "grid", "cron"); dir != want {
 		t.Errorf("dir = %q, want %q", dir, want)
-	}
-
-	// A pre-migration install (only the legacy home exists) still resolves
-	// there — the dual-read window.
-	if err := os.MkdirAll(filepath.Join(xdg, "run-kit"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dir, err = DefaultDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(xdg, "run-kit", "cron"); dir != want {
-		t.Errorf("dir with only the legacy home = %q, want %q", dir, want)
 	}
 }
 
@@ -39,7 +33,7 @@ func TestDefaultDirFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(home, ".local", "state", "hexokit", "cron"); dir != want {
+	if want := filepath.Join(home, ".local", "state", "grid", "cron"); dir != want {
 		t.Errorf("dir = %q, want %q", dir, want)
 	}
 }

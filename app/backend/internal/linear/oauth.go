@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"hexokit/internal/filelock"
+	"grid/internal/filelock"
 )
 
 const (

@@ -55,9 +55,9 @@ test.describe("Settings dialog — MCP Servers section", () => {
     await expect(userRow).toContainText("header: Authorization");
     await expect(userRow.getByRole("button", { name: "Remove" })).toHaveCount(0);
 
-    const hexRow = page.getByTestId("agent-mcp-row-hexokit-linear");
+    const hexRow = page.getByTestId("agent-mcp-row-grid-linear");
     await expect(hexRow).toBeVisible();
-    await expect(page.getByTestId("agent-mcp-owner-hexokit-linear")).toHaveText("hexokit");
+    await expect(page.getByTestId("agent-mcp-owner-grid-linear")).toHaveText("hexokit");
     await expect(hexRow).toContainText("npx -y linear-mcp");
     await expect(hexRow).toContainText("env: LINEAR_API_KEY");
     await expect(hexRow).toContainText("claude · current");
@@ -107,12 +107,12 @@ test.describe("Settings dialog — MCP Servers section", () => {
     await form.getByRole("button", { name: "Install" }).click();
 
     await expect(form).toHaveCount(0);
-    const githubRow = page.getByTestId("agent-mcp-row-hexokit-github");
+    const githubRow = page.getByTestId("agent-mcp-row-grid-github");
     await expect(githubRow).toBeVisible();
     await expect(githubRow).toContainText("env: GITHUB_TOKEN");
     await expect(githubRow).toContainText("claude · current");
 
-    const linearRow = page.getByTestId("agent-mcp-row-hexokit-linear");
+    const linearRow = page.getByTestId("agent-mcp-row-grid-linear");
     await linearRow.getByRole("button", { name: "Remove" }).click();
     await expect(linearRow).toHaveCount(0);
     await expect(page.getByTestId("agent-mcp-row-user-personal")).toBeVisible();
@@ -154,7 +154,7 @@ test.describe("Settings dialog — MCP Servers section", () => {
     expect(overflowForm).toBeLessThanOrEqual(0);
 
     await form.getByRole("button", { name: "Install" }).click();
-    await expect(page.getByTestId("agent-mcp-row-hexokit-remote")).toBeVisible();
+    await expect(page.getByTestId("agent-mcp-row-grid-remote")).toBeVisible();
   });
 
   /**

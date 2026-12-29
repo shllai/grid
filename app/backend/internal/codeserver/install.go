@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"strings"
 
-	"hexokit/internal/versionprune"
+	"grid/internal/versionprune"
 )
 
 // Installer carries the seams and platform configuration for the code-server

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"hexokit/internal/testutil"
+	"grid/internal/testutil"
 )
 
 // TestOriginPolicyAllows drives the allowlist: exact matches (case-folded,

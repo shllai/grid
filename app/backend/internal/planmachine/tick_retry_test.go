@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"hexokit/internal/autopilot"
-	"hexokit/internal/linear"
-	"hexokit/internal/operator"
+	"grid/internal/autopilot"
+	"grid/internal/linear"
+	"grid/internal/operator"
 )
 
 func retryEnv(fl *fakeLinear, queue *[]autopilot.QueueSnapshotItem, entries *[]autopilot.Entry) Env {

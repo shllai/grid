@@ -14,7 +14,7 @@ import (
 // XDG_STATE_HOME with the given tab/server/pid/stamp.
 func writeHostRecord(t *testing.T, stateHome, hostID, tab, server string, pid int, startedAt string) {
 	t.Helper()
-	dir := filepath.Join(stateHome, "hexokit", "cb", "hosts")
+	dir := filepath.Join(stateHome, "grid", "cb", "hosts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func writeHostRecord(t *testing.T, stateHome, hostID, tab, server string, pid in
 // XDG_STATE_HOME with the given tab/server/pid/stamp.
 func writeBootMarker(t *testing.T, stateHome, hostID, tab, server string, pid int, startedAt string) {
 	t.Helper()
-	dir := filepath.Join(stateHome, "hexokit", "cb", "boots")
+	dir := filepath.Join(stateHome, "grid", "cb", "boots")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +48,11 @@ func writeBootMarker(t *testing.T, stateHome, hostID, tab, server string, pid in
 // test's XDG_DATA_HOME extensions dir (the writeBridgeFixture layout).
 func writeBridgeExtFixture(t *testing.T, dataHome, version string) {
 	t.Helper()
-	pkgDir := filepath.Join(dataHome, "code-server", "extensions", "run-kit.rk-code-bridge-"+version)
+	pkgDir := filepath.Join(dataHome, "code-server", "extensions", "shll.grid-code-bridge-"+version)
 	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := fmt.Sprintf(`{"name":"rk-code-bridge","publisher":"run-kit","version":%q}`, version)
+	manifest := fmt.Sprintf(`{"name":"grid-code-bridge","publisher":"shll","version":%q}`, version)
 	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -5,8 +5,8 @@ rk daemon start >/dev/null 2>&1
 hexokit hosts list
 hexokit hosts add https://hk-loom2.tail1234.ts.net --name loom2 --no-probe --json
 hexokit hosts add http://127.0.0.1:21998 --name lab --quiet
-hexokit hosts add "http://127.0.0.1:$RK_PORT" --name self --no-probe
-env -u RK_PORT hexokit hosts add "http://127.0.0.1:$RK_PORT" --name rigpeer
+hexokit hosts add "http://127.0.0.1:$GRID_PORT" --name self --no-probe
+env -u GRID_PORT hexokit hosts add "http://127.0.0.1:$GRID_PORT" --name rigpeer
 
 hexokit hosts list
 hexokit hosts list --json

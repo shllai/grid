@@ -70,7 +70,7 @@ async function setupMajorUpdateMock(page: Page): Promise<UpdateMockHandle> {
       contentType: "application/json",
       body: JSON.stringify({
         status: "updating",
-        watch: { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" },
+        watch: { server: "grid-daemon", session: "grid-jobs", window: "update", window_id: "@5" },
       }),
     });
   });
@@ -86,7 +86,7 @@ async function setupMajorUpdateMock(page: Page): Promise<UpdateMockHandle> {
 
 test.describe("Major-version update confirmation dialog", () => {
   /**
-   * Proves: a pending major HexoKit update renders the top-bar UpdateChip in
+   * Proves: a pending major Grid update renders the top-bar UpdateChip in
    * amber major styling, intercepts clicks with `MajorUpdateConfirmDialog`
    * focusing `Cancel`, aborts cleanly on Escape and Cancel without sending
    * `POST /api/update`, and sends `{ allowMajor: true }` after confirmation.
@@ -109,14 +109,14 @@ test.describe("Major-version update confirmation dialog", () => {
     await page.goto("/");
 
     const chip = page.getByRole("button", {
-      name: "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+      name: "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
     });
     await expect(chip).toBeVisible();
     await expect(chip).toContainText("⬆ v4.0.0 (major)");
     await expect(chip).toHaveClass(/border-signal-yellow/);
 
     await chip.click();
-    const dialog = page.getByRole("dialog", { name: "Major update: HexoKit v3.44.0 → v4.0.0" });
+    const dialog = page.getByRole("dialog", { name: "Major update: Grid v3.44.0 → v4.0.0" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     expect(mock.posts).toHaveLength(0);
@@ -141,35 +141,35 @@ test.describe("Major-version update confirmation dialog", () => {
   });
 
   /**
-   * Proves: selecting `HexoKit: Update Now` from the command palette opens
+   * Proves: selecting `Grid: Update Now` from the command palette opens
    * `MajorUpdateConfirmDialog` before posting, sends nothing on Cancel, and
    * sends `{ force: true, allowMajor: true }` on Confirm.
    *
    * Steps:
    * 1. Install the major-update mock and navigate to `/`.
-   * 2. Open the command palette, filter to `HexoKit: Update Now`, and select it.
+   * 2. Open the command palette, filter to `Grid: Update Now`, and select it.
    * 3. Assert the confirmation dialog opens with zero `POST /api/update` calls,
    *    then click `Cancel` and confirm still zero calls.
-   * 4. Re-open the palette, select `HexoKit: Update Now`, and click
+   * 4. Re-open the palette, select `Grid: Update Now`, and click
    *    `Cycle sessions & update to v4.0.0`.
    * 5. Assert `POST /api/update` received `{ force: true, allowMajor: true }`.
    */
-  test("command palette HexoKit: Update Now confirms before sending force + allowMajor", async ({
+  test("command palette Grid: Update Now confirms before sending force + allowMajor", async ({
     page,
   }) => {
     const mock = await setupMajorUpdateMock(page);
     await page.goto("/");
     await expect(
       page.getByRole("button", {
-        name: "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+        name: "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
       }),
     ).toBeVisible();
 
     let input = await openPalette(page);
-    await input.fill("HexoKit: Update Now");
-    await page.getByRole("option", { name: /HexoKit: Update Now/ }).click();
+    await input.fill("Grid: Update Now");
+    await page.getByRole("option", { name: /Grid: Update Now/ }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Major update: HexoKit v3.44.0 → v4.0.0" });
+    const dialog = page.getByRole("dialog", { name: "Major update: Grid v3.44.0 → v4.0.0" });
     await expect(dialog).toBeVisible();
     expect(mock.posts).toHaveLength(0);
 
@@ -178,8 +178,8 @@ test.describe("Major-version update confirmation dialog", () => {
     expect(mock.posts).toHaveLength(0);
 
     input = await openPalette(page);
-    await input.fill("HexoKit: Update Now");
-    await page.getByRole("option", { name: /HexoKit: Update Now/ }).click();
+    await input.fill("Grid: Update Now");
+    await page.getByRole("option", { name: /Grid: Update Now/ }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cycle sessions & update to v4.0.0" }).click();
     await expect.poll(() => mock.posts.length).toBe(1);
@@ -193,7 +193,7 @@ test.describe("Major-version update confirmation dialog", () => {
    *
    * Steps:
    * 1. Install the major-update mock and navigate to `/`.
-   * 2. Open the command palette, run `HexoKit: Check for Updates`, and wait for
+   * 2. Open the command palette, run `Grid: Check for Updates`, and wait for
    *    the info toast carrying `Update Now`.
    * 3. Click `Update Now` on the toast, assert `MajorUpdateConfirmDialog` opens
    *    with zero `POST /api/update` calls, and confirm with
@@ -207,19 +207,19 @@ test.describe("Major-version update confirmation dialog", () => {
     await page.goto("/");
     await expect(
       page.getByRole("button", {
-        name: "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+        name: "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
       }),
     ).toBeVisible();
 
     const input = await openPalette(page);
-    await input.fill("HexoKit: Check for Updates");
-    await page.getByRole("option", { name: "HexoKit: Check for Updates", exact: true }).click();
+    await input.fill("Grid: Check for Updates");
+    await page.getByRole("option", { name: "Grid: Check for Updates", exact: true }).click();
 
     const toastAction = page.getByRole("button", { name: "Update Now" });
     await expect(toastAction).toBeVisible();
     await toastAction.click();
 
-    const dialog = page.getByRole("dialog", { name: "Major update: HexoKit v3.44.0 → v4.0.0" });
+    const dialog = page.getByRole("dialog", { name: "Major update: Grid v3.44.0 → v4.0.0" });
     await expect(dialog).toBeVisible();
     expect(mock.posts).toHaveLength(0);
 
@@ -237,7 +237,7 @@ test.describe("Major-version update confirmation dialog", () => {
    * Steps:
    * 1. Set viewport to 280×812, install the major-update mock, and navigate to `/`.
    * 2. Assert the `overflow-attention` badge is visible with `bg-signal-yellow`.
-   * 3. Open `More controls`, assert the amber `HexoKit v3.44.0 → v4.0.0 (major) ⬆`
+   * 3. Open `More controls`, assert the amber `Grid v3.44.0 → v4.0.0 (major) ⬆`
    *    menuitem is visible, and click it.
    * 4. Assert `MajorUpdateConfirmDialog` opens with zero `POST /api/update` calls,
    *    then confirm and assert `{ allowMajor: true }` was sent.
@@ -256,14 +256,14 @@ test.describe("Major-version update confirmation dialog", () => {
     await page.getByRole("button", { name: "More controls" }).click();
     const menu = page.getByRole("menu", { name: "More controls" });
     const row = menu.getByRole("menuitem", {
-      name: "Major update HexoKit: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
+      name: "Major update Grid: v3.44.0 → v4.0.0 — cycles all tmux sessions on this host",
     });
     await expect(row).toBeVisible();
-    await expect(row).toContainText("HexoKit v3.44.0 → v4.0.0 (major) ⬆");
+    await expect(row).toContainText("Grid v3.44.0 → v4.0.0 (major) ⬆");
     await expect(row).toHaveClass(/text-signal-yellow/);
 
     await row.click();
-    const dialog = page.getByRole("dialog", { name: "Major update: HexoKit v3.44.0 → v4.0.0" });
+    const dialog = page.getByRole("dialog", { name: "Major update: Grid v3.44.0 → v4.0.0" });
     await expect(dialog).toBeVisible();
     expect(mock.posts).toHaveLength(0);
 
