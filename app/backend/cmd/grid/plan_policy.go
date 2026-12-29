@@ -28,10 +28,10 @@ func newPlanPolicyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "policy [<project-id-or-url>]",
 		Short: "Inspect or update a Linear Project's ## Policy",
-		Example: `  xk plan policy
-  xk plan policy --authority deliver --merge-mode merge-auto --review-cap 5
-  xk plan policy --merge-mode integration-branch --base-branch feat/unified-op
-  xk plan policy 573761b6c268 --default-repo "" --owner-host "" --base-branch ""`,
+		Example: `  grid plan policy
+  grid plan policy --authority deliver --merge-mode merge-auto --review-cap 5
+  grid plan policy --merge-mode integration-branch --base-branch feat/unified-op
+  grid plan policy 573761b6c268 --default-repo "" --owner-host "" --base-branch ""`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -67,7 +67,7 @@ func newPlanPolicyCmd() *cobra.Command {
 			}
 
 			if !mutating {
-				rec, err := readPlanPolicyWithWorkspace(cmd.Context(), argRef, flags.server, flags.workspace)
+				rec, err := readPlanPolicyWithAccount(cmd.Context(), argRef, flags.server, flags.workspace, flags.account)
 				if err != nil {
 					return finishPlanResult(sink, flags.asJSON, nil, err)
 				}
@@ -81,7 +81,7 @@ func newPlanPolicyCmd() *cobra.Command {
 			if err := patch.Validate(); err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
 			}
-			rec, err := writePlanPolicyWithWorkspace(cmd.Context(), argRef, flags.server, flags.workspace, patch)
+			rec, err := writePlanPolicyWithAccount(cmd.Context(), argRef, flags.server, flags.workspace, flags.account, patch)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -102,16 +102,16 @@ func newPlanPolicyCmd() *cobra.Command {
 	return cmd
 }
 
-func readPlanPolicyWithWorkspace(ctx context.Context, argRef, serverFlag, workspaceFlag string) (planPolicyCLIReceipt, error) {
+func readPlanPolicyWithAccount(ctx context.Context, argRef, serverFlag, workspaceFlag, accountFlag string) (planPolicyCLIReceipt, error) {
 	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
-	proj, err := client.GetProject(ctx, slug)
+	proj, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
@@ -123,24 +123,24 @@ func readPlanPolicyWithWorkspace(ctx context.Context, argRef, serverFlag, worksp
 }
 
 func writePlanPolicy(ctx context.Context, argRef, serverFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
-	return writePlanPolicyWithWorkspace(ctx, argRef, serverFlag, "", patch)
+	return writePlanPolicyWithAccount(ctx, argRef, serverFlag, "", "", patch)
 }
 
-func writePlanPolicyWithWorkspace(ctx context.Context, argRef, serverFlag, workspaceFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
+func writePlanPolicyWithAccount(ctx context.Context, argRef, serverFlag, workspaceFlag, accountFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
 	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
 	var rec planPolicyCLIReceipt
-	err = postPlanDaemon(ctx, "/api/plans/"+url.PathEscape(slug)+"/policy", patch, &rec)
+	err = postPlanDaemon(ctx, planDaemonPath("/api/plans/"+url.PathEscape(slug)+"/policy", accountFlag), patch, &rec)
 	if !errors.Is(err, errNoPlanDaemon) {
 		return rec, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
-	proj, err := client.GetProject(ctx, slug)
+	proj, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}

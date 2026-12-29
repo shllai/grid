@@ -49,6 +49,14 @@ func TestConfigAndStateDirStandaloneGrid(t *testing.T) {
 		t.Errorf("MuxDir = %q, want %q", mux, want)
 	}
 
+	linAccts, err := LinearAccountsPath()
+	if err != nil {
+		t.Fatalf("LinearAccountsPath: %v", err)
+	}
+	if want := filepath.Join(xdgState, "grid", "linear-accounts.json"); linAccts != want {
+		t.Errorf("LinearAccountsPath = %q, want %q", linAccts, want)
+	}
+
 	lock, err := LockStateHome(context.Background())
 	if err != nil {
 		t.Fatalf("LockStateHome: %v", err)
