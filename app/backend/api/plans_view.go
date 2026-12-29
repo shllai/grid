@@ -14,7 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"hexokit/internal/config"
+	"hexokit/internal/fabstatus"
 	"hexokit/internal/gitinfo"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/linear"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
@@ -73,6 +76,10 @@ type planTabView struct {
 	Server       string          `json:"server"`
 	Session      string          `json:"session"`
 	WindowID     string          `json:"window_id"`
+	Workspace    string          `json:"workspace,omitempty"`
+	TabID        string          `json:"tab_id,omitempty"`
+	SurfaceID    string          `json:"surface_id,omitempty"`
+	URL          string          `json:"url,omitempty"`
 	Name         string          `json:"name"`
 	AgentState   tmux.AgentState `json:"agent_state"`
 	IdleDuration string          `json:"idle_duration,omitempty"`
@@ -389,10 +396,12 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 	}
 
 	type captureTarget struct {
-		issueIdx int
-		tabIdx   int
-		server   string
-		paneID   string
+		issueIdx   int
+		tabIdx     int
+		server     string
+		paneID     string
+		gridMuxID  string
+		gridTermID uint64
 	}
 	var targets []captureTarget
 	for i, iss := range detail.Issues {
@@ -401,6 +410,17 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 		}
 		issueTabs := tabs[iss.Identifier]
 		for j, tab := range issueTabs {
+			if tab.gridMuxID != "" && tab.gridTermID != 0 {
+				targets = append(targets, captureTarget{
+					issueIdx:   i,
+					tabIdx:     j,
+					server:     tab.view.Server,
+					paneID:     tab.view.SurfaceID,
+					gridMuxID:  tab.gridMuxID,
+					gridTermID: tab.gridTermID,
+				})
+				continue
+			}
 			if tab.window == nil {
 				continue
 			}
@@ -431,7 +451,17 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 			defer func() { <-slots }()
 			cctx, cancel := context.WithTimeout(ctx, stuckPaneCaptureTimeout)
 			defer cancel()
-			raw, err := s.planCapturePane(cctx, target.paneID, stuckPaneTailLines, target.server)
+			var (
+				raw string
+				err error
+			)
+			if target.gridMuxID != "" && target.gridTermID != 0 && s.plans.capturePane == nil {
+				if sv := s.getGridService(); sv != nil {
+					raw, err = sv.CaptureTerminalTail(cctx, target.gridMuxID, target.gridTermID, stuckPaneTailLines)
+				}
+			} else {
+				raw, err = s.planCapturePane(cctx, target.paneID, stuckPaneTailLines, target.server)
+			}
 			if err != nil {
 				s.logger.Warn("stuck_agent pane tail capture failed",
 					"server", target.server, "pane", target.paneID, "err", err)
@@ -479,8 +509,11 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 
 // planTab is a live tab linked to an issue, with the joined window state.
 type planTab struct {
-	view   planTabView
-	window *tmux.WindowInfo
+	view       planTabView
+	window     *tmux.WindowInfo
+	gridMuxID  string
+	gridTermID uint64
+	gridCwd    string
 }
 
 // workspaceTabs is one read of a workspace's plan tabs by issue key. A
@@ -502,6 +535,9 @@ func (s *Server) readWorkspaceTabs(ctx context.Context, workspaces []string) []w
 }
 
 func (s *Server) readPlanTabs(ctx context.Context, server string) workspaceTabs {
+	if s.useGridPlans() && s.plans.issueWindows == nil {
+		return s.readGridPlanTabs(ctx, server)
+	}
 	read := workspaceTabs{tabs: map[string][]planTab{}}
 	stamped, err := s.planIssueWindows(ctx, server)
 	if err != nil {
@@ -532,6 +568,84 @@ func (s *Server) readPlanTabs(ctx context.Context, server string) workspaceTabs 
 		read.tabs[w.IssueKey] = append(read.tabs[w.IssueKey], tab)
 	}
 	return read
+}
+
+func (s *Server) readGridPlanTabs(ctx context.Context, workspace string) workspaceTabs {
+	read := workspaceTabs{tabs: map[string][]planTab{}}
+	sv := s.getGridService()
+	if sv == nil {
+		read.unlisted = true
+		return read
+	}
+	stamped, err := sv.Store().ListPlanIssueTabs(workspace)
+	if err != nil {
+		s.logger.Warn("grid plan tabs unreadable", "workspace", workspace, "err", err)
+		read.unlisted = true
+		return read
+	}
+	if len(stamped) == 0 {
+		return read
+	}
+	rec, rerr := sv.ReconcileWorkspace(ctx, workspace)
+	if rerr != nil || rec.StoreState != gridstore.StoreOK {
+		s.logger.Warn("grid plan tab reconcile incomplete", "workspace", workspace, "err", rerr)
+		read.unread = true
+	}
+	nowUnix := s.now().Unix()
+	for _, t := range stamped {
+		tabURL := "/workspace/" + t.WorkspaceSlug + "/" + t.TabID
+		if t.SurfaceID != "" {
+			tabURL += "#" + t.SurfaceID
+		}
+		view := planTabView{
+			Server:    t.WorkspaceSlug,
+			Session:   t.WorkspaceSlug,
+			WindowID:  t.TabID,
+			Workspace: t.WorkspaceSlug,
+			TabID:     t.TabID,
+			SurfaceID: t.SurfaceID,
+			URL:       tabURL,
+			Name:      t.TabTitle,
+		}
+		cwd := t.Cwd
+		muxID := t.MuxID
+		termID := t.TerminalID
+		if rerr == nil && rec.Surfaces != nil {
+			if rs, ok := rec.Surfaces[t.SurfaceID]; ok && rs.Terminal != nil {
+				if rs.Terminal.Cwd != "" {
+					cwd = rs.Terminal.Cwd
+				}
+				if rs.Terminal.MuxID != "" {
+					muxID = rs.Terminal.MuxID
+				}
+				if rs.Terminal.TerminalID != 0 {
+					termID = rs.Terminal.TerminalID
+				}
+				if rs.Terminal.Agent != nil {
+					view.AgentState = mapGridAgentState(rs.Terminal.Agent.State)
+					if rs.Terminal.Agent.StateAt > 0 && nowUnix >= rs.Terminal.Agent.StateAt {
+						view.IdleDuration = tmux.FormatAgentDuration(nowUnix - rs.Terminal.Agent.StateAt)
+					}
+				}
+			}
+		}
+		read.tabs[t.IssueKey] = append(read.tabs[t.IssueKey], planTab{
+			view:       view,
+			gridMuxID:  muxID,
+			gridTermID: termID,
+			gridCwd:    cwd,
+		})
+	}
+	return read
+}
+
+func mapGridAgentState(raw string) tmux.AgentState {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "working", "busy", "running":
+		return tmux.AgentStateActive
+	default:
+		return tmux.ParseAgentState(strings.ToLower(strings.TrimSpace(raw)))
+	}
 }
 
 // planTabs merges the plan tabs of the workspaces, in their order, and names
@@ -589,11 +703,22 @@ func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tm
 func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
 	var view *planPRView
 	for _, tab := range tabs {
-		if kind != linear.KindBuild || tab.window == nil || !gitinfo.IsLinkedWorktree(tab.window.GitRoot) {
+		if kind != linear.KindBuild {
 			continue
 		}
-		if view = windowPR(tab.window); view != nil {
-			break
+		if tab.window != nil {
+			if !gitinfo.IsLinkedWorktree(tab.window.GitRoot) {
+				continue
+			}
+			if view = windowPR(tab.window); view != nil {
+				break
+			}
+			continue
+		}
+		if tab.gridCwd != "" {
+			if view = gridTabPR(tab.gridCwd); view != nil {
+				break
+			}
 		}
 	}
 	if view == nil {
@@ -610,6 +735,48 @@ func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot ma
 		view.State, view.IsDraft, view.Checks, view.Review = st.State, st.IsDraft, st.Checks, st.ReviewDecision
 	}
 	return view
+}
+
+func gridTabPR(cwd string) *planPRView {
+	gitRoot := config.FindGitRoot(cwd)
+	if !gitinfo.IsLinkedWorktree(gitRoot) {
+		return nil
+	}
+	fabSt := fabstatus.NewMemo().Derive(cwd)
+	for i := len(fabSt.PRURLs) - 1; i >= 0; i-- {
+		rawURL := fabSt.PRURLs[i]
+		_, number, ok := prstatus.PRRepoAndNumberFromURL(rawURL)
+		if !ok {
+			continue
+		}
+		prstatus.RegisterURL(rawURL)
+		view := &planPRView{Number: number, URL: rawURL}
+		if br, resolved := prstatus.SnapshotURLPR(rawURL); resolved && br != nil {
+			if br.URL != "" {
+				view.URL = br.URL
+			}
+			if br.Number > 0 {
+				view.Number = br.Number
+			}
+			view.State = prstatus.MapBranchState(br.State)
+			view.IsDraft = br.IsDraft
+		}
+		return view
+	}
+	bctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if branch := gitinfo.ResolveBranches(bctx, []string{gitRoot})[gitRoot]; branch != "" {
+		prstatus.Register(gitRoot, branch)
+		if br, ok := prstatus.SnapshotBranchPR(gitRoot, branch); ok && br != nil && br.URL != "" && br.Number > 0 {
+			return &planPRView{
+				Number:  br.Number,
+				URL:     br.URL,
+				State:   prstatus.MapBranchState(br.State),
+				IsDraft: br.IsDraft,
+			}
+		}
+	}
+	return nil
 }
 
 func windowPR(w *tmux.WindowInfo) *planPRView {
