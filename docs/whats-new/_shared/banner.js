@@ -16,7 +16,7 @@ if (window.parent !== window) {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!readerKeys.has(event.key)) return;
     event.preventDefault();
-    window.parent.postMessage({ source: "hexokit-whats-new", type: "key", key: event.key }, "*");
+    window.parent.postMessage({ source: "grid-whats-new", type: "key", key: event.key }, "*");
   });
 }
 

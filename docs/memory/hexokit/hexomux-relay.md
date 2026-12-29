@@ -1,16 +1,16 @@
 ---
 type: memory
-description: "HexoMux Go relay client (`internal/hexomux`) implementing frozen HMXP v1 binary framing, fragmentation/reassembly, message & GridRow codecs, mux_id Unix socket resolution, per-(wsClient, mux_id) topology, Go daemon restart survival, and pinned hexomuxd test infrastructure."
+description: "gmux Go relay client (`internal/gmux`, originated as HexoMux) implementing frozen HMXP v1 binary framing, fragmentation/reassembly, message & GridRow codecs, mux_id Unix socket resolution, per-(wsClient, mux_id) topology, Go daemon restart survival, and pinned shllai/gmux (`gmux`/`gmuxd`) test infrastructure."
 ---
-# HexoMux Relay (HMXP v1)
+# gmux Relay (HMXP v1)
 
-**Domain**: hexokit
+**Domain**: hexokit (Grid — originated as HexoMux)
 
 ## Overview
 
-`internal/hexomux` implements HexoKit's authenticated Go client for `shllai/hexomux` (`hexomuxd`) Unix domain sockets over frozen Wire Protocol v1 (`HMXP`). It pairs with the `/ws/grid/terminals` multiplexed WebSocket relay in [api-and-sockets](api-and-sockets.md#grid-terminals-relay-wsgridterminals) and the frontend HMXP v1 client and shared GPU renderer in [ui/grid-terminal](/hexokit/ui/grid-terminal.md), while leaving the existing tmux `/ws/terminals` path untouched (261227-v7e7-hexomux-go-relay-hmxp, 261227-s3gt-grid-browser-terminal-renderer).
+`internal/gmux` (originally introduced as `internal/hexomux`) implements Grid's authenticated Go client for `shllai/gmux` (`gmuxd`) Unix domain sockets over frozen Wire Protocol v1 (`HMXP`). It pairs with the `/ws/grid/terminals` multiplexed WebSocket relay in [api-and-sockets](api-and-sockets.md#grid-terminals-relay-wsgridterminals) and the frontend HMXP v1 client and shared GPU renderer in [ui/grid-terminal](/hexokit/ui/grid-terminal.md) (261227-v7e7-hexomux-go-relay-hmxp, 261227-s3gt-grid-browser-terminal-renderer, SHL-139).
 
-## Wire Protocol v1 Codec & Client (`internal/hexomux`)
+## Wire Protocol v1 Codec & Client (`internal/gmux`)
 
 ### Framing, Bounds, and Interleaved Fragmentation (`wire.go`, `frame.go`)
 
@@ -30,25 +30,25 @@ description: "HexoMux Go relay client (`internal/hexomux`) implementing frozen H
 
 - **Handshake & concurrency**: `Dial(ctx, socketPath, opts)` connects over `AF_UNIX`, executes an unfragmented `HELLO` → `WELCOME` exchange under `ctx`, records `NegotiatedCapabilities`, `MaxFramePayloadLen`, `MaxPasteLen`, and `ServerInstanceID`, and runs a background read loop. Concurrent RPCs correlate via monotonic non-zero `request_id` (`0` reserved for push frames) and automatically fragment outbound requests above `MaxFramePayloadLen` when `CapFragmentation` is negotiated.
 - **Push dispatch**: `OnGridSnapshot` and `OnGridUpdate` deliver both the decoded Go struct and the raw reassembled HMXP v1 payload bytes so `/ws/grid/terminals` forwards binary grid frames without re-encoding. `GetScrollback` similarly returns `(ScrollbackPageMsg, rawPayload, error)`. Server-initiated `PING` frames receive automatic `PONG` replies.
-- **`mux_id` validation & resolution**: `ValidateMuxID(id)` enforces `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and rejects `..`, `/`, `\`, and NUL bytes before any filesystem or dial call (Constitution §I). `SocketResolver` defaults to `StateDirResolver` (`<apphome.StateDir()>/mux/<mux_id>/hexomux.sock`); `BaseDirResolver` supports isolated temp directories in tests.
+- **`mux_id` validation & resolution**: `ValidateMuxID(id)` enforces `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and rejects `..`, `/`, `\`, and NUL bytes before any filesystem or dial call (Constitution §I). `SocketResolver` defaults to `StateDirResolver` (`<apphome.StateDir()>/mux/<mux_id>/gmux.sock`); `BaseDirResolver` supports isolated temp directories in tests.
 
 ## Per-`(wsClient, mux_id)` Topology & Daemon Restart Survival
 
-- Each `/ws/grid/terminals` WebSocket connection lazily opens at most one `hexomux.Client` Unix socket per `mux_id` it subscribes to and closes it when that `mux_id`'s last subscription ends or the WebSocket disconnects.
-- Because `hexomuxd` enforces interactive ownership (`ReadOnly`, `TAKE_OWNERSHIP`, `OwnershipChanged`) and per-subscriber `SET_PRIORITY`/`max_fps` pacing per Unix socket connection, separate browser tabs hold separate `hexomux.Client` sockets while multiplexing all streams on a workspace over one Unix socket per tab.
-- **Daemon restart survival**: `(*Client).Close()` closes only the Go client's Unix domain socket and never issues `TERMINAL_CLOSE` or terminates `hexomuxd` processes. A restarted Go daemon reconnects to live `hexomuxd` sockets, reattaches browser clients to the same `(terminal_id, incarnation)` with fresh `GRID_SNAPSHOT`s, and rebuilds ephemeral viewer accounting in `HexomuxViewerRegistry`.
+- Each `/ws/grid/terminals` WebSocket connection lazily opens at most one `gmux.Client` Unix socket per `mux_id` it subscribes to and closes it when that `mux_id`'s last subscription ends or the WebSocket disconnects.
+- Because `gmuxd` enforces interactive ownership (`ReadOnly`, `TAKE_OWNERSHIP`, `OwnershipChanged`) and per-subscriber `SET_PRIORITY`/`max_fps` pacing per Unix socket connection, separate browser tabs hold separate `gmux.Client` sockets while multiplexing all streams on a workspace over one Unix socket per tab.
+- **Daemon restart survival**: `(*Client).Close()` closes only the Go client's Unix domain socket and never issues `TERMINAL_CLOSE` or terminates `gmuxd` processes. A restarted Go daemon reconnects to live `gmuxd` sockets, reattaches browser clients to the same `(terminal_id, incarnation)` with fresh `GRID_SNAPSHOT`s, and rebuilds ephemeral viewer accounting in `GmuxViewerRegistry`.
 
-## Pinned `hexomuxd` Test Infrastructure
+## Pinned `shllai/gmux` (`gmux` / `gmuxd`) Test Infrastructure
 
-- `configs/hexomux/pinned-version.env` pins `HEXOMUX_VERSION=0.1.3` with SHA256 digests for `darwin/linux` × `amd64/arm64`.
-- `scripts/ensure-pinned-hexomux.sh` mirrors `scripts/ensure-pinned-tmux.sh`: downloads, SHA256-verifies fail-closed, verifies `hexomuxd --version`, and caches binaries under `${XDG_CACHE_HOME:-$HOME/.cache}/hexokit/hexomux/<ver>/bin`.
-- `scripts/test-backend.sh`, `scripts/test-backend-race.sh`, `scripts/test-e2e.sh` (including `just demo`), and `just setup` prepend the cached bin dir to `PATH` (unless `RK_TEST_STOCK_HEXOMUX=1`), enabling hermetic real-`hexomuxd` Go, Playwright E2E, and demo tests without Rust or Zig toolchains (261227-v7e7-hexomux-go-relay-hmxp, 261227-s3gt-grid-browser-terminal-renderer).
-- Hermetic golden v1 binary fixtures (`app/backend/internal/hexomux/testdata/*.hmx` and `manifest.txt`) pin wire compatibility across all screen modes, truecolor attributes, wide CJK, emoji graphemes, interleaved fragmentation, ownership, and lifecycle streams.
+- `configs/gmux/pinned-version.env` pins `GMUX_VERSION=0.1.4` with SHA256 digests for `darwin/linux` × `amd64/arm64`.
+- `scripts/ensure-pinned-gmux.sh` mirrors `scripts/ensure-pinned-tmux.sh`: downloads, SHA256-verifies fail-closed, verifies both `gmux --version` and `gmuxd --version`, and caches binaries under `${XDG_CACHE_HOME:-$HOME/.cache}/grid/gmux/<ver>/bin`.
+- `scripts/test-backend.sh`, `scripts/test-backend-race.sh`, `scripts/test-e2e.sh` (including `just demo`), and `just setup` prepend the cached bin dir to `PATH` (unless `GRID_TEST_STOCK_GMUX=1`), enabling hermetic real-`gmuxd` Go, Playwright E2E, and demo tests without Rust or Zig toolchains (261227-v7e7-hexomux-go-relay-hmxp, 261227-s3gt-grid-browser-terminal-renderer, SHL-139).
+- Hermetic golden v1 binary fixtures (`app/backend/internal/gmux/testdata/*.hmx` and `manifest.txt`) pin wire compatibility across all screen modes, truecolor attributes, wide CJK, emoji graphemes, interleaved fragmentation, ownership, and lifecycle streams.
 
 ## Requirements
 
 ### Requirement: HMXP v1 Framing, Bounds, and Reassembly
-`internal/hexomux` SHALL enforce all HMXP v1 framing headers, bounds, and interleaved fragmentation invariants, rejecting malformed packets fail-closed.
+`internal/gmux` SHALL enforce all HMXP v1 framing headers, bounds, and interleaved fragmentation invariants, rejecting malformed packets fail-closed.
 
 #### Scenario: Interleaved Fragmented Streams
 - **GIVEN** an oversized logical payload fragmented into chunks exceeding `max_frame_payload_len` and a second stream or unfragmented `PONG` interleaved mid-stream
@@ -56,12 +56,12 @@ description: "HexoMux Go relay client (`internal/hexomux`) implementing frozen H
 - **THEN** unfragmented frames deliver immediately and the fragmented message reassembles byte-identically upon `FlagFragmentLast`.
 
 ### Requirement: Validated `mux_id` Resolution & Daemon Restart Survival
-`ValidateMuxID` SHALL reject path traversal and invalid characters before dialing, and closing or restarting the Go server SHALL leave `hexomuxd` terminals running.
+`ValidateMuxID` SHALL reject path traversal and invalid characters before dialing, and closing or restarting the Go server SHALL leave `gmuxd` terminals running.
 
 #### Scenario: Go Server Restart
-- **GIVEN** a running `hexomuxd` terminal attached through Go `api.Server` #1
+- **GIVEN** a running `gmuxd` terminal attached through Go `api.Server` #1
 - **WHEN** `Server` #1 shuts down and `Server` #2 starts against the same `SocketResolver`
-- **THEN** the `hexomuxd` process keeps the same `terminal_id`, `incarnation`, and shell PID, and reconnecting clients receive a fresh `GRID_SNAPSHOT` and resume input.
+- **THEN** the `gmuxd` process keeps the same `terminal_id`, `incarnation`, and shell PID, and reconnecting clients receive a fresh `GRID_SNAPSHOT` and resume input.
 
 ## Design Decisions
 

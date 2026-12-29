@@ -239,7 +239,7 @@ test("feed failure is quiet until Help opens the reader", async ({ page }) => {
   await page.getByRole("button", { name: "What's new" }).click();
   const dialog = page.getByRole("dialog", { name: "What's new" });
   await expect(dialog.getByText("Could not load what's new")).toBeVisible();
-  await expect(dialog.getByRole("link", { name: "Open archive" })).toHaveAttribute("href", "https://releases.hexokit.com/");
+  await expect(dialog.getByRole("link", { name: "Open archive" })).toHaveAttribute("href", "https://shllai.github.io/grid/");
   expect(fake.mutations).toEqual([]);
 });
 
@@ -278,7 +278,7 @@ test("Help waits for the host minor before loading a post frame", async ({ page 
 test("open tabs share the cached post and its completed refresh", async ({ page, context }) => {
   const cachedTitle = "An announcement from the last good feed";
   await page.addInitScript((title) => {
-    localStorage.setItem("grid-whats-new-feed:https://releases.hexokit.com/:3.27", JSON.stringify({
+    localStorage.setItem("grid-whats-new-feed:https://shllai.github.io/grid/:3.27", JSON.stringify({
       attemptedAt: Date.now() - 25 * 60 * 60 * 1000,
       succeeded: true,
       posts: [{ id: "3.27", title, teaser: "Cached teaser", thumb: false }],
@@ -324,7 +324,7 @@ test("simultaneous tabs claim one announcement fetch on HTTP", async ({ page, co
     const getItem = Storage.prototype.getItem;
     let firstRead = true;
     Storage.prototype.getItem = function (key) {
-      if (firstRead && key === "grid-whats-new-feed:https://releases.hexokit.com/:3.27") {
+      if (firstRead && key === "grid-whats-new-feed:https://shllai.github.io/grid/:3.27") {
         firstRead = false;
         return null;
       }

@@ -51,13 +51,9 @@ dev-frontend:
 build:
     scripts/build.sh
 
-# Bump version, tag, and push a stable release from `main` (CI handles the rest)
+# Bump version, tag, and push a Grid release from `main` (CI handles the rest)
 release bump="patch":
     scripts/release.sh {{bump}}
-
-# Create and push a Grid canary prerelease tag from `grid` (auto-bumps vX.Y.Z-grid.N)
-release-grid *args:
-    scripts/release-grid.sh {{args}}
 
 # Serve the What's new posts, drafts and templates for local review
 whats-new-preview:
@@ -68,16 +64,16 @@ prod:
     just build
     ./dist/grid
 
-# Start HexoKit daemon in background tmux session
+# Start Grid daemon in background tmux session
 up:
     just build
     ./dist/grid serve -d
 
-# Stop HexoKit daemon
+# Stop Grid daemon
 down:
     ./dist/grid serve --stop
 
-# Restart HexoKit daemon
+# Restart Grid daemon
 restart:
     just build
     ./dist/grid serve --restart
@@ -169,10 +165,10 @@ pw *args:
 demo *args:
     scripts/demo.sh {{args}}
 
-# Idle-CPU probe against a LIVE daemon (just perf-idle-cpu /runKit 30, just perf-idle-cpu /runKit/@99 --reduced-motion)
-# Loads one HexoKit route, idles N seconds, prints per-process CPU %, renderer
+# Idle-CPU probe against a LIVE daemon (just perf-idle-cpu /workspace/my-ws 30, just perf-idle-cpu / --reduced-motion)
+# Loads one Grid route, idles N seconds, prints per-process CPU %, renderer
 # main-thread breakdown, running animations, per-socket msg/s + kB/s by event
-# type, and the top JS self-time entries. Base URL from `xk url` (--url
+# type, and the top JS self-time entries. Base URL from `grid url` (--url
 # overrides). Not a test — it asserts nothing; one instance at a time.
 perf-idle-cpu *args:
     scripts/perf-idle-cpu.sh {{args}}

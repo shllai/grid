@@ -1,5 +1,5 @@
 ---
-description: "Re-entrant newRootCmd() command factory under app/backend/cmd/xk, root flags and version, outputSink and the shared JSON envelope. Includes singleton Host Operator launch, deprecated Conductor alias, mux delivery and capture, operator requests, in-process MCP and root --host dispatch, code editor selection, browser routing, telemetry, and agent handoff notes."
+description: "Re-entrant newRootCmd() command factory under app/backend/cmd/grid (binary grid), root flags and version, outputSink and the shared JSON envelope. Includes singleton Host Operator launch, mux delivery and capture across gmuxd and tmux, operator requests, in-process MCP and root --host dispatch, code editor selection, browser routing, telemetry, and agent handoff notes."
 type: memory
 ---
 # run-kit Architecture — CLI Subcommands

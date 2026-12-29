@@ -1,5 +1,5 @@
 ---
-description: "System overview (Go backend + Vite SPA on one port, dev vs prod topology, the -L runkit tmux server, the URL hierarchy), the no-database data model (tmux-derived state, the @rk_* option inventory, fab-tier derivation, the SSE session cache), SPA static serving and its two-tier cache policy, embedded frontend assets, and the security posture."
+description: "System overview (standalone Grid Go backend + Vite SPA on default port 6133, Grid SQLite workspace authority + detached gmuxd terminals alongside grid-daemon tmux supervision, dev vs prod topology, pure-Grid URL hierarchy), fab-tier derivation, SPA static serving and two-tier cache policy, embedded frontend assets, and security posture (preserving HexoKit/run-kit provenance)."
 type: memory
 ---
 # run-kit Architecture — Overview

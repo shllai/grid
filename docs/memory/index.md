@@ -23,4 +23,4 @@ fkf_version: "0.1"
 | Domain | Description |
 |--------|-------------|
 | [_shared](_shared/index.md) | — |
-| [hexokit](hexokit/index.md) | HexoKit — web-based agent orchestration dashboard |
+| [hexokit](hexokit/index.md) | Grid (originated from HexoKit) — standalone workspace and agent orchestration app backed by gmux |

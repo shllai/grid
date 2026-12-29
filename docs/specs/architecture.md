@@ -1,9 +1,25 @@
-# HexoKit Architecture Specification
+# Grid Architecture Specification
 
-> Target architecture for HexoKit. This document describes the system as it should be built,
-> not as it currently exists. Implementation conforms to this spec.
+> **Standalone Grid Authority**: `shllai/grid` is the standalone Grid application backed by
+> `shllai/gmux` (`gmux`/`gmuxd`). The original HexoKit/`run-kit` architecture specification below
+> is preserved for historical provenance; see [`docs/memory/hexokit/grid-store.md`](../memory/hexokit/grid-store.md),
+> [`docs/memory/hexokit/hexomux-relay.md`](../memory/hexokit/hexomux-relay.md), and
+> [`docs/memory/hexokit/build-and-release.md`](../memory/hexokit/build-and-release.md) for full
+> post-implementation detail.
+
+## Standalone Grid Architecture (Current Authority)
+
+- **Identity & runtime isolation**: Go module `grid`, CLI entrypoint `app/backend/cmd/grid`, binary `grid`, Electron viewer `Grid.app` (`ai.shll.grid` / `grid-desktop`), VS Code extension `grid-code-bridge`, env vars `GRID_*`, default daemon port `6133` (`gh-hooks` `21901`), config home `~/.config/grid/`, state home `${XDG_STATE_HOME:-~/.local/state}/grid/`, daemon/sibling tmux socket `grid-daemon`, autostart labels `ai.shll.grid.daemon` / `grid-daemon.service`, and complete isolation from stable HexoKit (`rk-daemon`, `:6123`).
+- **Workspace authority (`internal/gridstore`)**: Pure-Go embedded SQLite (`modernc.org/sqlite`, WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db` is the durable authority for Grid workspaces, ordered tabs, split/stack layout trees, typed surfaces (`terminal`, `webview`, `vscode`, `gui`), Plan Machine bindings/issue links, idempotency, and closed-tab undo entries.
+- **Terminal multiplexer (`shllai/gmux`, `internal/gmux`)**: Detached per-workspace `gmuxd` daemons under `$XDG_STATE_HOME/grid/mux/<mux_id>/` own Grid PTYs over frozen HMXP v1 binary framing. The Go daemon relays `/ws/grid/terminals` with one lazy Unix socket per `(wsClient, mux_id)` so `gmuxd` terminals survive Go daemon restarts untouched. Pinned `gmux` + `gmuxd` versions live in `configs/gmux/pinned-version.env` (`scripts/ensure-pinned-gmux.sh`).
+- **Frontend & desktop shell**: Pure-Grid routes (`/`, `/workspace[/$workspace[/$tab]]`, `/plan/$id`; `/grid*` redirects), `<GridTerminal>` shared GPU/Canvas2D HMXP v1 renderer, and `window.gridShell` desktop bridge.
+- **Single release pipeline**: `just release` (guarded to clean `main`) pushes stable `vMAJOR.MINOR.PATCH` tags starting at `v0.1.0`. `.github/workflows/release.yml` publishes `grid-{version}-{os}-{arch}.tar.gz` (single `grid` binary at archive root), `checksums.txt`, and `grid-desktop-{version}-{arch}.{dmg,AppImage,exe}` (macOS built and ad-hoc-signed on `[self-hosted, parallels-macos]`). What's New Pages deploys via `.github/workflows/pages.yml` to `https://shllai.github.io/grid/`.
 
 ---
+
+## Historical Origin Baseline (HexoKit / `run-kit`)
+
+> Preserved from the original HexoKit/`run-kit` reimplementation spec for historical provenance.
 
 ## System Overview
 

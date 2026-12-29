@@ -1,8 +1,8 @@
 checklist:
     extra_categories: []
 project:
-    description: Web based agent orchestration framework
-    name: hexokit
+    description: Standalone Grid workspace and agent orchestration app backed by gmux
+    name: grid
 source_paths:
     - app/backend/
     - app/code-bridge/

@@ -257,13 +257,13 @@ func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "update",
 		Aliases: []string{"upgrade"},
-		Short:   "Update the HexoKit CLI and desktop app to the latest version",
-		Long: `Update everything HexoKit that is installed on this machine.
+		Short:   "Update the Grid CLI and desktop app to the latest version",
+		Long: `Update everything Grid that is installed on this machine.
 
 When this binary is managed by shll or Homebrew and 'shll' is available,
-'xk update' delegates the CLI upgrade up to 'shll update hexokit' (forwarding
+'grid update' delegates the CLI upgrade up to 'shll update grid' (forwarding
 --allow-major when set). After swapping the binary, shll invokes
-'hexokit update --post-swap' to run HexoKit's post-swap side effects:
+'grid update --post-swap' to run Grid's post-swap side effects:
 
   CLI leg      Via shll (preferred): direct SHA256-verified GitHub Release swap
                and legacy Homebrew cleanup, followed by --post-swap (hook
@@ -272,18 +272,18 @@ When this binary is managed by shll or Homebrew and 'shll' is available,
                brew update (skippable via --skip-brew-update), brew upgrade,
                launcher re-point, brew cleanup, and daemon restart.
                Unmanaged/dev builds print manual-update guidance and move on.
-  Desktop leg  (macOS, Linux) When the HexoKit desktop app is installed at
+  Desktop leg  (macOS, Linux) When the Grid desktop app is installed at
                the platform's default install root (/Applications on macOS,
-               ~/.local/state/hexokit/desktop on Linux): update it to the
+               ~/.local/state/grid/desktop on Linux): update it to the
                latest release, auto-restarting a running app (staged download,
                graceful quit, atomic swap, relaunch). Skipped silently when no
                app is installed.
-  Code-server  When an rk-managed code-server install exists
-  leg          (~/.local/state/hexokit/code-server/bin): update it to the
+  Code-server  When a Grid-managed code-server install exists
+  leg          (~/.local/state/grid/code-server/bin): update it to the
                latest release and respawn the session so the new binary takes
                effect. Best-effort — a failure warns but never fails the
                command (the daemon's install job retries later). Skipped
-               silently when nothing is rk-managed; a PATH install is never
+               silently when nothing is Grid-managed; a PATH install is never
                touched.
 
 Each leg is skipped when its target is not installed; skips exit 0. The exit
@@ -291,8 +291,8 @@ code is non-zero only when a leg genuinely fails, and one leg's failure does
 not stop the other.
 
 The desktop leg only looks at the platform's default install root
-(/Applications on macOS, ~/.local/state/hexokit/desktop on Linux) — an app
-installed elsewhere is invisible to this command; keep using 'xk desktop
+(/Applications on macOS, ~/.local/state/grid/desktop on Linux) — an app
+installed elsewhere is invisible to this command; keep using 'grid desktop
 update --path <dir>' for custom locations.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpdate(cmd, opts)
@@ -442,12 +442,12 @@ func runUpdateCLILeg(ctx context.Context, sink outputSink, resolved string, skip
 		// Unmanaged / missing-shll guidance is data: it explains why nothing
 		// happened, and silence there would misreport a no-op as success.
 		if selfpath.IsShllInstalled(resolved) {
-			sink.Dataf("hexokit v%s is managed by shll, but 'shll' was not found on PATH.\n", version)
+			sink.Dataf("grid v%s is managed by shll, but 'shll' was not found on PATH.\n", version)
 			sink.Dataf("Ensure ~/.local/share/shll/bin is on PATH, or reinstall with:\n")
 			sink.Dataf("  curl -fsSL https://shll.ai/install | sh\n")
 			return nil
 		}
-		sink.Dataf("hexokit v%s was not installed via shll or Homebrew.\n", version)
+		sink.Dataf("grid v%s was not installed via shll or Homebrew.\n", version)
 		sink.Dataf("Update manually (git pull && just build), or install with:\n")
 		sink.Dataf("  curl -fsSL https://shll.ai/install | sh\n")
 		return nil

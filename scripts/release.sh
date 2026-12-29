@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# scripts/release.sh — Compute the next tag, create it, and push it.
+# scripts/release.sh — Compute the next Grid release tag, create it, and push it.
 #
 # CI takes over from the tag push to cross-compile, package, and create
-# the GitHub Release.
-# (see .github/workflows/release.yml)
+# the GitHub Release (see .github/workflows/release.yml).
 #
 # This script is tag-driven: it does NOT modify any tracked files
 # (no VERSION file write, no commit). The git tag itself is the
-# version source of truth.
+# version source of truth. When no stable vMAJOR.MINOR.PATCH tag exists yet
+# in the repository, the first release starts at v0.1.0 (patch/minor) or
+# v1.0.0 (major), independent of any inherited history or prerelease tags.
 #
 # Usage: release.sh <patch|minor|major>
-#   patch — 0.1.0 → 0.1.1
-#   minor — 0.1.0 → 0.2.0
-#   major — 0.1.0 → 1.0.0
+#   patch — initial → 0.1.0, then 0.1.0 → 0.1.1
+#   minor — initial → 0.1.0, then 0.1.0 → 0.2.0
+#   major — initial → 1.0.0, then 0.1.0 → 1.0.0
 
 usage() {
   echo "Usage: release.sh <patch|minor|major>"
   echo ""
-  echo "  patch — bump patch version (e.g. 0.1.0 → 0.1.1)"
-  echo "  minor — bump minor version (e.g. 0.1.0 → 0.2.0)"
-  echo "  major — bump major version (e.g. 0.1.0 → 1.0.0)"
+  echo "  patch — bump patch version (initial → 0.1.0, then e.g. 0.1.0 → 0.1.1)"
+  echo "  minor — bump minor version (initial → 0.1.0, then e.g. 0.1.0 → 0.2.0)"
+  echo "  major — bump major version (initial → 1.0.0, then e.g. 0.1.0 → 1.0.0)"
 }
 
 # ── Parse arguments ──────────────────────────────────────────────────
@@ -77,10 +78,7 @@ if [ -z "$branch" ]; then
   exit 1
 fi
 if [ "$branch" != "main" ]; then
-  echo "ERROR: Stable releases must run from branch 'main' (currently on '$branch')." >&2
-  if [ "$branch" = "grid" ]; then
-    echo "Hint: run 'just release-grid' for a Grid canary release." >&2
-  fi
+  echo "ERROR: Grid releases must run from branch 'main' (currently on '$branch')." >&2
   exit 1
 fi
 
@@ -94,19 +92,32 @@ while IFS= read -r tag; do
     break
   fi
 done <<< "$tags"
-current=${current:-v0.0.0}
 
-current_stripped="${current#v}"
-IFS='.' read -r major minor patch <<< "$current_stripped"
+if [ -z "$current" ]; then
+  case "$bump_type" in
+    patch|minor) major=0; minor=1; patch=0 ;;
+    major) major=1; minor=0; patch=0 ;;
+  esac
+  current_display="initial"
+else
+  current_stripped="${current#v}"
+  IFS='.' read -r major minor patch <<< "$current_stripped"
 
-case "$bump_type" in
-  patch) patch=$((patch + 1)) ;;
-  minor) minor=$((minor + 1)); patch=0 ;;
-  major) major=$((major + 1)); minor=0; patch=0 ;;
-esac
+  case "$bump_type" in
+    patch) patch=$((patch + 1)) ;;
+    minor) minor=$((minor + 1)); patch=0 ;;
+    major) major=$((major + 1)); minor=0; patch=0 ;;
+  esac
+  current_display="$current"
+fi
 
 new_version="${major}.${minor}.${patch}"
 new_tag="v${new_version}"
+
+if [ -n "$(git -C "$repo_root" tag -l "$new_tag")" ]; then
+  echo "ERROR: Tag '$new_tag' already exists." >&2
+  exit 1
+fi
 
 if [ "$bump_type" != "patch" ]; then
   post_id="${major}.${minor}"
@@ -130,7 +141,7 @@ if [ "$bump_type" != "patch" ]; then
   esac
 fi
 
-echo "Releasing $new_tag ($current → $new_tag)"
+echo "Releasing $new_tag ($current_display → $new_tag)"
 
 # ── Tag and push ─────────────────────────────────────────────────────
 

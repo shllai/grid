@@ -23,15 +23,30 @@ concurrency:
 permissions:
   contents: read
 
+# Publishes Grid's What's new archive and feed strictly to this repository's
+# GitHub Pages site (https://shllai.github.io/grid/), independent of HexoKit's
+# releases.hexokit.com Pages deployment.
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release-tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Resolve latest release tag
+        id: release-tag
+        run: |
+          if latest="$(./scripts/latest-release-tag.sh 2>/dev/null)"; then
+            echo "tag=$latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "No stable release tag found yet — skipping What's new Pages publish."
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.release-tag.outputs.tag != ''
         with:
           go-version-file: app/backend/go.mod
           # cmd/whats-new compiles only stdlib + yaml.v3; disable setup-go's
@@ -39,16 +54,18 @@ jobs:
           # the go.sum key before CI's backend jobs run.
           cache: false
       - name: Generate archive and feed
+        if: steps.release-tag.outputs.tag != ''
         working-directory: app/backend
         run: |
-          latest="$(../../scripts/latest-release-tag.sh)"
-          go run ./cmd/whats-new --output ../../_site --released-through "$latest"
+          go run ./cmd/whats-new --output ../../_site --released-through "${{ steps.release-tag.outputs.tag }}"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: steps.release-tag.outputs.tag != ''
         with:
           path: _site
 
   deploy:
     needs: build
+    if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       pages: write
