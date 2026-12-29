@@ -22,9 +22,9 @@ func newPlanRetryCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "retry <issue-key>",
 		Short: "Retry an escalated, drifted, or stuck AI issue by moving it back to Ready",
-		Example: `  xk plan retry SHL-13
-  xk plan retry SHL-13 --hint "Rebase onto origin/main first"
-  xk plan retry SHL-13 --hint - < guidance.md`,
+		Example: `  grid plan retry SHL-13
+  grid plan retry SHL-13 --hint "Rebase onto origin/main first"
+  grid plan retry SHL-13 --hint - < guidance.md`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -70,11 +70,11 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, project, h
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, flags.account, slug)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
-	g, err := client.GetProjectGraph(ctx, slug)
+	g, err := client.GetProjectGraph(ctx, ref.SlugID)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
@@ -99,7 +99,7 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, project, h
 		hintCommentID = cm.ID
 	}
 
-	receipt, err := movePlanIssueState(ctx, g.Project.SlugID, key, linear.StateReady)
+	receipt, err := movePlanIssueStateWithAccount(ctx, flags.account, g.Project.SlugID, key, linear.StateReady)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}

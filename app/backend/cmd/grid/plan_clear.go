@@ -19,24 +19,26 @@ import (
 type planFlags struct {
 	server    string
 	workspace string
+	account   string
 	asJSON    bool
 }
 
 func (f *planFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&f.server, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
 	cmd.Flags().StringVar(&f.workspace, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&f.account, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "Emit JSON envelope")
 }
 
 // --- reads ---
 
-// planQueue reads the plan from Linear and returns its blocker cards.
-func planQueue(ctx context.Context, ref string) (*linear.PlanGraph, []planmachine.BlockerCard, error) {
-	client, err := planClient()
+// planQueueWithAccount reads the plan from Linear and returns its blocker cards.
+func planQueueWithAccount(ctx context.Context, accountFlag, ref string) (*linear.PlanGraph, []planmachine.BlockerCard, error) {
+	_, parsed, client, err := planClientForProject(ctx, accountFlag, ref)
 	if err != nil {
 		return nil, nil, err
 	}
-	g, err := client.GetProjectGraph(ctx, ref)
+	g, err := client.GetProjectGraph(ctx, parsed.SlugID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,8 +108,8 @@ func newPlanInboxCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inbox [<project>]",
 		Short: "List what the plan is waiting on a human for, ranked by what it unlocks",
-		Example: `  xk plan inbox
-  xk plan inbox --json`,
+		Example: `  grid plan inbox
+  grid plan inbox --json`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -119,7 +121,7 @@ func newPlanInboxCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			_, cards, err := planQueue(cmd.Context(), slug)
+			_, cards, err := planQueueWithAccount(cmd.Context(), flags.account, slug)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -160,9 +162,9 @@ func newPlanAnswerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "answer <issue-key> [<text | ->]",
 		Short: "Answer a decision or gate and release what waits on it",
-		Example: `  xk plan answer SHL-105 "Ship both"
-  xk plan answer SHL-105 --option 1
-  xk plan answer SHL-105 - < answer.md`,
+		Example: `  grid plan answer SHL-105 "Ship both"
+  grid plan answer SHL-105 --option 1
+  grid plan answer SHL-105 - < answer.md`,
 		Args: usageArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -194,8 +196,8 @@ func newPlanRejectCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reject <issue-key> <reason | ->",
 		Short: "Reject a gate or drop a decision with a canonical ## Result reason",
-		Example: `  xk plan reject SHL-20 "Scope exceeds Q1 budget"
-  xk plan reject SHL-20 - < reason.md`,
+		Example: `  grid plan reject SHL-20 "Scope exceeds Q1 budget"
+  grid plan reject SHL-20 - < reason.md`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -214,7 +216,7 @@ func newPlanRejectCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			receipt, err := rejectPlanIssue(cmd.Context(), slug, key, reason)
+			receipt, err := rejectPlanIssueWithAccount(cmd.Context(), flags.account, slug, key, reason)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -242,7 +244,7 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	}
 	var answer planmachine.Answer
 	if picked {
-		_, cards, err := planQueue(ctx, slug)
+		_, cards, err := planQueueWithAccount(ctx, flags.account, slug)
 		if err != nil {
 			return planReceipt{}, err
 		}
@@ -265,7 +267,7 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	if err := answer.Validate(); err != nil {
 		return planReceipt{}, usageError(err)
 	}
-	return answerPlanIssue(ctx, slug, key, answer)
+	return answerPlanIssueWithAccount(ctx, flags.account, slug, key, answer)
 }
 
 func newPlanChartCmd() *cobra.Command {
@@ -274,7 +276,7 @@ func newPlanChartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "chart <issue-key>",
 		Short:   "Open the agent tab that works an issue through with you, or focus it",
-		Example: `  xk plan chart SHL-105`,
+		Example: `  grid plan chart SHL-105`,
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -286,7 +288,7 @@ func newPlanChartCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			tab, err := chartPlanTab(cmd.Context(), slug, key, server, gridMode)
+			tab, err := chartPlanTabWithAccount(cmd.Context(), flags.account, slug, key, server, gridMode)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
