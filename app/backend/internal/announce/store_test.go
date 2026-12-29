@@ -73,8 +73,12 @@ func TestTelemetryNotice(t *testing.T) {
 		if !strings.Contains(toolkit, fact) {
 			t.Errorf("the toolkit notice no longer states %q; revise the in-app notice with it", fact)
 		}
-		if !strings.Contains(inApp, fact) {
-			t.Errorf("in-app notice does not state %q", fact)
+		inAppFact := fact
+		if inAppFact == "hexokit" {
+			inAppFact = "grid"
+		}
+		if !strings.Contains(inApp, inAppFact) {
+			t.Errorf("in-app notice does not state %q", inAppFact)
 		}
 	}
 	wantLinks := []Link{

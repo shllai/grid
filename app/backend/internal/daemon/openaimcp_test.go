@@ -321,7 +321,7 @@ func TestRestartOpenAIMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 		jobDaemonRunning = func(context.Context) bool { return false }
-		if err := RestartOpenAIMCP(); err == nil || !strings.Contains(err.Error(), "xk serve -d") {
+		if err := RestartOpenAIMCP(); err == nil || !strings.Contains(err.Error(), "grid serve -d") {
 			t.Errorf("restart with the daemon down = %v, want the daemon error", err)
 		}
 		if len(rec.spawnArgs) != 0 {

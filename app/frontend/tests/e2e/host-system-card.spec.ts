@@ -4,8 +4,8 @@ import { mockStateSocket } from "./_state-socket-mock";
 
 // Fully mocked host-page spec: `mockBackend(page)` runs before each
 // navigation — `GET /api/servers` is fulfilled with two servers (`regular`
-// unprotected, `rk-daemon` with 2 sessions) and the state socket is the
-// shared protocol mock. The rk-daemon server's sessions carry rk-jobs (one
+// unprotected, `grid-daemon` with 2 sessions) and the state socket is the
+// shared protocol mock. The grid-daemon server's sessions carry grid-jobs (one
 // window) and NO rk-code-server session, so the
 // card proves the running/not-running fork. The version slot carries the
 // additive started/port fields (a ~1h-old daemon). No metrics slot is mocked,
@@ -116,7 +116,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
   /**
    * Proves: the system card renders inside the Host health zone with the
    * version/uptime/port daemon line and a Restart control; the service rows
-   * derive live status from the rk-daemon server's sessions (jobs running,
+   * derive live status from the grid-daemon server's sessions (jobs running,
    * code-server not running) with zero dead tmux View buttons; and the shield
    * glyph marks protected Grid workspaces while unprotected ones stay unmarked.
    *

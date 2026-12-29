@@ -274,7 +274,7 @@ func ensureOpenAIMCP() {
 
 // errOpenAIMCPDaemonDown is the gate's error: a spawn (tmux new-session) on a
 // rk-daemon socket with no daemon would birth a tmux server of its own.
-var errOpenAIMCPDaemonDown = errors.New("HexoKit daemon is not running; start it with `xk serve -d`")
+var errOpenAIMCPDaemonDown = errors.New("Grid daemon is not running; start it with `grid serve -d`")
 
 // EnsureOpenAIMCP is `rk openai-mcp start`: strict, never installs, never
 // restarts a running session. Gated on the daemon running.
@@ -484,7 +484,7 @@ func classifyOpenAIMCP(p openAIMCPProbe) OpenAIMCPStatus {
 	case !p.keySet:
 		st.State, st.Detail = OpenAIMCPStateUnconfigured, "save an API key"
 	case p.daemonDown:
-		st.State, st.Detail = OpenAIMCPStateStopped, "HexoKit daemon is not running (xk serve -d)"
+		st.State, st.Detail = OpenAIMCPStateStopped, "Grid daemon is not running (grid serve -d)"
 	case p.installing:
 		st.State = OpenAIMCPStateInstalling
 	case !p.session && p.binaryMissing:

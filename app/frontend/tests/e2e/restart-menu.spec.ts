@@ -31,7 +31,7 @@ test.beforeEach(async ({ page }) => {
  * 2. Assert the `Restart Grid?` dialog is up and no request has been sent.
  * 3. Click `Restart`; assert the dialog closes and one `POST /api/restart` was
  *    made.
- * 4. Assert the `rk-jobs:restart is running` watch toast appears.
+ * 4. Assert the `grid-jobs:restart is running` watch toast appears.
  */
 test("confirming Restart Grid… sends one restart request", async ({ page }) => {
   await page.getByRole("button", { name: "More controls" }).click();
@@ -45,7 +45,7 @@ test("confirming Restart Grid… sends one restart request", async ({ page }) =>
   await dialog.getByRole("button", { name: "Restart" }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(() => stub.posts).toBe(1);
-  await expect(page.getByText("rk-jobs:restart is running")).toBeVisible();
+  await expect(page.getByText("grid-jobs:restart is running")).toBeVisible();
 });
 
 /**

@@ -365,8 +365,8 @@ func TestEnsureGUIDaemonDown(t *testing.T) {
 	rec := withGUISeams(t, false)
 
 	_, err := EnsureGUI()
-	if err == nil || !strings.Contains(err.Error(), "xk serve -d") {
-		t.Errorf("err = %v, want an operational error naming `rk serve -d`", err)
+	if err == nil || !strings.Contains(err.Error(), "grid serve -d") {
+		t.Errorf("err = %v, want an operational error naming `grid serve -d`", err)
 	}
 	if rec.existsProbes != 0 || len(rec.spawnArgs) != 0 {
 		t.Errorf("seams touched (probes=%d spawns=%d) with the daemon down — the gate must fire first", rec.existsProbes, len(rec.spawnArgs))

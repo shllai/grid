@@ -706,16 +706,16 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   /**
    * Proves: on desktop `/plan/$id` exposes the `DAG | Operator` tablist (and
    * `Plan: Switch to Operator tab` / `Plan: Switch to DAG view` palette actions),
-   * renders `PlanOperatorPane` backed by `rk-daemon`'s Host Operator with the
+   * renders `PlanOperatorPane` backed by `grid-daemon`'s Host Operator with the
    * dismissible/re-attachable `Plan: Plan to Plan` chip, prefixes sends with the
    * plan envelope when attached, and supports `Tasks | Activity | Cron` with
    * `Current workspace | All` scope filtering.
    *
    * Steps:
-   * 1. Mock the bound plan and Host Operator on `rk-daemon`, and open `/plan/$id`.
+   * 1. Mock the bound plan and Host Operator on `grid-daemon`, and open `/plan/$id`.
    * 2. Verify `plan-view-tabs` has `DAG` (selected) and `Operator`.
    * 3. Switch to `Operator` via `Cmd+K` (`Plan: Switch to Operator tab`) and
-   *    assert `plan-operator-pane`, `Host Operator (rk-daemon)`, and the
+   *    assert `plan-operator-pane`, `Host Operator (grid-daemon)`, and the
    *    `Plan: Plan to Plan` chip render.
    * 4. Send a message with the chip attached, assert the `[plan: ...]` prefix;
    *    dismiss the chip, send another message, assert unprefixed text; click
@@ -742,7 +742,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
 
     const pane = page.getByTestId("plan-operator-pane");
     await expect(pane).toBeVisible();
-    await expect(pane).toContainText("Host Operator (rk-daemon)");
+    await expect(pane).toContainText("Host Operator (grid-daemon)");
     await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
 
     const input = pane.getByTestId("plan-operator-compose-input");

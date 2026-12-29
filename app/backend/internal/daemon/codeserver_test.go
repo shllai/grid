@@ -595,8 +595,8 @@ func TestStartCodeServerDaemonDown(t *testing.T) {
 	withDaemonGate(t, false)
 
 	_, err := StartCodeServer()
-	if err == nil || !strings.Contains(err.Error(), "xk serve -d") {
-		t.Errorf("err = %v, want an operational error naming `rk serve -d`", err)
+	if err == nil || !strings.Contains(err.Error(), "grid serve -d") {
+		t.Errorf("err = %v, want an operational error naming `grid serve -d`", err)
 	}
 }
 

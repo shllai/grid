@@ -122,7 +122,7 @@ test.describe("Pure Grid Host Overview (/)", () => {
    * killing the source tmux server.
    *
    * Steps:
-   * 1. Mock `GET /api/servers` returning only `rk-daemon`, open `/`, and assert
+   * 1. Mock `GET /api/servers` returning only `grid-daemon`, open `/`, and assert
    *    `host-import-tmux-section` is omitted completely.
    * 2. Unroute `/api/servers` and create a real isolated tmux server
    *    (`${TMUX_FAMILY}-imp-...`) with one session `dev` and window `editor`.

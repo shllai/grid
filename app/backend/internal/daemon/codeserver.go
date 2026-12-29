@@ -363,7 +363,7 @@ func StartCodeServer() (EnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return EnsureAlreadyRunning, fmt.Errorf("HexoKit daemon is not running — start it with `xk serve -d`")
+		return EnsureAlreadyRunning, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
 	}
 	return ensureCodeServerCore(true)
 }
@@ -492,7 +492,7 @@ func RestartCodeServer() (EnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return EnsureAlreadyRunning, fmt.Errorf("HexoKit daemon is not running — start it with `xk serve -d`")
+		return EnsureAlreadyRunning, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
 	}
 	if _, err := KillCodeServerSession(); err != nil {
 		return EnsureAlreadyRunning, err

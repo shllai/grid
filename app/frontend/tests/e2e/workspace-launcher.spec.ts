@@ -521,7 +521,7 @@ test.describe("workspace & hop launcher v2", () => {
     const dialog = page.getByRole("dialog", { name: "New Workspace and Containers" });
     await expect(dialog.getByTestId("launcher-wt-toggle-hexokit")).toBeVisible();
     await dialog.getByTestId("launcher-wt-toggle-hexokit").click();
-    await expect(dialog.getByTestId("launcher-wt-row-grid-bright-lagoon")).toBeVisible();
+    await expect(dialog.getByTestId("launcher-wt-row-hexokit-bright-lagoon")).toBeVisible();
 
     await dialog.getByTestId("launcher-rm-planner").click();
     await dialog.getByTestId("launcher-rm-confirm-planner").click();

@@ -14,7 +14,7 @@ import { SETTINGS_PATH } from "./_settings";
  * never comes back over the API, and the status line follows the daemon's
  * `openai-mcp` stream event end to end.
  *
- * Shared setup: the rig's backend runs in the foreground with no rk-daemon
+ * Shared setup: the rig's backend runs in the foreground with no grid-daemon
  * tmux session, so a configured connector reports "Not running: Grid daemon is
  * not running" and nothing is spawned or downloaded; the tests assert that
  * state instead of a live tunnel (the real-tunnel pass is the PR's external
@@ -26,7 +26,7 @@ import { SETTINGS_PATH } from "./_settings";
  * fake that never leaves the rig. `afterEach` resets the connector through
  * the API before `afterAll` restores files, so nothing is left switched on.
  *
- * Host guard: the daemon's tmux socket name (`rk-daemon`) is fixed and the rig
+ * Host guard: the daemon's tmux socket name (`grid-daemon`) is fixed and the rig
  * does not isolate TMUX_TMPDIR, so on a host running a real daemon the
  * connector routes would act on its real sessions (restart a live
  * `rk-openai-mcp` with the fake key). The suite skips there, with the reason.
@@ -38,12 +38,12 @@ const TUNNEL_ID = "tunnel_e2e0123456789abcdef";
 const STATE_HOME = process.env.XDG_STATE_HOME && process.env.XDG_STATE_HOME.trim() !== ""
   ? process.env.XDG_STATE_HOME
   : join(homedir(), ".local", "state");
-const KEY_PATH = join(STATE_HOME, "hexokit", "openai-mcp", "api-key");
+const KEY_PATH = join(STATE_HOME, "grid", "openai-mcp", "api-key");
 
-/** A real daemon session on this host's fixed `rk-daemon` socket. */
+/** A real daemon session on this host's fixed `grid-daemon` socket. */
 function hostHasLiveDaemon(): boolean {
   try {
-    execFileSync("tmux", ["-L", "grid-daemon", "has-session", "-t", "=rk-daemon"], { stdio: "ignore", timeout: 5_000 });
+    execFileSync("tmux", ["-L", "grid-daemon", "has-session", "-t", "=grid-daemon"], { stdio: "ignore", timeout: 5_000 });
     return true;
   } catch {
     return false;
@@ -121,7 +121,7 @@ async function resetConnector(page: Page) {
 }
 
 test.describe("ChatGPT connector", () => {
-  test.skip(LIVE_DAEMON, "a real rk-daemon runs on this host; the connector routes would act on its sessions");
+  test.skip(LIVE_DAEMON, "a real grid-daemon runs on this host; the connector routes would act on its sessions");
 
   test.beforeAll(() => {
     settingsSnapshot = snapshot(SETTINGS_PATH);

@@ -136,7 +136,7 @@ test.describe("Major-version update confirmation dialog", () => {
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cycle sessions & update to v4.0.0" }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("rk-jobs:update is running")).toBeVisible();
+    await expect(page.getByText("grid-jobs:update is running")).toBeVisible();
     expect(mock.posts).toEqual([{ allowMajor: true }]);
   });
 

@@ -225,7 +225,7 @@ func EnsureGUI() (GUIEnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return GUIEnsureDisabled, fmt.Errorf("HexoKit daemon is not running — start it with `xk serve -d`")
+		return GUIEnsureDisabled, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
 	}
 	return ensureGUICore(true)
 }

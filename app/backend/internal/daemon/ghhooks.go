@@ -45,7 +45,7 @@ const (
 	GHHooksStateRunning         = "running"
 	GHHooksStatePolledNoAdmin   = "polled — no admin"
 	GHHooksStateForwarderLost   = "forwarder missing"
-	ghHooksDaemonDownHint       = "HexoKit daemon is not running (xk serve -d)"
+	ghHooksDaemonDownHint       = "Grid daemon is not running (grid serve -d)"
 	ghHooksReceiverMissingNote  = "receiver window is not running"
 	ghHooksForwarderMissingNote = "forwarder window is not running"
 )
@@ -122,7 +122,7 @@ func ghHooksProbes(ctx context.Context, repos []string) map[string]ghhooks.Probe
 	return out
 }
 
-var errGHHooksDaemonDown = errors.New("HexoKit daemon is not running; start it with `xk serve -d`")
+var errGHHooksDaemonDown = errors.New("Grid daemon is not running; start it with `grid serve -d`")
 
 // ensureGHHooksCore reconciles the rk-gh-hooks session with the setting:
 //

@@ -59,9 +59,8 @@ test.describe("Tier-1 tooltips (Tip)", () => {
     }
     expect(focused, "brand link never received keyboard focus").toBe(true);
 
-    const tooltip = page.getByRole("tooltip");
+    const tooltip = page.getByRole("tooltip", { name: /Host/ });
     await expect(tooltip).toBeVisible();
-    await expect(tooltip).toHaveText(/Host/);
     await expect(brand).toHaveAttribute("aria-describedby", /.+/);
   });
 
