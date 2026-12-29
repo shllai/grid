@@ -1,0 +1,59 @@
+id: l834
+name: 261229-l834-grid-logo-channel-brand-assets
+created: 2026-12-29T09:40:57Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-126
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 14
+    acceptance_completed: 14
+confidence:
+    certain: 3
+    confident: 3
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 84.2
+        reversibility: 85.8
+        competence: 88.5
+        disambiguation: 84.3
+stage_metrics:
+    intake: {started_at: "2026-12-29T09:40:57Z", driver: fab-new, iterations: 1, completed_at: "2026-12-29T09:48:45Z", first_started_at: "2026-12-29T09:40:57Z", active_s: 208}
+    apply: {started_at: "2026-12-29T09:48:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:04:12Z", first_started_at: "2026-12-29T09:48:45Z", active_s: 927}
+    review: {started_at: "2026-12-29T10:04:12Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:11:33Z", first_started_at: "2026-12-29T10:04:12Z", active_s: 441}
+    hydrate: {started_at: "2026-12-29T10:11:33Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:13:06Z", first_started_at: "2026-12-29T10:11:33Z", active_s: 93}
+    ship: {started_at: "2026-12-29T10:13:06Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:15:46Z", first_started_at: "2026-12-29T10:13:06Z", active_s: 160}
+prs:
+    - https://github.com/shllai/hexokit/pull/1566
+base_branch: grid
+change_type_source: explicit
+true_impact:
+    added: 1366
+    deleted: 108
+    net: 1258
+    excluding:
+        added: 930
+        deleted: 91
+        net: 839
+    tests:
+        added: 280
+        deleted: 0
+        net: 280
+    computed_at: "2026-12-29T10:15:47Z"
+    computed_at_stage: ship
+summary: Shipped C3 Stock-Floor Bright HexoKit Grid logo, build-grid desktop icon packaging, single-pass 8-fill icontint SVG tinting, channel-aware PWA/health endpoints, and frontend Grid brand mark/badge/title
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-29T10:15:47Z
