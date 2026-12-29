@@ -1,5 +1,18 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Control } from "@/components/control";
+import { POPOVER_SECTION_LABEL, POPOVER_SHELL } from "@/components/controls";
+import { Tip } from "@/components/tip";
+import {
+  LinkGlyph,
+  MoreGlyph,
+  SendHomeGlyph,
+  SplitHorizontalGlyph,
+  SplitVerticalGlyph,
+  TileCloseGlyph,
+  ZoomGlyph,
+} from "@/components/top-bar-icons";
+import { useOccludes } from "@/hooks/use-occludes";
 import {
   reorderSurfaceInArray,
   surfaceKindMeta,
@@ -15,6 +28,186 @@ import type {
   Tab,
 } from "@/types/grid";
 import { GridSurfaceView } from "./surfaces/grid-surface-view";
+
+export function AddSurfaceGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      data-icon="add-surface"
+      aria-hidden="true"
+      className="shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+const SURFACE_KINDS: SurfaceKind[] = ["terminal", "webview", "vscode", "gui"];
+
+export function GridAddSurfaceMenuItems({
+  stackId,
+  detachedResources = [],
+  getKindTestId,
+  onAddSurface,
+  onAttachResource,
+  onCloseMenu,
+}: {
+  stackId: string;
+  detachedResources?: ReconciledResource[];
+  getKindTestId?: (kind: SurfaceKind) => string;
+  onAddSurface: (stackId: string, kind: SurfaceKind) => void;
+  onAttachResource: (stackId: string, resourceId: string) => void;
+  onCloseMenu: () => void;
+}) {
+  return (
+    <>
+      <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+        Add Surface
+      </div>
+      {SURFACE_KINDS.map((kind) => {
+        const meta = surfaceKindMeta(kind);
+        return (
+          <Control
+            key={kind}
+            variant="menu-row"
+            type="button"
+            data-testid={getKindTestId?.(kind)}
+            onClick={() => {
+              onCloseMenu();
+              onAddSurface(stackId, kind);
+            }}
+          >
+            <span className="text-text-muted w-5">{meta.glyph}</span>
+            <span>{meta.label}</span>
+          </Control>
+        );
+      })}
+
+      {detachedResources.length > 0 && (
+        <>
+          <div className="my-1 border-t border-border" />
+          <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+            Attach Detached
+          </div>
+          {detachedResources.map((res) => (
+            <Control
+              key={res.id}
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onAttachResource(stackId, res.id);
+              }}
+            >
+              <span className="text-accent">
+                <SendHomeGlyph />
+              </span>
+              <span className="truncate">
+                {res.kind} (
+                {res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
+              </span>
+            </Control>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+export function GridSurfaceActionsMenuItems({
+  surfaceId,
+  otherTabs,
+  leadingContent,
+  onMoveSurfaceToTab,
+  onCopySurfaceLink,
+  onDetachSurface,
+  onRequestTerminateSurface,
+  onCloseMenu,
+}: {
+  surfaceId: string;
+  otherTabs: Tab[];
+  leadingContent?: ReactNode;
+  onMoveSurfaceToTab: (surfaceId: string, targetTabId: string) => void;
+  onCopySurfaceLink: (surfaceId: string) => void;
+  onDetachSurface: (surfaceId: string) => void;
+  onRequestTerminateSurface: (surfaceId: string) => void;
+  onCloseMenu: () => void;
+}) {
+  return (
+    <>
+      {leadingContent}
+
+      {otherTabs.length > 0 && (
+        <>
+          {leadingContent && <div className="my-1 border-t border-border" />}
+          <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+            Move to Tab
+          </div>
+          {otherTabs.map((t) => (
+            <Control
+              key={t.id}
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onMoveSurfaceToTab(surfaceId, t.id);
+              }}
+            >
+              <SendHomeGlyph />
+              <span className="truncate">{t.title}</span>
+            </Control>
+          ))}
+        </>
+      )}
+
+      {(leadingContent || otherTabs.length > 0) && (
+        <div className="my-1 border-t border-border" />
+      )}
+      <Control
+        variant="menu-row"
+        type="button"
+        onClick={() => {
+          onCloseMenu();
+          onCopySurfaceLink(surfaceId);
+        }}
+      >
+        <LinkGlyph />
+        <span>Copy Canonical Link</span>
+      </Control>
+      <Control
+        variant="menu-row"
+        type="button"
+        onClick={() => {
+          onCloseMenu();
+          onDetachSurface(surfaceId);
+        }}
+      >
+        <SendHomeGlyph />
+        <span>Detach View (keep running)</span>
+      </Control>
+      <Control
+        variant="menu-row"
+        type="button"
+        onClick={() => {
+          onCloseMenu();
+          onRequestTerminateSurface(surfaceId);
+        }}
+        className="text-red-400 hover:text-red-300"
+      >
+        <TileCloseGlyph />
+        <span>Terminate Resource…</span>
+      </Control>
+    </>
+  );
+}
 
 export interface GridStackChipDragStart {
   surfaceId: string;
@@ -35,6 +228,7 @@ export interface GridStackProps {
   defaultCwd?: string;
   isFocused: boolean;
   isMaximized: boolean;
+  solo?: boolean;
   guiCapture: boolean;
   mutating?: boolean;
   canSplitMore?: boolean;
@@ -112,6 +306,7 @@ export function GridStack({
   defaultCwd,
   isFocused,
   isMaximized,
+  solo = false,
   guiCapture,
   mutating = false,
   canSplitMore = true,
@@ -140,6 +335,8 @@ export function GridStack({
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [reorderTargetIdx, setReorderTargetIdx] = useState<number | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+
+  useOccludes("transient", !solo && (addMenuOpen || overflowOpen));
 
   useEffect(() => {
     if (!addMenuOpen && !overflowOpen) return;
@@ -258,14 +455,19 @@ export function GridStack({
       data-testid={`grid-stack-${stack.id}`}
       data-grid-stack-id={stack.id}
       data-focused={isFocused ? "true" : "false"}
+      data-solo={solo ? "true" : "false"}
       onPointerDown={() => onFocusStack(stack.id)}
-      className={`h-full w-full min-h-0 min-w-0 flex flex-col bg-bg-primary border rounded-sm overflow-hidden transition-colors ${
-        isFocused ? "border-accent/80" : "border-border"
+      className={`h-full w-full min-h-0 min-w-0 flex flex-col bg-bg-primary overflow-hidden transition-colors ${
+        solo
+          ? "border-0 rounded-none"
+          : `border rounded-md ${isFocused ? "border-accent/80" : "border-border"}`
       }`}
     >
-      {/* Compact 30px folder-style stack header */}
+      {/* Compact 30px folder-style stack header (omitted on solo surfaces) */}
+      {!solo && (
       <div
         ref={headerRef}
+        data-testid={`grid-stack-header-${stack.id}`}
         className="h-[30px] shrink-0 flex items-center justify-between gap-1 px-1.5 bg-bg-chrome border-b border-border select-none"
       >
         <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto no-scrollbar h-full pt-0.5">
@@ -313,249 +515,173 @@ export function GridStack({
 
         {/* Right-side compact action cluster */}
         <div ref={menuWrapRef} className="flex items-center gap-1 shrink-0 relative">
-          <Control
-            variant="icon"
-            type="button"
-            title="Add surface to stack"
-            aria-label="Add surface"
-            aria-expanded={addMenuOpen}
-            data-testid={`grid-stack-add-${stack.id}`}
-            onClick={() => {
-              setOverflowOpen(false);
-              setAddMenuOpen((v) => !v);
-            }}
-            className="h-[22px] w-[22px] coarse:h-[30px] coarse:w-[30px] text-xs"
-          >
-            +
-          </Control>
-
-          <Control
-            variant="icon"
-            type="button"
-            pressed={isMaximized}
-            title={isMaximized ? "Restore stack (Esc)" : "Maximize stack (Alt+M)"}
-            aria-label={isMaximized ? "Restore stack" : "Maximize stack"}
-            data-testid={`grid-stack-maximize-${stack.id}`}
-            onClick={() => onToggleMaximize(stack.id)}
-            className="h-[22px] w-[22px] coarse:h-[30px] coarse:w-[30px] text-[11px]"
-          >
-            {isMaximized ? "⤡" : "⤢"}
-          </Control>
-
-          <Control
-            variant="icon"
-            type="button"
-            title="Stack & surface actions"
-            aria-label="Stack actions"
-            aria-expanded={overflowOpen}
-            data-testid={`grid-stack-menu-${stack.id}`}
-            onClick={() => {
-              setAddMenuOpen(false);
-              setOverflowOpen((v) => !v);
-            }}
-            className="h-[22px] w-[22px] coarse:h-[30px] coarse:w-[30px] text-xs"
-          >
-            ⋯
-          </Control>
-
-          {activeSurface && (
+          <Tip label={addMenuOpen ? undefined : "Add surface to stack"}>
             <Control
               variant="icon"
               type="button"
-              title="Close view (Shift+Click to terminate)"
-              aria-label="Close surface"
-              data-testid={`grid-stack-close-${stack.id}`}
-              onClick={(e) => {
-                if (e.shiftKey) {
-                  onRequestTerminateSurface(activeSurface.id);
-                } else {
-                  onSmartCloseSurface(activeSurface.id);
-                }
+              aria-label="Add surface"
+              aria-expanded={addMenuOpen}
+              data-testid={`grid-stack-add-${stack.id}`}
+              onClick={() => {
+                setOverflowOpen(false);
+                setAddMenuOpen((v) => !v);
               }}
-              className="h-[22px] w-[22px] coarse:h-[30px] coarse:w-[30px] text-xs"
+              className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
             >
-              ×
+              <AddSurfaceGlyph />
             </Control>
+          </Tip>
+
+          <Tip label={isMaximized ? "Restore stack (Esc)" : "Maximize stack (Alt+M)"}>
+            <Control
+              variant="icon"
+              type="button"
+              pressed={isMaximized}
+              aria-label={isMaximized ? "Restore stack" : "Maximize stack"}
+              data-testid={`grid-stack-maximize-${stack.id}`}
+              onClick={() => onToggleMaximize(stack.id)}
+              className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+            >
+              <ZoomGlyph />
+            </Control>
+          </Tip>
+
+          <Tip label={overflowOpen ? undefined : "Stack & surface actions"}>
+            <Control
+              variant="icon"
+              type="button"
+              aria-label="Stack actions"
+              aria-expanded={overflowOpen}
+              data-testid={`grid-stack-menu-${stack.id}`}
+              onClick={() => {
+                setAddMenuOpen(false);
+                setOverflowOpen((v) => !v);
+              }}
+              className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+            >
+              <MoreGlyph />
+            </Control>
+          </Tip>
+
+          {activeSurface && (
+            <Tip label="Close view" note="⇧click: terminate">
+              <Control
+                variant="icon"
+                type="button"
+                aria-label="Close surface"
+                data-testid={`grid-stack-close-${stack.id}`}
+                onClick={(e) => {
+                  if (e.shiftKey) {
+                    onRequestTerminateSurface(activeSurface.id);
+                  } else {
+                    onSmartCloseSurface(activeSurface.id);
+                  }
+                }}
+                className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+              >
+                <TileCloseGlyph />
+              </Control>
+            </Tip>
           )}
 
           {addMenuOpen && (
             <div
               data-testid={`grid-stack-add-menu-${stack.id}`}
-              className="absolute right-0 top-full mt-1 z-40 w-52 rounded border border-border bg-bg-card shadow-lg py-1 font-mono"
+              className={`absolute right-0 top-full mt-1 w-52 font-mono ${POPOVER_SHELL}`}
             >
-              <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-text-muted">
-                Add Surface
-              </div>
-              {(["terminal", "webview", "vscode", "gui"] as SurfaceKind[]).map((kind) => {
-                const meta = surfaceKindMeta(kind);
-                return (
-                  <Control
-                    key={kind}
-                    variant="menu-row"
-                    type="button"
-                    data-testid={`grid-add-surface-${kind}-${stack.id}`}
-                    onClick={() => {
-                      setAddMenuOpen(false);
-                      onAddSurface(stack.id, kind);
-                    }}
-                  >
-                    <span className="text-text-muted w-5">{meta.glyph}</span>
-                    <span>{meta.label}</span>
-                  </Control>
-                );
-              })}
-
-              {detachedResources.length > 0 && (
-                <>
-                  <div className="my-1 border-t border-border" />
-                  <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-text-muted">
-                    Attach Detached
-                  </div>
-                  {detachedResources.map((res) => (
-                    <Control
-                      key={res.id}
-                      variant="menu-row"
-                      type="button"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onAttachResource(stack.id, res.id);
-                      }}
-                    >
-                      <span className="text-accent">↩</span>
-                      <span className="truncate">
-                        {res.kind} ({res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
-                      </span>
-                    </Control>
-                  ))}
-                </>
-              )}
+              <GridAddSurfaceMenuItems
+                stackId={stack.id}
+                detachedResources={detachedResources}
+                getKindTestId={(kind) => `grid-add-surface-${kind}-${stack.id}`}
+                onAddSurface={onAddSurface}
+                onAttachResource={onAttachResource}
+                onCloseMenu={() => setAddMenuOpen(false)}
+              />
             </div>
           )}
 
           {overflowOpen && activeSurface && (
             <div
               data-testid={`grid-stack-overflow-menu-${stack.id}`}
-              className="absolute right-0 top-full mt-1 z-40 w-56 rounded border border-border bg-bg-card shadow-lg py-1 font-mono max-h-[70vh] overflow-y-auto"
+              className={`absolute right-0 top-full mt-1 w-56 font-mono max-h-[70vh] overflow-y-auto ${POPOVER_SHELL}`}
             >
-              {stack.surface_ids.length > 1 && (
-                <>
-                  <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-text-muted">
-                    Split Out Active
-                  </div>
-                  {(
-                    [
-                      ["Split Right", "h", true],
-                      ["Split Left", "h", false],
-                      ["Split Down", "v", true],
-                      ["Split Up", "v", false],
-                    ] as Array<[string, SplitDir, boolean]>
-                  ).map(([lbl, dir, after]) => (
-                    <Control
-                      key={lbl}
-                      variant="menu-row"
-                      type="button"
-                      disabled={!canSplitMore}
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onSplitOutSurface(activeSurface.id, stack.id, dir, after);
-                      }}
-                    >
-                      <span>{lbl}</span>
-                    </Control>
-                  ))}
+              <GridSurfaceActionsMenuItems
+                surfaceId={activeSurface.id}
+                otherTabs={otherTabs}
+                onMoveSurfaceToTab={onMoveSurfaceToTab}
+                onCopySurfaceLink={onCopySurfaceLink}
+                onDetachSurface={onDetachSurface}
+                onRequestTerminateSurface={onRequestTerminateSurface}
+                onCloseMenu={() => setOverflowOpen(false)}
+                leadingContent={
+                  stack.surface_ids.length > 1 ? (
+                    <>
+                      <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                        Split Out Active
+                      </div>
+                      {(
+                        [
+                          ["Split Right", "h", true],
+                          ["Split Left", "h", false],
+                          ["Split Down", "v", true],
+                          ["Split Up", "v", false],
+                        ] as Array<[string, SplitDir, boolean]>
+                      ).map(([lbl, dir, after]) => (
+                        <Control
+                          key={lbl}
+                          variant="menu-row"
+                          type="button"
+                          disabled={!canSplitMore}
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            onSplitOutSurface(activeSurface.id, stack.id, dir, after);
+                          }}
+                        >
+                          {dir === "h" ? <SplitHorizontalGlyph /> : <SplitVerticalGlyph />}
+                          <span>{lbl}</span>
+                        </Control>
+                      ))}
 
-                  <div className="my-1 border-t border-border" />
-                  <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-text-muted">
-                    Reorder in Stack
-                  </div>
-                  <Control
-                    variant="menu-row"
-                    type="button"
-                    disabled={stack.surface_ids.indexOf(activeSurface.id) <= 0}
-                    onClick={() => {
-                      const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, -1);
-                      setOverflowOpen(false);
-                      if (next) onReorderStack(stack.id, next);
-                    }}
-                  >
-                    <span>Move Chip Left</span>
-                  </Control>
-                  <Control
-                    variant="menu-row"
-                    type="button"
-                    disabled={
-                      stack.surface_ids.indexOf(activeSurface.id) >=
-                      stack.surface_ids.length - 1
-                    }
-                    onClick={() => {
-                      const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, 1);
-                      setOverflowOpen(false);
-                      if (next) onReorderStack(stack.id, next);
-                    }}
-                  >
-                    <span>Move Chip Right</span>
-                  </Control>
-                </>
-              )}
-
-              {otherTabs.length > 0 && (
-                <>
-                  <div className="my-1 border-t border-border" />
-                  <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-text-muted">
-                    Move to Tab
-                  </div>
-                  {otherTabs.map((t) => (
-                    <Control
-                      key={t.id}
-                      variant="menu-row"
-                      type="button"
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onMoveSurfaceToTab(activeSurface.id, t.id);
-                      }}
-                    >
-                      <span className="truncate">→ {t.title}</span>
-                    </Control>
-                  ))}
-                </>
-              )}
-
-              <div className="my-1 border-t border-border" />
-              <Control
-                variant="menu-row"
-                type="button"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  onCopySurfaceLink(activeSurface.id);
-                }}
-              >
-                <span>Copy Canonical Link</span>
-              </Control>
-              <Control
-                variant="menu-row"
-                type="button"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  onDetachSurface(activeSurface.id);
-                }}
-              >
-                <span>Detach View (keep running)</span>
-              </Control>
-              <Control
-                variant="menu-row"
-                type="button"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  onRequestTerminateSurface(activeSurface.id);
-                }}
-                className="text-red-400 hover:text-red-300"
-              >
-                <span>Terminate Resource…</span>
-              </Control>
+                      <div className="my-1 border-t border-border" />
+                      <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                        Reorder in Stack
+                      </div>
+                      <Control
+                        variant="menu-row"
+                        type="button"
+                        disabled={stack.surface_ids.indexOf(activeSurface.id) <= 0}
+                        onClick={() => {
+                          const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, -1);
+                          setOverflowOpen(false);
+                          if (next) onReorderStack(stack.id, next);
+                        }}
+                      >
+                        <span>Move Chip Left</span>
+                      </Control>
+                      <Control
+                        variant="menu-row"
+                        type="button"
+                        disabled={
+                          stack.surface_ids.indexOf(activeSurface.id) >=
+                          stack.surface_ids.length - 1
+                        }
+                        onClick={() => {
+                          const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, 1);
+                          setOverflowOpen(false);
+                          if (next) onReorderStack(stack.id, next);
+                        }}
+                      >
+                        <span>Move Chip Right</span>
+                      </Control>
+                    </>
+                  ) : undefined
+                }
+              />
             </div>
           )}
         </div>
       </div>
+      )}
 
       {/* Active surface body */}
       <div className="flex-1 min-h-0 min-w-0 relative bg-bg-primary">
