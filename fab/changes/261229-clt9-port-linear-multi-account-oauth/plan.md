@@ -178,53 +178,58 @@ All touched packages (`./api/...`, `./cmd/grid/...`, `./internal/apphome/...`, `
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `apphome.LinearAccountsPath()` resolves `$XDG_STATE_HOME/grid/linear-accounts.json`, `Client.Viewer` queries `organization { id urlKey name }`, and `linear.AccountStore` persists multiple org-keyed accounts atomically at mode `0600` under cross-process `filelock.Exclusive`
-- [ ] A-002 R2: Legacy `LINEAR_API_KEY`, `LINEAR_OAUTH_CLIENT_ID`, `linear-oauth.json`, and `linear-key` remain fully functional across single-account helpers, daemon routes, and CLI commands
-- [ ] A-003 R3: `MultiHostCache` / `AccountRouter` partitions `HostCache` and `RateLimitGovernor` per account so rate-limiting one org never pauses or stretches another, and `DropAccount` removes the account's partition and index entries
-- [ ] A-004 R4: `ParseProjectRef` extracts `<orgSlug>` and `<slugId>` from Linear project URLs and `<org_slug>:<slug_id>` refs, `ExtractProjectSlug` stays backward-compatible, and Grid SQLite `state.db` workspace bindings persist `org_slug:project_slug` while reading legacy bare slugs seamlessly
-- [ ] A-005 R5: `GET /api/plans` and `grid plan list` fan out cached `ListProjects` across all connected accounts, attach `org_slug`/`org_name`, maintain in-memory `slugId → org_slug` and `teamKey → []org_slug` indexes, probe cold-start misses in parallel once, and return `ErrAmbiguousAccount` only when ≥2 connected orgs collide on a `teamKey`
-- [ ] A-006 R6: `planWatcher.probePlans`, `batchProbeBoundPlans`, and `daemonAwarePlanLinearClient` partition probes and cached reads per account's `HostCache` and `RateLimitGovernor` with zero `ChannelGrid`/`ChannelStable` dual-channel branches
-- [ ] A-007 R7: `GET /api/linear/auth/status`, `POST /api/linear/auth/key`, and `POST /api/linear/auth/remove` are registered on chi router using uniform `GET`/`POST`, validate keys via `viewer`, expose live per-account rate-limit state, invalidate caches on mutation, and never return raw secrets
-- [ ] A-008 R8: `POST /api/linear/auth/oauth/start`, `GET /api/linear/auth/oauth/callback`, and `POST /api/linear/auth/oauth/complete` implement PKCE (`S256`) with single-use TTL state, origin-derived callback URLs (supporting Tailscale HTTPS and localhost), redirect/popup completion, and manual-paste completion
-- [ ] A-009 R9: `grid plan auth status/login/set/clear` (`--account <org>`), `grid plan list`, `--account` routing on plan subcommands, and `grid doctor` interoperate cleanly with multi-account storage using standalone `grid` CLI strings
+- [x] A-001 R1: `apphome.LinearAccountsPath()` resolves `$XDG_STATE_HOME/grid/linear-accounts.json`, `Client.Viewer` queries `organization { id urlKey name }`, and `linear.AccountStore` persists multiple org-keyed accounts atomically at mode `0600` under cross-process `filelock.Exclusive`
+- [x] A-002 R2: Legacy `LINEAR_API_KEY`, `LINEAR_OAUTH_CLIENT_ID`, `linear-oauth.json`, and `linear-key` remain fully functional across single-account helpers, daemon routes, and CLI commands
+- [x] A-003 R3: `MultiHostCache` / `AccountRouter` partitions `HostCache` and `RateLimitGovernor` per account so rate-limiting one org never pauses or stretches another, and `DropAccount` removes the account's partition and index entries
+- [x] A-004 R4: `ParseProjectRef` extracts `<orgSlug>` and `<slugId>` from Linear project URLs and `<org_slug>:<slug_id>` refs, `ExtractProjectSlug` stays backward-compatible, and Grid SQLite `state.db` workspace bindings persist `org_slug:project_slug` while reading legacy bare slugs seamlessly
+- [x] A-005 R5: `GET /api/plans` and `grid plan list` fan out cached `ListProjects` across all connected accounts, attach `org_slug`/`org_name`, maintain in-memory `slugId → org_slug` and `teamKey → []org_slug` indexes, probe cold-start misses in parallel once, and return `ErrAmbiguousAccount` only when ≥2 connected orgs collide on a `teamKey`
+- [x] A-006 R6: `planWatcher.probePlans`, `batchProbeBoundPlans`, and `daemonAwarePlanLinearClient` partition probes and cached reads per account's `HostCache` and `RateLimitGovernor` with zero `ChannelGrid`/`ChannelStable` dual-channel branches
+- [x] A-007 R7: `GET /api/linear/auth/status`, `POST /api/linear/auth/key`, and `POST /api/linear/auth/remove` are registered on chi router using uniform `GET`/`POST`, validate keys via `viewer`, expose live per-account rate-limit state, invalidate caches on mutation, and never return raw secrets
+- [x] A-008 R8: `POST /api/linear/auth/oauth/start`, `GET /api/linear/auth/oauth/callback`, and `POST /api/linear/auth/oauth/complete` implement PKCE (`S256`) with single-use TTL state, origin-derived callback URLs (supporting Tailscale HTTPS and localhost), redirect/popup completion, and manual-paste completion
+- [x] A-009 R9: `grid plan auth status/login/set/clear` (`--account <org>`), `grid plan list`, `--account` routing on plan subcommands, and `grid doctor` interoperate cleanly with multi-account storage using standalone `grid` CLI strings
 
 ### Behavioral Correctness
 
-- [ ] A-010 R1: Concurrent OAuth token refresh for one account in `linear-accounts.json` re-reads disk under `filelock.Exclusive`, preserves rotated refresh tokens, and never clobbers sibling accounts
-- [ ] A-011 R5: Binding a workspace via a Linear project URL or resolved project stores `org_slug:project_slug`, and subsequent reads/ticks route straight to that org without cross-org probing
-- [ ] A-012 R7: `POST /api/linear/auth/remove` returns `409` for the read-only `LINEAR_API_KEY` env override, `404` for an unknown `org_slug`, and `200` + dropped cache partition for a stored account
-- [ ] A-013 R10: Sibling-port shared-edit boundaries are respected: `app/backend/cmd/grid/doctor_test.go` is untouched, `app/backend/cmd/grid/doctor.go` edits only `linearDoctorCheck()`, `app/backend/cmd/grid/doctor_linear_test.go` holds `TestLinearDoctorCheck_MultiAccountSummary`, and `/home/ubuntu/code/shllai/hexokit` is unmodified
+- [x] A-010 R1: Concurrent OAuth token refresh for one account in `linear-accounts.json` re-reads disk under `filelock.Exclusive`, preserves rotated refresh tokens, and never clobbers sibling accounts
+- [x] A-011 R5: Binding a workspace via a Linear project URL or resolved project stores `org_slug:project_slug`, and subsequent reads/ticks route straight to that org without cross-org probing
+- [x] A-012 R7: `POST /api/linear/auth/remove` returns `409` for the read-only `LINEAR_API_KEY` env override, `404` for an unknown `org_slug`, and `200` + dropped cache partition for a stored account
+- [x] A-013 R10: Sibling-port shared-edit boundaries are respected: `app/backend/cmd/grid/doctor_test.go` is untouched, `app/backend/cmd/grid/doctor.go` edits only `linearDoctorCheck()`, `app/backend/cmd/grid/doctor_linear_test.go` holds `TestLinearDoctorCheck_MultiAccountSummary`, and `/home/ubuntu/code/shllai/hexokit` is unmodified
 
 ### Scenario Coverage
 
-- [ ] A-014 R3: Test proves HTTP `429` / `RATELIMITED` on account `acme` leaves account `shllai` unpaused and serving fresh queries
-- [ ] A-015 R5: Test proves cold-start bare `<slugId>` and `<TEAM-123>` resolve in one parallel probe, cache hits skip probing, and colliding `teamKey` across two orgs fails with `ErrAmbiguousAccount` resolved by `--account <org>`
-- [ ] A-016 R8: Test proves OAuth PKCE start/callback and start/complete flows end-to-end against mock Linear OAuth + GraphQL servers (both `https://<host>.ts.net` and localhost origins, popup vs redirect, and replayed/expired state rejection)
-- [ ] A-017 R2: Test proves `LINEAR_API_KEY` env override and legacy `linear-oauth.json` / `linear-key` continue working cleanly alongside multi-account code
-- [ ] A-018 R11: `just lint` (0 issues), `go test -race` on `./api/...`, `./cmd/grid/...`, `./internal/apphome/...`, `./internal/gridstore/...`, `./internal/linear/...`, `./internal/validate/...`, `just test-backend`, and `just test-demo` all pass with zero live Linear calls
+- [x] A-014 R3: Test proves HTTP `429` / `RATELIMITED` on account `acme` leaves account `shllai` unpaused and serving fresh queries
+- [x] A-015 R5: Test proves cold-start bare `<slugId>` and `<TEAM-123>` resolve in one parallel probe, cache hits skip probing, and colliding `teamKey` across two orgs fails with `ErrAmbiguousAccount` resolved by `--account <org>`
+- [x] A-016 R8: Test proves OAuth PKCE start/callback and start/complete flows end-to-end against mock Linear OAuth + GraphQL servers (both `https://<host>.ts.net` and localhost origins, popup vs redirect, and replayed/expired state rejection)
+- [x] A-017 R2: Test proves `LINEAR_API_KEY` env override and legacy `linear-oauth.json` / `linear-key` continue working cleanly alongside multi-account code
+- [x] A-018 R11: `just lint` (0 issues), `go test -race` on `./api/...`, `./cmd/grid/...`, `./internal/apphome/...`, `./internal/gridstore/...`, `./internal/linear/...`, `./internal/validate/...`, `just test-backend`, and `just test-demo` all pass with zero live Linear calls
 
 ### Edge Cases & Error Handling
 
-- [ ] A-019 R5: When one connected account fails or is rate-limited during `ListProjectsAll`, healthy accounts' projects are still returned without failing the whole list
-- [ ] A-020 R8: `GET /api/linear/auth/oauth/callback` handles Linear `?error=...` responses and missing/unknown/expired `state` safely without panicking or leaking secrets
-- [ ] A-021 R4: Invalid `org_slug` or traversal/control-char strings in `<org_slug>:<slug_id>` or `POST /api/linear/auth/remove` are rejected with `400`
+- [x] A-019 R5: When one connected account fails or is rate-limited during `ListProjectsAll`, healthy accounts' projects are still returned without failing the whole list
+- [x] A-020 R8: `GET /api/linear/auth/oauth/callback` handles Linear `?error=...` responses and missing/unknown/expired `state` safely without panicking or leaking secrets
+- [x] A-021 R4: Invalid `org_slug` or traversal/control-char strings in `<org_slug>:<slug_id>` or `POST /api/linear/auth/remove` are rejected with `400`
 
 ### Code Quality
 
-- [ ] A-022 Pattern consistency: Ported Go code uses `grid/internal/...` imports, closed-set typed enums (`Parse*` + `exhaustive` compliance), and standalone Grid conventions with zero `ChannelGrid`/`ChannelStable` conditionals
-- [ ] A-023 No unnecessary duplication: Existing `fsatomic.WriteFile`, `filelock.Exclusive`, `HostCache`, `RateLimitGovernor`, `GeneratePKCE`, `GenerateOAuthState`, `ExchangeOAuthCode`, and `RedactSecrets` utilities are reused rather than duplicated
-- [ ] A-024 Disposable daemon (Constitution §II): All account credentials persist atomically to `$XDG_STATE_HOME/grid/linear-accounts.json` before acknowledgement; all caches, governors, routing indexes, and pending PKCE flows remain strictly in memory
-- [ ] A-025 Uniform HTTP verbs (Constitution §IX): Every new endpoint under `/api/linear/auth/*` uses only `GET` or `POST`
+- [x] A-022 Pattern consistency: Ported Go code uses `grid/internal/...` imports, closed-set typed enums (`Parse*` + `exhaustive` compliance), and standalone Grid conventions with zero `ChannelGrid`/`ChannelStable` conditionals
+- [x] A-023 No unnecessary duplication: Existing `fsatomic.WriteFile`, `filelock.Exclusive`, `HostCache`, `RateLimitGovernor`, `GeneratePKCE`, `GenerateOAuthState`, `ExchangeOAuthCode`, and `RedactSecrets` utilities are reused rather than duplicated
+- [x] A-024 Disposable daemon (Constitution §II): All account credentials persist atomically to `$XDG_STATE_HOME/grid/linear-accounts.json` before acknowledgement; all caches, governors, routing indexes, and pending PKCE flows remain strictly in memory
+- [x] A-025 Uniform HTTP verbs (Constitution §IX): Every new endpoint under `/api/linear/auth/*` uses only `GET` or `POST`
 
 ### Security
 
-- [ ] A-026 R7: Automated tests assert that no raw API key, OAuth `access_token`, OAuth `refresh_token`, or PKCE `code_verifier` appears in any HTTP response, error message, or CLI stdout/stderr across `/api/linear/auth/*` and `grid plan auth`
+- [x] A-026 R7: Automated tests assert that no raw API key, OAuth `access_token`, OAuth `refresh_token`, or PKCE `code_verifier` appears in any HTTP response, error message, or CLI stdout/stderr across `/api/linear/auth/*` and `grid plan auth`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/grid/plan_tick.go:695-705` (`servePlanLinear`) and `app/backend/cmd/grid/serve.go:376` (`daemonPlanCacheFn = apiServer.PlanCache`) — production `grid serve` now routes all daemon plan ticks and probes through `daemonPlanRouterFn = apiServer.PlanRouter`; once `TestDaemonPlanTickSharesHostCacheAndBatchedProbes` migrates to `daemonPlanRouterFn`, `servePlanLinear` and the single-tenant `daemonPlanCacheFn` fallback branches in `plan_tick.go` can be removed.
+- `app/backend/api/plans.go:125-128,209-219` (`Server.SetPlanLinear`, `Server.PlanCache`, `Server.PlanGovernor`) — no longer called in production `grid serve`; retained solely as test seams for pre-existing single-tenant `api/plans*_test.go` suites and removable if those suites migrate to `SetLinearAccountStore`.
 
 ## Assumptions
 
