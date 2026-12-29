@@ -1,0 +1,58 @@
+id: hv2b
+name: 261229-hv2b-grid-desktop-userdata-isolation
+created: 2026-12-29T12:39:06Z
+created_by: sahil-noon
+change_type: fix
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 10
+    acceptance_completed: 10
+confidence:
+    certain: 5
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 92.0
+        reversibility: 93.0
+        competence: 95.0
+        disambiguation: 93.0
+stage_metrics:
+    intake: {started_at: "2026-12-29T12:39:06Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-29T12:40:05Z", first_started_at: "2026-12-29T12:39:06Z", active_s: 48}
+    apply: {started_at: "2026-12-29T12:40:05Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:47:34Z", first_started_at: "2026-12-29T12:40:05Z", active_s: 449}
+    review: {started_at: "2026-12-29T12:47:34Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:49:20Z", first_started_at: "2026-12-29T12:47:34Z", active_s: 106}
+    hydrate: {started_at: "2026-12-29T12:49:20Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:50:23Z", first_started_at: "2026-12-29T12:49:20Z", active_s: 63}
+    ship: {started_at: "2026-12-29T12:50:23Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:52:07Z", first_started_at: "2026-12-29T12:50:23Z", active_s: 104}
+prs:
+    - https://github.com/shllai/hexokit/pull/1576
+change_type_source: explicit
+base_branch: grid
+true_impact:
+    added: 919
+    deleted: 57
+    net: 862
+    excluding:
+        added: 588
+        deleted: 51
+        net: 537
+    tests:
+        added: 363
+        deleted: 1
+        net: 362
+    computed_at: "2026-12-29T12:52:07Z"
+    computed_at_stage: ship
+summary: Isolated HexoKit Grid desktop Electron userData (hexokit-grid-desktop) and SingletonLock via pre-lock resolveUserDataIsolation + extraMetadata.name, eliminated Grid channel copy leakage, and added unit + side-by-side Electron e2e tests
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-29T12:52:07Z
