@@ -285,6 +285,19 @@ process.exit(1);
 
     // Restart supervised gridd through Electron's Daemon -> Restart menu item
     // and verify the live gmuxd terminal survives and accepts new input.
+    const pidBefore = Number(readFileSync(pidFile, "utf8").trim());
+    expect(Number.isInteger(pidBefore) && pidBefore > 1).toBe(true);
+    await term.evaluate((el) => {
+      const win = window as unknown as { __rcOwnerDropped?: boolean };
+      win.__rcOwnerDropped = false;
+      const obs = new MutationObserver(() => {
+        if (el.getAttribute("data-is-owner") !== "true") {
+          win.__rcOwnerDropped = true;
+        }
+      });
+      obs.observe(el, { attributes: true, attributeFilter: ["data-is-owner"] });
+    });
+
     const triggered = await app.evaluate(({ Menu, BrowserWindow }) => {
       const menu = Menu.getApplicationMenu();
       const daemonMenu = menu?.items.find((item) => item.label === "Daemon");
@@ -298,6 +311,41 @@ process.exit(1);
     await expect.poll(() => readFileSync(callsFile, "utf8"), { timeout: READY_TIMEOUT }).toContain(
       JSON.stringify(["daemon", "supervise", "restart", "--json"]),
     );
+    await expect
+      .poll(
+        () => {
+          try {
+            const pid = Number(readFileSync(pidFile, "utf8").trim());
+            return Number.isInteger(pid) && pid > 1 && pid !== pidBefore;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: READY_TIMEOUT },
+      )
+      .toBe(true);
+    await expect
+      .poll(
+        async () => {
+          try {
+            const res = await fetch(`${localDaemon.origin}/api/health`);
+            return res.ok;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: READY_TIMEOUT },
+      )
+      .toBe(true);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () => (window as unknown as { __rcOwnerDropped?: boolean }).__rcOwnerDropped === true,
+          ),
+        { timeout: READY_TIMEOUT },
+      )
+      .toBe(true);
 
     const termAfter = page.getByTestId(`grid-terminal-${ws.surfaceId}`);
     await expect(termAfter).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
@@ -305,6 +353,7 @@ process.exit(1);
       timeout: READY_TIMEOUT,
     });
     await termAfter.click();
+    await termAfter.getByTestId("grid-ime-input").focus();
     await page.keyboard.type("echo AFTER_SUPERVISED_RESTART");
     await page.keyboard.press("Enter");
     await expect(termAfter.getByTestId("grid-accessible-layer")).toContainText(
