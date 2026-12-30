@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   sidebarOpen: true,
   setSidebarOpen: vi.fn(),
   dismissSidebar: vi.fn(),
+  setSidebarWidth: vi.fn(),
+  persistSidebarWidth: vi.fn(),
   addToast: vi.fn(),
   registeredPaletteActions: [] as PaletteAction[],
   registerTopBar: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock("@/hooks/use-is-mobile", () => ({
 }));
 
 vi.mock("@/contexts/chrome-context", () => ({
+  SIDEBAR_WIDTH_BOUNDS: { default: 220, min: 160, max: 480 },
   useChromeState: () => ({
     sidebarOpen: mocks.sidebarOpen,
     sidebarWidth: 240,
@@ -51,6 +54,8 @@ vi.mock("@/contexts/chrome-context", () => ({
   useChromeDispatch: () => ({
     setSidebarOpen: mocks.setSidebarOpen,
     dismissSidebar: mocks.dismissSidebar,
+    setSidebarWidth: mocks.setSidebarWidth,
+    persistSidebarWidth: mocks.persistSidebarWidth,
   }),
 }));
 
@@ -789,5 +794,39 @@ describe("GridWorkspacePage", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("grid-solo-add-menu")).toBeNull();
     expect(document.activeElement).toBe(addBtn);
+  });
+
+  it("wires useSidebarResize into Shell and marks grid-workspace-content pointer-events-none select-none during drag", async () => {
+    const ws = makeRichWorkspace();
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) {
+        return jsonResp(200, { entries: [] });
+      }
+      return jsonResp(200, { workspace: ws, idempotent_replay: false });
+    });
+
+    render(<GridWorkspacePage />);
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-workspace-content")).toBeInTheDocument();
+    });
+
+    const content = screen.getByTestId("grid-workspace-content");
+    const sep = screen.getByRole("separator", { name: "Resize sidebar" });
+    expect(content.className).not.toContain("pointer-events-none");
+
+    fireEvent.pointerDown(sep, { button: 0, clientX: 240, pointerId: 1 });
+    expect(content.className).toContain("pointer-events-none");
+    expect(content.className).toContain("select-none");
+
+    fireEvent.pointerMove(document, { clientX: 300 });
+    expect(mocks.setSidebarWidth).toHaveBeenCalledWith(300);
+
+    fireEvent.pointerUp(document);
+    expect(content.className).not.toContain("pointer-events-none");
+    expect(mocks.persistSidebarWidth).toHaveBeenCalledWith(300);
   });
 });

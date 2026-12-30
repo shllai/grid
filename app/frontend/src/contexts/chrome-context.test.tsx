@@ -469,4 +469,38 @@ describe("ChromeProvider desktop viewer preferences", () => {
     click("dismiss");
     expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
   });
+
+  it("clamps rendered sidebarWidth to 45% of viewport width on window resize without overwriting stored preference", () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+    localStorage.setItem("grid-sidebar-width", "460");
+
+    render(<ChromeProvider><SidebarConsumer /></ChromeProvider>);
+    expect(screen.getByTestId("sidebar")).toHaveTextContent("open 460");
+
+    // Passive shrink to 800px -> rendered clamps to floor(800 * 0.45) = 360, stored stays 460
+    act(() => {
+      window.innerWidth = 800;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByTestId("sidebar")).toHaveTextContent("open 360");
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("460");
+
+    // Ultra-narrow viewport (300px) floors at min 160
+    act(() => {
+      window.innerWidth = 300;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByTestId("sidebar")).toHaveTextContent("open 160");
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("460");
+
+    // Widening back to 1280px restores 460
+    act(() => {
+      window.innerWidth = 1280;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByTestId("sidebar")).toHaveTextContent("open 460");
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
+  });
 });

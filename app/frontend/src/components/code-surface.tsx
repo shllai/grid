@@ -499,7 +499,7 @@ export function CodeSurface({
     return (
       <div
         data-testid="code-surface-empty"
-        className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 text-text-secondary text-xs font-mono select-none"
+        className="flex-1 h-full min-h-0 flex flex-col items-center justify-center gap-2 text-text-secondary text-xs font-mono select-none"
       >
         <div>
           code-server not running — check{" "}
@@ -548,7 +548,7 @@ export function CodeSurface({
     return (
       <div
         data-testid="code-surface-pending"
-        className="flex-1 min-h-0 flex items-center justify-center text-text-secondary text-xs font-mono select-none"
+        className="flex-1 h-full min-h-0 flex items-center justify-center text-text-secondary text-xs font-mono select-none"
       >
         opening…
       </div>
@@ -561,7 +561,7 @@ export function CodeSurface({
     <iframe
       ref={iframeRef}
       src={resolvedSrc ?? undefined}
-      className="flex-1 w-full border-0"
+      className="flex-1 h-full w-full border-0"
       title="Code editor"
       // Same sandbox as IframeWindow, plus allow-downloads (without it VS Code
       // file downloads break) — the k3vp proxy-prerequisite set.

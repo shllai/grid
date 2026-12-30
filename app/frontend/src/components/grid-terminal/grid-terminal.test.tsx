@@ -445,4 +445,129 @@ describe("<GridTerminal>", () => {
     expect(sub.inputs).toContainEqual({ op: "setPriority", args: ["high", undefined] });
     expect(sub.inputs).toContainEqual({ op: "focus", args: [] });
   });
+
+  it("uses 1:1 top-left canvas (no w-full/h-full), overflow-auto for read-only observers, canvas-anchored pointer coords, and exact cellWidthPx/dpr owner resize", () => {
+    const origDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+    const fakeMux = new FakeGridMux();
+    const { rerender } = render(
+      <ThemeProvider>
+        <GridTerminal
+          muxId="default"
+          terminalId={1}
+          fontSize={11}
+          readOnly={true}
+          mux={fakeMux as unknown as GridTerminalMux}
+        />
+      </ThemeProvider>,
+    );
+
+    const canvas = screen.getByTestId("grid-terminal-canvas");
+    expect(canvas.className).not.toContain("w-full");
+    expect(canvas.className).not.toContain("h-full");
+    expect(canvas.className).toContain("block");
+    expect(canvas.className).toContain("shrink-0");
+
+    const vp = screen.getByTestId("grid-terminal-viewport");
+    expect(vp.className).toContain("overflow-auto");
+
+    const subObs = fakeMux.subscriptions[0];
+    act(() => {
+      subObs.callbacks.onSubscribed?.({
+        op: "subscribed",
+        id: subObs.handle.id,
+        muxId: "default",
+        terminalId: 1,
+        incarnation: 5,
+        priority: "normal",
+        effectiveMaxFps: 30,
+        isOwner: false,
+      });
+      subObs.callbacks.onSnapshot?.(
+        makeSnapshot(["row0word", "row1word", "row2word", "row3word"], 20, 4),
+      );
+    });
+
+    // Anchor pointer hit-testing to canvas bounding rect (e.g. observer viewport scrolled)
+    vi.spyOn(vp, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 100,
+      bottom: 60,
+      width: 100,
+      height: 60,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: -40,
+      top: -30,
+      right: 160,
+      bottom: 90,
+      width: 200,
+      height: 120,
+      x: -40,
+      y: -30,
+      toJSON: () => {},
+    });
+    const copySpy = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: copySpy },
+    });
+    // Click at clientX=-25, clientY=10 -> canvas-relative x=15 (col 2), y=40 (row 2)
+    fireEvent.mouseDown(vp, { button: 0, clientX: -25, clientY: 10, detail: 2 });
+    fireEvent.keyDown(screen.getByTestId("grid-ime-input"), {
+      key: "c",
+      code: "KeyC",
+      ctrlKey: true,
+    });
+    expect(copySpy).toHaveBeenCalledWith("row2word");
+
+    // Flip to interactive owner: viewport switches to overflow-hidden and owner resize uses cellWidthPx/dpr
+    vi.spyOn(vp, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 140,
+      bottom: 90,
+      width: 140,
+      height: 90,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    rerender(
+      <ThemeProvider>
+        <GridTerminal
+          muxId="default"
+          terminalId={1}
+          fontSize={11}
+          readOnly={false}
+          mux={fakeMux as unknown as GridTerminalMux}
+        />
+      </ThemeProvider>,
+    );
+    const subOwner = fakeMux.subscriptions[1];
+    act(() => {
+      subOwner.callbacks.onSubscribed?.({
+        op: "subscribed",
+        id: subOwner.handle.id,
+        muxId: "default",
+        terminalId: 1,
+        incarnation: 5,
+        priority: "high",
+        effectiveMaxFps: 60,
+        isOwner: true,
+      });
+    });
+
+    expect(vp.className).toContain("overflow-hidden");
+    expect(vp.className).not.toContain("overflow-auto");
+    // At fontSize=11, dpr=1.5: fallbackWidthCss=7, cellWidthPx=round(7*1.5)=11, rendered cellW=11/1.5=7.333px.
+    // Floor(140 / 7.333) = 19 cols (not 20), so 19 * 7.333 <= 140.
+    const resizeCall = subOwner.inputs.find((i) => i.op === "resize");
+    expect(resizeCall).toEqual({ op: "resize", args: [19, 5] });
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
+  });
 });

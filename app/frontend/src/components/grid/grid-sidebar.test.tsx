@@ -650,4 +650,26 @@ describe("GridSidebar", () => {
 
     window.removeEventListener("keydown", onParentBubble);
   });
+
+  it("reserves hover right padding on workspace and tab rows and hides the tab surface-count badge on fine-pointer hover/focus-within", () => {
+    const { props } = makeFixtures();
+    render(<GridSidebar {...props} />);
+
+    const wsButton = within(screen.getByTestId("grid-workspace-item-alpha")).getByRole("button", {
+      name: /^Alpha/,
+    });
+    expect(wsButton.className).toContain("group-hover:pr-14");
+    expect(wsButton.className).toContain("group-has-[:focus-visible]:pr-14");
+
+    const tabRow = screen.getByTestId("grid-sidebar-tab-tab_1");
+    const tabButton = within(tabRow).getAllByRole("button")[0];
+    expect(tabButton.className).toContain("group-hover:pr-14");
+    expect(tabButton.className).toContain("group-has-[:focus-visible]:pr-14");
+
+    const badge = screen.getByTestId("grid-tab-surface-count-tab_1");
+    expect(badge).toHaveTextContent("2");
+    expect(badge.className).toContain("group-hover:hidden");
+    expect(badge.className).toContain("group-has-[:focus-visible]:hidden");
+    expect(badge.className).toContain("coarse:inline");
+  });
 });

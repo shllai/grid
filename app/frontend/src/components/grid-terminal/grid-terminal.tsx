@@ -790,8 +790,11 @@ export function GridTerminal({
     if (width <= 0 || height <= 0) return;
 
     const m = engine.cellMetrics;
-    const cols = Math.max(1, Math.min(MAX_GRID_COLS, Math.floor(width / m.cellWidthCss)));
-    const rows = Math.max(1, Math.min(MAX_GRID_ROWS, Math.floor(height / m.cellHeightCss)));
+    const dpr = m.dpr || 1;
+    const cellW = m.cellWidthPx / dpr;
+    const cellH = m.cellHeightPx / dpr;
+    const cols = Math.max(1, Math.min(MAX_GRID_COLS, Math.floor(width / cellW)));
+    const rows = Math.max(1, Math.min(MAX_GRID_ROWS, Math.floor(height / cellH)));
     const cw = Math.round(m.cellWidthPx);
     const ch = Math.round(m.cellHeightPx);
 
@@ -1101,17 +1104,25 @@ export function GridTerminal({
     const engine = engineRef.current;
     const frame = gridStateRef.current.getPresentedFrame();
     if (!vp || !engine || !frame) return null;
-    const rect = vp.getBoundingClientRect();
+    const canvasRect = canvasRef.current?.getBoundingClientRect();
+    const rect =
+      canvasRect && (canvasRect.width > 0 || canvasRect.height > 0)
+        ? canvasRect
+        : vp.getBoundingClientRect();
+    const m = engine.cellMetrics;
+    const dpr = m.dpr || 1;
+    const cellWidthCss = m.cellWidthPx / dpr;
+    const cellHeightCss = m.cellHeightPx / dpr;
     const coords = clientToCellCoords(
       clientX,
       clientY,
       rect,
-      engine.cellMetrics.cellWidthCss,
-      engine.cellMetrics.cellHeightCss,
+      cellWidthCss,
+      cellHeightCss,
       frame.cols,
       frame.rows,
     );
-    return { ...coords, rect, metrics: engine.cellMetrics, frame };
+    return { ...coords, rect, cellWidthCss, cellHeightCss, metrics: m, frame };
   }, []);
 
   const activeMouseTracking = useCallback((modes: number): MouseTrackingMode => {
@@ -1247,8 +1258,8 @@ export function GridTerminal({
         const entry = gridStateRef.current.getHyperlink(linkId);
         if (entry) {
           const safety = validateSafeTerminalUrl(entry.uri);
-          const cw = hit.metrics.cellWidthCss;
-          const ch = hit.metrics.cellHeightCss;
+          const cw = hit.cellWidthCss;
+          const ch = hit.cellHeightCss;
           setHoveredLink({
             hyperlinkId: linkId,
             blockedReason: safety.safe ? null : safety.reason,
@@ -1486,8 +1497,13 @@ export function GridTerminal({
       <div
         ref={viewportRef}
         data-testid="grid-terminal-viewport"
-        className="relative flex-1 min-h-0 w-full overflow-hidden select-none"
-        style={{ cursor: hoveredLink ? "pointer" : "text" }}
+        className={`relative flex-1 min-h-0 w-full select-none ${
+          interactiveOwner ? "overflow-hidden" : "overflow-auto"
+        }`}
+        style={{
+          cursor: hoveredLink ? "pointer" : "text",
+          backgroundColor: activePalette.background,
+        }}
         onMouseDown={handleViewportMouseDown}
         onMouseMove={handleViewportMouseMove}
         onMouseUp={handleViewportMouseUp}
@@ -1500,7 +1516,7 @@ export function GridTerminal({
         <canvas
           ref={canvasRef}
           data-testid="grid-terminal-canvas"
-          className="block w-full h-full"
+          className="block shrink-0"
           style={{ imageRendering: "pixelated" }}
         />
 

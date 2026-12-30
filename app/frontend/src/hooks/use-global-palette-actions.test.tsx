@@ -641,6 +641,50 @@ describe("useGlobalPaletteActions", () => {
     expect(focus).toHaveBeenCalledOnce();
     unregister();
   });
+
+  it("Sidebar: Widen, Narrow, and Reset width update and persist sidebar width within bounds", () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+    renderHook();
+    const fire = (id: string) => captured.find((a) => a.id === id)?.onSelect();
+    const byId = new Map(captured.map((a) => [a.id, a]));
+    expect(byId.get("sidebar-widen")?.label).toBe("Sidebar: Widen");
+    expect(byId.get("sidebar-narrow")?.label).toBe("Sidebar: Narrow");
+    expect(byId.get("sidebar-reset-width")?.label).toBe("Sidebar: Reset width");
+
+    // Default 220 -> Widen (+40 = 260)
+    act(() => fire("sidebar-widen"));
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("260");
+
+    // Narrow (-40 = 220, then 180, then clamps at 160)
+    act(() => fire("sidebar-narrow"));
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("220");
+    act(() => fire("sidebar-narrow"));
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("180");
+    act(() => fire("sidebar-narrow"));
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("160");
+
+    // Widen opens sidebar when closed
+    act(() => fire("sidebar-toggle"));
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
+    act(() => fire("sidebar-widen"));
+    expect(localStorage.getItem("grid-sidebar-open")).toBe("true");
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("200");
+
+    // Reset returns to 220
+    act(() => fire("sidebar-reset-width"));
+    expect(localStorage.getItem("grid-sidebar-width")).toBe("220");
+
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: origWidth,
+    });
+  });
 });
 
 describe("useGlobalPaletteActions — Host strip actions", () => {

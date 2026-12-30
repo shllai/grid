@@ -25,6 +25,7 @@ import {
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useOccludes } from "@/hooks/use-occludes";
+import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -494,6 +495,7 @@ function GridWorkspacePageInner({
   }, [focusedSurface, workspaceData?.surfaces]);
 
   const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
+  const { isDragging: sidebarResizing, sidebarResizeHandle } = useSidebarResize();
 
   const isSoloSurface =
     activeTab?.layout?.type === "stack" &&
@@ -1731,6 +1733,8 @@ function GridWorkspacePageInner({
     <>
       <Shell
         sidebarChildren={sidebarNode}
+        sidebarResizing={sidebarResizing}
+        sidebarResizeHandle={sidebarResizeHandle}
         bottomBarChildren={
           isMobile && workspace && activeTab && stacks.length > 0 ? (
             <GridMobileStackBar
@@ -1777,7 +1781,7 @@ function GridWorkspacePageInner({
               : isDesktopSplitStage
                 ? "rounded-none border-0 bg-bg-chrome"
                 : "rounded-md rk-card-border bg-bg-primary"
-          }`}
+          }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
         >
           {mainContent}
         </div>

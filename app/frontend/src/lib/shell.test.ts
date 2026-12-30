@@ -1070,7 +1070,7 @@ describe("shell viewer prefs", () => {
       [undefined, null],
       [[], null],
       [{}, {}],
-      [{ terminalFontSize: null, sidebarOpen: "yes", sidebarWidth: 900 }, { terminalFontSize: null, sidebarWidth: 400 }],
+      [{ terminalFontSize: null, sidebarOpen: "yes", sidebarWidth: 900 }, { terminalFontSize: null, sidebarWidth: 480 }],
       [{ terminalFontSize: Infinity, unknown: true }, {}],
     ]) {
       shellWith({ prefs: { get: async () => ({ ok: true, prefs: { viewer } }) } });

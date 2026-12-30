@@ -37,3 +37,31 @@ export interface RendererBackend {
   renderPane(frame: PaneRenderFrame, atlas: GlyphAtlas): boolean;
   dispose(): void;
 }
+
+/**
+ * Synchronize both the canvas backing store (`width`/`height` in device pixels)
+ * and its CSS box (`style.width`/`style.height` in CSS pixels = `target / dpr`)
+ * so every rendered cell row keeps a constant 1:1 height without stretching.
+ */
+export function syncPaneCanvasSize(
+  canvas: HTMLCanvasElement,
+  targetW: number,
+  targetH: number,
+  dpr: number,
+): void {
+  const safeW = Math.max(1, targetW);
+  const safeH = Math.max(1, targetH);
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  if (canvas.width !== safeW || canvas.height !== safeH) {
+    canvas.width = safeW;
+    canvas.height = safeH;
+  }
+  const cssW = `${safeW / safeDpr}px`;
+  const cssH = `${safeH / safeDpr}px`;
+  if (canvas.style.width !== cssW) {
+    canvas.style.width = cssW;
+  }
+  if (canvas.style.height !== cssH) {
+    canvas.style.height = cssH;
+  }
+}

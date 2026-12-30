@@ -525,7 +525,7 @@ export function HostOverviewPage() {
             !isMobile
               ? "rounded-md rk-card-border bg-bg-primary overflow-hidden"
               : "bg-bg-chrome"
-          }`}
+          }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
         >
           <div className="flex-1 min-h-0 overflow-y-auto pt-6 px-4 sm:px-6 pb-6">
             <SectionHeading label="Host Overview" className="mb-4" />

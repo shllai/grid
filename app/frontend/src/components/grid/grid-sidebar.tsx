@@ -92,7 +92,7 @@ function GridWorkspaceRow({
   onCancelEdit,
   onDelete,
 }: GridWorkspaceRowProps) {
-  const rowButtonClass = `w-full text-left flex items-center justify-between gap-1.5 py-px pl-2 pr-2 coarse:pr-16 text-xs transition-colors min-h-[24px] coarse:min-h-[36px] ${
+  const rowButtonClass = `w-full text-left flex items-center justify-between gap-1.5 py-px pl-2 pr-2 group-hover:pr-14 group-has-[:focus-visible]:pr-14 coarse:pr-16 text-xs transition-colors min-h-[24px] coarse:min-h-[36px] ${
     isActive
       ? "bg-bg-chrome-raised text-text-primary font-medium"
       : "text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised"
@@ -256,7 +256,7 @@ function GridTabRow({
       ? "bg-bg-chrome-raised text-text-primary font-medium"
       : "text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised";
 
-  const rowButtonClass = `w-full text-left flex items-center gap-1.5 py-px pl-2 pr-11 coarse:pr-20 text-xs transition-colors min-h-[24px] coarse:min-h-[36px] ${rowSurfaceClass}`;
+  const rowButtonClass = `w-full text-left flex items-center gap-1.5 py-px pl-2 pr-6 group-hover:pr-14 group-has-[:focus-visible]:pr-14 coarse:pr-20 text-xs transition-colors min-h-[24px] coarse:min-h-[36px] ${rowSurfaceClass}`;
 
   const leadingSlot = terminalBacked ? (
     <span className="flex items-center shrink-0" data-testid="grid-tab-status-dot">
@@ -364,7 +364,10 @@ function GridTabRow({
             </span>
           )}
           {sfcIds.length > 1 && (
-            <span className="text-[10px] leading-none text-text-muted tabular-nums shrink-0">
+            <span
+              data-testid={`grid-tab-surface-count-${tab.id}`}
+              className="text-[10px] leading-none text-text-muted tabular-nums shrink-0 group-hover:hidden group-has-[:focus-visible]:hidden coarse:inline"
+            >
               {sfcIds.length}
             </span>
           )}

@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   useCallback,
   useMemo,
@@ -10,7 +11,12 @@ import {
 import type { ProjectSession, WindowInfo } from "@/types";
 import { evaluateIsMobile } from "@/hooks/use-is-mobile";
 import { markComposeStripFocusOnOpen } from "@/lib/compose-strip-events";
-import { clampViewerNumber, SIDEBAR_WIDTH_BOUNDS, TERMINAL_FONT_BOUNDS } from "@/lib/viewer-prefs";
+import {
+  clampViewerNumber,
+  effectiveSidebarMaxWidth,
+  SIDEBAR_WIDTH_BOUNDS,
+  TERMINAL_FONT_BOUNDS,
+} from "@/lib/viewer-prefs";
 import {
   readCachedSidebarOpen,
   readCachedViewerNumber,
@@ -175,13 +181,28 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
   const [defaultSidebarOpen] = useState(() => !isMobileViewport());
   const [localSidebarOpen, setLocalSidebarOpen] = useState(() => readCachedSidebarOpen() ?? defaultSidebarOpen);
   const [localSidebarWidth, setLocalSidebarWidth] = useState(readSidebarWidth);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : SIDEBAR_WIDTH_BOUNDS.max,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const appWide = viewer.confirmed !== null;
   const sidebarOpen = dismissedAt !== viewer.sidebarOpenRevision &&
     (viewer.effective.sidebarOpen ?? (appWide ? defaultSidebarOpen : localSidebarOpen));
-  const sidebarWidth = dragWidth ?? viewer.effective.sidebarWidth ??
+  const rawSidebarWidth = dragWidth ?? viewer.effective.sidebarWidth ??
     (appWide ? SIDEBAR_WIDTH_BOUNDS.default : localSidebarWidth);
+  const maxSidebarWidth = effectiveSidebarMaxWidth(viewportWidth);
+  const sidebarWidth = clampViewerNumber(rawSidebarWidth, {
+    min: SIDEBAR_WIDTH_BOUNDS.min,
+    max: maxSidebarWidth,
+  });
 
   const setSidebarOpen = useCallback((open: boolean) => {
     setDismissedAt(null);
@@ -200,11 +221,17 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setSidebarWidth = useCallback((width: number) => {
-    setDragWidth(clampViewerNumber(width, SIDEBAR_WIDTH_BOUNDS));
+    const cap = effectiveSidebarMaxWidth(
+      typeof window !== "undefined" ? window.innerWidth : undefined,
+    );
+    setDragWidth(clampViewerNumber(width, { min: SIDEBAR_WIDTH_BOUNDS.min, max: cap }));
   }, []);
 
   const persistSidebarWidth = useCallback((width: number) => {
-    const clamped = clampViewerNumber(width, SIDEBAR_WIDTH_BOUNDS);
+    const cap = effectiveSidebarMaxWidth(
+      typeof window !== "undefined" ? window.innerWidth : undefined,
+    );
+    const clamped = clampViewerNumber(width, { min: SIDEBAR_WIDTH_BOUNDS.min, max: cap });
     setDragWidth(null);
     writeViewerPref("sidebarWidth", clamped, () => {
       writeCachedViewerValue(SIDEBAR_WIDTH_STORAGE_KEY, clamped);

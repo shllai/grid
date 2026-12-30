@@ -71,6 +71,7 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
     muxId,
     terminalId,
     incarnation,
+    readOnly,
     priority,
     focused,
     findOpen,
@@ -81,6 +82,7 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
     muxId: string;
     terminalId: number;
     incarnation?: number;
+    readOnly?: boolean;
     priority?: string;
     focused?: boolean;
     findOpen?: boolean;
@@ -99,6 +101,7 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
         data-mux-id={muxId}
         data-terminal-id={String(terminalId)}
         data-incarnation={String(incarnation ?? 0)}
+        data-read-only={String(Boolean(readOnly))}
         data-priority={priority ?? ""}
         data-focused={String(Boolean(focused))}
         data-find-open={String(Boolean(findOpen))}
@@ -396,7 +399,7 @@ describe("GridSurfaceView", () => {
     expect(screen.getByText(/remain unaffected/i)).toBeInTheDocument();
   });
 
-  it("assigns priority='high' only when activeInStack && focused, 'normal' when unfocused, and 'paused' when hidden in stack", () => {
+  it("assigns priority='high' to all visible non-read-only terminals, 'normal' when readOnly, and 'paused' when hidden in stack", () => {
     const sfc: Surface = { id: "sfc_p", kind: "terminal", resource_id: "res_p", title: "Shell" };
     const res: Resource = {
       id: "res_p",
@@ -414,6 +417,7 @@ describe("GridSurfaceView", () => {
     });
     expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "high");
     expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-focused", "true");
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-read-only", "false");
 
     rerender(
       <GridSurfaceView
@@ -433,7 +437,7 @@ describe("GridSurfaceView", () => {
         onToggleGuiCapture={noop}
       />,
     );
-    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "normal");
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "high");
     expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-focused", "false");
 
     rerender(
@@ -456,6 +460,25 @@ describe("GridSurfaceView", () => {
     );
     expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "paused");
     expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-focused", "false");
+
+    rerender(
+      <GridTerminalSurface
+        surface={sfc}
+        resource={res}
+        reconciled={reconciled}
+        activeInStack={true}
+        focused={true}
+        readOnly={true}
+        onFocusRequest={noop}
+        onRespawn={noop}
+        onRetry={noop}
+        onDetach={noop}
+        onCloseView={noop}
+        onTerminate={noop}
+      />,
+    );
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "normal");
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-read-only", "true");
   });
 
   it("renders Webview address bar updates and blocked states", () => {
@@ -573,6 +596,7 @@ describe("GridSurfaceView", () => {
     const sfcCode: Surface = { id: "sfc_c", kind: "vscode", resource_id: "res_c", title: "Code" };
     const resCode: Resource = { id: "res_c", kind: "vscode", vscode: { folder: "/repo" } };
     const { rerender } = renderSurface(sfcCode, resCode, { ...sfcCode, state: "ready" });
+    expect(screen.getByTestId("grid-vscode-surface-sfc_c").className).toContain("flex-col");
     expect(screen.getByTestId("mock-code-surface")).toHaveAttribute(
       "data-src",
       "/code/?folder=%2Frepo",
@@ -808,7 +832,11 @@ describe("GridSurfaceView", () => {
       { id: "res_web_eng", kind: "webview", webview: { url: "" } },
       { ...sfc, state: "unreachable", reason: "empty webview url" },
     );
-    expect(screen.getByTestId("grid-webview-empty")).toBeInTheDocument();
+    const emptyEl = screen.getByTestId("grid-webview-empty");
+    expect(emptyEl).toBeInTheDocument();
+    expect(emptyEl.className).not.toContain("justify-center");
+    expect(emptyEl.className).toContain("overflow-y-auto");
+    expect(emptyEl.firstElementChild?.className).toContain("my-auto");
     expect(screen.queryByTestId("grid-surface-overlay")).toBeNull();
     // No raw Unicode arrow buttons
     expect(screen.queryByText("◀")).toBeNull();

@@ -1,5 +1,21 @@
 # UI State — Every Addressable Thing Is a tmux Option
 
+> **Standalone Grid Authority**: In standalone `shllai/grid`, durable Grid workspace/tab/surface
+> state lives in `$XDG_STATE_HOME/grid/grid/state.db`, while viewer preferences (including
+> `sidebarWidth`, `sidebarOpen`, `terminalFontSize`, and `viewer.*` shell prefs) live in browser
+> `localStorage` or Electron `<userData>/prefs.json`. The original HexoKit/`run-kit` tmux-option
+> baseline below is preserved for provenance and sibling/imported tmux sessions.
+
+## Standalone Grid Viewer & Sidebar State (Current Authority)
+
+- **Desktop Resizable Sidebar (`ChromeContext`, `useSidebarResize`, `viewer-prefs.ts`, `app/desktop/src/prefs.ts`)**:
+  - **Bounds & viewport cap**: `SIDEBAR_WIDTH_BOUNDS` (`default: 220`, `min: 160`, `max: 480`) in `viewer-prefs.ts` and `WIDTH_BOUNDS` (`min: 160`, `max: 480`) in `app/desktop/src/prefs.ts` share identical bounds. `effectiveSidebarMaxWidth(viewportWidth)` caps the rendered width at `max(160, min(480, floor(viewportWidth * 0.45)))`.
+  - **Non-destructive passive resize**: `ChromeContext` tracks `window.innerWidth` on `window.resize` and clamps the rendered `sidebarWidth` exposed across `<Shell>`, `TopBar` (`SidebarHead`), `GridStatusBar`, and `useSidebarResize` to `[160, effectiveSidebarMaxWidth(viewportWidth)]` without overwriting the persisted preference (`viewer.sidebarWidth` / `grid-sidebar-width`) on passive window shrink.
+  - **Pointer & drag hygiene**: `useSidebarResize()` is wired on `GridWorkspacePage` (`/workspace*`), `HostOverviewPage` (`/`), and `PlanPage` (`/plan/$id`). It starts drags only on the primary mouse button (`e.button === 0`), tracks movement (`e.clientX !== startX`) so zero-move clicks never persist, resets width to `220px` on double-click, sets `useOccludes("transient", isDragging)` + `pointer-events-none select-none` on the main content container during drags so embedded `<iframe>`, VS Code, webview, and terminal surfaces cannot swallow pointer events, and persists on drag end.
+  - **Keyboard & Command Palette parity**: The `role="separator"` divider is focusable (`tabIndex={0}`, `aria-valuemin={160}`, `aria-valuenow`, `aria-valuemax={effectiveMax}`) and supports `ArrowLeft`/`ArrowRight` (±`16px`, ±`48px` with `Shift`), `Home` (`160px`), `End` (`effectiveMax`), and `Enter`/`0` (reset `220px`). `useGlobalPaletteActions` registers `Sidebar: Widen` (`+40px`, opening the sidebar if closed), `Sidebar: Narrow` (`-40px`), and `Sidebar: Reset width` (`220px`) under `Cmd+K`.
+
+---
+
 > **Status**: § Layout in tmux, § Code Surface + Code Bridge, § Web
 > Tabs (incl. the `xk present` paragraph), and § `xk tab` are **[current]**.
 > Decided 2026-08-28: zoom is per-viewer (not tmux);

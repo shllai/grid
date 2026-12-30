@@ -133,7 +133,7 @@ export function isStoredStripMotion(value: unknown): value is StoredStripMotion 
 
 // Keep these viewer bounds aligned with app/frontend/src/lib/viewer-prefs.ts.
 const FONT_BOUNDS = { min: 8, max: 24 };
-const WIDTH_BOUNDS = { min: 160, max: 400 };
+const WIDTH_BOUNDS = { min: 160, max: 480 };
 const QUAKE_OPACITY_BOUNDS = { min: 0.5, max: 1 };
 const PANEL_HEIGHT_BOUNDS = { min: 48, max: 1200 };
 const SERVER_PANEL_HEIGHT_BOUNDS = { min: 50, max: 1200 };
