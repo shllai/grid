@@ -106,39 +106,47 @@ Unrelated `Needs Input` issues (human `decision`/`gate`, upstream drift pauses, 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `operator.IdleFloor` is exported (`3m`), `operator.PaneInfo` carries `WindowID` and `AgentStateEpoch`, and both `operator.SnapshotPanes` and `serverruntime.GridSnapshotPanes` populate them (verified by unit tests)
-- [ ] A-002 R2: `autopilot.facts.resultDeliverableDone` requires pane exit, explicit `stopped`/`exited`, or timestamped sustained `idle` (`>= operator.IdleFloor` with no active sibling in the same `WindowID`)
-- [ ] A-003 R3: `planmachine.Tick` exports `MissingResultCommentPrefix` and `Env.Now`, reconciles immediately when `## Result` is posted and worker is not actively running, and never escalates a missing `## Result` while a live pane is active/working/waiting/unknown, has an active sibling, or is transiently idle (even when `apItem.Done == true`)
-- [ ] A-004 R4: `planmachine.Tick` automatically reconciles a `Needs Input` `research`/`prototype` issue whose latest Plan Machine status comment is `MissingResultCommentPrefix` (with no canceled blocker and no upstream drift) to `Done` once a delayed `## Result` is present and the worker finishes, unblocking eligible dependents exactly once without re-running the worker
-- [ ] A-005 R5: `docs/specs/plan-to-plan/spec-plan-machine.md` clearly documents activity, attempt completion, and stale missing-result alert recovery in § 4.3 and § 7.3
+- [x] A-001 R1: `operator.IdleFloor` is exported (`3m`), `operator.PaneInfo` carries `WindowID` and `AgentStateEpoch`, and both `operator.SnapshotPanes` and `serverruntime.GridSnapshotPanes` populate them (verified by unit tests)
+- [x] A-002 R2: `autopilot.facts.resultDeliverableDone` requires pane exit, explicit `stopped`/`exited`, or timestamped sustained `idle` (`>= operator.IdleFloor` with no active sibling in the same `WindowID`)
+- [x] A-003 R3: `planmachine.Tick` exports `MissingResultCommentPrefix` and `Env.Now`, reconciles immediately when `## Result` is posted and worker is not actively running, and never escalates a missing `## Result` while a live pane is active/working/waiting/unknown, has an active sibling, or is transiently idle (even when `apItem.Done == true`)
+- [x] A-004 R4: `planmachine.Tick` automatically reconciles a `Needs Input` `research`/`prototype` issue whose latest Plan Machine status comment is `MissingResultCommentPrefix` (with no canceled blocker and no upstream drift) to `Done` once a delayed `## Result` is present and the worker finishes, unblocking eligible dependents exactly once without re-running the worker
+- [x] A-005 R5: `docs/specs/plan-to-plan/spec-plan-machine.md` clearly documents activity, attempt completion, and stale missing-result alert recovery in § 4.3 and § 7.3
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: A single brief or un-timestamped `idle` sample on a `deliverable: "result"` pane no longer stamps `Attempt.DoneAt`
-- [ ] A-007 R3: Returning an issue to `In Progress` while its worker is active with a stale `apItem.Done == true` no longer triggers a repeat missing-result escalation, and `canAutoReadyDraftPR` does not un-draft a PR while a live plain pane is active
+- [x] A-006 R2: A single brief or un-timestamped `idle` sample on a `deliverable: "result"` pane no longer stamps `Attempt.DoneAt`
+- [x] A-007 R3: Returning an issue to `In Progress` while its worker is active with a stale `apItem.Done == true` no longer triggers a repeat missing-result escalation, and `canAutoReadyDraftPR` does not un-draft a PR while a live plain pane is active
 
 ### Scenario Coverage
 
-- [ ] A-008 R2, R3: Regression tests simulate `research` and `prototype` workers going `active → brief idle → active` before posting `## Result` and assert zero premature completion, zero human alert, zero retry, and zero duplicate worker
-- [ ] A-009 R4: Regression tests cover delayed `## Result` after a missing-result escalation reconciling automatically and dispatching an eligible dependent exactly once, while leaving unrelated `Needs Input` human `decision`/`gate`, drift-paused, canceled-edge, and other-escalation issues untouched
-- [ ] A-010 R2, R3: Regression tests verify that a worker genuinely exiting (`!paneAlive` or `stopped`/`exited`) or sitting idle `>= operator.IdleFloor` without `## Result` still escalates once (and does not duplicate comments or respawn on later ticks)
+- [x] A-008 R2, R3: Regression tests simulate `research` and `prototype` workers going `active → brief idle → active` before posting `## Result` and assert zero premature completion, zero human alert, zero retry, and zero duplicate worker
+- [x] A-009 R4: Regression tests cover delayed `## Result` after a missing-result escalation reconciling automatically and dispatching an eligible dependent exactly once, while leaving unrelated `Needs Input` human `decision`/`gate`, drift-paused, canceled-edge, and other-escalation issues untouched
+- [x] A-010 R2, R3: Regression tests verify that a worker genuinely exiting (`!paneAlive` or `stopped`/`exited`) or sitting idle `>= operator.IdleFloor` without `## Result` still escalates once (and does not duplicate comments or respawn on later ticks)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R1, R2, R3: Unreadable pane snapshots (`panesKnown == false`) fail safe (never stamp `DoneAt`, never escalate missing result, never falsely clear a stale missing-result alert for a live-recorded pane)
-- [ ] A-012 R4: A delayed `## Result` posted while the worker is still `active` waits until the worker finishes before transitioning `Needs Input` → `Done`, and a pre-escalation `## Result` timestamp earlier than the escalation comment does not clear a newer alert
+- [x] A-011 R1, R2, R3: Unreadable pane snapshots (`panesKnown == false`) fail safe (never stamp `DoneAt`, never escalate missing result, never falsely clear a stale missing-result alert for a live-recorded pane)
+- [x] A-012 R4: A delayed `## Result` posted while the worker is still `active` waits until the worker finishes before transitioning `Needs Input` → `Done`, and a pre-escalation `## Result` timestamp earlier than the escalation comment does not clear a newer alert
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: New helpers and constants follow surrounding Go conventions (`internal/operator`, `internal/autopilot`, `internal/planmachine`) with focused functions and no magic durations
-- [ ] A-014 No unnecessary duplication: `operator.IdleFloor` is shared as one constant and `latestPlanMachineComment` is shared between `blocker.go` and `tick.go`
-- [ ] A-015 Verification: `just test-backend-race` and `just lint` pass cleanly
+- [x] A-013 Pattern consistency: New helpers and constants follow surrounding Go conventions (`internal/operator`, `internal/autopilot`, `internal/planmachine`) with focused functions and no magic durations
+- [x] A-014 No unnecessary duplication: `operator.IdleFloor` is shared as one constant and `latestPlanMachineComment` is shared between `blocker.go` and `tick.go`
+- [x] A-015 Verification: `just test-backend-race` and `just lint` pass cleanly
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/operator/check_conditions.go:54` (`idleFloor`) — unexported alias made redundant by exporting `IdleFloor`; internal references in `check_pane.go` and `check_pane_test.go` can use `IdleFloor` directly.
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/planmachine/tick.go:1019-1033` — `hasCanceledBlocker` rebuilds a `byKey` map and walks `iss.BlockedBy` instead of reusing `directUpstream(g, iss)` (`app/backend/internal/planmachine/prompt.go:142`) (`reuse-existing-utility`).
 
 ## Assumptions
 
