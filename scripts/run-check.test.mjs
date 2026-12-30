@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { budget, runUnit, units } from "./run-check.mjs";
 import { runPlaywright } from "./playwright-exec.mjs";
+import { reapGmuxdDir } from "../app/frontend/tests/e2e/global-teardown.ts";
 
 test("the maximum includes cleanup and a caller can only shorten it", () => {
   assert.equal(budget(), 360_000);
@@ -130,4 +132,73 @@ test("playwright-exec reaps orphaned grandchild holding pipes open on exit and k
   const orphanPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
   await delay(50);
   assert.throws(() => process.kill(orphanPid, 0), { code: "ESRCH" });
+});
+
+test("playwright-exec ignores bare 'N passed' lines without Playwright duration parenthetical", async () => {
+  const script = [
+    "console.log('3 passed');",
+    "setTimeout(() => { console.log('  1 passed (0.2s)'); process.exit(0); }, 250);",
+  ].join("\n");
+  const code = await runPlaywright(["-e", script], {
+    command: process.execPath,
+    subcommand: null,
+    graceMs: 80,
+    killEscalationMs: 100,
+  });
+  assert.equal(code, 0);
+});
+
+test("reapGmuxdDir and test-e2e reap_gmuxd_under reap detached gmuxd.pid under both grid/mux and hexokit/mux", async (t) => {
+  const stateHome = mkdtempSync(join(tmpdir(), "gmuxd-reap-"));
+  t.after(() => rmSync(stateHome, { recursive: true, force: true }));
+
+  const spawnDetached = (muxSubdir) => {
+    const dir = join(stateHome, muxSubdir, "mux", "mux_ws_1");
+    mkdirSync(dir, { recursive: true });
+    // Reparent via a short-lived subshell (mirroring a Setsid daemon) so the
+    // exited process is reaped by init rather than sitting as an unawaited zombie.
+    const res = spawnSync(
+      "bash",
+      ["-c", "sleep 30 </dev/null >/dev/null 2>&1 & echo $!"],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const pid = Number.parseInt(res.stdout.trim(), 10);
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    writeFileSync(join(dir, "gmuxd.pid"), `${pid}\n`);
+    t.after(() => {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already reaped.
+      }
+    });
+    return pid;
+  };
+
+  // 1. global-teardown.ts reapGmuxdDir handles both grid/mux and hexokit/mux
+  const gridPid = spawnDetached("grid");
+  const hexokitPid = spawnDetached("hexokit");
+  reapGmuxdDir(stateHome);
+  await delay(100);
+  assert.throws(() => process.kill(gridPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(hexokitPid, 0), { code: "ESRCH" });
+
+  // 2. scripts/test-e2e.sh reap_gmuxd_under handles both grid/mux and hexokit/mux
+  const shGridPid = spawnDetached("grid");
+  const shHexokitPid = spawnDetached("hexokit");
+  const extract = spawnSync(
+    "bash",
+    [
+      "-c",
+      'eval "$(sed -n "/^reap_gmuxd_under()/,/^}/p" scripts/test-e2e.sh)"; reap_gmuxd_under "$1"',
+      "bash",
+      stateHome,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(extract.status, 0, extract.stderr);
+  await delay(50);
+  assert.throws(() => process.kill(shGridPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(shHexokitPid, 0), { code: "ESRCH" });
 });

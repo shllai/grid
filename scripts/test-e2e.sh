@@ -202,26 +202,28 @@ _bench_wan_active=0
 
 reap_gmuxd_under() {
   local state_home="$1"
-  local pidfile pid i
-  [ -d "$state_home/hexokit/mux" ] || return 0
-  for pidfile in "$state_home"/hexokit/mux/*/gmuxd.pid; do
-    [ -f "$pidfile" ] || continue
-    pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
-    case "$pid" in
-      ""|*[!0-9]*) continue ;;
-    esac
-    if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
-      kill -TERM -- "-$pid" 2>/dev/null || true
-      kill -TERM "$pid" 2>/dev/null || true
-      for i in $(seq 1 20); do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.05
-      done
-      if kill -0 "$pid" 2>/dev/null; then
-        kill -KILL -- "-$pid" 2>/dev/null || true
-        kill -KILL "$pid" 2>/dev/null || true
+  local mux_base pidfile pid i
+  for mux_base in "$state_home/grid/mux" "$state_home/hexokit/mux"; do
+    [ -d "$mux_base" ] || continue
+    for pidfile in "$mux_base"/*/gmuxd.pid; do
+      [ -f "$pidfile" ] || continue
+      pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
+      case "$pid" in
+        ""|*[!0-9]*) continue ;;
+      esac
+      if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
+        kill -TERM -- "-$pid" 2>/dev/null || true
+        kill -TERM "$pid" 2>/dev/null || true
+        for i in $(seq 1 20); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 0.05
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+          kill -KILL -- "-$pid" 2>/dev/null || true
+          kill -KILL "$pid" 2>/dev/null || true
+        fi
       fi
-    fi
+    done
   done
 }
 

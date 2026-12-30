@@ -80,13 +80,13 @@ Per-shard runtimes, per-spec durations, setup overhead, and workload skew SHALL 
 
 - [x] T005 Update `.github/workflows/ci.yml`, `.github/workflows/pages.yml`, `.github/workflows/release.yml`, and `.github/SELF_HOSTED_MACOS.md` to target Node 26, upgrade SHA-pinned actions/runtimes, clean stale `ubuntu-24.04`/Playwright and `code-bridge` pnpm settings, tighten least-privilege permissions and timeouts, and document/flag any self-hosted macOS runner gaps <!-- R1 -->
 - [x] T006 Fix the root cause of the `Operator → DAG` `dag-viewport` failure in `app/frontend/tests/e2e/plan-dag.spec.ts` (and application code only if a real product defect is identified), keeping all assertions intact and updating JSDoc intent comments if test steps change <!-- R3 -->
-- [x] T007 Fix the post-Playwright E2E rig teardown hang across `scripts/test-e2e.sh`, `scripts/run-check.mjs`, and/or `app/frontend/tests/e2e/global-teardown.ts` so failing runs reap all spawned processes promptly without masking failures, and add regression tests in `scripts/run-check.test.mjs` <!-- R4 -->
-- [x] T008 Apply safe, coverage-preserving optimizations to slow backend `-race` tests (focusing on `app/backend/cmd/grid/*_test.go` and any other measured bottlenecks) and re-measure per-package timings via `just test-backend-race` <!-- R5 -->
+- [x] T007 Fix the post-Playwright E2E rig teardown hang across `scripts/test-e2e.sh`, `scripts/run-check.mjs`, and/or `app/frontend/tests/e2e/global-teardown.ts` so failing runs reap all spawned processes promptly without masking failures, and add regression tests in `scripts/run-check.test.mjs` <!-- R4 --> <!-- rework: scan grid/mux/*/gmuxd.pid (plus hexokit/mux fallback) in global-teardown.ts and test-e2e.sh; guard reapLingeringGroup() re-entrancy in run-check.mjs; anchor SUMMARY_END_RE duration parenthetical and clear timers in playwright-exec.mjs -->
+- [x] T008 Apply safe, coverage-preserving optimizations to slow backend `-race` tests (focusing on `app/backend/cmd/grid/*_test.go` and any other measured bottlenecks) and re-measure per-package timings via `just test-backend-race` <!-- R5 --> <!-- rework: revert t.Parallel() on sharedTestBinary(t) tests in mcp_e2e_test.go, mcp_restore_e2e_test.go, skill_restore_e2e_test.go that regressed CI grid/cmd/grid to 180s and caused 4-vCPU contention; update audit.md § 4 with CI observations -->
 
 ### Phase 3: Shard Evaluation, Documentation & Qualification
 
 - [x] T009 Evaluate 5, 6, and 7 balanced E2E shard candidates against measured per-spec timings and setup overhead, check `main` for SHL-163 status, apply the verified shard layout if SHL-163 has merged or retain 10 shards with an explicit outstanding-comparison note, and record all audit tables, timings, and tradeoffs in `fab/changes/261230-qj9h-modernize-ci-workflows-optimize-shards/audit.md` <!-- R6 -->
-- [x] T010 Run local qualification checks (`just lint`, `just test-feedback`, `just test-backend-race`, `just test-release`, `just test-demo`, `just test-pinned-tmux`, `just test-pinned-gmux`, `just check`, `just test-frontend`, targeted `just test-e2e` on `plan-dag` + touched specs, plus `app/code-bridge` and `app/desktop` unit tests) and verify every unit completes cleanly within the 6-minute deadline <!-- R1 -->
+- [x] T010 Run local qualification checks (`just lint`, `just test-feedback`, `just test-backend-race`, `just test-release`, `just test-demo`, `just test-pinned-tmux`, `just test-pinned-gmux`, `just check`, `just test-frontend`, targeted `just test-e2e` on `plan-dag` + touched specs, plus `app/code-bridge` and `app/desktop` unit tests) and verify every unit completes cleanly within the 6-minute deadline <!-- R1 --> <!-- rework: re-verify touched tests (just test-feedback, just test-backend-race ./cmd/grid ./internal/operator, just test-e2e plan-dag, just lint) -->
 
 ## Execution Order
 
@@ -99,40 +99,40 @@ Per-shard runtimes, per-spec durations, setup overhead, and workload skew SHALL 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `.github/workflows/ci.yml`, `pages.yml`, and `release.yml` target Node 26 for project commands, keep all actions pinned to verified 40-char commit SHAs with `# vX.Y.Z` comments, document project-Node vs JS-action-runtime distinctions, apply least-privilege permissions and cleaned runner/pnpm config, and preserve `ci-gate`, `-race`, `backend-stock-tmux`, release artifacts, signing verification, and platform coverage
-- [ ] A-002 R1: `.github/SELF_HOSTED_MACOS.md` and `audit.md` accurately reflect hosted and self-hosted (`[self-hosted, parallels-macos]`) Node 26 / action-runtime support and explicitly flag any self-hosted runner gaps
-- [ ] A-003 R2: `audit.md` contains a complete read-only workflow audit and independent recommendations for `shllai/gmux` (`ci.yml` and `release.yml`, confirming Cargo/Zig with no `setup-node` and auditing JS action runtimes independently), with zero changes made to `shllai/gmux`
-- [ ] A-004 R3: Root cause of the `Operator → DAG` `dag-viewport` failure in run `52691274466` / job `163068369009` is documented and fixed in `app/frontend/tests/e2e/plan-dag.spec.ts` (and app code if applicable) with all assertions preserved
-- [ ] A-005 R4: Root cause of the 268-second post-Playwright rig hang in job `163068369009` is documented and fixed in the E2E harness so failing runs terminate and reap all rig processes promptly while preserving Playwright's failure exit code and reports
-- [ ] A-006 R5: Backend `-race` profiling results (including `grid/cmd/grid`) and before/after timings are recorded in `audit.md`, and any applied optimizations preserve full `-race` coverage and assertions
-- [ ] A-007 R6: Per-shard/per-spec timings, setup overhead, 5–7 balanced shard evaluations, and recommended shard count are recorded in `audit.md`; `.github/workflows/ci.yml` either applies the verified post-SHL-163 count or retains 10 shards with the SHL-163 comparison explicitly marked outstanding
+- [x] A-001 R1: `.github/workflows/ci.yml`, `pages.yml`, and `release.yml` target Node 26 for project commands, keep all actions pinned to verified 40-char commit SHAs with `# vX.Y.Z` comments, document project-Node vs JS-action-runtime distinctions, apply least-privilege permissions and cleaned runner/pnpm config, and preserve `ci-gate`, `-race`, `backend-stock-tmux`, release artifacts, signing verification, and platform coverage
+- [x] A-002 R1: `.github/SELF_HOSTED_MACOS.md` and `audit.md` accurately reflect hosted and self-hosted (`[self-hosted, parallels-macos]`) Node 26 / action-runtime support and explicitly flag any self-hosted runner gaps
+- [x] A-003 R2: `audit.md` contains a complete read-only workflow audit and independent recommendations for `shllai/gmux` (`ci.yml` and `release.yml`, confirming Cargo/Zig with no `setup-node` and auditing JS action runtimes independently), with zero changes made to `shllai/gmux`
+- [x] A-004 R3: Root cause of the `Operator → DAG` `dag-viewport` failure in run `52691274466` / job `163068369009` is documented and fixed in `app/frontend/tests/e2e/plan-dag.spec.ts` (and app code if applicable) with all assertions preserved
+- [x] A-005 R4: Root cause of the 268-second post-Playwright rig hang in job `163068369009` is documented and fixed in the E2E harness so failing runs terminate and reap all rig processes promptly while preserving Playwright's failure exit code and reports
+- [x] A-006 R5: Backend `-race` profiling results (including `grid/cmd/grid`) and before/after timings are recorded in `audit.md`, and any applied optimizations preserve full `-race` coverage and assertions
+- [x] A-007 R6: Per-shard/per-spec timings, setup overhead, 5–7 balanced shard evaluations, and recommended shard count are recorded in `audit.md`; `.github/workflows/ci.yml` either applies the verified post-SHL-163 count or retains 10 shards with the SHL-163 comparison explicitly marked outstanding
 
 ### Behavioral Correctness
 
-- [ ] A-008 R3: `just test-e2e plan-dag` passes reliably on an isolated rig with the `Operator → DAG` test exercising `[data-testid="dag-viewport"]`
-- [ ] A-009 R4: Regression test in `scripts/run-check.test.mjs` (or harness test) proves that a failing/exiting test subprocess with lingering child processes tears down promptly and returns the non-zero failure exit code without hitting the 6-minute deadline
-- [ ] A-010 R5: `just test-backend-race` passes with zero race findings and completes well within the 6-minute unit limit
+- [x] A-008 R3: `just test-e2e plan-dag` passes reliably on an isolated rig with the `Operator → DAG` test exercising `[data-testid="dag-viewport"]`
+- [x] A-009 R4: Regression test in `scripts/run-check.test.mjs` (or harness test) proves that a failing/exiting test subprocess with lingering child processes tears down promptly and returns the non-zero failure exit code without hitting the 6-minute deadline
+- [x] A-010 R5: `just test-backend-race` passes with zero race findings and completes well within the 6-minute unit limit
 
 ### Scenario Coverage
 
-- [ ] A-011 R1: `just lint`, `just test-feedback`, `just test-release`, `just test-demo`, `just test-pinned-tmux`, `just test-pinned-gmux`, `just check`, `just test-frontend`, `app/code-bridge` tests, and `app/desktop` unit tests all pass
-- [ ] A-012 R6: Legacy routes and legacy tests owned by SHL-163 remain untouched
+- [x] A-011 R1: `just lint`, `just test-feedback`, `just test-release`, `just test-demo`, `just test-pinned-tmux`, `just test-pinned-gmux`, `just check`, `just test-frontend`, `app/code-bridge` tests, and `app/desktop` unit tests all pass
+- [x] A-012 R6: Legacy routes and legacy tests owned by SHL-163 remain untouched
 
 ### Edge Cases & Error Handling
 
-- [ ] A-013 R4: E2E failure cleanup still allows Playwright to flush reports/artifacts before reaping rig processes, and never converts a failing test exit code into exit 0
-- [ ] A-014 R1: Workflow YAML syntax is valid across all three workflow files and `ci-gate` still verifies every required job with `if: always()`
+- [x] A-013 R4: E2E failure cleanup still allows Playwright to flush reports/artifacts before reaping rig processes, and never converts a failing test exit code into exit 0
+- [x] A-014 R1: Workflow YAML syntax is valid across all three workflow files and `ci-gate` still verifies every required job with `if: always()`
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: Workflow edits, shell scripts, JS harness code, Go tests, and Playwright specs follow existing repo conventions, including `Proves:`/`Steps:` JSDoc intent comments on any modified Playwright `test()`
-- [ ] A-016 No unnecessary duplication: Existing harness utilities (`scripts/e2e-env.sh`, `scripts/run-check.mjs`, `app/frontend/tests/e2e/_ready.ts`, `app/backend/internal/testutil`) are reused rather than duplicated
-- [ ] A-017 Safe process execution: All subprocess calls in Go use `exec.CommandContext` with timeouts and explicit argument slices; JS/TS `execFile` calls include timeouts and never construct shell strings (`exec()`/`execSync()`).
-- [ ] A-018 Fast feedback compliance: Every test unit preserves the 6-minute wall-clock deadline and runs exclusively on isolated throwaway rigs via `just` recipes
+- [x] A-015 Pattern consistency: Workflow edits, shell scripts, JS harness code, Go tests, and Playwright specs follow existing repo conventions, including `Proves:`/`Steps:` JSDoc intent comments on any modified Playwright `test()`
+- [x] A-016 No unnecessary duplication: Existing harness utilities (`scripts/e2e-env.sh`, `scripts/run-check.mjs`, `app/frontend/tests/e2e/_ready.ts`, `app/backend/internal/testutil`) are reused rather than duplicated
+- [x] A-017 Safe process execution: All subprocess calls in Go use `exec.CommandContext` with timeouts and explicit argument slices; JS/TS `execFile` calls include timeouts and never construct shell strings (`exec()`/`execSync()`).
+- [x] A-018 Fast feedback compliance: Every test unit preserves the 6-minute wall-clock deadline and runs exclusively on isolated throwaway rigs via `just` recipes
 
 ### Security
 
-- [ ] A-019 R1: Every GitHub Action in `.github/workflows/*.yml` is pinned to a full 40-char commit SHA and workflow/job `permissions` follow least privilege (no unnecessary `contents: write` on read-only build jobs)
+- [x] A-019 R1: Every GitHub Action in `.github/workflows/*.yml` is pinned to a full 40-char commit SHA and workflow/job `permissions` follow least privilege (no unnecessary `contents: write` on read-only build jobs)
 
 ## Notes
 

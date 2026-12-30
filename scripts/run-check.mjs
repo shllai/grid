@@ -35,6 +35,7 @@ export function runUnit([command, ...args], limit) {
     let exited = false;
     let exitResult;
     let finished = false;
+    let reaping = false;
     const grace = Math.min(15_000, limit / 10);
     const reapGrace = Math.min(2_000, grace);
     const deadline = setTimeout(() => {
@@ -69,6 +70,8 @@ export function runUnit([command, ...args], limit) {
       resolve(result);
     }
     function reapLingeringGroup(result) {
+      if (finished || reaping) return;
+      reaping = true;
       if (!signalGroup(0)) {
         finish(result);
         return;

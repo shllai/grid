@@ -32,7 +32,6 @@ import (
 // TestMCPEndToEnd drives the whole proxy shape: policy table → Cobra-derived
 // schema → argv exec → bare-JSON/text → MCP content.
 func TestMCPEndToEnd(t *testing.T) {
-	t.Parallel()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not available — skipping MCP e2e test")
 	}

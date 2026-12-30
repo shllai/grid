@@ -123,10 +123,11 @@ Inspected `shllai/gmux` at `v0.1.4` (`2026-12-29`) strictly read-only via GitHub
 
 Applied safe, coverage- and assertion-preserving optimizations:
 1. **`app/backend/cmd/grid/main_test.go` & `doctor_test.go`**: Added default `TestMain` stubs for `gmuxdLookPathFn`, `gmuxdVersionFn`, `hopListFn`, `doctorHTTPGet`, `ephemeralServersList`, `legacyOptionsScan` (saving `realLegacyOptionsScan` for `TestLegacyOptionsScanSkipsFailingServer`), `daemonGlobalEnv`, `tmuxVersionProbe`, `tmuxServerList`, and `hooksDoctorProbeFn` — matching `main_test.go`'s existing `autostartStatusFn`/`gig*Fn`/`tailscaleDoctorStatusFn` pattern so ~75 `TestDoctor*` tests no longer spawn live `gmuxd`/`hop`/`tmux` socket sweeps on every `runDoctorChecks()` call.
-2. **`app/backend/cmd/grid/{browser_shim_test.go,mcp_e2e_test.go,mcp_restore_e2e_test.go,skill_restore_e2e_test.go}` & `app/backend/internal/operatorloop/host_log_test.go`**: Added `t.Parallel()` to hermetic `t.TempDir()`-only tests that mutate no env vars or package globals (`TestBrowserShim*`, `TestMCPEndToEnd`, `TestMCPRestoreProcedureE2E`, `TestSkillRestoreProcedureE2E`, `TestAppendReadTrimAndDedupeHostLog`, `TestHostLoopLadder`).
+2. **`app/backend/cmd/grid/browser_shim_test.go` & `app/backend/internal/operatorloop/host_log_test.go`**: Added `t.Parallel()` to hermetic `t.TempDir()`-only tests that mutate no env vars, package globals, or `sharedTestBinary` (`TestBrowserShim*`, `TestAppendReadTrimAndDedupeHostLog`, `TestHostLoopLadder`).
+3. **CI observation & `sharedTestBinary(t)` lesson (PR #6 `job/163185706884`)**: Parallelizing the three `sharedTestBinary(t)` tests (`TestMCPEndToEnd`, `TestMCPRestoreProcedureE2E`, `TestSkillRestoreProcedureE2E`) deferred the cold non-race `go build` to the tail of `grid/cmd/grid`, regressing CI `grid/cmd/grid` from `148.4s` to `180.0s` (`TestMCPRestoreProcedureE2E` running `92s+`) and adding 4-vCPU contention that caused `grid/internal/operator/TestConcurrentMultiWorkspaceOperations_RaceSafe` to hit its 5s lock timeout (`scripts/test-backend-race.sh` `247.4s`). Reverted `t.Parallel()` on those three `sharedTestBinary(t)` tests so `go build` runs once mid-suite (`TestMCPEndToEnd` `7.24s`, `TestMCPRestoreProcedureE2E` `3.01s`, `TestSkillRestoreProcedureE2E` `1.98s`) without tail-end 4-vCPU contention.
 
 **Measured before vs. after** (`just test-backend-race`):
-- **`TestDoctor*` + `TestRiffPresetsBlockRowGating` + `TestPortsRowNeverFlipsVerdict` + `TestLocaleCheckNeverFlipsVerdict` targeted suite** (under heavy shared-host load avg ~23–30):
+- **`TestDoctor*` + `TestRiffPresetsBlockRowGating` + `TestPortsRowNeverFlipsVerdict` + `TestLocaleCheckNeverFlipsVerdict` targeted suite** (under shared-host load avg ~23–30):
   - `TestRiffPresetsBlockRowGating`: `3.730s` → **`0.060s`** (**62× faster**)
   - `TestPortsRowNeverFlipsVerdict`: `1.800s` → **`0.030s`** (**60× faster**)
   - `TestDoctorReportHasAutostartRowAfterCronTicker`: `1.390s` → **`0.020s`** (**70× faster**)
@@ -136,9 +137,9 @@ Applied safe, coverage- and assertion-preserving optimizations:
   - `TestLocaleCheckNeverFlipsVerdict`: `0.880s` → **`0.020s`** (**44× faster**)
   - `TestDoctorCommandOutput`: `0.800s` → **`0.020s`** (**40× faster**)
   - Aggregate `TestDoctor*` group: `33.393s` → **`6.619s`** (**~27s saved**, even under shared-host load avg 30!)
-- **Full `just test-backend-race` (76 packages)**:
-  - Before (local cold/warm, load ~18): `273.1s` total (`grid/cmd/grid`: `173.276s`)
-  - After (local full run, load `23.33` from concurrent host workers): **`149.6s`** total (`grid/cmd/grid`: **`142.869s`**, zero race findings, all 76 packages passing; expected CI idle-VM runtime ~155–165s, down from ~190–216s).
+- **Package `-race` timings (`just test-backend-race -count=1 ./cmd/grid ./internal/operator`)**:
+  - `grid/cmd/grid`: `137.744s` warm solo baseline (`173.276s` full-suite local) → **`126.711s`** (`~11s` faster than warm solo baseline; zero `TestDoctor*` tests left in slow list except `TestDoctorGigContextHookRow` `2.14s`).
+  - `grid/internal/operator`: **`15.365s`** (`TestConcurrentMultiWorkspaceOperations_RaceSafe` `9.010s`, passed).
 
 ---
 

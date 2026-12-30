@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 
 // Strip ANSI SGR codes when matching Playwright's terminal summary lines.
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
-const SUMMARY_END_RE = /^\s*\d+\s+(?:passed|failed|interrupted|did not run)(?:\s+\([^)]+\))?\s*$/;
+const SUMMARY_END_RE = /^\s*\d+\s+(?:passed|failed|interrupted|did not run)\s+\([^)]+\)\s*$/;
 const FAILURE_LINE_RE = /^\s*\d+\s+(?:failed|interrupted)\b/;
 
 export function runPlaywright(
@@ -109,8 +109,11 @@ export function runPlaywright(
 
     const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((sig) => {
       const handler = () => {
+        if (finished) return;
         timedOutCode = 128 + constants.signals[sig];
         clearTimeout(watchdog);
+        clearTimeout(killTimer);
+        clearTimeout(pipeReapTimer);
         signalGroup("SIGTERM");
         killTimer = setTimeout(() => {
           signalGroup("SIGKILL");
