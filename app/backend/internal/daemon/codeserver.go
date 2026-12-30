@@ -15,7 +15,6 @@ import (
 	"grid/internal/apphome"
 	"grid/internal/codeserver"
 	"grid/internal/config"
-	"grid/internal/selfpath"
 	"grid/internal/shellq"
 )
 
@@ -81,7 +80,7 @@ var codeServerRunJob = func(ctx context.Context, window string, argv []string) (
 // that stays live through a `brew upgrade` window, when the brew-prefix
 // stable symlink dangles. A package seam (mirroring codeServerUserHomeDir) so
 // tests return a fixed path.
-var codeServerSelfPath = selfpath.LauncherOrStable
+var codeServerSelfPath = gridCLILauncherOrPath
 
 // codeServerInstallSelfPath resolves the rk path for the install job's shell
 // chain: the version-stable path, never the launcher. The chain runs on

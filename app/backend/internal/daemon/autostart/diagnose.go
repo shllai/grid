@@ -196,17 +196,18 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	if opts.AgentStateDir == "" {
 		opts.AgentStateDir, _ = apphome.AgentStateDir()
 	}
+	explicitLogsDir := opts.LogsDir != ""
 	if opts.LogsDir == "" {
 		opts.LogsDir, _ = apphome.LogsDir()
 	}
 	if opts.ProbeHTTP == nil {
-		opts.ProbeHTTP = defaultDiagnoseHTTPProbe
+		opts.ProbeHTTP = ProbeLocalHealth
 	}
 	if opts.FindPortOwner == nil {
 		opts.FindPortOwner = defaultDiagnosePortOwner
 	}
 	if opts.ProbeLegacyDaemon == nil {
-		opts.ProbeLegacyDaemon = defaultDiagnoseLegacyDaemon
+		opts.ProbeLegacyDaemon = probeLegacyTmuxDaemon
 	}
 	if opts.ProbeSiblings == nil {
 		opts.ProbeSiblings = func(pctx context.Context) []SiblingStatus {
@@ -236,7 +237,7 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 			report.Server.SupervisorError = err.Error()
 		} else {
 			report.Server.Supervisor = &st
-			if st.LogPath != "" {
+			if !explicitLogsDir && st.LogPath != "" {
 				report.Server.LogPath = st.LogPath
 			}
 		}
@@ -313,7 +314,7 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 
 	// 5. Log tail when server is down or failed.
 	if !report.Server.Running || (report.Server.Supervisor != nil && report.Server.Supervisor.Active == SuperviseActiveFailed) {
-		if sup != nil {
+		if !explicitLogsDir && sup != nil {
 			if tail, err := sup.Logs(ctx, opts.LogLines); err == nil && tail != "" {
 				report.Server.LogTail = tail
 			}
@@ -472,12 +473,17 @@ func diagnoseProbeHost(host string) string {
 	return host
 }
 
-func defaultDiagnoseHTTPProbe(ctx context.Context, host string, port int) (string, bool, error) {
+// ProbeLocalHealth probes a local Grid server's GET /api/health endpoint
+// under a short bounded timeout, returning its serverMode and whether it
+// answered healthy.
+func ProbeLocalHealth(ctx context.Context, host string, port int) (string, bool, error) {
 	if port <= 0 {
 		return "", false, errors.New("invalid port")
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, diagnoseHTTPTimeout)
+	defer cancel()
 	addr := net.JoinHostPort(diagnoseProbeHost(host), strconv.Itoa(port))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/api/health", nil)
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://"+addr+"/api/health", nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -509,25 +515,6 @@ func defaultDiagnoseHTTPProbe(ctx context.Context, host string, port int) (strin
 
 func defaultDiagnosePortOwner(ctx context.Context, host string, port int) (*ports.PortOwner, error) {
 	return ports.FindPortOwner(ctx, host, port)
-}
-
-func defaultDiagnoseLegacyDaemon(ctx context.Context) (string, bool) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		return "", false
-	}
-	p := buildid.Current()
-	tctx, cancel := context.WithTimeout(ctx, diagnoseTmuxTimeout)
-	defer cancel()
-	out, err := tmux.RunOutput(tctx, []string{"-N", "-L", p.DaemonSocket, "list-sessions", "-F", "#{session_name}"}, tmux.RunOpts{})
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimSpace(line) == p.DaemonSession {
-			return p.DaemonSession, true
-		}
-	}
-	return "", false
 }
 
 func defaultDiagnoseSiblings(ctx context.Context, cfg config.Config) []SiblingStatus {

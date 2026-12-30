@@ -166,7 +166,7 @@ The backend test suite SHALL include isolated, hermetic tests (using temporary `
 
 - [x] T008 Update `app/backend/internal/daemon/` (`jobs.go`, `daemon.go`, `codeserver.go`, `gui.go`, `openaimcp.go`, `ghhooks.go`) and `app/backend/internal/serverboot/boot.go` for supervised-server liveness recognition, optional best-effort sibling ensure on headless `gridd` startup, Linux systemd sibling tmux birth scope isolation, and clean zero-workspace / tmux-absent startup (with tests in `app/backend/internal/daemon/siblings_supervised_test.go` and `app/backend/internal/serverboot/boot_test.go`) <!-- R5 -->
 - [x] T009 Implement offline diagnostics (`DiagnoseHost`, `DiagnosticClassification` enum, read-only `state.db` + direct HMXP `mux/*/` probing for engine/terminal/shell/child PIDs, sibling summary, bounded log tail) in `app/backend/internal/daemon/autostart/diagnose.go` with unit tests in `app/backend/internal/daemon/autostart/diagnose_test.go` <!-- R7 -->
-- [x] T010 Wire opt-in `grid daemon supervise` subcommand tree (`on`, `off`, `start`, `stop`, `restart`, `status`, `logs`, `diagnose`, all with `--json`) in `app/backend/cmd/grid/daemon_supervise.go` and `app/backend/cmd/grid/daemon.go`, and add `gridd supervision` + `engine_lost` doctor reporting in `app/backend/cmd/grid/doctor.go` (with tests in `app/backend/cmd/grid/daemon_supervise_test.go` and `app/backend/cmd/grid/doctor_test.go`) <!-- R8 -->
+- [x] T010 Wire opt-in `grid daemon supervise` subcommand tree (`on`, `off`, `start`, `stop`, `restart`, `status`, `logs`, `diagnose`, all with `--json`) in `app/backend/cmd/grid/daemon_supervise.go` and `app/backend/cmd/grid/daemon.go`, and add `gridd supervision` + `engine_lost` doctor reporting in `app/backend/cmd/grid/doctor.go` (with tests in `app/backend/cmd/grid/daemon_supervise_test.go` and `app/backend/cmd/grid/doctor_test.go`) <!-- R8 --> <!-- rework: align countLostMuxEngines in doctor.go with stale gmux.sock detection -->
 
 ### Phase 4: Survival Proofs, Docs & Evidence
 
@@ -185,51 +185,55 @@ The backend test suite SHALL include isolated, hermetic tests (using temporary `
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `MuxManager` supports `MuxSpawnMode` (`auto`, `systemd`, `launchd`, `direct`), writes `gmuxd.meta.json`, launches independent transient systemd units on Linux and state-home launchd jobs on macOS (never `~/Library/LaunchAgents`), falls back cleanly to `Setsid`, and tears down mode-appropriately in `Stop()`.
-- [ ] A-002 R2: `buildid.Current()` exposes distinct supervised server/mux unit & label names (`gridd.service`, `ai.shll.grid.gridd`, `grid-mux-`, `ai.shll.grid.mux.`), and `autostart.GriddPath()` resolves stable sibling `gridd` before `PATH` lookup.
-- [ ] A-003 R3: Linux `SupervisorBackend` manages `gridd.service` with `Type=simple`, `KillMode=process`, `Restart=on-failure`, `RestartSec=2s`, `StartLimitIntervalSec=60s`, `StartLimitBurst=5`, `GRID_DAEMON_LOG`, login-shell `gmuxd` preflight, lingering + rollback, legacy daemon conflict check, intentional stop without respawn, and `Logs` reading journalctl with file fallback.
-- [ ] A-004 R4: macOS `SupervisorBackend` manages `ai.shll.grid.gridd` with `KeepAlive: {SuccessfulExit: false}`, `ThrottleInterval: 5`, `AbandonProcessGroup: true`, `StandardOutPath/StandardErrorPath`, login-only summary (`login only (not boot)`), `bootout` intentional stop without respawn, and `Logs` reading `<state>/logs/gridd.log`.
-- [ ] A-005 R5: Headless `gridd` starts cleanly with zero workspaces and without tmux, recognizes supervised `gridd` in `internal/daemon` sibling/job liveness gates, ensures enabled siblings best-effort when tmux is present, and isolates sibling tmux server birth on Linux inside systemd.
-- [ ] A-006 R6: `gridstore.DaemonHealth` exposes `DaemonEngineStatus` (`running`, `not_started`, `engine_lost`, `unreachable`), `PID`, `PIDAlive`, `SocketPresent`, `SpawnMode`, and `Unit`, populated read-only by `probeMux` without spawning `gmuxd`.
-- [ ] A-007 R7: `autostart.DiagnoseHost` runs offline without `gridd`, inspects supervisor + port + `state.db` + `mux/*/` HMXP terminals (recording engine PID, `terminal_id`, `incarnation`, `shell_pid`, `foreground_pid`) + siblings + log tail, and classifies into `DiagnosticClassification`.
-- [ ] A-008 R8: `grid daemon supervise` (`on`, `off`, `start`, `stop`, `restart`, `status`, `logs`, `diagnose`, all with `--json`) works opt-in while legacy `grid daemon` verbs remain unchanged, and `grid doctor` includes advisory `gridd supervision` and enriched `gmuxd` lost-engine reporting.
+- [x] A-001 R1: `MuxManager` supports `MuxSpawnMode` (`auto`, `systemd`, `launchd`, `direct`), writes `gmuxd.meta.json`, launches independent transient systemd units on Linux and state-home launchd jobs on macOS (never `~/Library/LaunchAgents`), falls back cleanly to `Setsid`, and tears down mode-appropriately in `Stop()`.
+- [x] A-002 R2: `buildid.Current()` exposes distinct supervised server/mux unit & label names (`gridd.service`, `ai.shll.grid.gridd`, `grid-mux-`, `ai.shll.grid.mux.`), and `autostart.GriddPath()` resolves stable sibling `gridd` before `PATH` lookup.
+- [x] A-003 R3: Linux `SupervisorBackend` manages `gridd.service` with `Type=simple`, `KillMode=process`, `Restart=on-failure`, `RestartSec=2s`, `StartLimitIntervalSec=60s`, `StartLimitBurst=5`, `GRID_DAEMON_LOG`, login-shell `gmuxd` preflight, lingering + rollback, legacy daemon conflict check, intentional stop without respawn, and `Logs` reading journalctl with file fallback.
+- [x] A-004 R4: macOS `SupervisorBackend` manages `ai.shll.grid.gridd` with `KeepAlive: {SuccessfulExit: false}`, `ThrottleInterval: 5`, `AbandonProcessGroup: true`, `StandardOutPath/StandardErrorPath`, login-only summary (`login only (not boot)`), `bootout` intentional stop without respawn, and `Logs` reading `<state>/logs/gridd.log`.
+- [x] A-005 R5: Headless `gridd` starts cleanly with zero workspaces and without tmux, recognizes supervised `gridd` in `internal/daemon` sibling/job liveness gates, ensures enabled siblings best-effort when tmux is present, and isolates sibling tmux server birth on Linux inside systemd.
+- [x] A-006 R6: `gridstore.DaemonHealth` exposes `DaemonEngineStatus` (`running`, `not_started`, `engine_lost`, `unreachable`), `PID`, `PIDAlive`, `SocketPresent`, `SpawnMode`, and `Unit`, populated read-only by `probeMux` without spawning `gmuxd`.
+- [x] A-007 R7: `autostart.DiagnoseHost` runs offline without `gridd`, inspects supervisor + port + `state.db` + `mux/*/` HMXP terminals (recording engine PID, `terminal_id`, `incarnation`, `shell_pid`, `foreground_pid`) + siblings + log tail, and classifies into `DiagnosticClassification`.
+- [x] A-008 R8: `grid daemon supervise` (`on`, `off`, `start`, `stop`, `restart`, `status`, `logs`, `diagnose`, all with `--json`) works opt-in while legacy `grid daemon` verbs remain unchanged, and `grid doctor` includes advisory `gridd supervision` and enriched `gmuxd` lost-engine reporting.
 
 ### Behavioral Correctness
 
-- [ ] A-009 R1: Existing `gridstore` tests using `NewMuxManager` continue to default to hermetic `direct` mode and pass under `-race` without touching host systemd/launchd.
-- [ ] A-010 R8: Legacy `grid daemon start|stop|restart|status|autostart` commands and tests remain byte-compatible and default when `grid daemon supervise` is not enabled.
+- [x] A-009 R1: Existing `gridstore` tests using `NewMuxManager` continue to default to hermetic `direct` mode and pass under `-race` without touching host systemd/launchd.
+- [x] A-010 R8: Legacy `grid daemon start|stop|restart|status|autostart` commands and tests remain byte-compatible and default when `grid daemon supervise` is not enabled.
 
 ### Scenario Coverage
 
-- [ ] A-011 R9: Isolated integration test proves headless `gridd` startup without a workspace (`GET /api/health` 200 OK, durable `host_id`, zero `gmuxd` processes).
-- [ ] A-012 R9: Isolated integration test proves real `gmuxd` + live terminal + child process survival across intentional `gridd` stop, `SIGKILL` crash, and restart/reconnect with recorded unchanged `gmuxd` PID, `shell_pid`, child `foreground_pid`, `(mux_id, terminal_id, incarnation)`, and intact terminal output.
-- [ ] A-013 R9: Real Linux systemd cgroup test proves `Setsid: true` alone is killed by a `KillMode=control-group` transient unit stop while `MuxSpawnSystemd` survives with unchanged PIDs and cleans up its transient unit on teardown.
-- [ ] A-014 R9: Offline diagnostics test proves `server_down_engines_alive` when `gridd` stops while `gmuxd` lives, and `server_up_engine_lost` / `both_down` when `gmuxd` dies.
-- [ ] A-015 R9: Isolated sibling test proves `grid-jobs` / sibling tmux sessions survive `gridd` stop and restart and `daemon.RunJob` works while supervised `gridd` is running without a `grid-daemon` tmux session.
-- [ ] A-016 R10: `docs/specs/architecture.md` documents the supervision and independent engine contract, and `just demo gridd-supervision --before main` generates clean Before/After CLI transcripts on the isolated rig.
+- [x] A-011 R9: Isolated integration test proves headless `gridd` startup without a workspace (`GET /api/health` 200 OK, durable `host_id`, zero `gmuxd` processes).
+- [x] A-012 R9: Isolated integration test proves real `gmuxd` + live terminal + child process survival across intentional `gridd` stop, `SIGKILL` crash, and restart/reconnect with recorded unchanged `gmuxd` PID, `shell_pid`, child `foreground_pid`, `(mux_id, terminal_id, incarnation)`, and intact terminal output.
+- [x] A-013 R9: Real Linux systemd cgroup test proves `Setsid: true` alone is killed by a `KillMode=control-group` transient unit stop while `MuxSpawnSystemd` survives with unchanged PIDs and cleans up its transient unit on teardown.
+- [x] A-014 R9: Offline diagnostics test proves `server_down_engines_alive` when `gridd` stops while `gmuxd` lives, and `server_up_engine_lost` / `both_down` when `gmuxd` dies.
+- [x] A-015 R9: Isolated sibling test proves `grid-jobs` / sibling tmux sessions survive `gridd` stop and restart and `daemon.RunJob` works while supervised `gridd` is running without a `grid-daemon` tmux session.
+- [x] A-016 R10: `docs/specs/architecture.md` documents the supervision and independent engine contract, and `just demo gridd-supervision --before main` generates clean Before/After CLI transcripts on the isolated rig.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R3: Linux `Install` rolls back unit disable/removal/daemon-reload cleanly when `loginctl enable-linger` fails, refuses foreign unit files lacking `SuperviseManagedMarker`, and fails before any write when `gmuxd` is missing on the login-shell PATH.
-- [ ] A-018 R4: macOS `Install`/`Uninstall` refuse foreign plists lacking `SuperviseManagedMarker`, and `DiagnoseHost` handles absent/uninitialized `state.db`, corrupt `gmuxd.meta.json`, and missing log files gracefully without panicking.
+- [x] A-017 R3: Linux `Install` rolls back unit disable/removal/daemon-reload cleanly when `loginctl enable-linger` fails, refuses foreign unit files lacking `SuperviseManagedMarker`, and fails before any write when `gmuxd` is missing on the login-shell PATH.
+- [x] A-018 R4: macOS `Install`/`Uninstall` refuse foreign plists lacking `SuperviseManagedMarker`, and `DiagnoseHost` handles absent/uninitialized `state.db`, corrupt `gmuxd.meta.json`, and missing log files gracefully without panicking.
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New Go packages/files follow `internal/daemon/autostart` seam-struct, no-build-tag cross-platform testing, and `cmd/grid` `outputSink.Envelope` patterns.
-- [ ] A-020 No unnecessary duplication: Shared escaping, login-shell parsing, atomic writes (`fsatomic`), shell quoting (`shellq`), and port-owner probes (`internal/ports`) are reused rather than duplicated.
-- [ ] A-021 Closed-set enums & exhaustiveness: `MuxSpawnMode`, `DaemonEngineStatus`, and `DiagnosticClassification` are named string types with `Parse*` functions and pass `just lint` (`exhaustive` / `exhaustiveguard`).
-- [ ] A-022 Bounded subprocesses & security: Every new subprocess call uses `exec.CommandContext` with explicit argv slices, bounded timeouts, and validated `mux_id`/unit/path inputs (zero shell-string injection, Constitution §I).
-- [ ] A-023 Qualification checks: `just lint`, `just test-backend`, `just test-backend-race`, and `just test-demo` pass with zero live-workspace mutations.
+- [x] A-019 Pattern consistency: New Go packages/files follow `internal/daemon/autostart` seam-struct, no-build-tag cross-platform testing, and `cmd/grid` `outputSink.Envelope` patterns.
+- [x] A-020 No unnecessary duplication: Shared escaping, login-shell parsing, atomic writes (`fsatomic`), shell quoting (`shellq`), and port-owner probes (`internal/ports`) are reused rather than duplicated.
+- [x] A-021 Closed-set enums & exhaustiveness: `MuxSpawnMode`, `DaemonEngineStatus`, and `DiagnosticClassification` are named string types with `Parse*` functions and pass `just lint` (`exhaustive` / `exhaustiveguard`).
+- [x] A-022 Bounded subprocesses & security: Every new subprocess call uses `exec.CommandContext` with explicit argv slices, bounded timeouts, and validated `mux_id`/unit/path inputs (zero shell-string injection, Constitution §I).
+- [x] A-023 Qualification checks: `just lint`, `just test-backend`, `just test-backend-race`, and `just test-demo` pass with zero live-workspace mutations.
 
 ### Security
 
-- [ ] A-024 R1: `mux_id` and unit/label/path values passed to `systemd-run`, `systemctl`, `launchctl`, and unit/plist templates are strictly validated (`gmux.ValidateMuxID`, absolute-path & control-char checks, `systemdEscape` / `xml.EscapeText`) preventing unit-directive or shell injection.
+- [x] A-024 R1: `mux_id` and unit/label/path values passed to `systemd-run`, `systemctl`, `launchctl`, and unit/plist templates are strictly validated (`gmux.ValidateMuxID`, absolute-path & control-char checks, `systemdEscape` / `xml.EscapeText`) preventing unit-directive or shell injection.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/selfpath/selfpath.go:285` (`LauncherOrStable`) — now has zero callers after `codeServerSelfPath` (`internal/daemon/codeserver.go:83`) switched to `gridCLILauncherOrPath`.
 
 ## Assumptions
 

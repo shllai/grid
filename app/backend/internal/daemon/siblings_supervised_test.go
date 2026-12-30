@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -51,6 +53,26 @@ func TestServerRunning_RecognizesSupervisedHTTPHealth(t *testing.T) {
 
 	if ServerRunning(context.Background()) {
 		t.Fatal("ServerRunning() = true for 503 non-healthy listener, want false")
+	}
+
+	// Foreground transition `grid serve` (`serverMode: "transition"`) without a
+	// legacy tmux `grid-daemon` session must NOT satisfy supervised ServerRunning.
+	transitionSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","serverMode":"transition"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer transitionSrv.Close()
+	u3, _ := url.Parse(transitionSrv.URL)
+	host3, port3, _ := strings.Cut(u3.Host, ":")
+	t.Setenv("GRID_HOST", host3)
+	t.Setenv("GRID_PORT", port3)
+
+	if ServerRunning(context.Background()) {
+		t.Fatal("ServerRunning() = true for transition serverMode without tmux daemon, want false")
 	}
 }
 
@@ -173,4 +195,101 @@ func TestMaybeRunSiblingBirthScope(t *testing.T) {
 			t.Fatalf("got (%v, %v), want (false, nil)", ok, err)
 		}
 	})
+}
+
+func TestInsideSystemd_CgroupDetectionWhenInvocationIDUnset(t *testing.T) {
+	origGOOS := insideSystemdGOOS
+	origRead := readSelfCgroupFn
+	t.Cleanup(func() {
+		insideSystemdGOOS = origGOOS
+		readSelfCgroupFn = origRead
+	})
+	insideSystemdGOOS = "linux"
+	t.Setenv("INVOCATION_ID", "")
+
+	cases := []struct {
+		name   string
+		cgroup string
+		want   bool
+	}{
+		{"gridd.service leaf", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/gridd.service\n", true},
+		{"system slice service", "1:name=systemd:/system.slice/grid.service\n", true},
+		{"interactive user session scope under user@1000.service", "0::/user.slice/user-1000.slice/user@1000.service/session-12.scope\n", false},
+		{"tmux scope under app.slice", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope\n", false},
+		{"root cgroup", "0::/\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			readSelfCgroupFn = func() ([]byte, error) { return []byte(tc.cgroup), nil }
+			if got := InsideSystemd(); got != tc.want {
+				t.Errorf("InsideSystemd() = %v, want %v (cgroup=%q)", got, tc.want, tc.cgroup)
+			}
+		})
+	}
+
+	// Prove cgroup detection with INVOCATION_ID unset drives maybeRunSiblingBirthScope.
+	origLook := siblingSystemdLookPath
+	origAlive := siblingServerAliveFn
+	origRun := siblingRunScopeFn
+	t.Cleanup(func() {
+		siblingSystemdLookPath = origLook
+		siblingServerAliveFn = origAlive
+		siblingRunScopeFn = origRun
+	})
+	readSelfCgroupFn = func() ([]byte, error) {
+		return []byte("0::/user.slice/user-1000.slice/user@1000.service/app.slice/gridd.service\n"), nil
+	}
+	siblingSystemdLookPath = func(string) (string, error) { return "/usr/bin/systemd-run", nil }
+	siblingServerAliveFn = func(context.Context, string) error { return errors.New("not alive") }
+	scopeCalled := false
+	siblingRunScopeFn = func(context.Context, string, []string, []string) ([]byte, error) {
+		scopeCalled = true
+		return nil, nil
+	}
+	_, ok, err := maybeRunSiblingBirthScope(context.Background(), "", nil, []string{"-L", "grid-daemon", "new-session", "-d"})
+	if err != nil || !ok || !scopeCalled {
+		t.Fatalf("expected cgroup-detected systemd scope birth; got ok=%v scopeCalled=%v err=%v", ok, scopeCalled, err)
+	}
+}
+
+func TestCodeServerSelfPath_ResolvesGridCLIWhenRunningAsGridd(t *testing.T) {
+	origStable := selfStablePathFn
+	origLauncher := selfLiveLauncherFn
+	origLook := selfLookPathFn
+	origHome := selfHomeDirFn
+	t.Cleanup(func() {
+		selfStablePathFn = origStable
+		selfLiveLauncherFn = origLauncher
+		selfLookPathFn = origLook
+		selfHomeDirFn = origHome
+	})
+
+	dir := t.TempDir()
+	griddBin := filepath.Join(dir, "gridd")
+	gridBin := filepath.Join(dir, "grid")
+	if err := os.WriteFile(griddBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gridBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	selfHomeDirFn = func() (string, error) { return dir, nil }
+	selfLiveLauncherFn = func(string) (string, bool) { return "", false }
+	selfStablePathFn = func() (string, error) { return griddBin, nil }
+	selfLookPathFn = func(string) (string, error) { return "", exec.ErrNotFound }
+
+	got, err := codeServerSelfPath()
+	if err != nil {
+		t.Fatalf("codeServerSelfPath() error = %v", err)
+	}
+	if got != gridBin {
+		t.Errorf("codeServerSelfPath() = %q, want sibling grid CLI %q (never gridd)", got, gridBin)
+	}
+
+	// When sibling grid is missing and PATH has no grid, must error rather than returning gridd.
+	_ = os.Remove(gridBin)
+	if gotBad, err := codeServerSelfPath(); err == nil {
+		t.Fatalf("expected error when grid CLI absent, got %q", gotBad)
+	}
 }

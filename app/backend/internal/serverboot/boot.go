@@ -381,7 +381,7 @@ func Run(parentCtx context.Context, opts Options) error {
 	if opts.ServerMode.IsHeadless() {
 		if opts.Hooks.EnsureSiblings != nil {
 			go opts.Hooks.EnsureSiblings(ctx)
-		} else if allowBackgroundActuation || (os.Getenv("INVOCATION_ID") != "" && !daemon.IsIsolatedRig()) {
+		} else if allowBackgroundActuation || (daemon.InsideSystemd() && !daemon.IsIsolatedRig()) {
 			go daemon.EnsureSiblings(ctx)
 		}
 	}

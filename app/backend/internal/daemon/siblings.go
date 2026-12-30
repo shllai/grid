@@ -3,40 +3,77 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"grid/internal/buildid"
 	"grid/internal/config"
+	"grid/internal/daemon/autostart"
 	"grid/internal/selfpath"
 	"grid/internal/tmux"
 )
 
 const (
-	siblingsScopeUnit      = "grid-siblings.scope"
-	healthProbeBodyMaxByte = 4096
+	siblingsScopeUnit            = "grid-siblings.scope"
+	supervisedServerModeHeadless = "headless"
 )
 
 var (
 	supervisedServerProbeFn = defaultSupervisedServerHealthy
 	siblingSystemdLookPath  = exec.LookPath
-	siblingInsideSystemdFn  = defaultInsideSystemd
+	siblingInsideSystemdFn  = InsideSystemd
 	siblingServerAliveFn    = tmux.ServerAlive
 	siblingRunScopeFn       = defaultRunSiblingScope
+	readSelfCgroupFn        = func() ([]byte, error) { return os.ReadFile("/proc/self/cgroup") }
+	selfStablePathFn        = selfpath.Stable
+	selfLiveLauncherFn      = selfpath.LiveLauncherFor
+	selfLookPathFn          = exec.LookPath
+	selfHomeDirFn           = os.UserHomeDir
+	insideSystemdGOOS       = runtime.GOOS
 )
 
-func defaultInsideSystemd() bool {
-	return runtime.GOOS == "linux" && strings.TrimSpace(os.Getenv("INVOCATION_ID")) != ""
+// InsideSystemd reports whether the current Linux process is running inside a
+// systemd service unit (via INVOCATION_ID or /proc/self/cgroup).
+func InsideSystemd() bool {
+	if insideSystemdGOOS != "linux" {
+		return false
+	}
+	if strings.TrimSpace(os.Getenv("INVOCATION_ID")) != "" {
+		return true
+	}
+	data, err := readSelfCgroupFn()
+	if err != nil {
+		return false
+	}
+	return isSystemdServiceCgroup(data)
+}
+
+func isSystemdServiceCgroup(data []byte) bool {
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		cgPath := strings.TrimSpace(parts[2])
+		if cgPath == "" || cgPath == "/" {
+			continue
+		}
+		leaf := path.Base(cgPath)
+		if strings.HasSuffix(leaf, ".service") {
+			return true
+		}
+	}
+	return false
 }
 
 // IsIsolatedRig reports whether the current process runs under a temporary
@@ -62,7 +99,7 @@ func IsIsolatedRig() bool {
 // gridCLIPath resolves the stable `grid` CLI binary even when called from the
 // headless `gridd` server process (whose selfpath.Stable() points to `gridd`).
 func gridCLIPath() (string, error) {
-	p, err := selfpath.Stable()
+	p, err := selfStablePathFn()
 	if err != nil {
 		return "", err
 	}
@@ -74,46 +111,27 @@ func gridCLIPath() (string, error) {
 	if info, serr := os.Stat(sibling); serr == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
 		return sibling, nil
 	}
-	if lp, lerr := exec.LookPath(cliName); lerr == nil {
+	if lp, lerr := selfLookPathFn(cliName); lerr == nil {
 		return lp, nil
 	}
-	return p, nil
+	return "", fmt.Errorf("%s CLI binary not found next to %s or on PATH", cliName, p)
+}
+
+// gridCLILauncherOrPath resolves the Grid-owned launcher symlink when live,
+// otherwise falling back to gridCLIPath (never returning `gridd`).
+func gridCLILauncherOrPath() (string, error) {
+	if home, err := selfHomeDirFn(); err == nil {
+		if p, ok := selfLiveLauncherFn(home); ok {
+			return p, nil
+		}
+	}
+	return gridCLIPath()
 }
 
 func defaultSupervisedServerHealthy(ctx context.Context) bool {
 	cfg := config.Load()
-	if cfg.Port <= 0 {
-		return false
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, portProbeTimeout)
-	defer cancel()
-
-	addr := net.JoinHostPort(probeHost(cfg.Host), strconv.Itoa(cfg.Port))
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://"+addr+"/api/health", nil)
-	if err != nil {
-		return false
-	}
-	client := &http.Client{Timeout: portProbeTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return false
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, healthProbeBodyMaxByte))
-	if err != nil {
-		return false
-	}
-	var payload struct {
-		Status     string `json:"status"`
-		ServerMode string `json:"serverMode"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return false
-	}
-	return payload.Status == "ok" || payload.ServerMode != ""
+	mode, ok, _ := autostart.ProbeLocalHealth(ctx, cfg.Host, cfg.Port)
+	return ok && mode == supervisedServerModeHeadless
 }
 
 // ServerRunning reports whether either the legacy tmux `grid-daemon` session

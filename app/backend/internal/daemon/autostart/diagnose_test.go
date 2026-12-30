@@ -166,7 +166,6 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 		gridDir := filepath.Join(tmp, "grid")
 		muxDir := filepath.Join(tmp, "mux")
-		logsDir := filepath.Join(tmp, "logs")
 
 		st := gridstore.NewStore(gridDir)
 		_, ws, _, err := st.CreateWorkspace(gridstore.WorkspaceDoc{
@@ -222,7 +221,6 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 			GridDir:           gridDir,
 			MuxDir:            muxDir,
 			AgentStateDir:     filepath.Join(tmp, "agent-state"),
-			LogsDir:           logsDir,
 			Host:              "127.0.0.1",
 			Port:              21999,
 			ProbeHTTP:         func(context.Context, string, int) (string, bool, error) { return "", false, nil },
@@ -344,6 +342,49 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		}
 		if rep.Classification != DiagHealthy {
 			t.Fatalf("classification = %s, want healthy", rep.Classification)
+		}
+	})
+
+	t.Run("explicit LogsDir overrides supervisor LogPath and Logs hook", func(t *testing.T) {
+		tmp := t.TempDir()
+		logsDir := filepath.Join(tmp, "custom-logs")
+		if err := os.MkdirAll(logsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		customLog := filepath.Join(logsDir, "gridd.log")
+		if err := os.WriteFile(customLog, []byte("from-custom-dir\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		rep, err := DiagnoseHost(context.Background(), DiagnoseOptions{
+			GOOS: "linux",
+			Supervisor: &stubDiagSupervisor{
+				status: SuperviseStatus{
+					Platform: "linux", Manager: "systemd", Name: "gridd.service",
+					Registered: true, Enabled: true, Active: SuperviseActiveStopped,
+					LogPath: "/host/other/gridd.log",
+				},
+				logs: "from-journalctl\n",
+			},
+			GridDir:           filepath.Join(tmp, "grid"),
+			MuxDir:            filepath.Join(tmp, "mux"),
+			AgentStateDir:     filepath.Join(tmp, "agent-state"),
+			LogsDir:           logsDir,
+			Host:              "127.0.0.1",
+			Port:              21999,
+			ProbeHTTP:         func(context.Context, string, int) (string, bool, error) { return "", false, nil },
+			FindPortOwner:     func(context.Context, string, int) (*ports.PortOwner, error) { return nil, nil },
+			ProbeLegacyDaemon: func(context.Context) (string, bool) { return "", false },
+			ProbeSiblings:     func(context.Context) []SiblingStatus { return nil },
+		})
+		if err != nil {
+			t.Fatalf("DiagnoseHost: %v", err)
+		}
+		if rep.Server.LogPath != customLog {
+			t.Errorf("LogPath = %q, want %q", rep.Server.LogPath, customLog)
+		}
+		if rep.Server.LogTail != "from-custom-dir\n" {
+			t.Errorf("LogTail = %q, want %q", rep.Server.LogTail, "from-custom-dir\n")
 		}
 	})
 }

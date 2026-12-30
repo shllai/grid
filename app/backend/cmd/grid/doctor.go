@@ -162,6 +162,18 @@ func countLostMuxEngines(muxDir string) int {
 			if kerr := syscall.Kill(pid, 0); kerr != nil && !errors.Is(kerr, syscall.EPERM) {
 				lost++
 			}
+			continue
+		}
+		sockPath := filepath.Join(dir, "gmux.sock")
+		if info, serr := os.Stat(sockPath); serr == nil && info.Mode()&os.ModeSocket != 0 {
+			conn, derr := net.DialTimeout("unix", sockPath, 200*time.Millisecond)
+			if derr != nil {
+				if errors.Is(derr, syscall.ECONNREFUSED) {
+					lost++
+				}
+			} else {
+				_ = conn.Close()
+			}
 		}
 	}
 	return lost

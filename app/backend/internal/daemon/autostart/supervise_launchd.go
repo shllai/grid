@@ -1,7 +1,6 @@
 package autostart
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"grid/internal/apphome"
 	"grid/internal/buildid"
 	"grid/internal/fsatomic"
-	"grid/internal/loginshell"
 )
 
 const (
@@ -95,18 +93,7 @@ func (l *superviseLaunchd) desired(ctx context.Context) (superviseLaunchdDesired
 }
 
 func (l *superviseLaunchd) loginShell(ctx context.Context) string {
-	name, err := l.username()
-	if err != nil || name == "" {
-		return launchdFallbackShell
-	}
-	out, code, err := l.run(ctx, "dscl", ".", "-read", "/Users/"+name, "UserShell")
-	if err != nil || code != 0 {
-		return launchdFallbackShell
-	}
-	if shell, ok := loginshell.ParseDscl(out); ok {
-		return shell
-	}
-	return launchdFallbackShell
+	return launchdResolveLoginShell(ctx, l.run, l.username)
 }
 
 func superviseLaunchdRenderPlist(label, shell, script, logPath string) []byte {
@@ -175,17 +162,7 @@ func (l *superviseLaunchd) printService(ctx context.Context) ([]byte, bool) {
 }
 
 func superviseLaunchdReadOwned(path string) ([]byte, bool, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if !bytes.Contains(data, []byte(SuperviseManagedMarker)) {
-		return nil, true, fmt.Errorf("refusing to modify %s: it was not written by %s", path, superviseLaunchdWriter)
-	}
-	return data, true, nil
+	return launchdReadOwnedMarker(path, SuperviseManagedMarker, superviseLaunchdWriter)
 }
 
 func (l *superviseLaunchd) Install(ctx context.Context, opts SuperviseInstallOptions) (SuperviseResult, error) {
@@ -309,30 +286,19 @@ func (l *superviseLaunchd) Restart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	have, exists, err := superviseLaunchdReadOwned(want.path)
-	if err != nil {
+	if _, exists, err := superviseLaunchdReadOwned(want.path); err != nil {
 		return err
-	}
-	if !exists {
+	} else if !exists {
 		return fmt.Errorf("%s is not installed — run '%s daemon supervise on' first", want.label, buildid.Current().BinaryName)
 	}
 	if l.legacyDaemonRunning(ctx) {
 		return fmt.Errorf("cannot restart supervised gridd: legacy tmux daemon session (%s) is running — run '%s daemon stop' first", buildid.Current().DaemonSession, buildid.Current().BinaryName)
 	}
 	_ = os.MkdirAll(filepath.Dir(want.log), 0o755)
-	_, loaded := l.printService(ctx)
-	stale := !bytes.Equal(have, want.plist)
-	switch {
-	case loaded && stale:
-		if err := l.launchctl(ctx, "bootout", l.service()); err != nil {
-			return err
-		}
-		return l.launchctl(ctx, "bootstrap", l.domain(), want.path)
-	case loaded:
+	if _, loaded := l.printService(ctx); loaded {
 		return l.launchctl(ctx, "kickstart", "-k", l.service())
-	default:
-		return l.launchctl(ctx, "bootstrap", l.domain(), want.path)
 	}
+	return l.launchctl(ctx, "bootstrap", l.domain(), want.path)
 }
 
 func (l *superviseLaunchd) Status(ctx context.Context) (SuperviseStatus, error) {
@@ -407,19 +373,7 @@ func (l *superviseLaunchd) Logs(_ context.Context, lines int) (string, error) {
 }
 
 func (l *superviseLaunchd) disabled(ctx context.Context, label string) bool {
-	out, code, err := l.run(ctx, "launchctl", "print-disabled", l.domain())
-	if err != nil || code != 0 {
-		return false
-	}
-	key := `"` + label + `" =>`
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	for sc.Scan() {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), key); ok {
-			v = strings.TrimSpace(v)
-			return v == "disabled" || v == "true"
-		}
-	}
-	return false
+	return launchdDisabledFor(ctx, l.run, l.domain(), label)
 }
 
 func superviseLaunchdPrintPID(out []byte) int {

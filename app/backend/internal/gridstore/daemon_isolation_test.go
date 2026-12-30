@@ -443,3 +443,49 @@ func TestMuxManager_AutoModeFallbacksAndDirectSidecar(t *testing.T) {
 		}
 	})
 }
+
+func TestMuxManager_Stop_RejectsTamperedMetaUnit(t *testing.T) {
+	muxID := "ws_01JTAMPER"
+	for _, tc := range []struct {
+		name string
+		mode MuxSpawnMode
+		unit string
+	}{
+		{name: "systemd flag injection", mode: MuxSpawnSystemd, unit: "--all"},
+		{name: "systemd foreign unit", mode: MuxSpawnSystemd, unit: "gridd.service"},
+		{name: "launchd path traversal", mode: MuxSpawnLaunchd, unit: "../../escape"},
+		{name: "launchd foreign label", mode: MuxSpawnLaunchd, unit: "ai.shll.grid.gridd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			muxDir := filepath.Join(stateRoot, "mux")
+			stateDir := filepath.Join(muxDir, muxID)
+			if err := os.MkdirAll(stateDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// Create a sentinel file that a path-traversal plist removal would hit if unvalidated.
+			escapeTarget := filepath.Join(stateRoot, "escape.plist")
+			if err := os.WriteFile(escapeTarget, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeMuxPIDAndMeta(stateDir, MuxMeta{
+				MuxID:     muxID,
+				SpawnMode: tc.mode,
+				Unit:      tc.unit,
+			})
+
+			m := NewMuxManager(muxDir, "")
+			m.sys.uid = func() int { return 501 }
+			m.sys.run = func(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, int, error) {
+				t.Fatalf("tampered meta.Unit %q must not invoke %s %v", tc.unit, name, args)
+				return nil, 1, nil
+			}
+			if err := m.Stop(muxID); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			if _, err := os.Stat(escapeTarget); err != nil {
+				t.Fatalf("sentinel file %s must remain untouched: %v", escapeTarget, err)
+			}
+		})
+	}
+}

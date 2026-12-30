@@ -851,12 +851,16 @@ func (m *MuxManager) Stop(muxID string) error {
 		//exhaustive:enforce
 		switch meta.SpawnMode {
 		case MuxSpawnSystemd:
-			_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "systemctl", "--user", "stop", meta.Unit)
-			_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "systemctl", "--user", "reset-failed", meta.Unit)
+			if expected, uerr := SystemdMuxUnitName(muxID); uerr == nil && meta.Unit == expected {
+				_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "systemctl", "--user", "stop", expected)
+				_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "systemctl", "--user", "reset-failed", expected)
+			}
 		case MuxSpawnLaunchd:
-			_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "launchctl", "bootout", m.launchdDomain()+"/"+meta.Unit)
-			if plistPath, perr := m.launchdMuxPlistPath(meta.Unit); perr == nil {
-				_ = os.Remove(plistPath)
+			if expected, lerr := LaunchdMuxLabel(muxID); lerr == nil && meta.Unit == expected {
+				_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "launchctl", "bootout", m.launchdDomain()+"/"+expected)
+				if plistPath, perr := m.launchdMuxPlistPath(expected); perr == nil {
+					_ = os.Remove(plistPath)
+				}
 			}
 		case MuxSpawnAuto, MuxSpawnDirect:
 			// Direct/auto fallback has no external service unit to stop.

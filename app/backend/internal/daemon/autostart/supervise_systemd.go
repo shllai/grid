@@ -15,8 +15,6 @@ import (
 
 	"grid/internal/apphome"
 	"grid/internal/buildid"
-	"grid/internal/fsatomic"
-	"grid/internal/loginshell"
 	"grid/internal/selfpath"
 	"grid/internal/tmux"
 )
@@ -109,22 +107,27 @@ func defaultManagedGmuxd() string {
 }
 
 func defaultLegacyTmuxDaemonRunning(ctx context.Context) bool {
+	_, running := probeLegacyTmuxDaemon(ctx)
+	return running
+}
+
+func probeLegacyTmuxDaemon(ctx context.Context) (string, bool) {
 	if _, err := exec.LookPath("tmux"); err != nil {
-		return false
+		return "", false
 	}
 	p := buildid.Current()
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := tmux.RunOutput(probeCtx, []string{"-N", "-L", p.DaemonSocket, "list-sessions", "-F", "#{session_name}"}, tmux.RunOpts{})
 	if err != nil {
-		return false
+		return "", false
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		if strings.TrimSpace(line) == p.DaemonSession {
-			return true
+			return p.DaemonSession, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func (s *superviseSystemd) Install(ctx context.Context, opts SuperviseInstallOptions) (SuperviseResult, error) {
@@ -484,19 +487,7 @@ func (s *superviseSystemd) populateShow(st *SuperviseStatus, ctx context.Context
 }
 
 func (s *superviseSystemd) linger(ctx context.Context, username string) *bool {
-	out, err := s.run(ctx, systemdLookupTimeout, "loginctl", "show-user", username, "-p", "Linger", "--value")
-	if err != nil {
-		return nil
-	}
-	switch strings.TrimSpace(string(out)) {
-	case "yes":
-		on := true
-		return &on
-	case "no":
-		off := false
-		return &off
-	}
-	return nil
+	return systemdReadLinger(ctx, s.run, username)
 }
 
 func (s *superviseSystemd) probeGmuxd(ctx context.Context, username, shell string) error {
@@ -517,91 +508,24 @@ func (s *superviseSystemd) probeGmuxd(ctx context.Context, username, shell strin
 }
 
 func (s *superviseSystemd) ensureLingering(ctx context.Context, username, unitPath string, nonInteractive bool) (*bool, bool, error) {
-	linger := s.linger(ctx, username)
-	if linger != nil && *linger {
-		return linger, false, nil
-	}
-
-	type attempt struct {
-		name    string
-		args    []string
-		timeout time.Duration
-		tty     bool
-	}
-	attempts := []attempt{{name: "loginctl", args: []string{"enable-linger", username}, timeout: systemdLookupTimeout}}
-	if !nonInteractive && s.hasTTY() {
-		attempts = append(attempts, attempt{name: "sudo", args: []string{"loginctl", "enable-linger", username}, timeout: systemdSudoTimeout, tty: true})
-	} else {
-		attempts = append(attempts, attempt{name: "sudo", args: []string{"-n", "loginctl", "enable-linger", username}, timeout: systemdLookupTimeout})
-	}
-
-	var lastErr error
-	for _, attempt := range attempts {
-		var err error
-		if attempt.tty {
-			_, err = s.runTTY(ctx, attempt.timeout, attempt.name, attempt.args...)
-		} else {
-			_, err = s.run(ctx, attempt.timeout, attempt.name, attempt.args...)
-		}
-		linger = s.linger(ctx, username)
-		if linger != nil && *linger {
-			return linger, true, nil
-		}
-		if err != nil {
-			lastErr = err
-		} else {
-			lastErr = fmt.Errorf("%s %s exited successfully but Linger is not yes", attempt.name, strings.Join(attempt.args, " "))
-		}
-	}
-
-	rollbackErr := s.rollbackUnit(ctx, unitPath)
-	err := fmt.Errorf("gridd supervision: could not enable lingering for %s, so gridd would not survive logout/boot; nothing was installed.\nLast error: %v\nRun this, then re-run '%s daemon supervise on':\n  sudo loginctl enable-linger %s", username, lastErr, buildid.Current().BinaryName, username)
-	if rollbackErr != nil {
-		err = fmt.Errorf("%w\nRollback also failed: %v", err, rollbackErr)
-	}
-	return linger, false, err
-}
-
-func (s *superviseSystemd) rollbackUnit(ctx context.Context, path string) error {
-	var errs []error
-	if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", activeSystemdServerUnitName()); err != nil {
-		errs = append(errs, err)
-	}
-	data, err := os.ReadFile(path)
-	switch {
-	case err == nil && superviseSystemdIsManaged(data):
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("removing %s: %w", path, err))
-		}
-	case err == nil:
-		errs = append(errs, superviseSystemdForeignError(path))
-	case !errors.Is(err, fs.ErrNotExist):
-		errs = append(errs, fmt.Errorf("reading %s during rollback: %w", path, err))
-	}
-	if _, err := s.systemctl(ctx, systemdCtlTimeout, "daemon-reload"); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	return systemdEnsureLingering(ctx, systemdLingerConfig{
+		run:            s.run,
+		runTTY:         s.runTTY,
+		hasTTY:         s.hasTTY,
+		username:       username,
+		unitName:       activeSystemdServerUnitName(),
+		unitPath:       unitPath,
+		marker:         SuperviseManagedMarker,
+		foreignErr:     superviseSystemdForeignError,
+		nonInteractive: nonInteractive,
+		errPrefix:      "gridd supervision",
+		retryCmd:       buildid.Current().BinaryName + " daemon supervise on",
+		whyFailed:      "gridd would not survive logout/boot",
+	})
 }
 
 func (s *superviseSystemd) loginShell(ctx context.Context, username string) (string, error) {
-	shell, found := "", false
-	if out, err := s.run(ctx, systemdLookupTimeout, "getent", "passwd", username); err == nil {
-		shell, found = loginshell.ParsePasswd(out)
-	}
-	if !found {
-		shell = s.getenv("SHELL")
-	}
-	if shell == "" {
-		shell = systemdFallbackShell
-	}
-	if err := systemdCheckShell(shell); err != nil {
-		return "", err
-	}
-	if !s.executable(shell) {
-		return "", fmt.Errorf("login shell %s is not an executable file", shell)
-	}
-	return shell, nil
+	return systemdResolveLoginShell(ctx, s.run, s.getenv, s.executable, username)
 }
 
 func superviseSystemdHints(username, shell string, linger *bool) []string {
@@ -651,20 +575,5 @@ func superviseSystemdForeignError(path string) error {
 }
 
 func superviseSystemdWriteUnit(path, unit string) (bool, error) {
-	existing, err := os.ReadFile(path)
-	switch {
-	case err == nil && !superviseSystemdIsManaged(existing):
-		return false, superviseSystemdForeignError(path)
-	case err == nil && string(existing) == unit:
-		return false, nil
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return false, fmt.Errorf("reading %s: %w", path, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
-	}
-	if err := fsatomic.WriteFile(path, []byte(unit), 0o644); err != nil {
-		return false, fmt.Errorf("writing %s: %w", path, err)
-	}
-	return true, nil
+	return systemdWriteManagedUnit(path, unit, SuperviseManagedMarker, superviseSystemdForeignError)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -229,6 +230,35 @@ func TestGridDoctorGmuxdPrimaryAndTmuxOptional(t *testing.T) {
 		c := gmuxdCheck()
 		if !c.OK || !c.Warn || !strings.Contains(c.Note, "1 engine_lost") {
 			t.Errorf("gmuxd check with dead pid = %+v, want OK=true Warn=true with engine_lost", c)
+		}
+	})
+
+	t.Run("warns on stale unix gmux.sock without gmuxd.pid as engine_lost", func(t *testing.T) {
+		muxBase, err := os.MkdirTemp("", "doc-stale-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(muxBase) })
+		wsDir := filepath.Join(muxBase, "ws_stale")
+		if err := os.MkdirAll(wsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sockPath := filepath.Join(wsDir, "gmux.sock")
+		ln, err := net.Listen("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.(*net.UnixListener).SetUnlinkOnClose(false)
+		_ = ln.Close()
+
+		gmuxdLookPathFn = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+		gmuxdVersionFn = func(context.Context, string) (string, error) { return "gmuxd version v0.1.3", nil }
+		gmuxdMuxDirFn = func() (string, error) { return muxBase, nil }
+		gridStoreDirFn = func() (string, error) { return filepath.Join(t.TempDir(), "grid"), nil }
+
+		c := gmuxdCheck()
+		if !c.OK || !c.Warn || !strings.Contains(c.Note, "1 engine_lost") {
+			t.Errorf("gmuxd check with stale unix socket = %+v, want OK=true Warn=true with engine_lost", c)
 		}
 	})
 }
