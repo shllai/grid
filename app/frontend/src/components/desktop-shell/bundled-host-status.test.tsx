@@ -249,4 +249,48 @@ describe("BundledHostStatus", () => {
       expect(removeConfirmed).toHaveBeenCalledWith("h1");
     });
   });
+
+  it("renders Restart and Stop Local Server controls when supervised gridd is running", async () => {
+    const stop = vi.fn().mockResolvedValue({ ok: true });
+    const restart = vi.fn().mockResolvedValue({ ok: true });
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      hosts: {
+        list: vi.fn().mockResolvedValue({ ok: true, hosts: [] }),
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+      },
+      localDaemon: {
+        status: vi.fn().mockResolvedValue({
+          ok: true,
+          status: {
+            installed: true,
+            mode: "supervised",
+            state: "running",
+            version: "0.2.0",
+            origin: "http://127.0.0.1:6133",
+          },
+        }),
+        start: vi.fn(),
+        restart,
+        stop,
+      },
+    };
+
+    render(<BundledHostStatus hostConn={makeConn({ origin: "http://127.0.0.1:6133", status: "disconnected" })} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("bundled-local-stop")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("bundled-local-restart")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("bundled-local-stop"));
+    await waitFor(() => {
+      expect(stop).toHaveBeenCalledOnce();
+    });
+  });
 });

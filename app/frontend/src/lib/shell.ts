@@ -2054,16 +2054,3 @@ export function restartShellLocalDaemon(): Promise<{ ok: true } | { ok: false; e
 export function stopShellLocalDaemon(): Promise<{ ok: true } | { ok: false; error: string }> {
   return runShellLocalDaemonVerb("stop");
 }
-
-export async function setShellHostAuthToken(
-  hostId: string,
-  token: string | null,
-): Promise<boolean> {
-  const fn = bridgeGroup("host")?.setAuthToken;
-  if (typeof fn !== "function") return false;
-  try {
-    return isOkResult(await fn(hostId, token));
-  } catch {
-    return false;
-  }
-}

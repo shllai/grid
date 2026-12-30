@@ -29,7 +29,11 @@ function startDaemon(origin) {
   });
 }
 
+const STUB_CLI_BIN = "/tmp/grid-e2e-stub/grid";
+process.env.PATH = `/tmp/grid-e2e-stub:${process.env.PATH || ""}`;
+
 fs.existsSync = (path) => {
+  if (path === STUB_CLI_BIN) return true;
   if (typeof path === "string" && /\/bin\/grid$/.test(path)) {
     return false;
   }
@@ -37,7 +41,7 @@ fs.existsSync = (path) => {
 };
 
 const execFileStub = (file, args, options, callback) => {
-  if (file !== "grid") return originalExecFile(file, args, options, callback);
+  if (file !== "grid" && file !== STUB_CLI_BIN) return originalExecFile(file, args, options, callback);
   const answer = (error, stdout = "", stderr = "") => queueMicrotask(() => callback(error, stdout, stderr));
   if (args[0] === "--version") return answer(null, "grid version v0.0.0-e2e\n");
   if (args[0] === "url") return answer(null, `${process.env.GRID_E2E_DEAD_ORIGIN}\n`);

@@ -37,7 +37,7 @@ function makeUiFixture(): { root: string; outsideFile: string } {
   return { root, outsideFile };
 }
 
-test("resolveBundledUiEnabled defaults OFF and honors CLI > env > pref precedence", () => {
+test("resolveBundledUiEnabled honors CLI > env > pref precedence and resolveEffectiveBundledUi degrades when unstaged", () => {
   assert.equal(resolveBundledUiEnabled([], {}, false), false);
   assert.equal(resolveBundledUiEnabled([], {}, true), true);
   assert.equal(resolveBundledUiEnabled([], { GRID_DESKTOP_BUNDLED_UI: "1" }, false), true);

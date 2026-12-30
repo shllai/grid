@@ -722,13 +722,16 @@ export function addSshHost(
 }
 
 /**
- * Update an SSH-tunneled host's tunnel configuration. Drops `lastPath` when
- * target or remotePort changes. Never touches `hosts.yaml`.
+ * Update a host's SSH tunnel configuration. Rejects collisions with another
+ * entry's `(target, remotePort, sshPort)`. Drops `lastPath` when target or
+ * remotePort changes, and removes any prior direct-remote `hosts.yaml` entry
+ * if converting from direct to SSH-tunneled.
  */
 export function setHostSshTunnel(
   dir: string,
   id: string,
   rawTunnel: unknown,
+  yamlPath?: string,
 ): { ok: true; list: HostList; host: HostEntry } | { ok: false; error: string } {
   const validated = validateSshTunnelConfig(rawTunnel);
   if (!validated.ok) return validated;
@@ -737,8 +740,35 @@ export function setHostSshTunnel(
   const entry = list.hosts.find((h) => h.id === id);
   if (!entry) return { ok: false, error: "Unknown host" };
 
+  const collision = list.hosts.find(
+    (h) =>
+      h.id !== id &&
+      h.sshTunnel !== undefined &&
+      h.sshTunnel.target === validated.config.target &&
+      h.sshTunnel.remotePort === validated.config.remotePort &&
+      h.sshTunnel.sshPort === validated.config.sshPort,
+  );
+  if (collision) {
+    return {
+      ok: false,
+      error: `Already registered as "${collision.name}" (${collision.sshTunnel?.target})`,
+    };
+  }
+
   if (entry.sshTunnel && sshTunnelConfigsEqual(entry.sshTunnel, validated.config)) {
     return { ok: true, list, host: entry };
+  }
+
+  if (yamlPath && isDirectRemoteEntry(entry)) {
+    mutateHostsYaml(yamlPath, (file) => {
+      const idx = findMatchingYamlIndex(file.hosts, entry);
+      if (idx < 0) return false;
+      const [removedEntry] = file.hosts.splice(idx, 1);
+      if (removedEntry && file.default_host === removedEntry.name) {
+        delete file.default_host;
+      }
+      return true;
+    });
   }
 
   const endpointChanged =

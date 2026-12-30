@@ -443,9 +443,10 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
    * 2. Persist an app-wide viewer pref via `gridShell.prefs.set`, then switch
    *    to `daemonB` and confirm the app-wide pref persists while host-scoped
    *    `localStorage` (`hostStorageKey`) remains isolated per host.
-   * 3. Trigger a `grid://host/Host%20A/workspace/shared-ws/<tabId>` deep link
-   *    via `openHostPath` / `resolveDeepLink` flow and assert the window returns
-   *    to Host A at `/workspace/shared-ws/<tabId>` with Back history intact.
+   * 3. Trigger an in-shell canonical HTTPS deep link (`window.open` to
+   *    `${daemonA.origin}/workspace/shared-ws/<tabId>`) and a `grid://host/Host%20B/...`
+   *    deep link, asserting `tryRouteCanonicalTabDeeplink` delegates to
+   *    `resolveDeepLink` and routes cleanly in-shell without opening external windows.
    * 4. Open a pure-Grid popout via `gridShell.windows.popout` with
    *    `/workspace/shared-ws/<tabId>?pop=web`, verify a second popout window
    *    opens on `grid-app://ui/workspace/shared-ws/<tabId>?pop=web`, and verify
@@ -514,10 +515,12 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     expect(hostBState.fontSize).toBe(16);
     expect(hostBState.mruB).toBeNull();
 
-    // Deep-link back to Host A's workspace tab via hosts.openPath (same seam grid:// uses).
-    await winB.evaluate(async (tabPath) => {
-      await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath("host-a", tabPath);
-    }, `/workspace/shared-ws/${wsA.tabId}`);
+    // In-shell canonical HTTPS deep link (`resolveDeepLink` via setWindowOpenHandler)
+    // switches back to Host A at `/workspace/shared-ws/<tabId>`, and `grid://`
+    // routes to Host B cleanly inside the shell.
+    await winB.evaluate((targetUrl) => {
+      window.open(targetUrl, "_blank");
+    }, `${daemonA.origin}/workspace/shared-ws/${wsA.tabId}`);
 
     const returnedA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
@@ -527,9 +530,32 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       timeout: READY_TIMEOUT,
     });
 
+    await returnedA.evaluate(() => {
+      window.open("grid://host/Host%20B/workspace/shared-ws", "_blank");
+    });
+    const jumpedB = await waitForBundledPage(app, async (p) => {
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
+      return b.hostId === "host-b";
+    });
+    await expect(jumpedB).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+      timeout: READY_TIMEOUT,
+    });
+
+    // Return to Host A via hosts.openPath for the popout check below.
+    await jumpedB.evaluate(async (tabPath) => {
+      await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath("host-a", tabPath);
+    }, `/workspace/shared-ws/${wsA.tabId}`);
+    const readyA = await waitForBundledPage(app, async (p) => {
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
+      return b.hostId === "host-a";
+    });
+    await expect(readyA).toHaveURL(new RegExp(`/workspace/shared-ws/${wsA.tabId}`), {
+      timeout: READY_TIMEOUT,
+    });
+
     // Pure-Grid popout route `/workspace/shared-ws/<tabId>?pop=web` opens & deduplicates.
     const popRoute = `/workspace/shared-ws/${wsA.tabId}?pop=web`;
-    const pop1 = await returnedA.evaluate(
+    const pop1 = await readyA.evaluate(
       async (route) =>
         (window as {
           gridShell: {
@@ -547,7 +573,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     expect(popPage.url()).toBe(`${BUNDLED_ORIGIN}${popRoute}`);
 
     // Repeat popout call deduplicates to the exact same windowId.
-    const pop2 = await returnedA.evaluate(
+    const pop2 = await readyA.evaluate(
       async (route) =>
         (window as {
           gridShell: {

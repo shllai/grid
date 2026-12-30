@@ -176,46 +176,50 @@ The desktop shell MUST provide an electron-free SSH tunnel manager (`app/desktop
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Packaged `Grid.app` defaults to bundled UI (`grid-app://ui/`) when `dist/ui/index.html` is staged, boots cleanly offline with no local daemon, honors `--no-bundled-ui` / `GRID_DESKTOP_BUNDLED_UI=0` / `prefs.ui.bundledUi: false`, and falls back gracefully when unstaged
-- [ ] A-002 R2: Code-server (`/code/`), guest tiles, GUI (`/ws/gui/*`), previews (`/present/*`, `/proxy/*`, `/files/*`), evaluation links (`/api/plans/{id}/artifacts/*`), and Linear OAuth `postMessage` all route to the bound host origin in bundled mode
-- [ ] A-003 R3: Standalone desktop SSH tunnel manager (`ssh-tunnel.ts`) adds, connects, reconnects, edits, and tears down OpenSSH local port forwards without invoking `grid` or `gridd`, routes tunneled guest tiles in remote `proxy` mode, keeps tunnel config out of `hosts.yaml`, and leaves remote VM `gmuxd` sessions running after app exit
-- [ ] A-004 R4: Host selection (`windows.json`), app prefs (`prefs.json`), `grid://` and canonical deep links (`deep-link.ts`), per-view navigation history, pure-Grid `/workspace/<ws>[/<tab>]?pop=...` popouts (with guest adoption), and host-scoped `localStorage` (`instance-accent`, compose drafts/history, palette MRU) are preserved without cross-host leakage
-- [ ] A-005 R5: Local server controls detect and control OS-supervised `gridd` (`grid daemon supervise`) with legacy `grid daemon` fallback while the local HTTP API is down, and degrade optionally/gracefully on a clean Mac with no local `grid` or `gridd`
-- [ ] A-006 R6: `HostConnection` and `BundledHostStatus` handle `offline`, `disconnected`, `auth_required` (`401` login/token recovery), `cert_error`, and `version_incompatible`, keeping remaining hosts/windows connected and restoring the selected workspace on reconnect
-- [ ] A-007 R7: Cross-process `.wlock` directory locking coordinates Go `internal/hosts` and Desktop `hosts-yaml.ts` for concurrent two-way add/edit/rename/remove with no local daemon, preserving `default_host`, existing entries, canonical URLs, and desktop-only metadata while browsing hosts never retargets CLI commands
-- [ ] A-008 R8: Standalone desktop update checks query GitHub Releases directly without `grid` CLI, open validated platform asset downloads when CLI is absent, standalone install/update + SSH prerequisites are documented in `docs/site/install.md`, and the app operates against a compatible older server while another window stays connected
+- [x] A-001 R1: Packaged `Grid.app` defaults to bundled UI (`grid-app://ui/`) when `dist/ui/index.html` is staged, boots cleanly offline with no local daemon, honors `--no-bundled-ui` / `GRID_DESKTOP_BUNDLED_UI=0` / `prefs.ui.bundledUi: false`, and falls back gracefully when unstaged
+- [x] A-002 R2: Code-server (`/code/`), guest tiles, GUI (`/ws/gui/*`), previews (`/present/*`, `/proxy/*`, `/files/*`), evaluation links (`/api/plans/{id}/artifacts/*`), and Linear OAuth `postMessage` all route to the bound host origin in bundled mode
+- [x] A-003 R3: Standalone desktop SSH tunnel manager (`ssh-tunnel.ts`) adds, connects, reconnects, edits, and tears down OpenSSH local port forwards without invoking `grid` or `gridd`, routes tunneled guest tiles in remote `proxy` mode, keeps tunnel config out of `hosts.yaml`, and leaves remote VM `gmuxd` sessions running after app exit
+- [x] A-004 R4: Host selection (`windows.json`), app prefs (`prefs.json`), `grid://` and canonical deep links (`deep-link.ts`), per-view navigation history, pure-Grid `/workspace/<ws>[/<tab>]?pop=...` popouts (with guest adoption), and host-scoped `localStorage` (`instance-accent`, compose drafts/history, palette MRU) are preserved without cross-host leakage
+- [x] A-005 R5: Local server controls detect and control OS-supervised `gridd` (`grid daemon supervise`) with legacy `grid daemon` fallback while the local HTTP API is down, and degrade optionally/gracefully on a clean Mac with no local `grid` or `gridd`
+- [x] A-006 R6: `HostConnection` and `BundledHostStatus` handle `offline`, `disconnected`, `auth_required` (`401` login/token recovery), `cert_error`, and `version_incompatible`, keeping remaining hosts/windows connected and restoring the selected workspace on reconnect
+- [x] A-007 R7: Cross-process `.wlock` directory locking coordinates Go `internal/hosts` and Desktop `hosts-yaml.ts` for concurrent two-way add/edit/rename/remove with no local daemon, preserving `default_host`, existing entries, canonical URLs, and desktop-only metadata while browsing hosts never retargets CLI commands
+- [x] A-008 R8: Standalone desktop update checks query GitHub Releases directly without `grid` CLI, open validated platform asset downloads when CLI is absent, standalone install/update + SSH prerequisites are documented in `docs/site/install.md`, and the app operates against a compatible older server while another window stays connected
 
 ### Behavioral Correctness
 
-- [ ] A-009 R2: Bound host views enforce main-process `webRequest.onBeforeRequest` origin confinement for subframes and subresources; offline views retain `frame-src 'none'`
-- [ ] A-010 R4: Pure-Grid popout route validation rejects protocol-relative `//`, backslashes, `..`, control characters, cross-origin URLs, and missing `?pop=` parameters
+- [x] A-009 R2: Bound host views enforce main-process `webRequest.onBeforeRequest` origin confinement for subframes and subresources; offline views retain `frame-src 'none'`
+- [x] A-010 R4: Pure-Grid popout route validation rejects protocol-relative `//`, backslashes, `..`, control characters, cross-origin URLs, and missing `?pop=` parameters
 
 ### Scenario Coverage
 
-- [ ] A-011 R1, R3, R5: Automated Electron E2E exercises cold start without local daemon/CLI, direct VM access, SSH tunnel access, and continued VM `gmuxd` activity after `Grid.app` exit
-- [ ] A-012 R2, R4, R6: Automated Electron E2E exercises code-server, guest tile isolation, GUI, previews/evaluation links, deep links, popouts, `401` login recovery, disconnected/removed host recovery, and workspace restoration on reconnect while other hosts/windows stay connected
-- [ ] A-013 R7, R8: Automated tests verify two-way concurrent `hosts.yaml` mutations with Go `grid hosts` CLI (no local daemon), CLI `default_host` isolation, standalone CLI-free update check, and compatibility against an older server
+- [x] A-011 R1, R3, R5: Automated Electron E2E exercises cold start without local daemon/CLI, direct VM access, SSH tunnel access, and continued VM `gmuxd` activity after `Grid.app` exit
+- [x] A-012 R2, R4, R6: Automated Electron E2E exercises code-server, guest tile isolation, GUI, previews/evaluation links, deep links, popouts, `401` login recovery, disconnected/removed host recovery, and workspace restoration on reconnect while other hosts/windows stay connected
+- [x] A-013 R7, R8: Automated tests verify two-way concurrent `hosts.yaml` mutations with Go `grid hosts` CLI (no local daemon), CLI `default_host` isolation, standalone CLI-free update check, and compatibility against an older server
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R3: SSH tunnel validation rejects unsafe targets/ports and surfaces actionable prerequisite diagnostics for missing `ssh`, untrusted host keys, failed key auth, and refused remote ports without bypassing `known_hosts`
-- [ ] A-015 R7: Stale `.wlock` directories left by a crashed writer recover cleanly without corrupting `hosts.yaml` or losing entries
+- [x] A-014 R3: SSH tunnel validation rejects unsafe targets/ports and surfaces actionable prerequisite diagnostics for missing `ssh`, untrusted host keys, failed key auth, and refused remote ports without bypassing `known_hosts`
+- [x] A-015 R7: Stale `.wlock` directories left by a crashed writer recover cleanly without corrupting `hosts.yaml` or losing entries
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New modules (`ssh-tunnel.ts`, `deep-link.ts`) stay electron-free with colocated `node --test` suites matching `app/desktop/src/` conventions; Go changes pass `just lint` and `go test -race`
-- [ ] A-017 No unnecessary duplication: Shared URL resolution (`resolveHostHttpUrl`/`resolveHostWsUrl`/`hostStorageKey`) and existing `hosts-yaml.ts`/`hosts.ts` helpers are reused without parallel copies
-- [ ] A-018 Test intent comments and isolated fixtures: Every added/modified Playwright `test()` in `app/desktop/tests/e2e/` carries JSDoc `Proves:` and `Steps:` blocks, and all tests/demos run exclusively on throwaway isolated fixtures with zero impact on live workspaces
+- [x] A-016 Pattern consistency: New modules (`ssh-tunnel.ts`, `deep-link.ts`) stay electron-free with colocated `node --test` suites matching `app/desktop/src/` conventions; Go changes pass `just lint` and `go test -race`
+- [x] A-017 No unnecessary duplication: Shared URL resolution (`resolveHostHttpUrl`/`resolveHostWsUrl`/`hostStorageKey`) and existing `hosts-yaml.ts`/`hosts.ts` helpers are reused without parallel copies
+- [x] A-018 Test intent comments and isolated fixtures: Every added/modified Playwright `test()` in `app/desktop/tests/e2e/` carries JSDoc `Proves:` and `Steps:` blocks, and all tests/demos run exclusively on throwaway isolated fixtures with zero impact on live workspaces
 
 ### Security
 
-- [ ] A-019 R3, R6, R7: Zero shell-string subprocess invocations (explicit argv slices only — Constitution I); zero credentials/tokens persisted to `hosts.yaml`, `hosts.json`, or `localStorage`; in-memory auth tokens never leak to other host origins or preload-free web-tile guest partitions
+- [x] A-019 R3, R6, R7: Zero shell-string subprocess invocations (explicit argv slices only — Constitution I); zero credentials/tokens persisted to `hosts.yaml`, `hosts.json`, or `localStorage`; in-memory auth tokens never leak to other host origins or preload-free web-tile guest partitions
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/desktop/src/bundled-ui.ts:89` (`resolveBundledUiEnabled`) — replaced in `app/desktop/src/main.ts` by `resolveEffectiveBundledUi` and now referenced only by `app/desktop/src/bundled-ui.test.ts`
 
 ## Assumptions
 

@@ -1333,6 +1333,7 @@ let localDaemonOriginQuery: Promise<string | null> | null = null;
 
 async function localDaemonOrigin(): Promise<string | null> {
   if (process.platform === "win32") return null;
+  if (!hasLocalCli()) return null;
   if (localDaemonOriginCache && Date.now() < localDaemonOriginCache.expiresAt) {
     return localDaemonOriginCache.value;
   }
@@ -1430,6 +1431,7 @@ function stopLoadGraceRetry(windowId: number, hostId: string): void {
  *  tmux session running (distinguishes a booting daemon from a stopped one). */
 async function isLocalDaemonSessionRunning(): Promise<boolean> {
   if (process.platform === "win32") return false;
+  if (!hasLocalCli()) return false;
   const run = await runRk(["daemon", "status", "--json"], GRID_QUERY_TIMEOUT_MS);
   return run.ok && parseDaemonStatusRunning(run.stdout) === true;
 }
@@ -2454,15 +2456,38 @@ function openHostPath(
  * Route a canonical tab URL click/navigation from a non-guest host view
  * internally when its origin matches a registered host.
  */
-function tryRouteCanonicalTabDeeplink(contents: WebContents, url: string): boolean {
+function tryRouteCanonicalTabDeeplink(
+  contents: WebContents,
+  url: string,
+  source: "window-open" | "navigate" = "navigate",
+): boolean {
   if (isGuestContents(webViews, contents.id)) return false;
   const hostView = findViewByWebContentsId(views, contents.id);
   if (!hostView) return false;
   reconcileHostsYaml();
-  const match = resolveHostTabDeeplink(url, loadHosts(userDataDir()));
-  if (!match) return false;
+  const list = loadHosts(userDataDir());
   const sourceWin = windows.get(hostView.windowId) ?? null;
-  return openHostPath(sourceWin, match.hostId, match.path).ok;
+
+  const tabMatch = resolveHostTabDeeplink(url, list);
+  if (tabMatch) {
+    return openHostPath(sourceWin, tabMatch.hostId, tabMatch.path).ok;
+  }
+
+  const deepMatch = resolveDeepLink(url, list);
+  if (!deepMatch) return false;
+  // In legacy viewer mode, same-host http(s) navigation is already allowed by
+  // isAllowedNavigation(url) and used by direct page.goto/reload flows; route
+  // bundled-mode canonical links, grid:// links, cross-host jumps, and
+  // window.open() intents via openHostPath.
+  if (
+    source === "window-open" ||
+    bundledUiEnabled ||
+    /^grid:/i.test(url.trim()) ||
+    deepMatch.hostId !== hostView.hostId
+  ) {
+    return openHostPath(sourceWin, deepMatch.hostId, deepMatch.route).ok;
+  }
+  return false;
 }
 
 /**
@@ -2996,7 +3021,8 @@ async function probeDaemonStatus(): Promise<DaemonStatusResult> {
 }
 
 async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
-  if (process.platform === "win32") return { ok: true, status: { installed: false } };
+  if (process.platform === "win32") return { ok: true, status: { installed: false, mode: "none" } };
+  if (!hasLocalCli()) return { ok: true, status: { installed: false, mode: "none" } };
   const versionRun = await runRk(["--version"], GRID_QUERY_TIMEOUT_MS);
   if (!versionRun.ok) {
     if (versionRun.notInstalled) return { ok: true, status: { installed: false, mode: "none" } };
@@ -4845,7 +4871,7 @@ function registerIpcHandlers(): void {
     }
     const obj = payload as Record<string, unknown>;
     if (typeof obj.id !== "string") return { ok: false, error: "Invalid request" };
-    const updated = setHostSshTunnel(userDataDir(), obj.id, obj.sshTunnel);
+    const updated = setHostSshTunnel(userDataDir(), obj.id, obj.sshTunnel, resolveHostsYamlPath());
     if (!updated.ok) return updated;
 
     hostProxyStates.delete(obj.id);
@@ -5525,7 +5551,7 @@ app.on("web-contents-created", (_event, contents) => {
   // node:test). There is no in-window branch: a new-window intent never
   // navigates the shell window.
   contents.setWindowOpenHandler(({ url }) => {
-    if (tryRouteCanonicalTabDeeplink(contents, url)) return { action: "deny" };
+    if (tryRouteCanonicalTabDeeplink(contents, url, "window-open")) return { action: "deny" };
     if (windowOpenAction(url) === "open-external") void shell.openExternal(url);
     return { action: "deny" };
   });
@@ -5555,7 +5581,7 @@ app.on("web-contents-created", (_event, contents) => {
     }
     // Same-URL reload (Refresh button, ⌘R, post-restart location.reload()) must
     // reload the document rather than being intercepted into a no-op tab jump.
-    if (!isSameUrlNavigation(contents.getURL(), url) && tryRouteCanonicalTabDeeplink(contents, url)) {
+    if (!isSameUrlNavigation(contents.getURL(), url) && tryRouteCanonicalTabDeeplink(contents, url, "navigate")) {
       prevent();
       return;
     }

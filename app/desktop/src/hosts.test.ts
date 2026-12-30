@@ -1260,4 +1260,19 @@ test("SSH-tunneled hosts stay desktop-only in hosts.json, never enter hosts.yaml
   assert.equal(updated.host.sshTunnel?.target, "ubuntu@vm2.example");
   assert.equal(updated.host.lastPath, undefined);
   assert.equal(hostInfos(updated.list).find((i) => i.id === added.host.id)?.sshTunnel?.remotePort, 6134);
+
+  // Editing an SSH tunnel rejects collisions with another SSH-tunneled host.
+  const otherSsh = addSshHost(dir, "other-vm", { target: "ubuntu@vm3.example", remotePort: 6133 });
+  assert.equal(otherSsh.ok, true);
+  if (!otherSsh.ok) return;
+  const collide = setHostSshTunnel(dir, otherSsh.host.id, { target: "ubuntu@vm2.example", remotePort: 6134 });
+  assert.equal(collide.ok, false);
+
+  // Converting a direct-remote host to SSH tunnel removes its stale entry from hosts.yaml.
+  const direct = synced.list.hosts.find((h) => h.name === "direct");
+  assert.ok(direct);
+  const converted = setHostSshTunnel(dir, direct.id, { target: "ubuntu@converted.example", remotePort: 6135 }, yamlPath);
+  assert.equal(converted.ok, true);
+  const yAfterConvert = loadHostsYaml(yamlPath);
+  assert.equal(yAfterConvert.ok && yAfterConvert.file.hosts.length, 0);
 });

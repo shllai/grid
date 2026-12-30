@@ -437,6 +437,7 @@ export async function startSelfSignedHttpsServer(): Promise<{
   return {
     origin: `https://127.0.0.1:${addr.port}`,
     close: async () => {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       rmSync(dir, { recursive: true, force: true });
     },
@@ -573,6 +574,7 @@ export async function startVersionFaultServer(): Promise<{
     },
     getWsAttemptCount: () => wsAttempts,
     close: async () => {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
@@ -607,6 +609,7 @@ export async function startGuestIsolationStub(label: string): Promise<{
   return {
     url: `http://127.0.0.1:${addr.port}/`,
     close: async () => {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
@@ -788,6 +791,7 @@ export async function startCodeServerStubOnPort(port: number): Promise<{ close: 
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   return {
     close: async () => {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
@@ -832,6 +836,7 @@ export async function startUpdateReleaseStub(version: string): Promise<{
     url: `http://127.0.0.1:${addr.port}/releases/latest`,
     getRequestCount: () => reqCount,
     close: async () => {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
@@ -912,6 +917,7 @@ export async function startLegacyCompatibleServer(): Promise<{
   return {
     origin: `http://127.0.0.1:${addr.port}`,
     close: async () => {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };

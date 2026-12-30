@@ -48,7 +48,7 @@ export type DaemonStatus =
       mode?: "supervised" | "legacy";
       classification?: string;
       summary?: string;
-      recoveryHint?: number extends never ? never : string;
+      recoveryHint?: string;
       enginesRunning?: number;
     };
 

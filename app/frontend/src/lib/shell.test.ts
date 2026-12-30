@@ -69,7 +69,6 @@ import {
   setShellPref,
   setShellViewerPref,
   seedShellViewerPrefs,
-  setShellHostAuthToken,
   shellInfo,
   shellWebMode,
   startShellLocalDaemon,
@@ -1453,14 +1452,12 @@ describe("canonicalUrl and hosts bridges", () => {
   });
 });
 
-describe("SSH tunnel, auth token, and localDaemon bridges", () => {
+describe("SSH tunnel and localDaemon bridges", () => {
   it("degrades gracefully outside capable shells and forwards typed calls when present", async () => {
     expect(canSshTunnelShellHosts()).toBe(false);
     expect(canControlShellLocalDaemon()).toBe(false);
     expect(await getShellLocalDaemonStatus()).toBeNull();
-    expect(await setShellHostAuthToken("h1", "tok")).toBe(false);
 
-    const setAuthToken = vi.fn().mockResolvedValue({ ok: true });
     const testSsh = vi.fn().mockResolvedValue({ ok: true, instanceName: "vm1" });
     const addSsh = vi.fn().mockResolvedValue({
       ok: true,
@@ -1479,15 +1476,12 @@ describe("SSH tunnel, auth token, and localDaemon bridges", () => {
     window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
-      host: { setAuthToken },
       hosts: { testSsh, addSsh, updateSsh, reconnectTunnel },
       localDaemon: { status: ldStatus, start: ldStart, restart: ldRestart, stop: ldStop },
     };
 
     expect(canSshTunnelShellHosts()).toBe(true);
     expect(canControlShellLocalDaemon()).toBe(true);
-    expect(await setShellHostAuthToken("h1", "secret")).toBe(true);
-    expect(setAuthToken).toHaveBeenCalledWith("h1", "secret");
     expect(await testShellSshTunnel({ target: "ubuntu@vm1", remotePort: 6133 })).toEqual({
       ok: true,
       instanceName: "vm1",

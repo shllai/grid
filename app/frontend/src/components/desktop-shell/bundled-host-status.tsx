@@ -27,6 +27,7 @@ import {
   setShellHostEntryUrl,
   setShellHostUrl,
   startShellLocalDaemon,
+  stopShellLocalDaemon,
   switchShellHostEntry,
   testShellSshTunnel,
   updateShellSshHost,
@@ -369,13 +370,17 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   }, [sshPort, sshRemotePort, sshTarget, testingSsh]);
 
   const handleLocalAction = useCallback(
-    async (action: "start" | "restart") => {
+    async (action: "start" | "restart" | "stop") => {
       if (localBusy) return;
       setLocalBusy(true);
       setLocalError(null);
       try {
         const res =
-          action === "start" ? await startShellLocalDaemon() : await restartShellLocalDaemon();
+          action === "start"
+            ? await startShellLocalDaemon()
+            : action === "stop"
+              ? await stopShellLocalDaemon()
+              : await restartShellLocalDaemon();
         if (!res.ok) {
           setLocalError(res.error);
         }
@@ -678,6 +683,16 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                   variant="chip"
                 >
                   {localBusy ? "Restarting…" : "Restart Local Server"}
+                </Control>
+              )}
+              {localDaemon.state === "running" && (
+                <Control
+                  data-testid="bundled-local-stop"
+                  disabled={localBusy}
+                  onClick={() => void handleLocalAction("stop")}
+                  variant="chip"
+                >
+                  {localBusy ? "Stopping…" : "Stop Local Server"}
                 </Control>
               )}
             </div>

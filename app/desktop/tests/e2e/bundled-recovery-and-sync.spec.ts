@@ -331,7 +331,6 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     const localDaemon = new IsolatedGridDaemon(griddBin, localPort, "sup-local");
     activeDaemons.push(localDaemon);
 
-    await createGridWorkspaceViaApi;
     // Start briefly to seed a workspace, then stop so local API is down before launch.
     await localDaemon.start();
     await createGridWorkspaceViaApi(localDaemon.origin, "local-ws", "Local WS", localDaemon.homeDir);
