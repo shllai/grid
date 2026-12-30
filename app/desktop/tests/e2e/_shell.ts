@@ -159,7 +159,22 @@ export function launchShell(
 ): Promise<ElectronApplication> {
   const preloads = (opts.preloads ?? []).flatMap((file) => ["-r", file]);
   const userData = `--user-data-dir=${configHome}`;
-  const env = { ...process.env, GRID_CONFIG_DIR: configHome, ...opts.env, XDG_CONFIG_HOME: configHome };
+  const wantsBundledExplicitly =
+    (opts.args ?? []).includes("--bundled-ui") ||
+    (opts.env !== undefined && "GRID_DESKTOP_BUNDLED_UI" in opts.env);
+  const defaultViewerEnv: Record<string, string> = wantsBundledExplicitly
+    ? {}
+    : { GRID_DESKTOP_BUNDLED_UI: "0" };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...defaultViewerEnv,
+    GRID_CONFIG_DIR: configHome,
+    ...opts.env,
+    XDG_CONFIG_HOME: configHome,
+  };
+  if (opts.env && opts.env.GRID_DESKTOP_BUNDLED_UI === "") {
+    delete env.GRID_DESKTOP_BUNDLED_UI;
+  }
   if (!opts.appDir) {
     return _electron.launch({
       args: [...preloads, ".", "--no-sandbox", userData, ...(opts.args ?? [])],

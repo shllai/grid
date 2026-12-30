@@ -24,8 +24,9 @@ const (
 	// root verbatim (mirrors internal/settings.ConfigDirEnv).
 	ConfigDirEnv = "GRID_CONFIG_DIR"
 
-	lockWait = 5 * time.Second
-	lockPoll = 25 * time.Millisecond
+	lockWait  = 5 * time.Second
+	lockPoll  = 25 * time.Millisecond
+	lockStale = 30 * time.Second
 )
 
 var (
@@ -233,6 +234,12 @@ func Update(path string, fn func(*File) (bool, error)) (File, error) {
 		return File{}, err
 	}
 	defer unlock()
+
+	unlockDir, err := fsatomic.AcquireDirLock(path+".wlock", lockWait, lockPoll, lockStale)
+	if err != nil {
+		return File{}, err
+	}
+	defer unlockDir()
 
 	f, err := Load(path)
 	if err != nil {

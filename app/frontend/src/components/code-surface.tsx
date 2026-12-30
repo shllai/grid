@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CodeBridgeResult, CodeServerRestartResult } from "@/api/client";
+import { resolveHostHttpUrl } from "@/lib/host-connection";
 import {
   CODE_BOOT_RESCUE_RECHECK_MS,
   CODE_BOOT_RESCUE_WAIT_MS,
@@ -554,10 +555,12 @@ export function CodeSurface({
     );
   }
 
+  const resolvedSrc = src !== null ? resolveHostHttpUrl(src) : null;
+
   return (
     <iframe
       ref={iframeRef}
-      src={src}
+      src={resolvedSrc ?? undefined}
       className="flex-1 w-full border-0"
       title="Code editor"
       // Same sandbox as IframeWindow, plus allow-downloads (without it VS Code

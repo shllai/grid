@@ -25,11 +25,11 @@ function tmpDataDir(): string {
   return mkdtempSync(join(tmpdir(), "rk-desktop-prefs-"));
 }
 
-test("loadPrefs defaults to glow, slide, glint on, bundledUi off, and Actual Size for a missing file", () => {
+test("loadPrefs defaults to glow, slide, glint on, bundledUi on, and Actual Size for a missing file", () => {
   assert.deepEqual(loadPrefs(tmpDataDir()), {
     strip: { effect: "glow", motion: "slide", glint: true },
     view: { zoomLevel: 0 },
-    ui: { bundledUi: false },
+    ui: { bundledUi: true },
     viewer: {},
   });
 });
@@ -50,7 +50,7 @@ test("loadPrefs falls back per key: an unknown value keeps the other key", () =>
   assert.deepEqual(loadPrefs(dir), {
     strip: { effect: "glow", motion: "cut", glint: true },
     view: { zoomLevel: 0 },
-    ui: { bundledUi: false },
+    ui: { bundledUi: true },
     viewer: {},
   });
 });
@@ -80,7 +80,7 @@ test("loadPrefs tolerates a wrong-shape strip value", () => {
 
 test("savePrefs round-trips and leaves no tmp file behind", () => {
   const dir = tmpDataDir();
-  const prefs = { strip: { effect: "hex", motion: "sweep", glint: true }, view: { zoomLevel: 1.25 }, ui: { bundledUi: false }, viewer: {} } as const;
+  const prefs = { strip: { effect: "hex", motion: "sweep", glint: true }, view: { zoomLevel: 1.25 }, ui: { bundledUi: true }, viewer: {} } as const;
   savePrefs(dir, prefs);
   assert.deepEqual(loadPrefs(dir), prefs);
   assert.deepEqual(readdirSync(dir), ["prefs.json"]);
@@ -150,7 +150,7 @@ test("loadPrefs validates stored zoom independently of strip settings", () => {
     ["null", 0],
   ] as const) {
     writeFileSync(path, `{"strip":${JSON.stringify(strip)},"view":{"zoomLevel":${rawLevel}}}`);
-    assert.deepEqual(loadPrefs(dir), { strip, view: { zoomLevel }, ui: { bundledUi: false }, viewer: {} });
+    assert.deepEqual(loadPrefs(dir), { strip, view: { zoomLevel }, ui: { bundledUi: true }, viewer: {} });
   }
 });
 
@@ -160,14 +160,14 @@ test("strip and zoom updates preserve each other", () => {
   assert.deepEqual(setZoomLevelPref(dir, 100), {
     strip: { effect: "edge", motion: "slide", glint: true },
     view: { zoomLevel: ZOOM_LEVEL_MAX },
-    ui: { bundledUi: false },
+    ui: { bundledUi: true },
     viewer: {},
   });
   assert.equal(setPref(dir, "strip.motion", "cut")?.view.zoomLevel, ZOOM_LEVEL_MAX);
   assert.deepEqual(setZoomLevelPref(dir, NaN), {
     strip: { effect: "edge", motion: "cut", glint: true },
     view: { zoomLevel: 0 },
-    ui: { bundledUi: false },
+    ui: { bundledUi: true },
     viewer: {},
   });
   assert.equal(loadPrefs(dir).view.zoomLevel, 0);
@@ -184,7 +184,7 @@ test("viewer keys round-trip with clamping and retain the other preference block
   assert.deepEqual(prefs, {
     strip: { effect: "glow", motion: "cut", glint: true },
     view: { zoomLevel: 2 },
-    ui: { bundledUi: false },
+    ui: { bundledUi: true },
     viewer: { terminalFontSize: 24, sidebarOpen: false, sidebarWidth: 160 },
   });
   assert.equal(setPref(dir, "viewer.sidebarWidth", 500)?.viewer.sidebarWidth, 400);
@@ -197,7 +197,7 @@ test("viewer keys round-trip with clamping and retain the other preference block
 test("invalid viewer values leave adjacent keys and the other blocks intact", () => {
   const dir = tmpDataDir();
   writeFileSync(join(dir, "prefs.json"), '{"strip":{"motion":"cut"},"view":{"zoomLevel":1},"viewer":{"terminalFontSize":1e309,"sidebarOpen":"false","sidebarWidth":260}}');
-  const expected = { strip: { effect: "glow", motion: "cut", glint: false }, view: { zoomLevel: 1 }, ui: { bundledUi: false }, viewer: { sidebarWidth: 260 } };
+  const expected = { strip: { effect: "glow", motion: "cut", glint: false }, view: { zoomLevel: 1 }, ui: { bundledUi: true }, viewer: { sidebarWidth: 260 } };
   assert.deepEqual(loadPrefs(dir), expected);
   assert.equal(setPref(dir, "viewer.terminalFontSize", Infinity), null);
   assert.equal(setPref(dir, "viewer.sidebarWidth", "240"), null);
@@ -418,25 +418,25 @@ test("appearance and easter-egg viewer keys round-trip, validate, seed, and use 
   );
 });
 
-test("ui.bundledUi defaults false, preserves legacy prefs.json files, and validates booleans", () => {
+test("ui.bundledUi defaults true, preserves legacy prefs.json files, and validates booleans", () => {
   const dir = tmpDataDir();
   writeFileSync(
     join(dir, "prefs.json"),
     JSON.stringify({ version: 1, strip: { effect: "glow", motion: "slide", glint: true }, view: { zoomLevel: 0 }, viewer: {} }),
     "utf8",
   );
-  assert.equal(loadPrefs(dir).ui.bundledUi, false);
-
-  assert.equal(setPref(dir, "ui.bundledUi", "true"), null);
-  assert.equal(setPref(dir, "ui.bundledUi", 1), null);
-  assert.equal(loadPrefs(dir).ui.bundledUi, false);
-
-  assert.equal(setPref(dir, "ui.bundledUi", true)?.ui.bundledUi, true);
   assert.equal(loadPrefs(dir).ui.bundledUi, true);
+
+  assert.equal(setPref(dir, "ui.bundledUi", "false"), null);
+  assert.equal(setPref(dir, "ui.bundledUi", 0), null);
+  assert.equal(loadPrefs(dir).ui.bundledUi, true);
+
   assert.equal(setPref(dir, "ui.bundledUi", false)?.ui.bundledUi, false);
   assert.equal(loadPrefs(dir).ui.bundledUi, false);
+  assert.equal(setPref(dir, "ui.bundledUi", true)?.ui.bundledUi, true);
+  assert.equal(loadPrefs(dir).ui.bundledUi, true);
 
   writeFileSync(join(dir, "prefs.json"), JSON.stringify({ version: 1, ui: { bundledUi: "yes" } }), "utf8");
-  assert.equal(loadPrefs(dir).ui.bundledUi, false);
+  assert.equal(loadPrefs(dir).ui.bundledUi, true);
   assert.deepEqual(prefChangeChannels(["ui.bundledUi"]), new Set(["prefs:viewer-changed"]));
 });

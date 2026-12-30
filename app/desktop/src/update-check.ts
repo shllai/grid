@@ -90,17 +90,26 @@ export function isUpdateCheckDue(lastCheckedAt: number | null, now: number): boo
  * to date.
  */
 export interface UpdateMenuInfo {
-  /** Latest release version from `rk desktop status` (no leading "v"). */
+  /** Latest release version from `rk desktop status` or GitHub Releases (no leading "v"). */
   latestVersion: string;
-  /** An `rk desktop update` spawn is in flight — retitle + disable the item. */
+  /** An update action is in flight — retitle + disable the item. */
   updating: boolean;
+  /** CLI-managed update vs standalone direct release download (clean Mac without CLI). */
+  mode?: "cli" | "standalone";
+  /** Validated HTTPS release/asset URL for standalone downloads. */
+  downloadUrl?: string;
 }
 
 /** Post-click label while the detached CLI drives quit → swap → relaunch. */
 const UPDATING_LABEL = "Updating…";
+const OPENING_DOWNLOAD_LABEL = "Opening Download…";
 
 function restartToUpdateLabel(latestVersion: string): string {
   return `Restart to Update (v${latestVersion} available)…`;
+}
+
+function downloadUpdateLabel(latestVersion: string): string {
+  return `Download Update (v${latestVersion} available)…`;
 }
 
 /**
@@ -113,15 +122,178 @@ export type UpdateMenuItemModel =
   | { kind: "separator" };
 
 /**
- * The Restart-to-Update group: an accelerator-less item followed by a
- * separator, or nothing when no update is cached. Rendered directly above
- * Quit on macOS (App menu) and Linux (File menu); on win32 the cache is
- * always null (`rk desktop` does not exist there), so no item ever renders.
+ * The Restart-to-Update / Download Update group: an accelerator-less item
+ * followed by a separator, or nothing when no update is cached.
  */
 export function updateMenuItems(update: UpdateMenuInfo | null): UpdateMenuItemModel[] {
   if (update === null) return [];
+  if (update.mode === "standalone") {
+    const item: UpdateMenuItemModel = update.updating
+      ? { kind: "item", label: OPENING_DOWNLOAD_LABEL, enabled: false }
+      : { kind: "item", label: downloadUpdateLabel(update.latestVersion), enabled: true };
+    return [item, { kind: "separator" }];
+  }
   const item: UpdateMenuItemModel = update.updating
     ? { kind: "item", label: UPDATING_LABEL, enabled: false }
     : { kind: "item", label: restartToUpdateLabel(update.latestVersion), enabled: true };
   return [item, { kind: "separator" }];
+}
+
+export const LATEST_DESKTOP_RELEASE_API_URL =
+  "https://api.github.com/repos/shllai/grid/releases/latest";
+export const LATEST_DESKTOP_RELEASE_PAGE_URL =
+  "https://github.com/shllai/grid/releases/latest";
+
+export interface GithubReleaseAsset {
+  name: string;
+  browser_download_url: string;
+}
+
+export interface StandaloneReleaseCheckResult {
+  latestVersion: string;
+  updateAvailable: boolean;
+  downloadUrl: string;
+  releaseNotesUrl: string;
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+export function parseSemver(raw: string): ParsedSemver | null {
+  const trimmed = raw.trim().replace(/^v/i, "");
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(trimmed);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+export function compareSemver(aRaw: string, bRaw: string): number | null {
+  const a = parseSemver(aRaw);
+  const b = parseSemver(bRaw);
+  if (!a || !b) return null;
+  if (a.major !== b.major) return a.major > b.major ? 1 : -1;
+  if (a.minor !== b.minor) return a.minor > b.minor ? 1 : -1;
+  if (a.patch !== b.patch) return a.patch > b.patch ? 1 : -1;
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+  if (a.prerelease.length === 0) return 1;
+  if (b.prerelease.length === 0) return -1;
+  const len = Math.max(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const ai = a.prerelease[i];
+    const bi = b.prerelease[i];
+    if (ai === undefined) return -1;
+    if (bi === undefined) return 1;
+    if (ai === bi) continue;
+    const aNum = /^\d+$/.test(ai);
+    const bNum = /^\d+$/.test(bi);
+    if (aNum && bNum) return Number(ai) > Number(bi) ? 1 : -1;
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return ai > bi ? 1 : -1;
+  }
+  return 0;
+}
+
+export function isNewerSemver(candidate: string, current: string): boolean {
+  const cmp = compareSemver(candidate, current);
+  return cmp !== null && cmp > 0;
+}
+
+export function isValidGithubReleaseDownloadUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (trimmed === "" || /[\s\x00-\x1f\x7f]/.test(trimmed)) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "https:") return false;
+    if (u.username !== "" || u.password !== "") return false;
+    const host = u.hostname.toLowerCase();
+    if (host === "github.com") {
+      return u.pathname.startsWith("/shllai/grid/releases/");
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Select the matching desktop release asset (`grid-desktop-<version>-<arch>.{dmg,AppImage,exe}`)
+ * for the given Node platform and architecture.
+ */
+export function selectDesktopReleaseAsset(
+  assets: readonly GithubReleaseAsset[],
+  platform: string,
+  arch: string,
+): GithubReleaseAsset | null {
+  let ext: string;
+  let archTokens: string[];
+  if (platform === "darwin") {
+    ext = ".dmg";
+    archTokens = arch === "arm64" ? ["arm64"] : ["x64", "amd64"];
+  } else if (platform === "linux") {
+    ext = ".AppImage";
+    archTokens = arch === "arm64" ? ["arm64", "aarch64"] : ["x86_64", "x64", "amd64"];
+  } else if (platform === "win32") {
+    ext = ".exe";
+    archTokens = arch === "arm64" ? ["arm64"] : ["x64", "amd64"];
+  } else {
+    return null;
+  }
+
+  const candidates = assets.filter(
+    (a) =>
+      typeof a?.name === "string" &&
+      a.name.startsWith("grid-desktop-") &&
+      a.name.endsWith(ext) &&
+      isValidGithubReleaseDownloadUrl(a.browser_download_url),
+  );
+  if (candidates.length === 0) return null;
+
+  for (const token of archTokens) {
+    const match = candidates.find((c) => c.name.toLowerCase().includes(`-${token}.`) || c.name.toLowerCase().includes(`-${token}-`));
+    if (match) return match;
+  }
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+/**
+ * Parse a GitHub Releases `/releases/latest` JSON payload and determine whether
+ * a newer standalone desktop release is available for `currentVersion`.
+ */
+export function parseLatestGithubRelease(
+  payload: unknown,
+  currentVersion: string,
+  platform: string,
+  arch: string,
+): StandaloneReleaseCheckResult | null {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
+  const obj = payload as Record<string, unknown>;
+  if (obj.draft === true || obj.prerelease === true) return null;
+  if (typeof obj.tag_name !== "string") return null;
+
+  const parsedTag = parseSemver(obj.tag_name);
+  if (!parsedTag) return null;
+  const latestVersion = obj.tag_name.trim().replace(/^v/i, "");
+
+  const rawAssets = Array.isArray(obj.assets) ? (obj.assets as GithubReleaseAsset[]) : [];
+  const asset = selectDesktopReleaseAsset(rawAssets, platform, arch);
+  const releasePage = isValidGithubReleaseDownloadUrl(obj.html_url)
+    ? obj.html_url
+    : LATEST_DESKTOP_RELEASE_PAGE_URL;
+  const downloadUrl = asset?.browser_download_url ?? releasePage;
+
+  return {
+    latestVersion,
+    updateAvailable: isNewerSemver(latestVersion, currentVersion),
+    downloadUrl,
+    releaseNotesUrl: releasePage,
+  };
 }

@@ -63,7 +63,7 @@ import { isModalOpen } from "@/lib/overlay-presence";
 import { CommandPalette, type PaletteAction } from "@/components/command-palette";
 import { getHosts, DAEMON_SERVER } from "@/api/client";
 import { fetchGridHost, resolveGridTarget } from "@/api/grid-client";
-import { useHostConnection } from "@/lib/host-connection";
+import { resolveHostHttpUrl, useHostConnection } from "@/lib/host-connection";
 import { parseGridCanonicalRef } from "@/lib/grid-chords";
 import {
   resolvePasteJumpAction,
@@ -287,7 +287,7 @@ function AppLayoutContent() {
         return;
       }
 
-      window.open(detail.uri, "_blank", "noopener,noreferrer");
+      window.open(resolveHostHttpUrl(detail.uri), "_blank", "noopener,noreferrer");
     };
 
     window.addEventListener(TERMINAL_LINK_EVENT, handleTerminalLink);

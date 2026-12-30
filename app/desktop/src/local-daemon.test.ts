@@ -9,16 +9,20 @@ import {
   augmentPath,
   daemonActionArgs,
   daemonMenuModel,
+  hasLocalCliBinary,
   isDaemonAlreadyRunning,
   isExecTimeout,
   parseDaemonStatusRunning,
   parseRkVersion,
   parseSessionCount,
+  parseSuperviseDiagnose,
+  parseSuperviseStatus,
   resolveRkBinary,
   rkCandidatePaths,
   rkInvocationErrorMessage,
   rkTimeoutMessage,
   shllBinDir,
+  superviseActionArgs,
 } from "./local-daemon";
 
 const SHLL_BIN = "/Users/me/.local/share/shll/bin";
@@ -91,6 +95,21 @@ test("resolveRkBinary falls back to a bare PATH lookup when no candidate exists"
 
 test("resolveRkBinary with no candidates (win32) is the bare PATH lookup", () => {
   assert.equal(resolveRkBinary([], () => true), "grid");
+});
+
+test("hasLocalCliBinary checks candidates and PATH without spawning", () => {
+  assert.equal(
+    hasLocalCliBinary(["/opt/homebrew/bin/grid"], "/usr/bin:/bin", ["grid"], (p) => p === "/opt/homebrew/bin/grid"),
+    true,
+  );
+  assert.equal(
+    hasLocalCliBinary(["/opt/homebrew/bin/grid"], "/usr/local/custom:/bin", ["grid"], (p) => p === "/usr/local/custom/grid"),
+    true,
+  );
+  assert.equal(
+    hasLocalCliBinary(["/opt/homebrew/bin/grid"], "/usr/bin:/bin", ["grid"], () => false),
+    false,
+  );
 });
 
 // ─── augmentPath ────────────────────────────────────────────────────────────
@@ -283,6 +302,7 @@ test("daemonMenuModel covers stopped, running, and wedged enablement", () => {
   assert.deepEqual(
     daemonMenuModel({ state: "stopped", version: "3.18.17", action: null }),
     {
+      installed: true,
       statusLabel: "○ stopped · v3.18.17",
       start: { label: "Start", enabled: true },
       restart: { label: "Restart", enabled: true },
@@ -293,6 +313,7 @@ test("daemonMenuModel covers stopped, running, and wedged enablement", () => {
   assert.deepEqual(
     daemonMenuModel({ state: "running", version: null, action: null }),
     {
+      installed: true,
       statusLabel: "● running",
       start: { label: "Start", enabled: false },
       restart: { label: "Restart", enabled: true },
@@ -303,6 +324,7 @@ test("daemonMenuModel covers stopped, running, and wedged enablement", () => {
   assert.deepEqual(
     daemonMenuModel({ state: "wedged", version: "3.18.17", action: null }),
     {
+      installed: true,
       statusLabel: "◐ not responding · v3.18.17",
       start: { label: "Start", enabled: false },
       restart: { label: "Restart", enabled: true },
@@ -310,6 +332,82 @@ test("daemonMenuModel covers stopped, running, and wedged enablement", () => {
       stop: { label: "Stop", enabled: true },
     },
   );
+  assert.deepEqual(
+    daemonMenuModel({ installed: false, state: "stopped", version: null, action: null }),
+    {
+      installed: false,
+      statusLabel: "○ not installed (optional)",
+      start: { label: "Start", enabled: false },
+      restart: { label: "Restart", enabled: false },
+      restartFull: { label: "Restart Full", enabled: false },
+      stop: { label: "Stop", enabled: false },
+    },
+  );
+});
+
+test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs handle offline supervised gridd reports", () => {
+  const diagnoseOut = JSON.stringify({
+    ok: true,
+    result: {
+      classification: "server_down_engines_alive",
+      summary: "gridd is down while 2 gmuxd workspace engine(s) remain running.",
+      recovery_hint: "Run `grid daemon supervise start` to reconnect.",
+      server: {
+        running: false,
+        http_healthy: false,
+        host: "127.0.0.1",
+        port: 6133,
+        legacy_tmux_running: false,
+        supervisor: {
+          registered: true,
+          enabled: true,
+          active: "stopped",
+          pid: 0,
+          stale: false,
+        },
+      },
+      engines: [
+        { mux_id: "mux_1", status: "running" },
+        { mux_id: "mux_2", status: "running" },
+        { mux_id: "mux_3", status: "stopped" },
+      ],
+    },
+  });
+
+  const st = parseSuperviseStatus(diagnoseOut);
+  assert.deepEqual(st, {
+    registered: true,
+    enabled: true,
+    active: "stopped",
+    pid: 0,
+    stale: false,
+    classification: "server_down_engines_alive",
+    serverRunning: false,
+    httpHealthy: false,
+    host: "127.0.0.1",
+    port: 6133,
+    legacyTmuxRunning: false,
+  });
+
+  const diag = parseSuperviseDiagnose(diagnoseOut);
+  assert.equal(diag?.classification, "server_down_engines_alive");
+  assert.equal(diag?.enginesTotal, 3);
+  assert.equal(diag?.enginesRunning, 2);
+  assert.equal(diag?.supervisorRegistered, true);
+
+  assert.deepEqual(superviseActionArgs("start"), ["daemon", "supervise", "start", "--json"]);
+  assert.deepEqual(superviseActionArgs("restart-full"), ["daemon", "supervise", "restart", "--json"]);
+  assert.deepEqual(superviseActionArgs("stop"), ["daemon", "supervise", "stop", "--json"]);
+
+  const supervisedMenu = daemonMenuModel({
+    state: "stopped",
+    version: "0.2.0",
+    action: null,
+    mode: "supervised",
+    classification: "server_down_engines_alive",
+  });
+  assert.equal(supervisedMenu.statusLabel, "○ stopped (terminals alive) · supervised · v0.2.0");
+  assert.equal(supervisedMenu.start.enabled, true);
 });
 
 test("daemonMenuModel overlays each in-flight action and disables every item", () => {

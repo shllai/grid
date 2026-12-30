@@ -71,8 +71,18 @@ import {
   seedShellViewerPrefs,
   shellInfo,
   shellWebMode,
+  startShellLocalDaemon,
   switchShellHostEntry,
   switchShellServer,
+  testShellSshTunnel,
+  updateShellSshHost,
+  addShellSshHost,
+  canControlShellLocalDaemon,
+  canSshTunnelShellHosts,
+  getShellLocalDaemonStatus,
+  reconnectShellSshTunnel,
+  restartShellLocalDaemon,
+  stopShellLocalDaemon,
 } from "./shell";
 
 // The desktop shell injects window.gridShell at runtime via its preload
@@ -1439,5 +1449,55 @@ describe("canonicalUrl and hosts bridges", () => {
 
     off();
     expect(dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SSH tunnel and localDaemon bridges", () => {
+  it("degrades gracefully outside capable shells and forwards typed calls when present", async () => {
+    expect(canSshTunnelShellHosts()).toBe(false);
+    expect(canControlShellLocalDaemon()).toBe(false);
+    expect(await getShellLocalDaemonStatus()).toBeNull();
+
+    const testSsh = vi.fn().mockResolvedValue({ ok: true, instanceName: "vm1" });
+    const addSsh = vi.fn().mockResolvedValue({
+      ok: true,
+      host: { id: "h-ssh", name: "vm1", url: "http://127.0.0.1:6133", active: true },
+    });
+    const updateSsh = vi.fn().mockResolvedValue({ ok: true });
+    const reconnectTunnel = vi.fn().mockResolvedValue({ ok: true });
+    const ldStatus = vi.fn().mockResolvedValue({
+      ok: true,
+      status: { installed: true, mode: "supervised", state: "stopped", version: "0.2.0", origin: "http://127.0.0.1:6133" },
+    });
+    const ldStart = vi.fn().mockResolvedValue({ ok: true });
+    const ldRestart = vi.fn().mockResolvedValue({ ok: true });
+    const ldStop = vi.fn().mockResolvedValue({ ok: true });
+
+    window.gridShell = {
+      version: "1.2.3",
+      platform: "darwin",
+      hosts: { testSsh, addSsh, updateSsh, reconnectTunnel },
+      localDaemon: { status: ldStatus, start: ldStart, restart: ldRestart, stop: ldStop },
+    };
+
+    expect(canSshTunnelShellHosts()).toBe(true);
+    expect(canControlShellLocalDaemon()).toBe(true);
+    expect(await testShellSshTunnel({ target: "ubuntu@vm1", remotePort: 6133 })).toEqual({
+      ok: true,
+      instanceName: "vm1",
+    });
+    expect((await addShellSshHost({ name: "vm1", sshTunnel: { target: "ubuntu@vm1" } })).ok).toBe(true);
+    expect((await updateShellSshHost("h-ssh", { target: "ubuntu@vm2" })).ok).toBe(true);
+    expect((await reconnectShellSshTunnel("h-ssh")).ok).toBe(true);
+    expect(await getShellLocalDaemonStatus()).toEqual({
+      installed: true,
+      mode: "supervised",
+      state: "stopped",
+      version: "0.2.0",
+      origin: "http://127.0.0.1:6133",
+    });
+    expect((await startShellLocalDaemon()).ok).toBe(true);
+    expect((await restartShellLocalDaemon()).ok).toBe(true);
+    expect((await stopShellLocalDaemon()).ok).toBe(true);
   });
 });

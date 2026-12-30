@@ -27,9 +27,27 @@ export type HostConnectionStatus =
   | "offline"
   | "connecting"
   | "connected"
+  | "auth_required"
   | "cert_error"
   | "version_incompatible"
   | "disconnected";
+
+export interface ShellHostSshTunnel {
+  target: string;
+  remotePort: number;
+  sshPort?: number;
+  identityFile?: string;
+}
+
+export interface ShellHostTunnelStatus {
+  hostId: string;
+  state: "idle" | "starting" | "connected" | "disconnected" | "error";
+  localOrigin: string | null;
+  localPort: number | null;
+  lastError: string | null;
+  errorCode: string | null;
+  sshPrerequisites: string;
+}
 
 export interface HostApiVersionInfo {
   current?: number;
@@ -66,6 +84,8 @@ export interface HostConnection {
   origin: string;
   wsOrigin: string;
   canonicalUrl?: string | null;
+  sshTunnel?: ShellHostSshTunnel | null;
+  tunnelStatus?: ShellHostTunnelStatus | null;
   mode: HostConnectionMode;
   negotiatedApiVersion: number | null;
   health: HostHealthSummary | null;
@@ -80,6 +100,52 @@ export interface ShellHostBinding {
   name: string | null;
   origin: string | null;
   canonicalUrl?: string;
+  sshTunnel?: ShellHostSshTunnel | null;
+  tunnelStatus?: ShellHostTunnelStatus | null;
+}
+
+/**
+ * Strictly in-memory, host-scoped bearer token store for HTTP 401 login
+ * recovery. NEVER written to hosts.yaml, hosts.json, localStorage, or logs,
+ * and NEVER sent to any other host origin or web-tile guest partition.
+ */
+const inMemoryHostTokens = new Map<string, string>();
+
+function syncMainHostAuthToken(hostId: string, token: string | null): void {
+  if (typeof window === "undefined") return;
+  const gs = (window as { gridShell?: unknown }).gridShell;
+  if (typeof gs !== "object" || gs === null || !("host" in gs)) return;
+  const h = (gs as { host: unknown }).host;
+  if (typeof h !== "object" || h === null || !("setAuthToken" in h)) return;
+  const fn = (h as { setAuthToken: unknown }).setAuthToken;
+  if (typeof fn === "function") {
+    void Promise.resolve(fn(hostId, token)).catch(() => {});
+  }
+}
+
+export function setHostAuthToken(hostId: string, token: string | null): void {
+  if (!hostId) return;
+  const trimmed = token?.trim() ?? "";
+  if (trimmed === "") {
+    inMemoryHostTokens.delete(hostId);
+    syncMainHostAuthToken(hostId, null);
+    return;
+  }
+  inMemoryHostTokens.set(hostId, trimmed);
+  syncMainHostAuthToken(hostId, trimmed);
+}
+
+export function getHostAuthToken(hostId: string | null | undefined): string | null {
+  if (!hostId) return null;
+  return inMemoryHostTokens.get(hostId) ?? null;
+}
+
+export function clearHostAuthToken(hostId: string): void {
+  setHostAuthToken(hostId, null);
+}
+
+export function clearAllHostAuthTokensForTest(): void {
+  inMemoryHostTokens.clear();
 }
 
 export type ApiCompatibilityResult =
@@ -395,29 +461,73 @@ function isApiPath(resolvedUrl: string): boolean {
   }
 }
 
+function isOriginMatchForAuth(resolvedUrl: string, conn: HostConnection): boolean {
+  if (!conn.origin) return false;
+  if (resolvedUrl.startsWith("/")) return conn.mode !== "bundled";
+  try {
+    const targetOrigin = new URL(resolvedUrl).origin;
+    if (targetOrigin === conn.origin) return true;
+    if (conn.canonicalUrl && targetOrigin === conn.canonicalUrl) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function buildHostRequestInit(
   resolvedUrl: string,
   init: RequestInit | undefined,
   conn: HostConnection,
 ): RequestInit | undefined {
   const method = (init?.method ?? "GET").toUpperCase();
-  if (method !== "POST" || !isApiPath(resolvedUrl)) {
+  const token = getHostAuthToken(conn.hostId);
+  const attachAuth = token !== null && isOriginMatchForAuth(resolvedUrl, conn);
+  const attachVersion = method === "POST" && isApiPath(resolvedUrl);
+
+  if (!attachAuth && !attachVersion) {
     return init;
   }
   const headers = new Headers(init?.headers);
-  if (!headers.has(GRID_API_VERSION_HEADER)) {
+  if (attachVersion && !headers.has(GRID_API_VERSION_HEADER)) {
     const version = conn.negotiatedApiVersion ?? GRID_CLIENT_API_CURRENT;
     headers.set(GRID_API_VERSION_HEADER, String(version));
   }
+  if (attachAuth && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
   return { ...init, headers };
+}
+
+export function reportHostHttp401(
+  conn: HostConnection = activeConnection,
+  message?: string,
+): void {
+  if (conn.hostId) {
+    clearHostAuthToken(conn.hostId);
+  }
+  const next: HostConnection = {
+    ...conn,
+    status: "auth_required",
+    errorCode: "unauthorized",
+    error: message || "Authentication required — enter bearer token to connect",
+  };
+  if (
+    activeConnection.mode === conn.mode &&
+    activeConnection.hostId === conn.hostId &&
+    activeConnection.origin === conn.origin
+  ) {
+    setActiveHostConnection(next);
+  }
 }
 
 /**
  * Host-aware `fetch` wrapper used by `api/client.ts` and `api/grid-client.ts`.
  * - Resolves root-relative URLs against `conn.origin` when in bundled/remote mode
- * - Fails closed when bundled mode is `offline`, `cert_error`, or `version_incompatible`
+ * - Fails closed when bundled mode is `offline`, `auth_required`, `cert_error`,
+ *   or `version_incompatible`
  * - Injects `X-Grid-Api-Version` on mutating `POST /api/*` calls
- * - Transitions `HostConnection` to `version_incompatible` on HTTP `426`
+ * - Injects host-scoped in-memory `Authorization: Bearer` strictly for that host's origin
+ * - Transitions `HostConnection` to `version_incompatible` on HTTP `426` and `auth_required` on HTTP `401`
  */
 export async function hostFetch(
   pathOrUrl: string,
@@ -427,6 +537,7 @@ export async function hostFetch(
   if (conn.mode === "bundled") {
     if (
       conn.status === "offline" ||
+      conn.status === "auth_required" ||
       conn.status === "cert_error" ||
       conn.status === "version_incompatible" ||
       !conn.origin
@@ -455,6 +566,10 @@ export async function hostFetch(
       });
     }
     throw err;
+  }
+
+  if (res.status === 401 && conn.mode === "bundled") {
+    reportHostHttp401(conn, "Host requires authentication (HTTP 401 Unauthorized)");
   }
 
   if (res.status === 426) {
@@ -503,6 +618,42 @@ function readShellHostsProbeBridge(): ShellHostsProbeBridge | null {
   return hosts as ShellHostsProbeBridge;
 }
 
+function parseSshTunnelBinding(raw: unknown): ShellHostSshTunnel | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.target !== "string" || typeof obj.remotePort !== "number") return null;
+  return {
+    target: obj.target,
+    remotePort: obj.remotePort,
+    ...(typeof obj.sshPort === "number" ? { sshPort: obj.sshPort } : {}),
+    ...(typeof obj.identityFile === "string" ? { identityFile: obj.identityFile } : {}),
+  };
+}
+
+function parseTunnelStatusBinding(raw: unknown): ShellHostTunnelStatus | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.hostId !== "string" || typeof obj.state !== "string") return null;
+  if (
+    obj.state !== "idle" &&
+    obj.state !== "starting" &&
+    obj.state !== "connected" &&
+    obj.state !== "disconnected" &&
+    obj.state !== "error"
+  ) {
+    return null;
+  }
+  return {
+    hostId: obj.hostId,
+    state: obj.state,
+    localOrigin: typeof obj.localOrigin === "string" ? obj.localOrigin : null,
+    localPort: typeof obj.localPort === "number" ? obj.localPort : null,
+    lastError: typeof obj.lastError === "string" ? obj.lastError : null,
+    errorCode: typeof obj.errorCode === "string" ? obj.errorCode : null,
+    sshPrerequisites: typeof obj.sshPrerequisites === "string" ? obj.sshPrerequisites : "",
+  };
+}
+
 function parseShellHostBinding(raw: unknown): ShellHostBinding | null {
   if (typeof raw !== "object" || raw === null) return null;
   const mode = "mode" in raw && (raw as { mode: unknown }).mode === "bundled" ? "bundled" : "viewer";
@@ -510,12 +661,17 @@ function parseShellHostBinding(raw: unknown): ShellHostBinding | null {
   const nameRaw = "name" in raw ? (raw as { name: unknown }).name : null;
   const originRaw = "origin" in raw ? (raw as { origin: unknown }).origin : null;
   const canonicalRaw = "canonicalUrl" in raw ? (raw as { canonicalUrl: unknown }).canonicalUrl : undefined;
+  const sshTunnel = "sshTunnel" in raw ? parseSshTunnelBinding((raw as { sshTunnel: unknown }).sshTunnel) : null;
+  const tunnelStatus =
+    "tunnelStatus" in raw ? parseTunnelStatusBinding((raw as { tunnelStatus: unknown }).tunnelStatus) : null;
   return {
     mode,
     hostId: typeof hostIdRaw === "string" ? hostIdRaw : null,
     name: typeof nameRaw === "string" ? nameRaw : null,
     origin: typeof originRaw === "string" ? originRaw : null,
     canonicalUrl: typeof canonicalRaw === "string" ? canonicalRaw : undefined,
+    sshTunnel,
+    tunnelStatus,
   };
 }
 
@@ -530,6 +686,35 @@ export async function connectToBoundHost(
   probeFn?: (url: string) => Promise<unknown>,
 ): Promise<HostConnection> {
   if (
+    binding.mode === "bundled" &&
+    binding.hostId &&
+    binding.hostId !== OFFLINE_HOST_SENTINEL &&
+    binding.sshTunnel &&
+    !binding.origin
+  ) {
+    const tState = binding.tunnelStatus?.state ?? "starting";
+    const isFailed = tState === "error" || tState === "disconnected";
+    const tunneledPending: HostConnection = {
+      hostId: binding.hostId,
+      durableHostId: null,
+      name: binding.name,
+      origin: "",
+      wsOrigin: "",
+      canonicalUrl: binding.canonicalUrl ?? null,
+      sshTunnel: binding.sshTunnel,
+      tunnelStatus: binding.tunnelStatus ?? null,
+      mode: "bundled",
+      negotiatedApiVersion: null,
+      health: null,
+      status: isFailed ? "disconnected" : "connecting",
+      error: isFailed ? (binding.tunnelStatus?.lastError ?? "SSH tunnel disconnected") : null,
+      errorCode: isFailed ? (binding.tunnelStatus?.errorCode ?? "tunnel_disconnected") : null,
+    };
+    setActiveHostConnection(tunneledPending);
+    return tunneledPending;
+  }
+
+  if (
     binding.mode !== "bundled" ||
     !binding.hostId ||
     binding.hostId === OFFLINE_HOST_SENTINEL ||
@@ -542,6 +727,8 @@ export async function connectToBoundHost(
       origin: "",
       wsOrigin: "",
       canonicalUrl: null,
+      sshTunnel: null,
+      tunnelStatus: null,
       mode: binding.mode,
       negotiatedApiVersion: binding.mode === "bundled" ? null : GRID_CLIENT_API_CURRENT,
       health: null,
@@ -561,6 +748,8 @@ export async function connectToBoundHost(
     origin,
     wsOrigin: toWsOrigin(origin),
     canonicalUrl: binding.canonicalUrl ?? null,
+    sshTunnel: binding.sshTunnel ?? null,
+    tunnelStatus: binding.tunnelStatus ?? null,
     mode: "bundled",
     negotiatedApiVersion: null,
     health: null,
@@ -571,7 +760,23 @@ export async function connectToBoundHost(
   setActiveHostConnection(baseConn);
 
   try {
-    const res = await fetch(`${origin}/api/health`, { method: "GET" });
+    const token = getHostAuthToken(binding.hostId);
+    const reqHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+    const res = await fetch(`${origin}/api/health`, {
+      method: "GET",
+      ...(reqHeaders ? { headers: reqHeaders } : {}),
+    });
+    if (res.status === 401) {
+      clearHostAuthToken(binding.hostId);
+      const next: HostConnection = {
+        ...baseConn,
+        status: "auth_required",
+        errorCode: "unauthorized",
+        error: "Authentication required — enter bearer token to connect",
+      };
+      setActiveHostConnection(next);
+      return next;
+    }
     if (res.status === 426) {
       const next: HostConnection = {
         ...baseConn,
@@ -621,6 +826,33 @@ export async function connectToBoundHost(
       };
       setActiveHostConnection(next);
       return next;
+    }
+
+    // /api/health is unauthenticated; probe an authenticated API route when
+    // connecting in bundled mode so GRID_API_TOKEN-protected hosts transition
+    // immediately to auth_required before mounting the workspace UI.
+    try {
+      const authProbe = await fetch(`${origin}/api/grid/host`, {
+        method: "GET",
+        ...(reqHeaders ? { headers: reqHeaders } : {}),
+      });
+      if (authProbe && authProbe.status === 401) {
+        clearHostAuthToken(binding.hostId);
+        const next: HostConnection = {
+          ...baseConn,
+          health,
+          durableHostId: health.host?.id ?? null,
+          status: "auth_required",
+          errorCode: "unauthorized",
+          error: token
+            ? "Bearer token rejected (HTTP 401 Unauthorized)"
+            : "Host requires a bearer token (HTTP 401 Unauthorized)",
+        };
+        setActiveHostConnection(next);
+        return next;
+      }
+    } catch {
+      // Ignore secondary probe failures if /api/health already passed.
     }
 
     const connected: HostConnection = {
@@ -738,4 +970,32 @@ export async function bootstrapBundledHostConnection(): Promise<HostConnection> 
       });
   }
   return bootstrapPromise;
+}
+
+export async function submitHostAuthToken(
+  token: string,
+  conn: HostConnection = activeConnection,
+): Promise<HostConnection> {
+  if (!conn.hostId || !conn.origin) {
+    return conn;
+  }
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return {
+      ...conn,
+      status: "auth_required",
+      errorCode: "unauthorized",
+      error: "Enter a non-empty bearer token",
+    };
+  }
+  setHostAuthToken(conn.hostId, trimmed);
+  return connectToBoundHost({
+    mode: conn.mode,
+    hostId: conn.hostId,
+    name: conn.name,
+    origin: conn.origin,
+    canonicalUrl: conn.canonicalUrl ?? undefined,
+    sshTunnel: conn.sshTunnel,
+    tunnelStatus: conn.tunnelStatus,
+  });
 }

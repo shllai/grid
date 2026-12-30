@@ -22,7 +22,7 @@ import { posix } from "node:path";
 
 /** Detection result shape returned over the `daemon:status` channel. */
 export type DaemonStatus =
-  | { installed: false }
+  | { installed: false; mode?: "none"; classification?: string; summary?: string; recoveryHint?: string }
   | {
       installed: true;
       state: "stopped" | "wedged";
@@ -30,6 +30,11 @@ export type DaemonStatus =
       version: string | null;
       /** Config-derived local origin from `rk url` (never hardcoded). */
       origin: string;
+      mode?: "supervised" | "legacy";
+      classification?: string;
+      summary?: string;
+      recoveryHint?: string;
+      enginesRunning?: number;
     }
   | {
       installed: true;
@@ -40,17 +45,28 @@ export type DaemonStatus =
       hostname: string;
       /** From `GET {origin}/api/sessions`; null when the fetch/parse failed. */
       sessions: number | null;
+      mode?: "supervised" | "legacy";
+      classification?: string;
+      summary?: string;
+      recoveryHint?: string;
+      enginesRunning?: number;
     };
 
 export type DaemonAction = "start" | "restart" | "restart-full" | "stop";
 
 /** Menu-relevant projection of the detected daemon state. */
 export interface DaemonMenuInfo {
+  /** Whether a local grid/gridd binary is installed (default true). */
+  installed?: boolean;
   state: "running" | "stopped" | "wedged";
   /** Bare version from `rk --version`; null when unparseable. */
   version: string | null;
   /** Explicit lifecycle action currently running, if any. */
   action: DaemonAction | null;
+  /** Whether local control targets OS-supervised gridd or legacy tmux daemon. */
+  mode?: "supervised" | "legacy";
+  /** Optional offline diagnostic classification (e.g. server_down_engines_alive). */
+  classification?: string;
 }
 
 export interface DaemonMenuItemModel {
@@ -59,6 +75,7 @@ export interface DaemonMenuItemModel {
 }
 
 export interface DaemonMenuModel {
+  installed: boolean;
   statusLabel: string;
   start: DaemonMenuItemModel;
   restart: DaemonMenuItemModel;
@@ -66,18 +83,61 @@ export interface DaemonMenuModel {
   stop: DaemonMenuItemModel;
 }
 
+export interface SuperviseStatusReport {
+  registered: boolean;
+  enabled: boolean;
+  active: string;
+  pid: number | null;
+  stale: boolean;
+  classification: string | null;
+  serverRunning: boolean;
+  httpHealthy: boolean;
+  host: string | null;
+  port: number | null;
+  legacyTmuxRunning: boolean;
+}
+
+export interface SuperviseDiagnoseReport {
+  classification: string;
+  summary: string;
+  recoveryHint: string | null;
+  serverRunning: boolean;
+  httpHealthy: boolean;
+  host: string | null;
+  port: number | null;
+  legacyTmuxRunning: boolean;
+  supervisorRegistered: boolean;
+  supervisorActive: string | null;
+  enginesTotal: number;
+  enginesRunning: number;
+}
+
 /**
  * Pure Daemon menu decision. An action in flight overlays the
  * detected state: its item gets progress copy and every lifecycle verb is
- * disabled until the action settles.
+ * disabled until the action settles. When `installed === false` (clean Mac
+ * without local CLI/gridd), returns a graceful optional disabled model.
  */
 export function daemonMenuModel(info: DaemonMenuInfo): DaemonMenuModel {
+  if (info.installed === false) {
+    return {
+      installed: false,
+      statusLabel: "○ not installed (optional)",
+      start: { label: "Start", enabled: false },
+      restart: { label: "Restart", enabled: false },
+      restartFull: { label: "Restart Full", enabled: false },
+      stop: { label: "Stop", enabled: false },
+    };
+  }
   const status =
     info.state === "running"
       ? "● running"
       : info.state === "wedged"
         ? "◐ not responding"
-        : "○ stopped";
+        : info.classification === "server_down_engines_alive"
+          ? "○ stopped (terminals alive)"
+          : "○ stopped";
+  const modeSuffix = info.mode === "supervised" ? " · supervised" : "";
   const versionSuffix = info.version !== null ? ` · v${info.version}` : "";
   const start = { label: info.action === "start" ? "Starting…" : "Start", enabled: false };
   const restart = {
@@ -95,7 +155,14 @@ export function daemonMenuModel(info: DaemonMenuInfo): DaemonMenuModel {
     restartFull.enabled = true;
     stop.enabled = info.state !== "stopped";
   }
-  return { statusLabel: `${status}${versionSuffix}`, start, restart, restartFull, stop };
+  return {
+    installed: true,
+    statusLabel: `${status}${modeSuffix}${versionSuffix}`,
+    start,
+    restart,
+    restartFull,
+    stop,
+  };
 }
 
 /** The environment variables that relocate shll's managed root. */
@@ -194,6 +261,29 @@ export function resolveRkBinary(
 }
 
 /**
+ * Pure existence check across fixed candidate paths and `PATH` directories
+ * without spawning a subprocess. Allows a clean Mac with no local `grid`
+ * CLI to skip subprocess probes cleanly.
+ */
+export function hasLocalCliBinary(
+  candidates: readonly string[],
+  pathEnv: string | undefined,
+  binaryNames: readonly string[],
+  exists: (path: string) => boolean,
+  sep: string = ":",
+): boolean {
+  if (candidates.some((c) => exists(c))) return true;
+  if (!pathEnv) return false;
+  const dirs = pathEnv.split(sep).filter((d) => d.trim() !== "");
+  for (const dir of dirs) {
+    for (const bin of binaryNames) {
+      if (exists(posix.join(dir, bin))) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Parse `rk --version` output ("run-kit version v3.12.7") to the bare version
  * ("3.12.7"). Returns null on anything unrecognizable — callers omit the
  * version fragment rather than erroring (it is cosmetic).
@@ -237,6 +327,130 @@ export function parseDaemonStatusRunning(output: string): boolean | null {
   const daemon = report.daemon;
   if (typeof daemon !== "object" || daemon === null || !("running" in daemon)) return null;
   return typeof daemon.running === "boolean" ? daemon.running : null;
+}
+
+function unwrapEnvelope(output: string): Record<string, unknown> | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const obj = value as Record<string, unknown>;
+  if ("ok" in obj && typeof obj.ok === "boolean") {
+    if (!obj.ok) return null;
+    if (typeof obj.result === "object" && obj.result !== null && !Array.isArray(obj.result)) {
+      return obj.result as Record<string, unknown>;
+    }
+    return null;
+  }
+  return obj;
+}
+
+/**
+ * Parse `grid daemon supervise diagnose --json` stdout into a compact
+ * offline-capable summary (works even when local `gridd` HTTP API is down).
+ */
+export function parseSuperviseDiagnose(output: string): SuperviseDiagnoseReport | null {
+  const report = unwrapEnvelope(output);
+  if (!report) return null;
+  if (typeof report.classification !== "string" || typeof report.summary !== "string") {
+    return null;
+  }
+  const server =
+    typeof report.server === "object" && report.server !== null
+      ? (report.server as Record<string, unknown>)
+      : {};
+  const sup =
+    typeof server.supervisor === "object" && server.supervisor !== null
+      ? (server.supervisor as Record<string, unknown>)
+      : null;
+  const engines = Array.isArray(report.engines) ? report.engines : [];
+  let enginesRunning = 0;
+  for (const eng of engines) {
+    if (
+      typeof eng === "object" &&
+      eng !== null &&
+      "status" in eng &&
+      (eng as { status?: unknown }).status === "running"
+    ) {
+      enginesRunning++;
+    }
+  }
+  return {
+    classification: report.classification,
+    summary: report.summary,
+    recoveryHint: typeof report.recovery_hint === "string" ? report.recovery_hint : null,
+    serverRunning: server.running === true,
+    httpHealthy: server.http_healthy === true,
+    host: typeof server.host === "string" ? server.host : null,
+    port: typeof server.port === "number" && Number.isInteger(server.port) ? server.port : null,
+    legacyTmuxRunning: server.legacy_tmux_running === true,
+    supervisorRegistered: sup ? sup.registered === true : false,
+    supervisorActive: sup && typeof sup.active === "string" ? sup.active : null,
+    enginesTotal: engines.length,
+    enginesRunning,
+  };
+}
+
+/**
+ * Parse `grid daemon supervise status --json` stdout. Supports both the full
+ * `DiagnoseReport` payload (emitted by `grid daemon supervise status --json`)
+ * and direct `SuperviseStatus` objects.
+ */
+export function parseSuperviseStatus(output: string): SuperviseStatusReport | null {
+  const report = unwrapEnvelope(output);
+  if (!report) return null;
+
+  // Direct SuperviseStatus shape: { registered, enabled, active, ... }
+  if (typeof report.registered === "boolean") {
+    return {
+      registered: report.registered,
+      enabled: report.enabled === true,
+      active: typeof report.active === "string" ? report.active : "stopped",
+      pid: typeof report.pid === "number" && Number.isInteger(report.pid) ? report.pid : null,
+      stale: report.stale === true,
+      classification: null,
+      serverRunning: report.active === "running",
+      httpHealthy: false,
+      host: null,
+      port: null,
+      legacyTmuxRunning: false,
+    };
+  }
+
+  // DiagnoseReport shape from `grid daemon supervise status --json`.
+  const server =
+    typeof report.server === "object" && report.server !== null
+      ? (report.server as Record<string, unknown>)
+      : null;
+  if (!server) return null;
+  const sup =
+    typeof server.supervisor === "object" && server.supervisor !== null
+      ? (server.supervisor as Record<string, unknown>)
+      : null;
+  if (!sup || typeof sup.registered !== "boolean") return null;
+
+  return {
+    registered: sup.registered,
+    enabled: sup.enabled === true,
+    active: typeof sup.active === "string" ? sup.active : "stopped",
+    pid: typeof sup.pid === "number" && Number.isInteger(sup.pid) ? sup.pid : null,
+    stale: sup.stale === true,
+    classification: typeof report.classification === "string" ? report.classification : null,
+    serverRunning: server.running === true,
+    httpHealthy: server.http_healthy === true,
+    host: typeof server.host === "string" ? server.host : null,
+    port: typeof server.port === "number" && Number.isInteger(server.port) ? server.port : null,
+    legacyTmuxRunning: server.legacy_tmux_running === true,
+  };
+}
+
+/** Explicit argv slice for OS-supervised `gridd` lifecycle controls. */
+export function superviseActionArgs(action: DaemonAction): string[] {
+  const verb = action === "restart-full" ? "restart" : action;
+  return ["daemon", "supervise", verb, "--json"];
 }
 
 /**

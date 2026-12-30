@@ -153,6 +153,22 @@ test("findPopoutWindow: a different opener on the same host+route is a miss", ()
   assert.equal(findPopoutWindow(registry, 2, "e2e-a", "/rk-dev/@12?pop=tty"), null);
 });
 
+test("pure-Grid /workspace/<ws> and /workspace/<ws>/<tab> popout routes are accepted", () => {
+  assert.deepEqual(
+    parsePopoutPayload({ route: "/workspace/ws_1/tab_1?pop=web", width: 900, height: 700 }, HOST, MAX),
+    { route: "/workspace/ws_1/tab_1?pop=web", width: 900, height: 700 },
+  );
+  assert.deepEqual(
+    parsePopoutPayload({ route: "/workspace/ws_1?pop=tty" }, HOST, MAX),
+    { route: "/workspace/ws_1?pop=tty", width: POPOUT_FALLBACK_WIDTH, height: POPOUT_FALLBACK_HEIGHT },
+  );
+  // Empty segment, trailing slash, dot traversal, or 4th segment under /workspace remain rejected.
+  assert.equal(parsePopoutPayload({ route: "/workspace/ws_1/?pop=web" }, HOST, MAX), null);
+  assert.equal(parsePopoutPayload({ route: "/workspace//tab_1?pop=web" }, HOST, MAX), null);
+  assert.equal(parsePopoutPayload({ route: "/workspace/ws_1/../ws_2?pop=web" }, HOST, MAX), null);
+  assert.equal(parsePopoutPayload({ route: "/workspace/ws_1/tab_1/extra?pop=web" }, HOST, MAX), null);
+});
+
 test("stripPopParam removes pop and keeps the rest", () => {
   assert.equal(stripPopParam("/rk-dev/@12?pop=tty"), "/rk-dev/@12");
   assert.equal(stripPopParam("/rk-dev/@12?pop=tty&x=1"), "/rk-dev/@12?x=1");

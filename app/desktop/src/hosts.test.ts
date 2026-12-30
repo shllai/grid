@@ -11,9 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   addHost,
+  addSshHost,
   canAutoSwitchHostUrl,
   findHostByIdentity,
   findHostByOrigin,
+  findHostBySshTunnel,
   hostInfos,
   isDirectRemoteEntry,
   isHostAccentHex,
@@ -32,6 +34,7 @@ import {
   setHostCanonicalUrl,
   setHostLastPath,
   setHostName,
+  setHostSshTunnel,
   setHostUrl,
   syncHostsWithYaml,
 } from "./hosts";
@@ -1213,4 +1216,63 @@ test("desktop window switches (setActiveHost) and host mutations preserve CLI de
   if (y.ok) {
     assert.equal(y.file.default_host, undefined);
   }
+});
+
+test("SSH-tunneled hosts stay desktop-only in hosts.json, never enter hosts.yaml, and survive sync", () => {
+  const dir = tmpDataDir();
+  const yamlPath = join(dir, "config", "hosts.yaml");
+
+  const added = addSshHost(dir, "remote-vm", { target: "ubuntu@vm.example", remotePort: 6133, sshPort: 2222 });
+  assert.equal(added.ok, true);
+  if (!added.ok) return;
+
+  assert.equal(isDirectRemoteEntry(added.host), false);
+  assert.deepEqual(added.host.sshTunnel, {
+    target: "ubuntu@vm.example",
+    remotePort: 6133,
+    sshPort: 2222,
+  });
+
+  // Duplicate SSH tunnel target+ports is rejected.
+  const dup = addSshHost(dir, "dup", { target: "ubuntu@vm.example", remotePort: 6133, sshPort: 2222 });
+  assert.equal(dup.ok, false);
+
+  // Adding a local direct loopback host on 6133 does NOT collide with SSH-tunneled 6133.
+  const localDirect = addHost(dir, "local", "http://127.0.0.1:6133");
+  assert.equal(localDirect.ok, true);
+  assert.equal(findHostByIdentity(loadHosts(dir), "http://127.0.0.1:6133")?.id, localDirect.ok ? localDirect.host.id : "");
+  assert.equal(findHostBySshTunnel(loadHosts(dir), { target: "ubuntu@vm.example", remotePort: 6133, sshPort: 2222 })?.id, added.host.id);
+
+  // Syncing with hosts.yaml never exports SSH-tunneled hosts and preserves them across sync.
+  saveHostsYaml(yamlPath, { version: 1, hosts: [{ name: "direct", url: "https://direct.ts.net" }] });
+  const synced = syncHostsWithYaml(dir, yamlPath);
+  assert.equal(synced.yamlError, undefined);
+  const sshAfterSync = synced.list.hosts.find((h) => h.id === added.host.id);
+  assert.ok(sshAfterSync?.sshTunnel);
+  const y = loadHostsYaml(yamlPath);
+  assert.equal(y.ok && y.file.hosts.length, 1);
+
+  // Update tunnel config preserves id and drops lastPath on endpoint change.
+  setHostLastPath(dir, added.host.id, "/workspace/ws_1");
+  const updated = setHostSshTunnel(dir, added.host.id, { target: "ubuntu@vm2.example", remotePort: 6134 });
+  assert.equal(updated.ok, true);
+  if (!updated.ok) return;
+  assert.equal(updated.host.sshTunnel?.target, "ubuntu@vm2.example");
+  assert.equal(updated.host.lastPath, undefined);
+  assert.equal(hostInfos(updated.list).find((i) => i.id === added.host.id)?.sshTunnel?.remotePort, 6134);
+
+  // Editing an SSH tunnel rejects collisions with another SSH-tunneled host.
+  const otherSsh = addSshHost(dir, "other-vm", { target: "ubuntu@vm3.example", remotePort: 6133 });
+  assert.equal(otherSsh.ok, true);
+  if (!otherSsh.ok) return;
+  const collide = setHostSshTunnel(dir, otherSsh.host.id, { target: "ubuntu@vm2.example", remotePort: 6134 });
+  assert.equal(collide.ok, false);
+
+  // Converting a direct-remote host to SSH tunnel removes its stale entry from hosts.yaml.
+  const direct = synced.list.hosts.find((h) => h.name === "direct");
+  assert.ok(direct);
+  const converted = setHostSshTunnel(dir, direct.id, { target: "ubuntu@converted.example", remotePort: 6135 }, yamlPath);
+  assert.equal(converted.ok, true);
+  const yAfterConvert = loadHostsYaml(yamlPath);
+  assert.equal(yAfterConvert.ok && yAfterConvert.file.hosts.length, 0);
 });

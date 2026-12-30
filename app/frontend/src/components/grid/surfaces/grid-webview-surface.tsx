@@ -22,7 +22,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useLocalStorageBoolean } from "@/hooks/use-local-storage-boolean";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
-import { getActiveHostConnection } from "@/lib/host-connection";
+import { getActiveHostConnection, resolveHostHttpUrl } from "@/lib/host-connection";
 import { WEB_FIND_OPEN_EVENT } from "@/lib/find-in-page";
 import { findMatches } from "@/lib/keybindings";
 import { canShellWeb } from "@/lib/shell";
@@ -321,7 +321,8 @@ export function GridWebviewSurface({
 
   const handleOpenExternal = useCallback(() => {
     if (!rawAddress) return;
-    window.open(rawAddress, "_blank", "noopener,noreferrer");
+    const target = resolveHostHttpUrl(toProxySrc(rawAddress));
+    window.open(target, "_blank", "noopener,noreferrer");
   }, [rawAddress]);
 
   const handleInspect = useCallback(() => {

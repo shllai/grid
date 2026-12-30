@@ -13,11 +13,13 @@ import {
   bundledUiRouteUrl,
   hasBundledUiIndex,
   isAllowedBundledOutboundUrl,
+  isBoundHostAuthTarget,
   isBundledUiMainFrame,
   isBundledUiOrigin,
   resolveBundledAssetRequest,
   resolveBundledUiDir,
   resolveBundledUiEnabled,
+  resolveEffectiveBundledUi,
   shouldStripBundledWsHeaders,
   validateBundledHostBinding,
 } from "./bundled-ui";
@@ -35,7 +37,7 @@ function makeUiFixture(): { root: string; outsideFile: string } {
   return { root, outsideFile };
 }
 
-test("resolveBundledUiEnabled defaults OFF and honors CLI > env > pref precedence", () => {
+test("resolveBundledUiEnabled honors CLI > env > pref precedence and resolveEffectiveBundledUi degrades when unstaged", () => {
   assert.equal(resolveBundledUiEnabled([], {}, false), false);
   assert.equal(resolveBundledUiEnabled([], {}, true), true);
   assert.equal(resolveBundledUiEnabled([], { GRID_DESKTOP_BUNDLED_UI: "1" }, false), true);
@@ -46,6 +48,24 @@ test("resolveBundledUiEnabled defaults OFF and honors CLI > env > pref precedenc
   assert.equal(resolveBundledUiEnabled(["--no-bundled-ui"], { GRID_DESKTOP_BUNDLED_UI: "1" }, true), false);
   assert.equal(resolveBundledUiEnabled(["--bundled-ui", "--no-bundled-ui"], {}, true), false);
   assert.equal(resolveBundledUiEnabled(["--no-bundled-ui", "--bundled-ui"], {}, false), true);
+
+  // resolveEffectiveBundledUi degrades gracefully when unstaged unless forced.
+  assert.deepEqual(resolveEffectiveBundledUi([], {}, true, false), {
+    enabled: false,
+    explicitForce: false,
+  });
+  assert.deepEqual(resolveEffectiveBundledUi([], {}, true, true), {
+    enabled: true,
+    explicitForce: false,
+  });
+  assert.deepEqual(resolveEffectiveBundledUi(["--bundled-ui"], {}, true, false), {
+    enabled: true,
+    explicitForce: true,
+  });
+  assert.deepEqual(resolveEffectiveBundledUi(["--no-bundled-ui"], {}, true, true), {
+    enabled: false,
+    explicitForce: false,
+  });
 });
 
 test("resolveBundledUiDir honors GRID_DESKTOP_UI_DIR and hasBundledUiIndex checks index.html", () => {
@@ -103,6 +123,7 @@ test("resolveBundledAssetRequest blocks traversal, symlinks, non-GET/HEAD, and v
     "grid-app://ui/proxy/123",
     "grid-app://ui/code/foo",
     "grid-app://ui/present/ws/hash",
+    "grid-app://ui/files/readme.md",
     "grid-app://ui/mcp",
     "grid-app://other/index.html",
     "https://ui/index.html",
@@ -118,10 +139,14 @@ test("resolveBundledAssetRequest blocks traversal, symlinks, non-GET/HEAD, and v
 });
 
 test("CSP and origin/main-frame checks enforce strict bundled boundary", () => {
-  const csp = bundledUiCspHeader();
-  assert.match(csp, /script-src 'self'/);
-  assert.doesNotMatch(csp, /unsafe-eval/);
-  assert.match(csp, /frame-src 'none'/);
+  const offlineCsp = bundledUiCspHeader();
+  assert.match(offlineCsp, /script-src 'self'/);
+  assert.doesNotMatch(offlineCsp, /unsafe-eval/);
+  assert.match(offlineCsp, /frame-src 'none'/);
+
+  const boundCsp = bundledUiCspHeader({ allowHostFrames: true });
+  assert.match(boundCsp, /script-src 'self'/);
+  assert.match(boundCsp, /frame-src http: https:/);
 
   assert.equal(bundledUiRouteUrl("/workspace/a"), `${BUNDLED_UI_ORIGIN}/workspace/a`);
   assert.equal(isBundledUiOrigin("grid-app://ui/workspace/a"), true);
@@ -171,4 +196,11 @@ test("outbound confinement and WS header stripping scope strictly to the view's 
   assert.equal(shouldStripBundledWsHeaders("ws://127.0.0.1:21002/ws/state", hostA), false);
   assert.equal(shouldStripBundledWsHeaders("http://127.0.0.1:21001/api/health", hostA), false);
   assert.equal(shouldStripBundledWsHeaders("ws://127.0.0.1:21001/ws/state", null), false);
+
+  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/host", hostA, hostACanonical), true);
+  assert.equal(isBoundHostAuthTarget("https://host-a.ts.net/api/grid/host", hostA, hostACanonical), true);
+  assert.equal(isBoundHostAuthTarget("ws://127.0.0.1:21001/ws/state", hostA, hostACanonical), true);
+  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21002/api/grid/host", hostA, hostACanonical), false);
+  assert.equal(isBoundHostAuthTarget("grid-app://ui/", hostA, hostACanonical), false);
+  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/host", null), false);
 });

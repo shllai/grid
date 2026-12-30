@@ -126,6 +126,8 @@ contextBridge.exposeInMainWorld("gridShell", {
   defaultPort: shellDefaultPort(),
   host: {
     get: (): Promise<unknown> => ipcRenderer.invoke("host:binding"),
+    setAuthToken: (hostId: string, token: string | null): Promise<unknown> =>
+      ipcRenderer.invoke("host:set-auth-token", { hostId, token }),
     onChanged: (handler: (payload: unknown) => void): (() => void) => {
       const listener = (_event: unknown, payload: unknown): void => handler(payload);
       ipcRenderer.on("host:binding-changed", listener);
@@ -214,6 +216,24 @@ contextBridge.exposeInMainWorld("gridShell", {
     list: (): Promise<unknown> => ipcRenderer.invoke("hosts:list"),
     add: (payload: { url: string; name?: string; switchToHost?: boolean }): Promise<unknown> =>
       ipcRenderer.invoke("hosts:add", payload),
+    addSsh: (payload: {
+      name?: string;
+      sshTunnel: { target: string; remotePort?: number; sshPort?: number; identityFile?: string };
+      switchToHost?: boolean;
+    }): Promise<unknown> => ipcRenderer.invoke("hosts:add-ssh", payload),
+    updateSsh: (payload: {
+      id: string;
+      sshTunnel: { target: string; remotePort?: number; sshPort?: number; identityFile?: string };
+    }): Promise<unknown> => ipcRenderer.invoke("hosts:update-ssh", payload),
+    reconnectTunnel: (id: string): Promise<unknown> =>
+      ipcRenderer.invoke("hosts:reconnect-tunnel", id),
+    testSsh: (sshTunnel: {
+      target: string;
+      remotePort?: number;
+      sshPort?: number;
+      identityFile?: string;
+    }): Promise<unknown> => ipcRenderer.invoke("hosts:test-ssh", sshTunnel),
+    tunnelStatus: (id?: string): Promise<unknown> => ipcRenderer.invoke("hosts:tunnel-status", id),
     remove: (id: string): Promise<unknown> => ipcRenderer.invoke("hosts:remove", id),
     switch: (id: string): Promise<unknown> => ipcRenderer.invoke("hosts:switch", id),
     configure: (id: string): Promise<unknown> => ipcRenderer.invoke("hosts:configure", id),
@@ -344,6 +364,16 @@ contextBridge.exposeInMainWorld("gridShell", {
       return () => ipcRenderer.removeListener("power:changed", listener);
     },
   },
+  localDaemon: {
+    status: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:status"),
+    start: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:start"),
+    restart: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:restart"),
+    stop: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:stop"),
+  },
+  updates: {
+    check: (): Promise<unknown> => ipcRenderer.invoke("updates:check"),
+    trigger: (): Promise<unknown> => ipcRenderer.invoke("updates:trigger"),
+  },
   __welcome: {
     testHost: (url: string): Promise<unknown> =>
       ipcRenderer.invoke("welcome:test-host", url),
@@ -354,6 +384,17 @@ contextBridge.exposeInMainWorld("gridShell", {
       nameOverride?: boolean,
     ): Promise<unknown> =>
       ipcRenderer.invoke("welcome:add-host", { name, url, canonicalUrl, nameOverride }),
+    testSsh: (sshTunnel: {
+      target: string;
+      remotePort?: number;
+      sshPort?: number;
+      identityFile?: string;
+    }): Promise<unknown> => ipcRenderer.invoke("hosts:test-ssh", sshTunnel),
+    addSsh: (payload: {
+      name?: string;
+      sshTunnel: { target: string; remotePort?: number; sshPort?: number; identityFile?: string };
+      switchToHost?: boolean;
+    }): Promise<unknown> => ipcRenderer.invoke("hosts:add-ssh", payload),
     cancel: (): Promise<unknown> => ipcRenderer.invoke("welcome:cancel"),
   },
   __daemon: {

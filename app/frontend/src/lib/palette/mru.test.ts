@@ -5,6 +5,10 @@ import {
   readPaletteMru,
   recordPaletteUse,
 } from "./mru";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 
 describe("readPaletteMru / recordPaletteUse", () => {
   beforeEach(() => {
@@ -12,6 +16,7 @@ describe("readPaletteMru / recordPaletteUse", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    resetActiveHostConnectionForTest();
     localStorage.clear();
   });
 
@@ -74,5 +79,37 @@ describe("readPaletteMru / recordPaletteUse", () => {
       throw new Error("QuotaExceededError");
     });
     expect(() => recordPaletteUse("a")).not.toThrow();
+  });
+
+  it("namespaces MRU storage per host in bundled mode", () => {
+    setActiveHostConnection({
+      hostId: "hA",
+      name: "host-a",
+      origin: "http://127.0.0.1:21001",
+      wsOrigin: "ws://127.0.0.1:21001",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    recordPaletteUse("action-host-a");
+
+    setActiveHostConnection({
+      hostId: "hB",
+      name: "host-b",
+      origin: "http://127.0.0.1:21002",
+      wsOrigin: "ws://127.0.0.1:21002",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    expect(readPaletteMru()).toEqual([]);
+    recordPaletteUse("action-host-b");
+    expect(readPaletteMru()).toEqual(["action-host-b"]);
   });
 });

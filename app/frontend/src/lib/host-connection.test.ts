@@ -5,8 +5,11 @@ import {
   OFFLINE_HOST_SENTINEL,
   checkServerApiCompatibility,
   classifyConnectionError,
+  clearAllHostAuthTokensForTest,
+  clearHostAuthToken,
   connectToBoundHost,
   getActiveHostConnection,
+  getHostAuthToken,
   hostFetch,
   hostKeyForConnection,
   hostStorageKey,
@@ -14,6 +17,8 @@ import {
   resolveHostHttpUrl,
   resolveHostWsUrl,
   setActiveHostConnection,
+  setHostAuthToken,
+  submitHostAuthToken,
   type HostConnection,
 } from "./host-connection";
 
@@ -21,6 +26,7 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  clearAllHostAuthTokensForTest();
   resetActiveHostConnectionForTest();
   vi.restoreAllMocks();
 });
@@ -168,5 +174,52 @@ describe("host-connection", () => {
     expect(sentHeaders.get(GRID_API_VERSION_HEADER)).toBe("1");
     expect(getActiveHostConnection().status).toBe("version_incompatible");
     expect(getActiveHostConnection().errorCode).toBe("incompatible_api_version");
+  });
+
+  it("handles HTTP 401 auth_required recovery with strictly in-memory host-scoped bearer tokens", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/health")) {
+        return new Response(JSON.stringify({ status: "ok", api: { current: 1, min: 1, max: 1 } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (auth === "Bearer secret-token-A") {
+        return new Response(JSON.stringify({ id: "host_a" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "authentication required" }), { status: 401 });
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const connA = await connectToBoundHost({
+      mode: "bundled",
+      hostId: "hA",
+      name: "host-a",
+      origin: "http://127.0.0.1:21001",
+    });
+    expect(connA.status).toBe("auth_required");
+    await expect(hostFetch("/api/grid/host", undefined, connA)).rejects.toBeInstanceOf(
+      HostConnectionBlockedError,
+    );
+
+    const recovered = await submitHostAuthToken("secret-token-A", connA);
+    expect(recovered.status).toBe("connected");
+    expect(getHostAuthToken("hA")).toBe("secret-token-A");
+    expect(getHostAuthToken("hB")).toBeNull();
+
+    // Token is never leaked to another host origin.
+    const hostBConn = bundledConn({ hostId: "hB", origin: "http://127.0.0.1:21002" });
+    await hostFetch("/api/grid/host", undefined, hostBConn);
+    const lastCallInit = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]?.[1] as RequestInit | undefined;
+    expect(new Headers(lastCallInit?.headers).get("Authorization")).toBeNull();
+
+    // Clearing removes token from memory.
+    clearHostAuthToken("hA");
+    expect(getHostAuthToken("hA")).toBeNull();
   });
 });

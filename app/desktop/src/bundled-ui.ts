@@ -28,6 +28,7 @@ const BLOCKED_VIRTUAL_PREFIXES = [
   "/proxy",
   "/code",
   "/present",
+  "/files",
   "/mcp",
   "/manifest.json",
   "/generated-icons",
@@ -80,10 +81,10 @@ export function parseEnvBoolean(raw: string | undefined): boolean | null {
 }
 
 /**
- * Determine whether opt-in bundled-UI mode is active:
+ * Determine whether bundled-UI mode is requested via precedence:
  *   1. CLI flags (`--bundled-ui` / `--no-bundled-ui`, last flag wins)
  *   2. Env var `GRID_DESKTOP_BUNDLED_UI` (`1|true` / `0|false`)
- *   3. Persisted desktop pref `prefs.ui.bundledUi` (default `false`)
+ *   3. Persisted desktop pref `prefs.ui.bundledUi` (default `true`)
  */
 export function resolveBundledUiEnabled(
   argv: readonly string[],
@@ -101,6 +102,34 @@ export function resolveBundledUiEnabled(
   if (envChoice !== null) return envChoice;
 
   return Boolean(prefsBundledUi);
+}
+
+/**
+ * Resolve effective bundled-UI activation taking bundle presence into account:
+ * when `dist/ui/index.html` is absent and bundled mode was NOT explicitly forced
+ * via `--bundled-ui` or `GRID_DESKTOP_BUNDLED_UI=1`, degrade gracefully to
+ * viewer mode rather than crashing.
+ */
+export function resolveEffectiveBundledUi(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  prefsBundledUi: boolean,
+  hasStagedBundle: boolean,
+): { enabled: boolean; explicitForce: boolean } {
+  let cliChoice: boolean | null = null;
+  for (const arg of argv) {
+    if (arg === "--bundled-ui") cliChoice = true;
+    else if (arg === "--no-bundled-ui") cliChoice = false;
+  }
+  const envChoice = parseEnvBoolean(env.GRID_DESKTOP_BUNDLED_UI);
+  const explicitChoice = cliChoice !== null ? cliChoice : envChoice;
+  if (explicitChoice !== null) {
+    return { enabled: explicitChoice, explicitForce: explicitChoice };
+  }
+  if (!hasStagedBundle) {
+    return { enabled: false, explicitForce: false };
+  }
+  return { enabled: Boolean(prefsBundledUi), explicitForce: false };
 }
 
 /**
@@ -148,13 +177,23 @@ export function isBundledUiMainFrame(senderFrameUrl: string, isMainFrame: boolea
   return isMainFrame && isBundledUiOrigin(senderFrameUrl);
 }
 
+export interface BundledUiCspOptions {
+  /** Allow `http:`/`https:` subframes on bound host views (strictly confined
+   *  to the view's bound host origin in `webRequest.onBeforeRequest`). */
+  allowHostFrames?: boolean;
+}
+
 /**
  * Strict CSP header for the packaged `grid-app://ui/` document.
  * Scripts are locked to `'self'` (no `unsafe-eval`, no inline script execution);
  * `connect-src` allows `http:`/`https:`/`ws:`/`wss:` for direct host traffic
  * (further confined per-view by main's `webRequest` filter).
+ * Offline views keep `frame-src 'none'`; bound host views allow `http:`/`https:`
+ * frames so `/code/`, `/present/`, `/files/`, and `/proxy/` iframes load from
+ * the bound host while `webRequest.onBeforeRequest` enforces per-view origin confinement.
  */
-export function bundledUiCspHeader(): string {
+export function bundledUiCspHeader(opts: BundledUiCspOptions = {}): string {
+  const frameSrc = opts.allowHostFrames ? "frame-src http: https:" : "frame-src 'none'";
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -162,7 +201,7 @@ export function bundledUiCspHeader(): string {
     "img-src 'self' data: blob: http: https:",
     "font-src 'self' data:",
     "connect-src 'self' http: https: ws: wss:",
-    "frame-src 'none'",
+    frameSrc,
     "object-src 'none'",
     "base-uri 'self'",
   ].join("; ");
@@ -173,7 +212,13 @@ export function contentTypeForPath(filePath: string): string {
   return MIME_BY_EXT[ext] ?? "application/octet-stream";
 }
 
-const SPA_ROUTE_PREFIXES = ["/workspace", "/grid", "/plan", "/__controls"] as const;
+const SPA_ROUTE_PREFIXES = [
+  "/workspace",
+  "/grid",
+  "/plan",
+  "/__controls",
+  "/__grid-terminal",
+] as const;
 
 function isSpaHistoryRoute(pathname: string): boolean {
   if (pathname === "/") return true;
@@ -475,4 +520,21 @@ export function shouldStripBundledWsHeaders(
   if (pathname === "/ws/tunnel" || pathname.startsWith("/ws/tunnel/")) return false;
   if (SCOPED_WS_EXACT_PATHS.has(pathname)) return true;
   return pathname === "/ws/gui" || pathname.startsWith("/ws/gui/");
+}
+
+/**
+ * True strictly when an outgoing HTTP/WS request from a bound bundled-UI view
+ * targets THAT view's bound host origin (or canonical URL). Used to attach
+ * in-memory `Authorization: Bearer` headers without ever leaking tokens to
+ * `grid-app://`, other hosts, or web-tile guest partitions.
+ */
+export function isBoundHostAuthTarget(
+  targetUrl: string,
+  boundHostOrigin: string | null,
+  boundCanonicalUrl?: string | null,
+): boolean {
+  if (!boundHostOrigin) return false;
+  const targetOrigin = toHttpOrigin(targetUrl);
+  if (!targetOrigin) return false;
+  return isOriginAllowedForView(targetOrigin, boundHostOrigin, boundCanonicalUrl);
 }

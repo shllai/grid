@@ -13,6 +13,7 @@ import { settingsButtonClass, SETTINGS_CONTROL_H } from "@/components/settings-c
 import { ScopeRow } from "@/components/settings-scope-mark";
 import { TextSettingError, textSettingInputClass } from "@/components/text-setting-core";
 import { notifyLinearAuthChanged, useLinearAuthStatus } from "@/hooks/use-linear-auth";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { SETTINGS_PLACES, settingsAnchorPath } from "@/lib/settings-address";
 
 export type LinearAuthRegistry = Pick<SettingsRegistry, "settingValue" | "commitSetting">;
@@ -362,7 +363,13 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
   // Listen for OAuth popup completion postMessage from /api/linear/auth/oauth/callback.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
+      const conn = getActiveHostConnection();
+      const allowedOrigins = new Set<string>([window.location.origin]);
+      if (conn.mode === "bundled") {
+        if (conn.origin) allowedOrigins.add(conn.origin);
+        if (conn.canonicalUrl) allowedOrigins.add(conn.canonicalUrl);
+      }
+      if (!allowedOrigins.has(event.origin)) return;
       const data = event.data as
         | { type?: unknown; ok?: unknown; org_slug?: unknown; org_name?: unknown; error?: unknown }
         | null

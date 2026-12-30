@@ -6,6 +6,7 @@
  * Pure data + one DOM-event seam (no React import), matching `lib/help-topics.ts`.
  */
 
+import { resolveHostHttpUrl } from "@/lib/host-connection";
 import { normalizeTabOrigin, parseTabRef } from "@/lib/tab-ref";
 import {
   classifyUrlTarget,
@@ -433,7 +434,7 @@ export function dispatchTerminalLink(detail: TerminalLinkOpenDetail): void {
     }),
   );
   if (handled || detail.kind === "file") return;
-  window.open(detail.uri, "_blank", "noopener,noreferrer");
+  window.open(resolveHostHttpUrl(detail.uri), "_blank", "noopener,noreferrer");
 }
 
 /** Extract a concise display hostname for notices and toasts. */

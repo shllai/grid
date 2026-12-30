@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"grid/internal/fsatomic"
 )
 
 func TestDefaultPath_IgnoresXDGAndHonorsOverride(t *testing.T) {
@@ -555,5 +558,71 @@ func TestSharedFixtures_HostsYaml(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUpdate_ReapsStaleWlockAndRespectsLiveWlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := Save(path, File{
+		DefaultHost: "alpha",
+		Hosts:       []Host{{Name: "alpha", URL: "https://alpha.tail1234.ts.net"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a crashed desktop writer leaving a stale .wlock directory.
+	wlockDir := path + ".wlock"
+	if err := os.Mkdir(wlockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleOwner, _ := json.Marshal(map[string]any{
+		"pid":   999999,
+		"ts":    time.Now().Add(-2 * time.Minute).UnixMilli(),
+		"token": "crashed-desktop",
+	})
+	if err := os.WriteFile(filepath.Join(wlockDir, "owner.json"), staleOwner, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := Update(path, func(f *File) (bool, error) {
+		f.Hosts = append(f.Hosts, Host{Name: "beta", URL: "https://beta.tail1234.ts.net"})
+		return true, nil
+	})
+	if err != nil {
+		t.Fatalf("Update with stale .wlock error = %v", err)
+	}
+	if len(f.Hosts) != 2 || f.DefaultHost != "alpha" {
+		t.Fatalf("unexpected file after stale reap: %+v", f)
+	}
+
+	// A live .wlock held briefly by another writer blocks Go Update until released.
+	unlockDir, err := fsatomic.AcquireDirLock(wlockDir, time.Second, 10*time.Millisecond, lockStale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, uErr := Update(path, func(f *File) (bool, error) {
+			f.Hosts = append(f.Hosts, Host{Name: "gamma", URL: "https://gamma.tail1234.ts.net"})
+			return true, nil
+		})
+		done <- uErr
+	}()
+	time.Sleep(120 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("Update finished prematurely while .wlock held: %v", err)
+	default:
+	}
+	unlockDir()
+	if err := <-done; err != nil {
+		t.Fatalf("Update after .wlock release error = %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Hosts) != 3 {
+		t.Fatalf("expected 3 hosts, got %+v", loaded.Hosts)
 	}
 }
