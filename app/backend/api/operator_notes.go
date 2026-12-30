@@ -79,6 +79,11 @@ type operatorNoteReceipt struct {
 	Note sessions.OperatorNote `json:"note"`
 }
 
+// SetOperatorStatePathFn overrides the host operator state.yaml path resolver (for tests).
+func (s *Server) SetOperatorStatePathFn(fn func(context.Context, string) (string, error)) {
+	s.operatorStatePathFn = fn
+}
+
 // operatorStatePath resolves rk's host state.yaml through the test seam.
 func (s *Server) operatorStatePath(_ context.Context, _ string) (string, error) {
 	if s.operatorStatePathFn != nil {

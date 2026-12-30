@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"grid/internal/gridstore"
 	"grid/internal/operator"
 	"grid/internal/riff"
 
@@ -173,8 +174,16 @@ func (e *engine) launch(ctx context.Context, a operator.Attempt, fp string, req 
 func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp string, req SpawnRequest, action string, respawn, clearUnopened bool) {
 	id := a.ID
 	stamp := e.env.now().UTC().Format(time.RFC3339)
+	opID := a.DispatchOpID
+	if opID == "" {
+		opID = gridstore.NewOpID()
+	}
+	req.OpID = opID
 	if err := e.guarded(id, fp, func(t *operator.Attempt) {
 		t.Spawning = stamp
+		t.DispatchOpID = opID
+		t.SpawningWorktree = ""
+		t.SpawningBranch = ""
 		if respawn {
 			t.Respawned = true
 		}
@@ -185,6 +194,12 @@ func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp st
 			e.escalate(id, "spawn marker not written, nothing launched: "+err.Error())
 		}
 		return
+	}
+	req.WorktreeCreated = func(wtPath, br string) error {
+		return e.patch(id, func(t *operator.Attempt) {
+			t.SpawningWorktree = wtPath
+			t.SpawningBranch = br
+		})
 	}
 	opened, pane := false, ""
 	var attachErr error
@@ -258,6 +273,9 @@ func (e *engine) recordFailedWorktree(id string, err error) {
 func (e *engine) clearSpawning(id string, respawn bool) {
 	if err := e.patch(id, func(a *operator.Attempt) {
 		a.Spawning = ""
+		a.DispatchOpID = ""
+		a.SpawningWorktree = ""
+		a.SpawningBranch = ""
 		if respawn {
 			a.Respawned = false
 		}
@@ -428,6 +446,11 @@ func (e *engine) attach(ctx context.Context, a operator.Attempt, repo string, re
 		cur.Session = session
 		cur.Worktree = res.WorktreePath
 		cur.Spawning = ""
+		cur.DispatchOpID = ""
+		cur.SpawningWorktree = ""
+		cur.SpawningBranch = ""
+		cur.ReuseWorktree = ""
+		cur.ReuseBranch = ""
 		cur.FailedWorktree = ""
 		if res.Branch != "" {
 			cur.Branch = res.Branch

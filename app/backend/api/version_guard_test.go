@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -197,11 +198,12 @@ func TestGridStoreIncompatibleSchemaReturns426(t *testing.T) {
 	if err := seed.Close(); err != nil {
 		t.Fatal(err)
 	}
+	futureVer := gridstore.SchemaVersionCurrent + 1
 	db, err := sql.Open("sqlite", seed.DBPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE meta SET value = '2' WHERE key = 'schema_version'`); err != nil {
+	if _, err := db.Exec(`UPDATE meta SET value = ? WHERE key = 'schema_version'`, fmt.Sprintf("%d", futureVer)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -242,7 +244,7 @@ func TestGridStoreIncompatibleSchemaReturns426(t *testing.T) {
 	if err := json.NewDecoder(postRec.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if body.Code != "incompatible_schema_version" || body.StoredSchemaVersion != 2 || body.SupportedSchemaVersion != gridstore.SchemaVersion1 {
+	if body.Code != "incompatible_schema_version" || body.StoredSchemaVersion != futureVer || body.SupportedSchemaVersion != gridstore.SchemaVersionCurrent {
 		t.Fatalf("unexpected 426 body: %+v", body)
 	}
 

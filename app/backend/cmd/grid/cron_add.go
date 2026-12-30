@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"grid/internal/cron"
+	"grid/internal/gridclient"
 	"grid/internal/mcp"
 	"grid/internal/tmux"
 
@@ -283,14 +284,54 @@ func runCronAdd(cmd *cobra.Command, payload string, opts cronAddOpts) error {
 	if err := cron.ValidateRespawnIntent(intent); err != nil {
 		return usageError(fmt.Errorf("%w — pass repeatable --respawn <arg>", err))
 	}
-	dir, err := cronDir()
+
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		return err
+		return wrapGridClientErr(sink, opts.asJSON, err)
 	}
-	entry, err := cron.Add(dir, slug, intent)
+	req := gridclient.CronCreateRequest{
+		Name: name,
+		Schedule: gridclient.CronScheduleWire{
+			Kind:     schedule.Kind,
+			Interval: cronDurStr(schedule.Interval),
+			Min:      cronDurStr(schedule.Min),
+			Max:      cronDurStr(schedule.Max),
+			Expr:     schedule.Expr,
+			CatchUp:  schedule.CatchUp,
+			At:       schedule.At,
+		},
+		Target: gridclient.CronTargetWire{
+			Kind:    target.Kind,
+			Role:    target.Role,
+			Session: target.Session,
+			Pane:    target.Pane,
+			Server:  target.Server,
+		},
+		Payload:    payload,
+		Deliver:    deliver,
+		IfAbsent:   opts.ifAbsent,
+		Respawn:    respawn,
+		FreshAfter: cronDurStr(intent.FreshAfter),
+		Pinned:     opts.pinned,
+		CreatedBy: &gridclient.CronCreatedByWire{
+			Session: createdBy.Session,
+			Pane:    createdBy.Pane,
+			At:      createdBy.At,
+		},
+	}
+	if wakeOn != nil {
+		req.WakeOn = &gridclient.CronWakeOnWire{
+			Event:    wakeOn.Event,
+			Scope:    wakeOn.Scope,
+			Group:    wakeOn.Group,
+			Debounce: cronDurStr(wakeOn.Debounce),
+		}
+	}
+	created, err := client.CronCreate(ctx, slug, req)
 	if err != nil {
-		return err
+		return wrapGridClientErr(sink, opts.asJSON, err)
 	}
+	entry := cronWireToEntry(created)
 	if opts.asJSON {
 		sink.JSONResult(cronAddReceipt{
 			ID:       entry.ID,
@@ -302,6 +343,71 @@ func runCronAdd(cmd *cobra.Command, payload string, opts cronAddOpts) error {
 	}
 	sink.Dataf("%s %s [%s -> %s]\n", entry.ID, entry.Name, cronScheduleSummary(entry), cronTargetSummary(entry.Target, slug))
 	return nil
+}
+
+func cronDurStr(d cron.Duration) string {
+	if d.Duration <= 0 {
+		return ""
+	}
+	return d.String()
+}
+
+func cronWireToEntry(w gridclient.CronEntryWire) cron.Entry {
+	e := cron.Entry{
+		ID:       w.ID,
+		Name:     w.Name,
+		Run:      w.Run,
+		Payload:  w.Payload,
+		Deliver:  w.Deliver,
+		IfAbsent: w.IfAbsent,
+		Respawn:  w.Respawn,
+		Pinned:   w.Pinned,
+		Muted:    w.Muted,
+		MutedUntil: w.MutedUntil,
+		Target: cron.Target{
+			Kind:    w.Target.Kind,
+			Role:    w.Target.Role,
+			Session: w.Target.Session,
+			Pane:    w.Target.Pane,
+			Server:  w.Target.Server,
+		},
+		Schedule: cron.Schedule{
+			Kind:    w.Schedule.Kind,
+			Expr:    w.Schedule.Expr,
+			CatchUp: w.Schedule.CatchUp,
+			At:      w.Schedule.At,
+		},
+	}
+	if d, err := time.ParseDuration(w.Schedule.Interval); err == nil {
+		e.Schedule.Interval = cron.Duration{Duration: d}
+	}
+	if d, err := time.ParseDuration(w.Schedule.Min); err == nil {
+		e.Schedule.Min = cron.Duration{Duration: d}
+	}
+	if d, err := time.ParseDuration(w.Schedule.Max); err == nil {
+		e.Schedule.Max = cron.Duration{Duration: d}
+	}
+	if d, err := time.ParseDuration(w.FreshAfter); err == nil {
+		e.FreshAfter = cron.Duration{Duration: d}
+	}
+	if w.WakeOn != nil {
+		e.WakeOn = &cron.WakeOn{
+			Event: w.WakeOn.Event,
+			Scope: w.WakeOn.Scope,
+			Group: w.WakeOn.Group,
+		}
+		if d, err := time.ParseDuration(w.WakeOn.Debounce); err == nil {
+			e.WakeOn.Debounce = cron.Duration{Duration: d}
+		}
+	}
+	if w.CreatedBy != nil {
+		e.CreatedBy = cron.CreatedBy{
+			Session: w.CreatedBy.Session,
+			Pane:    w.CreatedBy.Pane,
+			At:      w.CreatedBy.At,
+		}
+	}
+	return e
 }
 
 // cronAddDeliverPolicy resolves the entry's deliver policy: an explicit

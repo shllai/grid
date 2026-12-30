@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"grid/api"
+	"grid/internal/gridstore"
 	"grid/internal/snapshot"
 	"grid/internal/testutil"
 	"grid/internal/tmux"
@@ -66,6 +72,17 @@ func TestMCPEndToEnd(t *testing.T) {
 	// unset in the child (the stdio server has no pane of its own) and
 	// XDG_STATE_HOME pointed at an isolated snapshot store.
 	xdgState := t.TempDir()
+	cronDir := filepath.Join(xdgState, "grid", "cron")
+	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
+	apiSrv.InitGridService(gridstore.NewStore(filepath.Join(xdgState, "grid", "grid")), nil)
+	apiSrv.SetCronDirFn(func() (string, error) { return cronDir, nil })
+	apiHTTP := httptest.NewServer(apiRouter)
+	t.Cleanup(apiHTTP.Close)
+	apiURL, err := url.Parse(apiHTTP.URL)
+	if err != nil {
+		t.Fatalf("parse api server URL: %v", err)
+	}
+
 	serverCmd := exec.Command(bin, "mcp")
 	env := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
@@ -75,9 +92,14 @@ func TestMCPEndToEnd(t *testing.T) {
 		}
 		env = append(env, kv)
 	}
-	// The cron tools write under XDG_STATE_HOME too; notify must find no daemon,
-	// so its origin resolves to a refused loopback port.
-	serverCmd.Env = withFixtureGigPath(append(env, "XDG_STATE_HOME="+xdgState, "GRID_HOST=127.0.0.1", "GRID_PORT=1", tmux.ServerAllowlistEnv+"="+server))
+	// Point the MCP server at the isolated test Grid server so cron_* tools
+	// execute over HTTP; we stop apiHTTP right before testing offline notify.
+	serverCmd.Env = withFixtureGigPath(append(env,
+		"XDG_STATE_HOME="+xdgState,
+		"GRID_HOST="+apiURL.Hostname(),
+		"GRID_PORT="+apiURL.Port(),
+		tmux.ServerAllowlistEnv+"="+server,
+	))
 
 	// Seed one snapshot in the isolated store so snapshot_list round-trips a
 	// real entry (the store API writes under XDG_STATE_HOME/hexokit/snapshots).
@@ -599,6 +621,9 @@ func TestMCPEndToEnd(t *testing.T) {
 	if rmRcpt.ID != addRcpt.ID || !rmRcpt.Removed {
 		t.Errorf("cron_rm receipt = %+v, want {id, removed:true}", rmRcpt)
 	}
+
+	// Stop the test Grid server so notify exercises its fail-silent unreachable path.
+	apiHTTP.Close()
 
 	// notify with no daemon reachable: delivered:false, no error (fail-silent).
 	res = call("notify", map[string]any{"message": "hi"})

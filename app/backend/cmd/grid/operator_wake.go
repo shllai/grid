@@ -1,21 +1,13 @@
 package main
 
 import (
-	"fmt"
-	"time"
+	"errors"
 
+	"grid/internal/gridclient"
 	"grid/internal/operator"
 
 	"github.com/spf13/cobra"
 )
-
-// rk operator wake — the door that makes the operator look. It writes to the
-// single host wake file ($XDG_STATE_HOME/hexokit/operator/host.wake); the host
-// operator loop consumes it and fires with `trigger:<reason>`. Writing the
-// marker needs no daemon and no tmux, and survives a daemon restart.
-
-// wakeNowFn is the marker timestamp source; a seam for tests.
-var wakeNowFn = time.Now
 
 func newOperatorWakeCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -72,6 +64,10 @@ func runOperatorWake(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
 	fail := func(err error) error {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			return wrapGridClientErr(sink, asJSON, err)
+		}
 		if asJSON {
 			return sink.Envelope(nil, err)
 		}
@@ -90,16 +86,17 @@ func runOperatorWake(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail(usageError(err))
 	}
-	wakePath, err := operator.HostWakePath()
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return fail(err)
 	}
-	if err := operator.WriteHostWake(wakePath, server, reason, wakeNowFn()); err != nil {
-		return fail(fmt.Errorf("writing wake marker: %w", err))
+	resp, err := client.OperatorWake(operatorTrackContext(cmd), server, reason)
+	if err != nil {
+		return fail(err)
 	}
 	if asJSON {
-		return sink.Envelope(wakeReceipt{Server: server, Reason: reason}, nil)
+		return sink.Envelope(wakeReceipt{Server: resp.Server, Reason: resp.Reason}, nil)
 	}
-	sink.Dataf("wake queued for %s: %s\n", server, reason)
+	sink.Dataf("wake queued for %s: %s\n", resp.Server, resp.Reason)
 	return nil
 }

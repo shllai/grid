@@ -10,6 +10,7 @@ import (
 // OperatorTabSpec describes an operator attempt spawned directly into a Grid workspace tab.
 type OperatorTabSpec struct {
 	Workspace         string // ws_id or slug
+	OpID              string // optional idempotency op_<ULID>
 	Group             string // Attempt.Group -> Tab.Tags + Tab.OriginGroup
 	Title             string
 	Cwd               string
@@ -79,6 +80,7 @@ func (sv *Service) SpawnOperatorTab(ctx context.Context, spec OperatorTabSpec) (
 
 	req := CreateTabReq{
 		ExpectedRev:       wsDoc.Rev,
+		OpID:              spec.OpID,
 		Title:             title,
 		Tags:              tags,
 		Marker:            "auto",

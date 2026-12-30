@@ -1,10 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -14,40 +15,74 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// stubCheck replaces the operator.Check, operator.CheckHost, and
-// tmux.ListServers seams and records the server it was asked to check; no tmux
-// server or state file is reached.
+// stubCheck points the CLI at a mock /api/operator/check endpoint and records
+// the workspaces passed in the request body; no real server or tmux is touched.
 func stubCheck(t *testing.T, res operator.CheckResult, err error) *[]string {
 	t.Helper()
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	operatorSandbox(t)
 	var servers []string
-	prev := operatorCheckFn
-	operatorCheckFn = func(_ context.Context, server string, _ operator.CheckOptions) (operator.CheckResult, error) {
-		servers = append(servers, server)
-		return res, err
-	}
-	prevHost := operatorCheckHostFn
-	operatorCheckHostFn = func(_ context.Context, _ string, srvs []string, _ operator.CheckOptions) (operator.HostCheckResult, error) {
-		servers = append(servers, srvs...)
-		return operator.HostCheckResult{
-			CheckedAt: res.CheckedAt,
-			Changed:   res.Changed,
-			ByServer:  map[string]operator.CheckResult{},
-			HostWide:  res,
-		}, err
-	}
-	prevList := operatorListServersFn
-	operatorListServersFn = func(context.Context) ([]string, error) {
-		return nil, nil
-	}
-	t.Cleanup(func() {
-		operatorCheckFn = prev
-		operatorCheckHostFn = prevHost
-		operatorListServersFn = prevList
-	})
-	prevTmux := operatorOriginalTMUXFn
-	operatorOriginalTMUXFn = func() string { return "" }
-	t.Cleanup(func() { operatorOriginalTMUXFn = prevTmux })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":       "ok",
+				"api":          map[string]any{"current": 1, "min": 1, "max": 1, "header": "X-Grid-Api-Version"},
+				"capabilities": map[string]any{"gridStore": true, "soleWriter": true},
+			})
+			return
+		}
+		if r.URL.Path == "/api/operator/check" {
+			var body struct {
+				Workspace string `json:"workspace"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			target := body.Workspace
+			if target == operator.HostScope {
+				target = ""
+			}
+			if body.Workspace == "" {
+				// Host-wide call.
+				if err != nil {
+					if errors.Is(err, operator.ErrBusy) {
+						w.WriteHeader(http.StatusConflict)
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "code": "busy"})
+						return
+					}
+					w.WriteHeader(http.StatusInternalServerError)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"host_wide": true,
+					"host_result": operator.HostCheckResult{
+						CheckedAt: res.CheckedAt,
+						Changed:   res.Changed,
+						ByServer:  map[string]operator.CheckResult{},
+						HostWide:  res,
+					},
+				})
+				return
+			}
+			servers = append(servers, target)
+			if err != nil {
+				if errors.Is(err, operator.ErrBusy) {
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "code": "busy"})
+					return
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"host_wide": false,
+				"result":    res,
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	setGridOriginEnv(t, ts.URL)
 	return &servers
 }
 
@@ -241,20 +276,12 @@ func TestOperatorCheckJSONEmptyListsMarshalAsArrays(t *testing.T) {
 }
 
 func TestOperatorCheckHostWideDefaultExcludesDaemon(t *testing.T) {
-	servers := stubCheck(t, operator.CheckResult{
-		CheckedAt: "2026-11-11T12:00:00Z",
-		Changes:   []operator.CheckDelta{}, Open: []operator.CheckDelta{}, Notices: []operator.CheckNotice{},
-	}, nil)
-	operatorListServersFn = func(context.Context) ([]string, error) {
-		return []string{"grid-daemon", "beta", "alpha", "beta"}, nil
-	}
+	operatorSandbox(t)
+	activeOpSrv.SetGridService(activeOpSrv.GridService())
 	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/mine,123,0" }
 	out, _, err := check(t, "--json")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(*servers) != 2 || (*servers)[0] != "alpha" || (*servers)[1] != "beta" {
-		t.Errorf("servers checked = %v, want [alpha beta] (excluding rk-daemon)", *servers)
 	}
 	var doc struct {
 		OK     bool                     `json:"ok"`

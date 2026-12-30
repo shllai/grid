@@ -34,12 +34,17 @@ const (
 	DefaultClientAPIMin = 1
 	DefaultClientAPIMax = 1
 
-	DeadlineRead     = 10 * time.Second
-	DeadlineMutate   = 15 * time.Second
-	DeadlineImport   = 30 * time.Second
-	DeadlineTerminal = 15 * time.Second
-	DeadlineRiff     = 90 * time.Second
-	DeadlineAwaitCap = 320 * time.Second
+	DeadlineRead      = 10 * time.Second
+	DeadlineMutate    = 15 * time.Second
+	DeadlineImport    = 30 * time.Second
+	DeadlineTerminal  = 15 * time.Second
+	DeadlineRiff      = 90 * time.Second
+	DeadlineAwaitCap  = 320 * time.Second
+	DeadlinePlanRead  = 30 * time.Second
+	DeadlinePlanWrite = 75 * time.Second
+	DeadlinePlanTick  = 300 * time.Second
+	DeadlineAutopilot = 120 * time.Second
+	DeadlineCronTick  = 60 * time.Second
 
 	maxResponseBytes      = 4 * 1024 * 1024
 	reconcilePollInterval = 100 * time.Millisecond
@@ -385,12 +390,12 @@ func (c *Client) classifyHTTPError(status int, raw []byte) *ClientError {
 		if remedy == "" {
 			remedy = "re-resolve target with 'grid grid resolve' or list live terminals with 'grid mux panes'"
 		}
-	case doc.Code == "validation" || doc.Code == "invalid_request" || doc.ExitCode == 2:
-		kind = ErrKindValidation
 	case doc.Code == "subprocess" || doc.ExitCode == 3:
 		kind = ErrKindSubprocess
 	case doc.Code == "precondition" || doc.ExitCode == 1:
 		kind = ErrKindPrecondition
+	case status == http.StatusBadRequest || doc.Code == "validation" || doc.Code == "invalid_request" || doc.ExitCode == 2:
+		kind = ErrKindValidation
 	case status == http.StatusNotFound || doc.Code == "not_found":
 		kind = ErrKindNotFound
 	case status == http.StatusConflict || doc.Code == "rev_conflict" || doc.Code == "idempotency_conflict" || doc.Code == "agent_busy" || doc.Code == "agent_waiting" || doc.Code == "protected" || doc.Code == "duplicate_slug":

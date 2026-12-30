@@ -4,17 +4,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"grid/api"
 	"grid/internal/config"
+	"grid/internal/cron"
+	"grid/internal/gridstore"
+	"grid/internal/operator"
 	"grid/internal/settings"
 	"grid/internal/tmux"
 )
@@ -299,5 +305,147 @@ func TestRunHeadlessInvokesEnsureSiblingsHook(t *testing.T) {
 	cancel()
 	if err := <-errCh; err != nil {
 		t.Fatalf("Run shutdown error: %v", err)
+	}
+}
+
+func TestRunRejectsDuplicateAndSimultaneousStartups(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	stateDir := filepath.Join(tmp, "state")
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	t.Setenv(settings.ConfigDirEnv, filepath.Join(tmp, "config"))
+	t.Setenv("TMUX_TMPDIR", filepath.Join(tmp, "tmux"))
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GRID_PORT", "")
+	t.Setenv("GRID_HOST", "127.0.0.1")
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+
+	readyCh := make(chan string, 1)
+	errCh1 := make(chan error, 1)
+	go func() {
+		errCh1 <- Run(ctx1, Options{
+			Version:    "dev",
+			ServerMode: api.ServerModeHeadless,
+			BindAddr:   "127.0.0.1:0",
+			Hooks: Hooks{
+				TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+				OnServerReady: func(_ context.Context, addr string, _ *api.Server) {
+					readyCh <- addr
+				},
+			},
+		})
+	}()
+
+	var addr1 string
+	select {
+	case addr1 = <-readyCh:
+	case err := <-errCh1:
+		t.Fatalf("primary Run exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for primary serverboot.Run")
+	}
+
+	// Verify Schema v2 + sole_writer=server upgraded at startup, and locks are held.
+	ro := gridstore.OpenReadOnlyStore(filepath.Join(stateDir, "grid", "grid"))
+	meta, err := ro.ReadMetaInfo()
+	_ = ro.Close()
+	if err != nil || meta.SchemaVersion != gridstore.SchemaVersion2 || !meta.SoleWriter {
+		t.Fatalf("unexpected startup store meta: (%+v, %v)", meta, err)
+	}
+	if held, err := operator.ProbeStateLock(filepath.Join(stateDir, "grid", "operator", operator.HostStateFileName)); err != nil || !held {
+		t.Fatalf("expected operator state lock held at startup: (%v, %v)", held, err)
+	}
+	if tickHeld, entriesHeld, err := cron.ProbeLocks(filepath.Join(stateDir, "grid", "cron")); err != nil || !tickHeld || !entriesHeld {
+		t.Fatalf("expected cron locks held at startup: (%v, %v, %v)", tickHeld, entriesHeld, err)
+	}
+
+	// Second startup (transition mode, different port) targeting same state dir MUST fail fast with *WriterLockError.
+	err2 := Run(context.Background(), Options{
+		Version:    "dev",
+		ServerMode: api.ServerModeTransition,
+		BindAddr:   "127.0.0.1:0",
+		Hooks: Hooks{
+			TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+			OnServerReady: func(context.Context, string, *api.Server) {
+				t.Error("duplicate startup must never invoke OnServerReady")
+			},
+		},
+	})
+	var wle *gridstore.WriterLockError
+	if !errors.As(err2, &wle) {
+		t.Fatalf("expected *gridstore.WriterLockError on duplicate startup, got %v", err2)
+	}
+	if wle.Owner == nil || wle.Owner.BindAddr != addr1 || wle.Owner.ServerMode != "headless" {
+		t.Fatalf("unexpected WriterLockError owner: %+v (want bind=%s)", wle.Owner, addr1)
+	}
+
+	cancel1()
+	if err := <-errCh1; err != nil {
+		t.Fatalf("primary Run shutdown error: %v", err)
+	}
+
+	// Simultaneous race: two fresh Run calls against the same unlocked state dir.
+	simRoot := t.TempDir()
+	t.Setenv("HOME", simRoot)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(simRoot, "state"))
+	t.Setenv(settings.ConfigDirEnv, filepath.Join(simRoot, "config"))
+	t.Setenv("TMUX_TMPDIR", filepath.Join(simRoot, "tmux"))
+
+	raceCtx, raceCancel := context.WithCancel(context.Background())
+	defer raceCancel()
+	var (
+		wg        sync.WaitGroup
+		winners   atomic.Int32
+		rejected  atomic.Int32
+		winnerCh  = make(chan string, 2)
+		raceErrCh = make(chan error, 2)
+	)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		mode := api.ServerModeHeadless
+		if i == 1 {
+			mode = api.ServerModeTransition
+		}
+		go func(m api.ServerMode) {
+			defer wg.Done()
+			err := Run(raceCtx, Options{
+				Version:    "dev",
+				ServerMode: m,
+				BindAddr:   "127.0.0.1:0",
+				Hooks: Hooks{
+					TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+					OnServerReady: func(_ context.Context, addr string, _ *api.Server) {
+						winners.Add(1)
+						winnerCh <- addr
+					},
+				},
+			})
+			raceErrCh <- err
+		}(mode)
+	}
+
+	select {
+	case <-winnerCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for simultaneous Run winner")
+	}
+	// The loser must fail with *WriterLockError without waiting for raceCancel.
+	select {
+	case err := <-raceErrCh:
+		var lwle *gridstore.WriterLockError
+		if !errors.As(err, &lwle) {
+			t.Fatalf("simultaneous loser error = %v, want *WriterLockError", err)
+		}
+		rejected.Add(1)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for simultaneous loser to fail fast")
+	}
+	raceCancel()
+	wg.Wait()
+
+	if winners.Load() != 1 || rejected.Load() != 1 {
+		t.Fatalf("simultaneous start winners=%d rejected=%d, want 1/1", winners.Load(), rejected.Load())
 	}
 }

@@ -124,16 +124,6 @@ func TestScreenFreeModesDoNotNeedGig(t *testing.T) {
 	}
 }
 
-// TestOperatorCheckStopsWithoutGig: the check verb runs the process walk, so it
-// is facts-dependent even though the parent command's RunE does not run.
-func TestOperatorCheckStopsWithoutGig(t *testing.T) {
-	stubNoGig(t)
-	_, _, err := check(t, "-L", "demo")
-	if err == nil || !strings.Contains(err.Error(), "gig is required for xk operator check") {
-		t.Errorf("operator check without gig: err = %v, want the install hint", err)
-	}
-}
-
 func TestFactsDependentVerbStopsWithoutGig(t *testing.T) {
 	orig := gigFactsLoadFn
 	gigFactsLoadFn = func(context.Context) (gigfacts.Facts, error) {

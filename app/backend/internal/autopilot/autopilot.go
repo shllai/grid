@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"grid/internal/gridstore"
 	"grid/internal/operator"
 	"grid/internal/stdioexec"
 )
@@ -114,6 +115,7 @@ type Panes interface {
 
 // SpawnRequest is one agent window: a worktree of Repo, prepared, then a tab.
 type SpawnRequest struct {
+	OpID             string
 	Repo             string
 	Session          string
 	EnsureSession    bool
@@ -124,6 +126,7 @@ type SpawnRequest struct {
 	ExistingWorktree string
 	Prompt           string
 	Prepare          func(ctx context.Context, worktree string) error
+	WorktreeCreated  func(worktreePath, branch string) error
 	Note             string
 	Opened           func(SpawnResult) error
 }
@@ -146,9 +149,10 @@ type Spawner interface {
 
 // Env is everything a verb needs.
 type Env struct {
-	Server    string
-	StatePath string
-	Run       Runner
+	Server      string
+	StatePath   string
+	GridService *gridstore.Service
+	Run         Runner
 	Spawn     Spawner
 	Panes     Panes
 	// HostPaneCwds lists the working directory of every pane on the host, which

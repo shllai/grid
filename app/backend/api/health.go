@@ -12,6 +12,7 @@ import (
 	"grid/internal/buildid"
 	"grid/internal/codebridge"
 	"grid/internal/gmux"
+	"grid/internal/gridstore"
 	"grid/internal/settings"
 	"grid/internal/tmux"
 )
@@ -45,11 +46,18 @@ type HealthHostIdentity struct {
 	CanonicalURL  string `json:"canonicalUrl,omitempty"`
 }
 
+// HealthStoreInfo summarizes gridstore schema and sole-writer posture on GET /api/health.
+type HealthStoreInfo struct {
+	SchemaVersion int  `json:"schemaVersion"`
+	SoleWriter    bool `json:"soleWriter"`
+}
+
 // HealthCapabilities summarizes live server capabilities derived from runtime wiring and probes.
 type HealthCapabilities struct {
 	Headless       bool `json:"headless"`
 	UI             bool `json:"ui"`
 	GridStore      bool `json:"gridStore"`
+	SoleWriter     bool `json:"soleWriter"`
 	Gmux           bool `json:"gmux"`
 	Tmux           bool `json:"tmux"`
 	MCP            bool `json:"mcp"`
@@ -132,10 +140,22 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	var hostID string
 	gridStoreOK := false
+	storeInfo := HealthStoreInfo{
+		SchemaVersion: gridstore.SchemaVersionCurrent,
+		SoleWriter:    true,
+	}
 	if sv := s.healthGridService(); sv != nil {
 		gridStoreOK = true
 		if id, err := sv.HostID(); err == nil {
 			hostID = id
+		}
+		if st := sv.Store(); st != nil {
+			if meta, err := st.ReadMetaInfo(); err == nil && meta.SchemaVersion > 0 {
+				storeInfo = HealthStoreInfo{
+					SchemaVersion: meta.SchemaVersion,
+					SoleWriter:    meta.SoleWriter,
+				}
+			}
 		}
 	}
 
@@ -153,6 +173,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Headless:       mode.IsHeadless(),
 		UI:             !mode.IsHeadless(),
 		GridStore:      gridStoreOK,
+		SoleWriter:     storeInfo.SoleWriter,
 		Gmux:           gmuxCap.Available,
 		Tmux:           tmuxCap.Available,
 		MCP:            s.mcpHandler != nil,
@@ -170,6 +191,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"serverMode":   mode.String(),
 		"api":          CurrentAPIVersionInfo(),
 		"host":         hostInfo,
+		"store":        storeInfo,
 		"capabilities": caps,
 		"gmux":         gmuxCap,
 		"tmux":         tmuxCap,

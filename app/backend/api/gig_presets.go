@@ -348,6 +348,14 @@ func (b tmuxPresetBindings) Clear(ctx context.Context, pb gigsettings.PresetBind
 // forkable.
 func (s *Server) SetGigFactsSnapshot(f func() gigfacts.Snapshot) { s.gigFactsSnapshot = f }
 
+// GigFactsSnapshot returns the current agent-CLI facts snapshot.
+func (s *Server) GigFactsSnapshot() gigfacts.Snapshot {
+	if s.gigFactsSnapshot == nil {
+		return gigfacts.Snapshot{}
+	}
+	return s.gigFactsSnapshot()
+}
+
 // SetChatLocator wires the daemon's gig chat locator behind the operator
 // transcript paths. Nil resolves nothing (the test router).
 func (s *Server) SetChatLocator(l *gigfacts.ChatLocator) { s.chatLocator = l }

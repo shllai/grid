@@ -177,6 +177,19 @@ func isGridHostAPICommand(cmd *cobra.Command, args []string) bool {
 	case "mux send", "mux capture", "mux kill", "mux await", "mux panes":
 		return isGridMuxInvocation(cmd, args...)
 	}
+	if strings.HasPrefix(path, "plan ") {
+		return path != "plan init" && path != "plan auth" && !strings.HasPrefix(path, "plan auth ")
+	}
+	if strings.HasPrefix(path, "operator autopilot ") || strings.HasPrefix(path, "operator track ") {
+		return true
+	}
+	switch path {
+	case "operator check", "operator brief", "operator adopt", "operator wake", "operator request":
+		return true
+	}
+	if path == "cron" || strings.HasPrefix(path, "cron ") {
+		return true
+	}
 	return false
 }
 

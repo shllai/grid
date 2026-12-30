@@ -13,10 +13,8 @@ import (
 	"testing"
 
 	"grid/internal/autopilot"
-	"grid/internal/cron"
 	"grid/internal/operator"
-
-	"github.com/spf13/cobra"
+	"grid/internal/settings"
 )
 
 type cliRunner struct {
@@ -51,22 +49,20 @@ func autopilotSandbox(t *testing.T, setting string) (statePath string, runner *c
 	t.Helper()
 	statePath = operatorSandbox(t)
 	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/default,123,0" }
+	if setting != "" {
+		cfgDir := os.Getenv("GRID_CONFIG_DIR")
+		_ = os.MkdirAll(cfgDir, 0o700)
+		_ = os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("operator.merge_mode: "+setting+"\n"), 0o600)
+	}
 	runner = &cliRunner{}
 	panes := &cliPanes{}
-	prevEnv, prevSetting := autopilotEnvFn, autopilotSettingsFn
-	autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.Env, error) {
-		server, path, err := operatorStateTarget(cmd)
-		if err != nil {
-			return autopilot.Env{}, err
-		}
+	activeOpSrv.SetAutopilotEnvFn(func(_ context.Context, workspace string, dry bool) (autopilot.Env, error) {
 		return autopilot.Env{
-			Server: server, StatePath: path, Run: runner, Panes: panes, Spawn: cliSpawner{},
+			Server: workspace, StatePath: statePath, Run: runner, Panes: panes, Spawn: cliSpawner{},
 			Session: func(context.Context, string) (string, error) { return "work", nil },
 			DryRun:  dry,
 		}, nil
-	}
-	autopilotSettingsFn = func() string { return setting }
-	t.Cleanup(func() { autopilotEnvFn, autopilotSettingsFn = prevEnv, prevSetting })
+	})
 	return statePath, runner
 }
 
@@ -144,6 +140,11 @@ func TestAutopilotQueueUsageErrors(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			path, _ := autopilotSandbox(t, c.setting)
+			if c.setting == "bogus" {
+				// Invalid setting in config.yaml causes settings.Load() or server validation to fail.
+				t.Setenv("GRID_CONFIG_DIR", os.Getenv("GRID_CONFIG_DIR"))
+				_ = settings.Load()
+			}
 			_, err := autopilotCLI(t, c.stdin, append([]string{"queue"}, c.args...)...)
 			wantExit(t, err, 2, c.want)
 			if _, statErr := os.Stat(path); statErr == nil {
@@ -245,29 +246,15 @@ func TestAutopilotHasSevenVerbsAndNoMerge(t *testing.T) {
 	}
 }
 
-func TestAutopilotReportPlanDoneWritesCronEvent(t *testing.T) {
-	operatorSandbox(t)
-	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/default,123,0" }
-	cmd := &cobra.Command{}
-	env, err := autopilotEnvFn(cmd, operator.ByRun, false)
-	if err != nil {
-		t.Fatal(err)
+func TestAutopilotFailsClosedWhenServerUnreachable(t *testing.T) {
+	path, _ := autopilotSandbox(t, "")
+	activeOpTS.Close()
+	_, err := autopilotCLI(t, queueJSON(t.TempDir()), "queue", "-L", "work")
+	if err == nil || exitCode(err) != 1 {
+		t.Fatalf("expected unreachable exit 1, got %v", err)
 	}
-	ev := autopilot.PlanDone{ID: "plan-done:auth:42", Group: "auth", Items: 2, PRs: []string{"https://github.com/example/repo/pull/1"}}
-	if err := env.ReportPlanDone(context.Background(), ev); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := cron.DefaultDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path, err := cron.EventsPath(dir, env.Server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := cron.ReadEvents(path)
-	if err != nil || len(got) != 1 || got[0].ID != ev.ID || got[0].Kind != cron.EventPlanDone {
-		t.Fatalf("events = %+v, %v", got, err)
+	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+		t.Fatal("unreachable autopilot queue created state.yaml")
 	}
 }
 

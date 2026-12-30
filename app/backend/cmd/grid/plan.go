@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +14,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridclient"
 	"grid/internal/linear"
 	"grid/internal/settings"
-	"grid/internal/tmux"
 	"grid/internal/validate"
 
 	"github.com/spf13/cobra"
@@ -34,14 +32,6 @@ var (
 	planOAuthTokenURL          = linear.DefaultOAuthTokenURL
 	planOpenBrowserFn          = openBrowserURL
 	planOAuthClientIDSettingFn = func() string { return settings.Load().LinearOAuthClientID }
-	planOriginalTMUXFn         = func() string { return tmux.OriginalTMUX }
-	planGetBindingFn           = tmux.GetPlanProject
-	planSetBindingFn           = tmux.SetPlanProject
-	planClearBindingFn         = tmux.ClearPlanProject
-	planListServersFn          = tmux.ListServers
-	planLocalIdentityFn        = resolveLocalHostIdentity
-	planGridStoreFn            = gridstore.OpenDefaultStore
-	planGridMuxManagerFn       = gridstore.NewDefaultMuxManager
 )
 
 func openBrowserURL(ctx context.Context, rawURL string) error {
@@ -96,17 +86,6 @@ func planAccountStore() (*linear.AccountStore, error) {
 	), nil
 }
 
-func planAccountRouter() (*linear.MultiHostCache, error) {
-	store, err := planAccountStore()
-	if err != nil {
-		return nil, err
-	}
-	return linear.NewMultiHostCache(
-		store,
-		linear.WithRouterClientOptions(linear.WithEndpoint(planEndpoint)),
-	), nil
-}
-
 func validateAccountFlag(raw string) (string, error) {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	if trimmed == "" {
@@ -116,30 +95,6 @@ func validateAccountFlag(raw string) (string, error) {
 		return "", usageError(errors.New(msg))
 	}
 	return trimmed, nil
-}
-
-func planClientForProject(ctx context.Context, accountFlag, rawRef string) (string, linear.ProjectRef, linear.RouterClient, error) {
-	acct, err := validateAccountFlag(accountFlag)
-	if err != nil {
-		return "", linear.ProjectRef{}, nil, err
-	}
-	router, err := planAccountRouter()
-	if err != nil {
-		return "", linear.ProjectRef{}, nil, err
-	}
-	return router.ResolveProjectClient(ctx, acct, rawRef)
-}
-
-func planClientForIssue(ctx context.Context, accountFlag, issueKeyOrID string) (string, linear.RouterClient, error) {
-	acct, err := validateAccountFlag(accountFlag)
-	if err != nil {
-		return "", nil, err
-	}
-	router, err := planAccountRouter()
-	if err != nil {
-		return "", nil, err
-	}
-	return router.ResolveIssueClient(ctx, acct, issueKeyOrID)
 }
 
 func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
@@ -182,194 +137,113 @@ func resolveLinearOAuthClientID(flagVal string) string {
 	return strings.TrimSpace(planOAuthClientIDSettingFn())
 }
 
-func planUseGrid(_ string) bool {
-	return true
-}
-
-func resolvePlanWorkspaceTarget(serverFlag, workspaceFlag string, preferBound bool) (string, bool, error) {
+func resolvePlanWorkspaceWithClient(ctx context.Context, client *gridclient.Client, serverFlag, workspaceFlag, accountFlag string, preferBound bool) (string, error) {
 	wsTrim := strings.TrimSpace(workspaceFlag)
 	srvTrim := strings.TrimSpace(serverFlag)
 	if wsTrim != "" && srvTrim != "" && wsTrim != srvTrim {
-		return "", true, usageError(fmt.Errorf("--workspace %q and --server/-L %q disagree", wsTrim, srvTrim))
-	}
-	gridMode := planUseGrid(workspaceFlag)
-	if !gridMode {
-		return planServer(serverFlag), false, nil
+		return "", usageError(fmt.Errorf("--workspace %q and --server/-L %q disagree", wsTrim, srvTrim))
 	}
 	explicit := wsTrim
 	if explicit == "" {
 		explicit = srvTrim
 	}
-	store, err := planGridStoreFn()
+
+	host, err := client.GetHost(ctx)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
-	defer func() { _ = store.Close() }()
 
 	if explicit != "" {
-		wsID, err := store.ResolveWorkspaceID(explicit)
-		if err != nil {
-			return "", true, fmt.Errorf("resolve Grid workspace %q: %w", explicit, err)
+		for _, ws := range host.Workspaces {
+			if ws.ID == explicit || ws.Slug == explicit {
+				return ws.Slug, nil
+			}
 		}
-		doc, err := store.ReadWorkspace(wsID)
-		if err != nil {
-			return "", true, err
-		}
-		return doc.Slug, true, nil
+		return "", fmt.Errorf("resolve Grid workspace %q: not found on %s", explicit, client.Target().DisplayHost())
 	}
 
 	if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-		wsIDs, lerr := store.ListWorkspaceIDs()
-		if lerr == nil {
-			for _, id := range wsIDs {
-				doc, rerr := store.ReadWorkspace(id)
-				if rerr == nil && doc.MuxID == sock {
-					return doc.Slug, true, nil
-				}
+		for _, ws := range host.Workspaces {
+			if ws.MuxID == sock {
+				return ws.Slug, nil
 			}
 		}
 	}
 
 	if preferBound {
-		bindings, err := store.ListPlanBindings()
+		plansResp, err := client.ListPlans(ctx, false, accountFlag)
 		if err != nil {
-			return "", true, err
+			return "", err
 		}
-		if len(bindings) == 1 {
-			for wsSlug := range bindings {
-				return wsSlug, true, nil
+		boundSet := map[string]bool{}
+		var boundList []string
+		for _, row := range plansResp.Plans {
+			for _, ws := range row.Workspaces {
+				if !boundSet[ws] {
+					boundSet[ws] = true
+					boundList = append(boundList, ws)
+				}
 			}
 		}
-		if len(bindings) > 1 {
-			names := make([]string, 0, len(bindings))
-			for wsSlug := range bindings {
-				names = append(names, wsSlug)
-			}
-			sort.Strings(names)
-			return "", true, usageError(fmt.Errorf("multiple Grid workspaces have bound plans (%s); pass --workspace <slug>", strings.Join(names, ", ")))
+		sort.Strings(boundList)
+		if len(boundList) == 1 {
+			return boundList[0], nil
+		}
+		if len(boundList) > 1 {
+			return "", usageError(fmt.Errorf("multiple Grid workspaces have bound plans (%s); pass --workspace <slug>", strings.Join(boundList, ", ")))
 		}
 	}
 
-	slugs, err := store.ListUserWorkspaceSlugs()
-	if err != nil {
-		return "", true, err
+	var userSlugs []string
+	for _, ws := range host.Workspaces {
+		if ws.Protected {
+			continue
+		}
+		userSlugs = append(userSlugs, ws.Slug)
 	}
-	switch len(slugs) {
+	switch len(userSlugs) {
 	case 1:
-		return slugs[0], true, nil
+		return userSlugs[0], nil
 	case 0:
-		return "", true, errors.New("no Grid workspace found in state.db; create one or pass --workspace <slug>")
+		return "", errors.New("no Grid workspace found; create one or pass --workspace <slug>")
 	default:
-		return "", true, usageError(fmt.Errorf("multiple Grid workspaces exist (%s); pass --workspace <slug>", strings.Join(slugs, ", ")))
+		return "", usageError(fmt.Errorf("multiple Grid workspaces exist (%s); pass --workspace <slug>", strings.Join(userSlugs, ", ")))
 	}
 }
 
-func planReadBinding(ctx context.Context, workspace string, gridMode bool) (string, error) {
-	if !gridMode {
-		return planGetBindingFn(ctx, workspace)
-	}
-	store, err := planGridStoreFn()
+func resolvePlanTargetWithClient(cmd *cobra.Command, argRef, serverFlag, workspaceFlag, accountFlag string, preferBound bool) (*gridclient.Client, string, string, error) {
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		return "", err
+		return nil, "", "", err
 	}
-	defer func() { _ = store.Close() }()
-	return store.GetPlanProject(workspace)
-}
-
-func planWriteBinding(ctx context.Context, workspace, slug string, gridMode bool) error {
-	if !gridMode {
-		return planSetBindingFn(ctx, workspace, slug)
-	}
-	store, err := planGridStoreFn()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = store.Close() }()
-	if err := store.SetPlanProject(workspace, slug); err != nil {
-		if errors.Is(err, gridstore.ErrProtected) {
-			return fmt.Errorf("workspace %q is protected and cannot be bound to a plan", workspace)
-		}
-		return err
-	}
-	return nil
-}
-
-func planRemoveBinding(ctx context.Context, workspace string, gridMode bool) error {
-	if !gridMode {
-		return planClearBindingFn(ctx, workspace)
-	}
-	store, err := planGridStoreFn()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = store.Close() }()
-	return store.ClearPlanProject(workspace)
-}
-
-func planServer(flagVal string) string {
-	if s := strings.TrimSpace(flagVal); s != "" {
-		return s
-	}
-	tmuxEnv := planOriginalTMUXFn()
-	if tmuxEnv == "" {
-		return "default"
-	}
-	socket := tmuxEnv
-	if i := strings.IndexByte(socket, ','); i >= 0 {
-		socket = socket[:i]
-	}
-	if socket == "" {
-		return "default"
-	}
-	return filepath.Base(socket)
-}
-
-func planClientWithOptions(extraOpts ...linear.ClientOption) (*linear.Client, error) {
-	keyPath, oauthPath, err := planAuthPaths()
-	if err != nil {
-		return nil, err
-	}
-	cred, err := linear.ResolveCredential(keyPath, oauthPath)
-	if err != nil {
-		return nil, err
-	}
-	opts := append([]linear.ClientOption{linear.WithEndpoint(planEndpoint)}, extraOpts...)
-	if cred.Source == linear.AuthSourceOAuth {
-		if cred.AccountsPath != "" && cred.OrgSlug != "" {
-			store := linear.NewAccountStore(cred.AccountsPath, linear.WithLegacyPaths(keyPath, oauthPath), linear.WithAccountTokenURL(planOAuthTokenURL))
-			src := store.NewAccountOAuthTokenSource(cred.OrgSlug)
-			return linear.NewClientWithTokenProvider(src, opts...)
-		}
-		src := linear.NewOAuthTokenSource(oauthPath, linear.WithOAuthTokenURL(planOAuthTokenURL))
-		return linear.NewClientWithTokenProvider(src, opts...)
-	}
-	return linear.NewClientWithCredential(cred, opts...)
-}
-
-func resolvePlanTarget(ctx context.Context, argRef, serverFlag, workspaceFlag string) (string, string, bool, error) {
+	ctx := cmdContext(cmd)
 	if parsed := linear.ParseProjectRef(argRef); parsed.SlugID != "" {
 		qualified := linear.FormatBindingRef(parsed.OrgSlug, parsed.SlugID)
-		target, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
-		if err != nil {
+		ws, werr := resolvePlanWorkspaceWithClient(ctx, client, serverFlag, workspaceFlag, accountFlag, preferBound)
+		if werr != nil {
 			if strings.TrimSpace(workspaceFlag) != "" || strings.TrimSpace(serverFlag) != "" {
-				return "", "", gridMode, err
+				return nil, "", "", werr
 			}
-			return qualified, "", gridMode, nil
+			return client, qualified, "", nil
 		}
-		return qualified, target, gridMode, nil
+		return client, qualified, ws, nil
 	}
-	target, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
+	ws, err := resolvePlanWorkspaceWithClient(ctx, client, serverFlag, workspaceFlag, accountFlag, preferBound)
 	if err != nil {
-		return "", "", gridMode, err
+		return nil, "", "", err
 	}
-	bound, err := planReadBinding(ctx, target, gridMode)
+	plansResp, err := client.ListPlans(ctx, false, accountFlag)
 	if err != nil {
-		return "", target, gridMode, err
+		return nil, "", ws, err
 	}
-	if bound == "" {
-		return "", target, gridMode, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `grid plan bind <project-id>`)", target)
+	for _, row := range plansResp.Plans {
+		for _, bws := range row.Workspaces {
+			if bws == ws {
+				return client, linear.FormatBindingRef(row.OrgSlug, row.SlugID), ws, nil
+			}
+		}
 	}
-	return bound, target, gridMode, nil
+	return nil, "", ws, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `grid plan bind <project-id>`)", ws)
 }
 
 func readTextOrStdin(cmd *cobra.Command, raw string) (string, error) {
@@ -919,7 +793,11 @@ func newPlanInitCmd() *cobra.Command {
 // --- grid plan list ---
 
 type planListRow struct {
-	linear.ProjectSummary
+	SlugID          string   `json:"slug_id"`
+	OrgSlug         string   `json:"org_slug,omitempty"`
+	OrgName         string   `json:"org_name,omitempty"`
+	Name            string   `json:"name"`
+	URL             string   `json:"url"`
 	BoundWorkspaces []string `json:"bound_workspaces,omitempty"`
 }
 
@@ -936,51 +814,33 @@ func newPlanListCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			router, err := planAccountRouter()
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			var projects []linear.ProjectSummary
-			if acct != "" {
-				c, cerr := router.ClientForAccount(acct)
-				if cerr != nil {
-					return finishPlanResult(sink, asJSON, nil, cerr)
-				}
-				projects, err = c.ListProjects(cmd.Context())
-				if err != nil {
-					return finishPlanResult(sink, asJSON, nil, err)
-				}
-				store, serr := planAccountStore()
-				if serr == nil {
-					if acc, rerr := store.ResolveAccount(acct); rerr == nil && acc.Metadata.Source == linear.AccountSourceAccounts {
-						for i := range projects {
-							projects[i].OrgSlug = acc.Metadata.OrgSlug
-							projects[i].OrgName = acc.Metadata.OrgName
-						}
-					}
-				}
-			} else {
-				res, lerr := router.ListProjectsAll(cmd.Context())
-				for aKey, aErr := range res.Errors {
-					if !asJSON {
-						sink.Notef("warning: account %s failed: %v\n", aKey, aErr)
-					}
-				}
-				if lerr != nil {
-					return finishPlanResult(sink, asJSON, nil, lerr)
-				}
-				projects = res.Projects
+			resp, err := client.ListPlans(cmd.Context(), true, acct)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			bindings := collectWorkspaceBindings(cmd.Context())
-			rows := make([]planListRow, 0, len(projects))
+			if !resp.Configured && len(resp.Plans) == 0 {
+				return finishPlanResult(sink, asJSON, nil, linear.ErrNoAPIKey)
+			}
+			rows := make([]planListRow, 0, len(resp.Plans))
 			hasOrgCol := false
-			for _, p := range projects {
+			for _, p := range resp.Plans {
+				if acct != "" && p.OrgSlug != "" && !strings.EqualFold(p.OrgSlug, acct) {
+					continue
+				}
 				if p.OrgSlug != "" {
 					hasOrgCol = true
 				}
 				rows = append(rows, planListRow{
-					ProjectSummary:  p,
-					BoundWorkspaces: bindings[p.SlugID],
+					SlugID:          p.SlugID,
+					OrgSlug:         p.OrgSlug,
+					OrgName:         p.OrgName,
+					Name:            p.Name,
+					URL:             p.URL,
+					BoundWorkspaces: p.Workspaces,
 				})
 			}
 			if asJSON {
@@ -992,9 +852,9 @@ func newPlanListCmd() *cobra.Command {
 			}
 			tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
 			if hasOrgCol {
-				fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tWORKSPACE\tNAME")
+				fmt.Fprintln(tw, "ORG\tSLUG\tWORKSPACE\tNAME")
 			} else {
-				fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
+				fmt.Fprintln(tw, "SLUG\tWORKSPACE\tNAME")
 			}
 			for _, r := range rows {
 				ws := "-"
@@ -1006,9 +866,9 @@ func newPlanListCmd() *cobra.Command {
 					if org == "" {
 						org = "-"
 					}
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, ws, r.Name)
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", org, r.SlugID, ws, r.Name)
 				} else {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
+					fmt.Fprintf(tw, "%s\t%s\t%s\n", r.SlugID, ws, r.Name)
 				}
 			}
 			_ = tw.Flush()
@@ -1020,44 +880,7 @@ func newPlanListCmd() *cobra.Command {
 	return cmd
 }
 
-func collectWorkspaceBindings(_ context.Context) map[string][]string {
-	out := make(map[string][]string)
-	store, err := planGridStoreFn()
-	if err != nil {
-		return out
-	}
-	defer func() { _ = store.Close() }()
-	bindings, err := store.ListPlanBindings()
-	if err != nil {
-		return out
-	}
-	for wsSlug, raw := range bindings {
-		slug := linear.ExtractProjectSlug(raw)
-		if slug != "" {
-			out[slug] = append(out[slug], wsSlug)
-		}
-	}
-	for k := range out {
-		sort.Strings(out[k])
-	}
-	return out
-}
-
 // --- grid plan bind / unbind ---
-
-// stampPlanOwnerHost updates Linear ## Policy owner_host via the daemon when
-// available (sharing its per-project content lock and cache invalidation),
-// falling back to a direct Linear write when no daemon can take the write.
-func stampPlanOwnerHost(ctx context.Context, client linear.RouterClient, proj linear.Project, ownerHost, accountKey string) error {
-	patch := linear.PolicyPatch{OwnerHost: &ownerHost}
-	var rec planPolicyCLIReceipt
-	err := postPlanDaemon(ctx, planDaemonPath("/api/plans/"+url.PathEscape(proj.SlugID)+"/policy", accountKey), patch, &rec)
-	if !errors.Is(err, errNoPlanDaemon) {
-		return err
-	}
-	updated := linear.UpdateProjectPolicy(proj.Content, patch)
-	return client.UpdateProjectContent(ctx, proj.ID, updated)
-}
 
 func newPlanBindCmd() *cobra.Command {
 	var serverFlag string
@@ -1076,124 +899,52 @@ func newPlanBindCmd() *cobra.Command {
 			if slug == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("project id or URL must not be empty")))
 			}
-			server, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, false)
+			acct, err := validateAccountFlag(accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			if gridMode {
-				if gStore, gErr := planGridStoreFn(); gErr == nil {
-					wsID, rErr := gStore.ResolveWorkspaceID(server)
-					if rErr == nil {
-						if doc, dErr := gStore.ReadWorkspace(wsID); dErr == nil && doc.Protected {
-							_ = gStore.Close()
-							return finishPlanResult(sink, asJSON, nil, fmt.Errorf("workspace %q is protected and cannot be bound to a plan", server))
-						}
-					}
-					_ = gStore.Close()
-				}
-			}
-			// Verify the project exists, enforce single-owner fencing, and
-			// stamp owner_host when Linear auth is configured.
-			projectName := ""
-			ownerHost := ""
-			previousOwner := ""
-			transferred := false
-			bindTarget := linear.FormatBindingRef(parsed.OrgSlug, slug)
-			var orgSlug string
-
-			router, rErr := planAccountRouter()
-			if rErr == nil {
-				acct, err := validateAccountFlag(accountFlag)
-				if err != nil {
-					return finishPlanResult(sink, asJSON, nil, err)
-				}
-				accountKey, ref, client, err := router.ResolveProjectClient(cmd.Context(), acct, args[0])
-				if err == nil {
-					p, perr := client.GetProject(cmd.Context(), ref.SlugID)
-					if perr != nil {
-						return finishPlanResult(sink, asJSON, nil, perr)
-					}
-					if p.SlugID != "" {
-						slug = p.SlugID
-					}
-					projectName = p.Name
-					bindTarget = router.BindingTargetForAccount(accountKey, slug)
-					if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
-						orgSlug = accountKey
-					}
-
-					selfID := planLocalIdentityFn(cmd.Context())
-					selfHost := selfID.ownerHostName()
-					currentOwner := strings.TrimSpace(p.Policy.OwnerHost)
-					if currentOwner != "" && !selfID.matchesOwnerHost(currentOwner) {
-						if !takeover {
-							return finishPlanResult(sink, asJSON, nil, fmt.Errorf(
-								"plan %s is owned by host %q (this host: %q); pass --takeover to transfer ownership",
-								slug, currentOwner, selfHost,
-							))
-						}
-						if selfHost != "" {
-							if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost, accountKey); err != nil {
-								return finishPlanResult(sink, asJSON, nil, err)
-							}
-							ownerHost = selfHost
-							previousOwner = currentOwner
-							transferred = true
-						}
-					} else if selfHost != "" {
-						if currentOwner == "" || !strings.EqualFold(currentOwner, selfHost) {
-							if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost, accountKey); err != nil {
-								return finishPlanResult(sink, asJSON, nil, err)
-							}
-						}
-						ownerHost = selfHost
-					}
-				} else if errors.Is(err, linear.ErrNoAPIKey) {
-					sink.Notef("note: Linear auth not configured — bound locally without stamping owner_host\n")
-				} else {
-					return finishPlanResult(sink, asJSON, nil, err)
-				}
-			} else {
-				return finishPlanResult(sink, asJSON, nil, rErr)
-			}
-			if err := planWriteBinding(cmd.Context(), server, bindTarget, gridMode); err != nil {
+			client, err := resolveGridClient(cmd)
+			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
+			ws, err := resolvePlanWorkspaceWithClient(cmd.Context(), client, serverFlag, workspaceFlag, acct, false)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			res, err := client.BindPlan(cmd.Context(), linear.FormatBindingRef(parsed.OrgSlug, slug), ws, takeover, acct)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			bindTarget := linear.FormatBindingRef(res.OrgSlug, res.SlugID)
 			receipt := map[string]any{
-				"workspace":    server,
-				"project_slug": slug,
-				"project_name": projectName,
+				"workspace":    res.Workspace,
+				"project_slug": res.SlugID,
+				"project_name": res.Name,
+				"store":        "grid_sqlite",
 			}
-			if orgSlug != "" {
-				receipt["org_slug"] = orgSlug
+			if res.OrgSlug != "" {
+				receipt["org_slug"] = res.OrgSlug
 			}
-			if gridMode {
-				receipt["store"] = "grid_sqlite"
-			} else {
-				receipt["option"] = tmux.PlanProjectOption
+			if res.OwnerHost != "" {
+				receipt["owner_host"] = res.OwnerHost
 			}
-			if ownerHost != "" {
-				receipt["owner_host"] = ownerHost
-			}
-			if previousOwner != "" {
-				receipt["previous_owner"] = previousOwner
-			}
-			if transferred {
+			if res.PreviousOwner != "" {
+				receipt["previous_owner"] = res.PreviousOwner
 				receipt["takeover"] = true
 			}
 			if asJSON {
 				return sink.Envelope(receipt, nil)
 			}
 			ownerNote := ""
-			if transferred {
-				ownerNote = fmt.Sprintf(" [owner_host=%s, transferred from %s]", ownerHost, previousOwner)
-			} else if ownerHost != "" {
-				ownerNote = fmt.Sprintf(" [owner_host=%s]", ownerHost)
+			if res.PreviousOwner != "" {
+				ownerNote = fmt.Sprintf(" [owner_host=%s, transferred from %s]", res.OwnerHost, res.PreviousOwner)
+			} else if res.OwnerHost != "" {
+				ownerNote = fmt.Sprintf(" [owner_host=%s]", res.OwnerHost)
 			}
-			if projectName != "" {
-				sink.Dataf("bound workspace %s -> %s (%s)%s\n", server, bindTarget, projectName, ownerNote)
+			if res.Name != "" {
+				sink.Dataf("bound workspace %s -> %s (%s)%s\n", res.Workspace, bindTarget, res.Name, ownerNote)
 			} else {
-				sink.Dataf("bound workspace %s -> %s%s\n", server, bindTarget, ownerNote)
+				sink.Dataf("bound workspace %s -> %s%s\n", res.Workspace, bindTarget, ownerNote)
 			}
 			return nil
 		},
@@ -1206,23 +957,10 @@ func newPlanBindCmd() *cobra.Command {
 	return cmd
 }
 
-func hasOtherBoundWorkspace(bindings map[string][]string, excluded string, refs ...string) bool {
-	for _, ref := range refs {
-		if ref == "" {
-			continue
-		}
-		for _, ws := range bindings[ref] {
-			if ws != excluded {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func newPlanUnbindCmd() *cobra.Command {
 	var serverFlag string
 	var workspaceFlag string
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "unbind",
@@ -1230,66 +968,44 @@ func newPlanUnbindCmd() *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
-			server, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
+			acct, err := validateAccountFlag(accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			prevSlug, _ := planReadBinding(cmd.Context(), server, gridMode)
-			if err := planRemoveBinding(cmd.Context(), server, gridMode); err != nil {
+			client, err := resolveGridClient(cmd)
+			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-
-			ownerCleared := false
-			warnMsg := ""
-			if prevSlug != "" {
-				barePrev := linear.ExtractProjectSlug(prevSlug)
-				bindings := collectWorkspaceBindings(cmd.Context())
-				if !hasOtherBoundWorkspace(bindings, server, barePrev) {
-					if accountKey, ref, client, err := planClientForProject(cmd.Context(), "", prevSlug); err == nil {
-						proj, gErr := client.GetProject(cmd.Context(), ref.SlugID)
-						if gErr != nil {
-							warnMsg = fmt.Sprintf("could not check owner_host in Linear: %v", gErr)
-						} else if !hasOtherBoundWorkspace(bindings, server, proj.SlugID, proj.ID) {
-							selfID := planLocalIdentityFn(cmd.Context())
-							if proj.Policy.OwnerHost != "" && selfID.matchesOwnerHost(proj.Policy.OwnerHost) {
-								if sErr := stampPlanOwnerHost(cmd.Context(), client, proj, "", accountKey); sErr != nil {
-									warnMsg = fmt.Sprintf("could not clear owner_host in Linear: %v", sErr)
-								} else {
-									ownerCleared = true
-								}
-							}
-						}
-					}
-				}
+			ws, err := resolvePlanWorkspaceWithClient(cmd.Context(), client, serverFlag, workspaceFlag, acct, true)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			if warnMsg != "" {
-				sink.Notef("warning: %s\n", warnMsg)
+			res, err := client.UnbindPlan(cmd.Context(), ws, acct)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
 			}
-
 			if asJSON {
 				rec := map[string]any{
-					"workspace":          server,
+					"workspace":          res.Workspace,
 					"unbound":            true,
-					"owner_host_cleared": ownerCleared,
+					"owner_host_cleared": res.OwnerCleared,
 				}
-				if prevSlug != "" {
-					rec["project_slug"] = prevSlug
-				}
-				if warnMsg != "" {
-					rec["warning"] = warnMsg
+				if res.Previous != "" {
+					rec["project_slug"] = res.Previous
 				}
 				return sink.Envelope(rec, nil)
 			}
-			if ownerCleared {
-				sink.Dataf("unbound workspace %s (cleared owner_host)\n", server)
+			if res.OwnerCleared {
+				sink.Dataf("unbound workspace %s (cleared owner_host)\n", res.Workspace)
 			} else {
-				sink.Dataf("unbound workspace %s\n", server)
+				sink.Dataf("unbound workspace %s\n", res.Workspace)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -1299,6 +1015,67 @@ func newPlanUnbindCmd() *cobra.Command {
 type planShowResult struct {
 	Workspace string                 `json:"workspace,omitempty"`
 	Frontier  linear.FrontierSummary `json:"frontier"`
+}
+
+func frontierFromDetail(d gridclient.PlanDetailResponse) linear.FrontierSummary {
+	f := linear.FrontierSummary{
+		Project: linear.Project{
+			SlugID:  d.Project.SlugID,
+			Name:    d.Project.Name,
+			URL:     d.Project.URL,
+			Content: d.Project.Content,
+			Policy:  d.Project.Policy,
+		},
+		HITLQuiescent: d.HITLQuiescent,
+		PlanComplete:  d.PlanComplete,
+	}
+	for _, iv := range d.Issues {
+		ci := linear.ClassifiedIssue{
+			Issue: linear.Issue{
+				Identifier:     iv.Identifier,
+				Title:          iv.Title,
+				URL:            iv.URL,
+				Description:    iv.Description,
+				Kind:           iv.Kind,
+				Repo:           iv.Repo,
+				Mode:           iv.Mode,
+				ParentKey:      iv.ParentKey,
+				HasSubIssues:   iv.HasSubIssues,
+				CanonicalState: iv.CanonicalState,
+				Blocks:         iv.Blocks,
+				BlockedBy:      iv.BlockedBy,
+				Result:         iv.Result,
+			},
+			Bucket:           iv.Bucket,
+			UnlockCount:      iv.UnlockCount,
+			Reason:           iv.Reason,
+			Explanation:      iv.Explanation,
+			UnmetBlockers:    iv.UnmetBlockers,
+			CanceledBlockers: iv.CanceledBlockers,
+		}
+		//exhaustive:enforce
+		switch iv.Bucket {
+		case linear.BucketHITLActionable:
+			f.HumanFrontier = append(f.HumanFrontier, ci)
+		case linear.BucketAIReady, linear.BucketWaitingCapacity:
+			f.AIFrontier = append(f.AIFrontier, ci)
+		case linear.BucketAIRunning:
+			f.Running = append(f.Running, ci)
+		case linear.BucketInReview:
+			f.InReview = append(f.InReview, ci)
+		case linear.BucketBlocked:
+			f.Blocked = append(f.Blocked, ci)
+		case linear.BucketBacklog:
+			f.Backlog = append(f.Backlog, ci)
+		case linear.BucketContainer:
+			f.Containers = append(f.Containers, ci)
+		case linear.BucketDone:
+			f.Done = append(f.Done, ci)
+		case linear.BucketCanceled:
+			// Canceled issues are terminal and omitted from active buckets.
+		}
+	}
+	return f
 }
 
 func newPlanShowCmd() *cobra.Command {
@@ -1316,19 +1093,15 @@ func newPlanShowCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, server, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
+			client, slug, server, err := resolvePlanTargetWithClient(cmd, argRef, serverFlag, workspaceFlag, accountFlag, true)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
+			detail, err := client.GetPlan(cmd.Context(), slug, accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			g, err := client.GetProjectGraph(cmd.Context(), ref.SlugID)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			f := linear.ComputeFrontier(g)
+			f := frontierFromDetail(detail)
 			res := planShowResult{Workspace: server, Frontier: f}
 			if asJSON {
 				return sink.Envelope(res, nil)
@@ -1425,19 +1198,15 @@ func newPlanFrontierCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, _, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
+			client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, serverFlag, workspaceFlag, accountFlag, true)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
+			detail, err := client.GetPlan(cmd.Context(), slug, accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			g, err := client.GetProjectGraph(cmd.Context(), ref.SlugID)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			f := linear.ComputeFrontier(g)
+			f := frontierFromDetail(detail)
 			res := planFrontierResult{
 				ProjectSlug:   f.Project.SlugID,
 				ProjectName:   f.Project.Name,
@@ -1485,34 +1254,22 @@ func newPlanResultCmd() *cobra.Command {
 			if strings.TrimSpace(text) == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("result summary must not be empty")))
 			}
-			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			iss, err := client.GetIssue(cmd.Context(), args[0])
+			resp, err := client.PostPlanIssueResult(cmd.Context(), "_", args[0], text, accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			body := linear.FormatResultComment(text)
-			cm, err := client.CreateComment(cmd.Context(), iss.ID, body)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			// Wake the current workspace's operator loop if it is bound to a plan,
-			// so finishing a research/prototype ## Result immediately triggers the next tick.
-			if srv, gridMode, werr := resolvePlanWorkspaceTarget("", "", true); werr == nil && srv != "" {
-				if slug, bErr := planReadBinding(cmd.Context(), srv, gridMode); bErr == nil && slug != "" {
-					wakeWorkspacePlanLoop(srv, "plan-result:"+iss.Identifier)
-				}
 			}
 			if asJSON {
 				return sink.Envelope(map[string]any{
-					"issue":      iss.Identifier,
-					"comment_id": cm.ID,
-					"body":       cm.Body,
+					"issue":      resp.Issue,
+					"comment_id": resp.CommentID,
+					"body":       resp.Body,
 				}, nil)
 			}
-			sink.Dataf("recorded ## Result on %s (comment %s)\n", iss.Identifier, cm.ID)
+			sink.Dataf("recorded ## Result on %s (comment %s)\n", resp.Issue, resp.CommentID)
 			return nil
 		},
 	}
@@ -1546,11 +1303,11 @@ func newPlanIssueShowCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			iss, err := client.GetIssue(cmd.Context(), args[0])
+			iss, err := client.GetPlanIssue(cmd.Context(), args[0], accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1595,64 +1352,18 @@ func newPlanIssueCreateCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, _, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
+			client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, serverFlag, workspaceFlag, accountFlag, true)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			proj, err := client.GetProject(cmd.Context(), ref.SlugID)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			if len(proj.Teams) == 0 {
-				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("project %s has no associated team", proj.SlugID))
-			}
-			teamID := proj.Teams[0].ID
-			schema, err := client.GetTeamSchema(cmd.Context(), teamID)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-
-			in := linear.CreateIssueInput{
-				TeamID:      teamID,
-				ProjectID:   proj.ID,
-				Title:       strings.TrimSpace(title),
-				Description: desc,
-			}
-			if state == "" {
-				state = linear.StateBacklog
-			}
-			if stID, ok := schema.FindStateID(state); ok {
-				in.StateID = stID
-			} else {
-				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("workflow state %q not found on team %s", state, schema.TeamKey))
-			}
-			if kind != "" {
-				if lID, ok := schema.FindGroupedLabelID("kind", kind); ok {
-					in.LabelIDs = append(in.LabelIDs, lID)
-				} else {
-					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("label kind:%s not found on team %s (run `grid plan init`)", kind, schema.TeamKey))
-				}
-			}
-			if repo != "" {
-				if lID, ok := schema.FindGroupedLabelID("repo", repo); ok {
-					in.LabelIDs = append(in.LabelIDs, lID)
-				} else {
-					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("label repo:%s not found on team %s", repo, schema.TeamKey))
-				}
-			}
-			if parentKey != "" {
-				parent, err := client.GetIssue(cmd.Context(), parentKey)
-				if err != nil {
-					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("resolve parent %s: %w", parentKey, err))
-				}
-				in.ParentID = parent.ID
-			}
-
-			created, err := client.CreateIssue(cmd.Context(), in)
+			created, err := client.CreatePlanIssue(cmd.Context(), slug, gridclient.PlanIssueCreateRequest{
+				Title:  strings.TrimSpace(title),
+				Kind:   kind,
+				Repo:   repo,
+				State:  state,
+				Parent: parentKey,
+				Desc:   desc,
+			}, accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1685,30 +1396,18 @@ func newPlanIssueStateCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			iss, err := client.GetIssue(cmd.Context(), args[0])
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			schema, err := client.GetTeamSchema(cmd.Context(), iss.TeamID)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			stID, ok := schema.FindStateID(args[1])
-			if !ok {
-				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("workflow state %q not found on team %s", args[1], schema.TeamKey))
-			}
-			updated, err := client.UpdateIssueState(cmd.Context(), iss.ID, stID)
+			resp, err := client.SetPlanIssueState(cmd.Context(), "_", args[0], args[1], accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			if asJSON {
-				return sink.Envelope(updated, nil)
+				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("%s -> %s\n", updated.Identifier, updated.StateName)
+			sink.Dataf("%s -> %s\n", resp.Issue, resp.State)
 			return nil
 		},
 	}
@@ -1733,25 +1432,18 @@ func newPlanIssueCommentCmd() *cobra.Command {
 			if strings.TrimSpace(text) == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("comment text must not be empty")))
 			}
-			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			iss, err := client.GetIssue(cmd.Context(), args[0])
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			cm, err := client.CreateComment(cmd.Context(), iss.ID, text)
+			resp, err := client.CommentPlanIssue(cmd.Context(), "_", args[0], text, accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			if asJSON {
-				return sink.Envelope(map[string]any{
-					"issue":      iss.Identifier,
-					"comment_id": cm.ID,
-				}, nil)
+				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("commented on %s (%s)\n", iss.Identifier, cm.ID)
+			sink.Dataf("commented on %v (%v)\n", resp["issue"], resp["comment_id"])
 			return nil
 		},
 	}
@@ -1769,30 +1461,18 @@ func newPlanIssueBlockCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			src, err := client.GetIssue(cmd.Context(), args[0])
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			dst, err := client.GetIssue(cmd.Context(), args[1])
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			relID, err := client.CreateBlockRelation(cmd.Context(), src.ID, dst.ID)
+			resp, err := client.BlockPlanIssue(cmd.Context(), "_", args[0], args[1], accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			if asJSON {
-				return sink.Envelope(map[string]any{
-					"relation_id": relID,
-					"blocker":     src.Identifier,
-					"blocked":     dst.Identifier,
-				}, nil)
+				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("%s blocks %s\n", src.Identifier, dst.Identifier)
+			sink.Dataf("%v blocks %v\n", resp["blocker"], resp["blocked"])
 			return nil
 		},
 	}
@@ -1810,37 +1490,18 @@ func newPlanIssueUnblockCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
+			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			src, err := client.GetIssue(cmd.Context(), args[0])
+			resp, err := client.UnblockPlanIssue(cmd.Context(), "_", args[0], args[1], accountFlag)
 			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			targetKey := strings.ToUpper(strings.TrimSpace(args[1]))
-			var relID string
-			for _, rel := range src.BlockRelationIDs {
-				if strings.EqualFold(rel.TargetKey, targetKey) {
-					relID = rel.ID
-					break
-				}
-			}
-			if relID == "" {
-				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("no blocks edge found from %s to %s", src.Identifier, targetKey))
-			}
-			if err := client.DeleteRelation(cmd.Context(), relID); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			if asJSON {
-				return sink.Envelope(map[string]any{
-					"removed":     true,
-					"relation_id": relID,
-					"blocker":     src.Identifier,
-					"blocked":     targetKey,
-				}, nil)
+				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("removed blocks edge %s -> %s\n", src.Identifier, targetKey)
+			sink.Dataf("removed blocks edge %v -> %v\n", resp["blocker"], resp["blocked"])
 			return nil
 		},
 	}
@@ -1871,34 +1532,18 @@ func newPlanMapCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, _, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
+			client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, serverFlag, workspaceFlag, accountFlag, true)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
+			resp, err := client.UpdatePlanMap(cmd.Context(), slug, decisionKey, gist, accountFlag)
 			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			proj, err := client.GetProject(cmd.Context(), ref.SlugID)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			iss, err := client.GetIssue(cmd.Context(), decisionKey)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			updated := linear.AppendDecisionToMap(proj.Content, iss.Identifier, iss.Title, iss.URL, gist)
-			if err := client.UpdateProjectContent(cmd.Context(), proj.ID, updated); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			if asJSON {
-				return sink.Envelope(map[string]any{
-					"project_slug": proj.SlugID,
-					"decision":     iss.Identifier,
-					"updated":      true,
-				}, nil)
+				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("updated ## Decisions So Far on %s with %s\n", proj.SlugID, iss.Identifier)
+			sink.Dataf("updated ## Decisions So Far on %v with %v\n", resp["project_slug"], resp["decision"])
 			return nil
 		},
 	}
@@ -1914,6 +1559,12 @@ func newPlanMapCmd() *cobra.Command {
 }
 
 func finishPlanResult(sink outputSink, asJSON bool, result any, err error) error {
+	if err != nil {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			return wrapGridClientErr(sink, asJSON, err)
+		}
+	}
 	if asJSON {
 		return sink.Envelope(result, err)
 	}

@@ -88,17 +88,29 @@ func (s *Store) DBPath() string {
 }
 
 func sqliteDSN(dbPath string) (string, error) {
+	return sqliteDSNWithMode(dbPath, false)
+}
+
+func sqliteReadOnlyDSN(dbPath string) (string, error) {
+	return sqliteDSNWithMode(dbPath, true)
+}
+
+func sqliteDSNWithMode(dbPath string, readOnly bool) (string, error) {
 	absPath, err := filepath.Abs(dbPath)
 	if err != nil {
 		return "", fmt.Errorf("gridstore: resolve db path %s: %w", dbPath, err)
 	}
 	q := url.Values{}
 	q.Add("_busy_timeout", fmt.Sprintf("%d", busyTimeoutMs))
-	q.Add("_journal_mode", "WAL")
-	q.Add("_synchronous", "FULL")
 	q.Add("_foreign_keys", "ON")
-	q.Add("_pragma", fmt.Sprintf("wal_autocheckpoint(%d)", walAutoCheckpointPages))
-	q.Add("_txlock", "immediate")
+	if readOnly {
+		q.Add("mode", "ro")
+	} else {
+		q.Add("_journal_mode", "WAL")
+		q.Add("_synchronous", "FULL")
+		q.Add("_pragma", fmt.Sprintf("wal_autocheckpoint(%d)", walAutoCheckpointPages))
+		q.Add("_txlock", "immediate")
+	}
 
 	u := url.URL{
 		Scheme:   "file",
@@ -115,15 +127,40 @@ func (s *Store) ensureOpen() (*sql.DB, error) {
 	if s.db != nil {
 		return s.db, nil
 	}
-	if err := s.EnsureDirs(); err != nil {
-		return nil, err
-	}
 
 	dbPath := s.DBPath()
 	_, statErr := os.Lstat(dbPath)
 	existed := statErr == nil
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return nil, statErr
+	}
+
+	if s.readOnly {
+		if !existed {
+			return nil, errReadOnlyDBMissing
+		}
+		dsn, err := sqliteReadOnlyDSN(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			return nil, wrapSQLiteErr(dbPath, err)
+		}
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+		ctx, cancel := context.WithTimeout(context.Background(), sqliteTimeout)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			_ = db.Close()
+			return nil, wrapSQLiteErr(dbPath, err)
+		}
+		s.db = db
+		return s.db, nil
+	}
+
+	if err := s.EnsureDirs(); err != nil {
+		return nil, err
 	}
 
 	var legacy *legacySnapshot
@@ -168,7 +205,7 @@ func (s *Store) ensureOpen() (*sql.DB, error) {
 		_ = os.Chmod(dbPath, fileMode)
 	}
 
-	incompatErr, err := bootstrapSchema(ctx, db, dbPath)
+	incompatErr, err := bootstrapSchema(ctx, db, dbPath, s.maxSupportedSchema())
 	if err != nil {
 		cleanupFreshOnFail()
 		return nil, wrapSQLiteErr(dbPath, err)
@@ -216,16 +253,19 @@ func readMetaSchemaVersion(ctx context.Context, db interface {
 	return v, true, nil
 }
 
-func bootstrapSchema(ctx context.Context, db *sql.DB, dbPath string) (*IncompatibleSchemaError, error) {
+func bootstrapSchema(ctx context.Context, db *sql.DB, dbPath string, maxSupported int) (*IncompatibleSchemaError, error) {
+	if maxSupported <= 0 {
+		maxSupported = SchemaVersionCurrent
+	}
 	if ver, hasVer, err := readMetaSchemaVersion(ctx, db); err != nil {
 		return nil, err
-	} else if hasVer && ver > SchemaVersion1 {
+	} else if hasVer && ver > maxSupported {
 		// Leave newer-schema databases completely untouched on disk while keeping
 		// read-only diagnostic queries working.
 		return &IncompatibleSchemaError{
 			Path:      dbPath,
 			Found:     ver,
-			Supported: SchemaVersion1,
+			Supported: maxSupported,
 		}, nil
 	}
 
@@ -262,10 +302,41 @@ func bootstrapSchema(ctx context.Context, db *sql.DB, dbPath string) (*Incompati
 	); err != nil {
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')`); err != nil {
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('host_id', ?)`, NewHostID()); err != nil {
+	defer func() { _ = tx.Rollback() }()
+
+	if maxSupported >= SchemaVersion2 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO meta (key, value) VALUES ('schema_version', ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+			 WHERE CAST(meta.value AS INTEGER) < ?`,
+			strconv.Itoa(SchemaVersion2), SchemaVersion2,
+		); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO meta (key, value) VALUES ('sole_writer', ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			SoleWriterServer,
+		); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)`,
+			strconv.Itoa(SchemaVersion1),
+		); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('host_id', ?)`, NewHostID()); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -358,7 +429,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	var cpErr error
-	if s.incompatibleSchemaErr == nil {
+	if !s.readOnly && s.incompatibleSchemaErr == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_, cpErr = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 		cancel()
@@ -395,6 +466,9 @@ func (s *Store) noteCommittedWrite() {
 }
 
 func (s *Store) withImmediateTx(fn func(ctx context.Context, tx *sql.Tx) error) error {
+	if s.readOnly {
+		return ErrReadOnlyStore
+	}
 	db, err := s.ensureOpen()
 	if err != nil {
 		return err
@@ -414,13 +488,14 @@ func (s *Store) withImmediateTx(fn func(ctx context.Context, tx *sql.Tx) error) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	maxSupported := s.maxSupportedSchema()
 	if ver, hasVer, verr := readMetaSchemaVersion(ctx, tx); verr != nil {
 		return wrapSQLiteErr(s.DBPath(), verr)
-	} else if hasVer && ver > SchemaVersion1 {
+	} else if hasVer && ver > maxSupported {
 		return &IncompatibleSchemaError{
 			Path:      s.DBPath(),
 			Found:     ver,
-			Supported: SchemaVersion1,
+			Supported: maxSupported,
 		}
 	}
 

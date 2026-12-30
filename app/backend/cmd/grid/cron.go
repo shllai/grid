@@ -129,11 +129,6 @@ func cronSlug(cmd *cobra.Command) (string, error) {
 	return slug, nil
 }
 
-// cronDir resolves the cron state root through the seam.
-func cronDir() (string, error) {
-	return cronDirFn()
-}
-
 // cronScheduleSummary renders a schedule for the list table and add
 // confirmation ("every 1h" / "backoff 1m→30m" / "cron <expr> (catch-up once)" /
 // "once <RFC 3339 local time>").

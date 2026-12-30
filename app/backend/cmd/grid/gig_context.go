@@ -60,7 +60,7 @@ var (
 	gigCtxGmuxEnvFn = func() (termID, sock string) {
 		return strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("GMUX_SOCKET"))
 	}
-	gigCtxGridStoreFn = gridstore.OpenDefaultStore
+	gigCtxGridStoreFn = gridstore.OpenDefaultReadOnlyStore
 )
 
 func runGigContext(cmd *cobra.Command, _ []string) error {
@@ -134,6 +134,9 @@ func resolveGridGigContext(termStr, sock string) (gigContextAnswer, bool) {
 	store, err := gigCtxGridStoreFn()
 	if err != nil {
 		return gigContextAnswer{}, false
+	}
+	if store.IsReadOnly() {
+		defer func() { _ = store.Close() }()
 	}
 	wsDoc, tabPtr, _, found, err := store.ResolveTerminalOwner(muxID, termID)
 	if err != nil || !found {

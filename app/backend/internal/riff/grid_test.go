@@ -214,13 +214,16 @@ func TestSpawnGridCommitFailureRollsBackTerminals(t *testing.T) {
 }
 
 func TestSpawnGridValidationErrors(t *testing.T) {
+	dummyStore := gridstore.NewStore(t.TempDir())
 	cases := []struct {
 		name string
 		opts GridOptions
 	}{
-		{"invalid where", GridOptions{Where: "bogus"}},
-		{"invalid plan issue", GridOptions{PlanIssue: "bad;key"}},
-		{"invalid group", GridOptions{Group: "bad/group"}},
+		{"nil store", GridOptions{}},
+		{"invalid op_id", GridOptions{Store: dummyStore, OpID: "bad/op"}},
+		{"invalid where", GridOptions{Store: dummyStore, Where: "bogus"}},
+		{"invalid plan issue", GridOptions{Store: dummyStore, PlanIssue: "bad;key"}},
+		{"invalid group", GridOptions{Store: dummyStore, Group: "bad/group"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

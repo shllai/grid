@@ -80,15 +80,6 @@ var (
 	}
 )
 
-// rkCronRespawnSession binds the session respawner to the snapshot store —
-// the Deps.SessionRespawner value wired in serve.go. Session-target fires
-// only — the tick's disposition switch enforces that gate.
-func rkCronRespawnSession(store *snapshot.Store) func(context.Context, cron.Fire) cron.Outcome {
-	return func(ctx context.Context, fire cron.Fire) cron.Outcome {
-		return cronRespawnSession(ctx, store, fire)
-	}
-}
-
 // cronRespawnSession runs the ring-scan → gate → spawn → postlude → deliver
 // composite for one due-but-absent session-target fire.
 func cronRespawnSession(ctx context.Context, store *snapshot.Store, fire cron.Fire) cron.Outcome {

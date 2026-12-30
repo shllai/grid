@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
 	"time"
 
 	"grid/internal/apphome"
@@ -292,12 +294,28 @@ func Mutate(path string, fn func(*State) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return fmt.Errorf("cannot create %s: %w", filepath.Dir(path), err)
 	}
+	// If the current process owns the continuous state.yaml.lock OS flock,
+	// serialize in-process mutations on the owner's Go mutex instead of
+	// re-flocking from a second file description.
+	if owner := lookupProcessOwner(path); owner != nil {
+		owner.mu.Lock()
+		released := owner.released
+		if !released {
+			defer owner.mu.Unlock()
+			return mutateLocked(path, fn)
+		}
+		owner.mu.Unlock()
+	}
+
 	release, err := acquireLock(path + lockSuffix)
 	if err != nil {
 		return err
 	}
 	defer release()
+	return mutateLocked(path, fn)
+}
 
+func mutateLocked(path string, fn func(*State) error) error {
 	st, err := Load(path)
 	if err != nil {
 		return err
@@ -322,6 +340,115 @@ func Mutate(path string, fn func(*State) error) error {
 		return fmt.Errorf("cannot write %s: %w", path, err)
 	}
 	return nil
+}
+
+type processOwnerEntry struct {
+	mu       sync.Mutex
+	f        *os.File
+	released bool
+}
+
+var (
+	processOwnersMu sync.Mutex
+	processOwners   = map[string]*processOwnerEntry{}
+)
+
+func canonicalStatePath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(path)
+}
+
+func lookupProcessOwner(path string) *processOwnerEntry {
+	key := canonicalStatePath(path)
+	processOwnersMu.Lock()
+	defer processOwnersMu.Unlock()
+	return processOwners[key]
+}
+
+// AcquireProcessOwner acquires and holds the OS flock on <statePath>.lock for
+// the server's lifetime while routing in-process Mutate calls for statePath
+// through an in-process mutex. External processes attempting to lock
+// state.yaml.lock fail with ErrBusy until release is called.
+func AcquireProcessOwner(statePath string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(statePath), dirMode); err != nil {
+		return nil, fmt.Errorf("cannot create %s: %w", filepath.Dir(statePath), err)
+	}
+	lockPath := statePath + lockSuffix
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, fileMode)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open lock %s: %w", lockPath, err)
+	}
+	_ = os.Chmod(lockPath, fileMode)
+	if err := filelock.TryExclusive(f); err != nil {
+		_ = f.Close()
+		if errors.Is(err, filelock.ErrBusy) {
+			return nil, fmt.Errorf("%w: %s held by another process", ErrBusy, lockPath)
+		}
+		return nil, fmt.Errorf("cannot lock %s: %w", lockPath, err)
+	}
+
+	key := canonicalStatePath(statePath)
+	entry := &processOwnerEntry{f: f}
+	processOwnersMu.Lock()
+	if _, exists := processOwners[key]; exists {
+		processOwnersMu.Unlock()
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: %s already owned in-process", ErrBusy, lockPath)
+	}
+	processOwners[key] = entry
+	processOwnersMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			entry.mu.Lock()
+			entry.released = true
+			processOwnersMu.Lock()
+			if cur, ok := processOwners[key]; ok && cur == entry {
+				delete(processOwners, key)
+			}
+			processOwnersMu.Unlock()
+			_ = syscall.Flock(int(entry.f.Fd()), syscall.LOCK_UN)
+			_ = entry.f.Close()
+			entry.f = nil
+			entry.mu.Unlock()
+		})
+	}, nil
+}
+
+// ProbeStateLock non-mutatingly checks whether <statePath>.lock exists and is
+// currently locked via OS flock.
+func ProbeStateLock(statePath string) (held bool, err error) {
+	lockPath := statePath + lockSuffix
+	info, statErr := os.Lstat(lockPath)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, statErr
+	}
+	if info.IsDir() {
+		return false, fmt.Errorf("operator state lock %s is a directory", lockPath)
+	}
+	f, err := os.OpenFile(lockPath, os.O_RDONLY, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	if err := filelock.TryExclusive(f); err != nil {
+		if errors.Is(err, filelock.ErrBusy) {
+			return true, nil
+		}
+		return false, err
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false, nil
 }
 
 // acquireLock takes the exclusive flock on the sidecar, polling non-blocking

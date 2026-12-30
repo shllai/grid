@@ -2,29 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"text/tabwriter"
 
-	"grid/internal/daemon"
+	"grid/internal/gridclient"
 	"grid/internal/operator"
-	"grid/internal/tmux"
 
 	"github.com/spf13/cobra"
-)
-
-// rk operator check — the CLI door onto operator.Check, the deterministic gate
-// the daemon runs before any model call. It runs in-process (no daemon needed)
-// and writes the baselines exactly as the daemon's call does, so a manual check
-// consumes the edges it reports.
-
-// operatorCheckFn, operatorCheckHostFn, and operatorListServersFn are test
-// seams so no tmux server or subprocess is reached.
-var (
-	operatorCheckFn       = operator.Check
-	operatorCheckHostFn   = operator.CheckHost
-	operatorListServersFn = tmux.ListServers
 )
 
 // Row prefixes of the human output.
@@ -78,66 +65,47 @@ func runOperatorCheck(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
 	fail := func(err error) error {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			return wrapGridClientErr(sink, asJSON, err)
+		}
 		if asJSON {
 			return sink.Envelope(nil, err)
 		}
 		return err
 	}
 
-	// The process walk inside the check needs gig's process-name facts; without
-	// them a live agent below a shell would look exited.
-	if err := loadGigFacts(cmd.Context(), "xk operator check"); err != nil {
-		return fail(err)
-	}
 	ws, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return fail(err)
 	}
-	ctx := operatorTrackContext(cmd)
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return fail(err)
+	}
+	target := ""
 	if explicit {
-		target := ws
-		if target == operator.HostScope {
-			target = ""
-		}
-		res, err := operatorCheckFn(ctx, target, operator.CheckOptions{})
-		if err != nil {
-			return fail(operatorTrackError(err))
-		}
+		target = ws
+	}
+	resp, err := client.OperatorCheck(operatorTrackContext(cmd), target)
+	if err != nil {
+		return fail(err)
+	}
+	if !resp.HostWide && resp.Result != nil {
 		if asJSON {
-			return sink.Envelope(res, nil)
+			return sink.Envelope(*resp.Result, nil)
 		}
-		renderCheck(sink, res)
+		renderCheck(sink, *resp.Result)
 		return nil
 	}
-
-	path, err := operator.HostStatePath()
-	if err != nil {
-		return fail(err)
-	}
-	rawServers, err := operatorListServersFn(ctx)
-	if err != nil {
-		return fail(err)
-	}
-	seen := make(map[string]bool, len(rawServers))
-	var servers []string
-	daemonSock := daemon.ActiveServerSocket()
-	for _, s := range rawServers {
-		if s == "" || s == daemonSock || seen[s] {
-			continue
-		}
-		seen[s] = true
-		servers = append(servers, s)
-	}
-	sort.Strings(servers)
-
-	res, err := operatorCheckHostFn(ctx, path, servers, operator.CheckOptions{})
-	if err != nil {
-		return fail(operatorTrackError(err))
+	var hostRes operator.HostCheckResult
+	if resp.HostResult != nil {
+		hostRes = *resp.HostResult
 	}
 	if asJSON {
-		return sink.Envelope(res, nil)
+		return sink.Envelope(hostRes, nil)
 	}
-	renderHostCheck(sink, res)
+	renderHostCheck(sink, hostRes)
 	return nil
 }
 

@@ -55,6 +55,31 @@ func (s *Server) SetGridService(sv *gridstore.Service) {
 	s.gridServiceMu.Unlock()
 }
 
+// GridService returns the currently bound singleton gridstore.Service, or nil.
+func (s *Server) GridService() *gridstore.Service {
+	s.gridServiceMu.Lock()
+	sv := s.gridService
+	s.gridServiceMu.Unlock()
+	return sv
+}
+
+// InitGridService constructs and binds the server's singleton gridstore.Service
+// wired with the server's viewer registry and surface probes.
+func (s *Server) InitGridService(store *gridstore.Store, muxMgr *gridstore.MuxManager) *gridstore.Service {
+	if muxMgr == nil {
+		muxMgr = gridstore.NewDefaultMuxManager()
+	}
+	sv := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
+		Viewers: viewerLookupAdapter{reg: s.GmuxViewers()},
+		Probes: gridstore.ServiceProbes{
+			CodeServerAvailable: s.probeGridCodeServer,
+			GUIAvailable:        s.probeGridGUI,
+		},
+	})
+	s.SetGridService(sv)
+	return sv
+}
+
 // CloseGridService checkpoints and closes the active gridstore.Service if initialized.
 func (s *Server) CloseGridService() error {
 	s.gridServiceMu.Lock()

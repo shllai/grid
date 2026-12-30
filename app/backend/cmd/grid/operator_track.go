@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"grid/internal/daemon"
+	"grid/internal/gridclient"
 	"grid/internal/operator"
 	"grid/internal/validate"
 
@@ -28,10 +29,6 @@ const (
 	// operatorTrackStdinMarker is the note text that means "read stdin".
 	operatorTrackStdinMarker = "-"
 )
-
-// operatorSocketPathFn is the tmux socket-path query seam: the slug of the
-// state file derives from it. Tests stub it so no live tmux server is asked.
-var operatorSocketPathFn = operator.ServerSocketPath
 
 // operatorTrackReceipt is the --json success document of the mutation verbs.
 type operatorTrackReceipt struct {
@@ -414,33 +411,6 @@ func operatorServer(cmd *cobra.Command) (string, error) {
 	return cliServerLabel(operatorOriginalTMUXFor(operatorTrackContext(cmd))), nil
 }
 
-// operatorStateTarget resolves the workspace label and host state.yaml path.
-func operatorStateTarget(cmd *cobra.Command) (server, path string, err error) {
-	server, err = operatorWorkspaceOrCaller(cmd)
-	if err != nil {
-		return "", "", err
-	}
-	path, err = operator.HostStatePath()
-	if err != nil {
-		return "", "", err
-	}
-	return server, path, nil
-}
-
-// operatorOptionalStateTarget resolves an optional workspace filter (-L) and
-// the host state.yaml path without requiring a workspace when -L is omitted.
-func operatorOptionalStateTarget(cmd *cobra.Command) (server, path string, explicit bool, err error) {
-	server, explicit, err = operatorOptionalWorkspace(cmd)
-	if err != nil {
-		return "", "", false, err
-	}
-	path, err = operator.HostStatePath()
-	if err != nil {
-		return "", "", false, err
-	}
-	return server, path, explicit, nil
-}
-
 // operatorTrackError maps a library error onto the exit classes: a caller
 // mistake is usage (2), everything else operational (1).
 func operatorTrackError(err error) error {
@@ -457,6 +427,10 @@ func operatorTrackDone(cmd *cobra.Command, receipt operatorTrackReceipt, err err
 	err = operatorTrackError(err)
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
+	var ce *gridclient.ClientError
+	if errors.As(err, &ce) {
+		return wrapGridClientErr(sink, asJSON, err)
+	}
 	if asJSON {
 		if err != nil {
 			return sink.Envelope(nil, err)
@@ -526,16 +500,15 @@ func runOperatorTrackAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
-	var server, path, workspace string
+	var workspace string
 	if wk == operator.WatchKindPane {
-		server, path, err = operatorStateTarget(cmd)
+		server, err := operatorWorkspaceOrCaller(cmd)
 		if err != nil {
 			return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 		}
 		workspace = server
 	} else {
-		var explicit bool
-		server, path, explicit, err = operatorOptionalStateTarget(cmd)
+		server, explicit, err := operatorOptionalWorkspace(cmd)
 		if err != nil {
 			return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 		}
@@ -544,27 +517,36 @@ func runOperatorTrackAdd(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	spec := operator.AddSpec{ID: args[0], Workspace: workspace, Kind: wk, Server: server, Scope: scope}
-	spec.Probe, _ = f.GetString("probe")
-	spec.Argv, _ = f.GetStringArray("argv")
-	spec.Fields, _ = f.GetStringSlice("fields")
-	spec.CheckEvery, _ = f.GetString("check-every")
-	spec.DoneWhen = optionalString(cmd, "done-when")
-	spec.Then = optionalString(cmd, "then")
-	spec.Text, _ = f.GetString("text")
-	spec.TextSet = f.Changed("text")
-	spec.By, _ = f.GetString("by")
+	req := gridclient.OperatorTrackAddRequest{
+		ID:        args[0],
+		Workspace: workspace,
+		Kind:      string(wk),
+		Scope:     scope,
+	}
+	req.Probe, _ = f.GetString("probe")
+	req.Argv, _ = f.GetStringArray("argv")
+	req.Fields, _ = f.GetStringSlice("fields")
+	req.CheckEvery, _ = f.GetString("check-every")
+	req.DoneWhen = optionalString(cmd, "done-when")
+	req.Then = optionalString(cmd, "then")
+	req.Text, _ = f.GetString("text")
+	req.TextSet = f.Changed("text")
+	req.By, _ = f.GetString("by")
 	for _, name := range operator.PaneSugarFlags() {
 		if f.Changed(name) {
-			if spec.PaneSugar == nil {
-				spec.PaneSugar = map[string]string{}
+			if req.PaneSugar == nil {
+				req.PaneSugar = map[string]string{}
 			}
-			spec.PaneSugar[name], _ = f.GetString(name)
+			req.PaneSugar[name], _ = f.GetString(name)
 		}
 	}
 
-	err = operator.Add(operatorTrackContext(cmd), path, spec)
-	return operatorTrackDone(cmd, operatorTrackReceipt{ID: args[0], Action: "added"}, err)
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+	}
+	resp, err := client.OperatorTrackAdd(operatorTrackContext(cmd), req)
+	return operatorTrackDone(cmd, operatorTrackReceipt{ID: resp.ID, Action: resp.Action}, err)
 }
 
 func runOperatorTrackUpdate(cmd *cobra.Command, args []string) error {
@@ -577,19 +559,26 @@ func runOperatorTrackUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
-	server, path, _, err := operatorOptionalStateTarget(cmd)
+	server, _, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
-	spec := operator.UpdateSpec{
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return operatorTrackDone(cmd, receipt, err)
+	}
+	resp, err := client.OperatorTrackUpdate(operatorTrackContext(cmd), gridclient.OperatorTrackUpdateRequest{
 		ID:         args[0],
-		Server:     server,
+		Workspace:  server,
 		CheckEvery: optionalString(cmd, "check-every"),
 		DoneWhen:   optionalString(cmd, "done-when"),
 		Then:       optionalString(cmd, "then"),
 		Scope:      scope,
+	})
+	if err == nil && resp.ID != "" {
+		receipt = operatorTrackReceipt{ID: resp.ID, Action: resp.Action}
 	}
-	return operatorTrackDone(cmd, receipt, operator.Update(operatorTrackContext(cmd), path, spec))
+	return operatorTrackDone(cmd, receipt, err)
 }
 
 func runOperatorTrackObserve(cmd *cobra.Command, args []string) error {
@@ -599,8 +588,8 @@ func runOperatorTrackObserve(cmd *cobra.Command, args []string) error {
 	if jsonGiven == errGiven {
 		return usageError(errors.New("track observe requires exactly one of --json or --error"))
 	}
-	spec := operator.ObserveSpec{ID: args[0], Failed: errGiven}
-	spec.Seen, _ = f.GetStringArray("seen")
+	req := gridclient.OperatorTrackObserveRequest{ID: args[0], Failed: errGiven}
+	req.Seen, _ = f.GetStringArray("seen")
 	if jsonGiven {
 		raw, _ := f.GetString("json")
 		var decoded interface{}
@@ -611,14 +600,17 @@ func runOperatorTrackObserve(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return usageError(errors.New("invalid --json: must be a JSON object"))
 		}
-		spec.Fields = obj
+		req.Fields = obj
 	}
-	_, path, _, err := operatorOptionalStateTarget(cmd)
+	if _, _, err := operatorOptionalWorkspace(cmd); err != nil {
+		return err
+	}
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		return err
+		return wrapGridClientErr(newSink(cmd), false, err)
 	}
-	if err := operatorTrackError(operator.Observe(path, spec)); err != nil {
-		return err
+	if _, err := client.OperatorTrackObserve(operatorTrackContext(cmd), req); err != nil {
+		return wrapGridClientErr(newSink(cmd), false, err)
 	}
 	newSink(cmd).Dataf("%s %s\n", receipt.Action, receipt.ID)
 	return nil
@@ -626,24 +618,35 @@ func runOperatorTrackObserve(cmd *cobra.Command, args []string) error {
 
 func runOperatorTrackRm(cmd *cobra.Command, args []string) error {
 	receipt := operatorTrackReceipt{ID: args[0], Action: "removed"}
-	_, path, _, err := operatorOptionalStateTarget(cmd)
+	if _, _, err := operatorOptionalWorkspace(cmd); err != nil {
+		return operatorTrackDone(cmd, receipt, err)
+	}
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
-	return operatorTrackDone(cmd, receipt, operator.Remove(path, args[0]))
+	_, err = client.OperatorTrackRemove(operatorTrackContext(cmd), args[0])
+	return operatorTrackDone(cmd, receipt, err)
 }
 
 func runOperatorTrackPause(cmd *cobra.Command, id string, pause bool) error {
 	receipt := operatorTrackReceipt{ID: id, Action: "resumed"}
-	op := operator.Resume
 	if pause {
-		receipt.Action, op = "paused", operator.Pause
+		receipt.Action = "paused"
 	}
-	_, path, _, err := operatorOptionalStateTarget(cmd)
+	if _, _, err := operatorOptionalWorkspace(cmd); err != nil {
+		return operatorTrackDone(cmd, receipt, err)
+	}
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
-	return operatorTrackDone(cmd, receipt, op(path, id))
+	if pause {
+		_, err = client.OperatorTrackPause(operatorTrackContext(cmd), id)
+	} else {
+		_, err = client.OperatorTrackResume(operatorTrackContext(cmd), id)
+	}
+	return operatorTrackDone(cmd, receipt, err)
 }
 
 func runOperatorTrackNote(cmd *cobra.Command, args []string) error {
@@ -657,11 +660,15 @@ func runOperatorTrackNote(cmd *cobra.Command, args []string) error {
 		text = string(b)
 	}
 	by, _ := cmd.Flags().GetString("by")
-	_, path, _, err := operatorOptionalStateTarget(cmd)
+	if _, _, err := operatorOptionalWorkspace(cmd); err != nil {
+		return operatorTrackDone(cmd, receipt, err)
+	}
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, receipt, err)
 	}
-	return operatorTrackDone(cmd, receipt, operator.AddNote(path, args[0], by, text))
+	_, err = client.OperatorTrackNote(operatorTrackContext(cmd), args[0], by, text)
+	return operatorTrackDone(cmd, receipt, err)
 }
 
 func runOperatorTrackList(cmd *cobra.Command, args []string) error {
@@ -676,26 +683,30 @@ func runOperatorTrackList(cmd *cobra.Command, args []string) error {
 		}
 		wk = parsed
 	}
-	server, path, _, err := operatorOptionalStateTarget(cmd)
+	server, _, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
-	_, attempts, watches, err := operator.List(path, server, wk)
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+	}
+	resp, err := client.OperatorTrackList(operatorTrackContext(cmd), server, string(wk))
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
 	if asJSON {
-		return sink.Envelope(watches, nil)
+		return sink.Envelope(resp.Watches, nil)
 	}
-	lines := operator.ListLines(attempts, watches)
+	lines := operator.ListLines(resp.Attempts, resp.Watches)
 	if server == "" {
-		for i, a := range attempts {
+		for i, a := range resp.Attempts {
 			if a.Workspace != "" {
 				lines[i] += " · [" + a.Workspace + "]"
 			}
 		}
-		offset := len(attempts)
-		for i, w := range watches {
+		offset := len(resp.Attempts)
+		for i, w := range resp.Watches {
 			if w.Workspace != "" {
 				lines[offset+i] += " · [" + w.Workspace + "]"
 			}
@@ -710,24 +721,29 @@ func runOperatorTrackList(cmd *cobra.Command, args []string) error {
 func runOperatorTrackShow(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
-	_, path, _, err := operatorOptionalStateTarget(cmd)
+	if _, _, err := operatorOptionalWorkspace(cmd); err != nil {
+		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+	}
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
-	_, attempt, watch, err := operator.Show(path, args[0])
+	resp, err := client.OperatorTrackShow(operatorTrackContext(cmd), args[0])
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
 	if asJSON {
-		if attempt != nil {
-			return sink.Envelope(attempt, nil)
+		if resp.Attempt != nil {
+			return sink.Envelope(resp.Attempt, nil)
 		}
-		return sink.Envelope(watch, nil)
+		return sink.Envelope(resp.Watch, nil)
 	}
-	if attempt != nil {
-		sink.Dataf("%s\n\n%s", operator.ListLines([]operator.Attempt{*attempt}, nil)[0], operator.AttemptBlock(*attempt))
+	if resp.Attempt != nil {
+		sink.Dataf("%s\n\n%s", operator.ListLines([]operator.Attempt{*resp.Attempt}, nil)[0], operator.AttemptBlock(*resp.Attempt))
 		return nil
 	}
-	sink.Dataf("%s\n\n%s", operator.ListLines(nil, []operator.Watch{*watch})[0], operator.WatchBlock(*watch))
+	if resp.Watch != nil {
+		sink.Dataf("%s\n\n%s", operator.ListLines(nil, []operator.Watch{*resp.Watch})[0], operator.WatchBlock(*resp.Watch))
+	}
 	return nil
 }

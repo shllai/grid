@@ -1,0 +1,55 @@
+id: 0yts
+name: 261230-0yts-server-sole-writer-scheduler
+created: 2026-12-30T16:34:49Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-174
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 16
+    acceptance_count: 27
+    acceptance_completed: 0
+confidence:
+    certain: 3
+    confident: 7
+    tentative: 0
+    unresolved: 0
+    score: 4.6
+    fuzzy: true
+    dimensions:
+        signal: 82.0
+        reversibility: 80.0
+        competence: 85.5
+        disambiguation: 79.0
+stage_metrics:
+    intake: {started_at: "2026-12-30T16:34:49Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T16:43:13Z", first_started_at: "2026-12-30T16:34:49Z", active_s: 222}
+    apply: {started_at: "2026-12-30T16:43:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T18:57:10Z", first_started_at: "2026-12-30T16:43:13Z", active_s: 8037}
+    review: {started_at: "2026-12-30T18:57:10Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T18:57:10Z"}
+prs: []
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-30T18:57:10Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T18:57:10Z

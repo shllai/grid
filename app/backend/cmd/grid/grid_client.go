@@ -60,12 +60,16 @@ func wrapGridClientErr(sink outputSink, jsonOn bool, err error) error {
 		if code == exitUsage {
 			envCode = envelopeCodeUsage
 		}
+		reason := ce.Kind.String()
+		if ce.ServerCode != "" {
+			reason = ce.ServerCode
+		}
 		if jsonOn {
 			sink.JSONError(envelopeError{
 				Code:    envCode,
 				Message: ce.Error(),
 				Hint:    ce.Remedy,
-				Reason:  ce.Kind.String(),
+				Reason:  reason,
 			})
 		}
 		return &exitCodeError{

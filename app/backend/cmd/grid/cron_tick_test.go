@@ -13,12 +13,11 @@ import (
 
 // TestCronTickHeldLockIsQuiet: with another invoker holding the flock, tick
 // exits 0 with no output at all (skip-on-contention — ticks are idempotent).
-// The lock is pre-held against a temp Dir injected through the deps seam, so
-// the test never touches a live tmux server (the sweep returns before any
-// server enumeration).
 func TestCronTickHeldLockIsQuiet(t *testing.T) {
 	dir := stubCronDir(t)
-
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	lockPath := cron.LockPath(dir)
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -28,21 +27,17 @@ func TestCronTickHeldLockIsQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		f.Close()
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
 	})
 
-	origDeps := cronTickDepsFn
-	cronTickDepsFn = func() cron.Deps {
-		return cron.Deps{
-			Dir: dir,
-			ListServers: func(context.Context) ([]string, error) {
-				t.Error("ListServers called under contention — the lock must gate everything")
-				return nil, nil
-			},
+	activeCronSrv.SetCronTickRunFn(func(ctx context.Context, deps cron.Deps) (cron.TickResult, error) {
+		deps.ListServers = func(context.Context) ([]string, error) {
+			t.Error("ListServers called under contention — the lock must gate everything")
+			return nil, nil
 		}
-	}
-	t.Cleanup(func() { cronTickDepsFn = origDeps })
+		return cron.Tick(ctx, deps)
+	})
 
 	stdout, stderr, err := runCronCmd(t, "tick")
 	if err != nil {
@@ -56,16 +51,12 @@ func TestCronTickHeldLockIsQuiet(t *testing.T) {
 // TestCronTickSummary: a quiet sweep prints the one-line summary (servers
 // swept, fires, diagnostics) on stdout.
 func TestCronTickSummary(t *testing.T) {
-	dir := stubCronDir(t)
+	stubCronDir(t)
 
-	origDeps := cronTickDepsFn
-	cronTickDepsFn = func() cron.Deps {
-		return cron.Deps{
-			Dir:         dir,
-			ListServers: func(context.Context) ([]string, error) { return nil, nil },
-		}
-	}
-	t.Cleanup(func() { cronTickDepsFn = origDeps })
+	activeCronSrv.SetCronTickRunFn(func(ctx context.Context, deps cron.Deps) (cron.TickResult, error) {
+		deps.ListServers = func(context.Context) ([]string, error) { return nil, nil }
+		return cron.Tick(ctx, deps)
+	})
 
 	stdout, _, err := runCronCmd(t, "tick")
 	if err != nil {
@@ -76,15 +67,12 @@ func TestCronTickSummary(t *testing.T) {
 	}
 }
 
-// TestCronTickError: a real tick error (dir resolution, lock creation, sweep
-// failure) surfaces via RunE with a non-zero exit.
+// TestCronTickError: a real tick error surfaces via RunE with a non-zero exit.
 func TestCronTickError(t *testing.T) {
 	stubCronDir(t)
-	origRun := cronTickRunFn
-	cronTickRunFn = func(context.Context, cron.Deps) (cron.TickResult, error) {
+	activeCronSrv.SetCronTickRunFn(func(context.Context, cron.Deps) (cron.TickResult, error) {
 		return cron.TickResult{}, errors.New("boom")
-	}
-	t.Cleanup(func() { cronTickRunFn = origRun })
+	})
 
 	_, _, err := runCronCmd(t, "tick")
 	if err == nil || !strings.Contains(err.Error(), "boom") {

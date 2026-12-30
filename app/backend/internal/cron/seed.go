@@ -50,7 +50,7 @@ func SeedOperatorLoop(dir, slug string, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	entries := tx.entries
 	for _, e := range entries {
 		if e.IsLoop() {
@@ -87,7 +87,7 @@ func SweepLegacyOperatorTicks(dir, slug string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	entries := tx.entries
 	hasLoop := false
 	for _, e := range entries {
@@ -129,7 +129,7 @@ func SweepOperatorLoopEntries(dir, slug string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	var removed []string
 	kept := make([]Entry, 0, len(tx.entries))
 	for _, e := range tx.entries {

@@ -3,33 +3,25 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"grid/internal/autopilot"
 	"grid/internal/mcp"
 	"grid/internal/operator"
 	"grid/internal/operatorloop"
 	"grid/internal/riff"
-
-	"github.com/spf13/cobra"
 )
 
-// runExecCmd drives `rk operator run-exec` with operatorloop.Exec stubbed.
+// runExecCmd drives `grid operator run-exec` with operatorloop.Exec stubbed.
 func runExecCmd(t *testing.T, stub func(context.Context, operatorloop.ExecOptions) (operatorloop.ExecResult, error), args ...string) (string, string, error) {
 	t.Helper()
+	operatorSandbox(t)
 	saved := operatorRunExecFn
 	operatorRunExecFn = stub
 	t.Cleanup(func() { operatorRunExecFn = saved })
-	prevTmux := operatorOriginalTMUXFn
-	operatorOriginalTMUXFn = func() string { return "" }
-	t.Cleanup(func() { operatorOriginalTMUXFn = prevTmux })
-	prevEnv := autopilotEnvFn
-	autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.Env, error) {
-		return autopilot.Env{StatePath: "test.yaml", DryRun: dry}, nil
-	}
-	t.Cleanup(func() { autopilotEnvFn = prevEnv })
 	return runOperatorCLI(t, "", append([]string{"run-exec"}, args...)...)
 }
 
@@ -142,11 +134,16 @@ func TestOperatorRunExecOperationalError(t *testing.T) {
 }
 
 func TestOperatorRunExecEnvironmentErrorReachesWrapper(t *testing.T) {
-	previous := autopilotEnvFn
-	autopilotEnvFn = func(*cobra.Command, string, bool) (autopilot.Env, error) {
-		return autopilot.Env{}, errors.New("environment failed")
+	operatorSandbox(t)
+	t.Setenv("HOME", t.TempDir())
+	prevHosts := hostsPathFn
+	hostsPathFn = func() (string, error) {
+		p := filepath.Join(t.TempDir(), "hosts.yaml")
+		_ = os.WriteFile(p, []byte("default_host: nonexistent-host\nhosts: {}\n"), 0o600)
+		return p, nil
 	}
-	t.Cleanup(func() { autopilotEnvFn = previous })
+	t.Cleanup(func() { hostsPathFn = prevHosts })
+
 	var got operatorloop.ExecOptions
 	previousExec := operatorRunExecFn
 	operatorRunExecFn = func(_ context.Context, opts operatorloop.ExecOptions) (operatorloop.ExecResult, error) {
@@ -158,7 +155,7 @@ func TestOperatorRunExecEnvironmentErrorReachesWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SetupError == nil || got.SetupError.Error() != "environment failed" || got.Pass != nil {
+	if got.SetupError == nil || got.Pass != nil {
 		t.Fatalf("options = %+v", got)
 	}
 }

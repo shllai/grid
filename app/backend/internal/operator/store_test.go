@@ -2,6 +2,7 @@ package operator
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"grid/internal/filelock"
 
 	"gopkg.in/yaml.v3"
 )
@@ -392,4 +395,80 @@ func TestServerLabel(t *testing.T) {
 	if got := ServerLabel("loom"); got != "loom" {
 		t.Errorf("ServerLabel(loom) = %q", got)
 	}
+}
+
+func TestAcquireProcessOwnerBlocksExternalAndSerializesInProcess(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "operator", "state.yaml")
+
+	heldBefore, err := ProbeStateLock(statePath)
+	if err != nil || heldBefore {
+		t.Fatalf("ProbeStateLock before = (%v, %v), want (false, nil)", heldBefore, err)
+	}
+
+	release, err := AcquireProcessOwner(statePath)
+	if err != nil {
+		t.Fatalf("AcquireProcessOwner: %v", err)
+	}
+	t.Cleanup(release)
+
+	heldDuring, err := ProbeStateLock(statePath)
+	if err != nil || !heldDuring {
+		t.Fatalf("ProbeStateLock during = (%v, %v), want (true, nil)", heldDuring, err)
+	}
+
+	// External writer trying to lock state.yaml.lock must hit ErrBusy.
+	oldTimeout := lockTimeout
+	lockTimeout = 60 * time.Millisecond
+	t.Cleanup(func() { lockTimeout = oldTimeout })
+
+	if _, err := acquireLock(statePath + lockSuffix); !errors.Is(err, ErrBusy) {
+		t.Fatalf("external acquireLock err = %v, want ErrBusy", err)
+	}
+	f, err := os.OpenFile(statePath+lockSuffix, os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filelock.TryExclusive(f); !errors.Is(err, filelock.ErrBusy) {
+		_ = f.Close()
+		t.Fatalf("external TryExclusive = %v, want filelock.ErrBusy", err)
+	}
+	_ = f.Close()
+
+	// Concurrent in-process Mutate calls succeed without self-contention.
+	const workers = 12
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if err := Mutate(statePath, func(st *State) error {
+				st.Watches = append(st.Watches, Watch{
+					ID:    fmt.Sprintf("w-%d", idx),
+					Kind:  WatchKindNote,
+					Probe: ProbeSpec{Mode: probeNone},
+				})
+				return nil
+			}); err != nil {
+				t.Errorf("in-process Mutate %d: %v", idx, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	st := mustLoad(t, statePath)
+	if len(st.Watches) != workers {
+		t.Fatalf("watches len = %d, want %d", len(st.Watches), workers)
+	}
+
+	// Release returns OS lock ownership to external callers.
+	release()
+	heldAfter, err := ProbeStateLock(statePath)
+	if err != nil || heldAfter {
+		t.Fatalf("ProbeStateLock after release = (%v, %v), want (false, nil)", heldAfter, err)
+	}
+	extRelease, err := acquireLock(statePath + lockSuffix)
+	if err != nil {
+		t.Fatalf("external acquireLock after release: %v", err)
+	}
+	extRelease()
 }

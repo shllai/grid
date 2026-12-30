@@ -163,7 +163,7 @@ func TestOperatorAdoptMissingSourceIsCleanAndCreatesNothing(t *testing.T) {
 func TestOperatorAdoptDefaultSourceIsFabsFileForTheServer(t *testing.T) {
 	state := operatorSandbox(t)
 	xdg := os.Getenv("XDG_STATE_HOME")
-	fabFile := filepath.Join(xdg, "fab", "operator", "tmp-tmux--1000-opsrv.yaml")
+	fabFile := filepath.Join(xdg, "fab", "operator", "default.yaml")
 	if err := os.MkdirAll(filepath.Dir(fabFile), 0o755); err != nil {
 		t.Fatal(err)
 	}

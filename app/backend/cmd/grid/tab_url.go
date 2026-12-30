@@ -48,7 +48,7 @@ var (
 	tabURLGmuxEnvFn = func() (termID, sock string) {
 		return strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("GMUX_SOCKET"))
 	}
-	tabURLGridStoreFn = gridstore.OpenDefaultStore
+	tabURLGridStoreFn = gridstore.OpenDefaultReadOnlyStore
 )
 
 type tabURLResult struct {
@@ -281,6 +281,9 @@ func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolve
 	if err != nil {
 		return err
 	}
+	if store.IsReadOnly() {
+		defer func() { _ = store.Close() }()
+	}
 	wsDoc, tabPtr, sfcPtr, found, err := store.ResolveTerminalOwner(muxID, termID)
 	if err != nil {
 		return err
@@ -378,6 +381,9 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 	store, err := tabURLGridStoreFn()
 	if err != nil {
 		return err
+	}
+	if store.IsReadOnly() {
+		defer func() { _ = store.Close() }()
 	}
 	resolved, err := store.ResolveTarget(ws, tab, frag)
 	if err != nil {

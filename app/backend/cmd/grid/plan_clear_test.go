@@ -1,11 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -168,47 +168,76 @@ func (f *clearLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// clearRig wires the CLI to a fake Linear and no daemon, with the current
-// workspace bound to the plan.
+// clearRig wires the CLI to an isolated api.Server + fake Linear, with work-ws
+// and other-ws bound to clearSlug.
 func clearRig(t *testing.T) (fake *clearLinear, cronDir string) {
 	t.Helper()
 	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	fake = newClearLinear()
-	_, bindings := setupPlanTestSeams(t, fake.ServeHTTP)
-	bindings["work-ws"], bindings["other-ws"] = clearSlug, clearSlug
-	// Point GMUX_SOCKET at work-ws's MuxID so CLI invocations without --workspace
-	// resolve work-ws unambiguously while both work-ws and other-ws remain bound.
-	if st, err := planGridStoreFn(); err == nil {
-		if wsID, err := st.ResolveWorkspaceID("work-ws"); err == nil {
-			if doc, err := st.ReadWorkspace(wsID); err == nil {
-				t.Setenv("GMUX_SOCKET", doc.MuxID)
-			}
-		}
-		_ = st.Close()
+	setupPlanTestSeams(t, fake.ServeHTTP)
+	seedGridWorkspace(t, activePlanRig.store, "other-ws")
+	if err := activePlanRig.store.SetPlanProject("work-ws", clearSlug); err != nil {
+		t.Fatal(err)
 	}
-	cronDir = t.TempDir()
-	origWake, origOrigin := hostWakePathFn, planDaemonOriginFn
-	t.Cleanup(func() { hostWakePathFn, planDaemonOriginFn = origWake, origOrigin })
-	hostWakePathFn = func() (string, error) { return filepath.Join(cronDir, "host.wake"), nil }
-	useDaemon(t, nil)
-	return fake, cronDir
+	if err := activePlanRig.store.SetPlanProject("other-ws", clearSlug); err != nil {
+		t.Fatal(err)
+	}
+	if wsID, err := activePlanRig.store.ResolveWorkspaceID("work-ws"); err == nil {
+		if doc, err := activePlanRig.store.ReadWorkspace(wsID); err == nil {
+			t.Setenv("GMUX_SOCKET", doc.MuxID)
+		}
+	}
+	return fake, filepath.Join(activePlanRig.stateDir, "grid", "operator")
 }
 
-// useDaemon points the CLI at handler, or at a closed port when it is nil.
+// useDaemon points GRID_HOST/GRID_PORT at a custom mock handler (answering
+// /api/health, /api/grid/host, and GET /api/plans automatically unless overridden),
+// or at a closed port when handler is nil.
 func useDaemon(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
-	srv := httptest.NewServer(handler)
 	if handler == nil {
-		srv.Close()
-	} else {
-		t.Cleanup(srv.Close)
+		t.Setenv("GRID_HOST", "127.0.0.1")
+		t.Setenv("GRID_PORT", "1")
+		return
 	}
-	planDaemonOriginFn = func(context.Context) string { return srv.URL }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		workMux := os.Getenv("GMUX_SOCKET")
+		if workMux == "" {
+			workMux = "ws_01TESTWORK"
+		}
+		switch {
+		case r.URL.Path == "/api/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":       "ok",
+				"api":          map[string]any{"current": 1, "min": 1, "max": 1, "header": "X-Grid-Api-Version"},
+				"capabilities": map[string]any{"gridStore": true, "soleWriter": true},
+			})
+		case r.URL.Path == "/api/grid/host" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"store_state": "ok",
+				"workspaces": []map[string]any{
+					{"id": "ws_01TESTWORK", "slug": "work-ws", "mux_id": workMux},
+					{"id": "ws_01TESTOTHR", "slug": "other-ws", "mux_id": "ws_01TESTOTHR"},
+				},
+			})
+		case r.URL.Path == "/api/plans" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"configured": true,
+				"plans": []map[string]any{
+					{"slug_id": clearSlug, "workspaces": []string{"other-ws", "work-ws"}},
+				},
+			})
+		default:
+			handler(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	setGridOriginEnv(t, srv.URL)
 }
 
-func woken(t *testing.T, cronDir string) []string {
+func woken(t *testing.T, opDir string) []string {
 	t.Helper()
-	triggers, err := operator.ReadHostWake(filepath.Join(cronDir, "host.wake"))
+	triggers, err := operator.ReadHostWake(filepath.Join(opDir, "host.wake"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,33 +282,22 @@ func TestPlanInbox(t *testing.T) {
 
 func TestPlanAnswerGoesToTheDaemon(t *testing.T) {
 	fake, cronDir := clearRig(t)
-	var path, sent, apiVer string
-	useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		path, sent, apiVer = r.URL.Path, string(raw), r.Header.Get("X-Grid-Api-Version")
-		_, _ = w.Write([]byte(`{"issue":"SHL-105","state":"Done","woke":[{"workspace":"work-ws","loop":false}],"unreadable":[]}`))
-	})
 	out, err := runPlanCLI(t, "", "answer", "shl-105", "--option", "1")
 	if err != nil {
 		t.Fatalf("%v (%s)", err, out)
 	}
-	if apiVer != "1" {
-		t.Fatalf("X-Grid-Api-Version = %q, want 1", apiVer)
+	if !strings.Contains(out, "✓ SHL-105 Done · 2 workspaces woken") {
+		t.Fatalf("unexpected answer output:\n%s", out)
 	}
-	if path != "/api/plans/"+clearSlug+"/issues/SHL-105/answer" || sent != `{"gist":"Ship both","result":"- **Outcome:** Ship both"}` {
-		t.Fatalf("path %s body %s", path, sent)
+	if !slices.Equal(fake.writes, []string{"comment", "map", "state"}) {
+		t.Fatalf("writes = %v", fake.writes)
 	}
-	for _, want := range []string{"✓ SHL-105 Done · 1 workspace woken", "work-ws has no running loop"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in %s", want, out)
-		}
-	}
-	if len(fake.writes) != 0 || len(woken(t, cronDir)) != 0 {
-		t.Fatalf("the daemon took it, yet writes=%v woken=%v", fake.writes, woken(t, cronDir))
+	if len(woken(t, cronDir)) != 2 {
+		t.Fatalf("woken = %v, want 2", woken(t, cronDir))
 	}
 }
 
-func TestPlanAnswerFallsBackWithoutADaemon(t *testing.T) {
+func TestPlanAnswerFailsClosedWithoutServer(t *testing.T) {
 	daemons := map[string]http.HandlerFunc{
 		"unreachable": nil,
 		"no route":    func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) },
@@ -292,18 +310,12 @@ func TestPlanAnswerFallsBackWithoutADaemon(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fake, cronDir := clearRig(t)
 			useDaemon(t, daemon)
-			out, err := runPlanCLI(t, "Ship both\n", "answer", "SHL-105", "-", "--project", clearSlug, "--json")
-			if err != nil {
-				t.Fatalf("%v (%s)", err, out)
+			_, err := runPlanCLI(t, "Ship both\n", "answer", "SHL-105", "-", "--project", clearSlug, "--json")
+			if err == nil || exitCode(err) != 1 {
+				t.Fatalf("expected fail-closed exit 1, got %v", err)
 			}
-			if !slices.Equal(fake.writes, []string{"comment", "map", "state"}) {
-				t.Fatalf("writes = %v", fake.writes)
-			}
-			if got := woken(t, cronDir); len(got) != 2 {
-				t.Fatalf("woken = %v, want every bound workspace", got)
-			}
-			if !strings.Contains(out, `"direct": true`) || !strings.Contains(fake.find("SHL-105").comments[0], "- **Outcome:** Ship both") {
-				t.Fatalf("out = %s comment = %q", out, fake.find("SHL-105").comments)
+			if len(fake.writes) != 0 || len(woken(t, cronDir)) != 0 {
+				t.Fatalf("unreachable server must make zero writes: fake=%v woken=%v", fake.writes, woken(t, cronDir))
 			}
 		})
 	}
@@ -366,8 +378,9 @@ func TestPlanAnswerUsage(t *testing.T) {
 
 func TestPlanChart(t *testing.T) {
 	clearRig(t)
-	if _, err := runPlanCLI(t, "", "chart", "SHL-105"); err == nil || !strings.Contains(err.Error(), "needs a running Grid daemon") {
-		t.Fatalf("err = %v", err)
+	useDaemon(t, nil)
+	if _, err := runPlanCLI(t, "", "chart", "SHL-105"); err == nil || exitCode(err) != 1 {
+		t.Fatalf("expected exit 1 when server unreachable, got err = %v", err)
 	}
 	var sent string
 	useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
@@ -412,20 +425,15 @@ func TestPlanRejectDaemonAndFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("direct fallback", func(t *testing.T) {
+	t.Run("fails closed when server unreachable", func(t *testing.T) {
 		fake, cronDir := clearRig(t)
-		out, err := runPlanCLI(t, "Too risky\n", "reject", "SHL-106", "-", "--project", clearSlug, "--json")
-		if err != nil {
-			t.Fatalf("%v (%s)", err, out)
+		useDaemon(t, nil)
+		_, err := runPlanCLI(t, "Too risky\n", "reject", "SHL-106", "-", "--project", clearSlug, "--json")
+		if err == nil || exitCode(err) != 1 {
+			t.Fatalf("expected fail-closed exit 1, got %v", err)
 		}
-		if !slices.Equal(fake.writes, []string{"comment", "state"}) || fake.find("SHL-106").state != "Canceled" {
-			t.Fatalf("writes=%v state=%s", fake.writes, fake.find("SHL-106").state)
-		}
-		if !strings.Contains(fake.find("SHL-106").comments[0], "- **Rejected:** Too risky") {
-			t.Fatalf("comments = %v", fake.find("SHL-106").comments)
-		}
-		if len(woken(t, cronDir)) != 2 || !strings.Contains(out, `"direct": true`) {
-			t.Fatalf("woken=%v out=%s", woken(t, cronDir), out)
+		if len(fake.writes) != 0 || len(woken(t, cronDir)) != 0 {
+			t.Fatalf("writes=%v woken=%v, want none", fake.writes, woken(t, cronDir))
 		}
 	})
 

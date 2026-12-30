@@ -780,12 +780,13 @@ func TestSQLiteHostIDPersistenceAndFutureSchemaRefusal(t *testing.T) {
 		t.Fatalf("host_id drifted across reopen: %q != %q", id2, id1)
 	}
 
-	// Simulate an upgrade writing schema_version = 2 and then rolling back.
+	// Simulate an upgrade writing a future schema_version (SchemaVersionCurrent+1) and then rolling back.
 	db, err := reopened.ensureOpen()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE meta SET value = '2' WHERE key = 'schema_version'`); err != nil {
+	futureVer := SchemaVersionCurrent + 1
+	if _, err := db.Exec(`UPDATE meta SET value = ? WHERE key = 'schema_version'`, fmt.Sprintf("%d", futureVer)); err != nil {
 		t.Fatal(err)
 	}
 	if err := reopened.Close(); err != nil {
@@ -809,7 +810,7 @@ func TestSQLiteHostIDPersistenceAndFutureSchemaRefusal(t *testing.T) {
 	var se *IncompatibleSchemaError
 	if _, _, _, err := rolledBack.CreateWorkspace(newTestWorkspace(NewWorkspaceID()), host.Rev, OpSpec{}); !errors.As(err, &se) {
 		t.Fatalf("CreateWorkspace err = %v, want *IncompatibleSchemaError", err)
-	} else if se.Found != 2 || se.Supported != SchemaVersion1 {
+	} else if se.Found != futureVer || se.Supported != SchemaVersionCurrent {
 		t.Fatalf("IncompatibleSchemaError = %+v", se)
 	}
 	if _, _, _, err := rolledBack.MutateHost(host.Rev, OpSpec{}, func(h *HostDoc) ([]byte, error) {
@@ -831,5 +832,226 @@ func TestSQLiteHostIDPersistenceAndFutureSchemaRefusal(t *testing.T) {
 	afterHost, err := rolledBack.ReadHost()
 	if err != nil || afterHost.Rev != host.Rev || len(afterHost.Workspaces) != 1 {
 		t.Fatalf("state.db mutated after incompatible schema refusal: %+v err=%v", afterHost, err)
+	}
+}
+
+func TestSQLiteSchemaV1ToV2UpgradeAndV1WriterRefusal(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "grid")
+
+	// Seed a Schema v1 database with workspace, terminal tab/surface/resource, plan binding, and issue link.
+	v1Store := NewStoreWithOptions(dir, StoreOptions{MaxSchemaVersion: SchemaVersion1})
+	wsID := NewWorkspaceID()
+	tabID := NewTabID()
+	stkID := NewStackID()
+	sfcID := NewSurfaceID()
+	resID := NewResourceID()
+	wsDoc := WorkspaceDoc{
+		SchemaVersion: SchemaVersion1,
+		ID:            wsID,
+		Slug:          "alpha-ws",
+		Name:          "Alpha",
+		MuxID:         wsID,
+		PlanProject:   "my-org:proj-123",
+		TabOrder:      []string{tabID},
+		Tabs: map[string]Tab{
+			tabID: {
+				ID:             tabID,
+				Title:          "SHL-174",
+				PlanIssue:      "SHL-174",
+				FocusedStackID: stkID,
+				Layout: &LayoutNode{
+					Type:            LayoutStack,
+					ID:              stkID,
+					ActiveSurfaceID: sfcID,
+					SurfaceIDs:      []string{sfcID},
+				},
+			},
+		},
+		Surfaces: map[string]Surface{
+			sfcID: {
+				ID:         sfcID,
+				Kind:       SurfaceTerminal,
+				ResourceID: resID,
+				PlanIssue:  "SHL-174",
+			},
+		},
+		Resources: map[string]Resource{
+			resID: {
+				ID:   resID,
+				Kind: SurfaceTerminal,
+				Terminal: &TerminalResource{
+					MuxID:           wsID,
+					TerminalID:      7,
+					LastIncarnation: 2,
+				},
+			},
+		},
+	}
+	hostV1, _, _, err := v1Store.CreateWorkspace(wsDoc, 0, OpSpec{})
+	if err != nil {
+		t.Fatalf("v1 CreateWorkspace: %v", err)
+	}
+	hostIDV1, err := v1Store.HostID()
+	if err != nil {
+		t.Fatalf("v1 HostID: %v", err)
+	}
+	metaV1, err := v1Store.ReadMetaInfo()
+	if err != nil {
+		t.Fatalf("v1 ReadMetaInfo: %v", err)
+	}
+	if metaV1.SchemaVersion != SchemaVersion1 || metaV1.SoleWriter {
+		t.Fatalf("unexpected v1 meta: %+v", metaV1)
+	}
+	if err := v1Store.Close(); err != nil {
+		t.Fatalf("v1 Close: %v", err)
+	}
+
+	// Open as v2 exclusive writer: lossless upgrade to schema_version=2 + sole_writer=server.
+	v2Store := NewStore(dir)
+	t.Cleanup(func() { _ = v2Store.Close() })
+	metaV2, err := v2Store.ReadMetaInfo()
+	if err != nil {
+		t.Fatalf("v2 ReadMetaInfo: %v", err)
+	}
+	if metaV2.SchemaVersion != SchemaVersion2 || !metaV2.SoleWriter || metaV2.HostID != hostIDV1 {
+		t.Fatalf("unexpected v2 meta: %+v (want hostID=%s)", metaV2, hostIDV1)
+	}
+	hostV2, err := v2Store.ReadHost()
+	if err != nil || hostV2.Rev != hostV1.Rev || len(hostV2.Workspaces) != 1 {
+		t.Fatalf("v2 ReadHost mismatch: %+v err=%v", hostV2, err)
+	}
+	wsV2, err := v2Store.ReadWorkspace(wsID)
+	if err != nil {
+		t.Fatalf("v2 ReadWorkspace: %v", err)
+	}
+	if wsV2.PlanProject != "my-org:proj-123" || wsV2.Resources[resID].Terminal.TerminalID != 7 {
+		t.Fatalf("v2 workspace data lost on upgrade: %+v", wsV2)
+	}
+	links, err := v2Store.ListPlanIssueTabs(wsID)
+	if err != nil || len(links) != 1 || links[0].IssueKey != "SHL-174" {
+		t.Fatalf("v2 plan_issue_links lost on upgrade: %+v err=%v", links, err)
+	}
+
+	// Simulated Schema v1 writer MUST fail closed on writes (both while v2 is open and after v2 closes).
+	for _, phase := range []string{"while_v2_open", "while_v2_stopped"} {
+		if phase == "while_v2_stopped" {
+			if err := v2Store.Close(); err != nil {
+				t.Fatalf("v2 Close: %v", err)
+			}
+		}
+		olderWriter := NewStoreWithOptions(dir, StoreOptions{MaxSchemaVersion: SchemaVersion1})
+		var se *IncompatibleSchemaError
+		if _, _, _, err := olderWriter.CreateWorkspace(newTestWorkspace(NewWorkspaceID()), hostV2.Rev, OpSpec{}); !errors.As(err, &se) {
+			t.Fatalf("%s: expected *IncompatibleSchemaError on CreateWorkspace, got %v", phase, err)
+		} else if se.Found != SchemaVersion2 || se.Supported != SchemaVersion1 {
+			t.Fatalf("%s: unexpected IncompatibleSchemaError %+v", phase, se)
+		}
+		if err := olderWriter.SetPlanProject(wsID, "other:proj"); !errors.As(err, &se) {
+			t.Fatalf("%s: expected *IncompatibleSchemaError on SetPlanProject, got %v", phase, err)
+		}
+		if gotHost, err := olderWriter.ReadHost(); err != nil || gotHost.Rev != hostV2.Rev {
+			t.Fatalf("%s: read-only diagnostic ReadHost failed: %+v err=%v", phase, gotHost, err)
+		}
+		_ = olderWriter.Close()
+	}
+}
+
+func TestOpenReadOnlyStore(t *testing.T) {
+	// Absent state.db must not create directory or file.
+	absentDir := filepath.Join(t.TempDir(), "missing-grid")
+	roAbsent := OpenReadOnlyStore(absentDir)
+	t.Cleanup(func() { _ = roAbsent.Close() })
+
+	host, err := roAbsent.ReadHost()
+	if err != nil || len(host.Workspaces) != 0 {
+		t.Fatalf("ReadHost on absent read-only store = (%+v, %v)", host, err)
+	}
+	if _, err := roAbsent.ReadMetaInfo(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ReadMetaInfo on absent read-only store = %v, want ErrNotFound", err)
+	}
+	if _, _, _, err := roAbsent.CreateWorkspace(newTestWorkspace(NewWorkspaceID()), 0, OpSpec{}); !errors.Is(err, ErrReadOnlyStore) {
+		t.Fatalf("write on absent read-only store = %v, want ErrReadOnlyStore", err)
+	}
+	if _, err := os.Stat(absentDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("OpenReadOnlyStore created absent directory %s (err=%v)", absentDir, err)
+	}
+
+	// Existing v2 state.db supports reads without mutating DB, and refuses all writes.
+	dir := filepath.Join(t.TempDir(), "grid")
+	writer := NewStore(dir)
+	wsID := NewWorkspaceID()
+	ws := newTestWorkspace(wsID)
+	stkID := NewStackID()
+	tabID := NewTabID()
+	sfcID := NewSurfaceID()
+	resID := NewResourceID()
+	ws.TabOrder = []string{tabID}
+	ws.Tabs[tabID] = Tab{
+		ID:             tabID,
+		Title:          "term",
+		FocusedStackID: stkID,
+		Layout: &LayoutNode{
+			Type:            LayoutStack,
+			ID:              stkID,
+			ActiveSurfaceID: sfcID,
+			SurfaceIDs:      []string{sfcID},
+		},
+	}
+	ws.Surfaces[sfcID] = Surface{ID: sfcID, Kind: SurfaceTerminal, ResourceID: resID}
+	ws.Resources[resID] = Resource{
+		ID:       resID,
+		Kind:     SurfaceTerminal,
+		Terminal: &TerminalResource{MuxID: wsID, TerminalID: 42, LastIncarnation: 1},
+	}
+	hostCreated, _, _, err := writer.CreateWorkspace(ws, 0, OpSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	beforeInfo, err := os.Stat(writer.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ro := OpenReadOnlyStore(dir)
+	t.Cleanup(func() { _ = ro.Close() })
+
+	roHost, err := ro.ReadHost()
+	if err != nil || roHost.Rev != hostCreated.Rev {
+		t.Fatalf("ro ReadHost = (%+v, %v)", roHost, err)
+	}
+	roWS, err := ro.ReadWorkspace(wsID)
+	if err != nil || roWS.ID != wsID {
+		t.Fatalf("ro ReadWorkspace = (%+v, %v)", roWS, err)
+	}
+	_, resolvedTab, resolvedSfc, foundOwner, err := ro.ResolveTerminalOwner(wsID, 42)
+	if err != nil || !foundOwner || resolvedSfc == nil || resolvedSfc.ID != sfcID || resolvedTab == nil || resolvedTab.ID != tabID {
+		t.Fatalf("ro ResolveTerminalOwner = (tab=%+v, sfc=%+v, found=%v, err=%v)", resolvedTab, resolvedSfc, foundOwner, err)
+	}
+
+	if _, _, _, err := ro.CreateWorkspace(newTestWorkspace(NewWorkspaceID()), roHost.Rev, OpSpec{}); !errors.Is(err, ErrReadOnlyStore) {
+		t.Fatalf("ro CreateWorkspace = %v, want ErrReadOnlyStore", err)
+	}
+	if _, _, _, err := ro.MutateWorkspace(wsID, roWS.Rev, OpSpec{}, func(d *WorkspaceDoc) ([]byte, error) {
+		return nil, nil
+	}); !errors.Is(err, ErrReadOnlyStore) {
+		t.Fatalf("ro MutateWorkspace = %v, want ErrReadOnlyStore", err)
+	}
+	if err := ro.SetPlanProject(wsID, "proj-1"); !errors.Is(err, ErrReadOnlyStore) {
+		t.Fatalf("ro SetPlanProject = %v, want ErrReadOnlyStore", err)
+	}
+	if err := ro.Close(); err != nil {
+		t.Fatalf("ro Close: %v", err)
+	}
+
+	afterInfo, err := os.Stat(writer.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) || afterInfo.Size() != beforeInfo.Size() {
+		t.Fatalf("read-only store modified state.db: before=(%d, %v) after=(%d, %v)", beforeInfo.Size(), beforeInfo.ModTime(), afterInfo.Size(), afterInfo.ModTime())
 	}
 }

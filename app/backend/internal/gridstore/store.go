@@ -25,6 +25,9 @@ var (
 	ErrProtected = errors.New("gridstore: workspace is protected")
 	// ErrDuplicateSlug indicates a workspace slug already exists on the host.
 	ErrDuplicateSlug = errors.New("gridstore: duplicate workspace slug")
+	// ErrReadOnlyStore indicates a write operation was attempted on a read-only Store.
+	ErrReadOnlyStore = errors.New("gridstore: store opened read-only")
+	errReadOnlyDBMissing = fmt.Errorf("%w: database does not exist", ErrNotFound)
 )
 
 // CorruptError indicates an existing store database or document is unreadable/corrupt
@@ -74,9 +77,25 @@ func (e *IdempotencyConflictError) Error() string {
 	return fmt.Sprintf("gridstore: idempotency conflict for op_id %q (payload digest mismatch)", e.OpID)
 }
 
+// StoreOptions configures optional Store behavior.
+type StoreOptions struct {
+	ReadOnly         bool
+	MaxSchemaVersion int
+}
+
+// StoreMetaInfo summarizes state.db meta table attributes for health and preflight checks.
+type StoreMetaInfo struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	SoleWriter    bool   `json:"soleWriter"`
+	SoleWriterVal string `json:"-"`
+	HostID        string `json:"hostId,omitempty"`
+}
+
 // Store owns embedded SQLite persistence under <state>/grid/state.db.
 type Store struct {
-	dir string
+	dir              string
+	readOnly         bool
+	maxSchemaVersion int
 
 	openMu                sync.Mutex
 	db                    *sql.DB
@@ -91,6 +110,15 @@ func NewStore(dir string) *Store {
 	return &Store{dir: dir}
 }
 
+// NewStoreWithOptions creates a Store rooted at dir with explicit StoreOptions.
+func NewStoreWithOptions(dir string, opts StoreOptions) *Store {
+	return &Store{
+		dir:              dir,
+		readOnly:         opts.ReadOnly,
+		maxSchemaVersion: opts.MaxSchemaVersion,
+	}
+}
+
 // OpenDefaultStore resolves apphome.GridDir() and returns a Store.
 func OpenDefaultStore() (*Store, error) {
 	dir, err := apphome.GridDir()
@@ -98,6 +126,31 @@ func OpenDefaultStore() (*Store, error) {
 		return nil, fmt.Errorf("gridstore: resolve GridDir: %w", err)
 	}
 	return NewStore(dir), nil
+}
+
+// OpenReadOnlyStore returns a read-only Store rooted at dir (mode=ro, no DDL/bootstrap,
+// all write paths refused with ErrReadOnlyStore).
+func OpenReadOnlyStore(dir string) *Store {
+	return NewStoreWithOptions(dir, StoreOptions{ReadOnly: true})
+}
+
+// OpenDefaultReadOnlyStore resolves apphome.GridDir() and returns a read-only Store.
+func OpenDefaultReadOnlyStore() (*Store, error) {
+	dir, err := apphome.GridDir()
+	if err != nil {
+		return nil, fmt.Errorf("gridstore: resolve GridDir: %w", err)
+	}
+	return OpenReadOnlyStore(dir), nil
+}
+
+// IsReadOnly reports whether this Store was opened in read-only mode.
+func (s *Store) IsReadOnly() bool { return s.readOnly }
+
+func (s *Store) maxSupportedSchema() int {
+	if s.maxSchemaVersion > 0 {
+		return s.maxSchemaVersion
+	}
+	return SchemaVersionCurrent
 }
 
 // Dir returns the store's root directory path.
@@ -131,6 +184,39 @@ func (s *Store) HostID() (string, error) {
 	return id, nil
 }
 
+// ReadMetaInfo reads schema_version, sole_writer, and host_id from state.db's meta table.
+func (s *Store) ReadMetaInfo() (StoreMetaInfo, error) {
+	var info StoreMetaInfo
+	err := s.withReadTx(func(ctx context.Context, tx *sql.Tx) error {
+		ver, hasVer, err := readMetaSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if hasVer {
+			info.SchemaVersion = ver
+		}
+		var soleWriter string
+		err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'sole_writer'`).Scan(&soleWriter)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		info.SoleWriterVal = soleWriter
+		info.SoleWriter = soleWriter == SoleWriterServer
+
+		var hostID string
+		err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'host_id'`).Scan(&hostID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		info.HostID = hostID
+		return nil
+	})
+	if err != nil {
+		return StoreMetaInfo{}, err
+	}
+	return info, nil
+}
+
 // ReadHost reads host state fresh from state.db. Missing host row returns a
 // valid rev-0 empty HostDoc; corrupt DB/JSON returns *CorruptError without overwriting.
 func (s *Store) ReadHost() (HostDoc, error) {
@@ -141,6 +227,14 @@ func (s *Store) ReadHost() (HostDoc, error) {
 		return rerr
 	})
 	if err != nil {
+		if errors.Is(err, errReadOnlyDBMissing) {
+			return HostDoc{
+				SchemaVersion:  SchemaVersion1,
+				Rev:            0,
+				WorkspaceOrder: []string{},
+				Workspaces:     map[string]WorkspaceSummary{},
+			}, nil
+		}
 		return HostDoc{}, err
 	}
 	return doc, nil
@@ -394,6 +488,9 @@ func (s *Store) ListWorkspaceIDs() ([]string, error) {
 		return rows.Err()
 	})
 	if err != nil {
+		if errors.Is(err, errReadOnlyDBMissing) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return out, nil

@@ -2,8 +2,17 @@ package gridstore
 
 import "time"
 
-// SchemaVersion1 is the current plain-file JSON schema version.
-const SchemaVersion1 = 1
+const (
+	// SchemaVersion1 is the initial SQLite / JSON store schema version.
+	SchemaVersion1 = 1
+	// SchemaVersion2 adds sole-writer server metadata (meta.sole_writer = 'server')
+	// and fences out legacy Schema v1 writers fail-closed.
+	SchemaVersion2 = 2
+	// SchemaVersionCurrent is the active schema version supported by this binary.
+	SchemaVersionCurrent = SchemaVersion2
+	// SoleWriterServer is the meta.sole_writer marker written by v2 servers.
+	SoleWriterServer = "server"
+)
 
 // HostDoc is the durable host index stored at <state>/grid/host.json.
 type HostDoc struct {

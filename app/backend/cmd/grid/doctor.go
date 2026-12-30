@@ -185,11 +185,12 @@ func countLostMuxEngines(muxDir string) int {
 // (empty when ok); `note` carries informational state on a passing check (e.g.
 // an optional artifact reported as not installed).
 type doctorCheck struct {
-	Name string `json:"name"`
-	OK   bool   `json:"ok"`
-	Warn bool   `json:"warn,omitempty"`
-	Hint string `json:"hint,omitempty"`
-	Note string `json:"note,omitempty"`
+	Name      string                           `json:"name"`
+	OK        bool                             `json:"ok"`
+	Warn      bool                             `json:"warn,omitempty"`
+	Hint      string                           `json:"hint,omitempty"`
+	Note      string                           `json:"note,omitempty"`
+	Preflight *gridstore.WriterPreflightReport `json:"preflight,omitempty"`
 	// failLabel overrides the human [FAIL] row's default "<name> not found"
 	// lead-in for checks whose failures are not absences (the shim check fails
 	// on mis-wiring, not on a missing binary). Unexported on purpose: it is
@@ -418,7 +419,78 @@ func runDoctorChecks() doctorReport {
 	// Always OK-shaped: absence never fails doctor.
 	report.Checks = append(report.Checks, linearDoctorCheck())
 
+	// sole-writer preflight — explicit obsolete-writer and schema readiness check.
+	preflight := soleWriterPreflightCheck()
+	report.Checks = append(report.Checks, preflight)
+	if !preflight.OK {
+		report.OK = false
+	}
+
 	return report
+}
+
+var soleWriterPreflightFn = defaultSoleWriterPreflight
+
+func defaultSoleWriterPreflight(ctx context.Context) gridstore.WriterPreflightReport {
+	gridDir, _ := gridStoreDirFn()
+	healthURL := strings.TrimRight(resolveOrigin(ctx), "/") + "/api/health"
+	return gridstore.EvaluateWriterPreflight(ctx, gridstore.WriterPreflightOptions{
+		GridDir:   gridDir,
+		HealthURL: healthURL,
+	})
+}
+
+func soleWriterPreflightCheck() doctorCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rep := soleWriterPreflightFn(ctx)
+	return soleWriterPreflightCheckFrom(rep)
+}
+
+func soleWriterPreflightCheckFrom(rep gridstore.WriterPreflightReport) doctorCheck {
+	check := doctorCheck{
+		Name:      "sole-writer preflight",
+		Preflight: &rep,
+	}
+	//exhaustive:enforce
+	switch rep.Status {
+	case gridstore.WriterPreflightClean:
+		check.OK = true
+		check.Note = fmt.Sprintf("clean (schema v%d, sole_writer=server)", rep.SchemaVersion)
+	case gridstore.WriterPreflightUpgradeReady:
+		check.OK = true
+		check.Warn = true
+		if rep.SchemaVersion == 0 {
+			check.Note = "upgrade_ready (state.db not initialized yet; start gridd or grid serve to initialize Schema v2)"
+		} else {
+			check.Note = fmt.Sprintf("upgrade_ready (state.db schema v%d; start gridd or grid serve to upgrade to v%d)", rep.SchemaVersion, rep.SupportedSchemaVersion)
+		}
+	case gridstore.WriterPreflightObsoleteWriters:
+		check.OK = false
+		check.failLabel = "sole-writer preflight (obsolete_writers_detected)"
+		parts := make([]string, 0, len(rep.Findings))
+		for _, f := range rep.Findings {
+			msg := fmt.Sprintf("[%s] %s", f.Kind, f.Detail)
+			if f.Remedy != "" {
+				msg += " (" + f.Remedy + ")"
+			}
+			parts = append(parts, msg)
+		}
+		if len(parts) == 0 {
+			check.Hint = "obsolete writers detected — stop legacy server/CLI writers and restart gridd"
+		} else {
+			check.Hint = strings.Join(parts, "; ")
+		}
+	case gridstore.WriterPreflightIncompatibleSchema:
+		check.OK = false
+		check.failLabel = "sole-writer preflight (incompatible_schema)"
+		check.Hint = fmt.Sprintf("state.db schema_version %d exceeds supported %d — upgrade grid/gridd", rep.SchemaVersion, rep.SupportedSchemaVersion)
+	}
+	if !check.OK && check.failLabel == "" {
+		check.failLabel = "sole-writer preflight"
+		check.Hint = fmt.Sprintf("unexpected preflight status %q", rep.Status)
+	}
+	return check
 }
 
 func linearDoctorCheck() doctorCheck {

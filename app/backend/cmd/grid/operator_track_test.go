@@ -5,27 +5,69 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"grid/api"
+	"grid/internal/gridstore"
 	"grid/internal/operator"
+	"grid/internal/settings"
 )
 
-const trackTestSocket = "/tmp/tmux-1000/opsrv"
+var (
+	activeOpSrv *api.Server
+	activeOpTS  *httptest.Server
+)
 
-// operatorSandbox points XDG_STATE_HOME at a temp dir, stubs tmux seams, and
-// returns the single host state.yaml path.
+// operatorSandbox points XDG_STATE_HOME / GRID_CONFIG_DIR at temp dirs, starts
+// an isolated api.Server + gridstore for CLI gridclient calls, and returns the
+// host state.yaml path.
 func operatorSandbox(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", home)
-	prevSock, prevTmux := operatorSocketPathFn, operatorOriginalTMUXFn
-	operatorSocketPathFn = func(context.Context, string) string { return trackTestSocket }
+	root := t.TempDir()
+	stateHome := filepath.Join(root, "state")
+	cfgDir := filepath.Join(root, "config")
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	t.Setenv(settings.ConfigDirEnv, cfgDir)
+	t.Setenv("GRID_CONFIG_DIR", cfgDir)
+
+	statePath := filepath.Join(stateHome, "grid", "operator", operator.HostStateFileName)
+	gridDir := filepath.Join(stateHome, "grid", "grid")
+	store := gridstore.NewStore(gridDir)
+	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+
+	router, srv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"op-test-host",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	srv.SetGridService(svc)
+	srv.SetOperatorStatePathFn(func(context.Context, string) (string, error) { return statePath, nil })
+	ts := httptest.NewServer(router)
+	setGridOriginEnv(t, ts.URL)
+
+	prevTmux := operatorOriginalTMUXFn
+	prevHosts := hostsPathFn
+	prevSrv, prevTS := activeOpSrv, activeOpTS
 	operatorOriginalTMUXFn = func() string { return "" }
-	t.Cleanup(func() { operatorSocketPathFn, operatorOriginalTMUXFn = prevSock, prevTmux })
-	return filepath.Join(home, "grid", "operator", operator.HostStateFileName)
+	hostsPathFn = func() (string, error) { return filepath.Join(cfgDir, "hosts.yaml"), nil }
+	activeOpSrv, activeOpTS = srv, ts
+	t.Cleanup(func() {
+		ts.Close()
+		_ = store.Close()
+		operatorOriginalTMUXFn = prevTmux
+		hostsPathFn = prevHosts
+		activeOpSrv, activeOpTS = prevSrv, prevTS
+	})
+	return statePath
 }
 
 func runOperatorCLI(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {

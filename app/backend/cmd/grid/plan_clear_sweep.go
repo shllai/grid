@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"grid/internal/gridclient"
 	"grid/internal/linear"
 	"grid/internal/planmachine"
 
@@ -39,10 +40,10 @@ const (
 var sweepOrder = []sweepOutcome{sweepAnswered, sweepRejected, sweepRetried, sweepCancelled, sweepCharted, sweepSkipped, sweepFailed}
 
 type sweep struct {
+	client   *gridclient.Client
 	slug     string
 	server   string
 	account  string
-	gridMode bool
 	in       *bufio.Reader
 	out      outputSink
 	seen     map[string]sweepOutcome
@@ -67,13 +68,12 @@ func newPlanClearCmd() *cobra.Command {
 			if len(args) == 1 {
 				ref = args[0]
 			}
-			slug, server, gridMode, err := resolvePlanTarget(cmd.Context(), ref, serverFlag, workspaceFlag)
+			client, slug, server, err := resolvePlanTargetWithClient(cmd, ref, serverFlag, workspaceFlag, accountFlag, true)
 			if err != nil {
-				return err
+				return wrapGridClientErr(newSink(cmd), false, err)
 			}
-			s := newSweep(slug, server, cmd.InOrStdin(), newSink(cmd))
+			s := newSweep(client, slug, server, cmd.InOrStdin(), newSink(cmd))
 			s.account = accountFlag
-			s.gridMode = gridMode
 			return s.run(cmd.Context())
 		},
 	}
@@ -83,15 +83,15 @@ func newPlanClearCmd() *cobra.Command {
 	return cmd
 }
 
-func newSweep(slug, server string, in io.Reader, out outputSink) *sweep {
-	return &sweep{slug: slug, server: server, in: bufio.NewReader(in), out: out, seen: map[string]sweepOutcome{}}
+func newSweep(client *gridclient.Client, slug, server string, in io.Reader, out outputSink) *sweep {
+	return &sweep{client: client, slug: slug, server: server, in: bufio.NewReader(in), out: out, seen: map[string]sweepOutcome{}}
 }
 
 // run reads the queue again before every card, so one cleared elsewhere drops
 // out and a new one joins.
 func (s *sweep) run(ctx context.Context) error {
 	for {
-		_, cards, err := planQueueWithAccount(ctx, s.account, s.slug)
+		_, cards, err := planQueueWithClient(ctx, s.client, s.account, s.slug)
 		if err != nil {
 			s.summary()
 			return err
@@ -223,7 +223,7 @@ func (s *sweep) apply(ctx context.Context, c planmachine.BlockerCard, choice str
 		return s.chart(ctx, c), nil
 	case choice == "r" && c.Allows(planmachine.BlockerRetry):
 		s.write(c.Key, sweepRetried, func() (planReceipt, error) {
-			return movePlanIssueStateWithAccount(ctx, s.account, s.slug, c.Key, linear.StateReady)
+			return movePlanIssueStateWithClient(ctx, s.client, s.account, s.slug, c.Key, linear.StateReady)
 		})
 		return true, nil
 	case choice == "d" && c.Allows(planmachine.BlockerReject):
@@ -260,7 +260,7 @@ func (s *sweep) answer(ctx context.Context, c planmachine.BlockerCard, choice st
 		answer = optionAnswer(option, "")
 	}
 	s.write(c.Key, sweepAnswered, func() (planReceipt, error) {
-		return answerPlanIssueWithAccount(ctx, s.account, s.slug, c.Key, answer)
+		return answerPlanIssueWithClient(ctx, s.client, s.account, s.slug, c.Key, answer)
 	})
 	return true, nil
 }
@@ -274,7 +274,7 @@ func (s *sweep) reject(ctx context.Context, c planmachine.BlockerCard) (bool, er
 		return false, nil
 	}
 	s.write(c.Key, sweepRejected, func() (planReceipt, error) {
-		return rejectPlanIssueWithAccount(ctx, s.account, s.slug, c.Key, reason)
+		return rejectPlanIssueWithClient(ctx, s.client, s.account, s.slug, c.Key, reason)
 	})
 	return true, nil
 }
@@ -285,7 +285,7 @@ func (s *sweep) cancel(ctx context.Context, c planmachine.BlockerCard) (bool, er
 		return false, err
 	}
 	s.write(c.Key, sweepCancelled, func() (planReceipt, error) {
-		return movePlanIssueStateWithAccount(ctx, s.account, s.slug, c.Key, linear.StateCanceled)
+		return movePlanIssueStateWithClient(ctx, s.client, s.account, s.slug, c.Key, linear.StateCanceled)
 	})
 	return true, nil
 }
@@ -304,7 +304,7 @@ func (s *sweep) write(key string, outcome sweepOutcome, do func() (planReceipt, 
 
 // chart opens the issue's tab. A failure asks again: nothing was written.
 func (s *sweep) chart(ctx context.Context, c planmachine.BlockerCard) bool {
-	tab, err := chartPlanTabWithAccount(ctx, s.account, s.slug, c.Key, s.server, s.gridMode)
+	tab, err := chartPlanTabWithClient(ctx, s.client, s.account, s.slug, c.Key, s.server)
 	if err != nil {
 		s.out.Dataf("✗ %s\n", oneLine(err.Error()))
 		return false

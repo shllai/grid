@@ -12,14 +12,12 @@ import (
 	"grid/api"
 	"grid/build/frontendembed"
 	"grid/internal/config"
-	"grid/internal/cron"
 	"grid/internal/daemon"
 	"grid/internal/mcp"
-	"grid/internal/operatorloop"
 	"grid/internal/portpolicy"
 	"grid/internal/selfpath"
 	"grid/internal/serverboot"
-	"grid/internal/snapshot"
+	"grid/internal/serverruntime"
 	"grid/internal/tailnet"
 	"grid/internal/telemetry"
 
@@ -117,6 +115,10 @@ To run Grid as a background daemon, see 'grid daemon start' (and the rest of the
 }
 
 func runServe(cmd *cobra.Command, _ []string) error {
+	rt := serverruntime.New(serverruntime.Options{
+		ResolveSelf:      selfpath.Stable,
+		GigFactsSnapshot: gigFactsStore.Snapshot,
+	})
 	return serverboot.Run(context.Background(), serverboot.Options{
 		Version:          version,
 		TelemetryRelease: telemetryRelease == "true",
@@ -128,17 +130,10 @@ func runServe(cmd *cobra.Command, _ []string) error {
 			WireMCP: func(ctx context.Context, apiServer *api.Server, cfg config.Config, ver string, logger *slog.Logger, dynamicOrigins func() []string) {
 				wireMCP(ctx, cmd, apiServer, cfg, ver, logger, dynamicOrigins)
 			},
-			BuildHostOperatorLoop: func(snapStore *snapshot.Store) (*operatorloop.HostLoop, bool) {
-				return buildHostOperatorLoop(selfpath.Stable, snapStore)
-			},
-			CronSessionRespawner: func(snapStore *snapshot.Store) func(context.Context, cron.Fire) cron.Outcome {
-				return rkCronRespawnSession(snapStore)
-			},
+			BuildHostOperatorLoop: rt.BuildHostOperatorLoop,
+			CronSessionRespawner:  rt.CronSessionRespawner,
 			WirePlanCallbacks: func(ctx context.Context, apiServer *api.Server) {
-				daemonPlanRouterFn = apiServer.PlanRouter
-				daemonPlanCacheFn = apiServer.PlanCache
-				planTickChangedFn = apiServer.PlanChanged
-				apiServer.SetPlanKick(ctx, kickBoundWorkspacePlanTick)
+				rt.AttachServer(ctx, apiServer)
 			},
 			Autorestore: serverboot.AutorestoreHooks{
 				EnabledFn:  autorestoreEnabledFn,

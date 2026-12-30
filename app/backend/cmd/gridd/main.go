@@ -11,6 +11,7 @@ import (
 	"grid/api"
 	"grid/internal/portpolicy"
 	"grid/internal/serverboot"
+	"grid/internal/serverruntime"
 	"grid/internal/tmux"
 )
 
@@ -57,6 +58,48 @@ Notes:
 `, portpolicy.DaemonDefault)
 }
 
+func mergeRuntimeHooks(extra serverboot.Hooks) serverboot.Hooks {
+	rt := serverruntime.New(serverruntime.Options{})
+	hooks := serverboot.Hooks{
+		WirePlanCallbacks: func(ctx context.Context, apiServer *api.Server) {
+			rt.AttachServer(ctx, apiServer)
+		},
+		BuildHostOperatorLoop: rt.BuildHostOperatorLoop,
+		CronSessionRespawner:  rt.CronSessionRespawner,
+	}
+	if extra.TmuxVersionProbe != nil {
+		hooks.TmuxVersionProbe = extra.TmuxVersionProbe
+	}
+	if extra.GHHooksWatch != nil {
+		hooks.GHHooksWatch = extra.GHHooksWatch
+	}
+	if extra.WireMCP != nil {
+		hooks.WireMCP = extra.WireMCP
+	}
+	if extra.BuildHostOperatorLoop != nil {
+		hooks.BuildHostOperatorLoop = extra.BuildHostOperatorLoop
+	}
+	if extra.CronSessionRespawner != nil {
+		hooks.CronSessionRespawner = extra.CronSessionRespawner
+	}
+	if extra.WirePlanCallbacks != nil {
+		hooks.WirePlanCallbacks = extra.WirePlanCallbacks
+	}
+	if extra.Autorestore.EnabledFn != nil || extra.Autorestore.BackendFor != nil || extra.Autorestore.RunFn != nil {
+		hooks.Autorestore = extra.Autorestore
+	}
+	if extra.Launcher.ResolveSelf != nil || extra.Launcher.LauncherPath != nil || extra.Launcher.Lstat != nil || extra.Launcher.Readlink != nil || extra.Launcher.ReplaceSymlink != nil {
+		hooks.Launcher = extra.Launcher
+	}
+	if extra.GigFacts != nil {
+		hooks.GigFacts = extra.GigFacts
+	}
+	if extra.OnServerReady != nil {
+		hooks.OnServerReady = extra.OnServerReady
+	}
+	return hooks
+}
+
 func runArgs(ctx context.Context, args []string, stdout, stderr io.Writer, bindAddr string, hooks serverboot.Hooks) int {
 	fs := flag.NewFlagSet("gridd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -90,7 +133,7 @@ func runArgs(ctx context.Context, args []string, stdout, stderr io.Writer, bindA
 		TelemetryRelease: telemetryRelease == "true",
 		ServerMode:       api.ServerModeHeadless,
 		BindAddr:         bindAddr,
-		Hooks:            hooks,
+		Hooks:            mergeRuntimeHooks(hooks),
 	}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "gridd: %v\n", err)
 		return 1

@@ -94,6 +94,8 @@ type planDeps struct {
 	cacheOnce sync.Once
 	cache     *linear.HostCache
 	locks     keyedLocks
+	tickGates sync.Map
+	dedupe    *planmachine.NotifyDedupe
 
 	accountStoreMu          sync.Mutex
 	accountStore            *linear.AccountStore
@@ -196,6 +198,13 @@ func (f planFetcher) GetTeamSchema(ctx context.Context, teamID string) (linear.T
 		return linear.TeamSchema{}, err
 	}
 	return c.GetTeamSchema(ctx, teamID)
+}
+
+func (s *Server) planNotifyDedupe() *planmachine.NotifyDedupe {
+	if s.plans.dedupe == nil {
+		s.plans.dedupe = planmachine.NewNotifyDedupe()
+	}
+	return s.plans.dedupe
 }
 
 // planCache is the one Linear cache shared by every workspace and viewer.
@@ -1110,8 +1119,20 @@ type planStateResponse struct {
 
 // handlePlanState serves POST /api/plans/{id}/issues/{key}/state.
 func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
-	slug, key, ok := planIssueParams(w, r)
-	if !ok {
+	rawID := strings.TrimSpace(chi.URLParam(r, "id"))
+	key := strings.TrimSpace(chi.URLParam(r, "key"))
+	if rawID == "" {
+		rawID = "_"
+	}
+	if rawID != "_" {
+		validated, ok := planIDParam(w, r)
+		if !ok {
+			return
+		}
+		rawID = validated
+	}
+	if msg := validate.ValidateIssueKey(key); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	explicitOrg, ok := planAccountParam(w, r)
@@ -1129,7 +1150,28 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
+	if rawID == "_" {
+		accountKey, client, err := s.resolveIssueAccountClient(ctx, explicitOrg, "_", key)
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		iss, err := client.GetIssue(ctx, key)
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, iss, string(target))
+		s.invalidatePlanCache(accountKey, "")
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		s.NotifyPlansChanged("")
+		writeJSON(w, http.StatusOK, planStateResponse{Issue: iss.Identifier, State: string(target), planWakes: planWakes{Woke: []planWake{}}})
+		return
+	}
+	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, rawID)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
