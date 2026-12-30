@@ -305,6 +305,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.dmg --repo "${{ github.repository }}" --clobber
 
+      - name: Generate macOS desktop checksums
+        run: |
+          shopt -s nullglob
+          mkdir -p dist-desktop-checksums
+          (
+            cd app/desktop/release
+            files=(*.dmg)
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "ERROR: No .dmg files found under app/desktop/release/" >&2
+              exit 1
+            fi
+            shasum -a 256 "${files[@]}"
+          ) > dist-desktop-checksums/macos.sha256
+          cat dist-desktop-checksums/macos.sha256
+
+      - name: Upload macOS desktop checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-checksums-macos
+          path: dist-desktop-checksums/macos.sha256
+          retention-days: 1
+
   desktop-linux:
     needs: prepare
     runs-on: ubuntu-latest
@@ -348,6 +370,28 @@ jobs:
         run: |
           gh release upload "${{ needs.prepare.outputs.tag }}" \
             app/desktop/release/*.AppImage --repo "${{ github.repository }}" --clobber
+
+      - name: Generate Linux desktop checksums
+        run: |
+          shopt -s nullglob
+          mkdir -p dist-desktop-checksums
+          (
+            cd app/desktop/release
+            files=(*.AppImage)
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "ERROR: No .AppImage files found under app/desktop/release/" >&2
+              exit 1
+            fi
+            sha256sum "${files[@]}"
+          ) > dist-desktop-checksums/linux.sha256
+          cat dist-desktop-checksums/linux.sha256
+
+      - name: Upload Linux desktop checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-checksums-linux
+          path: dist-desktop-checksums/linux.sha256
+          retention-days: 1
 
   desktop-windows:
     needs: prepare
@@ -396,3 +440,72 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.exe --repo "${{ github.repository }}" --clobber
+
+      - name: Generate Windows desktop checksums
+        run: |
+          shopt -s nullglob
+          mkdir -p dist-desktop-checksums
+          (
+            cd app/desktop/release
+            files=(*.exe)
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "ERROR: No .exe files found under app/desktop/release/" >&2
+              exit 1
+            fi
+            sha256sum "${files[@]}" | tr -d '\r' | sed 's/ \*/  /'
+          ) > dist-desktop-checksums/windows.sha256
+          cat dist-desktop-checksums/windows.sha256
+
+      - name: Upload Windows desktop checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-checksums-windows
+          path: dist-desktop-checksums/windows.sha256
+          retention-days: 1
+
+  publish-desktop-checksums:
+    # Single writer for grid-desktop-checksums.txt after parallel desktop jobs
+    # finish so per-OS jobs never race/clobber each other; still publishes
+    # digests for any OS job that succeeded even if another platform failed.
+    needs: [prepare, desktop-macos, desktop-linux, desktop-windows]
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.desktop-macos.result == 'success' || needs.desktop-linux.result == 'success' || needs.desktop-windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download desktop checksum fragments
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-checksums-*
+          path: desktop-checksums
+          merge-multiple: true
+
+      - name: Assemble and verify grid-desktop-checksums.txt
+        run: |
+          shopt -s nullglob
+          fragments=(desktop-checksums/*.sha256)
+          if [ "${#fragments[@]}" -eq 0 ]; then
+            echo "ERROR: No desktop checksum fragments downloaded." >&2
+            exit 1
+          fi
+          LC_ALL=C sort -k2 "${fragments[@]}" > grid-desktop-checksums.txt
+          cat grid-desktop-checksums.txt
+          if [ ! -s grid-desktop-checksums.txt ]; then
+            echo "ERROR: grid-desktop-checksums.txt is empty." >&2
+            exit 1
+          fi
+          while IFS= read -r line; do
+            if [[ ! "$line" =~ ^[0-9a-f]{64}[[:space:]]{2}grid-desktop- ]]; then
+              echo "ERROR: Unexpected checksum line: $line" >&2
+              exit 1
+            fi
+          done < grid-desktop-checksums.txt
+
+      - name: Upload grid-desktop-checksums.txt to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ needs.prepare.outputs.tag }}" \
+            grid-desktop-checksums.txt \
+            --repo "${{ github.repository }}" --clobber
