@@ -1,5 +1,5 @@
 ---
-description: "Route surface and app shell: pure Grid routes (/, /workspace, /plan/$id, /grid* redirects, NotFound fallback), dev harnesses, Grid-native Host Overview (Grid workspaces, Plans, hop launchpad, conditional Import from tmux, Host Health, Services), Settings search, stage overlays, desktop quake drawer and mobile operator page, two-row desktop chrome, shell grid, mobile drawer, and font/sidebar persistence."
+description: "Route surface and app shell: pure Grid routes (/, /workspace, /plan/$id, /grid* redirects, NotFound fallback), dev harnesses, host-scoped HostConnection & BundledHostStatus, Grid-native Host Overview, Settings search, stage overlays, desktop quake drawer and mobile operator page, two-row desktop chrome, shell grid, mobile drawer, and font/sidebar persistence."
 type: memory
 ---
 # HexoKit UI — Routes & Shell
@@ -25,6 +25,13 @@ type: memory
 - **Host-served Web Tile content (`host-web-tile`, Go handlers)**: same-origin `/present/...`, `/proxy/...`, `/files/...`, and `/api/plans/<id>/artifacts/...`. Allowed inside `GridWebviewSurface` and terminal Web Tile opens.
 - **External Web Tile content (`external-web-tile`)**: any valid cross-origin `http://` or `https://` URL.
 - **Fail-closed rejections (`same-origin-blocked` / `invalid`)**: any other same-origin path (e.g., `/api/*`, `/ws/*`), raw or decoded backslashes before WHATWG URL parsing, malformed percent-encoding, decoded `//` host-shift attempts (e.g., `/%2fx/present/doc.html`), dot-segment traversal (requiring both raw and decoded normalized paths to satisfy the content allowlist), and non-`http(s)` schemes. (`261228-umbz-canonical-workspace-routes-url-classification`)
+
+### Host-Scoped Networking, Storage & Bundled Status (`HostConnection` + `BundledHostStatus`)
+
+`app/frontend/src/lib/host-connection.ts` centralizes host binding, HTTP/WS URL resolution, API version negotiation, TLS/426 fail-closed classification, and host-scoped `localStorage` keys across both browser/remote-origin viewer mode (`mode: "viewer"`) and opt-in packaged Electron UI mode (`mode: "bundled"` on `grid-app://ui/`):
+
+- **Viewer vs. bundled resolution (`resolveHostHttpUrl`, `resolveHostWsUrl`, `hostFetch`, `hostStorageKey`)**: In `"viewer"` mode (`window.location.protocol !== "grid-app:"`), `resolveHostHttpUrl` and `resolveHostWsUrl` keep paths root-relative and `hostStorageKey` keeps storage keys unprefixed. In `"bundled"` mode (`bootstrapBundledHostConnection` called in `main.tsx`), `connectToBoundHost` reads `window.gridShell.host` (`getShellHostBinding` / `onShellHostBindingChanged`), resolves paths against the bound host's `origin` / `wsOrigin`, attaches `X-Grid-Api-Version: 1` on mutating `POST /api/*` requests, and namespaces per-host `localStorage` keys (including `SessionProvider` `updateDismissedStorageKey`, `GridWorkspaceContext`, `titlebar-strip.tsx`, `settings-remote-panel.tsx`, `use-tab-link-context.ts`, and `shell-notifications.ts`) by `hostId`. Auxiliary surfaces (`web-url.ts`, `mcp-endpoint.ts`, `plan-artifacts.ts`, `gui-surface.tsx`, `web-frame-native.tsx`, `web-frame-iframe.tsx`) resolve `/proxy/*`, `/files/*`, `/present/*`, `/mcp`, and `/ws/gui/*` against the active `HostConnection`, and `ShellHostsContext`, `TitlebarStrip`, `InstanceAccentContext`, `InstanceNameContext`, `GridWorkspacePage`, and `GridWebviewSurface` attach the bound `hostId` to host-scoped `window.gridShell` calls.
+- **Fail-closed `BundledHostStatus` gate (`components/desktop-shell/bundled-host-status.tsx`, `app.tsx`)**: When `hostConn.mode === "bundled"` and `hostConn.status !== "connected"` (`"offline"`, `"connecting"`, `"cert_error"`, `"version_incompatible"`, or `"disconnected"`), `App` renders `<BundledHostStatus hostConn={hostConn} />` instead of `<RouterProvider>`, exposing saved-host switch/add controls offline and surfacing fail-closed TLS certificate or API version incompatibility (`426` or disjoint `api.{min,max}`) diagnostics without bypass toggles or reconnect loops. (`261230-n0oq-packaged-electron-ui-two-hosts`)
 
 ### Settings search state
 
@@ -459,3 +466,9 @@ Single-view model: there are no page transitions or per-page chrome injection. T
 **Why**: TanStack Router's strict `Register` interface typechecks every route literal across `app/frontend/src/`; narrowing edits strictly to route literals preserves clean `tsc --noEmit` without colliding with concurrent operator migration work.
 **Rejected**: Leaving legacy `/$server` routes registered or suppressing strict route typing with `as any` casts.
 *Introduced by*: 261229-6r0k-remove-legacy-tmux-ui-routes
+
+### Host-keyed `GridTerminalMux` pool and `HostConnection` abstraction
+**Decision**: Introduce `app/frontend/src/lib/host-connection.ts` and key `GridTerminalMux` instances in a `Map<string, GridTerminalMux>` pool (`getGridTerminalMux(hostKey, wsUrl)`), while parameterizing `StateSocket`, `RelayMux`, and `api/{client,grid-client}.ts` by the active `HostConnection`.
+**Why**: Eliminates `window.location` assumptions, namespaces per-host `localStorage` keys and GET deduplication, prevents cross-host collisions when two hosts share workspace slugs or `terminalId`s, and leaves browser and viewer-mode behavior untouched.
+**Rejected**: Keeping a global singleton mux and relying exclusively on separate browser processes (breaks in-process multi-host switching/testing and leaves relative URL and storage collision bugs unaddressed).
+*Introduced by*: 261230-n0oq-packaged-electron-ui-two-hosts

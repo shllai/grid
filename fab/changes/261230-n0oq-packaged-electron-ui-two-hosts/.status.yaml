@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-30T14:24:55Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T14:33:20Z", first_started_at: "2026-12-30T14:24:55Z", active_s: 177}
     apply: {started_at: "2026-12-30T16:09:14Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T16:13:33Z", first_started_at: "2026-12-30T14:33:20Z", active_s: 5262}
     review: {started_at: "2026-12-30T16:13:33Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T16:16:21Z", first_started_at: "2026-12-30T15:56:43Z", active_s: 919}
-    hydrate: {started_at: "2026-12-30T16:16:21Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T16:16:21Z"}
+    hydrate: {started_at: "2026-12-30T16:16:21Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T16:20:43Z", first_started_at: "2026-12-30T16:16:21Z", active_s: 262}
+    ship: {started_at: "2026-12-30T16:20:43Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T16:20:43Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 5916
-    deleted: 354
-    net: 5562
+    added: 6061
+    deleted: 358
+    net: 5703
     excluding:
-        added: 5456
-        deleted: 354
-        net: 5102
+        added: 5573
+        deleted: 358
+        net: 5215
     tests:
         added: 1307
         deleted: 6
         net: 1301
-    computed_at: "2026-12-30T16:13:34Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-30T16:20:43Z"
+    computed_at_stage: hydrate
+summary: Stage packaged frontend UI under opt-in grid-app://ui/ protocol with host-scoped HTTP/WS/mux connections, authoritative hostId IPC binding, webRequest confinement, fail-closed TLS/API-426 handling, CI packaging, latency benchmark, and two-host E2E/demo coverage
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T16:16:21Z
+last_updated: 2026-12-30T16:20:43Z
