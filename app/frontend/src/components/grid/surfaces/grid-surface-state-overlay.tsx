@@ -1,4 +1,5 @@
 import { Control } from "@/components/control";
+import { getActiveHostConnection, resolveHostHttpUrl } from "@/lib/host-connection";
 import type { SurfaceLiveState, TerminalLiveState } from "@/types/grid";
 
 export type GridOverlayState =
@@ -35,7 +36,10 @@ function formatArgv(argv?: string[]): string | null {
 function isSafeExternalUrl(url?: string): boolean {
   if (!url) return false;
   try {
-    const parsed = new URL(url, window.location.origin);
+    const conn = getActiveHostConnection();
+    const base =
+      conn.mode === "bundled" && conn.origin ? conn.origin : window.location.origin;
+    const parsed = new URL(url, base);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
   } catch {
     return false;
@@ -239,10 +243,10 @@ export function GridSurfaceStateOverlay({
               </Control>
             )}
 
-          {(state === "blocked" || state === "unreachable") && isSafeExternalUrl(url) && (
+          {(state === "blocked" || state === "unreachable") && isSafeExternalUrl(url) && url && (
             <Control
               variant="wide"
-              onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+              onClick={() => window.open(resolveHostHttpUrl(url), "_blank", "noopener,noreferrer")}
               data-testid="grid-overlay-open-external-btn"
               className="px-3 py-1.5"
             >

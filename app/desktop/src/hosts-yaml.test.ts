@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   HOSTS_YAML_MAX_NAME_LENGTH,
+  WLOCK_OWNER_FILE,
+  WLOCK_SUFFIX,
+  acquireHostsYamlWlock,
   loadHostsYaml,
   mutateHostsYaml,
   normalizeStrictOrigin,
@@ -422,4 +426,82 @@ test("shared cross-language fixtures under configs/fixtures/hosts-yaml", () => {
       );
     }
   }
+});
+
+test("acquireHostsYamlWlock serializes writers, reaps stale .wlock directories, and times out on live lock", async () => {
+  const dir = tmpDir();
+  const yamlPath = join(dir, "hosts.yaml");
+  saveHostsYaml(yamlPath, { version: 1, default_host: "alpha", hosts: [{ name: "alpha", url: "https://alpha.ts.net" }] });
+
+  // Stale .wlock with expired owner.json ts is reaped without corrupting hosts.yaml.
+  const wlockDir = `${yamlPath}${WLOCK_SUFFIX}`;
+  mkdirSync(wlockDir, { mode: 0o700 });
+  writeFileSync(
+    join(wlockDir, WLOCK_OWNER_FILE),
+    JSON.stringify({ pid: 999999, ts: Date.now() - 60_000, token: "crashed" }),
+    "utf8",
+  );
+  const res1 = mutateHostsYaml(yamlPath, (file) => {
+    file.hosts.push({ name: "beta", url: "https://beta.ts.net" });
+    return true;
+  });
+  assert.equal(res1.ok, true);
+
+  // Stale empty .wlock with old mtime is also reaped.
+  mkdirSync(wlockDir, { mode: 0o700 });
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(wlockDir, past, past);
+  const res2 = mutateHostsYaml(yamlPath, (file) => {
+    file.hosts.push({ name: "gamma", url: "https://gamma.ts.net" });
+    return true;
+  });
+  assert.equal(res2.ok, true);
+
+  // Live lock held by another process causes bounded timeout when not stale.
+  const unlock = acquireHostsYamlWlock(yamlPath, { waitMs: 500, pollMs: 10, staleMs: 30_000 });
+  try {
+    const blocked = mutateHostsYaml(
+      yamlPath,
+      (file) => {
+        file.hosts.push({ name: "blocked", url: "https://blocked.ts.net" });
+        return true;
+      },
+      { waitMs: 80, pollMs: 10, staleMs: 30_000 },
+    );
+    assert.equal(blocked.ok, false);
+  } finally {
+    unlock();
+  }
+
+  // Parallel child processes mutating concurrently via mutateHostsYaml preserve all entries.
+  const workerScript = `
+    const { mutateHostsYaml } = require(${JSON.stringify(join(__dirname, "hosts-yaml.js"))});
+    const [yamlPath, name, url] = process.argv.slice(1);
+    const res = mutateHostsYaml(yamlPath, (f) => {
+      if (!f.hosts.some((h) => h.name === name)) {
+        f.hosts.push({ name, url });
+        return true;
+      }
+      return false;
+    });
+    if (!res.ok) process.exit(1);
+  `;
+  const children = Array.from({ length: 6 }, (_, i) =>
+    new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ["-e", workerScript, yamlPath, `worker-${i}`, `https://worker-${i}.ts.net`],
+        { stdio: "inherit" },
+      );
+      child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+      child.on("error", reject);
+    }),
+  );
+  await Promise.all(children);
+
+  const final = loadHostsYaml(yamlPath);
+  assert.equal(final.ok, true);
+  if (!final.ok) return;
+  assert.equal(final.file.default_host, "alpha");
+  assert.equal(final.file.hosts.length, 9);
 });

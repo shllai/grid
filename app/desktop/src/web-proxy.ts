@@ -40,11 +40,14 @@ export function guestPartitionName(hostId: string): string {
  * non-Windows loopback origin as this machine so stale ports get local help.
  */
 export function webProxyModeFor(
-  host: { url: string },
+  host: { url: string; sshTunnel?: unknown },
   localOrigin: string | null,
   probeOk: boolean,
   platform: string = process.platform,
 ): WebProxyMode {
+  if (host.sshTunnel !== undefined && host.sshTunnel !== null) {
+    return probeOk ? "proxy" : "legacy";
+  }
   if (localOrigin !== null && host.url === localOrigin) return "direct";
   if (localOrigin === null && platform !== "win32" && isLoopbackOrigin(host.url)) return "direct";
   return probeOk ? "proxy" : "legacy";
@@ -101,7 +104,7 @@ export interface HostProxySettleEffects {
  * mode is the derivation either way; only the apply is gated.
  */
 export async function settleHostProxy(
-  host: { url: string },
+  host: { url: string; sshTunnel?: unknown },
   localOrigin: string | null,
   effects: HostProxySettleEffects,
 ): Promise<WebProxyMode> {

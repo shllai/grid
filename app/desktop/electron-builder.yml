@@ -5,6 +5,10 @@
 # (grid-desktop) keep Grid.app fully isolated from stable HexoKit.app.
 appId: ai.shll.grid
 productName: Grid
+protocols:
+  - name: Grid
+    schemes:
+      - grid
 directories:
   buildResources: build
   output: release

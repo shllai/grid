@@ -80,8 +80,16 @@ export function parsePopoutPayload(
   }
   if (url.origin !== hostOrigin) return null;
   // No empty-segment filter: `/a//b` or `/a/b/` must NOT collapse to `/a/b`.
+  const rawPath = raw.split(/[?#]/)[0];
+  if (rawPath.split("/").some((seg) => seg === "." || seg === "..")) return null;
   const segments = url.pathname.split("/");
-  if (segments.length !== 3 || segments[1] === "" || segments[2] === "") return null;
+  const isLegacyTwoSeg =
+    segments.length === 3 && segments[1] !== "" && segments[2] !== "";
+  const isPureGridWorkspace =
+    segments[1] === "workspace" &&
+    ((segments.length === 3 && segments[2] !== "") ||
+      (segments.length === 4 && segments[2] !== "" && segments[3] !== ""));
+  if (!isLegacyTwoSeg && !isPureGridWorkspace) return null;
   const pop = url.searchParams.get("pop");
   if (pop === null || pop === "") return null;
   return {

@@ -37,7 +37,7 @@ async function launchGridApp(
   extraArgs: string[] = [],
 ): Promise<ElectronApplication> {
   const app = await _electron.launch({
-    args: [".", "--no-sandbox", ...extraArgs],
+    args: [".", "--no-sandbox", "--no-bundled-ui", ...extraArgs],
     cwd: DESKTOP_DIR,
     env: {
       ...process.env,

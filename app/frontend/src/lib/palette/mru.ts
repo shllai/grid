@@ -8,6 +8,8 @@
  * action ids, most-recent-first. Reads/writes are best-effort try/catch-noop
  * so private mode / quota / SSR never throw.
  */
+import { hostStorageKey } from "@/lib/host-connection";
+
 export const PALETTE_MRU_KEY = "grid-palette-mru";
 
 /** Cap — most-recent-first, oldest evicted. */
@@ -20,7 +22,7 @@ export const PALETTE_MRU_LIMIT = 20;
  */
 export function readPaletteMru(): string[] {
   try {
-    const raw = localStorage.getItem(PALETTE_MRU_KEY);
+    const raw = localStorage.getItem(hostStorageKey(PALETTE_MRU_KEY));
     if (raw === null) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -39,7 +41,7 @@ export function recordPaletteUse(id: string): string[] {
   const next = [id, ...readPaletteMru().filter((existing) => existing !== id)];
   const capped = next.slice(0, PALETTE_MRU_LIMIT);
   try {
-    localStorage.setItem(PALETTE_MRU_KEY, JSON.stringify(capped));
+    localStorage.setItem(hostStorageKey(PALETTE_MRU_KEY), JSON.stringify(capped));
   } catch {
     /* noop — best-effort persistence */
   }

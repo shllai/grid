@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
+import {
   COMPOSE_DRAFTS_STORAGE_KEY,
   COMPOSE_SENT_HISTORY_STORAGE_KEY,
   MAX_DRAFT_AGE_MS,
@@ -448,5 +452,57 @@ describe("compose sent-history", () => {
     pushComposeSentHistory("srv:@new", "fresh");
     expect(storedHistory()["srv:@old"]).toBeUndefined();
     expect(storedHistory()["srv:@new"]).toBeDefined();
+  });
+
+  it("isolates compose drafts and sent history across bundled hosts", () => {
+    try {
+      setActiveHostConnection({
+        hostId: "host-1",
+        name: "one",
+        origin: "http://127.0.0.1:21001",
+        wsOrigin: "ws://127.0.0.1:21001",
+        mode: "bundled",
+        negotiatedApiVersion: 1,
+        health: { status: "ok" },
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+      setComposeText("ws:tab_1", "secret draft on host 1");
+      pushComposeSentHistory("ws:tab_1", "secret cmd on host 1");
+
+      setActiveHostConnection({
+        hostId: "host-2",
+        name: "two",
+        origin: "http://127.0.0.1:21002",
+        wsOrigin: "ws://127.0.0.1:21002",
+        mode: "bundled",
+        negotiatedApiVersion: 1,
+        health: { status: "ok" },
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+      expect(getComposeDraft("ws:tab_1").text).toBe("");
+      expect(getComposeSentHistory("ws:tab_1")).toEqual([]);
+      setComposeText("ws:tab_1", "draft on host 2");
+
+      setActiveHostConnection({
+        hostId: "host-1",
+        name: "one",
+        origin: "http://127.0.0.1:21001",
+        wsOrigin: "ws://127.0.0.1:21001",
+        mode: "bundled",
+        negotiatedApiVersion: 1,
+        health: { status: "ok" },
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+      expect(getComposeDraft("ws:tab_1").text).toBe("secret draft on host 1");
+      expect(getComposeSentHistory("ws:tab_1")).toEqual(["secret cmd on host 1"]);
+    } finally {
+      resetActiveHostConnectionForTest();
+    }
   });
 });

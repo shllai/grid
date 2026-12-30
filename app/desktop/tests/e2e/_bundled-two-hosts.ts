@@ -9,6 +9,7 @@
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdtempSync,
@@ -21,7 +22,7 @@ import {
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
@@ -79,17 +80,20 @@ export class IsolatedGridDaemon {
   private proc: ChildProcess | null = null;
   private readonly binaryPath: string;
   private readonly extraArgs: string[];
+  private readonly extraEnv: Record<string, string>;
 
   constructor(
     binaryPath: string,
     port: number,
     label: string,
     extraArgs: string[] = [],
+    extraEnv: Record<string, string> = {},
   ) {
     this.binaryPath = binaryPath;
     this.port = port;
     this.origin = `http://127.0.0.1:${port}`;
     this.extraArgs = extraArgs;
+    this.extraEnv = extraEnv;
     this.rootDir = mkdtempSync(join(tmpdir(), `grid-isolated-${label}-`));
     this.stateDir = join(this.rootDir, "state");
     this.configDir = join(this.rootDir, "config");
@@ -116,6 +120,7 @@ export class IsolatedGridDaemon {
       GRID_PORT: String(this.port),
       GRID_CODE_SERVER_PORT: String(this.port + 100),
       TMUX_TMPDIR: this.tmuxDir,
+      ...this.extraEnv,
     };
     const child = spawn(this.binaryPath, this.extraArgs, {
       cwd: this.homeDir,
@@ -610,7 +615,7 @@ export async function startGuestIsolationStub(label: string): Promise<{
 export function seedBundledHostsFile(
   configHome: string,
   activeId: string | null,
-  hosts: Array<{ id: string; name: string; url: string }>,
+  hosts: Array<{ id: string; name: string; url: string; sshTunnel?: { target: string; remotePort: number; sshPort?: number } }>,
 ): void {
   mkdirSync(configHome, { recursive: true });
   writeFileSync(
@@ -622,4 +627,292 @@ export function seedBundledHostsFile(
     }),
     "utf8",
   );
+}
+
+/**
+ * Start an isolated OpenSSH `sshd` on loopback with ephemeral host/user keys
+ * and a `~/.ssh/config` alias inside `homeDir` (never touching the user's
+ * `~/.ssh`). Falls back to a Node TCP forwarder `ssh` shim in `binDir` if
+ * `/usr/sbin/sshd` is unavailable.
+ */
+export async function setupIsolatedSshFixture(homeDir: string): Promise<{
+  target: string;
+  sshPort: number;
+  binDir: string;
+  close: () => Promise<void>;
+}> {
+  const sshDir = join(homeDir, ".ssh");
+  const binDir = join(homeDir, "ssh-bin");
+  mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+  mkdirSync(binDir, { recursive: true });
+
+  const sshdBin = existsSync("/usr/sbin/sshd") ? "/usr/sbin/sshd" : null;
+  if (sshdBin) {
+    const sshPort = await allocateFreePort();
+    const hostKey = join(sshDir, "host_ed25519");
+    const userKey = join(sshDir, "id_ed25519");
+    const authKeys = join(sshDir, "authorized_keys");
+    const knownHosts = join(sshDir, "known_hosts");
+    const sshdCfg = join(sshDir, "sshd_config");
+    const pidFile = join(sshDir, "sshd.pid");
+
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", hostKey, "-q"], { stdio: "pipe" });
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", userKey, "-q"], { stdio: "pipe" });
+    copyFileSync(`${userKey}.pub`, authKeys);
+    chmodSync(authKeys, 0o600);
+    const hostPub = readFileSync(`${hostKey}.pub`, "utf8").trim();
+    writeFileSync(knownHosts, `[127.0.0.1]:${sshPort} ${hostPub}\n`, { encoding: "utf8", mode: 0o600 });
+
+    writeFileSync(
+      sshdCfg,
+      [
+        `Port ${sshPort}`,
+        "ListenAddress 127.0.0.1",
+        `HostKey ${hostKey}`,
+        `AuthorizedKeysFile ${authKeys}`,
+        "StrictModes no",
+        "UsePAM no",
+        "PasswordAuthentication no",
+        "PubkeyAuthentication yes",
+        "AllowTcpForwarding yes",
+        "Subsystem sftp internal-sftp",
+        `PidFile ${pidFile}`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const user = userInfo().username;
+    writeFileSync(
+      join(sshDir, "config"),
+      [
+        "Host isolated-vm",
+        "  HostName 127.0.0.1",
+        `  Port ${sshPort}`,
+        `  User ${user}`,
+        `  IdentityFile ${userKey}`,
+        `  UserKnownHostsFile ${knownHosts}`,
+        "  StrictHostKeyChecking yes",
+        "",
+      ].join("\n"),
+      { encoding: "utf8", mode: 0o600 },
+    );
+
+    const proc = spawn(sshdBin, ["-f", sshdCfg, "-e", "-D"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const sshWrapper = join(binDir, "ssh");
+    writeFileSync(
+      sshWrapper,
+      `#!/bin/sh\nexec /usr/bin/ssh -F ${JSON.stringify(join(sshDir, "config"))} "$@"\n`,
+      { encoding: "utf8", mode: 0o755 },
+    );
+    chmodSync(sshWrapper, 0o755);
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const s = net.createConnection({ host: "127.0.0.1", port: sshPort });
+        s.once("connect", () => {
+          s.destroy();
+          resolve(true);
+        });
+        s.once("error", () => resolve(false));
+      });
+      if (ok) break;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    return {
+      target: "isolated-vm",
+      sshPort,
+      binDir,
+      close: async () => {
+        if (proc.exitCode === null) {
+          proc.kill("SIGTERM");
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(() => {
+              try {
+                proc.kill("SIGKILL");
+              } catch {
+                // ignore
+              }
+              resolve();
+            }, 2000);
+            proc.once("exit", () => {
+              clearTimeout(t);
+              resolve();
+            });
+          });
+        }
+      },
+    };
+  }
+
+  // Fallback TCP forwarder shim when /usr/sbin/sshd is absent.
+  const sshShim = join(binDir, "ssh");
+  writeFileSync(
+    sshShim,
+    `#!/usr/bin/env node
+const net = require("node:net");
+const args = process.argv.slice(2);
+const lIdx = args.indexOf("-L");
+if (lIdx < 0 || !args[lIdx + 1]) process.exit(2);
+const parts = args[lIdx + 1].split(":");
+const localPort = Number(parts[1]);
+const remotePort = Number(parts[3]);
+const server = net.createServer((client) => {
+  const upstream = net.createConnection({ host: "127.0.0.1", port: remotePort });
+  client.pipe(upstream);
+  upstream.pipe(client);
+  client.on("error", () => upstream.destroy());
+  upstream.on("error", () => client.destroy());
+});
+server.listen(localPort, "127.0.0.1");
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+`,
+    { encoding: "utf8", mode: 0o755 },
+  );
+  return {
+    target: "isolated-vm",
+    sshPort: 22,
+    binDir,
+    close: async () => {},
+  };
+}
+
+export async function startCodeServerStubOnPort(port: number): Promise<{ close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>Code Stub</title></head><body><h1 id="code-stub-ok" data-url="${req.url ?? "/"}">CODE_SERVER_ROUTED</h1></body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+export async function startUpdateReleaseStub(version: string): Promise<{
+  url: string;
+  getRequestCount: () => number;
+  close: () => Promise<void>;
+}> {
+  let reqCount = 0;
+  const server = http.createServer((_req, res) => {
+    reqCount += 1;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        tag_name: `v${version}`,
+        draft: false,
+        prerelease: false,
+        html_url: `https://github.com/shllai/grid/releases/tag/v${version}`,
+        assets: [
+          {
+            name: `grid-desktop-${version}-arm64.dmg`,
+            browser_download_url: `https://github.com/shllai/grid/releases/download/v${version}/grid-desktop-${version}-arm64.dmg`,
+          },
+          {
+            name: `grid-desktop-${version}-x86_64.AppImage`,
+            browser_download_url: `https://github.com/shllai/grid/releases/download/v${version}/grid-desktop-${version}-x86_64.AppImage`,
+          },
+          {
+            name: `grid-desktop-${version}-arm64.AppImage`,
+            browser_download_url: `https://github.com/shllai/grid/releases/download/v${version}/grid-desktop-${version}-arm64.AppImage`,
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("Update stub failed to bind");
+  return {
+    url: `http://127.0.0.1:${addr.port}/releases/latest`,
+    getRequestCount: () => reqCount,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+/**
+ * Simulated compatible older server omitting the `api` version object from
+ * `/api/health` (pre-negotiation transition contract).
+ */
+export async function startLegacyCompatibleServer(): Promise<{
+  origin: string;
+  close: () => Promise<void>;
+}> {
+  const server = http.createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Grid-Api-Version");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.url === "/api/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          hostname: "legacy-box",
+          version: "0.0.9",
+          // Deliberately omits `api` to exercise legacy compatible fallback.
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/grid/host") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          store_state: "ok",
+          host: {
+            schema_version: 1,
+            rev: 1,
+            updated_at: "2026-12-30T00:00:00Z",
+            workspace_order: ["ws_legacy"],
+            workspaces: {
+              ws_legacy: {
+                id: "ws_legacy",
+                slug: "legacy-ws",
+                name: "Legacy Workspace",
+                mux_id: "mux_legacy",
+                default_cwd: "/tmp",
+                tab_order: [],
+                tabs: {},
+              },
+            },
+          },
+          workspaces: [
+            {
+              id: "ws_legacy",
+              slug: "legacy-ws",
+              name: "Legacy Workspace",
+              mux_id: "mux_legacy",
+              store_state: "ok",
+              tab_count: 0,
+              mux_running: false,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ plans: [], accounts: [], entries: [], status: "missing", repos: [] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("Legacy server failed to bind");
+  return {
+    origin: `http://127.0.0.1:${addr.port}`,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 }

@@ -44,6 +44,12 @@ function shortHostLabel(hostname: string): string {
 interface WelcomeBridge {
   testHost(url: string): Promise<unknown>;
   addHost(name: string, url: string, canonicalUrl?: string, nameOverride?: boolean): Promise<unknown>;
+  testSsh?: (sshTunnel: { target: string; remotePort?: number; sshPort?: number }) => Promise<unknown>;
+  addSsh?: (payload: {
+    name?: string;
+    sshTunnel: { target: string; remotePort?: number; sshPort?: number };
+    switchToHost?: boolean;
+  }) => Promise<unknown>;
   cancel(): Promise<unknown>;
 }
 
@@ -105,6 +111,13 @@ interface WelcomeElements {
   localStop: HTMLButtonElement;
   localError: HTMLElement;
   localUrlDivider: HTMLElement;
+  modeDirectBtn: HTMLButtonElement | null;
+  modeSshBtn: HTMLButtonElement | null;
+  directFields: HTMLElement | null;
+  sshFields: HTMLElement | null;
+  sshTargetInput: HTMLInputElement | null;
+  sshRemotePortInput: HTMLInputElement | null;
+  sshPortInput: HTMLInputElement | null;
   recover: RecoverElements | null;
 }
 
@@ -197,6 +210,8 @@ function getWelcomeBridge(): WelcomeBridge | null {
   ) {
     return null;
   }
+  const testSsh = "testSsh" in candidate && typeof candidate.testSsh === "function" ? candidate.testSsh : null;
+  const addSsh = "addSsh" in candidate && typeof candidate.addSsh === "function" ? candidate.addSsh : null;
   return {
     testHost: (url: string): Promise<unknown> => Promise.resolve(testHost(url)),
     addHost: (
@@ -205,6 +220,8 @@ function getWelcomeBridge(): WelcomeBridge | null {
       canonicalUrl?: string,
       nameOverride?: boolean,
     ): Promise<unknown> => Promise.resolve(addHost(name, url, canonicalUrl, nameOverride)),
+    ...(testSsh ? { testSsh: (cfg) => Promise.resolve(testSsh(cfg)) } : {}),
+    ...(addSsh ? { addSsh: (payload) => Promise.resolve(addSsh(payload)) } : {}),
     cancel: (): Promise<unknown> => Promise.resolve(cancel()),
   };
 }
@@ -464,6 +481,13 @@ function getWelcomeElements(): WelcomeElements | null {
   ) {
     return null;
   }
+  const modeDirectRaw = document.getElementById("mode-direct");
+  const modeSshRaw = document.getElementById("mode-ssh");
+  const directFields = document.getElementById("direct-fields");
+  const sshFields = document.getElementById("ssh-fields");
+  const sshTargetRaw = document.getElementById("ssh-target");
+  const sshRemotePortRaw = document.getElementById("ssh-remote-port");
+  const sshPortRaw = document.getElementById("ssh-port");
   return {
     form,
     urlInput,
@@ -484,6 +508,13 @@ function getWelcomeElements(): WelcomeElements | null {
     localStop,
     localError,
     localUrlDivider,
+    modeDirectBtn: modeDirectRaw instanceof HTMLButtonElement ? modeDirectRaw : null,
+    modeSshBtn: modeSshRaw instanceof HTMLButtonElement ? modeSshRaw : null,
+    directFields: directFields instanceof HTMLElement ? directFields : null,
+    sshFields: sshFields instanceof HTMLElement ? sshFields : null,
+    sshTargetInput: sshTargetRaw instanceof HTMLInputElement ? sshTargetRaw : null,
+    sshRemotePortInput: sshRemotePortRaw instanceof HTMLInputElement ? sshRemotePortRaw : null,
+    sshPortInput: sshPortRaw instanceof HTMLInputElement ? sshPortRaw : null,
     recover: getRecoverElements(),
   };
 }
@@ -1029,8 +1060,67 @@ function wireWelcomePage(els: WelcomeElements, bridge: WelcomeBridge, brand: She
     });
   }
 
+  let connectionMode: "direct" | "ssh" = "direct";
+  const setConnectionMode = (nextMode: "direct" | "ssh"): void => {
+    connectionMode = nextMode;
+    els.errorEl.hidden = true;
+    if (els.modeDirectBtn && els.modeSshBtn) {
+      els.modeDirectBtn.classList.toggle("active", nextMode === "direct");
+      els.modeDirectBtn.setAttribute("aria-selected", String(nextMode === "direct"));
+      els.modeSshBtn.classList.toggle("active", nextMode === "ssh");
+      els.modeSshBtn.setAttribute("aria-selected", String(nextMode === "ssh"));
+    }
+    if (els.directFields) els.directFields.hidden = nextMode !== "direct";
+    if (els.sshFields) els.sshFields.hidden = nextMode !== "ssh";
+    if (nextMode === "ssh") els.sshTargetInput?.focus();
+    else els.urlInput.focus();
+  };
+  els.modeDirectBtn?.addEventListener("click", () => setConnectionMode("direct"));
+  els.modeSshBtn?.addEventListener("click", () => setConnectionMode("ssh"));
+  if (els.sshRemotePortInput && (!els.sshRemotePortInput.value || els.sshRemotePortInput.value === "6133")) {
+    els.sshRemotePortInput.value = String(brand.defaultPort);
+  }
+
   const connect = async (): Promise<void> => {
     els.errorEl.hidden = true;
+
+    if (connectionMode === "ssh") {
+      if (!bridge.addSsh) {
+        showError("SSH tunnels are not supported in this shell version");
+        return;
+      }
+      const target = els.sshTargetInput?.value.trim() ?? "";
+      if (!target) {
+        showError("Enter an SSH target, e.g. user@host");
+        return;
+      }
+      const remotePortRaw = els.sshRemotePortInput?.value.trim() ?? String(brand.defaultPort);
+      const remotePort = Number(remotePortRaw);
+      if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
+        showError("Remote port must be an integer between 1 and 65535");
+        return;
+      }
+      const sshPortRaw = els.sshPortInput?.value.trim() ?? "";
+      let sshPort: number | undefined;
+      if (sshPortRaw !== "") {
+        sshPort = Number(sshPortRaw);
+        if (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+          showError("SSH port must be an integer between 1 and 65535");
+          return;
+        }
+      }
+      setBusy("Connecting over SSH…");
+      const added = await bridge.addSsh({
+        name: els.nameInput.value.trim() || undefined,
+        sshTunnel: { target, remotePort, ...(sshPort !== undefined ? { sshPort } : {}) },
+        switchToHost: true,
+      });
+      if (!isAckOk(added)) {
+        showError(errorOf(added));
+        setBusy(null);
+      }
+      return;
+    }
 
     // Client-side URL pre-check (the shared host-form contract's copy),
     // before any `welcome:test-host` ping.

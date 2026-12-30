@@ -9,6 +9,7 @@ import { STAGE_COLUMN_GAP_PX, STAGE_PADDING_PX } from "@/components/shell/shell"
 import { useUpdateClick, updateWatchAriaLabel, updateWatchTipLabel } from "@/hooks/use-update-click";
 import { useUpdateNotification } from "@/contexts/session-context";
 import { updateChipToolSummary } from "@/lib/palette/update";
+import { getActiveHostConnection, resolveHostHttpUrl } from "@/lib/host-connection";
 import { prefersReducedMotion } from "@/lib/motion";
 import { isShell } from "@/lib/shell";
 import { computeVisibleHostSquares, isSelfHost } from "@/lib/shell-strip";
@@ -1855,6 +1856,25 @@ function WorkspaceNewButton({
  */
 export function forceReload() {
   const FORCE_RELOAD_TIMEOUT_MS = 3000;
+  const conn = getActiveHostConnection();
+  if (conn.mode === "bundled") {
+    const probeUrl = conn.origin ? resolveHostHttpUrl("/api/health", conn) : null;
+    if (!probeUrl) {
+      window.location.reload();
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    Promise.race([
+      fetch(probeUrl, { cache: "no-store" }).catch(() => {}),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, FORCE_RELOAD_TIMEOUT_MS);
+      }),
+    ]).finally(() => {
+      clearTimeout(timer);
+      window.location.reload();
+    });
+    return;
+  }
   let timer: ReturnType<typeof setTimeout>;
   Promise.race([
     fetch(window.location.href, { cache: "reload" }).catch(() => {}),

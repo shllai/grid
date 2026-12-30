@@ -54,29 +54,43 @@ export function InstanceAccentProvider({ children }: { children: React.ReactNode
   const [explicit, setExplicit] = useState<string | null | undefined>(undefined);
   // Pre-fetch paint seed from the last load's echo (paint cache only — the
   // authoritative resolution below overwrites it as soon as the fetch lands).
-  const [echoSeed] = useState<string | null>(() => readInstanceColorEcho()?.value ?? null);
+  const [echoSeed, setEchoSeed] = useState<string | null>(() => readInstanceColorEcho()?.value ?? null);
 
   // Fetch the explicit setting once on mount / host ready (guarded for StrictMode
   // double-invoke, matching the AppShell getHealth pattern).
   const fetchedKeyRef = useRef<string | null>(null);
+  const lastHostScopeRef = useRef<string>(hostKey);
   const readFailedRef = useRef(false);
   const autoAssignedRef = useRef(false);
   const userSetRef = useRef(false);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
+    if (lastHostScopeRef.current !== hostKey) {
+      lastHostScopeRef.current = hostKey;
+      fetchedKeyRef.current = null;
+      readFailedRef.current = false;
+      autoAssignedRef.current = false;
+      userSetRef.current = false;
+      setExplicit(undefined);
+      setEchoSeed(readInstanceColorEcho()?.value ?? null);
+    }
     if (!hostReady) {
       fetchedKeyRef.current = null;
       return;
     }
     if (fetchedKeyRef.current === hostKey) return;
     fetchedKeyRef.current = hostKey;
+    const expectedScope = hostKey;
     // A pick or clear made before the read lands wins: the stale read must not
     // repaint over it (the write queue already carries the user's value).
     getInstanceColor()
       .then((color) => {
-        if (!userSetRef.current) setExplicit(color);
+        if (lastHostScopeRef.current === expectedScope && !userSetRef.current) {
+          setExplicit(color);
+        }
       })
       .catch(() => {
+        if (lastHostScopeRef.current !== expectedScope) return;
         readFailedRef.current = true;
         if (!userSetRef.current) setExplicit(null);
       });

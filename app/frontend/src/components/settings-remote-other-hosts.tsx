@@ -30,30 +30,37 @@ import {
   addShellHost,
   addShellHostDirect,
   addShellHostEntry,
+  addShellSshHost,
   canAddShellHostDirect,
   canConfirmedRemoveShellHost,
   canRemoveShellHost,
   canSetShellHostEntryUrl,
   canSetShellHostUrl,
+  canSshTunnelShellHosts,
   canUseShellHosts,
   confirmedRemoveShellHost,
   probeShellHost,
+  reconnectShellSshTunnel,
   removeShellHost,
   removeShellHostEntry,
   setShellHostEntryUrl,
   setShellHostUrl,
   switchShellHostEntry,
   switchShellServer,
+  testShellSshTunnel,
 } from "@/lib/shell";
+import type { ShellHostSshTunnel, ShellHostTunnelStatus } from "@/lib/host-connection";
 import { hostReach } from "@/lib/shell-strip";
 
-export type OtherHostTransport = HostTransport | "local";
+export type OtherHostTransport = HostTransport | "local" | "ssh";
 
 export interface OtherHostItem {
   id: string;
   name: string;
   url: string;
   canonicalUrl?: string;
+  sshTunnel?: ShellHostSshTunnel;
+  tunnelStatus?: ShellHostTunnelStatus;
   transport: OtherHostTransport;
   accentColor?: string;
   isSelf?: boolean;
@@ -172,12 +179,19 @@ function AddHostForm({
   onSavedBrowser: (warning: string) => Promise<void>;
   onSavedShell: (warning: string) => Promise<void>;
 }) {
+  const [connMode, setConnMode] = useState<"direct" | "ssh">("direct");
   const [urlDraft, setUrlDraft] = useState("");
   const [nameDraft, setNameDraft] = useState("");
+  const [sshTargetDraft, setSshTargetDraft] = useState("");
+  const [sshRemotePortDraft, setSshRemotePortDraft] = useState("6133");
+  const [sshPortDraft, setSshPortDraft] = useState("");
+  const [sshTestNote, setSshTestNote] = useState("");
+  const [testingSsh, setTestingSsh] = useState(false);
   const [probe, setProbe] = useState<ProbeState>({ kind: "idle" });
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const useShellHosts = surface === "shell" && canUseShellHosts();
+  const canUseSsh = surface === "shell" && canSshTunnelShellHosts();
 
   useEffect(() => {
     let origin: string;
@@ -231,6 +245,48 @@ function AddHostForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError("");
+    setSshTestNote("");
+
+    if (canUseSsh && connMode === "ssh") {
+      const target = sshTargetDraft.trim();
+      const remotePort = Number(sshRemotePortDraft.trim() || "6133");
+      if (!target) {
+        setSubmitError("Enter an SSH target, e.g. user@host");
+        return;
+      }
+      if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
+        setSubmitError("Remote port must be between 1 and 65535");
+        return;
+      }
+      const sshPortNum = sshPortDraft.trim() ? Number(sshPortDraft.trim()) : undefined;
+      if (
+        sshPortNum !== undefined &&
+        (!Number.isInteger(sshPortNum) || sshPortNum < 1 || sshPortNum > 65535)
+      ) {
+        setSubmitError("SSH port must be between 1 and 65535");
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await addShellSshHost({
+          ...(nameDraft.trim() ? { name: nameDraft.trim() } : {}),
+          sshTunnel: {
+            target,
+            remotePort,
+            ...(sshPortNum !== undefined ? { sshPort: sshPortNum } : {}),
+          },
+        });
+        if (!res.ok) {
+          setSubmitError(res.error);
+          return;
+        }
+        await onSavedShell(res.warning ?? "");
+        onCancel();
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     if (surface === "shell" && !useShellHosts && !canAddShellHostDirect()) {
       setSubmitting(true);
@@ -285,34 +341,148 @@ function AddHostForm({
     }
   };
 
+  const handleTestSsh = async () => {
+    if (!canUseSsh || testingSsh || !sshTargetDraft.trim()) return;
+    setTestingSsh(true);
+    setSubmitError("");
+    setSshTestNote("");
+    try {
+      const remotePort = Number(sshRemotePortDraft.trim() || "6133");
+      const sshPortNum = sshPortDraft.trim() ? Number(sshPortDraft.trim()) : undefined;
+      const res = await testShellSshTunnel({
+        target: sshTargetDraft.trim(),
+        remotePort: Number.isInteger(remotePort) ? remotePort : 6133,
+        ...(sshPortNum !== undefined && Number.isInteger(sshPortNum) ? { sshPort: sshPortNum } : {}),
+      });
+      if (res.ok) {
+        setSshTestNote(
+          `Connected to ${res.instanceName || sshTargetDraft.trim()}${res.latencyMs !== undefined ? ` (${res.latencyMs} ms)` : ""}`,
+        );
+      } else {
+        setSubmitError(res.error || "SSH tunnel test failed");
+      }
+    } finally {
+      setTestingSsh(false);
+    }
+  };
+
   return (
     <form
       data-testid="add-host-form"
       onSubmit={(e) => void handleSubmit(e)}
       className="rounded border border-border bg-bg-card p-3 space-y-2.5"
     >
-      <div className="space-y-1">
-        <label htmlFor="add-host-url" className="block text-xs text-text-primary">
-          Host URL
-        </label>
-        <input
-          id="add-host-url"
-          type="url"
-          value={urlDraft}
-          onChange={(e) => {
-            setUrlDraft(e.target.value);
-            setSubmitError("");
-          }}
-          placeholder="https://hk-box.tail1234.ts.net"
-          spellCheck={false}
-          autoComplete="off"
-          className={textSettingInputClass}
-        />
-        <p className="text-[10px] text-text-secondary">
-          On the other machine, run <code className="text-text-primary">xk tailscale on</code> or{" "}
-          <code className="text-text-primary">xk whoami</code> to get its URL.
-        </p>
-      </div>
+      {canUseSsh && (
+        <div className="flex items-center gap-1.5" role="tablist" aria-label="Host connection mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={connMode === "direct"}
+            onClick={() => {
+              setConnMode("direct");
+              setSubmitError("");
+              setSshTestNote("");
+            }}
+            className={toggleClass(connMode === "direct")}
+          >
+            Direct URL
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={connMode === "ssh"}
+            onClick={() => {
+              setConnMode("ssh");
+              setSubmitError("");
+              setSshTestNote("");
+            }}
+            className={toggleClass(connMode === "ssh")}
+          >
+            SSH Tunnel
+          </button>
+        </div>
+      )}
+      {connMode === "ssh" && canUseSsh ? (
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <label htmlFor="add-ssh-target" className="block text-xs text-text-primary">
+              SSH Target
+            </label>
+            <input
+              id="add-ssh-target"
+              type="text"
+              value={sshTargetDraft}
+              onChange={(e) => {
+                setSshTargetDraft(e.target.value);
+                setSubmitError("");
+              }}
+              placeholder="ubuntu@my-vm or ~/.ssh/config alias"
+              spellCheck={false}
+              autoComplete="off"
+              className={textSettingInputClass}
+            />
+          </div>
+          <div className="flex gap-2">
+            <div className="w-1/2 space-y-1">
+              <label htmlFor="add-ssh-remote-port" className="block text-xs text-text-primary">
+                Remote Port
+              </label>
+              <input
+                id="add-ssh-remote-port"
+                type="text"
+                value={sshRemotePortDraft}
+                onChange={(e) => setSshRemotePortDraft(e.target.value)}
+                placeholder="6133"
+                spellCheck={false}
+                autoComplete="off"
+                className={textSettingInputClass}
+              />
+            </div>
+            <div className="w-1/2 space-y-1">
+              <label htmlFor="add-ssh-port" className="block text-xs text-text-primary">
+                SSH Port (optional)
+              </label>
+              <input
+                id="add-ssh-port"
+                type="text"
+                value={sshPortDraft}
+                onChange={(e) => setSshPortDraft(e.target.value)}
+                placeholder="22"
+                spellCheck={false}
+                autoComplete="off"
+                className={textSettingInputClass}
+              />
+            </div>
+          </div>
+          <p className="text-[10px] text-text-secondary">
+            Requires OpenSSH client (<code>ssh</code>), key-based / <code>ssh-agent</code> /{" "}
+            <code>~/.ssh/config</code> auth, and a trusted <code>known_hosts</code> entry.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          <label htmlFor="add-host-url" className="block text-xs text-text-primary">
+            Host URL
+          </label>
+          <input
+            id="add-host-url"
+            type="url"
+            value={urlDraft}
+            onChange={(e) => {
+              setUrlDraft(e.target.value);
+              setSubmitError("");
+            }}
+            placeholder="https://hk-box.tail1234.ts.net"
+            spellCheck={false}
+            autoComplete="off"
+            className={textSettingInputClass}
+          />
+          <p className="text-[10px] text-text-secondary">
+            On the other machine, run <code className="text-text-primary">xk tailscale on</code> or{" "}
+            <code className="text-text-primary">xk whoami</code> to get its URL.
+          </p>
+        </div>
+      )}
       <div className="space-y-1">
         <label htmlFor="add-host-name" className="block text-xs text-text-primary">
           Name (optional)
@@ -358,9 +528,22 @@ function AddHostForm({
         </p>
       )}
 
+      {sshTestNote && (
+        <p className="text-[11px] text-accent-green">{sshTestNote}</p>
+      )}
       <TextSettingError error={submitError} />
 
       <div className="flex flex-wrap items-center gap-2">
+        {connMode === "ssh" && canUseSsh && (
+          <button
+            type="button"
+            disabled={testingSsh || submitting || !sshTargetDraft.trim()}
+            onClick={() => void handleTestSsh()}
+            className={chipClass}
+          >
+            {testingSsh ? "Testing…" : "Test SSH"}
+          </button>
+        )}
         <button type="submit" disabled={submitting} className={chipClass}>
           {submitting ? "Saving…" : "Save"}
         </button>
@@ -769,10 +952,28 @@ function OtherHostRow({
                 {item.transport}
               </span>
             </div>
-            <code className="block text-[11px] text-text-secondary break-all">{item.url}</code>
+            <code className="block text-[11px] text-text-secondary break-all">
+              {item.sshTunnel
+                ? `ssh://${item.sshTunnel.target} → 127.0.0.1:${item.sshTunnel.remotePort}`
+                : item.url}
+            </code>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+          {!isSelf && item.sshTunnel && (
+            <button
+              type="button"
+              className={chipClass}
+              onClick={() => {
+                setRowError("");
+                void reconnectShellSshTunnel(item.id).then((res) => {
+                  if (!res.ok) setRowError(res.error);
+                });
+              }}
+            >
+              Reconnect
+            </button>
+          )}
           {!isSelf &&
             (surface === "browser" ? (
               safeOpenUrl && (

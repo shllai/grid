@@ -53,6 +53,16 @@ test("a non-loopback host is probe-gated", () => {
   assert.equal(webProxyModeFor(host, null, false), "legacy");
 });
 
+test("an SSH-tunneled host is always remote (never direct), even on a loopback localOrigin", () => {
+  const tunneled = {
+    url: "http://127.0.0.1:45123",
+    sshTunnel: { target: "ubuntu@vm", remotePort: 6133 },
+  };
+  assert.equal(webProxyModeFor(tunneled, "http://127.0.0.1:45123", true, "darwin"), "proxy");
+  assert.equal(webProxyModeFor(tunneled, null, true, "darwin"), "proxy");
+  assert.equal(webProxyModeFor(tunneled, null, false, "darwin"), "legacy");
+});
+
 // ── proxyRulesFor ───────────────────────────────────────────────────────────
 
 test("proxyRulesFor targets the host's loopback proxy listener", () => {

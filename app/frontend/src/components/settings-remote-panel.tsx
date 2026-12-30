@@ -205,11 +205,13 @@ export function SettingsRemotePanel({
   const isRemoteShellHost =
     surface === "shell" &&
     currentShellServer !== null &&
-    hostReach(currentShellServer.url).kind !== "local";
+    (currentShellServer.sshTunnel !== undefined || hostReach(currentShellServer.url).kind !== "local");
   const localShellServer = useMemo(
     () =>
       surface === "shell"
-        ? shellServers.find((s) => hostReach(s.url).kind === "local") ?? null
+        ? shellServers.find(
+            (s) => s.sshTunnel === undefined && hostReach(s.url).kind === "local",
+          ) ?? null
         : null,
     [surface, shellServers],
   );
@@ -319,13 +321,18 @@ export function SettingsRemotePanel({
     if (surface === "shell") {
       return shellServers.map((s) => {
         const self = isSelfHost(s);
-        const transport = deriveShellTransport(s.url);
+        const rawTransport = deriveShellTransport(s.url);
+        const transport = s.sshTunnel ? "ssh" : rawTransport;
+        const checkTransport: "http" | "https" | "tailnet" =
+          rawTransport === "local" || rawTransport === "ssh" ? "http" : rawTransport;
         const check = shellChecksById[s.id];
         return {
           id: s.id,
           name: self ? (instanceNameCtx?.displayName || s.name) : s.name,
           url: s.url,
           canonicalUrl: s.canonicalUrl,
+          ...(s.sshTunnel ? { sshTunnel: s.sshTunnel } : {}),
+          ...(s.tunnelStatus ? { tunnelStatus: s.tunnelStatus } : {}),
           transport,
           accentColor: self ? (instanceAccentCtx?.color ?? s.accentColor) : s.accentColor,
           isSelf: self,
@@ -334,7 +341,7 @@ export function SettingsRemotePanel({
                 check: {
                   name: check.name,
                   url: check.url,
-                  transport: transport === "local" ? "http" : transport,
+                  transport: s.sshTunnel ? "http" : checkTransport,
                   reachable: check.reachable,
                   latencyMs: check.latencyMs,
                   version: check.version,
@@ -367,7 +374,8 @@ export function SettingsRemotePanel({
       check: {
         name: effectiveDisplayName || "this host",
         url: selfOrigin,
-        transport: selfTransport === "local" ? "http" : selfTransport,
+        transport:
+          selfTransport === "local" || selfTransport === "ssh" ? "http" : selfTransport,
         reachable: true,
         drift: false,
       },

@@ -4,6 +4,7 @@ import { safeHttpUrl } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useOccludes } from "@/hooks/use-occludes";
+import { resolveHostHttpUrl } from "@/lib/host-connection";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
 
 const BTN = `${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] px-2.5 text-[11px]`;
@@ -11,7 +12,9 @@ const BTN = `${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36p
 function safeArtifactSrc(artifact: PlanArtifact): string | null {
   const url = artifact.previewUrl.trim();
   if (artifact.sameOrigin) {
-    return url.startsWith("/") && !url.startsWith("//") ? url : null;
+    return url.startsWith("/") && !url.startsWith("//")
+      ? resolveHostHttpUrl(url)
+      : null;
   }
   return safeHttpUrl(url);
 }

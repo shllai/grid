@@ -56,7 +56,7 @@ const XVFB_SCREEN = "1280x800";
 const FFMPEG_FRAMERATE = "25";
 /** Graceful-stop budget: `q` on stdin normally finalizes within a second;
  *  SIGINT follows at half this window, SIGKILL only at its end. */
-const FFMPEG_STOP_WAIT_MS = 10_000;
+const FFMPEG_STOP_WAIT_MS = 20_000;
 /** slowMo-equivalent dwell between user-visible actions, matching the web
  *  lane's `launchOptions: { slowMo: 250 }` rhythm. */
 export const PACE_MS = 250;
@@ -141,6 +141,8 @@ export class DisplayRecorder {
         "34",
         "-deadline",
         "realtime",
+        "-cpu-used",
+        "5",
         "-pix_fmt",
         "yuv420p",
         file,

@@ -22,6 +22,11 @@ import {
   saveHostsYaml,
 } from "./hosts-yaml";
 import { isLoopbackOrigin } from "./recover";
+import {
+  type SshTunnelConfig,
+  sshTunnelConfigsEqual,
+  validateSshTunnelConfig,
+} from "./ssh-tunnel";
 
 export interface HostEntry {
   id: string;
@@ -50,6 +55,12 @@ export interface HostEntry {
    * schema stays version 1.
    */
   nameOverride?: boolean;
+  /**
+   * Desktop-only OpenSSH local port-forwarding config. Never exported to
+   * `~/.config/grid/hosts.yaml`, and never carries passwords or tokens.
+   * Additive optional field — schema stays version 1.
+   */
+  sshTunnel?: SshTunnelConfig;
 }
 
 export interface HostList {
@@ -127,9 +138,11 @@ function normOriginOrRaw(raw: string): string {
 
 /**
  * True iff this entry is a direct remote (non-loopback) host that belongs in
- * `~/.config/hexokit/hosts.yaml`.
+ * `~/.config/hexokit/hosts.yaml`. SSH-tunneled hosts are desktop-only and
+ * never exported to `hosts.yaml`.
  */
 export function isDirectRemoteEntry(entry: HostEntry): boolean {
+  if (entry.sshTunnel !== undefined) return false;
   return !isLoopbackOrigin(entry.url);
 }
 
@@ -208,6 +221,12 @@ function parseHostEntry(value: unknown): HostEntry | null {
   }
   if ("nameOverride" in value && value.nameOverride === true) {
     entry.nameOverride = true;
+  }
+  if ("sshTunnel" in value && value.sshTunnel !== undefined) {
+    const validated = validateSshTunnelConfig(value.sshTunnel);
+    if (validated.ok) {
+      entry.sshTunnel = validated.config;
+    }
   }
   return entry;
 }
@@ -317,7 +336,7 @@ function findMatchingYamlIndex(
 function localSelfCanonicalSet(hosts: readonly HostEntry[]): Set<string> {
   const set = new Set<string>();
   for (const h of hosts) {
-    if (isLoopbackOrigin(h.url) && h.canonicalUrl) {
+    if (h.sshTunnel === undefined && isLoopbackOrigin(h.url) && h.canonicalUrl) {
       const c = normalizeStrictOrigin(h.canonicalUrl);
       if (c.ok) set.add(c.origin);
     }
@@ -530,6 +549,7 @@ export function syncHostsWithYaml(dir: string, yamlPath: string): SyncHostsResul
         ...(entry.accentColor !== undefined ? { accentColor: entry.accentColor } : {}),
         ...(nextCanonical !== undefined ? { canonicalUrl: nextCanonical } : {}),
         ...(entry.nameOverride ? { nameOverride: true } : {}),
+        ...(entry.sshTunnel !== undefined ? { sshTunnel: entry.sshTunnel } : {}),
       };
       nextHosts.push(updated);
       changed = true;
@@ -629,6 +649,119 @@ export function addHost(
   );
   saveHosts(dir, next);
   return { ok: true, list: next, host };
+}
+
+/**
+ * Find an existing SSH-tunneled host matching the same target + ports.
+ */
+export function findHostBySshTunnel(
+  list: HostList,
+  tunnel: SshTunnelConfig,
+): HostEntry | null {
+  const matches = list.hosts.filter(
+    (h) =>
+      h.sshTunnel !== undefined &&
+      h.sshTunnel.target === tunnel.target &&
+      h.sshTunnel.remotePort === tunnel.remotePort &&
+      h.sshTunnel.sshPort === tunnel.sshPort,
+  );
+  return matches.find((h) => h.id === list.activeId) ?? matches[0] ?? null;
+}
+
+/**
+ * Add a desktop-only SSH-tunneled host entry to `hosts.json`. Never writes to
+ * `hosts.yaml` and never stores passwords or tokens.
+ */
+export function addSshHost(
+  dir: string,
+  name: string,
+  rawTunnel: unknown,
+  opts?: Omit<AddHostOptions, "yamlPath">,
+): AddResult {
+  const validated = validateSshTunnelConfig(rawTunnel);
+  if (!validated.ok) return validated;
+
+  const list = loadHosts(dir);
+  const dup = findHostBySshTunnel(list, validated.config);
+  if (dup) {
+    return {
+      ok: false,
+      error: `Already registered as "${dup.name}" (${dup.sshTunnel?.target})`,
+    };
+  }
+
+  let canonicalUrl: string | undefined;
+  if (opts?.canonicalUrl !== undefined && opts.canonicalUrl.trim() !== "") {
+    const normCanon = normalizeStrictOrigin(opts.canonicalUrl);
+    if (normCanon.ok) canonicalUrl = normCanon.origin;
+  }
+
+  const fallbackName = validated.config.target.includes("@")
+    ? validated.config.target.split("@")[1]
+    : validated.config.target;
+  const host: HostEntry = {
+    id: randomUUID(),
+    name: name.trim() || fallbackName,
+    url: `http://127.0.0.1:${validated.config.remotePort}`,
+    sshTunnel: validated.config,
+    ...(canonicalUrl !== undefined ? { canonicalUrl } : {}),
+    ...(opts?.accentColor && isHostAccentHex(opts.accentColor)
+      ? { accentColor: opts.accentColor }
+      : {}),
+    ...(opts?.nameOverride === true ? { nameOverride: true } : {}),
+  };
+
+  const shouldActivate = opts?.setActive ?? true;
+  const next = withPreservedListFlags(
+    list,
+    shouldActivate ? host.id : list.activeId,
+    [...list.hosts, host],
+  );
+  saveHosts(dir, next);
+  return { ok: true, list: next, host };
+}
+
+/**
+ * Update an SSH-tunneled host's tunnel configuration. Drops `lastPath` when
+ * target or remotePort changes. Never touches `hosts.yaml`.
+ */
+export function setHostSshTunnel(
+  dir: string,
+  id: string,
+  rawTunnel: unknown,
+): { ok: true; list: HostList; host: HostEntry } | { ok: false; error: string } {
+  const validated = validateSshTunnelConfig(rawTunnel);
+  if (!validated.ok) return validated;
+
+  const list = loadHosts(dir);
+  const entry = list.hosts.find((h) => h.id === id);
+  if (!entry) return { ok: false, error: "Unknown host" };
+
+  if (entry.sshTunnel && sshTunnelConfigsEqual(entry.sshTunnel, validated.config)) {
+    return { ok: true, list, host: entry };
+  }
+
+  const endpointChanged =
+    !entry.sshTunnel ||
+    entry.sshTunnel.target !== validated.config.target ||
+    entry.sshTunnel.remotePort !== validated.config.remotePort;
+
+  const updatedHost: HostEntry = {
+    ...entry,
+    url: `http://127.0.0.1:${validated.config.remotePort}`,
+    sshTunnel: validated.config,
+  };
+  if (endpointChanged) {
+    delete updatedHost.lastPath;
+  }
+
+  const next = withPreservedListFlags(
+    list,
+    list.activeId,
+    list.hosts.map((h) => (h.id === id ? updatedHost : h)),
+  );
+  saveHosts(dir, next);
+  return { ok: true, list: next, host: updatedHost };
 }
 
 /**
@@ -1087,13 +1220,15 @@ export function resolveActiveHost(list: HostList): HostEntry | null {
  * wins among the matches, else the first match; `null` when nothing matches.
  */
 export function findHostByOrigin(list: HostList, origin: string): HostEntry | null {
-  const matches = list.hosts.filter((h) => h.url === origin);
+  const matches = list.hosts.filter((h) => h.sshTunnel === undefined && h.url === origin);
   return matches.find((h) => h.id === list.activeId) ?? matches[0] ?? null;
 }
 
 /**
  * Match any existing host whose normalized `url` or `canonicalUrl` equals
  * either the candidate `origin` or `canonicalUrl` (preferring `activeId` on tie).
+ * SSH-tunneled entries match only on `canonicalUrl` since their local loopback
+ * `url` is ephemeral.
  */
 export function findHostByIdentity(
   list: HostList,
@@ -1110,7 +1245,7 @@ export function findHostByIdentity(
   if (candidates.size === 0) return null;
 
   const matches = list.hosts.filter((h) => {
-    if (candidates.has(normOriginOrRaw(h.url))) return true;
+    if (h.sshTunnel === undefined && candidates.has(normOriginOrRaw(h.url))) return true;
     if (h.canonicalUrl && candidates.has(normOriginOrRaw(h.canonicalUrl))) return true;
     return false;
   });
@@ -1127,6 +1262,8 @@ export interface HostInfo {
   accentColor?: string;
   /** Canonical externally-reachable URL reported by the host, when known. */
   canonicalUrl?: string;
+  /** Present when this host connects via a desktop-owned OpenSSH tunnel. */
+  sshTunnel?: SshTunnelConfig;
   /** Cached waiting-agent count from the view registry — NEVER filled here
    *  (this module is store-pure); the `servers:list` / `hosts:list` handlers
    *  in main.ts join it in. */
@@ -1150,12 +1287,13 @@ export interface HostInfo {
  */
 export function hostInfos(list: HostList): HostInfo[] {
   const activeId = resolveActiveHost(list)?.id ?? null;
-  return list.hosts.map(({ id, name, url, accentColor, canonicalUrl }) => ({
+  return list.hosts.map(({ id, name, url, accentColor, canonicalUrl, sshTunnel }) => ({
     id,
     name,
     url,
     active: id === activeId,
     ...(accentColor !== undefined ? { accentColor } : {}),
     ...(canonicalUrl !== undefined ? { canonicalUrl } : {}),
+    ...(sshTunnel !== undefined ? { sshTunnel } : {}),
   }));
 }

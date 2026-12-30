@@ -7,8 +7,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   availableUpdateVersion,
+  isNewerSemver,
   isUpdateCheckDue,
+  isValidGithubReleaseDownloadUrl,
+  LATEST_DESKTOP_RELEASE_PAGE_URL,
   parseDesktopStatus,
+  parseLatestGithubRelease,
+  selectDesktopReleaseAsset,
   updateMenuItems,
   UPDATE_CHECK_INTERVAL_MS,
 } from "./update-check";
@@ -131,4 +136,96 @@ test("an in-flight update renders the disabled Updating… item plus a separator
     { kind: "item", label: "Updating…", enabled: false },
     { kind: "separator" },
   ]);
+});
+
+test("standalone update menu renders Download Update without CLI", () => {
+  assert.deepEqual(
+    updateMenuItems({
+      latestVersion: "0.4.0",
+      updating: false,
+      mode: "standalone",
+      downloadUrl: "https://github.com/shllai/grid/releases/download/v0.4.0/grid-desktop-0.4.0-arm64.dmg",
+    }),
+    [
+      { kind: "item", label: "Download Update (v0.4.0 available)…", enabled: true },
+      { kind: "separator" },
+    ],
+  );
+  assert.deepEqual(
+    updateMenuItems({ latestVersion: "0.4.0", updating: true, mode: "standalone" }),
+    [
+      { kind: "item", label: "Opening Download…", enabled: false },
+      { kind: "separator" },
+    ],
+  );
+});
+
+test("parseLatestGithubRelease, isNewerSemver, and selectDesktopReleaseAsset handle standalone releases", () => {
+  assert.equal(isNewerSemver("0.2.0", "0.1.0"), true);
+  assert.equal(isNewerSemver("0.1.0", "0.1.0"), false);
+  assert.equal(isNewerSemver("0.1.0", "0.1.0-rc.1"), true);
+  assert.equal(isNewerSemver("0.1.0", "0.0.0-dev"), true);
+
+  assert.equal(
+    isValidGithubReleaseDownloadUrl(
+      "https://github.com/shllai/grid/releases/download/v0.2.0/grid-desktop-0.2.0-arm64.dmg",
+    ),
+    true,
+  );
+  assert.equal(isValidGithubReleaseDownloadUrl("https://evil.example/payload.dmg"), false);
+  assert.equal(isValidGithubReleaseDownloadUrl("http://github.com/shllai/grid/releases/latest"), false);
+
+  const assets = [
+    {
+      name: "grid-desktop-0.2.0-arm64.dmg",
+      browser_download_url:
+        "https://github.com/shllai/grid/releases/download/v0.2.0/grid-desktop-0.2.0-arm64.dmg",
+    },
+    {
+      name: "grid-desktop-0.2.0-x86_64.AppImage",
+      browser_download_url:
+        "https://github.com/shllai/grid/releases/download/v0.2.0/grid-desktop-0.2.0-x86_64.AppImage",
+    },
+    {
+      name: "grid-desktop-0.2.0-x64.exe",
+      browser_download_url:
+        "https://github.com/shllai/grid/releases/download/v0.2.0/grid-desktop-0.2.0-x64.exe",
+    },
+  ];
+  assert.equal(selectDesktopReleaseAsset(assets, "darwin", "arm64")?.name, "grid-desktop-0.2.0-arm64.dmg");
+  assert.equal(selectDesktopReleaseAsset(assets, "linux", "x64")?.name, "grid-desktop-0.2.0-x86_64.AppImage");
+  assert.equal(selectDesktopReleaseAsset(assets, "win32", "x64")?.name, "grid-desktop-0.2.0-x64.exe");
+
+  const parsed = parseLatestGithubRelease(
+    {
+      tag_name: "v0.2.0",
+      draft: false,
+      prerelease: false,
+      html_url: "https://github.com/shllai/grid/releases/tag/v0.2.0",
+      assets,
+    },
+    "0.1.0",
+    "darwin",
+    "arm64",
+  );
+  assert.deepEqual(parsed, {
+    latestVersion: "0.2.0",
+    updateAvailable: true,
+    downloadUrl:
+      "https://github.com/shllai/grid/releases/download/v0.2.0/grid-desktop-0.2.0-arm64.dmg",
+    releaseNotesUrl: "https://github.com/shllai/grid/releases/tag/v0.2.0",
+  });
+
+  // Fallback to release page when no matching asset or untrusted asset URL.
+  const noAsset = parseLatestGithubRelease(
+    {
+      tag_name: "v0.2.0",
+      assets: [{ name: "grid-desktop-0.2.0-arm64.dmg", browser_download_url: "https://evil.com/x.dmg" }],
+    },
+    "0.1.0",
+    "darwin",
+    "arm64",
+  );
+  assert.equal(noAsset?.downloadUrl, LATEST_DESKTOP_RELEASE_PAGE_URL);
+  assert.equal(parseLatestGithubRelease({ tag_name: "v0.2.0", prerelease: true }, "0.1.0", "darwin", "arm64"), null);
 });

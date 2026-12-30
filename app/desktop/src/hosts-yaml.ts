@@ -6,6 +6,7 @@
  * Desktop Shell, `xk hosts` CLI, and the local daemon read and write one
  * shared host list without requiring a running daemon.
  */
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -14,6 +15,8 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -26,6 +29,24 @@ export const HOSTS_YAML_MAX_NAME_LENGTH = 64;
 const HOST_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 const WHITESPACE_OR_CONTROL = /[\s\x00-\x1f\x7f]/;
 const TMP_WRITE_ATTEMPTS = 16;
+
+export const WLOCK_SUFFIX = ".wlock";
+export const WLOCK_OWNER_FILE = "owner.json";
+export const WLOCK_WAIT_MS = 5000;
+export const WLOCK_POLL_MS = 25;
+export const WLOCK_STALE_MS = 30_000;
+
+export interface WlockOptions {
+  waitMs?: number;
+  pollMs?: number;
+  staleMs?: number;
+}
+
+interface WlockOwner {
+  pid: number;
+  ts: number;
+  token: string;
+}
 
 export interface HostsYamlEntry {
   name: string;
@@ -789,37 +810,170 @@ export function saveHostsYaml(path: string, file: HostsYamlFile): void {
   throw new Error(`Could not allocate atomic temp file for ${path}`);
 }
 
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  const buf = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(buf, 0, 0, ms);
+}
+
+function newWlockToken(): string {
+  return `${process.pid}-${Date.now()}-${randomBytes(8).toString("hex")}`;
+}
+
+function isWlockStale(wlockDir: string, staleMs: number): boolean {
+  if (staleMs <= 0) return false;
+  const ownerPath = join(wlockDir, WLOCK_OWNER_FILE);
+  try {
+    const raw = readFileSync(ownerPath, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "ts" in parsed &&
+      typeof parsed.ts === "number" &&
+      Number.isFinite(parsed.ts) &&
+      parsed.ts > 0
+    ) {
+      return Date.now() - parsed.ts >= staleMs;
+    }
+  } catch {
+    // Fall through to directory mtime check when owner.json is missing or corrupt.
+  }
+  try {
+    const st = statSync(wlockDir);
+    return Date.now() - st.mtimeMs >= staleMs;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Read fresh from `path`, apply `fn(file)`, and write atomically only when `fn`
- * returns `true`. Aborts without touching disk if the existing file is
- * corrupt or invalid (never clobbers hand-edited broken files).
+ * Acquire an exclusive cross-process directory lock (`<hostsPath>.wlock`) via
+ * atomic `mkdirSync`, recording `{ pid, ts, token }` in `owner.json` for
+ * safe stale-lock reaping. Matches Go `internal/fsatomic.AcquireDirLock`.
+ */
+export function acquireHostsYamlWlock(
+  hostsPath: string,
+  opts?: WlockOptions,
+): () => void {
+  const waitMs = opts?.waitMs ?? WLOCK_WAIT_MS;
+  const pollMs = opts?.pollMs ?? WLOCK_POLL_MS;
+  const staleMs = opts?.staleMs ?? WLOCK_STALE_MS;
+  const wlockDir = `${hostsPath}${WLOCK_SUFFIX}`;
+  mkdirSync(dirname(hostsPath), { recursive: true });
+  const deadline = Date.now() + waitMs;
+
+  for (;;) {
+    try {
+      mkdirSync(wlockDir, { mode: 0o700 });
+      const token = newWlockToken();
+      const owner: WlockOwner = { pid: process.pid, ts: Date.now(), token };
+      try {
+        writeFileSync(join(wlockDir, WLOCK_OWNER_FILE), JSON.stringify(owner), {
+          encoding: "utf8",
+          mode: 0o600,
+        });
+      } catch {
+        // Best effort — unlock cleans up even if owner.json write fails.
+      }
+      return () => {
+        try {
+          const raw = readFileSync(join(wlockDir, WLOCK_OWNER_FILE), "utf8");
+          const cur: unknown = JSON.parse(raw);
+          if (
+            typeof cur === "object" &&
+            cur !== null &&
+            "token" in cur &&
+            typeof cur.token === "string" &&
+            cur.token !== "" &&
+            cur.token !== token
+          ) {
+            return;
+          }
+        } catch {
+          // Proceed with cleanup when owner.json is absent/unreadable.
+        }
+        const relDir = `${wlockDir}.rel-${token}`;
+        try {
+          renameSync(wlockDir, relDir);
+          rmSync(relDir, { recursive: true, force: true });
+          return;
+        } catch {
+          try {
+            rmSync(wlockDir, { recursive: true, force: true });
+          } catch {
+            // Ignore cleanup failure on unlock.
+          }
+        }
+      };
+    } catch (err) {
+      if (!isErrnoCode(err, "EEXIST")) {
+        throw err;
+      }
+    }
+
+    if (isWlockStale(wlockDir, staleMs)) {
+      const reapDir = `${wlockDir}.reap-${newWlockToken()}`;
+      try {
+        renameSync(wlockDir, reapDir);
+        rmSync(reapDir, { recursive: true, force: true });
+        continue;
+      } catch {
+        // Another writer reaped or released it concurrently.
+      }
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new Error(`Timed out waiting for hosts.yaml write lock: ${wlockDir}`);
+    }
+    sleepSync(Math.min(remaining, pollMs));
+  }
+}
+
+/**
+ * Read fresh from `path` under the cross-process `.wlock` directory lock,
+ * apply `fn(file)`, and write atomically only when `fn` returns `true`.
+ * Aborts without touching disk if the existing file is corrupt or invalid
+ * (never clobbers hand-edited broken files).
  */
 export function mutateHostsYaml(
   path: string,
   fn: (file: HostsYamlFile) => boolean,
+  wlockOpts?: WlockOptions,
 ): MutateHostsYamlResult {
-  const loaded = loadHostsYaml(path);
-  if (!loaded.ok) return loaded;
-  const working: HostsYamlFile = {
-    version: 1,
-    ...(loaded.file.default_host !== undefined && loaded.file.default_host !== ""
-      ? { default_host: loaded.file.default_host }
-      : {}),
-    hosts: loaded.file.hosts.map((h) => ({ ...h })),
-  };
-  let changed: boolean;
+  let unlock: (() => void) | null = null;
   try {
-    changed = fn(working);
+    unlock = acquireHostsYamlWlock(path, wlockOpts);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  if (!changed) {
+  try {
+    const loaded = loadHostsYaml(path);
+    if (!loaded.ok) return loaded;
+    const working: HostsYamlFile = {
+      version: 1,
+      ...(loaded.file.default_host !== undefined && loaded.file.default_host !== ""
+        ? { default_host: loaded.file.default_host }
+        : {}),
+      hosts: loaded.file.hosts.map((h) => ({ ...h })),
+    };
+    let changed: boolean;
+    try {
+      changed = fn(working);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (!changed) {
+      return { ok: true, file: working };
+    }
+    try {
+      saveHostsYaml(path, working);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
     return { ok: true, file: working };
+  } finally {
+    unlock();
   }
-  try {
-    saveHostsYaml(path, working);
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-  return { ok: true, file: working };
 }

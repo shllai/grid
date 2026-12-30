@@ -59,6 +59,8 @@
  * stranger window).
  */
 
+import { hostStorageKey, subscribeHostConnection } from "@/lib/host-connection";
+
 /** A pending attachment: its uploaded path (a line in the textarea) plus the
  * retained `File` object (kept client-side in memory for previews). */
 export type ComposeAttachment = {
@@ -150,18 +152,23 @@ function pruneDraftEntries<T extends { text: string; updatedAt: number }>(
   return pruneByAgeAndCap(entries, (e) => e.text === "", MAX_PERSISTED_DRAFTS);
 }
 
+function draftStorageKey(): string {
+  return hostStorageKey(COMPOSE_DRAFTS_STORAGE_KEY);
+}
+
 /** Best-effort write-through: serialize non-empty drafts (text only — `File`s
  * cannot be stored), pruned by age and capped to the newest. */
 function persist(): void {
+  const storageKey = draftStorageKey();
   try {
     const entries = pruneDraftEntries([...drafts.entries()]);
     if (entries.length === 0) {
-      localStorage.removeItem(COMPOSE_DRAFTS_STORAGE_KEY);
+      localStorage.removeItem(storageKey);
     } else {
       const stored = Object.fromEntries(
         entries.map(([key, e]) => [key, { text: e.text, updatedAt: e.updatedAt }]),
       );
-      localStorage.setItem(COMPOSE_DRAFTS_STORAGE_KEY, JSON.stringify(stored));
+      localStorage.setItem(storageKey, JSON.stringify(stored));
     }
   } catch {
     /* noop — best-effort persistence */
@@ -238,7 +245,7 @@ export function hydrateComposeDrafts(): void {
   snapshots = new Map();
   let raw: string | null = null;
   try {
-    raw = localStorage.getItem(COMPOSE_DRAFTS_STORAGE_KEY);
+    raw = localStorage.getItem(draftStorageKey());
   } catch {
     raw = null;
   }
@@ -302,18 +309,23 @@ function pruneSentHistories(
   );
 }
 
+function sentHistoryStorageKey(): string {
+  return hostStorageKey(COMPOSE_SENT_HISTORY_STORAGE_KEY);
+}
+
 /** Best-effort write-through for the sent-history map, pruned by age and
  * capped to the newest targets. Mirrors `persist()`. */
 function persistSentHistory(): void {
+  const storageKey = sentHistoryStorageKey();
   try {
     const entries = pruneSentHistories([...sentHistories.entries()]);
     if (entries.length === 0) {
-      localStorage.removeItem(COMPOSE_SENT_HISTORY_STORAGE_KEY);
+      localStorage.removeItem(storageKey);
     } else {
       const stored = Object.fromEntries(
         entries.map(([key, e]) => [key, { entries: e.entries, updatedAt: e.updatedAt }]),
       );
-      localStorage.setItem(COMPOSE_SENT_HISTORY_STORAGE_KEY, JSON.stringify(stored));
+      localStorage.setItem(storageKey, JSON.stringify(stored));
     }
   } catch {
     /* noop — best-effort persistence */
@@ -371,7 +383,7 @@ export function hydrateComposeSentHistory(): void {
   sentHistories = new Map();
   let raw: string | null = null;
   try {
-    raw = localStorage.getItem(COMPOSE_SENT_HISTORY_STORAGE_KEY);
+    raw = localStorage.getItem(sentHistoryStorageKey());
   } catch {
     raw = null;
   }
@@ -397,3 +409,12 @@ export function hydrateComposeSentHistory(): void {
 }
 
 hydrateComposeSentHistory();
+
+let activeScopeKey = draftStorageKey();
+subscribeHostConnection(() => {
+  const nextScopeKey = draftStorageKey();
+  if (nextScopeKey === activeScopeKey) return;
+  activeScopeKey = nextScopeKey;
+  hydrateComposeDrafts();
+  hydrateComposeSentHistory();
+});

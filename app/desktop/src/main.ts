@@ -75,7 +75,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -93,11 +93,12 @@ import {
   bundledUiRouteUrl,
   hasBundledUiIndex,
   isAllowedBundledOutboundUrl,
+  isBoundHostAuthTarget,
   isBundledUiMainFrame,
   isBundledUiOrigin,
   resolveBundledAssetRequest,
   resolveBundledUiDir,
-  resolveBundledUiEnabled,
+  resolveEffectiveBundledUi,
   shouldStripBundledWsHeaders,
   validateBundledHostBinding,
 } from "./bundled-ui";
@@ -111,14 +112,18 @@ import {
   daemonActionArgs,
   DaemonAction,
   DaemonStatus,
+  hasLocalCliBinary,
   isDaemonAlreadyRunning,
   parseDaemonStatusRunning,
   parseRkVersion,
   parseSessionCount,
+  parseSuperviseDiagnose,
+  parseSuperviseStatus,
   resolveRkBinary,
   rkCandidatePaths,
   rkInvocationErrorMessage,
   shllBinDir,
+  superviseActionArgs,
 } from "./local-daemon";
 import { badgePng, overlayDescription } from "./badge";
 import { guestLoadingForRelay, nextGuestLoading, type GuestLoading } from "./guest-loading";
@@ -149,7 +154,21 @@ import {
   shortOrigin,
   type RecoverKind,
 } from "./recover";
-import { availableUpdateVersion, isUpdateCheckDue } from "./update-check";
+import {
+  availableUpdateVersion,
+  isUpdateCheckDue,
+  isValidGithubReleaseDownloadUrl,
+  LATEST_DESKTOP_RELEASE_API_URL,
+  LATEST_DESKTOP_RELEASE_PAGE_URL,
+  parseLatestGithubRelease,
+} from "./update-check";
+import { extractDeepLinkFromArgv, resolveDeepLink } from "./deep-link";
+import {
+  type SshTunnelConfig,
+  SshTunnelManager,
+  type SshTunnelStatus,
+  validateSshTunnelConfig,
+} from "./ssh-tunnel";
 import {
   guestNavigationAction,
   isEditorDeeplink,
@@ -161,6 +180,7 @@ import {
 } from "./window-open";
 import {
   addHost,
+  addSshHost,
   canAutoSwitchHostUrl,
   findHostByIdentity,
   findHostByOrigin,
@@ -182,6 +202,7 @@ import {
   setHostCanonicalUrl,
   setHostLastPath,
   setHostName,
+  setHostSshTunnel,
   setHostUrl,
   syncHostsWithYaml,
 } from "./hosts";
@@ -500,12 +521,16 @@ if (userDataIsolation.isolate) {
   app.setPath("userData", userDataIsolation.userDataPath);
 }
 
-const bundledUiEnabled = resolveBundledUiEnabled(
+const candidateBundledUiDir = resolveBundledUiDir(__dirname, process.env);
+const hasStagedBundle = hasBundledUiIndex(candidateBundledUiDir);
+const bundledUiActivation = resolveEffectiveBundledUi(
   process.argv,
   process.env,
   loadPrefs(userDataDir()).ui.bundledUi,
+  hasStagedBundle,
 );
-const bundledUiDir = bundledUiEnabled ? resolveBundledUiDir(__dirname, process.env) : "";
+const bundledUiEnabled = bundledUiActivation.enabled;
+const bundledUiDir = bundledUiEnabled ? candidateBundledUiDir : "";
 
 if (bundledUiEnabled) {
   protocol.registerSchemesAsPrivileged([
@@ -522,6 +547,29 @@ if (bundledUiEnabled) {
   ]);
 }
 
+let pendingDeepLinkUrl: string | null = null;
+
+function handleDeepLinkUrl(rawUrl: string): boolean {
+  reconcileHostsYaml();
+  const resolved = resolveDeepLink(rawUrl, loadHosts(userDataDir()));
+  if (!resolved) return false;
+  const targetWin = focusedWindow() ?? mostRecentMainWindow() ?? [...windows.values()][0] ?? null;
+  if (!targetWin) {
+    pendingDeepLinkUrl = rawUrl;
+    return true;
+  }
+  return openHostPath(targetWin, resolved.hostId, resolved.route).ok;
+}
+
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  if (app.isReady() && windows.size > 0) {
+    handleDeepLinkUrl(url);
+  } else {
+    pendingDeepLinkUrl = url;
+  }
+});
+
 // ─── Single-instance lock ────────────────────────────────────────────────────
 //
 // One process owns userData — two OS instances would collide on Chromium's
@@ -531,7 +579,9 @@ if (bundledUiEnabled) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, commandLine) => {
+    const deepLink = extractDeepLinkFromArgv(commandLine);
+    if (deepLink && handleDeepLinkUrl(deepLink)) return;
     const focused = focusedWindow() ?? [...windows.values()][0] ?? null;
     openDuplicateWindow(focused);
   });
@@ -866,7 +916,12 @@ function captureLastPathForView(hostId: string, contents: WebContents): void {
     return;
   }
   const host = loadHosts(userDataDir()).hosts.find((h) => h.id === hostId);
-  if (!host || host.url !== url.origin) return;
+  if (!host) return;
+  if (bundledUiEnabled) {
+    if (!isBundledUiOrigin(current)) return;
+  } else if (host.url !== url.origin) {
+    return;
+  }
   setHostLastPath(userDataDir(), hostId, url.pathname + url.search);
 }
 
@@ -1168,6 +1223,47 @@ interface ViewHost {
   url: string;
   canonicalUrl?: string;
   lastPath?: string;
+  sshTunnel?: SshTunnelConfig;
+}
+
+/**
+ * Strictly in-memory per-host bearer tokens for HTTP 401 login recovery.
+ * Never persisted to hosts.yaml, hosts.json, prefs.json, or localStorage,
+ * and never sent to any other host origin or web-tile guest partition.
+ */
+const hostAuthTokens = new Map<string, string>();
+
+function notifyBoundHostBindingChanged(hostId: string): void {
+  const host = hostForView(hostId);
+  const tunnelStatus = host?.sshTunnel ? sshTunnelManager.getStatus(hostId) : undefined;
+  const effectiveOrigin = host?.sshTunnel ? tunnelStatus?.localOrigin ?? null : host?.url ?? null;
+  for (const entry of views.entries) {
+    if (entry.hostId === hostId && !entry.handle.webContents.isDestroyed()) {
+      entry.handle.webContents.send("host:binding-changed", {
+        hostId,
+        origin: effectiveOrigin,
+        canonicalUrl: host?.canonicalUrl,
+        ...(host?.sshTunnel ? { sshTunnel: host.sshTunnel, tunnelStatus } : {}),
+      });
+    }
+  }
+}
+
+const sshTunnelManager = new SshTunnelManager({
+  onStatusChange: (status: SshTunnelStatus) => {
+    if (status.hostId.startsWith("__probe__")) return;
+    invalidateHostsCache();
+    notifyBoundHostBindingChanged(status.hostId);
+    notifyServersChanged();
+  },
+});
+
+async function ensureHostTunnelConnected(hostId: string, cfg: SshTunnelConfig): Promise<SshTunnelStatus> {
+  const current = sshTunnelManager.getStatus(hostId);
+  if (current.state === "connected" && current.localOrigin) {
+    return current;
+  }
+  return sshTunnelManager.connect(hostId, cfg);
 }
 
 let cachedHostsList: HostList | null = null;
@@ -1183,12 +1279,35 @@ function getCachedHostsList(): HostList {
   return cachedHostsList;
 }
 
+function toViewHost(host: HostEntry): ViewHost {
+  const effectiveUrl = host.sshTunnel
+    ? (sshTunnelManager.getStatus(host.id).localOrigin ?? host.url)
+    : host.url;
+  return {
+    id: host.id,
+    name: host.name,
+    url: effectiveUrl,
+    ...(host.canonicalUrl ? { canonicalUrl: host.canonicalUrl } : {}),
+    ...(host.lastPath ? { lastPath: host.lastPath } : {}),
+    ...(host.sshTunnel ? { sshTunnel: host.sshTunnel } : {}),
+  };
+}
+
+function effectiveOutboundOriginForViewHost(host: HostEntry | ViewHost | null): string | null {
+  if (!host) return null;
+  if (host.sshTunnel) {
+    return sshTunnelManager.getStatus(host.id).localOrigin;
+  }
+  return host.url;
+}
+
 function cachedHostForView(hostId: string): ViewHost | null {
   if (hostId === OFFLINE_HOST_ID) return null;
   if (hostId === DEV_HOST_ID && devUrl) {
     return { id: DEV_HOST_ID, name: originOf(devUrl) ?? PRODUCT_NAME, url: originOf(devUrl) ?? devUrl };
   }
-  return getCachedHostsList().hosts.find((host) => host.id === hostId) ?? null;
+  const found = getCachedHostsList().hosts.find((host) => host.id === hostId);
+  return found ? toViewHost(found) : null;
 }
 
 function hostForView(hostId: string): ViewHost | null {
@@ -1196,7 +1315,8 @@ function hostForView(hostId: string): ViewHost | null {
   if (hostId === DEV_HOST_ID && devUrl) {
     return { id: DEV_HOST_ID, name: originOf(devUrl) ?? PRODUCT_NAME, url: originOf(devUrl) ?? devUrl };
   }
-  return loadHosts(userDataDir()).hosts.find((host) => host.id === hostId) ?? null;
+  const found = loadHosts(userDataDir()).hosts.find((host) => host.id === hostId);
+  return found ? toViewHost(found) : null;
 }
 
 function isRecoverUrl(url: string): boolean {
@@ -1686,6 +1806,9 @@ function createHostView(win: BrowserWindow, hostId: string): WebContentsView {
   // The SPA is a history-API router — in-page navigations change the route
   // (and the title leaf) without a did-navigate.
   contents.on("did-navigate-in-page", () => {
+    if (!popouts.has(windowId) && hostId !== OFFLINE_HOST_ID && hostId !== DEV_HOST_ID) {
+      captureLastPathForView(hostId, contents);
+    }
     if (!win.isDestroyed()) setWindowTitle(win);
   });
   // A popout window titles from the page's document title (titleForWindow's
@@ -1758,6 +1881,7 @@ function attachHostView(
     id: string;
     url: string;
     lastPath?: string;
+    sshTunnel?: SshTunnelConfig;
   },
   route?: string,
   options?: { openSettingsTab?: string; navigatePath?: string },
@@ -1832,7 +1956,18 @@ function attachHostView(
   blankWelcomeUnderlay(win);
   setWindowTitle(win);
   if (bundledUiEnabled && !entry.handle.webContents.isDestroyed()) {
-    entry.handle.webContents.send("host:binding-changed", { hostId: host.id });
+    const tunnelStatus = host.sshTunnel ? sshTunnelManager.getStatus(host.id) : undefined;
+    const effectiveOrigin = host.sshTunnel
+      ? (tunnelStatus?.localOrigin ?? null)
+      : (host.id === OFFLINE_HOST_ID ? null : host.url);
+    entry.handle.webContents.send("host:binding-changed", {
+      hostId: host.id,
+      origin: effectiveOrigin,
+      ...(host.sshTunnel ? { sshTunnel: host.sshTunnel, tunnelStatus } : {}),
+    });
+  }
+  if (host.sshTunnel) {
+    void ensureHostTunnelConnected(host.id, host.sshTunnel);
   }
   // A warm flip shows a view whose SPA is already running: tell it which host
   // it replaced so its strip can slide the light from that square. A view
@@ -2602,6 +2737,8 @@ function removeHostEverywhere(id: string): void {
   const entry = list.hosts.find((h) => h.id === id);
   if (!entry) return;
   cancelTailscaleRenameWatcher(id);
+  hostAuthTokens.delete(id);
+  void sshTunnelManager.stop(id);
   removeHost(userDataDir(), id, resolveHostsYamlPath());
   closeHostProxyListener(id); // the loopback listener dies with its host entry
   destroyHostViews(id); // the views die with their host entry — in every window
@@ -2769,6 +2906,17 @@ function rkBinary(): string {
   );
 }
 
+function hasLocalCli(): boolean {
+  if (process.platform === "win32") return false;
+  return hasLocalCliBinary(
+    rkCandidatePaths(process.platform, shllBin(), DESKTOP_PROFILE.cliBinaryCandidates),
+    process.env.PATH,
+    DESKTOP_PROFILE.cliBinaryCandidates,
+    existsSync,
+    ":",
+  );
+}
+
 function shllBin(): string | null {
   return shllBinDir(process.platform, process.env, homedir());
 }
@@ -2851,10 +2999,76 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
   if (process.platform === "win32") return { ok: true, status: { installed: false } };
   const versionRun = await runRk(["--version"], GRID_QUERY_TIMEOUT_MS);
   if (!versionRun.ok) {
-    if (versionRun.notInstalled) return { ok: true, status: { installed: false } };
+    if (versionRun.notInstalled) return { ok: true, status: { installed: false, mode: "none" } };
     return { ok: false, error: versionRun.error };
   }
   const version = parseRkVersion(versionRun.stdout);
+
+  // Prefer OS-supervised gridd when registered (works completely offline when
+  // local gridd HTTP API is down).
+  const supRun = await runRk(["daemon", "supervise", "status", "--json"], GRID_QUERY_TIMEOUT_MS);
+  const supStatus = supRun.ok ? parseSuperviseStatus(supRun.stdout) : null;
+  if (supStatus && supStatus.registered) {
+    let origin: string | null = null;
+    if (supStatus.host && supStatus.port) {
+      const hostNorm = supStatus.host === "0.0.0.0" || supStatus.host === "::" ? "127.0.0.1" : supStatus.host;
+      const cand = normalizeOrigin(`http://${hostNorm}:${supStatus.port}`);
+      if (cand.ok) origin = cand.origin;
+    }
+    if (!origin) {
+      const urlRun = await runRk(["url"], GRID_QUERY_TIMEOUT_MS);
+      if (urlRun.ok) {
+        const norm = normalizeOrigin(urlRun.stdout.trim());
+        if (norm.ok) origin = norm.origin;
+      }
+    }
+    origin ??= `http://127.0.0.1:${DESKTOP_PROFILE.defaultPort}`;
+
+    const ping = await pingServer(origin);
+    if (!ping.ok) {
+      const diagRun = await runRk(["daemon", "supervise", "diagnose", "--json"], GRID_QUERY_TIMEOUT_MS);
+      const diag = diagRun.ok ? parseSuperviseDiagnose(diagRun.stdout) : null;
+      const state =
+        supStatus.active === "running" || supStatus.active === "activating"
+          ? "wedged"
+          : "stopped";
+      return {
+        ok: true,
+        status: {
+          installed: true,
+          mode: "supervised",
+          state,
+          version,
+          origin,
+          ...(diag
+            ? {
+                classification: diag.classification,
+                summary: diag.summary,
+                ...(diag.recoveryHint ? { recoveryHint: diag.recoveryHint } : {}),
+                enginesRunning: diag.enginesRunning,
+              }
+            : supStatus.classification
+              ? { classification: supStatus.classification }
+              : {}),
+        },
+      };
+    }
+    const sessions = await fetchSessionCount(origin);
+    return {
+      ok: true,
+      status: {
+        installed: true,
+        mode: "supervised",
+        state: "running",
+        version,
+        origin,
+        hostname: ping.hostname,
+        sessions,
+        classification: "healthy",
+      },
+    };
+  }
+
   const urlRun = await runRk(["url"], GRID_QUERY_TIMEOUT_MS);
   if (!urlRun.ok) return { ok: false, error: urlRun.error };
   const normalized = normalizeOrigin(urlRun.stdout.trim());
@@ -2872,12 +3086,20 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
       daemonRun.ok && parseDaemonStatusRunning(daemonRun.stdout) === true
         ? "wedged"
         : "stopped";
-    return { ok: true, status: { installed: true, state, version, origin } };
+    return { ok: true, status: { installed: true, mode: "legacy", state, version, origin } };
   }
   const sessions = await fetchSessionCount(origin);
   return {
     ok: true,
-    status: { installed: true, state: "running", version, origin, hostname: ping.hostname, sessions },
+    status: {
+      installed: true,
+      mode: "legacy",
+      state: "running",
+      version,
+      origin,
+      hostname: ping.hostname,
+      sessions,
+    },
   };
 }
 
@@ -3010,7 +3232,11 @@ async function startAndConnectLocal(
         accentColor = health.instanceColor;
       }
     } else {
-      const started = await runRk(await daemonActionRkArgs("start"), GRID_DAEMON_TIMEOUT_MS);
+      const args =
+        status.mode === "supervised"
+          ? superviseActionArgs("start")
+          : await daemonActionRkArgs("start");
+      const started = await runRk(args, GRID_DAEMON_TIMEOUT_MS);
       const alreadyRunning = !started.ok && isDaemonAlreadyRunning(started.error);
       if (!started.ok && !alreadyRunning) return { ok: false, error: started.error };
       const ping = await waitForHealth(status.origin);
@@ -3042,10 +3268,11 @@ async function restartAndConnectLocal(
     const probe = await probeDaemonStatus();
     if (!probe.ok) return probe;
     if (!probe.status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
-    const restarted = await runRk(
-      await daemonActionRkArgs(full ? "restart-full" : "restart"),
-      GRID_DAEMON_RESTART_TIMEOUT_MS,
-    );
+    const args =
+      probe.status.mode === "supervised"
+        ? superviseActionArgs(full ? "restart-full" : "restart")
+        : await daemonActionRkArgs(full ? "restart-full" : "restart");
+    const restarted = await runRk(args, GRID_DAEMON_RESTART_TIMEOUT_MS);
     if (!restarted.ok) return { ok: false, error: restarted.error };
     const ping = await waitForHealth(probe.status.origin);
     if (!ping.ok) return ping;
@@ -3070,18 +3297,24 @@ async function confirmAndStopDaemon(
 ): Promise<DaemonActionResult> {
   const win = actingWindow ?? focusedWindow() ?? [...windows.values()][0];
   if (!win || win.isDestroyed()) return { ok: false, error: "No window" };
+  const probe = await probeDaemonStatus();
+  const isSupervised = probe.ok && probe.status.installed && probe.status.mode === "supervised";
   const { response } = await dialog.showMessageBox(win, {
     type: "question",
     buttons: ["Stop Daemon", "Cancel"],
     defaultId: 1,
     cancelId: 1,
-    message: `Stop the local ${PRODUCT_NAME} daemon?`,
-    detail:
-      "Only the web server stops — tmux sessions and running agents survive and reattach when the daemon starts again.",
+    message: isSupervised
+      ? `Stop the local supervised ${PRODUCT_NAME} server?`
+      : `Stop the local ${PRODUCT_NAME} daemon?`,
+    detail: isSupervised
+      ? "Only gridd stops — live gmuxd workspace engines and terminals continue running and reattach when gridd starts again."
+      : "Only the web server stops — tmux sessions and running agents survive and reattach when the daemon starts again.",
   });
   if (response !== 0) return { ok: true, outcome: "declined" };
   return runDaemonAction("stop", async () => {
-    const stopped = await runRk(["daemon", "stop"], GRID_DAEMON_TIMEOUT_MS);
+    const args = isSupervised ? superviseActionArgs("stop") : ["daemon", "stop"];
+    const stopped = await runRk(args, GRID_DAEMON_TIMEOUT_MS);
     return stopped.ok ? { ok: true } : { ok: false, error: stopped.error };
   });
 }
@@ -3094,12 +3327,25 @@ let daemonMenuInfo: DaemonMenuInfo | null = null;
 
 function toDaemonMenuInfo(status: DaemonStatus): DaemonMenuInfo | null {
   if (!status.installed) return null;
-  return { state: status.state, version: status.version, action: daemonActionInFlight };
+  return {
+    installed: true,
+    state: status.state,
+    version: status.version,
+    action: daemonActionInFlight,
+    ...(status.mode ? { mode: status.mode } : {}),
+    ...(status.classification ? { classification: status.classification } : {}),
+  };
 }
 
 function sameDaemonMenuInfo(a: DaemonMenuInfo | null, b: DaemonMenuInfo | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.state === b.state && a.version === b.version && a.action === b.action;
+  return (
+    a.state === b.state &&
+    a.version === b.version &&
+    a.action === b.action &&
+    a.mode === b.mode &&
+    a.classification === b.classification
+  );
 }
 
 function updateDaemonMenu(status: DaemonStatus): void {
@@ -3132,7 +3378,12 @@ let lastUpdateCheckAt: number | null = null;
 
 function sameUpdateMenuInfo(a: UpdateMenuInfo | null, b: UpdateMenuInfo | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.latestVersion === b.latestVersion && a.updating === b.updating;
+  return (
+    a.latestVersion === b.latestVersion &&
+    a.updating === b.updating &&
+    a.mode === b.mode &&
+    a.downloadUrl === b.downloadUrl
+  );
 }
 
 function setUpdateMenuInfo(next: UpdateMenuInfo | null): void {
@@ -3141,52 +3392,88 @@ function setUpdateMenuInfo(next: UpdateMenuInfo | null): void {
   rebuildMenu();
 }
 
-/** Throttled `rk desktop status` check → change-gated menu rebuild. */
-async function refreshUpdateMenu(): Promise<void> {
-  if (process.platform !== "darwin" && process.platform !== "linux") return;
-  // Never rewrite the cache mid-update: after a successful spawn the CLI owns
-  // the outcome, and a focus-triggered check must not re-enable the item.
-  if (updateMenuInfo?.updating) return;
-  if (!isUpdateCheckDue(lastUpdateCheckAt, Date.now())) return;
-  lastUpdateCheckAt = Date.now();
-  const run = await runRk(["desktop", "status"], GRID_STATUS_TIMEOUT_MS);
-  // Re-check after the await: "Restart to Update" may have been clicked while
-  // the status probe was in flight — writing here would clobber the updating
-  // state and re-enable the item mid-update (same invariant as the pre-await
-  // guard above).
-  if (updateMenuInfo?.updating) return;
-  const latest = run.ok ? availableUpdateVersion(run.stdout) : null;
-  setUpdateMenuInfo(latest === null ? null : { latestVersion: latest, updating: false });
+async function checkStandaloneReleaseUpdate(): Promise<UpdateMenuInfo | null> {
+  const endpoint = process.env.GRID_DESKTOP_UPDATE_URL?.trim() || LATEST_DESKTOP_RELEASE_API_URL;
+  try {
+    const res = await net.fetch(endpoint, {
+      signal: AbortSignal.timeout(5000),
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return null;
+    const payload: unknown = await res.json();
+    const parsed = parseLatestGithubRelease(
+      payload,
+      app.getVersion(),
+      process.platform,
+      process.arch,
+    );
+    if (!parsed || !parsed.updateAvailable) return null;
+    return {
+      latestVersion: parsed.latestVersion,
+      updating: false,
+      mode: "standalone",
+      downloadUrl: parsed.downloadUrl,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
- * The menu item's click: spawn `rk desktop update` fully DETACHED — the CLI
- * stages the download, quits this app gracefully (the window `close` handler
- * captures lastPath for the relaunch restore), swaps the bundle atomically,
- * and relaunches it; detachment (+ unref, stdio ignored) is what lets the
- * child survive its parent being quit. The shell adds no updater logic and
- * never touches its own bundle. After a successful spawn the item just reads
- * "Updating…" (disabled) until the quit arrives — post-spawn outcomes are the
- * CLI's responsibility. Only a failure of the spawn itself (binary vanished)
- * surfaces, via the existing native-dialog error pattern.
+ * Throttled update check: uses `grid desktop status` when the CLI is
+ * installed, and queries GitHub Releases directly when running standalone
+ * without the CLI (clean Mac).
  */
+async function refreshUpdateMenu(force: boolean = false): Promise<UpdateMenuInfo | null> {
+  if (process.platform !== "darwin" && process.platform !== "linux" && process.platform !== "win32") {
+    return null;
+  }
+  if (updateMenuInfo?.updating) return updateMenuInfo;
+  if (!force && !isUpdateCheckDue(lastUpdateCheckAt, Date.now())) return updateMenuInfo;
+  lastUpdateCheckAt = Date.now();
+
+  if (process.platform !== "win32" && hasLocalCli() && !process.env.GRID_DESKTOP_UPDATE_URL?.trim()) {
+    const run = await runRk(["desktop", "status"], GRID_STATUS_TIMEOUT_MS);
+    if (updateMenuInfo?.updating) return updateMenuInfo;
+    if (run.ok) {
+      const latest = availableUpdateVersion(run.stdout);
+      const next = latest === null ? null : { latestVersion: latest, updating: false, mode: "cli" as const };
+      setUpdateMenuInfo(next);
+      return next;
+    }
+    if (!run.notInstalled) {
+      setUpdateMenuInfo(null);
+      return null;
+    }
+  }
+
+  const standalone = await checkStandaloneReleaseUpdate();
+  if (updateMenuInfo?.updating) return updateMenuInfo;
+  setUpdateMenuInfo(standalone);
+  return standalone;
+}
+
 function restartToUpdate(): void {
   const current = updateMenuInfo;
   if (current === null || current.updating) return;
+  if (current.mode === "standalone") {
+    const target = isValidGithubReleaseDownloadUrl(current.downloadUrl)
+      ? current.downloadUrl
+      : LATEST_DESKTOP_RELEASE_PAGE_URL;
+    void shell.openExternal(target);
+    return;
+  }
   const child = spawn(rkBinary(), ["desktop", "update"], {
     detached: true,
     stdio: "ignore",
-    // Same GUI-PATH posture as runRk: a Finder-launched app's PATH misses the
-    // dirs the spawned rk may need.
     env: rkEnv(),
   });
   child.on("error", (err) => {
-    // Spawn failure (ENOENT and friends) — re-enable the item for a retry.
-    setUpdateMenuInfo({ latestVersion: current.latestVersion, updating: false });
+    setUpdateMenuInfo({ latestVersion: current.latestVersion, updating: false, mode: "cli" });
     dialog.showErrorBox("Restart to Update", err.message);
   });
   child.unref();
-  setUpdateMenuInfo({ latestVersion: current.latestVersion, updating: true });
+  setUpdateMenuInfo({ latestVersion: current.latestVersion, updating: true, mode: "cli" });
 }
 
 // ─── IPC (sender-frame gated) ───────────────────────────────────────────────
@@ -3353,15 +3640,17 @@ function duplicateIdentityError(existing: HostEntry): string {
   return `Already registered as "${existing.name}" (${existing.url})`;
 }
 
-function buildHostInfosForSender(senderId: number): HostInfo[] {
+function buildHostInfosForSender(senderId: number): Array<HostInfo & { tunnelStatus?: SshTunnelStatus }> {
   const asker = findViewByWebContentsId(views, senderId);
   return hostInfos(loadHosts(userDataDir())).map((info) => {
     const max = views.entries
       .filter((e) => e.hostId === info.id)
       .reduce((best, e) => Math.max(best, e.badgeCount), 0);
     const report = hostNameplate(views, info.id);
+    const tunnelStatus = info.sshTunnel ? sshTunnelManager.getStatus(info.id) : undefined;
     return {
       ...info,
+      ...(tunnelStatus ? { tunnelStatus } : {}),
       ...(max > 0 ? { waiting: max } : {}),
       ...(report ?? {}),
       ...(asker ? { current: asker.hostId === info.id } : {}),
@@ -3568,13 +3857,41 @@ function registerIpcHandlers(): void {
       };
     }
     const host = hostForView(entry.hostId);
+    const tunnelStatus = host?.sshTunnel ? sshTunnelManager.getStatus(entry.hostId) : undefined;
+    const effectiveOrigin = host?.sshTunnel
+      ? (tunnelStatus?.localOrigin ?? null)
+      : (host?.url ?? null);
     return {
       mode,
       hostId: entry.hostId,
       name: host?.name ?? null,
-      origin: host?.url ?? null,
+      origin: effectiveOrigin,
       ...(host?.canonicalUrl ? { canonicalUrl: host.canonicalUrl } : {}),
+      ...(host?.sshTunnel ? { sshTunnel: host.sshTunnel, tunnelStatus } : {}),
     };
+  });
+
+  ipcMain.handle("host:set-auth-token", (event, payload: unknown): IpcResult => {
+    const resolved = resolveSenderHostView(event, payloadFieldHostId(payload));
+    if (!resolved.ok) return { ok: false, error: resolved.error };
+    if (typeof payload !== "object" || payload === null || !("token" in payload)) {
+      return { ok: false, error: "Invalid request" };
+    }
+    const rawToken = (payload as { token: unknown }).token;
+    if (rawToken === null || rawToken === "") {
+      hostAuthTokens.delete(resolved.entry.hostId);
+      return { ok: true };
+    }
+    if (typeof rawToken !== "string" || rawToken.length > 4096 || /[\r\n\0]/.test(rawToken)) {
+      return { ok: false, error: "Invalid token" };
+    }
+    const trimmed = rawToken.trim();
+    if (trimmed === "") {
+      hostAuthTokens.delete(resolved.entry.hostId);
+    } else {
+      hostAuthTokens.set(resolved.entry.hostId, trimmed);
+    }
+    return { ok: true };
   });
 
   ipcMain.handle(
@@ -4362,7 +4679,34 @@ function registerIpcHandlers(): void {
     );
     let nameRefreshed = false;
     const results = await mapWithConcurrency(targets, HOSTS_CHECK_CONCURRENCY, async (host) => {
-      const ping = await pingServer(host.url, HEALTH_TIMEOUT_MS);
+      let checkUrl = host.url;
+      if (host.sshTunnel) {
+        const live = sshTunnelManager.getStatus(host.id);
+        if (live.state === "connected" && live.localOrigin) {
+          checkUrl = live.localOrigin;
+        } else {
+          const tested = await sshTunnelManager.testConnection(host.sshTunnel);
+          if (!tested.ok) {
+            return {
+              id: host.id,
+              name: host.name,
+              url: host.url,
+              reachable: false,
+              error: tested.error,
+            };
+          }
+          return {
+            id: host.id,
+            name: host.name,
+            url: host.url,
+            reachable: true,
+            latencyMs: tested.latencyMs,
+            ...(tested.version !== undefined ? { version: tested.version } : {}),
+            ...(tested.canonicalUrl !== undefined ? { canonicalUrl: tested.canonicalUrl } : {}),
+          };
+        }
+      }
+      const ping = await pingServer(checkUrl, HEALTH_TIMEOUT_MS);
       if (!ping.ok) {
         return {
           id: host.id,
@@ -4387,7 +4731,7 @@ function registerIpcHandlers(): void {
           nameRefreshed = true;
         }
       }
-      if (ping.canonicalUrl && canAutoSwitchHostUrl(host, ping.canonicalUrl)) {
+      if (!host.sshTunnel && ping.canonicalUrl && canAutoSwitchHostUrl(host, ping.canonicalUrl)) {
         const switched = await tryAutoSwitchHostUrl(host.id, ping.canonicalUrl);
         if (switched.switched) {
           return {
@@ -4424,6 +4768,161 @@ function registerIpcHandlers(): void {
       rebuildMenu();
     }
     return { ok: true, results };
+  });
+
+  ipcMain.handle("hosts:test-ssh", async (event, rawTunnel: unknown) => {
+    if (!isHostsSender(event) && !isWelcomeSender(event)) {
+      return { ok: false, error: "Not allowed" };
+    }
+    const validated = validateSshTunnelConfig(rawTunnel);
+    if (!validated.ok) return validated;
+    return sshTunnelManager.testConnection(validated.config);
+  });
+
+  ipcMain.handle("hosts:add-ssh", async (event, payload: unknown) => {
+    if (!isHostsSender(event) && !isWelcomeSender(event)) {
+      return { ok: false, error: "Not allowed" };
+    }
+    if (typeof payload !== "object" || payload === null) {
+      return { ok: false, error: "Invalid request" };
+    }
+    const obj = payload as Record<string, unknown>;
+    const validated = validateSshTunnelConfig(obj.sshTunnel);
+    if (!validated.ok) return validated;
+    const rawName = typeof obj.name === "string" ? obj.name.trim() : "";
+    const switchTo = obj.switchToHost === true;
+
+    const testRes = await sshTunnelManager.testConnection(validated.config);
+    if (!testRes.ok && rawName === "") {
+      return {
+        ok: false,
+        error: `${testRes.error ?? "SSH tunnel test failed"} — provide a Name to save while offline`,
+        errorCode: testRes.errorCode,
+      };
+    }
+
+    const derivedName = testRes.ok
+      ? testRes.instanceName || shortHostLabel(validated.config.target.split("@").pop() ?? validated.config.target)
+      : "";
+    const displayName = rawName || derivedName || validated.config.target;
+    const nameOverride = rawName !== "" && rawName !== derivedName;
+
+    const added = addSshHost(userDataDir(), displayName, validated.config, {
+      canonicalUrl: testRes.canonicalUrl,
+      accentColor: testRes.instanceColor,
+      ...(nameOverride ? { nameOverride: true } : {}),
+      setActive: switchTo,
+    });
+    if (!added.ok) return added;
+    rebuildMenu();
+
+    let tunnelStatus = sshTunnelManager.getStatus(added.host.id);
+    if (testRes.ok || switchTo) {
+      tunnelStatus = await sshTunnelManager.connect(added.host.id, validated.config);
+    }
+    if (switchTo) {
+      const win = senderWindow(event);
+      if (win) switchToHost(win, added.host.id);
+    }
+    const info = hostInfos(added.list).find((h) => h.id === added.host.id) ?? {
+      id: added.host.id,
+      name: added.host.name,
+      url: added.host.url,
+      active: added.list.activeId === added.host.id,
+      sshTunnel: added.host.sshTunnel,
+    };
+    return {
+      ok: true,
+      host: { ...info, tunnelStatus },
+      ...(testRes.ok ? {} : { warning: `Added offline — ${testRes.error}` }),
+    };
+  });
+
+  ipcMain.handle("hosts:update-ssh", async (event, payload: unknown) => {
+    if (!isHostsMutationSender(event)) return { ok: false, error: "Not allowed" };
+    if (typeof payload !== "object" || payload === null) {
+      return { ok: false, error: "Invalid request" };
+    }
+    const obj = payload as Record<string, unknown>;
+    if (typeof obj.id !== "string") return { ok: false, error: "Invalid request" };
+    const updated = setHostSshTunnel(userDataDir(), obj.id, obj.sshTunnel);
+    if (!updated.ok) return updated;
+
+    hostProxyStates.delete(obj.id);
+    closeHostProxyListener(obj.id);
+    rebuildMenu();
+    const status = await sshTunnelManager.reconnect(obj.id, updated.host.sshTunnel!);
+    notifyBoundHostBindingChanged(obj.id);
+    return { ok: true, status };
+  });
+
+  ipcMain.handle("hosts:reconnect-tunnel", async (event, id: unknown) => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    if (typeof id !== "string") return { ok: false, error: "Invalid request" };
+    const entry = loadHosts(userDataDir()).hosts.find((h) => h.id === id);
+    if (!entry || !entry.sshTunnel) {
+      return { ok: false, error: "Host does not use an SSH tunnel" };
+    }
+    hostProxyStates.delete(id);
+    closeHostProxyListener(id);
+    const status = await sshTunnelManager.reconnect(id, entry.sshTunnel);
+    notifyBoundHostBindingChanged(id);
+    if (status.state !== "connected") {
+      return {
+        ok: false,
+        error: status.lastError ?? "Failed to reconnect SSH tunnel",
+        errorCode: status.errorCode,
+        status,
+      };
+    }
+    return { ok: true, status };
+  });
+
+  ipcMain.handle("hosts:tunnel-status", (event, id?: unknown) => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    if (typeof id === "string") {
+      return { ok: true, status: sshTunnelManager.getStatus(id) };
+    }
+    return { ok: true, statuses: sshTunnelManager.listStatuses() };
+  });
+
+  ipcMain.handle("local-daemon:status", async (event): Promise<DaemonStatusResult> => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    return probeDaemonStatus();
+  });
+
+  ipcMain.handle("local-daemon:start", async (event): Promise<DaemonActionResult> => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    const win = senderWindow(event);
+    if (!win) return { ok: false, error: "No window" };
+    return startAndConnectLocal(win);
+  });
+
+  ipcMain.handle("local-daemon:restart", async (event): Promise<DaemonActionResult> => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    const win = senderWindow(event);
+    if (!win) return { ok: false, error: "No window" };
+    return restartAndConnectLocal(win, false);
+  });
+
+  ipcMain.handle("local-daemon:stop", async (event): Promise<DaemonActionResult> => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    const win = senderWindow(event);
+    if (!win) return { ok: false, error: "No window" };
+    return confirmAndStopDaemon(win);
+  });
+
+  ipcMain.handle("updates:check", async (event) => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    const info = await refreshUpdateMenu(true);
+    return { ok: true, update: info };
+  });
+
+  ipcMain.handle("updates:trigger", (event): IpcResult => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    if (updateMenuInfo === null) return { ok: false, error: "No update available" };
+    restartToUpdate();
+    return { ok: true };
   });
 
   // accent:* — the SPA's raw instance-accent report, gated exactly like
@@ -4550,14 +5049,22 @@ function registerIpcHandlers(): void {
     }
     // setProxy is async — settle the host session's proxy config BEFORE the
     // guest's first loadURL, so no guest ever loads unproxied.
-    await ensureHostProxy(viewHost);
+    let resolvedViewHost = viewHost;
+    if (viewHost.sshTunnel) {
+      const tunnelStatus = await ensureHostTunnelConnected(viewHost.id, viewHost.sshTunnel);
+      if (tunnelStatus.state !== "connected" || !tunnelStatus.localOrigin) {
+        return { ok: false, error: tunnelStatus.lastError ?? "SSH tunnel not connected" };
+      }
+      resolvedViewHost = { ...viewHost, url: tunnelStatus.localOrigin };
+    }
+    await ensureHostProxy(resolvedViewHost);
     // The await opened a race window: the window may be gone now, and a
     // concurrent create for this tab may have landed while we probed — the
     // replace check above predates the await, so repeat it.
     if (win.isDestroyed()) return { ok: false, error: "No host view" };
     const raced = findWebViewBySender(webViews, event.sender.id, parsed.tabKey);
     if (raced) destroyWebView(raced);
-    createWebView(win, host, viewHost, parsed.tabKey, parsed.url, parsed.identity);
+    createWebView(win, host, resolvedViewHost, parsed.tabKey, parsed.url, parsed.identity);
     return { ok: true };
   });
 
@@ -4572,7 +5079,15 @@ function registerIpcHandlers(): void {
     if (!host) return { ok: false, error: "No host view" };
     const viewHost = hostForView(host.hostId);
     if (!viewHost) return { ok: false, error: "No host view" };
-    const mode = await ensureHostProxy(viewHost);
+    let resolvedViewHost = viewHost;
+    if (viewHost.sshTunnel) {
+      const tunnelStatus = await ensureHostTunnelConnected(viewHost.id, viewHost.sshTunnel);
+      if (tunnelStatus.state !== "connected" || !tunnelStatus.localOrigin) {
+        return { ok: true, mode: "legacy" };
+      }
+      resolvedViewHost = { ...viewHost, url: tunnelStatus.localOrigin };
+    }
+    const mode = await ensureHostProxy(resolvedViewHost);
     return { ok: true, mode };
   });
 
@@ -5101,6 +5616,27 @@ void app.whenReady().then(() => {
       }
     });
 
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      if (
+        details.resourceType === "mainFrame" &&
+        typeof details.webContentsId === "number" &&
+        isBundledUiOrigin(details.url)
+      ) {
+        const entry = findViewByWebContentsId(views, details.webContentsId);
+        const allowHostFrames = entry !== null && entry.hostId !== OFFLINE_HOST_ID;
+        const headers: Record<string, string[]> = {};
+        for (const [k, v] of Object.entries(details.responseHeaders ?? {})) {
+          if (k.toLowerCase() !== "content-security-policy") {
+            headers[k] = v;
+          }
+        }
+        headers["Content-Security-Policy"] = [bundledUiCspHeader({ allowHostFrames })];
+        callback({ responseHeaders: headers });
+        return;
+      }
+      callback({ responseHeaders: details.responseHeaders });
+    });
+
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       if (typeof details.webContentsId !== "number") {
         callback({});
@@ -5112,9 +5648,10 @@ void app.whenReady().then(() => {
         return;
       }
       const host = entry.hostId === OFFLINE_HOST_ID ? null : cachedHostForView(entry.hostId);
+      const boundOrigin = effectiveOutboundOriginForViewHost(host);
       const allowed = isAllowedBundledOutboundUrl(
         details.url,
-        host?.url ?? null,
+        boundOrigin,
         host?.canonicalUrl ?? null,
       );
       callback({ cancel: !allowed });
@@ -5125,23 +5662,50 @@ void app.whenReady().then(() => {
         const entry = findViewByWebContentsId(views, details.webContentsId);
         if (entry && entry.hostId !== OFFLINE_HOST_ID) {
           const host = cachedHostForView(entry.hostId);
-          if (
-            host &&
-            shouldStripBundledWsHeaders(details.url, host.url, host.canonicalUrl ?? null)
-          ) {
-            const cleaned: Record<string, string> = {};
+          const boundOrigin = effectiveOutboundOriginForViewHost(host);
+          const stripWs =
+            host !== null &&
+            shouldStripBundledWsHeaders(details.url, boundOrigin, host.canonicalUrl ?? null);
+          const token = hostAuthTokens.get(entry.hostId);
+          const attachAuth =
+            token !== undefined &&
+            token !== "" &&
+            host !== null &&
+            isBoundHostAuthTarget(details.url, boundOrigin, host.canonicalUrl ?? null);
+          if (stripWs || attachAuth) {
+            const updated: Record<string, string> = {};
             for (const [k, v] of Object.entries(details.requestHeaders)) {
               const lower = k.toLowerCase();
-              if (lower === "origin" || lower === "sec-fetch-site") continue;
-              cleaned[k] = v;
+              if (stripWs && (lower === "origin" || lower === "sec-fetch-site")) continue;
+              if (attachAuth && lower === "authorization") continue;
+              updated[k] = v;
             }
-            callback({ requestHeaders: cleaned });
+            if (attachAuth) {
+              updated.Authorization = `Bearer ${token}`;
+            }
+            callback({ requestHeaders: updated });
             return;
           }
         }
       }
       callback({ requestHeaders: details.requestHeaders });
     });
+  }
+
+  if (!process.env.GRID_DESKTOP_SKIP_PROTOCOL_REGISTER) {
+    try {
+      if (process.defaultApp && process.argv.length >= 2) {
+        app.setAsDefaultProtocolClient(
+          "grid",
+          process.execPath,
+          [resolve(process.argv[1])],
+        );
+      } else {
+        app.setAsDefaultProtocolClient("grid");
+      }
+    } catch {
+      // Headless/sandboxed environments without desktop integration ignore safely.
+    }
   }
 
   appZoomLevel = loadPrefs(userDataDir()).view.zoomLevel;
@@ -5153,6 +5717,12 @@ void app.whenReady().then(() => {
   registerIpcHandlers();
   rebuildMenu();
   restoreOrOpenInitial();
+
+  const initialDeepLink = pendingDeepLinkUrl ?? extractDeepLinkFromArgv(process.argv);
+  pendingDeepLinkUrl = null;
+  if (initialDeepLink) {
+    handleDeepLinkUrl(initialDeepLink);
+  }
 
   // Suspend renderer terminal streams across OS sleep and screen lock so
   // closed-lid macOS Dark Wake / Power Nap never re-opens attach clients.
@@ -5173,10 +5743,10 @@ void app.whenReady().then(() => {
   // and keep it fresh on focus; the welcome page's polls also feed the cache.
   // The desktop-update check rides the same natural events, behind its own
   // 1h throttle (refreshUpdateMenu gates internally).
-  void refreshDaemonMenu();
+  if (hasLocalCli()) void refreshDaemonMenu();
   void refreshUpdateMenu();
   app.on("browser-window-focus", () => {
-    void refreshDaemonMenu();
+    if (hasLocalCli()) void refreshDaemonMenu();
     void refreshUpdateMenu();
   });
 
@@ -5185,12 +5755,22 @@ void app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+let tunnelsStoppedForQuit = false;
+
+app.on("before-quit", (event) => {
   // The next per-window 'close' handlers keep their records (the whole set
   // restores next launch) instead of dropping them one by one.
   quitting = true;
   for (const hostId of [...pendingTailscaleRenames.keys()]) cancelTailscaleRenameWatcher(hostId);
   for (const hostId of [...hostProxyListeners.keys()]) closeHostProxyListener(hostId);
+  hostAuthTokens.clear();
+  if (!tunnelsStoppedForQuit && sshTunnelManager.listStatuses().length > 0) {
+    event.preventDefault();
+    tunnelsStoppedForQuit = true;
+    void sshTunnelManager.stopAll().finally(() => {
+      app.quit();
+    });
+  }
 });
 
 app.on("window-all-closed", () => {

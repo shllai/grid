@@ -1,6 +1,10 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent, act } from "@testing-library/react";
 import { CodeSurface, codeServerSrc, codeServerWorkspaceSrc } from "./code-surface";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 import { CODE_BOOT_RESCUE_RECHECK_MS, CODE_BOOT_RESCUE_WAIT_MS } from "@/lib/code-boot-rescue";
 import type { CodeBridgeResult } from "@/api/client";
 
@@ -653,6 +657,34 @@ describe("CodeSurface", () => {
       await expireWait(CODE_BOOT_RESCUE_WAIT_MS + CODE_BOOT_RESCUE_RECHECK_MS);
       expect(fetcher).not.toHaveBeenCalled();
       expect(reload).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("bundled mode host-origin routing", () => {
+    afterEach(() => {
+      resetActiveHostConnectionForTest();
+    });
+
+    it("resolves /code/?workspace= and /code/?folder= against the active bundled host origin", () => {
+      setActiveHostConnection({
+        hostId: "hA",
+        name: "host-a",
+        origin: "https://host-a.ts.net",
+        wsOrigin: "wss://host-a.ts.net",
+        mode: "bundled",
+        negotiatedApiVersion: 1,
+        health: { status: "ok" },
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+      const wsSrc = codeServerWorkspaceSrc("/state/ws.code-workspace");
+      const { getByTitle } = render(
+        <CodeSurface gitRoot="/repo" workspaceSrc={wsSrc} reachable={true} />,
+      );
+      expect(getByTitle("Code editor").getAttribute("src")).toBe(
+        `https://host-a.ts.net${wsSrc}`,
+      );
     });
   });
 });

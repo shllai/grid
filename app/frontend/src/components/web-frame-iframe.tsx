@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { checkFrame } from "@/api/client";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
-import { getActiveHostConnection } from "@/lib/host-connection";
+import { getActiveHostConnection, resolveHostHttpUrl } from "@/lib/host-connection";
 import { classifyAddress, proxyPortOf, rewriteSelfOriginUrl, toProxySrc, webTileSelfOrigins } from "@/lib/web-url";
 import {
   applyHighlights,
@@ -374,7 +374,7 @@ export function WebFrameIframe({
       const port = proxyPortOf(effectiveUrl);
       // A same-origin fetch failure is the app server itself being down —
       // not a dead upstream — so it leaves the iframe alone.
-      fetch(toProxySrc(effectiveUrl))
+      fetch(resolveHostHttpUrl(toProxySrc(effectiveUrl)))
         .then((res) => {
           if (cancelled) return;
           if (res.status === 502 && port !== null) {
@@ -461,7 +461,7 @@ export function WebFrameIframe({
   return (
     <iframe
       ref={iframeRef}
-      src={toProxySrc(effectiveUrl)}
+      src={resolveHostHttpUrl(toProxySrc(effectiveUrl))}
       hidden={!active}
       className={`border-0 ${active && tileError ? "hidden" : ""}`}
       style={

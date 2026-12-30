@@ -79,7 +79,7 @@ export const DEFAULT_STRIP_EFFECT: StripEffect = "glow";
 export const DEFAULT_STRIP_MOTION: StripMotion = "slide";
 export const DEFAULT_STRIP_GLINT = true;
 export const DEFAULT_ZOOM_LEVEL = 0;
-export const DEFAULT_BUNDLED_UI = false;
+export const DEFAULT_BUNDLED_UI = true;
 export const ZOOM_LEVEL_STEP = 0.5;
 // The menu's half-level steps nearest Chromium's 0.25× and 5× limits.
 export const ZOOM_LEVEL_MIN = -7.5;

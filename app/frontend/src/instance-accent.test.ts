@@ -9,6 +9,10 @@ import {
 } from "./instance-accent";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, blendHex, deriveUIColors } from "./themes";
 import { resolveHostColor } from "@/lib/host-colors";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 
 beforeEach(() => {
   localStorage.clear();
@@ -18,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   // Reset the module's writer state so tests don't leak accents into each other.
   setAccentThemeColor(null);
+  resetActiveHostConnectionForTest();
   localStorage.clear();
   document.head.innerHTML = "";
 });
@@ -48,6 +53,52 @@ describe("instance color echo", () => {
 
   it("returns null when nothing is stored", () => {
     expect(readInstanceColorEcho()).toBeNull();
+  });
+
+  it("namespaces echo storage per host in bundled mode without cross-host leakage", () => {
+    setActiveHostConnection({
+      hostId: "hA",
+      name: "host-a",
+      origin: "http://127.0.0.1:21001",
+      wsOrigin: "ws://127.0.0.1:21001",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    writeInstanceColorEcho({ value: "1+3", hex: "#aa5522" });
+
+    setActiveHostConnection({
+      hostId: "hB",
+      name: "host-b",
+      origin: "http://127.0.0.1:21002",
+      wsOrigin: "ws://127.0.0.1:21002",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    expect(readInstanceColorEcho()).toBeNull();
+    writeInstanceColorEcho({ value: "4", hex: "#3355aa" });
+    expect(readInstanceColorEcho()).toEqual({ value: "4", hex: "#3355aa" });
+
+    setActiveHostConnection({
+      hostId: "hA",
+      name: "host-a",
+      origin: "http://127.0.0.1:21001",
+      wsOrigin: "ws://127.0.0.1:21001",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    expect(readInstanceColorEcho()).toEqual({ value: "1+3", hex: "#aa5522" });
   });
 });
 

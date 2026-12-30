@@ -1,6 +1,7 @@
 import { blendHex, deriveUIColors } from "@/themes";
 import type { Theme } from "@/themes";
 import { resolveHostColor } from "@/lib/host-colors";
+import { hostStorageKey } from "@/lib/host-connection";
 
 /**
  * Instance accent ("host color") primitives — pure helpers shared by the
@@ -42,7 +43,7 @@ function isEcho(v: unknown): v is InstanceColorEcho {
  *  shape (all → null). Paint cache only — never authoritative. */
 export function readInstanceColorEcho(): InstanceColorEcho | null {
   try {
-    const raw = localStorage.getItem(INSTANCE_COLOR_STORAGE_KEY);
+    const raw = localStorage.getItem(hostStorageKey(INSTANCE_COLOR_STORAGE_KEY));
     if (raw == null) return null;
     const parsed: unknown = JSON.parse(raw);
     return isEcho(parsed) ? parsed : null;
@@ -53,11 +54,12 @@ export function readInstanceColorEcho(): InstanceColorEcho | null {
 
 /** Write (or clear, with null) the accent echo. */
 export function writeInstanceColorEcho(echo: InstanceColorEcho | null): void {
+  const key = hostStorageKey(INSTANCE_COLOR_STORAGE_KEY);
   try {
     if (echo == null) {
-      localStorage.removeItem(INSTANCE_COLOR_STORAGE_KEY);
+      localStorage.removeItem(key);
     } else {
-      localStorage.setItem(INSTANCE_COLOR_STORAGE_KEY, JSON.stringify(echo));
+      localStorage.setItem(key, JSON.stringify(echo));
     }
   } catch {
     // localStorage unavailable

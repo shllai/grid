@@ -14,7 +14,11 @@
  */
 
 import { getHealth, type HealthResponse } from "@/api/client";
-import { getActiveHostConnection } from "@/lib/host-connection";
+import {
+  getActiveHostConnection,
+  type ShellHostSshTunnel,
+  type ShellHostTunnelStatus,
+} from "@/lib/host-connection";
 import { parseSettingsTab, type SettingsTab } from "@/lib/settings-address";
 import type { AppZoomStep } from "./app-zoom";
 import { parseStripPrefs, type StripEffect, type StripPrefs, type StoredStripMotion } from "./shell-strip";
@@ -51,6 +55,10 @@ export interface ShellServer {
   current?: boolean;
   /** Canonical externally-reachable origin reported by the host, when known. */
   canonicalUrl?: string;
+  /** Present when this host connects via a desktop-owned OpenSSH tunnel. */
+  sshTunnel?: ShellHostSshTunnel;
+  /** Live SSH tunnel status reported by main process. */
+  tunnelStatus?: ShellHostTunnelStatus;
 }
 
 /** The bridge's `servers` group — thin IPC invokers resolving unknown shapes. */
@@ -131,7 +139,9 @@ function isShellServer(value: unknown): value is ShellServer {
     (!("os" in value) || typeof value.os === "string") &&
     (!("agents" in value) || typeof value.agents === "number") &&
     (!("current" in value) || typeof value.current === "boolean") &&
-    (!("canonicalUrl" in value) || typeof value.canonicalUrl === "string")
+    (!("canonicalUrl" in value) || typeof value.canonicalUrl === "string") &&
+    (!("sshTunnel" in value) || (typeof value.sshTunnel === "object" && value.sshTunnel !== null)) &&
+    (!("tunnelStatus" in value) || (typeof value.tunnelStatus === "object" && value.tunnelStatus !== null))
   );
 }
 
@@ -1835,5 +1845,225 @@ export function onShellPowerChanged(handler: (state: ShellPowerState) => void): 
     return typeof disposer === "function" ? disposer : () => {};
   } catch {
     return () => {};
+  }
+}
+
+// ── SSH Tunnel & Local Daemon controls (SHL-175) ────────────────────────────
+
+export interface ShellSshTunnelInput {
+  target: string;
+  remotePort?: number;
+  sshPort?: number;
+  identityFile?: string;
+}
+
+export interface ShellSshTestResult {
+  ok: boolean;
+  error?: string;
+  errorCode?: string;
+  instanceName?: string;
+  instanceColor?: string;
+  canonicalUrl?: string;
+  version?: string;
+  os?: string;
+  latencyMs?: number;
+}
+
+export type ShellLocalDaemonStatus =
+  | { installed: false; mode?: "none"; classification?: string; summary?: string; recoveryHint?: string }
+  | {
+      installed: true;
+      state: "stopped" | "wedged";
+      version: string | null;
+      origin: string;
+      mode?: "supervised" | "legacy";
+      classification?: string;
+      summary?: string;
+      recoveryHint?: string;
+      enginesRunning?: number;
+    }
+  | {
+      installed: true;
+      state: "running";
+      version: string | null;
+      origin: string;
+      hostname: string;
+      sessions: number | null;
+      mode?: "supervised" | "legacy";
+      classification?: string;
+      summary?: string;
+      recoveryHint?: string;
+      enginesRunning?: number;
+    };
+
+export function canSshTunnelShellHosts(): boolean {
+  const hosts = bridgeGroup("hosts");
+  return (
+    typeof hosts?.addSsh === "function" &&
+    typeof hosts?.updateSsh === "function" &&
+    typeof hosts?.reconnectTunnel === "function" &&
+    typeof hosts?.testSsh === "function"
+  );
+}
+
+export async function testShellSshTunnel(
+  sshTunnel: ShellSshTunnelInput,
+): Promise<ShellSshTestResult> {
+  const fn = bridgeGroup("hosts")?.testSsh;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "This desktop app does not support SSH tunnels" };
+  }
+  try {
+    const raw: unknown = await fn(sshTunnel);
+    if (typeof raw === "object" && raw !== null && "ok" in raw && typeof raw.ok === "boolean") {
+      return raw as ShellSshTestResult;
+    }
+  } catch {
+    return { ok: false, error: "The desktop app did not answer" };
+  }
+  return { ok: false, error: "Unexpected SSH test response" };
+}
+
+export async function addShellSshHost(payload: {
+  name?: string;
+  sshTunnel: ShellSshTunnelInput;
+  switchToHost?: boolean;
+}): Promise<AddShellHostEntryResult> {
+  const fn = bridgeGroup("hosts")?.addSsh;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "This desktop app does not support SSH tunnels" };
+  }
+  let result: unknown;
+  try {
+    result = await fn(payload);
+  } catch {
+    return { ok: false, error: "The desktop app did not answer" };
+  }
+  if (typeof result === "object" && result !== null && "ok" in result) {
+    if (result.ok === true) {
+      const host = "host" in result && isShellServer(result.host) ? result.host : null;
+      const warning =
+        "warning" in result && typeof result.warning === "string" && result.warning !== ""
+          ? result.warning
+          : undefined;
+      return warning !== undefined ? { ok: true, host, warning } : { ok: true, host };
+    }
+    if ("error" in result && typeof result.error === "string" && result.error !== "") {
+      return { ok: false, error: result.error };
+    }
+  }
+  return { ok: false, error: "The desktop app could not add the SSH host" };
+}
+
+export async function updateShellSshHost(
+  id: string,
+  sshTunnel: ShellSshTunnelInput,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const fn = bridgeGroup("hosts")?.updateSsh;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "This desktop app does not support SSH tunnels" };
+  }
+  try {
+    const raw: unknown = await fn({ id, sshTunnel });
+    if (typeof raw === "object" && raw !== null && "ok" in raw) {
+      if (raw.ok === true) return { ok: true };
+      if ("error" in raw && typeof raw.error === "string") return { ok: false, error: raw.error };
+    }
+  } catch {
+    return { ok: false, error: "The desktop app did not answer" };
+  }
+  return { ok: false, error: "Could not update SSH tunnel" };
+}
+
+export async function reconnectShellSshTunnel(
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string; errorCode?: string }> {
+  const fn = bridgeGroup("hosts")?.reconnectTunnel;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "This desktop app does not support SSH tunnels" };
+  }
+  try {
+    const raw: unknown = await fn(id);
+    if (typeof raw === "object" && raw !== null && "ok" in raw) {
+      if (raw.ok === true) return { ok: true };
+      const error = "error" in raw && typeof raw.error === "string" ? raw.error : "Reconnect failed";
+      const errorCode = "errorCode" in raw && typeof raw.errorCode === "string" ? raw.errorCode : undefined;
+      return { ok: false, error, ...(errorCode ? { errorCode } : {}) };
+    }
+  } catch {
+    return { ok: false, error: "The desktop app did not answer" };
+  }
+  return { ok: false, error: "Reconnect failed" };
+}
+
+export function canControlShellLocalDaemon(): boolean {
+  const ld = bridgeGroup("localDaemon");
+  return (
+    typeof ld?.status === "function" &&
+    typeof ld?.start === "function" &&
+    typeof ld?.restart === "function" &&
+    typeof ld?.stop === "function"
+  );
+}
+
+export async function getShellLocalDaemonStatus(): Promise<ShellLocalDaemonStatus | null> {
+  const fn = bridgeGroup("localDaemon")?.status;
+  if (typeof fn !== "function") return null;
+  try {
+    const raw: unknown = await fn();
+    if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true || !("status" in raw)) {
+      return null;
+    }
+    const st = raw.status;
+    if (typeof st !== "object" || st === null || !("installed" in st) || typeof st.installed !== "boolean") {
+      return null;
+    }
+    return st as ShellLocalDaemonStatus;
+  } catch {
+    return null;
+  }
+}
+
+async function runShellLocalDaemonVerb(
+  verb: "start" | "restart" | "stop",
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const fn = bridgeGroup("localDaemon")?.[verb];
+  if (typeof fn !== "function") {
+    return { ok: false, error: "Local server controls unavailable" };
+  }
+  try {
+    const raw: unknown = await fn();
+    if (typeof raw === "object" && raw !== null && "ok" in raw) {
+      if (raw.ok === true) return { ok: true };
+      if ("error" in raw && typeof raw.error === "string") return { ok: false, error: raw.error };
+    }
+  } catch {
+    return { ok: false, error: "Local server control request failed" };
+  }
+  return { ok: false, error: `Failed to ${verb} local server` };
+}
+
+export function startShellLocalDaemon(): Promise<{ ok: true } | { ok: false; error: string }> {
+  return runShellLocalDaemonVerb("start");
+}
+
+export function restartShellLocalDaemon(): Promise<{ ok: true } | { ok: false; error: string }> {
+  return runShellLocalDaemonVerb("restart");
+}
+
+export function stopShellLocalDaemon(): Promise<{ ok: true } | { ok: false; error: string }> {
+  return runShellLocalDaemonVerb("stop");
+}
+
+export async function setShellHostAuthToken(
+  hostId: string,
+  token: string | null,
+): Promise<boolean> {
+  const fn = bridgeGroup("host")?.setAuthToken;
+  if (typeof fn !== "function") return false;
+  try {
+    return isOkResult(await fn(hostId, token));
+  } catch {
+    return false;
   }
 }
