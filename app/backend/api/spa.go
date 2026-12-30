@@ -84,9 +84,9 @@ func (s *Server) ServerMode() ServerMode {
 	return s.serverMode
 }
 
-// setSPAFS configures an optional embedded SPA filesystem (for example,
-// frontendembed.Frontend in transition mode). Passing nil leaves SPA serving in
-// filesystem mode (or disabled when ServerModeHeadless).
+// setSPAFS configures an optional embedded SPA filesystem (e.g., synthetic fs.FS
+// in tests). Passing nil leaves SPA serving in filesystem mode (or disabled
+// when ServerModeHeadless).
 func (s *Server) setSPAFS(fsys fs.FS) {
 	s.spaFS = fsys
 	s.spaEmbedded = hasEmbeddedAssetsFS(fsys)

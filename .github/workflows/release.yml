@@ -92,13 +92,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: app/frontend/package.json
-
-      - name: Install frontend dependencies
-        run: cd app/frontend && pnpm install --frozen-lockfile
-
-      - name: Build frontend
-        run: cd app/frontend && pnpm build
+          package_json_file: app/code-bridge/package.json
 
       - name: Build and package code bridge extension
         run: |
@@ -109,8 +103,7 @@ jobs:
 
       - name: Stage embedded assets
         run: |
-          mkdir -p embed-assets/codebridge embed-assets/frontendembed
-          cp -r app/frontend/dist embed-assets/frontendembed/frontend
+          mkdir -p embed-assets/codebridge
           cp "app/code-bridge/grid-code-bridge-${{ steps.version.outputs.version }}.vsix" \
             embed-assets/codebridge/grid-code-bridge.vsix
           echo "${{ steps.version.outputs.version }}" > embed-assets/codebridge/VERSION

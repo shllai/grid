@@ -106,6 +106,9 @@ func TestMain(m *testing.M) {
 	superviseStatusFn = func(context.Context) (autostart.SuperviseStatus, error) {
 		return autostart.SuperviseStatus{}, nil
 	}
+	superviseBackendFn = func() (autostart.SupervisorBackend, error) {
+		return nil, errors.New("stubbed supervisor in TestMain")
+	}
 	gigHooksFn = func(context.Context) ([]riff.GigHook, error) { return nil, riff.ErrGigMissing }
 	gigVersionFn = func(context.Context) (string, error) { return "v0.7.0", nil }
 	// The doctor agent-hooks row reads gig's status; the package default answers

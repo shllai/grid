@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"grid/api"
+	"grid/internal/gridstore"
 	"grid/internal/serverboot"
 	"grid/internal/settings"
 	"grid/internal/tmux"
@@ -22,14 +26,17 @@ func TestGriddZeroFrontendEmbedDependency(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "go", "list", "-deps", ".")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -deps .: %v\n%s", err, out)
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimSpace(line) == "grid/build/frontendembed" {
-			t.Fatalf("cmd/gridd must not depend on grid/build/frontendembed (deps included %q)", line)
+	for _, pkg := range []string{".", "../grid"} {
+		cmd := exec.CommandContext(ctx, "go", "list", "-deps", pkg)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -deps %s: %v\n%s", pkg, err, out)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "grid/build/frontendembed" || strings.HasSuffix(trimmed, "/frontendembed") {
+				t.Fatalf("%s must not depend on any embedded SPA package (deps included %q)", pkg, line)
+			}
 		}
 	}
 }
@@ -328,5 +335,230 @@ func TestGriddStartupStateContinuityAndIncompatibleWriteRefusal(t *testing.T) {
 	cancel2()
 	if err := <-err2; err != nil {
 		t.Fatalf("transition server shutdown error: %v", err)
+	}
+}
+
+func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH — skipping live gmuxd smoke test")
+	}
+
+	// Use short temp dir under /tmp so gmuxd Unix socket paths stay well below
+	// the 104-108 byte sun_path limit on macOS/Linux.
+	tmp, err := os.MkdirTemp("", "gridd-rc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+
+	stateHome := filepath.Join(tmp, "st")
+	cfgDir := filepath.Join(tmp, "cfg")
+	tmuxDir := filepath.Join(tmp, "tx")
+	workDir := filepath.Join(tmp, "ws")
+	for _, d := range []string{stateHome, cfgDir, tmuxDir, workDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(tmp, ".zshrc"), []byte("PS1='$ '\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, ".bashrc"), []byte("PS1='$ '\n"), 0o644)
+
+	t.Setenv("GRID_HOST", "127.0.0.1")
+	t.Setenv("GRID_PORT", "")
+	if csLn, csErr := net.Listen("tcp", "127.0.0.1:0"); csErr == nil {
+		csPort := strings.TrimPrefix(csLn.Addr().String(), "127.0.0.1:")
+		_ = csLn.Close()
+		t.Setenv("GRID_CODE_SERVER_PORT", csPort)
+	}
+
+	// Build standalone `grid` CLI binary BEFORE overriding HOME so Go reuses
+	// the warm GOCACHE instead of rebuilding all dependencies from scratch.
+	gridBin := filepath.Join(tmp, "grid")
+	buildCtx, buildCancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer buildCancel()
+	if out, berr := exec.CommandContext(buildCtx, "go", "build", "-o", gridBin, "../grid").CombinedOutput(); berr != nil {
+		t.Fatalf("go build ../grid: %v\n%s", berr, out)
+	}
+
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv(settings.ConfigDirEnv, cfgDir)
+	t.Setenv("TMUX_TMPDIR", tmuxDir)
+
+	startGridd := func(bind string) (string, context.CancelFunc, <-chan int) {
+		ctx, cancel := context.WithCancel(t.Context())
+		ready := make(chan string, 1)
+		done := make(chan int, 1)
+		go func() {
+			var out, errBuf bytes.Buffer
+			done <- runArgs(ctx, nil, &out, &errBuf, bind, serverboot.Hooks{
+				TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+				OnServerReady: func(_ context.Context, addr string, _ *api.Server) {
+					ready <- addr
+				},
+			})
+		}()
+		select {
+		case addr := <-ready:
+			return addr, cancel, done
+		case code := <-done:
+			cancel()
+			t.Fatalf("gridd exited early with %d", code)
+			return "", cancel, done
+		case <-time.After(15 * time.Second):
+			cancel()
+			t.Fatal("timed out waiting for gridd startup")
+			return "", cancel, done
+		}
+	}
+
+	addr1, cancel1, done1 := startGridd("127.0.0.1:0")
+	t.Cleanup(func() { cancel1() })
+	_, portStr, err := net.SplitHostPort(addr1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base1 := "http://" + addr1
+
+	runCLI := func(args ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, gridBin, args...)
+		cmd.Env = append(os.Environ(), "GRID_HOST=127.0.0.1", "GRID_PORT="+portStr)
+		out, cerr := cmd.CombinedOutput()
+		if cerr != nil {
+			t.Fatalf("grid %v failed: %v\n%s", args, cerr, out)
+		}
+		return string(out)
+	}
+
+	// 1. CLI creates a workspace + live gmuxd terminal tab via headless gridd.
+	wsOut := runCLI("grid", "workspace", "create", "rc-ws", "--name", "RC WS", "--cwd", workDir, "--json")
+	var wsEnv struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Workspace struct {
+				ID    string `json:"id"`
+				MuxID string `json:"mux_id"`
+				Rev   int64  `json:"rev"`
+			} `json:"workspace"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(wsOut), &wsEnv); err != nil || !wsEnv.OK || wsEnv.Result.Workspace.ID == "" {
+		t.Fatalf("cli workspace create = %s (%v)", wsOut, err)
+	}
+	wsID := wsEnv.Result.Workspace.ID
+	muxID := wsEnv.Result.Workspace.MuxID
+
+	tabOut := runCLI("grid", "tab", "create", wsID, "--title", "Shell", "--kind", "terminal", "--cwd", workDir, "--json")
+	var tabEnv struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Tab struct {
+				ID string `json:"id"`
+			} `json:"tab"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(tabOut), &tabEnv); err != nil || !tabEnv.OK || tabEnv.Result.Tab.ID == "" {
+		t.Fatalf("cli tab create = %s (%v)", tabOut, err)
+	}
+
+	// 2. Capture live gmuxd engine PID and terminal identity before restart.
+	muxDir := filepath.Join(stateHome, "grid", "mux", muxID)
+	enginePIDBefore, err := gridstore.ReadMuxPID(muxDir)
+	if err != nil || enginePIDBefore <= 0 {
+		t.Fatalf("ReadMuxPID(%s) = (%d, %v)", muxDir, enginePIDBefore, err)
+	}
+	t.Cleanup(func() {
+		if enginePIDBefore > 1 {
+			_ = syscall.Kill(enginePIDBefore, syscall.SIGTERM)
+		}
+	})
+
+	fetchTerminals := func(base string) []struct {
+		TerminalID  uint64 `json:"terminal_id"`
+		Incarnation uint64 `json:"incarnation"`
+		State       string `json:"state"`
+		WorkspaceID string `json:"workspace_id"`
+	} {
+		t.Helper()
+		resp, gerr := http.Get(base + "/api/grid/terminals?workspace=" + wsID)
+		if gerr != nil {
+			t.Fatalf("GET /api/grid/terminals: %v", gerr)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Terminals []struct {
+				TerminalID  uint64 `json:"terminal_id"`
+				Incarnation uint64 `json:"incarnation"`
+				State       string `json:"state"`
+				WorkspaceID string `json:"workspace_id"`
+			} `json:"terminals"`
+		}
+		if derr := json.NewDecoder(resp.Body).Decode(&body); derr != nil {
+			t.Fatalf("decode terminals: %v", derr)
+		}
+		return body.Terminals
+	}
+
+	termsBefore := fetchTerminals(base1)
+	if len(termsBefore) != 1 {
+		t.Fatalf("termsBefore len = %d, want 1 (%+v)", len(termsBefore), termsBefore)
+	}
+
+	// 3. Verify preserved resource endpoints on headless gridd (never return headless_server 404).
+	for _, ep := range []string{
+		"/present/default/00000000/missing.html",
+		"/code/",
+		"/proxy/65530/",
+		"/api/plans/nonexistent/artifacts/a.md",
+	} {
+		resp, rerr := http.Get(base1 + ep)
+		if rerr != nil {
+			t.Fatalf("GET %s: %v", ep, rerr)
+		}
+		var errBody map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		resp.Body.Close()
+		if errBody["code"] == "headless_server" {
+			t.Fatalf("GET %s hit headless_server catch-all instead of preserved resource handler", ep)
+		}
+	}
+
+	// 4. Stop gridd cleanly and restart against the same state home.
+	cancel1()
+	if code := <-done1; code != 0 {
+		t.Fatalf("first gridd exit code = %d, want 0", code)
+	}
+
+	// Engine process must still be alive while gridd is down.
+	if kerr := syscall.Kill(enginePIDBefore, 0); kerr != nil {
+		t.Fatalf("gmuxd engine PID %d died during gridd stop: %v", enginePIDBefore, kerr)
+	}
+
+	addr2, cancel2, done2 := startGridd("127.0.0.1:" + portStr)
+	defer func() {
+		cancel2()
+		<-done2
+	}()
+	base2 := "http://" + addr2
+
+	// 5. After gridd restart: same engine PID, same terminal identity, and CLI sees same workspace.
+	enginePIDAfter, err := gridstore.ReadMuxPID(muxDir)
+	if err != nil || enginePIDAfter != enginePIDBefore {
+		t.Fatalf("engine PID changed across gridd restart: before=%d after=%d (err=%v)", enginePIDBefore, enginePIDAfter, err)
+	}
+	termsAfter := fetchTerminals(base2)
+	if len(termsAfter) != 1 ||
+		termsAfter[0].TerminalID != termsBefore[0].TerminalID ||
+		termsAfter[0].Incarnation != termsBefore[0].Incarnation {
+		t.Fatalf("terminal identity changed across gridd restart: before=%+v after=%+v", termsBefore, termsAfter)
+	}
+
+	wsListOut := runCLI("grid", "workspace", "list", "--json")
+	if !strings.Contains(wsListOut, wsID) || !strings.Contains(wsListOut, "rc-ws") {
+		t.Fatalf("CLI workspace list after gridd restart missing workspace %s: %s", wsID, wsListOut)
 	}
 }

@@ -124,6 +124,7 @@ import {
   rkInvocationErrorMessage,
   shllBinDir,
   superviseActionArgs,
+  superviseInstallNowArgs,
 } from "./local-daemon";
 import { badgePng, overlayDescription } from "./badge";
 import { guestLoadingForRelay, nextGuestLoading, type GuestLoading } from "./guest-loading";
@@ -3030,11 +3031,15 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
   }
   const version = parseRkVersion(versionRun.stdout);
 
-  // Prefer OS-supervised gridd when registered (works completely offline when
-  // local gridd HTTP API is down).
+  // Prefer OS-supervised gridd when registered, or when OS supervision is
+  // supported and no legacy tmux daemon is running (works completely offline
+  // when local gridd HTTP API is down).
   const supRun = await runRk(["daemon", "supervise", "status", "--json"], GRID_QUERY_TIMEOUT_MS);
   const supStatus = supRun.ok ? parseSuperviseStatus(supRun.stdout) : null;
-  if (supStatus && supStatus.registered) {
+  if (
+    supStatus &&
+    (supStatus.registered || (supStatus.supervisorSupported && !supStatus.legacyTmuxRunning))
+  ) {
     let origin: string | null = null;
     if (supStatus.host && supStatus.port) {
       const hostNorm = supStatus.host === "0.0.0.0" || supStatus.host === "::" ? "127.0.0.1" : supStatus.host;
@@ -3055,7 +3060,7 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
       const diagRun = await runRk(["daemon", "supervise", "diagnose", "--json"], GRID_QUERY_TIMEOUT_MS);
       const diag = diagRun.ok ? parseSuperviseDiagnose(diagRun.stdout) : null;
       const state =
-        supStatus.active === "running" || supStatus.active === "activating"
+        supStatus.registered && (supStatus.active === "running" || supStatus.active === "activating")
           ? "wedged"
           : "stopped";
       return {
@@ -3063,6 +3068,7 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
         status: {
           installed: true,
           mode: "supervised",
+          supervisorRegistered: supStatus.registered,
           state,
           version,
           origin,
@@ -3085,6 +3091,7 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
       status: {
         installed: true,
         mode: "supervised",
+        supervisorRegistered: supStatus.registered,
         state: "running",
         version,
         origin,
@@ -3260,7 +3267,9 @@ async function startAndConnectLocal(
     } else {
       const args =
         status.mode === "supervised"
-          ? superviseActionArgs("start")
+          ? status.supervisorRegistered
+            ? superviseActionArgs("start")
+            : superviseInstallNowArgs()
           : await daemonActionRkArgs("start");
       const started = await runRk(args, GRID_DAEMON_TIMEOUT_MS);
       const alreadyRunning = !started.ok && isDaemonAlreadyRunning(started.error);
@@ -3296,7 +3305,9 @@ async function restartAndConnectLocal(
     if (!probe.status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
     const args =
       probe.status.mode === "supervised"
-        ? superviseActionArgs(full ? "restart-full" : "restart")
+        ? probe.status.supervisorRegistered
+          ? superviseActionArgs(full ? "restart-full" : "restart")
+          : superviseInstallNowArgs()
         : await daemonActionRkArgs(full ? "restart-full" : "restart");
     const restarted = await runRk(args, GRID_DAEMON_RESTART_TIMEOUT_MS);
     if (!restarted.ok) return { ok: false, error: restarted.error };
@@ -4051,7 +4062,12 @@ function registerIpcHandlers(): void {
     let autostartError: string | null = null;
     const started = await startAndConnectLocal(win, async (origin, _hostname) => {
       if (autostart === true) {
-        const registered = await runRk(["daemon", "autostart", "on"], GRID_DAEMON_TIMEOUT_MS);
+        const probe = await probeDaemonStatus();
+        const autostartArgs =
+          probe.ok && probe.status.installed && probe.status.mode === "supervised"
+            ? ["daemon", "supervise", "on", "--json"]
+            : ["daemon", "autostart", "on"];
+        const registered = await runRk(autostartArgs, GRID_DAEMON_TIMEOUT_MS);
         if (!registered.ok) autostartError = registered.error;
       }
       const existing = findHostByOrigin(loadHosts(userDataDir()), origin);

@@ -91,6 +91,9 @@ func TestDaemonSuperviseRegistered(t *testing.T) {
 	if findChildCmd(s, "logs").Flags().Lookup("lines") == nil {
 		t.Error("supervise logs missing --lines flag")
 	}
+	if strings.Contains(strings.ToLower(s.Short+s.Long), "opt-in") || strings.Contains(strings.ToLower(dCmd.Short+dCmd.Long), "opt-in") {
+		t.Error("daemon/supervise help text must not frame supervised gridd as opt-in")
+	}
 }
 
 func TestDaemonSuperviseVerbs(t *testing.T) {

@@ -181,7 +181,14 @@ interface HostListHandle {
 /** Mirror of the main process's DaemonStatus (structurally re-narrowed here). */
 type LocalDaemonStatus =
   | { installed: false }
-  | { installed: true; state: "stopped" | "wedged"; version: string | null; origin: string }
+  | {
+      installed: true;
+      state: "stopped" | "wedged";
+      version: string | null;
+      origin: string;
+      mode?: "supervised" | "legacy";
+      supervisorRegistered?: boolean;
+    }
   | {
       installed: true;
       state: "running";
@@ -189,6 +196,8 @@ type LocalDaemonStatus =
       origin: string;
       hostname: string;
       sessions: number | null;
+      mode?: "supervised" | "legacy";
+      supervisorRegistered?: boolean;
     };
 
 /** Narrow `window.gridShell.__welcome` to the bridge shape. */
@@ -620,15 +629,39 @@ function narrowDaemonStatus(value: unknown): LocalDaemonStatus | null {
   if (!("origin" in value) || typeof value.origin !== "string") return null;
   const version =
     "version" in value && typeof value.version === "string" ? value.version : null;
+  const mode =
+    "mode" in value && (value.mode === "supervised" || value.mode === "legacy")
+      ? value.mode
+      : undefined;
+  const supervisorRegistered =
+    "supervisorRegistered" in value && typeof value.supervisorRegistered === "boolean"
+      ? value.supervisorRegistered
+      : undefined;
   if (value.state === "stopped" || value.state === "wedged") {
-    return { installed: true, state: value.state, version, origin: value.origin };
+    return {
+      installed: true,
+      state: value.state,
+      version,
+      origin: value.origin,
+      ...(mode !== undefined ? { mode } : {}),
+      ...(supervisorRegistered !== undefined ? { supervisorRegistered } : {}),
+    };
   }
   if (value.state !== "running") return null;
   const hostname =
     "hostname" in value && typeof value.hostname === "string" ? value.hostname : "";
   const sessions =
     "sessions" in value && typeof value.sessions === "number" ? value.sessions : null;
-  return { installed: true, state: "running", version, origin: value.origin, hostname, sessions };
+  return {
+    installed: true,
+    state: "running",
+    version,
+    origin: value.origin,
+    hostname,
+    sessions,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(supervisorRegistered !== undefined ? { supervisorRegistered } : {}),
+  };
 }
 
 /** Narrow a `daemon:status` result envelope to a status, else null. */
@@ -940,7 +973,13 @@ function wireLocalSection(
       els.localStatus.textContent = "stopped";
       const installedAs =
         status.version !== null ? `${brand.productName} v${status.version}` : brand.productName;
-      els.localDetail.textContent = `${installedAs} installed · runs \`${brand.cliName} daemon start\``;
+      const startHint =
+        status.mode === "supervised"
+          ? status.supervisorRegistered === false
+            ? `${brand.cliName} daemon supervise on --now`
+            : `${brand.cliName} daemon supervise start`
+          : `${brand.cliName} daemon start`;
+      els.localDetail.textContent = `${installedAs} installed · runs \`${startHint}\``;
       els.localConnect.textContent = "Start the daemon";
       els.localStop.hidden = true;
     }

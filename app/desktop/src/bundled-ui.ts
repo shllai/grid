@@ -1,9 +1,9 @@
 /**
- * Pure (electron-free) helpers for the opt-in packaged React bundle (`grid-app://ui/`).
+ * Pure (electron-free) helpers for the default packaged React bundle (`grid-app://ui/`).
  *
  * Covers:
  * - Layered activation precedence: CLI (`--bundled-ui` / `--no-bundled-ui`) >
- *   env (`GRID_DESKTOP_BUNDLED_UI`) > desktop pref (`prefs.ui.bundledUi`, default false)
+ *   env (`GRID_DESKTOP_BUNDLED_UI`) > desktop pref (`prefs.ui.bundledUi`, default true)
  * - Staged UI directory resolution (`GRID_DESKTOP_UI_DIR` override or `<dir>/ui`)
  * - Strict `grid-app://ui/` static asset & SPA history resolution with path traversal
  *   and symlink-escape containment

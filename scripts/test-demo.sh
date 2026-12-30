@@ -80,7 +80,7 @@ test "$(command -v grid)" = "${HOME%/home}/bin/grid" && grid completion --help
 test "$(command -v gridd)" = "${HOME%/home}/bin/gridd" && gridd --version && test "$DEMO_CLIENT_BIN" = "${HOME%/home}/bin/grid" && test "$DEMO_SERVER_BIN" = "${HOME%/home}/bin/gridd"
 gh pr view && gig roster && fab status && wt list && code-server --help && claude --help && codex --help
 command -v launchctl systemctl
-grid daemon start && tmux -L grid-daemon show-environment -g PATH
+grid daemon restart --full && tmux -L grid-daemon show-environment -g PATH
 printf '```\n'
 tmux -f /dev/null -L "$DEMO_TMUX_SERVER" new-session -d -s demo 'sleep 60' && tmux -L "$DEMO_TMUX_SERVER" display-message -p 'pid=#{pid}'
 tmux -f /dev/null -S "$TMUX_TMPDIR/extra" new-session -d -s demo 'sleep 60' && tmux -S "$TMUX_TMPDIR/extra" display-message -p 'pid=#{pid}'

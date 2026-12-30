@@ -37,12 +37,11 @@ type superviseLogsResult struct {
 func newDaemonSuperviseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "supervise",
-		Short: "Opt-in OS supervision for headless gridd (systemd on Linux, launchd on macOS)",
-		Long: `Manage opt-in OS-native supervision for the foreground headless server (gridd).
-Unlike 'grid daemon' (which runs 'grid serve' inside a tmux session),
-'grid daemon supervise' runs gridd directly under systemd (Linux, with
-lingering and Restart=on-failure backoff) or launchd (macOS LaunchAgent with
-KeepAlive on crash and ThrottleInterval).
+		Short: "Manage OS supervision for headless gridd (systemd on Linux, launchd on macOS)",
+		Long: `Manage OS-native supervision for the foreground headless server (gridd) —
+the standard server lifecycle under systemd (Linux, with lingering and
+Restart=on-failure backoff) or launchd (macOS LaunchAgent with KeepAlive on
+crash and ThrottleInterval).
 
 Per-workspace gmuxd terminal engines and sibling tmux services run in
 independent OS units/jobs so stopping, crashing, or restarting gridd never
@@ -56,9 +55,7 @@ Subcommands:
   restart   Restart supervised gridd without killing live terminals
   status    Show offline-capable server + gmuxd engine summary
   logs      Show recent gridd supervisor/server logs
-  diagnose  Run full offline host diagnostics (server loss vs real engine loss)
-
-Off by default (opt-in).`,
+  diagnose  Run full offline host diagnostics (server loss vs real engine loss)`,
 	}
 
 	onCmd := &cobra.Command{

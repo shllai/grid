@@ -269,7 +269,7 @@ func TestDoctorGriddSupervisionRow(t *testing.T) {
 	off := superviseCheck(func(context.Context) (autostart.SuperviseStatus, error) {
 		return autostart.SuperviseStatus{}, nil
 	}, nil)
-	if !off.OK || off.Warn || !strings.Contains(off.Note, "off (opt-in") {
+	if !off.OK || off.Warn || strings.Contains(strings.ToLower(off.Note), "opt-in") || !strings.Contains(off.Note, "grid daemon supervise on --now") {
 		t.Errorf("off row = %+v", off)
 	}
 

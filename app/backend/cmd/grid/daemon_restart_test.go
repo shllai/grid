@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"grid/internal/daemon"
+	"grid/internal/daemon/autostart"
 )
 
 type restartCLISeams struct {
@@ -131,5 +132,58 @@ func TestDaemonRestart_ViaLaunchdStartFailureSurfaces(t *testing.T) {
 	_, err := execDaemonRestart(t, "--via-launchd")
 	if err == nil || !strings.Contains(err.Error(), "exited 1") {
 		t.Fatalf("err = %v, want the launchd start failure", err)
+	}
+}
+
+func TestDaemonRestart_SupervisedDefaultAndFullFallback(t *testing.T) {
+	origLegacy := daemonIsRunningFn
+	daemonIsRunningFn = func() bool { return false }
+	t.Cleanup(func() { daemonIsRunningFn = origLegacy })
+
+	s := stubRestartCLISeams(t)
+
+	f := &fakeSupervisor{
+		status: autostart.SuperviseStatus{
+			Platform: "linux", Manager: "systemd", Name: "gridd.service",
+			Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning,
+		},
+	}
+	withFakeSupervisor(t, f)
+
+	out, err := execDaemonRestart(t)
+	if err != nil {
+		t.Fatalf("supervised daemon restart: %v", err)
+	}
+	if len(f.actions) != 1 || f.actions[0] != "restart" {
+		t.Fatalf("supervisor actions = %v, want [restart]", f.actions)
+	}
+	if len(s.calls) != 0 {
+		t.Fatalf("legacy daemonRestartFn ran unexpectedly: %v", s.calls)
+	}
+	if !strings.Contains(out, "Grid daemon started (gridd.service)") {
+		t.Errorf("output = %q", out)
+	}
+
+	// Stale supervised registration refreshes non-interactively and restarts.
+	f.actions = nil
+	f.status.Stale = true
+	f.result = autostart.SuperviseResult{Name: "gridd.service", Changed: true, Started: true}
+	out, err = execDaemonRestart(t)
+	if err != nil {
+		t.Fatalf("stale supervised daemon restart: %v", err)
+	}
+	if len(f.installOpts) != 1 || !f.installOpts[0].Now || !f.installOpts[0].NonInteractive {
+		t.Fatalf("installOpts = %+v, want Now=true NonInteractive=true", f.installOpts)
+	}
+	if !strings.Contains(out, "Grid daemon started (gridd.service)") {
+		t.Errorf("output = %q", out)
+	}
+
+	// --full continues to target the legacy tmux-server reset path.
+	if _, err := execDaemonRestart(t, "--full"); err != nil {
+		t.Fatalf("daemon restart --full: %v", err)
+	}
+	if len(s.calls) != 1 || !s.opts.Full {
+		t.Fatalf("expected legacy --full restart call, got calls=%v opts=%+v", s.calls, s.opts)
 	}
 }

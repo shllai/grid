@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 
 	"grid/internal/config"
 	"grid/internal/daemon"
+	"grid/internal/daemon/autostart"
 	"grid/internal/ports"
 
 	"github.com/spf13/cobra"
@@ -34,6 +36,10 @@ type statusReport struct {
 
 type statusDaemon struct {
 	Running bool   `json:"running"`
+	Mode    string `json:"mode,omitempty"`
+	Manager string `json:"manager,omitempty"`
+	Service string `json:"service,omitempty"`
+	Active  string `json:"active,omitempty"`
 	Socket  string `json:"socket,omitempty"`
 	Session string `json:"session,omitempty"`
 	Window  string `json:"window,omitempty"`
@@ -53,19 +59,18 @@ type statusPort struct {
 func newDaemonStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show Grid daemon state and current port owner",
-		Long: `Show Grid daemon state and current port owner. Read-only — no
+		Short: "Show Grid server state and current port owner",
+		Long: `Show Grid server state and current port owner. Read-only — no
 SIGTERM, SIGKILL, or tmux mutation is issued.
 
-Reports:
-  - daemon state (running / not running) with socket, session, window, target
-  - current port owner (free / held by the Grid daemon / held by another process)
+Reports supervised gridd state (or legacy tmux daemon state when active)
+and current port owner (free / held by the Grid daemon / held by another process).
 
-Not to be confused with 'xk status' (top-level tmux session summary).`,
+Not to be confused with 'grid status' (workspace and session summary).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jsonOut, _ := cmd.Flags().GetBool("json")
 
-			running := daemon.IsRunning()
+			running := daemonIsRunningFn()
 			var innerPID int
 			if running {
 				if pid, err := innerServePIDFn(); err == nil {
@@ -76,19 +81,21 @@ Not to be confused with 'xk status' (top-level tmux session summary).`,
 			cfg := config.Load()
 			owner, lookupErr := findPortOwnerFn(cmd.Context(), cfg.Host, cfg.Port)
 
-			// Distinguish "no holder" from "we couldn't tell" — the latter must
-			// not be reported as "free" because scripts (especially --json
-			// consumers) would treat an occupied-but-opaque port as available.
-			state := portStateFree
-			if lookupErr != nil {
-				state = portStateUnknown
-			} else if owner != nil {
-				if innerPID > 0 && owner.PID == innerPID {
-					state = portStateHeldByDaemon
-				} else {
-					state = portStateHeldByOther
+			if !running {
+				if b, supErr := superviseBackendFn(); supErr == nil {
+					if st, stErr := b.Status(cmd.Context()); stErr == nil && st.Registered {
+						supRunning := st.Active == autostart.SuperviseActiveRunning
+						state := classifyDaemonPortState(supRunning, st.PID, owner, lookupErr)
+						if jsonOut {
+							return writeSupervisedStatusJSON(cmd, st, supRunning, cfg.Host, cfg.Port, state, owner, lookupErr)
+						}
+						writeSupervisedStatusText(cmd, st, supRunning, cfg.Host, cfg.Port, state, owner, lookupErr)
+						return nil
+					}
 				}
 			}
+
+			state := classifyDaemonPortState(running, innerPID, owner, lookupErr)
 
 			if jsonOut {
 				return writeStatusJSON(cmd, running, innerPID, cfg.Host, cfg.Port, state, owner, lookupErr)
@@ -99,6 +106,65 @@ Not to be confused with 'xk status' (top-level tmux session summary).`,
 	}
 	cmd.Flags().Bool("json", false, "Emit a machine-readable JSON object inside the {\"ok\",\"result\"} envelope")
 	return cmd
+}
+
+func classifyDaemonPortState(running bool, daemonPID int, owner *ports.PortOwner, lookupErr error) string {
+	// Distinguish "no holder" from "we couldn't tell" — the latter must
+	// not be reported as "free" because scripts (especially --json
+	// consumers) would treat an occupied-but-opaque port as available.
+	if lookupErr != nil {
+		return portStateUnknown
+	}
+	if owner == nil {
+		return portStateFree
+	}
+	if daemonPID > 0 && owner.PID == daemonPID {
+		return portStateHeldByDaemon
+	}
+	if running && ownerIsDaemonFn(owner) {
+		return portStateHeldByDaemon
+	}
+	return portStateHeldByOther
+}
+
+func writeSupervisedStatusJSON(cmd *cobra.Command, st autostart.SuperviseStatus, running bool, host string, port int, state string, owner *ports.PortOwner, lookupErr error) error {
+	report := statusReport{
+		Daemon: statusDaemon{
+			Running: running,
+			Mode:    "supervised",
+			Manager: st.Manager,
+			Service: st.Name,
+			Active:  st.Active,
+			PID:     st.PID,
+		},
+		Port: statusPort{Host: host, Port: port, State: state},
+	}
+	if owner != nil {
+		report.Port.HolderPID = owner.PID
+		report.Port.HolderCommand = owner.Command
+	}
+	if lookupErr != nil {
+		report.Port.LookupError = lookupErr.Error()
+	}
+	return newSink(cmd).Envelope(report, nil)
+}
+
+func writeSupervisedStatusText(cmd *cobra.Command, st autostart.SuperviseStatus, running bool, host string, port int, state string, owner *ports.PortOwner, lookupErr error) {
+	out := cmd.OutOrStdout()
+	if running {
+		fmt.Fprintf(out, "Daemon:    running (%s)\n", st.Summary())
+	} else {
+		fmt.Fprintf(out, "Daemon:    not running (%s)\n", st.Summary())
+	}
+	fmt.Fprintf(out, "  Manager: %s (%s)\n", st.Manager, st.Name)
+	if st.PID > 0 {
+		fmt.Fprintf(out, "  PID:     %d\n", st.PID)
+	}
+	if st.LogPath != "" {
+		fmt.Fprintf(out, "  Logs:    %s\n", st.LogPath)
+	}
+	fmt.Fprintln(out)
+	writePortStatusText(out, host, port, state, owner, lookupErr)
 }
 
 func writeStatusJSON(cmd *cobra.Command, running bool, innerPID int, host string, port int, state string, owner *ports.PortOwner, lookupErr error) error {
@@ -142,7 +208,10 @@ func writeStatusText(cmd *cobra.Command, running bool, innerPID int, host string
 		fmt.Fprintf(out, "  Socket:  %s (no live session)\n", sock)
 	}
 	fmt.Fprintln(out)
+	writePortStatusText(out, host, port, state, owner, lookupErr)
+}
 
+func writePortStatusText(out io.Writer, host string, port int, state string, owner *ports.PortOwner, lookupErr error) {
 	switch state {
 	case portStateFree:
 		fmt.Fprintf(out, "Port:      %s:%d — free\n", host, port)
@@ -154,7 +223,7 @@ func writeStatusText(cmd *cobra.Command, running bool, innerPID int, host string
 			cmdName = "unknown"
 		}
 		fmt.Fprintf(out, "Port:      %s:%d — held by PID %d (%s, foreground)\n", host, port, owner.PID, cmdName)
-		fmt.Fprintf(out, "           To reclaim: `xk daemon stop --force` or `kill %d`\n", owner.PID)
+		fmt.Fprintf(out, "           To reclaim: `grid daemon stop --force` or `kill %d`\n", owner.PID)
 	case portStateUnknown:
 		fmt.Fprintf(out, "Port:      %s:%d — unknown (lookup failed)\n", host, port)
 		if lookupErr != nil {

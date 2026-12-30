@@ -28,16 +28,6 @@ done
 echo "==> Copying tmux config to backend embed directory..."
 cp "$REPO_ROOT/configs/tmux/default.conf" "$REPO_ROOT/app/backend/build/tmux.conf"
 
-echo "==> Building frontend..."
-cd "$REPO_ROOT/app/frontend"
-pnpm build
-
-echo "==> Copying frontend dist to backend embed directory..."
-rm -rf "$REPO_ROOT/app/backend/build/frontendembed/frontend"
-cp -r "$REPO_ROOT/app/frontend/dist" "$REPO_ROOT/app/backend/build/frontendembed/frontend"
-# Restore .gitkeep so the embed directory stays tracked in git
-touch "$REPO_ROOT/app/backend/build/frontendembed/frontend/.gitkeep"
-
 # Version comes from the latest git tag (fallback 0.0.0-dev), mirroring
 # build-desktop.sh — there is deliberately NO VERSION file in this repo.
 VERSION="$(git -C "$REPO_ROOT" describe --tags --abbrev=0 2>/dev/null || true)"

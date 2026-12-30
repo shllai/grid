@@ -386,10 +386,13 @@ func runUpdatePostSwap(cmd *cobra.Command, ctx context.Context, sink outputSink)
 			sink.Notef("warning: could not re-point hook launcher: %v\n", repointErr)
 		}
 		refreshStaleAutostart(ctx, sink)
+		if supErr := refreshAndRestartSupervisedGridd(ctx, sink); supErr != nil {
+			cliErr = supErr
+		}
 		if updateDaemonRunningFn() {
 			sink.Notef("Restarting Grid daemon...\n")
 			if err := restartDaemonFn(stableBin); err != nil {
-				cliErr = fmt.Errorf("CLI update: restarting daemon after upgrade: %w", err)
+				cliErr = errors.Join(cliErr, fmt.Errorf("CLI update: restarting daemon after upgrade: %w", err))
 			} else {
 				sink.Notef("Grid daemon started (%s/%s/%s)\n",
 					daemon.ActiveServerSocket(), daemon.ActiveSessionName(), daemon.WindowName)
@@ -430,6 +433,45 @@ func refreshStaleAutostart(ctx context.Context, sink outputSink) {
 		return
 	}
 	sink.Notef("Refreshed daemon autostart registration.\n")
+}
+
+// refreshAndRestartSupervisedGridd refreshes stale OS-supervised gridd
+// registrations non-interactively (warnings only on refresh error) and restarts
+// supervised gridd when already running (leaving stopped gridd stopped and
+// detached gmuxd workspace engines untouched).
+func refreshAndRestartSupervisedGridd(ctx context.Context, sink outputSink) error {
+	b, err := superviseBackendFn()
+	if err != nil {
+		return nil
+	}
+	supCtx, cancel := context.WithTimeout(ctx, autostartRefreshTimeout)
+	defer cancel()
+
+	st, err := b.Status(supCtx)
+	if err != nil {
+		sink.Notef("warning: could not check gridd supervision status: %v\n", err)
+		return nil
+	}
+	if !st.Registered {
+		return nil
+	}
+	wasRunning := st.Active == autostart.SuperviseActiveRunning || st.Active == autostart.SuperviseActiveActivating
+	if st.Stale {
+		if _, err := b.Install(supCtx, autostart.SuperviseInstallOptions{Now: false, NonInteractive: true}); err != nil {
+			sink.Notef("warning: could not refresh stale gridd supervision registration: %v\n", err)
+		} else {
+			sink.Notef("Refreshed gridd supervision registration.\n")
+		}
+	}
+	if !wasRunning {
+		return nil
+	}
+	sink.Notef("Restarting supervised gridd...\n")
+	if err := b.Restart(supCtx); err != nil {
+		return fmt.Errorf("CLI update: restarting supervised gridd after upgrade: %w", err)
+	}
+	sink.Notef("Supervised gridd restarted (%s; live gmuxd engines untouched).\n", st.Name)
+	return nil
 }
 
 // runUpdateCLILeg updates the HexoKit CLI via Homebrew when shll is absent on a
