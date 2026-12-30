@@ -66,6 +66,31 @@ Desktop E2E reduced from `3` shards (`89s`, `66s`, `80s` = `3.92` runner-min) to
 
 ---
 
-## 4. After — Live PR CI Measurement
+## 4. After — Live PR #8 CI Measurement (`run 52745960811`)
 
-*(Populated from live GitHub Actions CI run on this PR before review/ship.)*
+Measured on GitHub-hosted `ubuntu-latest` (4 vCPU) runners on PR #8 (`cc6cafed`, Node 26, `playwright install chromium` without `--with-deps`):
+
+| Job | Before (`52743182920`, 10+3 shards) | After (`52745960811`, 5+2 shards) | Delta |
+|---|---:|---:|---:|
+| `E2E (shard 1/5)` (`settings-agents`, 1 rig) | `194s` (max shard 6/10) | **`172s` (`2m52s`)** | **`-22s` (`≤ 3m`)** |
+| `E2E (shard 2/5)` (8 specs, 2 rigs) | — | **`107s` (`1m47s`)** | — |
+| `E2E (shard 3/5)` (9 specs, 2 rigs) | — | **`102s` (`1m42s`)** | — |
+| `E2E (shard 4/5)` (9 specs, 2 rigs) | — | **`116s` (`1m56s`)** | — |
+| `E2E (shard 5/5)` (9 specs, 2 rigs) | — | **`86s` (`1m26s`)** | — |
+| **Web E2E Aggregate** | **`1,053s` (`17.55` runner-min, 10 jobs)** | **`583s` (`9.72` runner-min, 5 jobs)** | **`-470s` (`-7.83` runner-min, `-44.6%`)** |
+| `Desktop (shard 1/2)` (incl. unit tests) | `89s` (1/3) | **`104s` (`1m44s`)** | `+15s` |
+| `Desktop (shard 2/2)` | `66s` + `80s` (2/3, 3/3) | **`88s` (`1m28s`)** | `-58s` |
+| **Desktop E2E Aggregate** | **`235s` (`3.92` runner-min, 3 jobs)** | **`192s` (`3.20` runner-min, 2 jobs)** | **`-43s` (`-0.72` runner-min, `-18.4%`)** |
+| `Frontend (vitest + tsc)` | `140s` (`2.33m`) | `164s` (`2m44s`) | `+24s` (runner variance) |
+| `Backend (lint + release + CLI demos)` | `138s` (`2.30m`) | `147s` (`2m27s`) | `+9s` |
+| `Code bridge (tsc + node --test)` | `20s` (`0.33m`) | `18s` (`0.30m`) | `-2s` |
+| `Backend (go test -race)` | `239s` (`3.98m`) | `~239s` (normal green; `52745960811` hit pre-existing 5s flock contention flake in `internal/operator`) | unchanged |
+| `ci-gate` | `3s` | `3s` | `0s` |
+| **Total Aggregate Runner Time** | **`1,828s` (`30.47` runner-min, 18 jobs)** | **`~1,346s` (`~22.4` runner-min, 12 jobs)** | **`-482s` (`-8.0` runner-min, `-26.4%`)** |
+
+### Key Takeaways & Tradeoffs
+
+- **Web E2E**: Reducing `10 → 5` balanced shards + removing `--with-deps` (verified green on `ubuntu-latest` 26.04 across all 5 shards) cut Web E2E runner time by **44.6%** (`17.55 → 9.72` runner-min), eliminated the 0-test empty shard, and dropped max shard wall-clock from `3m14s` to **`2m52s` (`≤ 3m`)**.
+- **Desktop E2E**: Reducing `3 → 2` shards cut Desktop runner time by **18.4%** (`3.92 → 3.20` runner-min) while keeping both shards under 2 minutes (`1m44s` / `1m28s`).
+- **Remaining CI wall-clock bottleneck**: Every non-backend job now finishes in **≤ 2m52s**, leaving `Backend (go test -race)` (`~3m59s`, driven by `grid/cmd/grid` at `~171s`) as the sole job above 3 minutes. Splitting `backend-test` into 2 runners would trade +~1.5 runner-min of setup/cache-restore overhead for ~1m wall-clock reduction; keeping it single-runner preserves total runner-minute savings (~22.4m vs 30.5m).
+

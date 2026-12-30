@@ -7,7 +7,7 @@ on:
 
 # Cancel superseded runs on the same ref (both rapid PR pushes and back-to-back
 # main merges) so CI always runs on the latest commit instead of queueing full
-# 19-job runs sequentially.
+# CI runs sequentially.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -17,16 +17,26 @@ permissions:
 
 jobs:
   backend-test:
-    name: Backend (go test -race)
+    name: Backend -race (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Split into two package-level shards so grid/cmd/grid (~170s) runs
+    # uncontended in parallel with ./api + ./internal (~110s), cutting whole-CI
+    # wall-clock below 3m and preventing 4-vCPU lock-timeout contention in
+    # grid/internal/operator. Partition is auto-discovered from `go list ./...`
+    # so newly added packages are never missed.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [cmd, packages]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Dedicated -race Go build cache: setup-go's default go.sum-only key is
       # shared across workflows and non-race jobs, which previously let a small
       # non-race build poison the key and force a ~2m cold -race stdlib+deps
-      # compile on every backend run.
+      # compile on every backend run. Key per shard so parallel legs do not
+      # race on saving, while falling back to the shared go-race-v1 prefix.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/backend/go.mod
@@ -38,8 +48,9 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-race-v1-${{ runner.os }}-${{ hashFiles('app/backend/go.mod', 'app/backend/go.sum') }}
+          key: go-race-v1-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('app/backend/go.mod', 'app/backend/go.sum') }}
           restore-keys: |
+            go-race-v1-${{ matrix.shard }}-${{ runner.os }}-
             go-race-v1-${{ runner.os }}-
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
@@ -73,11 +84,18 @@ jobs:
           "$bin_dir/gmux" --version
           "$bin_dir/gmuxd" --version
 
-      # The whole backend suite runs once, under the race detector — there is no
-      # separate plain run.
-      - name: Run backend tests under -race
+      # The whole backend suite runs once, under the race detector — split
+      # cleanly into ./cmd/... vs all non-cmd packages.
+      - name: Run backend tests under -race (${{ matrix.shard }})
         timeout-minutes: 6
-        run: just test-backend-race
+        run: |
+          if [ "${{ matrix.shard }}" = "cmd" ]; then
+            just test-backend-race ./cmd/...
+          else
+            mapfile -t pkgs < <(cd app/backend && go list ./... | grep -v '^grid/cmd/')
+            echo "Running ${#pkgs[@]} non-cmd packages under -race"
+            just test-backend-race "${pkgs[@]}"
+          fi
 
   backend-checks:
     name: Backend (lint + release + CLI demos)

@@ -28,12 +28,12 @@
 
 ### Backend Race Critical Path
 
-#### R3: Safe Backend `-race` Critical-Path Optimization
-Post-SHL-163 `Backend (go test -race)` bottlenecks (`grid/internal/stdioexec` and `grid/cmd/grid`) SHALL be inspected and safely optimized ONLY where changes are verified faster under `-race` with zero `ETXTBSY`, race, or contention regressions, preserving all tests and assertions.
+#### R3: Shard Backend `-race` (`cmd` vs `packages`) to Eliminate Wall-Clock & Contention Bottleneck
+`.github/workflows/ci.yml` SHALL split `backend-test` into 2 auto-discovered package-level `-race` shards (`cmd` = `./cmd/...`, `packages` = `go list ./... | grep -v '^grid/cmd/'`) with per-shard cache keys falling back to `go-race-v1-<os>-` so that `grid/cmd/grid` runs uncontended in parallel with `./api` and `./internal`, cutting whole-CI wall-clock below 3 minutes while preserving 100% `-race` package coverage, `ci-gate`, and eliminating 4-vCPU lock contention.
 
-- **GIVEN** `just test-backend-race` running all Go packages under `-race`
-- **WHEN** safe optimizations are applied (such as avoiding repeated 30 MB `-race` binary copies in `stdioexec_test.go` without causing `ETXTBSY`)
-- **THEN** `just test-backend-race` passes cleanly with zero race findings and lower wall-clock time on both local and CI runs.
+- **GIVEN** the 77 Go packages in `app/backend/`
+- **WHEN** `backend-test` runs its 2-shard matrix (`cmd`, `packages`)
+- **THEN** the disjoint union of both shards equals `go list ./...`, both shards complete under 3 minutes with zero race findings, and `ci-gate` gates on the full matrix.
 
 ### Post-SHL-163 Measurement & Reporting
 
@@ -58,7 +58,7 @@ Post-SHL-163 `Backend (go test -race)` bottlenecks (`grid/internal/stdioexec` an
 ### Phase 2: Workflow & Backend Race Optimization
 
 - [x] T002 Update `.github/workflows/ci.yml` to run 5 balanced web E2E shards via `scripts/e2e-shard.mjs`, 2 desktop E2E shards, and verify whether `playwright install chromium` works without `--with-deps` on `ubuntu-latest` while preserving `ci-gate`, failure uploads, and timeouts <!-- R2 -->
-- [x] T003 Profile post-SHL-163 `grid/internal/stdioexec` and `grid/cmd/grid` under `-race` and apply safe, verified optimizations (e.g., `app/backend/internal/stdioexec/stdioexec_test.go` avoiding redundant 30 MB binary copies without `ETXTBSY`) <!-- R3 -->
+- [x] T003 Shard `backend-test` in `.github/workflows/ci.yml` into 2 auto-discovered package-level `-race` shards (`cmd` = `./cmd/...` vs `packages` = all non-`cmd` packages from `go list ./...`), verify exact disjoint package union, and record `stdioexec` profiling findings <!-- R3 -->
 
 ### Phase 3: Verification & Benchmarking
 
@@ -70,7 +70,7 @@ Post-SHL-163 `Backend (go test -race)` bottlenecks (`grid/internal/stdioexec` an
 
 - [ ] A-001 R1: `scripts/e2e-shard.mjs` dynamically discovers all `app/frontend/tests/e2e/*.spec.ts` files, assigns a default weight to unlisted specs, and partitions them deterministically into `N` balanced non-empty shards with exact 1-to-1 coverage
 - [ ] A-002 R2: `.github/workflows/ci.yml` runs 5 balanced web E2E shards via `scripts/e2e-shard.mjs` and 2 desktop E2E shards while preserving `GRID_E2E_WORKERS: 2`, isolated rigs, failure report uploads, `ci-gate` (`if: always()`), and the 6-minute test deadline
-- [ ] A-003 R3: Any backend `-race` optimizations preserve 100% of test coverage and assertions and pass `just test-backend-race` with zero race findings or `ETXTBSY` errors
+- [ ] A-003 R3: `backend-test` in `.github/workflows/ci.yml` runs 2 auto-discovered `-race` shards (`cmd` and `packages`) whose disjoint union equals `go list ./...`, preserving 100% `-race` coverage and `ci-gate`
 - [ ] A-004 R4: `fab/changes/261230-f0hc-optimize-post-shl163-ci-shards/benchmarks.md` documents post-SHL-163 `main` run `52743182920` baseline timings, 5/6/7 candidate comparisons, and actual After CI timings
 
 ### Behavioral Correctness
