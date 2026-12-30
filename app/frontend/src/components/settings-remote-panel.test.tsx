@@ -20,7 +20,6 @@ vi.mock("@/api/client", async (importOriginal) => {
   return {
     ...actual,
     getTailscaleStatus: vi.fn(),
-    postTailscaleLogin: vi.fn(),
     postTailscaleLogout: vi.fn(),
     postTailscaleRename: vi.fn(),
     postTailscaleRetry: vi.fn(),

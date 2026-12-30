@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"grid/internal/hop"
-	"grid/internal/sessions"
 )
 
 type mockHopOps struct {
@@ -107,14 +106,10 @@ func (m *mockHopOps) FindBinary() (string, error) {
 }
 
 func newHopTestRouter(ops HopOps) http.Handler {
-	return newHopTestRouterWithTmux(ops, &mockTmuxOps{})
-}
-
-func newHopTestRouterWithTmux(ops HopOps, tmuxOps *mockTmuxOps) http.Handler {
 	return NewTestRouterWithHop(
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		&mockSessionFetcher{result: []sessions.ProjectSession{}},
-		tmuxOps,
+		&mockSessionFetcher{},
+		&mockTmuxOps{},
 		ops,
 		"test-host",
 	)
@@ -455,125 +450,6 @@ func TestHopRm(t *testing.T) {
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":"ghost"}`)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("unknown repo status=%d, want 400", rec.Code)
-		}
-	})
-}
-
-func TestHopCloneWorkspace(t *testing.T) {
-	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
-
-	t.Run("validates server name, rk-daemon, duplicate server, and targets", func(t *testing.T) {
-		ops := &mockHopOps{
-			listRes: hop.ListResult{
-				Status: hop.StatusReady,
-				Repos:  []hop.Repo{{Name: "outbox", Path: "/u/code/outbox", Group: "default", Cloned: false}},
-			},
-		}
-		tmuxOps := &mockTmuxOps{listServersResult: []string{"existing-ws"}}
-		router := newHopTestRouterWithTmux(ops, tmuxOps)
-
-		for _, tc := range []struct {
-			body string
-			want int
-		}{
-			{`{"server":"grid-daemon","name":"outbox"}`, http.StatusBadRequest},
-			{`{"server":"bad:name","name":"outbox"}`, http.StatusBadRequest},
-			{`{"server":"existing-ws","name":"outbox"}`, http.StatusConflict},
-			{`{"server":"fresh-ws","name":"unknown-repo"}`, http.StatusBadRequest},
-			{`{"server":"fresh-ws","url":"file:///etc/passwd"}`, http.StatusBadRequest},
-			{`{"server":"fresh-ws","name":"outbox","bootMode":"operator"}`, http.StatusBadRequest},
-		} {
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/clone-workspace", strings.NewReader(tc.body)))
-			if rec.Code != tc.want {
-				t.Errorf("body %s status = %d, want %d; resp=%s", tc.body, rec.Code, tc.want, rec.Body.String())
-			}
-			if tmuxOps.createSessionCalled {
-				t.Fatalf("CreateSession called on rejected body %s", tc.body)
-			}
-		}
-	})
-
-	t.Run("registered repo creates workspace with safe positional argv command", func(t *testing.T) {
-		ops := &mockHopOps{
-			findBinaryPath: "/opt/bin/hop",
-			listRes: hop.ListResult{
-				Status: hop.StatusReady,
-				Repos:  []hop.Repo{{Name: "outbox", Path: "/u/code/sahil87/outbox", Group: "sahil87", Cloned: false}},
-			},
-		}
-		tmuxOps := &mockTmuxOps{
-			listServersResult:     []string{},
-			createSessionWindowID: "@4",
-		}
-		router := newHopTestRouterWithTmux(ops, tmuxOps)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/clone-workspace", strings.NewReader(`{"server":"outbox","name":"outbox","bootMode":"agent"}`)))
-
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("status = %d, want 201; body=%s", rec.Code, rec.Body.String())
-		}
-		if !tmuxOps.createSessionCalled || tmuxOps.createSessionServer != "outbox" || tmuxOps.createSessionName != "outbox" {
-			t.Fatalf("unexpected CreateSession call: server=%q name=%q", tmuxOps.createSessionServer, tmuxOps.createSessionName)
-		}
-		// Ensure positional argv passes dynamic data outside script string.
-		if len(tmuxOps.createSessionCmdArgv) < 11 {
-			t.Fatalf("cmdArgv = %v, want sh -c <script> _ <7 positional args>", tmuxOps.createSessionCmdArgv)
-		}
-		if tmuxOps.createSessionCmdArgv[0] != "sh" || tmuxOps.createSessionCmdArgv[4] != "/opt/bin/hop" || tmuxOps.createSessionCmdArgv[5] != "outbox" || tmuxOps.createSessionCmdArgv[10] != "agent" {
-			t.Errorf("cmdArgv = %v", tmuxOps.createSessionCmdArgv)
-		}
-		if strings.Contains(tmuxOps.createSessionCmdArgv[2], "outbox") {
-			t.Errorf("script string must not interpolate repo name: %s", tmuxOps.createSessionCmdArgv[2])
-		}
-		// Verify SIGINT trap guards Ctrl+C and resets before interactive shell exec.
-		script := tmuxOps.createSessionCmdArgv[2]
-		trapSetIdx := strings.Index(script, "trap : INT")
-		trapResetIdx := strings.Index(script, "trap - INT")
-		execIdx := strings.Index(script, `exec "${SHELL:-/bin/sh}"`)
-		if trapSetIdx < 0 || trapResetIdx <= trapSetIdx || execIdx <= trapResetIdx {
-			t.Errorf("clone script missing ordered trap : INT -> trap - INT -> exec shell: %s", script)
-		}
-
-		var got map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
-			t.Fatal(err)
-		}
-		if got["ok"] != true || got["windowId"] != "@4" || got["group"] != "outbox" {
-			t.Errorf("resp = %+v", got)
-		}
-	})
-
-	t.Run("ad-hoc url creates workspace with isURL=1 and group", func(t *testing.T) {
-		ops := &mockHopOps{findBinaryPath: "/opt/bin/hop"}
-		tmuxOps := &mockTmuxOps{
-			listServersResult:     []string{},
-			createSessionWindowID: "@1",
-		}
-		router := newHopTestRouterWithTmux(ops, tmuxOps)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/clone-workspace", strings.NewReader(`{"server":"rocket","url":"git@github.com:acme/rocket.git","group":"work"}`)))
-
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("status = %d, want 201; body=%s", rec.Code, rec.Body.String())
-		}
-		if tmuxOps.createSessionCmdArgv[5] != "git@github.com:acme/rocket.git" || tmuxOps.createSessionCmdArgv[6] != "1" || tmuxOps.createSessionCmdArgv[8] != "work" || tmuxOps.createSessionCmdArgv[9] != "rocket" || tmuxOps.createSessionCmdArgv[10] != "shell" {
-			t.Errorf("cmdArgv = %v", tmuxOps.createSessionCmdArgv)
-		}
-		if strings.Contains(tmuxOps.createSessionCmdArgv[2], "git@github.com") {
-			t.Errorf("script string must not interpolate url")
-		}
-	})
-
-	t.Run("ParseCloneBootMode parses valid and invalid modes", func(t *testing.T) {
-		if m, err := ParseCloneBootMode(""); err != nil || m != CloneBootModeShell {
-			t.Errorf("ParseCloneBootMode('') = (%q, %v)", m, err)
-		}
-		if m, err := ParseCloneBootMode("agent"); err != nil || m != CloneBootModeAgent {
-			t.Errorf("ParseCloneBootMode('agent') = (%q, %v)", m, err)
-		}
-		if _, err := ParseCloneBootMode("operator"); err == nil {
-			t.Error("ParseCloneBootMode('operator') = nil, want error")
 		}
 	})
 }

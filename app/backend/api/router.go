@@ -46,22 +46,6 @@ import (
 	"grid/internal/tmux"
 	"grid/internal/updatecheck"
 	"grid/internal/validate"
-	"grid/internal/wt"
-)
-
-const (
-	// statusRefreshMinInterval is the server-side minimum interval between forced
-	// refreshes started by POST /api/status/refresh. This handler is the single
-	// frequency-control choke point, so ANY trigger (button-mashing, multiple
-	// tabs, future auto-triggers) is safe to over-fire: a call arriving within
-	// this window returns 202 without starting a refresh. Mash-safe and well
-	// under both poller tick cadences (viewer 90s, branch 30s).
-	statusRefreshMinInterval = 10 * time.Second
-	// statusRefreshTimeout bounds the detached refresh goroutine's own context.
-	// The viewer collector's gh call is 10s-bounded internally; the branch pass
-	// is one gh-per-registered-pair, so 60s bounds the whole pass without
-	// truncating it. NOT r.Context() (which dies when the handler returns).
-	statusRefreshTimeout = 60 * time.Second
 )
 
 // SessionFetcher fetches enriched session data.
@@ -71,113 +55,26 @@ type SessionFetcher interface {
 
 // TmuxOps defines tmux operations used by handlers.
 type TmuxOps interface {
-	CreateSession(name, cwd, server string) error
-	CreateSessionWithID(name, cwd, server string) (string, error)
-	CreateSessionWithCommandID(name, cwd, server string, cmdArgv []string) (string, error)
-	KillSession(session, server string) error
 	KillSessionCtx(ctx context.Context, server, session string) error
-	RenameSession(session, name, server string) error
-	CreateWindow(session, name, cwd, server string) error
-	CreateWindowReturningID(session, name, cwd, server string, detached bool) (string, error)
 	KillWindow(windowID, server string) error
-	MoveWindow(windowID string, targetIndex int, server string) error
-	MoveWindowToSession(windowID, dstSession, server string) error
-	RenameWindow(windowID, name, server string) error
-	ReleaseWindowSizePin(ctx context.Context, windowID, server string) error
-	SendKeys(windowID, keys, server string) error
 	SendKeysToPane(ctx context.Context, paneID, server string, keys ...string) error
 	SelectWindowInSession(session, windowID, server string) error
 	ListWindows(ctx context.Context, session, server string) ([]tmux.WindowInfo, error)
 	ResolveWindowSession(ctx context.Context, server, windowID string) (string, error)
-	// EnsureIsoSession returns (creating on demand) the window's single-window
-	// isolated relay session `_rk-iso-<id>` for an `open` op with isolate:true
-	// (see tmux.EnsureIsoSession); SessionClientCount backs the attach-failure
-	// rollback, which kills a freshly ensured iso session only when no other
-	// isolated viewer is attached to it.
 	EnsureIsoSession(ctx context.Context, server, windowID string) (string, error)
 	SessionClientCount(ctx context.Context, server, session string) (int, error)
-	// ActiveWindowID reads the session's post-select active window id (@N);
-	// handleWindowSelect composes its response body from it, falling back to
-	// the requested id when the read fails.
-	ActiveWindowID(ctx context.Context, server, session string) (string, error)
-	HasSession(ctx context.Context, server, session string) bool
-	SplitWindow(windowID string, horizontal bool, cwd string, server string) (string, error)
-	SelectPane(paneID, server string) error
-	KillActivePane(windowID, server string) error
-	SetSessionColor(session string, colorValue string, server string) error
-	UnsetSessionColor(session string, server string) error
-	SetSessionFlair(session string, flair validate.Flair, server string) error
-	UnsetSessionFlair(session string, server string) error
-	// Group/workspace agent presets (@rk_ses_agent_preset / @rk_srv_agent_preset).
-	// The Get* readers back the spawn dialog's inherited value; unset reads "".
 	SetSessionAgentPreset(session string, name string, server string) error
 	UnsetSessionAgentPreset(session string, server string) error
 	GetSessionAgentPreset(ctx context.Context, server, session string) (string, error)
 	SetServerAgentPreset(ctx context.Context, server, name string) error
 	UnsetServerAgentPreset(ctx context.Context, server string) error
 	GetServerAgentPreset(ctx context.Context, server string) (string, error)
-	// Tab agent preset (@rk_win_agent_preset).
 	SetWindowAgentPreset(ctx context.Context, server, windowID, name string) error
 	UnsetWindowAgentPreset(ctx context.Context, server, windowID string) error
-	SetWindowColor(windowID string, colorValue string, server string) error
-	UnsetWindowColor(windowID, server string) error
 	ListServers(ctx context.Context) ([]string, error)
 	ListSessions(ctx context.Context, server string) ([]tmux.SessionInfo, error)
-	KillServer(server string) error
-	ListKeys(server string) ([]string, error)
-	SetWindowOption(ctx context.Context, windowID, server, option, value string) error
 	ComparePRNudgeState(ctx context.Context, windowID, server, expected, value string) (bool, error)
-	UnsetWindowOption(ctx context.Context, windowID, server, option string) error
-	SetWindowOptions(ctx context.Context, windowID, server string, ops []tmux.WindowOptionOp) error
-	// SetWindowLayouts writes several windows' @rk_win_layout in ONE
-	// \;-chained invocation — the borrow/return two-tab write (pairs apply in
-	// slice order; the holder's removal comes first).
-	SetWindowLayouts(ctx context.Context, server string, pairs []tmux.WindowLayoutWrite) error
-	// ClearWindowRoleExceptOnServer is the server-scoped @rk_win_role radio clear:
-	// it unsets the role option on every window of the server except
-	// keepWindowID (see tmux.ClearWindowRoleExcept) and returns the cleared
-	// window IDs so the caller can demote displaced carriers.
-	ClearWindowRoleExceptOnServer(ctx context.Context, server, keepWindowID string) ([]string, error)
-	// MoveWindowIntoOperatorSessionOnServer / DemoteWindowFromOperatorSessionOnServer
-	// are the physical promotion halves of the @rk_win_role contract: role-set moves
-	// the window into the per-server operator session, role-clear moves a member
-	// back out to its cwd-basename session (see tmux.MoveWindowIntoOperatorSession
-	// / tmux.DemoteWindowFromOperatorSession).
-	MoveWindowIntoOperatorSessionOnServer(ctx context.Context, server, windowID string) error
-	DemoteWindowFromOperatorSessionOnServer(ctx context.Context, server, windowID string) error
-	CreateWindowWithOptions(session, name, cwd, server string, ops []tmux.WindowOptionOp) error
-	GetSessionOrder(ctx context.Context, server string) ([]string, error)
-	SetSessionOrder(ctx context.Context, server string, order []string) error
-	GetServerRank(ctx context.Context, server string) (*int, error)
-	SetServerRank(ctx context.Context, server string, rank int) error
-	// ReadServerMarks is the batched per-server option read backing
-	// GET /api/servers — one show-options -s dump carries rank, ephemeral,
-	// protected, and managed (see tmux.ServerMarks).
 	ReadServerMarks(ctx context.Context, server string) (tmux.ServerMarks, error)
-	IsEphemeralServer(ctx context.Context, server string) (bool, error)
-	// IsGuardedServer is the combined kill-guard predicate (rk-daemon by
-	// derivation ∨ @rk_protected); Mark/UnmarkServerProtected write the
-	// @rk_protected mark for the protect toggle endpoint.
-	IsGuardedServer(ctx context.Context, server string) (bool, error)
-	MarkServerProtected(ctx context.Context, server string) error
-	UnmarkServerProtected(ctx context.Context, server string) error
-	// IsManagedServer is the combined managed-class predicate (rk-daemon by
-	// derivation ∨ @rk_srv_managed); Mark/UnmarkServerManaged write the
-	// @rk_srv_managed provenance mark for the adopt endpoint (Unmark exists only
-	// as the adopt-failure rollback), and ReloadConfig sources the managed
-	// conf onto the server.
-	IsManagedServer(ctx context.Context, server string) (bool, error)
-	MarkServerManaged(ctx context.Context, server string) error
-	UnmarkServerManaged(ctx context.Context, server string) error
-	ReloadConfig(server string) error
-	// Pane-injection primitives backing the shared inject engine (see send.go).
-	// Pane-targeted, in contrast to the window-targeted SendKeys used by POST
-	// /keys. CapturePane is surfaced here for capture-based probes. Each takes
-	// the caller's context so the handler threads one shared deadline across
-	// paste, submit verification, and recovery rather than granting each
-	// subprocess its own timeout.
-	// ClearPaneMode is the pane-mode guard the engine runs first on every
-	// delivery (a copy-mode pane would eat the paste; see tmux.ClearPaneModeCtx).
 	ClearPaneMode(ctx context.Context, paneID, server string) error
 	SetAgentSendBuffer(ctx context.Context, text, server string) error
 	PasteAgentSendBuffer(ctx context.Context, paneID, server string) error
@@ -190,8 +87,7 @@ type TmuxOps interface {
 // RiffEngine is the web-facing seam onto the extracted spawn engine
 // (internal/riff). It is a DEDICATED dependency — deliberately NOT folded into
 // TmuxOps — so the shared mockTmuxOps (used by every handler test) is untouched
-// and the riff handler gets its own focused mock. Mirrors the metrics/services/
-// prStatus collector injection pattern.
+// and the plan chart handler gets its own focused mock.
 type RiffEngine interface {
 	Spawn(ctx context.Context, opts riff.Options) (riff.Result, error)
 }
@@ -203,33 +99,12 @@ func (prodRiffEngine) Spawn(ctx context.Context, opts riff.Options) (riff.Result
 	return riff.Spawn(ctx, opts)
 }
 
-// WtOps is the seam onto the internal/wt wrapper (Constitution III) used by
-// the Open-in-App handlers. A DEDICATED dependency like RiffEngine — not
-// folded into TmuxOps — so the shared mockTmuxOps stays untouched and the
-// open handlers get their own focused stub.
-type WtOps interface {
-	ListApps(ctx context.Context) ([]wt.App, error)
-	Open(ctx context.Context, path, app string) error
-}
-
-// prodWtOps wraps the internal/wt package for production use.
-type prodWtOps struct{}
-
-func (prodWtOps) ListApps(ctx context.Context) ([]wt.App, error) {
-	return wt.ListApps(ctx)
-}
-
-func (prodWtOps) Open(ctx context.Context, path, app string) error {
-	return wt.Open(ctx, path, app)
-}
-
 // Server holds handler dependencies.
 type Server struct {
 	logger   *slog.Logger
 	sessions SessionFetcher
 	tmux     TmuxOps
 	riff     RiffEngine
-	wt       WtOps
 	hop      HopOps
 	hostname string
 	// fabSys wraps the fab CLI for /api/fab-config. Nil means "the real fab
@@ -257,10 +132,6 @@ type Server struct {
 	// window runs gig's export once per request). Nil (the test router)
 	// resolves nothing.
 	chatLocator *gigfacts.ChatLocator
-	// chatExportFn / chatExportRenderFn are the gig chat export/render seams,
-	// defaulting to gigfacts.ChatExport / gigfacts.ChatExportRender when nil.
-	chatExportFn       func(ctx context.Context, ref, outArchive string) (gigfacts.ChatExportResult, error)
-	chatExportRenderFn func(ctx context.Context, exportID string) (gigfacts.ChatExportRenderResult, error)
 	// sshUser is the username the daemon runs as (os/user.Current at startup,
 	// or SetSSHUser in tests), surfaced on GET /api/health so remote clients
 	// can derive an SSH destination (`user@location.hostname`) when the
@@ -320,36 +191,15 @@ type Server struct {
 	// SSE version slot.
 	version string
 
-	// Manual status-refresh (POST /api/status/refresh) — the single frequency
-	// choke point for forced refreshes of BOTH PR pollers.
-	//
-	// refreshCollectorFn / refreshBranchFn are the two on-demand kicks. Function
-	// fields (mirroring the collector-injection house pattern) so handler tests
-	// can assert both fire without spawning gh. Defaulted in NewRouterAndServer;
-	// nil is a no-op (either kick may be absent on a partially-wired server).
-	refreshCollectorFn func(context.Context)
-	refreshBranchFn    func(context.Context)
-
-	// serverKillNotify, when non-nil, is invoked with the server name by
-	// handleServerKill just before the audited tmux.KillServer — the layout
-	// snapshotter uses it (SetServerKillNotifier) to mark the imminent
-	// tombstone as an audited kill. Fire-and-forget write-path annotation.
-	serverKillNotify func(server string)
-	// snapshotStore backs the /api/recovery endpoints (see api/recovery.go):
-	// the read-only offer listing and the user-initiated restore/dismiss
-	// mutations. Wired by `rk serve` (SetSnapshotStore) from the same store
-	// the snapshotter writes to; nil degrades recovery to empty offers.
-	snapshotStore *snapshot.Store
-	// refreshStatusMu guards the coalesce/throttle state below.
-	refreshStatusMu sync.Mutex
-	// refreshStatusInFlight is true while a detached refresh goroutine runs — a
-	// concurrent POST coalesces onto it (no second refresh).
+	// On-demand PR-refresh kicks (used by onPRChange and kickStatusRefresh).
+	refreshCollectorFn    func(context.Context)
+	refreshBranchFn       func(context.Context)
+	refreshStatusMu       sync.Mutex
 	refreshStatusInFlight bool
-	// refreshStatusLast is the start time of the most recent forced refresh, used
-	// for the min-interval throttle.
-	refreshStatusLast time.Time
-	// nowFn is a clock seam (defaults to time.Now) so throttle behavior is
-	// deterministically testable without real sleeps.
+	refreshStatusLast     time.Time
+
+	// nowFn is a clock seam (defaults to time.Now) so time-dependent behavior
+	// is deterministically testable without real sleeps.
 	nowFn func() time.Time
 
 	// cronFactsFn gathers per-entry resolved-target facts for GET /api/cron —
@@ -685,47 +535,11 @@ func (p *prodSessionFetcher) ListWindowLayouts(ctx context.Context, server strin
 // prodTmuxOps wraps the tmux package for production use.
 type prodTmuxOps struct{}
 
-func (p *prodTmuxOps) CreateSession(name, cwd, server string) error {
-	return tmux.CreateSession(name, cwd, server)
-}
-func (p *prodTmuxOps) CreateSessionWithID(name, cwd, server string) (string, error) {
-	return tmux.CreateSessionWithID(name, cwd, server)
-}
-func (p *prodTmuxOps) CreateSessionWithCommandID(name, cwd, server string, cmdArgv []string) (string, error) {
-	return tmux.CreateSessionWithCommandID(name, cwd, server, cmdArgv)
-}
-func (p *prodTmuxOps) KillSession(session, server string) error {
-	return tmux.KillSession(session, server)
-}
 func (p *prodTmuxOps) KillSessionCtx(ctx context.Context, server, session string) error {
 	return tmux.KillSessionCtx(ctx, server, session)
 }
-func (p *prodTmuxOps) RenameSession(session, name, server string) error {
-	return tmux.RenameSession(session, name, server)
-}
-func (p *prodTmuxOps) CreateWindow(session, name, cwd, server string) error {
-	return tmux.CreateWindow(session, name, cwd, server)
-}
-func (p *prodTmuxOps) CreateWindowReturningID(session, name, cwd, server string, detached bool) (string, error) {
-	return tmux.CreateWindowReturningID(session, name, cwd, server, detached)
-}
 func (p *prodTmuxOps) KillWindow(windowID, server string) error {
 	return tmux.KillWindow(windowID, server)
-}
-func (p *prodTmuxOps) MoveWindow(windowID string, targetIndex int, server string) error {
-	return tmux.MoveWindow(windowID, targetIndex, server)
-}
-func (p *prodTmuxOps) MoveWindowToSession(windowID, dstSession, server string) error {
-	return tmux.MoveWindowToSession(windowID, dstSession, server)
-}
-func (p *prodTmuxOps) RenameWindow(windowID, name, server string) error {
-	return tmux.RenameWindow(windowID, name, server)
-}
-func (p *prodTmuxOps) ReleaseWindowSizePin(ctx context.Context, windowID, server string) error {
-	return tmux.ReleaseWindowSizePin(ctx, windowID, server)
-}
-func (p *prodTmuxOps) SendKeys(windowID, keys, server string) error {
-	return tmux.SendKeys(windowID, keys, server)
 }
 func (p *prodTmuxOps) SendKeysToPane(ctx context.Context, paneID, server string, keys ...string) error {
 	return tmux.SendKeysToPane(ctx, paneID, server, keys...)
@@ -744,33 +558,6 @@ func (p *prodTmuxOps) EnsureIsoSession(ctx context.Context, server, windowID str
 }
 func (p *prodTmuxOps) SessionClientCount(ctx context.Context, server, session string) (int, error) {
 	return tmux.SessionClientCount(ctx, server, session)
-}
-func (p *prodTmuxOps) ActiveWindowID(ctx context.Context, server, session string) (string, error) {
-	return tmux.ActiveWindowID(ctx, server, session)
-}
-func (p *prodTmuxOps) HasSession(ctx context.Context, server, session string) bool {
-	return tmux.HasSession(ctx, server, session)
-}
-func (p *prodTmuxOps) SplitWindow(windowID string, horizontal bool, cwd string, server string) (string, error) {
-	return tmux.SplitWindow(windowID, horizontal, cwd, server)
-}
-func (p *prodTmuxOps) SelectPane(paneID, server string) error {
-	return tmux.SelectPane(paneID, server)
-}
-func (p *prodTmuxOps) KillActivePane(windowID, server string) error {
-	return tmux.KillActivePane(windowID, server)
-}
-func (p *prodTmuxOps) SetSessionColor(session string, colorValue string, server string) error {
-	return tmux.SetSessionColor(session, colorValue, server)
-}
-func (p *prodTmuxOps) UnsetSessionColor(session string, server string) error {
-	return tmux.UnsetSessionColor(session, server)
-}
-func (p *prodTmuxOps) SetSessionFlair(session string, flair validate.Flair, server string) error {
-	return tmux.SetSessionFlair(session, flair, server)
-}
-func (p *prodTmuxOps) UnsetSessionFlair(session string, server string) error {
-	return tmux.UnsetSessionFlair(session, server)
 }
 func (p *prodTmuxOps) SetSessionAgentPreset(session string, name string, server string) error {
 	return tmux.SetSessionAgentPreset(session, name, server)
@@ -796,89 +583,17 @@ func (p *prodTmuxOps) SetWindowAgentPreset(ctx context.Context, server, windowID
 func (p *prodTmuxOps) UnsetWindowAgentPreset(ctx context.Context, server, windowID string) error {
 	return tmux.UnsetWindowAgentPreset(ctx, server, windowID)
 }
-func (p *prodTmuxOps) SetWindowColor(windowID string, colorValue string, server string) error {
-	return tmux.SetWindowColor(windowID, colorValue, server)
-}
-func (p *prodTmuxOps) UnsetWindowColor(windowID, server string) error {
-	return tmux.UnsetWindowColor(windowID, server)
-}
 func (p *prodTmuxOps) ListServers(ctx context.Context) ([]string, error) {
 	return tmux.ListServers(ctx)
 }
 func (p *prodTmuxOps) ListSessions(ctx context.Context, server string) ([]tmux.SessionInfo, error) {
 	return tmux.ListSessions(ctx, server)
 }
-func (p *prodTmuxOps) KillServer(server string) error {
-	return tmux.KillServer(server)
-}
-func (p *prodTmuxOps) ListKeys(server string) ([]string, error) {
-	return tmux.ListKeys(server)
-}
-func (p *prodTmuxOps) SetWindowOption(ctx context.Context, windowID, server, option, value string) error {
-	return tmux.SetWindowOption(ctx, windowID, server, option, value)
-}
 func (p *prodTmuxOps) ComparePRNudgeState(ctx context.Context, windowID, server, expected, value string) (bool, error) {
 	return tmux.ComparePRNudgeState(ctx, windowID, server, expected, value)
 }
-func (p *prodTmuxOps) UnsetWindowOption(ctx context.Context, windowID, server, option string) error {
-	return tmux.UnsetWindowOption(ctx, windowID, server, option)
-}
-func (p *prodTmuxOps) SetWindowOptions(ctx context.Context, windowID, server string, ops []tmux.WindowOptionOp) error {
-	return tmux.SetWindowOptions(ctx, windowID, server, ops)
-}
-func (p *prodTmuxOps) SetWindowLayouts(ctx context.Context, server string, pairs []tmux.WindowLayoutWrite) error {
-	return tmux.SetWindowLayouts(ctx, server, pairs)
-}
-func (p *prodTmuxOps) ClearWindowRoleExceptOnServer(ctx context.Context, server, keepWindowID string) ([]string, error) {
-	return tmux.ClearWindowRoleExceptOnServer(ctx, server, keepWindowID)
-}
-func (p *prodTmuxOps) MoveWindowIntoOperatorSessionOnServer(ctx context.Context, server, windowID string) error {
-	return tmux.MoveWindowIntoOperatorSessionOnServer(ctx, server, windowID)
-}
-func (p *prodTmuxOps) DemoteWindowFromOperatorSessionOnServer(ctx context.Context, server, windowID string) error {
-	return tmux.DemoteWindowFromOperatorSessionOnServer(ctx, server, windowID)
-}
-func (p *prodTmuxOps) CreateWindowWithOptions(session, name, cwd, server string, ops []tmux.WindowOptionOp) error {
-	return tmux.CreateWindowWithOptions(session, name, cwd, server, ops)
-}
-func (p *prodTmuxOps) GetSessionOrder(ctx context.Context, server string) ([]string, error) {
-	return tmux.GetSessionOrder(ctx, server)
-}
-func (p *prodTmuxOps) SetSessionOrder(ctx context.Context, server string, order []string) error {
-	return tmux.SetSessionOrder(ctx, server, order)
-}
-func (p *prodTmuxOps) GetServerRank(ctx context.Context, server string) (*int, error) {
-	return tmux.GetServerRank(ctx, server)
-}
-func (p *prodTmuxOps) SetServerRank(ctx context.Context, server string, rank int) error {
-	return tmux.SetServerRank(ctx, server, rank)
-}
 func (p *prodTmuxOps) ReadServerMarks(ctx context.Context, server string) (tmux.ServerMarks, error) {
 	return tmux.ReadServerMarks(ctx, server)
-}
-func (p *prodTmuxOps) IsEphemeralServer(ctx context.Context, server string) (bool, error) {
-	return tmux.IsEphemeralServer(ctx, server)
-}
-func (p *prodTmuxOps) IsGuardedServer(ctx context.Context, server string) (bool, error) {
-	return tmux.IsGuardedServer(ctx, server)
-}
-func (p *prodTmuxOps) MarkServerProtected(ctx context.Context, server string) error {
-	return tmux.MarkServerProtected(ctx, server)
-}
-func (p *prodTmuxOps) UnmarkServerProtected(ctx context.Context, server string) error {
-	return tmux.UnmarkServerProtected(ctx, server)
-}
-func (p *prodTmuxOps) IsManagedServer(ctx context.Context, server string) (bool, error) {
-	return tmux.IsManagedServer(ctx, server)
-}
-func (p *prodTmuxOps) MarkServerManaged(ctx context.Context, server string) error {
-	return tmux.MarkServerManaged(ctx, server)
-}
-func (p *prodTmuxOps) UnmarkServerManaged(ctx context.Context, server string) error {
-	return tmux.UnmarkServerManaged(ctx, server)
-}
-func (p *prodTmuxOps) ReloadConfig(server string) error {
-	return tmux.ReloadConfig(server)
 }
 func (p *prodTmuxOps) ClearPaneMode(ctx context.Context, paneID, server string) error {
 	return tmux.ClearPaneModeCtx(ctx, paneID, server)
@@ -1004,7 +719,6 @@ func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Con
 		sessions:        &prodSessionFetcher{resolver: registry.Lookup},
 		tmux:            &prodTmuxOps{},
 		riff:            prodRiffEngine{},
-		wt:              prodWtOps{},
 		hop:             hop.NewClient(),
 		hostname:        hostname,
 		sshUser:         sshUser,
@@ -1020,10 +734,6 @@ func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Con
 		cronRunsDirFn:   operatorloop.Dir,
 		attachRegistry:  registry,
 	}
-	// Wire the two on-demand PR-refresh kicks for POST /api/status/refresh. The
-	// collector kick nil-guards its own pointer (a partially-wired server may
-	// have none); the branch kick targets the process-wide default refresher
-	// Start()ed above.
 	s.refreshCollectorFn = func(ctx context.Context) {
 		if s.prStatus != nil {
 			s.prStatus.RefreshNow(ctx)
@@ -1131,20 +841,6 @@ func NewTestRouterWithRiffAndServer(logger *slog.Logger, sf SessionFetcher, ops 
 	}
 	seedTestPorts(s)
 	return s.buildRouter(), s
-}
-
-// NewTestRouterWithWt is NewTestRouter plus an injected WtOps, used by the
-// open handler tests to stub the wt wrapper (mirrors NewTestRouterWithRiff).
-func NewTestRouterWithWt(logger *slog.Logger, sf SessionFetcher, ops TmuxOps, wtOps WtOps, hostname string) chi.Router {
-	s := &Server{
-		logger:   logger,
-		sessions: sf,
-		tmux:     ops,
-		wt:       wtOps,
-		hostname: hostname,
-	}
-	seedTestPorts(s)
-	return s.buildRouter()
 }
 
 // NewTestRouterWithHop is NewTestRouter plus an injected HopOps, used by the
@@ -1293,9 +989,6 @@ func (s *Server) buildRouter() chi.Router {
 	r.Get("/api/daemon/autostart", s.handleDaemonAutostart)
 	r.Post("/api/daemon/autostart", s.handleDaemonAutostartPost)
 	r.Get("/api/sessions", s.handleSessionsList)
-	r.Post("/api/sessions", s.handleSessionCreate)
-	r.Get("/api/sessions/order", s.handleSessionOrderGet)
-	r.Post("/api/sessions/order", s.handleSessionOrderPost)
 	// Cron — server-scoped schedule entries: entries + derived facts (GET) and
 	// the create/delete/mute/pin/edit mutations (POST per §IX), each mutation waking the
 	// SSE hub explicitly (file writes emit no tmux event). See api/cron.go.
@@ -1312,38 +1005,8 @@ func (s *Server) buildRouter() chi.Router {
 	r.Get("/api/operator/activity", s.handleOperatorActivity)
 	r.Get("/api/operator/runs/{server}/{id}/brief", s.handleOperatorRunFile(operatorloop.BriefPath, false))
 	r.Get("/api/operator/runs/{server}/{id}/log", s.handleOperatorRunFile(operatorloop.LogPath, true))
-	r.Post("/api/sessions/{session}/color", s.handleSessionColor)
-	r.Post("/api/sessions/{session}/flair", s.handleSessionFlair)
-	r.Post("/api/sessions/{session}/agent-preset", s.handleSessionAgentPreset)
-	r.Post("/api/sessions/{session}/kill", s.handleSessionKill)
-	r.Post("/api/sessions/{session}/rename", s.handleSessionRename)
-	r.Post("/api/sessions/{session}/sort-windows", s.handleSessionSortWindows)
-	r.Post("/api/sessions/{session}/windows", s.handleWindowCreate)
-	r.Post("/api/windows/{windowId}/kill", s.handleWindowKill)
-	r.Post("/api/windows/move-block", s.handleWindowMoveBlock)
-	r.Post("/api/windows/{windowId}/move", s.handleWindowMove)
-	r.Post("/api/windows/{windowId}/move-to-session", s.handleWindowMoveToSession)
-	r.Post("/api/windows/{windowId}/rename", s.handleWindowRename)
-	r.Post("/api/windows/{windowId}/fit", s.handleWindowFit)
-	r.Post("/api/windows/{windowId}/options", s.handleWindowOptions)
-	r.Post("/api/windows/{windowId}/agent-preset", s.handleWindowAgentPreset)
-	// Cross-tab layout verbs — a surface is live in one tab; moving it is a
-	// server-recomputed two-window write chained in one tmux invocation. See
-	// api/layout_borrow.go.
-	r.Post("/api/layout/borrow", s.handleLayoutBorrow)
-	r.Post("/api/layout/return", s.handleLayoutReturn)
-	// Web-tab verbs (POST only, §IX) — see api/windows_web.go.
-	r.Post("/api/windows/{windowId}/web", s.handleWindowWebAdd)
 	r.Post("/api/windows/{windowId}/open-url", s.handleOpenURL)
-	r.Post("/api/windows/{windowId}/web/{n}/remove", s.handleWindowWebRemove)
-	r.Post("/api/windows/{windowId}/web/{n}/select", s.handleWindowWebSelect)
-	r.Post("/api/windows/{windowId}/web/{n}/move", s.handleWindowWebMove)
-	r.Post("/api/windows/{windowId}/keys", s.handleWindowKeys)
 	r.Post("/api/windows/{windowId}/send", s.handleWindowSend)
-	r.Post("/api/windows/{windowId}/select", s.handleWindowSelect)
-	r.Post("/api/windows/{windowId}/select-pane", s.handleWindowSelectPane)
-	r.Post("/api/windows/{windowId}/split", s.handleWindowSplit)
-	r.Post("/api/windows/{windowId}/close-pane", s.handleClosePaneKill)
 	// Operator actuation seam — templated work items delivered to the server's
 	// operator window via the shared injection engine (see api/send.go and
 	// api/operator.go).
@@ -1358,36 +1021,10 @@ func (s *Server) buildRouter() chi.Router {
 	// The trigger door's HTTP half — writes the server's wake marker the cron
 	// tick consumes. See api/operator_wake.go.
 	r.Post("/api/operator/wake", s.handleOperatorWake)
-	// Derived per-tab .code-workspace file — read-shaped ensure (GET, §IX); the
-	// ONLY daemon-side writer of workspace files. See api/codeworkspace.go.
-	r.Get("/api/windows/{windowId}/code-workspace", s.handleCodeWorkspace)
-	// The first-boot rescue's status read: extension-installed + the tab's
-	// newest pid-alive host-record stamp, derived per request. See
-	// api/codebridge.go.
-	r.Get("/api/windows/{windowId}/code-bridge", s.handleCodeBridge)
-	// Open a file in the tab's code-server editor via rk-code-bridge. See
-	// api/codeopen.go.
-	r.Post("/api/windows/{windowId}/code-open", s.handleCodeOpen)
-	// Conversation fork — a new window in the SAME session + directory, resuming
-	// the window's agent session with --fork-session. See api/fork.go.
-	r.Post("/api/windows/{windowId}/fork", s.handleWindowFork)
-	// Agent chat export — snapshots the window's conversation via gig and
-	// streams either Markdown or a portable .tar.gz bundle. See api/chat_export.go.
-	r.Post("/api/windows/{windowId}/chat-export", s.handleWindowChatExport)
-	// Recently-closed windows — the kill-seam ring (read GET; mutations POST per
-	// §IX). See api/closed.go.
-	r.Get("/api/windows/closed", s.handleClosedList)
-	r.Post("/api/windows/closed/{id}/reopen", s.handleClosedReopen)
-	r.Post("/api/windows/closed/{id}/dismiss", s.handleClosedDismiss)
-	r.Post("/api/windows/closed/{id}/resume", s.handleClosedResume)
 	r.Get("/api/directories", s.handleDirectories)
 	r.Get("/api/worktrees", s.handleWorktrees)
-	r.Get("/api/git/wt-targets", s.handleWtTargets)
 	r.Post("/api/sessions/{session}/upload", s.handleUpload)
 	r.Post("/api/preview-scope", s.handlePreviewScope)
-	r.Post("/api/tmux/reload-config", s.handleTmuxReloadConfig)
-	r.Post("/api/tmux/init-conf", s.handleTmuxInitConf)
-	r.Post("/api/status/refresh", s.handleStatusRefresh)
 	r.Get("/api/plans", s.handlePlanList)
 	r.Get("/api/plans/{id}", s.handlePlanGet)
 	r.Get("/api/plans/{id}/artifacts/*", s.handlePlanArtifact)
@@ -1416,14 +1053,8 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/restart", s.handleRestart)
 	r.Post("/api/code-server/restart", s.handleCodeServerRestart)
 
-	// Riff — web-UI agent spawn (POST) + preset list (GET). See api/riff.go.
-	r.Post("/api/riff", s.handleRiffSpawn)
+	// Riff presets list (GET). See api/riff.go.
 	r.Get("/api/riff/presets", s.handleRiffPresets)
-
-	// Open-in-App — host app registry (GET, fail-silent) + validated launch
-	// (POST per §IX). See api/open.go.
-	r.Get("/api/open-apps", s.handleOpenApps)
-	r.Post("/api/open", s.handleOpen)
 
 	// hop personal repo registry (Constitution III & IX). See api/hop.go.
 	r.Get("/api/hop/repos", s.handleHopRepos)
@@ -1431,27 +1062,10 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/hop/add", s.handleHopAdd)
 	r.Post("/api/hop/clone", s.handleHopClone)
 	r.Post("/api/hop/rm", s.handleHopRm)
-	r.Post("/api/hop/clone-workspace", s.handleHopCloneWorkspace)
 
-	// Server management routes
+	// Server list + wake routes
 	r.Get("/api/servers", s.handleServersList)
-	r.Post("/api/servers", s.handleServerCreate)
-	r.Post("/api/servers/order", s.handleServerOrderPost)
-	r.Post("/api/servers/kill", s.handleServerKill)
-	r.Post("/api/servers/protect", s.handleServerProtect)
-	r.Post("/api/servers/agent-preset", s.handleServerAgentPreset)
-	r.Post("/api/servers/adopt", s.handleServerAdopt)
 	r.Post("/api/servers/wake", s.handleServerWake)
-
-	// Recovery — reboot-orphaned server offers (read-only GET) plus the
-	// user-initiated restore/dismiss mutations (POST per §IX). See
-	// api/recovery.go.
-	r.Get("/api/recovery", s.handleRecoveryList)
-	r.Post("/api/recovery/restore", s.handleRecoveryRestore)
-	r.Post("/api/recovery/dismiss", s.handleRecoveryDismiss)
-
-	// Keybindings
-	r.Get("/api/keybindings", s.handleKeybindings)
 
 	// Settings (global, not per-server) — one registry-driven surface:
 	// GET returns registry metadata + current values; POST is a partial merge

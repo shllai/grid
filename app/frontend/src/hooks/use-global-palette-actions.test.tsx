@@ -49,11 +49,6 @@ vi.mock("@/api/client", async (importActual) => ({
   getHopRepos: vi.fn().mockResolvedValue({ status: "missing", repos: [] }),
   scanHopRepos: vi.fn().mockResolvedValue({ status: "ready", repos: [] }),
   cloneHopRepo: vi.fn(),
-  cloneHopWorkspace: vi.fn().mockResolvedValue({ ok: true, group: "planner", windowId: "@0" }),
-  createServer: vi.fn().mockResolvedValue({ ok: true, windowId: "@0" }),
-  spawnRiff: vi.fn(),
-  getAllServerColors: vi.fn().mockResolvedValue({}),
-  setServerColor: vi.fn(),
 }));
 vi.mock("@/api/grid-client", async (importActual) => ({
   ...(await importActual<typeof import("@/api/grid-client")>()),
@@ -99,7 +94,7 @@ vi.mock("@/api/grid-client", async (importActual) => ({
   resolveGridTarget: vi.fn().mockRejectedValue(new Error("not found")),
 }));
 import { fetchGridHost, createGridWorkspace, createGridTab } from "@/api/grid-client";
-import { getCron, muteCron, deleteCron, startOperator, postSettings, restartOpenAIMCP, getGigPresets, getHopRepos, scanHopRepos, cloneHopWorkspace, createServer } from "@/api/client";
+import { getCron, muteCron, deleteCron, startOperator, postSettings, restartOpenAIMCP, getGigPresets, getHopRepos, scanHopRepos } from "@/api/client";
 import { subscribeWorkspaceLauncher } from "@/lib/workspace-launcher";
 import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import { EMPTY_SWEEP } from "@/components/plan-clear-queue/sweep";
@@ -224,8 +219,6 @@ describe("useGlobalPaletteActions", () => {
     vi.mocked(getGigPresets).mockReset().mockResolvedValue(GIG_INSTALLED);
     vi.mocked(getHopRepos).mockReset().mockResolvedValue({ status: "missing", repos: [] });
     vi.mocked(scanHopRepos).mockReset().mockResolvedValue({ status: "ready", repos: [] });
-    vi.mocked(cloneHopWorkspace).mockReset().mockResolvedValue({ ok: true, group: "planner", windowId: "@0" });
-    vi.mocked(createServer).mockReset().mockResolvedValue({ ok: true, windowId: "@0" });
   });
   afterEach(() => {
     cleanup();
@@ -524,27 +517,24 @@ describe("useGlobalPaletteActions", () => {
     );
   });
 
-  it("registers the three Panel: Toggle actions plus Work: Toggle workspace filter", () => {
+  it("registers the three Panel: Toggle actions", () => {
     renderHook();
     const byId = new Map(captured.map((a) => [a.id, a]));
     expect(byId.get("panel-toggle-plans")?.label).toBe("Panel: Toggle Plans");
     expect(byId.get("panel-toggle-boards")).toBeUndefined();
-    expect(byId.get("work-toggle-filter")?.label).toBe("Work: Toggle workspace filter");
+    expect(byId.get("work-toggle-filter")).toBeUndefined();
     expect(byId.get("panel-toggle-server")).toBeUndefined();
     expect(byId.get("panel-toggle-pane")?.label).toBe("Panel: Toggle Pane");
     expect(byId.get("panel-toggle-host")?.label).toBe("Panel: Toggle Host");
     expect(byId.get("panel-toggle-clock")).toBeUndefined();
 
-    // Defaults: plans/filter on, pane/host off.
+    // Defaults: plans on, pane/host off.
     act(() => byId.get("panel-toggle-plans")?.onSelect());
     expect(localStorage.getItem("grid-sidebar-section-plans")).toBe("false");
 
     act(() => byId.get("panel-toggle-pane")?.onSelect());
     expect(localStorage.getItem("grid-sidebar-section-pane")).toBe("true");
     expect(localStorage.getItem("grid-sidebar-section-host")).toBeNull();
-
-    act(() => byId.get("work-toggle-filter")?.onSelect());
-    expect(localStorage.getItem("grid-panel-server")).toBe("false");
   });
 
   it("registers Plan: Open <name> for both bound and unbound plans", () => {

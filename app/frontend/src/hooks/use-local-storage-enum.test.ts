@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { renderHook, act, cleanup, waitFor } from "@testing-library/react";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { renderHook, act, cleanup } from "@testing-library/react";
 import { useLocalStorageEnum } from "./use-local-storage-enum";
-import { useSessionsScope, SESSIONS_SCOPE_KEY } from "./use-sessions-scope";
 
 const KEY = "test-enum-key";
 const VALUES = ["all", "current"] as const;
@@ -68,50 +67,5 @@ describe("useLocalStorageEnum", () => {
 
     const second = renderEnum();
     expect(second.result.current[0]).toBe("current");
-  });
-});
-
-describe("useSessionsScope", () => {
-  it("defaults to 'current' and persists under grid-panel-sessions-scope", () => {
-    const { result } = renderHook(() => useSessionsScope());
-    expect(result.current[0]).toBe("current");
-
-    act(() => result.current[1]("all"));
-    expect(localStorage.getItem(SESSIONS_SCOPE_KEY)).toBe("all");
-  });
-
-  it("treats an unrecognized stored scope as 'current'", () => {
-    localStorage.setItem(SESSIONS_SCOPE_KEY, "everything");
-    const { result } = renderHook(() => useSessionsScope());
-    expect(result.current[0]).toBe("current");
-  });
-
-  it("syncs sessionsScope through desktop viewer prefs when gridShell.prefs.onViewerChange is present", async () => {
-    let push: (payload: unknown) => void = () => {};
-    const set = vi.fn(async (_key: string, val: string) => {
-      push({ viewer: { sessionsScope: val } });
-      return { ok: true };
-    });
-    window.gridShell = {
-      version: "test",
-      platform: "linux",
-      prefs: {
-        get: async () => ({ ok: true, prefs: { viewer: { sessionsScope: "all" } } }),
-        set,
-        seed: vi.fn(async () => ({ ok: true })),
-        onChange: () => () => {},
-        onViewerChange: (receive: typeof push) => {
-          push = receive;
-          return () => {};
-        },
-      },
-    };
-    const { result } = renderHook(() => useSessionsScope());
-    await waitFor(() => expect(result.current[0]).toBe("all"));
-
-    await act(async () => result.current[1]("current"));
-    expect(set).toHaveBeenCalledWith("viewer.sessionsScope", "current");
-    expect(result.current[0]).toBe("current");
-    expect(localStorage.getItem(SESSIONS_SCOPE_KEY)).toBe("current");
   });
 });

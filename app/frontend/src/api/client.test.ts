@@ -3,68 +3,29 @@ import { http, HttpResponse } from "msw";
 import { server as mswServer } from "../../tests/msw/server";
 import { resetMockSessions } from "../../tests/msw/handlers";
 import {
-  forkWindow,
-  getWtTargets,
   getHealth,
   getOperatorNotes,
-  getOpenApps,
-  openInApp,
-  getSessions,
-  setSessionOrder,
-  createSession,
-  renameSession,
-  killSession,
-  createWindow,
-  killWindow,
-  fitWindow,
-  renameWindow,
   sendToWindow,
   sendOperatorRequest,
-  sendServerOperatorRequest,
   startOperator,
   getHopRepos,
   scanHopRepos,
   addHopRepo,
   cloneHopRepo,
   removeHopRepo,
-  cloneHopWorkspace,
   ApiError,
   type GigPresetWrite,
-  exportWindowChat,
-  fetchCodeWorkspace,
-  fetchCodeBridge,
-  openFileInCode,
   fetchGuiStatus,
-  launchGuiApp,
-  resizeGui,
   restartGui,
   saveOpenAIMCPKey,
   restartOpenAIMCP,
   getDirectories,
   getWorktrees,
   uploadFile,
-  killServer,
-  createServer,
-  setServerProtected,
-  getServerColor,
-  setServerColor,
-  getAllServerColors,
-  getAllServerFlairs,
-  setServerFlair,
   getInstanceColor,
-  getSSHHost,
-  setSSHHost,
-  getInstanceName,
   setInstanceName,
   getSettingsEntries,
   postSettings,
-  setWindowColor,
-  setWindowRole,
-  setWindowFlair,
-  setSessionFlair,
-  setSessionAgentPreset,
-  setServerAgentPreset,
-  setWindowAgentPreset,
   getGigPresets,
   showGigPreset,
   getGigModels,
@@ -83,21 +44,11 @@ import {
   upgradeGigCli,
   getFabConfig,
   postFabConfig,
-  spawnRiff,
   getRiffPresets,
-  addWebTab,
-  removeWebTab,
-  selectWebTab,
-  borrowLayout,
-  returnLayout,
   triggerUpdate,
   triggerForceUpdate,
   triggerRestart,
-  refreshStatus,
   checkForUpdates,
-  getRecoveryOffers,
-  restoreRecoveryServer,
-  dismissRecoveryServer,
   DAEMON_SERVER,
   isInfraServer,
   compareServers,
@@ -105,7 +56,6 @@ import {
   muteCron,
   editCron,
   getTailscaleStatus,
-  postTailscaleLogin,
   postTailscaleLogout,
   postTailscaleRename,
   postTailscaleRetry,
@@ -140,289 +90,6 @@ describe("API client", () => {
     );
     const health = await getHealth();
     expect(health.sshHost).toBe("devbox");
-  });
-
-  it.each([
-    [undefined, "server=work", null],
-    ["checkout" as const, "server=work", null],
-    ["worktree" as const, "where=worktree&server=work", "worktree"],
-  ])("forkWindow(where=%s) POSTs the fork endpoint with the matching query", async (where, wantQuery, wantWhere) => {
-    let gotSearch = "";
-    mswServer.use(
-      http.post("/api/windows/:id/fork", ({ request, params }) => {
-        const url = new URL(request.url);
-        gotSearch = url.search;
-        expect(params.id).toBe("@7");
-        return HttpResponse.json({ server: "work", session: "dev", window: "w-fork", windowId: "@9" });
-      }),
-    );
-    const res = await forkWindow("work", "@7", where);
-    expect(res.windowId).toBe("@9");
-    expect(gotSearch).toBe(`?${wantQuery}`);
-    expect(new URLSearchParams(gotSearch).get("where")).toBe(wantWhere);
-  });
-
-  it("forkWindow(..., detached=true) appends detached=true query param", async () => {
-    let gotSearch = "";
-    mswServer.use(
-      http.post("/api/windows/:id/fork", ({ request }) => {
-        gotSearch = new URL(request.url).search;
-        return HttpResponse.json({ server: "work", session: "dev", window: "w-fork", windowId: "@9" });
-      }),
-    );
-    await forkWindow("work", "@7", "worktree", true);
-    const params = new URLSearchParams(gotSearch);
-    expect(params.get("where")).toBe("worktree");
-    expect(params.get("detached")).toBe("true");
-    expect(params.get("agent_preset")).toBeNull();
-    expect(params.get("server")).toBe("work");
-  });
-
-  it("forkWindow(..., agentPreset) appends agent_preset when non-empty and returns transfer metadata", async () => {
-    const searches: string[] = [];
-    mswServer.use(
-      http.post("/api/windows/:id/fork", ({ request }) => {
-        searches.push(new URL(request.url).search);
-        return HttpResponse.json({
-          server: "work",
-          session: "dev",
-          window: "w-codex",
-          windowId: "@10",
-          worktreePath: "/tmp/wt",
-          mode: "canonical",
-          targetCli: "codex",
-        });
-      }),
-    );
-    const res = await forkWindow("work", "@7", "worktree", false, "codex");
-    expect(res).toEqual({
-      server: "work",
-      session: "dev",
-      window: "w-codex",
-      windowId: "@10",
-      worktreePath: "/tmp/wt",
-      mode: "canonical",
-      targetCli: "codex",
-    });
-    expect(new URLSearchParams(searches[0]).get("agent_preset")).toBe("codex");
-    expect(new URLSearchParams(searches[0]).get("where")).toBe("worktree");
-
-    await forkWindow("work", "@7", "checkout", false, "");
-    expect(new URLSearchParams(searches[1]).get("agent_preset")).toBeNull();
-  });
-
-  it("getOpenApps returns the registry array", async () => {
-    mswServer.use(
-      http.get("/api/open-apps", () =>
-        HttpResponse.json([{ id: "vscode", label: "VS Code", kind: "editor" }]),
-      ),
-    );
-    const apps = await getOpenApps();
-    expect(apps).toEqual([{ id: "vscode", label: "VS Code", kind: "editor" }]);
-  });
-
-  it("getOpenApps is fail-silent: non-200 resolves to []", async () => {
-    mswServer.use(
-      http.get("/api/open-apps", () =>
-        HttpResponse.json({ error: "boom" }, { status: 500 }),
-      ),
-    );
-    await expect(getOpenApps()).resolves.toEqual([]);
-  });
-
-  it("getOpenApps is fail-silent: non-array body resolves to []", async () => {
-    mswServer.use(
-      http.get("/api/open-apps", () => HttpResponse.json({ nope: true })),
-    );
-    await expect(getOpenApps()).resolves.toEqual([]);
-  });
-
-  it("openInApp POSTs path+app to /api/open with the server query", async () => {
-    let capturedUrl = "";
-    let capturedBody: unknown = null;
-    mswServer.use(
-      http.post("/api/open", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = await request.json();
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const res = await openInApp("runkit", "/Users/x/code/proj", "vscode");
-    expect(res.ok).toBe(true);
-    expect(capturedUrl).toContain("?server=runkit");
-    expect(capturedBody).toEqual({ path: "/Users/x/code/proj", app: "vscode" });
-  });
-
-  it("openInApp throws the server's error message on failure", async () => {
-    mswServer.use(
-      http.post("/api/open", () =>
-        HttpResponse.json({ error: "unknown app" }, { status: 400 }),
-      ),
-    );
-    await expect(openInApp("runkit", "/x", "nope")).rejects.toThrow("unknown app");
-  });
-
-  it("getSessions fetches GET /api/sessions with server query", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.get("/api/sessions", ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json([]);
-      }),
-    );
-    await getSessions("server-B");
-    expect(capturedUrl).toContain("?server=server-B");
-  });
-
-  it("createSession sends POST /api/sessions with name and cwd", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.post("/api/sessions", async ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json({ ok: true }, { status: 201 });
-      }),
-    );
-    const result = await createSession("runkit", "my-project", "~/code/my-project");
-    expect(result.ok).toBe(true);
-    expect(capturedUrl).toContain("?server=runkit");
-  });
-
-  it("createSession sends POST /api/sessions with name only", async () => {
-    const result = await createSession("runkit", "bare");
-    expect(result.ok).toBe(true);
-  });
-
-  it("createSession sends the captured server in the query string", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.post("/api/sessions", async ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json({ ok: true }, { status: 201 });
-      }),
-    );
-    await createSession("server-B", "foo");
-    expect(capturedUrl).toMatch(/\/api\/sessions\?server=server-B$/);
-  });
-
-  it("renameSession sends POST /api/sessions/:session/rename with server query", async () => {
-    let capturedUrl = "";
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/sessions/:session/rename", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await renameSession("server-B", "foo", "bar");
-    expect(result.ok).toBe(true);
-    expect(capturedUrl).toMatch(/\/api\/sessions\/foo\/rename\?server=server-B$/);
-    expect(capturedBody.name).toBe("bar");
-  });
-
-  it("killSession sends POST /api/sessions/:session/kill with server query", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.post("/api/sessions/:session/kill", ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await killSession("server-B", "foo");
-    expect(result.ok).toBe(true);
-    expect(capturedUrl).toMatch(/\/api\/sessions\/foo\/kill\?server=server-B$/);
-  });
-
-  it("createWindow posts the route, query, and provided optional fields", async () => {
-    let capturedUrl = "";
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/sessions/:session/windows", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true }, { status: 201 });
-      }),
-    );
-
-    const result = await createWindow("server-B", "foo", "editor", "/home/user/project");
-    expect(result.ok).toBe(true);
-    expect(capturedUrl).toMatch(/\/api\/sessions\/foo\/windows\?server=server-B$/);
-    expect(capturedBody).toEqual({ name: "editor", cwd: "/home/user/project" });
-  });
-
-  it("createWindow forwards detached=true and returns windowId", async () => {
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/sessions/:session/windows", async ({ request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ ok: true, windowId: "@12" }, { status: 201 });
-      }),
-    );
-
-    const result = await createWindow("server-B", "foo", undefined, "/tmp", undefined, true);
-    expect(result).toEqual({ ok: true, windowId: "@12" });
-    expect(capturedBody).toEqual({ cwd: "/tmp", detached: true });
-  });
-
-  it.each([
-    { label: "cwd", name: "editor", cwd: undefined, omitted: "cwd", kept: ["name", "editor"] },
-    { label: "name", name: undefined, cwd: "/home/user/project", omitted: "name", kept: ["cwd", "/home/user/project"] },
-  ] as const)("createWindow omits an absent $label", async ({ name, cwd, omitted, kept }) => {
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/sessions/:session/windows", async ({ request }) => {
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true }, { status: 201 });
-      }),
-    );
-
-    await createWindow("runkit", "run-kit", name, cwd);
-    expect(capturedBody[omitted]).toBeUndefined();
-    expect(capturedBody[kept[0]]).toBe(kept[1]);
-  });
-
-  it("killWindow sends POST /api/windows/:windowId/kill with server query", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.post("/api/windows/:windowId/kill", ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await killWindow("server-B", "@3");
-    expect(result.ok).toBe(true);
-    expect(capturedUrl).toMatch(/\/api\/windows\/%403\/kill\?server=server-B$/);
-  });
-
-  it("fitWindow sends a bodyless POST to the encoded window on the selected server", async () => {
-    let capturedUrl = "";
-    let capturedBody: string | undefined;
-    mswServer.use(
-      http.post("/api/windows/:windowId/fit", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = await request.text();
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await expect(fitWindow("server-B", "@3")).resolves.toEqual({ ok: true });
-    expect(capturedUrl).toMatch(/\/api\/windows\/%403\/fit\?server=server-B$/);
-    expect(capturedBody).toBe("");
-  });
-
-  it("renameWindow sends POST /api/windows/:windowId/rename with server query", async () => {
-    let capturedUrl = "";
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/windows/:windowId/rename", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await renameWindow("runkit", "@0", "renamed");
-    expect(result.ok).toBe(true);
-    expect(capturedUrl).toMatch(/\/api\/windows\/%400\/rename\?server=runkit$/);
-    expect(capturedBody.name).toBe("renamed");
   });
 
   it("sendToWindow POSTs /api/windows/:windowId/send with intent and server query", async () => {
@@ -559,88 +226,15 @@ describe("API client", () => {
     expect(capturedUrl).toContain("?server=runkit");
   });
 
-  it("createServer posts only the name when no cwd is given", async () => {
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/servers", async ({ request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ ok: true, group: "0" }, { status: 201 });
-      }),
-    );
-    const res = await createServer("w");
-    expect(capturedBody).toEqual({ name: "w" });
-    expect(res.group).toBe("0");
-  });
-
-  it("createServer includes cwd only when non-empty", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    mswServer.use(
-      http.post("/api/servers", async ({ request }) => {
-        bodies.push((await request.json()) as Record<string, unknown>);
-        return HttpResponse.json({ ok: true, group: "hexokit" }, { status: 201 });
-      }),
-    );
-    await createServer("w", "~/code/hexokit");
-    await createServer("w", "");
-    expect(bodies).toEqual([{ name: "w", cwd: "~/code/hexokit" }, { name: "w" }]);
-  });
-
-  it("killServer does NOT carry a server query string", async () => {
-    let capturedUrl = "";
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/servers/kill", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await killServer("runkit");
-    expect(capturedUrl).toMatch(/\/api\/servers\/kill$/);
-    expect(capturedBody.name).toBe("runkit");
-    expect(capturedBody.force).toBe(false);
-  });
-
-  it("killServer carries force for a protected-target force kill", async () => {
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/servers/kill", async ({ request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await killServer("grid-daemon", true);
-    expect(capturedBody.name).toBe("grid-daemon");
-    expect(capturedBody.force).toBe(true);
-  });
-
-  it("setServerProtected posts name + protected to the protect endpoint", async () => {
-    let capturedUrl = "";
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/servers/protect", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setServerProtected("vault", true);
-    expect(capturedUrl).toMatch(/\/api\/servers\/protect$/);
-    expect(capturedBody).toEqual({ name: "vault", protected: true });
-
-    await setServerProtected("vault", false);
-    expect(capturedBody).toEqual({ name: "vault", protected: false });
-  });
-
   it("encodes server names with special characters", async () => {
     let capturedUrl = "";
     mswServer.use(
-      http.post("/api/sessions/:session/rename", ({ request }) => {
+      http.post("/api/windows/:windowId/send", ({ request }) => {
         capturedUrl = request.url;
         return HttpResponse.json({ ok: true });
       }),
     );
-    await renameSession("server with spaces", "foo", "bar");
+    await sendToWindow("server with spaces", "@0", "", "enter");
     expect(capturedUrl).toContain("?server=server%20with%20spaces");
   });
 });
@@ -682,41 +276,6 @@ describe("operator request outcomes", () => {
       { template: "user-message", text: "hello operator" },
       { template: "fix-tab-name" },
     ]);
-  });
-
-  it("distinguishes server delivery from queueing and preserves the optional session body", async () => {
-    const bodies: unknown[] = [];
-    let queued = false;
-    mswServer.use(
-      http.post("/api/operator-request", async ({ request }) => {
-        bodies.push(await request.json());
-        return queued
-          ? HttpResponse.json({ queued: true }, { status: 202 })
-          : HttpResponse.json({ ok: true });
-      }),
-    );
-    await expect(sendServerOperatorRequest("default", "brief-me", "")).resolves.toEqual({
-      outcome: "delivered",
-    });
-    queued = true;
-    await expect(
-      sendServerOperatorRequest("default", "update-annotations", "", "work"),
-    ).resolves.toEqual({ outcome: "queued" });
-    expect(bodies).toEqual([
-      { template: "brief-me", text: "" },
-      { template: "update-annotations", text: "", session: "work" },
-    ]);
-  });
-
-  it("keeps structured operator errors on the throwing path", async () => {
-    mswServer.use(
-      http.post("/api/operator-request", () =>
-        HttpResponse.json({ error: "operator queue is full" }, { status: 409 }),
-      ),
-    );
-    await expect(sendServerOperatorRequest("default", "brief-me", "")).rejects.toThrow(
-      "operator queue is full",
-    );
   });
 });
 
@@ -775,200 +334,6 @@ describe("startOperator", () => {
   });
 });
 
-describe("web tab verb wrappers", () => {
-  it("addWebTab POSTs {target} to /api/windows/:windowId/web with server query", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    let capturedBody: { target?: string } = {};
-    mswServer.use(
-      http.post("/api/windows/:windowId/web", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        capturedBody = (await request.json()) as { target?: string };
-        return HttpResponse.json(
-          { index: 3, existed: false, url: "/proxy/3003/" },
-          { status: 201 },
-        );
-      }),
-    );
-    const result = await addWebTab("s", "@5", "/proxy/3003/");
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/windows\/%405\/web\?server=s$/);
-    expect(capturedBody).toEqual({ target: "/proxy/3003/" });
-    expect(result).toEqual({ index: 3, existed: false, url: "/proxy/3003/" });
-  });
-
-  it("removeWebTab POSTs /api/windows/:windowId/web/:n/remove with server query", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    mswServer.use(
-      http.post("/api/windows/:windowId/web/:n/remove", ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await removeWebTab("s", "@5", 2);
-    expect(result.ok).toBe(true);
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/windows\/%405\/web\/2\/remove\?server=s$/);
-  });
-
-  it("selectWebTab POSTs /api/windows/:windowId/web/:n/select with server query", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    mswServer.use(
-      http.post("/api/windows/:windowId/web/:n/select", ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await selectWebTab("s", "@5", 3);
-    expect(result.ok).toBe(true);
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/windows\/%405\/web\/3\/select\?server=s$/);
-  });
-
-  it("a 409 rejects with the server's error text verbatim (family cap)", async () => {
-    mswServer.use(
-      http.post("/api/windows/:windowId/web", () =>
-        HttpResponse.json({ error: "web tabs full (16)" }, { status: 409 }),
-      ),
-    );
-    await expect(addWebTab("s", "@5", "/proxy/3009/")).rejects.toThrow(
-      "web tabs full (16)",
-    );
-  });
-});
-
-describe("layout borrow/return verbs", () => {
-  it("borrowLayout POSTs {to, leaf, tree} to /api/layout/borrow with server query", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/layout/borrow", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await borrowLayout("s", {
-      to: "@9",
-      leaf: "@3/tty",
-      tree: "h(tty,@3/tty)",
-    });
-    expect(result.ok).toBe(true);
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/layout\/borrow\?server=s$/);
-    expect(capturedBody).toEqual({ to: "@9", leaf: "@3/tty", tree: "h(tty,@3/tty)" });
-  });
-
-  it("returnLayout POSTs {from, leaf} to /api/layout/return with server query", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/layout/return", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    const result = await returnLayout("s", { from: "@7", leaf: "@3/tty" });
-    expect(result.ok).toBe(true);
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/layout\/return\?server=s$/);
-    expect(capturedBody).toEqual({ from: "@7", leaf: "@3/tty" });
-  });
-
-  it("a 409 rejects as an ApiError carrying the status and the server's message", async () => {
-    mswServer.use(
-      http.post("/api/layout/return", () =>
-        HttpResponse.json({ error: "leaf not held by window" }, { status: 409 }),
-      ),
-    );
-    try {
-      await returnLayout("s", { from: "@7", leaf: "@3/tty" });
-      expect.fail("returnLayout should reject");
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError);
-      if (!(err instanceof ApiError)) return;
-      expect(err.message).toBe("leaf not held by window");
-      expect(err.status).toBe(409);
-    }
-  });
-});
-
-describe("recovery offers client", () => {
-  const offer = {
-    server: "kit",
-    takenAt: "2026-08-20T06:00:00Z",
-    sessionCount: 2,
-    windowCount: 3,
-    sessions: [
-      {
-        name: "dev",
-        color: "4",
-        windows: [
-          { index: 0, name: "shell", paneCount: 1, commands: ["zsh"], resumable: false },
-          { index: 1, name: "agent", paneCount: 2, commands: ["zsh", "claude -c"], resumable: true },
-        ],
-      },
-    ],
-  };
-
-  it("getRecoveryOffers fetches GET /api/recovery and returns the offers list", async () => {
-    mswServer.use(
-      http.get("/api/recovery", () => HttpResponse.json({ offers: [offer] })),
-    );
-    const offers = await getRecoveryOffers();
-    expect(offers).toEqual([offer]);
-  });
-
-  it("getRecoveryOffers resolves [] when the offers key is absent", async () => {
-    mswServer.use(http.get("/api/recovery", () => HttpResponse.json({})));
-    await expect(getRecoveryOffers()).resolves.toEqual([]);
-  });
-
-
-  it("restoreRecoveryServer POSTs {server, resumeAgents} in the body with no query string", async () => {
-    let capturedUrl = "";
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/recovery/restore", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ sessionsCreated: 2 });
-      }),
-    );
-    const report = await restoreRecoveryServer("kit");
-    expect(capturedUrl).toMatch(/\/api\/recovery\/restore$/);
-    expect(capturedBody).toEqual({ server: "kit", resumeAgents: false });
-    expect(report).toEqual({ sessionsCreated: 2 });
-
-    await restoreRecoveryServer("kit", { resumeAgents: true });
-    expect(capturedBody).toEqual({ server: "kit", resumeAgents: true });
-  });
-
-
-  it("dismissRecoveryServer POSTs {server} in the body and returns ok", async () => {
-    let capturedBody: Record<string, string> = {};
-    mswServer.use(
-      http.post("/api/recovery/dismiss", async ({ request }) => {
-        capturedBody = (await request.json()) as Record<string, string>;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await expect(dismissRecoveryServer("kit")).resolves.toEqual({ ok: true });
-    expect(capturedBody).toEqual({ server: "kit" });
-  });
-
-});
-
 describe("API request deduplication", () => {
   it("deduplicates concurrent GET requests to the same endpoint", async () => {
     let callCount = 0;
@@ -988,16 +353,16 @@ describe("API request deduplication", () => {
   it("does not deduplicate POST requests", async () => {
     let callCount = 0;
     mswServer.use(
-      http.post("/api/sessions", async ({ request }) => {
+      http.post("/api/windows/:windowId/send", async ({ request }) => {
         callCount++;
         await request.json();
-        return HttpResponse.json({ ok: true }, { status: 201 });
+        return HttpResponse.json({ ok: true });
       }),
     );
 
     await Promise.all([
-      createSession("runkit", "proj-a"),
-      createSession("runkit", "proj-b"),
+      sendToWindow("runkit", "@0", "", "enter"),
+      sendToWindow("runkit", "@0", "", "enter"),
     ]);
     expect(callCount).toBe(2);
   });
@@ -1036,21 +401,21 @@ describe("API request deduplication", () => {
 
   it("concurrent GET calls to different URLs are not deduplicated", async () => {
     let healthCount = 0;
-    let sessionsCount = 0;
+    let settingsCount = 0;
     mswServer.use(
       http.get("/api/health", () => {
         healthCount++;
         return HttpResponse.json({ status: "ok", hostname: "test-host" });
       }),
-      http.get("/api/sessions", () => {
-        sessionsCount++;
-        return HttpResponse.json([]);
+      http.get("/api/settings", () => {
+        settingsCount++;
+        return HttpResponse.json({ settings: [] });
       }),
     );
 
-    await Promise.all([getHealth(), getSessions("runkit")]);
+    await Promise.all([getHealth(), getSettingsEntries()]);
     expect(healthCount).toBe(1);
-    expect(sessionsCount).toBe(1);
+    expect(settingsCount).toBe(1);
   });
 
   it("concurrent callers both receive the same rejection on failure", async () => {
@@ -1064,184 +429,9 @@ describe("API request deduplication", () => {
     expect(results[0].status).toBe("rejected");
     expect(results[1].status).toBe("rejected");
   });
-
-  it("setSessionOrder sends POST /api/sessions/order with JSON body and server query", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    let capturedBody: { order?: string[] } = {};
-    let capturedContentType = "";
-    mswServer.use(
-      http.post("/api/sessions/order", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        capturedContentType = request.headers.get("content-type") ?? "";
-        capturedBody = (await request.json()) as { order?: string[] };
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setSessionOrder("default", ["main", "dev"]);
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toContain("?server=default");
-    expect(capturedContentType).toContain("application/json");
-    expect(capturedBody.order).toEqual(["main", "dev"]);
-  });
-
 });
 
-// --- Verb migration + unified /options contract (this change) ---
-
-describe("POST verb migration + /options contract", () => {
-  it("setWindowColor POSTs /options with @rk_win_color as a single-index string", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    let capturedBody: { options?: Record<string, string | null> } = {};
-    mswServer.use(
-      http.post("/api/windows/:windowId/options", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        capturedBody = (await request.json()) as typeof capturedBody;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setWindowColor("default", "@2", "5");
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/windows\/%402\/options\?server=default$/);
-    expect(capturedBody.options).toEqual({ "@rk_win_color": "5" });
-  });
-
-  it("setWindowColor POSTs /options with @rk_win_color as a blend string", async () => {
-    let capturedBody: { options?: Record<string, string | null> } = {};
-    mswServer.use(
-      http.post("/api/windows/:windowId/options", async ({ request }) => {
-        capturedBody = (await request.json()) as typeof capturedBody;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setWindowColor("default", "@2", "1+3");
-    expect(capturedBody.options).toEqual({ "@rk_win_color": "1+3" });
-  });
-
-  it("setWindowColor sends @rk_win_color: null to clear", async () => {
-    let capturedBody: { options?: Record<string, string | null> } = {};
-    mswServer.use(
-      http.post("/api/windows/:windowId/options", async ({ request }) => {
-        capturedBody = (await request.json()) as typeof capturedBody;
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setWindowColor("default", "@2", null);
-    expect(capturedBody.options).toEqual({ "@rk_win_color": null });
-  });
-
-  it("setWindowRole POSTs /options with @rk_win_role; null and empty string both clear", async () => {
-    const bodies: Array<{ options?: Record<string, string | null> }> = [];
-    mswServer.use(
-      http.post("/api/windows/:windowId/options", async ({ request }) => {
-        bodies.push((await request.json()) as { options?: Record<string, string | null> });
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setWindowRole("default", "@2", "operator");
-    await setWindowRole("default", "@2", null);
-    await setWindowRole("default", "@2", "");
-    expect(bodies[0].options).toEqual({ "@rk_win_role": "operator" });
-    expect(bodies[1].options).toEqual({ "@rk_win_role": "" });
-    expect(bodies[2].options).toEqual({ "@rk_win_role": "" });
-  });
-
-  it("setWindowFlair POSTs /options with @rk_win_flair; null and empty string both clear", async () => {
-    const bodies: Array<{ options?: Record<string, string | null> }> = [];
-    mswServer.use(
-      http.post("/api/windows/:windowId/options", async ({ request }) => {
-        bodies.push((await request.json()) as { options?: Record<string, string | null> });
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setWindowFlair("s", "@1", "nyan");
-    await setWindowFlair("s", "@1", null);
-    await setWindowFlair("s", "@1", "");
-    expect(bodies[0].options).toEqual({ "@rk_win_flair": "nyan" });
-    expect(bodies[1].options).toEqual({ "@rk_win_flair": "" });
-    expect(bodies[2].options).toEqual({ "@rk_win_flair": "" });
-  });
-
-  it("setSessionFlair POSTs /api/sessions/{session}/flair with {flair}; null clears", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    const bodies: Array<{ flair?: string | null }> = [];
-    mswServer.use(
-      http.post("/api/sessions/:session/flair", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedMethod = request.method;
-        bodies.push((await request.json()) as { flair?: string | null });
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setSessionFlair("default", "alpha", "naruto");
-    await setSessionFlair("default", "alpha", null);
-    expect(capturedMethod).toBe("POST");
-    expect(capturedUrl).toMatch(/\/api\/sessions\/alpha\/flair\?server=default$/);
-    expect(bodies).toEqual([{ flair: "naruto" }, { flair: null }]);
-  });
-
-  it("setSessionAgentPreset POSTs /api/sessions/{session}/agent-preset with {agent_preset}; null clears", async () => {
-    let capturedUrl = "";
-    const bodies: Array<{ agent_preset?: string | null }> = [];
-    mswServer.use(
-      http.post("/api/sessions/:session/agent-preset", async ({ request }) => {
-        capturedUrl = request.url;
-        bodies.push((await request.json()) as { agent_preset?: string | null });
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setSessionAgentPreset("default", "alpha", "codex-review");
-    await setSessionAgentPreset("default", "alpha", null);
-    expect(capturedUrl).toMatch(/\/api\/sessions\/alpha\/agent-preset\?server=default$/);
-    expect(bodies).toEqual([{ agent_preset: "codex-review" }, { agent_preset: null }]);
-  });
-
-  it("setServerAgentPreset POSTs /api/servers/agent-preset with {name, agent_preset}; a 400 throws its message", async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    mswServer.use(
-      http.post("/api/servers/agent-preset", async ({ request }) => {
-        const body = (await request.json()) as Record<string, unknown>;
-        bodies.push(body);
-        if (body.agent_preset === "nope") {
-          return HttpResponse.json({ error: 'unknown agent preset "nope"' }, { status: 400 });
-        }
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setServerAgentPreset("work", "claude");
-    await setServerAgentPreset("work", null);
-    expect(bodies).toEqual([
-      { name: "work", agent_preset: "claude" },
-      { name: "work", agent_preset: null },
-    ]);
-    await expect(setServerAgentPreset("work", "nope")).rejects.toThrow(/unknown agent preset/);
-  });
-
-  it("setWindowAgentPreset POSTs /api/windows/{windowId}/agent-preset?server= with {agent_preset}; null clears; a 400 throws its message", async () => {
-    const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
-    mswServer.use(
-      http.post("/api/windows/:windowId/agent-preset", async ({ request }) => {
-        const body = (await request.json()) as Record<string, unknown>;
-        seen.push({ url: request.url, body });
-        if (body.agent_preset === "nope") {
-          return HttpResponse.json({ error: 'unknown agent preset "nope"' }, { status: 400 });
-        }
-        return HttpResponse.json({ ok: true });
-      }),
-    );
-    await setWindowAgentPreset("work", "@3", "claude-codex");
-    await setWindowAgentPreset("work", "@3", "none");
-    await setWindowAgentPreset("work", "@3", null);
-    expect(seen.map((c) => new URL(c.url).pathname)).toEqual(Array(3).fill("/api/windows/%403/agent-preset"));
-    expect(seen.every((c) => new URL(c.url).searchParams.get("server") === "work")).toBe(true);
-    expect(seen.map((c) => c.body)).toEqual([{ agent_preset: "claude-codex" }, { agent_preset: "none" }, { agent_preset: null }]);
-    await expect(setWindowAgentPreset("work", "@3", "nope")).rejects.toThrow(/unknown agent preset/);
-  });
-
+describe("gig & fab settings endpoints", () => {
   it("getGigPresets GETs /api/gig/presets and returns the installed and not-installed documents as sent", async () => {
     const installed = {
       installed: true,
@@ -1537,145 +727,6 @@ describe("POST verb migration + /options contract", () => {
     expect(bodies).toEqual([{ "dispatch.mode": "pane", "dispatch.column_width": null }]);
   });
 
-  it("spawnRiff sends agent_preset only for an explicit pick", async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    mswServer.use(
-      http.post("/api/riff", async ({ request }) => {
-        bodies.push((await request.json()) as Record<string, unknown>);
-        return HttpResponse.json({ server: "s", session: "a", window: "w", windowId: "@1" });
-      }),
-    );
-    await spawnRiff("s", "a", {});
-    await spawnRiff("s", "a", { agentPreset: "none" });
-    expect(bodies[0]).toEqual({ session: "a" });
-    expect(bodies[1]).toEqual({ session: "a", agent_preset: "none" });
-  });
-
-  it("spawnRiff sends role for a non-default gig role and omits the default session role", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    mswServer.use(
-      http.post("/api/riff", async ({ request }) => {
-        bodies.push((await request.json()) as Record<string, unknown>);
-        return HttpResponse.json({ server: "s", session: "a", window: "w", windowId: "@1" });
-      }),
-    );
-    await spawnRiff("s", "a", { role: "review" });
-    await spawnRiff("s", "a", { role: "session" });
-    expect(bodies[0]).toEqual({ session: "a", role: "review" });
-    expect(bodies[1]).toEqual({ session: "a" });
-    expect(bodies[0]).not.toHaveProperty("tier");
-  });
-
-  it("spawnRiff sends kind='shell' and detached=true when specified, omitting defaults", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    mswServer.use(
-      http.post("/api/riff", async ({ request }) => {
-        bodies.push((await request.json()) as Record<string, unknown>);
-        return HttpResponse.json({ server: "s", session: "a", window: "w", windowId: "@9" });
-      }),
-    );
-    await spawnRiff("s", "a", { kind: "shell", detached: true });
-    await spawnRiff("s", "a", { kind: "agent", detached: false });
-    expect(bodies[0]).toEqual({ session: "a", kind: "shell", detached: true });
-    expect(bodies[1]).toEqual({ session: "a" });
-  });
-
-  it("spawnRiff sends approval only when set and not bypass", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    mswServer.use(
-      http.post("/api/riff", async ({ request }) => {
-        bodies.push((await request.json()) as Record<string, unknown>);
-        return HttpResponse.json({ server: "s", session: "a", window: "w", windowId: "@1" });
-      }),
-    );
-    await spawnRiff("s", "a", {});
-    await spawnRiff("s", "a", { approval: "bypass" });
-    await spawnRiff("s", "a", { approval: "ask" });
-    await spawnRiff("s", "a", { approval: "plan" });
-    expect(bodies[0]).toEqual({ session: "a" });
-    expect(bodies[1]).toEqual({ session: "a" });
-    expect(bodies[2]).toEqual({ session: "a", approval: "ask" });
-    expect(bodies[3]).toEqual({ session: "a", approval: "plan" });
-  });
-
-  it("spawnRiff forwards worktree target options and cwd when set", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    mswServer.use(
-      http.post("/api/riff", async ({ request }) => {
-        bodies.push((await request.json()) as Record<string, unknown>);
-        return HttpResponse.json({ server: "s", session: "a", window: "w", windowId: "@10" });
-      }),
-    );
-    await spawnRiff("s", "a", {
-      windowId: "@4",
-      worktreeBase: "origin/main",
-      worktreeFetch: true,
-      worktreeBranch: "feat/x",
-      worktreeNoInit: true,
-    });
-    await spawnRiff("s", "a", {
-      where: "checkout",
-      cwd: "/home/u/repo.worktrees/calm-badger",
-    });
-    expect(bodies[0]).toEqual({
-      session: "a",
-      windowId: "@4",
-      worktreeBase: "origin/main",
-      worktreeFetch: true,
-      worktreeBranch: "feat/x",
-      worktreeNoInit: true,
-    });
-    expect(bodies[1]).toEqual({
-      session: "a",
-      where: "checkout",
-      cwd: "/home/u/repo.worktrees/calm-badger",
-    });
-  });
-
-  it("getWtTargets requests /api/git/wt-targets with server, session, and optional windowId", async () => {
-    const seen: string[] = [];
-    mswServer.use(
-      http.get("/api/git/wt-targets", ({ request }) => {
-        seen.push(request.url);
-        return HttpResponse.json({
-          inGitRepo: true,
-          repoRoot: "/repo",
-          head: { branch: "main", sha: "abc1234", detached: false, ahead: 0, behind: 0 },
-          defaultBase: "origin/main",
-          branches: [],
-          tags: [],
-          prs: [],
-        });
-      }),
-    );
-    const res = await getWtTargets("work", "main", "@4");
-    expect(res.inGitRepo).toBe(true);
-    expect(seen[0]).toContain("session=main");
-    expect(seen[0]).toContain("windowId=%404");
-    expect(seen[0]).toContain("server=work");
-  });
-
-  it("forkWindow forwards wtOpts query params when provided", async () => {
-    const urls: string[] = [];
-    mswServer.use(
-      http.post("/api/windows/@7/fork", ({ request }) => {
-        urls.push(request.url);
-        return HttpResponse.json({ server: "work", session: "s", window: "w", windowId: "@11" });
-      }),
-    );
-    await forkWindow("work", "@7", "worktree", true, undefined, {
-      worktreePr: "1421",
-      worktreeNoInit: true,
-    });
-    await forkWindow("work", "@7", "checkout", false, undefined, {
-      cwd: "/home/u/calm-badger",
-    });
-    expect(urls[0]).toContain("where=worktree");
-    expect(urls[0]).toContain("detached=true");
-    expect(urls[0]).toContain("worktreePr=1421");
-    expect(urls[0]).toContain("worktreeNoInit=true");
-    expect(urls[1]).toContain("cwd=%2Fhome%2Fu%2Fcalm-badger");
-  });
 
   it("getRiffPresets maps roles from gig, [] when absent", async () => {
     mswServer.use(
@@ -1710,59 +761,6 @@ describe("POST verb migration + /options contract", () => {
     expect(old.agentPresetInherited).toBeUndefined();
   });
 
-  it("setServerColor posts a one-entry server_colors patch (null clears)", async () => {
-    const bodies: unknown[] = [];
-    mswServer.use(
-      http.post("/api/settings", async ({ request }) => {
-        bodies.push(await request.json());
-        return HttpResponse.json({ status: "ok" });
-      }),
-    );
-    await setServerColor("default", "7");
-    await setServerColor("default", "1+3");
-    await setServerColor("default", null);
-    expect(bodies).toEqual([
-      { server_colors: { default: "7" } },
-      { server_colors: { default: "1+3" } },
-      { server_colors: { default: null } },
-    ]);
-  });
-
-  it("getAllServerFlairs reads the server_flairs entry from GET /api/settings", async () => {
-    mswServer.use(
-      http.get("/api/settings", () =>
-        HttpResponse.json({
-          settings: [settingsEntry("server_flairs", "map", { default: "nyan", dev: "cube" })],
-        }),
-      ),
-    );
-    await expect(getAllServerFlairs()).resolves.toEqual({ default: "nyan", dev: "cube" });
-  });
-
-  it("setServerFlair posts a one-entry server_flairs patch; null clears", async () => {
-    const bodies: unknown[] = [];
-    mswServer.use(
-      http.post("/api/settings", async ({ request }) => {
-        bodies.push(await request.json());
-        return HttpResponse.json({ status: "ok" });
-      }),
-    );
-    await setServerFlair("default", "cube");
-    await setServerFlair("default", null);
-    expect(bodies).toEqual([
-      { server_flairs: { default: "cube" } },
-      { server_flairs: { default: null } },
-    ]);
-  });
-
-  it("setServerFlair rejects on a non-2xx (e.g. 400 unknown token)", async () => {
-    mswServer.use(
-      http.post("/api/settings", () =>
-        HttpResponse.json({ error: "Flair must be one of: ..." }, { status: 400 }),
-      ),
-    );
-    await expect(setServerFlair("default", "sparkle")).rejects.toThrow();
-  });
 });
 
 describe("maintenance actions (force update + restart)", () => {
@@ -1944,50 +942,6 @@ describe("checkForUpdates source wiring", () => {
   });
 });
 
-describe("refreshStatus tri-state body", () => {
-  function withStatusBody(body: { status: string }) {
-    mswServer.use(
-      http.post("/api/status/refresh", () => HttpResponse.json(body, { status: 202 })),
-    );
-  }
-
-  it("returns {status:started} for a started 202 body", async () => {
-    withStatusBody({ status: "started" });
-    expect(await refreshStatus()).toEqual({ status: "started" });
-  });
-
-  it("returns {status:coalesced} for a coalesced 202 body", async () => {
-    withStatusBody({ status: "coalesced" });
-    expect(await refreshStatus()).toEqual({ status: "coalesced" });
-  });
-
-  it("returns {status:throttled} for a throttled 202 body", async () => {
-    withStatusBody({ status: "throttled" });
-    expect(await refreshStatus()).toEqual({ status: "throttled" });
-  });
-
-  it("defaults a legacy {status:refreshing} body to started (spin-until-event)", async () => {
-    withStatusBody({ status: "refreshing" });
-    expect(await refreshStatus()).toEqual({ status: "started" });
-  });
-
-  it("defaults an empty/unparseable body to started", async () => {
-    mswServer.use(
-      http.post("/api/status/refresh", () => new HttpResponse(null, { status: 202 })),
-    );
-    expect(await refreshStatus()).toEqual({ status: "started" });
-  });
-
-  it("rejects on a non-2xx", async () => {
-    mswServer.use(
-      http.post("/api/status/refresh", () =>
-        HttpResponse.json({ error: "boom" }, { status: 500 }),
-      ),
-    );
-    await expect(refreshStatus()).rejects.toThrow();
-  });
-});
-
 describe("infra-server identification", () => {
   const si = (name: string): ServerInfo => ({ name, sessionCount: 0 });
 
@@ -2146,41 +1100,7 @@ describe("settings client (registry-driven GET/POST /api/settings)", () => {
     expect(health.hostname).toBe("test-host");
   });
 
-  it.each([
-    { key: "ssh_host", value: "devbox", get: getSSHHost },
-    { key: "instance_name", value: "my-box", get: getInstanceName },
-  ] as const)("get $key resolves stored and unset values", async ({ key, value, get }) => {
-    mswServer.use(
-      http.get("/api/settings", () =>
-        HttpResponse.json({ settings: [settingsEntry(key, "string", value)] }),
-      ),
-    );
-    await expect(get()).resolves.toBe(value);
-
-    mswServer.use(
-      http.get("/api/settings", () =>
-        HttpResponse.json({ settings: [settingsEntry(key, "string", null)] }),
-      ),
-    );
-    await expect(get()).resolves.toBeNull();
-  });
-
-  it.each([
-    {
-      key: "ssh_host",
-      value: "devbox",
-      invalid: "dev box",
-      error: "SSH host cannot contain whitespace or control characters",
-      set: setSSHHost,
-    },
-    {
-      key: "instance_name",
-      value: "my-box",
-      invalid: "bad",
-      error: "Instance name cannot contain control characters",
-      set: setInstanceName,
-    },
-  ] as const)("set $key patches, clears, and surfaces validation errors", async ({ key, value, invalid, error, set }) => {
+  it("setInstanceName patches, clears, and surfaces validation errors", async () => {
     const bodies: unknown[] = [];
     mswServer.use(
       http.post("/api/settings", async ({ request }) => {
@@ -2188,14 +1108,15 @@ describe("settings client (registry-driven GET/POST /api/settings)", () => {
         return HttpResponse.json({ status: "ok" });
       }),
     );
-    await set(value);
-    await set(null);
-    expect(bodies).toEqual([{ [key]: value }, { [key]: null }]);
+    await setInstanceName("my-box");
+    await setInstanceName(null);
+    expect(bodies).toEqual([{ instance_name: "my-box" }, { instance_name: null }]);
 
+    const error = "Instance name cannot contain control characters";
     mswServer.use(
       http.post("/api/settings", () => HttpResponse.json({ error }, { status: 400 })),
     );
-    await expect(set(invalid)).rejects.toThrow(error);
+    await expect(setInstanceName("bad")).rejects.toThrow(error);
   });
 
   it("concurrent getters collapse into one deduplicated GET /api/settings", async () => {
@@ -2206,38 +1127,17 @@ describe("settings client (registry-driven GET/POST /api/settings)", () => {
         return HttpResponse.json({
           settings: [
             settingsEntry("instance_color", "color", "4"),
-            settingsEntry("ssh_host", "string", "devbox"),
-            settingsEntry("instance_name", "string", "my-box"),
-            settingsEntry("server_colors", "map", { dev: "7" }),
-            settingsEntry("server_flairs", "map", { dev: "nyan" }),
           ],
         });
       }),
     );
-    const [sshHost, name, color, colors, flairs, serverColor] = await Promise.all([
-      getSSHHost(),
-      getInstanceName(),
+    const [color, entries] = await Promise.all([
       getInstanceColor(),
-      getAllServerColors(),
-      getAllServerFlairs(),
-      getServerColor("dev"),
+      getSettingsEntries(),
     ]);
     expect(getCount).toBe(1);
-    expect(sshHost).toBe("devbox");
-    expect(name).toBe("my-box");
     expect(color).toBe("4");
-    expect(colors).toEqual({ dev: "7" });
-    expect(flairs).toEqual({ dev: "nyan" });
-    expect(serverColor).toBe("7");
-  });
-
-  it("getServerColor resolves null for a server with no entry", async () => {
-    mswServer.use(
-      http.get("/api/settings", () =>
-        HttpResponse.json({ settings: [settingsEntry("server_colors", "map", { dev: "7" })] }),
-      ),
-    );
-    await expect(getServerColor("prod")).resolves.toBeNull();
+    expect(entries).toHaveLength(1);
   });
 
   it("getSettingsEntries returns the raw registry rows, enum options included", async () => {
@@ -2326,180 +1226,6 @@ describe("getOperatorNotes", () => {
   });
 });
 
-describe("fetchCodeWorkspace (tab-keyed workspace derivation)", () => {
-  it("GETs /api/windows/{id}/code-workspace with the server query and resolves ok with path/root", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-workspace", ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json({
-          path: "/home/u/.local/state/hexokit/code/default/@7-3fa1c9.code-workspace",
-          root: "/home/u/code/x",
-        });
-      }),
-    );
-    const result = await fetchCodeWorkspace("default", "@7");
-    expect(capturedUrl).toContain("/api/windows/%407/code-workspace");
-    expect(capturedUrl).toContain("server=default");
-    expect(result).toEqual({
-      status: "ok",
-      path: "/home/u/.local/state/hexokit/code/default/@7-3fa1c9.code-workspace",
-      root: "/home/u/code/x",
-    });
-  });
-
-  it("a 409 resolves to { status: \"no-root\" } — a typed status, not a throw", async () => {
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-workspace", () =>
-        HttpResponse.json({ error: "window has no code root" }, { status: 409 }),
-      ),
-    );
-    await expect(fetchCodeWorkspace("default", "@7")).resolves.toEqual({ status: "no-root" });
-  });
-
-  it("other non-ok responses throw as usual", async () => {
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-workspace", () =>
-        HttpResponse.json({ error: "ensure failed" }, { status: 500 }),
-      ),
-    );
-    try {
-      await fetchCodeWorkspace("default", "@7");
-      expect.fail("fetchCodeWorkspace should reject");
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError);
-      if (!(err instanceof ApiError)) return;
-      expect(err.status).toBe(500);
-      expect(err.message).toBe("ensure failed");
-    }
-  });
-});
-
-describe("fetchCodeBridge (first-boot rescue status)", () => {
-  it("GETs /api/windows/{id}/code-bridge with the server query and resolves ok with installed/startedAt/emptyBootAt", async () => {
-    let capturedUrl = "";
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-bridge", ({ request }) => {
-        capturedUrl = request.url;
-        return HttpResponse.json({
-          installed: true,
-          startedAt: "2026-09-10T02:45:39.941Z",
-          emptyBootAt: "2026-09-10T02:45:40.000Z",
-        });
-      }),
-    );
-    const result = await fetchCodeBridge("default", "@7");
-    expect(capturedUrl).toContain("/api/windows/%407/code-bridge");
-    expect(capturedUrl).toContain("server=default");
-    expect(result).toEqual({
-      status: "ok",
-      installed: true,
-      startedAt: "2026-09-10T02:45:39.941Z",
-      emptyBootAt: "2026-09-10T02:45:40.000Z",
-    });
-  });
-
-  it("an older backend without emptyBootAt resolves it as the empty string", async () => {
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-bridge", () =>
-        HttpResponse.json({ installed: true, startedAt: "2026-09-10T02:45:39.941Z" }),
-      ),
-    );
-    await expect(fetchCodeBridge("default", "@7")).resolves.toEqual({
-      status: "ok",
-      installed: true,
-      startedAt: "2026-09-10T02:45:39.941Z",
-      emptyBootAt: "",
-    });
-  });
-
-  it("a non-2xx (an old backend's 404) resolves to unavailable and never throws", async () => {
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-bridge", () =>
-        HttpResponse.json({ error: "not found" }, { status: 404 }),
-      ),
-    );
-    await expect(fetchCodeBridge("default", "@7")).resolves.toEqual({ status: "unavailable" });
-  });
-
-  it("a network error resolves to unavailable and never throws", async () => {
-    mswServer.use(
-      http.get("/api/windows/:windowId/code-bridge", () => HttpResponse.error()),
-    );
-    await expect(fetchCodeBridge("default", "@7")).resolves.toEqual({ status: "unavailable" });
-  });
-});
-
-describe("openFileInCode (POST /api/windows/{id}/code-open)", () => {
-  it("POSTs path, line, col, and waitMs and maps 200 to ok", async () => {
-    let capturedUrl = "";
-    let capturedBody: unknown = null;
-    mswServer.use(
-      http.post("/api/windows/:windowId/code-open", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = await request.json();
-        return HttpResponse.json({
-          ok: true,
-          resolvedPath: "/repo/src/app.tsx",
-          lineSupported: true,
-        });
-      }),
-    );
-
-    const res = await openFileInCode("default", "@7", {
-      path: "src/app.tsx",
-      line: 42,
-      col: 10,
-      waitMs: 3000,
-    });
-    expect(capturedUrl).toContain("/api/windows/%407/code-open");
-    expect(capturedUrl).toContain("server=default");
-    expect(capturedBody).toEqual({ path: "src/app.tsx", line: 42, col: 10, waitMs: 3000 });
-    expect(res).toEqual({
-      status: "ok",
-      resolvedPath: "/repo/src/app.tsx",
-      lineSupported: true,
-    });
-  });
-
-  it("maps structured backend error codes into the discriminated union", async () => {
-    const cases: Array<{ status: number; code: string; error: string }> = [
-      { status: 404, code: "not_found", error: "File not found: missing.ts" },
-      { status: 422, code: "is_directory", error: "Path is a directory: src" },
-      { status: 503, code: "code_server_unavailable", error: "code-server is not running" },
-      { status: 503, code: "bridge_not_installed", error: "code bridge extension is not installed" },
-      { status: 503, code: "editor_not_ready", error: "code editor is not open for this tab" },
-    ];
-    for (const tc of cases) {
-      mswServer.use(
-        http.post("/api/windows/:windowId/code-open", () =>
-          HttpResponse.json({ code: tc.code, error: tc.error, resolvedPath: "/repo/x" }, { status: tc.status }),
-        ),
-      );
-      const res = await openFileInCode("default", "@7", { path: "x" });
-      expect(res.status).toBe(tc.code);
-    }
-  });
-
-  it("maps generic HTTP errors and network failures to status error without throwing", async () => {
-    mswServer.use(
-      http.post("/api/windows/:windowId/code-open", () =>
-        HttpResponse.json({ error: "boom" }, { status: 500 }),
-      ),
-    );
-    await expect(openFileInCode("default", "@7", { path: "x" })).resolves.toEqual({
-      status: "error",
-      message: "boom",
-    });
-
-    mswServer.use(
-      http.post("/api/windows/:windowId/code-open", () => HttpResponse.error()),
-    );
-    const netRes = await openFileInCode("default", "@7", { path: "x" });
-    expect(netRes.status).toBe("error");
-  });
-});
-
 describe("gui client (host-global /api/gui/*)", () => {
   const STATUS = {
     id: "host",
@@ -2576,92 +1302,6 @@ describe("gui client (host-global /api/gui/*)", () => {
       if (!(err instanceof ApiError)) return;
       expect(err.status).toBe(500);
       expect(err.message).toBe("kill failed");
-    }
-  });
-
-  it("launchGuiApp POSTs the app body and resolves the parsed ok:false ladder-miss body (a 200 by design)", async () => {
-    let capturedUrl = "";
-    let capturedBody: unknown = null;
-    const hint = "no browser on the GUI host — sudo apt install chromium-browser";
-    mswServer.use(
-      http.post("/api/gui/:id/launch", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = await request.json();
-        return HttpResponse.json({ ok: false, app: "browser", hint });
-      }),
-    );
-    await expect(launchGuiApp("browser")).resolves.toEqual({ ok: false, app: "browser", hint });
-    expect(capturedUrl).toContain("/api/gui/host/launch");
-    expect(capturedBody).toEqual({ app: "browser" });
-  });
-
-  it("launchGuiApp resolves the parsed ok:true body on 200", async () => {
-    mswServer.use(
-      http.post("/api/gui/:id/launch", () =>
-        HttpResponse.json({ ok: true, app: "terminal", argv0: "xterm", pid: 4321 }),
-      ),
-    );
-    await expect(launchGuiApp("terminal")).resolves.toEqual({
-      ok: true,
-      app: "terminal",
-      argv0: "xterm",
-      pid: 4321,
-    });
-  });
-
-  it("launchGuiApp throws on a 409 (gui disabled) via throwOnError", async () => {
-    mswServer.use(
-      http.post("/api/gui/:id/launch", () =>
-        HttpResponse.json({ error: "gui disabled" }, { status: 409 }),
-      ),
-    );
-    try {
-      await launchGuiApp("terminal");
-      expect.fail("launchGuiApp should reject");
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError);
-      if (!(err instanceof ApiError)) return;
-      expect(err.status).toBe(409);
-      expect(err.message).toBe("gui disabled");
-    }
-  });
-
-  it("resizeGui POSTs the geometry body to /api/gui/host/resize and resolves the parsed body", async () => {
-    let capturedUrl = "";
-    let capturedBody: unknown = null;
-    mswServer.use(
-      http.post("/api/gui/:id/resize", async ({ request }) => {
-        capturedUrl = request.url;
-        capturedBody = await request.json();
-        return HttpResponse.json({ ok: true, geometry: "1600x900", was: "1920x1080" });
-      }),
-    );
-    await expect(resizeGui("1600x900")).resolves.toEqual({
-      ok: true,
-      geometry: "1600x900",
-      was: "1920x1080",
-    });
-    expect(capturedUrl).toContain("/api/gui/host/resize");
-    expect(capturedBody).toEqual({ geometry: "1600x900" });
-  });
-
-  it("resizeGui throws on a non-ok response via throwOnError (the server message)", async () => {
-    mswServer.use(
-      http.post("/api/gui/:id/resize", () =>
-        HttpResponse.json(
-          { error: "geometry 100x100 out of range (320–7680 per side)" },
-          { status: 400 },
-        ),
-      ),
-    );
-    try {
-      await resizeGui("100x100");
-      expect.fail("resizeGui should reject");
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError);
-      if (!(err instanceof ApiError)) return;
-      expect(err.status).toBe(400);
-      expect(err.message).toBe("geometry 100x100 out of range (320–7680 per side)");
     }
   });
 
@@ -2810,10 +1450,6 @@ describe("Tailscale & Hosts client helpers", () => {
           fqdn: "hk-loom2.tail1234.ts.net",
         }),
       ),
-      http.post("/api/tailscale/login", async ({ request }) => {
-        const body = (await request.json()) as { authKey?: string };
-        return HttpResponse.json({ state: "needs_login", enabled: true, authUrl: `https://login.tailscale.com/a/${body.authKey ?? "none"}` });
-      }),
       http.post("/api/tailscale/rename", async ({ request }) => {
         const body = (await request.json()) as { hostname: string | null };
         if (body.hostname === "Bad.Host") {
@@ -2832,9 +1468,6 @@ describe("Tailscale & Hosts client helpers", () => {
     const status = await getTailscaleStatus();
     expect(status.state).toBe("waiting_cert");
     expect(status.fqdn).toBe("hk-loom2.tail1234.ts.net");
-
-    const login = await postTailscaleLogin("tskey-123");
-    expect(login.authUrl).toBe("https://login.tailscale.com/a/tskey-123");
 
     await expect(postTailscaleRename("Bad.Host")).rejects.toThrow("hostname must be lowercase");
     const renamed = await postTailscaleRename("hk-custom");
@@ -2925,75 +1558,6 @@ describe("Tailscale & Hosts client helpers", () => {
     await expect(probeRemoteHealth("https://hk-bad.tail1234.ts.net")).rejects.toThrow("Unexpected /api/health");
   });
 
-  it("selectPane posts paneId to /api/windows/{id}/select-pane with server query param", async () => {
-    mswServer.use(
-      http.post("/api/windows/%4012/select-pane", async ({ request }) => {
-        const url = new URL(request.url);
-        expect(url.searchParams.get("server")).toBe("hexokit");
-        const body = (await request.json()) as { paneId: string };
-        expect(body).toEqual({ paneId: "%8" });
-        return HttpResponse.json({ ok: true, paneId: "%8" });
-      }),
-    );
-
-    const { selectPane } = await import("./client");
-    await expect(selectPane("hexokit", "@12", "%8")).resolves.toEqual({
-      ok: true,
-      paneId: "%8",
-    });
-  });
-});
-
-describe("exportWindowChat", () => {
-  it("POSTs format and returns the blob plus X-Gig-Export-Id header", async () => {
-    mswServer.use(
-      http.post("/api/windows/:windowId/chat-export", async ({ request, params }) => {
-        expect(params.windowId).toBe("@5");
-        const url = new URL(request.url);
-        expect(url.searchParams.get("server")).toBe("rk");
-        expect(await request.json()).toEqual({ format: "md" });
-        return new HttpResponse("# Transcript\n\nHi", {
-          status: 200,
-          headers: {
-            "Content-Type": "text/markdown; charset=utf-8",
-            "X-Gig-Export-Id": "261215-k8m2p4",
-          },
-        });
-      }),
-    );
-
-    const res = await exportWindowChat("rk", "@5", "md");
-    expect(res.exportId).toBe("261215-k8m2p4");
-    expect(res.blob.type).toContain("text/markdown");
-  });
-
-  it("supports tar.gz bundle format and surfaces server errors", async () => {
-    mswServer.use(
-      http.post("/api/windows/:windowId/chat-export", async ({ request }) => {
-        expect(await request.json()).toEqual({ format: "tar.gz" });
-        return new HttpResponse(new Uint8Array([0x1f, 0x8b, 0x08, 0x00]), {
-          status: 200,
-          headers: {
-            "Content-Type": "application/gzip",
-            "X-Gig-Export-Id": "261215-b1c2d3",
-          },
-        });
-      }),
-    );
-
-    const bundle = await exportWindowChat("rk", "@5", "tar.gz");
-    expect(bundle.exportId).toBe("261215-b1c2d3");
-    expect(bundle.blob.size).toBe(4);
-
-    mswServer.use(
-      http.post("/api/windows/:windowId/chat-export", () =>
-        HttpResponse.json({ error: "no agent session for this window" }, { status: 404 }),
-      ),
-    );
-    await expect(exportWindowChat("rk", "@5", "md")).rejects.toThrow(
-      "no agent session for this window",
-    );
-  });
 });
 
 describe("startOperator with dir option", () => {
@@ -3093,7 +1657,7 @@ describe("hop API client", () => {
     ]);
   });
 
-  it("supports ?trees=1, scan group/dryRun, ad-hoc clone url, removeHopRepo, and cloneHopWorkspace", async () => {
+  it("supports ?trees=1, scan group/dryRun, ad-hoc clone url, and removeHopRepo", async () => {
     const calls: Array<{ url: string; body?: unknown }> = [];
     mswServer.use(
       http.get("/api/hop/repos", ({ request }) => {
@@ -3133,10 +1697,6 @@ describe("hop API client", () => {
         calls.push({ url: "/api/hop/rm", body: await request.json() });
         return HttpResponse.json({ status: "ready", repos: [] });
       }),
-      http.post("/api/hop/clone-workspace", async ({ request }) => {
-        calls.push({ url: "/api/hop/clone-workspace", body: await request.json() });
-        return HttpResponse.json({ ok: true, group: "rocket", color: "2", windowId: "@0" }, { status: 201 });
-      }),
     );
 
     const treesRes = await getHopRepos({ trees: true });
@@ -3153,14 +1713,10 @@ describe("hop API client", () => {
     const rmRes = await removeHopRepo("outbox");
     expect(rmRes.repos).toEqual([]);
 
-    const wsRes = await cloneHopWorkspace({ server: "rocket", name: "rocket", bootMode: "agent" });
-    expect(wsRes).toEqual({ ok: true, group: "rocket", color: "2", windowId: "@0" });
-
     expect(calls).toEqual([
       { url: "/api/hop/scan", body: { dir: "~/work", depth: 2, group: "work", dryRun: true } },
       { url: "/api/hop/clone", body: { url: "git@github.com:acme/rocket.git", group: "work" } },
       { url: "/api/hop/rm", body: { name: "outbox" } },
-      { url: "/api/hop/clone-workspace", body: { server: "rocket", name: "rocket", bootMode: "agent" } },
     ]);
   });
 });

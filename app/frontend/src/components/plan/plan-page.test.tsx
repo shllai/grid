@@ -86,14 +86,6 @@ vi.mock("@/hooks/use-status-bar-expanded", () => ({
   useStatusBarExpanded: () => [false, vi.fn()] as const,
 }));
 
-vi.mock("@/hooks/use-create-group", () => ({
-  useCreateGroup: () => ({ createGroup: vi.fn() }),
-}));
-
-vi.mock("@/hooks/use-create-tab", () => ({
-  useCreateTab: () => vi.fn(),
-}));
-
 vi.mock("@/contexts/chrome-context", () => ({
   useChromeState: () => ({ sidebarOpen: true, sidebarWidth: 232 }),
   useChromeDispatch: () => ({ setSidebarOpen: vi.fn(), dismissSidebar: vi.fn() }),

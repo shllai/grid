@@ -474,10 +474,6 @@ func runServe(cmd *cobra.Command, args []string) error {
 				tmux.EvictCommandPipe(name)
 				snapshotter.OnServerRemoved(name)
 			}
-			apiServer.SetServerKillNotifier(snapshotter.NoteAuditedKill)
-			// The recovery endpoints read from the SAME store the snapshotter
-			// writes to, so /api/recovery offers exactly what was persisted.
-			apiServer.SetSnapshotStore(snapStore)
 		}
 
 		// Cron ticker: the cron evaluator's daemon invoker for user/agent cron

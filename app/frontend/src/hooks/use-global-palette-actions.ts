@@ -9,12 +9,11 @@ import { buildDiscussPrompt, extractIssueArtifacts } from "@/lib/plan-artifacts"
 import { buildPlanActions, buildPlanGlobalActions } from "@/lib/palette/plan";
 import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { useNewSheet } from "@/contexts/new-sheet-context";
-import { useCurrentServerFromRoute, useOpenAIMCP, useSessionContext, useTailscale, useUpdateNotification } from "@/contexts/session-context";
+import { useCurrentServerFromRoute, useOpenAIMCP, useTailscale, useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
 import { useHealthCanonicalUrl } from "@/contexts/instance-name-context";
 import type { TopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useAgentLinkNotice } from "@/hooks/use-agent-link-notice";
-import { useWorkspaceFilter, useWorkFilterOpen } from "@/hooks/use-workspace-filter";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useUpdateCheck } from "@/hooks/use-update-check";
 import { consumeUpdateWatchTarget } from "@/hooks/use-update-click";
@@ -372,20 +371,18 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     [remoteCanonicalUrl, openSettings, addToast],
   );
 
-  // Sidebar section-visibility toggles (iha5 R6) + WORK filter toggle — the
-  // keyboard recovery path for the section rail and WORK header (Constitution V).
+  // Sidebar section-visibility toggles (iha5 R6) — the keyboard recovery path
+  // for the section rail (Constitution V).
   const [plansVisible, setPlansVisible] = useSidebarSectionVisible("plans");
-  const [workFilterOpen, setWorkFilterOpen] = useWorkFilterOpen();
   const [paneVisible, setPaneVisible] = useSidebarSectionVisible("pane");
   const [hostVisible, setHostVisible] = useSidebarSectionVisible("host");
   const panelActions: PaletteAction[] = useMemo(
     () => [
       { id: "panel-toggle-plans", label: "Panel: Toggle Plans", onSelect: () => setPlansVisible(!plansVisible) },
-      { id: "work-toggle-filter", label: "Work: Toggle workspace filter", onSelect: () => setWorkFilterOpen(!workFilterOpen) },
       { id: "panel-toggle-pane", label: "Panel: Toggle Pane", onSelect: () => setPaneVisible(!paneVisible) },
       { id: "panel-toggle-host", label: "Panel: Toggle Host", onSelect: () => setHostVisible(!hostVisible) },
     ],
-    [plansVisible, setPlansVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
+    [plansVisible, setPlansVisible, paneVisible, setPaneVisible, hostVisible, setHostVisible],
   );
 
   // Cron entry actions (wuiu R14) — the keyboard-first mute/delete path for
@@ -855,21 +852,6 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   );
   const telemetryDetailsAction = useMemo(() => buildTelemetryDetailsAction(), []);
 
-  // Workspace overview + fold entries — global because the GROUPS headers
-  // they mirror render on every Shell route (the board included).
-  // `Overview` is the header name's path to any server's `/$server`;
-  // `Fold/Unfold` is the header chevron's, listed only where workspace headers
-  // actually render: the rendered page can host the sidebar and 2+ workspaces
-  // are visible (`showWorkspaceHeaders` is true).
-  const { servers: workspaceServers } = useSessionContext();
-  const {
-    isAll: isAllWorkspaces,
-    selectAll: selectAllWorkspaces,
-    selectCurrentOnly: selectCurrentWorkspaceOnly,
-  } = useWorkspaceFilter({
-    servers: workspaceServers,
-    currentServer: routeServer,
-  });
   const isMobile = useIsMobile();
   const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
   const statusBarToggleEntry: PaletteAction | null = useMemo(
@@ -878,16 +860,6 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
         ? null
         : buildStatusBarToggleAction(statusBarExpanded, () => setStatusBarExpanded(!statusBarExpanded)),
     [isMobile, statusBarExpanded, setStatusBarExpanded],
-  );
-  const sessionsScopeToggleEntry: PaletteAction = useMemo(
-    () => ({
-      id: "sessions-scope-toggle",
-      label: isAllWorkspaces
-        ? "Work: Show current workspace only"
-        : "Work: Show all workspaces",
-      onSelect: () => (isAllWorkspaces ? selectCurrentWorkspaceOnly() : selectAllWorkspaces()),
-    }),
-    [isAllWorkspaces, selectAllWorkspaces, selectCurrentWorkspaceOnly],
   );
   const workspaceHeaderActions: PaletteAction[] = useMemo(
     () =>
@@ -1098,10 +1070,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       // formatted per platform and reflecting overrides; disabled bindings
       // (user-disabled or browser-reserved) render no hint (260730-g40a).
       withShortcutHints(
-        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions, gridOpenEntry],
+        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions, gridOpenEntry],
         bindingByAction,
         bindingHost.platform,
       ),
-    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, gridOpenEntry, bindingByAction, bindingHost],
+    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, gridOpenEntry, bindingByAction, bindingHost],
   );
 }

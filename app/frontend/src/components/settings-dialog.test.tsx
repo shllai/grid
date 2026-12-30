@@ -22,7 +22,6 @@ vi.mock("@/api/client", async (importOriginal) => {
     getSettingsEntries: vi.fn().mockResolvedValue([]),
     postSettings: vi.fn().mockResolvedValue(undefined),
     getRiffPresets: vi.fn().mockRejectedValue(new Error("no API in test")),
-    getKeybindings: vi.fn().mockResolvedValue([]),
     getGigPresets: vi.fn().mockResolvedValue({ installed: false }),
     getGigClisStatus: vi.fn().mockResolvedValue({ installed: false }),
     getGigQuota: vi.fn().mockResolvedValue({ installed: false }),
@@ -99,13 +98,6 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/contexts/palette-actions-context", () => ({
   usePaletteActions: () => [],
 }));
-
-// Mock the open-context store so the commit→invalidate seam is observable
-// without dragging the real store (and its fetches) into dialog tests.
-vi.mock("@/hooks/use-open-targets", () => ({
-  invalidateOpenContext: vi.fn(),
-}));
-import { invalidateOpenContext } from "@/hooks/use-open-targets";
 
 // Drive the Notifications row deterministically (260724-6j1v): mock the push
 // lib so each test picks the reported state without touching real
@@ -337,7 +329,6 @@ beforeEach(() => {
   vi.mocked(getSettingsEntries).mockResolvedValue([]);
   vi.mocked(postSettings).mockClear();
   vi.mocked(postSettings).mockResolvedValue(undefined);
-  vi.mocked(invalidateOpenContext).mockClear();
   vi.mocked(copyToClipboard).mockClear();
   vi.mocked(copyToClipboard).mockResolvedValue(true);
   getPushState.mockReset().mockResolvedValue("default");
@@ -719,29 +710,6 @@ describe("SettingsDialog", () => {
     fireEvent.change(input, { target: { value: "  " } });
     fireEvent.blur(input);
     await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ ssh_host: null }));
-  });
-
-  it("a successful SSH host commit invalidates the open context (260723-l317)", async () => {
-    vi.mocked(getSettingsEntries).mockResolvedValue([registryEntry("ssh_host", "string", "devbox")]);
-    renderDialog(undefined, "hosts");
-    const input = screen.getByLabelText("SSH host") as HTMLInputElement;
-    await waitFor(() => expect(input.value).toBe("devbox"));
-
-    fireEvent.change(input, { target: { value: "sahil@mini" } });
-    fireEvent.blur(input);
-    await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ ssh_host: "sahil@mini" }));
-    await waitFor(() => expect(invalidateOpenContext).toHaveBeenCalledTimes(1));
-  });
-
-  it("a rejected SSH host commit does NOT invalidate the open context", async () => {
-    vi.mocked(postSettings).mockRejectedValue(new Error("bad host"));
-    renderDialog(undefined, "hosts");
-    const input = screen.getByLabelText("SSH host") as HTMLInputElement;
-
-    fireEvent.change(input, { target: { value: "dev box" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.getByText("bad host")).toBeInTheDocument());
-    expect(invalidateOpenContext).not.toHaveBeenCalled();
   });
 
   it("a rejected SSH host commit surfaces an inline error and keeps the typed value", async () => {

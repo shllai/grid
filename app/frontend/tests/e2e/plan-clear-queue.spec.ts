@@ -3,7 +3,7 @@
  * blockers, Chart in Tab and the palette entries, at desktop and 375px.
  *
  * Shared setup: fully mocked by `mockPlan` (`_plan-mock.ts`): `/api/servers`,
- * the plan routes (`/api/plans…`), `/api/windows/*\/select*`, `/ws/terminals`
+ * `/api/grid/*`, the plan routes (`/api/plans…`), `/ws/terminals`
  * and `/ws/state` are stubbed per test, so no tmux server, backend or Linear
  * workspace is touched. The plan stub is stateful: an accepted write removes its
  * card and pushes a `plans` event.

@@ -193,7 +193,6 @@ export async function mockPlan(
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
-  await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/grid/host", (route) =>
     route.fulfill({
       json: {

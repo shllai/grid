@@ -20,7 +20,6 @@ vi.mock("@/api/client", async (importActual) => ({
   addHopRepo: vi.fn(),
   cloneHopRepo: vi.fn(),
   removeHopRepo: vi.fn(),
-  cloneHopWorkspace: vi.fn(),
   getDirectories: vi.fn(),
 }));
 

@@ -20,8 +20,7 @@ import type {
 // Rename and Delete move or clear the machine default like gig does, and
 // `applies` is the flattened `extends` chain over the CLI definitions' role
 // entries (what `gig who <role> --preset <name>` reports). Every write is
-// recorded on `ops`; the window preset route is stubbed too and recorded on
-// `windowPosts`. `installed: false` models a host without gig: the list is
+// recorded on `ops`. `installed: false` models a host without gig: the list is
 // `{installed:false}` and every other route fails with a 503.
 
 export type StubRoleSetting = { cli?: string; model?: string; effort?: string };
@@ -33,12 +32,9 @@ export type StubGigPreset = {
 
 /** One write the stub saw: the path under `/api/gig/` and its JSON body. */
 export type GigOp = { path: string; body: Record<string, unknown> };
-/** One `POST /api/windows/<id>/agent-preset` the stub saw. */
-export type WindowPresetPost = { windowId: string; server: string | null; body: { agent_preset: string | null } };
 
 export type GigStub = {
   ops: GigOp[];
-  windowPosts: WindowPresetPost[];
   modelsRequests: string[];
   failNextRefresh: (message: string) => void;
   /** The machine default right now ("" when none). */
@@ -169,9 +165,7 @@ export const unknownRoleRefusal = (role: string, roles: readonly string[] = SHIP
  *  - `userPresets` and `repoPresets` seed definitions; `machineDefault` selects a preset.
  *  - `registeredRoles` adds roles registered by a tool after the four shipped.
  *  - `onRename` / `onDelete` let a spec move its mocked tmux options the way the
- *    daemon does after gig accepts the operation.
- *  - `onWindowPreset` lets a spec update its mocked window state when the tab
- *    route is posted. */
+ *    daemon does after gig accepts the operation. */
 const DEFAULT_CLI_STATUSES: GigCliStatusRow[] = [
   {
     name: "claude",
@@ -369,7 +363,6 @@ export async function stubGig(
     mcpStatus?: GigMcpStatusRow[];
     onRename?: (from: string, to: string) => void;
     onDelete?: (name: string) => void;
-    onWindowPreset?: (post: WindowPresetPost) => void;
   } = {},
 ): Promise<GigStub> {
   const user = new Map<string, StubGigPreset>(
@@ -387,7 +380,6 @@ export async function stubGig(
   let nextCliFailure: { error: string; exit_code?: number; httpStatus?: number } | null = null;
   const roles = [...SHIPPED_ROLES, ...(opts.registeredRoles ?? [])];
   const ops: GigOp[] = [];
-  const windowPosts: WindowPresetPost[] = [];
   const modelsRequests: string[] = [];
   let refreshError: string | undefined;
   let models = MODELS.map((entry) => entry.from === "cache"
@@ -874,22 +866,8 @@ export async function stubGig(
     } });
   });
 
-  await page.route("**/api/windows/*/agent-preset*", async (route) => {
-    const url = new URL(route.request().url());
-    const windowId = decodeURIComponent(url.pathname.split("/")[3] ?? "");
-    const post: WindowPresetPost = {
-      windowId,
-      server: url.searchParams.get("server"),
-      body: route.request().postDataJSON() as { agent_preset: string | null },
-    };
-    windowPosts.push(post);
-    opts.onWindowPreset?.(post);
-    await route.fulfill({ json: { ok: true } });
-  });
-
   return {
     ops,
-    windowPosts,
     modelsRequests,
     failNextRefresh: (message) => { refreshError = message; },
     machineDefault: () => machineDefault,

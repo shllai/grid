@@ -1,15 +1,12 @@
 import { lazy, Suspense, useCallback, useMemo, useRef } from "react";
-import { DAEMON_SERVER, cloneHopRepo } from "@/api/client";
+import { cloneHopRepo } from "@/api/client";
 import type { NewSheetSubmit } from "@/components/new-sheet";
 import { useOptionalToast } from "@/components/toast";
 import { useNewSheet } from "@/contexts/new-sheet-context";
 import { useSessionContext } from "@/contexts/session-context";
-import { useCreateGroup } from "@/hooks/use-create-group";
-import { useCreateTab } from "@/hooks/use-create-tab";
 import { useCreateWorkspace } from "@/hooks/use-create-workspace";
 import { useRouteWindowId } from "@/hooks/use-route-window-id";
-import { readLastWindow } from "@/lib/last-window-per-server";
-import { NEW_LEVELS, contextMeta, resolveContextTarget, windowBranch, type NewLevel, type NewSheetRequest } from "@/lib/new-sheet";
+import { contextMeta, resolveContextTarget, windowBranch, type NewLevel, type NewSheetRequest } from "@/lib/new-sheet";
 import { openWorkspacesByPath } from "@/lib/workspace-launcher";
 import type { ProjectSession } from "@/types";
 
@@ -17,7 +14,6 @@ const NewSheet = lazy(() => import("@/components/new-sheet").then((m) => ({ defa
 
 type Target = {
   server: string;
-  group: string;
   availableLevels: NewLevel[];
   contextFolder: string;
   contextBranch?: string;
@@ -26,13 +22,9 @@ type Target = {
 };
 
 /**
- * The ONE New-sheet mount (like `ServerDialogs`): reads the opener's request
- * from `new-sheet-context`, resolves the target workspace/group and the
- * context folder from the live session data, and runs the create action for
- * the chosen level. The target and the folder prefill are snapshotted per
- * request so SSE ticks never move them under the user; the target
- * workspace's sessions stay live, so name dedupe and folder rows see groups
- * created or renamed elsewhere while the sheet is open.
+ * The ONE New-sheet mount: reads the opener's request from
+ * `new-sheet-context`, resolves the context folder from live session data,
+ * and creates a Grid workspace.
  */
 export function NewSheetHost() {
   const { newSheetRequest, closeNewSheet } = useNewSheet();
@@ -41,30 +33,21 @@ export function NewSheetHost() {
   const routeWindowId = useRouteWindowId();
   const createWorkspace = useCreateWorkspace();
 
-  const createTab = useCreateTab();
-  const { createGroup } = useCreateGroup();
-
   const snapshotRef = useRef<{ request: NewSheetRequest; target: Target } | null>(null);
   if (!newSheetRequest) {
     snapshotRef.current = null;
   } else if (snapshotRef.current?.request !== newSheetRequest) {
     const server = newSheetRequest.server ?? ctx.currentServer ?? "";
     const sessions = server ? (ctx.sessionsByServer.get(server) ?? []) : [];
-    const { group, window, source } = resolveContextTarget(sessions, {
+    const { window, source } = resolveContextTarget(sessions, {
       group: newSheetRequest.group,
       windowId: server === ctx.currentServer ? routeWindowId : undefined,
-      lastWindowId: server ? readLastWindow(server) : null,
     });
-    const isDaemon = server === DAEMON_SERVER;
-    const availableLevels = NEW_LEVELS.filter((l) =>
-      l === "tab" ? !isDaemon && !!(server && group) : l === "group" ? !isDaemon && !!server : true,
-    );
     snapshotRef.current = {
       request: newSheetRequest,
       target: {
         server,
-        group: group ?? "",
-        availableLevels,
+        availableLevels: ["workspace"],
         contextFolder: window?.worktreePath ?? "",
         contextBranch: window ? windowBranch(window) : undefined,
         contextMeta: contextMeta(source),
@@ -87,24 +70,17 @@ export function NewSheetHost() {
   const liveSessions = target?.server ? ctx.sessionsByServer.get(target.server) : undefined;
   const sessions = useMemo<ProjectSession[]>(() => liveSessions ?? [], [liveSessions]);
   const handleSubmit = useCallback(
-    ({ level, folder, name, hopRepoToClone }: NewSheetSubmit) => {
-      if (!target) return;
-      if (target.server === DAEMON_SERVER && (level === "group" || level === "tab")) return;
+    ({ folder, name, hopRepoToClone }: NewSheetSubmit) => {
+      if (!target || !name) return;
       const createOpts = target.bindPlanSlug
         ? { bindPlanSlug: target.bindPlanSlug }
         : undefined;
-      const runCreate = () => {
-        if (level === "group" && name && !createGroup(target.server, name, folder)) return false;
-        if (level === "tab") createTab(target.server, target.group, folder);
-        else if (level === "workspace" && name) createWorkspace(name, folder, "shell", createOpts);
-        return true;
-      };
       if (hopRepoToClone) {
         closeNewSheet();
         toast?.addToast(`Cloning ${hopRepoToClone} via hop…`);
         void cloneHopRepo(hopRepoToClone)
           .then(() => {
-            runCreate();
+            createWorkspace(name, folder, "shell", createOpts);
           })
           .catch((err: unknown) => {
             toast?.addToast(
@@ -114,24 +90,20 @@ export function NewSheetHost() {
           });
         return;
       }
-      // A refused group create (another is still in flight) keeps the sheet
-      // open so the submit isn't lost silently.
-      if (level === "group" && name && !createGroup(target.server, name, folder)) return;
       closeNewSheet();
-      if (level === "tab") createTab(target.server, target.group, folder);
-      else if (level === "workspace" && name) createWorkspace(name, folder, "shell", createOpts);
+      createWorkspace(name, folder, "shell", createOpts);
     },
-    [target, closeNewSheet, createTab, createGroup, createWorkspace, toast],
+    [target, closeNewSheet, createWorkspace, toast],
   );
 
   if (!newSheetRequest || !target) return null;
   return (
     <Suspense fallback={null}>
       <NewSheet
-        initialLevel={newSheetRequest.level}
+        initialLevel="workspace"
         availableLevels={target.availableLevels}
         server={target.server}
-        group={target.group}
+        group=""
         sessions={sessions}
         workspaceNames={workspaceNames}
         openWorkspacesByRepoPath={openWorkspacesByRepoPath}

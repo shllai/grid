@@ -79,47 +79,6 @@ jobs:
         timeout-minutes: 6
         run: just test-backend-race
 
-  backend-stock-tmux:
-    name: Backend (stock tmux compat)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: app/backend/go.mod
-          cache: false
-
-      - name: Cache Go modules and -race build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-race-v1-${{ runner.os }}-${{ hashFiles('app/backend/go.mod', 'app/backend/go.sum') }}
-          restore-keys: |
-            go-race-v1-${{ runner.os }}-
-
-      # Dedicated compatibility lane against Ubuntu's stock tmux: an upgraded
-      # daemon still attaches to older un-restarted stock servers.
-      - name: Install stock tmux
-        timeout-minutes: 5
-        run: |
-          APT_OPTS="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y tmux
-          tmux -V
-
-      - name: Run tmux compatibility tests under -race
-        timeout-minutes: 6
-        env:
-          GRID_TEST_STOCK_TMUX: "1"
-        run: |
-          cp configs/tmux/default.conf app/backend/build/tmux.conf
-          cd app/backend
-          env -u TMUX -u TMUX_PANE go test -race ./internal/tmux/... ./internal/tmuxctl/... ./internal/sessions/...
-
   backend-checks:
     name: Backend (lint + release + CLI demos)
     runs-on: ubuntu-latest
@@ -492,20 +451,18 @@ jobs:
   ci-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [backend-test, backend-stock-tmux, backend-checks, frontend, e2e, code-bridge, desktop]
+    needs: [backend-test, backend-checks, frontend, e2e, code-bridge, desktop]
     if: ${{ always() }}
     steps:
       - name: Verify required jobs succeeded
         run: |
-          echo "backend-test       = ${{ needs.backend-test.result }}"
-          echo "backend-stock-tmux = ${{ needs.backend-stock-tmux.result }}"
-          echo "backend-checks     = ${{ needs.backend-checks.result }}"
-          echo "frontend           = ${{ needs.frontend.result }}"
-          echo "e2e                = ${{ needs.e2e.result }}"
-          echo "code-bridge        = ${{ needs.code-bridge.result }}"
-          echo "desktop            = ${{ needs.desktop.result }}"
+          echo "backend-test   = ${{ needs.backend-test.result }}"
+          echo "backend-checks = ${{ needs.backend-checks.result }}"
+          echo "frontend       = ${{ needs.frontend.result }}"
+          echo "e2e            = ${{ needs.e2e.result }}"
+          echo "code-bridge    = ${{ needs.code-bridge.result }}"
+          echo "desktop        = ${{ needs.desktop.result }}"
           if [ "${{ needs.backend-test.result }}" != "success" ] || \
-             [ "${{ needs.backend-stock-tmux.result }}" != "success" ] || \
              [ "${{ needs.backend-checks.result }}" != "success" ] || \
              [ "${{ needs.frontend.result }}" != "success" ] || \
              [ "${{ needs.e2e.result }}" != "success" ] || \

@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,5 +78,55 @@ func TestPRDetectorSourceMergesObservedURLEntries(t *testing.T) {
 	got := prDetectorSource(branchEntries, urlEntries, snapshot)
 	if len(got) != 2 || got[0] != a || got[1] != b {
 		t.Fatalf("prDetectorSource = %v, want [%s %s]", got, a, b)
+	}
+}
+
+func TestRetiredLegacyRoutesNotDispatched(t *testing.T) {
+	router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
+	cases := []struct {
+		method   string
+		path     string
+		wantCode int
+	}{
+		{http.MethodGet, "/api/keybindings", http.StatusNotFound},
+		{http.MethodGet, "/api/recovery", http.StatusNotFound},
+		{http.MethodPost, "/api/recovery/restore", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/recovery/dismiss", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/layout/borrow", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/layout/return", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/windows/@1/options", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/windows/@1/kill", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/windows/@1/fork", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/windows/@1/chat-export", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/windows/@1/code-workspace", http.StatusNotFound},
+		{http.MethodGet, "/api/windows/@1/code-bridge", http.StatusNotFound},
+		{http.MethodPost, "/api/windows/@1/code-open", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/windows/closed", http.StatusNotFound},
+		{http.MethodPost, "/api/windows/move-block", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/sessions", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/sessions/order", http.StatusNotFound},
+		{http.MethodPost, "/api/sessions/order", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/servers", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/servers/kill", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/servers/order", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/servers/protect", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/servers/agent-preset", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/servers/adopt", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/hop/clone-workspace", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/riff", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/git/wt-targets", http.StatusNotFound},
+		{http.MethodGet, "/api/open-apps", http.StatusNotFound},
+		{http.MethodPost, "/api/open", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/tmux/reload-config", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/tmux/init-conf", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/status/refresh", http.StatusMethodNotAllowed},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, rec.Code, tc.wantCode)
+		}
 	}
 }

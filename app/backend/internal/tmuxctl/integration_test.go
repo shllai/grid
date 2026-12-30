@@ -486,12 +486,12 @@ func TestIntegration_ProductionDial_BridgeWritableSendKeys(t *testing.T) {
 	t.Fatal("typed probe never appeared in capture-pane within 5s")
 }
 
-// mustEnforceCustomCapabilities reports whether missing sahil87/tmux custom
-// features must fail tests instead of skipping. Pinned CI lanes run with
-// CI=true and GRID_TEST_STOCK_TMUX unset; local stock-tmux runs and the dedicated
-// backend-stock-tmux CI job (GRID_TEST_STOCK_TMUX=1) continue to skip.
+// mustEnforceCustomCapabilities reports whether missing shllai/tmux custom
+// features must fail tests instead of skipping. CI lanes always install the
+// pinned shllai/tmux build (CI=true) and must not silently skip; non-CI local
+// runs on stock tmux continue to skip gracefully.
 func mustEnforceCustomCapabilities() bool {
-	return os.Getenv("CI") == "true" && os.Getenv("GRID_TEST_STOCK_TMUX") != "1"
+	return os.Getenv("CI") == "true"
 }
 
 func requireCustomCapabilities(t *testing.T, desc string) {
@@ -501,40 +501,35 @@ func requireCustomCapabilities(t *testing.T, desc string) {
 		return
 	}
 	if mustEnforceCustomCapabilities() {
-		t.Fatalf("tmux lacks custom hexokit_features (%+v) under CI=true (GRID_TEST_STOCK_TMUX!=1) — %s must not skip on pinned CI lanes", feats, desc)
+		t.Fatalf("tmux lacks custom hexokit_features (%+v) under CI=true — %s must not skip on pinned CI lanes", feats, desc)
 	}
 	t.Skipf("tmux lacks custom hexokit_features (%+v) — skipping %s", feats, desc)
 }
 
 func TestMustEnforceCustomCapabilities(t *testing.T) {
 	cases := []struct {
-		name  string
-		ci    string
-		stock string
-		want  bool
+		name string
+		ci   string
+		want bool
 	}{
-		{name: "local default", ci: "", stock: "", want: false},
-		{name: "local stock opt-out", ci: "", stock: "1", want: false},
-		{name: "CI pinned lane", ci: "true", stock: "", want: true},
-		{name: "CI pinned lane stock zero", ci: "true", stock: "0", want: true},
-		{name: "CI stock compat lane", ci: "true", stock: "1", want: false},
+		{name: "local default", ci: "", want: false},
+		{name: "CI pinned lane", ci: "true", want: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CI", tc.ci)
-			t.Setenv("GRID_TEST_STOCK_TMUX", tc.stock)
 			if got := mustEnforceCustomCapabilities(); got != tc.want {
-				t.Fatalf("mustEnforceCustomCapabilities() = %v, want %v (CI=%q GRID_TEST_STOCK_TMUX=%q)", got, tc.want, tc.ci, tc.stock)
+				t.Fatalf("mustEnforceCustomCapabilities() = %v, want %v (CI=%q)", got, tc.want, tc.ci)
 			}
 		})
 	}
 }
 
 // TestIntegration_TmuxCustomCapabilities_OptionChangedLatency verifies live
-// sahil87/tmux custom capabilities end-to-end: anchor-free plain-pipe attach
+// shllai/tmux custom capabilities end-to-end: anchor-free plain-pipe attach
 // (zero _rk-ctl created) and sub-50ms %option-changed delivery on external
-// set-option -p. Fails under CI=true unless GRID_TEST_STOCK_TMUX=1; skips cleanly
-// on local stock tmux and the explicit stock-tmux CI lane.
+// set-option -p. Fails under CI=true; skips cleanly on local non-CI runs
+// without pinned shllai/tmux.
 func TestIntegration_TmuxCustomCapabilities_OptionChangedLatency(t *testing.T) {
 	requireCustomCapabilities(t, "custom-capabilities integration test")
 
