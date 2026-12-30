@@ -162,7 +162,7 @@ func runOpenAIMCPRestart(cmd *cobra.Command, _ []string) error {
 // openAIMCPDaemonRunningFn / openAIMCPProbeDoctorFn are the doctor row's
 // seams over the daemon-liveness gate and the status probe.
 var (
-	openAIMCPDaemonRunningFn = daemon.IsRunning
+	openAIMCPDaemonRunningFn = daemon.IsServerAlive
 	openAIMCPProbeDoctorFn   = daemon.ProbeOpenAIMCP
 )
 

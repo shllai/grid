@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"grid/internal/gmux"
@@ -44,11 +45,18 @@ type ServiceProbes struct {
 	GUIAvailable        func(ctx context.Context) bool
 }
 
-// DaemonHealth reports whether a workspace's gmuxd socket was reachable during reconciliation.
+// DaemonHealth reports a workspace's gmuxd engine state during read-only
+// reconciliation without spawning gmuxd.
 type DaemonHealth struct {
-	MuxID     string `json:"mux_id"`
-	Reachable bool   `json:"reachable"`
-	Error     string `json:"error,omitempty"`
+	MuxID         string             `json:"mux_id"`
+	Reachable     bool               `json:"reachable"`
+	Status        DaemonEngineStatus `json:"status,omitempty"`
+	PID           int                `json:"pid,omitempty"`
+	PIDAlive      *bool              `json:"pid_alive,omitempty"`
+	SocketPresent bool               `json:"socket_present,omitempty"`
+	SpawnMode     MuxSpawnMode       `json:"spawn_mode,omitempty"`
+	Unit          string             `json:"unit,omitempty"`
+	Error         string             `json:"error,omitempty"`
 }
 
 // ReconciledHost is the response returned by ReconcileHost.
@@ -242,11 +250,11 @@ func (sv *Service) ReconcileWorkspace(ctx context.Context, wsIDOrSlug string) (R
 		return ReconciledWorkspace{}, err
 	}
 
-	muxIDs := collectReferencedMuxIDs(doc, sv.mux)
+	muxIDs, expectedByResources := collectReferencedMuxIDs(doc, sv.mux)
 	snapshots := make(map[string]muxSnapshot, len(muxIDs))
 	daemons := make(map[string]DaemonHealth, len(muxIDs))
 	for _, muxID := range muxIDs {
-		snap := sv.probeMux(ctx, muxID)
+		snap := sv.probeMuxWithExpectation(ctx, muxID, expectedByResources[muxID])
 		snapshots[muxID] = snap
 		daemons[muxID] = snap.health
 	}
@@ -336,8 +344,9 @@ func (sv *Service) ReconcileWorkspace(ctx context.Context, wsIDOrSlug string) (R
 	}, nil
 }
 
-func collectReferencedMuxIDs(doc WorkspaceDoc, mux *MuxManager) []string {
+func collectReferencedMuxIDs(doc WorkspaceDoc, mux *MuxManager) ([]string, map[string]bool) {
 	seen := make(map[string]struct{})
+	expected := make(map[string]bool)
 	var out []string
 	add := func(id string) {
 		if id == "" {
@@ -352,16 +361,54 @@ func collectReferencedMuxIDs(doc WorkspaceDoc, mux *MuxManager) []string {
 	for _, res := range doc.Resources {
 		if res.Kind == SurfaceTerminal && res.Terminal != nil {
 			add(res.Terminal.MuxID)
+			expected[res.Terminal.MuxID] = true
 		}
 	}
-	if mux != nil && doc.MuxID != "" && mux.IsSocketPresent(doc.MuxID) {
+	if mux != nil && doc.MuxID != "" && hasMuxDiskState(mux, doc.MuxID) {
 		add(doc.MuxID)
 	}
 	sort.Strings(out)
-	return out
+	return out, expected
 }
 
-func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
+func hasMuxDiskState(mux *MuxManager, muxID string) bool {
+	if mux.IsSocketPresent(muxID) {
+		return true
+	}
+	stateDir, err := mux.StateDir(muxID)
+	if err != nil {
+		return false
+	}
+	for _, name := range []string{muxPIDFilename, muxMetaFilename} {
+		if _, err := os.Stat(filepath.Join(stateDir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ProbeMux inspects a single mux_id read-only (never spawning gmuxd) and
+// returns its structured DaemonHealth alongside any live/restorable/exited
+// terminals reported by HMXP.
+func ProbeMux(ctx context.Context, mux *MuxManager, muxID string, expectActive bool, agentStateDir string) (DaemonHealth, []ReconciledTerminal) {
+	sv := &Service{mux: mux, agentStateDir: agentStateDir}
+	snap := sv.probeMuxWithExpectation(ctx, muxID, expectActive)
+	if !snap.health.Reachable {
+		return snap.health, nil
+	}
+	tids := make([]uint64, 0, len(snap.terminals))
+	for tid := range snap.terminals {
+		tids = append(tids, tid)
+	}
+	sort.Slice(tids, func(i, j int) bool { return tids[i] < tids[j] })
+	terms := make([]ReconciledTerminal, 0, len(tids))
+	for _, tid := range tids {
+		terms = append(terms, sv.buildLiveTerminal(muxID, snap.terminals[tid], snap))
+	}
+	return snap.health, terms
+}
+
+func (sv *Service) probeMuxWithExpectation(ctx context.Context, muxID string, expectActive bool) muxSnapshot {
 	snap := muxSnapshot{
 		health:    DaemonHealth{MuxID: muxID},
 		terminals: make(map[uint64]gmux.TerminalInfo),
@@ -370,14 +417,37 @@ func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
 		agents:    ReadAllAgentStates(sv.agentStateDir, muxID),
 	}
 	if sv.mux == nil {
+		snap.health.Status = EngineUnreachable
 		snap.health.Error = "mux manager not configured"
 		return snap
 	}
+
+	if stateDir, err := sv.mux.StateDir(muxID); err == nil {
+		if _, serr := os.Stat(filepath.Join(stateDir, "gmux.sock")); serr == nil {
+			snap.health.SocketPresent = true
+		}
+		if meta, merr := ReadMuxMeta(stateDir); merr == nil {
+			snap.health.SpawnMode = meta.SpawnMode
+			snap.health.Unit = meta.Unit
+			if meta.PID > 0 {
+				snap.health.PID = meta.PID
+			}
+		}
+		if pid, perr := ReadMuxPID(stateDir); perr == nil && pid > 0 {
+			snap.health.PID = pid
+		}
+		if snap.health.PID > 0 {
+			alive := isMuxProcessAlive(snap.health.PID)
+			snap.health.PIDAlive = &alive
+		}
+	}
+
 	dialCtx, cancel := context.WithTimeout(ctx, reconcileDialTimeout)
 	defer cancel()
 	client, err := sv.mux.DialExisting(dialCtx, muxID)
 	if err != nil {
 		snap.health.Error = err.Error()
+		snap.health.Status = classifyOfflineEngine(snap.health, err, expectActive)
 		return snap
 	}
 	defer client.Close()
@@ -387,9 +457,11 @@ func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
 	terms, err := client.ListTerminals(rpcCtx)
 	if err != nil {
 		snap.health.Error = err.Error()
+		snap.health.Status = classifyOfflineEngine(snap.health, err, expectActive)
 		return snap
 	}
 	snap.health.Reachable = true
+	snap.health.Status = EngineRunning
 	hasMeta := client.NegotiatedCapabilities().Contains(gmux.CapTerminalMetadata)
 	for _, t := range terms {
 		snap.terminals[t.Ref.TerminalID] = t
@@ -400,6 +472,28 @@ func (sv *Service) probeMux(ctx context.Context, muxID string) muxSnapshot {
 		}
 	}
 	return snap
+}
+
+func classifyOfflineEngine(h DaemonHealth, dialErr error, expectActive bool) DaemonEngineStatus {
+	if h.PIDAlive != nil && !*h.PIDAlive {
+		return EngineLost
+	}
+	if h.SocketPresent {
+		if errors.Is(dialErr, syscall.ECONNREFUSED) && (h.PIDAlive == nil || !*h.PIDAlive) {
+			return EngineLost
+		}
+		if h.PID == 0 && !errors.Is(dialErr, context.DeadlineExceeded) {
+			return EngineLost
+		}
+		return EngineUnreachable
+	}
+	if h.PIDAlive != nil && *h.PIDAlive {
+		return EngineUnreachable
+	}
+	if expectActive {
+		return EngineLost
+	}
+	return EngineNotStarted
 }
 
 func (sv *Service) readManifest(muxID string) map[uint64]gmuxManifestEntry {

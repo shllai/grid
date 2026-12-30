@@ -35,7 +35,7 @@ type JobTarget struct {
 // jobDaemonRunning probes daemon liveness. A package seam (mirroring
 // codeServerSessionExists) so tests drive the gate without a live tmux server.
 var jobDaemonRunning = func(ctx context.Context) bool {
-	return isRunningCtx(ctx)
+	return ServerRunning(ctx)
 }
 
 // jobSessionExists reports whether the named session exists on the daemon

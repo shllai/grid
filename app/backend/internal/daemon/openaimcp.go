@@ -15,7 +15,6 @@ import (
 
 	"grid/internal/config"
 	"grid/internal/openaimcp"
-	"grid/internal/selfpath"
 	"grid/internal/settings"
 	"grid/internal/shellq"
 )
@@ -68,7 +67,7 @@ var (
 	}
 	// openAIMCPSelfPath resolves the version-stable rk path for the install
 	// job's chain (the code-server install job precedent).
-	openAIMCPSelfPath = selfpath.Stable
+	openAIMCPSelfPath = gridCLIPath
 	openAIMCPLayout   = openaimcp.DefaultLayout
 	// openAIMCPInstallJobLive reports a live (not dead) install job window.
 	openAIMCPInstallJobLive = func(ctx context.Context) bool {

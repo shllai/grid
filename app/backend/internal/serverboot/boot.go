@@ -68,6 +68,7 @@ type Hooks struct {
 	Autorestore           AutorestoreHooks
 	Launcher              LauncherHooks
 	GigFacts              *GigFactsRuntime
+	EnsureSiblings        func(context.Context)
 	OnServerReady         func(ctx context.Context, addr string, apiServer *api.Server)
 }
 
@@ -376,6 +377,14 @@ func Run(parentCtx context.Context, opts Options) error {
 		}
 		serveErrCh <- nil
 	}()
+
+	if opts.ServerMode.IsHeadless() {
+		if opts.Hooks.EnsureSiblings != nil {
+			go opts.Hooks.EnsureSiblings(ctx)
+		} else if allowBackgroundActuation || (os.Getenv("INVOCATION_ID") != "" && !daemon.IsIsolatedRig()) {
+			go daemon.EnsureSiblings(ctx)
+		}
+	}
 
 	var runErr error
 	select {

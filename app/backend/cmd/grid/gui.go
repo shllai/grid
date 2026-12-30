@@ -26,7 +26,7 @@ import (
 // real config: the daemon-liveness gate fires BEFORE any tmux command — even
 // a has-session probe on a dead rk-daemon socket would birth a server.
 var (
-	guiDaemonRunningFn  = daemon.IsRunning
+	guiDaemonRunningFn  = daemon.IsServerAlive
 	guiEnsureFn         = daemon.EnsureGUI
 	guiKillFn           = daemon.KillGUISession
 	guiRestartFn        = daemon.RestartGUI

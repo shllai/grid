@@ -39,7 +39,7 @@ var codeServerRestartFn = daemon.RestartCodeServer
 // a live tmux server. The liveness gate fires BEFORE any tmux command — even
 // KillCodeServerSession's has-session probe would birth a server on a dead
 // socket.
-var codeServerDaemonRunningFn = daemon.IsRunning
+var codeServerDaemonRunningFn = daemon.IsServerAlive
 var codeServerSessionCommandFn = daemon.CodeServerSessionCommand
 
 // codeBridgeEmbeddedFn is the package seam over codebridge.Embedded — the

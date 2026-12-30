@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"grid/internal/gui"
-	"grid/internal/selfpath"
 	"grid/internal/settings"
 	"grid/internal/tmux"
 )
@@ -69,7 +68,7 @@ var guiKillRun = func(ctx context.Context, args ...string) error {
 // resolved binary elsewhere — because the rk-gui session outlives the binary
 // version that spawned it (the code-server GRID_BIN precedent). A package seam
 // so tests return a fixed path.
-var guiSelfPath = selfpath.Stable
+var guiSelfPath = gridCLIPath
 
 // guiLookPath resolves backend binaries on PATH. A package seam so tests
 // script the no-backend branch without depending on the host's PATH.

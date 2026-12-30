@@ -90,7 +90,7 @@ var codeServerSelfPath = selfpath.LauncherOrStable
 // during the ~100MB download can delete the launcher's old Cellar target
 // before the `code-server start` half of the chain runs. A package seam
 // (mirroring codeServerSelfPath) so tests return a fixed path.
-var codeServerInstallSelfPath = selfpath.Stable
+var codeServerInstallSelfPath = gridCLIPath
 
 // codeServerSeedSettings is the write-once baseline for the rk-owned profile:
 // the first three settings are settings-only (no CLI flags exist — verified

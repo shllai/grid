@@ -129,6 +129,11 @@ func runTmuxInDir(ctx context.Context, dir string, args ...string) error {
 // so server-birthing calls pass the fresh login env here.
 func runTmuxInDirEnv(ctx context.Context, dir string, env []string, args ...string) error {
 	fullArgs := append([]string{"-L", ActiveServerSocket()}, args...)
+	if len(args) > 0 && args[0] == "new-session" {
+		if _, ok, _ := maybeRunSiblingBirthScope(ctx, dir, env, fullArgs); ok {
+			return nil
+		}
+	}
 	return tmux.Run(ctx, fullArgs, tmux.RunOpts{Dir: dir, Env: env})
 }
 
@@ -136,6 +141,11 @@ func runTmuxInDirEnv(ctx context.Context, dir string, env []string, args ...stri
 // on success and capturing stderr for diagnostics on failure.
 func runTmuxOutput(ctx context.Context, args ...string) ([]byte, error) {
 	fullArgs := append([]string{"-L", ActiveServerSocket()}, args...)
+	if len(args) > 0 && args[0] == "new-session" {
+		if out, ok, _ := maybeRunSiblingBirthScope(ctx, "", nil, fullArgs); ok {
+			return out, nil
+		}
+	}
 	return tmux.RunOutput(ctx, fullArgs, tmux.RunOpts{})
 }
 

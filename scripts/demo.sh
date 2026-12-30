@@ -326,6 +326,7 @@ cli_scratch=""
 cli_tmux=""
 cli_gmuxd=""
 cli_git=""
+cli_gmux_dir=""
 cli_family=""
 cli_port=""
 cli_linear_port=""
@@ -341,6 +342,7 @@ configure_cli_rig() {
   if [[ "${GRID_TEST_STOCK_GMUX:-}" != "1" && -x "$SCRIPT_DIR/ensure-pinned-gmux.sh" ]]; then
     local pinned_gmux_dir
     pinned_gmux_dir="$("$SCRIPT_DIR/ensure-pinned-gmux.sh")" || return 1
+    cli_gmux_dir="$pinned_gmux_dir"
     export PATH="$pinned_gmux_dir:$PATH"
   fi
   cli_tmux="$(type -P tmux)" && cli_git="$(type -P git)" || {
@@ -554,7 +556,7 @@ run_cli_command() (
     TMUX_TMPDIR="$rig/tmux" E2E_TMUX_FAMILY="$cli_family" DEMO_TMUX_SERVER="${cli_family}0" \
     GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 \
     DEMO_FIXTURES="$CLI_DEMO_DIR" DEMO_LINEAR_PORT="$cli_linear_port" \
-    DEMO_CLIENT_BIN="$rig/bin/grid" DEMO_SERVER_BIN="$server_bin" \
+    DEMO_CLIENT_BIN="$rig/bin/grid" DEMO_SERVER_BIN="$server_bin" DEMO_GMUX_DIR="$cli_gmux_dir" \
     PATH="$(cli_rig_path "$rig")" \
     TERM=xterm-256color LANG=C.UTF-8 NO_COLOR=1 bash -c "$cmd" </dev/null
 )

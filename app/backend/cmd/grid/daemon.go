@@ -19,6 +19,7 @@ Subcommands:
   status     Show daemon state and current port owner
   run        Run a command in a managed job window (rk-jobs session)
   autostart  Start the daemon once at boot (on | off | status)
+  supervise  Opt-in OS supervision for headless gridd (on | off | start | stop | restart | status | logs | diagnose)
 
 See 'xk daemon <subcommand> --help' for flags on each.`,
 	}
@@ -29,6 +30,7 @@ See 'xk daemon <subcommand> --help' for flags on each.`,
 		newDaemonStatusCmd(),
 		newDaemonRunCmd(),
 		newDaemonAutostartCmd(),
+		newDaemonSuperviseCmd(),
 	)
 	return cmd
 }

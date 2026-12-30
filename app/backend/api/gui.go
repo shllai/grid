@@ -56,7 +56,7 @@ func (s *Server) guiDaemonUp() bool {
 	if s.guiDaemonUpFn != nil {
 		return s.guiDaemonUpFn()
 	}
-	return daemon.IsRunning()
+	return daemon.IsServerAlive()
 }
 
 func (s *Server) guiSessionExists(ctx context.Context) bool {

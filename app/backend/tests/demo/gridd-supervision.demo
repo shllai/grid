@@ -1,0 +1,11 @@
+# 1. Opt-in supervision command surface (`grid daemon supervise --help`).
+grid daemon supervise --help | head -n 25
+
+# 2. Offline diagnostics on an empty zero-workspace host (no gridd running).
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid daemon supervise diagnose --json
+
+# 3. Real gridd zero-workspace startup + live gmuxd terminal + offline diagnostics distinguishing server loss vs real engine loss.
+python3 -I "$DEMO_FIXTURES/gridd-supervision-probe.py"
+
+# 4. Doctor reports opt-in gridd supervision state (with pinned gmuxd on PATH).
+PATH="${DEMO_GMUX_DIR:+$DEMO_GMUX_DIR:}$PATH" GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid doctor --json | python3 -I -c "import json,sys; checks=json.load(sys.stdin)['result']['checks']; print(json.dumps([c for c in checks if c['name'] in ('gmuxd','gridd supervision')], indent=2))"

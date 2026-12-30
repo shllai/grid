@@ -1,0 +1,55 @@
+id: 1ihi
+name: 261230-1ihi-supervise-gridd-independent-engines
+created: 2026-12-30T14:24:24Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-172
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 12
+    acceptance_count: 24
+    acceptance_completed: 0
+confidence:
+    certain: 4
+    confident: 4
+    tentative: 1
+    unresolved: 0
+    score: 4.2
+    fuzzy: true
+    dimensions:
+        signal: 76.7
+        reversibility: 79.4
+        competence: 81.7
+        disambiguation: 75.6
+stage_metrics:
+    intake: {started_at: "2026-12-30T14:24:24Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T14:33:13Z", first_started_at: "2026-12-30T14:24:24Z", active_s: 202}
+    apply: {started_at: "2026-12-30T14:33:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T15:36:19Z", first_started_at: "2026-12-30T14:33:13Z", active_s: 3786}
+    review: {started_at: "2026-12-30T15:36:19Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T15:36:19Z"}
+prs: []
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-30T15:36:20Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T15:36:20Z

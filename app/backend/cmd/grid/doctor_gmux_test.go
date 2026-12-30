@@ -24,6 +24,7 @@ func stubDoctorInfraForGmuxTest(t *testing.T) {
 	origGigVer := gigVersionFn
 	origEvents := eventsStatusFn
 	origAutostart := autostartStatusFn
+	origSupervise := superviseStatusFn
 	origHTTP := doctorHTTPGet
 	origHop := hopListFn
 	origTS := tailscaleDoctorStatusFn
@@ -37,6 +38,9 @@ func stubDoctorInfraForGmuxTest(t *testing.T) {
 	autostartStatusFn = func(context.Context) (autostart.Status, error) {
 		return autostart.Status{}, nil
 	}
+	superviseStatusFn = func(context.Context) (autostart.SuperviseStatus, error) {
+		return autostart.SuperviseStatus{}, nil
+	}
 	doctorHTTPGet = func(string) (int, string, error) { return 0, "", errors.New("refused") }
 	hopListFn = func(context.Context) (hop.ListResult, error) {
 		return hop.ListResult{Status: hop.StatusMissing}, nil
@@ -49,6 +53,7 @@ func stubDoctorInfraForGmuxTest(t *testing.T) {
 		gigVersionFn = origGigVer
 		eventsStatusFn = origEvents
 		autostartStatusFn = origAutostart
+		superviseStatusFn = origSupervise
 		doctorHTTPGet = origHTTP
 		hopListFn = origHop
 		tailscaleDoctorStatusFn = origTS
@@ -206,4 +211,67 @@ func TestGridDoctorGmuxdPrimaryAndTmuxOptional(t *testing.T) {
 			t.Errorf("gmuxd fail row = %+v, want OK=false with shllai/gmux hint", gm)
 		}
 	})
+
+	t.Run("warns on dead gmuxd.pid as engine_lost", func(t *testing.T) {
+		muxDir := filepath.Join(t.TempDir(), "mux")
+		wsDir := filepath.Join(muxDir, "ws_lost")
+		if err := os.MkdirAll(wsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wsDir, "gmuxd.pid"), []byte("99999999\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gmuxdLookPathFn = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+		gmuxdVersionFn = func(context.Context, string) (string, error) { return "gmuxd version v0.1.3", nil }
+		gmuxdMuxDirFn = func() (string, error) { return muxDir, nil }
+		gridStoreDirFn = func() (string, error) { return filepath.Join(t.TempDir(), "grid"), nil }
+
+		c := gmuxdCheck()
+		if !c.OK || !c.Warn || !strings.Contains(c.Note, "1 engine_lost") {
+			t.Errorf("gmuxd check with dead pid = %+v, want OK=true Warn=true with engine_lost", c)
+		}
+	})
+}
+
+func TestDoctorGriddSupervisionRow(t *testing.T) {
+	yes, no := true, false
+
+	off := superviseCheck(func(context.Context) (autostart.SuperviseStatus, error) {
+		return autostart.SuperviseStatus{}, nil
+	}, nil)
+	if !off.OK || off.Warn || !strings.Contains(off.Note, "off (opt-in") {
+		t.Errorf("off row = %+v", off)
+	}
+
+	healthy := superviseCheck(func(context.Context) (autostart.SuperviseStatus, error) {
+		return autostart.SuperviseStatus{
+			Platform: "linux", Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning, StartsAt: autostart.StartsAtBoot, Linger: &yes,
+		}, nil
+	}, nil)
+	if !healthy.OK || healthy.Warn || healthy.Note != "running (boot)" {
+		t.Errorf("healthy row = %+v", healthy)
+	}
+
+	warnMuxDir := filepath.Join(t.TempDir(), "mux")
+	if err := os.MkdirAll(filepath.Join(warnMuxDir, "ws_1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(warnMuxDir, "ws_1", "gmux.sock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := 1
+	warned := superviseCheck(func(context.Context) (autostart.SuperviseStatus, error) {
+		return autostart.SuperviseStatus{
+			Platform: "linux", Registered: true, Enabled: true, Active: autostart.SuperviseActiveFailed,
+			StartsAt: autostart.StartsAtLogin, Linger: &no, Stale: true, RestartCount: 3, LastExitCode: &code, LastResult: "exit-code",
+		}, nil
+	}, func() (string, error) { return warnMuxDir, nil })
+	if !warned.OK || !warned.Warn {
+		t.Fatalf("warned row = %+v, want OK=true Warn=true", warned)
+	}
+	for _, want := range []string{"registration stale", "lingering off", "3 restart(s)", "last exit 1", "1 gmuxd engine(s) live"} {
+		if !strings.Contains(warned.Note, want) {
+			t.Errorf("warned note missing %q: %q", want, warned.Note)
+		}
+	}
 }

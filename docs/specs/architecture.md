@@ -53,6 +53,24 @@
   - `internal/codebridge.Embedded()` resolves `<exe-dir>/code-bridge/` and `<exe-dir>/../share/grid/code-bridge/` (following symlinks) before falling back to the build-time embed FS, so `gridd` installs created from extracted archives resolve code-bridge assets cleanly.
   - Build a local verified candidate fixture into `dist/candidate/` with `just build-candidate-archive` (uses `scripts/build.sh` + `scripts/package-archive.sh`).
 
+### Opt-In OS Supervision and Independent Engine Lifetimes
+
+- **Opt-in OS supervision for `gridd` (`grid daemon supervise`, `internal/daemon/autostart`)**:
+  - `grid daemon supervise on [--now] | off [--stop] | start | stop | restart | status | logs | diagnose` (each supporting `--json`) registers `gridd` under dedicated service-manager identities separate from legacy oneshot `grid daemon autostart`: `gridd.service` on Linux (`systemd --user`, `Type=simple`, `KillMode=process`, `Restart=on-failure`, `RestartSec=2s`, `StartLimitIntervalSec=60s`, `StartLimitBurst=5`, `GRID_DAEMON_LOG`, login-shell `gmuxd` PATH preflight, and `loginctl` lingering with rollback on failure) and `ai.shll.grid.gridd` on macOS (`~/Library/LaunchAgents/`, `KeepAlive: {SuccessfulExit: false}`, `ThrottleInterval: 5`, `AbandonProcessGroup: true`, login-only).
+  - Legacy `grid daemon start|stop|restart|status|autostart` remains unchanged and default; supervised `start` / `Install --now` refuse cleanly when the legacy `grid-daemon` tmux session is already running.
+- **Independent `gmuxd` engine lifetimes (`internal/gridstore.MuxManager`)**:
+  - Closed-set `MuxSpawnMode` (`auto` | `systemd` | `launchd` | `direct`, overridable via `GRID_MUX_SPAWN_MODE`) writes atomic `<state>/mux/<mux_id>/gmuxd.meta.json` beside `gmuxd.pid` and isolates per-workspace `gmuxd` engines from `gridd`'s supervision lifecycle:
+    - **Linux (`systemd`)**: `systemd-run --user --no-block --unit=grid-mux-<mux_id>.service --property=KillMode=process` places each workspace engine in its own cgroup so `gridd.service` stop, `SIGKILL` crash, or restart never terminates live agent PTYs (a `Setsid: true` child inside a `KillMode=control-group` unit is killed on unit stop).
+    - **macOS (`launchd`)**: `<state>/launchd/mux/ai.shll.grid.mux.<mux_id>.plist` (never `~/Library/LaunchAgents`) bootstraps into `gui/<uid>` with `AbandonProcessGroup: true` and `KeepAlive: false`.
+    - **Direct fallback (`direct`)**: detached `SysProcAttr{Setsid: true}` for containers, non-systemd/non-GUI hosts, and isolated test rigs.
+- **Sibling service preservation & zero-workspace startup (`internal/daemon`, `internal/serverboot`)**:
+  - `gridd` starts cleanly with zero workspaces and without `tmux` (`state.db` + `host_<ULID>` initialized, zero `gmuxd` spawned).
+  - `daemon.ServerRunning` and `jobDaemonRunning` recognize either the legacy `grid-daemon` tmux session or a healthy local Grid `/api/health` listener so `grid daemon run`, `code-server`, `grid-gui`, `openai-mcp`, and `gh-hooks` work under supervised `gridd`.
+  - When optional `tmux` is present, headless `gridd` runs best-effort `daemon.EnsureSiblings` after binding its listener and isolates Linux systemd sibling tmux server birth into `grid-siblings.scope`.
+- **Offline diagnostics & server-vs-engine distinction (`autostart.DiagnoseHost`, `gridstore.DaemonEngineStatus`)**:
+  - `gridstore.DaemonHealth` classifies each workspace engine into `running` | `not_started` | `engine_lost` | `unreachable` without spawning `gmuxd`.
+  - `DiagnoseHost` inspects OS supervision, port ownership, `state.db` (read-only), `mux/*/` HMXP sockets (`gmuxd` PID, `terminal_id`, `incarnation`, `shell_pid`, `foreground_pid`, `cwd`), sibling tmux sessions, and bounded `gridd` logs completely offline, classifying the host into `healthy` | `server_down_engines_alive` | `server_up_engine_lost` | `both_down` | `idle`.
+
 ---
 
 ## Historical Origin Baseline (HexoKit / `run-kit`)
