@@ -5,6 +5,7 @@ package gridclient
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"grid/internal/hosts"
@@ -128,12 +129,19 @@ func ResolveTarget(opts ResolveOptions) (Target, error) {
 		if strings.Contains(raw, "://") || strings.ContainsAny(raw, "/?#") {
 			norm, err := hosts.NormalizeOrigin(raw)
 			if err != nil {
+				safeRaw := redactURLCredentials(raw)
+				msg := fmt.Sprintf("invalid --host URL: %v", err)
+				var cause error = err
+				if safeRaw != raw {
+					msg = fmt.Sprintf("invalid --host URL %q: must not contain embedded credentials", safeRaw)
+					cause = nil
+				}
 				return Target{}, &ClientError{
 					Kind:    ErrKindUsage,
-					Target:  Target{Source: TargetSourceFlag, Origin: raw},
-					Message: fmt.Sprintf("invalid --host URL: %v", err),
+					Target:  Target{Source: TargetSourceFlag, Origin: safeRaw},
+					Message: msg,
 					Remedy:  "pass an http:// or https:// origin with no credentials (e.g. https://vm1.tail1234.ts.net)",
-					Cause:   err,
+					Cause:   cause,
 				}
 			}
 			t := Target{
@@ -230,4 +238,25 @@ func ResolveTarget(opts ResolveOptions) (Target, error) {
 		Source: TargetSourceLocal,
 		Origin: normLocal,
 	}, nil
+}
+
+func redactURLCredentials(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		u.User = url.User("REDACTED")
+		return u.String()
+	}
+	if schemeSep := strings.Index(raw, "://"); schemeSep >= 0 {
+		rest := raw[schemeSep+3:]
+		slashIdx := strings.IndexAny(rest, "/?#")
+		authority := rest
+		suffix := ""
+		if slashIdx >= 0 {
+			authority = rest[:slashIdx]
+			suffix = rest[slashIdx:]
+		}
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			return raw[:schemeSep+3] + "REDACTED@" + authority[at+1:] + suffix
+		}
+	}
+	return raw
 }

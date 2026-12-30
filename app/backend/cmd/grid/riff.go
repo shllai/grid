@@ -712,7 +712,11 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 	}
 	if explicitWS == "" && client.Target().Source == gridclient.TargetSourceLocal {
 		if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-			explicitWS = sock
+			if strings.Contains(sock, "/") {
+				explicitWS = filepath.Base(filepath.Dir(sock))
+			} else {
+				explicitWS = sock
+			}
 		}
 	}
 

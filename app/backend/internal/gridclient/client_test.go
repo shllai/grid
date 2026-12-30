@@ -76,14 +76,21 @@ func TestResolveTarget_PrecedenceAndFailClosed(t *testing.T) {
 		t.Fatalf("dangling default err = %v", err)
 	}
 
-	// 5. Credential-bearing URL on --host fails usage before request.
+	// 5. Credential-bearing URL on --host fails usage before request and redacts credentials.
 	_, err = ResolveTarget(ResolveOptions{
-		HostFlag:        "https://user:pass@vm-b.tail1234.ts.net",
+		HostFlag:        "https://alice:super-secret-pw@vm-b.tail1234.ts.net/api",
 		HostFlagChanged: true,
 		HostsPath:       hPath,
 	})
 	if !errors.As(err, &ce) || ce.CLIExitCode() != 2 {
 		t.Fatalf("credential URL err = %v", err)
+	}
+	if strings.Contains(ce.Error(), "super-secret-pw") || strings.Contains(ce.Error(), "alice") ||
+		strings.Contains(ce.Target.Origin, "super-secret-pw") || strings.Contains(ce.Target.Origin, "alice") {
+		t.Fatalf("credential URL leaked password/user: err=%q origin=%q", ce.Error(), ce.Target.Origin)
+	}
+	if !strings.Contains(ce.Error(), "REDACTED@vm-b.tail1234.ts.net") {
+		t.Fatalf("expected redacted origin in error: %q", ce.Error())
 	}
 }
 
@@ -250,5 +257,183 @@ func TestClient_RiffTimeoutReconciliationAndSendNeverReplay(t *testing.T) {
 	}
 	if !strings.Contains(ce.Error(), "NOT replayed") {
 		t.Fatalf("expected NOT replayed warning in error: %v", ce)
+	}
+}
+
+func TestClient_IdempotentPostReconciliation_BareHostWorkspaceAndTwoWorkspaceReceipts(t *testing.T) {
+	wsID := gridstore.NewWorkspaceID()
+	wsID2 := gridstore.NewWorkspaceID()
+	tabID := gridstore.NewTabID()
+	sfcID := gridstore.NewSurfaceID()
+	stkID := gridstore.NewStackID()
+
+	bareHost := gridstore.HostDoc{
+		SchemaVersion:  1,
+		Rev:            7,
+		WorkspaceOrder: []string{wsID, wsID2},
+		Workspaces: map[string]gridstore.WorkspaceSummary{
+			wsID:  {ID: wsID, Slug: "alpha", Name: "Alpha", MuxID: wsID},
+			wsID2: {ID: wsID2, Slug: "beta", Name: "Beta", MuxID: wsID2},
+		},
+	}
+	bareWS := gridstore.WorkspaceDoc{
+		SchemaVersion: 1,
+		Rev:           12,
+		ID:            wsID,
+		Slug:          "alpha",
+		Name:          "Alpha Updated",
+		MuxID:         wsID,
+		TabOrder:      []string{tabID},
+		Tabs: map[string]gridstore.Tab{
+			tabID: {
+				ID:             tabID,
+				Title:          "main",
+				FocusedStackID: stkID,
+				Layout: &gridstore.LayoutNode{
+					Type:            gridstore.LayoutStack,
+					ID:              stkID,
+					ActiveSurfaceID: sfcID,
+					SurfaceIDs:      []string{sfcID},
+				},
+			},
+		},
+		Surfaces:  map[string]gridstore.Surface{},
+		Resources: map[string]gridstore.Resource{},
+	}
+	twoWS := map[string]any{
+		"src": bareWS,
+		"dst": gridstore.WorkspaceDoc{
+			SchemaVersion: 1,
+			Rev:           4,
+			ID:            wsID2,
+			Slug:          "beta",
+			Name:          "Beta",
+			MuxID:         wsID2,
+		},
+	}
+
+	receipts := map[string]any{
+		"op_reorder_ws": bareHost,
+		"op_delete_ws":  bareHost,
+		"op_update_ws":  bareWS,
+		"op_layout":     bareWS,
+		"op_close_tab":  bareWS,
+		"op_move_intra": bareWS,
+		"op_move_cross": twoWS,
+		"op_empty":      nil,
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/grid/ops/") {
+			opID := strings.TrimPrefix(r.URL.Path, "/api/grid/ops/")
+			res, ok := receipts[opID]
+			if !ok {
+				_ = json.NewEncoder(w).Encode(map[string]any{"op_id": opID, "status": "unknown"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"op_id":  opID,
+				"status": "committed",
+				"result": res,
+			})
+			return
+		}
+		// Simulate ambiguous timeout on all POSTs.
+		time.Sleep(150 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(map[string]any{})
+	}))
+	defer srv.Close()
+
+	client := New(Options{
+		Target:         Target{Source: TargetSourceFlag, Name: "slow-vm", Origin: srv.URL},
+		RequestTimeout: 40 * time.Millisecond,
+	})
+	if _, err := client.EnsureCompatible(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// ReorderWorkspaces -> bare HostDoc
+	reord, err := client.ReorderWorkspaces(t.Context(), gridstore.ReorderWorkspacesReq{
+		ExpectedRev:    6,
+		OpID:           "op_reorder_ws",
+		WorkspaceOrder: []string{wsID, wsID2},
+	})
+	if err != nil || !reord.IdempotentReplay || reord.Host.Rev != 7 || len(reord.Host.WorkspaceOrder) != 2 {
+		t.Fatalf("ReorderWorkspaces reconciled = (%+v, %v)", reord, err)
+	}
+
+	// DeleteWorkspace -> bare HostDoc
+	del, err := client.DeleteWorkspace(t.Context(), wsID2, gridstore.DeleteWorkspaceReq{
+		ExpectedRev: 6,
+		OpID:        "op_delete_ws",
+	})
+	if err != nil || !del.IdempotentReplay || del.Host.Rev != 7 {
+		t.Fatalf("DeleteWorkspace reconciled = (%+v, %v)", del, err)
+	}
+
+	// UpdateWorkspace -> bare WorkspaceDoc
+	newName := "Alpha Updated"
+	upd, err := client.UpdateWorkspace(t.Context(), wsID, gridstore.UpdateWorkspaceReq{
+		ExpectedRev: 11,
+		OpID:        "op_update_ws",
+		Name:        &newName,
+	})
+	if err != nil || !upd.IdempotentReplay || upd.Workspace.ID != wsID || upd.Workspace.Rev != 12 || upd.Workspace.Name != "Alpha Updated" {
+		t.Fatalf("UpdateWorkspace reconciled = (%+v, %v)", upd, err)
+	}
+
+	// UpdateLayout -> bare WorkspaceDoc
+	lay, err := client.UpdateLayout(t.Context(), wsID, gridstore.UpdateLayoutReq{
+		ExpectedRev: 11,
+		OpID:        "op_layout",
+		TabID:       tabID,
+		Action:      gridstore.LayoutActionFocusStack,
+		StackID:     stkID,
+	})
+	if err != nil || !lay.IdempotentReplay || lay.Workspace.ID != wsID || lay.Workspace.Rev != 12 {
+		t.Fatalf("UpdateLayout reconciled = (%+v, %v)", lay, err)
+	}
+
+	// CloseTab -> bare WorkspaceDoc
+	cls, err := client.CloseTab(t.Context(), wsID, tabID, gridstore.CloseReq{
+		ExpectedRev: 11,
+		OpID:        "op_close_tab",
+	})
+	if err != nil || !cls.IdempotentReplay || cls.Workspace.ID != wsID || cls.Workspace.Rev != 12 {
+		t.Fatalf("CloseTab reconciled = (%+v, %v)", cls, err)
+	}
+
+	// MoveSurface (intra-workspace bare WorkspaceDoc)
+	mv1, err := client.MoveSurface(t.Context(), wsID, gridstore.MoveSurfaceReq{
+		ExpectedRev: 11,
+		OpID:        "op_move_intra",
+		SurfaceID:   sfcID,
+		TargetTabID: tabID,
+	})
+	if err != nil || !mv1.IdempotentReplay || mv1.Workspace.ID != wsID || mv1.Workspace.Rev != 12 {
+		t.Fatalf("MoveSurface(intra) reconciled = (%+v, %v)", mv1, err)
+	}
+
+	// MoveSurface (cross-workspace {src, dst})
+	mv2, err := client.MoveSurface(t.Context(), wsID, gridstore.MoveSurfaceReq{
+		ExpectedRev: 11,
+		OpID:        "op_move_cross",
+		SurfaceID:   sfcID,
+		TargetTabID: tabID,
+	})
+	if err != nil || !mv2.IdempotentReplay || mv2.Workspace.ID != wsID || mv2.Workspace.Rev != 12 {
+		t.Fatalf("MoveSurface(cross) reconciled = (%+v, %v)", mv2, err)
+	}
+
+	// Empty committed receipt must fail explicitly rather than returning zeroed struct.
+	if _, err := client.UpdateWorkspace(t.Context(), wsID, gridstore.UpdateWorkspaceReq{
+		ExpectedRev: 11,
+		OpID:        "op_empty",
+	}); err == nil {
+		t.Fatal("expected error on empty committed receipt, got nil")
 	}
 }

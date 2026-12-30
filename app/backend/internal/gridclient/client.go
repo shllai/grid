@@ -450,15 +450,8 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID, scope string,
 				//exhaustive:enforce
 				switch opSt {
 				case gridstore.OpStatusCommitted:
-					if outResp != nil && len(lookup.Result) > 0 {
-						if uerr := json.Unmarshal(lookup.Result, outResp); uerr != nil {
-							return &ClientError{
-								Kind:    ErrKindOperational,
-								Target:  c.target,
-								Message: fmt.Sprintf("decode reconciled op %s receipt: %v", opID, uerr),
-								Cause:   uerr,
-							}
-						}
+					if err := c.decodeCommittedOpReceipt(opID, lookup.Result, outResp); err != nil {
+						return err
 					}
 					return nil
 				case gridstore.OpStatusUnknown:
@@ -483,6 +476,124 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID, scope string,
 			return err
 		case <-time.After(reconcilePollInterval):
 		}
+	}
+}
+
+func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outResp any) error {
+	if outResp == nil {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return &ClientError{
+			Kind:    ErrKindOperational,
+			Target:  c.target,
+			Message: fmt.Sprintf("empty receipt for committed op %s", opID),
+		}
+	}
+
+	failDecode := func(err error) error {
+		return &ClientError{
+			Kind:    ErrKindOperational,
+			Target:  c.target,
+			Message: fmt.Sprintf("decode reconciled op %s receipt: %v", opID, err),
+			Cause:   err,
+		}
+	}
+
+	switch dst := outResp.(type) {
+	case *HostMutationResponse:
+		var wrapped HostMutationResponse
+		if err := json.Unmarshal(trimmed, &wrapped); err == nil &&
+			(wrapped.Host.SchemaVersion != 0 || wrapped.Host.Rev != 0 || wrapped.Host.Workspaces != nil || wrapped.Host.WorkspaceOrder != nil) {
+			wrapped.IdempotentReplay = true
+			*dst = wrapped
+			return nil
+		}
+		var host gridstore.HostDoc
+		if err := json.Unmarshal(trimmed, &host); err != nil {
+			return failDecode(err)
+		}
+		if host.SchemaVersion == 0 && host.Rev == 0 && host.Workspaces == nil && host.WorkspaceOrder == nil {
+			return failDecode(errors.New("committed receipt missing host payload"))
+		}
+		*dst = HostMutationResponse{Host: host, IdempotentReplay: true}
+		return nil
+
+	case *WorkspaceMutationResponse:
+		var wrapped WorkspaceMutationResponse
+		if err := json.Unmarshal(trimmed, &wrapped); err == nil && wrapped.Workspace.ID != "" {
+			wrapped.IdempotentReplay = true
+			*dst = wrapped
+			return nil
+		}
+		var two struct {
+			Src gridstore.WorkspaceDoc `json:"src"`
+			Dst gridstore.WorkspaceDoc `json:"dst"`
+		}
+		if err := json.Unmarshal(trimmed, &two); err == nil && (two.Src.ID != "" || two.Dst.ID != "") {
+			ws := two.Src
+			if ws.ID == "" {
+				ws = two.Dst
+			}
+			*dst = WorkspaceMutationResponse{Workspace: ws, IdempotentReplay: true}
+			return nil
+		}
+		var ws gridstore.WorkspaceDoc
+		if err := json.Unmarshal(trimmed, &ws); err != nil {
+			return failDecode(err)
+		}
+		if ws.ID == "" {
+			return failDecode(errors.New("committed receipt missing workspace payload"))
+		}
+		*dst = WorkspaceMutationResponse{Workspace: ws, IdempotentReplay: true}
+		return nil
+
+	case *WorkspaceCreateResponse:
+		if err := json.Unmarshal(trimmed, dst); err != nil {
+			return failDecode(err)
+		}
+		if dst.Workspace.ID == "" {
+			return failDecode(errors.New("committed receipt missing created workspace payload"))
+		}
+		dst.IdempotentReplay = true
+		return nil
+
+	case *TabCreateResponse:
+		if err := json.Unmarshal(trimmed, dst); err != nil {
+			return failDecode(err)
+		}
+		if dst.Tab.ID == "" || dst.Workspace.ID == "" {
+			return failDecode(errors.New("committed receipt missing created tab payload"))
+		}
+		dst.IdempotentReplay = true
+		return nil
+
+	case *SurfaceAddResponse:
+		if err := json.Unmarshal(trimmed, dst); err != nil {
+			return failDecode(err)
+		}
+		if dst.Surface.ID == "" || dst.Workspace.ID == "" {
+			return failDecode(errors.New("committed receipt missing added surface payload"))
+		}
+		dst.IdempotentReplay = true
+		return nil
+
+	case *RiffResponse:
+		if err := json.Unmarshal(trimmed, dst); err != nil {
+			return failDecode(err)
+		}
+		if len(dst.Results) == 0 && dst.OpID == "" {
+			return failDecode(errors.New("committed receipt missing riff payload"))
+		}
+		dst.IdempotentReplay = true
+		return nil
+
+	default:
+		if err := json.Unmarshal(trimmed, outResp); err != nil {
+			return failDecode(err)
+		}
+		return nil
 	}
 }
 

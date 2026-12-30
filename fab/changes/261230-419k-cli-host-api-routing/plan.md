@@ -201,53 +201,63 @@ An isolated CLI demo script at `app/backend/tests/demo/cli-host-api.demo` SHALL 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/hosts` supports optional top-level `default_host` in `hosts.yaml` v1, keeps existing v1 files readable, honors `GRID_CONFIG_DIR`, rejects credentials (URL userinfo and YAML credential fields), syncs `default_host` on rename, and clears it on remove
-- [ ] A-002 R2: Desktop `app/desktop/src/hosts-yaml.ts` and `hosts.ts` preserve `default_host` across add/edit/rename/removal/sync, keep window switches isolated from `default_host`, and both Go and Desktop tests pass against shared fixtures in `configs/fixtures/hosts-yaml/`
-- [ ] A-003 R3: `grid hosts default [<name>] [--clear] [--json]` sets, inspects, and clears the default host and works standalone without local server, desktop, gmux, or tmux
-- [ ] A-004 R4: `internal/gridclient` resolves `--host` > `default_host` > local, supports authenticated remote targets (`tsnet` / `GRID_API_TOKEN`), enforces per-operation deadlines, fails closed before mutation without local fallback, and names the selected host and a useful remedy on every error
-- [ ] A-005 R5: `internal/gridclient` negotiates API compatibility against `GET /api/health`, interoperates with a compatible older server (omitted `api` block or overlapping version range), and fails closed on incompatible versions or HTTP `426`
-- [ ] A-006 R6: Server optional `GRID_API_TOKEN` middleware rejects unauthenticated `/api/*` requests with HTTP `401` before mutation while preserving unconfigured local behavior and `GET /api/health`
-- [ ] A-007 R7: `GET /api/grid/terminals` and `POST /api/grid/terminals/{capture,send,await,kill}` run through shared server `gridstore.Service` + `gmux` + `GmuxViewers()`, report terminal ownership/incarnation, enforce agent-state gates, and reject stale/closed targets
-- [ ] A-008 R8: `POST /api/grid/riff` and `GET /api/grid/ops/{opId}` use `op_id` singleflight + durable `state.db` idempotency so retried launches after an ambiguous timeout reconcile the receipt and create at most one worker, while `POST /api/grid/terminals/send` is never replayed
-- [ ] A-009 R9: `grid grid` (host/workspace/tab/surface/layout/closed/resolve/import-tmux), `grid mux` (Grid send/capture/kill/await/panes), and `grid riff` route exclusively through the Host HTTP API with consistent IDs, undo history, stable output, and stable exit codes
-- [ ] A-010 R10: MCP execution is isolated from client host dispatch (`default_host` ignored, `--host`/cross-host rejected exit 2, allowlist/`neverTools` enforced, zero recursion or local fallback), local lifecycle/hooks/recovery stay strictly local, and explicit `grid mcp tools`/`grid mcp call` targeting is preserved
-- [ ] A-011 R11: `app/backend/tests/demo/cli-host-api.demo` runs cleanly on the isolated `just demo` rig without touching live workspaces
+- [x] A-001 R1: `internal/hosts` supports optional top-level `default_host` in `hosts.yaml` v1, keeps existing v1 files readable, honors `GRID_CONFIG_DIR`, rejects credentials (URL userinfo and YAML credential fields), syncs `default_host` on rename, and clears it on remove
+- [x] A-002 R2: Desktop `app/desktop/src/hosts-yaml.ts` and `hosts.ts` preserve `default_host` across add/edit/rename/removal/sync, keep window switches isolated from `default_host`, and both Go and Desktop tests pass against shared fixtures in `configs/fixtures/hosts-yaml/`
+- [x] A-003 R3: `grid hosts default [<name>] [--clear] [--json]` sets, inspects, and clears the default host and works standalone without local server, desktop, gmux, or tmux
+- [x] A-004 R4: `internal/gridclient` resolves `--host` > `default_host` > local, supports authenticated remote targets (`tsnet` / `GRID_API_TOKEN`), enforces per-operation deadlines, fails closed before mutation without local fallback, and names the selected host and a useful remedy on every error
+- [x] A-005 R5: `internal/gridclient` negotiates API compatibility against `GET /api/health`, interoperates with a compatible older server (omitted `api` block or overlapping version range), and fails closed on incompatible versions or HTTP `426`
+- [x] A-006 R6: Server optional `GRID_API_TOKEN` middleware rejects unauthenticated `/api/*` requests with HTTP `401` before mutation while preserving unconfigured local behavior and `GET /api/health`
+- [x] A-007 R7: `GET /api/grid/terminals` and `POST /api/grid/terminals/{capture,send,await,kill}` run through shared server `gridstore.Service` + `gmux` + `GmuxViewers()`, report terminal ownership/incarnation, enforce agent-state gates, and reject stale/closed targets
+- [x] A-008 R8: `POST /api/grid/riff` and `GET /api/grid/ops/{opId}` use `op_id` singleflight + durable `state.db` idempotency so retried launches after an ambiguous timeout reconcile the receipt and create at most one worker, while `POST /api/grid/terminals/send` is never replayed
+- [x] A-009 R9: `grid grid` (host/workspace/tab/surface/layout/closed/resolve/import-tmux), `grid mux` (Grid send/capture/kill/await/panes), and `grid riff` route exclusively through the Host HTTP API with consistent IDs, undo history, stable output, and stable exit codes
+- [x] A-010 R10: MCP execution is isolated from client host dispatch (`default_host` ignored, `--host`/cross-host rejected exit 2, allowlist/`neverTools` enforced, zero recursion or local fallback), local lifecycle/hooks/recovery stay strictly local, and explicit `grid mcp tools`/`grid mcp call` targeting is preserved
+- [x] A-011 R11: `app/backend/tests/demo/cli-host-api.demo` runs cleanly on the isolated `just demo` rig without touching live workspaces
 
 ### Behavioral Correctness
 
-- [ ] A-012 R4: With two remote hosts (`default_host` unreachable, second host reachable) and a running local server, default-host calls fail closed without touching the local server and `--host <second>` overrides the unreachable default
-- [ ] A-013 R9: Standalone CLI with no local server, desktop, gmux, or tmux registers a remote host, sets/inspects/clears default, creates/updates/lays out/closes/reopens workspace tabs, resolves addresses, and controls terminals end-to-end
+- [x] A-012 R4: With two remote hosts (`default_host` unreachable, second host reachable) and a running local server, default-host calls fail closed without touching the local server and `--host <second>` overrides the unreachable default
+- [x] A-013 R9: Standalone CLI with no local server, desktop, gmux, or tmux registers a remote host, sets/inspects/clears default, creates/updates/lays out/closes/reopens workspace tabs, resolves addresses, and controls terminals end-to-end
 
 ### Scenario Coverage
 
-- [ ] A-014 R7: Integration tests prove consistent IDs, closed/reopen undo history, live terminal ownership reporting, and stale-target/incarnation rejection
-- [ ] A-015 R8: Integration tests prove one worker after a retried `riff` launch following an ambiguous timeout and zero replay on timed-out terminal send
-- [ ] A-016 R10: Integration tests prove MCP allowlist/`neverTools` enforcement, no recursion when `default_host` is set, and local-only refusal for `--host` on lifecycle/hooks/recovery verbs
-- [ ] A-017 R5: Tests prove independent client updates succeed against a compatible older server fixture and fail closed on an incompatible server
+- [x] A-014 R7: Integration tests prove consistent IDs, closed/reopen undo history, live terminal ownership reporting, and stale-target/incarnation rejection
+- [x] A-015 R8: Integration tests prove one worker after a retried `riff` launch following an ambiguous timeout and zero replay on timed-out terminal send
+- [x] A-016 R10: Integration tests prove MCP allowlist/`neverTools` enforcement, no recursion when `default_host` is set, and local-only refusal for `--host` on lifecycle/hooks/recovery verbs
+- [x] A-017 R5: Tests prove independent client updates succeed against a compatible older server fixture and fail closed on an incompatible server
 
 ### Edge Cases & Error Handling
 
-- [ ] A-018 R1: Conflicting concurrent writes and malformed/credential-bearing `hosts.yaml` files fail without clobbering existing disk state
-- [ ] A-019 R3: Dangling `default_host` (pointing to a manually removed entry) can be inspected and cleared via `grid hosts default`, while any host operation fails closed before mutation with a clear remedy
-- [ ] A-020 R9: CLI error mapping preserves exit codes (`0` ok, `1` operational / riff precondition, `2` usage/validation, `3` riff subprocess) and `--json` envelope structure
+- [x] A-018 R1: Conflicting concurrent writes and malformed/credential-bearing `hosts.yaml` files fail without clobbering existing disk state
+- [x] A-019 R3: Dangling `default_host` (pointing to a manually removed entry) can be inspected and cleared via `grid hosts default`, while any host operation fails closed before mutation with a clear remedy
+- [x] A-020 R9: CLI error mapping preserves exit codes (`0` ok, `1` operational / riff precondition, `2` usage/validation, `3` riff subprocess) and `--json` envelope structure
 
 ### Code Quality
 
-- [ ] A-021 Pattern consistency: New Go closed-set enums use named types with `Parse*` functions and `//exhaustive:enforce` switches where appropriate; uniform `GET`/`POST` routes match Constitution IX
-- [ ] A-022 No unnecessary duplication: Shared `gridstore.Service`, `internal/hosts`, `internal/riff`, and `api.CheckAPIVersionCompatibility` are reused rather than duplicated
-- [ ] A-023 Process & subprocess safety: Every subprocess call uses `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution I)
-- [ ] A-024 Verification: `just lint`, `just test-backend`, `just test-backend-race`, desktop unit tests, `just test-demo`, and `just demo cli-host-api` pass within Fast Feedback deadlines
+- [x] A-021 Pattern consistency: New Go closed-set enums use named types with `Parse*` functions and `//exhaustive:enforce` switches where appropriate; uniform `GET`/`POST` routes match Constitution IX
+- [x] A-022 No unnecessary duplication: Shared `gridstore.Service`, `internal/hosts`, `internal/riff`, and `api.CheckAPIVersionCompatibility` are reused rather than duplicated
+- [x] A-023 Process & subprocess safety: Every subprocess call uses `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution I)
+- [x] A-024 Verification: `just lint`, `just test-backend`, `just test-backend-race`, desktop unit tests, `just test-demo`, and `just demo cli-host-api` pass within Fast Feedback deadlines
 
 ### Security
 
-- [ ] A-025 R1: No credentials or tokens are ever accepted or persisted in `hosts.yaml` entries or URLs; bearer tokens are compared in constant time (`crypto/subtle`) and never printed in errors or transcripts
-- [ ] A-026 R10: MCP tool-child boundary cannot pivot to remote hosts via `--host`, cross-host URLs, or `default_host`
+- [x] A-025 R1: No credentials or tokens are ever accepted or persisted in `hosts.yaml` entries or URLs; bearer tokens are compared in constant time (`crypto/subtle`) and never printed in errors or transcripts
+- [x] A-026 R10: MCP tool-child boundary cannot pivot to remote hosts via `--host`, cross-host URLs, or `default_host`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/grid/riff.go:396-540` (`specLaunchesAgent`, `checkRiffAgentPreset`, and the unreachable tmux-only branch after `if isGridMode { return runRiffGrid(...) }`) — agent-preset validation moved server-side to `api/grid_riff.go`, leaving `specLaunchesAgent` and `checkRiffAgentPreset` referenced only by dead code
+- `app/backend/api/version_guard.go:25-30` (`api.HealthAPIVersion`) — identical to `hosts.HealthAPIVersion` after `CheckAPIVersionCompatibility` moved to `internal/hosts`; can become a type alias `type HealthAPIVersion = hosts.HealthAPIVersion`
+
+## Deferred Findings
+
+- should-fix — `app/backend/api/grid_riff.go:153-427` — `handleGridRiff` (~280 lines) and `app/backend/api/grid_terminals.go:129-297` (`handleGridTerminalsList`, ~168 lines) are long orchestration handlers; extracting validation/singleflight helpers would better match `fab/project/code-quality.md`
+- should-fix — `docs/memory/hexokit/grid-store.md` — Missing cross-reference in `intake.md` Affected Memory: hydrate should also document `PrefixOp`, `NewOpID`, `OpLookupStatus`/`ParseOpLookupStatus`, `Store.LookupOp`, `Store.RecordOp`, and `Service.AgentStateDir` in `docs/memory/hexokit/grid-store.md`
 
 ## Assumptions
 

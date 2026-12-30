@@ -16,7 +16,6 @@ import (
 	"grid/internal/gridstore"
 	"grid/internal/hosts"
 	"grid/internal/mcp"
-	"grid/internal/promptscan"
 
 	"github.com/spf13/cobra"
 )
@@ -310,12 +309,8 @@ func runMuxGridCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) e
 	if len(meta) > 0 {
 		sink.Dataf("%s\n", strings.Join(meta, " | "))
 	}
-	if questions != nil {
-		q := promptscan.Result{Indicator: questions.Indicator, Snippet: questions.Snippet}
-		if questions.Reason != nil {
-			q.Reason = *questions.Reason
-		}
-		sink.Dataf("%s\n", formatQuestionLine(q))
+	if resp.Questions != nil {
+		sink.Dataf("%s\n", formatQuestionLine(resp.Questions.ToPromptScan()))
 	}
 	sink.Dataf("---\n%s", resp.Content)
 	if resp.Content != "" && !strings.HasSuffix(resp.Content, "\n") {

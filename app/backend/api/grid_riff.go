@@ -307,11 +307,13 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		if found {
 			s.riffFlightsMu.Unlock()
 			var replay gridRiffResp
-			if uerr := json.Unmarshal(resBytes, &replay); uerr == nil {
-				replay.IdempotentReplay = true
-				writeJSON(w, http.StatusOK, replay)
+			if uerr := json.Unmarshal(resBytes, &replay); uerr != nil {
+				s.writeGridError(w, fmt.Errorf("decode stored idempotent riff receipt for %s: %w", req.OpID, uerr))
 				return
 			}
+			replay.IdempotentReplay = true
+			writeJSON(w, http.StatusOK, replay)
+			return
 		}
 
 		flight = &gridRiffFlight{
@@ -324,10 +326,12 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		s.riffFlightsMu.Unlock()
 	}
 
+	flightFinished := false
 	finishFlight := func(resp gridRiffResp, ferr error) {
-		if flight == nil {
+		if flight == nil || flightFinished {
 			return
 		}
+		flightFinished = true
 		flight.resp = resp
 		flight.err = ferr
 		close(flight.done)
@@ -335,6 +339,11 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		delete(s.riffFlights, flightKey)
 		s.riffFlightsMu.Unlock()
 	}
+	defer func() {
+		if flight != nil && !flightFinished {
+			finishFlight(gridRiffResp{}, errors.New("riff aborted unexpectedly"))
+		}
+	}()
 
 	spawnCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), gridRiffServerTimeout)
 	defer cancel()
@@ -387,14 +396,16 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 			EffectiveSpec:      spec,
 		})
 		if serr != nil {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), gridTerminalRPCTimeout)
 			for _, prev := range results {
 				if docNow, rerr := sv.Store().ReadWorkspace(prev.WorkspaceID); rerr == nil {
-					_, _, _ = sv.CloseTab(context.Background(), prev.WorkspaceID, prev.TabID, gridstore.CloseReq{
+					_, _, _ = sv.CloseTab(rbCtx, prev.WorkspaceID, prev.TabID, gridstore.CloseReq{
 						ExpectedRev: docNow.Rev,
 						Mode:        string(gridstore.CloseTerminate),
 					})
 				}
 			}
+			rbCancel()
 			finishFlight(gridRiffResp{}, serr)
 			s.writeRiffError(w, serr)
 			return

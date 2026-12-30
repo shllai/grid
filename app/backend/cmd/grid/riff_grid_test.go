@@ -165,6 +165,27 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 		t.Fatalf("expected GMUX_SOCKET to select wsDotted (%s), got %s", wsDotted, env3.Result.WorkspaceID)
 	}
 
+	// 3b. Full GMUX_SOCKET path (.../mux/<mux_id>/gmux.sock) extracts <mux_id> cleanly.
+	t.Setenv("GMUX_SOCKET", filepath.Join(t.TempDir(), "mux", wsDotted, "gmux.sock"))
+	stdout.Reset()
+	stderr.Reset()
+	root3b := newRootCmd()
+	root3b.SetOut(&stdout)
+	root3b.SetErr(&stderr)
+	root3b.SetArgs([]string{"riff", "--cmd", "sleep 30", "--repo", repo, "--json"})
+	if err := root3b.Execute(); err != nil {
+		t.Fatalf("grid riff with full GMUX_SOCKET path failed: %v", err)
+	}
+	var env3b struct {
+		Result riff.GridResult `json:"result"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &env3b); err != nil {
+		t.Fatal(err)
+	}
+	if env3b.Result.WorkspaceID != wsDotted {
+		t.Fatalf("expected full GMUX_SOCKET path to select wsDotted (%s), got %s", wsDotted, env3b.Result.WorkspaceID)
+	}
+
 	// 4. Remote --host from non-git local cwd with remote --repo succeeds.
 	nonGitCwd := t.TempDir()
 	origCwd, _ := os.Getwd()
