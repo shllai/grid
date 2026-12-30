@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"grid/internal/autopilot"
 	"grid/internal/linear"
@@ -73,6 +74,16 @@ type Env struct {
 	Notify func(ctx context.Context, title, body, link string)
 	Dedupe *NotifyDedupe
 	Wake   func(ctx context.Context, reason string)
+
+	// Now provides the current time for sustained-idle evaluation (defaults to time.Now).
+	Now func() time.Time
+}
+
+func (e Env) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
 }
 
 // Tick executes one pure deterministic state-machine pass (zero LLM calls):
@@ -257,6 +268,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
+		// Auto-reconcile a stale missing-result escalation once a delayed
+		// ## Result is posted and the worker finishes — strictly scoped to
+		// AI research/prototype issues escalated for missing ## Result so
+		// unrelated human decisions, gates, drift pauses, and canceled edges
+		// remain untouched in Needs Input.
+		if isStaleMissingResultAlert(g, *iss, apItem, hasAP) {
+			if workerFinishedWithResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil) {
+				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment (cleared stale missing-result alert)", "", "")
+			}
+			continue
+		}
+
 		if iss.CanonicalState != linear.StateInProgress && iss.CanonicalState != linear.StateInReview {
 			continue
 		}
@@ -398,14 +421,12 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		// Reconcile AI `research` / `prototype` issues by ## Result comment + finished worker.
 		if iss.Kind == linear.KindResearch || iss.Kind == linear.KindPrototype {
-			workerFinished := !hasAP || apItem.Done || workerIdleOrGone(apItem, panes)
-			if iss.Result != nil && workerFinished {
+			if iss.Result != nil && workerFinishedWithResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil) {
 				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment", "", "")
 				continue
 			}
-			resultWorkerDone := hasAP && (apItem.Done || (panesKnown && apItem.Pane != "" && !paneAlive(apItem, panes)))
-			if iss.Result == nil && resultWorkerDone {
-				note := "Escalated by Plan Machine: worker finished without posting a ## Result comment. Post ## Result or move to Ready to retry."
+			if iss.Result == nil && workerFinishedWithoutResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil, env.now()) {
+				note := MissingResultCommentPrefix + " Post ## Result or move to Ready to retry."
 				transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "worker finished without ## Result", "", "")
 				continue
 			}
@@ -935,7 +956,7 @@ func canAutoReadyDraftPR(
 			if p.Stage != "" {
 				return operator.BuiltInCompleted("ship", p.Stage, p.DisplayState)
 			}
-			return apItem.Done || workerIdleOrGone(apItem, panes)
+			return !paneActive(p) && !operator.HasActiveSibling(p, panes)
 		}
 	}
 	if hasAP && !apItem.Done && apItem.Runner == autopilot.RunnerFab && apItem.Stage != "" {
@@ -970,16 +991,91 @@ func paneAlive(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInf
 	return ok
 }
 
-func workerIdleOrGone(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInfo) bool {
-	if ap.Pane == "" {
+func paneActive(row operator.PaneInfo) bool {
+	switch strings.ToLower(strings.TrimSpace(row.AgentState)) {
+	case "idle", "stopped", "exited":
+		return false
+	}
+	return true
+}
+
+func workerFinishedWithResult(ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo, panesKnown, hasLivePanes bool) bool {
+	if !hasAP || ap.Pane == "" {
 		return true
 	}
-	p, ok := panes[ap.Pane]
-	if !ok {
+	if !hasLivePanes {
 		return true
 	}
-	st := strings.ToLower(strings.TrimSpace(p.AgentState))
-	return st == "idle" || st == "stopped" || st == "exited"
+	if !panesKnown {
+		return false
+	}
+	row, alive := panes[ap.Pane]
+	if !alive {
+		return true
+	}
+	return !paneActive(row) && !operator.HasActiveSibling(row, panes)
+}
+
+func hasCanceledBlocker(g *linear.PlanGraph, iss linear.Issue) bool {
+	if len(iss.BlockedBy) == 0 {
+		return false
+	}
+	byKey := make(map[string]string, len(g.Issues))
+	for _, it := range g.Issues {
+		byKey[it.Identifier] = it.CanonicalState
+	}
+	for _, bKey := range iss.BlockedBy {
+		if st := byKey[bKey]; st == linear.StateCanceled || st == linear.StateDuplicate {
+			return true
+		}
+	}
+	return false
+}
+
+// isStaleMissingResultAlert reports whether a Needs Input research/prototype
+// issue was escalated solely for a missing ## Result and now carries a valid
+// delayed ## Result with no canceled blocker and no upstream drift.
+func isStaleMissingResultAlert(g *linear.PlanGraph, iss linear.Issue, apItem autopilot.QueueSnapshotItem, hasAP bool) bool {
+	if iss.CanonicalState != linear.StateNeedsInput {
+		return false
+	}
+	if iss.Kind != linear.KindResearch && iss.Kind != linear.KindPrototype {
+		return false
+	}
+	if iss.Result == nil {
+		return false
+	}
+	if hasCanceledBlocker(g, iss) {
+		return false
+	}
+	if hasAP && len(apItem.UpstreamResults) > 0 && len(detectUpstreamDrift(g, apItem.UpstreamResults)) > 0 {
+		return false
+	}
+	latest := latestPlanMachineComment(iss.Comments)
+	if latest == nil || !strings.HasPrefix(strings.TrimSpace(latest.Body), MissingResultCommentPrefix) {
+		return false
+	}
+	if !iss.Result.UpdatedAt.IsZero() && !latest.CreatedAt.IsZero() && iss.Result.UpdatedAt.Before(latest.CreatedAt) {
+		return false
+	}
+	return true
+}
+
+func workerFinishedWithoutResult(ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo, panesKnown, hasLivePanes bool, now time.Time) bool {
+	if !hasAP {
+		return false
+	}
+	if hasLivePanes && !panesKnown {
+		return false
+	}
+	if !hasLivePanes || ap.Pane == "" {
+		return ap.Done
+	}
+	row, alive := panes[ap.Pane]
+	if !alive {
+		return true
+	}
+	return operator.PaneResultCompleted(row, panes, now)
 }
 
 func stampAndResolveTab(ctx context.Context, env Env, paneID, issueKey string, dryRun bool) string {

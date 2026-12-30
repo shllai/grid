@@ -283,13 +283,15 @@ func GridSnapshotPanes(ctx context.Context, svc *gridstore.Service, wsSlug strin
 		}
 		fab := memo.Derive(wp.Cwd)
 		out[sfcID] = operator.PaneInfo{
-			PaneID:       sfcID,
-			Cwd:          wp.Cwd,
-			Command:      wp.Command,
-			AgentState:   wp.AgentState,
-			Change:       fab.Change,
-			Stage:        fab.Stage,
-			DisplayState: fab.DisplayState,
+			PaneID:          sfcID,
+			WindowID:        wp.TabID,
+			Cwd:             wp.Cwd,
+			Command:         wp.Command,
+			AgentState:      wp.AgentState,
+			AgentStateEpoch: wp.StateAt,
+			Change:          fab.Change,
+			Stage:           fab.Stage,
+			DisplayState:    fab.DisplayState,
 		}
 	}
 	return out, nil

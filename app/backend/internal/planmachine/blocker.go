@@ -145,7 +145,7 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue) Blocker
 	}
 }
 
-func hasLatestDriftComment(comments []linear.Comment) bool {
+func latestPlanMachineComment(comments []linear.Comment) *linear.Comment {
 	var latest *linear.Comment
 	for i := range comments {
 		c := &comments[i]
@@ -159,6 +159,11 @@ func hasLatestDriftComment(comments []linear.Comment) bool {
 			latest = c
 		}
 	}
+	return latest
+}
+
+func hasLatestDriftComment(comments []linear.Comment) bool {
+	latest := latestPlanMachineComment(comments)
 	return latest != nil && strings.HasPrefix(strings.TrimSpace(latest.Body), DriftCommentPrefix)
 }
 

@@ -184,3 +184,104 @@ func TestStatusHostAggregatesAllWorkspaces(t *testing.T) {
 		t.Errorf("Complete = true, want false for pending items")
 	}
 }
+
+func TestResultDeliverableDoneCases(t *testing.T) {
+	now := time.Date(2026, 12, 30, 5, 30, 0, 0, time.UTC)
+	cases := []struct {
+		name       string
+		panesKnown bool
+		panes      map[string]operator.PaneInfo
+		want       bool
+	}{
+		{
+			name:       "unreadable panes fail safe",
+			panesKnown: false,
+			panes:      map[string]operator.PaneInfo{},
+			want:       false,
+		},
+		{
+			name:       "pane gone completes immediately",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{},
+			want:       true,
+		},
+		{
+			name:       "explicit stopped completes immediately",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "stopped"}},
+			want:       true,
+		},
+		{
+			name:       "explicit exited completes immediately",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "exited"}},
+			want:       true,
+		},
+		{
+			name:       "active never completes",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "active", AgentStateEpoch: now.Add(-time.Hour).Unix()}},
+			want:       false,
+		},
+		{
+			name:       "waiting never completes",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "waiting", AgentStateEpoch: now.Add(-time.Hour).Unix()}},
+			want:       false,
+		},
+		{
+			name:       "unknown state never completes",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: ""}},
+			want:       false,
+		},
+		{
+			name:       "idle without epoch does not complete",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "idle"}},
+			want:       false,
+		},
+		{
+			name:       "brief idle below IdleFloor does not complete",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "idle", AgentStateEpoch: now.Add(-(operator.IdleFloor - time.Second)).Unix()}},
+			want:       false,
+		},
+		{
+			name:       "sustained idle at IdleFloor completes",
+			panesKnown: true,
+			panes:      map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "idle", AgentStateEpoch: now.Add(-operator.IdleFloor).Unix()}},
+			want:       true,
+		},
+		{
+			name:       "sustained idle blocked by active sibling in same window",
+			panesKnown: true,
+			panes: map[string]operator.PaneInfo{
+				"%1": {PaneID: "%1", WindowID: "@11", AgentState: "idle", AgentStateEpoch: now.Add(-10 * time.Minute).Unix()},
+				"%2": {PaneID: "%2", WindowID: "@11", AgentState: "working"},
+			},
+			want: false,
+		},
+		{
+			name:       "sustained idle unaffected by active pane in different window",
+			panesKnown: true,
+			panes: map[string]operator.PaneInfo{
+				"%1": {PaneID: "%1", WindowID: "@11", AgentState: "idle", AgentStateEpoch: now.Add(-10 * time.Minute).Unix()},
+				"%2": {PaneID: "%2", WindowID: "@12", AgentState: "active"},
+			},
+			want: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFacts()
+			f.panesKnown = tc.panesKnown
+			f.panes = tc.panes
+			f.now = now
+			if got := f.resultDeliverableDone("%1"); got != tc.want {
+				t.Fatalf("resultDeliverableDone = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

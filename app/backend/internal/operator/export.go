@@ -2,6 +2,8 @@ package operator
 
 import (
 	"context"
+	"strings"
+	"time"
 )
 
 // Helpers exported for internal/autopilot, internal/operatorloop, and cmd/xk.
@@ -45,14 +47,54 @@ func AppendNoteSlice(notes *[]Note, by, text string) error {
 // PaneInfo is one pane of the server snapshot: tmux's own facts plus the fab
 // tier derived from the pane's cwd.
 type PaneInfo struct {
-	PaneID       string
-	Cwd          string
-	Command      string
-	AgentState   string
-	Change       string
-	Stage        string
-	DisplayState string
-	PRURL        string
+	PaneID          string
+	WindowID        string
+	Cwd             string
+	Command         string
+	AgentState      string
+	AgentStateEpoch int64
+	Change          string
+	Stage           string
+	DisplayState    string
+	PRURL           string
+}
+
+// HasActiveSibling reports whether another pane in the same non-empty WindowID
+// is currently actively working.
+func HasActiveSibling(row PaneInfo, panes map[string]PaneInfo) bool {
+	if row.WindowID == "" {
+		return false
+	}
+	for id, p := range panes {
+		if id == row.PaneID || p.WindowID != row.WindowID {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(p.AgentState)) {
+		case "active", "working":
+			return true
+		}
+	}
+	return false
+}
+
+// PaneResultCompleted reports whether a live pane has reached terminal
+// completion for a deliverable: "result" attempt (explicitly stopped/exited,
+// or continuously idle for at least IdleFloor with a valid epoch and no
+// active sibling pane in the same WindowID).
+func PaneResultCompleted(row PaneInfo, panes map[string]PaneInfo, now time.Time) bool {
+	switch strings.ToLower(strings.TrimSpace(row.AgentState)) {
+	case "stopped", "exited":
+		return true
+	case "idle":
+		if row.AgentStateEpoch <= 0 {
+			return false
+		}
+		if now.Sub(time.Unix(row.AgentStateEpoch, 0)) < IdleFloor {
+			return false
+		}
+		return !HasActiveSibling(row, panes)
+	}
+	return false
 }
 
 // SnapshotPanes lists every pane of the named server. A dead server is an
@@ -65,8 +107,16 @@ func SnapshotPanes(ctx context.Context, server string) (map[string]PaneInfo, err
 	out := make(map[string]PaneInfo, len(rows))
 	for id, r := range rows {
 		out[id] = PaneInfo{
-			PaneID: r.PaneID, Cwd: r.Cwd, Command: r.Command, AgentState: r.AgentState.String(),
-			Change: r.Change, Stage: r.Stage, DisplayState: r.DisplayState, PRURL: r.PRURL,
+			PaneID:          r.PaneID,
+			WindowID:        r.WindowID,
+			Cwd:             r.Cwd,
+			Command:         r.Command,
+			AgentState:      r.AgentState.String(),
+			AgentStateEpoch: r.AgentEpoch,
+			Change:          r.Change,
+			Stage:           r.Stage,
+			DisplayState:    r.DisplayState,
+			PRURL:           r.PRURL,
 		}
 	}
 	return out, nil

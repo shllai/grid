@@ -1,7 +1,7 @@
 package autopilot
 
 import (
-	"strings"
+	"time"
 
 	"grid/internal/operator"
 )
@@ -28,6 +28,7 @@ var allQueueStatuses = []QueueStatus{
 type facts struct {
 	panes      map[string]operator.PaneInfo
 	panesKnown bool
+	now        time.Time
 	queue      map[string]*queueFacts
 }
 
@@ -37,6 +38,13 @@ func newFacts() *facts {
 		panesKnown: true,
 		queue:      map[string]*queueFacts{},
 	}
+}
+
+func (f *facts) currentTime() time.Time {
+	if !f.now.IsZero() {
+		return f.now
+	}
+	return time.Now()
 }
 
 type queueFacts struct {
@@ -71,11 +79,7 @@ func (f *facts) resultDeliverableDone(pane string) bool {
 	if !ok {
 		return true
 	}
-	switch strings.ToLower(strings.TrimSpace(row.AgentState)) {
-	case "idle", "stopped", "exited":
-		return true
-	}
-	return false
+	return operator.PaneResultCompleted(row, f.panes, f.currentTime())
 }
 
 func attemptDone(f *facts, a operator.Attempt) bool {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"grid/internal/operator"
 )
@@ -85,8 +86,9 @@ func TestSpawn_StackedNeedsCodeFrom(t *testing.T) {
 	}
 }
 
-func TestSpawn_DeliverableResultCompletionOnIdlePane(t *testing.T) {
+func TestSpawn_DeliverableResultCompletionRequiresSustainedIdleOrExit(t *testing.T) {
 	h := newHarness(t)
+	h.clock = time.Date(2026, 12, 30, 5, 28, 36, 0, time.UTC)
 	foo := newRepo(t, "foo")
 	id := operator.AttemptID(h.env.Server, "SHL-9")
 	h.queue("", Entry{
@@ -99,10 +101,47 @@ func TestSpawn_DeliverableResultCompletionOnIdlePane(t *testing.T) {
 	})
 	h.step()
 	pane := h.attempt(id).Pane
-	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, AgentState: "idle"}
+
+	// Active -> brief idle -> active must not stamp DoneAt.
+	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, WindowID: "@11", AgentState: "active", AgentStateEpoch: h.clock.Unix()}
+	if res := h.step(); hasAction(res, ActDone, id) || h.attempt(id).IsDone() {
+		t.Fatalf("active pane should not complete: res=%+v attempt=%+v", res, h.attempt(id))
+	}
+
+	// Single un-timestamped idle sample must not complete.
+	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, WindowID: "@11", AgentState: "idle"}
+	if res := h.step(); hasAction(res, ActDone, id) || h.attempt(id).IsDone() {
+		t.Fatalf("un-timestamped idle must not complete: res=%+v attempt=%+v", res, h.attempt(id))
+	}
+
+	// Brief timestamped idle (< operator.IdleFloor) must not complete.
+	idleAt := h.clock
+	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, WindowID: "@11", AgentState: "idle", AgentStateEpoch: idleAt.Unix()}
+	h.clock = idleAt.Add(operator.IdleFloor - time.Second)
+	if res := h.step(); hasAction(res, ActDone, id) || h.attempt(id).IsDone() || len(res.Escalations) != 0 {
+		t.Fatalf("brief idle should not complete or escalate: res=%+v attempt=%+v", res, h.attempt(id))
+	}
+
+	// Returning to active leaves the attempt unfinished with no respawn/duplicate spawn.
+	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, WindowID: "@11", AgentState: "active", AgentStateEpoch: h.clock.Unix()}
+	if res := h.step(); hasAction(res, ActDone, id) || h.attempt(id).IsDone() || h.spawn.n != 1 {
+		t.Fatalf("resumed active worker should stay running: res=%+v attempt=%+v spawns=%d", res, h.attempt(id), h.spawn.n)
+	}
+
+	// Sustained idle (>= operator.IdleFloor) with an active sibling pane in the same window must not complete.
+	idleAt = h.clock
+	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, WindowID: "@11", AgentState: "idle", AgentStateEpoch: idleAt.Unix()}
+	h.panes.panes["%sibling"] = operator.PaneInfo{PaneID: "%sibling", WindowID: "@11", AgentState: "active", AgentStateEpoch: idleAt.Unix()}
+	h.clock = idleAt.Add(operator.IdleFloor)
+	if res := h.step(); hasAction(res, ActDone, id) || h.attempt(id).IsDone() {
+		t.Fatalf("idle pane with active sibling must not complete: res=%+v attempt=%+v", res, h.attempt(id))
+	}
+
+	// Once the sibling stops and idle >= operator.IdleFloor, completion is recorded.
+	delete(h.panes.panes, "%sibling")
 	res := h.step()
 	if !hasAction(res, ActDone, id) || !h.attempt(id).IsDone() || h.attempt(id).PR != nil {
-		t.Fatalf("result completion = %+v, attempt=%+v", res, h.attempt(id))
+		t.Fatalf("sustained idle completion = %+v, attempt=%+v", res, h.attempt(id))
 	}
 }
 

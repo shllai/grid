@@ -47,7 +47,11 @@ func waitingLadderIndex(held time.Duration) int {
 	return idx
 }
 
-const idleFloor = 3 * time.Minute
+// IdleFloor is the sustained-idle duration required before treating a live
+// idle agent pane as stopped/finished rather than transiently paused.
+const IdleFloor = 3 * time.Minute
+
+const idleFloor = IdleFloor
 
 type condDelta struct {
 	key   string

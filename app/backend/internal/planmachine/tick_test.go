@@ -1869,3 +1869,439 @@ func TestTick_IntegrationBranchDispatchesThroughRealAutopilotEnqueue(t *testing.
 		t.Fatalf("issue state = %s, want In Progress", fl.graph.Issues[0].CanonicalState)
 	}
 }
+
+func TestTick_BrieflyIdleResultWorkerDoesNotFalseEscalate(t *testing.T) {
+	for _, kind := range []string{linear.KindResearch, linear.KindPrototype} {
+		t.Run(kind, func(t *testing.T) {
+			now := time.Date(2026, 12, 30, 5, 28, 36, 0, time.UTC)
+			fl := newFakeLinear(
+				linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "grid"},
+				linear.Issue{ID: "i141", Identifier: "SHL-141", Title: "Verify release", Kind: kind, Actor: linear.ActorAI, Repo: "grid", CanonicalState: linear.StateReady, Blocks: []string{"SHL-143"}},
+				linear.Issue{ID: "i143", Identifier: "SHL-143", Title: "Publish follow-up", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "grid", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-141"}},
+			)
+
+			var queue []autopilot.QueueSnapshotItem
+			var enqueued []autopilot.Entry
+			var notifications []string
+			panes := map[string]operator.PaneInfo{}
+
+			env := Env{
+				Linear:      fl,
+				Workspace:   "grid-cutover",
+				Now:         func() time.Time { return now },
+				ResolveRepo: func(context.Context, string, string) (string, error) { return "/src/grid", nil },
+				HasFab:      func(string) bool { return true },
+				QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+					return append([]autopilot.QueueSnapshotItem(nil), queue...), nil
+				},
+				Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+					for _, e := range entries {
+						enqueued = append(enqueued, e)
+						paneID := "%11"
+						if e.ID == AutopilotItemID("grid-cutover", "SHL-143") {
+							paneID = "%12"
+						}
+						queue = append(queue, autopilot.QueueSnapshotItem{ID: e.ID, Repo: e.Repo, Pane: paneID, Plain: e.Plain})
+						panes[paneID] = operator.PaneInfo{PaneID: paneID, WindowID: "@11", AgentState: "active", AgentStateEpoch: now.Unix()}
+					}
+					return nil
+				},
+				LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
+				PR:        &fakePRProbe{prs: map[string]PRInfo{}},
+				Dedupe:    NewNotifyDedupe(),
+				Notify:    func(_ context.Context, title, body, _ string) { notifications = append(notifications, title+": "+body) },
+			}
+
+			// Pass 1: Dispatch SHL-141.
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 1: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || len(enqueued) != 1 {
+				t.Fatalf("Pass 1 state=%s enqueued=%d", fl.graph.Issues[0].CanonicalState, len(enqueued))
+			}
+
+			// Pass 2: Worker briefly appears idle (< IdleFloor) before posting ## Result.
+			idleAt := now
+			panes["%11"] = operator.PaneInfo{PaneID: "%11", WindowID: "@11", AgentState: "idle", AgentStateEpoch: idleAt.Unix()}
+			now = idleAt.Add(8 * time.Second)
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 2: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+				t.Fatalf("brief idle escalated to %s", fl.graph.Issues[0].CanonicalState)
+			}
+
+			// Pass 3: Un-timestamped idle sample must also not escalate.
+			panes["%11"] = operator.PaneInfo{PaneID: "%11", WindowID: "@11", AgentState: "idle"}
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 3: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+				t.Fatalf("un-timestamped idle escalated to %s", fl.graph.Issues[0].CanonicalState)
+			}
+
+			// Pass 4: Worker returns to active — even with a stale recorded Done=true,
+			// live pane activity must suppress repeat missing-result escalation.
+			queue[0].Done = true
+			panes["%11"] = operator.PaneInfo{PaneID: "%11", WindowID: "@11", AgentState: "active", AgentStateEpoch: now.Unix()}
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 4: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || len(fl.comments["i141"]) != 0 || len(notifications) != 0 || len(enqueued) != 1 {
+				t.Fatalf("stale Done with active pane caused alert/retry: state=%s comments=%v notifs=%v enqueued=%d",
+					fl.graph.Issues[0].CanonicalState, fl.comments["i141"], notifications, len(enqueued))
+			}
+
+			// Pass 5: Worker posts ## Result while still active -> wait until worker finishes.
+			now = now.Add(5 * time.Minute)
+			_, _ = fl.CreateComment(context.Background(), "i141", "## Result\n\nVerified v0.1.0 release.")
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 5: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || len(enqueued) != 1 {
+				t.Fatalf("should wait while worker is still active: state=%s enqueued=%d", fl.graph.Issues[0].CanonicalState, len(enqueued))
+			}
+
+			// Pass 6: Worker finishes (goes idle) -> reconciles immediately to Done and dispatches SHL-143 once.
+			panes["%11"] = operator.PaneInfo{PaneID: "%11", WindowID: "@11", AgentState: "idle", AgentStateEpoch: now.Unix()}
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 6: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != linear.StateDone {
+				t.Fatalf("SHL-141 state = %s, want Done", fl.graph.Issues[0].CanonicalState)
+			}
+			if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(enqueued) != 2 || enqueued[1].ID != AutopilotItemID("grid-cutover", "SHL-143") {
+				t.Fatalf("SHL-143 not dispatched once: state=%s enqueued=%+v", fl.graph.Issues[1].CanonicalState, enqueued)
+			}
+
+			// Pass 7: Subsequent tick does not duplicate SHL-143 or re-run SHL-141.
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 7: %v", err)
+			}
+			if len(enqueued) != 2 {
+				t.Fatalf("duplicate dispatch on Pass 7: enqueued=%d", len(enqueued))
+			}
+		})
+	}
+}
+
+func TestTick_DelayedResultClearsStaleMissingResultAlertWithoutTouchingUnrelatedBlockers(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 5, 28, 44, 0, time.UTC)
+	tBefore := t0.Add(-2 * time.Minute)
+	tAfter := t0.Add(6 * time.Minute)
+
+	missingComment := linear.Comment{
+		ID:        "cm-miss",
+		Body:      MissingResultCommentPrefix + " Post ## Result or move to Ready to retry.",
+		CreatedAt: t0,
+		UpdatedAt: t0,
+	}
+	driftComment := linear.Comment{
+		ID:        "cm-drift",
+		Body:      DriftCommentPrefix + "\n- SHL-1 changed",
+		CreatedAt: t0,
+		UpdatedAt: t0,
+	}
+	otherEscComment := linear.Comment{
+		ID:        "cm-other",
+		Body:      "Escalated by Plan Machine: worker failed/escalated (respawn-failed).",
+		CreatedAt: t0,
+		UpdatedAt: t0,
+	}
+	delayedResult := linear.Comment{
+		ID:        "cm-res",
+		Body:      "## Result\n\nVerified Grid v0.1.0 checksums and smoke tests.",
+		CreatedAt: tAfter,
+		UpdatedAt: tAfter,
+	}
+	oldResult := linear.Comment{
+		ID:        "cm-old-res",
+		Body:      "## Result\n\nOld pre-escalation note.",
+		CreatedAt: tBefore,
+		UpdatedAt: tBefore,
+	}
+
+	fl := newFakeLinear(
+		linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "grid"},
+		linear.Issue{
+			ID: "i141", Identifier: "SHL-141", Title: "Verify release", Kind: linear.KindResearch, Actor: linear.ActorAI, Repo: "grid",
+			CanonicalState: linear.StateNeedsInput, Blocks: []string{"SHL-143"},
+			Comments: []linear.Comment{missingComment, delayedResult},
+			Result:   &linear.ResultRecord{CommentID: delayedResult.ID, Body: delayedResult.Body, Hash: "h141", UpdatedAt: tAfter},
+		},
+		linear.Issue{
+			ID: "i143", Identifier: "SHL-143", Title: "Publish release notes", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "grid",
+			CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-141"},
+		},
+		linear.Issue{
+			ID: "i200", Identifier: "SHL-200", Title: "Human architecture choice", Kind: linear.KindDecision, Actor: linear.ActorHuman,
+			CanonicalState: linear.StateNeedsInput,
+			Comments:       []linear.Comment{missingComment, delayedResult},
+			Result:         &linear.ResultRecord{CommentID: delayedResult.ID, Body: delayedResult.Body, Hash: "h200", UpdatedAt: tAfter},
+		},
+		linear.Issue{
+			ID: "i201", Identifier: "SHL-201", Title: "Human prod gate", Kind: linear.KindGate, Actor: linear.ActorHuman,
+			CanonicalState: linear.StateNeedsInput,
+		},
+		linear.Issue{
+			ID: "i202", Identifier: "SHL-202", Title: "Drifted research", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateNeedsInput,
+			Comments:       []linear.Comment{missingComment, driftComment, delayedResult},
+			Result:         &linear.ResultRecord{CommentID: delayedResult.ID, Body: delayedResult.Body, Hash: "h202", UpdatedAt: tAfter},
+		},
+		linear.Issue{
+			ID: "i203", Identifier: "SHL-203", Title: "Canceled-blocker research", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateNeedsInput, BlockedBy: []string{"SHL-204"},
+			Comments: []linear.Comment{missingComment, delayedResult},
+			Result:   &linear.ResultRecord{CommentID: delayedResult.ID, Body: delayedResult.Body, Hash: "h203", UpdatedAt: tAfter},
+		},
+		linear.Issue{
+			ID: "i204", Identifier: "SHL-204", Title: "Canceled dep", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateCanceled, Blocks: []string{"SHL-203"},
+		},
+		linear.Issue{
+			ID: "i205", Identifier: "SHL-205", Title: "Other escalation prototype", Kind: linear.KindPrototype, Actor: linear.ActorAI,
+			CanonicalState: linear.StateNeedsInput,
+			Comments:       []linear.Comment{otherEscComment, delayedResult},
+			Result:         &linear.ResultRecord{CommentID: delayedResult.ID, Body: delayedResult.Body, Hash: "h205", UpdatedAt: tAfter},
+		},
+		linear.Issue{
+			ID: "i206", Identifier: "SHL-206", Title: "Manual Needs Input research", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateNeedsInput,
+			Comments:       []linear.Comment{delayedResult},
+			Result:         &linear.ResultRecord{CommentID: delayedResult.ID, Body: delayedResult.Body, Hash: "h206", UpdatedAt: tAfter},
+		},
+		linear.Issue{
+			ID: "i207", Identifier: "SHL-207", Title: "Pre-escalation result research", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateNeedsInput,
+			Comments:       []linear.Comment{oldResult, missingComment},
+			Result:         &linear.ResultRecord{CommentID: oldResult.ID, Body: oldResult.Body, Hash: "h207", UpdatedAt: tBefore},
+		},
+	)
+
+	queue := []autopilot.QueueSnapshotItem{
+		{ID: AutopilotItemID("grid-cutover", "SHL-141"), Repo: "/src/grid", Pane: "%11", Done: true},
+	}
+	panes := map[string]operator.PaneInfo{
+		"%11": {PaneID: "%11", WindowID: "@11", AgentState: "active", AgentStateEpoch: tAfter.Unix()},
+	}
+	var enqueued []autopilot.Entry
+
+	env := Env{
+		Linear:      fl,
+		Workspace:   "grid-cutover",
+		Now:         func() time.Time { return tAfter.Add(10 * time.Second) },
+		ResolveRepo: func(context.Context, string, string) (string, error) { return "/src/grid", nil },
+		HasFab:      func(string) bool { return true },
+		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return append([]autopilot.QueueSnapshotItem(nil), queue...), nil
+		},
+		Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+			for _, e := range entries {
+				enqueued = append(enqueued, e)
+				queue = append(queue, autopilot.QueueSnapshotItem{ID: e.ID, Repo: e.Repo, Pane: "%12"})
+				panes["%12"] = operator.PaneInfo{PaneID: "%12", WindowID: "@12", AgentState: "active", AgentStateEpoch: tAfter.Unix()}
+			}
+			return nil
+		},
+		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
+		PR:        &fakePRProbe{prs: map[string]PRInfo{}},
+	}
+
+	// Pass 1: SHL-141 has delayed ## Result, but worker is still active -> wait.
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatalf("Pass 1: %v", err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput || len(enqueued) != 0 {
+		t.Fatalf("should wait while worker still active: state=%s enqueued=%d", fl.graph.Issues[0].CanonicalState, len(enqueued))
+	}
+
+	// Pass 2: Worker finishes (idle) -> SHL-141 auto-reconciles to Done and dispatches SHL-143 once.
+	panes["%11"] = operator.PaneInfo{PaneID: "%11", WindowID: "@11", AgentState: "idle", AgentStateEpoch: tAfter.Add(5 * time.Second).Unix()}
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatalf("Pass 2: %v", err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateDone {
+		t.Fatalf("SHL-141 state = %s, want Done", fl.graph.Issues[0].CanonicalState)
+	}
+	if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(enqueued) != 1 || enqueued[0].ID != AutopilotItemID("grid-cutover", "SHL-143") {
+		t.Fatalf("expected only SHL-143 dispatched once, got state=%s enqueued=%+v", fl.graph.Issues[1].CanonicalState, enqueued)
+	}
+
+	// All unrelated Needs Input blockers MUST stay in Needs Input.
+	for _, idx := range []int{2, 3, 4, 5, 7, 8, 9} {
+		iss := fl.graph.Issues[idx]
+		if iss.CanonicalState != linear.StateNeedsInput {
+			t.Errorf("unrelated blocker %s (%s) unexpectedly changed to %s", iss.Identifier, iss.Kind, iss.CanonicalState)
+		}
+	}
+
+	// Pass 3: Next tick is idempotent (zero duplicate dispatches or retries).
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatalf("Pass 3: %v", err)
+	}
+	if len(enqueued) != 1 {
+		t.Fatalf("expected 1 total dispatch, got %d (%+v)", len(enqueued), enqueued)
+	}
+}
+
+func TestTick_GenuineExitOrSustainedIdleWithoutResultEscalatesOnce(t *testing.T) {
+	now := time.Date(2026, 12, 30, 5, 40, 0, 0, time.UTC)
+
+	cases := []struct {
+		name      string
+		panes     map[string]operator.PaneInfo
+		panesErr  error
+		wantState string
+	}{
+		{
+			name:      "pane genuinely exited escalates once",
+			panes:     map[string]operator.PaneInfo{},
+			wantState: linear.StateNeedsInput,
+		},
+		{
+			name:      "explicit stopped escalates once",
+			panes:     map[string]operator.PaneInfo{"%5": {PaneID: "%5", AgentState: "stopped"}},
+			wantState: linear.StateNeedsInput,
+		},
+		{
+			name:      "explicit exited escalates once",
+			panes:     map[string]operator.PaneInfo{"%5": {PaneID: "%5", AgentState: "exited"}},
+			wantState: linear.StateNeedsInput,
+		},
+		{
+			name:      "sustained idle >= IdleFloor escalates once",
+			panes:     map[string]operator.PaneInfo{"%5": {PaneID: "%5", WindowID: "@5", AgentState: "idle", AgentStateEpoch: now.Add(-operator.IdleFloor).Unix()}},
+			wantState: linear.StateNeedsInput,
+		},
+		{
+			name: "sustained idle with active sibling does not escalate",
+			panes: map[string]operator.PaneInfo{
+				"%5": {PaneID: "%5", WindowID: "@5", AgentState: "idle", AgentStateEpoch: now.Add(-10 * time.Minute).Unix()},
+				"%6": {PaneID: "%6", WindowID: "@5", AgentState: "active"},
+			},
+			wantState: linear.StateInProgress,
+		},
+		{
+			name:      "unreadable live panes fails safe without escalating",
+			panesErr:  errors.New("gmuxd unavailable"),
+			wantState: linear.StateInProgress,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fl := newFakeLinear(
+				linear.DefaultPolicy(),
+				linear.Issue{ID: "i50", Identifier: "SHL-50", Title: "Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+			)
+			var enqueued int
+			env := Env{
+				Linear:    fl,
+				Workspace: "ws",
+				Now:       func() time.Time { return now },
+				QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+					return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-50"), Pane: "%5", Done: true}}, nil
+				},
+				Enqueue: func(context.Context, []autopilot.Entry, string) error {
+					enqueued++
+					return nil
+				},
+				LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+					if tc.panesErr != nil {
+						return nil, tc.panesErr
+					}
+					return tc.panes, nil
+				},
+			}
+
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 1: %v", err)
+			}
+			if fl.graph.Issues[0].CanonicalState != tc.wantState {
+				t.Fatalf("Pass 1 state = %s, want %s", fl.graph.Issues[0].CanonicalState, tc.wantState)
+			}
+			// Second tick must not post a duplicate escalation comment or enqueue a retry.
+			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+				t.Fatalf("Pass 2: %v", err)
+			}
+			wantComments := 0
+			if tc.wantState == linear.StateNeedsInput {
+				wantComments = 1
+			}
+			if len(fl.comments["i50"]) != wantComments || enqueued != 0 {
+				t.Fatalf("comments=%d (want %d), enqueued=%d", len(fl.comments["i50"]), wantComments, enqueued)
+			}
+		})
+	}
+}
+
+func TestTick_StaleMissingResultAlertFailsSafeWhenLivePanesUnreadable(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 5, 28, 44, 0, time.UTC)
+	fl := newFakeLinear(
+		linear.DefaultPolicy(),
+		linear.Issue{
+			ID: "i141", Identifier: "SHL-141", Title: "Verify", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateNeedsInput,
+			Comments: []linear.Comment{
+				{ID: "c1", Body: MissingResultCommentPrefix + " Post ## Result or move to Ready to retry.", CreatedAt: t0, UpdatedAt: t0},
+				{ID: "c2", Body: "## Result\n\nVerified.", CreatedAt: t0.Add(time.Minute), UpdatedAt: t0.Add(time.Minute)},
+			},
+			Result: &linear.ResultRecord{CommentID: "c2", Body: "## Result\n\nVerified.", Hash: "h1", UpdatedAt: t0.Add(time.Minute)},
+		},
+	)
+	env := Env{
+		Linear:    fl,
+		Workspace: "ws",
+		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-141"), Pane: "%11", Done: true}}, nil
+		},
+		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+			return nil, errors.New("pane snapshot failed")
+		},
+	}
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
+		t.Fatalf("state = %s, want Needs Input on unreadable live panes", fl.graph.Issues[0].CanonicalState)
+	}
+}
+
+func TestTick_AutoReadyDraftPRRespectsLiveActivePlainPaneOverStaleDone(t *testing.T) {
+	resultComment := &linear.ResultRecord{Body: "## Result\n\nDone.", Hash: "abc"}
+	fl := newFakeLinear(
+		linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "main"},
+		linear.Issue{ID: "i9", Identifier: "SHL-9", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+	)
+	prp := &fakePRProbe{prs: map[string]PRInfo{
+		"SHL-9": {Number: 9, URL: "https://github.com/org/repo/pull/9", State: PROpen, BaseRefName: "main", IsDraft: true, ChecksGreen: true},
+	}}
+	panes := map[string]operator.PaneInfo{
+		"%9": {PaneID: "%9", WindowID: "@9", AgentState: "active"},
+	}
+	env := Env{
+		Linear:    fl,
+		Workspace: "ws",
+		PR:        prp,
+		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-9"), Pane: "%9", Runner: autopilot.RunnerPlain, Done: true}}, nil
+		},
+		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
+	}
+
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(prp.readied) != 0 || fl.graph.Issues[0].CanonicalState != linear.StateInReview {
+		t.Fatalf("live active plain pane should not auto-ready draft PR: readied=%v state=%s", prp.readied, fl.graph.Issues[0].CanonicalState)
+	}
+
+	panes["%9"] = operator.PaneInfo{PaneID: "%9", WindowID: "@9", AgentState: "idle"}
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(prp.readied) != 1 || len(prp.merged) != 1 || fl.graph.Issues[0].CanonicalState != linear.StateDone {
+		t.Fatalf("expected auto-ready + merge once idle: readied=%v merged=%v state=%s", prp.readied, prp.merged, fl.graph.Issues[0].CanonicalState)
+	}
+}

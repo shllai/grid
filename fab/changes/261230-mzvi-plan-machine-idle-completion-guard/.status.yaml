@@ -1,0 +1,58 @@
+id: mzvi
+name: 261230-mzvi-plan-machine-idle-completion-guard
+created: 2026-12-30T22:36:13Z
+created_by: sahil-noon
+change_type: fix
+issues:
+    - SHL-167
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 15
+    acceptance_completed: 15
+confidence:
+    certain: 5
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 84.0
+        reversibility: 88.0
+        competence: 89.0
+        disambiguation: 83.0
+stage_metrics:
+    intake: {started_at: "2026-12-30T22:36:13Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T22:43:50Z", first_started_at: "2026-12-30T22:36:13Z", active_s: 120}
+    apply: {started_at: "2026-12-30T22:43:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T22:58:09Z", first_started_at: "2026-12-30T22:43:50Z", active_s: 859}
+    review: {started_at: "2026-12-30T22:58:09Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:18:35Z", first_started_at: "2026-12-30T22:58:09Z", active_s: 1226}
+    hydrate: {started_at: "2026-12-30T23:18:35Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:20:04Z", first_started_at: "2026-12-30T23:18:35Z", active_s: 89}
+    ship: {started_at: "2026-12-30T23:20:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:20:41Z", first_started_at: "2026-12-30T23:20:04Z", active_s: 37}
+prs:
+    - https://github.com/shllai/grid/pull/20
+base_branch: main
+true_impact:
+    added: 1362
+    deleted: 51
+    net: 1311
+    excluding:
+        added: 890
+        deleted: 44
+        net: 846
+    tests:
+        added: 687
+        deleted: 7
+        net: 680
+    computed_at: "2026-12-30T23:20:41Z"
+    computed_at_stage: ship
+summary: 'Guard brief idle completion with operator.IdleFloor and auto-reconcile stale missing-result alerts on delayed ## Result'
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T23:20:41Z
