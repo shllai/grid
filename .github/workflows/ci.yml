@@ -85,14 +85,21 @@ jobs:
           "$bin_dir/gmuxd" --version
 
       # The whole backend suite runs once, under the race detector — split
-      # cleanly into ./cmd/... vs all non-cmd packages.
+      # cleanly into ./cmd/... vs all non-cmd packages. Stage tmux.conf first
+      # because app/backend/build/embed.go embeds it and `go list ./...` fails
+      # without it.
       - name: Run backend tests under -race (${{ matrix.shard }})
         timeout-minutes: 6
         run: |
           if [ "${{ matrix.shard }}" = "cmd" ]; then
             just test-backend-race ./cmd/...
           else
+            cp configs/tmux/default.conf app/backend/build/tmux.conf
             mapfile -t pkgs < <(cd app/backend && go list ./... | grep -v '^grid/cmd/')
+            if [ "${#pkgs[@]}" -eq 0 ]; then
+              echo "::error::go list ./... produced zero non-cmd packages"
+              exit 1
+            fi
             echo "Running ${#pkgs[@]} non-cmd packages under -race"
             just test-backend-race "${pkgs[@]}"
           fi
