@@ -1,0 +1,5 @@
+version: 1
+default_host: ghost-vm
+hosts:
+  - name: vm-prod
+    url: https://vm-prod.tail1234.ts.net

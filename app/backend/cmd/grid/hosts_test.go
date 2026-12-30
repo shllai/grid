@@ -49,7 +49,7 @@ func execHosts(t *testing.T, args ...string) (stdout, stderr string, err error) 
 }
 
 func TestHostsCommandSurface(t *testing.T) {
-	want := map[string]bool{"add": true, "link": true, "list": true, "remove": true, "check": true}
+	want := map[string]bool{"add": true, "default": true, "link": true, "list": true, "remove": true, "check": true}
 	var got []string
 	for _, c := range newHostsCmd().Commands() {
 		got = append(got, c.Name())
@@ -1045,5 +1045,116 @@ func TestHostsLink_NoAccessFallbackCompletion(t *testing.T) {
 				}
 			})
 		}
+	})
+}
+
+func TestHostsDefault_StandaloneSetInspectClearAndDangling(t *testing.T) {
+	// Standalone machine: empty PATH (no tmux/gmux/wt), no local server, isolated GRID_CONFIG_DIR.
+	configDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", configDir)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("TMUX", "")
+
+	origSelf := selfHealthFn
+	selfHealthFn = func(context.Context, string) (hosts.HealthInfo, bool) {
+		return hosts.HealthInfo{}, false
+	}
+	t.Cleanup(func() { selfHealthFn = origSelf })
+
+	// 1. Inspect when unset -> local mode.
+	out, _, err := execHosts(t, "hosts", "default")
+	if err != nil || !strings.Contains(out, "No default host configured") {
+		t.Fatalf("unset inspect = (%q, %v)", out, err)
+	}
+	outJSON, _, err := execHosts(t, "hosts", "default", "--json")
+	if err != nil {
+		t.Fatalf("unset inspect --json err = %v", err)
+	}
+	assertEnvelopeResult(t, outJSON, map[string]any{
+		"defaultHost": "",
+		"mode":        "local",
+		"dangling":    false,
+	})
+
+	// 2. Setting unknown host exits 2 with list/add remedy.
+	_, _, err = execHosts(t, "hosts", "default", "missing")
+	if exitCode(err) != exitUsage || !strings.Contains(err.Error(), "grid hosts list") {
+		t.Fatalf("unknown default err = %v (exit %d), want exit 2 with remedy", err, exitCode(err))
+	}
+
+	// 3. Combining <name> and --clear exits 2.
+	if _, _, err := execHosts(t, "hosts", "default", "vm1", "--clear"); exitCode(err) != exitUsage {
+		t.Fatalf("name + --clear exit = %d, want 2", exitCode(err))
+	}
+
+	// 4. Register host standalone with --no-probe and set default.
+	if _, _, err := execHosts(t, "hosts", "add", "https://vm1.tail1234.ts.net", "--name", "vm1", "--no-probe"); err != nil {
+		t.Fatalf("standalone add err = %v", err)
+	}
+	setOut, _, err := execHosts(t, "hosts", "default", "vm1", "--json")
+	if err != nil {
+		t.Fatalf("default set err = %v", err)
+	}
+	assertEnvelopeResult(t, setOut, map[string]any{
+		"defaultHost": "vm1",
+		"name":        "vm1",
+		"url":         "https://vm1.tail1234.ts.net",
+		"transport":   "tailnet",
+		"mode":        "remote",
+	})
+
+	// 5. Inspect set default.
+	inspOut, _, err := execHosts(t, "hosts", "default")
+	if err != nil || !strings.Contains(inspOut, "Default host: vm1 (https://vm1.tail1234.ts.net)") {
+		t.Fatalf("inspect set = (%q, %v)", inspOut, err)
+	}
+
+	// 6. List shows default marker.
+	listOut, _, err := execHosts(t, "hosts", "list")
+	if err != nil || !strings.Contains(listOut, "vm1 *") {
+		t.Fatalf("list with default = (%q, %v)", listOut, err)
+	}
+
+	// 7. Removing default host clears default_host and notifies stderr.
+	_, rmErr, err := execHosts(t, "hosts", "remove", "vm1")
+	if err != nil || !strings.Contains(rmErr, "Cleared default_host") {
+		t.Fatalf("remove default stderr = %q, err = %v", rmErr, err)
+	}
+	inspAfterRm, _, err := execHosts(t, "hosts", "default")
+	if err != nil || !strings.Contains(inspAfterRm, "No default host configured") {
+		t.Fatalf("inspect after remove = (%q, %v)", inspAfterRm, err)
+	}
+
+	// 8. Hand-edited dangling default_host is inspectable and clearable.
+	yamlPath := filepath.Join(configDir, hosts.FileName)
+	if err := hosts.Save(yamlPath, hosts.File{
+		DefaultHost: "ghost",
+		Hosts:       []hosts.Host{{Name: "vm2", URL: "http://10.0.0.2:6133"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dangOut, dangErr, err := execHosts(t, "hosts", "default")
+	if err != nil || !strings.Contains(dangErr, "Warning:") || !strings.Contains(dangOut, "ghost (missing from hosts.yaml)") {
+		t.Fatalf("dangling inspect = (%q, %q, %v)", dangOut, dangErr, err)
+	}
+	clrOut, _, err := execHosts(t, "hosts", "default", "--clear", "--json")
+	if err != nil {
+		t.Fatalf("dangling clear err = %v", err)
+	}
+	assertEnvelopeResult(t, clrOut, map[string]any{
+		"defaultHost": "",
+		"mode":        "local",
+		"cleared":     true,
+	})
+
+	// 9. Idempotent --clear when already unset.
+	clrAgain, _, err := execHosts(t, "hosts", "default", "--clear", "--json")
+	if err != nil {
+		t.Fatalf("idempotent clear err = %v", err)
+	}
+	assertEnvelopeResult(t, clrAgain, map[string]any{
+		"defaultHost": "",
+		"mode":        "local",
+		"cleared":     false,
 	})
 }

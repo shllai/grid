@@ -1,0 +1,25 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-30T14:24:07Z"}
+{"args":"SHL-171: Run CLI workspace and terminal operations through the host API","cmd":"fab-new","event":"command","ts":"2026-12-30T14:24:07Z"}
+{"delta":"+4.6","event":"confidence","score":4.6,"trigger":"calc-score","ts":"2026-12-30T14:27:25Z"}
+{"action":"exit","duration_s":205,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-30T14:27:32Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-30T14:31:58Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-30T14:32:10Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"22d9993a","rung":"pane","stage":"apply","ts":"2026-12-30T14:35:06Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-30T14:40:15Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-30T14:40:15Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-30T14:40:15Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-30T14:40:15Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-30T14:45:15Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-30T14:45:15Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-30T14:45:15Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-30T14:45:15Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-30T14:48:36Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-30T14:58:06Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-30T14:58:06Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-30T14:58:06Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-30T14:58:06Z"}
+{"action":"done","event":"task","task":"T014","ts":"2026-12-30T15:39:28Z"}
+{"action":"done","event":"task","task":"T015","ts":"2026-12-30T15:39:28Z"}
+{"action":"end","cli":"pi","duration_s":3875,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"22d9993a","rung":"pane","stage":"apply","state":"done","ts":"2026-12-30T15:39:41Z"}
+{"action":"exit","driver":"fab-fff","duration_s":4066,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-30T15:39:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-30T15:39:56Z"}

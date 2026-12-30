@@ -93,6 +93,47 @@ type CheckResult struct {
 	derivedName        string
 }
 
+// APIVersionDefaultLegacy is assumed when an older server omits the api block on /api/health.
+const APIVersionDefaultLegacy = 1
+
+// CheckAPIVersionCompatibility verifies whether a client supporting [clientMin, clientMax]
+// can interoperate with a server advertising HealthAPIVersion.
+// When the server omits version metadata (Min == 0 && Max == 0, a pre-negotiation server),
+// compatibility holds iff clientMin <= APIVersionDefaultLegacy <= clientMax.
+func CheckAPIVersionCompatibility(clientMin, clientMax int, server HealthAPIVersion) error {
+	if clientMin <= 0 || clientMax < clientMin {
+		return fmt.Errorf("invalid client API version range %d..%d", clientMin, clientMax)
+	}
+	if server.Min == 0 && server.Max == 0 {
+		if clientMin <= APIVersionDefaultLegacy && APIVersionDefaultLegacy <= clientMax {
+			return nil
+		}
+		return fmt.Errorf("incompatible API version: client supports %d..%d, legacy server assumes %d", clientMin, clientMax, APIVersionDefaultLegacy)
+	}
+	if server.Min <= 0 || server.Max < server.Min {
+		return fmt.Errorf("invalid server API version range %d..%d", server.Min, server.Max)
+	}
+	if clientMax < server.Min || clientMin > server.Max {
+		return fmt.Errorf("incompatible API version: client supports %d..%d, server supports %d..%d", clientMin, clientMax, server.Min, server.Max)
+	}
+	return nil
+}
+
+// NegotiateAPIVersion returns the highest mutually supported API version in
+// [clientMin, clientMax] against server, or an error if incompatible.
+func NegotiateAPIVersion(clientMin, clientMax int, server HealthAPIVersion) (int, error) {
+	if err := CheckAPIVersionCompatibility(clientMin, clientMax, server); err != nil {
+		return 0, err
+	}
+	if server.Min == 0 && server.Max == 0 {
+		return APIVersionDefaultLegacy, nil
+	}
+	if clientMax < server.Max {
+		return clientMax, nil
+	}
+	return server.Max, nil
+}
+
 // Probe queries GET <origin>/api/health under a bounded 5 s timeout, refuses
 // redirects, caps the body at 64 KiB, and verifies HTTP 200 with status=="ok".
 func Probe(ctx context.Context, client *http.Client, origin string) (HealthInfo, time.Duration, error) {

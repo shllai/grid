@@ -3,23 +3,79 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"grid/api"
 	"grid/internal/gridstore"
-	"grid/internal/gmux"
 	"grid/internal/snapshot"
 )
 
-func TestGridImportTmuxCLI(t *testing.T) {
+func startTestGridAPIServer(t *testing.T) (*httptest.Server, *api.Server, *gridstore.Service, *gridstore.MuxManager, string) {
+	t.Helper()
+	muxDir, err := os.MkdirTemp("", "cli-grid-api-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
+
 	store := gridstore.NewStore(t.TempDir())
-	origCap := gridImportCaptureFn
-	origStore := gridImportStoreFn
-	gridImportCaptureFn = func(_ context.Context, server string) (*snapshot.Snapshot, error) {
+	t.Cleanup(func() { _ = store.Close() })
+	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	stateDir := t.TempDir()
+
+	router, srv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"test-grid-host",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
+		AgentStateDir: stateDir,
+		Viewers:       apiViewerAdapter{srv: srv},
+	})
+	srv.SetGridService(svc)
+
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+	return ts, srv, svc, muxMgr, stateDir
+}
+
+type apiViewerAdapter struct {
+	srv *api.Server
+}
+
+func (a apiViewerAdapter) ViewersFor(muxID string, terminalID uint64) []gridstore.ViewerSummary {
+	raw := a.srv.GmuxViewers().ViewersFor(muxID, terminalID)
+	out := make([]gridstore.ViewerSummary, 0, len(raw))
+	for _, v := range raw {
+		out = append(out, gridstore.ViewerSummary{
+			ClientID:     v.ClientID,
+			MuxID:        v.MuxID,
+			TerminalID:   v.TerminalID,
+			Incarnation:  v.Incarnation,
+			IsOwner:      v.IsOwner,
+			Priority:     v.Priority.String(),
+			Device:       v.Device,
+			Peer:         v.Peer,
+			ConnectedAt:  v.ConnectedAt,
+			LastActiveAt: v.LastActiveAt,
+		})
+	}
+	return out
+}
+
+func TestGridImportTmuxCLI(t *testing.T) {
+	ts, srv, _, _, _ := startTestGridAPIServer(t)
+	srv.SetGridImportCaptureFn(func(_ context.Context, server string) (*snapshot.Snapshot, error) {
 		return &snapshot.Snapshot{
 			Server:  server,
 			TakenAt: time.Now().UTC(),
@@ -33,16 +89,12 @@ func TestGridImportTmuxCLI(t *testing.T) {
 				},
 			},
 		}, nil
-	}
-	gridImportStoreFn = func() (*gridstore.Store, error) { return store, nil }
-	t.Cleanup(func() {
-		gridImportCaptureFn = origCap
-		gridImportStoreFn = origStore
 	})
 
-	stdout, _, err := runRootArgs(t, "grid", "import-tmux", "demo", "--json")
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	stdout, _, err := runRootArgs(t, "grid", "import-tmux", "demo", "--host", ts.URL, "--json")
 	if err != nil {
-		t.Fatalf("xk grid import-tmux: %v", err)
+		t.Fatalf("grid import-tmux: %v", err)
 	}
 	var env struct {
 		OK     bool `json:"ok"`
@@ -60,132 +112,117 @@ func TestGridImportTmuxCLI(t *testing.T) {
 	}
 }
 
-func TestMuxGridSendCapturePanesKill(t *testing.T) {
+func TestGridCLISubcommands_WorkspaceTabSurfaceLayoutClosedResolve(t *testing.T) {
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
+	ts, _, _, muxMgr, _ := startTestGridAPIServer(t)
+	configDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", configDir)
 
-	store := gridstore.NewStore(t.TempDir())
-	muxDir, err := os.MkdirTemp("", "xk-mux-*")
+	// Register and set default host standalone with no local server.
+	if _, _, err := runRootArgs(t, "hosts", "add", ts.URL, "--name", "vm1", "--no-probe"); err != nil {
+		t.Fatalf("hosts add: %v", err)
+	}
+	if _, _, err := runRootArgs(t, "hosts", "default", "vm1"); err != nil {
+		t.Fatalf("hosts default: %v", err)
+	}
+
+	// 1. grid grid host
+	hostOut, _, err := runRootArgs(t, "grid", "host", "--json")
+	if err != nil || !strings.Contains(hostOut, `"store_state": "ok"`) {
+		t.Fatalf("grid host = %q, err=%v", hostOut, err)
+	}
+
+	// 2. grid grid workspace create
+	wsOut, _, err := runRootArgs(t, "grid", "workspace", "create", "alpha", "--name", "Alpha", "--ephemeral", "--json")
 	if err != nil {
+		t.Fatalf("workspace create: %v (%s)", err, wsOut)
+	}
+	var wsEnv struct {
+		Result struct {
+			Workspace gridstore.WorkspaceDoc `json:"workspace"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(wsOut), &wsEnv); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	stateDir := t.TempDir()
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: stateDir})
-
-	wsID := gridstore.NewWorkspaceID()
+	wsID := wsEnv.Result.Workspace.ID
 	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
-	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		MuxID:         wsID,
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
+
+	// 3. grid grid tab create (webview) + grid grid surface add (webview split)
+	tabOut, _, err := runRootArgs(t, "grid", "tab", "create", "alpha", "--title", "Docs", "--kind", "webview", "--url", "https://example.com", "--json")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("tab create: %v (%s)", err, tabOut)
 	}
+	var tabEnv struct {
+		Result struct {
+			Tab gridstore.Tab `json:"tab"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(tabOut), &tabEnv)
+	tabID := tabEnv.Result.Tab.ID
+	firstSfc := gridstore.DFSSurfaces(tabEnv.Result.Tab.Layout)[0]
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	wsDoc, tab, _, err := svc.CreateTab(ctx, wsID, gridstore.CreateTabReq{
-		ExpectedRev: 1,
-		Title:       "mux-cli",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  t.TempDir(),
-				Argv: []string{"/bin/sh"},
-				Cols: 80,
-				Rows: 24,
-			},
-		},
-	})
+	addOut, _, err := runRootArgs(t, "grid", "surface", "add", "alpha", tabID, "--kind", "webview", "--url", "https://example.org", "--split", "h", "--after", "--ratio", "0.5", "--json")
 	if err != nil {
-		t.Fatalf("CreateTab: %v", err)
+		t.Fatalf("surface add: %v (%s)", err, addOut)
 	}
-	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
-	resID := wsDoc.Surfaces[sfcID].ResourceID
-	termID := wsDoc.Resources[resID].Terminal.TerminalID
+	var addEnv struct {
+		Result struct {
+			Surface gridstore.Surface `json:"surface"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(addOut), &addEnv)
+	secondSfc := addEnv.Result.Surface.ID
 
-	origStore := muxGridStoreFn
-	origMux := muxGridMuxManagerFn
-	origState := muxGridStateDirFn
-	muxGridStoreFn = func() (*gridstore.Store, error) { return store, nil }
-	muxGridMuxManagerFn = func() *gridstore.MuxManager { return muxMgr }
-	muxGridStateDirFn = func() string { return stateDir }
-	t.Cleanup(func() {
-		muxGridStoreFn = origStore
-		muxGridMuxManagerFn = origMux
-		muxGridStateDirFn = origState
-	})
-
-	// xk mux panes --mux <wsID>
-	panesOut, _, err := runRootArgs(t, "mux", "panes", "--mux", wsID, "--json")
-	if err != nil || !strings.Contains(panesOut, fmt.Sprintf(`"%d"`, termID)) {
-		t.Fatalf("mux panes = %q, err=%v", panesOut, err)
+	// 4. grid grid layout set_split_weights
+	if _, _, err := runRootArgs(t, "grid", "layout", "alpha", tabID, "--action", "set_split_weights", "--weights", "0.3,0.7", "--json"); err != nil {
+		t.Fatalf("grid layout: %v", err)
 	}
 
-	// xk mux send <sfc_id> "echo GRID_MUX_HELLO"
-	sendOut, _, err := runRootArgs(t, "mux", "send", sfcID, "echo GRID_MUX_HELLO")
-	if err != nil || !strings.HasPrefix(sendOut, "delivered ") {
-		t.Fatalf("mux send = %q, err=%v", sendOut, err)
+	// 5. grid grid resolve
+	resOut, _, err := runRootArgs(t, "grid", "resolve", "alpha/"+tabID+"#"+secondSfc, "--json")
+	if err != nil || !strings.Contains(resOut, secondSfc) {
+		t.Fatalf("grid resolve = %q, err=%v", resOut, err)
 	}
 
-	// Wait briefly for shell to echo GRID_MUX_HELLO then capture via xk mux capture
-	deadline := time.Now().Add(3 * time.Second)
-	captured := ""
-	for time.Now().Before(deadline) {
-		capOut, _, cerr := runRootArgs(t, "mux", "capture", sfcID, "--raw")
-		if cerr == nil && strings.Contains(capOut, "GRID_MUX_HELLO") {
-			captured = capOut
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
+	// 6. grid grid tab close -> closed list -> closed reopen (undo history!)
+	if _, _, err := runRootArgs(t, "grid", "tab", "close", "alpha", tabID, "--mode", "terminate", "--json"); err != nil {
+		t.Fatalf("tab close: %v", err)
 	}
-	if !strings.Contains(captured, "GRID_MUX_HELLO") {
-		t.Fatalf("mux capture did not observe GRID_MUX_HELLO; got %q", captured)
+	closedOut, _, err := runRootArgs(t, "grid", "closed", "list", "alpha", "--json")
+	if err != nil {
+		t.Fatalf("closed list: %v", err)
+	}
+	var closedEnv struct {
+		Result struct {
+			Entries []gridstore.ClosedEntry `json:"entries"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(closedOut), &closedEnv)
+	if len(closedEnv.Result.Entries) != 1 {
+		t.Fatalf("expected 1 closed entry, got %+v", closedEnv.Result.Entries)
+	}
+	closedID := closedEnv.Result.Entries[0].ID
+
+	reopenOut, _, err := runRootArgs(t, "grid", "closed", "reopen", "alpha", closedID, "--json")
+	if err != nil || !strings.Contains(reopenOut, `"workspace"`) {
+		t.Fatalf("closed reopen = %q, err=%v", reopenOut, err)
 	}
 
-	// xk mux await with agent-state sidecar
-	if err := gridstore.WriteAgentState(stateDir, gridstore.AgentStateSidecar{
-		MuxID:      wsID,
-		TerminalID: termID,
-		State:      "idle",
-		StateAt:    time.Now().Unix(),
-	}); err != nil {
-		t.Fatal(err)
+	// Verify reopened workspace has 1 tab again and closed ring is empty.
+	getOut, _, err := runRootArgs(t, "grid", "workspace", "get", "alpha", "--json")
+	if err != nil {
+		t.Fatalf("workspace get: %v", err)
 	}
-	awaitOut, _, err := runRootArgs(t, "mux", "await", sfcID, "--until", "idle", "--timeout", "2")
-	if err != nil || strings.TrimSpace(awaitOut) != "idle" {
-		t.Fatalf("mux await = %q, err=%v", awaitOut, err)
+	var getEnv struct {
+		Result gridstore.ReconciledWorkspace `json:"result"`
 	}
-
-	// xk mux kill <sfc_id>
-	killOut, _, err := runRootArgs(t, "mux", "kill", sfcID)
-	if err != nil || !strings.HasPrefix(killOut, "killed ") {
-		t.Fatalf("mux kill = %q, err=%v", killOut, err)
+	_ = json.Unmarshal([]byte(getOut), &getEnv)
+	if getEnv.Result.Workspace == nil || len(getEnv.Result.Workspace.TabOrder) != 1 {
+		t.Fatalf("expected 1 reopened tab, got %+v", getEnv.Result.Workspace)
 	}
-
-	// Verify terminal is closed on gmuxd
-	c, err := muxMgr.DialExisting(ctx, wsID)
-	if err == nil {
-		defer c.Close()
-		list, _ := c.ListTerminals(ctx)
-		for _, tm := range list {
-			if tm.Ref.TerminalID == termID && tm.State.Kind == gmux.TerminalStateRunning {
-				t.Fatalf("expected terminal %d to be closed after mux kill", termID)
-			}
-		}
-	}
+	_ = filepath.Base(configDir)
+	_ = firstSfc
 }

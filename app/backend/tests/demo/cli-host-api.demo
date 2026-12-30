@@ -1,0 +1,33 @@
+# Standalone CLI host registration, default_host precedence, fail-closed errors, and Grid Host API routing.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 30); do grid hosts add "http://127.0.0.1:$DEMO_LINEAR_PORT" --name vm-live --json >/dev/null 2>&1 && break; sleep 0.1; done
+
+# 1. Register an unreachable second host, set default_host to it, and inspect.
+grid hosts add http://127.0.0.1:21998 --name vm-dead --no-probe
+grid hosts default vm-dead
+grid hosts default
+grid hosts list
+
+# 2. Unreachable default fails closed before mutation with selected host and remedy.
+grid grid workspace create should-fail --json || true
+
+# 3. Explicit --host overrides unreachable default_host and creates workspace + terminal tab on vm-live.
+grid grid workspace create demo-ws --name "Demo Workspace" --ephemeral --host vm-live --json
+grid grid tab create demo-ws --title shell --kind terminal --cwd "$PWD" --cmd /bin/sh --host vm-live --json
+
+# 4. Switch default_host to vm-live and operate workspace, terminal control, resolve, and undo without --host.
+grid hosts default vm-live
+grid grid host
+grid mux panes --mux "$(grid grid workspace get demo-ws --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["workspace"]["mux_id"])')"
+grid mux send "$(grid grid workspace get demo-ws --json | python3 -c 'import json,sys; ws=json.load(sys.stdin)["result"]["workspace"]; print(next(iter(ws["surfaces"])))')" "echo DEMO_HOST_API_OK"
+sleep 0.2
+grid mux capture "$(grid grid workspace get demo-ws --json | python3 -c 'import json,sys; ws=json.load(sys.stdin)["result"]["workspace"]; print(next(iter(ws["surfaces"])))')" --raw
+grid grid resolve "demo-ws/$(grid grid workspace get demo-ws --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["workspace"]["tab_order"][0])')#tty"
+grid grid tab close demo-ws "$(grid grid workspace get demo-ws --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["workspace"]["tab_order"][0])')" --mode terminate
+grid grid closed list demo-ws
+grid grid closed reopen demo-ws "$(grid grid closed list demo-ws --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["entries"][0]["id"])')"
+grid grid workspace get demo-ws
+
+# 5. Clear default_host and verify local targeting is restored; clean up gridd.
+grid hosts default --clear
+grid hosts default
+kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true

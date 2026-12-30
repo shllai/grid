@@ -75,6 +75,10 @@ func (sv *Service) HostID() (string, error) {
 // Mux returns the underlying MuxManager.
 func (sv *Service) Mux() *MuxManager { return sv.mux }
 
+// AgentStateDir returns the configured agent-state sidecar directory override
+// (empty string resolves to apphome.AgentStateDir()).
+func (sv *Service) AgentStateDir() string { return sv.agentStateDir }
+
 // Close checkpoints and closes the underlying Store.
 func (sv *Service) Close() error {
 	if sv == nil || sv.store == nil {

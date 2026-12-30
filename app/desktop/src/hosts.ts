@@ -394,6 +394,7 @@ export function syncHostsWithYaml(dir: string, yamlPath: string): SyncHostsResul
   if (!list.hostsYamlSeeded) {
     const yamlFile: HostsYamlFile = {
       version: 1,
+      ...(yamlRes.file.default_host ? { default_host: yamlRes.file.default_host } : {}),
       hosts: yamlRes.file.hosts.map((h) => ({ ...h })),
     };
     const initialYamlLen = yamlFile.hosts.length;
@@ -642,7 +643,10 @@ export function removeHost(dir: string, id: string, yamlPath?: string): HostList
     mutateHostsYaml(yamlPath, (file) => {
       const idx = findMatchingYamlIndex(file.hosts, target);
       if (idx < 0) return false;
-      file.hosts.splice(idx, 1);
+      const [removedEntry] = file.hosts.splice(idx, 1);
+      if (removedEntry && file.default_host === removedEntry.name) {
+        delete file.default_host;
+      }
       return true;
     });
   }
@@ -706,8 +710,12 @@ export function setHostName(
         file.hosts.filter((_, i) => i !== idx).map((y) => y.name),
       );
       const yamlName = sanitizeYamlHostName(trimmed, entry.url, otherNames);
-      if (file.hosts[idx].name === yamlName) return false;
+      const oldName = file.hosts[idx].name;
+      if (oldName === yamlName) return false;
       file.hosts[idx].name = yamlName;
+      if (file.default_host === oldName) {
+        file.default_host = yamlName;
+      }
       return true;
     });
   }
@@ -771,8 +779,12 @@ export function refreshCachedHostName(
         yamlCollision = true;
         return false;
       }
-      if (file.hosts[idx].name === targetName) return false;
+      const oldName = file.hosts[idx].name;
+      if (oldName === targetName) return false;
       file.hosts[idx].name = targetName;
+      if (file.default_host === oldName) {
+        file.default_host = targetName;
+      }
       return true;
     });
     if (!yamlRes.ok || yamlCollision) {
@@ -835,7 +847,10 @@ export function setHostUrl(dir: string, id: string, origin: string, yamlPath?: s
       mutateHostsYaml(yamlPath, (file) => {
         const idx = findMatchingYamlIndex(file.hosts, entry);
         if (idx < 0) return false;
-        file.hosts.splice(idx, 1);
+        const [removedEntry] = file.hosts.splice(idx, 1);
+        if (removedEntry && file.default_host === removedEntry.name) {
+          delete file.default_host;
+        }
         return true;
       });
     } else if (!wasDirect && nowDirect) {

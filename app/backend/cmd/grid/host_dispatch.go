@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"grid/internal/hosts"
 	"grid/internal/mcp"
 	"grid/internal/mcpclient"
 
@@ -91,9 +93,36 @@ func dispatchHost(cmd *cobra.Command, args []string) (dispatchErr error) {
 	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion()}
 	reply, err := client.CallTool(cmd.Context(), row.Tool, input)
 	if err != nil {
+		if headlessDoc, ok := headlessMCPDeniedError(cmd.Context(), host, rawHost); ok {
+			return writeMCPError(sink, jsonOutput, headlessDoc)
+		}
 		return writeMCPError(sink, jsonOutput, mcpClientError(host, rawHost, err))
 	}
 	return writeHostResult(sink, jsonOutput, row.Result, reply)
+}
+
+func headlessMCPDeniedError(ctx context.Context, host mcpHost, rawHost string) (envelopeError, bool) {
+	origin := strings.TrimSuffix(host.endpoint, mcp.HTTPRoutePath)
+	if origin == "" {
+		return envelopeError{}, false
+	}
+	info, _, err := hosts.Probe(ctx, hostsHTTPClientFn(), origin)
+	if err != nil || info.Capabilities == nil || info.Capabilities.MCP {
+		return envelopeError{}, false
+	}
+	label := host.hostName
+	if label == "" {
+		label = rawHost
+	}
+	if label == "" {
+		label = origin
+	}
+	return envelopeError{
+		Code:    envelopeCodeOperational,
+		Message: fmt.Sprintf("host %s (%s) is running headless gridd with /mcp disabled (capabilities.mcp: false)", label, origin),
+		Hint:    "use Grid API commands ('grid grid', 'grid mux --mux', 'grid riff') or run 'grid serve' on that host for MCP",
+		Reason:  "mcp_disabled",
+	}, true
 }
 
 func hostUsage(message, hint string) envelopeError {
@@ -139,9 +168,58 @@ func writeHostResult(sink outputSink, jsonOutput bool, kind mcp.ResultKind, resu
 	return writeMCPError(sink, jsonOutput, envelopeError(*doc))
 }
 
+func isGridHostAPICommand(cmd *cobra.Command, args []string) bool {
+	path := subcommandPath(cmd)
+	if path == "grid" || strings.HasPrefix(path, "grid ") || path == "riff" {
+		return true
+	}
+	switch path {
+	case "mux send", "mux capture", "mux kill", "mux await", "mux panes":
+		return isGridMuxInvocation(cmd, args...)
+	}
+	return false
+}
+
+func localOnlyCommandReason(path string) string {
+	switch path {
+	case "serve":
+		return "server lifecycle is local-only"
+	case "desktop":
+		return "desktop shell is local-only"
+	case "update", "upgrade":
+		return "binary update is local-only"
+	case "doctor":
+		return "host diagnostics are local-only"
+	case "shell-init":
+		return "shell integration is local-only"
+	case "ports":
+		return "port inspection is local-only"
+	case "url":
+		return "URL inspection is local-only"
+	case "whoami":
+		return "identity inspection is local-only"
+	case "agent setup", "agent teardown":
+		return "agent hook setup is local-only"
+	case "mux init-conf", "mux reap", "mux upgrade-tmux", "reaper", "snapshot", "init-conf":
+		return "tmux config and recovery are local-only"
+	case "mcp":
+		return "stdio MCP server is local-only (use 'grid mcp tools' or 'grid mcp call' with --host)"
+	}
+	for _, prefix := range []string{"daemon", "tailscale", "code-server", "openai-mcp", "telemetry", "hosts", "mux snapshot", "context"} {
+		if path == prefix || strings.HasPrefix(path, prefix+" ") {
+			return prefix + " operations are local-only"
+		}
+	}
+	return ""
+}
+
 func installHostDispatch(cmd *cobra.Command) {
-	switch subcommandPath(cmd) {
-	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard":
+	path := subcommandPath(cmd)
+	switch path {
+	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard", "mux guard":
+		return
+	}
+	if path == "grid" || strings.HasPrefix(path, "grid ") {
 		return
 	}
 	// Raw argv belongs to the handler. Riff checks --host after its own parse.
@@ -167,6 +245,20 @@ func hostRun(
 ) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed(hostFlagName) {
+			if isGridHostAPICommand(cmd, args) {
+				if runE != nil {
+					return runE(cmd, args)
+				}
+				run(cmd, args)
+				return nil
+			}
+			if reason := localOnlyCommandReason(subcommandPath(cmd)); reason != "" {
+				sink := newSink(cmd)
+				jsonOutput, _ := cmd.Flags().GetBool("json")
+				return writeMCPError(sink, jsonOutput, hostUsage(
+					fmt.Sprintf("%q is local-only (%s)", subcommandPath(cmd), reason),
+					"run without --host on this machine"))
+			}
 			return dispatchHost(cmd, args)
 		}
 		if runE != nil {

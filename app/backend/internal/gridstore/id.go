@@ -17,6 +17,7 @@ const (
 	PrefixStack     = "stk_"
 	PrefixSurface   = "sfc_"
 	PrefixResource  = "res_"
+	PrefixOp        = "op_"
 
 	ulidEncodedLen  = 26
 	crockfordBase32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -145,6 +146,9 @@ func NewSurfaceID() string { return PrefixSurface + defaultULIDGen.next(time.Now
 
 // NewResourceID generates a prefixed monotonic ULID for a resource.
 func NewResourceID() string { return PrefixResource + defaultULIDGen.next(time.Now()) }
+
+// NewOpID generates a prefixed monotonic ULID for an idempotent operation.
+func NewOpID() string { return PrefixOp + defaultULIDGen.next(time.Now()) }
 
 func hasUnsafePathOrControl(s string) bool {
 	if strings.Contains(s, "..") || strings.ContainsAny(s, "/\\\x00") {

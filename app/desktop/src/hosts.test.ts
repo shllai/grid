@@ -1158,3 +1158,59 @@ test("nameOverride persists tolerantly in hosts.json, guards OS-hostname refresh
   assert.equal(renamed.hosts[2].name, "three-new");
   assert.equal("nameOverride" in renamed.hosts[2], false);
 });
+
+test("desktop window switches (setActiveHost) and host mutations preserve CLI default_host properly", () => {
+  const dir = tmpDataDir();
+  const yamlPath = join(dir, "config", "hosts.yaml");
+  saveHostsYaml(yamlPath, {
+    version: 1,
+    default_host: "vm-a",
+    hosts: [
+      { id: undefined as never, name: "vm-a", url: "https://vm-a.tail1234.ts.net", canonical_url: "https://vm-a.tail1234.ts.net" } as never,
+      { id: undefined as never, name: "vm-b", url: "https://vm-b.tail1234.ts.net", canonical_url: "https://vm-b.tail1234.ts.net" } as never,
+    ].map(({ name, url, canonical_url }) => ({ name, url, canonical_url })),
+  });
+
+  const synced = syncHostsWithYaml(dir, yamlPath);
+  assert.equal(synced.yamlError, undefined);
+  const vmA = synced.list.hosts.find((h) => h.name === "vm-a");
+  const vmB = synced.list.hosts.find((h) => h.name === "vm-b");
+  assert.ok(vmA && vmB);
+
+  // Switching active desktop window from vm-a to vm-b must NEVER modify default_host in hosts.yaml.
+  const yamlBeforeSwitch = readFileSync(yamlPath, "utf8");
+  setActiveHost(dir, vmA.id);
+  setActiveHost(dir, vmB.id);
+  assert.equal(readFileSync(yamlPath, "utf8"), yamlBeforeSwitch);
+  const yAfterSwitch = loadHostsYaml(yamlPath);
+  assert.equal(yAfterSwitch.ok && yAfterSwitch.file.default_host, "vm-a");
+
+  // Adding a third host preserves default_host: vm-a.
+  const vmC = addHost(dir, "vm-c", "http://10.0.0.3:6133", { setActive: false, yamlPath });
+  assert.equal(vmC.ok, true);
+  let y = loadHostsYaml(yamlPath);
+  assert.equal(y.ok && y.file.default_host, "vm-a");
+
+  // Editing URL of vm-b preserves default_host: vm-a.
+  setHostUrl(dir, vmB.id, "https://vm-b2.tail1234.ts.net", yamlPath);
+  y = loadHostsYaml(yamlPath);
+  assert.equal(y.ok && y.file.default_host, "vm-a");
+
+  // Renaming default host vm-a -> vm-prod syncs default_host to vm-prod.
+  setHostName(dir, vmA.id, "vm-prod", yamlPath);
+  y = loadHostsYaml(yamlPath);
+  assert.equal(y.ok && y.file.default_host, "vm-prod");
+
+  // Removing non-default vm-b preserves default_host: vm-prod.
+  removeHost(dir, vmB.id, yamlPath);
+  y = loadHostsYaml(yamlPath);
+  assert.equal(y.ok && y.file.default_host, "vm-prod");
+
+  // Removing default host vm-prod clears default_host.
+  removeHost(dir, vmA.id, yamlPath);
+  y = loadHostsYaml(yamlPath);
+  assert.equal(y.ok, true);
+  if (y.ok) {
+    assert.equal(y.file.default_host, undefined);
+  }
+});

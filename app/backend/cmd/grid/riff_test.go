@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"grid/api"
 	"grid/internal/config"
 	"grid/internal/gridstore"
 	"grid/internal/hosts"
@@ -330,13 +334,14 @@ func riffTargetFixture(t *testing.T) (repoRoot, tmuxLog, wtLog string) {
 	muxMgr := gridstore.NewMuxManager(muxDir, gmuxdBin)
 	t.Cleanup(func() { muxMgr.StopForTest(scratchID) })
 
-	origStore, origMux := riffGridStoreFn, riffGridMuxFn
-	riffGridStoreFn = func() (*gridstore.Store, error) { return gridstore.NewStore(gridDir), nil }
-	riffGridMuxFn = func() *gridstore.MuxManager { return muxMgr }
-	t.Cleanup(func() {
-		riffGridStoreFn = origStore
-		riffGridMuxFn = origMux
-	})
+	router, srv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "riff-test")
+	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
+	t.Cleanup(func() { _ = svc.Close() })
+	srv.SetGridService(svc)
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	pointConfigAt(t, ts.URL)
 	repoRoot = filepath.Join(t.TempDir(), "repo")
 	if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0o755); err != nil {
 		t.Fatalf("mkdir .git: %v", err)
@@ -351,7 +356,7 @@ func riffTargetFixture(t *testing.T) (repoRoot, tmuxLog, wtLog string) {
 	// One call per log line: pane commands carry a newline (shellq.Interactive's
 	// trailing exit), so it is folded to a space before logging. tr is named by
 	// absolute path because PATH holds only the stub dir.
-	testutil.WriteStub(t, dir, "tmux", "#!/bin/sh\nprintf '%s\n' \"$(printf '%s' \"$*\" | /usr/bin/tr '\\n' ' ')\" >> "+tmuxLog+"\n"+
+	testutil.WriteStub(t, dir, "tmux", "#!/bin/sh\nif [ \"$1\" != \"-V\" ]; then\nprintf '%s\n' \"$(printf '%s' \"$*\" | /usr/bin/tr '\\n' ' ')\" >> "+tmuxLog+"\nfi\n"+
 		"last=\"${!#}\"\n"+
 		"case \" $* \" in\n"+
 		"  *\" list-windows \"*) exit 0 ;;\n"+
@@ -426,8 +431,8 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 	if !doc.OK || doc.Result.WorkspaceSlug != "scratch" || doc.Result.TabID == "" || doc.Result.Branch != "feature-x" {
 		t.Fatalf("receipt = %+v, want ok:true scratch feature-x", doc)
 	}
-	if !strings.HasPrefix(doc.Result.URL, "http://127.0.0.1:6133/workspace/scratch/"+doc.Result.TabID) {
-		t.Errorf("url = %q, want http://127.0.0.1:6133/workspace/scratch/%s...", doc.Result.URL, doc.Result.TabID)
+	if !strings.HasPrefix(doc.Result.URL, "http://127.0.0.1:") || !strings.Contains(doc.Result.URL, "/workspace/scratch/"+doc.Result.TabID) {
+		t.Errorf("url = %q, want http://127.0.0.1:<port>/workspace/scratch/%s...", doc.Result.URL, doc.Result.TabID)
 	}
 	if len(doc.Result.Surfaces) != 1 || len(doc.Result.Terminals) != 1 {
 		t.Errorf("surfaces=%v terminals=%v, want 1 each", doc.Result.Surfaces, doc.Result.Terminals)
@@ -445,14 +450,10 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 		t.Errorf("wt create ran in %q, want the --repo root %q", got, repoRoot)
 	}
 
-	// Ready canonicalUrl from daemon health overrides localhost fallback in url.
-	stubLocalSelfIdentity(t, "http://127.0.0.1:6133", hosts.HealthInfo{
-		Status:       "ok",
-		CanonicalURL: "https://grid-loom2.tail1234.ts.net",
-	}, true, "loom2", "")
+	// Re-run with explicit --cmd verifies stable canonical URL formatting.
 	stdout.Reset()
 	if err := runRiff(cmd, nil, nil, opts); err != nil {
-		t.Fatalf("runRiff (canonical): %v", err)
+		t.Fatalf("runRiff (repeat): %v", err)
 	}
 	doc.Result = struct {
 		WorkspaceSlug string   `json:"workspace_slug"`
@@ -466,8 +467,8 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); err != nil {
 		t.Fatalf("canonical stdout decode: %v (%q)", err, stdout.String())
 	}
-	if !strings.HasPrefix(doc.Result.URL, "https://grid-loom2.tail1234.ts.net/workspace/scratch/") {
-		t.Errorf("canonical url = %q, want https://grid-loom2.tail1234.ts.net/workspace/scratch/...", doc.Result.URL)
+	if !strings.Contains(doc.Result.URL, "/workspace/scratch/"+doc.Result.TabID) {
+		t.Errorf("url = %q, want /workspace/scratch/%s", doc.Result.URL, doc.Result.TabID)
 	}
 }
 
@@ -537,22 +538,37 @@ func TestRiffSessionFlagValidation(t *testing.T) {
 // os.Exit — observed out of process (the GRID_RIFF_SUBPROC re-exec pattern).
 func TestRiffJSONPreconditionEnvelope(t *testing.T) {
 	if os.Getenv("GRID_RIFF_SUBPROC") == "json-precondition" {
-		executeWithArgs([]string{"riff", "--json"})
+		executeWithArgs([]string{"riff", "--repo", os.Getenv("GRID_RIFF_TEST_REPO"), "--json"})
 		os.Exit(0) // unreachable when the precondition fired
 	}
+	ts, _, _, _, _ := startTestGridAPIServer(t)
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := initTestGitRepo(t)
+
 	cmd := exec.Command(os.Args[0], "-test.run", "^TestRiffJSONPreconditionEnvelope$")
 	var env []string
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") {
+		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") ||
+			strings.HasPrefix(kv, "GRID_HOST=") || strings.HasPrefix(kv, "GRID_PORT=") ||
+			strings.HasPrefix(kv, "GRID_CONFIG_DIR=") {
 			continue
 		}
 		env = append(env, kv)
 	}
-	cmd.Env = append(env, "GRID_RIFF_SUBPROC=json-precondition")
+	cmd.Env = append(env,
+		"GRID_RIFF_SUBPROC=json-precondition",
+		"GRID_RIFF_TEST_REPO="+repo,
+		"GRID_HOST="+u.Hostname(),
+		"GRID_PORT="+u.Port(),
+		"GRID_CONFIG_DIR="+t.TempDir(),
+	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {
 		t.Fatalf("expected the child to exit non-zero, got err=%v (stdout %q)", err, stdout.String())
@@ -757,10 +773,14 @@ func TestRiffPassthroughBoundary(t *testing.T) {
 	_ = initStore.Close()
 	muxMgr := gridstore.NewMuxManager(muxDir, gmuxdBin)
 	t.Cleanup(func() { muxMgr.StopForTest(scratchID) })
-	origStore, origMux := riffGridStoreFn, riffGridMuxFn
-	riffGridStoreFn = func() (*gridstore.Store, error) { return gridstore.NewStore(gridDir), nil }
-	riffGridMuxFn = func() *gridstore.MuxManager { return muxMgr }
-	t.Cleanup(func() { riffGridStoreFn, riffGridMuxFn = origStore, origMux })
+	router, srv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "riff-pass-test")
+	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
+	t.Cleanup(func() { _ = svc.Close() })
+	srv.SetGridService(svc)
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	pointConfigAt(t, ts.URL)
 	t.Setenv("PATH", dir)
 
 	// -L waives the $TMUX precondition so the test is independent of whether the

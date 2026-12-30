@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"grid/internal/hosts"
 )
 
 const (
@@ -41,22 +43,7 @@ func CurrentAPIVersionInfo() HealthAPIVersion {
 // When the server omits version metadata (Min == 0 && Max == 0, a pre-negotiation server),
 // compatibility holds iff clientMin <= APIVersionCurrent <= clientMax.
 func CheckAPIVersionCompatibility(clientMin, clientMax int, server HealthAPIVersion) error {
-	if clientMin <= 0 || clientMax < clientMin {
-		return fmt.Errorf("invalid client API version range %d..%d", clientMin, clientMax)
-	}
-	if server.Min == 0 && server.Max == 0 {
-		if clientMin <= APIVersionCurrent && APIVersionCurrent <= clientMax {
-			return nil
-		}
-		return fmt.Errorf("incompatible API version: client supports %d..%d, legacy server assumes %d", clientMin, clientMax, APIVersionCurrent)
-	}
-	if server.Min <= 0 || server.Max < server.Min {
-		return fmt.Errorf("invalid server API version range %d..%d", server.Min, server.Max)
-	}
-	if clientMax < server.Min || clientMin > server.Max {
-		return fmt.Errorf("incompatible API version: client supports %d..%d, server supports %d..%d", clientMin, clientMax, server.Min, server.Max)
-	}
-	return nil
+	return hosts.CheckAPIVersionCompatibility(clientMin, clientMax, hosts.HealthAPIVersion(server))
 }
 
 // parsePositiveAPIVersion strictly parses a positive base-10 integer without signs,

@@ -18,6 +18,33 @@ import (
 // MaxNameLength bounds host names in hosts.yaml.
 const MaxNameLength = 64
 
+var forbiddenCredentialKeys = map[string]bool{
+	"token":         true,
+	"password":      true,
+	"passwd":        true,
+	"pass":          true,
+	"authorization": true,
+	"auth":          true,
+	"secret":        true,
+	"api_key":       true,
+	"apikey":        true,
+	"bearer":        true,
+	"credential":    true,
+	"credentials":   true,
+	"access_token":  true,
+	"refresh_token": true,
+	"auth_token":    true,
+	"private_key":   true,
+}
+
+// IsForbiddenCredentialKey reports whether a YAML mapping key represents a
+// credential or secret field prohibited from hosts.yaml.
+func IsForbiddenCredentialKey(key string) bool {
+	norm := strings.ToLower(strings.TrimSpace(key))
+	norm = strings.ReplaceAll(norm, "-", "_")
+	return forbiddenCredentialKeys[norm]
+}
+
 // ValidateName validates a host entry name (non-empty, ≤64 chars, no spaces,
 // colons, periods, slashes, leading hyphen, or tmux-forbidden metacharacters).
 // Returns "" when valid.

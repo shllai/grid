@@ -310,6 +310,17 @@ func resolveHostShortTarget(ctx context.Context, out resolvedCLITarget, cache *t
 	self := cache.get(ctx)
 	hostToken := out.Ref.Host
 
+	if startedAsMCPToolChild || mcp.IsToolChild(ctx) {
+		if self.matchesName(hostToken) {
+			out.IsSelf = true
+			out.HostLabel = hostToken
+			out.Origin = self.localOrigin
+			out.CanonicalURL = self.canonicalURL
+			return out, nil
+		}
+		return resolvedCLITarget{}, usageError(errors.New("cross-host tab targets are not available inside an MCP tool call"))
+	}
+
 	hPath, err := hostsPathFn()
 	if err != nil {
 		return resolvedCLITarget{}, err

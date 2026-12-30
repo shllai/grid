@@ -117,13 +117,14 @@ func checkHostArgvRoundTrip(t *testing.T, row mcp.Row, sample string) {
 
 const hostDispatchStub = `
 case "$1" in
-	skill) printf 'remote topic\nsecond line\n'; exit 0 ;;
+	skill)
+		if [ "$2" = "tutorial" ]; then
+			printf 'invalid skill topic\n' >&2
+			exit 2
+		fi
+		printf 'remote topic\nsecond line\n'; exit 0 ;;
 	status) printf '{"ok":true,"result":{"source":"stub"}}\n'; exit 0 ;;
 esac
-if [ "$1 $2 $3" = "mux snapshot show" ]; then
-	printf 'invalid snapshot selection\n' >&2
-	exit 2
-fi
 if [ "$1 $2" = "mux kill" ]; then
 	printf '{"ok":false,"error":{"code":"usage","message":"remote rejected target","hint":"check the pane","reason":"fixture"}}\n'
 	exit 2
@@ -242,9 +243,9 @@ func TestHostDispatchOutput(t *testing.T) {
 		}
 	})
 	t.Run("text usage", func(t *testing.T) {
-		out, stderr, err := runHostCmd(t, "", "mux", "snapshot", "show", "work", "--host", host)
-		if exitCode(err) != exitUsage || out != "" || !strings.Contains(stderr, "invalid snapshot selection") {
-			t.Fatalf("remote snapshot = stdout %q, stderr %q, exit %d, error %v", out, stderr, exitCode(err), err)
+		out, stderr, err := runHostCmd(t, "", "skill", "tutorial", "--host", host)
+		if exitCode(err) != exitUsage || out != "" || !strings.Contains(stderr, "invalid skill topic") {
+			t.Fatalf("remote skill = stdout %q, stderr %q, exit %d, error %v", out, stderr, exitCode(err), err)
 		}
 	})
 	t.Run("remote usage", func(t *testing.T) {
@@ -275,7 +276,7 @@ func TestHostDispatchRefusesBeforeRequest(t *testing.T) {
 		host                string
 		json                bool
 	}{
-		{name: "no row", args: []string{"daemon", "status"}, host: host, message: "daemon status", hint: "xk mcp tools --host " + host},
+		{name: "no row", args: []string{"daemon", "status"}, host: host, message: "local-only"},
 		{name: "bare root", host: host, message: "GRID_HOST / GRID_PORT"},
 		{name: "missing json", args: []string{"mux", "panes", "-L", "work"}, host: host, message: "add --json"},
 		{name: "human diagnostic for silent verb", args: []string{"notify", "hello"}, host: host, message: "add --json"},
@@ -286,7 +287,9 @@ func TestHostDispatchRefusesBeforeRequest(t *testing.T) {
 		{name: "unknown remote", args: []string{"mux", "panes", "--json", "-L", "work"}, host: "nope", json: true, message: "registered hosts: build-1"},
 		{name: "empty host", args: []string{"mux", "panes", "--json", "-L", "work"}, json: true, message: "--host cannot be empty"},
 		{name: "call-only image", args: []string{"gui", "shot", "--json"}, host: host, json: true, message: "returns an image", hint: "xk mcp call gui_shot --host " + host},
-		{name: "call-only riff", args: []string{"riff", "--skill", "/test", "--json"}, host: host, json: true, message: "shared --skill and --cmd", hint: "xk mcp call riff --host " + host},
+		{name: "local-only snapshot", args: []string{"mux", "snapshot", "show", "work"}, host: host, message: "local-only"},
+		{name: "local-only hosts", args: []string{"hosts", "list", "--json"}, host: host, json: true, message: "local-only"},
+		{name: "local-only context", args: []string{"context", "list", "--json"}, host: host, json: true, message: "local-only"},
 		{name: "invalid timeout", args: []string{"mux", "await", "%3", "-L", "work", "--timeout", "300", "--json"}, host: host, json: true, message: "timeout"},
 		{name: "invalid web move destination", args: []string{"tab", "web", "mv", "@3/web/2", "nope", "-L", "work", "--json"}, host: host, json: true, message: `argument "to" must be an integer`},
 		{name: "out of range web move destination", args: []string{"tab", "web", "mv", "@3/web/2", "0", "-L", "work", "--json"}, host: host, json: true, message: `argument "to" must be >= 1`},
@@ -462,4 +465,61 @@ func testBrowseHelpWithHost(t *testing.T, host string, hits *atomic.Int32) {
 	if hits.Load() != 0 || !slices.Equal(forwarded, want) {
 		t.Fatalf("browse forwarded %v (want %v), requests %d", forwarded, want, hits.Load())
 	}
+}
+
+func TestHostDispatch_LocalOnlyIgnoresDefaultHostAndHeadlessDeniesMCP(t *testing.T) {
+	// Set default_host to an unreachable dead URL: local-only commands must stay local.
+	dead := closedMCPHost(t)
+	useMCPHosts(t, hosts.Host{Name: "dead-default", URL: dead})
+	hPath, err := hostsPathFn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hosts.SetDefaultHost(hPath, "dead-default"); err != nil {
+		t.Fatal(err)
+	}
+
+	// hosts list & hosts default work strictly locally even when default_host is unreachable.
+	out, _, err := runHostCmd(t, "", "hosts", "default", "--json")
+	if err != nil || !strings.Contains(out, `"dead-default"`) {
+		t.Fatalf("hosts default with unreachable default = (%q, %v)", out, err)
+	}
+	outList, _, err := runHostCmd(t, "", "hosts", "list", "--json")
+	if err != nil || !strings.Contains(outList, `"dead-default"`) {
+		t.Fatalf("hosts list with unreachable default = (%q, %v)", outList, err)
+	}
+
+	// Local-only commands reject --host exit 2 naming local-only.
+	for _, args := range [][]string{
+		{"daemon", "status", "--host", "dead-default"},
+		{"agent", "setup", "--host", "dead-default"},
+		{"agent", "teardown", "--host", "dead-default"},
+		{"tailscale", "status", "--host", "dead-default"},
+		{"mux", "snapshot", "list", "work", "--host", "dead-default"},
+		{"mux", "reap", "--host", "dead-default"},
+		{"context", "list", "--host", "dead-default"},
+		{"mcp", "--host", "dead-default"},
+	} {
+		_, stderr, err := runHostCmd(t, "", args...)
+		if exitCode(err) != exitUsage || !strings.Contains(stderr, "local-only") {
+			t.Fatalf("%v: exit=%d stderr=%q err=%v", args, exitCode(err), stderr, err)
+		}
+	}
+
+	// Headless gridd (capabilities.mcp: false) fails closed on legacy tmux MCP --host.
+	headlessSrv, _, _, _, _ := startTestGridAPIServer(t)
+	if _, _, err := runHostCmd(t, "", "hosts", "add", headlessSrv.URL, "--name", "headless-vm", "--no-probe"); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err := runHostCmd(t, "", "mux", "panes", "-L", "work", "--json", "--host", "headless-vm")
+	if exitCode(err) != 1 || !strings.Contains(stdoutOrErr(stderr, err), "capabilities.mcp: false") || !strings.Contains(stdoutOrErr(stderr, err), "headless-vm") {
+		t.Fatalf("expected headless mcp_disabled naming host, got exit=%d stderr=%q err=%v", exitCode(err), stderr, err)
+	}
+}
+
+func stdoutOrErr(stderr string, err error) string {
+	if err != nil {
+		return stderr + "\n" + err.Error()
+	}
+	return stderr
 }

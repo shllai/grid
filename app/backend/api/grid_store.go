@@ -617,7 +617,7 @@ func (s *Server) handleGridClosedReopen(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// GET /api/grid/resolve?ref=... | ?workspace=...&tab=...&fragment=...
+// GET /api/grid/resolve?ref=... | ?workspace=...&tab=...&fragment=...&expected_incarnation=...
 func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 	sv := s.requireGridService(w)
 	if sv == nil {
@@ -629,6 +629,16 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 	tab := strings.TrimSpace(q.Get("tab"))
 	frag := strings.TrimSpace(q.Get("fragment"))
 	origin := ""
+
+	var expectedIncarnation uint64
+	if rawExp := strings.TrimSpace(q.Get("expected_incarnation")); rawExp != "" {
+		parsed, err := strconv.ParseUint(rawExp, 10, 64)
+		if err != nil || parsed == 0 {
+			writeErrorCode(w, http.StatusBadRequest, "invalid_request", "expected_incarnation must be a positive integer")
+			return
+		}
+		expectedIncarnation = parsed
+	}
 
 	if rawRef != "" {
 		parsed, err := tabaddr.ParseRef(rawRef)
@@ -660,5 +670,74 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 		s.writeGridError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resolved)
+
+	type gridResolveResponse struct {
+		gridstore.ResolvedTarget
+		TerminalID     uint64                      `json:"terminal_id,omitempty"`
+		Incarnation    uint64                      `json:"incarnation,omitempty"`
+		TerminalState  gridstore.TerminalLiveState `json:"terminal_state,omitempty"`
+		OwnerConnected bool                        `json:"owner_connected,omitempty"`
+		OwnerClientID  string                      `json:"owner_client_id,omitempty"`
+		ViewerCount    int                         `json:"viewer_count,omitempty"`
+		Viewers        []gridstore.ViewerSummary   `json:"viewers,omitempty"`
+	}
+
+	resp := gridResolveResponse{ResolvedTarget: resolved}
+	if resolved.ResourceID != "" {
+		if doc, rerr := sv.Store().ReadWorkspace(resolved.WorkspaceID); rerr == nil {
+			if res, ok := doc.Resources[resolved.ResourceID]; ok && res.Kind == gridstore.SurfaceTerminal && res.Terminal != nil {
+				tr := res.Terminal
+				resp.TerminalID = tr.TerminalID
+				resp.Incarnation = tr.LastIncarnation
+				resp.TerminalState = gridstore.TerminalDaemonUnavailable
+
+				if sv.Mux() != nil && sv.Mux().IsSocketPresent(tr.MuxID) {
+					ctx, cancel := context.WithTimeout(r.Context(), gridTerminalRPCTimeout)
+					defer cancel()
+					if client, derr := sv.Mux().DialExisting(ctx, tr.MuxID); derr == nil {
+						defer client.Close()
+						if terms, lerr := client.ListTerminals(ctx); lerr == nil {
+							var found *gmux.TerminalInfo
+							for i := range terms {
+								if terms[i].Ref.TerminalID == tr.TerminalID {
+									found = &terms[i]
+									break
+								}
+							}
+							if found == nil {
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d not found in mux %s", tr.TerminalID, tr.MuxID))
+								return
+							}
+							resp.Incarnation = found.Ref.Incarnation
+							resp.TerminalState = mapGmuxState(found.State.Kind)
+							if found.State.Kind != gmux.TerminalStateRunning {
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d in mux %s is %s", tr.TerminalID, tr.MuxID, found.State.Kind))
+								return
+							}
+							if tr.LastIncarnation > 0 && found.Ref.Incarnation != tr.LastIncarnation {
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d incarnation %d does not match stored incarnation %d", tr.TerminalID, found.Ref.Incarnation, tr.LastIncarnation))
+								return
+							}
+							if expectedIncarnation > 0 && found.Ref.Incarnation != expectedIncarnation {
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d incarnation %d does not match expected_incarnation %d", tr.TerminalID, found.Ref.Incarnation, expectedIncarnation))
+								return
+							}
+							var detPtr *gmux.TerminalDetails
+							if client.NegotiatedCapabilities().Contains(gmux.CapTerminalMetadata) {
+								if det, detErr := client.DescribeTerminal(ctx, tr.TerminalID, nil); detErr == nil {
+									detPtr = &det
+								}
+							}
+							resp.OwnerConnected, resp.OwnerClientID, resp.ViewerCount, resp.Viewers = s.ownershipForTerminal(tr.MuxID, tr.TerminalID, detPtr)
+						}
+					}
+				} else if expectedIncarnation > 0 && resp.Incarnation != expectedIncarnation {
+					writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d incarnation %d does not match expected_incarnation %d", tr.TerminalID, resp.Incarnation, expectedIncarnation))
+					return
+				}
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, resp)
 }
