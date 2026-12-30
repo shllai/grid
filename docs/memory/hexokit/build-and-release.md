@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Standalone Grid tag-driven versioning (`just release`, first tag v0.1.0), build-time main.version and main.telemetryRelease, GitHub Releases (`grid-{version}-{os}-{arch}.tar.gz` + `checksums.txt` + `grid-desktop-*`), Parallels macOS runner signing, pinned shllai/gmux and shllai/tmux test manifests, What's new Pages on shllai.github.io/grid, and historical HexoKit release provenance."
+description: "Standalone Grid tag-driven versioning (`just release`, first tag v0.1.0), dual-binary builds (`grid` and headless `gridd`), split `build/frontendembed`, candidate/release archives (`grid-{version}-{os}-{arch}.tar.gz` with `grid`, `gridd`, `code-bridge/*` + `checksums.txt`), Parallels macOS runner signing, pinned shllai/gmux and shllai/tmux test manifests, and What's new Pages."
 ---
 # Build & Release
 
@@ -18,18 +18,19 @@ description: "Standalone Grid tag-driven versioning (`just release`, first tag v
 
 ## Build Pipeline
 
-`scripts/build.sh` encapsulates the full production build (frontend-first for embed):
+`scripts/build.sh` encapsulates the full production build (frontend-first for embed, supporting `--archive` → `dist/` and `--archive-dir <dir>`):
 
 1. Copy `configs/tmux/default.conf` → `app/backend/build/tmux.conf`.
 2. `cd app/frontend && pnpm build` — produces `app/frontend/dist/` (`index.html` SPA and `viewer.html` `/present` viewer shell).
-3. Copy `app/frontend/dist/` → `app/backend/build/frontend/` (Go embed cannot reference `../` paths).
+3. Copy `app/frontend/dist/` → `app/backend/build/frontendembed/frontend/` (Go embed lives in `app/backend/build/frontendembed/embed.go`, separate from `app/backend/build/embed.go`'s `CodeBridge` and `TmuxConfig`).
 4. Resolve the version from the nearest reachable Git tag (`git describe --tags --abbrev=0`, fallback `0.0.0-dev`).
 5. Build and package the code-bridge extension (`pnpm install --frozen-lockfile && pnpm run build && pnpm run package -- <version>` in `app/code-bridge/`) and copy `grid-code-bridge-<version>.vsix` → `app/backend/build/codebridge/grid-code-bridge.vsix` plus a `VERSION` sidecar. [Code bridge distribution](/hexokit/code-bridge.md#distribution)
-6. `CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o ../../dist/grid ./cmd/grid`.
+6. Build both Go binaries with `CGO_ENABLED=0` and `-ldflags "-X main.version=${VERSION}"`:
+   - `dist/grid` (`./cmd/grid`, transition CLI + server embedding `frontendembed.Frontend`, `CodeBridge`, and `TmuxConfig`)
+   - `dist/gridd` (`./cmd/gridd`, headless foreground server with zero `frontendembed` dependency)
+7. When `--archive` or `--archive-dir <dir>` is passed, invoke `scripts/package-archive.sh` to stage and verify `grid-{version}-{os}-{arch}.tar.gz` (containing `grid`, `gridd`, `code-bridge/grid-code-bridge.vsix`, and `code-bridge/VERSION`) plus `checksums.txt` (`sha256sum` / `shasum -a 256`).
 
-Output: `dist/grid` — single static binary with embedded frontend assets, `grid-code-bridge.vsix`, tmux config, and baked-in version.
-
-`justfile` recipes: `build` delegates to `scripts/build.sh`, `release` delegates to `scripts/release.sh`; `setup` installs `app/frontend` and `app/code-bridge` pnpm deps plus both pinned `shllai/tmux` and pinned `shllai/gmux`.
+`justfile` recipes: `build` delegates to `scripts/build.sh`, `build-candidate-archive` delegates to `scripts/build-candidate-archive.sh` (producing and SHA-256-verifying `dist/candidate/grid-{version}-{os}-{arch}.tar.gz`, `checksums.txt`, and `MANIFEST.json` for installer integration), `release` delegates to `scripts/release.sh`; `setup` installs `app/frontend` and `app/code-bridge` pnpm deps plus both pinned `shllai/tmux` and pinned `shllai/gmux`. (`261230-glez-headless-gridd-server-negotiation`)
 
 **Desktop-shell build** — a separate, self-contained pipeline for the Electron viewer shell (`app/desktop`, `Grid.app`, see [desktop-shell](/hexokit/desktop-shell.md)), independent of `scripts/build.sh`: `just dev-desktop` → `scripts/dev-desktop.sh` and `just build-desktop [mac|win|linux]` → `scripts/build-desktop.sh` (`electron-builder --mac|--win|--linux --publish never --config.extraMetadata.version=$VERSION` using `app/desktop/electron-builder.yml`: `appId: ai.shll.grid`, `productName: Grid`, `artifactName: "grid-desktop-${version}-${arch}.${ext}"`), producing ad-hoc-signed per-arch DMGs (`mac`), an NSIS installer (`win`), or AppImages (`linux`, x64 + arm64) in `app/desktop/release/`.
 
@@ -52,9 +53,9 @@ The single release script `scripts/release.sh` (`just release [patch|minor|major
 
 **GitHub Actions** (`.github/workflows/release.yml`): two triggers — `v*` tag push and `workflow_dispatch` with a `bump` choice input (`patch`/`minor`/`major`, guarded to `main` by `prepare`'s `if:`). Top-level workflow `permissions` are `contents: read`, while mutating jobs (`prepare`, `publish`, `desktop-macos`, `desktop-linux`, `desktop-windows`) scope `contents: write` individually so `build-binary` stays strictly read-only. Every job carries an explicit `timeout-minutes` (`10`–`20`m). Six job definitions in four layers: `prepare` (ubuntu), a 4-way `build-binary` matrix (ubuntu), `publish` (ubuntu), plus three native desktop-packaging jobs (`desktop-macos`, `desktop-linux`, `desktop-windows`). The retired canary recipe (`just release-grid`), script (`scripts/release-grid.sh`), and workflow (`.github/workflows/release-grid.yml`) are absent.
 
-**`prepare` job**: full-history checkout (`fetch-depth: 0`) → create tag on `workflow_dispatch` via `./scripts/release.sh` → extract `tag` and `version` (`${tag#v}`, leading `v` omitted) → compute `base_tag` for minor-release notes (when `patch == 0` and `minor > 0`) → setup Node 26 + pnpm → install & build `app/frontend` → build & package `app/code-bridge` (`grid-code-bridge-<version>.vsix`) → stage embedded assets (`frontend/`, `codebridge/grid-code-bridge.vsix`, `codebridge/VERSION`, `tmux.conf`) and upload `embed-assets` → check `gh release view` and create a **draft** GitHub Release via `softprops/action-gh-release` (`v3.1.1`, `draft: true`, `generate_release_notes: true`, `previous_tag`).
+**`prepare` job**: full-history checkout (`fetch-depth: 0`) → create tag on `workflow_dispatch` via `./scripts/release.sh` → extract `tag` and `version` (`${tag#v}`, leading `v` omitted) → compute `base_tag` for minor-release notes (when `patch == 0` and `minor > 0`) → setup Node 26 + pnpm → install & build `app/frontend` → build & package `app/code-bridge` (`grid-code-bridge-<version>.vsix`) → stage embedded assets (`frontendembed/frontend/`, `codebridge/grid-code-bridge.vsix`, `codebridge/VERSION`, `tmux.conf`) and upload `embed-assets` → check `gh release view` and create a **draft** GitHub Release via `softprops/action-gh-release` (`v3.1.1`, `draft: true`, `generate_release_notes: true`, `previous_tag`).
 
-**`build-binary` matrix job** (`needs: prepare`, `strategy.fail-fast: false`, `permissions: contents: read` inherited): runs four parallel `ubuntu-latest` legs for `darwin/arm64`, `darwin/amd64`, `linux/arm64`, and `linux/amd64`. Each leg checks out `needs.prepare.outputs.tag`, runs `actions/setup-go` with `cache: false`, downloads `embed-assets` into `app/backend/build`, compiles `./cmd/grid` with `CGO_ENABLED=0` and `-ldflags "-s -w -X main.version=<version> -X main.telemetryRelease=true"`, archives the single `grid` binary at the archive root as `grid-<version>-<os>-<arch>.tar.gz` (omitting leading `v`) via `pigz` (or `tar -czf`), and uploads the tarball artifact.
+**`build-binary` matrix job** (`needs: prepare`, `strategy.fail-fast: false`, `permissions: contents: read` inherited): runs four parallel `ubuntu-latest` legs for `darwin/arm64`, `darwin/amd64`, `linux/arm64`, and `linux/amd64`. Each leg checks out `needs.prepare.outputs.tag`, runs `actions/setup-go` with `cache: false`, downloads `embed-assets` into `app/backend/build`, compiles both `./cmd/grid` and `./cmd/gridd` with `CGO_ENABLED=0` and `-ldflags "-s -w -X main.version=<version> -X main.telemetryRelease=true"`, packages `grid`, `gridd`, `code-bridge/grid-code-bridge.vsix`, and `code-bridge/VERSION` via `./scripts/package-archive.sh --no-checksums` into `dist/grid-<version>-<os>-<arch>.tar.gz`, and uploads the tarball artifact. (`261230-glez-headless-gridd-server-negotiation`)
 
 **`publish` job** (`needs: [prepare, build-binary]`): downloads all four `binary-*` tarballs into `dist/`, writes `dist/checksums.txt` (`(cd dist && sha256sum grid-*.tar.gz > checksums.txt)`), uploads `dist/grid-*.tar.gz` and `dist/checksums.txt` via `gh release upload --repo "${{ github.repository }}" --clobber`, and publishes the release (`--draft=false`).
 
@@ -122,10 +123,22 @@ Historical HexoKit (`shllai/hexokit`) releases previously transitioned users off
 *Introduced by*: 260730-ler1-desktop-windows-linux-packaging
 
 ### `embed.FS` with copy step over restructuring repo
-**Decision**: Copy `app/frontend/dist/` into `app/backend/build/frontend/` at build time.
+**Decision**: Copy `app/frontend/dist/` into `app/backend/build/frontendembed/frontend/` at build time.
 **Why**: Go's `//go:embed` cannot reference files outside the package directory. Simple build-time operation.
 **Rejected**: Colocating frontend output with Go source (breaks dev workflow).
 *Introduced by*: 260317-ukyz-homebrew-deployment
+
+### Split `build/frontendembed` from `build` so `gridd` embeds zero SPA bytes
+**Decision**: Isolate `//go:embed all:frontend` inside `app/backend/build/frontendembed` (`Frontend`), keeping `CodeBridge` and `TmuxConfig` in `app/backend/build`, and pass `SPAFS fs.FS` optionally via `api.RouterOptions` rather than importing `frontendembed` in `api/` or `cmd/gridd`.
+**Why**: Go embeds every package imported into a binary; isolating `frontendembed` keeps the headless `gridd` binary ~37 MB smaller without the SPA and 19.6 MB viewer assets and makes zero SPA embedding verifiable via `go list -deps ./cmd/gridd`.
+**Rejected**: Build tags (`//go:build headless`), which complicate `go test ./...`, IDE analysis, and CI builds.
+*Introduced by*: 261230-glez-headless-gridd-server-negotiation
+
+### Shared archive staging script (`scripts/package-archive.sh`) for local and CI builds
+**Decision**: Centralize `grid-{version}-{os}-{arch}.tar.gz` assembly (`grid`, `gridd`, `code-bridge/grid-code-bridge.vsix`, `code-bridge/VERSION`), entry verification (`tar -tzf`), and `checksums.txt` generation in `scripts/package-archive.sh`, invoked by `scripts/build.sh` (`--archive` / `just build-candidate-archive`) and `.github/workflows/release.yml` (`build-binary`).
+**Why**: Prevents archive layout or permission drift between local candidate fixtures and GitHub release tarballs for `shll` installers.
+**Rejected**: Maintaining separate `tar` and staging commands inline in `build.sh` and `release.yml`.
+*Introduced by*: 261230-glez-headless-gridd-server-negotiation
 
 ### Static `exportToSvg` over the interactive excalidraw viewer
 **Decision**: `.excalidraw` documents render to a static SVG via the pinned `@excalidraw/utils@0.1.4` `exportToSvg` export in a lazy chunk; the compile-time contract is a locally declared typed adapter (`ExcalidrawUtils`/`ExcalidrawSceneInput`) because the package's own d.ts references unresolvable sibling type packages.
