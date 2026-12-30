@@ -7,15 +7,15 @@ issues: []
 progress:
     intake: done
     apply: done
-    review: active
-    hydrate: pending
-    ship: pending
+    review: done
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
     task_count: 4
     acceptance_count: 12
-    acceptance_completed: 0
+    acceptance_completed: 12
 confidence:
     certain: 5
     confident: 0
@@ -31,24 +31,27 @@ confidence:
 stage_metrics:
     intake: {started_at: "2026-12-30T11:51:27Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T11:52:30Z", first_started_at: "2026-12-30T11:51:27Z", active_s: 48}
     apply: {started_at: "2026-12-30T12:11:51Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T12:12:15Z", first_started_at: "2026-12-30T11:52:30Z", active_s: 655}
-    review: {started_at: "2026-12-30T12:12:15Z", driver: fab-fff, iterations: 2, first_started_at: "2026-12-30T12:03:01Z", active_s: 530}
+    review: {started_at: "2026-12-30T12:12:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T12:37:32Z", first_started_at: "2026-12-30T12:03:01Z", active_s: 2047}
+    hydrate: {started_at: "2026-12-30T12:37:32Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T12:38:14Z", first_started_at: "2026-12-30T12:37:32Z", active_s: 42}
+    ship: {started_at: "2026-12-30T12:38:14Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T12:38:14Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 661
-    deleted: 27
-    net: 634
+    added: 736
+    deleted: 35
+    net: 701
     excluding:
-        added: 326
-        deleted: 27
-        net: 299
+        added: 359
+        deleted: 35
+        net: 324
     tests:
         added: 0
         deleted: 0
         net: 0
-    computed_at: "2026-12-30T12:12:15Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-30T12:38:14Z"
+    computed_at_stage: hydrate
+summary: Reduce CI to 5 LPT-balanced web E2E shards (scripts/e2e-shard.mjs), 2 desktop shards, and 2 backend -race shards (cmd vs packages), cutting max job to 2m52s and aggregate runner time from 30.47m to 23.57m
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T12:12:15Z
+last_updated: 2026-12-30T12:38:14Z

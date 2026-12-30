@@ -101,6 +101,14 @@ Measured on GitHub-hosted `ubuntu-latest` (4 vCPU) runners on PR #8 (Node 26, `p
 | **Total Aggregate Runner Time** | **`1,828s` (`30.47m`, 18 jobs)** | **`1,447s` (`24.12m`, 13 jobs)** | **`-381s` (`-6.35m`, `-20.8%`)** |
 | **CI Elapsed Wall-Clock** | **`4m02s` (`242s`)** | **`~3m07s` (`187s` cold / `~2m50s` warm)** | **`-55s` to `-72s` (`-23%` to `-30%`)** |
 
+### Warm-Cache Final Measurement (`run 52750447987` on `b61b83fc`)
+
+Once per-shard Go `-race` caches warmed, every single one of the 13 CI jobs finished in **≤ 2m52s** with **`23.57` aggregate runner-min** (saving **`6.90` runner-min = `-22.6%`** and **`-70s` (`-29%`)** wall-clock vs baseline `30.47m` / `4m02s`):
+- `Backend -race (cmd)`: **`1m58s`** · `Backend -race (packages)`: **`1m45s`** (combined **`3.72m`**, faster in both wall-clock AND runner-min than the old single-job `3.98m`!)
+- `E2E (1–5/5)`: `2m48s`, `2m20s`, `2m26s`, `1m56s`, `1m48s` (combined **`11.30m`** vs `17.55m` baseline)
+- `Desktop (1–2/2)`: `1m35s`, `1m33s` (combined **`3.13m`** vs `3.92m` baseline)
+- `Frontend`: `2m16s` · `Backend (lint + release + CLI demos)`: `2m52s` · `Code bridge`: `14s` · `ci-gate`: `3s`
+
 ### Key Takeaways & Tradeoffs
 
 - **Web E2E**: Reducing `10 → 5` LPT-balanced shards + dropping `--with-deps` on `ubuntu-latest` (verified green across 3 consecutive PR runs) cut Web E2E runner time by **39%–45%** (`17.55m → 9.72m–10.67m`), eliminated the 0-test empty shard, and dropped max shard wall-clock from `3m14s` to **`2m47s` (`≤ 3m`)**.

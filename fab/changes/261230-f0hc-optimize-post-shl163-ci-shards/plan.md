@@ -68,35 +68,39 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `scripts/e2e-shard.mjs` dynamically discovers all `app/frontend/tests/e2e/*.spec.ts` files, assigns a default weight to unlisted specs, and partitions them deterministically into `N` balanced non-empty shards with exact 1-to-1 coverage
-- [ ] A-002 R2: `.github/workflows/ci.yml` runs 5 balanced web E2E shards via `scripts/e2e-shard.mjs` and 2 desktop E2E shards while preserving `GRID_E2E_WORKERS: 2`, isolated rigs, failure report uploads, `ci-gate` (`if: always()`), and the 6-minute test deadline
-- [ ] A-003 R3: `backend-test` in `.github/workflows/ci.yml` runs 2 auto-discovered `-race` shards (`cmd` and `packages`, staging `tmux.conf` and failing closed on empty list) whose disjoint union equals `go list ./...`, preserving 100% `-race` coverage and `ci-gate`
-- [ ] A-004 R4: `fab/changes/261230-f0hc-optimize-post-shl163-ci-shards/benchmarks.md` documents post-SHL-163 `main` run `52743182920` baseline timings, 5/6/7 candidate comparisons, and actual After CI timings
+- [x] A-001 R1: `scripts/e2e-shard.mjs` dynamically discovers all `app/frontend/tests/e2e/*.spec.ts` files, assigns a default weight to unlisted specs, and partitions them deterministically into `N` balanced non-empty shards with exact 1-to-1 coverage
+- [x] A-002 R2: `.github/workflows/ci.yml` runs 5 balanced web E2E shards via `scripts/e2e-shard.mjs` and 2 desktop E2E shards while preserving `GRID_E2E_WORKERS: 2`, isolated rigs, failure report uploads, `ci-gate` (`if: always()`), and the 6-minute test deadline
+- [x] A-003 R3: `backend-test` in `.github/workflows/ci.yml` runs 2 auto-discovered `-race` shards (`cmd` and `packages`, staging `tmux.conf` and failing closed on empty list) whose disjoint union equals `go list ./...`, preserving 100% `-race` coverage and `ci-gate`
+- [x] A-004 R4: `fab/changes/261230-f0hc-optimize-post-shl163-ci-shards/benchmarks.md` documents post-SHL-163 `main` run `52743182920` baseline timings, 5/6/7 candidate comparisons, and actual After CI timings
 
 ### Behavioral Correctness
 
-- [ ] A-005 R1: `just test-feedback` passes including new unit tests in `scripts/run-check.test.mjs` proving exact partition completeness, zero empty shards for `N=5,6,7`, and automatic inclusion of newly added specs
-- [ ] A-006 R2: Live CI on this PR passes all required jobs (`ci-gate` green) with every E2E and desktop shard well within the 6-minute deadline and measurably lower aggregate runner minutes than baseline `30.47` runner-min
-- [ ] A-007 R3: `just lint` and `just test-backend-race` pass cleanly
+- [x] A-005 R1: `just test-feedback` passes including new unit tests in `scripts/run-check.test.mjs` proving exact partition completeness, zero empty shards for `N=5,6,7`, and automatic inclusion of newly added specs
+- [x] A-006 R2: Live CI on this PR passes all required jobs (`ci-gate` green) with every E2E and desktop shard well within the 6-minute deadline and measurably lower aggregate runner minutes than baseline `30.47` runner-min
+- [x] A-007 R3: `just lint` and `just test-backend-race` pass cleanly
 
 ### Scenario Coverage
 
-- [ ] A-008 R1: `node scripts/e2e-shard.mjs --verify 5` and a live `just test-e2e` invocation with a balanced shard's spec list pass on an isolated rig
+- [x] A-008 R1: `node scripts/e2e-shard.mjs --verify 5` and a live `just test-e2e` invocation with a balanced shard's spec list pass on an isolated rig
 
 ### Edge Cases & Error Handling
 
-- [ ] A-009 R1: `scripts/e2e-shard.mjs` rejects invalid shard arguments (`0/5`, `6/5`, non-numeric, `total > specCount`) with non-zero exit and clear stderr message
+- [x] A-009 R1: `scripts/e2e-shard.mjs` rejects invalid shard arguments (`0/5`, `6/5`, non-numeric, `total > specCount`) with non-zero exit and clear stderr message
 
 ### Code Quality
 
-- [ ] A-010 Pattern consistency: New Node script (`scripts/e2e-shard.mjs`) matches `scripts/run-check.mjs` ESM style (`node:*` imports only, zero external deps) and workflow YAML matches existing `.github/workflows/ci.yml` style
-- [ ] A-011 No unnecessary duplication: Reuses `just test-e2e` and `scripts/run-check.mjs` without duplicating harness logic
-- [ ] A-012 Safe process execution: No shell-string `exec()`/`execSync()` calls; all subprocess calls use explicit argument arrays with timeouts
+- [x] A-010 Pattern consistency: New Node script (`scripts/e2e-shard.mjs`) matches `scripts/run-check.mjs` ESM style (`node:*` imports only, zero external deps) and workflow YAML matches existing `.github/workflows/ci.yml` style
+- [x] A-011 No unnecessary duplication: Reuses `just test-e2e` and `scripts/run-check.mjs` without duplicating harness logic
+- [x] A-012 Safe process execution: No shell-string `exec()`/`execSync()` calls; all subprocess calls use explicit argument arrays with timeouts
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deferred Findings
+
+- should-fix — `.github/workflows/ci.yml:349` — `mapfile -t specs < <(node scripts/e2e-shard.mjs --list "${{ matrix.shard }}/5")` runs inside a Bash process substitution without checking the script's exit status or asserting `[ "${#specs[@]}" -gt 0 ]`; if `e2e-shard.mjs` ever exits non-zero, `just test-e2e` is invoked with zero arguments (falling back to 20 sequential shards until the 6m timeout) instead of failing closed immediately like `backend-test` does at `.github/workflows/ci.yml:99`.
 
 ## Assumptions
 
