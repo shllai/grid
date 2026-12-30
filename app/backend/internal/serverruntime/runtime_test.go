@@ -3,6 +3,8 @@ package serverruntime
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -110,5 +112,77 @@ func TestRuntimeUsesSingletonGridService(t *testing.T) {
 	disabledRT := New(Options{ResolveSelf: func() (string, error) { return "", errors.New("missing") }})
 	if hl2, ok2 := disabledRT.BuildHostOperatorLoop(nil); ok2 || hl2 != nil {
 		t.Fatalf("expected disabled HostLoop, got (%v, %v)", hl2, ok2)
+	}
+}
+
+func TestGridSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
+	}
+	tmp := t.TempDir()
+	store := gridstore.NewStore(filepath.Join(tmp, "grid"))
+	t.Cleanup(func() { _ = store.Close() })
+	muxDir, err := os.MkdirTemp("", "gmux-sr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
+	agentDir := filepath.Join(tmp, "agent-state")
+	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: agentDir})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	_, ws, _, err := svc.CreateWorkspace(ctx, gridstore.CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "snap-ws",
+		Name:        "Snap WS",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+
+	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, gridstore.CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "Worker",
+		Surface: &gridstore.SurfaceSpec{
+			Kind: gridstore.SurfaceTerminal,
+			Terminal: &gridstore.TerminalSpawnSpec{
+				Cwd:  t.TempDir(),
+				Argv: []string{"/bin/sh", "-c", "sleep 30"},
+				Cols: 80,
+				Rows: 24,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
+	termID := ws.Resources[ws.Surfaces[sfcID].ResourceID].Terminal.TerminalID
+	epoch := time.Now().Add(-2 * time.Minute).Unix()
+	if err := gridstore.WriteAgentState(agentDir, gridstore.AgentStateSidecar{
+		MuxID:      ws.MuxID,
+		TerminalID: termID,
+		State:      "idle",
+		StateAt:    epoch,
+		PID:        os.Getpid(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := GridSnapshotPanes(ctx, svc, "snap-ws")
+	if err != nil {
+		t.Fatalf("GridSnapshotPanes: %v", err)
+	}
+	p, ok := got[sfcID]
+	if !ok {
+		t.Fatalf("missing surface %s in %+v", sfcID, got)
+	}
+	if p.WindowID != tab.ID || p.AgentState != "idle" || p.AgentStateEpoch != epoch {
+		t.Fatalf("PaneInfo = %+v, want WindowID=%s AgentState=idle AgentStateEpoch=%d", p, tab.ID, epoch)
 	}
 }

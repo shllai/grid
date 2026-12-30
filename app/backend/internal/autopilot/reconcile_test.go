@@ -83,10 +83,12 @@ func (rh *reconcileGridHarness) panes(ctx context.Context) map[string]operator.P
 			continue
 		}
 		out[sfcID] = operator.PaneInfo{
-			PaneID:     sfcID,
-			Cwd:        wp.Cwd,
-			Command:    wp.Command,
-			AgentState: wp.AgentState,
+			PaneID:          sfcID,
+			WindowID:        wp.TabID,
+			Cwd:             wp.Cwd,
+			Command:         wp.Command,
+			AgentState:      wp.AgentState,
+			AgentStateEpoch: wp.StateAt,
 		}
 	}
 	return out

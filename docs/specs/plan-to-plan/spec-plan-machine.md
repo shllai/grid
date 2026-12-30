@@ -157,7 +157,9 @@ Readiness and human-attention are **derived fresh on every pass**, never manuall
    - `build` PR merged on GitHub → ensure `## Result` exists (fallback: PR title + URL + missing-summary note) → mark `Done`.
    - `build` PR open → ensure `In Review`; if `authority == deliver` and `auto_merge == true` and required checks are green → merge PR.
    - `build` PR closed without merge → move to `Needs Input` with 1-line diagnosis.
-   - `research` / `prototype` tab exited/idled with a valid `## Result` comment → mark `Done`.
+   - `research` / `prototype` with a verified `## Result` comment and finished worker (`idle`/`stopped`/`exited`/gone with no active sibling pane) → mark `Done` immediately (see § 4.3.1).
+   - `research` / `prototype` worker genuinely finished without `## Result` (pane exited, explicitly `stopped`/`exited`, or continuously `idle` ≥ `IdleFloor` with no active sibling) → escalate once to `Needs Input` (`MissingResultCommentPrefix`). A live active pane or brief `idle` sample never escalates, even when `done_at` was recorded earlier.
+   - **Stale missing-result alert recovery:** A `Needs Input` `research` / `prototype` issue whose latest Plan Machine status comment is a missing-result escalation (with no canceled blocker and no upstream drift) automatically transitions to `Done` once a delayed `## Result` comment is present and the worker finishes — unblocking eligible dependents once without re-running the worker and without clearing unrelated human blockers.
    - AI worker failed after Autopilot's 1 allowed respawn with no live worker pane → move to `Needs Input` with diagnosis and recommended recovery action.
    - **Crash-recovery claim repair:** Any `Ready` AI issue that already has a live/unfinished `plan-<key>` entry in `<ws>.autopilot.yaml` → repair Linear to `In Progress` without re-enqueueing.
    - **Orphan `In Progress` safeguard:** Any AI issue `In Progress` in Linear with **no** `plan-<key>` entry in `<ws>.autopilot.yaml`, **no** live `@rk_win_plan_issue` tab, and **no** open PR → escalate to `Needs Input` with an explicit diagnosis so it never hangs silently.
@@ -181,6 +183,16 @@ Readiness and human-attention are **derived fresh on every pass**, never manuall
    - **Quiescence check:**
      - If `AI_RUNNING == 0` and `AI_READY == 0` and `HITL_ACTIONABLE > 0` → workspace rests in **HITL Quiescent** state (zero wasted tokens, zero polling spam).
      - If all non-canceled issues are `Done` → emit `plan-complete` and notify human for goal-level verification.
+
+#### 4.3.1 Activity, Attempt Completion, and Stale Missing-Result Alerts
+
+Interactive agent CLIs (`claude`, `codex`, `pi`, …) regularly emit brief `idle` samples right after boot (`SessionStart`) or between turns, tool calls, and sub-agent runs, and they stay alive at their prompt after finishing a turn. The scheduler therefore separates three distinct signals for `deliverable: "result"` (`research` / `prototype`) workers:
+
+| Concept | Signal | Scheduler Rule |
+|---|---|---|
+| **Live Activity** | Live pane in `active`, `working`, `waiting`, or unknown (`""`) state; an active sibling pane in the same window/tab (`WindowID`); or transient `idle` (missing `AgentStateEpoch` or idle duration `< IdleFloor`, `3m`) | Worker is still in flight. Autopilot MUST NOT stamp `done_at`. `Tick` treats live activity as authoritative over any stale recorded `done_at` — preventing false or repeat missing-result escalations and blocking premature draft-PR auto-ready on live plain panes. Unreadable pane snapshots fail safe (never complete, never escalate). |
+| **Attempt Completion** | (a) Pane exited/gone (`!alive`), (b) explicit `stopped` / `exited` state, or (c) sustained `idle` (`AgentStateEpoch > 0`, elapsed `>= IdleFloor` = `3m`, and no active sibling pane in the same window/tab) | Autopilot stamps durable, monotone `done_at`. When `## Result` is absent, `Tick` escalates **once** to `Needs Input` with `MissingResultCommentPrefix`. When a verified `## Result` comment is already present on Linear, `Tick` fast-paths to `Done` as soon as the live pane is `idle`/`stopped`/`exited`/gone with no active sibling (zero `3m` wait). |
+| **Stale Missing-Result Alert** | A `Needs Input` AI `research` / `prototype` issue whose latest Plan Machine status comment begins with `MissingResultCommentPrefix` (reusing the same status-comment ordering as drift detection), with no `Canceled`/`Duplicate` blocker, no upstream `## Result` drift, and a `## Result` comment not predating the escalation | Once the worker finishes (not actively running, no active sibling), `Tick` automatically reconciles the issue from `Needs Input` → `Done` and dispatches eligible dependents **exactly once** without retrying or repeating the worker/release. Unrelated `Needs Input` items — human `decision`/`gate` blockers, drift pauses, canceled-edge blockers, other escalations, and manual `Needs Input` holds — are never cleared. |
 
 ### 4.4 The Continuous Loop (What Wakes `xk plan tick`)
 
@@ -310,7 +322,7 @@ Every key passed from Plan Machine to Autopilot (`autopilot.Entry`) controls **o
 | **Target** | `repo` | `"/abs/path"` | Local git root resolved via `internal/hop` |
 | **Work** | `task` *(or `change`)* | string | Context packet prompt (or existing `fab` change) |
 | **Agent workflow** | `runner` | `"fab"` \| `"plain"` | How the agent works inside the tab (`/fab-new` vs raw prompt) — replaces overloaded `plain` |
-| **Deliverable** | `deliverable` | `"pr"` \| `"result"` | `"pr"` = GitHub PR required & tracked; `"result"` = **no** draft-PR prompt suffix and **no** `gh pr view` completion check (finishes when pane exits/idles; Plan Machine verifies `## Result`) |
+| **Deliverable** | `deliverable` | `"pr"` \| `"result"` | `"pr"` = GitHub PR required & tracked; `"result"` = **no** draft-PR prompt suffix and **no** `gh pr view` completion check (completes on pane exit, explicit `stopped`/`exited`, or sustained `idle` ≥ `IdleFloor` with no active sibling; Plan Machine verifies `## Result` per § 4.3.1) |
 | **Scheduling barrier** | `depends_on` | `[]string` | Pure start-order wait inside Autopilot (`[]` when Plan Machine schedules; standalone Operator queues keep using it unchanged) |
 | **Target base** | `base` | `"main"` *(default)* | Target integration branch the worktree starts from and PRs target |
 | **Unmerged code input** | `needs_code_from` | `[]string` *(branch refs)* | Open predecessor branch refs whose unmerged commits this worktree needs (empty when waiting for merge). At spawn, Autopilot checks `git merge-base --is-ancestor origin/<ref> origin/<base>` and skips any ref already merged. |

@@ -55,6 +55,10 @@ const (
 // ClearQueue can distinguish drift pauses from generic stuck-agent escalations.
 const DriftCommentPrefix = "Upstream ## Result drift detected by Plan Machine:"
 
+// MissingResultCommentPrefix begins Plan Machine's escalation comment when a
+// research/prototype worker finishes without posting a ## Result comment.
+const MissingResultCommentPrefix = "Escalated by Plan Machine: worker finished without posting a ## Result comment."
+
 // Action records a single transition or dispatch chosen by Tick.
 type Action struct {
 	Kind     ActionKind `json:"kind"`

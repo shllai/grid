@@ -261,3 +261,31 @@ func TestCheck_AutoMergePRDefersDoneAtOnShipDoneWhilePreservingOtherModes(t *tes
 		})
 	}
 }
+
+func TestSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
+	e := newCheckEnv(t)
+	e.panes["%11"] = paneRow{
+		PaneID:     "%11",
+		WindowID:   "@11",
+		Cwd:        "/src/app",
+		Command:    "claude",
+		AgentState: tmux.AgentStateIdle,
+		AgentEpoch: 1798608516,
+		Change:     "c1",
+		Stage:      "apply",
+	}
+	got, err := SnapshotPanes(context.Background(), checkTestServer)
+	if err != nil {
+		t.Fatalf("SnapshotPanes: %v", err)
+	}
+	p, ok := got["%11"]
+	if !ok {
+		t.Fatalf("missing %%11 in %+v", got)
+	}
+	if p.WindowID != "@11" || p.AgentState != "idle" || p.AgentStateEpoch != 1798608516 {
+		t.Fatalf("PaneInfo = %+v, want WindowID=@11 AgentState=idle AgentStateEpoch=1798608516", p)
+	}
+	if IdleFloor != 3*time.Minute {
+		t.Fatalf("IdleFloor = %v, want 3m", IdleFloor)
+	}
+}

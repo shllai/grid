@@ -17,6 +17,7 @@ func (e *engine) observe(ctx context.Context) (*operator.State, *facts, error) {
 		return nil, nil, err
 	}
 	f := newFacts()
+	f.now = e.env.now()
 	panes, perr := e.env.Panes.Snapshot(ctx)
 	switch {
 	case perr == nil:
