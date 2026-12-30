@@ -95,6 +95,8 @@ func newMuxCmd() *cobra.Command {
 		"tmux server name (pane-scoped verbs: send/await/capture/kill/process, and panes/sessions/inventory; inventory defaults to all live servers, other queries default: the caller's own server from $TMUX, else the default server)")
 	cmd.PersistentFlags().StringVar(&muxFlag, "mux", "",
 		"Gmux workspace/mux ID for Grid terminals (send/await/capture/kill/panes)")
+	cmd.PersistentFlags().Uint64("expected-incarnation", 0,
+		"Expected terminal incarnation for Grid terminal operations (fail closed on stale target)")
 	cmd.AddGroup(
 		&cobra.Group{ID: muxGroupMessaging, Title: "Messaging:"},
 		&cobra.Group{ID: muxGroupMechanics, Title: "Pane mechanics:"},

@@ -1,0 +1,7 @@
+version: 1
+hosts:
+  - name: vm-alpha
+    url: https://vm-alpha.tail1234.ts.net
+    canonical_url: https://vm-alpha.tail1234.ts.net
+  - name: lab-box
+    url: http://10.0.0.12:6133

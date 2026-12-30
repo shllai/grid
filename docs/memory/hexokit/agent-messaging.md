@@ -1165,15 +1165,23 @@ new env var and a settings key would be a knob nobody should turn.
 **Rejected**: a `ReadyOpts` field or config key — surface area with no caller.
 *Introduced by*: 260906-dm30-await-ready-narrow-pane-verdict
 
-## Grid (`hexomuxd`) Backend Dispatch and `xk grid import-tmux`
+## Grid (`gmuxd`) Host API Dispatch and `grid grid` Workspace Commands
 
-`xk mux` also dispatches directly to `internal/hexomux` (`cmd/xk/mux_grid.go`) when targeting a Grid terminal via `--mux <mux_id>`, a Grid ULID target (`tab_<ulid>`, `sfc_<ulid>`, `res_<ulid>`, or `<ws_slug>/tab_<ulid>`), or `HEXOMUX_SOCKET`/`HEXOMUX_TERMINAL_ID` when `$TMUX` is absent (`-L` unset). Existing tmux paths remain unchanged when none of these triggers match. (261227-ccfm)
+`grid mux` (`cmd/grid/mux_grid.go`) routes Grid terminal operations through `internal/gridclient` → `/api/grid/terminals/*` (honoring `--host` > `default_host` > local server origin, never opening `state.db` or dialing `gmuxd` Unix sockets directly from the CLI) when targeting a Grid terminal via `--mux <mux_id>`, a Grid ULID target (`tab_<ulid>`, `sfc_<ulid>`, `res_<ulid>`, or `<ws_slug>/tab_<ulid>`), `GMUX_SOCKET`/`GMUX_TERMINAL_ID` when `$TMUX` is absent (`-L` unset), or standalone `grid mux panes` (no `-L`, no `--host`, `$TMUX` unset) when `default_host` is configured. Existing tmux paths remain unchanged when none of these triggers match. (`261227-ccfm`, `261230-419k-cli-host-api-routing`)
 
-- **`send`**: Checks the `$XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json` sidecar gate unless `--force` (refusing `active` and `waiting` without `--answer`), then sends `InputText` + `InputKey(KeyEnter)` (`--no-enter` stages without Enter), `InputPaste` (`--raw`), or `InputKey` (`--key`, supporting `C-`/`M-`/`S-` modifiers). Optional `--await` polls sidecar state transitions and nests `awaitReceipt` under `--json`.
-- **`capture`**: Subscribes (`PriorityLow | SubscribeRequestInitialSnapshot`) to render live `GridSnapshotMsg.RowsData` (and `GetScrollback` when `--lines` exceeds screen rows) to plain text enriched with `DescribeTerminal` (`Cwd`), sidecar `agent_state` + `tmux.FormatAgentDuration`, and optional `--classify` (`promptscan.Scan`).
-- **`kill`**: Enforces the same `active`/`waiting` sidecar gate unless `--force` and invokes `CloseTerminal` on `hexomuxd`.
-- **`await`**: Polls `ListTerminals` (reporting `gone` when missing/exited) alongside the agent-state sidecar (`--until`, `--after-active`) and optional `--file`.
-- **`panes`**: Enumerates terminals via `ListTerminals` + `DescribeTerminal` + `ReadAllAgentStates` (`muxPanesRow` table or `--json`).
+- **`send`**: Routes through `POST /api/grid/terminals/send` (plus optional `--expected-incarnation`) with server-side stale-target and agent-state gate checks (`active` → `409 agent_busy` unless `--force`; `waiting` → `409 agent_waiting` unless `--answer` or `--force`). **Never retried or replayed** on ambiguous HTTP timeout (`ErrKindAmbiguousTimeout` instructs the caller to inspect with `capture`/`await`). Optional `--await` calls `POST /api/grid/terminals/await` and nests `awaitReceipt` under `--json`.
+- **`capture`**: Routes through `POST /api/grid/terminals/capture`, returning plain scrollback (`--raw`, `--json`, or human header) enriched with `cwd`, reconciled `agent_state` + `agent_state_duration`, viewer ownership, and optional `--classify` (`resp.Questions.ToPromptScan()`).
+- **`kill`**: Routes through `POST /api/grid/terminals/kill` with `--expected-incarnation` and `active`/`waiting` gate enforcement (`--force` overrides).
+- **`await`**: Routes through `POST /api/grid/terminals/await` (`--until`, `--after-active`, `--file`, `--timeout`) and maps `gone`/`stale_target` cleanly.
+- **`panes`**: Routes through `GET /api/grid/terminals` (`muxPanesRow` table or `--json`).
 
-`xk grid import-tmux <server> [--slug <slug>] [--name <name>] [--json]` (`cmd/xk/grid.go`) runs `snapshot.CaptureServer` read-only and translates sessions, windows, panes, web tabs, code roots, `@rk_ses_color` (`tag_styles`), `legacy_window_id`/`legacy_pane_id`, and `@rk_ses_agent_preset` (propagated onto tabs lacking `@rk_win_agent_preset`) into a new Grid workspace via `gridstore.ImportTmuxSnapshot` without modifying tmux or `snapshots/`.
+`grid grid` (`cmd/grid/grid.go`) operates full Grid workspaces over `internal/gridclient` → `/api/grid/*` from any standalone machine (no local server, desktop, `gmux`, or `tmux` required):
+- `grid grid host [--json]` (`GET /api/grid/host`)
+- `grid grid workspace list|get|create|update|delete|order` (`/api/grid/workspaces*`, auto-resolving current CAS revision when `--expected-rev` is omitted)
+- `grid grid tab create|update|close|order` (`/api/grid/workspaces/{wsId}/tabs*`)
+- `grid grid surface add|move|update|close` (`/api/grid/workspaces/{wsId}/surfaces*`)
+- `grid grid layout <ws> <tab> --action <focus_stack|select_surface|reorder_stack|set_split_weights> ...` (`POST /api/grid/workspaces/{wsId}/layout`)
+- `grid grid closed list|reopen` (`GET .../closed`, `POST .../closed/{closedId}/reopen`)
+- `grid grid resolve [<ref>] [--workspace <ws> --tab <tab> [--fragment <frag>]] [--expected-incarnation <N>] [--json]` (`GET /api/grid/resolve`)
+- `grid grid import-tmux <server> [--slug <slug>] [--name <name>] [--json]` (`POST /api/grid/import-tmux` on the selected host without touching source tmux servers) (`261230-419k-cli-host-api-routing`)
 

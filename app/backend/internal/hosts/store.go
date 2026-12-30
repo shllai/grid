@@ -91,8 +91,9 @@ type Host struct {
 
 // File is the hosts.yaml document (schema version 1).
 type File struct {
-	Version int    `yaml:"version"`
-	Hosts   []Host `yaml:"hosts"`
+	Version     int    `yaml:"version"`
+	DefaultHost string `yaml:"default_host,omitempty"`
+	Hosts       []Host `yaml:"hosts"`
 }
 
 func emptyFile() File {
@@ -124,6 +125,13 @@ func Load(path string) (File, error) {
 	if err != nil {
 		return File{}, fmt.Errorf("reading %s: %w", path, err)
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return File{}, fmt.Errorf("parsing %s: %w", path, err)
+	}
+	if err := rejectCredentialNodes(path, &doc); err != nil {
+		return File{}, err
+	}
 	var f File
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return File{}, fmt.Errorf("parsing %s: %w", path, err)
@@ -137,10 +145,40 @@ func Load(path string) (File, error) {
 	return f, nil
 }
 
+func rejectCredentialNodes(path string, node *yaml.Node) error {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			k := node.Content[i]
+			v := node.Content[i+1]
+			if k.Kind == yaml.ScalarNode && IsForbiddenCredentialKey(k.Value) {
+				return fmt.Errorf("%s: forbidden credential key %q — credentials must not be stored in hosts.yaml", path, k.Value)
+			}
+			if err := rejectCredentialNodes(path, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, child := range node.Content {
+		if err := rejectCredentialNodes(path, child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // validateEntries enforces Constitution I on both write and read paths so
 // hand-edited hosts.yaml files cannot inject invalid names, non-canonical
 // origins, credentials, or duplicate names.
 func validateEntries(path string, f File) error {
+	if f.DefaultHost != "" {
+		if msg := ValidateName(f.DefaultHost); msg != "" {
+			return fmt.Errorf("%s: default_host %q is invalid (%s) — fix or clear it", path, f.DefaultHost, msg)
+		}
+	}
 	seen := make(map[string]bool, len(f.Hosts))
 	for _, h := range f.Hosts {
 		if msg := ValidateName(h.Name); msg != "" {
@@ -252,18 +290,57 @@ func (f File) Find(nameOrURL string) *Host {
 }
 
 // Remove drops the named entry, returning the updated file and whether an
-// entry was removed.
+// entry was removed. If the removed entry was default_host, default_host is cleared.
 func (f File) Remove(name string) (File, bool) {
-	out := File{Version: f.Version}
+	out := File{
+		Version:     f.Version,
+		DefaultHost: f.DefaultHost,
+	}
 	removed := false
 	for _, h := range f.Hosts {
 		if h.Name == name {
 			removed = true
+			if out.DefaultHost == name {
+				out.DefaultHost = ""
+			}
 			continue
 		}
 		out.Hosts = append(out.Hosts, h)
 	}
 	return out, removed
+}
+
+// SetDefaultHost atomically sets default_host to name under the sidecar flock.
+// Returns ErrHostNotFound if name is not registered in hosts.yaml.
+func SetDefaultHost(path, name string) (File, error) {
+	if msg := ValidateName(name); msg != "" {
+		return File{}, errors.New(msg)
+	}
+	return Update(path, func(f *File) (bool, error) {
+		if f.FindByName(name) == nil {
+			return false, fmt.Errorf("%w: %s", ErrHostNotFound, name)
+		}
+		if f.DefaultHost == name {
+			return false, nil
+		}
+		f.DefaultHost = name
+		return true, nil
+	})
+}
+
+// ClearDefaultHost atomically clears default_host under the sidecar flock.
+// Idempotent when default_host is already unset.
+func ClearDefaultHost(path string) (File, bool, error) {
+	wasSet := false
+	f, err := Update(path, func(f *File) (bool, error) {
+		if f.DefaultHost == "" {
+			return false, nil
+		}
+		wasSet = true
+		f.DefaultHost = ""
+		return true, nil
+	})
+	return f, wasSet, err
 }
 
 // UpdateURL atomically updates the named host's URL (and CanonicalURL,
@@ -358,6 +435,9 @@ func UpdateName(path, currentName, newName string) (Host, error) {
 			}
 		}
 		f.Hosts[idx].Name = newName
+		if f.DefaultHost == currentName {
+			f.DefaultHost = newName
+		}
 		updated = f.Hosts[idx]
 		return true, nil
 	})

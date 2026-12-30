@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +40,7 @@ func initTestGitRepo(t *testing.T) string {
 	return dir
 }
 
-func setupCmdGridRiffFixture(t *testing.T) (*gridstore.Store, *gridstore.MuxManager, string, string) {
+func setupCmdGridRiffFixture(t *testing.T) (*httptest.Server, *gridstore.Store, string, string) {
 	t.Helper()
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
@@ -48,105 +50,60 @@ func setupCmdGridRiffFixture(t *testing.T) (*gridstore.Store, *gridstore.MuxMana
 	tmux.OriginalTMUX = ""
 	t.Cleanup(func() { tmux.OriginalTMUX = origTMUX })
 
-	store := gridstore.NewStore(t.TempDir())
-	t.Cleanup(func() { _ = store.Close() })
-	muxDir, err := os.MkdirTemp("", "xk-rg-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	ts, srv, svc, muxMgr, _ := startTestGridAPIServer(t)
+	store := svc.Store()
 
-	wsPrimary := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsPrimary) })
-	host, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsPrimary,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		MuxID:         wsPrimary,
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	wsDotted := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsDotted) })
-	host, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsDotted,
-		Slug:          "ws.dotted",
-		Name:          "Dotted",
-		MuxID:         wsDotted,
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, host.Rev, gridstore.OpSpec{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	wsProt := gridstore.NewWorkspaceID()
-	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsProt,
-		Slug:          "operator-sys",
-		Name:          "Operator",
-		MuxID:         wsProt,
-		Protected:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, host.Rev, gridstore.OpSpec{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	origStoreFn := riffGridStoreFn
-	origMuxFn := riffGridMuxFn
-	origOriginFn := riffGridOriginFn
-	origSpawnFn := riffSpawnGridFn
-	t.Cleanup(func() {
-		riffGridStoreFn = origStoreFn
-		riffGridMuxFn = origMuxFn
-		riffGridOriginFn = origOriginFn
-		riffSpawnGridFn = origSpawnFn
+	_, wsPrimaryDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "hexokit",
+		Name:        "HexoKit",
+		Ephemeral:   true,
 	})
-
-	riffGridStoreFn = func() (*gridstore.Store, error) {
-		return gridstore.NewStore(store.Dir()), nil
+	if err != nil {
+		t.Fatal(err)
 	}
-	riffGridMuxFn = func() *gridstore.MuxManager { return muxMgr }
-	riffGridOriginFn = func(context.Context) string { return "https://hk.example.test" }
+	wsPrimary := wsPrimaryDoc.ID
+	t.Cleanup(func() { muxMgr.StopForTest(wsPrimary) })
 
-	return store, muxMgr, wsPrimary, wsDotted
-}
+	_, wsDottedDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
+		ExpectedRev: 1,
+		Slug:        "ws.dotted",
+		Name:        "Dotted",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsDotted := wsDottedDoc.ID
+	t.Cleanup(func() { muxMgr.StopForTest(wsDotted) })
 
-func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
-	store, _, wsPrimary, wsDotted := setupCmdGridRiffFixture(t)
-	repo := initTestGitRepo(t)
+	_, _, _, err = svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
+		ExpectedRev: 2,
+		Slug:        "operator-sys",
+		Name:        "Operator",
+		Protected:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	wtPath := t.TempDir()
-
-	riffSpawnGridFn = func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error) {
+	srv.SetRiffGridSpawnFn(func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error) {
 		opts.WtCreateFn = func(context.Context, riff.GridOptions) (string, string, error) {
 			return wtPath, "feat/cmd-grid", nil
 		}
 		return riff.SpawnGrid(ctx, opts)
-	}
+	})
+
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	pointConfigAt(t, ts.URL)
+
+	return ts, store, wsPrimary, wsDotted
+}
+
+func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
+	ts, store, wsPrimary, wsDotted := setupCmdGridRiffFixture(t)
+	repo := initTestGitRepo(t)
 
 	// 1. Default workspace + --cmd + --json without $TMUX.
 	var stdout, stderr bytes.Buffer
@@ -155,7 +112,7 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 	root.SetErr(&stderr)
 	root.SetArgs([]string{"riff", "--cmd", "sleep 30", "--repo", repo, "--json"})
 	if err := root.Execute(); err != nil {
-		t.Fatalf("xk-grid riff failed: %v\nstderr=%s", err, stderr.String())
+		t.Fatalf("grid riff failed: %v\nstderr=%s", err, stderr.String())
 	}
 
 	var env struct {
@@ -168,7 +125,7 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 	if !env.OK || env.Result.WorkspaceID != wsPrimary || env.Result.WorkspaceSlug != "hexokit" {
 		t.Fatalf("unexpected receipt: %+v", env)
 	}
-	urlPattern := regexp.MustCompile(`^https://hk\.example\.test/workspace/hexokit/tab_[0-9A-Z]{26}#sfc_[0-9A-Z]{26}$`)
+	urlPattern := regexp.MustCompile(`^http://[^/]+/workspace/hexokit/tab_[0-9A-Z]{26}#sfc_[0-9A-Z]{26}$`)
 	if !urlPattern.MatchString(env.Result.URL) {
 		t.Fatalf("unexpected canonical Grid URL %q", env.Result.URL)
 	}
@@ -181,9 +138,9 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 	root2.SetErr(&stderr)
 	root2.SetArgs([]string{"riff", "-L", "ws.dotted", "--cmd", "sleep 30", "--repo", repo})
 	if err := root2.Execute(); err != nil {
-		t.Fatalf("xk-grid riff -L ws.dotted failed: %v\nstderr=%s", err, stderr.String())
+		t.Fatalf("grid riff -L ws.dotted failed: %v\nstderr=%s", err, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "https://hk.example.test/workspace/ws.dotted/tab_") {
+	if !strings.Contains(stdout.String(), "/workspace/ws.dotted/tab_") {
 		t.Fatalf("expected canonical URL in text output, got %q", stdout.String())
 	}
 
@@ -196,7 +153,7 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 	root3.SetErr(&stderr)
 	root3.SetArgs([]string{"riff", "--cmd", "sleep 30", "--repo", repo, "--json"})
 	if err := root3.Execute(); err != nil {
-		t.Fatalf("xk-grid riff with GMUX_SOCKET failed: %v", err)
+		t.Fatalf("grid riff with GMUX_SOCKET failed: %v", err)
 	}
 	var env3 struct {
 		Result riff.GridResult `json:"result"`
@@ -208,21 +165,111 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 		t.Fatalf("expected GMUX_SOCKET to select wsDotted (%s), got %s", wsDotted, env3.Result.WorkspaceID)
 	}
 
-	// 4. Protected workspace is refused cleanly.
+	// 3b. Full GMUX_SOCKET path (.../mux/<mux_id>/gmux.sock) extracts <mux_id> cleanly.
+	t.Setenv("GMUX_SOCKET", filepath.Join(t.TempDir(), "mux", wsDotted, "gmux.sock"))
+	stdout.Reset()
+	stderr.Reset()
+	root3b := newRootCmd()
+	root3b.SetOut(&stdout)
+	root3b.SetErr(&stderr)
+	root3b.SetArgs([]string{"riff", "--cmd", "sleep 30", "--repo", repo, "--json"})
+	if err := root3b.Execute(); err != nil {
+		t.Fatalf("grid riff with full GMUX_SOCKET path failed: %v", err)
+	}
+	var env3b struct {
+		Result riff.GridResult `json:"result"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &env3b); err != nil {
+		t.Fatal(err)
+	}
+	if env3b.Result.WorkspaceID != wsDotted {
+		t.Fatalf("expected full GMUX_SOCKET path to select wsDotted (%s), got %s", wsDotted, env3b.Result.WorkspaceID)
+	}
+
+	// 4. Remote --host from non-git local cwd with remote --repo succeeds.
+	nonGitCwd := t.TempDir()
+	origCwd, _ := os.Getwd()
+	if err := os.Chdir(nonGitCwd); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origCwd) })
+
+	stdout.Reset()
+	stderr.Reset()
+	rootRemote := newRootCmd()
+	rootRemote.SetOut(&stdout)
+	rootRemote.SetErr(&stderr)
+	rootRemote.SetArgs([]string{"riff", "--host", ts.URL, "--workspace", "hexokit", "--cmd", "sleep 30", "--repo", repo, "--json"})
+	if err := rootRemote.Execute(); err != nil {
+		t.Fatalf("remote grid riff failed: %v\nstderr=%s", err, stderr.String())
+	}
+
+	// 5. Protected workspace is refused cleanly (exit 1).
 	stdout.Reset()
 	stderr.Reset()
 	root4 := newRootCmd()
 	root4.SetOut(&stdout)
 	root4.SetErr(&stderr)
 	root4.SetArgs([]string{"riff", "--workspace", "operator-sys", "--cmd", "echo hi", "--repo", repo})
-	if err := root4.Execute(); err == nil || !strings.Contains(err.Error(), "protected") {
-		t.Fatalf("expected protected workspace refusal, got %v", err)
+	err4 := root4.Execute()
+	if err4 == nil || exitCode(err4) != 1 || !strings.Contains(err4.Error(), "protected") {
+		t.Fatalf("expected protected workspace exit 1 refusal, got %v (exit %d)", err4, exitCode(err4))
 	}
 
-	// Verify store recorded the created tabs.
+	// Verify store recorded the 2 tabs in wsPrimary.
 	doc, err := store.ReadWorkspace(wsPrimary)
-	if err != nil || len(doc.TabOrder) != 1 {
-		t.Fatalf("expected 1 tab in wsPrimary, got %v (err=%v)", doc.TabOrder, err)
+	if err != nil || len(doc.TabOrder) != 2 {
+		t.Fatalf("expected 2 tabs in wsPrimary, got %v (err=%v)", doc.TabOrder, err)
 	}
 }
 
+func TestChannelGridRiff_TimeoutReconciliationProducesOneWorker(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
+	}
+	t.Setenv("TMUX", "")
+	origTMUX := tmux.OriginalTMUX
+	tmux.OriginalTMUX = ""
+	t.Cleanup(func() { tmux.OriginalTMUX = origTMUX })
+
+	ts, srv, svc, muxMgr, _ := startTestGridAPIServer(t)
+	_, wsDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "reconcile",
+		Name:        "Reconcile",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { muxMgr.StopForTest(wsDoc.ID) })
+
+	repo := initTestGitRepo(t)
+	wtPath := t.TempDir()
+	var spawnCount atomic.Int32
+	srv.SetRiffGridSpawnFn(func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error) {
+		spawnCount.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		opts.WtCreateFn = func(context.Context, riff.GridOptions) (string, string, error) {
+			return wtPath, "feat/reconcile", nil
+		}
+		return riff.SpawnGrid(ctx, opts)
+	})
+
+	origTimeout := gridClientTimeoutFn
+	gridClientTimeoutFn = func() time.Duration { return 60 * time.Millisecond }
+	t.Cleanup(func() { gridClientTimeoutFn = origTimeout })
+
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	stdout, stderr, err := runRootArgs(t, "riff", "--host", ts.URL, "--workspace", "reconcile", "--cmd", "sleep 30", "--repo", repo, "--json")
+	if err != nil {
+		t.Fatalf("riff timeout reconciliation failed: %v\nstderr=%s\nstdout=%s", err, stderr, stdout)
+	}
+	if spawnCount.Load() != 1 {
+		t.Fatalf("expected exactly 1 spawn on timeout reconciliation, got %d", spawnCount.Load())
+	}
+	docNow, err := svc.Store().ReadWorkspace(wsDoc.ID)
+	if err != nil || len(docNow.TabOrder) != 1 {
+		t.Fatalf("expected 1 tab in workspace, got %v (err=%v)", docNow.TabOrder, err)
+	}
+}

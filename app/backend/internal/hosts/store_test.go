@@ -1,6 +1,7 @@
 package hosts
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -346,5 +347,213 @@ func TestUpdateName_InPlaceOrderAndCollisionGuards(t *testing.T) {
 	}
 	if loaded2.Hosts[2].Name != "corp" {
 		t.Errorf("corp name mutated on collision: %+v", loaded2.Hosts[2])
+	}
+}
+
+func TestDefaultHost_SetClearRenameRemoveAndCredentialRejection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	initial := File{
+		Hosts: []Host{
+			{Name: "vm1", URL: "https://vm1.tail1234.ts.net", CanonicalURL: "https://vm1.tail1234.ts.net"},
+			{Name: "vm2", URL: "http://10.0.0.2:6133"},
+		},
+	}
+	if err := Save(path, initial); err != nil {
+		t.Fatal(err)
+	}
+
+	// SetDefaultHost validates existence.
+	if _, err := SetDefaultHost(path, "missing"); !errors.Is(err, ErrHostNotFound) {
+		t.Fatalf("SetDefaultHost(missing) err = %v, want ErrHostNotFound", err)
+	}
+	if _, err := SetDefaultHost(path, "-bad"); err == nil {
+		t.Fatal("SetDefaultHost(-bad) = nil, want error")
+	}
+
+	f, err := SetDefaultHost(path, "vm1")
+	if err != nil || f.DefaultHost != "vm1" {
+		t.Fatalf("SetDefaultHost(vm1) = (%+v, %v)", f, err)
+	}
+
+	// Rename syncs default_host atomically.
+	if _, err := UpdateName(path, "vm1", "vm-prod"); err != nil {
+		t.Fatalf("UpdateName() err = %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.DefaultHost != "vm-prod" {
+		t.Errorf("DefaultHost after rename = %q, want vm-prod", loaded.DefaultHost)
+	}
+
+	// Remove non-default preserves default_host.
+	next, removed := loaded.Remove("vm2")
+	if !removed || next.DefaultHost != "vm-prod" {
+		t.Errorf("Remove(vm2) = (%+v, %v)", next, removed)
+	}
+
+	// Remove default clears default_host.
+	next2, removed2 := next.Remove("vm-prod")
+	if !removed2 || next2.DefaultHost != "" {
+		t.Errorf("Remove(vm-prod) = (%+v, %v)", next2, removed2)
+	}
+
+	// ClearDefaultHost is idempotent.
+	if _, wasSet, err := ClearDefaultHost(path); err != nil || !wasSet {
+		t.Fatalf("ClearDefaultHost() = (%v, %v), want (true, nil)", wasSet, err)
+	}
+	if _, wasSet, err := ClearDefaultHost(path); err != nil || wasSet {
+		t.Fatalf("ClearDefaultHost(idempotent) = (%v, %v), want (false, nil)", wasSet, err)
+	}
+}
+
+func TestSharedFixtures_HostsYaml(t *testing.T) {
+	fixturesDir := filepath.Join("..", "..", "..", "..", "configs", "fixtures", "hosts-yaml")
+	raw, err := os.ReadFile(filepath.Join(fixturesDir, "cases.json"))
+	if err != nil {
+		t.Fatalf("read shared fixtures: %v", err)
+	}
+	type fixtureHost struct {
+		Name         string `json:"name"`
+		URL          string `json:"url"`
+		CanonicalURL string `json:"canonical_url,omitempty"`
+	}
+	type fixtureExpected struct {
+		Version     int           `json:"version"`
+		DefaultHost string        `json:"default_host"`
+		Hosts       []fixtureHost `json:"hosts"`
+	}
+	var cases struct {
+		ParseValid []struct {
+			Name     string          `json:"name"`
+			File     string          `json:"file"`
+			YAML     string          `json:"yaml"`
+			Expected fixtureExpected `json:"expected"`
+		} `json:"parse_valid"`
+		ParseInvalid []struct {
+			Name string `json:"name"`
+			YAML string `json:"yaml"`
+		} `json:"parse_invalid"`
+		Mutations []struct {
+			Name        string            `json:"name"`
+			InitialYAML string            `json:"initial_yaml"`
+			Op          string            `json:"op"`
+			Args        map[string]string `json:"args"`
+			ExpectOK    bool              `json:"expect_ok"`
+			Expected    *fixtureExpected  `json:"expected"`
+		} `json:"mutations"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatalf("parse shared fixtures: %v", err)
+	}
+
+	assertMatches := func(t *testing.T, got File, want fixtureExpected) {
+		t.Helper()
+		if got.Version != want.Version || got.DefaultHost != want.DefaultHost || len(got.Hosts) != len(want.Hosts) {
+			t.Fatalf("got = %+v, want %+v", got, want)
+		}
+		for i, w := range want.Hosts {
+			if got.Hosts[i].Name != w.Name || got.Hosts[i].URL != w.URL || got.Hosts[i].CanonicalURL != w.CanonicalURL {
+				t.Fatalf("host[%d] = %+v, want %+v", i, got.Hosts[i], w)
+			}
+		}
+	}
+
+	for _, tc := range cases.ParseValid {
+		t.Run("valid/"+tc.Name, func(t *testing.T) {
+			content := tc.YAML
+			if tc.File != "" {
+				b, err := os.ReadFile(filepath.Join(fixturesDir, tc.File))
+				if err != nil {
+					t.Fatal(err)
+				}
+				content = string(b)
+			}
+			p := filepath.Join(t.TempDir(), FileName)
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(p)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			assertMatches(t, got, tc.Expected)
+		})
+	}
+
+	for _, tc := range cases.ParseInvalid {
+		t.Run("invalid/"+tc.Name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), FileName)
+			if err := os.WriteFile(p, []byte(tc.YAML), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(p); err == nil {
+				t.Fatalf("Load() = nil, want error for %s", tc.Name)
+			}
+			after, err := os.ReadFile(p)
+			if err != nil || string(after) != tc.YAML {
+				t.Fatalf("file modified after rejected Load")
+			}
+		})
+	}
+
+	for _, tc := range cases.Mutations {
+		t.Run("mutation/"+tc.Name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), FileName)
+			if err := os.WriteFile(p, []byte(tc.InitialYAML), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var mutErr error
+			switch tc.Op {
+			case "add":
+				_, mutErr = Update(p, func(f *File) (bool, error) {
+					name := tc.Args["name"]
+					if f.FindByName(name) != nil {
+						return false, ErrNameCollision
+					}
+					f.Hosts = append(f.Hosts, Host{
+						Name:         name,
+						URL:          tc.Args["url"],
+						CanonicalURL: tc.Args["canonical_url"],
+					})
+					return true, nil
+				})
+			case "edit_url":
+				_, mutErr = UpdateURL(p, tc.Args["name"], tc.Args["url"], tc.Args["canonical_url"])
+			case "rename":
+				_, mutErr = UpdateName(p, tc.Args["name"], tc.Args["new_name"])
+			case "remove":
+				_, mutErr = Update(p, func(f *File) (bool, error) {
+					next, ok := f.Remove(tc.Args["name"])
+					if !ok {
+						return false, ErrHostNotFound
+					}
+					*f = next
+					return true, nil
+				})
+			default:
+				t.Fatalf("unknown op %q", tc.Op)
+			}
+
+			if tc.ExpectOK {
+				if mutErr != nil {
+					t.Fatalf("mutation error = %v", mutErr)
+				}
+				got, err := Load(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertMatches(t, got, *tc.Expected)
+			} else {
+				if mutErr == nil {
+					t.Fatalf("expected error, got nil")
+				}
+				after, err := os.ReadFile(p)
+				if err != nil || string(after) != tc.InitialYAML {
+					t.Fatalf("failed mutation modified disk file:\ngot:\n%s\nwant:\n%s", string(after), tc.InitialYAML)
+				}
+			}
+		})
 	}
 }

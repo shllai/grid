@@ -21,6 +21,11 @@ type gridImportTmuxRequest struct {
 	Name   string `json:"name,omitempty"`
 }
 
+// SetGridImportCaptureFn overrides the tmux snapshot capture function for tests.
+func (s *Server) SetGridImportCaptureFn(fn func(ctx context.Context, server string) (*snapshot.Snapshot, error)) {
+	s.gridImportCaptureFn = fn
+}
+
 // POST /api/grid/import-tmux
 func (s *Server) handleGridImportTmux(w http.ResponseWriter, r *http.Request) {
 	sv := s.requireGridService(w)

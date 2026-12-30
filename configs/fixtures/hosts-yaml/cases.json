@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "parse_valid": [
+    {
+      "name": "legacy-v1-no-default",
+      "file": "legacy-v1-no-default.yaml",
+      "expected": {
+        "version": 1,
+        "default_host": "",
+        "hosts": [
+          {
+            "name": "vm-alpha",
+            "url": "https://vm-alpha.tail1234.ts.net",
+            "canonical_url": "https://vm-alpha.tail1234.ts.net"
+          },
+          {
+            "name": "lab-box",
+            "url": "http://10.0.0.12:6133"
+          }
+        ]
+      }
+    },
+    {
+      "name": "v1-with-default",
+      "file": "v1-with-default.yaml",
+      "expected": {
+        "version": 1,
+        "default_host": "vm-prod",
+        "hosts": [
+          {
+            "name": "vm-prod",
+            "url": "https://vm-prod.tail1234.ts.net",
+            "canonical_url": "https://vm-prod.tail1234.ts.net"
+          },
+          {
+            "name": "vm-stage",
+            "url": "http://100.64.0.20:6133"
+          }
+        ]
+      }
+    },
+    {
+      "name": "v1-dangling-default",
+      "file": "v1-dangling-default.yaml",
+      "expected": {
+        "version": 1,
+        "default_host": "ghost-vm",
+        "hosts": [
+          {
+            "name": "vm-prod",
+            "url": "https://vm-prod.tail1234.ts.net"
+          }
+        ]
+      }
+    },
+    {
+      "name": "go-4space-with-default",
+      "yaml": "version: 1\ndefault_host: vm_one\nhosts:\n    - name: vm_one\n      url: https://vm-one.tail1234.ts.net\n      canonical_url: https://vm-one.tail1234.ts.net\n",
+      "expected": {
+        "version": 1,
+        "default_host": "vm_one",
+        "hosts": [
+          {
+            "name": "vm_one",
+            "url": "https://vm-one.tail1234.ts.net",
+            "canonical_url": "https://vm-one.tail1234.ts.net"
+          }
+        ]
+      }
+    }
+  ],
+  "parse_invalid": [
+    {
+      "name": "url-userinfo",
+      "yaml": "version: 1\nhosts:\n  - name: bad\n    url: https://user:pass@vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "url-user-only",
+      "yaml": "version: 1\nhosts:\n  - name: bad\n    url: https://token@vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "entry-token-field",
+      "yaml": "version: 1\nhosts:\n  - name: bad\n    url: https://vm1.tail1234.ts.net\n    token: secret-value\n"
+    },
+    {
+      "name": "entry-password-field",
+      "yaml": "version: 1\nhosts:\n  - name: bad\n    url: https://vm1.tail1234.ts.net\n    password: hunter2\n"
+    },
+    {
+      "name": "entry-api-key-field",
+      "yaml": "version: 1\nhosts:\n  - name: bad\n    url: https://vm1.tail1234.ts.net\n    api_key: k123\n"
+    },
+    {
+      "name": "entry-authorization-field",
+      "yaml": "version: 1\nhosts:\n  - name: bad\n    url: https://vm1.tail1234.ts.net\n    authorization: Bearer abc\n"
+    },
+    {
+      "name": "top-level-secret-field",
+      "yaml": "version: 1\nsecret: xyz\nhosts: []\n"
+    },
+    {
+      "name": "invalid-default-host-syntax",
+      "yaml": "version: 1\ndefault_host: -bad\nhosts: []\n"
+    },
+    {
+      "name": "unsupported-version",
+      "yaml": "version: 2\nhosts: []\n"
+    },
+    {
+      "name": "duplicate-names",
+      "yaml": "version: 1\nhosts:\n  - name: dup\n    url: https://a.tail1234.ts.net\n  - name: dup\n    url: https://b.tail1234.ts.net\n"
+    }
+  ],
+  "mutations": [
+    {
+      "name": "add-preserves-default",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n    canonical_url: https://vm1.tail1234.ts.net\n",
+      "op": "add",
+      "args": {
+        "name": "vm2",
+        "url": "http://10.0.0.2:6133"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 1,
+        "default_host": "vm1",
+        "hosts": [
+          {
+            "name": "vm1",
+            "url": "https://vm1.tail1234.ts.net",
+            "canonical_url": "https://vm1.tail1234.ts.net"
+          },
+          {
+            "name": "vm2",
+            "url": "http://10.0.0.2:6133"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edit-url-preserves-default",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n    canonical_url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "edit_url",
+      "args": {
+        "name": "vm2",
+        "url": "https://vm2.tail1234.ts.net",
+        "canonical_url": "https://vm2.tail1234.ts.net"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 1,
+        "default_host": "vm1",
+        "hosts": [
+          {
+            "name": "vm1",
+            "url": "https://vm1.tail1234.ts.net",
+            "canonical_url": "https://vm1.tail1234.ts.net"
+          },
+          {
+            "name": "vm2",
+            "url": "https://vm2.tail1234.ts.net",
+            "canonical_url": "https://vm2.tail1234.ts.net"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rename-default-syncs-default-host",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "rename",
+      "args": {
+        "name": "vm1",
+        "new_name": "vm-prod"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 1,
+        "default_host": "vm-prod",
+        "hosts": [
+          {
+            "name": "vm-prod",
+            "url": "https://vm1.tail1234.ts.net"
+          },
+          {
+            "name": "vm2",
+            "url": "http://10.0.0.2:6133"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rename-non-default-keeps-default-host",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "rename",
+      "args": {
+        "name": "vm2",
+        "new_name": "vm-stage"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 1,
+        "default_host": "vm1",
+        "hosts": [
+          {
+            "name": "vm1",
+            "url": "https://vm1.tail1234.ts.net"
+          },
+          {
+            "name": "vm-stage",
+            "url": "http://10.0.0.2:6133"
+          }
+        ]
+      }
+    },
+    {
+      "name": "remove-default-clears-default-host",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "remove",
+      "args": {
+        "name": "vm1"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 1,
+        "default_host": "",
+        "hosts": [
+          {
+            "name": "vm2",
+            "url": "http://10.0.0.2:6133"
+          }
+        ]
+      }
+    },
+    {
+      "name": "remove-non-default-preserves-default-host",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "remove",
+      "args": {
+        "name": "vm2"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 1,
+        "default_host": "vm1",
+        "hosts": [
+          {
+            "name": "vm1",
+            "url": "https://vm1.tail1234.ts.net"
+          }
+        ]
+      }
+    },
+    {
+      "name": "conflict-rename-collision-leaves-disk-untouched",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "rename",
+      "args": {
+        "name": "vm2",
+        "new_name": "vm1"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "conflict-url-collision-leaves-disk-untouched",
+      "initial_yaml": "version: 1\ndefault_host: vm1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n  - name: vm2\n    url: http://10.0.0.2:6133\n",
+      "op": "edit_url",
+      "args": {
+        "name": "vm2",
+        "url": "https://vm1.tail1234.ts.net"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "conflict-corrupt-existing-leaves-disk-untouched",
+      "initial_yaml": "version: 1\nhosts:\n  - name: vm1\n    url: https://vm1.tail1234.ts.net\n    token: leaked\n",
+      "op": "add",
+      "args": {
+        "name": "vm2",
+        "url": "http://10.0.0.2:6133"
+      },
+      "expect_ok": false
+    }
+  ]
+}

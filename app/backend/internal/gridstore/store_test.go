@@ -236,3 +236,52 @@ func TestClosedUndoRingCapAndOrder(t *testing.T) {
 		t.Fatalf("after delete len = %d, err=%v", len(list2), err)
 	}
 }
+
+func TestIdempotency_LookupOpAndRecordOp(t *testing.T) {
+	store := NewStore(t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
+	wsID := NewWorkspaceID()
+	doc := newTestWorkspace(wsID)
+	doc.Slug = "op-ws"
+	if _, _, _, err := store.CreateWorkspace(doc, 0, OpSpec{}); err != nil {
+		t.Fatal(err)
+	}
+
+	opID := NewOpID()
+	if _, found, err := store.LookupOp(opID, ""); err != nil || found {
+		t.Fatalf("LookupOp(missing) = (%v, %v), want (false, nil)", found, err)
+	}
+
+	spec := OpSpec{OpID: opID, Digest: DigestBytes([]byte("payload-1"))}
+	if err := store.RecordOp(wsID, spec, 2, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("RecordOp() err = %v", err)
+	}
+
+	// Lookup without scope and with slug scope.
+	entry, found, err := store.LookupOp(opID, "")
+	if err != nil || !found || entry.Scope != wsID || entry.Rev != 2 || string(entry.ResultJSON) != `{"ok":true}` {
+		t.Fatalf("LookupOp(any) = (%+v, %v, %v)", entry, found, err)
+	}
+	entry2, found2, err := store.LookupOp(opID, "op-ws")
+	if err != nil || !found2 || entry2.OpID != opID {
+		t.Fatalf("LookupOp(slug) = (%+v, %v, %v)", entry2, found2, err)
+	}
+
+	// Same digest is idempotent; different digest fails with IdempotencyConflictError.
+	if err := store.RecordOp(wsID, spec, 2, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("RecordOp(same) err = %v", err)
+	}
+	var ic *IdempotencyConflictError
+	if err := store.RecordOp(wsID, OpSpec{OpID: opID, Digest: DigestBytes([]byte("payload-2"))}, 3, []byte(`{}`)); !errors.As(err, &ic) {
+		t.Fatalf("RecordOp(conflict) err = %v, want *IdempotencyConflictError", err)
+	}
+
+	for _, st := range []string{"committed", "in_flight", "unknown"} {
+		if got, err := ParseOpLookupStatus(st); err != nil || got.String() != st {
+			t.Fatalf("ParseOpLookupStatus(%q) = (%q, %v)", st, got, err)
+		}
+	}
+	if _, err := ParseOpLookupStatus("bogus"); err == nil {
+		t.Fatal("ParseOpLookupStatus(bogus) = nil, want error")
+	}
+}

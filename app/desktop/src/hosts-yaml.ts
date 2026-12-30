@@ -35,7 +35,32 @@ export interface HostsYamlEntry {
 
 export interface HostsYamlFile {
   version: 1;
+  default_host?: string;
   hosts: HostsYamlEntry[];
+}
+
+const FORBIDDEN_CREDENTIAL_KEYS = new Set([
+  "token",
+  "password",
+  "passwd",
+  "pass",
+  "authorization",
+  "auth",
+  "secret",
+  "api_key",
+  "apikey",
+  "bearer",
+  "credential",
+  "credentials",
+  "access_token",
+  "refresh_token",
+  "auth_token",
+  "private_key",
+]);
+
+export function isForbiddenCredentialKey(key: string): boolean {
+  const norm = key.trim().toLowerCase().replace(/-/g, "_");
+  return FORBIDDEN_CREDENTIAL_KEYS.has(norm);
 }
 
 export type StrictOriginResult =
@@ -231,6 +256,12 @@ export function sanitizeYamlHostName(
 }
 
 function validateHostsFile(file: HostsYamlFile): string {
+  if (file.default_host !== undefined && file.default_host !== "") {
+    const defErr = validateYamlHostName(file.default_host);
+    if (defErr !== "") {
+      return `default_host "${file.default_host}" is invalid (${defErr})`;
+    }
+  }
   const seenNames = new Set<string>();
   for (const entry of file.hosts) {
     const nameErr = validateYamlHostName(entry.name);
@@ -396,6 +427,8 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
   let topIndent: number | null = null;
   let versionSeen = false;
   let versionValue: number | null = null;
+  let defaultHostSeen = false;
+  let defaultHostValue: string | undefined;
   let hostsSeen = false;
   let inHostsBlock = false;
   let hostsSeqIndent: number | null = null;
@@ -451,6 +484,12 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
           }
           const kv = splitMappingLine(remainder);
           if (!kv.ok) return { ok: false, error: `line ${lineNo}: ${kv.error}` };
+          if (isForbiddenCredentialKey(kv.key)) {
+            return {
+              ok: false,
+              error: `line ${lineNo}: forbidden credential key "${kv.key}" — credentials must not be stored in hosts.yaml`,
+            };
+          }
           const scalar = parseYamlScalar(kv.rawValue);
           if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
           currentItem.seenKeys.add(kv.key);
@@ -470,6 +509,12 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
       }
       const kv = splitMappingLine(content);
       if (!kv.ok) return { ok: false, error: `line ${lineNo}: ${kv.error}` };
+      if (isForbiddenCredentialKey(kv.key)) {
+        return {
+          ok: false,
+          error: `line ${lineNo}: forbidden credential key "${kv.key}" — credentials must not be stored in hosts.yaml`,
+        };
+      }
       if (currentItem.seenKeys.has(kv.key)) {
         return { ok: false, error: `line ${lineNo}: duplicate key "${kv.key}" in host entry` };
       }
@@ -502,6 +547,12 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
         }
         const kv = splitMappingLine(remainder);
         if (!kv.ok) return { ok: false, error: `line ${lineNo}: ${kv.error}` };
+        if (isForbiddenCredentialKey(kv.key)) {
+          return {
+            ok: false,
+            error: `line ${lineNo}: forbidden credential key "${kv.key}" — credentials must not be stored in hosts.yaml`,
+          };
+        }
         const scalar = parseYamlScalar(kv.rawValue);
         if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
         currentItem.seenKeys.add(kv.key);
@@ -522,6 +573,13 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
     const topKv = splitMappingLine(content);
     if (!topKv.ok) return { ok: false, error: `line ${lineNo}: ${topKv.error}` };
 
+    if (isForbiddenCredentialKey(topKv.key)) {
+      return {
+        ok: false,
+        error: `line ${lineNo}: forbidden credential key "${topKv.key}" — credentials must not be stored in hosts.yaml`,
+      };
+    }
+
     if (topKv.key === "version") {
       if (versionSeen) return { ok: false, error: `line ${lineNo}: duplicate "version" key` };
       versionSeen = true;
@@ -531,6 +589,14 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
         return { ok: false, error: `unsupported hosts.yaml version "${scalar.value}"` };
       }
       versionValue = Number(scalar.value);
+    } else if (topKv.key === "default_host") {
+      if (defaultHostSeen) return { ok: false, error: `line ${lineNo}: duplicate "default_host" key` };
+      defaultHostSeen = true;
+      const scalar = parseYamlScalar(topKv.rawValue);
+      if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
+      if (scalar.value !== "" && scalar.value !== "null" && scalar.value !== "~") {
+        defaultHostValue = scalar.value;
+      }
     } else if (topKv.key === "hosts") {
       if (hostsSeen) return { ok: false, error: `line ${lineNo}: duplicate "hosts" key` };
       hostsSeen = true;
@@ -567,7 +633,13 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
     return entry;
   });
 
-  const file: HostsYamlFile = { version: 1, hosts };
+  const file: HostsYamlFile = {
+    version: 1,
+    ...(defaultHostValue !== undefined && defaultHostValue !== ""
+      ? { default_host: defaultHostValue }
+      : {}),
+    hosts,
+  };
   const err = validateHostsFile(file);
   if (err !== "") return { ok: false, error: err };
   return { ok: true, file };
@@ -609,6 +681,9 @@ function formatYamlScalar(value: string): string {
 export function serializeHostsYaml(file: HostsYamlFile): string {
   const normalized: HostsYamlFile = {
     version: 1,
+    ...(file.default_host !== undefined && file.default_host !== ""
+      ? { default_host: file.default_host }
+      : {}),
     hosts: file.hosts.map((h) => ({
       name: h.name,
       url: h.url,
@@ -621,10 +696,15 @@ export function serializeHostsYaml(file: HostsYamlFile): string {
   if (err !== "") {
     throw new Error(`Invalid hosts.yaml data: ${err}`);
   }
-  if (normalized.hosts.length === 0) {
-    return "version: 1\nhosts: []\n";
+  const lines = ["version: 1"];
+  if (normalized.default_host !== undefined) {
+    lines.push(`default_host: ${formatYamlScalar(normalized.default_host)}`);
   }
-  const lines = ["version: 1", "hosts:"];
+  if (normalized.hosts.length === 0) {
+    lines.push("hosts: []");
+    return `${lines.join("\n")}\n`;
+  }
+  lines.push("hosts:");
   for (const h of normalized.hosts) {
     lines.push(`  - name: ${formatYamlScalar(h.name)}`);
     lines.push(`    url: ${formatYamlScalar(h.url)}`);
@@ -722,6 +802,9 @@ export function mutateHostsYaml(
   if (!loaded.ok) return loaded;
   const working: HostsYamlFile = {
     version: 1,
+    ...(loaded.file.default_host !== undefined && loaded.file.default_host !== ""
+      ? { default_host: loaded.file.default_host }
+      : {}),
     hosts: loaded.file.hosts.map((h) => ({ ...h })),
   };
   let changed: boolean;

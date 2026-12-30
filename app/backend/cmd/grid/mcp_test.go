@@ -3,12 +3,17 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"grid/api"
+	"grid/internal/gridstore"
+	"grid/internal/hosts"
 	"grid/internal/mcp"
 )
 
@@ -111,6 +116,60 @@ func TestMCPHelpNamesConnectorCommand(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "ssh <box> xk mcp") {
 		t.Errorf("mcp --help does not name the connector command:\n%s", buf.String())
+	}
+}
+
+func TestMCP_NeverToolsExcludedAndToolChildIgnoresDefaultHost(t *testing.T) {
+	never := []string{
+		"serve", "daemon", "hosts", "desktop", "update", "agent setup", "agent hook",
+		"mux guard", "mux init-conf", "mux upgrade-tmux", "mcp", "grid",
+	}
+	for _, row := range mcp.Table {
+		for _, prefix := range never {
+			if row.Path == prefix || strings.HasPrefix(row.Path, prefix+" ") {
+				t.Fatalf("never-tool prefix %q leaked into mcp.Table via row %q (%q)", prefix, row.Tool, row.Path)
+			}
+		}
+	}
+
+	// Inside inProcessMCPRunner, default_host pointing to a remote URL must be ignored
+	// (zero remote HTTP calls) and --host must fail exit 2.
+	var remoteHits atomic.Int32
+	remoteSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteHits.Add(1)
+		http.Error(w, "unexpected remote hit", http.StatusInternalServerError)
+	}))
+	defer remoteSrv.Close()
+
+	useMCPHosts(t, hosts.Host{Name: "remote-def", URL: remoteSrv.URL})
+	hPath, err := hostsPathFn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hosts.SetDefaultHost(hPath, "remote-def"); err != nil {
+		t.Fatal(err)
+	}
+
+	ts, _, svc, _, _ := startTestGridAPIServer(t)
+	if _, _, _, err := svc.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "local-mcp-ws",
+		Name:        "LocalMCP",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pointConfigAt(t, ts.URL)
+
+	// Explicitly verify --host inside inProcessMCPRunner exits 2 without hitting remote host.
+	out := (inProcessMCPRunner{}).Run(t.Context(), []string{"mux", "panes", "--host", "remote-def", "--json"}, "", mcp.ToolTimeoutCap)
+	if out.ExitCode != exitUsage || remoteHits.Load() != 0 {
+		t.Fatalf("inProcessMCPRunner --host exit = %d, remoteHits = %d (stdout=%s stderr=%s)", out.ExitCode, remoteHits.Load(), out.Stdout, out.Stderr)
+	}
+
+	// Running a Grid API command inside inProcessMCPRunner ignores default_host and uses local ts.URL.
+	outGrid := (inProcessMCPRunner{}).Run(t.Context(), []string{"grid", "host", "--json"}, "", mcp.ToolTimeoutCap)
+	if outGrid.ExitCode != 0 || remoteHits.Load() != 0 || !strings.Contains(string(outGrid.Stdout), "local-mcp-ws") {
+		t.Fatalf("inProcessMCPRunner grid host = exit %d remoteHits=%d stdout=%s stderr=%s", outGrid.ExitCode, remoteHits.Load(), outGrid.Stdout, outGrid.Stderr)
 	}
 }
 

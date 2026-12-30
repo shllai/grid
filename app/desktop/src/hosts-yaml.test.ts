@@ -286,3 +286,140 @@ test("resolveHostsYamlPath with channel=grid options resolves grid and skips run
     join("/tmp/custom", "hosts.yaml"),
   );
 });
+
+test("shared cross-language fixtures under configs/fixtures/hosts-yaml", () => {
+  const fixturesDir = join(__dirname, "..", "..", "..", "configs", "fixtures", "hosts-yaml");
+  interface FixtureHost {
+    name: string;
+    url: string;
+    canonical_url?: string;
+  }
+  interface FixtureExpected {
+    version: 1;
+    default_host: string;
+    hosts: FixtureHost[];
+  }
+  interface FixtureSuite {
+    parse_valid: Array<{
+      name: string;
+      file?: string;
+      yaml?: string;
+      expected: FixtureExpected;
+    }>;
+    parse_invalid: Array<{
+      name: string;
+      yaml: string;
+    }>;
+    mutations: Array<{
+      name: string;
+      initial_yaml: string;
+      op: string;
+      args: Record<string, string>;
+      expect_ok: boolean;
+      expected?: FixtureExpected;
+    }>;
+  }
+
+  const suite = JSON.parse(readFileSync(join(fixturesDir, "cases.json"), "utf8")) as FixtureSuite;
+
+  const normalizeExpected = (exp: FixtureExpected) => ({
+    version: exp.version,
+    ...(exp.default_host !== "" ? { default_host: exp.default_host } : {}),
+    hosts: exp.hosts,
+  });
+
+  for (const tc of suite.parse_valid) {
+    const content = tc.file ? readFileSync(join(fixturesDir, tc.file), "utf8") : (tc.yaml ?? "");
+    const parsed = parseHostsYaml(content);
+    assert.equal(parsed.ok, true, `valid/${tc.name}: ${parsed.ok ? "" : parsed.error}`);
+    if (!parsed.ok) continue;
+    assert.deepEqual(parsed.file, normalizeExpected(tc.expected), `valid/${tc.name}`);
+
+    const reserialized = serializeHostsYaml(parsed.file);
+    assert.deepEqual(parseHostsYaml(reserialized), parsed, `roundtrip/${tc.name}`);
+  }
+
+  for (const tc of suite.parse_invalid) {
+    const dir = tmpDir();
+    const yamlPath = join(dir, "hosts.yaml");
+    writeFileSync(yamlPath, tc.yaml, "utf8");
+    const res = loadHostsYaml(yamlPath);
+    assert.equal(res.ok, false, `invalid/${tc.name} should fail`);
+    assert.equal(readFileSync(yamlPath, "utf8"), tc.yaml, `invalid/${tc.name} must not mutate disk`);
+  }
+
+  for (const tc of suite.mutations) {
+    const dir = tmpDir();
+    const yamlPath = join(dir, "hosts.yaml");
+    writeFileSync(yamlPath, tc.initial_yaml, "utf8");
+    const res = mutateHostsYaml(yamlPath, (file) => {
+      if (tc.op === "add") {
+        if (file.hosts.some((h) => h.name === tc.args.name)) {
+          throw new Error("name collision");
+        }
+        file.hosts.push({
+          name: tc.args.name,
+          url: tc.args.url,
+          ...(tc.args.canonical_url ? { canonical_url: tc.args.canonical_url } : {}),
+        });
+        return true;
+      }
+      if (tc.op === "edit_url") {
+        const idx = file.hosts.findIndex((h) => h.name === tc.args.name);
+        if (idx < 0) throw new Error("host not found");
+        const normNew = normalizeStrictOrigin(tc.args.url);
+        if (!normNew.ok) throw new Error(normNew.error);
+        for (let i = 0; i < file.hosts.length; i++) {
+          if (i === idx) continue;
+          if (file.hosts[i].url === normNew.origin || file.hosts[i].canonical_url === normNew.origin) {
+            throw new Error("url collision");
+          }
+        }
+        file.hosts[idx].url = normNew.origin;
+        if (tc.args.canonical_url) {
+          file.hosts[idx].canonical_url = tc.args.canonical_url;
+        }
+        return true;
+      }
+      if (tc.op === "rename") {
+        const idx = file.hosts.findIndex((h) => h.name === tc.args.name);
+        if (idx < 0) throw new Error("host not found");
+        if (file.hosts.some((h, i) => i !== idx && h.name === tc.args.new_name)) {
+          throw new Error("name collision");
+        }
+        const oldName = file.hosts[idx].name;
+        file.hosts[idx].name = tc.args.new_name;
+        if (file.default_host === oldName) {
+          file.default_host = tc.args.new_name;
+        }
+        return true;
+      }
+      if (tc.op === "remove") {
+        const idx = file.hosts.findIndex((h) => h.name === tc.args.name);
+        if (idx < 0) throw new Error("host not found");
+        const [removed] = file.hosts.splice(idx, 1);
+        if (removed && file.default_host === removed.name) {
+          delete file.default_host;
+        }
+        return true;
+      }
+      throw new Error(`unknown op ${tc.op}`);
+    });
+
+    assert.equal(res.ok, tc.expect_ok, `mutation/${tc.name}`);
+    if (tc.expect_ok && tc.expected && res.ok) {
+      assert.deepEqual(res.file, normalizeExpected(tc.expected), `mutation/${tc.name}`);
+      const reloaded = loadHostsYaml(yamlPath);
+      assert.equal(reloaded.ok, true);
+      if (reloaded.ok) {
+        assert.deepEqual(reloaded.file, normalizeExpected(tc.expected));
+      }
+    } else if (!tc.expect_ok) {
+      assert.equal(
+        readFileSync(yamlPath, "utf8"),
+        tc.initial_yaml,
+        `mutation/${tc.name} failed write must leave disk untouched`,
+      );
+    }
+  }
+});

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"grid/internal/config"
 	"grid/internal/daemon"
+	"grid/internal/gridclient"
 	"grid/internal/gridstore"
 	"grid/internal/mcp"
 	"grid/internal/riff"
@@ -258,8 +260,8 @@ func runRiffWithExitCode(cmd *cobra.Command, args []string, opts *riffOpts) erro
 	if parseErr := cmd.Flags().Parse(riffArgv); parseErr != nil {
 		return usageError(parseErr)
 	}
-	if cmd.Flags().Changed(hostFlagName) {
-		return dispatchHost(cmd, cmd.Flags().Args())
+	if cmd.Flags().Changed(hostFlagName) && (startedAsMCPToolChild || mcp.IsToolChild(cmdContext(cmd))) {
+		return usageError(errors.New("--host is not available inside an MCP tool call"))
 	}
 	if mergeErr := mergeLegacyRiffPresetFlags(opts); mergeErr != nil {
 		return usageError(mergeErr)
@@ -301,14 +303,35 @@ func riffOriginalTMUXFor(ctx context.Context) string {
 //     riff works without gig) + gig facts for delivery
 //  8. Dispatch to riff.Run (engine owns count==1 direct spawn + count≥2 fan-out)
 func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
-	// Step 0: targeting flags. --repo must name a git toplevel (it replaces the
-	// process-cwd derivation for wt create and launcher resolution — the MCP
-	// executor's cwd is not the repo); --session takes the =S exact form; -L is
-	// a validated server name.
-	repoRoot, err := riffRepoRoot(opts.repo)
+	// Step 1: --list-riff-presets is a pure read + print. Must short-circuit
+	// BEFORE preconditions — a user outside tmux should still be able to list
+	// riff presets.
+	if opts.listRiffPresets {
+		return printRiffPresets(settings.LoadRiffPresets(), cmd.OutOrStdout())
+	}
+
+	client, err := resolveGridClient(cmd)
 	if err != nil {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			return &riff.ExitCodeError{Code: ce.CLIExitCode(), Msg: ce.Error()}
+		}
 		return err
 	}
+
+	var repoRoot string
+	if client.Target().Source == gridclient.TargetSourceLocal {
+		repoRoot, err = riffRepoRoot(opts.repo)
+		if err != nil {
+			return err
+		}
+	} else if opts.repo != "" {
+		if msg := validate.ValidatePath(opts.repo, "repo"); msg != "" {
+			return usageError(fmt.Errorf("invalid --repo value %q: %s", opts.repo, msg))
+		}
+		repoRoot = opts.repo
+	}
+
 	originalTMUX := riffOriginalTMUXFor(cmdContext(cmd))
 	_ = originalTMUX
 	isGridMode := true
@@ -352,12 +375,7 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 		return usageError(fmt.Errorf("--approval: %w", err))
 	}
 
-	// Step 1: --list-riff-presets is a pure read + print. Must short-circuit
-	// BEFORE preconditions — a user outside tmux should still be able to list
-	// riff presets.
-	if opts.listRiffPresets {
-		return printRiffPresets(settings.LoadRiffPresets(), cmd.OutOrStdout())
-	}
+	// Step 1: --list-riff-presets handled above.
 
 	// Refuse targeting grid-daemon before checking preconditions or touching
 	// workspaces/worktrees.
@@ -376,7 +394,7 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 	}
 
 	if isGridMode {
-		return runRiffGrid(cmd, args, wtArgs, opts, repoRoot, session, approval)
+		return runRiffGrid(cmd, args, wtArgs, opts, repoRoot, session, approval, client)
 	}
 
 	// Step 2: preconditions (fast-fail order: $TMUX, wt, git repo). An explicit
@@ -656,59 +674,10 @@ func quoteIfEmpty(s string) string {
 	return s
 }
 
-var (
-	riffSpawnGridFn  = riff.SpawnGrid
-	riffGridStoreFn  = gridstore.OpenDefaultStore
-	riffGridMuxFn    = gridstore.NewDefaultMuxManager
-	riffGridOriginFn = resolveCanonicalOrigin
-)
+var riffNewOpIDFn = gridstore.NewOpID
 
-func resolveGridWorkspaceForRiff(store *gridstore.Store, explicit, gmuxSocket string) (string, error) {
-	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		wsID, err := store.ResolveWorkspaceID(trimmed)
-		if err != nil {
-			return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: resolve Grid workspace %q: %v", trimmed, err)}
-		}
-		doc, err := store.ReadWorkspace(wsID)
-		if err != nil {
-			return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: read Grid workspace %q: %v", trimmed, err)}
-		}
-		if doc.Protected {
-			return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: %s is a protected system workspace — create or switch to a regular workspace", doc.Slug)}
-		}
-		return doc.Slug, nil
-	}
-
-	if sock := strings.TrimSpace(gmuxSocket); sock != "" {
-		wsIDs, err := store.ListWorkspaceIDs()
-		if err == nil {
-			for _, id := range wsIDs {
-				doc, rerr := store.ReadWorkspace(id)
-				if rerr != nil {
-					continue
-				}
-				if doc.MuxID == sock {
-					if doc.Protected {
-						return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: %s is a protected system workspace — create or switch to a regular workspace", doc.Slug)}
-					}
-					return doc.Slug, nil
-				}
-			}
-		}
-	}
-
-	slugs, err := store.ListUserWorkspaceSlugs()
-	if err != nil {
-		return "", err
-	}
-	if len(slugs) == 0 {
-		return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "xk riff: no Grid workspace found (create one or pass --workspace)"}
-	}
-	return slugs[0], nil
-}
-
-func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repoRoot, session string, approval riff.ApprovalMode) error {
-	if repoRoot == "" {
+func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repoRoot, session string, approval riff.ApprovalMode, client *gridclient.Client) error {
+	if client.Target().Source == gridclient.TargetSourceLocal && repoRoot == "" {
 		return &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "xk riff: not inside a git repository — cd into a repo or pass --repo <path>"}
 	}
 	if opts.count < 1 {
@@ -727,8 +696,7 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 	if err != nil {
 		return &riff.ExitCodeError{Code: riff.ExitValidation, Msg: err.Error()}
 	}
-	spec, err := riff.ResolveEffectiveSpec(opts.paneSpecs, cmd.Flags().Changed("layout"), canonicalLayout, opts.count, preset, append(remaining, wtArgs...))
-	if err != nil {
+	if _, err := riff.ResolveEffectiveSpec(opts.paneSpecs, cmd.Flags().Changed("layout"), canonicalLayout, opts.count, preset, append(remaining, wtArgs...)); err != nil {
 		return err
 	}
 	group := strings.TrimSpace(opts.group)
@@ -738,59 +706,44 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 	ctx, stop := signal.NotifyContext(cmdContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if specLaunchesAgent(spec) {
-		if err := checkRiffAgentPreset(ctx, repoRoot, opts.agentPreset); err != nil {
-			return err
-		}
-	}
-
-	store, err := riffGridStoreFn()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = store.Close() }()
-	muxMgr := riffGridMuxFn()
-
 	explicitWS := strings.TrimSpace(opts.workspace)
 	if explicitWS == "" {
 		explicitWS = strings.TrimSpace(opts.server)
 	}
-	wsTarget, err := resolveGridWorkspaceForRiff(store, explicitWS, os.Getenv("GMUX_SOCKET"))
+	if explicitWS == "" && client.Target().Source == gridclient.TargetSourceLocal {
+		if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
+			if strings.Contains(sock, "/") {
+				explicitWS = filepath.Base(filepath.Dir(sock))
+			} else {
+				explicitWS = sock
+			}
+		}
+	}
+
+	resp, err := client.Riff(ctx, gridclient.RiffRequest{
+		OpID:           riffNewOpIDFn(),
+		Workspace:      explicitWS,
+		Group:          group,
+		RepoRoot:       repoRoot,
+		AgentPreset:    opts.agentPreset,
+		Approval:       string(approval),
+		Layout:         canonicalLayout,
+		LayoutExplicit: cmd.Flags().Changed("layout"),
+		Count:          opts.count,
+		RiffPreset:     opts.riffPreset,
+		RemainingArgs:  args,
+		Panes:          opts.paneSpecs,
+		WtArgs:         wtArgs,
+	})
 	if err != nil {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			return &riff.ExitCodeError{Code: ce.CLIExitCode(), Msg: ce.Error()}
+		}
 		return err
 	}
-	origin := riffGridOriginFn(ctx)
 
-	results := make([]riff.GridResult, 0, opts.count)
-	for i := 0; i < opts.count; i++ {
-		res, serr := riffSpawnGridFn(ctx, riff.GridOptions{
-			Store:         store,
-			Mux:           muxMgr,
-			Workspace:     wsTarget,
-			Group:         group,
-			RepoRoot:      repoRoot,
-			Origin:        origin,
-			AgentPreset:   opts.agentPreset,
-			Approval:      approval,
-			EffectiveSpec: spec,
-		})
-		if serr != nil {
-			if len(results) > 0 {
-				svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
-				for _, prev := range results {
-					if wsDoc, rerr := store.ReadWorkspace(prev.WorkspaceID); rerr == nil {
-						_, _, _ = svc.CloseTab(context.Background(), prev.WorkspaceID, prev.TabID, gridstore.CloseReq{
-							ExpectedRev: wsDoc.Rev,
-							Mode:        string(gridstore.CloseTerminate),
-						})
-					}
-				}
-			}
-			return serr
-		}
-		results = append(results, res)
-	}
-
+	results := resp.Results
 	sink := newSink(cmd)
 	if opts.asJSON {
 		if len(results) == 1 {

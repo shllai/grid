@@ -324,6 +324,7 @@ run_shell_pass() {
 
 cli_scratch=""
 cli_tmux=""
+cli_gmuxd=""
 cli_git=""
 cli_family=""
 cli_port=""
@@ -346,6 +347,7 @@ configure_cli_rig() {
     echo "ERROR: CLI demos require tmux and git" >&2
     return 1
   }
+  cli_gmuxd="$(type -P gmuxd 2>/dev/null || true)"
   local derived
   derived="$(
     unset E2E_TMUX_FAMILY E2E_TMUX_SERVER GRID_E2E_PORT GRID_CODE_SERVER_PORT
@@ -411,6 +413,9 @@ case "\$1" in
 esac
 STUB
   chmod +x "$rig/bin/gig" || return 1
+  if [[ -n "$cli_gmuxd" && -x "$cli_gmuxd" ]]; then
+    ln -sf "$cli_gmuxd" "$rig/bin/gmuxd"
+  fi
 }
 
 build_cli() (

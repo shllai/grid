@@ -145,9 +145,11 @@ Subcommands:
   add        Register a direct or tailnet HexoKit host URL
   link       Enable built-in Tailscale if needed and link this host to a peer
   list       Show all registered direct and tailnet hosts
+  default    Inspect, set, or clear the CLI default host
   remove     Remove a host from hosts.yaml
   check      Probe hosts for reachability, version, and canonicalUrl drift`,
 		Example: `  hexokit hosts add https://hk-loom2.tail1234.ts.net
+  hexokit hosts default loom2
   hexokit hosts link hk-loom2.tail1234.ts.net
   hexokit hosts list
   hexokit hosts check
@@ -260,7 +262,26 @@ any checked host is unreachable.`,
 	}
 	checkCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
 
-	cmd.AddCommand(addCmd, linkCmd, listCmd, removeCmd, checkCmd)
+	defaultCmd := &cobra.Command{
+		Use:   "default [<name>]",
+		Short: "Inspect, set, or clear the CLI default host",
+		Long: `Inspect, set, or clear the default_host in hosts.yaml.
+
+With no arguments, prints the configured default host (or local targeting when
+unset). With <name>, sets default_host to that registered host. With --clear,
+clears default_host and restores local targeting.`,
+		Example: `  grid hosts default
+  grid hosts default vm1
+  grid hosts default --clear
+  grid hosts default --json`,
+		Args:         cobra.MaximumNArgs(1),
+		SilenceUsage: true,
+		RunE:         runHostsDefault,
+	}
+	defaultCmd.Flags().Bool("clear", false, "Clear default_host and restore local targeting")
+	defaultCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
+
+	cmd.AddCommand(addCmd, linkCmd, listCmd, defaultCmd, removeCmd, checkCmd)
 	for _, c := range cmd.Commands() {
 		if c.Args != nil {
 			c.Args = usageArgs(c.Args)
@@ -419,6 +440,7 @@ type hostsListJSONEntry struct {
 	URL          string          `json:"url"`
 	CanonicalURL string          `json:"canonicalUrl,omitempty"`
 	Transport    hosts.Transport `json:"transport"`
+	Default      bool            `json:"default,omitempty"`
 }
 
 func runHostsList(cmd *cobra.Command, _ []string) error {
@@ -441,15 +463,23 @@ func runHostsList(cmd *cobra.Command, _ []string) error {
 			URL:          h.URL,
 			CanonicalURL: h.CanonicalURL,
 			Transport:    hosts.ClassifyTransport(h.URL),
+			Default:      hf.DefaultHost != "" && h.Name == hf.DefaultHost,
 		})
 	}
 
 	if jsonOn {
-		sink.JSONResult(map[string]any{"hosts": entries})
+		res := map[string]any{"hosts": entries}
+		if hf.DefaultHost != "" {
+			res["defaultHost"] = hf.DefaultHost
+		}
+		sink.JSONResult(res)
 		return nil
 	}
 
 	if len(entries) == 0 {
+		if hf.DefaultHost != "" {
+			sink.Notef("Warning: default_host %q is set but no hosts are registered — run 'grid hosts default --clear'\n", hf.DefaultHost)
+		}
 		sink.Dataf("No hosts registered. Add one: hexokit hosts add <url>\n")
 		return nil
 	}
@@ -457,9 +487,149 @@ func runHostsList(cmd *cobra.Command, _ []string) error {
 	w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tTRANSPORT\tURL\tCANONICAL")
 	for _, e := range entries {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Name, e.Transport, e.URL, optionalColumn(e.CanonicalURL))
+		nameCol := e.Name
+		if e.Default {
+			nameCol += " *"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", nameCol, e.Transport, e.URL, optionalColumn(e.CanonicalURL))
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if hf.DefaultHost != "" && hf.FindByName(hf.DefaultHost) == nil {
+		sink.Notef("Warning: default_host %q is not registered in hosts.yaml — run 'grid hosts default --clear'\n", hf.DefaultHost)
+	}
+	return nil
+}
+
+func runHostsDefault(cmd *cobra.Command, args []string) error {
+	sink := newSink(cmd)
+	clearFlag, _ := cmd.Flags().GetBool("clear")
+	jsonOn, _ := cmd.Flags().GetBool("json")
+
+	if clearFlag && len(args) > 0 {
+		return usageError(errors.New("cannot combine <name> with --clear"))
+	}
+
+	hPath, err := hostsPathFn()
+	if err != nil {
+		return err
+	}
+
+	if clearFlag {
+		_, wasSet, err := hosts.ClearDefaultHost(hPath)
+		if err != nil {
+			return err
+		}
+		if jsonOn {
+			sink.JSONResult(map[string]any{
+				"defaultHost": "",
+				"mode":        "local",
+				"cleared":     wasSet,
+			})
+			return nil
+		}
+		if wasSet {
+			sink.Dataf("Cleared default host (targeting local server).\n")
+		} else {
+			sink.Dataf("No default host configured (targeting local server).\n")
+		}
+		return nil
+	}
+
+	if len(args) == 1 {
+		name := strings.TrimSpace(args[0])
+		if msg := hosts.ValidateName(name); msg != "" {
+			return usageError(fmt.Errorf("invalid host name %q: %s", name, msg))
+		}
+		updated, err := hosts.SetDefaultHost(hPath, name)
+		if err != nil {
+			if errors.Is(err, hosts.ErrHostNotFound) {
+				msg := fmt.Sprintf("unknown host %q — run 'grid hosts list' or 'grid hosts add <url> --name %s'", name, name)
+				if jsonOn {
+					sink.JSONError(envelopeError{
+						Code:    envelopeCodeUsage,
+						Message: msg,
+						Hint:    "grid hosts list",
+					})
+				}
+				return usageError(errors.New(msg))
+			}
+			return err
+		}
+		saved := updated.FindByName(name)
+		if jsonOn {
+			res := map[string]any{
+				"defaultHost": saved.Name,
+				"name":        saved.Name,
+				"url":         saved.URL,
+				"transport":   hosts.ClassifyTransport(saved.URL),
+				"mode":        "remote",
+			}
+			if saved.CanonicalURL != "" {
+				res["canonicalUrl"] = saved.CanonicalURL
+			}
+			sink.JSONResult(res)
+			return nil
+		}
+		sink.Dataf("Default host: %s (%s)\n", saved.Name, saved.URL)
+		return nil
+	}
+
+	// Inspect current default host.
+	hf, err := hosts.Load(hPath)
+	if err != nil {
+		return err
+	}
+	if hf.DefaultHost == "" {
+		if jsonOn {
+			sink.JSONResult(map[string]any{
+				"defaultHost": "",
+				"mode":        "local",
+				"dangling":    false,
+			})
+			return nil
+		}
+		sink.Dataf("No default host configured (targeting local server).\n")
+		return nil
+	}
+
+	if h := hf.FindByName(hf.DefaultHost); h != nil {
+		if jsonOn {
+			res := map[string]any{
+				"defaultHost": h.Name,
+				"name":        h.Name,
+				"url":         h.URL,
+				"transport":   hosts.ClassifyTransport(h.URL),
+				"mode":        "remote",
+				"dangling":    false,
+			}
+			if h.CanonicalURL != "" {
+				res["canonicalUrl"] = h.CanonicalURL
+			}
+			sink.JSONResult(res)
+			return nil
+		}
+		sink.Dataf("Default host: %s (%s)\n", h.Name, h.URL)
+		if h.CanonicalURL != "" {
+			sink.Dataf("Canonical:    %s\n", h.CanonicalURL)
+		}
+		return nil
+	}
+
+	warnMsg := fmt.Sprintf("default_host %q is not registered in hosts.yaml — run 'grid hosts default --clear' or 'grid hosts add <url> --name %s'", hf.DefaultHost, hf.DefaultHost)
+	if jsonOn {
+		sink.JSONResult(map[string]any{
+			"defaultHost": hf.DefaultHost,
+			"mode":        "remote",
+			"dangling":    true,
+			"warning":     warnMsg,
+		})
+		return nil
+	}
+	sink.Notef("Warning: %s\n", warnMsg)
+	sink.Dataf("Default host: %s (missing from hosts.yaml)\n", hf.DefaultHost)
+	return nil
 }
 
 func runHostsRemove(cmd *cobra.Command, args []string) error {
@@ -477,15 +647,18 @@ func runHostsRemove(cmd *cobra.Command, args []string) error {
 	}
 
 	var removedHost hosts.Host
+	var clearedDefault bool
 	removed := false
 	_, err = hosts.Update(hPath, func(f *hosts.File) (bool, error) {
 		if existing := f.FindByName(name); existing != nil {
 			removedHost = *existing
 		}
+		prevDefault := f.DefaultHost
 		next, ok := f.Remove(name)
 		if !ok {
 			return false, nil
 		}
+		clearedDefault = prevDefault == name && next.DefaultHost == ""
 		*f = next
 		removed = true
 		return true, nil
@@ -504,12 +677,20 @@ func runHostsRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%s\nHint: %s", msg, hint)
 	}
 
+	if clearedDefault && !jsonOn {
+		sink.Notef("Cleared default_host (was %s).\n", removedHost.Name)
+	}
+
 	if jsonOn {
-		sink.JSONResult(map[string]any{
+		res := map[string]any{
 			"name":    removedHost.Name,
 			"url":     removedHost.URL,
 			"removed": true,
-		})
+		}
+		if clearedDefault {
+			res["clearedDefault"] = true
+		}
+		sink.JSONResult(res)
 		return nil
 	}
 	sink.Dataf("Removed host %s (%s)\n", removedHost.Name, removedHost.URL)

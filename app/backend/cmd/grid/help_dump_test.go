@@ -472,7 +472,7 @@ func TestHostsHelpDump(t *testing.T) {
 	if !ok {
 		t.Fatal("help-dump omits hosts")
 	}
-	wantSubcommands := []string{"add", "link", "list", "remove", "check"}
+	wantSubcommands := []string{"add", "default", "link", "list", "remove", "check"}
 	if len(hostsNode.Commands) != len(wantSubcommands) {
 		t.Errorf("hosts has %d subcommands, want %d", len(hostsNode.Commands), len(wantSubcommands))
 	}

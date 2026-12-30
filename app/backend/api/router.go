@@ -329,10 +329,16 @@ type Server struct {
 	allowDefaultGridSvc bool
 	gridImportCaptureFn func(ctx context.Context, server string) (*snapshot.Snapshot, error)
 
+	// Riff singleflight deduplication (/api/grid/riff + /api/grid/ops/{opId}).
+	riffFlightsMu   sync.Mutex
+	riffFlights     map[string]*gridRiffFlight
+	riffGridSpawnFn func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
+
 	// Runtime mode (transition browser UI vs headless gridd) and optional embedded SPA FS.
 	serverMode  ServerMode
 	spaFS       fs.FS
 	spaEmbedded bool
+	apiToken    string
 }
 
 // RouterOptions configures optional server mode and embedded frontend assets.
@@ -1019,6 +1025,7 @@ func (s *Server) buildRouter() chi.Router {
 	}))
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(s.apiAuthMiddleware)
 	r.Use(s.apiVersionGuardMiddleware)
 
 	// API routes
@@ -1231,6 +1238,13 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/attach", s.handleGridResourceAttach)
 	r.Get("/api/grid/workspaces/{wsId}/closed", s.handleGridClosedList)
 	r.Post("/api/grid/workspaces/{wsId}/closed/{closedId}/reopen", s.handleGridClosedReopen)
+	r.Get("/api/grid/terminals", s.handleGridTerminalsList)
+	r.Post("/api/grid/terminals/capture", s.handleGridTerminalCapture)
+	r.Post("/api/grid/terminals/send", s.handleGridTerminalSend)
+	r.Post("/api/grid/terminals/await", s.handleGridTerminalAwait)
+	r.Post("/api/grid/terminals/kill", s.handleGridTerminalKill)
+	r.Post("/api/grid/riff", s.handleGridRiff)
+	r.Get("/api/grid/ops/{opId}", s.handleGridOpLookup)
 
 	// GUI relay — the raw RFB byte stream of the host desktop over WS (binary
 	// frames only; the backend never listens on TCP itself). See api/gui_ws.go.
