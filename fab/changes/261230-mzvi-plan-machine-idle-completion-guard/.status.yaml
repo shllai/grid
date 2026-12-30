@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,23 +33,25 @@ stage_metrics:
     intake: {started_at: "2026-12-30T22:36:13Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T22:43:50Z", first_started_at: "2026-12-30T22:36:13Z", active_s: 120}
     apply: {started_at: "2026-12-30T22:43:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T22:58:09Z", first_started_at: "2026-12-30T22:43:50Z", active_s: 859}
     review: {started_at: "2026-12-30T22:58:09Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:18:35Z", first_started_at: "2026-12-30T22:58:09Z", active_s: 1226}
-    hydrate: {started_at: "2026-12-30T23:18:35Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T23:18:35Z"}
+    hydrate: {started_at: "2026-12-30T23:18:35Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:20:04Z", first_started_at: "2026-12-30T23:18:35Z", active_s: 89}
+    ship: {started_at: "2026-12-30T23:20:04Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T23:20:04Z"}
 prs: []
 base_branch: main
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 1340
+    deleted: 46
+    net: 1294
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 890
+        deleted: 44
+        net: 846
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-30T22:58:09Z"
-    computed_at_stage: apply
+        added: 687
+        deleted: 7
+        net: 680
+    computed_at: "2026-12-30T23:20:05Z"
+    computed_at_stage: hydrate
+summary: 'Guard brief idle completion with operator.IdleFloor and auto-reconcile stale missing-result alerts on delayed ## Result'
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T23:18:35Z
+last_updated: 2026-12-30T23:20:05Z
