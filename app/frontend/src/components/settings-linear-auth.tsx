@@ -650,7 +650,7 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
                 onClick={() => void handleSaveClientID()}
                 className={settingsButtonClass}
               >
-                {savingClientID ? "Saving…" : "Save Client ID"}
+                {savingClientID ? "Applying…" : "Apply Client ID"}
               </button>
             </div>
             <TextSettingError error={clientIDError} />
