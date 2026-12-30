@@ -244,31 +244,6 @@ async function parseOperatorRequestResult(res: Response): Promise<OperatorReques
 }
 
 /**
- * Server-scoped half of the operator actuation seam — the template has no
- * subject window (spawn-task, find-discussion), so the body additionally
- * carries the user's typed `text` (admitted only on templates the backend
- * declares acceptsText, capped and delimited there). Same shape as
- * sendOperatorRequest: `withServer` + `throwOnError`, with a delivered/queued
- * result for successful responses. The optional `session` scopes the
- * template's facts to one session (admitted only on templates the backend
- * declares acceptsSession; included in the body only when non-empty).
- */
-export async function sendServerOperatorRequest(
-  server: string,
-  template: string,
-  text: string,
-  session?: string,
-): Promise<OperatorRequestResult> {
-  const res = await fetch(withServer("/api/operator-request", server), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(session ? { template, text, session } : { template, text }),
-  });
-  if (!res.ok) await throwOnError(res);
-  return parseOperatorRequestResult(res);
-}
-
-/**
  * Start the server's operator via POST /api/operator/start — the daemon
  * execs its own binary as `rk operator -L <server> --json` and answers once
  * the receipt line parses. The optional `windowId` names the window the user
@@ -998,8 +973,6 @@ export type GigQuotaDocument =
       quotas: GigQuotaRow[];
       warnings?: string[];
     };
-
-export type GigApprovalMode = "bypass" | "ask" | "plan";
 
 export type GigMcpServerSummary = {
   name: string;

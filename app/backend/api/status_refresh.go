@@ -10,47 +10,38 @@ const (
 	statusRefreshTimeout     = 60 * time.Second
 )
 
-type refreshOutcome string
-
-const (
-	refreshStarted   refreshOutcome = "started"
-	refreshCoalesced refreshOutcome = "coalesced"
-	refreshThrottled refreshOutcome = "throttled"
-)
-
 // kickStatusRefresh starts a throttled PR refresh in the background for
-// handlePlanRefresh and reports which fate applied.
-func (s *Server) kickStatusRefresh() refreshOutcome {
-	outcome := s.startStatusRefresh()
-	if outcome == refreshStarted {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), statusRefreshTimeout)
-			defer cancel()
-			if s.refreshCollectorFn != nil {
-				s.refreshCollectorFn(ctx)
-			}
-			if s.refreshBranchFn != nil {
-				s.refreshBranchFn(ctx)
-			}
-			s.finishStatusRefresh()
-		}()
+// handlePlanRefresh.
+func (s *Server) kickStatusRefresh() {
+	if !s.startStatusRefresh() {
+		return
 	}
-	return outcome
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), statusRefreshTimeout)
+		defer cancel()
+		if s.refreshCollectorFn != nil {
+			s.refreshCollectorFn(ctx)
+		}
+		if s.refreshBranchFn != nil {
+			s.refreshBranchFn(ctx)
+		}
+		s.finishStatusRefresh()
+	}()
 }
 
-func (s *Server) startStatusRefresh() refreshOutcome {
+func (s *Server) startStatusRefresh() bool {
 	s.refreshStatusMu.Lock()
 	defer s.refreshStatusMu.Unlock()
 	if s.refreshStatusInFlight {
-		return refreshCoalesced
+		return false
 	}
 	now := s.now()
 	if !s.refreshStatusLast.IsZero() && now.Sub(s.refreshStatusLast) < statusRefreshMinInterval {
-		return refreshThrottled
+		return false
 	}
 	s.refreshStatusInFlight = true
 	s.refreshStatusLast = now
-	return refreshStarted
+	return true
 }
 
 func (s *Server) finishStatusRefresh() {

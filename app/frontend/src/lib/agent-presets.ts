@@ -71,16 +71,7 @@ export async function loadMachineAgentPresets(): Promise<FabAgentPreset[] | unde
   return (await loadMachineAgentPresetInfo()).presets;
 }
 
-const repoLists = new Map<string, FabAgentPreset[]>();
-
-const repoKey = (server: string, session: string) => `${server}/${session}`;
-
-export function recallRepoAgentPresets(server: string, session: string): FabAgentPreset[] | undefined {
-  return repoLists.get(repoKey(server, session));
-}
-
 /** Test seam: forget every cached list. */
 export function resetAgentPresetCache(): void {
   machineInfo = null;
-  repoLists.clear();
 }

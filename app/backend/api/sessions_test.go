@@ -77,10 +77,6 @@ type mockTmuxOps struct {
 	unsetWindowOptionWindowID string
 	unsetWindowOptionOption   string
 
-	getSessionOrderCalled bool
-	getSessionOrderResult []string
-	getSessionOrderErr    error
-
 	rankMu                     sync.Mutex
 	readServerMarksByServer    map[string]tmux.ServerMarks
 	readServerMarksErrByServer map[string]error
@@ -268,11 +264,6 @@ func (m *mockTmuxOps) ComparePRNudgeState(ctx context.Context, windowID, server,
 		return true, m.unsetWindowOption(windowID, tmux.PRNudgeStateOption)
 	}
 	return true, m.setWindowOption(windowID, tmux.PRNudgeStateOption, value)
-}
-
-func (m *mockTmuxOps) GetSessionOrder(ctx context.Context, server string) ([]string, error) {
-	m.getSessionOrderCalled = true
-	return m.getSessionOrderResult, m.getSessionOrderErr
 }
 
 func (m *mockTmuxOps) ReadServerMarks(ctx context.Context, server string) (tmux.ServerMarks, error) {

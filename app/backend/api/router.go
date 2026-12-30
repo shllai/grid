@@ -74,7 +74,6 @@ type TmuxOps interface {
 	ListServers(ctx context.Context) ([]string, error)
 	ListSessions(ctx context.Context, server string) ([]tmux.SessionInfo, error)
 	ComparePRNudgeState(ctx context.Context, windowID, server, expected, value string) (bool, error)
-	GetSessionOrder(ctx context.Context, server string) ([]string, error)
 	ReadServerMarks(ctx context.Context, server string) (tmux.ServerMarks, error)
 	ClearPaneMode(ctx context.Context, paneID, server string) error
 	SetAgentSendBuffer(ctx context.Context, text, server string) error
@@ -592,9 +591,6 @@ func (p *prodTmuxOps) ListSessions(ctx context.Context, server string) ([]tmux.S
 }
 func (p *prodTmuxOps) ComparePRNudgeState(ctx context.Context, windowID, server, expected, value string) (bool, error) {
 	return tmux.ComparePRNudgeState(ctx, windowID, server, expected, value)
-}
-func (p *prodTmuxOps) GetSessionOrder(ctx context.Context, server string) ([]string, error) {
-	return tmux.GetSessionOrder(ctx, server)
 }
 func (p *prodTmuxOps) ReadServerMarks(ctx context.Context, server string) (tmux.ServerMarks, error) {
 	return tmux.ReadServerMarks(ctx, server)

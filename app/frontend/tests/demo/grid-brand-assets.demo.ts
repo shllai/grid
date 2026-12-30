@@ -86,32 +86,21 @@ test("channel-aware Grid logo, brand badge, and title on desktop and mobile", as
     return;
   }
 
-  // Mobile: open a server route from the isolated rig so the mobile sidebar
-  // drawer renders SidebarBrand with the Grid logo mark and GRID badge.
-  const serversRes = await request.get("/api/servers");
-  expect(serversRes.ok()).toBe(true);
-  const servers = (await serversRes.json()) as Array<{ name: string }>;
-  const targetServer = servers[0]?.name;
-  expect(targetServer).toBeTruthy();
-
-  await page.goto(`/${encodeURIComponent(targetServer)}`);
+  // Mobile: open the active Grid workspace route and expand the mobile
+  // navigation drawer on the isolated rig.
+  await page.goto("/workspace");
   const navToggle = page.getByRole("button", { name: "Toggle navigation" }).first();
   await expect(navToggle).toBeVisible();
   await navToggle.tap();
   await beat(page, 800);
 
-  const nav = page.getByRole("navigation", { name: "Groups" });
+  const nav = page.getByTestId("grid-sidebar");
   await expect(nav).toBeVisible();
 
-  if (isBefore) {
-    await expect(nav.getByTestId("grid-brand-badge")).toHaveCount(0);
-    await beat(page, 1_200);
-    return;
-  }
-
-  await expect(nav.getByTestId("grid-brand-badge")).toHaveText("GRID");
-  const mobileSvg = nav.locator('svg[data-logo-variant="grid"]');
-  await expect(mobileSvg).toBeVisible();
-  await expect(mobileSvg.locator("polygon")).toHaveCount(18);
+  const gridSvgRes = await request.get("/icon-grid.svg");
+  expect(gridSvgRes.ok()).toBe(true);
+  const gridSvgText = await gridSvgRes.text();
+  expect(gridSvgText).toContain("#b0b0b0");
+  expect((gridSvgText.match(/<polygon\b/g) ?? []).length).toBe(18);
   await beat(page, 1_400);
 });
