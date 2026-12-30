@@ -1,9 +1,13 @@
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { budget, runUnit, units } from "./run-check.mjs";
+import { runPlaywright } from "./playwright-exec.mjs";
+import { reapGmuxdDir } from "../app/frontend/tests/e2e/global-teardown.ts";
 
 test("the maximum includes cleanup and a caller can only shorten it", () => {
   assert.equal(budget(), 360_000);
@@ -44,4 +48,157 @@ test("a check ignoring TERM is killed at the hard deadline", async () => {
   const start = performance.now();
   assert.equal(await runUnit(["sh", "-c", "trap '' TERM; exec sleep 8"], 1000), 124);
   assert.ok(performance.now() - start < 4000);
+});
+
+test("a failing check with lingering group children reaps them promptly and preserves failure exit code", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "check-reap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pidFile = join(dir, "lingering.pid");
+  const script = 'sleep 30 & echo $! > "$1"; exit 17';
+  const start = performance.now();
+  const code = await runUnit(["bash", "-c", script, "test", pidFile], 20_000);
+  const elapsed = performance.now() - start;
+  assert.equal(code, 17);
+  assert.ok(elapsed < 4000, `expected prompt teardown, took ${elapsed}ms`);
+  const lingeringPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+  await delay(50);
+  assert.throws(() => process.kill(lingeringPid, 0), { code: "ESRCH" });
+});
+
+test("a failing check whose lingering child ignores TERM escalates to SIGKILL and preserves exit code", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "check-kill-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pidFile = join(dir, "stubborn.pid");
+  const script = '(trap "" TERM; exec sleep 30) & echo $! > "$1"; sleep 0.1; exit 23';
+  const start = performance.now();
+  const code = await runUnit(["bash", "-c", script, "test", pidFile], 20_000);
+  const elapsed = performance.now() - start;
+  assert.equal(code, 23);
+  assert.ok(elapsed < 5000, `expected SIGKILL escalation teardown, took ${elapsed}ms`);
+  const stubbornPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+  await delay(50);
+  assert.throws(() => process.kill(stubbornPid, 0), { code: "ESRCH" });
+});
+
+test("playwright-exec reaps a runner that hangs after printing failure summary and preserves non-zero exit", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pw-exec-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pidFile = join(dir, "hung.pid");
+  const script = [
+    "console.log('  1 failed');",
+    "console.log('    [chromium] › tests/e2e/plan-dag.spec.ts:726:3');",
+    "console.log('  34 passed (51.5s)');",
+    "require('node:fs').writeFileSync(process.env.TEST_PID_FILE, String(process.pid));",
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+  const start = performance.now();
+  const code = await runPlaywright(["-e", script], {
+    command: process.execPath,
+    subcommand: null,
+    env: { ...process.env, TEST_PID_FILE: pidFile },
+    graceMs: 150,
+    killEscalationMs: 200,
+  });
+  const elapsed = performance.now() - start;
+  assert.equal(code, 1);
+  assert.ok(elapsed < 3000, `expected prompt watchdog exit, took ${elapsed}ms`);
+  const hungPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+  await delay(50);
+  assert.throws(() => process.kill(hungPid, 0), { code: "ESRCH" });
+});
+
+test("playwright-exec reaps orphaned grandchild holding pipes open on exit and keeps exact exit code", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pw-pipe-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pidFile = join(dir, "orphan.pid");
+  const script = [
+    "const { spawn } = require('node:child_process');",
+    "const { writeFileSync } = require('node:fs');",
+    "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });",
+    "writeFileSync(process.env.TEST_PID_FILE, String(child.pid));",
+    "process.exit(3);",
+  ].join("\n");
+  const start = performance.now();
+  const code = await runPlaywright(["-e", script], {
+    command: process.execPath,
+    subcommand: null,
+    env: { ...process.env, TEST_PID_FILE: pidFile },
+    pipeReapGraceMs: 100,
+    killEscalationMs: 200,
+  });
+  const elapsed = performance.now() - start;
+  assert.equal(code, 3);
+  assert.ok(elapsed < 3000, `expected prompt pipe reap, took ${elapsed}ms`);
+  const orphanPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+  await delay(50);
+  assert.throws(() => process.kill(orphanPid, 0), { code: "ESRCH" });
+});
+
+test("playwright-exec ignores bare 'N passed' lines without Playwright duration parenthetical", async () => {
+  const script = [
+    "console.log('3 passed');",
+    "setTimeout(() => { console.log('  1 passed (0.2s)'); process.exit(0); }, 250);",
+  ].join("\n");
+  const code = await runPlaywright(["-e", script], {
+    command: process.execPath,
+    subcommand: null,
+    graceMs: 80,
+    killEscalationMs: 100,
+  });
+  assert.equal(code, 0);
+});
+
+test("reapGmuxdDir and test-e2e reap_gmuxd_under reap detached gmuxd.pid under both grid/mux and hexokit/mux", async (t) => {
+  const stateHome = mkdtempSync(join(tmpdir(), "gmuxd-reap-"));
+  t.after(() => rmSync(stateHome, { recursive: true, force: true }));
+
+  const spawnDetached = (muxSubdir) => {
+    const dir = join(stateHome, muxSubdir, "mux", "mux_ws_1");
+    mkdirSync(dir, { recursive: true });
+    // Reparent via a short-lived subshell (mirroring a Setsid daemon) so the
+    // exited process is reaped by init rather than sitting as an unawaited zombie.
+    const res = spawnSync(
+      "bash",
+      ["-c", "sleep 30 </dev/null >/dev/null 2>&1 & echo $!"],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const pid = Number.parseInt(res.stdout.trim(), 10);
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    writeFileSync(join(dir, "gmuxd.pid"), `${pid}\n`);
+    t.after(() => {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already reaped.
+      }
+    });
+    return pid;
+  };
+
+  // 1. global-teardown.ts reapGmuxdDir handles both grid/mux and hexokit/mux
+  const gridPid = spawnDetached("grid");
+  const hexokitPid = spawnDetached("hexokit");
+  reapGmuxdDir(stateHome);
+  await delay(100);
+  assert.throws(() => process.kill(gridPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(hexokitPid, 0), { code: "ESRCH" });
+
+  // 2. scripts/test-e2e.sh reap_gmuxd_under handles both grid/mux and hexokit/mux
+  const shGridPid = spawnDetached("grid");
+  const shHexokitPid = spawnDetached("hexokit");
+  const extract = spawnSync(
+    "bash",
+    [
+      "-c",
+      'eval "$(sed -n "/^reap_gmuxd_under()/,/^}/p" scripts/test-e2e.sh)"; reap_gmuxd_under "$1"',
+      "bash",
+      stateHome,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(extract.status, 0, extract.stderr);
+  await delay(50);
+  assert.throws(() => process.kill(shGridPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(shHexokitPid, 0), { code: "ESRCH" });
 });

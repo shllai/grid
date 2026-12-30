@@ -3,6 +3,8 @@ import { performance } from 'node:perf_hooks'
 
 const activeTests = new Map()
 const packageLogs = new Map()
+const profileEnabled = process.env.GRID_GO_TEST_PROFILE === '1'
+const testTimings = []
 let finished = 0
 let sawTest = false
 
@@ -33,6 +35,9 @@ function handleEvent(event) {
     activeTests.set(name, { pkg: Package, started: performance.now() })
   } else if (Test) {
     if (['pause', 'skip', 'fail', 'pass'].includes(Action)) activeTests.delete(name)
+    if (profileEnabled && !Test.includes('/') && ['pass', 'fail'].includes(Action) && typeof Elapsed === 'number') {
+      testTimings.push({ name, pkg: Package, elapsed: Elapsed })
+    }
   } else if (['skip', 'fail', 'pass'].includes(Action)) {
     if (Action === 'fail') process.stdout.write((packageLogs.get(Package) ?? []).join(''))
     packageLogs.delete(Package)
@@ -60,4 +65,11 @@ try {
 } finally {
   clearInterval(heartbeat)
   for (const lines of packageLogs.values()) process.stdout.write(lines.join(''))
+  if (profileEnabled && testTimings.length) {
+    testTimings.sort((a, b) => b.elapsed - a.elapsed)
+    console.log('\n[go test profile] top 30 slowest tests:')
+    for (const t of testTimings.slice(0, 30)) {
+      console.log(`  ${t.elapsed.toFixed(3)}s  ${t.name}`)
+    }
+  }
 }

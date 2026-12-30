@@ -1162,7 +1162,7 @@ func TestLegacyOptionsScanSkipsFailingServer(t *testing.T) {
 	}
 	t.Cleanup(func() { tmuxServerList = orig })
 
-	results, err := legacyOptionsScan(context.Background())
+	results, err := realLegacyOptionsScan(context.Background())
 	if err != nil {
 		t.Fatalf("scan errored on a dead server: %v — a failing server must be skipped", err)
 	}

@@ -30,6 +30,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.release-tag.outputs.tag }}
     steps:
@@ -58,7 +59,7 @@ jobs:
         working-directory: app/backend
         run: |
           go run ./cmd/whats-new --output ../../_site --released-through "${{ steps.release-tag.outputs.tag }}"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: steps.release-tag.outputs.tag != ''
         with:
           path: _site
@@ -67,6 +68,7 @@ jobs:
     needs: build
     if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write

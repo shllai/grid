@@ -202,26 +202,28 @@ _bench_wan_active=0
 
 reap_gmuxd_under() {
   local state_home="$1"
-  local pidfile pid i
-  [ -d "$state_home/hexokit/mux" ] || return 0
-  for pidfile in "$state_home"/hexokit/mux/*/gmuxd.pid; do
-    [ -f "$pidfile" ] || continue
-    pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
-    case "$pid" in
-      ""|*[!0-9]*) continue ;;
-    esac
-    if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
-      kill -TERM -- "-$pid" 2>/dev/null || true
-      kill -TERM "$pid" 2>/dev/null || true
-      for i in $(seq 1 20); do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.05
-      done
-      if kill -0 "$pid" 2>/dev/null; then
-        kill -KILL -- "-$pid" 2>/dev/null || true
-        kill -KILL "$pid" 2>/dev/null || true
+  local mux_base pidfile pid i
+  for mux_base in "$state_home/grid/mux" "$state_home/hexokit/mux"; do
+    [ -d "$mux_base" ] || continue
+    for pidfile in "$mux_base"/*/gmuxd.pid; do
+      [ -f "$pidfile" ] || continue
+      pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
+      case "$pid" in
+        ""|*[!0-9]*) continue ;;
+      esac
+      if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
+        kill -TERM -- "-$pid" 2>/dev/null || true
+        kill -TERM "$pid" 2>/dev/null || true
+        for i in $(seq 1 20); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 0.05
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+          kill -KILL -- "-$pid" 2>/dev/null || true
+          kill -KILL "$pid" 2>/dev/null || true
+        fi
       fi
-    fi
+    done
   done
 }
 
@@ -243,9 +245,23 @@ cleanup() {
   # group untouched.
   # `${arr[@]+"${arr[@]}"}`: an empty array under `set -u` is an unbound
   # variable on bash 3.2 (stock macOS), and cleanup can fire before any launch.
-  local pgid
+  local pgid i
   for pgid in ${DEV_PGIDS[@]+"${DEV_PGIDS[@]}"}; do
     kill -- "-$pgid" 2>/dev/null || true
+  done
+  for i in $(seq 1 15); do
+    local any_alive=0
+    for pgid in ${DEV_PGIDS[@]+"${DEV_PGIDS[@]}"}; do
+      if kill -0 -- "-$pgid" 2>/dev/null; then
+        any_alive=1
+        break
+      fi
+    done
+    [ "$any_alive" -eq 0 ] && break
+    sleep 0.1
+  done
+  for pgid in ${DEV_PGIDS[@]+"${DEV_PGIDS[@]}"}; do
+    kill -KILL -- "-$pgid" 2>/dev/null || true
   done
   # Kill this worktree's own socket family: the primary (…-0) AND any
   # secondary servers tests spun up (…-multi-*, …-scope-*, …). The glob
@@ -267,17 +283,25 @@ cleanup() {
   # glob loop also visits family sockets whose servers are ALREADY dead (a dead
   # socket still passes -S): the kill fails best-effort and the rm then clears
   # the residue file (e.g. secondaries a spec's afterAll killed mid-run).
+  kill_tmux_server() {
+    local srv="$1"
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 5 tmux -L "$srv" kill-server 2>/dev/null || true
+    else
+      tmux -L "$srv" kill-server 2>/dev/null || true
+    fi
+  }
   local sock_dir="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
   case "$E2E_TMUX_FAMILY" in
     rk-test-e2e | grid-test-e2e-)
       echo "WARNING: refusing the family socket sweep — anchor '$E2E_TMUX_FAMILY' is a bare default that prefixes every worktree's family. Reaping only the primary '$E2E_TMUX_SERVER'." >&2
-      tmux -L "$E2E_TMUX_SERVER" kill-server 2>/dev/null || true
+      kill_tmux_server "$E2E_TMUX_SERVER"
       rm -f "$sock_dir/$E2E_TMUX_SERVER" 2>/dev/null || true
       ;;
     *)
       for sock in "$sock_dir/${E2E_TMUX_FAMILY}"*; do
         [ -S "$sock" ] || continue
-        tmux -L "$(basename "$sock")" kill-server 2>/dev/null || true
+        kill_tmux_server "$(basename "$sock")"
         rm -f "$sock" 2>/dev/null || true
       done
       ;;
@@ -575,7 +599,7 @@ run_playwright() {
     "$SCRIPT_DIR/gui-perf-link.sh" on "$BENCH_BACKEND_PORT" "${GRID_BENCH_WAN_RTT:-100}" "${GRID_BENCH_WAN_MBIT:-20}" >&2
     _bench_wan_active=1
   fi
-  cd "$PLAYWRIGHT_DIR" && GRID_PORT=$E2E_PORT E2E_PORT=$E2E_PORT E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" GRID_CODE_SERVER_PORT="$GRID_CODE_SERVER_PORT" XDG_STATE_HOME="${RIG_STATE[0]}" GRID_CONFIG_DIR="$GRID_CONFIG_DIR" E2E_RIGS="$E2E_RIGS" GRID_E2E_WORKERS="$E2E_WORKERS" BENCH_BACKEND_PORT="$BENCH_BACKEND_PORT" BENCH_BACKEND_PID_FILE="$BENCH_BACKEND_PID_FILE" without_lock_fd pnpm exec playwright test ${PLAYWRIGHT_CONFIG_ARGS[@]+"${PLAYWRIGHT_CONFIG_ARGS[@]}"} "$@"
+  cd "$PLAYWRIGHT_DIR" && GRID_PORT=$E2E_PORT E2E_PORT=$E2E_PORT E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" GRID_CODE_SERVER_PORT="$GRID_CODE_SERVER_PORT" XDG_STATE_HOME="${RIG_STATE[0]}" GRID_CONFIG_DIR="$GRID_CONFIG_DIR" E2E_RIGS="$E2E_RIGS" GRID_E2E_WORKERS="$E2E_WORKERS" BENCH_BACKEND_PORT="$BENCH_BACKEND_PORT" BENCH_BACKEND_PID_FILE="$BENCH_BACKEND_PID_FILE" PWTEST_CHILD_PROCESS_TIMEOUT="${PWTEST_CHILD_PROCESS_TIMEOUT:-15000}" without_lock_fd node "$SCRIPT_DIR/playwright-exec.mjs" ${PLAYWRIGHT_CONFIG_ARGS[@]+"${PLAYWRIGHT_CONFIG_ARGS[@]}"} "$@"
 }
 
 # Concurrency throttle (load, not correctness — the derived identity already

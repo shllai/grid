@@ -1448,4 +1448,63 @@ describe("PlanPage", () => {
     await waitFor(() => expect(screen.getByTestId("mobile-plan-org-badge")).toBeInTheDocument());
     expect(screen.getByTestId("mobile-plan-org-badge")).toHaveTextContent("acme");
   });
+
+  it("does not re-steal focus from other inputs or an open modal on subsequent sessionsByServer target refreshes", async () => {
+    const makeDaemonSessions = (): ProjectSession[] => [
+      {
+        name: "_rk-operator",
+        windows: [
+          {
+            windowId: "@99",
+            index: 0,
+            name: "operator",
+            worktreePath: "/tmp/plan",
+            activity: "idle",
+            isActiveWindow: true,
+            activityTimestamp: 0,
+            role: "operator",
+            agentState: "waiting",
+            panes: [{ paneId: "%99", paneIndex: 0, cwd: "/tmp/plan", command: "claude", isActive: true }],
+          },
+        ],
+      },
+    ];
+    mocks.sessionsByServer = new Map([["grid-daemon", makeDaemonSessions()]]);
+
+    const { rerender } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-view-tabs")).toBeInTheDocument());
+
+    const actions = mocks.registerPalette.mock.calls.at(-1)?.[0] as Array<{
+      label: string;
+      onSelect: () => void;
+    }>;
+    const toOperator = actions.find((a) => a.label === "Plan: Switch to Operator tab");
+    expect(toOperator).toBeDefined();
+    act(() => toOperator!.onSelect());
+
+    const compose = await screen.findByTestId("plan-operator-compose-input");
+    expect(document.activeElement).toBe(compose);
+
+    // Move focus to a simulated Command Palette modal input and refresh sessionsByServer
+    // (producing a new target object reference with the same windowId).
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    const paletteInput = document.createElement("input");
+    dialog.appendChild(paletteInput);
+    document.body.appendChild(dialog);
+    try {
+      paletteInput.focus();
+      expect(document.activeElement).toBe(paletteInput);
+
+      mocks.sessionsByServer = new Map([
+        ["grid-daemon", makeDaemonSessions()],
+        ["default", []],
+      ]);
+      rerender(<PlanPage />);
+      expect(document.activeElement).toBe(paletteInput);
+    } finally {
+      dialog.remove();
+    }
+  });
 });

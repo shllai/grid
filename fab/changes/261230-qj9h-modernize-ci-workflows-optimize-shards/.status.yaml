@@ -1,0 +1,59 @@
+id: qj9h
+name: 261230-qj9h-modernize-ci-workflows-optimize-shards
+created: 2026-12-30T08:14:29Z
+created_by: sahil-noon
+change_type: ci
+issues:
+    - SHL-154
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 10
+    acceptance_count: 19
+    acceptance_completed: 19
+confidence:
+    certain: 5
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 80.0
+        reversibility: 88.6
+        competence: 85.7
+        disambiguation: 82.9
+stage_metrics:
+    intake: {started_at: "2026-12-30T08:14:29Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T08:22:13Z", first_started_at: "2026-12-30T08:14:29Z", active_s: 202}
+    apply: {started_at: "2026-12-30T10:21:07Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T10:29:32Z", first_started_at: "2026-12-30T08:22:13Z", active_s: 6471}
+    review: {started_at: "2026-12-30T10:29:32Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T10:34:25Z", first_started_at: "2026-12-30T10:01:39Z", active_s: 1461}
+    hydrate: {started_at: "2026-12-30T10:34:25Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T10:36:29Z", first_started_at: "2026-12-30T10:34:25Z", active_s: 124}
+    ship: {started_at: "2026-12-30T10:36:29Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T10:38:37Z", first_started_at: "2026-12-30T10:36:29Z", active_s: 128}
+prs:
+    - https://github.com/shllai/grid/pull/6
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 1287
+    deleted: 80
+    net: 1207
+    excluding:
+        added: 668
+        deleted: 71
+        net: 597
+    tests:
+        added: 30
+        deleted: 3
+        net: 27
+    computed_at: "2026-12-30T10:38:37Z"
+    computed_at_stage: ship
+summary: Modernize Grid CI/Pages/Release workflows to Node 26 and node24 SHA-pinned actions, document read-only gmux audit and 5-shard recommendation, fix PlanOperatorPane modal-focus race and E2E post-summary/gmuxd teardown, and stub host-probing doctor seams in backend -race tests
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T10:38:37Z

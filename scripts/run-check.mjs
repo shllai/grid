@@ -32,7 +32,12 @@ export function runUnit([command, ...args], limit) {
     const child = spawn(command, args, { stdio: "inherit", detached: true });
     let stopped;
     let killTimer;
+    let exited = false;
+    let exitResult;
+    let finished = false;
+    let reaping = false;
     const grace = Math.min(15_000, limit / 10);
+    const reapGrace = Math.min(2_000, grace);
     const deadline = setTimeout(() => {
       console.error(`[check] timeout, cleaning up ${label}. Diagnose before retrying.`);
       stop(124);
@@ -48,11 +53,46 @@ export function runUnit([command, ...args], limit) {
       }
     }
     function stop(code) {
-      if (stopped) return;
+      if (stopped !== undefined) return;
       stopped = code;
       clearTimeout(deadline);
       signalGroup("SIGTERM");
       killTimer = setTimeout(() => signalGroup("SIGKILL"), grace);
+    }
+    function finish(result) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(deadline);
+      clearTimeout(killTimer);
+      for (const [sig, handler] of handlers) process.off(sig, handler);
+      const seconds = ((performance.now() - start) / 1000).toFixed(1);
+      console.error(`[check] ${label} · ${seconds}s · exit ${result}`);
+      resolve(result);
+    }
+    function reapLingeringGroup(result) {
+      if (finished || reaping) return;
+      reaping = true;
+      if (!signalGroup(0)) {
+        finish(result);
+        return;
+      }
+      // Subprocess exited while leaving descendant processes in its process
+      // group. Reap them promptly without waiting for the outer deadline and
+      // preserve the original exit status.
+      signalGroup("SIGTERM");
+      const reapDeadline = performance.now() + reapGrace;
+      const poll = setInterval(() => {
+        if (!signalGroup(0)) {
+          clearInterval(poll);
+          finish(result);
+          return;
+        }
+        if (performance.now() >= reapDeadline) {
+          signalGroup("SIGKILL");
+          clearInterval(poll);
+          finish(result);
+        }
+      }, 25);
     }
     const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((sig) => {
       const handler = () => stop(128 + constants.signals[sig]);
@@ -60,16 +100,27 @@ export function runUnit([command, ...args], limit) {
       return [sig, handler];
     });
     child.once("error", (err) => console.error(`[check] ${err.message}`));
+    child.once("exit", (code, signal) => {
+      exited = true;
+      exitResult = stopped ?? (signal ? 128 + constants.signals[signal] : code < 0 ? 127 : code);
+      if (stopped === undefined) {
+        clearTimeout(deadline);
+        reapLingeringGroup(exitResult);
+      }
+    });
     child.once("close", (code, signal) => {
       clearTimeout(deadline);
       // A wrapper can finish before a nested rig's EXIT trap has removed
       // shaping and sockets. Keep the cleanup window for that group.
       if (!stopped || !signalGroup(0)) clearTimeout(killTimer);
-      for (const [sig, handler] of handlers) process.off(sig, handler);
-      const result = stopped ?? (signal ? 128 + constants.signals[signal] : code < 0 ? 127 : code);
-      const seconds = ((performance.now() - start) / 1000).toFixed(1);
-      console.error(`[check] ${label} · ${seconds}s · exit ${result}`);
-      resolve(result);
+      const result = exited
+        ? exitResult
+        : (stopped ?? (signal ? 128 + constants.signals[signal] : code < 0 ? 127 : code));
+      if (stopped !== undefined) {
+        finish(result);
+      } else {
+        reapLingeringGroup(result);
+      }
     });
   });
 }

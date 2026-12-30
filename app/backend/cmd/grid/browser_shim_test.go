@@ -10,6 +10,7 @@ import (
 )
 
 func TestBrowserShimRunsBrowseAndFallsBack(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rk := writeStub(t, t.TempDir(), "rk", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", 0o755)
 	dir := rkShimsDir(home)
@@ -54,9 +55,11 @@ func TestBrowserShimRunsBrowseAndFallsBack(t *testing.T) {
 }
 
 func TestBrowserShimInstallerPlatformsAndOwnership(t *testing.T) {
+	t.Parallel()
 	const rk = "/opt/example/bin/rk"
 	for _, goos := range []string{"linux", "darwin"} {
 		t.Run(goos, func(t *testing.T) {
+			t.Parallel()
 			home := t.TempDir()
 			var out bytes.Buffer
 			sink := newSinkWriters(&out, &out)
@@ -107,6 +110,7 @@ func TestBrowserShimInstallerPlatformsAndOwnership(t *testing.T) {
 }
 
 func TestBrowserShimWaitsForRkDuringRelink(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rk := filepath.Join(home, "rk")
 	dir := rkShimsDir(home)
@@ -121,8 +125,10 @@ func TestBrowserShimWaitsForRkDuringRelink(t *testing.T) {
 }
 
 func TestManagedBrowserShimRequiresOwnedRegularEntry(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"marker-in-script-body", "dangling-symlink", "symlink-to-owned-file"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			home := t.TempDir()
 			dir := rkShimsDir(home)
 			path := filepath.Join(dir, browserShimName)
