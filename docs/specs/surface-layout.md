@@ -1,5 +1,28 @@
 # Surface Layout — The Center Is a Layout of Surfaces
 
+> **Standalone Grid Authority**: In standalone `shllai/grid`, Grid workspace tabs use
+> split/stack layout trees stored in `state.db` (`GridWorkspacePage`, `GridStage`, `GridStack`,
+> `GridSurfaceView`), with `<GridTerminal>` rendering HMXP v1 terminals over `/ws/grid/terminals`.
+> The original HexoKit/`run-kit` `@rk_win_layout` specification below is preserved for provenance.
+
+## Standalone Grid Terminal Sizing, Visibility & Surface Layout (Current Authority)
+
+- **Constant 1:1 `<GridTerminal>` rendering (`GridTerminal` & shared renderer backends)**:
+  - All three renderer backends (`Canvas2DBackend`, `WebGL2Backend`, `WebGPUBackend`) share `syncPaneCanvasSize(canvas, targetW, targetH, dpr)`, sizing the backing store to `targetW = max(1, cols * cellWidthPx)` × `targetH = max(1, rows * cellHeightPx)` and inline CSS dimensions to `${targetW / dpr}px` × `${targetH / dpr}px`.
+  - `<canvas data-testid="grid-terminal-canvas">` renders top-left aligned (`block shrink-0`, never `w-full h-full`) inside a container and `grid-terminal-viewport` painted with `activePalette.background`, keeping rendered CSS line height constant (`cellHeightPx / dpr`) across arbitrary viewport heights, split drags, and sidebar resizes.
+  - Interactive owners (`interactiveOwner === true`) compute PTY `cols`/`rows` in `sendResizeIfOwner()` using `floor(viewportWidth / (cellWidthPx / dpr))` and `floor(viewportHeight / (cellHeightPx / dpr))` so the 1:1 canvas never overflows its viewport (`overflow-hidden`).
+  - Read-only / non-owner observers (`!interactiveOwner`) retain exact 1:1 cell dimensions without stretching, use `overflow-auto` on `grid-terminal-viewport` to clip/scroll oversized remote grids cleanly, and anchor `getCellAtPointer()` to `canvas.getBoundingClientRect()` using `cellWidthPx / dpr` × `cellHeightPx / dpr` so selection, mouse reporting, and OSC 8 link hover stay accurate when scrolled.
+- **Split terminal visibility & stream priority (`GridTerminalSurface`)**:
+  - Stream priority is derived from visibility and read-only posture rather than focus: `!activeInStack ? "paused" : readOnly ? "normal" : "high"`.
+  - Every visible (`activeInStack === true`) non-read-only terminal in a split subscribes at `priority: "high"`, giving it interactive resize ownership (`isOwner: true` per `/ws/grid/terminals`) so split drags, sidebar resizes, and tab switches resize all visible terminals immediately without requiring a click first.
+  - Keyboard/IME focus, active cursor style, and docked compose focus remain bound to `focused && activeInStack`. Hidden surfaces in a stack (`activeInStack === false`) remain `priority: "paused"`.
+- **Tile layout & sidebar craft rules**:
+  - `GridVSCodeSurface` wraps `<CodeSurface>` in a `flex flex-col h-full w-full min-h-0 min-w-0` container, and `<CodeSurface>` root elements (`<iframe>`, empty, pending) carry `h-full` so editors fill 100% of solo and split tiles.
+  - `GridWebviewSurface` empty state (`grid-webview-empty`) wraps its onboarding block in an inner `my-auto` flex column inside its `overflow-y-auto` container so tall tiles center vertically while short split tiles scroll cleanly without clipping the top heading.
+  - `GridSidebar` workspace and tab rows reserve `group-hover:pr-14 group-has-[:focus-visible]:pr-14` and hide the `sfcIds.length > 1` surface-count badge on fine-pointer hover/focus-within so the hover action cluster (`✎ ×`) never overlaps row text or badges.
+
+---
+
 > The terminal route's center becomes a **layout manager**: one or more tiles
 > (bounded by a per-viewport size floor, not a fixed cap), each rendering a
 > **surface** (a (substrate, lens) pair per

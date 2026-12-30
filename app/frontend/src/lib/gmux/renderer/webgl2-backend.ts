@@ -4,7 +4,7 @@ import {
   SOLID_FLOATS_PER_INSTANCE,
 } from "./gpu-instances";
 import type { GlyphAtlas } from "./glyph-atlas";
-import type { PaneRenderFrame, RendererBackend } from "./types-renderer";
+import { syncPaneCanvasSize, type PaneRenderFrame, type RendererBackend } from "./types-renderer";
 
 const SOLID_VS = `#version 300 es
 precision highp float;
@@ -319,10 +319,7 @@ export class WebGL2Backend implements RendererBackend {
     if (!targetCtx) return false;
 
     const { width, height } = this.builder.build(frame, atlas);
-    if (frame.canvas.width !== width || frame.canvas.height !== height) {
-      frame.canvas.width = width;
-      frame.canvas.height = height;
-    }
+    syncPaneCanvasSize(frame.canvas, width, height, atlas.cellMetrics.dpr);
 
     if (this.canvas.width < width || this.canvas.height < height) {
       this.canvas.width = Math.max(this.canvas.width, width);

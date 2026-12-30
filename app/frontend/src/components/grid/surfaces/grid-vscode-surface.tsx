@@ -62,7 +62,7 @@ export function GridVSCodeSurface({
 
   return (
     <div
-      className="h-full w-full min-h-0 min-w-0"
+      className="flex flex-col h-full w-full min-h-0 min-w-0"
       data-testid={`grid-vscode-surface-${surface.id}`}
       onPointerDown={onFocusRequest}
     >

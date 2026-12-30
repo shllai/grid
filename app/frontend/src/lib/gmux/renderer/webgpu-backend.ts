@@ -4,7 +4,7 @@ import {
   SOLID_FLOATS_PER_INSTANCE,
 } from "./gpu-instances";
 import type { GlyphAtlas } from "./glyph-atlas";
-import type { PaneRenderFrame, RendererBackend } from "./types-renderer";
+import { syncPaneCanvasSize, type PaneRenderFrame, type RendererBackend } from "./types-renderer";
 
 // Minimal structural WebGPU interfaces so TypeScript compiles cleanly without
 // requiring @webgpu/types as a dependency.
@@ -359,10 +359,7 @@ export class WebGPUBackend implements RendererBackend {
     if (!targetCtx) return false;
 
     const { width, height } = this.builder.build(frame, atlas);
-    if (frame.canvas.width !== width || frame.canvas.height !== height) {
-      frame.canvas.width = width;
-      frame.canvas.height = height;
-    }
+    syncPaneCanvasSize(frame.canvas, width, height, atlas.cellMetrics.dpr);
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;

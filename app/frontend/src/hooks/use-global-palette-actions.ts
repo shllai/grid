@@ -52,7 +52,10 @@ import { mcpEndpointUrl } from "@/lib/mcp-endpoint";
 import { buildOpenAIMCPActions } from "@/lib/palette/openai-mcp";
 import { buildRemoteActions } from "@/lib/palette/remote";
 import { SETTINGS_PLACES, type SettingsAddressInput } from "@/lib/settings-address";
+import { clampViewerNumber, effectiveSidebarMaxWidth, SIDEBAR_WIDTH_BOUNDS } from "@/lib/viewer-prefs";
 import { nextWorkspaceNameForRepo, requestWorkspaceLauncher } from "@/lib/workspace-launcher";
+
+const SIDEBAR_PALETTE_STEP_PX = 40;
 
 /**
  * Layout-level global palette groups (260811-239r) — built ONCE for the single
@@ -100,8 +103,8 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const matches = useMatches();
   const router = useRouter();
   const navigate = useNavigate();
-  const { increaseTerminalFont, decreaseTerminalFont, resetTerminalFont, setSidebarOpen } = useChromeDispatch();
-  const { sidebarOpen } = useChromeState();
+  const { increaseTerminalFont, decreaseTerminalFont, resetTerminalFont, setSidebarOpen, persistSidebarWidth } = useChromeDispatch();
+  const { sidebarOpen, sidebarWidth } = useChromeState();
   const {
     isOpen: settingsOpen,
     activeTab: settingsTab,
@@ -495,8 +498,54 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
           focusSidebarCurrentRow();
         },
       },
+      {
+        id: "sidebar-widen",
+        label: "Sidebar: Widen",
+        onSelect: () => {
+          if (!sidebarOpen) setSidebarOpen(true);
+          const cap = effectiveSidebarMaxWidth(
+            typeof window !== "undefined" ? window.innerWidth : undefined,
+          );
+          persistSidebarWidth(
+            clampViewerNumber(sidebarWidth + SIDEBAR_PALETTE_STEP_PX, {
+              min: SIDEBAR_WIDTH_BOUNDS.min,
+              max: cap,
+            }),
+          );
+        },
+      },
+      {
+        id: "sidebar-narrow",
+        label: "Sidebar: Narrow",
+        onSelect: () => {
+          const cap = effectiveSidebarMaxWidth(
+            typeof window !== "undefined" ? window.innerWidth : undefined,
+          );
+          persistSidebarWidth(
+            clampViewerNumber(sidebarWidth - SIDEBAR_PALETTE_STEP_PX, {
+              min: SIDEBAR_WIDTH_BOUNDS.min,
+              max: cap,
+            }),
+          );
+        },
+      },
+      {
+        id: "sidebar-reset-width",
+        label: "Sidebar: Reset width",
+        onSelect: () => {
+          const cap = effectiveSidebarMaxWidth(
+            typeof window !== "undefined" ? window.innerWidth : undefined,
+          );
+          persistSidebarWidth(
+            clampViewerNumber(SIDEBAR_WIDTH_BOUNDS.default, {
+              min: SIDEBAR_WIDTH_BOUNDS.min,
+              max: cap,
+            }),
+          );
+        },
+      },
     ],
-    [sidebarOpen, setSidebarOpen],
+    [sidebarOpen, sidebarWidth, setSidebarOpen, persistSidebarWidth],
   );
 
   // Quake terminal — the pull-down operator overlay's palette registration

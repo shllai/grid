@@ -20,7 +20,7 @@ import {
 import { GlyphAtlas } from "./glyph-atlas";
 import { PaneInstanceBuilder } from "./gpu-instances";
 import { ResolvedPalette } from "./palette";
-import type { PaneRenderFrame } from "./types-renderer";
+import { syncPaneCanvasSize, type PaneRenderFrame } from "./types-renderer";
 import { detectSoftwareWebGLRenderer } from "./webgl2-backend";
 
 function makeMock2DContext() {
@@ -709,6 +709,219 @@ describe("GridRendererEngine & Backends", () => {
     });
 
     engine.dispose();
+    Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
+  });
+
+  it("syncs 1:1 canvas backing and CSS pixel dimensions (target / dpr) across Canvas2D, WebGL2, and WebGPU", async () => {
+    const canvas = document.createElement("canvas");
+    syncPaneCanvasSize(canvas, 300, 180, 1.5);
+    expect(canvas.width).toBe(300);
+    expect(canvas.height).toBe(180);
+    expect(canvas.style.width).toBe("200px");
+    expect(canvas.style.height).toBe("120px");
+
+    // Canvas2D backend sets 1:1 CSS dims at DPR=2
+    const palette = new ResolvedPalette(DEFAULT_DARK_THEME.palette);
+    const { canvas: c2d } = makeCanvasWith2D();
+    const engine2d = new GridRendererEngine("canvas2d", { fontSizeCss: 14, dpr: 2 });
+    const m2d = engine2d.cellMetrics;
+    engine2d.registerPane("p1", () => ({
+      canvas: c2d,
+      cols: 10,
+      rows: 4,
+      modes: 0,
+      cursor: { col: 0, row: 0, visible: false, shape: "block", blinking: false },
+      cursorVisibleNow: false,
+      focused: true,
+      blinkVisible: true,
+      rowsData: [makeTestRow()],
+      palette,
+      hoveredHyperlinkId: 0,
+    }));
+    engine2d.flushDirtyPanes();
+    expect(c2d.width).toBe(10 * m2d.cellWidthPx);
+    expect(c2d.height).toBe(4 * m2d.cellHeightPx);
+    expect(c2d.style.width).toBe(`${(10 * m2d.cellWidthPx) / 2}px`);
+    expect(c2d.style.height).toBe(`${(4 * m2d.cellHeightPx) / 2}px`);
+    engine2d.dispose();
+
+    // WebGL2 and WebGPU backends sync CSS dims identically
+    const mockGl = {
+      RENDERER: 0x1f01,
+      VENDOR: 0x1f00,
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      ARRAY_BUFFER: 5,
+      STATIC_DRAW: 6,
+      DYNAMIC_DRAW: 7,
+      FLOAT: 8,
+      TEXTURE_2D: 9,
+      TEXTURE_MIN_FILTER: 10,
+      TEXTURE_MAG_FILTER: 11,
+      TEXTURE_WRAP_S: 12,
+      TEXTURE_WRAP_T: 13,
+      NEAREST: 14,
+      CLAMP_TO_EDGE: 15,
+      RGBA: 16,
+      UNSIGNED_BYTE: 17,
+      TEXTURE0: 18,
+      SCISSOR_TEST: 19,
+      COLOR_BUFFER_BIT: 20,
+      BLEND: 21,
+      SRC_ALPHA: 22,
+      ONE_MINUS_SRC_ALPHA: 23,
+      TRIANGLES: 24,
+      isContextLost: () => false,
+      getExtension: () => null,
+      getParameter: () => "Apple M3 Max",
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      deleteShader: () => {},
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteProgram: () => {},
+      getUniformLocation: () => ({}),
+      createBuffer: () => ({}),
+      deleteBuffer: () => {},
+      bindBuffer: () => {},
+      bufferData: () => {},
+      createVertexArray: () => ({}),
+      deleteVertexArray: () => {},
+      bindVertexArray: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      vertexAttribDivisor: () => {},
+      createTexture: () => ({}),
+      deleteTexture: () => {},
+      bindTexture: () => {},
+      texParameteri: () => {},
+      texImage2D: () => {},
+      viewport: () => {},
+      enable: () => {},
+      disable: () => {},
+      scissor: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      blendFunc: () => {},
+      useProgram: () => {},
+      uniform2f: () => {},
+      uniform1i: () => {},
+      activeTexture: () => {},
+      drawArraysInstanced: () => {},
+    };
+    const origGpu = (navigator as unknown as { gpu?: unknown }).gpu;
+    Object.defineProperty(navigator, "gpu", {
+      configurable: true,
+      value: {
+        requestAdapter: async () => ({
+          isFallbackAdapter: false,
+          requestDevice: async () => ({
+            lost: new Promise(() => {}),
+            queue: {
+              writeBuffer: () => {},
+              copyExternalImageToTexture: () => {},
+              submit: () => {},
+            },
+            createShaderModule: () => ({}),
+            createBuffer: () => ({ destroy: () => {} }),
+            createTexture: () => ({ createView: () => ({}), destroy: () => {} }),
+            createSampler: () => ({}),
+            createBindGroup: () => ({}),
+            createRenderPipeline: () => ({ getBindGroupLayout: () => ({}) }),
+            createCommandEncoder: () => ({
+              beginRenderPass: () => ({
+                setPipeline: () => {},
+                setBindGroup: () => {},
+                setVertexBuffer: () => {},
+                draw: () => {},
+                end: () => {},
+              }),
+              finish: () => ({}),
+            }),
+            destroy: () => {},
+          }),
+        }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = origCreateElement(tag);
+      if (el instanceof HTMLCanvasElement) {
+        let lockedMode: string | null = null;
+        vi.spyOn(el, "getContext").mockImplementation(((kind: string) => {
+          if (lockedMode !== null && lockedMode !== kind) return null;
+          if (kind === "webgl2") {
+            lockedMode = "webgl2";
+            return mockGl as unknown as WebGL2RenderingContext;
+          }
+          if (kind === "webgpu") {
+            lockedMode = "webgpu";
+            return {
+              configure: () => {},
+              getCurrentTexture: () => ({ createView: () => ({}), destroy: () => {} }),
+            } as unknown as RenderingContext;
+          }
+          if (kind === "2d") {
+            lockedMode = "2d";
+            return makeMock2DContext() as unknown as CanvasRenderingContext2D;
+          }
+          return null;
+        }) as typeof el.getContext);
+      }
+      return el;
+    });
+
+    const { canvas: glCanvas } = makeCanvasWith2D();
+    const engineGl = new GridRendererEngine("webgl2", { fontSizeCss: 14, dpr: 2 });
+    const mGl = engineGl.cellMetrics;
+    engineGl.registerPane("p-gl", () => ({
+      canvas: glCanvas,
+      cols: 8,
+      rows: 3,
+      modes: 0,
+      cursor: { col: 0, row: 0, visible: false, shape: "block", blinking: false },
+      cursorVisibleNow: false,
+      focused: true,
+      blinkVisible: true,
+      rowsData: [makeTestRow()],
+      palette,
+      hoveredHyperlinkId: 0,
+    }));
+    engineGl.flushDirtyPanes();
+    expect(glCanvas.style.width).toBe(`${(8 * mGl.cellWidthPx) / 2}px`);
+    expect(glCanvas.style.height).toBe(`${(3 * mGl.cellHeightPx) / 2}px`);
+    engineGl.dispose();
+
+    const { canvas: gpuCanvas } = makeCanvasWith2D();
+    const engineGpu = new GridRendererEngine("webgpu", { fontSizeCss: 14, dpr: 2 });
+    await vi.waitFor(() => {
+      expect(engineGpu.activeBackend).toBe("webgpu");
+    });
+    const mGpu = engineGpu.cellMetrics;
+    engineGpu.registerPane("p-gpu", () => ({
+      canvas: gpuCanvas,
+      cols: 7,
+      rows: 5,
+      modes: 0,
+      cursor: { col: 0, row: 0, visible: false, shape: "block", blinking: false },
+      cursorVisibleNow: false,
+      focused: true,
+      blinkVisible: true,
+      rowsData: [makeTestRow()],
+      palette,
+      hoveredHyperlinkId: 0,
+    }));
+    engineGpu.flushDirtyPanes();
+    expect(gpuCanvas.style.width).toBe(`${(7 * mGpu.cellWidthPx) / 2}px`);
+    expect(gpuCanvas.style.height).toBe(`${(5 * mGpu.cellHeightPx) / 2}px`);
+    engineGpu.dispose();
     Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
   });
 });

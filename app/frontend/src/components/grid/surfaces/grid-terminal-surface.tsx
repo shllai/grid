@@ -50,6 +50,7 @@ export interface GridTerminalSurfaceProps {
   reconciled?: ReconciledSurface;
   activeInStack: boolean;
   focused: boolean;
+  readOnly?: boolean;
   mutating?: boolean;
   mux?: GridTerminalMux;
   onOpenWebviewLink?: (uri: string) => void;
@@ -191,6 +192,7 @@ export function GridTerminalSurface({
   reconciled,
   activeInStack,
   focused,
+  readOnly = false,
   mutating = false,
   mux: muxProp,
   onOpenWebviewLink,
@@ -504,9 +506,9 @@ export function GridTerminalSurface({
 
   const priority: StreamPriority = !activeInStack
     ? "paused"
-    : focused
-      ? "high"
-      : "normal";
+    : readOnly
+      ? "normal"
+      : "high";
 
   const hasComposeProvider =
     chrome !== null && chrome.composeStripEnabled !== undefined;
@@ -551,6 +553,7 @@ export function GridTerminalSurface({
           muxId={term.mux_id}
           terminalId={term.terminal_id}
           incarnation={term.incarnation}
+          readOnly={readOnly}
           focused={focused && activeInStack}
           priority={priority}
           fontSize={fontSize}

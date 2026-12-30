@@ -1,0 +1,59 @@
+id: rr6o
+name: 261230-rr6o-terminal-sizing-split-priority-sidebar-resize
+created: 2026-12-30T22:36:00Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-183
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 10
+    acceptance_count: 26
+    acceptance_completed: 26
+confidence:
+    certain: 7
+    confident: 1
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 86.3
+        reversibility: 91.3
+        competence: 89.4
+        disambiguation: 85.6
+stage_metrics:
+    intake: {started_at: "2026-12-30T22:36:00Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T22:42:35Z", first_started_at: "2026-12-30T22:36:00Z", active_s: 90}
+    apply: {started_at: "2026-12-30T22:42:35Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:22:58Z", first_started_at: "2026-12-30T22:42:35Z", active_s: 2423}
+    review: {started_at: "2026-12-30T23:22:58Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:33:42Z", first_started_at: "2026-12-30T23:22:58Z", active_s: 644}
+    hydrate: {started_at: "2026-12-30T23:33:42Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:36:50Z", first_started_at: "2026-12-30T23:33:42Z", active_s: 188}
+    ship: {started_at: "2026-12-30T23:36:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:44:18Z", first_started_at: "2026-12-30T23:36:50Z", active_s: 448}
+prs:
+    - https://github.com/shllai/grid/pull/21
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 2518
+    deleted: 138
+    net: 2380
+    excluding:
+        added: 1967
+        deleted: 118
+        net: 1849
+    tests:
+        added: 782
+        deleted: 3
+        net: 779
+    computed_at: "2026-12-30T23:44:19Z"
+    computed_at_stage: ship
+summary: Implement 1:1 terminal canvas sizing, split high-priority resize ownership, 160-480px viewport-capped sidebar resize with keyboard/palette controls, and VS Code/Webview/sidebar tile fixes
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T23:44:19Z

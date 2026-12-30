@@ -7,7 +7,7 @@ import {
 } from "../types";
 import { cellText, type GlyphAtlas } from "./glyph-atlas";
 import { blendRgb, rgbToCss, type ResolvedPalette, type RGBTuple } from "./palette";
-import type { PaneRenderFrame, RendererBackend } from "./types-renderer";
+import { syncPaneCanvasSize, type PaneRenderFrame, type RendererBackend } from "./types-renderer";
 
 const UL_MASK =
   CellAttr.UnderlineSingle |
@@ -154,10 +154,7 @@ export class Canvas2DBackend implements RendererBackend {
     const targetW = Math.max(1, frame.cols * cw);
     const targetH = Math.max(1, frame.rows * ch);
 
-    if (frame.canvas.width !== targetW || frame.canvas.height !== targetH) {
-      frame.canvas.width = targetW;
-      frame.canvas.height = targetH;
-    }
+    syncPaneCanvasSize(frame.canvas, targetW, targetH, metrics.dpr);
 
     const pal = frame.palette;
     const reverseScreen = (frame.modes & TerminalMode.ReverseVideo) !== 0;

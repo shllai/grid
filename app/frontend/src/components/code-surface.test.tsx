@@ -687,4 +687,20 @@ describe("CodeSurface", () => {
       );
     });
   });
+
+  it("renders h-full on iframe, empty, and pending states so flex-col tile wrappers fill height", () => {
+    const first = render(
+      <CodeSurface gitRoot="/repo" workspaceSrc={codeServerSrc("/repo")} reachable={true} />,
+    );
+    expect(first.getByTitle("Code editor").className).toContain("h-full");
+    first.unmount();
+
+    const second = render(
+      <CodeSurface gitRoot="/repo" workspaceSrc={null} reachable={true} />,
+    );
+    expect(second.getByTestId("code-surface-pending").className).toContain("h-full");
+
+    second.rerender(<CodeSurface gitRoot="/repo" workspaceSrc={null} reachable={false} />);
+    expect(second.getByTestId("code-surface-empty").className).toContain("h-full");
+  });
 });

@@ -22,6 +22,12 @@ import {
   THEME_LIGHT_STORAGE_KEY,
   THEME_STORAGE_KEY,
 } from "./viewer-prefs-cache";
+import {
+  effectiveSidebarMaxWidth,
+  parseViewerPrefs,
+  SIDEBAR_VIEWPORT_MAX_RATIO,
+  SIDEBAR_WIDTH_BOUNDS,
+} from "./viewer-prefs";
 import { useViewerPrefs, writeViewerPref } from "./viewer-prefs-store";
 
 type Registration = "working" | "missing" | "throwing" | "no disposer";
@@ -295,5 +301,22 @@ describe("notifications and opacity viewer preferences", () => {
     expect(result.current.sharesAppearancePrefs).toBe(false);
     expect(result.current.confirmed).toEqual({ sidebarOpen: true });
     expect(useLocal).toHaveBeenCalledOnce();
+  });
+});
+
+describe("sidebar width bounds and effectiveSidebarMaxWidth", () => {
+  it("aligns bounds at 160..480 (default 220) and caps by 45% viewport width floored at min", () => {
+    expect(SIDEBAR_WIDTH_BOUNDS).toEqual({ default: 220, min: 160, max: 480 });
+    expect(SIDEBAR_VIEWPORT_MAX_RATIO).toBe(0.45);
+    expect(effectiveSidebarMaxWidth()).toBe(480);
+    expect(effectiveSidebarMaxWidth(undefined)).toBe(480);
+    expect(effectiveSidebarMaxWidth(Number.NaN)).toBe(480);
+    expect(effectiveSidebarMaxWidth(0)).toBe(480);
+    expect(effectiveSidebarMaxWidth(-200)).toBe(480);
+    expect(effectiveSidebarMaxWidth(1280)).toBe(480);
+    expect(effectiveSidebarMaxWidth(800)).toBe(360);
+    expect(effectiveSidebarMaxWidth(300)).toBe(160);
+    expect(parseViewerPrefs({ viewer: { sidebarWidth: 460 } })).toEqual({ sidebarWidth: 460 });
+    expect(parseViewerPrefs({ viewer: { sidebarWidth: 600 } })).toEqual({ sidebarWidth: 480 });
   });
 });

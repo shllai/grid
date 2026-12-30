@@ -649,62 +649,64 @@ export function GridWebviewSurface({
         {isEmptyUrl ? (
           <div
             data-testid="grid-webview-empty"
-            className="h-full w-full flex flex-col items-center justify-center gap-1 px-6 py-6 bg-bg-primary overflow-y-auto font-mono"
+            className="h-full w-full flex flex-col items-center px-6 py-6 bg-bg-primary overflow-y-auto font-mono"
           >
-            <span
-              className="text-[26px] tracking-widest text-text-secondary/55 select-none mb-2"
-              aria-hidden="true"
-            >
-              ://
-            </span>
-            <span className="text-text-primary text-[13px]">
-              Open a page or local preview
-            </span>
-            <span className="text-text-secondary text-[11px] text-center mb-4">
-              enter an address in the bar above to load it in this webview:
-            </span>
-            <div className="flex flex-col gap-2 w-full max-w-[380px] text-[11.5px] text-text-secondary">
-              <div className="flex gap-2 items-start">
-                <span className="text-accent-green select-none" aria-hidden="true">
-                  ⇄
-                </span>
-                <span>
-                  <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
-                    localhost:3000
-                  </code>{" "}
-                  — preview a local dev server via Grid proxy
-                </span>
+            <div className="my-auto flex flex-col items-center gap-1 w-full">
+              <span
+                className="text-[26px] tracking-widest text-text-secondary/55 select-none mb-2"
+                aria-hidden="true"
+              >
+                ://
+              </span>
+              <span className="text-text-primary text-[13px]">
+                Open a page or local preview
+              </span>
+              <span className="text-text-secondary text-[11px] text-center mb-4">
+                enter an address in the bar above to load it in this webview:
+              </span>
+              <div className="flex flex-col gap-2 w-full max-w-[380px] text-[11.5px] text-text-secondary">
+                <div className="flex gap-2 items-start">
+                  <span className="text-accent-green select-none" aria-hidden="true">
+                    ⇄
+                  </span>
+                  <span>
+                    <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
+                      localhost:3000
+                    </code>{" "}
+                    — preview a local dev server via Grid proxy
+                  </span>
+                </div>
+                <div className="flex gap-2 items-start">
+                  <span className="text-accent-green select-none" aria-hidden="true">
+                    ❯
+                  </span>
+                  <span>
+                    <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
+                      /present/…
+                    </code>{" "}
+                    — view presented HTML, diagrams, or artifacts
+                  </span>
+                </div>
+                <div className="flex gap-2 items-start">
+                  <span className="text-accent-green select-none" aria-hidden="true">
+                    ↗
+                  </span>
+                  <span>
+                    <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
+                      https://…
+                    </code>{" "}
+                    — open external docs or dashboards
+                  </span>
+                </div>
               </div>
-              <div className="flex gap-2 items-start">
-                <span className="text-accent-green select-none" aria-hidden="true">
-                  ❯
-                </span>
-                <span>
-                  <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
-                    /present/…
-                  </code>{" "}
-                  — view presented HTML, diagrams, or artifacts
-                </span>
-              </div>
-              <div className="flex gap-2 items-start">
-                <span className="text-accent-green select-none" aria-hidden="true">
-                  ↗
-                </span>
-                <span>
-                  <code className="bg-bg-inset border border-border rounded px-1 text-text-primary">
-                    https://…
-                  </code>{" "}
-                  — open external docs or dashboards
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => addressInputRef.current?.focus()}
+                className="mt-4 px-3 py-1 rounded border border-border bg-bg-card text-[11px] text-text-secondary hover:text-text-primary hover:border-text-secondary"
+              >
+                Focus address bar
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => addressInputRef.current?.focus()}
-              className="mt-4 px-3 py-1 rounded border border-border bg-bg-card text-[11px] text-text-secondary hover:text-text-primary hover:border-text-secondary"
-            >
-              Focus address bar
-            </button>
           </div>
         ) : (
           <>

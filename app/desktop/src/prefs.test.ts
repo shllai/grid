@@ -187,7 +187,8 @@ test("viewer keys round-trip with clamping and retain the other preference block
     ui: { bundledUi: true },
     viewer: { terminalFontSize: 24, sidebarOpen: false, sidebarWidth: 160 },
   });
-  assert.equal(setPref(dir, "viewer.sidebarWidth", 500)?.viewer.sidebarWidth, 400);
+  assert.equal(setPref(dir, "viewer.sidebarWidth", 450)?.viewer.sidebarWidth, 450);
+  assert.equal(setPref(dir, "viewer.sidebarWidth", 500)?.viewer.sidebarWidth, 480);
   assert.equal(setPref(dir, "viewer.terminalFontSize", 0)?.viewer.terminalFontSize, 8);
   assert.equal(setPref(dir, "viewer.terminalFontSize", null)?.viewer.terminalFontSize, null);
   assert.equal(loadPrefs(dir).viewer.terminalFontSize, null);

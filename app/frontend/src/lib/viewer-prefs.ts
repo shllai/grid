@@ -1,6 +1,17 @@
 // Keep the bounds aligned with app/desktop/src/prefs.ts.
 export const TERMINAL_FONT_BOUNDS = { min: 8, max: 24, step: 1 };
-export const SIDEBAR_WIDTH_BOUNDS = { default: 220, min: 160, max: 400 };
+export const SIDEBAR_WIDTH_BOUNDS = { default: 220, min: 160, max: 480 };
+export const SIDEBAR_VIEWPORT_MAX_RATIO = 0.45;
+
+export function effectiveSidebarMaxWidth(viewportWidth?: number): number {
+  if (viewportWidth === undefined || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return SIDEBAR_WIDTH_BOUNDS.max;
+  }
+  return Math.max(
+    SIDEBAR_WIDTH_BOUNDS.min,
+    Math.min(SIDEBAR_WIDTH_BOUNDS.max, Math.floor(viewportWidth * SIDEBAR_VIEWPORT_MAX_RATIO)),
+  );
+}
 export const QUAKE_OPACITY_BOUNDS = { min: 0.5, max: 1 };
 export const PANEL_HEIGHT_BOUNDS = { min: 48, max: 1200 };
 export const SERVER_PANEL_HEIGHT_BOUNDS = { min: 50, max: 1200 };
