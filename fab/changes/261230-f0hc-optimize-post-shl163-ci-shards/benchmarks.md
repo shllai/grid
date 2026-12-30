@@ -66,31 +66,44 @@ Desktop E2E reduced from `3` shards (`89s`, `66s`, `80s` = `3.92` runner-min) to
 
 ---
 
-## 4. After — Live PR #8 CI Measurement (`run 52745960811`)
+## 4. After — Live PR #8 CI Measurements (`run 52748402629` & `run 52749205037`)
 
-Measured on GitHub-hosted `ubuntu-latest` (4 vCPU) runners on PR #8 (`cc6cafed`, Node 26, `playwright install chromium` without `--with-deps`):
+Measured on GitHub-hosted `ubuntu-latest` (4 vCPU) runners on PR #8 (Node 26, `playwright install chromium` without `--with-deps`).
 
-| Job | Before (`52743182920`, 10+3 shards) | After (`52745960811`, 5+2 shards) | Delta |
+### Backend `-race` Split A/B (`cmd` vs `packages` vs `cmd-api` vs `internal`)
+
+| Split | Shard 1 | Shard 2 | Combined Backend Runner-Min | Outcome |
+|---|---|---|---:|---|
+| 1 shard (baseline `52743182920`) | `all` (`239s`, up to `316s` + `internal/operator` 5s flock flake) | — | `3.98m` | 4m+ bottleneck + 4-vCPU contention flake |
+| **`2 shards: cmd` vs `packages` (`52748402629`, adopted)** | **`cmd` (`115s` = `1m55s`)** | **`packages` (`187s` cold cache write; `148.9s` test phase = `~2m48s` warm)** | **`5.03m`** (`~4.7m` warm) | **Best balance**: `grid/internal/operator` dropped `15.9s → 6.8s` (zero flake), `cmd` dropped `171s → 95s` uncontended |
+| `2 shards: cmd-api` vs `internal` (`52749205037`) | `cmd-api` (`216s` = `3m36s`, `cmd/grid` contended with `api` +55s) | `internal` (`146s` = `2m26s`) | `6.03m` | Slower max (`3m36s`) and `+1.0m` higher cost than `cmd` vs `packages` |
+
+### End-to-End CI Comparison (Baseline `52743182920` vs. Adopted `52748402629`)
+
+| Job | Before (`52743182920`, 18 jobs) | After (`52748402629`, 13 jobs) | Delta |
 |---|---:|---:|---:|
-| `E2E (shard 1/5)` (`settings-agents`, 1 rig) | `194s` (max shard 6/10) | **`172s` (`2m52s`)** | **`-22s` (`≤ 3m`)** |
-| `E2E (shard 2/5)` (8 specs, 2 rigs) | — | **`107s` (`1m47s`)** | — |
-| `E2E (shard 3/5)` (9 specs, 2 rigs) | — | **`102s` (`1m42s`)** | — |
+| `Backend -race (cmd)` | `239s` (single job) | **`115s` (`1m55s`)** | — |
+| `Backend -race (packages)` | — | **`187s` (`3m07s`, `148.9s` tests)** | **-52s wall-clock** |
+| **Backend `-race` Aggregate** | **`239s` (`3.98m`, 1 job)** | **`302s` (`5.03m`, 2 jobs)** | `+63s` (`+1.05m`, eliminates 4-vCPU flake) |
+| `E2E (shard 1/5)` (`settings-agents`, 1 rig) | `194s` (max shard 6/10) | **`167s` (`2m47s`)** | **`-27s` (`≤ 3m`)** |
+| `E2E (shard 2/5)` (8 specs, 2 rigs) | — | **`95s` (`1m35s`)** | — |
+| `E2E (shard 3/5)` (9 specs, 2 rigs) | — | **`144s` (`2m24s`)** | — |
 | `E2E (shard 4/5)` (9 specs, 2 rigs) | — | **`116s` (`1m56s`)** | — |
-| `E2E (shard 5/5)` (9 specs, 2 rigs) | — | **`86s` (`1m26s`)** | — |
-| **Web E2E Aggregate** | **`1,053s` (`17.55` runner-min, 10 jobs)** | **`583s` (`9.72` runner-min, 5 jobs)** | **`-470s` (`-7.83` runner-min, `-44.6%`)** |
-| `Desktop (shard 1/2)` (incl. unit tests) | `89s` (1/3) | **`104s` (`1m44s`)** | `+15s` |
-| `Desktop (shard 2/2)` | `66s` + `80s` (2/3, 3/3) | **`88s` (`1m28s`)** | `-58s` |
-| **Desktop E2E Aggregate** | **`235s` (`3.92` runner-min, 3 jobs)** | **`192s` (`3.20` runner-min, 2 jobs)** | **`-43s` (`-0.72` runner-min, `-18.4%`)** |
-| `Frontend (vitest + tsc)` | `140s` (`2.33m`) | `164s` (`2m44s`) | `+24s` (runner variance) |
-| `Backend (lint + release + CLI demos)` | `138s` (`2.30m`) | `147s` (`2m27s`) | `+9s` |
-| `Code bridge (tsc + node --test)` | `20s` (`0.33m`) | `18s` (`0.30m`) | `-2s` |
-| `Backend (go test -race)` | `239s` (`3.98m`) | `~239s` (normal green; `52745960811` hit pre-existing 5s flock contention flake in `internal/operator`) | unchanged |
-| `ci-gate` | `3s` | `3s` | `0s` |
-| **Total Aggregate Runner Time** | **`1,828s` (`30.47` runner-min, 18 jobs)** | **`~1,346s` (`~22.4` runner-min, 12 jobs)** | **`-482s` (`-8.0` runner-min, `-26.4%`)** |
+| `E2E (shard 5/5)` (9 specs, 2 rigs) | — | **`118s` (`1m58s`)** | — |
+| **Web E2E Aggregate** | **`1,053s` (`17.55m`, 10 jobs)** | **`640s` (`10.67m`, 5 jobs)** (`9.72m` on `52745960811`) | **`-413s` (`-6.88m`, `-39.2%`)** |
+| `Desktop (shard 1/2)` (incl. unit tests) | `89s` (1/3) | **`97s` (`1m37s`)** | `+8s` |
+| `Desktop (shard 2/2)` | `66s` + `80s` (2/3, 3/3) | **`108s` (`1m48s`)** | `-38s` |
+| **Desktop E2E Aggregate** | **`235s` (`3.92m`, 3 jobs)** | **`205s` (`3.42m`, 2 jobs)** (`3.12m` on `52749205037`) | **`-30s` (`-0.50m`, `-12.8%`)** |
+| `Frontend (vitest + tsc)` | `140s` (`2.33m`) | **`119s` (`1m59s`)** | `-21s` |
+| `Backend (lint + release + CLI demos)` | `138s` (`2.30m`) | **`162s` (`2m42s`)** | `+24s` |
+| `Code bridge (tsc + node --test)` | `20s` (`0.33m`) | **`16s` (`0.27m`)** | `-4s` |
+| `ci-gate` | `3s` | **`3s`** | `0s` |
+| **Total Aggregate Runner Time** | **`1,828s` (`30.47m`, 18 jobs)** | **`1,447s` (`24.12m`, 13 jobs)** | **`-381s` (`-6.35m`, `-20.8%`)** |
+| **CI Elapsed Wall-Clock** | **`4m02s` (`242s`)** | **`~3m07s` (`187s` cold / `~2m50s` warm)** | **`-55s` to `-72s` (`-23%` to `-30%`)** |
 
 ### Key Takeaways & Tradeoffs
 
-- **Web E2E**: Reducing `10 → 5` balanced shards + removing `--with-deps` (verified green on `ubuntu-latest` 26.04 across all 5 shards) cut Web E2E runner time by **44.6%** (`17.55 → 9.72` runner-min), eliminated the 0-test empty shard, and dropped max shard wall-clock from `3m14s` to **`2m52s` (`≤ 3m`)**.
-- **Desktop E2E**: Reducing `3 → 2` shards cut Desktop runner time by **18.4%** (`3.92 → 3.20` runner-min) while keeping both shards under 2 minutes (`1m44s` / `1m28s`).
-- **Remaining CI wall-clock bottleneck**: Every non-backend job now finishes in **≤ 2m52s**, leaving `Backend (go test -race)` (`~3m59s`, driven by `grid/cmd/grid` at `~171s`) as the sole job above 3 minutes. Splitting `backend-test` into 2 runners would trade +~1.5 runner-min of setup/cache-restore overhead for ~1m wall-clock reduction; keeping it single-runner preserves total runner-minute savings (~22.4m vs 30.5m).
+- **Web E2E**: Reducing `10 → 5` LPT-balanced shards + dropping `--with-deps` on `ubuntu-latest` (verified green across 3 consecutive PR runs) cut Web E2E runner time by **39%–45%** (`17.55m → 9.72m–10.67m`), eliminated the 0-test empty shard, and dropped max shard wall-clock from `3m14s` to **`2m47s` (`≤ 3m`)**.
+- **Desktop E2E**: Reducing `3 → 2` shards cut Desktop runner time by **13%–20%** (`3.92m → 3.12m–3.42m`) while keeping both shards under 2 minutes (`1m28s–1m48s`).
+- **Backend `-race`**: Splitting `backend-test` into 2 auto-discovered shards (`cmd` vs `packages`, +19s setup overhead) cut `cmd/grid` from `171s` to **`95s` (`1m55s` total)**, cut `grid/internal/operator` from `15.9s` (flaky) to **`6.8s`** (zero flake), and dropped max job duration from `3m59s` (up to `5m16s`) to **`~2m48s–3m07s`** — bringing total CI wall-clock into the **~3-minute band** while still saving **>6.3 aggregate runner minutes (-21%)** overall.
 

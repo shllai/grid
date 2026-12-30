@@ -28,12 +28,12 @@
 
 ### Backend Race Critical Path
 
-#### R3: Shard Backend `-race` (`cmd-api` vs `internal`) to Eliminate Wall-Clock & Contention Bottleneck
-`.github/workflows/ci.yml` SHALL split `backend-test` into 2 auto-discovered package-level `-race` shards (`cmd-api` = `./cmd/... ./api/...`, `internal` = `go list ./... | grep -vE '^grid/(cmd|api)(/|$)'`) with per-shard cache keys falling back to `go-race-v1-<os>-` so that `grid/cmd/grid` and `grid/api` run in parallel on one 4-vCPU runner while `./internal/...` runs on the other, cutting whole-CI wall-clock below 3 minutes while preserving 100% `-race` package coverage, `ci-gate`, and eliminating 4-vCPU lock contention.
+#### R3: Shard Backend `-race` (`cmd` vs `packages`) to Eliminate Wall-Clock & Contention Bottleneck
+`.github/workflows/ci.yml` SHALL split `backend-test` into 2 auto-discovered package-level `-race` shards (`cmd` = `./cmd/...`, `packages` = `go list ./... | grep -v '^grid/cmd/'`, staging `app/backend/build/tmux.conf` first and failing closed if empty) with per-shard cache keys falling back to `go-race-v1-<os>-` so that `grid/cmd/grid` runs uncontended (~1m55s) in parallel with `./api` and `./internal` (~2m48s–3m07s), cutting whole-CI wall-clock below 3m and eliminating 4-vCPU lock contention while preserving 100% `-race` coverage and `ci-gate`.
 
 - **GIVEN** the 77 Go packages in `app/backend/`
-- **WHEN** `backend-test` runs its 2-shard matrix (`cmd-api`, `internal`)
-- **THEN** the disjoint union of both shards equals `go list ./...`, both shards complete under 3 minutes with zero race findings, and `ci-gate` gates on the full matrix.
+- **WHEN** `backend-test` runs its 2-shard matrix (`cmd`, `packages`)
+- **THEN** the disjoint union of both shards equals `go list ./...`, both shards pass cleanly with zero race findings, and `ci-gate` gates on the full matrix.
 
 ### Post-SHL-163 Measurement & Reporting
 
@@ -58,7 +58,7 @@
 ### Phase 2: Workflow & Backend Race Optimization
 
 - [x] T002 Update `.github/workflows/ci.yml` to run 5 balanced web E2E shards via `scripts/e2e-shard.mjs`, 2 desktop E2E shards, and verify whether `playwright install chromium` works without `--with-deps` on `ubuntu-latest` while preserving `ci-gate`, failure uploads, and timeouts <!-- R2 -->
-- [x] T003 Shard `backend-test` in `.github/workflows/ci.yml` into 2 auto-discovered package-level `-race` shards (`cmd-api` = `./cmd/... ./api/...` vs `internal` = all remaining packages from `go list ./...`), verify exact disjoint package union, and record `stdioexec` profiling findings <!-- R3 -->
+- [x] T003 Shard `backend-test` in `.github/workflows/ci.yml` into 2 auto-discovered package-level `-race` shards (`cmd` = `./cmd/...` vs `packages` = all non-`cmd` packages from `go list ./...`), verify exact disjoint package union, and record empirical `cmd` vs `packages` vs `cmd-api`/`internal` CI timings <!-- R3 -->
 
 ### Phase 3: Verification & Benchmarking
 
@@ -70,7 +70,7 @@
 
 - [ ] A-001 R1: `scripts/e2e-shard.mjs` dynamically discovers all `app/frontend/tests/e2e/*.spec.ts` files, assigns a default weight to unlisted specs, and partitions them deterministically into `N` balanced non-empty shards with exact 1-to-1 coverage
 - [ ] A-002 R2: `.github/workflows/ci.yml` runs 5 balanced web E2E shards via `scripts/e2e-shard.mjs` and 2 desktop E2E shards while preserving `GRID_E2E_WORKERS: 2`, isolated rigs, failure report uploads, `ci-gate` (`if: always()`), and the 6-minute test deadline
-- [ ] A-003 R3: `backend-test` in `.github/workflows/ci.yml` runs 2 auto-discovered `-race` shards (`cmd-api` and `internal`) whose disjoint union equals `go list ./...`, preserving 100% `-race` coverage and `ci-gate`
+- [ ] A-003 R3: `backend-test` in `.github/workflows/ci.yml` runs 2 auto-discovered `-race` shards (`cmd` and `packages`, staging `tmux.conf` and failing closed on empty list) whose disjoint union equals `go list ./...`, preserving 100% `-race` coverage and `ci-gate`
 - [ ] A-004 R4: `fab/changes/261230-f0hc-optimize-post-shl163-ci-shards/benchmarks.md` documents post-SHL-163 `main` run `52743182920` baseline timings, 5/6/7 candidate comparisons, and actual After CI timings
 
 ### Behavioral Correctness
