@@ -15,6 +15,7 @@ import {
 } from "@/components/workspace-launcher-overlay";
 import * as PaletteActionsCtx from "@/contexts/palette-actions-context";
 import * as TopBarSlotCtx from "@/contexts/top-bar-slot-context";
+import { useCloneHopWorkspace } from "@/hooks/use-create-workspace";
 import type { MachineAgentPresetInfo } from "@/lib/agent-presets";
 import { NOMINAL_BOX } from "@/lib/surface-layout";
 import type { TabLauncherPhase } from "@/lib/tab-launcher";
@@ -160,6 +161,7 @@ export function GridSidebarLauncherOverlays({
   onWorkspacePhaseChange,
   onTabPhaseChange,
 }: GridSidebarLauncherOverlaysProps) {
+  const cloneHopWorkspace = useCloneHopWorkspace();
   const getLayoutSnapshot = useCallback(
     () => ({
       tree: { leaf: "tty" as const },
@@ -188,6 +190,7 @@ export function GridSidebarLauncherOverlays({
           onNewGroup={() => {}}
           onNewAppWindow={() => {}}
           onCreateWorkspace={(name, path) => onCreateWorkspace(name, path)}
+          onCloneWorkspace={cloneHopWorkspace}
           onJumpWorkspace={onJumpWorkspace}
           onPhaseChange={onWorkspacePhaseChange}
         />

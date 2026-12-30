@@ -5,9 +5,13 @@
 // on the SSE cadence alone.
 
 import { DAEMON_SERVER } from "@/api/client";
-import { isGhostWindow } from "@/contexts/optimistic-context";
 import { isWaiting } from "@/lib/waiting";
+import type { MergedWindow } from "@/store/window-store";
 import type { OperatorTrackedItem, ProjectSession, WindowInfo } from "@/types";
+
+function isGhostWindow(win: WindowInfo | MergedWindow): win is MergedWindow & { optimistic: true } {
+  return "optimistic" in win && win.optimistic === true;
+}
 
 /** One Tasks row: a `worker` row is a tracked item whose `windowId`
  *  resolves to a live non-ghost window in `sessions` (its window facets render

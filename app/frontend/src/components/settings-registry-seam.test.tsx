@@ -25,10 +25,6 @@ vi.mock("@/components/toast", () => ({
   useToast: () => ({ addToast }),
 }));
 
-vi.mock("@/hooks/use-open-targets", () => ({
-  invalidateOpenContext: vi.fn(),
-}));
-
 function entry(key: string, value: unknown, extra?: Partial<SettingsEntry>): SettingsEntry {
   return {
     key,

@@ -6,14 +6,6 @@ import { WebOverflowMenu } from "./web-overflow-menu";
 import { ComposeHistoryFlyout } from "./compose-history-flyout";
 import { _resetForTests, count, isModalOpen, isOccludingOpen } from "@/lib/overlay-presence";
 
-// Click-opened menus register `transient` with the overlay-presence registry
-// so a native web guest composited above the DOM hides while one is open.
-// These cases prove acquire-on-open / release-on-close for a representative
-// spread of live menus and popovers.
-vi.mock("@/api/client", () => ({
-  openInApp: vi.fn().mockResolvedValue({ ok: true }),
-}));
-
 describe("menu overlay-presence registration", () => {
   beforeEach(() => {
     localStorage.clear();

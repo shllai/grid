@@ -8,9 +8,7 @@ import { ThemeProvider } from "@/contexts/theme-context";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { TopBarSlotProvider } from "@/contexts/top-bar-slot-context";
 import { PaletteActionsProvider } from "@/contexts/palette-actions-context";
-import { OptimisticProvider } from "@/contexts/optimistic-context";
 import { NewSheetProvider } from "@/contexts/new-sheet-context";
-import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
 import { STATUS_BAR_EXPANDED_STORAGE_KEY } from "@/hooks/use-status-bar-expanded";
 import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
 import { stubMatchMedia } from "@/test-utils/match-media";
@@ -156,19 +154,15 @@ function renderPage(instanceNameValue: InstanceName = nameValue()) {
     <ThemeProvider>
       <TestSettingsDialogProvider>
         <ChromeProvider>
-          <FocusedPaneProvider>
-            <OptimisticProvider>
-              <NewSheetProvider>
-                <InstanceNameValueProvider value={instanceNameValue}>
-                  <TopBarSlotProvider>
-                    <PaletteActionsProvider globalActions={[]}>
-                      <HostOverviewPage />
-                    </PaletteActionsProvider>
-                  </TopBarSlotProvider>
-                </InstanceNameValueProvider>
-              </NewSheetProvider>
-            </OptimisticProvider>
-          </FocusedPaneProvider>
+          <NewSheetProvider>
+            <InstanceNameValueProvider value={instanceNameValue}>
+              <TopBarSlotProvider>
+                <PaletteActionsProvider globalActions={[]}>
+                  <HostOverviewPage />
+                </PaletteActionsProvider>
+              </TopBarSlotProvider>
+            </InstanceNameValueProvider>
+          </NewSheetProvider>
         </ChromeProvider>
       </TestSettingsDialogProvider>
     </ThemeProvider>,

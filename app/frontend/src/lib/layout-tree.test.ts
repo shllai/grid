@@ -3,7 +3,6 @@ import {
   insertBeside,
   isCanonicalTree,
   isForeignLeaf,
-  layoutDividers,
   layoutRects,
   leafAddress,
   leafIds,
@@ -471,26 +470,5 @@ describe("layoutRects", () => {
     const tree = parseLayoutTree("h(tty,web)")!;
     const rects = layoutRects(tree, { x: 0, y: 0, w: 1600, h: 1000 }, [[1, 2, 3]]);
     expect(rects.get("tty")!.w).toBeCloseTo(797);
-  });
-});
-
-describe("layoutDividers", () => {
-  it("derives one divider per sibling pair plus the T-junction intersection", () => {
-    const tree = parseLayoutTree("h(tty,v(code,web))")!;
-    const { dividers, intersections } = layoutDividers(tree, { x: 0, y: 0, w: 1600, h: 1000 });
-    expect(dividers).toHaveLength(2);
-    expect(dividers[0]).toMatchObject({ splitPath: [], boundary: 1, dir: "h" });
-    expect(dividers[1]).toMatchObject({ splitPath: [1], boundary: 1, dir: "v" });
-    expect(intersections).toHaveLength(1);
-    expect(intersections[0].dividers).toEqual([0, 1]);
-    expect(intersections[0].x).toBeCloseTo(797 + 3);
-    expect(intersections[0].y).toBeCloseTo(497 + 3);
-  });
-
-  it("derives no intersections for a flat row", () => {
-    const tree = parseLayoutTree("h(tty,code,web)")!;
-    const { dividers, intersections } = layoutDividers(tree, { x: 0, y: 0, w: 1600, h: 1000 });
-    expect(dividers).toHaveLength(2);
-    expect(intersections).toHaveLength(0);
   });
 });

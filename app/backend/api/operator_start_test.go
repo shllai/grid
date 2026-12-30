@@ -800,12 +800,4 @@ func TestOperatorStart_UsesGridDaemonSocket(t *testing.T) {
 	if body["server"] != "grid-daemon" {
 		t.Errorf("body[server] = %v, want grid-daemon", body["server"])
 	}
-
-	// Server protect endpoint also guards grid-daemon.
-	protReq := httptest.NewRequest(http.MethodPost, "/api/servers/protect", strings.NewReader(`{"name":"grid-daemon","protected":true}`))
-	protRec := httptest.NewRecorder()
-	router.ServeHTTP(protRec, protReq)
-	if protRec.Code != http.StatusBadRequest || !strings.Contains(protRec.Body.String(), "grid-daemon") {
-		t.Errorf("protect grid-daemon = %d %s, want 400 naming grid-daemon", protRec.Code, protRec.Body.String())
-	}
 }

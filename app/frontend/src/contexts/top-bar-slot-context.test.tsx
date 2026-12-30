@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup, act } from "@testing-library/react";
 import { useMemo } from "react";
 import {
@@ -98,46 +98,6 @@ describe("TopBarSlotContext", () => {
       );
     });
     expect(screen.getByTestId("slot").textContent).toBe("beta::false");
-  });
-
-  it("carries the surface-toggle group fields (available + open + onToggle) through the slot", () => {
-    const onToggle = vi.fn();
-    const TogglesRegistrant = () => {
-      const slot = useMemo<NonNullable<TopBarSlot>>(
-        () => ({
-          sessions: [],
-          currentSession: null,
-          currentWindow: null,
-          sessionName: "",
-          windowName: "",
-          sidebarOpen: true,
-          server: "rk",
-          onNavigate: () => {},
-          onToggleSidebar: () => {},
-          surfaceToggles: { mode: "toggle", available: ["tty", "web"], open: ["tty"], onToggle, canAdd: true },
-        }),
-        [],
-      );
-      useRegisterTopBarSlot(slot);
-      return null;
-    };
-    const TogglesView = () => {
-      const slot = useTopBarSlot();
-      return (
-        <span data-testid="toggles-slot">
-          {slot?.surfaceToggles?.mode === "toggle"
-            ? `${slot.surfaceToggles.available.join(",")}|${slot.surfaceToggles.open.join(",")}|${typeof slot.surfaceToggles.onToggle}`
-            : "null"}
-        </span>
-      );
-    };
-    render(
-      <TopBarSlotProvider>
-        <TogglesRegistrant />
-        <TogglesView />
-      </TopBarSlotProvider>,
-    );
-    expect(screen.getByTestId("toggles-slot").textContent).toBe("tty,web|tty|function");
   });
 
   it("useTopBarSlot throws outside the provider", () => {

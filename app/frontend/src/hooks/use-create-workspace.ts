@@ -1,14 +1,22 @@
 import { useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { bindPlan, type CloneHopWorkspaceRequest } from "@/api/client";
+import { bindPlan } from "@/api/client";
 import {
   createGridTab,
   createGridWorkspace,
   fetchGridHost,
 } from "@/api/grid-client";
 import { slugifyWorkspaceName } from "@/components/grid/grid-empty-states";
-import { useToast } from "@/components/toast";
+import { useOptionalToast } from "@/components/toast";
 import type { WorkspaceBootMode } from "@/lib/workspace-launcher";
+
+export interface CloneHopWorkspaceRequest {
+  server: string;
+  name?: string;
+  url?: string;
+  group?: string;
+  bootMode?: "shell" | "agent";
+}
 
 export type CreateWorkspaceOptions = {
   bindPlanSlug?: string;
@@ -30,7 +38,7 @@ export function useCreateWorkspace(): (
   bootMode?: WorkspaceBootMode,
   opts?: CreateWorkspaceOptions,
 ) => void {
-  const { addToast } = useToast();
+  const toast = useOptionalToast();
   const navigate = useNavigate();
 
   return useCallback(
@@ -56,10 +64,10 @@ export function useCreateWorkspace(): (
         if (opts?.bindPlanSlug) {
           void bindPlan(opts.bindPlanSlug, created.workspace.slug)
             .then((res) => {
-              addToast(`Bound ${res.name || res.slug_id} to ${created.workspace.slug}`, "info");
+              toast?.addToast(`Bound ${res.name || res.slug_id} to ${created.workspace.slug}`, "info");
             })
             .catch((err: unknown) => {
-              addToast(
+              toast?.addToast(
                 err instanceof Error && err.message
                   ? err.message
                   : "Created workspace, failed to bind plan",
@@ -92,7 +100,7 @@ export function useCreateWorkspace(): (
           params: { workspace: created.workspace.slug, tab: tabRes.tab.id },
         });
       })().catch((err: unknown) => {
-        addToast(
+        toast?.addToast(
           err instanceof Error && err.message
             ? err.message
             : "Failed to create workspace",
@@ -100,7 +108,7 @@ export function useCreateWorkspace(): (
         );
       });
     },
-    [navigate, addToast],
+    [navigate, toast],
   );
 }
 
@@ -110,7 +118,7 @@ export function useCreateWorkspace(): (
  * `/workspace/$workspace/$tab`.
  */
 export function useCloneHopWorkspace(): (req: CloneHopWorkspaceRequest) => void {
-  const { addToast } = useToast();
+  const toast = useOptionalToast();
   const navigate = useNavigate();
 
   return useCallback(
@@ -153,7 +161,7 @@ export function useCloneHopWorkspace(): (req: CloneHopWorkspaceRequest) => void 
           params: { workspace: created.workspace.slug, tab: tabRes.tab.id },
         });
       })().catch((err: unknown) => {
-        addToast(
+        toast?.addToast(
           err instanceof Error && err.message
             ? err.message
             : "Failed to start clone workspace",
@@ -161,6 +169,6 @@ export function useCloneHopWorkspace(): (req: CloneHopWorkspaceRequest) => void 
         );
       });
     },
-    [navigate, addToast],
+    [navigate, toast],
   );
 }

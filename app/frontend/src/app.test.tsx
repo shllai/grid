@@ -18,11 +18,8 @@ import {
 } from "@/contexts/instance-accent-context";
 import { InstanceNameProvider } from "@/contexts/instance-name-context";
 import { ChromeProvider } from "@/contexts/chrome-context";
-import { ZenProvider } from "@/contexts/zen-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
-import { OptimisticProvider } from "@/contexts/optimistic-context";
 import { TopBarSlotProvider } from "@/contexts/top-bar-slot-context";
-import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
 import {
   HostMetricsProvider,
   MetricsProvider,
@@ -55,31 +52,25 @@ describe("top-bar wash wrapper — chrome paint + inline wash precedence", () =>
           <InstanceAccentValueProvider value={accent}>
             <InstanceNameProvider>
               <ChromeProvider>
-                <ZenProvider>
-                  <FocusedTerminalProvider>
-                    <OptimisticProvider>
-                      <TopBarSlotProvider>
-                        <FocusedPaneProvider>
-                          <MetricsProvider value={null}>
-                            <HostMetricsProvider value={null}>
-                              <StandaloneSessionContextProvider
-                                value={{
-                                  currentServer: null,
-                                  servers: [],
-                                  serversLoaded: true,
-                                  sessionsByServer: new Map(),
-                                  isConnectedByServer: new Map(),
-                                }}
-                              >
-                                <Outlet />
-                              </StandaloneSessionContextProvider>
-                            </HostMetricsProvider>
-                          </MetricsProvider>
-                        </FocusedPaneProvider>
-                      </TopBarSlotProvider>
-                    </OptimisticProvider>
-                  </FocusedTerminalProvider>
-                </ZenProvider>
+                <FocusedTerminalProvider>
+                    <TopBarSlotProvider>
+                        <MetricsProvider value={null}>
+                          <HostMetricsProvider value={null}>
+                            <StandaloneSessionContextProvider
+                              value={{
+                                currentServer: null,
+                                servers: [],
+                                serversLoaded: true,
+                                sessionsByServer: new Map(),
+                                isConnectedByServer: new Map(),
+                              }}
+                            >
+                              <Outlet />
+                            </StandaloneSessionContextProvider>
+                          </HostMetricsProvider>
+                        </MetricsProvider>
+                    </TopBarSlotProvider>
+                </FocusedTerminalProvider>
               </ChromeProvider>
             </InstanceNameProvider>
           </InstanceAccentValueProvider>
@@ -171,31 +162,25 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout)", () => {
             <InstanceAccentProvider>
               <InstanceNameProvider>
                 <ChromeProvider>
-                  <ZenProvider>
-                    <FocusedTerminalProvider>
-                      <OptimisticProvider>
-                        <TopBarSlotProvider>
-                          <FocusedPaneProvider>
-                            <MetricsProvider value={null}>
-                              <HostMetricsProvider value={null}>
-                                <StandaloneSessionContextProvider
-                                  value={{
-                                    currentServer: null,
-                                    servers: [],
-                                    serversLoaded: true,
-                                    sessionsByServer: new Map(),
-                                    isConnectedByServer: new Map(),
-                                  }}
-                                >
-                                  <Outlet />
-                                </StandaloneSessionContextProvider>
-                              </HostMetricsProvider>
-                            </MetricsProvider>
-                          </FocusedPaneProvider>
-                        </TopBarSlotProvider>
-                      </OptimisticProvider>
-                    </FocusedTerminalProvider>
-                  </ZenProvider>
+                  <FocusedTerminalProvider>
+                      <TopBarSlotProvider>
+                          <MetricsProvider value={null}>
+                            <HostMetricsProvider value={null}>
+                              <StandaloneSessionContextProvider
+                                value={{
+                                  currentServer: null,
+                                  servers: [],
+                                  serversLoaded: true,
+                                  sessionsByServer: new Map(),
+                                  isConnectedByServer: new Map(),
+                                }}
+                              >
+                                <Outlet />
+                              </StandaloneSessionContextProvider>
+                            </HostMetricsProvider>
+                          </MetricsProvider>
+                      </TopBarSlotProvider>
+                  </FocusedTerminalProvider>
                 </ChromeProvider>
               </InstanceNameProvider>
             </InstanceAccentProvider>
@@ -436,31 +421,25 @@ describe("AppLayout WorkspaceLauncherOverlay wiring", () => {
             <InstanceAccentValueProvider value={noAccent}>
               <InstanceNameProvider>
                 <ChromeProvider>
-                  <ZenProvider>
-                    <FocusedTerminalProvider>
-                      <OptimisticProvider>
-                        <TopBarSlotProvider>
-                          <FocusedPaneProvider>
-                            <MetricsProvider value={null}>
-                              <HostMetricsProvider value={null}>
-                                <StandaloneSessionContextProvider
-                                  value={{
-                                    currentServer: null,
-                                    servers: [],
-                                    serversLoaded: true,
-                                    sessionsByServer: new Map(),
-                                    isConnectedByServer: new Map(),
-                                  }}
-                                >
-                                  <Outlet />
-                                </StandaloneSessionContextProvider>
-                              </HostMetricsProvider>
-                            </MetricsProvider>
-                          </FocusedPaneProvider>
-                        </TopBarSlotProvider>
-                      </OptimisticProvider>
-                    </FocusedTerminalProvider>
-                  </ZenProvider>
+                  <FocusedTerminalProvider>
+                      <TopBarSlotProvider>
+                          <MetricsProvider value={null}>
+                            <HostMetricsProvider value={null}>
+                              <StandaloneSessionContextProvider
+                                value={{
+                                  currentServer: null,
+                                  servers: [],
+                                  serversLoaded: true,
+                                  sessionsByServer: new Map(),
+                                  isConnectedByServer: new Map(),
+                                }}
+                              >
+                                <Outlet />
+                              </StandaloneSessionContextProvider>
+                            </HostMetricsProvider>
+                          </MetricsProvider>
+                      </TopBarSlotProvider>
+                  </FocusedTerminalProvider>
                 </ChromeProvider>
               </InstanceNameProvider>
             </InstanceAccentValueProvider>

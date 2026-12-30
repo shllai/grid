@@ -4,10 +4,8 @@ import { NoticeStrip } from "@/components/notice-strip";
 import { lazy, Suspense, useEffect, useRef, useMemo, useState, useCallback } from "react";
 import { useNavigate, useRouter, Outlet } from "@tanstack/react-router";
 import { ChromeProvider, useChromeDispatch } from "@/contexts/chrome-context";
-import { ZenProvider, useZenState } from "@/contexts/zen-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
-import { TopBarSlotProvider, useTopBarSlot, useTopBarPopout, useTopBarPopoutTitle } from "@/contexts/top-bar-slot-context";
-import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
+import { TopBarSlotProvider, useTopBarSlot } from "@/contexts/top-bar-slot-context";
 import { requestQuakeTerminal, findOperatorWindow } from "@/lib/quake-terminal";
 import { useKeybindingDispatch, type KeybindingHoldHandlers } from "@/hooks/use-keybinding-dispatch";
 import {
@@ -51,7 +49,6 @@ import { ScreenBreakController } from "@/components/screen-break";
 import { registerGlass } from "@/lib/screen-break-store";
 import { SessionProvider, useSessionContext } from "@/contexts/session-context";
 import { ToastProvider, useToast } from "@/components/toast";
-import { OptimisticProvider } from "@/contexts/optimistic-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { TopBar } from "@/components/top-bar";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
@@ -170,19 +167,13 @@ export function RootWrapper() {
         <InstanceAccentProvider>
           <InstanceNameProvider>
             <ChromeProvider>
-              <ZenProvider>
-                <SessionProvider>
-                  <FocusedTerminalProvider>
-                    <OptimisticProvider>
-                      <TopBarSlotProvider>
-                        <FocusedPaneProvider>
-                          <Outlet />
-                        </FocusedPaneProvider>
-                      </TopBarSlotProvider>
-                    </OptimisticProvider>
-                  </FocusedTerminalProvider>
-                </SessionProvider>
-              </ZenProvider>
+              <SessionProvider>
+                <FocusedTerminalProvider>
+                  <TopBarSlotProvider>
+                    <Outlet />
+                  </TopBarSlotProvider>
+                </FocusedTerminalProvider>
+              </SessionProvider>
             </ChromeProvider>
           </InstanceNameProvider>
         </InstanceAccentProvider>
@@ -382,8 +373,7 @@ function AppLayoutContent() {
     });
   }, [router]);
 
-  const { zenActive } = useZenState();
-  const { mode: routeMode, workspaceParam, tabParam } = useTopBarMode();
+  const { workspaceParam } = useTopBarMode();
 
   const workspaceLauncherRef = useRef<WorkspaceLauncherController | null>(null);
   const workspaceLauncherPhaseRef = useRef<WorkspaceLauncherPhase>("idle");
@@ -431,37 +421,33 @@ function AppLayoutContent() {
     [navigate],
   );
 
-  const popoutChromeless = useTopBarPopout();
-  const popoutTitle = useTopBarPopoutTitle();
-  const hideTopBar = (zenActive && routeMode === "workspace" && tabParam !== undefined) || popoutChromeless;
-  const showDesktopStrip = !isMobileLayout && !hideTopBar;
+  const showDesktopStrip = !isMobileLayout;
   const showQuickHostSwitcher =
-    !hideTopBar && (isMobileLayout || !(topBarSlot?.sidebarOpen ?? false));
+    isMobileLayout || !(topBarSlot?.sidebarOpen ?? false);
 
   const layoutHoldHandlers = useMemo<KeybindingHoldHandlers>(
     () => ({
-      "create-server":
-        !isMobileLayout && !popoutChromeless
-          ? {
-              onHoldStart: () => {
-                if (
-                  isModalOpen() ||
-                  layoutNewSheetOpen ||
-                  paletteOpen ||
-                  workspaceLauncherPhaseRef.current !== "idle"
-                ) {
-                  return;
-                }
-                refreshGridHost();
-                workspaceLauncherRef.current?.startHold();
-              },
-              onHoldRelease: () => {
-                workspaceLauncherRef.current?.releaseHold();
-              },
-            }
-          : undefined,
+      "create-server": !isMobileLayout
+        ? {
+            onHoldStart: () => {
+              if (
+                isModalOpen() ||
+                layoutNewSheetOpen ||
+                paletteOpen ||
+                workspaceLauncherPhaseRef.current !== "idle"
+              ) {
+                return;
+              }
+              refreshGridHost();
+              workspaceLauncherRef.current?.startHold();
+            },
+            onHoldRelease: () => {
+              workspaceLauncherRef.current?.releaseHold();
+            },
+          }
+        : undefined,
     }),
-    [isMobileLayout, popoutChromeless, layoutNewSheetOpen, paletteOpen, refreshGridHost],
+    [isMobileLayout, layoutNewSheetOpen, paletteOpen, refreshGridHost],
   );
 
   useKeybindingDispatch(
@@ -500,11 +486,10 @@ function AppLayoutContent() {
           >
             {isShell() && (
               <ShellTitlebarStrip
-                connected={popoutChromeless ? undefined : stripConnected}
+                connected={stripConnected}
                 leftRef={showDesktopStrip ? setLeftSlot : undefined}
                 toolRef={showDesktopStrip ? setToolSlot : undefined}
                 showQuickHostSwitcher={showQuickHostSwitcher}
-                title={popoutChromeless ? (popoutTitle ?? undefined) : undefined}
               />
             )}
             {isShell() && <ShellBadgeReporter />}
@@ -526,14 +511,12 @@ function AppLayoutContent() {
                   toolRef={setToolSlot}
                 />
               )}
-              {!hideTopBar && (
-                <RootTopBar
-                  leftSlot={showDesktopStrip ? leftSlot : undefined}
-                  toolSlot={showDesktopStrip ? toolSlot : undefined}
-                />
-              )}
+              <RootTopBar
+                leftSlot={showDesktopStrip ? leftSlot : undefined}
+                toolSlot={showDesktopStrip ? toolSlot : undefined}
+              />
             </div>
-            {!popoutChromeless && notice && (
+            {notice && (
               <NoticeStrip
                 notice={notice}
                 expanded={noticeExpanded}
@@ -543,55 +526,49 @@ function AppLayoutContent() {
                 onFollowLink={followNoticeLink}
               />
             )}
-            {!popoutChromeless && preview && previewPlacement === "ticker" && (
+            {preview && previewPlacement === "ticker" && (
               <AnnouncementPreview post={preview} placement="ticker" onRead={readPreview} onDismiss={dismissPreview} />
             )}
             <div className="rk-app-stage relative flex-1 min-h-0">
               <Suspense fallback={null}>
                 <Outlet />
               </Suspense>
-              {!popoutChromeless && (
-                <Suspense fallback={null}>
-                  <QuakeTerminal />
-                </Suspense>
-              )}
-              {!popoutChromeless && (
-                <Suspense fallback={null}>
-                  <QuakeTerminalTongue />
-                </Suspense>
-              )}
+              <Suspense fallback={null}>
+                <QuakeTerminal />
+              </Suspense>
+              <Suspense fallback={null}>
+                <QuakeTerminalTongue />
+              </Suspense>
               <Suspense fallback={null}>
                 <SettingsDialog />
               </Suspense>
               <ClearQueueHost />
-              {!popoutChromeless && preview && previewPlacement === "card" && (
+              {preview && previewPlacement === "card" && (
                 <AnnouncementPreview post={preview} placement="card" onRead={readPreview} onDismiss={dismissPreview} />
               )}
             </div>
           </div>
           <NewSheetHost />
-          {!popoutChromeless && (
-            <WorkspaceLauncherOverlay
-              controllerRef={workspaceLauncherRef}
-              activeServer={layoutActiveWorkspace}
-              currentPath={layoutCurrentPath}
-              sidebarOpen={topBarSlot?.sidebarOpen ?? false}
-              hasActiveWorkspace={false}
-              servers={gridWorkspaceSlugs}
-              sessionsByServer={gridSessionsRecord}
-              canNewAppWindow={canNewShellWindow()}
-              onOpenNewSheet={() => openLayoutNewSheet({ level: "workspace" })}
-              onNewGroup={() => {}}
-              onNewAppWindow={() => void newShellWindow()}
-              onCreateWorkspace={handleLauncherCreateWorkspace}
-              onCloneWorkspace={cloneHopWorkspaceLayout}
-              onJumpWorkspace={handleLauncherJumpWorkspace}
-              onPhaseChange={(nextPhase) => {
-                workspaceLauncherPhaseRef.current = nextPhase;
-              }}
-            />
-          )}
-          {!popoutChromeless && <LayoutCommandPalette onOpenChange={setPaletteOpen} />}
+          <WorkspaceLauncherOverlay
+            controllerRef={workspaceLauncherRef}
+            activeServer={layoutActiveWorkspace}
+            currentPath={layoutCurrentPath}
+            sidebarOpen={topBarSlot?.sidebarOpen ?? false}
+            hasActiveWorkspace={false}
+            servers={gridWorkspaceSlugs}
+            sessionsByServer={gridSessionsRecord}
+            canNewAppWindow={canNewShellWindow()}
+            onOpenNewSheet={() => openLayoutNewSheet({ level: "workspace" })}
+            onNewGroup={() => {}}
+            onNewAppWindow={() => void newShellWindow()}
+            onCreateWorkspace={handleLauncherCreateWorkspace}
+            onCloneWorkspace={cloneHopWorkspaceLayout}
+            onJumpWorkspace={handleLauncherJumpWorkspace}
+            onPhaseChange={(nextPhase) => {
+              workspaceLauncherPhaseRef.current = nextPhase;
+            }}
+          />
+          <LayoutCommandPalette onOpenChange={setPaletteOpen} />
           <ScreenBreakController />
           {guiOffOpen && (
             <GuiOffDialog

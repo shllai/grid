@@ -19,7 +19,6 @@ const test = base.extend({
       const hostname = new URL(route.request().url()).origin === a ? "demo-host-a" : "demo-host-b";
       return route.fulfill({ json: { status: "ok", hostname, instanceName: hostname, os: "linux" } });
     });
-    await app.context().route("**/api/recovery", (route) => route.fulfill({ json: { offers: [] } }));
     const host = await pageByOrigin(app, a, READY_TIMEOUT);
     await host.reload();
     await expect(host.getByTestId("shell-titlebar-strip")).toContainText("demo-host-a");

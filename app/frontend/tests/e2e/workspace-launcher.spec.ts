@@ -10,10 +10,10 @@ import { mockStateSocket } from "./_state-socket-mock";
 // and Host Overview `REPOS (HOP)` parity).
 //
 // Shared setup: fully mocked — no live tmux or host `hop.yaml` required.
-// `mockBackend(page, hopStatus)` intercepts `/api/servers` (GET and POST),
+// `mockBackend(page, hopStatus)` intercepts `/api/grid/*`, `/api/servers` (GET),
 // `/api/hop/repos` (supporting `?trees=1`), `/api/hop/scan`, `/api/hop/add`,
-// `/api/hop/clone`, `/api/hop/rm`, `/api/hop/clone-workspace`,
-// `/api/directories`, `/api/worktrees`, `/ws/terminals`, and `/ws/state`
+// `/api/hop/clone`, `/api/hop/rm`, `/api/directories`, `/api/worktrees`,
+// `/ws/terminals`, `/ws/grid/terminals`, and `/ws/state`
 // (serving workspace `hexokit` at `/home/u/code/sahil87/hexokit.worktrees/sunny-merlin`).
 // `spoofMacShell(page)` sets `Navigator.prototype.platform = "MacIntel"` and
 // `window.gridShell` so `⌘N` (`create-server`) resolves live in Chromium.
@@ -100,7 +100,6 @@ async function mockBackend(
   const createdGridTabs: Array<{ wsId: string; title: string; argv?: string[] }> = [];
   const scanBodies: Array<Record<string, unknown>> = [];
   const rmBodies: Array<Record<string, unknown>> = [];
-  const cloneWorkspaceBodies: Array<Record<string, unknown>> = [];
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
@@ -227,9 +226,6 @@ async function mockBackend(
       }),
     }),
   );
-  await page.route("**/api/windows/*/select*", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
-  );
   await page.route("**/api/worktrees*", (route) =>
     route.fulfill({
       status: 200,
@@ -244,25 +240,13 @@ async function mockBackend(
       body: JSON.stringify({ directories: ["/home/u/scratch/demo"] }),
     }),
   );
-  await page.route("**/api/servers", async (route) => {
-    if (route.request().method() === "POST") {
-      const body = JSON.parse(route.request().postData() ?? "{}") as {
-        name: string;
-        cwd?: string;
-      };
-      createdServers.push(body);
-      return route.fulfill({
-        status: 201,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, group: "main", windowId: "@1" }),
-      });
-    }
-    return route.fulfill({
+  await page.route("**/api/servers", async (route) =>
+    route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([{ name: SERVER, sessionCount: 1, defaultWindowId: "@1" }]),
-    });
-  });
+    }),
+  );
   await page.route("**/api/hop/repos*", (route) => {
     const reqUrl = new URL(route.request().url());
     const withTrees = reqUrl.searchParams.get("trees") === "1";
@@ -318,22 +302,6 @@ async function mockBackend(
       }),
     });
   });
-  await page.route("**/api/hop/clone-workspace*", async (route) => {
-    const body = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
-    cloneWorkspaceBodies.push(body);
-    return route.fulfill({
-      status: 201,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, group: String(body.server ?? "clone"), windowId: "@1" }),
-    });
-  });
-  await page.route("**/api/riff*", async (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ server: "fab-kit", session: "main", window: "agent", windowId: "@2" }),
-    }),
-  );
 
   await mockStateSocket(page, { sessions: sessionsPayload() });
   return { createdServers, createdGridTabs, scanBodies, rmBodies };
@@ -351,7 +319,7 @@ test.describe("workspace & hop launcher v2", () => {
    * and blooms at 700 ms (or on `ArrowDown`).
    *
    * Steps:
-   * 1. Spoof macOS shell; mock backend with `hop` ready; navigate to `/hexokit/1`.
+   * 1. Spoof macOS shell; mock backend with `hop` ready; navigate to `/workspace/hexokit/tab_1`.
    * 2. Quick-press `Meta+KeyN` → assert `New` sheet dialog opens (not `WorkspaceLauncherOverlay`).
    * 3. Dismiss `New` sheet with `Escape`.
    * 4. Hold `Meta+KeyN` past 180 ms → assert `workspace-launcher-overlay` enters
@@ -395,11 +363,10 @@ test.describe("workspace & hop launcher v2", () => {
    * input immediately (retiring bare `1–9` quick-launch), trims redundant row
    * pills, exposes only `Shell ↔ Agent` in the `Tab` boot toggle, clears or
    * dismisses cleanly on `Escape` (single `Esc` on empty filter dismisses
-   * immediately), and detects typed git URLs for C1 terminal-first clone
-   * (`POST /api/hop/clone-workspace`).
+   * immediately), and detects typed git URLs for Grid terminal-first clone.
    *
    * Steps:
-   * 1. Spoof macOS shell; mock backend (`ready`); navigate to `/hexokit/1`.
+   * 1. Spoof macOS shell; mock backend (`ready`); navigate to `/workspace/hexokit/tab_1`.
    * 2. Hold `Meta+KeyN` to bloom `WorkspaceLauncherOverlay`.
    * 3. Verify the Smart Filter input is auto-focused immediately, `hexokit`
    *    omits `→ hexokit-2` and numbered keycaps, header toggle shows only
@@ -410,7 +377,7 @@ test.describe("workspace & hop launcher v2", () => {
    *    is already focused without pressing `/`, verify single `Esc` on empty
    *    filter dismisses immediately, then re-open, type
    *    `git@github.com:acme/rocket.git`, and press `Enter` →
-   *    `POST /api/hop/clone-workspace` fires with `url` and `group: "sahil87"`.
+   *    Grid workspace tab creation fires with `hop clone --group 'sahil87'`.
    */
   test("auto-focused filter input, retired 1-9, Shell/Agent toggle, single-Esc dismiss, and Smart Filter C1 URL clone", async ({ page }) => {
     await spoofMacShell(page);

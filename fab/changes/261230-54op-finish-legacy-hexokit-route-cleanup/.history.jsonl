@@ -1,0 +1,22 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-30T08:21:43Z"}
+{"args":"SHL-163: Verify and finish removing legacy HexoKit routes, obsolete tests and dead code","cmd":"fab-new","event":"command","ts":"2026-12-30T08:21:43Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-30T08:23:40Z"}
+{"action":"exit","duration_s":117,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-30T08:23:40Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-30T08:24:06Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-30T08:28:26Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-30T08:28:42Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"f23082f8","rung":"pane","stage":"apply","ts":"2026-12-30T08:30:59Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-30T08:33:19Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-30T09:00:09Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-30T09:00:09Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-30T09:00:10Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-30T09:33:55Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-30T09:33:56Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-30T09:33:56Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-30T09:37:44Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-30T09:37:44Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-30T09:37:44Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-30T10:15:43Z"}
+{"action":"end","cli":"pi","duration_s":6290,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"f23082f8","rung":"pane","stage":"apply","state":"done","ts":"2026-12-30T10:15:49Z"}
+{"action":"exit","driver":"fab-fff","duration_s":6442,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-30T10:16:04Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-30T10:16:04Z"}

@@ -9,14 +9,13 @@ import {
 import {
   addHopRepo,
   cloneHopRepo,
-  cloneHopWorkspace,
   getHopRepos,
   removeHopRepo,
   scanHopRepos,
-  type CloneHopWorkspaceRequest,
   type HopRepo,
   type HopReposResponse,
 } from "@/api/client";
+import type { CloneHopWorkspaceRequest } from "@/hooks/use-create-workspace";
 import { useDirectorySuggestions } from "@/components/folder-path-input";
 import { useOptionalToast } from "@/components/toast";
 import { useOccludes } from "@/hooks/use-occludes";
@@ -75,7 +74,7 @@ export interface WorkspaceLauncherOverlayProps {
     path: string | undefined,
     bootMode: WorkspaceBootMode,
   ) => void;
-  onCloneWorkspace?: (req: CloneHopWorkspaceRequest) => void;
+  onCloneWorkspace: (req: CloneHopWorkspaceRequest) => void;
   onJumpWorkspace: (server: string) => void;
   onPhaseChange?: (phase: WorkspaceLauncherPhase) => void;
 }
@@ -487,16 +486,9 @@ export function WorkspaceLauncherOverlay({
   const launchC1CloneWorkspace = useCallback(
     (req: CloneHopWorkspaceRequest) => {
       dismiss();
-      if (onCloneWorkspace) {
-        onCloneWorkspace(req);
-        return;
-      }
-      void cloneHopWorkspace(req).catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : "Failed to start clone workspace";
-        toast?.addToast(msg, "error");
-      });
+      onCloneWorkspace(req);
     },
-    [dismiss, onCloneWorkspace, toast],
+    [dismiss, onCloneWorkspace],
   );
 
   const launchRepo = useCallback(

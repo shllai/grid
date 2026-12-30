@@ -8,7 +8,6 @@ import { commitTelemetryPreference, onTelemetryPreferenceCommit, TELEMETRY_ENABL
 import { useInstanceAccent } from "@/contexts/instance-accent-context";
 import { useInstanceName } from "@/contexts/instance-name-context";
 import { useToast } from "@/components/toast";
-import { invalidateOpenContext } from "@/hooks/use-open-targets";
 
 /**
  * The settings dialog's ONE registry seam (the drift-guard rule): the
@@ -128,10 +127,6 @@ export function useSettingsRegistry(options?: {
           const host = value === null || value === "" ? null : String(value);
           await postSettings({ ssh_host: host });
           updateEntryValue("ssh_host", host);
-          // The Open control's cached context embeds the SSH host in editor
-          // deeplinks — refresh it at the one seam where it changes. Success
-          // only: a rejected commit left the server value unchanged.
-          invalidateOpenContext();
           return;
         }
         case "gui.enabled": {

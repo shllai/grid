@@ -5,9 +5,8 @@
  *
  * Per-client only (Constitution II — no backend persistence); the key joins
  * the established `runkit-*` family. The stored value is a JSON array of
- * action ids, most-recent-first. Reads/writes are best-effort with the
- * try/catch-noop pattern from `lib/last-window-per-server.ts` so private
- * mode / quota / SSR never throw.
+ * action ids, most-recent-first. Reads/writes are best-effort try/catch-noop
+ * so private mode / quota / SSR never throw.
  */
 export const PALETTE_MRU_KEY = "grid-palette-mru";
 

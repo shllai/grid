@@ -44,6 +44,7 @@ var (
 	openURLPaneWindow = tmux.WindowForPane
 	openURLWebAddShow = tmux.WebAddShow
 	openURLPush       = push.Notify
+	webNowFn          = func() int64 { return time.Now().Unix() }
 )
 
 func (s *Server) handleOpenURL(w http.ResponseWriter, r *http.Request) {
