@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-30T16:09:14Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T16:13:33Z", first_started_at: "2026-12-30T14:33:20Z", active_s: 5262}
     review: {started_at: "2026-12-30T16:13:33Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T16:16:21Z", first_started_at: "2026-12-30T15:56:43Z", active_s: 919}
     hydrate: {started_at: "2026-12-30T16:16:21Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T16:20:43Z", first_started_at: "2026-12-30T16:16:21Z", active_s: 262}
-    ship: {started_at: "2026-12-30T16:20:43Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T16:20:43Z"}
-prs: []
+    ship: {started_at: "2026-12-30T16:20:43Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T16:25:47Z", first_started_at: "2026-12-30T16:20:43Z", active_s: 304}
+prs:
+    - https://github.com/shllai/grid/pull/13
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 6061
-    deleted: 358
-    net: 5703
+    added: 6156
+    deleted: 381
+    net: 5775
     excluding:
         added: 5573
         deleted: 358
@@ -50,9 +51,9 @@ true_impact:
         added: 1307
         deleted: 6
         net: 1301
-    computed_at: "2026-12-30T16:20:43Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-30T16:25:47Z"
+    computed_at_stage: ship
 summary: Stage packaged frontend UI under opt-in grid-app://ui/ protocol with host-scoped HTTP/WS/mux connections, authoritative hostId IPC binding, webRequest confinement, fail-closed TLS/API-426 handling, CI packaging, latency benchmark, and two-host E2E/demo coverage
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T16:20:43Z
+last_updated: 2026-12-30T16:25:47Z
