@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-30T16:43:51Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T16:52:37Z", first_started_at: "2026-12-30T16:43:51Z", active_s: 200}
     apply: {started_at: "2026-12-30T18:11:59Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T18:32:37Z", first_started_at: "2026-12-30T16:52:37Z", active_s: 5129}
     review: {started_at: "2026-12-30T18:32:37Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T18:36:54Z", first_started_at: "2026-12-30T17:57:28Z", active_s: 1128}
-    hydrate: {started_at: "2026-12-30T18:36:54Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T18:36:54Z"}
+    hydrate: {started_at: "2026-12-30T18:36:54Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T18:40:28Z", first_started_at: "2026-12-30T18:36:54Z", active_s: 214}
+    ship: {started_at: "2026-12-30T18:40:28Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T18:40:28Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 7882
-    deleted: 303
-    net: 7579
+    added: 8056
+    deleted: 312
+    net: 7744
     excluding:
-        added: 7317
-        deleted: 301
-        net: 7016
+        added: 7472
+        deleted: 310
+        net: 7162
     tests:
-        added: 2172
-        deleted: 23
-        net: 2149
-    computed_at: "2026-12-30T18:32:37Z"
-    computed_at_stage: apply
+        added: 2207
+        deleted: 24
+        net: 2183
+    computed_at: "2026-12-30T18:40:28Z"
+    computed_at_stage: hydrate
+summary: Default packaged Grid.app UI with host resource routing, standalone SSH tunnels, deep links, pure-Grid popouts, 401/offline/supervised recovery, .wlock hosts sync, and CLI-free updates
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T18:36:54Z
+last_updated: 2026-12-30T18:40:28Z
