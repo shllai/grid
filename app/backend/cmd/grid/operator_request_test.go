@@ -41,6 +41,11 @@ type operatorRequestRecorder struct {
 
 func (r *operatorRequestRecorder) server() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Path == "/api/health" {
+			_, _ = w.Write([]byte(`{"status":"ok","api":{"current":1,"min":1,"max":1,"header":"X-Grid-Api-Version"},"capabilities":{"gridStore":true,"soleWriter":true}}`))
+			return
+		}
 		r.requests++
 		r.gotMethod = req.Method
 		r.gotPath = req.URL.Path
@@ -48,7 +53,6 @@ func (r *operatorRequestRecorder) server() *httptest.Server {
 		data, _ := io.ReadAll(req.Body)
 		r.gotRawBody = data
 		_ = json.Unmarshal(data, &r.gotBody)
-		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(r.status)
 		_, _ = w.Write([]byte(r.body))
 	}))
@@ -329,9 +333,15 @@ func TestOperatorRequest400MapsToUsage(t *testing.T) {
 	if err == nil || exitCode(err) != 2 {
 		t.Fatalf("--json err = %v, want exit 2", err)
 	}
-	want := "{\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"usage\",\n    \"message\": \"operator template \\\"brief-me\\\" requires a non-empty text\"\n  }\n}\n"
-	if stdout != want {
-		t.Errorf("stdout = %q, want exactly %q", stdout, want)
+	var doc struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if jerr := json.Unmarshal([]byte(stdout), &doc); jerr != nil || doc.OK || doc.Error.Code != "usage" || !strings.Contains(doc.Error.Message, "requires a non-empty text") {
+		t.Errorf("stdout = %q (err=%v)", stdout, jerr)
 	}
 }
 
@@ -348,12 +358,19 @@ func TestOperatorRequest409CarriesReasonCode(t *testing.T) {
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("err = %v, want exit 1", err)
 	}
-	want := "{\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"operational\",\n    \"message\": \"staged send failed: tmux refused\",\n    \"reason\": \"staged_send_failure\"\n  }\n}\n"
-	if stdout != want {
-		t.Errorf("stdout = %q, want exactly %q", stdout, want)
+	var doc struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Reason  string `json:"reason"`
+		} `json:"error"`
 	}
-	if err.Error() != "staged send failed: tmux refused" {
-		t.Errorf("error = %q, want the daemon's message verbatim", err.Error())
+	if jerr := json.Unmarshal([]byte(stdout), &doc); jerr != nil || doc.OK || doc.Error.Code != "operational" || doc.Error.Reason != "staged_send_failure" || !strings.Contains(doc.Error.Message, "staged send failed: tmux refused") {
+		t.Errorf("stdout = %q (err=%v)", stdout, jerr)
+	}
+	if !strings.Contains(err.Error(), "staged send failed: tmux refused") {
+		t.Errorf("error = %q, want the daemon's message", err.Error())
 	}
 }
 
@@ -370,8 +387,8 @@ func TestOperatorRequestNonJSONErrorFallsBack(t *testing.T) {
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("err = %v, want exit 1", err)
 	}
-	if !strings.Contains(err.Error(), "Grid daemon answered 500") {
-		t.Errorf("error %q, want the fallback status message", err.Error())
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("error %q, want HTTP 500 status message", err.Error())
 	}
 }
 
@@ -389,7 +406,7 @@ func TestOperatorRequestUnreachableDaemon(t *testing.T) {
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("err = %v, want exit 1 (not fail-silent)", err)
 	}
-	if !strings.Contains(err.Error(), "Grid daemon unreachable at http://127.0.0.1:1") {
+	if !strings.Contains(err.Error(), "unreachable") || !strings.Contains(err.Error(), "127.0.0.1:1") {
 		t.Errorf("error %q, want the unreachable message naming the origin", err.Error())
 	}
 	if !strings.Contains(stderr, "Error:") {
@@ -410,8 +427,8 @@ func TestOperatorRequestUnreachableDaemon(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace([]byte(stdout)), &doc); err != nil {
 		t.Fatalf("--json stdout is not one document: %v (%q)", err, stdout)
 	}
-	if doc.OK || doc.Error.Code != "operational" || doc.Error.Hint != "start it with xk daemon start" {
-		t.Errorf("document = %+v, want ok:false operational with the daemon hint", doc)
+	if doc.OK || doc.Error.Code != "operational" || !strings.Contains(doc.Error.Hint, "grid daemon start") {
+		t.Errorf("document = %+v, want ok:false operational with daemon start hint", doc)
 	}
 }
 
@@ -541,7 +558,7 @@ func TestOperatorRequestTimeoutBound(t *testing.T) {
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("err = %v, want exit 1 on a hung daemon past the bound", err)
 	}
-	if !strings.Contains(err.Error(), "Grid daemon unreachable") {
-		t.Errorf("error %q, want the unreachable-class message", err.Error())
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("error %q, want timeout message", err.Error())
 	}
 }

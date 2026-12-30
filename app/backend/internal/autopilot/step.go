@@ -32,6 +32,16 @@ func (e *engine) pass(ctx context.Context) (*StepResult, error) {
 	if err != nil {
 		return e.res, err
 	}
+	if !e.env.DryRun && e.env.GridService != nil {
+		if changed := e.reconcileSpawning(ctx, st, f); changed {
+			if reloaded, lerr := e.load(); lerr == nil {
+				st = reloaded
+			}
+			if panes, perr := e.env.Panes.Snapshot(ctx); perr == nil {
+				f.panes = panes
+			}
+		}
+	}
 	ds := decide(st, f, e.workspace())
 	if e.env.DryRun {
 		e.renderDecisions(ds)

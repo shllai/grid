@@ -38,11 +38,18 @@ type HealthHostIdentity struct {
 	CanonicalURL  string `json:"canonicalUrl,omitempty"`
 }
 
+// HealthStoreInfo describes store schema and sole-writer posture on GET /api/health.
+type HealthStoreInfo struct {
+	SchemaVersion int  `json:"schemaVersion"`
+	SoleWriter    bool `json:"soleWriter"`
+}
+
 // HealthCapabilities describes runtime capabilities advertised on GET /api/health.
 type HealthCapabilities struct {
 	Headless       bool `json:"headless"`
 	UI             bool `json:"ui"`
 	GridStore      bool `json:"gridStore"`
+	SoleWriter     bool `json:"soleWriter"`
 	Gmux           bool `json:"gmux"`
 	Tmux           bool `json:"tmux"`
 	MCP            bool `json:"mcp"`
@@ -64,6 +71,7 @@ type HealthInfo struct {
 	ServerMode   string              `json:"serverMode,omitempty"`
 	API          *HealthAPIVersion   `json:"api,omitempty"`
 	Host         *HealthHostIdentity `json:"host,omitempty"`
+	Store        *HealthStoreInfo    `json:"store,omitempty"`
 	Capabilities *HealthCapabilities `json:"capabilities,omitempty"`
 }
 

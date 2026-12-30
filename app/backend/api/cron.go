@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"grid/internal/cron"
@@ -32,28 +33,35 @@ import (
 // derived facts (nextFire/rung/orphaned/orphanedSince/expiresAt/lastFired),
 // camelCase per the API convention (the on-disk YAML's snake_case never
 // crosses the HTTP edge).
+type cronCreatedByJSON struct {
+	Session string `json:"session,omitempty"`
+	Pane    string `json:"pane,omitempty"`
+	At      int64  `json:"at,omitempty"`
+}
+
 type cronEntryJSON struct {
-	Server        string           `json:"server,omitempty"`
-	ID            string           `json:"id"`
-	Name          string           `json:"name,omitempty"`
-	Run           string           `json:"run,omitempty"` // "operator-loop" for a target-less loop entry
-	Schedule      cronScheduleJSON `json:"schedule"`
-	WakeOn        *cronWakeOnJSON  `json:"wakeOn,omitempty"`
-	Target        cronTargetJSON   `json:"target"`
-	Payload       string           `json:"payload"`
-	Deliver       string           `json:"deliver,omitempty"`
-	IfAbsent      string           `json:"ifAbsent,omitempty"`
-	Respawn       []string         `json:"respawn,omitempty"`
-	FreshAfter    string           `json:"freshAfter,omitempty"`
-	Pinned        bool             `json:"pinned,omitempty"`
-	Muted         bool             `json:"muted,omitempty"`
-	MutedUntil    int64            `json:"mutedUntil,omitempty"`
-	LastFired     int64            `json:"lastFired"` // unix seconds; 0 = never
-	NextFire      int64            `json:"nextFire,omitempty"`
-	Rung          int              `json:"rung,omitempty"`
-	Orphaned      bool             `json:"orphaned,omitempty"`
-	OrphanedSince int64            `json:"orphanedSince,omitempty"`
-	ExpiresAt     int64            `json:"expiresAt,omitempty"`
+	Server        string             `json:"server,omitempty"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name,omitempty"`
+	Run           string             `json:"run,omitempty"` // "operator-loop" for a target-less loop entry
+	Schedule      cronScheduleJSON   `json:"schedule"`
+	WakeOn        *cronWakeOnJSON    `json:"wakeOn,omitempty"`
+	Target        cronTargetJSON     `json:"target"`
+	Payload       string             `json:"payload"`
+	Deliver       string             `json:"deliver,omitempty"`
+	IfAbsent      string             `json:"ifAbsent,omitempty"`
+	Respawn       []string           `json:"respawn,omitempty"`
+	FreshAfter    string             `json:"freshAfter,omitempty"`
+	Pinned        bool               `json:"pinned,omitempty"`
+	Muted         bool               `json:"muted,omitempty"`
+	MutedUntil    int64              `json:"mutedUntil,omitempty"`
+	CreatedBy     *cronCreatedByJSON `json:"createdBy,omitempty"`
+	LastFired     int64              `json:"lastFired"` // unix seconds; 0 = never
+	NextFire      int64              `json:"nextFire,omitempty"`
+	Rung          int                `json:"rung,omitempty"`
+	Orphaned      bool               `json:"orphaned,omitempty"`
+	OrphanedSince int64              `json:"orphanedSince,omitempty"`
+	ExpiresAt     int64              `json:"expiresAt,omitempty"`
 }
 
 type cronScheduleJSON struct {
@@ -136,6 +144,13 @@ func cronEntryToJSON(server string, e cron.Entry, d cron.DerivedEntry, now time.
 			Scope:    e.WakeOn.Scope,
 			Group:    e.WakeOn.Group,
 			Debounce: cronDur(e.WakeOn.Debounce),
+		}
+	}
+	if e.CreatedBy.At != 0 || e.CreatedBy.Session != "" || e.CreatedBy.Pane != "" {
+		out.CreatedBy = &cronCreatedByJSON{
+			Session: e.CreatedBy.Session,
+			Pane:    e.CreatedBy.Pane,
+			At:      e.CreatedBy.At,
 		}
 	}
 	if d.HasNextFire {
@@ -255,17 +270,26 @@ func (s *Server) loadCronServerView(
 	dir, server string,
 	now time.Time,
 	tagServer bool,
-) ([]cronEntryJSON, []cronDeliveryJSON, error) {
+) ([]cronEntryJSON, []cronDeliveryJSON, []cronTickDiagJSON, error) {
 	entriesPath, err := cron.EntriesPath(dir, server)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	entries, diags := cron.LoadEntries(entriesPath)
 	cronLogDiagnostics(server, diags)
+	diagJSON := make([]cronTickDiagJSON, 0, len(diags))
+	for _, d := range diags {
+		diagJSON = append(diagJSON, cronTickDiagJSON{
+			Server:  server,
+			EntryID: d.EntryID,
+			Reason:  d.Reason,
+			Detail:  d.Detail,
+		})
+	}
 
 	logPath, err := cron.LogPath(dir, server)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	log := cron.ReadLog(logPath)
 
@@ -306,7 +330,7 @@ func (s *Server) loadCronServerView(
 			delivs[i].Server = server
 		}
 	}
-	return out, delivs, nil
+	return out, delivs, diagJSON, nil
 }
 
 // handleCronList serves GET /api/cron?server=<slug> — every entry joined with
@@ -326,12 +350,12 @@ func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
 	}
 	factsCtx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
 	defer cancel()
-	entries, delivs, err := s.loadCronServerView(factsCtx, r.Context(), dir, server, s.now(), false)
+	entries, delivs, diags, err := s.loadCronServerView(factsCtx, r.Context(), dir, server, s.now(), false)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "deliveries": delivs})
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "deliveries": delivs, "diags": diags})
 }
 
 func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir string) {
@@ -341,6 +365,7 @@ func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir s
 			writeJSON(w, http.StatusOK, map[string]any{
 				"entries":    []cronEntryJSON{},
 				"deliveries": []cronDeliveryJSON{},
+				"diags":      []cronTickDiagJSON{},
 			})
 			return
 		}
@@ -353,14 +378,16 @@ func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir s
 	now := s.now()
 	allEntries := []cronEntryJSON{}
 	allDeliveries := []cronDeliveryJSON{}
+	allDiags := []cronTickDiagJSON{}
 
 	for _, srv := range slugs {
-		entries, delivs, err := s.loadCronServerView(factsCtx, r.Context(), dir, srv, now, true)
+		entries, delivs, diags, err := s.loadCronServerView(factsCtx, r.Context(), dir, srv, now, true)
 		if err != nil {
 			continue
 		}
 		allEntries = append(allEntries, entries...)
 		allDeliveries = append(allDeliveries, delivs...)
+		allDiags = append(allDiags, diags...)
 	}
 
 	sort.SliceStable(allDeliveries, func(i, j int) bool {
@@ -370,7 +397,7 @@ func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir s
 		allDeliveries = allDeliveries[:maxCronDeliveries]
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"entries": allEntries, "deliveries": allDeliveries})
+	writeJSON(w, http.StatusOK, map[string]any{"entries": allEntries, "deliveries": allDeliveries, "diags": allDiags})
 }
 
 // cronScheduleBody is the schedule field shape of the create and edit bodies:
@@ -395,23 +422,29 @@ type cronScheduleBody struct {
 // fields (name, schedule kind+params, target kind+params, payload, deliver,
 // ifAbsent, respawn, freshAfter, pinned) in camelCase.
 type cronCreateBody struct {
-	Name       string           `json:"name"`
-	Schedule   cronScheduleBody `json:"schedule"`
-	Target     cronTargetJSON   `json:"target"`
-	Payload    string           `json:"payload"`
-	Deliver    string           `json:"deliver"`
-	IfAbsent   string           `json:"ifAbsent"`
-	Respawn    []string         `json:"respawn"`
-	FreshAfter string           `json:"freshAfter"`
-	Pinned     bool             `json:"pinned"`
+	Name       string             `json:"name"`
+	Schedule   cronScheduleBody   `json:"schedule"`
+	WakeOn     *cronWakeOnJSON    `json:"wakeOn"`
+	Target     cronTargetJSON     `json:"target"`
+	Payload    string             `json:"payload"`
+	Deliver    string             `json:"deliver"`
+	IfAbsent   string             `json:"ifAbsent"`
+	Respawn    []string           `json:"respawn"`
+	FreshAfter string             `json:"freshAfter"`
+	Pinned     bool               `json:"pinned"`
+	CreatedBy  *cronCreatedByJSON `json:"createdBy"`
 }
 
 // parseCronSchedule converts a body schedule into the schema shape, parsing
 // the duration strings and fixing a one-shot's time against now; a bad
 // duration or one-shot time is the caller's 400.
 func parseCronSchedule(b cronScheduleBody, now time.Time) (cron.Schedule, error) {
+	return parseCronScheduleWithWake(b, nil, now)
+}
+
+func parseCronScheduleWithWake(b cronScheduleBody, wakeOn *cron.WakeOn, now time.Time) (cron.Schedule, error) {
 	sched := cron.Schedule{Kind: b.Kind, Expr: b.Expr, CatchUp: b.CatchUp}
-	at, err := parseCronOnceTime(b, now)
+	at, err := parseCronOnceTimeWithWake(b, wakeOn, now)
 	if err != nil {
 		return cron.Schedule{}, err
 	}
@@ -437,9 +470,9 @@ func parseCronSchedule(b cronScheduleBody, now time.Time) (cron.Schedule, error)
 }
 
 // parseCronOnceTime resolves a one-shot body's fire time: exactly one of `at`
-// and `in`, and the result must be in the future. Any other kind must carry
-// neither (zero, nil).
-func parseCronOnceTime(b cronScheduleBody, now time.Time) (int64, error) {
+// and `in` (unless wakeOn is plan-done, which uses an untimed once), and the
+// result must be in the future. Any other kind must carry neither.
+func parseCronOnceTimeWithWake(b cronScheduleBody, wakeOn *cron.WakeOn, now time.Time) (int64, error) {
 	hasAt, hasIn := len(b.At) > 0, len(b.In) > 0
 	if b.Kind != cron.ScheduleOnce {
 		if hasAt || hasIn {
@@ -473,6 +506,9 @@ func parseCronOnceTime(b cronScheduleBody, now time.Time) (int64, error) {
 		}
 		return at, nil
 	}
+	if wakeOn != nil && wakeOn.Event == cron.WakePlanDone {
+		return 0, nil
+	}
 	return 0, fmt.Errorf("a once schedule needs at (unix seconds) or in (a duration)")
 }
 
@@ -493,6 +529,25 @@ func parseCronFreshAfter(raw string) (cron.Duration, error) {
 	return cron.Duration{Duration: d}, nil
 }
 
+func parseCronWakeOn(b *cronWakeOnJSON) (*cron.WakeOn, error) {
+	if b == nil {
+		return nil, nil
+	}
+	w := &cron.WakeOn{
+		Event: b.Event,
+		Scope: b.Scope,
+		Group: b.Group,
+	}
+	if b.Debounce != "" {
+		d, err := time.ParseDuration(b.Debounce)
+		if err != nil {
+			return nil, fmt.Errorf("invalid wakeOn.debounce %q: %w", b.Debounce, err)
+		}
+		w.Debounce = cron.Duration{Duration: d}
+	}
+	return w, nil
+}
+
 // handleCronCreate serves POST /api/cron/create: validate + persist via
 // cron.Add (validation failure ⇒ 400 with the underlying error text), then
 // wake the SSE hub and return the created entry (assigned id included) at 201.
@@ -503,7 +558,12 @@ func (s *Server) handleCronCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sched, err := parseCronSchedule(body.Schedule, s.now())
+	wakeOn, err := parseCronWakeOn(body.WakeOn)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sched, err := parseCronScheduleWithWake(body.Schedule, wakeOn, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -516,6 +576,7 @@ func (s *Server) handleCronCreate(w http.ResponseWriter, r *http.Request) {
 	entry := cron.Entry{
 		Name:     body.Name,
 		Schedule: sched,
+		WakeOn:   wakeOn,
 		Target: cron.Target{
 			Kind:    body.Target.Kind,
 			Role:    body.Target.Role,
@@ -531,18 +592,29 @@ func (s *Server) handleCronCreate(w http.ResponseWriter, r *http.Request) {
 		Pinned:     body.Pinned,
 	}
 	// created_by.at anchors `every` schedules pre-first-delivery — always
-	// "now" (the CLI's rule); a zero value would anchor at the Unix epoch.
+	// "now" when unset (the CLI's rule); a zero value would anchor at the Unix epoch.
 	entry.CreatedBy = cron.CreatedBy{At: s.now().Unix()}
+	if body.CreatedBy != nil {
+		entry.CreatedBy.Session = body.CreatedBy.Session
+		entry.CreatedBy.Pane = body.CreatedBy.Pane
+		if body.CreatedBy.At > 0 {
+			entry.CreatedBy.At = body.CreatedBy.At
+		}
+	}
 
 	server := serverFromRequest(r)
-	dir, err := cron.DefaultDir()
+	dir, err := s.cronDir()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	created, err := cron.Add(dir, server, entry)
 	if err != nil {
-		writeCronMutationError(w, err, http.StatusBadRequest)
+		fallback := http.StatusBadRequest
+		if strings.Contains(err.Error(), "refusing to mutate") || strings.Contains(err.Error(), "corrupt") {
+			fallback = http.StatusInternalServerError
+		}
+		writeCronMutationError(w, err, fallback)
 		return
 	}
 
@@ -557,9 +629,8 @@ type cronIDBody struct {
 	ID string `json:"id"`
 }
 
-// cronDirForMutation resolves the state dir for a mutation handler.
-func cronDirForMutation(w http.ResponseWriter) (string, bool) {
-	dir, err := cron.DefaultDir()
+func (s *Server) cronDirForMutation(w http.ResponseWriter) (string, bool) {
+	dir, err := s.cronDir()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return "", false
@@ -588,7 +659,7 @@ func (s *Server) handleCronDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server := serverFromRequest(r)
-	dir, ok := cronDirForMutation(w)
+	dir, ok := s.cronDirForMutation(w)
 	if !ok {
 		return
 	}
@@ -630,19 +701,21 @@ func (s *Server) handleCronMute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server := serverFromRequest(r)
-	dir, ok := cronDirForMutation(w)
+	dir, ok := s.cronDirForMutation(w)
 	if !ok {
 		return
 	}
 	var found bool
 	var err error
+	var untilTime time.Time
 	if body.Muted && body.For != "" {
 		dur, derr := time.ParseDuration(body.For)
 		if derr != nil || dur <= 0 {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid for duration %q", body.For))
 			return
 		}
-		found, err = cron.SetMuteLease(dir, server, body.ID, s.now().Add(dur).Unix())
+		untilTime = s.now().Add(dur)
+		found, err = cron.SetMuteLease(dir, server, body.ID, untilTime.Unix())
 	} else {
 		found, err = cron.SetMuted(dir, server, body.ID, body.Muted)
 	}
@@ -658,7 +731,12 @@ func (s *Server) handleCronMute(w http.ResponseWriter, r *http.Request) {
 	s.initSSEHub()
 	s.sseHub.wake(server)
 
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	resp := map[string]any{"ok": true, "id": body.ID, "muted": body.Muted}
+	if !untilTime.IsZero() {
+		resp["until"] = untilTime.Format(time.RFC3339)
+		resp["untilUnix"] = untilTime.Unix()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleCronPin serves POST /api/cron/pin ← {"id": "<4char>", "pinned":
@@ -678,7 +756,7 @@ func (s *Server) handleCronPin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server := serverFromRequest(r)
-	dir, ok := cronDirForMutation(w)
+	dir, ok := s.cronDirForMutation(w)
 	if !ok {
 		return
 	}
@@ -707,6 +785,7 @@ func (s *Server) handleCronPin(w http.ResponseWriter, r *http.Request) {
 type cronEditBody struct {
 	ID         string            `json:"id"`
 	Schedule   *cronScheduleBody `json:"schedule"`
+	WakeOn     *cronWakeOnJSON   `json:"wakeOn"`
 	Deliver    *string           `json:"deliver"`
 	Name       *string           `json:"name"`
 	IfAbsent   *string           `json:"ifAbsent"`
@@ -792,9 +871,23 @@ func (s *Server) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 		}
 		freshAfter = parsed
 	}
+	rawWake, wakeOnPresent := raw["wakeOn"]
+	var parsedWake *cron.WakeOn
+	if wakeOnPresent && !isJSONNull(rawWake) {
+		if body.WakeOn == nil {
+			writeError(w, http.StatusBadRequest, "invalid wakeOn object")
+			return
+		}
+		pw, err := parseCronWakeOn(body.WakeOn)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		parsedWake = pw
+	}
 
 	server := serverFromRequest(r)
-	dir, ok := cronDirForMutation(w)
+	dir, ok := s.cronDirForMutation(w)
 	if !ok {
 		return
 	}
@@ -803,6 +896,9 @@ func (s *Server) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 	merged, found, err := cron.Edit(dir, server, body.ID, s.now(), func(e *cron.Entry) {
 		if sched != nil {
 			e.Schedule = *sched
+		}
+		if wakeOnPresent {
+			e.WakeOn = parsedWake
 		}
 		if body.Deliver != nil {
 			e.Deliver = *body.Deliver
@@ -841,4 +937,81 @@ func (s *Server) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 	s.sseHub.wake(server)
 
 	writeJSON(w, http.StatusOK, cronEntryToJSON(server, merged, cron.DerivedEntry{}, s.now()))
+}
+
+const cronTickHTTPTimeout = 60 * time.Second
+
+// SetCronDirFn overrides the cron state directory resolver (for tests).
+func (s *Server) SetCronDirFn(fn func() (string, error)) {
+	s.cronDirFn = fn
+}
+
+// SetCronTickRunFn overrides cron.Tick execution (for tests).
+func (s *Server) SetCronTickRunFn(fn func(context.Context, cron.Deps) (cron.TickResult, error)) {
+	s.cronTickRunFn = fn
+}
+
+// SetCronSessionRespawner wires the server's SessionRespawner for POST /api/cron/tick.
+func (s *Server) SetCronSessionRespawner(fn func(context.Context, cron.Fire) cron.Outcome) {
+	s.cronSessionRespawnerFn = fn
+}
+
+type cronTickDiagJSON struct {
+	Server  string `json:"server,omitempty"`
+	EntryID string `json:"entryId,omitempty"`
+	Reason  string `json:"reason"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+type cronTickResponse struct {
+	Servers int                `json:"servers"`
+	Fires   int                `json:"fires"`
+	Held    bool               `json:"held"`
+	Diags   []cronTickDiagJSON `json:"diags"`
+}
+
+// handleCronTick serves POST /api/cron/tick — executes one serialized
+// server-side cron.Tick sweep using the server's deliverer and session
+// respawner.
+func (s *Server) handleCronTick(w http.ResponseWriter, r *http.Request) {
+	dir, ok := s.cronDirForMutation(w)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cronTickHTTPTimeout)
+	defer cancel()
+
+	deps := cron.Deps{
+		Dir:              dir,
+		Now:              s.now,
+		Deliverer:        cron.NewEngineDeliverer(),
+		SessionRespawner: s.cronSessionRespawnerFn,
+	}
+	runFn := cron.Tick
+	if s.cronTickRunFn != nil {
+		runFn = s.cronTickRunFn
+	}
+	res, err := runFn(ctx, deps)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if res.Fires > 0 {
+		s.WakeSSE("")
+	}
+	diags := make([]cronTickDiagJSON, 0, len(res.Diags))
+	for _, d := range res.Diags {
+		diags = append(diags, cronTickDiagJSON{
+			Server:  d.Server,
+			EntryID: d.EntryID,
+			Reason:  d.Reason,
+			Detail:  d.Detail,
+		})
+	}
+	writeJSON(w, http.StatusOK, cronTickResponse{
+		Servers: res.Servers,
+		Fires:   res.Fires,
+		Held:    res.Held,
+		Diags:   diags,
+	})
 }

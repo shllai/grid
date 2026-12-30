@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,9 +15,26 @@ import (
 	"testing"
 	"time"
 
+	"grid/api"
 	"grid/internal/gridstore"
 	"grid/internal/linear"
+	"grid/internal/mcp"
+	"grid/internal/settings"
 )
+
+type planTestRig struct {
+	gql      *httptest.Server
+	apiTS    *httptest.Server
+	srv      *api.Server
+	store    *gridstore.Store
+	muxMgr   *gridstore.MuxManager
+	svc      *gridstore.Service
+	gridDir  string
+	stateDir string
+	keyPath  string
+}
+
+var activePlanRig *planTestRig
 
 func seedGridWorkspace(t *testing.T, st *gridstore.Store, slug string) {
 	t.Helper()
@@ -47,29 +66,52 @@ func seedGridWorkspace(t *testing.T, st *gridstore.Store, slug string) {
 
 func testGridBinding(t *testing.T, slug string) string {
 	t.Helper()
-	st, err := planGridStoreFn()
-	if err != nil {
-		t.Fatalf("planGridStoreFn: %v", err)
+	if activePlanRig == nil {
+		t.Fatal("activePlanRig is nil")
 	}
-	defer func() { _ = st.Close() }()
-	got, err := st.GetPlanProject(slug)
+	got, err := activePlanRig.store.GetPlanProject(slug)
 	if err != nil {
 		t.Fatalf("GetPlanProject(%s): %v", slug, err)
 	}
 	return got
 }
 
+func setGridOriginEnv(t *testing.T, rawURL string) {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("parse URL %q: %v", rawURL, err)
+	}
+	t.Setenv("GRID_HOST", u.Hostname())
+	t.Setenv("GRID_PORT", u.Port())
+}
+
 func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string, bindings map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
-	gridDir := filepath.Join(dir, "grid")
+	stateDir := filepath.Join(dir, "state")
+	cfgDir := filepath.Join(dir, "config")
+	gridDir := filepath.Join(stateDir, "grid", "grid")
 	keyPath = filepath.Join(dir, "linear-key")
 	bindings = map[string]string{}
-	synced := map[string]string{}
 
-	initStore := gridstore.NewStore(gridDir)
-	seedGridWorkspace(t, initStore, "work-ws")
-	_ = initStore.Close()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	t.Setenv(settings.ConfigDirEnv, cfgDir)
+	t.Setenv("GRID_CONFIG_DIR", cfgDir)
+
+	store := gridstore.NewStore(gridDir)
+	seedGridWorkspace(t, store, "work-ws")
+	muxDir, err := os.MkdirTemp("", "pl-mux-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.RemoveAll(muxDir)
+		_ = store.Close()
+	})
+	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
 
 	origKeyPath := planKeyPathFn
 	origOAuthPath := planOAuthPathFn
@@ -78,18 +120,52 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	origTokenURL := planOAuthTokenURL
 	origOpenBrowser := planOpenBrowserFn
 	origClientIDSetting := planOAuthClientIDSettingFn
-	origTMUX := planOriginalTMUXFn
-	origGet := planGetBindingFn
-	origSet := planSetBindingFn
-	origClear := planClearBindingFn
-	origList := planListServersFn
-	origIdentity := planLocalIdentityFn
-	origDaemonOrigin := planDaemonOriginFn
-	origGridStore := planGridStoreFn
+	origHostsPath := hostsPathFn
+	origRig := activePlanRig
 
-	srv := httptest.NewServer(handler)
+	gql := httptest.NewServer(handler)
+
+	planKeyPathFn = func() (string, error) { return keyPath, nil }
+	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
+	planOAuthClientIDSettingFn = func() string { return "" }
+	planOpenBrowserFn = func(context.Context, string) error { return nil }
+	planEndpoint = gql.URL
+	hostsPathFn = func() (string, error) { return filepath.Join(cfgDir, "hosts.yaml"), nil }
+
+	router, srv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"mac-mini",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	srv.SetGridService(svc)
+	accStore, err := planAccountStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetLinearAccountStore(accStore)
+	srv.SetLinearEndpoints(gql.URL, planOAuthAuthorizeURL, planOAuthTokenURL)
+
+	apiTS := httptest.NewServer(router)
+	setGridOriginEnv(t, apiTS.URL)
+
+	rig := &planTestRig{
+		gql:      gql,
+		apiTS:    apiTS,
+		srv:      srv,
+		store:    store,
+		muxMgr:   muxMgr,
+		svc:      svc,
+		gridDir:  gridDir,
+		stateDir: stateDir,
+		keyPath:  keyPath,
+	}
+	activePlanRig = rig
+
 	t.Cleanup(func() {
-		srv.Close()
+		apiTS.Close()
+		gql.Close()
 		planKeyPathFn = origKeyPath
 		planOAuthPathFn = origOAuthPath
 		planEndpoint = origEndpoint
@@ -97,66 +173,10 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 		planOAuthTokenURL = origTokenURL
 		planOpenBrowserFn = origOpenBrowser
 		planOAuthClientIDSettingFn = origClientIDSetting
-		planOriginalTMUXFn = origTMUX
-		planGetBindingFn = origGet
-		planSetBindingFn = origSet
-		planClearBindingFn = origClear
-		planListServersFn = origList
-		planLocalIdentityFn = origIdentity
-		planDaemonOriginFn = origDaemonOrigin
-		planGridStoreFn = origGridStore
+		hostsPathFn = origHostsPath
+		activePlanRig = origRig
 	})
 
-	planGridStoreFn = func() (*gridstore.Store, error) {
-		st := gridstore.NewStore(gridDir)
-		for ws, proj := range bindings {
-			if synced[ws] == proj {
-				continue
-			}
-			seedGridWorkspace(t, st, ws)
-			if proj == "" {
-				_ = st.ClearPlanProject(ws)
-			} else {
-				_ = st.SetPlanProject(ws, proj)
-			}
-			synced[ws] = proj
-		}
-		return st, nil
-	}
-
-	planKeyPathFn = func() (string, error) { return keyPath, nil }
-	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
-	planOAuthClientIDSettingFn = func() string { return "" }
-	planOpenBrowserFn = func(context.Context, string) error { return nil }
-	planEndpoint = srv.URL
-	planOriginalTMUXFn = func() string { return "/tmp/tmux-501/work-ws,123,0" }
-	planLocalIdentityFn = func(context.Context) localHostIdentity {
-		return localHostIdentity{
-			displayName: "mac-mini",
-			selfNames:   []string{"mac-mini"},
-		}
-	}
-	// Default plan CLI tests to no running daemon so owner_host writes exercise
-	// direct Linear fallback cleanly unless a test installs useDaemon.
-	planDaemonOriginFn = func(context.Context) string { return "http://127.0.0.1:1" }
-	planGetBindingFn = func(_ context.Context, server string) (string, error) {
-		return bindings[server], nil
-	}
-	planSetBindingFn = func(_ context.Context, server, slug string) error {
-		bindings[server] = slug
-		return nil
-	}
-	planClearBindingFn = func(_ context.Context, server string) error {
-		delete(bindings, server)
-		return nil
-	}
-	planListServersFn = func(_ context.Context) ([]string, error) {
-		var out []string
-		for k := range bindings {
-			out = append(out, k)
-		}
-		return out, nil
-	}
 	return keyPath, bindings
 }
 
@@ -224,7 +244,7 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	var lastComment string
 	projectContent := "## Policy\n* **authority:** `build`\n* **default_repo:** `hexokit`"
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -287,15 +307,13 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 		}
 	})
 
-	// Bind using full Linear project URL -> resolves to slugId on current tmux server work-ws.
 	if out, err := runPlanCLI(t, "", "bind", "https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview"); err != nil {
 		t.Fatalf("bind failed: %v (%s)", err, out)
 	}
-	if testGridBinding(t, "work-ws") != "573761b6c268" {
-		t.Fatalf("expected work-ws bound to 573761b6c268, got %+v", bindings)
+	if got := testGridBinding(t, "work-ws"); got != "573761b6c268" {
+		t.Fatalf("expected work-ws bound to 573761b6c268, got %q", got)
 	}
 
-	// `xk plan frontier --json` with no positional arg resolves from bound workspace.
 	out, err := runPlanCLI(t, "", "frontier", "--json")
 	if err != nil {
 		t.Fatalf("frontier failed: %v (%s)", err, out)
@@ -339,7 +357,6 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 		t.Fatalf("frontier output missing explanation:\n%s", frontierOut)
 	}
 
-	// `xk plan result SHL-6 -` reads stdin and prefixes ## Result.
 	if out, err := runPlanCLI(t, "Shipped client + CLI.\n", "result", "SHL-6", "-"); err != nil {
 		t.Fatalf("result failed: %v (%s)", err, out)
 	}
@@ -347,23 +364,22 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 		t.Fatalf("unexpected comment body: %q", lastComment)
 	}
 
-	// Unbind clears binding and owner_host.
 	if out, err := runPlanCLI(t, "", "unbind"); err != nil {
 		t.Fatalf("unbind failed: %v (%s)", err, out)
 	}
 	if got := testGridBinding(t, "work-ws"); got != "" {
-		t.Fatalf("expected work-ws unbound, still present: %+v", bindings)
+		t.Fatalf("expected work-ws unbound, still %q", got)
 	}
 	if pol := linear.ParseProjectPolicy(projectContent); pol.OwnerHost != "" {
 		t.Fatalf("expected owner_host cleared on unbind, got %q", pol.OwnerHost)
 	}
 }
 
-func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
+func TestPlanBindUnbindOwnerHostFencingAndFailClosed(t *testing.T) {
 	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	projectContent := "## Policy\n- **authority:** `build`\n- **owner_host:** `aws-01`\n"
 	updates := 0
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -391,12 +407,12 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 		}
 	})
 
-	// 1. Foreign owner without --takeover -> refused, zero writes, no tmux bind.
-	if _, err := runPlanCLI(t, "", "bind", "573761b6c268"); err == nil || !strings.Contains(err.Error(), "aws-01") || !strings.Contains(err.Error(), "--takeover") {
+	// 1. Foreign owner without --takeover -> refused 409, zero writes.
+	if _, err := runPlanCLI(t, "", "bind", "573761b6c268"); err == nil || !strings.Contains(err.Error(), "aws-01") || !strings.Contains(err.Error(), "takeover") {
 		t.Fatalf("expected foreign-owner refusal, got err=%v", err)
 	}
 	if updates != 0 || testGridBinding(t, "work-ws") != "" {
-		t.Fatalf("foreign refusal mutated state: updates=%d bindings=%+v", updates, bindings)
+		t.Fatalf("foreign refusal mutated state: updates=%d binding=%q", updates, testGridBinding(t, "work-ws"))
 	}
 
 	// 2. Foreign owner with --takeover -> transfers ownership and binds workspace.
@@ -405,17 +421,14 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 		t.Fatalf("bind --takeover failed: %v (%s)", err, out)
 	}
 	if updates != 1 || linear.ParseProjectPolicy(projectContent).OwnerHost != "mac-mini" || testGridBinding(t, "work-ws") != "573761b6c268" {
-		t.Fatalf("takeover state mismatch: updates=%d owner=%q bindings=%+v", updates, linear.ParseProjectPolicy(projectContent).OwnerHost, bindings)
+		t.Fatalf("takeover state mismatch: updates=%d owner=%q binding=%q", updates, linear.ParseProjectPolicy(projectContent).OwnerHost, testGridBinding(t, "work-ws"))
 	}
 	if !strings.Contains(out, `"previous_owner": "aws-01"`) || !strings.Contains(out, `"takeover": true`) {
 		t.Fatalf("unexpected takeover receipt:\n%s", out)
 	}
 
-	// 3. Second local workspace bound to same plan via CLI (already-self idempotent bind: zero extra Linear writes): unbinding one keeps owner_host.
-	if st, err := planGridStoreFn(); err == nil {
-		seedGridWorkspace(t, st, "second-ws")
-		_ = st.Close()
-	}
+	// 3. Second local workspace bound to same plan: unbinding one keeps owner_host.
+	seedGridWorkspace(t, activePlanRig.store, "second-ws")
 	if out, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "second-ws", "--json"); err != nil {
 		t.Fatalf("already-self bind second-ws failed: %v (%s)", err, out)
 	}
@@ -431,7 +444,7 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 		t.Fatalf("owner_host dropped while sibling workspace still bound")
 	}
 
-	// 4. Unbinding a stale local workspace when another host took over never clobbers foreign owner_host.
+	// 4. Unbinding when another host took over never clobbers foreign owner_host.
 	projectContent = linear.UpdateProjectPolicy(projectContent, linear.PolicyPatch{OwnerHost: strPtr("aws-02")})
 	if out, err := runPlanCLI(t, "", "unbind", "-L", "work-ws", "--json"); err != nil {
 		t.Fatalf("unbind work-ws failed: %v (%s)", err, out)
@@ -442,14 +455,29 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 		t.Fatalf("foreign owner_host was clobbered: %q", linear.ParseProjectPolicy(projectContent).OwnerHost)
 	}
 
-	// 5. Bind without Linear auth succeeds locally with a non-fatal note.
-	t.Setenv(linear.EnvAPIKey, "")
-	out, err = runPlanCLI(t, "", "bind", "573761b6c268", "-L", "work-ws")
-	if err != nil {
-		t.Fatalf("bind without linear auth failed: %v (%s)", err, out)
+	// 5. Fail-closed when server is unreachable (zero fallback writes).
+	activePlanRig.apiTS.Close()
+	if _, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "work-ws"); err == nil || exitCode(err) != 1 {
+		t.Fatalf("expected unreachable bind exit 1, got %v", err)
 	}
-	if testGridBinding(t, "work-ws") != "573761b6c268" || !strings.Contains(out, "Linear auth not configured") {
-		t.Fatalf("unexpected offline bind outcome: bindings=%+v out=%s", bindings, out)
+	if testGridBinding(t, "work-ws") != "" {
+		t.Fatalf("unreachable bind mutated state.db")
+	}
+}
+
+func TestPlanCLI_MCPToolChildIsolation(t *testing.T) {
+	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
+	})
+	root := newRootCmd()
+	root.SetContext(mcp.WithToolChild(context.Background()))
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"plan", "list", "--host", "http://127.0.0.1:9999"})
+	err := root.Execute()
+	if err == nil || exitCode(err) != exitUsage || !strings.Contains(err.Error(), "MCP tool call") {
+		t.Fatalf("expected usage error rejecting --host inside MCP tool child, got %v", err)
 	}
 }
 
@@ -481,12 +509,10 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
 
-	// 1. Missing client_id returns usage error without writing files.
 	if _, err := runPlanCLI(t, "", "auth", "login", "--no-browser"); err == nil || !strings.Contains(err.Error(), "client_id") {
 		t.Fatalf("expected missing client_id error, got %v", err)
 	}
 
-	// 2. Configure linear.oauth_client_id setting + mock OAuth token server.
 	const (
 		accessSecret  = "lin_oauth_access_secret_abcdef"
 		refreshSecret = "lin_oauth_refresh_secret_zyxwvu"
@@ -542,7 +568,6 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 		t.Fatalf("oauth file stat = (%v, %v), want mode 0600", info, err)
 	}
 
-	// 3. `xk plan auth status --verify --json` sends Authorization: Bearer <token> and never prints secrets.
 	statusOut, err := runPlanCLI(t, "", "auth", "status", "--verify", "--json")
 	if err != nil {
 		t.Fatalf("auth status --verify failed: %v\n%s", err, statusOut)
@@ -557,13 +582,11 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 		t.Fatalf("unexpected auth status json: %s", statusOut)
 	}
 
-	// Doctor recognizes OAuth credentials cleanly.
 	doc := linearDoctorCheck()
 	if !doc.OK || !strings.Contains(doc.Note, "configured via oauth") {
 		t.Fatalf("doctor row for oauth = %+v", doc)
 	}
 
-	// 4. `xk plan auth clear --json` removes both linear-oauth.json and linear-key.
 	keyPath, _ := planKeyPathFn()
 	_ = linear.WriteKey(keyPath, "lin_api_old_key_1234567890")
 	clearOut, err := runPlanCLI(t, "", "auth", "clear", "--json")
@@ -654,6 +677,10 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 					map[string]any{"id": "t-eng-a", "key": "ENG", "name": "Eng"},
 				}}}})
 			}
+		case strings.Contains(req.Query, "issues(filter:"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"issues": map[string]any{
+				"nodes": []any{}, "pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+			}}})
 		case strings.Contains(req.Query, "projectUpdate"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectUpdate": map[string]any{"success": true}}})
 		case strings.Contains(req.Query, "issue(id:"):
@@ -679,6 +706,7 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 	defer tokenSrv.Close()
 	planOAuthTokenURL = tokenSrv.URL
 	planOAuthClientIDSettingFn = func() string { return "cli-client-id" }
+	activePlanRig.srv.SetLinearEndpoints(activePlanRig.gql.URL, planOAuthAuthorizeURL, tokenSrv.URL)
 	planOpenBrowserFn = func(_ context.Context, rawURL string) error {
 		u, _ := url.Parse(rawURL)
 		cb := u.Query().Get("redirect_uri") + "?code=c1&state=" + url.QueryEscape(u.Query().Get("state"))
@@ -690,7 +718,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		return nil
 	}
 
-	// 1. Login shllai via OAuth -> stored in linear-accounts.json under shllai.
 	loginOut, err := runPlanCLI(t, "", "auth", "login", "--json")
 	if err != nil {
 		t.Fatalf("auth login shllai: %v\n%s", err, loginOut)
@@ -701,7 +728,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		}
 	}
 
-	// 2. Add acme via `auth set - --verify --json`.
 	setOut, err := runPlanCLI(t, acmKey, "auth", "set", "-", "--verify", "--json")
 	if err != nil {
 		t.Fatalf("auth set --verify acme: %v\n%s", err, setOut)
@@ -710,7 +736,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("unexpected auth set --verify output: %s", setOut)
 	}
 
-	// 3. `auth status` lists both orgs; `--account acme` filters to acme.
 	stAll, err := runPlanCLI(t, "", "auth", "status", "--json")
 	if err != nil {
 		t.Fatalf("auth status: %v", err)
@@ -723,7 +748,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("auth status --account acme = (%q, %v)", stAcm, err)
 	}
 
-	// 4. `plan list` fans out across both orgs and renders ORG column.
 	listTable, err := runPlanCLI(t, "", "list")
 	if err != nil {
 		t.Fatalf("plan list table: %v", err)
@@ -736,7 +760,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("plan list --json = (%s, %v)", listJSON, err)
 	}
 
-	// 5. `bind` via URL persists qualified `acme:a1b2c3d4e5f6` in Grid SQLite store.
 	bindOut, err := runPlanCLI(t, "", "bind", "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "--json")
 	if err != nil {
 		t.Fatalf("plan bind: %v\n%s", err, bindOut)
@@ -745,7 +768,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("expected qualified binding acme:a1b2c3d4e5f6, got %q", got)
 	}
 
-	// 6. Automatic issue routing: ACM-42 -> acme; ENG-7 collides until `--account shllai`.
 	issOut, err := runPlanCLI(t, "", "issue", "show", "ACM-42", "--json")
 	if err != nil || !strings.Contains(issOut, "Issue in acme") {
 		t.Fatalf("issue show ACM-42 = (%s, %v)", issOut, err)
@@ -758,7 +780,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("issue show ENG-7 --account shllai = (%s, %v)", issDisambig, err)
 	}
 
-	// 7. `auth clear --account acme` removes only acme, leaving shllai intact.
 	if _, err := runPlanCLI(t, "", "auth", "clear", "--account", "acme", "--json"); err != nil {
 		t.Fatalf("auth clear --account acme: %v", err)
 	}
@@ -767,7 +788,6 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("expected only shllai after clearing acme: %s (err=%v)", stAfter, err)
 	}
 
-	// 8. Bare `auth set` (offline, no --account/--verify) writes legacy linear-key with zero network calls.
 	if _, err := runPlanCLI(t, offlineKey, "auth", "set", "-", "--json"); err != nil {
 		t.Fatalf("offline bare auth set: %v", err)
 	}

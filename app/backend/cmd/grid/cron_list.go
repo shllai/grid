@@ -143,58 +143,45 @@ func runCronList(cmd *cobra.Command, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	dir, err := cronDir()
-	if err != nil {
-		return err
-	}
 	sink := newSink(cmd)
-
-	entriesPath, err := cron.EntriesPath(dir, slug)
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		return err
+		return wrapGridClientErr(sink, asJSON, err)
 	}
-	entries, diags := cron.LoadEntries(entriesPath)
-	for _, d := range diags {
+	resp, err := client.CronList(cmdContext(cmd), slug)
+	if err != nil {
+		return wrapGridClientErr(sink, asJSON, err)
+	}
+	for _, d := range resp.Diags {
 		sink.Notef("%s: %s\n", d.Reason, d.Detail)
 	}
 
-	logPath, err := cron.LogPath(dir, slug)
-	if err != nil {
-		return err
-	}
-	log := cron.ReadLog(logPath)
-
-	records := make([]cronListRecord, 0, len(entries))
+	records := make([]cronListRecord, 0, len(resp.Entries))
 	now := cronNowFn()
-	for _, e := range entries {
+	for _, w := range resp.Entries {
+		e := cronWireToEntry(w)
 		rec := cronListRecord{
-			ID:              e.ID,
-			Name:            e.Name,
+			ID:              w.ID,
+			Name:            w.Name,
 			Schedule:        newCronListSchedule(e.Schedule),
 			ScheduleSummary: cronScheduleSummary(e),
 			WakeOn:          newCronListWakeOn(e.WakeOn),
 			Target:          cronEntryTargetSummary(e, slug),
-			TargetServer:    e.Target.ForeignServer(slug),
-			Run:             e.Run,
-			Deliver:         e.Deliver,
-			IfAbsent:        e.IfAbsent,
-			Respawn:         e.Respawn,
-			FreshAfter:      cronListDur(e.FreshAfter),
-			Pinned:          e.Pinned,
-			Muted:           e.EffectivelyMuted(now),
+			TargetServer:    w.Target.Server,
+			Run:             w.Run,
+			Deliver:         w.Deliver,
+			IfAbsent:        w.IfAbsent,
+			Respawn:         w.Respawn,
+			FreshAfter:      w.FreshAfter,
+			Pinned:          w.Pinned,
+			Muted:           w.Muted,
+			MutedUntil:      w.MutedUntil,
+			LastFired:       w.LastFired,
+			OrphanedSince:   w.OrphanedSince,
+			ExpiresAt:       w.ExpiresAt,
 		}
 		if rec.Respawn == nil {
 			rec.Respawn = []string{}
-		}
-		if e.MutedUntil > 0 && now.Unix() < e.MutedUntil {
-			rec.MutedUntil = e.MutedUntil
-		}
-		if last, ok := cron.LastDelivery(log, e.ID); ok {
-			rec.LastFired = last.TS
-		}
-		if !e.IsLoop() && e.Target.Kind != cron.TargetRole {
-			rec.OrphanedSince = cron.OrphanedSince(log, e)
-			rec.ExpiresAt = cron.OrphanExpiresAt(rec.OrphanedSince, e.Pinned)
 		}
 		records = append(records, rec)
 	}

@@ -9,7 +9,7 @@ import (
 	"text/tabwriter"
 	"unicode"
 
-	"grid/internal/linear"
+	"grid/internal/gridclient"
 	"grid/internal/planmachine"
 
 	"github.com/spf13/cobra"
@@ -30,19 +30,12 @@ func (f *planFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "Emit JSON envelope")
 }
 
-// --- reads ---
-
-// planQueueWithAccount reads the plan from Linear and returns its blocker cards.
-func planQueueWithAccount(ctx context.Context, accountFlag, ref string) (*linear.PlanGraph, []planmachine.BlockerCard, error) {
-	_, parsed, client, err := planClientForProject(ctx, accountFlag, ref)
+func planQueueWithClient(ctx context.Context, client *gridclient.Client, accountFlag, ref string) (gridclient.PlanDetailResponse, []planmachine.BlockerCard, error) {
+	detail, err := client.GetPlan(ctx, ref, accountFlag)
 	if err != nil {
-		return nil, nil, err
+		return gridclient.PlanDetailResponse{}, nil, err
 	}
-	g, err := client.GetProjectGraph(ctx, parsed.SlugID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return g, planmachine.ClearQueue(g), nil
+	return detail, detail.ClearQueue, nil
 }
 
 func findCard(cards []planmachine.BlockerCard, key string) (planmachine.BlockerCard, bool) {
@@ -53,11 +46,8 @@ func findCard(cards []planmachine.BlockerCard, key string) (planmachine.BlockerC
 	return cards[i], true
 }
 
-// terminalText strips control characters from Linear text, which could
-// otherwise drive the terminal with escape sequences.
 func terminalText(s string) string {
 	return strings.Map(func(r rune) rune {
-		// A bidi override or isolate reorders what is shown after it.
 		if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
 			return ' '
 		}
@@ -65,15 +55,10 @@ func terminalText(s string) string {
 	}, s)
 }
 
-// oneLine is terminalText collapsed to a single line.
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(terminalText(s)), " ")
 }
 
-// --- answers ---
-
-// textAnswer records a one-line text as the outcome bullet and longer
-// Markdown as written. An empty gist takes the text's first line.
 func textAnswer(text, gist string) planmachine.Answer {
 	text = strings.TrimSpace(text)
 	first, _, multiline := strings.Cut(text, "\n")
@@ -101,8 +86,6 @@ func cardOption(card planmachine.BlockerCard, n int) (planmachine.BlockerOption,
 	return card.Options[n-1], nil
 }
 
-// --- commands ---
-
 func newPlanInboxCmd() *cobra.Command {
 	var flags planFlags
 	cmd := &cobra.Command{
@@ -117,11 +100,11 @@ func newPlanInboxCmd() *cobra.Command {
 			if len(args) == 1 {
 				ref = args[0]
 			}
-			slug, _, _, err := resolvePlanTarget(cmd.Context(), ref, flags.server, flags.workspace)
+			client, slug, _, err := resolvePlanTargetWithClient(cmd, ref, flags.server, flags.workspace, flags.account, true)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			_, cards, err := planQueueWithAccount(cmd.Context(), flags.account, slug)
+			_, cards, err := planQueueWithClient(cmd.Context(), client, flags.account, slug)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -212,11 +195,11 @@ func newPlanRejectCmd() *cobra.Command {
 			if err := planmachine.ValidateRejectReason(reason); err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
 			}
-			slug, _, _, err := resolvePlanTarget(cmd.Context(), project, flags.server, flags.workspace)
+			client, slug, _, err := resolvePlanTargetWithClient(cmd, project, flags.server, flags.workspace, flags.account, true)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			receipt, err := rejectPlanIssueWithAccount(cmd.Context(), flags.account, slug, key, reason)
+			receipt, err := rejectPlanIssueWithClient(cmd.Context(), client, flags.account, slug, key, reason)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -238,13 +221,13 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	if err != nil {
 		return planReceipt{}, err
 	}
-	slug, _, _, err := resolvePlanTarget(ctx, project, flags.server, flags.workspace)
+	client, slug, _, err := resolvePlanTargetWithClient(cmd, project, flags.server, flags.workspace, flags.account, true)
 	if err != nil {
 		return planReceipt{}, err
 	}
 	var answer planmachine.Answer
 	if picked {
-		_, cards, err := planQueueWithAccount(ctx, flags.account, slug)
+		_, cards, err := planQueueWithClient(ctx, client, flags.account, slug)
 		if err != nil {
 			return planReceipt{}, err
 		}
@@ -267,7 +250,7 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	if err := answer.Validate(); err != nil {
 		return planReceipt{}, usageError(err)
 	}
-	return answerPlanIssueWithAccount(ctx, flags.account, slug, key, answer)
+	return answerPlanIssueWithClient(ctx, client, flags.account, slug, key, answer)
 }
 
 func newPlanChartCmd() *cobra.Command {
@@ -284,11 +267,11 @@ func newPlanChartCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			slug, server, gridMode, err := resolvePlanTarget(cmd.Context(), project, flags.server, flags.workspace)
+			client, slug, server, err := resolvePlanTargetWithClient(cmd, project, flags.server, flags.workspace, flags.account, true)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			tab, err := chartPlanTabWithAccount(cmd.Context(), flags.account, slug, key, server, gridMode)
+			tab, err := chartPlanTabWithClient(cmd.Context(), client, flags.account, slug, key, server)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}

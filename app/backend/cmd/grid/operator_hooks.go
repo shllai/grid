@@ -15,7 +15,7 @@ import (
 
 	"grid/internal/daemon"
 	"grid/internal/ghhooks"
-	"grid/internal/operator"
+	"grid/internal/gridclient"
 	"grid/internal/portpolicy"
 	"grid/internal/settings"
 	"grid/internal/validate"
@@ -194,17 +194,22 @@ func hooksStopContext(cmd *cobra.Command) (context.Context, context.CancelFunc) 
 	return signal.NotifyContext(operatorTrackContext(cmd), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
-// newHooksReceiver wires the receiver to the real source and the single host
-// trigger door (operator/host.wake).
+// newHooksReceiver wires the receiver to the real source and routes PR wakes
+// through POST /api/operator/wake via gridclient (no direct host.wake write).
 func newHooksReceiver() (*ghhooks.Receiver, error) {
-	wakePath, err := operator.HostWakePath()
-	if err != nil {
-		return nil, err
-	}
 	return &ghhooks.Receiver{
 		Source: hooksSourceFn(),
 		Wake: func(server, reason string) error {
-			return operator.WriteHostWake(wakePath, server, reason, hooksNowFn())
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			client := gridclient.New(gridclient.Options{
+				Target: gridclient.Target{
+					Source: gridclient.TargetSourceLocal,
+					Origin: resolveOrigin(ctx),
+				},
+			})
+			_, err := client.OperatorWake(ctx, server, reason)
+			return err
 		},
 	}, nil
 }

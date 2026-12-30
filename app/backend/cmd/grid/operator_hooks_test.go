@@ -4,16 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"grid/api"
 	"grid/internal/daemon"
 	"grid/internal/ghhooks"
+	"grid/internal/gridstore"
 	"grid/internal/operator"
 	"grid/internal/portpolicy"
 )
@@ -91,11 +98,24 @@ func hooksSource(t *testing.T) ghhooks.Source {
 }
 
 func TestHooksReceiverWritesTheDoor(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
 	prevNow, prevSrc := hooksNowFn, hooksSourceFn
 	t.Cleanup(func() { hooksNowFn, hooksSourceFn = prevNow, prevSrc })
 	hooksNowFn = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	hooksSourceFn = func() ghhooks.Source { return hooksSource(t) }
+
+	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
+	apiSrv.InitGridService(gridstore.NewStore(filepath.Join(stateHome, "grid", "grid")), nil)
+	apiSrv.SetNowFn(hooksNowFn)
+	apiHTTP := httptest.NewServer(apiRouter)
+	t.Cleanup(apiHTTP.Close)
+	apiURL, err := url.Parse(apiHTTP.URL)
+	if err != nil {
+		t.Fatalf("parse api URL: %v", err)
+	}
+	t.Setenv("GRID_HOST", apiURL.Hostname())
+	t.Setenv("GRID_PORT", apiURL.Port())
 
 	recv, err := newHooksReceiver()
 	if err != nil {

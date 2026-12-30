@@ -1,20 +1,22 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
-	"grid/internal/cron"
+	"grid/internal/gridclient"
 
 	"github.com/spf13/cobra"
 )
 
-// rk cron rm / mute / pin — the single-entry mutation verbs: thin wrappers
-// over cron.Remove / cron.SetMuted / cron.SetMuteLease / cron.SetPinned (atomic
-// read-modify-write; a corrupt file refuses to mutate and the error surfaces
-// via RunE). The bare verb sets the flag; --off unsets it. An unknown id exits
-// non-zero with `no entry <id>` on stderr. Confirmations are one line on
-// stdout.
+func mapCronNotFoundErr(id string, err error) error {
+	var ce *gridclient.ClientError
+	if errors.As(err, &ce) && ce.Kind == gridclient.ErrKindNotFound {
+		return fmt.Errorf("no entry %s", id)
+	}
+	return err
+}
 
 func newCronRmCmd() *cobra.Command {
 	var asJSON bool
@@ -22,22 +24,22 @@ func newCronRmCmd() *cobra.Command {
 		Use:   "rm <id>",
 		Short: "Remove a cron entry by id",
 		Long: "Remove the cron entry with the given id from the resolved server's " +
-			"intent file. Exits non-zero with `no entry <id>` when the id is unknown.",
-		Example: `  xk cron rm a3f9`,
+			"intent file via the Grid server. Exits non-zero when the id is unknown.",
+		Example: `  grid cron rm a3f9`,
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			slug, dir, err := cronMutTarget(cmd)
-			if err != nil {
-				return err
-			}
-			ok, err := cron.Remove(dir, slug, args[0])
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("no entry %s", args[0])
-			}
 			sink := newSink(cmd)
+			slug, err := cronSlug(cmd)
+			if err != nil {
+				return err
+			}
+			client, err := resolveGridClient(cmd)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if err := client.CronDelete(cmdContext(cmd), slug, args[0]); err != nil {
+				return wrapGridClientErr(sink, asJSON, mapCronNotFoundErr(args[0], err))
+			}
 			if asJSON {
 				sink.JSONResult(cronRmReceipt{ID: args[0], Removed: true})
 				return nil
@@ -50,15 +52,11 @@ func newCronRmCmd() *cobra.Command {
 	return cmd
 }
 
-// cronRmReceipt is the `cron rm` --json success document.
 type cronRmReceipt struct {
 	ID      string `json:"id"`
 	Removed bool   `json:"removed"`
 }
 
-// cronMuteReceipt is the `cron mute` --json success document: until is
-// present only on the --for lease (the same RFC3339 string the human line
-// prints); --off reports muted:false.
 type cronMuteReceipt struct {
 	ID    string `json:"id"`
 	Muted bool   `json:"muted"`
@@ -78,13 +76,10 @@ func newCronMuteCmd() *cobra.Command {
 		Short: "Mute a cron entry (skip its fires) — --for leases the mute, --off unmutes",
 		Long: "Mute the cron entry with the given id: a muted entry never fires (the " +
 			"evaluator skips it). --off unmutes. --for <dur> mutes until now+<dur> — " +
-			"a lease, not a flag: an in-session loop that renews the lease each tick " +
-			"holds the entry back while it is alive; when the loop dies the lease " +
-			"lapses and the entry resumes on its own. Exits non-zero with " +
-			"`no entry <id>` when the id is unknown.",
-		Example: `  xk cron mute a3f9
-  xk cron mute a3f9 --for 30m
-  xk cron mute a3f9 --off`,
+			"a lease, not a flag.",
+		Example: `  grid cron mute a3f9
+  grid cron mute a3f9 --for 30m
+  grid cron mute a3f9 --off`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("for") {
@@ -102,30 +97,51 @@ func newCronMuteCmd() *cobra.Command {
 func newCronPinCmd() *cobra.Command {
 	var off bool
 	cmd := &cobra.Command{
-		Use:   "pin <id> [--off]",
-		Short: "Pin a cron entry (exempt from orphan expiry) — --off unpins",
-		Long: "Pin the cron entry with the given id: a pinned entry is exempt from " +
-			"orphan expiry. --off unpins. Exits non-zero with `no entry <id>` when " +
-			"the id is unknown.",
-		Example: `  xk cron pin a3f9
-  xk cron pin a3f9 --off`,
-		Args: usageArgs(cobra.ExactArgs(1)),
+		Use:     "pin <id> [--off]",
+		Short:   "Pin a cron entry (exempt from orphan expiry) — --off unpins",
+		Long:    "Pin the cron entry with the given id: a pinned entry is exempt from orphan expiry. --off unpins.",
+		Example: `  grid cron pin a3f9`,
+		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runCronSetFlag(cmd, args[0], "pinned", !off, cron.SetPinned)
+			sink := newSink(cmd)
+			slug, err := cronSlug(cmd)
+			if err != nil {
+				return err
+			}
+			client, err := resolveGridClient(cmd)
+			if err != nil {
+				return wrapGridClientErr(sink, false, err)
+			}
+			on := !off
+			if err := client.CronPin(cmdContext(cmd), slug, args[0], on); err != nil {
+				return wrapGridClientErr(sink, false, mapCronNotFoundErr(args[0], err))
+			}
+			if on {
+				sink.Dataf("pinned %s\n", args[0])
+			} else {
+				sink.Dataf("unpinned %s\n", args[0])
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&off, "off", false, "Unpin instead of pin")
 	return cmd
 }
 
-// runCronMuteFlag implements the bare/--off mute forms; the --json receipt
-// replaces the human confirmation line.
 func runCronMuteFlag(cmd *cobra.Command, id string, opts cronMuteOpts) error {
-	on := !opts.off
-	if err := cronSetEntryFlag(cmd, id, on, cron.SetMuted); err != nil {
+	sink := newSink(cmd)
+	slug, err := cronSlug(cmd)
+	if err != nil {
 		return err
 	}
-	sink := newSink(cmd)
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return wrapGridClientErr(sink, opts.asJSON, err)
+	}
+	on := !opts.off
+	if _, err := client.CronMute(cmdContext(cmd), slug, id, on, ""); err != nil {
+		return wrapGridClientErr(sink, opts.asJSON, mapCronNotFoundErr(id, err))
+	}
 	if opts.asJSON {
 		sink.JSONResult(cronMuteReceipt{ID: id, Muted: on})
 		return nil
@@ -138,77 +154,34 @@ func runCronMuteFlag(cmd *cobra.Command, id string, opts cronMuteOpts) error {
 	return nil
 }
 
-// runCronMuteLease implements `mute --for <dur>`: SetMuteLease(now+dur) via
-// the cronNowFn seam, then the `muted <id> until <RFC3339 local>` confirmation.
 func runCronMuteLease(cmd *cobra.Command, id string, opts cronMuteOpts) error {
+	sink := newSink(cmd)
 	if opts.off {
 		return usageError(fmt.Errorf("--for and --off are mutually exclusive"))
 	}
 	if opts.forDur <= 0 {
 		return usageError(fmt.Errorf("--for must be a positive duration, got %s", opts.forDur))
 	}
-	slug, dir, err := cronMutTarget(cmd)
+	slug, err := cronSlug(cmd)
 	if err != nil {
 		return err
 	}
-	until := cronNowFn().Add(opts.forDur)
-	ok, err := cron.SetMuteLease(dir, slug, id, until.Unix())
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		return err
+		return wrapGridClientErr(sink, opts.asJSON, err)
 	}
-	if !ok {
-		return fmt.Errorf("no entry %s", id)
+	resp, err := client.CronMute(cmdContext(cmd), slug, id, true, opts.forDur.String())
+	if err != nil {
+		return wrapGridClientErr(sink, opts.asJSON, mapCronNotFoundErr(id, err))
 	}
-	sink := newSink(cmd)
+	until := resp.Until
+	if resp.UntilUnix > 0 {
+		until = time.Unix(resp.UntilUnix, 0).In(time.Local).Format(time.RFC3339)
+	}
 	if opts.asJSON {
-		sink.JSONResult(cronMuteReceipt{ID: id, Muted: true, Until: until.Format(time.RFC3339)})
+		sink.JSONResult(cronMuteReceipt{ID: id, Muted: true, Until: until})
 		return nil
 	}
-	sink.Dataf("muted %s until %s\n", id, until.Format(time.RFC3339))
-	return nil
-}
-
-// cronMutTarget resolves the validated slug and state dir shared by the
-// mutation verbs.
-func cronMutTarget(cmd *cobra.Command) (slug, dir string, err error) {
-	slug, err = cronSlug(cmd)
-	if err != nil {
-		return "", "", err
-	}
-	dir, err = cronDir()
-	if err != nil {
-		return "", "", err
-	}
-	return slug, dir, nil
-}
-
-// cronSetEntryFlag performs the atomic flag set on one entry, erroring
-// `no entry <id>` when absent. The caller prints the confirmation.
-func cronSetEntryFlag(cmd *cobra.Command, id string, on bool, set func(dir, slug, id string, v bool) (bool, error)) error {
-	slug, dir, err := cronMutTarget(cmd)
-	if err != nil {
-		return err
-	}
-	ok, err := set(dir, slug, id, on)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("no entry %s", id)
-	}
-	return nil
-}
-
-// runCronSetFlag is the shared pin core: set the named bool flag on one
-// entry via the cron helper, then print the human confirmation.
-func runCronSetFlag(cmd *cobra.Command, id, flagName string, on bool, set func(dir, slug, id string, v bool) (bool, error)) error {
-	if err := cronSetEntryFlag(cmd, id, on, set); err != nil {
-		return err
-	}
-	if on {
-		newSink(cmd).Dataf("%s %s\n", flagName, id)
-	} else {
-		newSink(cmd).Dataf("un%s %s\n", flagName, id)
-	}
+	sink.Dataf("muted %s until %s\n", id, until)
 	return nil
 }

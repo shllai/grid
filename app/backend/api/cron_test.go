@@ -1719,3 +1719,121 @@ func TestCronListServerAll(t *testing.T) {
 		}
 	})
 }
+
+func TestCronSoleWriterParityAndTick(t *testing.T) {
+	dir := setupCronState(t)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	server, _ := newWakeSeamServer(t, &mockTmuxOps{})
+	server.nowFn = func() time.Time { return now }
+	router := server.buildRouter()
+
+	// 1. Create untimed once entry with wakeOn (plan-done + group), createdBy, target.server.
+	createWakePayload := `{
+		"name": "plan-watcher",
+		"schedule": {"kind": "once"},
+		"wakeOn": {"event": "plan-done", "group": "grp-1"},
+		"target": {"kind": "role", "role": "operator", "server": "foreign-ws"},
+		"payload": "review plan completion",
+		"createdBy": {"session": "main", "pane": "%1", "at": 1700000100}
+	}`
+	crec := httptest.NewRecorder()
+	router.ServeHTTP(crec, httptest.NewRequest(http.MethodPost, "/api/cron/create?server=ws-a", strings.NewReader(createWakePayload)))
+	if crec.Code != http.StatusCreated {
+		t.Fatalf("create wakeOn status = %d: %s", crec.Code, crec.Body.String())
+	}
+	var created cronEntryJSON
+	if err := json.Unmarshal(crec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.WakeOn == nil || created.WakeOn.Event != cron.WakePlanDone || created.WakeOn.Group != "grp-1" {
+		t.Fatalf("wakeOn mismatch: %+v", created.WakeOn)
+	}
+	if created.CreatedBy == nil || created.CreatedBy.Session != "main" || created.CreatedBy.Pane != "%1" {
+		t.Fatalf("createdBy mismatch: %+v", created.CreatedBy)
+	}
+	if created.Target.Server != "foreign-ws" {
+		t.Fatalf("target.server mismatch: %+v", created.Target)
+	}
+
+	// 2. Create once entry with ifAbsent/respawn/freshAfter.
+	createOncePayload := `{
+		"name": "once-fresh",
+		"schedule": {"kind": "once", "in": "10m"},
+		"target": {"kind": "role", "role": "operator"},
+		"payload": "check once",
+		"ifAbsent": "respawn",
+		"respawn": ["grid", "operator", "-L", "ws-a"],
+		"freshAfter": "2m"
+	}`
+	orec := httptest.NewRecorder()
+	router.ServeHTTP(orec, httptest.NewRequest(http.MethodPost, "/api/cron/create?server=ws-a", strings.NewReader(createOncePayload)))
+	if orec.Code != http.StatusCreated {
+		t.Fatalf("create once status = %d: %s", orec.Code, orec.Body.String())
+	}
+	var createdOnce cronEntryJSON
+	if err := json.Unmarshal(orec.Body.Bytes(), &createdOnce); err != nil {
+		t.Fatal(err)
+	}
+	if createdOnce.FreshAfter != "2m0s" || createdOnce.IfAbsent != cron.IfAbsentRespawn {
+		t.Fatalf("freshAfter/ifAbsent mismatch: %+v", createdOnce)
+	}
+
+	// Mute with lease returns until receipt.
+	mrec := httptest.NewRecorder()
+	router.ServeHTTP(mrec, httptest.NewRequest(http.MethodPost, "/api/cron/mute?server=ws-a", strings.NewReader(`{"id":"`+created.ID+`","muted":true,"for":"15m"}`)))
+	if mrec.Code != http.StatusOK {
+		t.Fatalf("mute status = %d: %s", mrec.Code, mrec.Body.String())
+	}
+	var muteResp struct {
+		OK        bool   `json:"ok"`
+		ID        string `json:"id"`
+		Muted     bool   `json:"muted"`
+		Until     string `json:"until"`
+		UntilUnix int64  `json:"untilUnix"`
+	}
+	if err := json.Unmarshal(mrec.Body.Bytes(), &muteResp); err != nil {
+		t.Fatal(err)
+	}
+	if !muteResp.OK || !muteResp.Muted || muteResp.Until == "" || muteResp.UntilUnix != now.Add(15*time.Minute).Unix() {
+		t.Fatalf("unexpected mute response: %+v", muteResp)
+	}
+
+	// POST /api/cron/tick executes serialized tick via server seam.
+	var gotDir string
+	server.cronTickRunFn = func(_ context.Context, deps cron.Deps) (cron.TickResult, error) {
+		gotDir = deps.Dir
+		return cron.TickResult{Servers: 2, Fires: 1}, nil
+	}
+	trec := httptest.NewRecorder()
+	router.ServeHTTP(trec, httptest.NewRequest(http.MethodPost, "/api/cron/tick", nil))
+	if trec.Code != http.StatusOK {
+		t.Fatalf("tick status = %d: %s", trec.Code, trec.Body.String())
+	}
+	var tickResp cronTickResponse
+	if err := json.Unmarshal(trec.Body.Bytes(), &tickResp); err != nil {
+		t.Fatal(err)
+	}
+	if gotDir != dir || tickResp.Servers != 2 || tickResp.Fires != 1 || tickResp.Held || len(tickResp.Diags) != 0 {
+		t.Fatalf("unexpected tick response: gotDir=%q resp=%+v", gotDir, tickResp)
+	}
+
+	// POST /api/cron/edit must succeed while cron.AcquireProcessOwner is held.
+	relOwner, err := cron.AcquireProcessOwner(dir)
+	if err != nil {
+		t.Fatalf("AcquireProcessOwner: %v", err)
+	}
+	t.Cleanup(relOwner)
+	editPayload := fmt.Sprintf(`{"id":%q,"name":"once-fresh-edited","schedule":{"kind":"once","in":"20m"}}`, createdOnce.ID)
+	erec := httptest.NewRecorder()
+	router.ServeHTTP(erec, httptest.NewRequest(http.MethodPost, "/api/cron/edit?server=ws-a", strings.NewReader(editPayload)))
+	if erec.Code != http.StatusOK {
+		t.Fatalf("POST /api/cron/edit under ProcessOwner status = %d: %s", erec.Code, erec.Body.String())
+	}
+	var edited cronEntryJSON
+	if err := json.Unmarshal(erec.Body.Bytes(), &edited); err != nil {
+		t.Fatal(err)
+	}
+	if edited.Name != "once-fresh-edited" || edited.Schedule.Kind != cron.ScheduleOnce {
+		t.Fatalf("edited entry = %+v", edited)
+	}
+}

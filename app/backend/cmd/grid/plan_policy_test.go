@@ -1,17 +1,13 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"grid/internal/linear"
 )
 
 func TestPlanPolicyCLI(t *testing.T) {
@@ -33,45 +29,17 @@ func TestPlanPolicyCLI(t *testing.T) {
 		}
 	})
 
-	t.Run("write mode goes to daemon first", func(t *testing.T) {
-		fake, _ := clearRig(t)
-		var gotPath, gotBody string
-		useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-			raw, _ := io.ReadAll(r.Body)
-			gotPath, gotBody = r.URL.Path, string(raw)
-			_, _ = w.Write([]byte(`{"project_slug":"` + clearSlug + `","policy":{"authority":"deliver","merge_mode":"merge-auto","review_cap":5},"woke":[{"workspace":"work-ws","loop":true}],"unreadable":[]}`))
-		})
-
+	t.Run("write mode goes through server and preserves external Goal", func(t *testing.T) {
+		fake, cronDir := clearRig(t)
 		out, err := runPlanCLI(t, "", "policy", "--authority", "deliver", "--merge-mode", "merge-auto", "--review-cap", "5", "--json")
 		if err != nil {
 			t.Fatalf("policy write failed: %v (%s)", err, out)
 		}
-		if gotPath != "/api/plans/"+clearSlug+"/policy" {
-			t.Fatalf("daemon path = %q", gotPath)
-		}
-		if !strings.Contains(gotBody, `"authority":"deliver"`) || !strings.Contains(gotBody, `"review_cap":5`) {
-			t.Fatalf("daemon body = %s", gotBody)
-		}
-		if len(fake.writes) != 0 {
-			t.Fatalf("daemon path should not write directly to Linear: %v", fake.writes)
-		}
-		var doc struct {
-			OK     bool                 `json:"ok"`
-			Result planPolicyCLIReceipt `json:"result"`
-		}
-		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result.Direct || doc.Result.Policy.ReviewCap != 5 {
-			t.Fatalf("unexpected daemon receipt: %s (%v)", out, err)
-		}
-	})
-
-	t.Run("direct fallback when no daemon is listening", func(t *testing.T) {
-		fake, cronDir := clearRig(t)
-		out, err := runPlanCLI(t, "", "policy", clearSlug, "--review-cap", "2", "--json")
-		if err != nil {
-			t.Fatalf("policy direct fallback failed: %v (%s)", err, out)
-		}
 		if !slices.Equal(fake.writes, []string{"map"}) {
 			t.Fatalf("writes = %v, want [map]", fake.writes)
+		}
+		if !strings.Contains(fake.content, "## Goal\nShip it.") {
+			t.Fatalf("external Goal lost:\n%s", fake.content)
 		}
 		if got := woken(t, cronDir); !slices.Equal(got, []string{"other-ws", "work-ws"}) {
 			t.Fatalf("woken = %v", got)
@@ -80,8 +48,20 @@ func TestPlanPolicyCLI(t *testing.T) {
 			OK     bool                 `json:"ok"`
 			Result planPolicyCLIReceipt `json:"result"`
 		}
-		if err := json.Unmarshal([]byte(out), &doc); err != nil || !doc.Result.Direct || doc.Result.Policy.ReviewCap != 2 {
-			t.Fatalf("unexpected direct receipt: %s (%v)", out, err)
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result.Policy.ReviewCap != 5 {
+			t.Fatalf("unexpected receipt: %s (%v)", out, err)
+		}
+	})
+
+	t.Run("fails closed when server is unreachable", func(t *testing.T) {
+		fake, cronDir := clearRig(t)
+		useDaemon(t, nil)
+		_, err := runPlanCLI(t, "", "policy", clearSlug, "--review-cap", "2", "--json")
+		if err == nil || exitCode(err) != 1 {
+			t.Fatalf("expected fail-closed exit 1, got %v", err)
+		}
+		if len(fake.writes) != 0 || len(woken(t, cronDir)) != 0 {
+			t.Fatalf("unreachable server wrote Linear=%v or woken=%v", fake.writes, woken(t, cronDir))
 		}
 	})
 
@@ -105,16 +85,21 @@ func TestPlanPolicyCLI(t *testing.T) {
 		block := make(chan struct{})
 		defer close(block)
 		useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/policy") {
+				return
+			}
 			select {
 			case <-block:
 			case <-r.Context().Done():
 			}
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-		defer cancel()
-		_, err := writePlanPolicy(ctx, "", "", linear.PolicyPatch{Authority: strPtr("deliver")})
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		origTimeout := gridClientTimeoutFn
+		gridClientTimeoutFn = func() time.Duration { return 30 * time.Millisecond }
+		t.Cleanup(func() { gridClientTimeoutFn = origTimeout })
+
+		_, err := runPlanCLI(t, "", "policy", clearSlug, "--authority", "deliver")
+		if err == nil || exitCode(err) != 1 {
+			t.Fatalf("expected timeout exit 1, got %v", err)
 		}
 		if len(fake.writes) != 0 {
 			t.Fatalf("daemon timeout fell back to direct Linear write: %v", fake.writes)

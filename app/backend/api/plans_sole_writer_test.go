@@ -1,0 +1,251 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"grid/internal/linear"
+)
+
+func TestPlanSoleWriter_BindUnbindOwnerFencingAndExternalEdits(t *testing.T) {
+	rig := newGridPlanRig(t)
+
+	// 1. Seed external Linear edit on ## Goal while cache holds an older snapshot.
+	getRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET plan = %d: %s", getRec.Code, getRec.Body.String())
+	}
+
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Goal\nExternal edit from Linear UI.\n\n## Policy\n- authority: build\n- review_cap: 1\n- default_repo: hexokit\n"
+	rig.linear.mu.Unlock()
+
+	// Policy mutation must preserve external ## Goal edit via fresh GetProject under lock.
+	polRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/policy", `{"review_cap":2}`)
+	if polRec.Code != http.StatusOK {
+		t.Fatalf("POST policy = %d: %s", polRec.Code, polRec.Body.String())
+	}
+	rig.linear.mu.Lock()
+	contentAfterPolicy := rig.linear.content
+	rig.linear.mu.Unlock()
+	if !strings.Contains(contentAfterPolicy, "External edit from Linear UI.") {
+		t.Fatalf("external Linear edit lost on policy update:\n%s", contentAfterPolicy)
+	}
+	if !strings.Contains(contentAfterPolicy, "**review_cap:** `2`") {
+		t.Fatalf("review_cap not updated:\n%s", contentAfterPolicy)
+	}
+
+	// 2. Owner-host fencing: another host owns the plan -> 409 without takeover.
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Goal\nExternal edit from Linear UI.\n\n## Policy\n- authority: build\n- owner_host: other-host\n"
+	rig.linear.mu.Unlock()
+
+	bindConflict := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.wsSlug+`"}`)
+	if bindConflict.Code != http.StatusConflict {
+		t.Fatalf("cross-host bind without takeover = %d, want 409: %s", bindConflict.Code, bindConflict.Body.String())
+	}
+	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != "" {
+		t.Fatalf("binding mutated despite 409 refusal: %q", bound)
+	}
+
+	// Tick on non-owner host skips with Skipped: true (still bind via direct store for tick fencing check).
+	if err := rig.store.SetPlanProject(rig.wsSlug, planSlug); err != nil {
+		t.Fatal(err)
+	}
+	tickSkipped := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/tick", `{"workspace":"`+rig.wsSlug+`","dry_run":true}`)
+	if tickSkipped.Code != http.StatusOK {
+		t.Fatalf("tick on non-owner = %d: %s", tickSkipped.Code, tickSkipped.Body.String())
+	}
+	var tickRes struct {
+		Skipped   bool   `json:"skipped"`
+		OwnerHost string `json:"owner_host"`
+	}
+	_ = json.Unmarshal(tickSkipped.Body.Bytes(), &tickRes)
+	if !tickRes.Skipped || tickRes.OwnerHost != "other-host" {
+		t.Fatalf("expected Skipped=true owner_host=other-host, got %+v", tickRes)
+	}
+	_ = rig.store.ClearPlanProject(rig.wsSlug)
+
+	// 3. Bind with takeover=true transfers owner_host and preserves external Goal edit.
+	bindOK := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.wsSlug+`","takeover":true}`)
+	if bindOK.Code != http.StatusOK {
+		t.Fatalf("bind with takeover = %d: %s", bindOK.Code, bindOK.Body.String())
+	}
+	var bindBody struct {
+		Workspace     string `json:"workspace"`
+		PreviousOwner string `json:"previous_owner"`
+		OwnerHost     string `json:"owner_host"`
+	}
+	_ = json.Unmarshal(bindOK.Body.Bytes(), &bindBody)
+	if bindBody.Workspace != rig.wsSlug || bindBody.PreviousOwner != "other-host" || bindBody.OwnerHost == "" {
+		t.Fatalf("unexpected bind response: %+v", bindBody)
+	}
+	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != planSlug {
+		t.Fatalf("bound project = %q, want %q", bound, planSlug)
+	}
+
+	// 4. Unbind clears state.db binding and self-owned owner_host while preserving Goal edit.
+	unbindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/unbind", `{"workspace":"`+rig.wsSlug+`"}`)
+	if unbindRec.Code != http.StatusOK {
+		t.Fatalf("POST unbind = %d: %s", unbindRec.Code, unbindRec.Body.String())
+	}
+	var unbindBody struct {
+		Workspace    string `json:"workspace"`
+		Previous     string `json:"previous"`
+		OwnerCleared bool   `json:"owner_cleared"`
+	}
+	_ = json.Unmarshal(unbindRec.Body.Bytes(), &unbindBody)
+	if !unbindBody.OwnerCleared || unbindBody.Previous != planSlug {
+		t.Fatalf("unexpected unbind response: %+v", unbindBody)
+	}
+	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != "" {
+		t.Fatalf("binding not cleared: %q", bound)
+	}
+	rig.linear.mu.Lock()
+	contentAfterUnbind := rig.linear.content
+	rig.linear.mu.Unlock()
+	if !strings.Contains(contentAfterUnbind, "External edit from Linear UI.") {
+		t.Fatalf("external Linear edit lost on unbind:\n%s", contentAfterUnbind)
+	}
+}
+
+func TestPlanSoleWriter_RetryResultProposeAndIssueOps(t *testing.T) {
+	// Wrap fakeLinearAPI to also handle issueCreate, issueRelationCreate, and issueRelationDelete.
+	rig := newGridPlanRig(t)
+	seq := 100
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch {
+		case strings.Contains(req.Query, "team(id: $id)"):
+			var states []any
+			for _, s := range fakeStates {
+				states = append(states, map[string]any{"id": "st-" + s, "name": s, "type": "unstarted"})
+			}
+			labels := []any{
+				map[string]any{"id": "lbl-build", "name": "build", "parent": map[string]any{"name": "kind"}},
+				map[string]any{"id": "lbl-repo", "name": "hexokit", "parent": map[string]any{"name": "repo"}},
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"team": map[string]any{"id": "team-1", "key": "SHL", "states": nodes(states...), "labels": nodes(labels...)},
+				},
+			})
+		case strings.Contains(req.Query, "issueCreate"):
+			seq++
+			key := "SHL-101"
+			title, _ := req.Variables["input"].(map[string]any)["title"].(string)
+			rig.linear.mu.Lock()
+			rig.linear.issues = append(rig.linear.issues, &fakeIssue{key: key, title: title, kind: "build", state: linear.StateBacklog, repo: "hexokit"})
+			rig.linear.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"issueCreate": map[string]any{
+						"success": true,
+						"issue":   rig.linear.rawIssue(&fakeIssue{key: key, title: title, kind: "build", state: linear.StateBacklog, repo: "hexokit"}),
+					},
+				},
+			})
+		case strings.Contains(req.Query, "issueRelationCreate"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"issueRelationCreate": map[string]any{
+						"success":       true,
+						"issueRelation": map[string]any{"id": "rel-new"},
+					},
+				},
+			})
+		case strings.Contains(req.Query, "issueRelationDelete"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"issueRelationDelete": map[string]any{"success": true},
+				},
+			})
+		default:
+			rig.linear.mu.Lock()
+			data, err := rig.linear.answer(req.Query, req.Variables)
+			rig.linear.mu.Unlock()
+			if err != nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errors": []any{map[string]any{"message": err.Error()}}})
+				return
+			}
+			if dm, ok := data.(map[string]any); ok {
+				if bySlug, ok := dm["bySlug"].(map[string]any); ok {
+					if arr, ok := bySlug["nodes"].([]any); ok && len(arr) > 0 {
+						if proj, ok := arr[0].(map[string]any); ok {
+							proj["teams"] = nodes(map[string]any{"id": "team-1", "key": "SHL", "name": "Shell"})
+						}
+					}
+				}
+				if proj, ok := dm["project"].(map[string]any); ok {
+					proj["teams"] = nodes(map[string]any{"id": "team-1", "key": "SHL", "name": "Shell"})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		}
+	})
+	gql := httptest.NewServer(mux)
+	defer gql.Close()
+	rig.srv.SetPlanLinear(func() (PlanLinear, error) {
+		return linear.NewClient(planKey, linear.WithEndpoint(gql.URL))
+	})
+
+	// Retry rejects human issue (SHL-1 is decision) with 409.
+	humanRetry := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-1/retry", `{"hint":"try again"}`)
+	if humanRetry.Code != http.StatusConflict {
+		t.Fatalf("human retry = %d, want 409", humanRetry.Code)
+	}
+
+	// Retry moves AI issue SHL-2 to Ready and posts Retry hint comment.
+	aiRetry := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"hint":"rebase first"}`)
+	if aiRetry.Code != http.StatusOK {
+		t.Fatalf("AI retry = %d: %s", aiRetry.Code, aiRetry.Body.String())
+	}
+	if iss := rig.linear.issue("SHL-2"); iss.state != linear.StateReady || len(iss.comments) == 0 || !strings.Contains(iss.comments[0], "Retry hint: rebase first") {
+		t.Fatalf("SHL-2 after retry = %+v", iss)
+	}
+
+	// Result posts ## Result comment.
+	resRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-3/result", `{"result":"Implemented overlay"}`)
+	if resRec.Code != http.StatusOK {
+		t.Fatalf("POST result = %d: %s", resRec.Code, resRec.Body.String())
+	}
+	if iss := rig.linear.issue("SHL-3"); len(iss.comments) == 0 || !strings.Contains(iss.comments[0], "## Result") {
+		t.Fatalf("SHL-3 missing ## Result comment: %+v", iss.comments)
+	}
+
+	// Propose creates strictly Backlog issue with block edge.
+	propRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/propose", `{"title":"Follow-up task","kind":"build","repo":"hexokit","blocked_by":["SHL-3"]}`)
+	if propRec.Code != http.StatusOK {
+		t.Fatalf("POST propose = %d: %s", propRec.Code, propRec.Body.String())
+	}
+	var propBody struct {
+		Issue       linear.Issue `json:"issue"`
+		RelationIDs []string     `json:"relation_ids"`
+	}
+	_ = json.Unmarshal(propRec.Body.Bytes(), &propBody)
+	if propBody.Issue.Identifier != "SHL-101" || propBody.Issue.CanonicalState != linear.StateBacklog || len(propBody.RelationIDs) != 1 {
+		t.Fatalf("unexpected propose response: %+v", propBody)
+	}
+
+	// Issue comment and block work cleanly.
+	cmRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-3/comment", `{"text":"note"}`)
+	if cmRec.Code != http.StatusOK {
+		t.Fatalf("POST comment = %d: %s", cmRec.Code, cmRec.Body.String())
+	}
+	blkRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-3/block", `{"target":"SHL-5"}`)
+	if blkRec.Code != http.StatusOK {
+		t.Fatalf("POST block = %d: %s", blkRec.Code, blkRec.Body.String())
+	}
+	showRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/issues/SHL-3", "")
+	if showRec.Code != http.StatusOK {
+		t.Fatalf("GET issue show = %d: %s", showRec.Code, showRec.Body.String())
+	}
+}

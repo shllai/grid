@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"grid/internal/cron"
 	"grid/internal/daemon"
+	"grid/internal/gridclient"
 	"grid/internal/operator"
 
 	"github.com/spf13/cobra"
@@ -65,6 +65,10 @@ func runOperatorAdopt(cmd *cobra.Command, args []string) error {
 	sink := newSink(cmd)
 
 	fail := func(err error) error {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			return wrapGridClientErr(sink, asJSON, err)
+		}
 		if asJSON {
 			return sink.Envelope(nil, err)
 		}
@@ -75,28 +79,21 @@ func runOperatorAdopt(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail(err)
 	}
-	target, err := operator.HostStatePath()
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return fail(err)
 	}
-	source := from
-	if source == "" {
-		source, err = cron.FabOperatorStatePath(cron.FabOperatorSlug(operatorSocketPathFn(operatorTrackContext(cmd), server)))
-		if err != nil {
-			return fail(err)
-		}
+	resp, err := client.OperatorAdopt(operatorTrackContext(cmd), server, from, dryRun)
+	if err != nil {
+		return fail(err)
 	}
-
-	res, err := operator.Adopt(source, target, server, dryRun)
-	switch {
-	case errors.Is(err, operator.ErrNoSource):
+	res := resp.Result
+	if resp.NoSource {
 		if asJSON {
 			return sink.Envelope(res, nil)
 		}
-		sink.Dataf("nothing to adopt (no fab operator state at %s)\n", source)
+		sink.Dataf("nothing to adopt (no fab operator state at %s)\n", resp.Source)
 		return nil
-	case err != nil:
-		return fail(operatorTrackError(err))
 	}
 
 	if asJSON {

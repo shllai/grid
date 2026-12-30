@@ -233,7 +233,7 @@ func Tick(ctx context.Context, deps Deps) (TickResult, error) {
 	if err := EnsureDir(dir); err != nil {
 		return res, err
 	}
-	release, err := acquireLock(LockPath(dir))
+	release, err := acquireLockForDir(dir)
 	if err != nil {
 		if errors.Is(err, ErrTickHeld) {
 			slog.Debug("cron tick: lock held, skipping", "dir", dir)

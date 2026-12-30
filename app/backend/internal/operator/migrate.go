@@ -162,12 +162,23 @@ func MigrateLegacy(statePath string) (MigrationResult, error) {
 	if err := os.MkdirAll(filepath.Dir(statePath), dirMode); err != nil {
 		return MigrationResult{}, fmt.Errorf("cannot create %s: %w", filepath.Dir(statePath), err)
 	}
+	if owner := lookupProcessOwner(statePath); owner != nil {
+		owner.mu.Lock()
+		if !owner.released {
+			defer owner.mu.Unlock()
+			return migrateLegacyLocked(statePath)
+		}
+		owner.mu.Unlock()
+	}
 	release, err := acquireLock(statePath + lockSuffix)
 	if err != nil {
 		return MigrationResult{}, err
 	}
 	defer release()
+	return migrateLegacyLocked(statePath)
+}
 
+func migrateLegacyLocked(statePath string) (MigrationResult, error) {
 	st, err := Load(statePath)
 	if err != nil {
 		return MigrationResult{}, err

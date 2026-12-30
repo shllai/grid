@@ -1,92 +1,20 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	"grid/internal/autopilot"
-	"grid/internal/cron"
+	"grid/internal/gridclient"
 	"grid/internal/operator"
-	"grid/internal/settings"
-	"grid/internal/tmux"
 
 	"github.com/spf13/cobra"
 )
 
-// rk operator autopilot — the CLI door onto internal/autopilot, the
-// deterministic queue engine. Runs and the operator chat call these verbs
-// instead of executing git choreography from prose; the queue itself is the
-// engine file's items, so there is no queue store to keep in sync.
-
 const autopilotStdinCap = 1 << 20
 const autopilotListCap = 20
-
-var autopilotSettingsFn = func() string { return settings.Load().OperatorMergeMode }
-
-// autopilotEnvFn builds a verb's engine environment; tests replace it so no
-// tmux server, git remote or gh is reached.
-var autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.Env, error) {
-	server, path, err := operatorStateTarget(cmd)
-	if err != nil {
-		return autopilot.Env{}, err
-	}
-	run := autopilot.ExecRunner{}
-	return autopilot.Env{
-		Server: server, StatePath: path, Run: run,
-		Spawn: autopilot.RiffSpawner{Server: server, Run: run},
-		Panes: autopilotPanes{server: server}, HostPaneCwds: hostPaneCwds,
-		Session: func(ctx context.Context, repo string) (string, error) {
-			session, _, _, err := resolveLandingSession(ctx, "", server, repo)
-			return strings.TrimPrefix(session, "="), err
-		},
-		DryRun: dry,
-		Notify: func(ctx context.Context, title, body string) { sendNotify(ctx, title, body) },
-		ReportPlanDone: func(_ context.Context, ev autopilot.PlanDone) error {
-			dir, err := cronDirFn()
-			if err != nil {
-				return err
-			}
-			return cron.AppendEvent(dir, server, cron.Event{
-				ID: ev.ID, Kind: cron.EventPlanDone, Group: ev.Group, Items: ev.Items, PRs: ev.PRs,
-			})
-		},
-	}, nil
-}
-
-// hostPaneCwds lists the working directory of every pane of every tmux server.
-// One unreadable server is an error: a pane there could be the one that matters.
-func hostPaneCwds(ctx context.Context) ([]string, error) {
-	servers, err := tmux.ListServersStrict(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var cwds []string
-	for _, server := range servers {
-		panes, err := operator.SnapshotPanes(ctx, server)
-		if err != nil {
-			return nil, fmt.Errorf("panes of tmux server %s: %w", server, err)
-		}
-		for _, p := range panes {
-			cwds = append(cwds, p.Cwd)
-		}
-	}
-	return cwds, nil
-}
-
-// autopilotPanes is the production pane view: the operator's pane snapshot
-// (with each pane's derived fab change) and a pane's process id.
-type autopilotPanes struct{ server string }
-
-func (p autopilotPanes) PID(ctx context.Context, pane string) (int, error) {
-	return tmux.PanePIDCtx(ctx, pane, p.server)
-}
-
-func (p autopilotPanes) Snapshot(ctx context.Context) (map[string]operator.PaneInfo, error) {
-	return operator.SnapshotPanes(ctx, p.server)
-}
 
 func newOperatorAutopilotCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -315,9 +243,12 @@ Exit codes:
 	return cmd
 }
 
-// autopilotError maps an engine error onto the exit classes: a caller mistake
-// is usage (2), everything else operational (1).
+// autopilotError maps an engine or client error onto CLI exit classes.
 func autopilotError(err error) error {
+	var ce *gridclient.ClientError
+	if errors.As(err, &ce) {
+		return err
+	}
 	var inv *autopilot.InvalidError
 	if errors.As(err, &inv) {
 		return usageError(err)
@@ -331,6 +262,10 @@ func autopilotFinish(cmd *cobra.Command, result any, render func(outputSink), er
 	err = autopilotError(err)
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
+	var ce *gridclient.ClientError
+	if errors.As(err, &ce) {
+		return wrapGridClientErr(sink, asJSON, err)
+	}
 	if asJSON {
 		return sink.Envelope(result, err)
 	}
@@ -352,15 +287,26 @@ func runAutopilotQueue(cmd *cobra.Command, args []string) error {
 	if len(raw) > autopilotStdinCap {
 		return autopilotFinish(cmd, nil, nil, usageError(fmt.Errorf("queue entries exceed the %d-byte stdin limit", autopilotStdinCap)))
 	}
-	entries, err := autopilot.ParseEntries(raw)
+	if _, err := autopilot.ParseEntries(raw); err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
+	}
+	ws, err := operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	env, err := autopilotEnvFn(cmd, operator.ByRun, dry)
+	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	rec, err := autopilot.Enqueue(operatorTrackContext(cmd), env, entries, autopilot.QueueOptions{Mode: mode, ModeSet: cmd.Flags().Changed("mode"), Group: group, GroupSet: cmd.Flags().Changed("group")}, autopilotSettingsFn())
+	rec, err := client.AutopilotQueue(operatorTrackContext(cmd), gridclient.AutopilotQueueRequest{
+		Workspace: ws,
+		Entries:   raw,
+		Mode:      mode,
+		ModeSet:   cmd.Flags().Changed("mode"),
+		Group:     group,
+		GroupSet:  cmd.Flags().Changed("group"),
+		DryRun:    dry,
+	})
 	return autopilotFinish(cmd, rec, func(s outputSink) {
 		s.Dataf("mode: %s (%s)\n", rec.Mode, rec.Source)
 		if rec.Group != "" {
@@ -412,49 +358,45 @@ func renderStep(cmd *cobra.Command, s outputSink, res *autopilot.StepResult) {
 
 func runAutopilotStep(cmd *cobra.Command, args []string) error {
 	dry, _ := cmd.Flags().GetBool("dry-run")
-	env, err := autopilotEnvFn(cmd, operator.ByRun, dry)
+	ws, err := operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Step(operatorTrackContext(cmd), env)
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
+	}
+	res, err := client.AutopilotStep(operatorTrackContext(cmd), ws, dry)
 	return autopilotFinish(cmd, res, func(s outputSink) { renderStep(cmd, s, res) }, err)
 }
 
 func runAutopilotStop(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	ws, err := operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Stop(operatorTrackContext(cmd), env)
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
+	}
+	res, err := client.AutopilotStop(operatorTrackContext(cmd), ws)
 	return autopilotFinish(cmd, res, func(s outputSink) { renderStep(cmd, s, res) }, err)
 }
 
 func runAutopilotStatus(cmd *cobra.Command, args []string) error {
-	_, explicit, err := operatorOptionalWorkspace(cmd)
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	ctx := operatorTrackContext(cmd)
-	var res autopilot.StatusResult
-	if explicit {
-		env, envErr := autopilotEnvFn(cmd, operator.ByChat, false)
-		if envErr != nil {
-			return autopilotFinish(cmd, nil, nil, envErr)
-		}
-		res, err = autopilot.Status(ctx, env)
-	} else {
-		path, pathErr := operator.HostStatePath()
-		if pathErr != nil {
-			return autopilotFinish(cmd, nil, nil, pathErr)
-		}
-		res, err = autopilot.StatusHost(ctx, path, func(workspace string) (autopilot.Env, error) {
-			wsCmd := &cobra.Command{}
-			wsCmd.SetContext(ctx)
-			wsCmd.Flags().StringP("server", "L", workspace, "")
-			_ = wsCmd.Flags().Set("server", workspace)
-			return autopilotEnvFn(wsCmd, operator.ByChat, false)
-		})
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
 	}
+	target := ""
+	if explicit {
+		target = ws
+	}
+	res, err := client.AutopilotStatus(operatorTrackContext(cmd), target)
 	return autopilotFinish(cmd, res, func(s outputSink) {
 		for _, it := range res.Items[:autopilotShown(cmd, len(res.Items))] {
 			line := fmt.Sprintf("%s · %s · %s · %s", it.ID, it.State, it.Mode, it.Repo)

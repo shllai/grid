@@ -338,8 +338,11 @@ type Attempt struct {
 	SpawnedBy     string          `yaml:"spawned_by,omitempty" json:"spawned_by,omitempty"`
 
 	// Local crash/retry guards & runtime bindings
-	Spawning        string                            `yaml:"spawning,omitempty" json:"spawning,omitempty"`
-	Respawned       bool                              `yaml:"respawned,omitempty" json:"respawned,omitempty"`
+	Spawning         string                            `yaml:"spawning,omitempty" json:"spawning,omitempty"`
+	DispatchOpID     string                            `yaml:"dispatch_op_id,omitempty" json:"dispatch_op_id,omitempty"`
+	SpawningWorktree string                            `yaml:"spawning_worktree,omitempty" json:"spawning_worktree,omitempty"`
+	SpawningBranch   string                            `yaml:"spawning_branch,omitempty" json:"spawning_branch,omitempty"`
+	Respawned        bool                              `yaml:"respawned,omitempty" json:"respawned,omitempty"`
 	Skipped         bool                              `yaml:"skipped,omitempty" json:"skipped,omitempty"`
 	FailedWorktree  string                            `yaml:"failed_worktree,omitempty" json:"failed_worktree,omitempty"`
 	ReuseWorktree   string                            `yaml:"reuse_worktree,omitempty" json:"reuse_worktree,omitempty"`

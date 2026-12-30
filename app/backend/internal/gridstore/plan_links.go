@@ -144,6 +144,9 @@ func (s *Store) ListPlanBindings() (map[string]string, error) {
 		return rows.Err()
 	})
 	if err != nil {
+		if errors.Is(err, errReadOnlyDBMissing) {
+			return out, nil
+		}
 		return nil, err
 	}
 	return out, nil
@@ -183,6 +186,9 @@ func (s *Store) listWorkspaceSlugs(excludeProtected bool) ([]string, error) {
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errReadOnlyDBMissing) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return slugs, nil

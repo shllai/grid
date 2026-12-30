@@ -26,6 +26,8 @@ import (
 	"grid/internal/config"
 	"grid/internal/cron"
 	"grid/internal/daemon"
+	"grid/internal/gridstore"
+	"grid/internal/operator"
 	"grid/internal/operatorloop"
 	"grid/internal/sessions"
 	"grid/internal/settings"
@@ -155,9 +157,76 @@ func Run(parentCtx context.Context, opts Options) error {
 	}
 
 	cfg := config.Load()
+	addr := opts.BindAddr
+	if addr == "" {
+		addr = fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	}
+
+	gridDir, err := apphome.GridDir()
+	if err != nil {
+		return fmt.Errorf("resolving grid dir: %w", err)
+	}
+	writerLock, err := gridstore.AcquireWriterLock(gridDir, gridstore.WriterLockOwner{
+		ServerMode: opts.ServerMode.String(),
+		Version:    opts.Version,
+		BindAddr:   addr,
+	})
+	if err != nil {
+		return err
+	}
+	var (
+		opOwnerRelease   func()
+		cronOwnerRelease func()
+	)
+	releaseOwnership := func() {
+		if cronOwnerRelease != nil {
+			cronOwnerRelease()
+			cronOwnerRelease = nil
+		}
+		if opOwnerRelease != nil {
+			opOwnerRelease()
+			opOwnerRelease = nil
+		}
+		if writerLock != nil {
+			if rerr := writerLock.Release(); rerr != nil {
+				slog.Warn("writer lock release error", "err", rerr)
+			}
+			writerLock = nil
+		}
+	}
+	defer releaseOwnership()
+
+	opStatePath, err := operator.HostStatePath()
+	if err != nil {
+		return fmt.Errorf("resolving operator state path: %w", err)
+	}
+	opOwnerRelease, err = operator.AcquireProcessOwner(opStatePath)
+	if err != nil {
+		return fmt.Errorf("acquiring operator state process lock: %w", err)
+	}
+
+	cronDir, err := cron.DefaultDir()
+	if err != nil {
+		return fmt.Errorf("resolving cron dir: %w", err)
+	}
+	cronOwnerRelease, err = cron.AcquireProcessOwner(cronDir)
+	if err != nil {
+		return fmt.Errorf("acquiring cron process lock: %w", err)
+	}
+
+	gridStore := gridstore.NewStore(gridDir)
+	hostID, err := gridStore.HostID()
+	if err != nil {
+		_ = gridStore.Close()
+		return fmt.Errorf("opening grid store: %w", err)
+	}
+	if err := writerLock.UpdateOwner(gridstore.WriterLockOwner{HostID: hostID}); err != nil {
+		slog.Warn("writer lock host_id update failed", "err", err)
+	}
 
 	refreshed, err := tmux.EnsureConfig()
 	if err != nil {
+		_ = gridStore.Close()
 		return fmt.Errorf("ensuring tmux config: %w", err)
 	}
 
@@ -226,6 +295,7 @@ func Run(parentCtx context.Context, opts Options) error {
 		ServerMode: opts.ServerMode,
 		SPAFS:      opts.SPAFS,
 	})
+	apiServer.InitGridService(gridStore, gridstore.NewDefaultMuxManager())
 	if opts.Hooks.WirePlanCallbacks != nil {
 		opts.Hooks.WirePlanCallbacks(ctx, apiServer)
 	}
@@ -286,12 +356,14 @@ func Run(parentCtx context.Context, opts Options) error {
 		}
 	}
 
-	if cronDir, err := cron.DefaultDir(); err != nil {
-		slog.Warn("cron ticker disabled: state dir unresolvable", "err", err)
+	if cronDir == "" {
+		slog.Warn("cron ticker disabled: state dir unresolvable")
 	} else {
 		deps := cron.Deps{Dir: cronDir, Deliverer: cron.NewEngineDeliverer()}
 		if snapStore != nil && opts.Hooks.CronSessionRespawner != nil {
-			deps.SessionRespawner = opts.Hooks.CronSessionRespawner(snapStore)
+			respawner := opts.Hooks.CronSessionRespawner(snapStore)
+			deps.SessionRespawner = respawner
+			apiServer.SetCronSessionRespawner(respawner)
 		}
 		cron.NewTicker(deps).Start(ctx)
 	}
@@ -349,14 +421,14 @@ func Run(parentCtx context.Context, opts Options) error {
 		apiServer.WatchManagedSockets(ctx, supervisor)
 	}
 
-	addr := opts.BindAddr
-	if addr == "" {
-		addr = fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
-	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, nil, apiServer, chatStatsWorker)
+		releaseOwnership()
 		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+	if err := writerLock.UpdateOwner(gridstore.WriterLockOwner{BindAddr: ln.Addr().String()}); err != nil {
+		slog.Warn("writer lock bind_addr update failed", "err", err)
 	}
 
 	server := &http.Server{
@@ -398,6 +470,7 @@ func Run(parentCtx context.Context, opts Options) error {
 	}
 
 	shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, server, apiServer, chatStatsWorker)
+	releaseOwnership()
 	return runErr
 }
 

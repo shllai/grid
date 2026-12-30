@@ -13,18 +13,13 @@ import (
 	"grid/internal/operator"
 )
 
-// wakeEnv points the state home at a temp dir, pins the marker clock and the
+// wakeEnv points the state home at a temp dir, pins the server clock and the
 // ambient server, and returns the host.wake path.
 func wakeEnv(t *testing.T) string {
 	t.Helper()
-	state := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", state)
-	prevNow := wakeNowFn
-	wakeNowFn = func() time.Time { return time.Unix(1_700_000_000, 0) }
-	t.Cleanup(func() { wakeNowFn = prevNow })
-	prevTmux := operatorOriginalTMUXFn
-	operatorOriginalTMUXFn = func() string { return "" }
-	t.Cleanup(func() { operatorOriginalTMUXFn = prevTmux })
+	statePath := operatorSandbox(t)
+	activeOpSrv.SetNowFn(func() time.Time { return time.Unix(1_700_000_000, 0) })
+	_ = statePath
 	path, err := operator.HostWakePath()
 	if err != nil {
 		t.Fatal(err)

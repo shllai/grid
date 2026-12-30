@@ -105,9 +105,16 @@ func loadForMutate(dir, slug string) (path string, entries []Entry, err error) {
 // entry-file replacements. The tick lock may enclose this transaction; no
 // transaction acquires the tick lock or waits for a delivery.
 type entryTransaction struct {
-	lock            *os.File
+	unlock          func()
 	dir, path, slug string
 	entries         []Entry
+}
+
+func (tx *entryTransaction) close() {
+	if tx != nil && tx.unlock != nil {
+		tx.unlock()
+		tx.unlock = nil
+	}
 }
 
 // ErrEntriesBusy is returned when the entry lock stays held past the wait.
@@ -125,6 +132,25 @@ func openEntries(dir, slug string, wait time.Duration) (*entryTransaction, error
 	if err := EnsureDir(dir); err != nil {
 		return nil, err
 	}
+	if owner := lookupProcessOwner(dir); owner != nil {
+		owner.entriesMu.Lock()
+		if !owner.released {
+			path, entries, err := loadForMutate(dir, slug)
+			if err != nil {
+				owner.entriesMu.Unlock()
+				return nil, err
+			}
+			return &entryTransaction{
+				unlock:  owner.entriesMu.Unlock,
+				dir:     dir,
+				path:    path,
+				slug:    slug,
+				entries: entries,
+			}, nil
+		}
+		owner.entriesMu.Unlock()
+	}
+
 	lock, err := os.Open(dir)
 	if err != nil {
 		return nil, err
@@ -132,7 +158,7 @@ func openEntries(dir, slug string, wait time.Duration) (*entryTransaction, error
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	if err = filelock.Exclusive(ctx, lock); err != nil {
-		lock.Close()
+		_ = lock.Close()
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, ErrEntriesBusy
 		}
@@ -140,10 +166,16 @@ func openEntries(dir, slug string, wait time.Duration) (*entryTransaction, error
 	}
 	path, entries, err := loadForMutate(dir, slug)
 	if err != nil {
-		lock.Close()
+		_ = lock.Close()
 		return nil, err
 	}
-	return &entryTransaction{lock: lock, dir: dir, path: path, slug: slug, entries: entries}, nil
+	return &entryTransaction{
+		unlock:  func() { _ = lock.Close() },
+		dir:     dir,
+		path:    path,
+		slug:    slug,
+		entries: entries,
+	}, nil
 }
 
 // MaxEntriesPerServer caps one server's entry file — the cron-spam guard
@@ -232,7 +264,7 @@ func Add(dir, slug string, e Entry) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	return tx.add(e)
 }
 
@@ -291,7 +323,7 @@ func remove(dir, slug, id string, wait time.Duration, canRemove func(Entry) bool
 	if err != nil {
 		return false, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	path, entries := tx.path, tx.entries
 	kept := entries[:0:0]
 	found := false
@@ -327,7 +359,7 @@ func updateEntry(dir, slug, id string, apply func(*Entry) error) (Entry, bool, e
 	if err != nil {
 		return Entry{}, false, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	path, entries := tx.path, tx.entries
 	for i, e := range entries {
 		if e.ID != id {
@@ -364,7 +396,7 @@ func setFlag(dir, slug, id string, set func(*Entry)) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.lock.Close()
+	defer tx.close()
 	path, entries := tx.path, tx.entries
 	for i := range entries {
 		if entries[i].ID == id {

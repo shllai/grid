@@ -2,13 +2,25 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"grid/api"
+	"grid/internal/gridstore"
+	"grid/internal/settings"
 
 	"github.com/spf13/cobra"
 )
 
-// runCronCmd drives `rk cron <args...>` through the real cobra Execute() seam
+var activeCronSrv *api.Server
+
+// runCronCmd drives `grid cron <args...>` through the real cobra Execute() seam
 // so flag parsing and exit classification run exactly as in production.
 func runCronCmd(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
@@ -21,13 +33,51 @@ func runCronCmd(t *testing.T, args ...string) (string, string, error) {
 	return stdout.String(), stderr.String(), err
 }
 
-// stubCronDir redirects the cron state dir seam to a temp dir.
+// stubCronDir redirects XDG_STATE_HOME / cron dir to a temp dir and starts an
+// isolated api.Server for gridclient-backed cron CLI tests.
 func stubCronDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	root := t.TempDir()
+	stateHome := filepath.Join(root, "state")
+	cfgDir := filepath.Join(root, "config")
+	dir := filepath.Join(stateHome, "grid", "cron")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	t.Setenv(settings.ConfigDirEnv, cfgDir)
+	t.Setenv("GRID_CONFIG_DIR", cfgDir)
+
+	store := gridstore.NewStore(filepath.Join(stateHome, "grid", "grid"))
+	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+
+	router, srv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"cron-test-host",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	srv.SetGridService(svc)
+	srv.SetCronDirFn(func() (string, error) { return dir, nil })
+	srv.SetNowFn(func() time.Time { return cronNowFn() })
+	ts := httptest.NewServer(router)
+	setGridOriginEnv(t, ts.URL)
+
 	orig := cronDirFn
+	origHosts := hostsPathFn
+	prevCronSrv := activeCronSrv
 	cronDirFn = func() (string, error) { return dir, nil }
-	t.Cleanup(func() { cronDirFn = orig })
+	hostsPathFn = func() (string, error) { return filepath.Join(cfgDir, "hosts.yaml"), nil }
+	activeCronSrv = srv
+	t.Cleanup(func() {
+		ts.Close()
+		_ = store.Close()
+		cronDirFn = orig
+		hostsPathFn = origHosts
+		activeCronSrv = prevCronSrv
+	})
 	return dir
 }
 

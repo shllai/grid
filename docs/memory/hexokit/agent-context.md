@@ -8,10 +8,10 @@ description: "Private same-host agent handoff notes. Covers xk context save, loa
 
 ## Overview
 
-`xk context` saves an agent's working summary and notes so another agent on the
-same host can pick up the task in any harness. `xk skill context` provides the
+`grid context` saves an agent's working summary and notes so another agent on the
+same host can pick up the task in any harness during both live server operation and server downtime (never opening `state.db` in write mode). `grid skill context` provides the
 handoff template and instructions, including the optional `tab_url` YAML header
-key stamped inside tmux panes. (261214-a5fo) The CLI owns the note store, and the daemon
+key stamped inside tmux panes or Grid terminals (using `gridstore.OpenDefaultReadOnlyStore` with graceful offline fallback). (261214-a5fo, `261230-0yts-server-sole-writer-scheduler`) The CLI owns the note store, and the daemon
 handles home migration and cleanup as described in [configuration](/hexokit/configuration.md).
 
 ## Requirements

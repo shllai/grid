@@ -96,28 +96,49 @@ func runOperatorBrief(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	server, path, err := operatorBriefTarget(cmd)
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return err
 	}
-	st, err := operator.Load(path)
+	server := operator.HostScope
+	if explicit {
+		server = ws
+	}
+	stateFlag, _ := cmd.Flags().GetString("state")
+	if cmd.Flags().Changed("state") {
+		if strings.TrimSpace(stateFlag) == "" {
+			return usageError(errors.New("--state requires a non-empty path"))
+		}
+		st, err := operator.Load(stateFlag)
+		if err != nil {
+			return err
+		}
+		ctx := operatorTrackContext(cmd)
+		var canonicalOrigin string
+		var paneWindows map[string]string
+		if server != operator.HostScope && hasLivePaneItems(st, server) {
+			paneWindows = operatorBriefPaneWindowsFn(ctx, server)
+		}
+		if hasResolvablePaneItems(st, server, changed) {
+			canonicalOrigin = operatorBriefOriginFn(ctx)
+		}
+		brief := operator.RenderBrief(operator.BriefInput{
+			State: st, Server: server, Now: operatorBriefNowFn(), Changed: changed,
+			CanonicalOrigin: canonicalOrigin, PaneWindows: paneWindows,
+		})
+		newSink(cmd).Dataf("%s", brief)
+		return nil
+	}
+
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		return err
+		return wrapGridClientErr(newSink(cmd), false, err)
 	}
-	ctx := operatorTrackContext(cmd)
-	var canonicalOrigin string
-	var paneWindows map[string]string
-	if server != operator.HostScope && hasLivePaneItems(st, server) {
-		paneWindows = operatorBriefPaneWindowsFn(ctx, server)
+	resp, err := client.OperatorBrief(operatorTrackContext(cmd), server, changed)
+	if err != nil {
+		return wrapGridClientErr(newSink(cmd), false, err)
 	}
-	if hasResolvablePaneItems(st, server, changed) {
-		canonicalOrigin = operatorBriefOriginFn(ctx)
-	}
-	brief := operator.RenderBrief(operator.BriefInput{
-		State: st, Server: server, Now: operatorBriefNowFn(), Changed: changed,
-		CanonicalOrigin: canonicalOrigin, PaneWindows: paneWindows,
-	})
-	newSink(cmd).Dataf("%s", brief)
+	newSink(cmd).Dataf("%s", resp.Brief)
 	return nil
 }
 
@@ -181,29 +202,4 @@ func bestEffortPaneWindows(ctx context.Context, server string) map[string]string
 		return nil
 	}
 	return m
-}
-
-// operatorBriefTarget resolves the server label and the state file to read:
-// --state wins and needs no tmux query; otherwise host state.yaml.
-func operatorBriefTarget(cmd *cobra.Command) (server, path string, err error) {
-	ws, explicit, err := operatorOptionalWorkspace(cmd)
-	if err != nil {
-		return "", "", err
-	}
-	server = operator.HostScope
-	if explicit {
-		server = ws
-	}
-	state, _ := cmd.Flags().GetString("state")
-	if state == "" {
-		path, err = operator.HostStatePath()
-		if err != nil {
-			return "", "", err
-		}
-		return server, path, nil
-	}
-	if strings.TrimSpace(state) == "" {
-		return "", "", usageError(errors.New("--state requires a non-empty path"))
-	}
-	return server, state, nil
 }

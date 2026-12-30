@@ -1,9 +1,6 @@
 package main
 
 import (
-	"grid/internal/autopilot"
-	"grid/internal/operator"
-
 	"github.com/spf13/cobra"
 )
 
@@ -61,20 +58,28 @@ Exit codes:
 }
 
 func runAutopilotRemove(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	ws, err := operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Remove(operatorTrackContext(cmd), env, args[0])
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
+	}
+	res, err := client.AutopilotRemove(operatorTrackContext(cmd), ws, args[0])
 	return autopilotFinish(cmd, res, func(s outputSink) { renderStep(cmd, s, res) }, err)
 }
 
 func runAutopilotResume(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	ws, err := operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Resume(operatorTrackContext(cmd), env, args[0])
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
+	}
+	res, err := client.AutopilotResume(operatorTrackContext(cmd), ws, args[0])
 	return autopilotFinish(cmd, res, func(s outputSink) { renderStep(cmd, s, res) }, err)
 }
 
@@ -107,10 +112,14 @@ Exit codes:
 }
 
 func runAutopilotPause(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	ws, err := operatorWorkspaceOrCaller(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Pause(operatorTrackContext(cmd), env, args[0])
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return autopilotFinish(cmd, nil, nil, err)
+	}
+	res, err := client.AutopilotPause(operatorTrackContext(cmd), ws, args[0])
 	return autopilotFinish(cmd, res, func(s outputSink) { renderStep(cmd, s, res) }, err)
 }

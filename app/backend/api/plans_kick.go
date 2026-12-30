@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -55,6 +56,19 @@ func (s *Server) StopPlanKicks(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 		s.logger.Warn("plan tick still running at shutdown", "err", ctx.Err())
+	}
+}
+
+// LockPlanTick serializes Plan Machine ticks per workspace across background
+// HostLoop / planKicker passes and explicit POST /api/plans/{id}/tick calls.
+func (s *Server) LockPlanTick(ctx context.Context, workspace string) (func(), error) {
+	v, _ := s.plans.tickGates.LoadOrStore(workspace, make(chan struct{}, 1))
+	gate := v.(chan struct{})
+	select {
+	case gate <- struct{}{}:
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the running plan tick: %w", ctx.Err())
 	}
 }
 

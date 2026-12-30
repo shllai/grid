@@ -18,6 +18,7 @@ import (
 	"grid/internal/daemon/autostart"
 	"grid/internal/gigfacts"
 	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/gridstore"
 	"grid/internal/hop"
 	"grid/internal/riff"
 	"grid/internal/tailnet"
@@ -132,6 +133,15 @@ func TestMain(m *testing.M) {
 	}
 	tmuxServerList = func(context.Context) ([]string, error) { return nil, nil }
 	hooksDoctorProbeFn = func(context.Context) []daemon.GHHooksRepoStatus { return nil }
+	soleWriterPreflightFn = func(context.Context) gridstore.WriterPreflightReport {
+		return gridstore.WriterPreflightReport{
+			Status:                 gridstore.WriterPreflightClean,
+			SchemaVersion:          gridstore.SchemaVersionCurrent,
+			SupportedSchemaVersion: gridstore.SchemaVersionCurrent,
+			SoleWriterActive:       true,
+			Findings:               []gridstore.ObsoleteWriterFinding{},
+		}
+	}
 	// Keep update tests off the host's ambient shll binary; shll-delegation
 	// tests explicitly stub lookShllForUpdateFn.
 	lookShllForUpdateFn = func(string) (string, error) { return "", exec.ErrNotFound }

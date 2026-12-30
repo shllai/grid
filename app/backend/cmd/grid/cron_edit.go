@@ -3,9 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"grid/internal/cron"
+	"grid/internal/gridclient"
 
 	"github.com/spf13/cobra"
 )
@@ -138,94 +140,121 @@ func runCronEdit(cmd *cobra.Command, id string, opts cronEditOpts) error {
 	if err != nil {
 		return err
 	}
+	if flags.Changed("fresh-after") && opts.freshAfter < 0 {
+		return usageError(fmt.Errorf("fresh_after must be positive — use --fresh-after 0 to clear it"))
+	}
 	edited := scheduleSet || flags.Changed("deliver") || flags.Changed("name") ||
 		flags.Changed("if-absent") || flags.Changed("respawn") || flags.Changed("fresh-after") || flags.Changed("wake-on")
 	if !edited {
 		return usageError(fmt.Errorf("nothing to edit — pass a schedule flag, --deliver, --name, --if-absent, --respawn, --fresh-after, or --wake-on"))
 	}
 
-	var storedHasFreshAfter bool
-	apply := func(e *cron.Entry) {
-		storedHasFreshAfter = e.FreshAfter.Duration != 0
-		if scheduleSet {
-			e.Schedule = schedule
-		}
-		if flags.Changed("name") {
-			e.Name = opts.name
-		}
-		if flags.Changed("deliver") {
-			e.Deliver = opts.deliver
-		}
-		if flags.Changed("if-absent") {
-			e.IfAbsent = opts.ifAbsent
-		}
-		if flags.Changed("respawn") {
-			e.Respawn = opts.respawn
-		}
-		if flags.Changed("fresh-after") {
-			e.FreshAfter = cron.Duration{Duration: opts.freshAfter}
-		}
-		if flags.Changed("wake-on") {
-			e.WakeOn = wakeOn // nil on the none|off clear form
-		}
-	}
-
-	slug, dir, err := cronMutTarget(cmd)
+	slug, err := cronSlug(cmd)
 	if err != nil {
 		return err
 	}
-
-	// The pre-load supplies CLI-specific schedule and wake hints. The edit
-	// transaction validates the actual merged entry under the flock.
-	if stored, ok := cronEditStoredEntry(dir, slug, id); ok {
-		merged := stored
-		apply(&merged)
-		if stored.IsPlanSubscription() && merged.Schedule.At == 0 && !scheduleSet && !merged.IsPlanSubscription() {
-			return usageError(fmt.Errorf("a plan-done subscription needs its wake; pass a replacement schedule or use xk cron rm %s", id))
-		}
-		if err := cronOnceWakeOnUsage(merged.Schedule, merged.WakeOn != nil); err != nil {
-			return err
-		}
-	}
-
-	entry, found, err := cron.Edit(dir, slug, id, cronNowFn(), apply)
+	client, err := resolveGridClient(cmd)
 	if err != nil {
-		// Client-fixable validation errors are usage errors. Contention,
-		// storage failures, and other operational errors keep exit 1.
-		var validationErr *cron.EntryValidationError
-		if !errors.As(err, &validationErr) {
-			return err
-		}
-		if errors.Is(err, cron.ErrRespawnWithoutPolicy) {
-			return usageError(fmt.Errorf("--respawn only applies with --if-absent respawn"))
-		}
-		var freshErr cron.FreshIntentError
-		if storedHasFreshAfter && errors.As(err, &freshErr) {
-			return usageError(fmt.Errorf("%w — use --fresh-after 0 to clear it", err))
-		}
-		return usageError(err)
+		return wrapGridClientErr(newSink(cmd), false, err)
 	}
-	if !found {
-		return fmt.Errorf("no entry %s", id)
+	ctx := cmdContext(cmd)
+
+	storedHasFreshAfter := false
+	if listed, lerr := client.CronList(ctx, slug); lerr == nil {
+		for _, item := range listed.Entries {
+			if item.ID != id {
+				continue
+			}
+			stored := cronWireToEntry(item)
+			storedHasFreshAfter = stored.FreshAfter.Duration != 0
+			merged := stored
+			if scheduleSet {
+				merged.Schedule = schedule
+			}
+			if flags.Changed("wake-on") {
+				merged.WakeOn = wakeOn
+			}
+			if stored.IsPlanSubscription() && merged.Schedule.At == 0 && !scheduleSet && !merged.IsPlanSubscription() {
+				return usageError(fmt.Errorf("a plan-done subscription needs its wake; pass a replacement schedule or use xk cron rm %s", id))
+			}
+			if err := cronOnceWakeOnUsage(merged.Schedule, merged.WakeOn != nil); err != nil {
+				return err
+			}
+			break
+		}
 	}
+
+	patch := map[string]any{"id": id}
+	if scheduleSet {
+		patch["schedule"] = gridclient.CronScheduleWire{
+			Kind:     schedule.Kind,
+			Interval: cronDurStr(schedule.Interval),
+			Min:      cronDurStr(schedule.Min),
+			Max:      cronDurStr(schedule.Max),
+			Expr:     schedule.Expr,
+			CatchUp:  schedule.CatchUp,
+			At:       schedule.At,
+		}
+	}
+	if flags.Changed("name") {
+		patch["name"] = opts.name
+	}
+	if flags.Changed("deliver") {
+		patch["deliver"] = opts.deliver
+	}
+	if flags.Changed("if-absent") {
+		patch["ifAbsent"] = opts.ifAbsent
+	}
+	if flags.Changed("respawn") {
+		r := opts.respawn
+		if r == nil {
+			r = []string{}
+		}
+		patch["respawn"] = r
+	}
+	if flags.Changed("fresh-after") {
+		if opts.freshAfter <= 0 {
+			patch["freshAfter"] = ""
+		} else {
+			patch["freshAfter"] = opts.freshAfter.String()
+		}
+	}
+	if flags.Changed("wake-on") {
+		if wakeOn == nil {
+			patch["wakeOn"] = nil
+		} else {
+			patch["wakeOn"] = &gridclient.CronWakeOnWire{
+				Event:    wakeOn.Event,
+				Scope:    wakeOn.Scope,
+				Group:    wakeOn.Group,
+				Debounce: cronDurStr(wakeOn.Debounce),
+			}
+		}
+	}
+
+	updated, err := client.CronEdit(ctx, slug, patch)
+	if err != nil {
+		var ce *gridclient.ClientError
+		if errors.As(err, &ce) {
+			if ce.Kind == gridclient.ErrKindNotFound {
+				return fmt.Errorf("no entry %s", id)
+			}
+			if ce.Kind == gridclient.ErrKindConflict && strings.Contains(ce.Message, "cron entries busy") {
+				return cron.ErrEntriesBusy
+			}
+			if ce.Kind == gridclient.ErrKindValidation {
+				if strings.Contains(ce.Message, cron.ErrRespawnWithoutPolicy.Error()) {
+					return usageError(fmt.Errorf("--respawn only applies with --if-absent respawn"))
+				}
+				if storedHasFreshAfter && strings.Contains(ce.Message, "fresh_after") {
+					return usageError(fmt.Errorf("%s — use --fresh-after 0 to clear it", ce.Message))
+				}
+			}
+		}
+		return wrapGridClientErr(newSink(cmd), false, err)
+	}
+	entry := cronWireToEntry(updated)
 	newSink(cmd).Dataf("edited %s %s [%s -> %s]\n", entry.ID, entry.Name,
 		cronScheduleSummary(entry), cronEntryTargetSummary(entry, slug))
 	return nil
-}
-
-// cronEditStoredEntry reads the stored entry for the merged-view usage
-// pre-checks. The tolerant load doubles as the not-found signal: ok=false
-// means "let cron.Edit decide" (unknown id, absent file, corrupt file).
-func cronEditStoredEntry(dir, slug, id string) (cron.Entry, bool) {
-	path, err := cron.EntriesPath(dir, slug)
-	if err != nil {
-		return cron.Entry{}, false
-	}
-	entries, _ := cron.LoadEntries(path)
-	for _, e := range entries {
-		if e.ID == id {
-			return e, true
-		}
-	}
-	return cron.Entry{}, false
 }

@@ -1,0 +1,27 @@
+# 1. With no server running, CLI plan/operator/cron writes fail closed (no silent disk/Linear fallback) while offline agent sidecars still succeed.
+GRID_PORT=1 GRID_HOST=127.0.0.1 grid cron add --server demo --every 1h --role operator "check status" --json 2>&1 || true
+GRID_PORT=1 GRID_HOST=127.0.0.1 grid operator autopilot status --json 2>&1 || true
+printf 'offline handoff context\n' | grid context save --name sole-writer-offline --json
+
+# 2. Seed a legacy cron operator-loop entry and run sole-writer preflight via grid doctor.
+mkdir -p "$XDG_STATE_HOME/grid/cron"
+printf 'entries:\n  - id: old1\n    run: operator-loop\n    schedule:\n      kind: every\n      interval: 5m\n' > "$XDG_STATE_HOME/grid/cron/default.yaml"
+grid doctor --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["result"]["checks"]; print(json.dumps([c for c in d if c["name"]=="sole-writer preflight"], indent=2))' || true
+rm -f "$XDG_STATE_HOME/grid/cron/default.yaml"
+
+# 3. Start headless gridd, verify /api/health soleWriter + Schema v2, and verify a duplicate grid serve on a second port fails fast with server.lock owner details.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GRID_SERVER_ALLOWLIST="$E2E_TMUX_FAMILY" gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"
+for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null && break; sleep 0.1; done
+curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" | python3 -c 'import json,sys; h=json.load(sys.stdin); print(json.dumps({"serverMode": h.get("serverMode"), "capabilities": h.get("capabilities"), "store": h.get("store")}, indent=2))' || true
+GRID_PORT="$((DEMO_LINEAR_PORT + 1))" GRID_HOST=127.0.0.1 GRID_SERVER_ALLOWLIST="$E2E_TMUX_FAMILY" grid serve 2>&1 || true
+
+# 4. Route cron, operator autopilot, and doctor preflight through the sole-writer server.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid cron add --server demo --every 15m --role operator "heartbeat" --json
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid cron list --server demo --json
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid cron rm "$(GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid cron list --server demo --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"][0]["id"])')" --server demo --json
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid operator autopilot status --json
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid doctor --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["result"]["checks"]; print(json.dumps([c for c in d if c["name"]=="sole-writer preflight"], indent=2))' || true
+
+# 5. Clean shutdown of gridd.
+kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true
+wait "$(cat "$HOME/gridd.pid")" 2>/dev/null || true

@@ -647,6 +647,7 @@ func TestHealthEndpointNegotiationPayload(t *testing.T) {
 				ServerMode   string             `json:"serverMode"`
 				API          HealthAPIVersion   `json:"api"`
 				Host         HealthHostIdentity `json:"host"`
+				Store        HealthStoreInfo    `json:"store"`
 				Capabilities HealthCapabilities `json:"capabilities"`
 			}
 			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
@@ -661,9 +662,13 @@ func TestHealthEndpointNegotiationPayload(t *testing.T) {
 			if body.Host.ID != wantHostID || body.Host.Hostname != "test-host" || body.Host.OS != runtime.GOOS || body.Host.Arch != runtime.GOARCH || body.Host.InstanceName != "box-01" {
 				t.Errorf("host = %+v (want id=%q)", body.Host, wantHostID)
 			}
+			if body.Store.SchemaVersion != gridstore.SchemaVersionCurrent || !body.Store.SoleWriter {
+				t.Errorf("store = %+v, want schemaVersion=%d soleWriter=true", body.Store, gridstore.SchemaVersionCurrent)
+			}
 			if body.Capabilities.Headless != tc.wantHeadless ||
 				body.Capabilities.UI != tc.wantUI ||
 				!body.Capabilities.GridStore ||
+				!body.Capabilities.SoleWriter ||
 				!body.Capabilities.Gmux ||
 				body.Capabilities.Tmux ||
 				body.Capabilities.MCP != tc.withMCP ||

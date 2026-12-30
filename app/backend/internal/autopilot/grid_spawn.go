@@ -67,6 +67,11 @@ func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, 
 				return SpawnResult{}, fmt.Errorf("prepare worktree: %w", err)
 			}
 		}
+		if req.WorktreeCreated != nil {
+			if err := req.WorktreeCreated(worktreePath, branch); err != nil {
+				return SpawnResult{}, fmt.Errorf("record spawning worktree: %w", err)
+			}
+		}
 	} else {
 		for _, b := range []string{req.NewBranch, req.CheckoutBranch} {
 			if b != "" {
@@ -87,6 +92,7 @@ func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, 
 
 	tabRes, err := s.Service.SpawnOperatorTab(ctx, gridstore.OperatorTabSpec{
 		Workspace: s.Workspace,
+		OpID:      req.OpID,
 		Group:     req.Session,
 		Title:     req.WorktreeName,
 		Cwd:       worktreePath,

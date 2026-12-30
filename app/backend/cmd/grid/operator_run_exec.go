@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"grid/internal/autopilot"
 	"grid/internal/operator"
 	"grid/internal/operatorloop"
 	"grid/internal/riff"
@@ -138,11 +137,11 @@ func runOperatorRunExec(cmd *cobra.Command, args []string) error {
 		opts.PaneWindows = func(ctx context.Context) map[string]string { return bestEffortPaneWindows(ctx, server) }
 	}
 	if !triageOnly && server != operator.HostScope {
-		env, setupErr := autopilotEnvFn(cmd, operator.ByRun, false)
+		client, setupErr := resolveGridClient(cmd)
 		opts.SetupError = setupErr
 		if setupErr == nil {
 			opts.Pass = func(ctx context.Context) (*operatorloop.PassRecord, error) {
-				step, stepErr := autopilot.Step(ctx, env)
+				step, stepErr := client.AutopilotStep(ctx, server, false)
 				pass := &operatorloop.PassRecord{Escalations: []string{}}
 				if step != nil {
 					pass.Busy = step.Busy

@@ -146,10 +146,6 @@ func (id localHostIdentity) ownerHostName() string {
 	return strings.ToLower(strings.TrimSpace(id.displayName))
 }
 
-func (id localHostIdentity) matchesOwnerHost(owner string) bool {
-	return hosts.MatchesOwnerHost(owner, id.selfNames, id.canonicalURL, id.selfOrigins)
-}
-
 func shortHostLabel(host string) string {
 	return hosts.ShortHostLabel(host)
 }

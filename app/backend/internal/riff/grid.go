@@ -3,6 +3,8 @@ package riff
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -23,6 +25,7 @@ import (
 type GridOptions struct {
 	Store              *gridstore.Store
 	Mux                *gridstore.MuxManager
+	OpID               string // optional idempotency op_<ULID> persisted in state.db idempotency table
 	Workspace          string // ws_id or slug (empty -> first non-protected host workspace)
 	Group              string // --session/--group -> Tab.Tags + Tab.OriginGroup
 	RepoRoot           string
@@ -84,10 +87,11 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 
 	store := opts.Store
 	if store == nil {
-		var err error
-		store, err = gridstore.OpenDefaultStore()
-		if err != nil {
-			return GridResult{}, err
+		return GridResult{}, ValidationErr("xk riff: Store is required")
+	}
+	if opts.OpID != "" {
+		if err := gridstore.ValidateOpID(opts.OpID); err != nil {
+			return GridResult{}, ValidationErr("xk riff: %s", err.Error())
 		}
 	}
 	muxMgr := opts.Mux
@@ -109,6 +113,20 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 	wsID, err := store.ResolveWorkspaceID(wsTarget)
 	if err != nil {
 		return GridResult{}, fmt.Errorf("xk riff: resolve workspace %q: %w", wsTarget, err)
+	}
+	opSpec := gridstore.OpSpec{
+		OpID: opts.OpID,
+	}
+	if opSpec.OpID != "" {
+		opSpec.Digest = gridSpawnOpDigest(wsID, opts)
+		if prevBytes, found, cerr := store.CheckOpReplay(wsID, opSpec); cerr != nil {
+			return GridResult{}, cerr
+		} else if found {
+			var replayed GridResult
+			if uerr := json.Unmarshal(prevBytes, &replayed); uerr == nil && replayed.TabID != "" {
+				return replayed, nil
+			}
+		}
 	}
 	wsDoc, err := store.ReadWorkspace(wsID)
 	if err != nil {
@@ -315,29 +333,12 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		Layout:         rootLayout,
 	}
 
-	_, _, _, err = store.MutateWorkspace(wsID, wsDoc.Rev, gridstore.OpSpec{}, func(d *gridstore.WorkspaceDoc) ([]byte, error) {
-		for _, r := range resources {
-			d.Resources[r.ID] = r
-		}
-		for _, s := range surfaces {
-			d.Surfaces[s.ID] = s
-		}
-		d.Tabs[tab.ID] = tab
-		d.TabOrder = append(d.TabOrder, tab.ID)
-		return nil, nil
-	})
-	if err != nil {
-		cleanupTerminals()
-		return GridResult{}, err
-	}
-
 	firstSfcID := ""
 	if len(sfcIDs) > 0 {
 		firstSfcID = sfcIDs[0]
 	}
 	resURL := formatGridResultURL(opts.Origin, wsDoc.Slug, tabID, firstSfcID)
-
-	return GridResult{
+	gridRes := GridResult{
 		WorkspaceID:   wsDoc.ID,
 		WorkspaceSlug: wsDoc.Slug,
 		MuxID:         wsDoc.MuxID,
@@ -347,7 +348,51 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		Branch:        branch,
 		SurfaceIDs:    sfcIDs,
 		TerminalIDs:   termIDs,
-	}, nil
+	}
+	resBytes, err := json.Marshal(gridRes)
+	if err != nil {
+		cleanupTerminals()
+		return GridResult{}, err
+	}
+
+	_, outBytes, replay, err := store.MutateWorkspace(wsID, wsDoc.Rev, opSpec, func(d *gridstore.WorkspaceDoc) ([]byte, error) {
+		for _, r := range resources {
+			d.Resources[r.ID] = r
+		}
+		for _, s := range surfaces {
+			d.Surfaces[s.ID] = s
+		}
+		d.Tabs[tab.ID] = tab
+		d.TabOrder = append(d.TabOrder, tab.ID)
+		return resBytes, nil
+	})
+	if err != nil {
+		cleanupTerminals()
+		return GridResult{}, err
+	}
+	if replay {
+		cleanupTerminals()
+		var replayed GridResult
+		if uerr := json.Unmarshal(outBytes, &replayed); uerr == nil && replayed.TabID != "" {
+			return replayed, nil
+		}
+	}
+
+	return gridRes, nil
+}
+
+func gridSpawnOpDigest(wsID string, opts GridOptions) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s|%s|%s|%s|%s|%s|%s",
+		wsID,
+		strings.TrimSpace(opts.PlanIssue),
+		strings.TrimSpace(opts.WorktreeName),
+		strings.TrimSpace(opts.RepoRoot),
+		strings.TrimSpace(opts.Group),
+		strings.TrimSpace(opts.Where),
+		strings.TrimSpace(opts.Owner),
+	)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func formatGridResultURL(origin, workspaceSlug, tabID, firstSfcID string) string {

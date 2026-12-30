@@ -21,6 +21,7 @@ import (
 	"github.com/go-chi/cors"
 
 	"grid/internal/announce"
+	"grid/internal/autopilot"
 	"grid/internal/config"
 	"grid/internal/cron"
 	"grid/internal/daemon"
@@ -212,7 +213,9 @@ type Server struct {
 	// cronRunsDirFn resolves a server's operator-loop runs directory so GET
 	// /api/cron can join a delivery's run id to its record (run log and
 	// transcript paths). Nil (the test router) joins nothing.
-	cronRunsDirFn func(ctx context.Context, server string) (string, error)
+	cronRunsDirFn          func(ctx context.Context, server string) (string, error)
+	cronSessionRespawnerFn func(context.Context, cron.Fire) cron.Outcome
+	cronTickRunFn          func(context.Context, cron.Deps) (cron.TickResult, error)
 
 	// plans holds the /api/plans dependencies (see api/plans.go).
 	plans planDeps
@@ -247,6 +250,7 @@ type Server struct {
 	// /api/operator/notes and workspace GC on server kill. Nil falls back to
 	// operator.HostStatePath; tests point it at a temp file.
 	operatorStatePathFn func(ctx context.Context, server string) (string, error)
+	autopilotEnvFn      func(ctx context.Context, workspace string, dryRun bool) (autopilot.Env, error)
 
 	// The gui*Fn group is the injectable seam layer behind GET /api/gui/{id},
 	// POST /api/gui/{id}/restart, POST /api/gui/{id}/launch,
@@ -357,6 +361,11 @@ type tailnetController interface {
 	Retry(ctx context.Context) (tailnet.Status, error)
 	CanDial() bool
 	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+// SetNowFn overrides the server clock (for tests).
+func (s *Server) SetNowFn(fn func() time.Time) {
+	s.nowFn = fn
 }
 
 // now returns the server clock, defaulting to time.Now when unseeded (the test
@@ -1042,8 +1051,27 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/cron/mute", s.handleCronMute)
 	r.Post("/api/cron/pin", s.handleCronPin)
 	r.Post("/api/cron/edit", s.handleCronEdit)
+	r.Post("/api/cron/tick", s.handleCronTick)
 	r.Get("/api/operator/notes", s.handleOperatorNotes)
 	r.Post("/api/operator/notes", s.handleOperatorNoteAdd)
+	r.Get("/api/operator/autopilot/status", s.handleAutopilotStatus)
+	r.Post("/api/operator/autopilot/queue", s.handleAutopilotQueue)
+	r.Post("/api/operator/autopilot/step", s.handleAutopilotStep)
+	r.Post("/api/operator/autopilot/stop", s.handleAutopilotStop)
+	r.Post("/api/operator/autopilot/rm", s.handleAutopilotRemove)
+	r.Post("/api/operator/autopilot/resume", s.handleAutopilotResume)
+	r.Post("/api/operator/autopilot/pause", s.handleAutopilotPause)
+	r.Get("/api/operator/track", s.handleOperatorTrackGet)
+	r.Post("/api/operator/track/add", s.handleOperatorTrackAdd)
+	r.Post("/api/operator/track/update", s.handleOperatorTrackUpdate)
+	r.Post("/api/operator/track/observe", s.handleOperatorTrackObserve)
+	r.Post("/api/operator/track/rm", s.handleOperatorTrackRm)
+	r.Post("/api/operator/track/note", s.handleOperatorTrackNote)
+	r.Post("/api/operator/track/pause", s.handleOperatorTrackPause)
+	r.Post("/api/operator/track/resume", s.handleOperatorTrackResume)
+	r.Post("/api/operator/check", s.handleOperatorCheck)
+	r.Post("/api/operator/brief", s.handleOperatorBrief)
+	r.Post("/api/operator/adopt", s.handleOperatorAdopt)
 	// Activity rows (loop lines joined with check and run records) and a run's
 	// brief / log contents — read-only. See api/operator_activity.go.
 	r.Get("/api/operator/activity", s.handleOperatorActivity)
@@ -1070,15 +1098,27 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/sessions/{session}/upload", s.handleUpload)
 	r.Post("/api/preview-scope", s.handlePreviewScope)
 	r.Get("/api/plans", s.handlePlanList)
+	r.Get("/api/plans/issues/{key}", s.handlePlanIssueShow)
+	r.Post("/api/plans/unbind", s.handlePlanUnbind)
+	r.Post("/api/plans/tick", s.handlePlanTick)
 	r.Get("/api/plans/{id}", s.handlePlanGet)
 	r.Get("/api/plans/{id}/artifacts/*", s.handlePlanArtifact)
 	r.Post("/api/plans/{id}/bind", s.handlePlanBind)
+	r.Post("/api/plans/{id}/tick", s.handlePlanTick)
 	r.Post("/api/plans/{id}/refresh", s.handlePlanRefresh)
 	r.Post("/api/plans/{id}/policy", s.handlePlanPolicy)
+	r.Post("/api/plans/{id}/propose", s.handlePlanPropose)
+	r.Post("/api/plans/{id}/map", s.handlePlanMapUpdate)
+	r.Post("/api/plans/{id}/issues/create", s.handlePlanIssueCreate)
 	r.Post("/api/plans/{id}/issues/{key}/answer", s.handlePlanAnswer)
 	r.Post("/api/plans/{id}/issues/{key}/reject", s.handlePlanReject)
 	r.Post("/api/plans/{id}/issues/{key}/state", s.handlePlanState)
 	r.Post("/api/plans/{id}/issues/{key}/chart", s.handlePlanChart)
+	r.Post("/api/plans/{id}/issues/{key}/retry", s.handlePlanRetry)
+	r.Post("/api/plans/{id}/issues/{key}/result", s.handlePlanResult)
+	r.Post("/api/plans/{id}/issues/{key}/comment", s.handlePlanIssueComment)
+	r.Post("/api/plans/{id}/issues/{key}/block", s.handlePlanIssueBlock)
+	r.Post("/api/plans/{id}/issues/{key}/unblock", s.handlePlanIssueUnblock)
 
 	// Linear multi-account authentication & OAuth 2.0 PKCE (uniform GET/POST,
 	// write-only secrets). See api/linear_auth.go.

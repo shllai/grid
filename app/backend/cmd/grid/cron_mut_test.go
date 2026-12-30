@@ -281,7 +281,31 @@ func TestCronRmMuteJSONReceipts(t *testing.T) {
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("rm unknown id: err = %v, want exit 1", err)
 	}
-	if doc := parseFailureEnvelope(t, centralFailureEnvelope(t, stdout, err)); doc.Code != "operational" || doc.Message != "no entry zz99" {
+	if doc := parseFailureEnvelope(t, stdout); doc.Code != "operational" || doc.Message != "no entry zz99" {
 		t.Errorf("failure envelope = %+v, want %s: %s", doc, "operational", "no entry zz99")
+	}
+
+	// Unknown id under mute --json and mute --for --json also emit operational envelopes.
+	for _, muteArgs := range [][]string{
+		{"mute", "zz99", "--json"},
+		{"mute", "zz99", "--for", "30m", "--json"},
+	} {
+		stdout, _, err = runCronCmd(t, muteArgs...)
+		if err == nil || exitCode(err) != 1 {
+			t.Fatalf("%v: err = %v, want exit 1", muteArgs, err)
+		}
+		if doc := parseFailureEnvelope(t, stdout); doc.Code != "operational" || doc.Message != "no entry zz99" {
+			t.Errorf("%v failure envelope = %+v, want operational: no entry zz99", muteArgs, doc)
+		}
+	}
+
+	// Unreachable server under --json emits the JSON operational envelope on stdout.
+	setGridOriginEnv(t, "http://127.0.0.1:1")
+	stdout, _, err = runCronCmd(t, "rm", "zz99", "--json")
+	if err == nil || exitCode(err) != 1 {
+		t.Fatalf("unreachable rm --json: err = %v, want exit 1", err)
+	}
+	if doc := parseFailureEnvelope(t, stdout); doc.Code != "operational" || !strings.Contains(doc.Message, "127.0.0.1:1") || doc.Hint == "" {
+		t.Errorf("unreachable rm --json envelope = %+v", doc)
 	}
 }

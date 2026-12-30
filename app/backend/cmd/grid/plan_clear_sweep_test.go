@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,7 +13,11 @@ import (
 func runSweep(t *testing.T, input string) string {
 	t.Helper()
 	var out bytes.Buffer
-	s := newSweep(clearSlug, "work-ws", strings.NewReader(input), newSinkWriters(&out, &out))
+	client, err := resolveGridClient(nil)
+	if err != nil {
+		t.Fatalf("resolveGridClient: %v", err)
+	}
+	s := newSweep(client, clearSlug, "work-ws", strings.NewReader(input), newSinkWriters(&out, &out))
 	if err := s.run(context.Background()); err != nil {
 		t.Fatalf("%v (%s)", err, out.String())
 	}
@@ -65,12 +70,17 @@ func TestPlanClearDropsWhatWasClearedElsewhere(t *testing.T) {
 	// new one appears.
 	input := &stepReader{steps: []func() string{func() string {
 		fake.mu.Lock()
-		defer fake.mu.Unlock()
 		fake.find("SHL-106").state = "Done"
 		addGate(fake, "SHL-109")
+		fake.mu.Unlock()
+		activePlanRig.srv.PlanChanged(clearSlug)
 		return "s\n"
 	}, func() string { return "s\n" }}}
-	s := newSweep(clearSlug, "work-ws", input, newSinkWriters(&out, &out))
+	client, err := resolveGridClient(nil)
+	if err != nil {
+		t.Fatalf("resolveGridClient: %v", err)
+	}
+	s := newSweep(client, clearSlug, "work-ws", input, newSinkWriters(&out, &out))
 	if err := s.run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +131,25 @@ func TestPlanClearRejectsGateWithReason(t *testing.T) {
 
 func TestPlanClearEndOfInputAndUnofferedChoices(t *testing.T) {
 	fake, _ := clearRig(t)
+	useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/plans/" + clearSlug:
+			// Delegate GET plan to the real test server if needed, or return minimal clear_queue.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"clear_queue": []map[string]any{
+					{
+						"key": "SHL-105", "type": "decision", "title": "Title SHL-105", "unlock_count": 1,
+						"actions": []string{"answer", "chart"},
+						"options": []map[string]any{{"label": "Ship both", "recommended": true}},
+					},
+				},
+			})
+		default:
+			http.Error(w, "chart failed", http.StatusServiceUnavailable)
+		}
+	})
 	out := runSweep(t, "r\n7\n\nc\n")
-	wantAll(t, out, "needs a running Grid daemon", "nothing cleared")
+	wantAll(t, out, "✗", "nothing cleared")
 	if strings.Count(out, "[s] skip") != 5 || len(fake.writes) != 0 {
 		t.Fatalf("writes = %v out:\n%s", fake.writes, out)
 	}
@@ -150,13 +177,15 @@ func TestPlanClearRetriesAStuckAgent(t *testing.T) {
 func TestPlanClearChartsInATab(t *testing.T) {
 	fake, _ := clearRig(t)
 	var charted []string
+	// Intercept chart on mock daemon while forwarding GET plan to activePlanRig.
+	origHandler := activePlanRig.apiTS.Config.Handler
 	useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-		charted = append(charted, r.URL.Path)
-		if !strings.HasSuffix(r.URL.Path, "/chart") {
-			http.NotFound(w, r)
+		if strings.HasSuffix(r.URL.Path, "/chart") {
+			charted = append(charted, r.URL.Path)
+			_, _ = w.Write([]byte(`{"server":"work-ws","session":"hexokit","window_id":"@7","created":true}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"server":"work-ws","session":"hexokit","window_id":"@7","created":true}`))
+		origHandler.ServeHTTP(w, r)
 	})
 	out := runSweep(t, "c\ns\n")
 	wantAll(t, out, "✓ SHL-105 in a tab: ", "/work-ws/7", "1 charted (SHL-105)", "1 skipped (SHL-106)")

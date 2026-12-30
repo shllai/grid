@@ -1,15 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -42,9 +36,6 @@ const (
 	// operatorRequestQueuedNote is the one-line stderr chatter emitted beside a
 	// 202 receipt — the lane's busy posture explained (queued, drains on idle).
 	operatorRequestQueuedNote = "operator is busy; the request is queued and drains when it is idle"
-	// operatorRequestDaemonHint is the machine-neutral next step an unreachable
-	// daemon carries under --json (spec § Envelope's optional hint).
-	operatorRequestDaemonHint = "start it with xk daemon start"
 )
 
 // operatorRequestTimeout bounds the POST. The daemon's delivery budget is
@@ -205,10 +196,13 @@ func runOperatorRequest(cmd *cobra.Command, args []string, opts operatorRequestO
 	return postOperatorRequest(cmd, sink, *tmpl, window, opts.text, opts.session, server, opts.asJSON)
 }
 
-// postOperatorRequest performs the one bounded POST and maps the daemon's
-// answer onto the receipt / error classes (spec § Envelope: ok mirrors the
-// exit code — 202 is a success, ok:true, queued:true).
+// postOperatorRequest performs the bounded POST via gridclient and maps the
+// response onto the receipt / error classes.
 func postOperatorRequest(cmd *cobra.Command, sink outputSink, tmpl api.OperatorTemplateInfo, window, text, session, server string, asJSON bool) error {
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return wrapGridClientErr(sink, asJSON, err)
+	}
 	parent := cmd.Context()
 	if parent == nil {
 		parent = context.Background()
@@ -216,93 +210,30 @@ func postOperatorRequest(cmd *cobra.Command, sink outputSink, tmpl api.OperatorT
 	ctx, cancel := context.WithTimeout(parent, operatorRequestTimeout)
 	defer cancel()
 
-	origin := resolveOrigin(ctx)
-	endpoint := origin + "/api/operator-request"
+	wTarget := ""
 	if !tmpl.ServerScoped {
-		endpoint = origin + "/api/windows/" + url.PathEscape(window) + "/operator-request"
+		wTarget = window
 	}
-	reqURL := endpoint + "?" + url.Values{"server": {server}}.Encode()
-
-	body := map[string]string{"template": tmpl.ID}
-	if text != "" {
-		body["text"] = text
-	}
-	if session != "" {
-		body["session"] = session
-	}
-	payload, err := json.Marshal(body)
+	res, err := client.OperatorRequest(ctx, wTarget, server, tmpl.ID, text, session)
 	if err != nil {
-		return err
+		return wrapGridClientErr(sink, asJSON, err)
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(payload))
-	if err != nil {
-		return err
+	queued, _ := res["queued"].(bool)
+	receipt := operatorRequestReceipt{Template: tmpl.ID, Queued: queued}
+	if !tmpl.ServerScoped {
+		receipt.Window = window
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(api.HeaderAPIVersion, strconv.Itoa(api.APIVersionCurrent))
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		envErr := envelopeError{
-			Code:    envelopeCodeOperational,
-			Message: fmt.Sprintf("Grid daemon unreachable at %s: %v", origin, err),
-			Hint:    operatorRequestDaemonHint,
-		}
-		if asJSON {
-			sink.JSONError(envErr)
-		}
-		return errors.New(envErr.Message)
+	if asJSON {
+		sink.JSONResult(receipt)
+	} else if queued {
+		sink.Dataf("queued %s\n", tmpl.ID)
+	} else {
+		sink.Dataf("delivered %s\n", tmpl.ID)
 	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusAccepted:
-		queued := resp.StatusCode == http.StatusAccepted
-		receipt := operatorRequestReceipt{Template: tmpl.ID, Queued: queued}
-		if !tmpl.ServerScoped {
-			receipt.Window = window
-		}
-		if asJSON {
-			sink.JSONResult(receipt)
-		} else if queued {
-			sink.Dataf("queued %s\n", tmpl.ID)
-		} else {
-			sink.Dataf("delivered %s\n", tmpl.ID)
-		}
-		if queued {
-			sink.Notef("%s\n", operatorRequestQueuedNote)
-		}
-		return nil
-	case http.StatusBadRequest:
-		msg, _ := operatorRequestErrorBody(data, resp.Status)
-		if asJSON {
-			sink.JSONError(envelopeError{Code: envelopeCodeUsage, Message: msg})
-		}
-		return usageError(errors.New(msg))
-	default:
-		msg, code := operatorRequestErrorBody(data, resp.Status)
-		if asJSON {
-			sink.JSONError(envelopeError{Code: envelopeCodeOperational, Message: msg, Reason: code})
-		}
-		return errors.New(msg)
+	if queued {
+		sink.Notef("%s\n", operatorRequestQueuedNote)
 	}
-}
-
-// operatorRequestErrorBody extracts the daemon's {"error":…, "code":…} body —
-// the optional code (today only staged_send_failure) rides through as the
-// envelope's reason verbatim. A non-JSON body (or one lacking error) falls back
-// to a message naming the status.
-func operatorRequestErrorBody(data []byte, status string) (message, code string) {
-	var body struct {
-		Error string `json:"error"`
-		Code  string `json:"code"`
-	}
-	if err := json.Unmarshal(data, &body); err == nil && body.Error != "" {
-		return body.Error, body.Code
-	}
-	return fmt.Sprintf("Grid daemon answered %s", status), ""
+	return nil
 }
 
 // printOperatorTemplateList renders --list: one line per template, sorted by id

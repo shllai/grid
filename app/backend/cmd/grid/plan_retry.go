@@ -2,10 +2,7 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"strings"
-
-	"grid/internal/linear"
 
 	"github.com/spf13/cobra"
 )
@@ -66,54 +63,21 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, project, h
 		}
 	}
 
-	slug, _, _, err := resolvePlanTarget(ctx, project, flags.server, flags.workspace)
+	client, slug, _, err := resolvePlanTargetWithClient(cmd, project, flags.server, flags.workspace, flags.account, true)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
-	_, ref, client, err := planClientForProject(ctx, flags.account, slug)
-	if err != nil {
-		return planRetryReceipt{}, err
-	}
-	g, err := client.GetProjectGraph(ctx, ref.SlugID)
-	if err != nil {
-		return planRetryReceipt{}, err
-	}
-	iss, found := findGraphIssue(g, key)
-	if !found {
-		return planRetryReceipt{}, fmt.Errorf("issue %s is not in this plan", key)
-	}
-	if linear.ActorForKind(iss.Kind) != linear.ActorAI {
-		return planRetryReceipt{}, usageError(fmt.Errorf("%s is %q (not an AI-owned issue); only build, research, or prototype issues can be retried", key, iss.Kind))
-	}
-	switch iss.CanonicalState {
-	case linear.StateDone, linear.StateCanceled, linear.StateDuplicate:
-		return planRetryReceipt{}, fmt.Errorf("%s is %s (terminal); cannot retry a closed issue", key, iss.CanonicalState)
-	}
-
-	var hintCommentID string
-	if hintSet {
-		cm, err := client.CreateComment(ctx, iss.ID, "Retry hint: "+hintText)
-		if err != nil {
-			return planRetryReceipt{}, fmt.Errorf("post retry hint: %w", err)
-		}
-		hintCommentID = cm.ID
-	}
-
-	receipt, err := movePlanIssueStateWithAccount(ctx, flags.account, g.Project.SlugID, key, linear.StateReady)
+	resp, err := client.RetryPlanIssue(ctx, slug, key, hintText, flags.account)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
 	return planRetryReceipt{
-		planReceipt:   receipt,
-		HintCommentID: hintCommentID,
+		planReceipt: planReceipt{
+			Issue:      resp.Issue,
+			State:      resp.State,
+			Woke:       toPlanWokes(resp.Woke),
+			Unreadable: resp.Unreadable,
+		},
+		HintCommentID: resp.HintCommentID,
 	}, nil
-}
-
-func findGraphIssue(g *linear.PlanGraph, key string) (linear.Issue, bool) {
-	for _, iss := range g.Issues {
-		if strings.EqualFold(iss.Identifier, key) {
-			return iss, true
-		}
-	}
-	return linear.Issue{}, false
 }

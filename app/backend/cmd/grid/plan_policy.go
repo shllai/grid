@@ -1,9 +1,7 @@
 package main
 
 import (
-	"context"
 	"errors"
-	"net/url"
 	"strings"
 
 	"grid/internal/linear"
@@ -17,7 +15,6 @@ type planPolicyCLIReceipt struct {
 	Policy      linear.ProjectPolicy `json:"policy"`
 	Woke        []planWoke           `json:"woke,omitempty"`
 	Unreadable  []string             `json:"unreadable,omitempty"`
-	Direct      bool                 `json:"direct,omitempty"`
 }
 
 func newPlanPolicyCmd() *cobra.Command {
@@ -66,10 +63,20 @@ func newPlanPolicyCmd() *cobra.Command {
 				mutating = true
 			}
 
+			client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, flags.server, flags.workspace, flags.account, true)
+			if err != nil {
+				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+
 			if !mutating {
-				rec, err := readPlanPolicyWithAccount(cmd.Context(), argRef, flags.server, flags.workspace, flags.account)
+				detail, err := client.GetPlan(cmd.Context(), slug, flags.account)
 				if err != nil {
 					return finishPlanResult(sink, flags.asJSON, nil, err)
+				}
+				rec := planPolicyCLIReceipt{
+					ProjectSlug: detail.Project.SlugID,
+					ProjectName: detail.Project.Name,
+					Policy:      detail.Project.Policy,
 				}
 				if flags.asJSON {
 					return sink.Envelope(rec, nil)
@@ -81,9 +88,15 @@ func newPlanPolicyCmd() *cobra.Command {
 			if err := patch.Validate(); err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
 			}
-			rec, err := writePlanPolicyWithAccount(cmd.Context(), argRef, flags.server, flags.workspace, flags.account, patch)
+			resp, err := client.UpdatePlanPolicy(cmd.Context(), slug, patch, flags.account)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+			rec := planPolicyCLIReceipt{
+				ProjectSlug: resp.ProjectSlug,
+				Policy:      resp.Policy,
+				Woke:        toPlanWokes(resp.Woke),
+				Unreadable:  resp.Unreadable,
 			}
 			if flags.asJSON {
 				return sink.Envelope(rec, nil)
@@ -100,74 +113,6 @@ func newPlanPolicyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ownerHost, "owner-host", "", "Set owner_host for single-owner tick fencing (empty string clears it)")
 	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Set base_branch target for build worktrees and PRs (empty string clears it)")
 	return cmd
-}
-
-func readPlanPolicyWithAccount(ctx context.Context, argRef, serverFlag, workspaceFlag, accountFlag string) (planPolicyCLIReceipt, error) {
-	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
-	if err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
-	if err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	proj, err := client.GetProject(ctx, ref.SlugID)
-	if err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	return planPolicyCLIReceipt{
-		ProjectSlug: proj.SlugID,
-		ProjectName: proj.Name,
-		Policy:      proj.Policy,
-	}, nil
-}
-
-func writePlanPolicy(ctx context.Context, argRef, serverFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
-	return writePlanPolicyWithAccount(ctx, argRef, serverFlag, "", "", patch)
-}
-
-func writePlanPolicyWithAccount(ctx context.Context, argRef, serverFlag, workspaceFlag, accountFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
-	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
-	if err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	var rec planPolicyCLIReceipt
-	err = postPlanDaemon(ctx, planDaemonPath("/api/plans/"+url.PathEscape(slug)+"/policy", accountFlag), patch, &rec)
-	if !errors.Is(err, errNoPlanDaemon) {
-		return rec, err
-	}
-	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
-	if err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	proj, err := client.GetProject(ctx, ref.SlugID)
-	if err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	updated := linear.UpdateProjectPolicy(proj.Content, patch)
-	if err := client.UpdateProjectContent(ctx, proj.ID, updated); err != nil {
-		return planPolicyCLIReceipt{}, err
-	}
-	rec = planPolicyCLIReceipt{
-		ProjectSlug: proj.SlugID,
-		ProjectName: proj.Name,
-		Policy:      linear.ParseProjectPolicy(updated),
-		Woke:        []planWoke{},
-		Direct:      true,
-	}
-	bindings := collectWorkspaceBindings(ctx)
-	refs := []string{proj.SlugID}
-	if proj.ID != proj.SlugID {
-		refs = append(refs, proj.ID)
-	}
-	reason := "plan-policy:" + proj.SlugID
-	for _, ref := range refs {
-		for _, ws := range bindings[ref] {
-			wakeWorkspacePlanLoop(ws, reason)
-			rec.Woke = append(rec.Woke, planWoke{Workspace: ws})
-		}
-	}
-	return rec, nil
 }
 
 func renderPlanPolicyRead(sink outputSink, rec planPolicyCLIReceipt) {
@@ -208,16 +153,10 @@ func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
 	if rec.Policy.BaseBranch != "" {
 		sink.Dataf(" · base_branch=%s", rec.Policy.BaseBranch)
 	}
-	sink.Dataf(") · %d %s woken\n", len(rec.Woke), noun)
-	for _, w := range rec.Woke {
-		if w.Loop != nil && !*w.Loop {
-			sink.Notef("%s has no running loop: later waves will not start by themselves\n", w.Workspace)
-		}
-	}
+	sink.Dataf("; woke %d %s)\n", len(rec.Woke), noun)
 	if len(rec.Unreadable) > 0 {
-		sink.Notef("not woken, their binding is unreadable: %s\n", strings.Join(rec.Unreadable, ", "))
-	}
-	if rec.Direct {
-		sink.Notef("written to Linear without the daemon; `xk serve` runs what this releases\n")
+		sink.Notef("unreadable workspaces: %s\n", strings.Join(rec.Unreadable, ", "))
 	}
 }
+
+var _ = errors.New

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -52,6 +53,31 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// Notify broadcasts a notification over SSE and sends a Web Push in-process.
+func (s *Server) Notify(ctx context.Context, title, body, rawURL string) {
+	if strings.TrimSpace(body) == "" {
+		return
+	}
+	canonicalOrigin := s.CanonicalOrigin()
+	relPath := ""
+	if rawURL != "" {
+		if validated, err := validateNotifyURL(rawURL, canonicalOrigin, s.selfOrigins()); err == nil {
+			relPath = validated
+		} else if strings.HasPrefix(rawURL, "/") && !strings.HasPrefix(rawURL, "//") {
+			relPath = rawURL
+		}
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "HexoKit"
+	}
+	s.initSSEHub()
+	s.sseHub.broadcastNotify(title, body, relPath)
+	pushURL := canonicalizePushURL(canonicalOrigin, relPath)
+	if _, err := pushNotifyFn(ctx, title, body, pushURL); err != nil {
+		s.logger.Warn("notify completed with error", "error", err)
+	}
 }
 
 // handleNotify sends a Web Push to all stored subscriptions and prunes dead

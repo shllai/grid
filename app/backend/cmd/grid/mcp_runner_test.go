@@ -8,14 +8,17 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"grid/api"
 	"grid/internal/gigfacts"
 	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/gridstore"
 	"grid/internal/hosts"
 	"grid/internal/inject"
 	"grid/internal/mcp"
@@ -65,9 +68,17 @@ func TestMCPConcurrentInProcess(t *testing.T) {
 	t.Cleanup(func() { gigFactsLoadFn = origGigLoad })
 
 	cronRoot := t.TempDir()
-	origCronDir := cronDirFn
-	cronDirFn = func() (string, error) { return cronRoot, nil }
-	t.Cleanup(func() { cronDirFn = origCronDir })
+	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
+	apiSrv.InitGridService(gridstore.NewStore(t.TempDir()), nil)
+	apiSrv.SetCronDirFn(func() (string, error) { return cronRoot, nil })
+	apiHTTP := httptest.NewServer(apiRouter)
+	t.Cleanup(apiHTTP.Close)
+	apiURL, err := url.Parse(apiHTTP.URL)
+	if err != nil {
+		t.Fatalf("parse api server URL: %v", err)
+	}
+	t.Setenv("GRID_HOST", apiURL.Hostname())
+	t.Setenv("GRID_PORT", apiURL.Port())
 
 	origSessionsFacts, origSessionsAlive := muxSessionsFactsFn, muxSessionsAliveFn
 	origCapturePane, origCaptureFacts := muxCapturePaneFn, muxCaptureFactsFn

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"grid/internal/gridclient"
 	"grid/internal/linear"
 
 	"github.com/spf13/cobra"
@@ -33,7 +34,7 @@ so a human or Plan Machine promotes them intentionally.`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			res, err := runPlanProposeWithAccount(cmd, args, title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag, blocksRaw, blockedByRaw)
+			res, err := runPlanProposeWithClient(cmd, args, title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag, blocksRaw, blockedByRaw)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -58,7 +59,7 @@ so a human or Plan Machine promotes them intentionally.`,
 	return cmd
 }
 
-func runPlanProposeWithAccount(
+func runPlanProposeWithClient(
 	cmd *cobra.Command,
 	args []string,
 	title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag string,
@@ -102,114 +103,28 @@ func runPlanProposeWithAccount(
 	if len(args) == 1 {
 		argRef = args[0]
 	}
-	ctx := cmd.Context()
-	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
+	client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, serverFlag, workspaceFlag, accountFlag, true)
 	if err != nil {
 		return planProposeResult{}, err
 	}
-	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
+	resp, err := client.ProposePlanIssue(cmd.Context(), slug, gridclient.PlanProposeRequest{
+		Title:     strings.TrimSpace(title),
+		Kind:      normKind,
+		Repo:      strings.TrimSpace(repo),
+		Parent:    normParent,
+		Desc:      descText,
+		Blocks:    blocks,
+		BlockedBy: blockedBy,
+	}, accountFlag)
 	if err != nil {
 		return planProposeResult{}, err
 	}
-	proj, err := client.GetProject(ctx, ref.SlugID)
-	if err != nil {
-		return planProposeResult{}, err
-	}
-	if len(proj.Teams) == 0 {
-		return planProposeResult{}, fmt.Errorf("project %s has no associated team", proj.SlugID)
-	}
-	teamID := proj.Teams[0].ID
-	schema, err := client.GetTeamSchema(ctx, teamID)
-	if err != nil {
-		return planProposeResult{}, err
-	}
-
-	// Strictly Backlog — never allow self-authorization into Ready.
-	backlogID, ok := schema.FindStateID(linear.StateBacklog)
-	if !ok {
-		return planProposeResult{}, fmt.Errorf("workflow state %q not found on team %s", linear.StateBacklog, schema.TeamKey)
-	}
-	in := linear.CreateIssueInput{
-		TeamID:      teamID,
-		ProjectID:   proj.ID,
-		Title:       strings.TrimSpace(title),
-		Description: descText,
-		StateID:     backlogID,
-	}
-	if normKind != "" {
-		if lID, ok := schema.FindGroupedLabelID("kind", normKind); ok {
-			in.LabelIDs = append(in.LabelIDs, lID)
-		} else {
-			return planProposeResult{}, fmt.Errorf("label kind:%s not found on team %s (run `grid plan init`)", normKind, schema.TeamKey)
-		}
-	}
-	if strings.TrimSpace(repo) != "" {
-		if lID, ok := schema.FindGroupedLabelID("repo", strings.TrimSpace(repo)); ok {
-			in.LabelIDs = append(in.LabelIDs, lID)
-		} else {
-			return planProposeResult{}, fmt.Errorf("label repo:%s not found on team %s", strings.TrimSpace(repo), schema.TeamKey)
-		}
-	}
-
-	// Pre-resolve parent and all edge targets before creating the issue so an
-	// invalid key never leaves an orphan issue behind.
-	resolved := map[string]linear.Issue{}
-	resolveIssue := func(key, role string) (linear.Issue, error) {
-		if iss, cached := resolved[key]; cached {
-			return iss, nil
-		}
-		iss, err := client.GetIssue(ctx, key)
-		if err != nil {
-			return linear.Issue{}, fmt.Errorf("resolve %s %s: %w", role, key, err)
-		}
-		resolved[key] = iss
-		return iss, nil
-	}
-	if normParent != "" {
-		parent, err := resolveIssue(normParent, "parent")
-		if err != nil {
-			return planProposeResult{}, err
-		}
-		in.ParentID = parent.ID
-	}
-	for _, k := range blocks {
-		if _, err := resolveIssue(k, "--blocks"); err != nil {
-			return planProposeResult{}, err
-		}
-	}
-	for _, k := range blockedBy {
-		if _, err := resolveIssue(k, "--blocked-by"); err != nil {
-			return planProposeResult{}, err
-		}
-	}
-
-	created, err := client.CreateIssue(ctx, in)
-	if err != nil {
-		return planProposeResult{}, err
-	}
-
-	relationIDs := []string{}
-	for _, k := range blocks {
-		relID, err := client.CreateBlockRelation(ctx, created.ID, resolved[k].ID)
-		if err != nil {
-			return planProposeResult{}, fmt.Errorf("wire %s blocks %s: %w", created.Identifier, k, err)
-		}
-		relationIDs = append(relationIDs, relID)
-	}
-	for _, k := range blockedBy {
-		relID, err := client.CreateBlockRelation(ctx, resolved[k].ID, created.ID)
-		if err != nil {
-			return planProposeResult{}, fmt.Errorf("wire %s blocks %s: %w", k, created.Identifier, err)
-		}
-		relationIDs = append(relationIDs, relID)
-	}
-
 	return planProposeResult{
-		Issue:       created,
-		Parent:      normParent,
-		Blocks:      blocks,
-		BlockedBy:   blockedBy,
-		RelationIDs: relationIDs,
+		Issue:       resp.Issue,
+		Parent:      resp.Parent,
+		Blocks:      resp.Blocks,
+		BlockedBy:   resp.BlockedBy,
+		RelationIDs: resp.RelationIDs,
 	}, nil
 }
 

@@ -1,0 +1,409 @@
+package gridclient
+
+import (
+	"context"
+	"net/url"
+	"time"
+
+	"grid/internal/linear"
+	"grid/internal/planmachine"
+)
+
+// PlanWake reports one workspace wake after a Plan write.
+type PlanWake struct {
+	Workspace string `json:"workspace"`
+	Loop      bool   `json:"loop"`
+}
+
+// PlanRowSummary is the Linear summary embedded on a plan list row.
+type PlanRowSummary struct {
+	Counts           map[string]int `json:"counts"`
+	HITLQuiescent    bool           `json:"hitl_quiescent"`
+	PlanComplete     bool           `json:"plan_complete"`
+	FetchedAt        time.Time      `json:"fetched_at"`
+	Stale            bool           `json:"stale,omitempty"`
+	StaleReason      string         `json:"stale_reason,omitempty"`
+	RateLimitedUntil *time.Time     `json:"rate_limited_until,omitempty"`
+}
+
+// PlanRow is one row from GET /api/plans.
+type PlanRow struct {
+	SlugID     string   `json:"slug_id"`
+	OrgSlug    string   `json:"org_slug,omitempty"`
+	OrgName    string   `json:"org_name,omitempty"`
+	Workspaces []string `json:"workspaces"`
+	Name       string   `json:"name,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	*PlanRowSummary
+	Error string `json:"error,omitempty"`
+}
+
+// PlanListResponse is the GET /api/plans payload.
+type PlanListResponse struct {
+	Configured bool      `json:"configured"`
+	Plans      []PlanRow `json:"plans"`
+}
+
+// PlanProjectView describes a plan project in GET /api/plans/{id}.
+type PlanProjectView struct {
+	SlugID  string               `json:"slug_id"`
+	OrgSlug string               `json:"org_slug,omitempty"`
+	OrgName string               `json:"org_name,omitempty"`
+	Name    string               `json:"name"`
+	URL     string               `json:"url"`
+	Content string               `json:"content"`
+	Policy  linear.ProjectPolicy `json:"policy"`
+}
+
+// PlanTabView describes a bound tab on a plan issue.
+type PlanTabView struct {
+	Server       string `json:"server"`
+	Session      string `json:"session"`
+	WindowID     string `json:"window_id"`
+	Workspace    string `json:"workspace,omitempty"`
+	TabID        string `json:"tab_id,omitempty"`
+	SurfaceID    string `json:"surface_id,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Name         string `json:"name"`
+	AgentState   string `json:"agent_state"`
+	IdleDuration string `json:"idle_duration,omitempty"`
+	PaneTail     string `json:"pane_tail,omitempty"`
+}
+
+// PlanPRView describes an attached PR on a plan issue.
+type PlanPRView struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	State   string `json:"state"`
+	IsDraft bool   `json:"is_draft"`
+	Checks  string `json:"checks"`
+	Review  string `json:"review"`
+}
+
+// PlanIssueView describes one issue on GET /api/plans/{id}.
+type PlanIssueView struct {
+	Identifier       string               `json:"identifier"`
+	Title            string               `json:"title"`
+	URL              string               `json:"url"`
+	Description      string               `json:"description"`
+	Kind             string               `json:"kind"`
+	Actor            string               `json:"actor"`
+	Repo             string               `json:"repo"`
+	Mode             string               `json:"mode,omitempty"`
+	ParentKey        string               `json:"parent_key,omitempty"`
+	HasSubIssues     bool                 `json:"has_sub_issues,omitempty"`
+	CanonicalState   string               `json:"canonical_state"`
+	Bucket           linear.Bucket        `json:"bucket"`
+	UnlockCount      int                  `json:"unlock_count"`
+	Reason           string               `json:"reason"`
+	Explanation      linear.Explanation   `json:"explanation"`
+	Blocks           []string             `json:"blocks"`
+	BlockedBy        []string             `json:"blocked_by"`
+	UnmetBlockers    []string             `json:"unmet_blockers"`
+	CanceledBlockers []string             `json:"canceled_blockers"`
+	Result           *linear.ResultRecord `json:"result"`
+	Tabs             []PlanTabView        `json:"tabs"`
+	PR               *PlanPRView          `json:"pr"`
+}
+
+// PlanDetailResponse is the GET /api/plans/{id} payload.
+type PlanDetailResponse struct {
+	Project          PlanProjectView           `json:"project"`
+	Workspaces       []string                  `json:"workspaces"`
+	Issues           []PlanIssueView           `json:"issues"`
+	HumanQueue       []string                  `json:"human_queue"`
+	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
+	HITLQuiescent    bool                      `json:"hitl_quiescent"`
+	PlanComplete     bool                      `json:"plan_complete"`
+	FetchedAt        time.Time                 `json:"fetched_at"`
+	Stale            bool                      `json:"stale,omitempty"`
+	StaleReason      string                    `json:"stale_reason,omitempty"`
+	RateLimitedUntil *time.Time                `json:"rate_limited_until,omitempty"`
+}
+
+// PlanBindResponse is the POST /api/plans/{id}/bind response.
+type PlanBindResponse struct {
+	Workspace     string `json:"workspace"`
+	SlugID        string `json:"slug_id"`
+	OrgSlug       string `json:"org_slug,omitempty"`
+	Name          string `json:"name"`
+	Previous      string `json:"previous"`
+	OwnerHost     string `json:"owner_host,omitempty"`
+	PreviousOwner string `json:"previous_owner,omitempty"`
+}
+
+// PlanUnbindResponse is the POST /api/plans/unbind response.
+type PlanUnbindResponse struct {
+	Workspace    string `json:"workspace"`
+	Previous     string `json:"previous"`
+	OwnerCleared bool   `json:"owner_cleared"`
+}
+
+// PlanPolicyResponse is the POST /api/plans/{id}/policy response.
+type PlanPolicyResponse struct {
+	ProjectSlug string               `json:"project_slug"`
+	Policy      linear.ProjectPolicy `json:"policy"`
+	Woke        []PlanWake           `json:"woke"`
+	Unreadable  []string             `json:"unreadable"`
+}
+
+// PlanAnswerResponse is the POST /api/plans/{id}/issues/{key}/{answer,reject} response.
+type PlanAnswerResponse struct {
+	Issue      string               `json:"issue"`
+	State      string               `json:"state"`
+	Result     *linear.ResultRecord `json:"result"`
+	Woke       []PlanWake           `json:"woke"`
+	Unreadable []string             `json:"unreadable"`
+}
+
+// PlanStateResponse is the POST /api/plans/{id}/issues/{key}/state response.
+type PlanStateResponse struct {
+	Issue      string     `json:"issue"`
+	State      string     `json:"state"`
+	Woke       []PlanWake `json:"woke"`
+	Unreadable []string   `json:"unreadable"`
+}
+
+// PlanRetryResponse is the POST /api/plans/{id}/issues/{key}/retry response.
+type PlanRetryResponse struct {
+	Issue         string     `json:"issue"`
+	State         string     `json:"state"`
+	HintCommentID string     `json:"hint_comment_id,omitempty"`
+	Woke          []PlanWake `json:"woke"`
+	Unreadable    []string   `json:"unreadable"`
+}
+
+// PlanResultResponse is the POST /api/plans/{id}/issues/{key}/result response.
+type PlanResultResponse struct {
+	Issue      string     `json:"issue"`
+	CommentID  string     `json:"comment_id"`
+	Body       string     `json:"body"`
+	Woke       []PlanWake `json:"woke"`
+	Unreadable []string   `json:"unreadable"`
+}
+
+// PlanChartRequest configures POST /api/plans/{id}/issues/{key}/chart.
+type PlanChartRequest struct {
+	Server    string `json:"server,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Session   string `json:"session,omitempty"`
+}
+
+// PlanChartResponse is the POST /api/plans/{id}/issues/{key}/chart response.
+type PlanChartResponse struct {
+	Server    string `json:"server"`
+	Session   string `json:"session"`
+	WindowID  string `json:"window_id"`
+	Workspace string `json:"workspace,omitempty"`
+	TabID     string `json:"tab_id,omitempty"`
+	SurfaceID string `json:"surface_id,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Created   bool   `json:"created"`
+}
+
+// PlanTickRequest configures POST /api/plans/{id}/tick or POST /api/plans/tick.
+type PlanTickRequest struct {
+	Workspace  string `json:"workspace,omitempty"`
+	DryRun     bool   `json:"dry_run,omitempty"`
+	MaxWorkers int    `json:"max_workers,omitempty"`
+}
+
+// PlanProposeRequest configures POST /api/plans/{id}/propose.
+type PlanProposeRequest struct {
+	Title     string   `json:"title"`
+	Kind      string   `json:"kind,omitempty"`
+	Repo      string   `json:"repo,omitempty"`
+	Parent    string   `json:"parent,omitempty"`
+	Desc      string   `json:"desc,omitempty"`
+	Blocks    []string `json:"blocks,omitempty"`
+	BlockedBy []string `json:"blocked_by,omitempty"`
+}
+
+// PlanProposeResponse is the POST /api/plans/{id}/propose response.
+type PlanProposeResponse struct {
+	Issue       linear.Issue `json:"issue"`
+	Parent      string       `json:"parent,omitempty"`
+	Blocks      []string     `json:"blocks"`
+	BlockedBy   []string     `json:"blocked_by"`
+	RelationIDs []string     `json:"relation_ids"`
+}
+
+// PlanIssueCreateRequest configures POST /api/plans/{id}/issues/create.
+type PlanIssueCreateRequest struct {
+	Title  string `json:"title"`
+	Kind   string `json:"kind,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+	State  string `json:"state,omitempty"`
+	Parent string `json:"parent,omitempty"`
+	Desc   string `json:"desc,omitempty"`
+}
+
+func planQuerySuffix(account string, extra ...string) string {
+	q := url.Values{}
+	if account != "" {
+		q.Set("account", account)
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		if extra[i+1] != "" {
+			q.Set(extra[i], extra[i+1])
+		}
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + q.Encode()
+}
+
+// ListPlans calls GET /api/plans.
+func (c *Client) ListPlans(ctx context.Context, includeUnbound bool, account string) (PlanListResponse, error) {
+	inc := ""
+	if includeUnbound {
+		inc = "1"
+	}
+	var out PlanListResponse
+	err := c.doGet(ctx, "/api/plans"+planQuerySuffix(account, "include_unbound", inc), DeadlinePlanRead, &out)
+	return out, err
+}
+
+// GetPlan calls GET /api/plans/{id}.
+func (c *Client) GetPlan(ctx context.Context, id, account string) (PlanDetailResponse, error) {
+	var out PlanDetailResponse
+	err := c.doGet(ctx, "/api/plans/"+url.PathEscape(id)+planQuerySuffix(account), DeadlinePlanRead, &out)
+	return out, err
+}
+
+// GetPlanIssue calls GET /api/plans/issues/{key}.
+func (c *Client) GetPlanIssue(ctx context.Context, key, account string) (linear.Issue, error) {
+	var out linear.Issue
+	err := c.doGet(ctx, "/api/plans/issues/"+url.PathEscape(key)+planQuerySuffix(account), DeadlinePlanRead, &out)
+	return out, err
+}
+
+// BindPlan calls POST /api/plans/{id}/bind.
+func (c *Client) BindPlan(ctx context.Context, id, workspace string, takeover bool, account string) (PlanBindResponse, error) {
+	var out PlanBindResponse
+	body := map[string]any{"server": workspace, "takeover": takeover}
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/bind"+planQuerySuffix(account), DeadlinePlanWrite, body, &out)
+	return out, err
+}
+
+// UnbindPlan calls POST /api/plans/unbind.
+func (c *Client) UnbindPlan(ctx context.Context, workspace, account string) (PlanUnbindResponse, error) {
+	var out PlanUnbindResponse
+	err := c.doPost(ctx, "/api/plans/unbind"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"workspace": workspace}, &out)
+	return out, err
+}
+
+// UpdatePlanPolicy calls POST /api/plans/{id}/policy.
+func (c *Client) UpdatePlanPolicy(ctx context.Context, id string, patch linear.PolicyPatch, account string) (PlanPolicyResponse, error) {
+	var out PlanPolicyResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/policy"+planQuerySuffix(account), DeadlinePlanWrite, patch, &out)
+	return out, err
+}
+
+// AnswerPlanIssue calls POST /api/plans/{id}/issues/{key}/answer.
+func (c *Client) AnswerPlanIssue(ctx context.Context, id, key, result, gist, account string) (PlanAnswerResponse, error) {
+	var out PlanAnswerResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/answer"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"result": result, "gist": gist}, &out)
+	return out, err
+}
+
+// RejectPlanIssue calls POST /api/plans/{id}/issues/{key}/reject.
+func (c *Client) RejectPlanIssue(ctx context.Context, id, key, reason, account string) (PlanAnswerResponse, error) {
+	var out PlanAnswerResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/reject"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"reason": reason}, &out)
+	return out, err
+}
+
+// SetPlanIssueState calls POST /api/plans/{id}/issues/{key}/state.
+func (c *Client) SetPlanIssueState(ctx context.Context, id, key, state, account string) (PlanStateResponse, error) {
+	var out PlanStateResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/state"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"state": state}, &out)
+	return out, err
+}
+
+// ChartPlanIssue calls POST /api/plans/{id}/issues/{key}/chart.
+func (c *Client) ChartPlanIssue(ctx context.Context, id, key string, req PlanChartRequest, account string) (PlanChartResponse, error) {
+	var out PlanChartResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/chart"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// TickPlan calls POST /api/plans/{id}/tick (or POST /api/plans/tick when id is empty).
+func (c *Client) TickPlan(ctx context.Context, id string, req PlanTickRequest, account string) (planmachine.TickResult, error) {
+	path := "/api/plans/tick"
+	if id != "" {
+		path = "/api/plans/" + url.PathEscape(id) + "/tick"
+	}
+	var out planmachine.TickResult
+	err := c.doPost(ctx, path+planQuerySuffix(account), DeadlinePlanTick, req, &out)
+	return out, err
+}
+
+// RetryPlanIssue calls POST /api/plans/{id}/issues/{key}/retry.
+func (c *Client) RetryPlanIssue(ctx context.Context, id, key, hint, account string) (PlanRetryResponse, error) {
+	var out PlanRetryResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/retry"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"hint": hint}, &out)
+	return out, err
+}
+
+// PostPlanIssueResult calls POST /api/plans/{id}/issues/{key}/result.
+func (c *Client) PostPlanIssueResult(ctx context.Context, id, key, result, account string) (PlanResultResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanResultResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/result"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"result": result}, &out)
+	return out, err
+}
+
+// ProposePlanIssue calls POST /api/plans/{id}/propose.
+func (c *Client) ProposePlanIssue(ctx context.Context, id string, req PlanProposeRequest, account string) (PlanProposeResponse, error) {
+	var out PlanProposeResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/propose"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// CreatePlanIssue calls POST /api/plans/{id}/issues/create.
+func (c *Client) CreatePlanIssue(ctx context.Context, id string, req PlanIssueCreateRequest, account string) (linear.Issue, error) {
+	var out linear.Issue
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/create"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// CommentPlanIssue calls POST /api/plans/{id}/issues/{key}/comment.
+func (c *Client) CommentPlanIssue(ctx context.Context, id, key, text, account string) (map[string]any, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out map[string]any
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/comment"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"text": text}, &out)
+	return out, err
+}
+
+// BlockPlanIssue calls POST /api/plans/{id}/issues/{key}/block.
+func (c *Client) BlockPlanIssue(ctx context.Context, id, key, target, account string) (map[string]any, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out map[string]any
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/block"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"target": target}, &out)
+	return out, err
+}
+
+// UnblockPlanIssue calls POST /api/plans/{id}/issues/{key}/unblock.
+func (c *Client) UnblockPlanIssue(ctx context.Context, id, key, target, account string) (map[string]any, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out map[string]any
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/unblock"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"target": target}, &out)
+	return out, err
+}
+
+// UpdatePlanMap calls POST /api/plans/{id}/map.
+func (c *Client) UpdatePlanMap(ctx context.Context, id, decisionKey, gist, account string) (map[string]any, error) {
+	var out map[string]any
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/map"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"decision": decisionKey, "gist": gist}, &out)
+	return out, err
+}
