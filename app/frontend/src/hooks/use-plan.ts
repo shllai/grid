@@ -8,6 +8,7 @@ import {
   type PlanRow,
 } from "@/api/client";
 import { usePlansGen } from "@/contexts/session-context";
+import { subscribeLinearAuthChanged } from "@/hooks/use-linear-auth";
 
 export const NO_LINEAR_KEY_REASON = "No Linear API key is configured";
 
@@ -59,8 +60,11 @@ export function usePlanList(
   opts?: { includeUnbound?: boolean },
 ): PlanListState {
   const gen = usePlansGen();
+  const [authGen, setAuthGen] = useState(0);
   const includeUnbound = Boolean(opts?.includeUnbound);
   const [loaded, setLoaded] = useState<Loaded>({ list: null, loading: false, error: null });
+
+  useEffect(() => subscribeLinearAuthChanged(() => setAuthGen((g) => g + 1)), []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -76,7 +80,7 @@ export function usePlanList(
     return () => {
       current = false;
     };
-  }, [enabled, includeUnbound, gen]);
+  }, [enabled, includeUnbound, gen, authGen]);
 
   return {
     list: loaded.list,

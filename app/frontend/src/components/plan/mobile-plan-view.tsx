@@ -53,6 +53,9 @@ export function MobilePlanView({
   operatorFocusSignal = 0,
   pendingOperatorDraft = null,
   onClearPendingOperatorDraft,
+  showOrgBadge = false,
+  orgSlug,
+  orgName,
 }: {
   detail: PlanDetail;
   visibleIssues: readonly PlanIssue[];
@@ -75,6 +78,9 @@ export function MobilePlanView({
   operatorFocusSignal?: number;
   pendingOperatorDraft?: string | null;
   onClearPendingOperatorDraft?: () => void;
+  showOrgBadge?: boolean;
+  orgSlug?: string;
+  orgName?: string;
 }) {
   const [internalTab, setInternalTab] = useState<"frontier" | "graph" | "operator">("frontier");
   const activeTab = tab ?? internalTab;
@@ -214,6 +220,20 @@ export function MobilePlanView({
             Needs You ({needsYouCount})
           </button>
         </div>
+
+        {showOrgBadge && (orgSlug || detail.project.org_slug) && (
+          <span
+            data-testid="mobile-plan-org-badge"
+            title={
+              (orgName || detail.project.org_name)
+                ? `Linear workspace: ${orgName || detail.project.org_name} (${orgSlug || detail.project.org_slug})`
+                : `Linear workspace: ${orgSlug || detail.project.org_slug}`
+            }
+            className="inline-flex items-center rounded border border-border bg-bg-inset px-2 py-0.5 font-mono text-[10.5px] font-semibold text-text-secondary"
+          >
+            {orgSlug || detail.project.org_slug}
+          </span>
+        )}
 
         {baseBranch && (
           <span
