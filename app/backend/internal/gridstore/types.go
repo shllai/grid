@@ -355,3 +355,91 @@ func ParseClosedKind(s string) (ClosedKind, error) {
 		return "", fmt.Errorf("%w: unknown closed kind %q", ErrInvalidEnum, s)
 	}
 }
+
+// MuxSpawnModeEnv overrides MuxManager's default spawn mode when set.
+const MuxSpawnModeEnv = "GRID_MUX_SPAWN_MODE"
+
+// MuxSpawnMode selects how MuxManager launches per-workspace gmuxd engines.
+type MuxSpawnMode string
+
+const (
+	MuxSpawnAuto    MuxSpawnMode = "auto"
+	MuxSpawnSystemd MuxSpawnMode = "systemd"
+	MuxSpawnLaunchd MuxSpawnMode = "launchd"
+	MuxSpawnDirect  MuxSpawnMode = "direct"
+)
+
+// String returns the canonical wire string.
+func (m MuxSpawnMode) String() string {
+	//exhaustive:enforce
+	switch m {
+	case MuxSpawnAuto:
+		return "auto"
+	case MuxSpawnSystemd:
+		return "systemd"
+	case MuxSpawnLaunchd:
+		return "launchd"
+	case MuxSpawnDirect:
+		return "direct"
+	}
+	return string(m)
+}
+
+// ParseMuxSpawnMode parses a canonical MuxSpawnMode string.
+func ParseMuxSpawnMode(s string) (MuxSpawnMode, error) {
+	switch s {
+	case string(MuxSpawnAuto):
+		return MuxSpawnAuto, nil
+	case string(MuxSpawnSystemd):
+		return MuxSpawnSystemd, nil
+	case string(MuxSpawnLaunchd):
+		return MuxSpawnLaunchd, nil
+	case string(MuxSpawnDirect):
+		return MuxSpawnDirect, nil
+	default:
+		return "", fmt.Errorf("%w: unknown mux spawn mode %q", ErrInvalidEnum, s)
+	}
+}
+
+// DaemonEngineStatus classifies a per-workspace gmuxd engine's health during
+// read-only reconciliation and offline diagnostics.
+type DaemonEngineStatus string
+
+const (
+	EngineRunning     DaemonEngineStatus = "running"
+	EngineNotStarted  DaemonEngineStatus = "not_started"
+	EngineLost        DaemonEngineStatus = "engine_lost"
+	EngineUnreachable DaemonEngineStatus = "unreachable"
+)
+
+// String returns the canonical wire string.
+func (s DaemonEngineStatus) String() string {
+	//exhaustive:enforce
+	switch s {
+	case EngineRunning:
+		return "running"
+	case EngineNotStarted:
+		return "not_started"
+	case EngineLost:
+		return "engine_lost"
+	case EngineUnreachable:
+		return "unreachable"
+	}
+	return string(s)
+}
+
+// ParseDaemonEngineStatus parses a canonical DaemonEngineStatus string.
+func ParseDaemonEngineStatus(s string) (DaemonEngineStatus, error) {
+	switch s {
+	case string(EngineRunning):
+		return EngineRunning, nil
+	case string(EngineNotStarted):
+		return EngineNotStarted, nil
+	case string(EngineLost):
+		return EngineLost, nil
+	case string(EngineUnreachable):
+		return EngineUnreachable, nil
+	default:
+		return "", fmt.Errorf("%w: unknown daemon engine status %q", ErrInvalidEnum, s)
+	}
+}

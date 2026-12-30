@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"grid/internal/apphome"
@@ -25,6 +27,7 @@ import (
 	"grid/internal/fabconfig"
 	"grid/internal/gigfacts"
 	"grid/internal/gmux"
+	"grid/internal/gridstore"
 	"grid/internal/gui"
 	"grid/internal/hop"
 	"grid/internal/linear"
@@ -119,12 +122,61 @@ func gmuxdCheck() doctorCheck {
 	}
 
 	running := 0
+	lost := 0
 	if muxDir, dirErr := gmuxdMuxDirFn(); dirErr == nil {
 		running = gmux.CountActiveSockets(muxDir)
+		lost = countLostMuxEngines(muxDir)
 	}
 	storeNote := probeGridStoreNote()
+	if lost > 0 {
+		check.Warn = true
+		check.Note = fmt.Sprintf("%s (primary; %d active workspace daemon(s); %d engine_lost; %s — run `grid daemon supervise diagnose`)", ver, running, lost, storeNote)
+		return check
+	}
 	check.Note = fmt.Sprintf("%s (primary; %d active workspace daemon(s); %s)", ver, running, storeNote)
 	return check
+}
+
+func countLostMuxEngines(muxDir string) int {
+	if muxDir == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(muxDir)
+	if err != nil {
+		return 0
+	}
+	lost := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(muxDir, entry.Name())
+		pid, perr := gridstore.ReadMuxPID(dir)
+		if perr != nil {
+			if meta, merr := gridstore.ReadMuxMeta(dir); merr == nil && meta.PID > 0 {
+				pid = meta.PID
+				perr = nil
+			}
+		}
+		if perr == nil && pid > 0 {
+			if kerr := syscall.Kill(pid, 0); kerr != nil && !errors.Is(kerr, syscall.EPERM) {
+				lost++
+			}
+			continue
+		}
+		sockPath := filepath.Join(dir, "gmux.sock")
+		if info, serr := os.Stat(sockPath); serr == nil && info.Mode()&os.ModeSocket != 0 {
+			conn, derr := net.DialTimeout("unix", sockPath, 200*time.Millisecond)
+			if derr != nil {
+				if errors.Is(derr, syscall.ECONNREFUSED) {
+					lost++
+				}
+			} else {
+				_ = conn.Close()
+			}
+		}
+	}
+	return lost
 }
 
 // doctorCheck is one dependency check in the --json report. `ok` is the pass
@@ -310,6 +362,10 @@ func runDoctorChecks() doctorReport {
 	// default and login-only is a state, never a dependency failure, so the
 	// row can never flip the verdict.
 	report.Checks = append(report.Checks, autostartCheck(autostartStatusFn))
+
+	// Opt-in gridd supervision — advisory row (off by default, OK: true;
+	// warns on stale registration, lingering off, crash restarts, or divergence).
+	report.Checks = append(report.Checks, superviseCheck(superviseStatusFn, gmuxdMuxDirFn))
 
 	// Locale — whether this process and the grid-daemon server's global env pass
 	// tmux's client UTF-8 rule, always OK-shaped: the process side is already
@@ -608,6 +664,62 @@ func autostartCheck(status func(context.Context) (autostart.Status, error)) doct
 		frags = append(frags, "enable with 'xk daemon autostart on'")
 	case summary == autostart.SummaryLoginNotBoot:
 		frags = append(frags, "details: 'xk daemon autostart status'")
+	}
+	check.Note = strings.Join(frags, "; ")
+	return check
+}
+
+var superviseStatusFn = func(ctx context.Context) (autostart.SuperviseStatus, error) {
+	b, err := superviseBackendFn()
+	if err != nil {
+		return autostart.SuperviseStatus{}, err
+	}
+	return b.Status(ctx)
+}
+
+func superviseCheck(status func(context.Context) (autostart.SuperviseStatus, error), muxDirFn func() (string, error)) doctorCheck {
+	check := doctorCheck{Name: "gridd supervision", OK: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := status(ctx)
+	if err != nil {
+		check.Note = fmt.Sprintf("unavailable — %v", err)
+		return check
+	}
+	if !s.Registered {
+		check.Note = "off (opt-in — enable with 'grid daemon supervise on')"
+		return check
+	}
+	frags := []string{s.Summary()}
+	if s.Stale {
+		check.Warn = true
+		frags = append(frags, "registration stale — re-run 'grid daemon supervise on'")
+	}
+	if s.Platform == "linux" && (s.Linger == nil || !*s.Linger) {
+		check.Warn = true
+		frags = append(frags, "lingering off — re-run 'grid daemon supervise on'")
+	}
+	if s.RestartCount > 0 {
+		check.Warn = true
+		frags = append(frags, fmt.Sprintf("%d restart(s) recorded", s.RestartCount))
+	}
+	if s.Active == autostart.SuperviseActiveFailed || (s.LastExitCode != nil && *s.LastExitCode != 0) {
+		check.Warn = true
+		if s.LastExitCode != nil && *s.LastExitCode != 0 {
+			frag := fmt.Sprintf("last exit %d", *s.LastExitCode)
+			if s.LastResult != "" {
+				frag += " (" + s.LastResult + ")"
+			}
+			frags = append(frags, frag)
+		}
+	}
+	if s.Enabled && s.Active != autostart.SuperviseActiveRunning && muxDirFn != nil {
+		if muxDir, derr := muxDirFn(); derr == nil {
+			if active := gmux.CountActiveSockets(muxDir); active > 0 {
+				check.Warn = true
+				frags = append(frags, fmt.Sprintf("server down while %d gmuxd engine(s) live — run 'grid daemon supervise start'", active))
+			}
+		}
 	}
 	check.Note = strings.Join(frags, "; ")
 	return check

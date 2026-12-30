@@ -426,7 +426,11 @@ func systemdParseProperties(out []byte) map[string]string {
 
 // linger returns nil when logind cannot answer (no session, no logind).
 func (s *systemd) linger(ctx context.Context, username string) *bool {
-	out, err := s.run(ctx, systemdLookupTimeout, "loginctl", "show-user", username, "-p", "Linger", "--value")
+	return systemdReadLinger(ctx, s.run, username)
+}
+
+func systemdReadLinger(ctx context.Context, run systemdRunFunc, username string) *bool {
+	out, err := run(ctx, systemdLookupTimeout, "loginctl", "show-user", username, "-p", "Linger", "--value")
 	if err != nil {
 		return nil
 	}
@@ -460,8 +464,23 @@ func (s *systemd) probeTmux(ctx context.Context, username, shell string) error {
 	return nil
 }
 
-func (s *systemd) ensureLingering(ctx context.Context, username, unitPath string, nonInteractive bool) (*bool, bool, error) {
-	linger := s.linger(ctx, username)
+type systemdLingerConfig struct {
+	run            systemdRunFunc
+	runTTY         systemdRunFunc
+	hasTTY         func() bool
+	username       string
+	unitName       string
+	unitPath       string
+	marker         string
+	foreignErr     func(string) error
+	nonInteractive bool
+	errPrefix      string
+	retryCmd       string
+	whyFailed      string
+}
+
+func systemdEnsureLingering(ctx context.Context, cfg systemdLingerConfig) (*bool, bool, error) {
+	linger := systemdReadLinger(ctx, cfg.run, cfg.username)
 	if linger != nil && *linger {
 		return linger, false, nil
 	}
@@ -472,22 +491,22 @@ func (s *systemd) ensureLingering(ctx context.Context, username, unitPath string
 		timeout time.Duration
 		tty     bool
 	}
-	attempts := []attempt{{name: "loginctl", args: []string{"enable-linger", username}, timeout: systemdLookupTimeout}}
-	if !nonInteractive && s.hasTTY() {
-		attempts = append(attempts, attempt{name: "sudo", args: []string{"loginctl", "enable-linger", username}, timeout: systemdSudoTimeout, tty: true})
+	attempts := []attempt{{name: "loginctl", args: []string{"enable-linger", cfg.username}, timeout: systemdLookupTimeout}}
+	if !cfg.nonInteractive && cfg.hasTTY() {
+		attempts = append(attempts, attempt{name: "sudo", args: []string{"loginctl", "enable-linger", cfg.username}, timeout: systemdSudoTimeout, tty: true})
 	} else {
-		attempts = append(attempts, attempt{name: "sudo", args: []string{"-n", "loginctl", "enable-linger", username}, timeout: systemdLookupTimeout})
+		attempts = append(attempts, attempt{name: "sudo", args: []string{"-n", "loginctl", "enable-linger", cfg.username}, timeout: systemdLookupTimeout})
 	}
 
 	var lastErr error
 	for _, attempt := range attempts {
 		var err error
 		if attempt.tty {
-			_, err = s.runTTY(ctx, attempt.timeout, attempt.name, attempt.args...)
+			_, err = cfg.runTTY(ctx, attempt.timeout, attempt.name, attempt.args...)
 		} else {
-			_, err = s.run(ctx, attempt.timeout, attempt.name, attempt.args...)
+			_, err = cfg.run(ctx, attempt.timeout, attempt.name, attempt.args...)
 		}
-		linger = s.linger(ctx, username)
+		linger = systemdReadLinger(ctx, cfg.run, cfg.username)
 		if linger != nil && *linger {
 			return linger, true, nil
 		}
@@ -498,31 +517,49 @@ func (s *systemd) ensureLingering(ctx context.Context, username, unitPath string
 		}
 	}
 
-	rollbackErr := s.rollbackUnit(ctx, unitPath)
-	err := fmt.Errorf("daemon autostart: could not enable lingering for %s, so the daemon would not start at boot; nothing was installed.\nLast error: %v\nRun this, then re-run 'grid daemon autostart on':\n  sudo loginctl enable-linger %s", username, lastErr, username)
+	rollbackErr := systemdRollbackManagedUnit(ctx, cfg.run, cfg.unitName, cfg.unitPath, cfg.marker, cfg.foreignErr)
+	err := fmt.Errorf("%s: could not enable lingering for %s, so %s; nothing was installed.\nLast error: %v\nRun this, then re-run '%s':\n  sudo loginctl enable-linger %s",
+		cfg.errPrefix, cfg.username, cfg.whyFailed, lastErr, cfg.retryCmd, cfg.username)
 	if rollbackErr != nil {
 		err = fmt.Errorf("%w\nRollback also failed: %v", err, rollbackErr)
 	}
 	return linger, false, err
 }
 
-func (s *systemd) rollbackUnit(ctx context.Context, path string) error {
+func (s *systemd) ensureLingering(ctx context.Context, username, unitPath string, nonInteractive bool) (*bool, bool, error) {
+	return systemdEnsureLingering(ctx, systemdLingerConfig{
+		run:            s.run,
+		runTTY:         s.runTTY,
+		hasTTY:         s.hasTTY,
+		username:       username,
+		unitName:       activeSystemdUnitName(),
+		unitPath:       unitPath,
+		marker:         ManagedMarker,
+		foreignErr:     systemdForeignError,
+		nonInteractive: nonInteractive,
+		errPrefix:      "daemon autostart",
+		retryCmd:       "grid daemon autostart on",
+		whyFailed:      "the daemon would not start at boot",
+	})
+}
+
+func systemdRollbackManagedUnit(ctx context.Context, run systemdRunFunc, unitName, path, marker string, foreignErr func(string) error) error {
 	var errs []error
-	if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", activeSystemdUnitName()); err != nil {
+	if _, err := run(ctx, systemdCtlTimeout, "systemctl", "--user", "disable", unitName); err != nil {
 		errs = append(errs, err)
 	}
 	data, err := os.ReadFile(path)
 	switch {
-	case err == nil && systemdIsManaged(data):
+	case err == nil && bytes.Contains(data, []byte(marker)):
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("removing %s: %w", path, err))
 		}
 	case err == nil:
-		errs = append(errs, systemdForeignError(path))
+		errs = append(errs, foreignErr(path))
 	case !errors.Is(err, fs.ErrNotExist):
 		errs = append(errs, fmt.Errorf("reading %s during rollback: %w", path, err))
 	}
-	if _, err := s.systemctl(ctx, systemdCtlTimeout, "daemon-reload"); err != nil {
+	if _, err := run(ctx, systemdCtlTimeout, "systemctl", "--user", "daemon-reload"); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -563,12 +600,22 @@ func systemdProfileHint(shell string) string {
 // covers NSS/LDAP accounts), not from $SHELL, which reflects whatever shell
 // ran rk; $SHELL is only the fallback when passwd cannot answer.
 func (s *systemd) loginShell(ctx context.Context, username string) (string, error) {
+	return systemdResolveLoginShell(ctx, s.run, s.getenv, s.executable, username)
+}
+
+func systemdResolveLoginShell(
+	ctx context.Context,
+	run systemdRunFunc,
+	getenv func(string) string,
+	executable func(string) bool,
+	username string,
+) (string, error) {
 	shell, found := "", false
-	if out, err := s.run(ctx, systemdLookupTimeout, "getent", "passwd", username); err == nil {
+	if out, err := run(ctx, systemdLookupTimeout, "getent", "passwd", username); err == nil {
 		shell, found = loginshell.ParsePasswd(out)
 	}
 	if !found {
-		shell = s.getenv("SHELL")
+		shell = getenv("SHELL")
 	}
 	if shell == "" {
 		// passwd(5): an empty shell field means /bin/sh.
@@ -577,7 +624,7 @@ func (s *systemd) loginShell(ctx context.Context, username string) (string, erro
 	if err := systemdCheckShell(shell); err != nil {
 		return "", err
 	}
-	if !s.executable(shell) {
+	if !executable(shell) {
 		return "", fmt.Errorf("login shell %s is not an executable file", shell)
 	}
 	return shell, nil
@@ -653,10 +700,14 @@ func systemdForeignError(path string) error {
 // bytes, and reports whether it wrote. It refuses to overwrite a file it did
 // not generate.
 func systemdWriteUnit(path, unit string) (bool, error) {
+	return systemdWriteManagedUnit(path, unit, ManagedMarker, systemdForeignError)
+}
+
+func systemdWriteManagedUnit(path, unit, marker string, foreignErr func(string) error) (bool, error) {
 	existing, err := os.ReadFile(path)
 	switch {
-	case err == nil && !systemdIsManaged(existing):
-		return false, systemdForeignError(path)
+	case err == nil && !bytes.Contains(existing, []byte(marker)):
+		return false, foreignErr(path)
 	case err == nil && string(existing) == unit:
 		return false, nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):

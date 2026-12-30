@@ -147,6 +147,17 @@ func TestRunIsolatedHeadlessLifecycle(t *testing.T) {
 	if health["serverMode"] != "headless" {
 		t.Errorf("serverMode = %v, want headless", health["serverMode"])
 	}
+	hostObj, _ := health["host"].(map[string]any)
+	hostID, _ := hostObj["id"].(string)
+	if !strings.HasPrefix(hostID, "host_") {
+		t.Errorf("zero-workspace host.id = %q, want durable host_<ULID>", hostID)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "state", "grid", "grid", "state.db")); err != nil {
+		t.Errorf("expected state.db initialized on zero-workspace start: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(tmp, "state", "grid", "mux")); err == nil && len(entries) != 0 {
+		t.Errorf("zero-workspace start must spawn 0 gmuxd engines, found mux entries: %v", entries)
+	}
 
 	cancel()
 	select {
@@ -247,5 +258,46 @@ func TestRunLauncherRepointSkippedInHeadlessMode(t *testing.T) {
 				t.Errorf("launcher target = %q, want %q", gotTarget, wantTarget)
 			}
 		})
+	}
+}
+
+func TestRunHeadlessInvokesEnsureSiblingsHook(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
+	t.Setenv(settings.ConfigDirEnv, filepath.Join(tmp, "config"))
+	t.Setenv("TMUX_TMPDIR", filepath.Join(tmp, "tmux"))
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GRID_PORT", "")
+	t.Setenv("GRID_HOST", "127.0.0.1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	siblingsCh := make(chan struct{}, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- Run(ctx, Options{
+			Version:    "dev",
+			ServerMode: api.ServerModeHeadless,
+			BindAddr:   "127.0.0.1:0",
+			Hooks: Hooks{
+				TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+				EnsureSiblings:   func(context.Context) { siblingsCh <- struct{}{} },
+			},
+		})
+	}()
+
+	select {
+	case <-siblingsCh:
+	case err := <-errCh:
+		t.Fatalf("Run exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for EnsureSiblings hook")
+	}
+
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("Run shutdown error: %v", err)
 	}
 }

@@ -143,11 +143,19 @@ func (l *launchd) desired(ctx context.Context) (launchdDesired, error) {
 // loginShell reads the user's login shell from the directory service rather
 // than $SHELL, which reflects whatever shell ran rk, not what login uses.
 func (l *launchd) loginShell(ctx context.Context) string {
-	name, err := l.username()
+	return launchdResolveLoginShell(ctx, l.run, l.username)
+}
+
+func launchdResolveLoginShell(
+	ctx context.Context,
+	run func(context.Context, string, ...string) ([]byte, int, error),
+	username func() (string, error),
+) string {
+	name, err := username()
 	if err != nil || name == "" {
 		return launchdFallbackShell
 	}
-	out, code, err := l.run(ctx, "dscl", ".", "-read", "/Users/"+name, "UserShell")
+	out, code, err := run(ctx, "dscl", ".", "-read", "/Users/"+name, "UserShell")
 	if err != nil || code != 0 {
 		return launchdFallbackShell
 	}
@@ -251,6 +259,10 @@ func (l *launchd) printServiceFor(ctx context.Context, label string) ([]byte, bo
 // file that lacks ManagedMarker is an error naming writer, the command that
 // owns the plist: rk never overwrites or deletes a plist it did not write.
 func launchdReadOwned(path, writer string) (data []byte, exists bool, err error) {
+	return launchdReadOwnedMarker(path, ManagedMarker, writer)
+}
+
+func launchdReadOwnedMarker(path, marker, writer string) (data []byte, exists bool, err error) {
 	data, err = os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -258,7 +270,7 @@ func launchdReadOwned(path, writer string) (data []byte, exists bool, err error)
 	if err != nil {
 		return nil, false, err
 	}
-	if !bytes.Contains(data, []byte(ManagedMarker)) {
+	if !bytes.Contains(data, []byte(marker)) {
 		return nil, true, fmt.Errorf("refusing to modify %s: it was not written by %s", path, writer)
 	}
 	return data, true, nil
@@ -424,11 +436,19 @@ func (l *launchd) Status(ctx context.Context) (Status, error) {
 // disabled reports whether `launchctl print-disabled` lists the job as
 // disabled (macOS 13+ prints `=> disabled`, older releases `=> true`).
 func (l *launchd) disabled(ctx context.Context) bool {
-	out, code, err := l.run(ctx, "launchctl", "print-disabled", l.domain())
+	return launchdDisabledFor(ctx, l.run, l.domain(), activeLaunchdLabel())
+}
+
+func launchdDisabledFor(
+	ctx context.Context,
+	run func(context.Context, string, ...string) ([]byte, int, error),
+	domain, label string,
+) bool {
+	out, code, err := run(ctx, "launchctl", "print-disabled", domain)
 	if err != nil || code != 0 {
 		return false
 	}
-	key := `"` + activeLaunchdLabel() + `" =>`
+	key := `"` + label + `" =>`
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), key); ok {

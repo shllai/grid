@@ -12,7 +12,6 @@ import (
 
 	"grid/internal/ghhooks"
 	"grid/internal/portpolicy"
-	"grid/internal/selfpath"
 	"grid/internal/settings"
 )
 
@@ -58,7 +57,7 @@ var (
 	}
 	ghHooksTmux       = runTmux
 	ghHooksTmuxOutput = runTmuxOutput
-	ghHooksSelfPath   = selfpath.Stable
+	ghHooksSelfPath   = gridCLIPath
 	ghHooksProbeAdmin = ghhooks.ProbeAdmin
 	ghHooksExtension  = ghhooks.ExtensionInstalled
 	ghHooksStamp      = settings.Stamp

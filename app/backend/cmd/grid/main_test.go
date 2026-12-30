@@ -102,6 +102,9 @@ func TestMain(m *testing.M) {
 	autostartStatusFn = func(context.Context) (autostart.Status, error) {
 		return autostart.Status{}, nil
 	}
+	superviseStatusFn = func(context.Context) (autostart.SuperviseStatus, error) {
+		return autostart.SuperviseStatus{}, nil
+	}
 	gigHooksFn = func(context.Context) ([]riff.GigHook, error) { return nil, riff.ErrGigMissing }
 	gigVersionFn = func(context.Context) (string, error) { return "v0.7.0", nil }
 	// The doctor agent-hooks row reads gig's status; the package default answers
