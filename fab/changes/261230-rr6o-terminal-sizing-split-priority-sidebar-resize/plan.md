@@ -146,50 +146,58 @@ In `app/frontend/src/components/grid/grid-sidebar.tsx`, `GridTabRow` SHALL reser
 
 ### Functional Completeness
 
-- [ ] A-001 R1: All three renderer backends (`Canvas2DBackend`, `WebGL2Backend`, `WebGPUBackend`) sync `<canvas>` inline CSS dimensions to `targetW / dpr × targetH / dpr`, `<canvas>` omits `w-full h-full` (top-left `block shrink-0` inside palette background), and `sendResizeIfOwner` uses `cellWidthPx / dpr` × `cellHeightPx / dpr`
-- [ ] A-002 R2: Read-only/non-owner `<GridTerminal>` keeps 1:1 `<canvas>` dimensions with `overflow-auto` on `grid-terminal-viewport` (never stretching) and canvas-anchored pointer hit-testing in `getCellAtPointer`
-- [ ] A-003 R3: `GridTerminalSurface` subscribes visible (`activeInStack`) non-read-only terminals with `priority: "high"`, visible read-only terminals with `"normal"`, and hidden stack terminals with `"paused"`, preserving `focused={focused && activeInStack}`
-- [ ] A-004 R4: `SIDEBAR_WIDTH_BOUNDS` (`app/frontend/src/lib/viewer-prefs.ts`) and `WIDTH_BOUNDS` (`app/desktop/src/prefs.ts`) both enforce `min: 160, max: 480` (`default: 220`), `effectiveSidebarMaxWidth` enforces the `45%` viewport cap, and `ChromeContext` clamps rendered `sidebarWidth` on viewport resize without overwriting stored preference
-- [ ] A-005 R5: `useSidebarResize` enforces primary-button-only drags, zero-move persistence guard, live `[160, effectiveMax]` clamping, double-click reset to `220`, and focusable `role="separator"` keyboard controls; `GridWorkspacePage` wires `useSidebarResize()` into `<Shell>` with `pointer-events-none select-none` during drag (and `HostOverviewPage` matches); `useGlobalPaletteActions` registers `Sidebar: Widen`, `Sidebar: Narrow`, and `Sidebar: Reset width`
-- [ ] A-006 R6: `GridVSCodeSurface` wrapper carries `flex flex-col h-full w-full min-h-0 min-w-0` and `CodeSurface` root elements carry `h-full`
-- [ ] A-007 R7: `GridWebviewSurface` `grid-webview-empty` uses inner `my-auto` inside `overflow-y-auto` without `justify-center` on the scroll container
-- [ ] A-008 R8: `GridSidebar` `GridTabRow` applies `group-hover:pr-14 group-has-[:focus-visible]:pr-14` and hides the `sfcIds.length > 1` badge on fine-pointer hover/focus-within, and `GridWorkspaceRow` applies `group-hover:pr-14 group-has-[:focus-visible]:pr-14`
-- [ ] A-009 R9: `docs/specs/ui-state.md` and `docs/specs/surface-layout.md` document the verified sizing, visibility, and sidebar behavior
+- [x] A-001 R1: All three renderer backends (`Canvas2DBackend`, `WebGL2Backend`, `WebGPUBackend`) sync `<canvas>` inline CSS dimensions to `targetW / dpr × targetH / dpr`, `<canvas>` omits `w-full h-full` (top-left `block shrink-0` inside palette background), and `sendResizeIfOwner` uses `cellWidthPx / dpr` × `cellHeightPx / dpr`
+- [x] A-002 R2: Read-only/non-owner `<GridTerminal>` keeps 1:1 `<canvas>` dimensions with `overflow-auto` on `grid-terminal-viewport` (never stretching) and canvas-anchored pointer hit-testing in `getCellAtPointer`
+- [x] A-003 R3: `GridTerminalSurface` subscribes visible (`activeInStack`) non-read-only terminals with `priority: "high"`, visible read-only terminals with `"normal"`, and hidden stack terminals with `"paused"`, preserving `focused={focused && activeInStack}`
+- [x] A-004 R4: `SIDEBAR_WIDTH_BOUNDS` (`app/frontend/src/lib/viewer-prefs.ts`) and `WIDTH_BOUNDS` (`app/desktop/src/prefs.ts`) both enforce `min: 160, max: 480` (`default: 220`), `effectiveSidebarMaxWidth` enforces the `45%` viewport cap, and `ChromeContext` clamps rendered `sidebarWidth` on viewport resize without overwriting stored preference
+- [x] A-005 R5: `useSidebarResize` enforces primary-button-only drags, zero-move persistence guard, live `[160, effectiveMax]` clamping, double-click reset to `220`, and focusable `role="separator"` keyboard controls; `GridWorkspacePage` wires `useSidebarResize()` into `<Shell>` with `pointer-events-none select-none` during drag (and `HostOverviewPage` matches); `useGlobalPaletteActions` registers `Sidebar: Widen`, `Sidebar: Narrow`, and `Sidebar: Reset width`
+- [x] A-006 R6: `GridVSCodeSurface` wrapper carries `flex flex-col h-full w-full min-h-0 min-w-0` and `CodeSurface` root elements carry `h-full`
+- [x] A-007 R7: `GridWebviewSurface` `grid-webview-empty` uses inner `my-auto` inside `overflow-y-auto` without `justify-center` on the scroll container
+- [x] A-008 R8: `GridSidebar` `GridTabRow` applies `group-hover:pr-14 group-has-[:focus-visible]:pr-14` and hides the `sfcIds.length > 1` badge on fine-pointer hover/focus-within, and `GridWorkspaceRow` applies `group-hover:pr-14 group-has-[:focus-visible]:pr-14`
+- [x] A-009 R9: `docs/specs/ui-state.md` and `docs/specs/surface-layout.md` document the verified sizing, visibility, and sidebar behavior
 
 ### Behavioral Correctness
 
-- [ ] A-010 R1: Resizing a live `<GridTerminal>` container across heights that are non-multiples of cell height keeps rendered CSS line height constant (`canvas.getBoundingClientRect().height / rows === cellHeightPx / dpr`)
-- [ ] A-011 R3: In a multi-pane split tab, dragging a split sash, resizing the sidebar, or switching tabs resizes both focused and unfocused visible terminals immediately without clicking the unfocused pane first
+- [x] A-010 R1: Resizing a live `<GridTerminal>` container across heights that are non-multiples of cell height keeps rendered CSS line height constant (`canvas.getBoundingClientRect().height / rows === cellHeightPx / dpr`)
+- [x] A-011 R3: In a multi-pane split tab, dragging a split sash, resizing the sidebar, or switching tabs resizes both focused and unfocused visible terminals immediately without clicking the unfocused pane first
 
 ### Scenario Coverage
 
-- [ ] A-012 R1: Unit tests cover 1:1 canvas CSS sizing across renderer backends and `<GridTerminal>` owner resize math
-- [ ] A-013 R2: Unit tests verify read-only observer `overflow-auto`, 1:1 canvas preservation, and scrolled canvas-anchored `getCellAtPointer`
-- [ ] A-014 R3: Unit tests in `grid-surface-view.test.tsx` verify `"high"` (visible focused and unfocused non-read-only), `"normal"` (visible read-only), and `"paused"` (hidden stack)
-- [ ] A-015 R4: Unit tests in `app/desktop/src/prefs.test.ts`, `shell.test.ts`, `viewer-prefs-store.test.tsx`, and `chrome-context.test.tsx` verify `160–480px` bounds and `45%` viewport clamping without mutating persisted width
-- [ ] A-016 R5: Unit tests in `use-sidebar-resize.test.tsx`, `grid-workspace-page.test.tsx`, and palette tests verify primary-button/zero-move/double-click/keyboard separator controls, `pointer-events-none` during drag, and `Cmd+K` resize actions
-- [ ] A-017 R6: Unit tests verify `GridVSCodeSurface` `flex flex-col` and `CodeSurface` `h-full`
-- [ ] A-018 R7: Unit tests verify `GridWebviewSurface` `grid-webview-empty` omits `justify-center` on the scroll container and uses inner `my-auto`
-- [ ] A-019 R8: Unit tests in `grid-sidebar.test.tsx` verify hover padding and badge hide classes on `GridTabRow` and `GridWorkspaceRow`
-- [ ] A-020 R9: Playwright desktop and mobile E2E tests (with Constitution § Test Intent Comments) pass on the isolated rig, and both web and Electron shell `just demo` specs exist and run cleanly
+- [x] A-012 R1: Unit tests cover 1:1 canvas CSS sizing across renderer backends and `<GridTerminal>` owner resize math
+- [x] A-013 R2: Unit tests verify read-only observer `overflow-auto`, 1:1 canvas preservation, and scrolled canvas-anchored `getCellAtPointer`
+- [x] A-014 R3: Unit tests in `grid-surface-view.test.tsx` verify `"high"` (visible focused and unfocused non-read-only), `"normal"` (visible read-only), and `"paused"` (hidden stack)
+- [x] A-015 R4: Unit tests in `app/desktop/src/prefs.test.ts`, `shell.test.ts`, `viewer-prefs-store.test.tsx`, and `chrome-context.test.tsx` verify `160–480px` bounds and `45%` viewport clamping without mutating persisted width
+- [x] A-016 R5: Unit tests in `use-sidebar-resize.test.tsx`, `grid-workspace-page.test.tsx`, and palette tests verify primary-button/zero-move/double-click/keyboard separator controls, `pointer-events-none` during drag, and `Cmd+K` resize actions
+- [x] A-017 R6: Unit tests verify `GridVSCodeSurface` `flex flex-col` and `CodeSurface` `h-full`
+- [x] A-018 R7: Unit tests verify `GridWebviewSurface` `grid-webview-empty` omits `justify-center` on the scroll container and uses inner `my-auto`
+- [x] A-019 R8: Unit tests in `grid-sidebar.test.tsx` verify hover padding and badge hide classes on `GridTabRow` and `GridWorkspaceRow`
+- [x] A-020 R9: Playwright desktop and mobile E2E tests (with Constitution § Test Intent Comments) pass on the isolated rig, and both web and Electron shell `just demo` specs exist and run cleanly
 
 ### Edge Cases & Error Handling
 
-- [ ] A-021 R4: Narrow desktop viewports where `floor(viewportWidth * 0.45) < 160` still floor `effectiveSidebarMaxWidth` at `160` (never inverting `min > max`)
-- [ ] A-022 R5: Right-click or middle-click on the sidebar separator starts no drag, and a zero-pixel click emits no `persistSidebarWidth` write; unmounting mid-drag cleans up listeners and body cursor
+- [x] A-021 R4: Narrow desktop viewports where `floor(viewportWidth * 0.45) < 160` still floor `effectiveSidebarMaxWidth` at `160` (never inverting `min > max`)
+- [x] A-022 R5: Right-click or middle-click on the sidebar separator starts no drag, and a zero-pixel click emits no `persistSidebarWidth` write; unmounting mid-drag cleans up listeners and body cursor
 
 ### Code Quality
 
-- [ ] A-023 Pattern consistency: New code follows existing TypeScript/React/Tailwind patterns, type narrowing over `as` casts, and uses named constants rather than magic numbers
-- [ ] A-024 No unnecessary duplication: Canvas CSS sizing logic is shared across all three renderer backends via one helper, and sidebar width clamping/bounds are shared via `viewer-prefs.ts`
-- [ ] A-025 Comment discipline: Comments state non-obvious invariants or cross-file contracts only — no line-by-line narration or change-ID/PR citations; all Playwright `test()` blocks carry JSDoc **Proves:** and **Steps:** intent comments
-- [ ] A-026 Scope hygiene: `SHL-155` Item 3 (`grid-terminal-utility-bar`, Tab Toolbar, Page-level `ComposeStrip`) is untouched
+- [x] A-023 Pattern consistency: New code follows existing TypeScript/React/Tailwind patterns, type narrowing over `as` casts, and uses named constants rather than magic numbers
+- [x] A-024 No unnecessary duplication: Canvas CSS sizing logic is shared across all three renderer backends via one helper, and sidebar width clamping/bounds are shared via `viewer-prefs.ts`
+- [x] A-025 Comment discipline: Comments state non-obvious invariants or cross-file contracts only — no line-by-line narration or change-ID/PR citations; all Playwright `test()` blocks carry JSDoc **Proves:** and **Steps:** intent comments
+- [x] A-026 Scope hygiene: `SHL-155` Item 3 (`grid-terminal-utility-bar`, Tab Toolbar, Page-level `ComposeStrip`) is untouched
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/desktop-shell/host-menu.tsx` — Unstaged modification present in the worktree (`hostCountRef` cleanup and `useEffect` to `useLayoutEffect`) outside `rr6o`'s scope and not part of commit `8abddc37`; exclude or revert it before committing/pushing `rr6o`.
 
 ## Assumptions
 
