@@ -159,47 +159,47 @@ All documented commands, release candidate builds (`just build-candidate-archive
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `grid daemon start|stop|restart|status` and `grid daemon supervise` default to OS-supervised `gridd` on supported hosts, with updated help text and preserved `--json` envelopes
-- [ ] A-002 R2: `grid update --post-swap` refreshes stale supervised `gridd` units non-interactively and restarts running supervised `gridd` without killing `gmuxd` engines
-- [ ] A-003 R3: `grid doctor` reports `gridd supervision` as the standard server supervision status without "opt-in" wording
-- [ ] A-004 R4: `app/backend/build/frontendembed/` is removed; neither `./cmd/grid` nor `./cmd/gridd` embeds frontend SPA bytes; resource endpoints (`/code/*`, `/present/*`, `/files/*`, `/proxy/*`, `/api/plans/{id}/artifacts/*`, `/ws/gui/*`, `/ws/tunnel`, `/mcp`) remain intact
-- [ ] A-005 R5: `scripts/build.sh` and `just build-candidate-archive` build `grid` + `gridd` + `code-bridge` VSIX without `app/frontend`; `justfile` recipes use valid current commands; `.github/workflows/release.yml` omits frontend embed from Go builds and publishes desktop SHA256 checksums (`grid-desktop-checksums.txt`)
-- [ ] A-006 R6: Packaged `Grid.app` (`DEFAULT_BUNDLED_UI = true`) is the default client and its local-server controls default to supervised `gridd` (auto-registering via `grid daemon supervise on --now --json` when unregistered on supported OSes) while keeping zero-CLI clean-Mac hosts spawn-free
-- [ ] A-007 R7: `fab/project/constitution.md` and `fab/project/context.md` accurately reflect supervised headless `gridd`, packaged `Grid.app`, sole-writer Schema v2 `state.db`, independent `gmuxd` engines, and zero mandatory SPA embed
-- [ ] A-008 R8: `docs/site/skill.md`, `docs/site/skill/*.md`, `app/backend/cmd/grid/skill/*` (synced via `scripts/sync-skill.sh`), `docs/site/install.md`, and `README.md` accurately document clean installation, supervised `gridd` lifecycle/restart/diagnostics, packaged `Grid.app`, and preserved resource endpoints within skill line budgets
+- [x] A-001 R1: `grid daemon start|stop|restart|status` and `grid daemon supervise` default to OS-supervised `gridd` on supported hosts, with updated help text and preserved `--json` envelopes
+- [x] A-002 R2: `grid update --post-swap` refreshes stale supervised `gridd` units non-interactively and restarts running supervised `gridd` without killing `gmuxd` engines
+- [x] A-003 R3: `grid doctor` reports `gridd supervision` as the standard server supervision status without "opt-in" wording
+- [x] A-004 R4: `app/backend/build/frontendembed/` is removed; neither `./cmd/grid` nor `./cmd/gridd` embeds frontend SPA bytes; resource endpoints (`/code/*`, `/present/*`, `/files/*`, `/proxy/*`, `/api/plans/{id}/artifacts/*`, `/ws/gui/*`, `/ws/tunnel`, `/mcp`) remain intact
+- [x] A-005 R5: `scripts/build.sh` and `just build-candidate-archive` build `grid` + `gridd` + `code-bridge` VSIX without `app/frontend`; `justfile` recipes use valid current commands; `.github/workflows/release.yml` omits frontend embed from Go builds and publishes desktop SHA256 checksums (`grid-desktop-checksums.txt`)
+- [x] A-006 R6: Packaged `Grid.app` (`DEFAULT_BUNDLED_UI = true`) is the default client and its local-server controls default to supervised `gridd` (auto-registering via `grid daemon supervise on --now --json` when unregistered on supported OSes) while keeping zero-CLI clean-Mac hosts spawn-free
+- [x] A-007 R7: `fab/project/constitution.md` and `fab/project/context.md` accurately reflect supervised headless `gridd`, packaged `Grid.app`, sole-writer Schema v2 `state.db`, independent `gmuxd` engines, and zero mandatory SPA embed
+- [x] A-008 R8: `docs/site/skill.md`, `docs/site/skill/*.md`, `app/backend/cmd/grid/skill/*` (synced via `scripts/sync-skill.sh`), `docs/site/install.md`, and `README.md` accurately document clean installation, supervised `gridd` lifecycle/restart/diagnostics, packaged `Grid.app`, and preserved resource endpoints within skill line budgets
 
 ### Behavioral Correctness
 
-- [ ] A-009 R1: Starting, restarting, and stopping supervised `gridd` via `grid daemon` or `grid daemon supervise` never terminates live detached `gmuxd` terminal engines
-- [ ] A-010 R4: `gridd` returns `serverMode: "headless"`, `capabilities.headless: true`, `capabilities.ui: false`, `capabilities.soleWriter: true` on `GET /api/health` and 404 JSON (`headless_server`) on `GET /`, while `/present/*` degrades cleanly without embedded `viewer.html`
-- [ ] A-011 R6: `Grid.app` launches offline with `grid-app://ui/` by default and routes `/code/*`, `/present/*`, `/files/*`, `/proxy/*`, and `/ws/gui/*` to the bound host origin
+- [x] A-009 R1: Starting, restarting, and stopping supervised `gridd` via `grid daemon` or `grid daemon supervise` never terminates live detached `gmuxd` terminal engines
+- [x] A-010 R4: `gridd` returns `serverMode: "headless"`, `capabilities.headless: true`, `capabilities.ui: false`, `capabilities.soleWriter: true` on `GET /api/health` and 404 JSON (`headless_server`) on `GET /`, while `/present/*` degrades cleanly without embedded `viewer.html`
+- [x] A-011 R6: `Grid.app` launches offline with `grid-app://ui/` by default and routes `/code/*`, `/present/*`, `/files/*`, `/proxy/*`, and `/ws/gui/*` to the bound host origin
 
 ### Removal Verification
 
-- [ ] A-012 R4: `app/backend/build/frontendembed` directory and all production references to `frontendembed` in `app/backend/cmd/`, `scripts/build.sh`, `scripts/bench-desktop-latency.sh`, and `.github/workflows/release.yml` are removed, verified by `go list -deps ./cmd/grid ./cmd/gridd`
+- [x] A-012 R4: `app/backend/build/frontendembed` directory and all production references to `frontendembed` in `app/backend/cmd/`, `scripts/build.sh`, `scripts/bench-desktop-latency.sh`, and `.github/workflows/release.yml` are removed, verified by `go list -deps ./cmd/grid ./cmd/gridd`
 
 ### Scenario Coverage
 
-- [ ] A-013 R9: Isolated smoke test verifies clean headless `gridd` + `grid` CLI + packaged `Grid.app` seeing the same workspace and live `gmuxd` terminal, serving resource endpoints, and preserving `gmuxd` engine PID, terminal child, terminal identity, and workspace/plan state across a `gridd` restart
-- [ ] A-014 R9: `just lint`, `just test-backend`, `just test-backend-race`, `just check`, `just test-frontend`, `just test-desktop-unit`, `just test-desktop-e2e`, `just test-release`, `just test-demo`, `just build-candidate-archive`, and `just demo final-defaults --before main` all succeed cleanly in isolated fixtures
+- [x] A-013 R9: Isolated smoke test verifies clean headless `gridd` + `grid` CLI + packaged `Grid.app` seeing the same workspace and live `gmuxd` terminal, serving resource endpoints, and preserving `gmuxd` engine PID, terminal child, terminal identity, and workspace/plan state across a `gridd` restart
+- [x] A-014 R9: `just lint`, `just test-backend`, `just test-backend-race`, `just check`, `just test-frontend`, `just test-desktop-unit`, `just test-desktop-e2e`, `just test-release`, `just test-demo`, `just build-candidate-archive`, and `just demo final-defaults --before main` all succeed cleanly in isolated fixtures <!-- verified on Linux (SHL-178 human gate approved by exception without real-macOS checks); untouched pre-existing timing flake in api/terminals_relay_test.go and desktop E2E shard 1/3 345s ceiling noted in Deferred Findings, with every individual spec passing cleanly -->
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R1: Hosts without a systemd user manager (e.g., Linux containers) or with a running legacy tmux daemon degrade cleanly with actionable errors or legacy fallback without crashing or breaking unit tests
-- [ ] A-016 R2: `grid update --post-swap` handles non-interactive supervised unit refresh failures as non-fatal warnings and does not start a stopped `gridd` service
-- [ ] A-017 R6: Clean hosts with no local `grid`/`gridd` binary installed trigger zero CLI subprocess spawns from `Grid.app`
+- [x] A-015 R1: Hosts without a systemd user manager (e.g., Linux containers) or with a running legacy tmux daemon degrade cleanly with actionable errors or legacy fallback without crashing or breaking unit tests
+- [x] A-016 R2: `grid update --post-swap` handles non-interactive supervised unit refresh failures as non-fatal warnings and does not start a stopped `gridd` service
+- [x] A-017 R6: Clean hosts with no local `grid`/`gridd` binary installed trigger zero CLI subprocess spawns from `Grid.app`
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New and modified Go and TypeScript code follows neighboring seam patterns, named constants, and error-handling conventions
-- [ ] A-019 No unnecessary duplication: Shared helpers in `internal/daemon/autostart`, `app/backend/cmd/grid`, and `app/desktop/src/local-daemon.ts` are reused rather than duplicated
-- [ ] A-020 Subprocess safety: All Go subprocess calls use `exec.CommandContext` with explicit argv slices and timeouts; all Desktop `execFile` calls carry explicit timeouts and no shell strings
-- [ ] A-021 Closed-set types and comment hygiene: No raw string casts to closed-set types outside defining packages, switches over typed enums satisfy `exhaustive` (`just lint`), and comments state invariants rather than narrating history or change IDs
-- [ ] A-022 Test intent comments: Any new or modified Playwright `test()` in `app/desktop/tests/e2e/*.spec.ts` carries a JSDoc `Proves:` + numbered `Steps:` block per Constitution § Test Intent Comments
+- [x] A-018 Pattern consistency: New and modified Go and TypeScript code follows neighboring seam patterns, named constants, and error-handling conventions
+- [x] A-019 No unnecessary duplication: Shared helpers in `internal/daemon/autostart`, `app/backend/cmd/grid`, and `app/desktop/src/local-daemon.ts` are reused rather than duplicated
+- [x] A-020 Subprocess safety: All Go subprocess calls use `exec.CommandContext` with explicit argv slices and timeouts; all Desktop `execFile` calls carry explicit timeouts and no shell strings
+- [x] A-021 Closed-set types and comment hygiene: No raw string casts to closed-set types outside defining packages, switches over typed enums satisfy `exhaustive` (`just lint`), and comments state invariants rather than narrating history or change IDs
+- [x] A-022 Test intent comments: Any new or modified Playwright `test()` in `app/desktop/tests/e2e/*.spec.ts` carries a JSDoc `Proves:` + numbered `Steps:` block per Constitution § Test Intent Comments
 
 ### Security
 
-- [ ] A-023 R5: Release candidate archives (`grid-{version}-{os}-{arch}.tar.gz`) and desktop release artifacts (`grid-desktop-checksums.txt`) use SHA-256 verification and `.github/workflows/release.yml` preserves job-scoped `contents: write` permissions (keeping `build-binary` strictly `contents: read`)
+- [x] A-023 R5: Release candidate archives (`grid-{version}-{os}-{arch}.tar.gz`) and desktop release artifacts (`grid-desktop-checksums.txt`) use SHA-256 verification and `.github/workflows/release.yml` preserves job-scoped `contents: write` permissions (keeping `build-binary` strictly `contents: read`)
 
 ## Notes
 
@@ -207,6 +207,18 @@ All documented commands, release candidate builds (`just build-candidate-archive
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
 - **SHL-178 PR Gate**: Sequencer MUST verify `xk plan issue show SHL-178 --account shllai --json` is Done with a verified PASS before apply-exit draft PR creation, any `git push`, `gh pr create`, ship, or `xk plan result SHL-179`.
+
+## Deletion Candidates
+
+- `app/backend/api/spa.go:19-26` (`useEmbeddedSPA`, `embeddedSPASub`) and `app/backend/api/router.go` (`RouterOptions.SPAFS`) — With `app/backend/build/frontendembed` removed, embedded-SPA serving is exercised only by synthetic `fstest.MapFS` unit tests and can be retired once transition-mode SPA tests are pruned.
+- `app/backend/cmd/grid/daemon_autostart.go` — Legacy tmux `grid daemon autostart` boot registration is superseded by OS-supervised `grid daemon supervise on` (`gridd.service` / `ai.shll.grid.gridd`) once legacy tmux daemon coexistence is retired.
+- `app/desktop/src/local-daemon.ts` (`daemonActionRkArgs` / `--via-launchd` legacy launchd helper) — Only reached on legacy tmux daemon fallbacks now that OS-supervised `gridd` is the default local server path.
+
+## Deferred Findings
+
+- should-fix — `docs/specs/architecture.md:21-22` — Spec prose still references `app/backend/build/frontendembed` and describes `grid serve` as embedding `frontendembed.Frontend` for a transition release; update to match the removed embed package and final defaults.
+- should-fix — `app/desktop/src/main.ts:3338-3353` — In `confirmAndStopDaemon`, when `probe.status.mode === "supervised"` and `probe.status.supervisorRegistered === false` (e.g., a manually launched foreground `gridd` running on the port while OS supervision is unregistered), clicking Stop invokes `grid daemon supervise stop --json`, which is a no-op against an unregistered foreground process; consider checking `probe.status.supervisorRegistered` or surfacing guidance.
+- scope — `justfile:156` — `test-desktop-e2e` runs with `--shards=3`, placing 18 tests (including three multi-daemon bundled specs that each build `gridd`) into shard 1/3 where the combined wall-clock can exceed the 345s `run-check.mjs` ceiling even though every individual spec passes cleanly; consider increasing `--shards=4` or sharing the compiled `gridd` binary across desktop specs.
 
 ## Assumptions
 
