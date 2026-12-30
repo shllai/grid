@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-30T10:21:07Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T10:29:32Z", first_started_at: "2026-12-30T08:22:13Z", active_s: 6471}
     review: {started_at: "2026-12-30T10:29:32Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T10:34:25Z", first_started_at: "2026-12-30T10:01:39Z", active_s: 1461}
     hydrate: {started_at: "2026-12-30T10:34:25Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T10:36:29Z", first_started_at: "2026-12-30T10:34:25Z", active_s: 124}
-    ship: {started_at: "2026-12-30T10:36:29Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T10:36:29Z"}
-prs: []
+    ship: {started_at: "2026-12-30T10:36:29Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T10:38:37Z", first_started_at: "2026-12-30T10:36:29Z", active_s: 128}
+prs:
+    - https://github.com/shllai/grid/pull/6
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 1248
-    deleted: 71
-    net: 1177
+    added: 1287
+    deleted: 80
+    net: 1207
     excluding:
         added: 668
         deleted: 71
@@ -50,9 +51,9 @@ true_impact:
         added: 30
         deleted: 3
         net: 27
-    computed_at: "2026-12-30T10:36:29Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-30T10:38:37Z"
+    computed_at_stage: ship
 summary: Modernize Grid CI/Pages/Release workflows to Node 26 and node24 SHA-pinned actions, document read-only gmux audit and 5-shard recommendation, fix PlanOperatorPane modal-focus race and E2E post-summary/gmuxd teardown, and stub host-probing doctor seams in backend -race tests
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T10:36:29Z
+last_updated: 2026-12-30T10:38:37Z
