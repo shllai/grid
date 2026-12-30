@@ -24,6 +24,7 @@ func TestHostLogPath(t *testing.T) {
 }
 
 func TestAppendReadTrimAndDedupeHostLog(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "operator", "loop.log")
 	base := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 
@@ -70,6 +71,7 @@ func TestAppendReadTrimAndDedupeHostLog(t *testing.T) {
 }
 
 func TestHostLoopLadder(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	empty := HostLoopLadder(nil, HostLoopMin, HostLoopMax, base)
 	if empty.Rung != 0 || !empty.Anchor.Equal(base) {

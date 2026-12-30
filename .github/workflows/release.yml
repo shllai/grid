@@ -16,7 +16,7 @@ on:
         default: patch
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -27,6 +27,9 @@ jobs:
     # workflow_dispatch must run from main; tag-push is allowed from any ref.
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -85,7 +88,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -138,7 +141,7 @@ jobs:
 
       - name: Create draft GitHub Release
         if: steps.release-exists.outputs.exists != 'true'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           draft: true
@@ -149,6 +152,7 @@ jobs:
     name: Build (${{ matrix.os }}/${{ matrix.arch }})
     needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -210,6 +214,9 @@ jobs:
     # prepare and attach directly via gh release upload --clobber.
     needs: [prepare, build-binary]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - name: Download binary tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -235,6 +242,9 @@ jobs:
     needs: prepare
     # Dedicated ARM64 Parallels runner; see .github/SELF_HOSTED_MACOS.md.
     runs-on: [self-hosted, parallels-macos]
+    timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,7 +252,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -283,6 +293,9 @@ jobs:
   desktop-linux:
     needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,7 +303,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -319,6 +332,9 @@ jobs:
   desktop-windows:
     needs: prepare
     runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
     defaults:
       run:
         # bash (shipped on windows runners) keeps the `cd app/desktop && …`
@@ -331,7 +347,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

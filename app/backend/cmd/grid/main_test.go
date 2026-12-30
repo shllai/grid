@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"grid/internal/daemon"
 	"grid/internal/daemon/autostart"
 	"grid/internal/gigfacts"
 	"grid/internal/gigfacts/gigfactstest"
+	"grid/internal/hop"
 	"grid/internal/riff"
 	"grid/internal/tailnet"
 	"grid/internal/testutil"
@@ -41,7 +43,10 @@ import (
 // (systemctl/loginctl) through the doctor autostart row. The doctor gig
 // seams also keep unrelated tests off the host's gig binary and config.
 // fixtureGigDir is the fake gig on every child process's PATH (see TestMain).
-var fixtureGigDir string
+var (
+	fixtureGigDir         string
+	realLegacyOptionsScan = legacyOptionsScan
+)
 
 var (
 	sharedBinOnce      sync.Once
@@ -106,10 +111,24 @@ func TestMain(m *testing.M) {
 		return gigfacts.HooksStatusResult{}, nil
 	}
 	installedEventCLIsFn = func(context.Context) ([]string, error) { return nil, nil }
-	// Keep unrelated doctor tests off any live daemon on the host.
+	// Keep unrelated doctor tests off any live daemon, tmux socket, gmuxd, or hop on the host.
 	tailscaleDoctorStatusFn = func(context.Context) (*tailnet.Status, error) {
 		return nil, errors.New("stubbed daemon unreachable")
 	}
+	gmuxdLookPathFn = func(name string) (string, error) { return "/stub/" + name, nil }
+	gmuxdVersionFn = func(context.Context, string) (string, error) { return "gmuxd v0.1.4", nil }
+	hopListFn = func(context.Context) (hop.ListResult, error) {
+		return hop.ListResult{Status: hop.StatusMissing}, nil
+	}
+	doctorHTTPGet = func(string) (int, string, error) { return 0, "", errors.New("stubbed daemon unreachable") }
+	ephemeralServersList = func(context.Context) ([]string, error) { return nil, nil }
+	legacyOptionsScan = func(context.Context) ([]legacyOptionsScanResult, error) { return nil, nil }
+	daemonGlobalEnv = func(context.Context) (map[string]string, error) { return nil, nil }
+	tmuxVersionProbe = func(context.Context) (tmux.Version, bool) {
+		return tmux.Version{Major: 3, Minor: 8, Fork: 5, Raw: "3.8a-hk5"}, true
+	}
+	tmuxServerList = func(context.Context) ([]string, error) { return nil, nil }
+	hooksDoctorProbeFn = func(context.Context) []daemon.GHHooksRepoStatus { return nil }
 	// Keep update tests off the host's ambient shll binary; shll-delegation
 	// tests explicitly stub lookShllForUpdateFn.
 	lookShllForUpdateFn = func(string) (string, error) { return "", exec.ErrNotFound }

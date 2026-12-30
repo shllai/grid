@@ -9,6 +9,7 @@ import {
 } from "@/api/client";
 import { fetchGridHost } from "@/api/grid-client";
 import { Control, controlClass } from "@/components/control";
+import { MODAL_LAYER_SELECTOR } from "@/hooks/use-focus-trap";
 import { CronConsole } from "@/components/cron-console";
 import { CronStaleBanner } from "@/components/cron-stale-banner";
 import { OperatorActivity } from "@/components/operator-activity";
@@ -110,6 +111,8 @@ export function PlanOperatorPane({
   const wsRef = useRef<WebSocket | null>(null);
   const terminalFocusRef = useRef<(() => void) | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastFocusedSignalRef = useRef(0);
+  const targetWindowId = target?.window.windowId;
 
   // Clear pending/error as soon as rk-daemon's Host Operator window resolves.
   useEffect(() => {
@@ -126,15 +129,20 @@ export function PlanOperatorPane({
     onClearPendingDraft?.();
   }, [pendingDraft, target, server, onClearPendingDraft]);
 
-  // Focus compose textarea on Discuss handoff or explicit focus signal.
+  // Focus compose textarea once per Discuss handoff or explicit focus signal,
+  // without re-stealing focus on subsequent /ws/state target refreshes or while
+  // a modal layer (e.g. Command Palette) owns focus.
   useEffect(() => {
-    if (focusSignal === 0) return;
+    if (focusSignal === 0 || focusSignal === lastFocusedSignalRef.current) return;
     const el = textareaRef.current;
     if (!el) return;
+    if (document.querySelector(MODAL_LAYER_SELECTOR)) return;
+    if (!targetWindowId && pendingDraft != null) return;
+    lastFocusedSignalRef.current = focusSignal;
     el.focus();
     const len = el.value.length;
     el.setSelectionRange(len, len);
-  }, [focusSignal, target]);
+  }, [focusSignal, targetWindowId, pendingDraft]);
 
   const liveWorkspaces = useMemo(() => {
     const seen = new Set<string>();

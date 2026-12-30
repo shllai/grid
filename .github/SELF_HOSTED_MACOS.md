@@ -22,9 +22,15 @@ macOS jobs. One runner processes one job at a time.
   running. Keep both host and guest awake and connected. Host boot and guest
   login recovery must be tested separately before unattended operation.
 - The runner PATH must include `$HOME/.local/bin`,
-  `/opt/homebrew/opt/node@24/bin`, and `/opt/homebrew/bin`. The guest needs
-  Command Line Tools (Git/clang/codesign), hdiutil, and GitHub CLI. Workflow
-  actions install Node 24 and the package.json-pinned pnpm version.
+  `/opt/homebrew/opt/node@26/bin` (fallback if preinstalled via Homebrew), and
+  `/opt/homebrew/bin`. The guest needs Command Line Tools (Git/clang/codesign),
+  `hdiutil`, and GitHub CLI, and `actions/runner >= v2.327.1` so `node24`
+  JavaScript actions (`checkout@v7`, `setup-node@v7`, `pnpm/action-setup@v6`)
+  execute cleanly. Workflow actions install project Node 26 (`darwin-arm64`)
+  into the tool cache and the `package.json`-pinned pnpm version (`10.33.0`).
+  **Runner verification note**: verify `actions/runner >= v2.327.1` and (if
+  needed) `brew install node@26` on `parallels-macos-arm64` before dispatching
+  the first Node 26 release tag, as `desktop-macos` is not exercised by PR CI.
 
 ## Operations
 

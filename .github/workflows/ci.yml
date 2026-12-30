@@ -19,6 +19,7 @@ jobs:
   backend-test:
     name: Backend (go test -race)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -75,11 +76,13 @@ jobs:
       # The whole backend suite runs once, under the race detector — there is no
       # separate plain run.
       - name: Run backend tests under -race
+        timeout-minutes: 6
         run: just test-backend-race
 
   backend-stock-tmux:
     name: Backend (stock tmux compat)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -120,6 +123,7 @@ jobs:
   backend-checks:
     name: Backend (lint + release + CLI demos)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -199,6 +203,7 @@ jobs:
   frontend:
     name: Frontend (vitest + tsc)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -208,7 +213,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
           cache-dependency-path: app/frontend/pnpm-lock.yaml
 
@@ -221,26 +226,27 @@ jobs:
         run: cd app/frontend && npx tsc --noEmit
 
       - name: Run frontend unit tests (shard 1/2)
+        timeout-minutes: 6
         run: just test-frontend --shard=1/2
 
       - name: Run frontend unit tests (shard 2/2)
+        timeout-minutes: 6
         run: just test-frontend --shard=2/2
 
   code-bridge:
     name: Code bridge (tsc + node --test)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # app/code-bridge has no packageManager field — pin pnpm via the
-      # frontend manifest like the other pnpm jobs.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: app/frontend/package.json
+          package_json_file: app/code-bridge/package.json
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
           cache-dependency-path: app/code-bridge/pnpm-lock.yaml
 
@@ -256,11 +262,10 @@ jobs:
 
   e2e:
     name: E2E (shard ${{ matrix.shard }}/10)
-    # Pinned below ubuntu-latest: that label now resolves to Ubuntu 26.04, where
-    # the Playwright in app/frontend (1.59.1) refuses to install chromium and its
-    # system deps (`Playwright does not support chromium on ubuntu26.04-x64`).
-    # Move back to ubuntu-latest when the Playwright pin supports the newer image.
-    runs-on: ubuntu-24.04
+    # @playwright/test is ^1.66.0 (>= 1.61 floor for Ubuntu 26.04), so e2e runs
+    # on ubuntu-latest alongside the rest of CI.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Blocking gate (since 260602-a1wo). The e2e suite is SSE-driven and shares
     # two rigs per shard; under a 4-vCPU runner's contention a
     # rotating subset of tests can lose the timing race (the flaky set is
@@ -289,7 +294,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
           cache-dependency-path: app/frontend/pnpm-lock.yaml
 
@@ -306,7 +311,7 @@ jobs:
       # rig would cause.
       - name: Runner shape
         # GRID_E2E_WORKERS below is sized to the runner's vCPU count (4 on the
-        # public-repo ubuntu-24.04); this keeps the real shape visible in the
+        # public-repo ubuntu-latest); this keeps the real shape visible in the
         # log so a runner change is noticed rather than felt as flakes.
         run: |
           echo "vCPUs: $(nproc)"
@@ -338,10 +343,9 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/gmuxd" --version
 
-      # Cache the Playwright chromium download. `playwright install chromium`
-      # skips the download when the browser is already present; ubuntu-24.04
-      # already ships every shared library Chromium links against, so skipping
-      # `--with-deps` avoids a redundant apt-get update/upgrade per shard.
+      # Cache the Playwright chromium download. `playwright install --with-deps chromium`
+      # skips downloading the browser when already cached while ensuring required
+      # shared libraries are present on ubuntu-latest (26.04).
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -356,9 +360,10 @@ jobs:
           [ -f .env.local ] || cp .env .env.local
           cd app/frontend
           pnpm install --frozen-lockfile
-          pnpm exec playwright install chromium
+          pnpm exec playwright install --with-deps chromium
 
       - name: Run e2e tests (shard ${{ matrix.shard }}/10)
+        timeout-minutes: 6
         # Two rigs per shard (scripts/test-e2e.sh multi-rig lane). Two, not
         # more: each rig is a Chromium + Vite + Go trio and the suite's timing
         # gates already feel runner contention; more workers than that on a
@@ -386,7 +391,8 @@ jobs:
   # dev-desktop or packaging.
   desktop:
     name: Desktop (shard ${{ matrix.shard }}/3)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -410,7 +416,7 @@ jobs:
       # takes no glob and exits 1 with "Could not find …/dist/**/*.test.js".
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
           cache-dependency-path: |
             app/frontend/pnpm-lock.yaml
@@ -457,6 +463,7 @@ jobs:
         run: cd app/desktop && pnpm run compile && pnpm test
 
       - name: Run desktop e2e lane (shard ${{ matrix.shard }}/3)
+        timeout-minutes: 6
         run: xvfb-run -a just test-desktop-e2e --shard=${{ matrix.shard }}/3
 
       - name: Upload Playwright report on failure
@@ -484,6 +491,7 @@ jobs:
   # the explicit result checks below fail it unless every dependency succeeded.
   ci-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [backend-test, backend-stock-tmux, backend-checks, frontend, e2e, code-bridge, desktop]
     if: ${{ always() }}
     steps:
