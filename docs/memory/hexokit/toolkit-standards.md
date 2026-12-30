@@ -1128,26 +1128,34 @@ the constitution's canonical standards reference points to `shllai/shll-cli`.
 (260718-oa9b-shll-toolkit-rename, 260911-mljj-hexokit-brand-prose, 261218-6xt7-shllai-org-migration)
 
 ### skill — PASS
-`xk skill` + `docs/site/skill.md` exist at HEAD (PR #381), so the standard's
-"deferred, not yet adopted" contingency does NOT apply — it passes in full:
-byte-identical stdout to canonical, ≤150 lines, static-only, in-genre briefing.
-The bundle pages' H1s name the product — `# HexoKit skill` and
-`# HexoKit skill: <topic>` — with the embedded copies byte-identical under the
-drift guards (260911-mljj-hexokit-brand-prose).
+`grid skill` + `docs/site/skill.md` implement the toolkit `skill` standard:
+byte-identical stdout to canonical, static-only, in-genre briefing (`skillCoreLineBudget = 200`
+lines for `docs/site/skill.md`, `skillTopicLineBudget = 250` lines for topic pages).
+The bundle pages' H1s name the product — `# Grid skill` and
+`# Grid skill: <topic>` — synced byte-identically into `app/backend/cmd/grid/skill/`
+via `scripts/sync-skill.sh` (`TestSkillTopicsMatchCanonical`,
+`TestSkillTopicsWithinLineBudget`, `TestSkillTopicsPrintByteIdentical`).
+The core bundle and topic pages (`address`, `display`, `messaging`, `mux`, `operator`,
+`restore`, `tutorial`) align with Grid's client–server defaults: `grid` CLI commands
+and `:6133` default URL, OS-supervised headless `gridd` (`grid daemon supervise status|restart|logs|diagnose`),
+independent `gmuxd` workspace engine continuity across `gridd` restarts, packaged
+`Grid.app` (`grid-app://ui/`), `grid hosts`/`--host` API routing, and preserved
+resource endpoints (`/code/*`, `/present/*`, `/files/*`, `/proxy/*`,
+`/api/plans/{id}/artifacts/*`, `/ws/gui/*`). (`261230-78l9-switch-defaults-verify-release-candidates`)
 See [cli](/hexokit/architecture/cli.md) § CLI Subcommands (`skill` row) for
 the embed mechanism and drift guard.
 (260717-agst-rk-skill-agent-setup-hooks-only)
 
 **Setup/skill ownership split.** `shll setup agent` places the shared bootstrap
-skill and delegates hook installation to `xk agent setup`; `xk agent setup`
-installs no capability skill — the `xk skill` bundle owns usage knowledge — and
+skill and delegates hook installation to `grid agent setup`; `grid agent setup`
+installs no capability skill — the `grid skill` bundle owns usage knowledge — and
 places only the marker-owned `/operator` pointer skill. (nnqu)
 
 **Topic pages.** The shll skill standard has **topic pages** (`<tool> skill
-<topic>`, each canonical at `docs/site/skill/<topic>.md`, ≤150 lines, static-only,
+<topic>`, each canonical at `docs/site/skill/<topic>.md`, ≤250 lines except `operator`, static-only,
 byte-identical, drift-guarded, rendered at `/<tool>/skill/<topic>` on shll.ai —
-shll PR #47). The content topics are `change`, `code`, `context`, `cron`,
-`display`, `gui`, `messaging`, `mux`, `operator`, `restore`, and `tutorial`.
+shll PR #47). The content topics are `address`, `change`, `code`, `context`, `cron`,
+`display`, `gui`, `messaging`, `mux`, `operator`, `plan`, `restore`, and `tutorial`.
 Each uses the per-topic embed mechanism and the shared
 `TestSkillTopicsMatchCanonical` / `TestSkillTopicsWithinLineBudget` guards; the
 command cases in `TestSkillTopicsPrintByteIdentical` pin the stdout contract.
@@ -1456,22 +1464,21 @@ install guidance matches the wording in the conformant sibling READMEs
 (wt/hop/idea/tu):
 
 - **`README.md`** — the Install section carries the centralized
-  `curl -fsSL https://shll.ai/install | sh` one-liner and no per-formula
-  escape hatch, plus the agent-CLI ordering sentence (install the agent CLI
-  first, or run `xk agent setup` after). The Troubleshooting *"wt not found"*
-  entry addresses a minimal HexoKit-only install and points at `shll install
-  wt`, the bare one-liner, and a https://shll.ai link. The Troubleshooting entry
-  earns its place: it is doc-carried install guidance, not the Policy-A binary
-  hint.
-- **`docs/site/install.md`** — the Install lead-in names the bootstrap and
-  carries the bare curl block (`curl -fsSL https://shll.ai/install | sh` —
-  the whole toolkit, the shll.ai host), the PATH/alias
-  sentence, the single mention of the minimal `sh -s -- hexokit` option, and
-  the agent-CLI ordering sentence; no "then run `shll install`" step. The
-  Desktop app Linux block starts from the same bare one-liner before `rk
-  desktop install`, and the Prerequisites `wt` bullet points at the shll.ai
-  link + `shll install wt` for a minimal install. The heading
-  structure is load-bearing — shll.ai extraction anchors key on it.
+  `curl -fsSL https://shll.ai/install | sh` one-liner and `shll install` profiles
+  (`grid`, `gridd`, `grid-desktop`, `grid --all`) with no per-formula Homebrew
+  install instructions, alongside supervised `gridd` startup (`grid daemon supervise on --now` /
+  `grid daemon start`), `Grid.app` standalone & multi-host usage, and preserved
+  resource endpoints.
+- **`docs/site/install.md`** — documents clean installation via
+  `curl -fsSL https://shll.ai/install | sh` and `shll install grid|gridd|grid-desktop|grid --all`,
+  OS-supervised headless `gridd` lifecycle and offline diagnostics
+  (`grid daemon supervise on --now|status|restart|stop|logs|diagnose`, explaining
+  `gmuxd` live-terminal survival across `gridd` restarts), packaged `Grid.app`
+  (offline boot, SSH tunnels, direct HTTPS/Tailscale, SHA256-verified Linux
+  `grid-desktop-checksums.txt` / macOS `.dmg` installs, CLI-free updates), and
+  preserved resource endpoints (`/code/*`, `/present/*`, `/files/*`, `/proxy/*`,
+  `/api/plans/{id}/artifacts/*`, `/ws/gui/*`, `/ws/tunnel`), with no per-formula
+  `brew install` instructions. (`261230-78l9-switch-defaults-verify-release-candidates`)
 - **No `sahil87/tap/all` reference** in `README.md` or `docs/site/` — the
   standard's Precedent states the meta-formula "is retired in favor of
   `shll install`".
@@ -1701,8 +1708,14 @@ letting setup edit the entries an older xk wrote (an automatic hand-over proved
 unreliable — `xk agent teardown` does it explicitly, with a preview).
 *Introduced by*: `260908-nnqu-fix-agent-neutral-detection`; `261207-nwno-hooks-through-gig-events`
 
-### `xk skill operator` is exempt from the ≤150-line topic budget
-**Decision**: `TestSkillTopicsWithinLineBudget` skips topics in `skillTopicsOverBudget` — only `operator`. Every other page keeps the budget and the drift guards.
+### `xk skill operator` is exempt from the ≤250-line topic budget
+**Decision**: `TestSkillTopicsWithinLineBudget` skips topics in `skillTopicsOverBudget` — only `operator`. Every other page keeps the budget (`skillCoreLineBudget = 200` for `skill.md`, `skillTopicLineBudget = 250` for topic pages) and the drift guards.
 **Why**: The operator topic is a chat's full operating manual, loaded once per operator session and never aggregated into other agents' context — the standard's cost argument ("every line taxes every conversation that pulls it") does not hold for it, and the budget had cut the plan-execution and status behaviours out of the chat. The `skill` standard in the shll repo needs a matching one-line exemption.
 **Rejected**: raising the budget for every topic (the cost argument holds for the others); a second topic to hold the overflow (the chat's core job would need two pulls).
 *Introduced by*: PR #1148 (direct change, no fab intake)
+
+### Grid CLI skill and install docs alignment with supervised `gridd` and `Grid.app`
+**Decision**: Align `docs/site/skill.md`, affected `docs/site/skill/*.md` topics (`address`, `display`, `messaging`, `mux`, `operator`, `restore`, `tutorial`), `app/backend/cmd/grid/skill/*` (via `scripts/sync-skill.sh`), `docs/site/install.md`, and `README.md` with `grid` commands, default port `:6133`, OS-supervised headless `gridd`, independent `gmuxd` restart survival, packaged `Grid.app`, `shll install` profiles, and preserved resource endpoints while preserving the core ≤200 / topic ≤250 line budgets and Policy B centralized install posture.
+**Why**: Agents loading `grid skill` and operators reading `install.md` / `README.md` must receive accurate, self-consistent instructions for the shipped client–server architecture without tripping `TestSkillTopicsMatchCanonical` or `TestSkillTopicsWithinLineBudget`.
+**Rejected**: Leaving legacy `xk` / `:6123` / `grid serve --restart` prose in `skill.md` and `install.md` (misleads agents and clean-install operators) or exceeding topic line budgets (fails `skill_test.go`).
+*Introduced by*: 261230-78l9-switch-defaults-verify-release-candidates
