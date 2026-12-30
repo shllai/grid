@@ -12,6 +12,8 @@
 // session-context seams are unchanged — this module just demuxes the envelope
 // back into (kind, type, key, data) callbacks.
 
+import { getActiveHostConnection, resolveHostWsUrl } from "./host-connection";
+
 /** A decoded server → client event, matching the retired SSE `event: <type>`
  *  with its `data:` JSON parsed. `key` is the server name for per-server events
  *  (kind "server") and undefined for host-global events (kind "global"). */
@@ -65,11 +67,23 @@ export const LIVENESS_TIMEOUT_MS = 2 * HEARTBEAT_INTERVAL_MS;
 // sleep/wake fast path that doesn't wait out a full heartbeat interval.
 export const WAKE_PROBE_TIMEOUT_MS = 3000;
 
-/** Build the `/ws/state` URL from the current origin (ws/wss per protocol),
- *  mirroring terminal-client.tsx's relay URL construction. */
-function stateSocketURL(): string {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/ws/state`;
+export type StateSocketOptions = {
+  baseUrl?: string;
+  hostId?: string;
+  connID?: string;
+};
+
+function stateSocketUrlFromBase(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol === "https:" || parsed.protocol === "wss:" ? "wss:" : "ws:";
+    const path = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "/ws/state";
+    return `${proto}//${parsed.host}${path}`;
+  } catch {
+    return trimmed;
+  }
 }
 
 /** Whether the page runs as an installed web app rather than in a browser tab.
@@ -91,6 +105,8 @@ export class StateSocket {
   private ws: WebSocket | null = null;
   private readonly handlers: StateSocketHandlers;
   private readonly connID: string;
+  private readonly baseUrl?: string;
+  readonly hostId: string | null;
   // Ref-counted subscriptions keyed by a stable id ("server:<name>" | "metrics").
   private readonly refCounts = new Map<string, number>();
   private readonly subs = new Map<string, Subscription>();
@@ -114,10 +130,13 @@ export class StateSocket {
     }
   };
 
-  constructor(handlers: StateSocketHandlers, connID?: string) {
+  constructor(handlers: StateSocketHandlers, connIDOrOpts?: string | StateSocketOptions) {
     this.handlers = handlers;
+    const opts = typeof connIDOrOpts === "string" ? { connID: connIDOrOpts } : (connIDOrOpts ?? {});
+    this.baseUrl = opts.baseUrl;
+    this.hostId = opts.hostId ?? getActiveHostConnection().hostId;
     this.connID =
-      connID ??
+      opts.connID ??
       (typeof crypto !== "undefined" && crypto.randomUUID
         ? crypto.randomUUID()
         : `conn-${Math.random().toString(36).slice(2)}`);
@@ -131,7 +150,14 @@ export class StateSocket {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
-    const ws = new WebSocket(stateSocketURL());
+    const wsUrl = this.baseUrl
+      ? stateSocketUrlFromBase(this.baseUrl)
+      : resolveHostWsUrl("/ws/state", getActiveHostConnection());
+    if (!wsUrl) {
+      this.handlers.onConnectionChange?.(false);
+      return;
+    }
+    const ws = new WebSocket(wsUrl);
     this.ws = ws;
 
     ws.onopen = () => {

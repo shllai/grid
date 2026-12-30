@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useMemo, u
 import { useToast } from "@/components/toast";
 import { getHealth, setInstanceName as setInstanceNameApi } from "@/api/client";
 import { shortHostLabel } from "@/lib/host-label";
+import { useHostConnection } from "@/lib/host-connection";
 
 export type InstanceName = {
   /** The real hostname reported by GET /api/health (empty until fetched). */
@@ -23,14 +24,21 @@ const InstanceNameContext = createContext<InstanceName | null>(null);
 
 export function InstanceNameProvider({ children }: { children: React.ReactNode }) {
   const { addToast } = useToast();
+  const hostConn = useHostConnection();
+  const hostReady = hostConn.mode !== "bundled" || hostConn.status === "connected";
+  const hostKey = hostConn.mode === "bundled" ? `${hostConn.hostId ?? ""}|${hostConn.origin}` : "viewer";
   const [hostname, setHostname] = useState("");
   const [instanceName, setInstanceNameState] = useState<string | null>(null);
   const [canonicalUrl, setCanonicalUrl] = useState<string | null>(null);
 
-  const didFetchRef = useRef(false);
+  const fetchedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (didFetchRef.current) return;
-    didFetchRef.current = true;
+    if (!hostReady) {
+      fetchedKeyRef.current = null;
+      return;
+    }
+    if (fetchedKeyRef.current === hostKey) return;
+    fetchedKeyRef.current = hostKey;
     getHealth()
       .then((data) => {
         setHostname(data.hostname ?? "");
@@ -38,7 +46,7 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
         setCanonicalUrl(typeof data.canonicalUrl === "string" && data.canonicalUrl !== "" ? data.canonicalUrl : null);
       })
       .catch(() => {});
-  }, []);
+  }, [hostReady, hostKey]);
 
   const setInstanceName = useCallback(
     (name: string | null) => {

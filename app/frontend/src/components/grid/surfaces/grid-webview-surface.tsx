@@ -22,6 +22,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useLocalStorageBoolean } from "@/hooks/use-local-storage-boolean";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { WEB_FIND_OPEN_EVENT } from "@/lib/find-in-page";
 import { findMatches } from "@/lib/keybindings";
 import { canShellWeb } from "@/lib/shell";
@@ -308,7 +309,10 @@ export function GridWebviewSurface({
   const canOpenExternal = useMemo(() => {
     if (isEmptyUrl) return false;
     try {
-      const u = new URL(rawAddress, window.location.origin);
+      const conn = getActiveHostConnection();
+      const baseOrigin =
+        conn.mode === "bundled" && conn.origin ? conn.origin : window.location.origin;
+      const u = new URL(rawAddress, baseOrigin);
       return u.protocol === "http:" || u.protocol === "https:";
     } catch {
       return false;

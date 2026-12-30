@@ -3,7 +3,8 @@
 # (win), or AppImage (linux). Target defaults to the host platform.
 set -euo pipefail
 
-cd "$(dirname "$0")/../app/desktop"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR/../app/desktop"
 
 if [ "$#" -gt 1 ]; then
   echo "usage: build-desktop.sh [mac|win|linux]  (default: host platform)" >&2
@@ -44,6 +45,7 @@ fi
 
 pnpm install --frozen-lockfile
 pnpm run compile
+"$SCRIPT_DIR/stage-desktop-ui.sh" --build
 pnpm exec electron-builder "$PLATFORM_FLAG" --publish never --config.extraMetadata.version="$VERSION"
 
 echo "Built $TARGET Grid desktop packages (version $VERSION) in app/desktop/release/"

@@ -244,3 +244,49 @@ describe("StateSocket liveness", () => {
     expect(MockWebSocket.instances).toHaveLength(1); // no reconnect, no probe socket
   });
 });
+
+describe("StateSocket host-scoped isolation", () => {
+  it("routes distinct StateSocket instances to their host-specific /ws/state URLs without cross-talk", () => {
+    const eventsA: string[] = [];
+    const eventsB: string[] = [];
+
+    const sockA = new StateSocket(
+      { onEvent: (ev) => eventsA.push(`${ev.key}:${ev.type}`) },
+      { baseUrl: "http://127.0.0.1:21001", hostId: "hA", connID: "conn-a" },
+    );
+    const sockB = new StateSocket(
+      { onEvent: (ev) => eventsB.push(`${ev.key}:${ev.type}`) },
+      { baseUrl: "https://host-b.ts.net", hostId: "hB", connID: "conn-b" },
+    );
+    openedSockets.push(sockA, sockB);
+
+    sockA.connect();
+    const wsA = MockWebSocket.current!;
+    sockB.connect();
+    const wsB = MockWebSocket.current!;
+
+    expect(wsA.url).toBe("ws://127.0.0.1:21001/ws/state");
+    expect(wsB.url).toBe("wss://host-b.ts.net/ws/state");
+    expect(sockA.hostId).toBe("hA");
+    expect(sockB.hostId).toBe("hB");
+
+    wsA.fireOpen();
+    wsB.fireOpen();
+
+    sockA.subscribeServer("shared-ws");
+    sockB.subscribeServer("shared-ws");
+
+    wsA.deliver({ op: "event", kind: "server", key: "shared-ws", type: "sessions", data: { host: "A" } });
+    wsB.deliver({ op: "event", kind: "server", key: "shared-ws", type: "sessions", data: { host: "B" } });
+
+    expect(eventsA).toEqual(["shared-ws:sessions"]);
+    expect(eventsB).toEqual(["shared-ws:sessions"]);
+
+    // Dropping Host A does not affect Host B's open socket.
+    wsA.close();
+    expect(wsB.readyState).toBe(MockWebSocket.OPEN);
+
+    sockA.close();
+    sockB.close();
+  });
+});

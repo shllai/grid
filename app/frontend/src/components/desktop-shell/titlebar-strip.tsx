@@ -5,6 +5,7 @@ import { shortHostLabel } from "@/lib/host-label";
 import { useInstanceAccent } from "@/contexts/instance-accent-context";
 import { useTheme } from "@/contexts/theme-context";
 import { deriveUIColors } from "@/themes";
+import { getActiveHostConnection, useHostConnection } from "@/lib/host-connection";
 import { onShellAttached } from "@/lib/shell";
 import {
   hostReach,
@@ -65,12 +66,20 @@ export function BrowserHostStrip({
 }: StripSlotProps & { connected: boolean }) {
   const facts = useHostNameplate();
   const { displayName } = useInstanceName();
+  const conn = useHostConnection();
+  const hostOrigin = (conn.mode === "bundled" && conn.origin) ? conn.origin : window.location.origin;
+  let hostHostname = window.location.hostname;
+  try {
+    if (hostOrigin) hostHostname = new URL(hostOrigin).hostname;
+  } catch {
+    // keep fallback
+  }
   const data: NameplateData = {
-    name: displayName || shortHostLabel(window.location.hostname),
+    name: displayName || conn.name || shortHostLabel(hostHostname),
     userMachine: facts.machine,
     os: facts.os,
     agents: facts.agents,
-    ...hostReach(window.location.origin),
+    ...hostReach(hostOrigin),
   };
   return (
     <div
@@ -235,7 +244,9 @@ function ShellTitlebarStripInner({
 
   const chrome = deriveUIColors(theme.palette, theme.category).bgChrome;
   const insets = stripInsets(platform);
-  const reach = hostReach(self?.url ?? window.location.origin);
+  const conn = getActiveHostConnection();
+  const fallbackOrigin = (conn.mode === "bundled" && conn.origin) ? conn.origin : window.location.origin;
+  const reach = hostReach(self?.url ?? fallbackOrigin);
   const activeData: NameplateData = {
     name: self?.name ?? hostLabel,
     userMachine: selfFacts.machine,

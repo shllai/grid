@@ -28,6 +28,7 @@ import { useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { shortHostLabel } from "@/lib/host-label";
 import { useHostsGen, useTailscale } from "@/contexts/session-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { mcpEndpointUrl } from "@/lib/mcp-endpoint";
 import { SETTINGS_PLACES, type SettingsAddress } from "@/lib/settings-address";
 import {
@@ -348,7 +349,13 @@ export function SettingsRemotePanel({
         };
       });
     }
-    const selfOrigin = typeof window !== "undefined" ? window.location.origin : "";
+    const conn = getActiveHostConnection();
+    const selfOrigin =
+      conn.mode === "bundled" && conn.origin
+        ? conn.origin
+        : typeof window !== "undefined"
+          ? window.location.origin
+          : "";
     const selfTransport = deriveShellTransport(selfOrigin);
     const selfItem: OtherHostItem = {
       id: "__self__",

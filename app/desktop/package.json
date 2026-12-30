@@ -11,6 +11,7 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "compile": "tsc && node -e \"fs.mkdirSync('dist/welcome',{recursive:true});fs.copyFileSync('src/welcome/welcome.html','dist/welcome/welcome.html')\"",
+    "stage:ui": "bash ../../scripts/stage-desktop-ui.sh --build",
     "test": "node --test \"dist/**/*.test.js\"",
     "test:e2e": "playwright test",
     "dev": "pnpm run compile && electron ."

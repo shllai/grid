@@ -1,3 +1,4 @@
+import { getActiveHostConnection, hostStorageKey, resolveHostHttpUrl } from "@/lib/host-connection";
 import { notifyLocalStorageKey, subscribeLocalStorageKey } from "@/lib/local-storage-subscription";
 import { isShell } from "@/lib/shell";
 import { readCachedShellNotifications, SHELL_NOTIFICATIONS_KEY, writeCachedShellNotifications } from "@/lib/viewer-prefs-cache";
@@ -54,9 +55,12 @@ export function sameOriginPath(value: unknown): string | null {
     return null;
   }
   if (typeof window === "undefined") return null;
+  const conn = getActiveHostConnection();
+  const baseOrigin = conn.origin || window.location.origin;
+  if (!baseOrigin) return null;
   try {
-    const resolved = new URL(value, window.location.origin);
-    return resolved.origin === window.location.origin ? value : null;
+    const resolved = new URL(value, baseOrigin);
+    return resolved.origin === baseOrigin ? value : null;
   } catch {
     return null;
   }
@@ -80,7 +84,7 @@ export function subscribeLocalShellNotifications(listener: () => void): () => vo
 export function claimNotification(id: string, store: ClaimStore): boolean {
   const normalized = id.trim();
   if (!normalized) return true;
-  const key = `${CLAIM_PREFIX}${normalized}`;
+  const key = hostStorageKey(`${CLAIM_PREFIX}${normalized}`);
   const now = Date.now();
   pruneClaims(store, now);
   try {
@@ -127,7 +131,10 @@ export function showShellNotification(
   }
 
   try {
-    const notification = new Notification(title, { body, icon: NOTIFICATION_ICON });
+    const notification = new Notification(title, {
+      body,
+      icon: resolveHostHttpUrl(NOTIFICATION_ICON),
+    });
     notification.onclick = () => {
       try {
         window.focus();

@@ -1,0 +1,59 @@
+id: n0oq
+name: 261230-n0oq-packaged-electron-ui-two-hosts
+created: 2026-12-30T14:24:55Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-173
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 13
+    acceptance_count: 19
+    acceptance_completed: 19
+confidence:
+    certain: 3
+    confident: 4
+    tentative: 0
+    unresolved: 0
+    score: 4.8
+    fuzzy: true
+    dimensions:
+        signal: 80.0
+        reversibility: 80.0
+        competence: 85.7
+        disambiguation: 77.9
+stage_metrics:
+    intake: {started_at: "2026-12-30T14:24:55Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T14:33:20Z", first_started_at: "2026-12-30T14:24:55Z", active_s: 177}
+    apply: {started_at: "2026-12-30T16:09:14Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T16:13:33Z", first_started_at: "2026-12-30T14:33:20Z", active_s: 5262}
+    review: {started_at: "2026-12-30T16:13:33Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T16:16:21Z", first_started_at: "2026-12-30T15:56:43Z", active_s: 919}
+    hydrate: {started_at: "2026-12-30T16:16:21Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T16:20:43Z", first_started_at: "2026-12-30T16:16:21Z", active_s: 262}
+    ship: {started_at: "2026-12-30T16:20:43Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T16:25:47Z", first_started_at: "2026-12-30T16:20:43Z", active_s: 304}
+prs:
+    - https://github.com/shllai/grid/pull/13
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 6156
+    deleted: 381
+    net: 5775
+    excluding:
+        added: 5573
+        deleted: 358
+        net: 5215
+    tests:
+        added: 1307
+        deleted: 6
+        net: 1301
+    computed_at: "2026-12-30T16:25:47Z"
+    computed_at_stage: ship
+summary: Stage packaged frontend UI under opt-in grid-app://ui/ protocol with host-scoped HTTP/WS/mux connections, authoritative hostId IPC binding, webRequest confinement, fail-closed TLS/API-426 handling, CI packaging, latency benchmark, and two-host E2E/demo coverage
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T16:25:47Z

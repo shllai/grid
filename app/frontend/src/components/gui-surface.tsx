@@ -3,6 +3,7 @@ import RFB from "@novnc/novnc";
 import { fetchGuiStatus, pingGui } from "@/api/client";
 import type { GuiSignal } from "@/contexts/session-context";
 import { copyToClipboard } from "@/lib/clipboard";
+import { getActiveHostConnection, resolveHostWsUrl } from "@/lib/host-connection";
 import { KEYSYM_CONTROL_L, KEYSYM_SHIFT_L, keysymForChar } from "@/lib/gui-keysyms";
 import { detectPlatform } from "@/lib/keybindings";
 import { STATS_PING_MS, STATS_SAMPLE_MS, sampleRates } from "@/lib/gui-stats";
@@ -500,12 +501,13 @@ export default function GuiSurface({
     if (!wantConnection) return;
     const hostEl = hostRef.current;
     if (!hostEl) return;
-    const proto = window.location.protocol === "https:" ? "wss" : "ws";
+    const guiWsUrl = resolveHostWsUrl("/ws/gui/host", getActiveHostConnection());
+    if (!guiWsUrl) return;
     // The component constructs the socket itself (noVNC 1.7's raw-channel
     // constructor form — Websock.attach sets binaryType/onmessage, which
     // coexists with our addEventListener byte counter) so the stats seam
     // counts bytes on rk's own object, never a global WebSocket wrap.
-    const socket = new WebSocket(`${proto}://${window.location.host}/ws/gui/host`);
+    const socket = new WebSocket(guiWsUrl);
     const onSocketMessage = (e: MessageEvent) => {
       const data: unknown = e.data;
       if (data instanceof ArrayBuffer) {

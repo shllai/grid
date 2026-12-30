@@ -1,3 +1,8 @@
+import {
+  getActiveHostConnection,
+  hostFetch,
+  type HostConnection,
+} from "@/lib/host-connection";
 import type {
   CloseMode,
   ClosedEntry,
@@ -27,7 +32,9 @@ export type GridErrorCode =
   | "not_found"
   | "protected"
   | "duplicate_slug"
-  | "invalid_request";
+  | "invalid_request"
+  | "incompatible_api_version"
+  | "incompatible_schema_version";
 
 export class GridApiError extends Error {
   constructor(
@@ -80,19 +87,27 @@ async function parseErrorAndThrow(res: Response): Promise<never> {
   throw new GridApiError(message, res.status, code, currentRev, workspace, host, path);
 }
 
-async function gridGet<T>(url: string): Promise<T> {
-  const res = await fetch(url, { method: "GET" });
+async function gridGet<T>(url: string, conn?: HostConnection): Promise<T> {
+  const res = await hostFetch(url, { method: "GET" }, conn ?? getActiveHostConnection());
   if (!res.ok) await parseErrorAndThrow(res);
   return res.json() as Promise<T>;
 }
 
-async function gridPost<T, B extends { op_id?: string }>(url: string, body: B): Promise<T> {
+async function gridPost<T, B extends { op_id?: string }>(
+  url: string,
+  body: B,
+  conn?: HostConnection,
+): Promise<T> {
   const payload = body.op_id ? body : { ...body, op_id: newGridOpId() };
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  const res = await hostFetch(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    conn ?? getActiveHostConnection(),
+  );
   if (!res.ok) await parseErrorAndThrow(res);
   return res.json() as Promise<T>;
 }
@@ -501,12 +516,19 @@ export function resolveGridTarget(params: ResolveGridTargetParams): Promise<Reso
   return gridGet<ResolvedTarget>(`/api/grid/resolve?${q.toString()}`);
 }
 
-export async function importTmuxToGrid(req: ImportTmuxRequest): Promise<ImportTmuxResponse> {
-  const res = await fetch("/api/grid/import-tmux", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-  });
+export async function importTmuxToGrid(
+  req: ImportTmuxRequest,
+  conn?: HostConnection,
+): Promise<ImportTmuxResponse> {
+  const res = await hostFetch(
+    "/api/grid/import-tmux",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    },
+    conn ?? getActiveHostConnection(),
+  );
   if (!res.ok) await parseErrorAndThrow(res);
   return res.json() as Promise<ImportTmuxResponse>;
 }

@@ -1,7 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { afterEach, beforeAll, afterAll, describe, it, expect } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server as mswServer } from "../../tests/msw/server";
 import { resetMockSessions } from "../../tests/msw/handlers";
+import {
+  GRID_API_VERSION_HEADER,
+  getActiveHostConnection,
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 import {
   getHealth,
   getOperatorNotes,
@@ -72,6 +78,7 @@ beforeAll(() => mswServer.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   mswServer.resetHandlers();
   resetMockSessions();
+  resetActiveHostConnectionForTest();
 });
 afterAll(() => mswServer.close());
 
@@ -1718,5 +1725,73 @@ describe("hop API client", () => {
       { url: "/api/hop/clone", body: { url: "git@github.com:acme/rocket.git", group: "work" } },
       { url: "/api/hop/rm", body: { name: "outbox" } },
     ]);
+  });
+
+  it("routes bundled-mode GET/POST requests to host origin with X-Grid-Api-Version and isolates deduplicatedFetch across hosts", async () => {
+    mswServer.use(
+      http.get("http://host-a.test:6133/api/health", () =>
+        HttpResponse.json({ status: "ok", hostname: "host-a" }),
+      ),
+      http.get("http://host-b.test:6133/api/health", () =>
+        HttpResponse.json({ status: "ok", hostname: "host-b" }),
+      ),
+      http.post("http://host-a.test:6133/api/windows/%400/send", async ({ request }) => {
+        expect(request.headers.get(GRID_API_VERSION_HEADER)).toBe("1");
+        return HttpResponse.json(
+          { error: "upgrade required", code: "incompatible_api_version" },
+          { status: 426 },
+        );
+      }),
+    );
+
+    setActiveHostConnection({
+      hostId: "hA",
+      name: "host-a",
+      origin: "http://host-a.test:6133",
+      wsOrigin: "ws://host-a.test:6133",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    const pA = getHealth();
+
+    setActiveHostConnection({
+      hostId: "hB",
+      name: "host-b",
+      origin: "http://host-b.test:6133",
+      wsOrigin: "ws://host-b.test:6133",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    const pB = getHealth();
+
+    const [hA, hB] = await Promise.all([pA, pB]);
+    expect(hA.hostname).toBe("host-a");
+    expect(hB.hostname).toBe("host-b");
+
+    setActiveHostConnection({
+      hostId: "hA",
+      name: "host-a",
+      origin: "http://host-a.test:6133",
+      wsOrigin: "ws://host-a.test:6133",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+    await expect(sendToWindow("ws", "@0", "hi", "submit")).rejects.toMatchObject({
+      status: 426,
+      code: "incompatible_api_version",
+    });
+    expect(getActiveHostConnection().status).toBe("version_incompatible");
   });
 });

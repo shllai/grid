@@ -21,6 +21,10 @@ import {
   useUpdateNotification,
 } from "./session-context";
 import { ChromeProvider } from "./chrome-context";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 import type { MetricsSnapshot } from "@/types";
 import type { GuiSignal } from "./session-context";
 
@@ -1933,5 +1937,61 @@ describe("SessionProvider: shared updating & updateWatchTarget state", () => {
     setMockMatches([{ params: { server: "work" } }, { params: { server: "work", window: "@1" } }]);
     rerender();
     expect(result.current).toBe("work");
+  });
+
+  it("dismissUpdate writes to the host-namespaced storage key in bundled mode without colliding across hosts", async () => {
+    try {
+      setActiveHostConnection({
+        hostId: "host-a",
+        name: "Host A",
+        origin: "http://127.0.0.1:21001",
+        wsOrigin: "ws://127.0.0.1:21001",
+        mode: "bundled",
+        negotiatedApiVersion: 1,
+        health: { status: "ok" },
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+
+      const { result, rerender } = renderHook(() => useSessionContext(), { wrapper: Wrapper });
+      await settle();
+      act(() => {
+        WS.forHostMetrics()!.emit("update-available", {
+          tools: [{ tool: "run-kit", current: "3.8.0", latest: "3.9.0" }],
+          key: "run-kit@3.9.0",
+          current: "3.8.0",
+          latest: "3.9.0",
+        });
+      });
+
+      act(() => {
+        result.current.dismissUpdate();
+      });
+
+      expect(localStorage.getItem("grid:host:host-a:grid-update-dismissed")).toBe("run-kit@3.9.0");
+      expect(localStorage.getItem("grid-update-dismissed")).toBeNull();
+      expect(result.current.updateDismissedKey).toBe("run-kit@3.9.0");
+
+      // Switching to host-b isolates the dismissal state per host.
+      act(() => {
+        setActiveHostConnection({
+          hostId: "host-b",
+          name: "Host B",
+          origin: "http://127.0.0.1:21002",
+          wsOrigin: "ws://127.0.0.1:21002",
+          mode: "bundled",
+          negotiatedApiVersion: 1,
+          health: { status: "ok" },
+          status: "connected",
+          error: null,
+          errorCode: null,
+        });
+      });
+      rerender();
+      expect(result.current.updateDismissedKey).toBeNull();
+    } finally {
+      resetActiveHostConnectionForTest();
+    }
   });
 });

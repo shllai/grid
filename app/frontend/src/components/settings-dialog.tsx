@@ -30,6 +30,7 @@ import { useSessionContext } from "@/contexts/session-context";
 import { usePaletteActions } from "@/contexts/palette-actions-context";
 import { useChromeState, useChromeDispatch, TERMINAL_FONT_BOUNDS } from "@/contexts/chrome-context";
 import { useTheme, useThemeActions } from "@/contexts/theme-context";
+import { useHostConnection } from "@/lib/host-connection";
 import { usePushSubscription } from "@/hooks/use-push-subscription";
 import { NOTIFICATIONS_HELP_URL } from "@/components/global-chrome";
 import { ThemePickerList } from "@/components/theme-picker-list";
@@ -497,11 +498,16 @@ function SettingsDialogBody({ onClose }: { onClose: () => void }) {
   // of the same key cannot disagree within an open dialog. The GUI off-confirm
   // request reaches the AppLayout-owned dialog through its context.
   const registry = useSettingsRegistry({ requestGuiOff: useGuiOffRequest()?.request });
+  const hostConn = useHostConnection();
+  const fallbackHostName =
+    hostConn.mode === "bundled"
+      ? hostConn.name || "this host"
+      : window.location.hostname || "this host";
 
   return (
     <SettingsScopeProvider
       surface={shell ? "shell" : "browser"}
-      hostName={displayName || window.location.hostname || "this host"}
+      hostName={displayName || fallbackHostName}
       appAvailable={appAvailable}
     >
       <div

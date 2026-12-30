@@ -70,6 +70,7 @@ import {
 import { isOccludingOpen, subscribe } from "@/lib/overlay-presence";
 import { useTileDragPosture } from "@/lib/tile-drag-context";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { rewriteSelfOriginUrl, toNativeSrc, toTrackedLocation, webTileSelfOrigins } from "@/lib/web-url";
 import {
   tileErrorForGuestFailure,
@@ -243,10 +244,13 @@ export function WebFrameNative({
           }
           break;
         case "url": {
+          const conn = getActiveHostConnection();
+          const hostOrigin =
+            conn.mode === "bundled" && conn.origin ? conn.origin : window.location.origin;
           setTrackedLocation(
             toTrackedLocation(
               event.url,
-              window.location.origin,
+              hostOrigin,
               daemonOriginRef.current,
               [canonicalUrlRef.current],
             ),
@@ -298,9 +302,12 @@ export function WebFrameNative({
       const daemonOrigin = mode === "proxy" ? await shellDaemonOrigin() : null;
       if (cancelled) return;
       daemonOriginRef.current = daemonOrigin;
+      const conn = getActiveHostConnection();
+      const hostOrigin =
+        conn.mode === "bundled" && conn.origin ? conn.origin : window.location.origin;
       let absoluteUrl: string;
       try {
-        absoluteUrl = new URL(toNativeSrc(effectiveUrl, mode, daemonOrigin), window.location.origin).href;
+        absoluteUrl = new URL(toNativeSrc(effectiveUrl, mode, daemonOrigin), hostOrigin).href;
       } catch {
         absoluteUrl = effectiveUrl;
       }

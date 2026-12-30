@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { GridTerminalMux } from "./grid-mux";
+import {
+  GridTerminalMux,
+  disposeAllGridTerminalMuxesForTest,
+  disposeGridTerminalMux,
+  getGridTerminalMux,
+} from "./grid-mux";
 import {
   GRID_BIN_KIND_SCROLLBACK,
   GRID_BIN_KIND_SNAPSHOT,
@@ -97,6 +102,7 @@ describe("GridTerminalMux", () => {
   });
 
   afterEach(() => {
+    disposeAllGridTerminalMuxesForTest();
     vi.useRealTimers();
     globalThis.WebSocket = origWs;
   });
@@ -332,5 +338,89 @@ describe("GridTerminalMux", () => {
     expect(handle.resize(90, 30)).toBe(true);
 
     mux.close();
+  });
+
+  it("isolates overlapping muxId/terminalId streams, resize, resync, and disconnect across two host muxes", () => {
+    const muxA = getGridTerminalMux("host-a", "ws://127.0.0.1:21001/ws/grid/terminals");
+    const muxB = getGridTerminalMux("host-b", "ws://127.0.0.1:21002/ws/grid/terminals");
+    expect(muxA).not.toBe(muxB);
+
+    const connEventsA: boolean[] = [];
+    const connEventsB: boolean[] = [];
+    muxA.onConnectionChange((c) => connEventsA.push(c));
+    muxB.onConnectionChange((c) => connEventsB.push(c));
+
+    const snapA = vi.fn();
+    const snapB = vi.fn();
+
+    // Both hosts use identical muxId ("ws_shared") and terminalId (1).
+    const hA = muxA.subscribe(
+      { muxId: "ws_shared", terminalId: 1, takeOwnership: true },
+      { onSnapshot: snapA },
+    );
+    const hB = muxB.subscribe(
+      { muxId: "ws_shared", terminalId: 1, takeOwnership: true },
+      { onSnapshot: snapB },
+    );
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+    const wsA = MockWebSocket.instances[0];
+    const wsB = MockWebSocket.instances[1];
+    expect(wsA.url).toBe("ws://127.0.0.1:21001/ws/grid/terminals");
+    expect(wsB.url).toBe("ws://127.0.0.1:21002/ws/grid/terminals");
+
+    wsA.simulateOpen();
+    wsB.simulateOpen();
+    expect(connEventsA).toEqual([true]);
+    expect(connEventsB).toEqual([true]);
+
+    wsA.simulateJson({
+      op: "subscribed",
+      id: hA.id,
+      muxId: "ws_shared",
+      terminalId: 1,
+      incarnation: 1,
+      priority: "high",
+      effectiveMaxFps: 60,
+      isOwner: true,
+    });
+    wsB.simulateJson({
+      op: "subscribed",
+      id: hB.id,
+      muxId: "ws_shared",
+      terminalId: 1,
+      incarnation: 1,
+      priority: "high",
+      effectiveMaxFps: 60,
+      isOwner: true,
+    });
+
+    // Drop Host A while typing and resizing on Host B.
+    wsA.close();
+    expect(connEventsA).toEqual([true, false]);
+    expect(connEventsB).toEqual([true]);
+    expect(muxB.socketState).toBe(MockWebSocket.OPEN);
+
+    expect(hB.inputText("still typing into B")).toBe(true);
+    expect(hB.resize(120, 40)).toBe(true);
+    expect(wsB.sent.some((m) => m.op === "inputText" && m.text === "still typing into B")).toBe(true);
+    expect(wsB.sent.some((m) => m.op === "resize" && m.cols === 120 && m.rows === 40)).toBe(true);
+
+    // Host A reconnects and supports explicit resync without touching Host B.
+    vi.advanceTimersByTime(1000);
+    expect(MockWebSocket.instances).toHaveLength(3);
+    const wsA2 = MockWebSocket.instances[2];
+    wsA2.simulateOpen();
+    hA.resync(42);
+    expect(wsA2.sent.some((m) => m.op === "resync" && m.lastSeenSeq === 42)).toBe(true);
+
+    const snap = loadRawSnapshotPayload();
+    wsB.simulateBinary(wrapWsSnapshot(hB.id, snap));
+    expect(snapB).toHaveBeenCalledTimes(1);
+    expect(snapA).not.toHaveBeenCalled();
+
+    disposeGridTerminalMux("host-a");
+    expect(muxB.socketState).toBe(MockWebSocket.OPEN);
+    disposeGridTerminalMux("host-b");
   });
 });

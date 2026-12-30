@@ -34,6 +34,7 @@
  * relative.
  */
 
+import { getActiveHostConnection } from "./host-connection";
 import { normalizeTabOrigin } from "./tab-ref";
 
 export type AddressKind = "present" | "proxy" | "external" | "relative";
@@ -688,10 +689,13 @@ export function classifyUrlTarget(
     };
   }
 
+  const conn = getActiveHostConnection();
   const fallbackOrigin =
-    typeof window !== "undefined" && window.location?.origin
-      ? window.location.origin
-      : "http://localhost";
+    conn.mode === "bundled" && conn.origin
+      ? conn.origin
+      : typeof window !== "undefined" && window.location?.origin && window.location.protocol !== "grid-app:"
+        ? window.location.origin
+        : "http://localhost";
 
   const rawSelfList: ReadonlyArray<string | null | undefined> =
     typeof selfOrigins === "string"

@@ -11,6 +11,7 @@ import {
 } from "@/hooks/use-plan";
 import { useLinearAuthStatus } from "@/hooks/use-linear-auth";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
+import { useHostConnection } from "@/lib/host-connection";
 import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
 
@@ -58,6 +59,8 @@ export function PlanProvider({ children, onOpenRequest }: {
   onOpenRequest?: () => void;
 }) {
   const navigate = useNavigate();
+  const hostConn = useHostConnection();
+  const hostReady = hostConn.mode !== "bundled" || hostConn.status === "connected";
   const { serverParam, planId: routePlanId } = useTopBarMode();
   const server = serverParam ?? null;
   const planId = routePlanId ?? null;
@@ -71,8 +74,8 @@ export function PlanProvider({ children, onOpenRequest }: {
     plans,
     configured: plansConfigured,
     error: listError,
-  } = usePlanList(true, { includeUnbound: true });
-  const { status: linearAuthStatus } = useLinearAuthStatus(true);
+  } = usePlanList(hostReady, { includeUnbound: true });
+  const { status: linearAuthStatus } = useLinearAuthStatus(hostReady);
   const linearAccountCount = linearAuthStatus?.accounts.length;
   const distinctPlanOrgs = useMemo(() => {
     const slugs = new Set<string>();

@@ -1,4 +1,5 @@
 import { safeHttpUrl, type BlockerCard, type PlanDetail, type PlanIssue } from "@/api/client";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { rewriteSelfOriginUrl } from "@/lib/web-url";
 
 export interface PlanArtifactSource {
@@ -71,6 +72,10 @@ function encodeRepoPath(relPath: string): string {
 }
 
 function defaultSelfOrigins(): Array<string | null> {
+  const conn = getActiveHostConnection();
+  if (conn.mode === "bundled" && conn.origin) {
+    return [conn.origin];
+  }
   if (typeof window !== "undefined" && window.location?.origin) {
     return [window.location.origin];
   }

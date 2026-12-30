@@ -450,8 +450,26 @@ jobs:
         if: matrix.shard == 1
         run: cd app/desktop && pnpm run compile && pnpm test
 
+      - name: Stage bundled UI + verify unpacked desktop package
+        timeout-minutes: 6
+        run: |
+          scripts/stage-desktop-ui.sh --build
+          if [ "${{ matrix.shard }}" = "1" ]; then
+            (cd app/desktop && pnpm exec electron-builder --linux --dir --publish never)
+            test -f app/desktop/release/linux-unpacked/resources/app.asar
+            node -e '
+              const fs = require("node:fs");
+              const buf = fs.readFileSync("app/desktop/release/linux-unpacked/resources/app.asar");
+              if (!buf.includes("index.html") || !buf.includes("\"ui\"")) {
+                throw new Error("Packaged app.asar does not contain dist/ui/index.html");
+              }
+            '
+          fi
+
       - name: Run desktop e2e lane (shard ${{ matrix.shard }}/2)
         timeout-minutes: 6
+        env:
+          GRID_DESKTOP_SKIP_UI_BUILD: "1"
         run: xvfb-run -a just test-desktop-e2e --shard=${{ matrix.shard }}/2
 
       - name: Upload Playwright report on failure

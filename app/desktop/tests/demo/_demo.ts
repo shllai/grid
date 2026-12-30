@@ -107,7 +107,7 @@ export async function pace(page: Page): Promise<void> {
  *  container (SIGKILL would truncate it), with SIGINT then SIGKILL as bounded
  *  fallbacks. `-draw_mouse 0` because Playwright drives input through CDP —
  *  the X cursor never moves and would sit as a stray pointer. */
-class DisplayRecorder {
+export class DisplayRecorder {
   private ff: ChildProcess;
   private spawnError: Error | null = null;
   private file: string;
@@ -196,7 +196,7 @@ class DisplayRecorder {
 }
 
 /** The shell output path scripts/demo.sh's post-run walk expects. */
-function recordingPath(): string | null {
+export function recordingPath(): string | null {
   const outDir = process.env.DEMO_OUT_DIR;
   const name = process.env.DEMO_NAME;
   if (!outDir || !name) return null;

@@ -12,6 +12,10 @@ import {
 import { useMatches } from "@tanstack/react-router";
 import { useChromeDispatch } from "./chrome-context";
 import { listServers, compareServersRanked, triggerUpdate, triggerForceUpdate, triggerRestart, type ServerInfo, type UpdateTriggerOptions, type UpdateTriggerResult, type UpdateWatchTarget } from "@/api/client";
+import {
+  hostStorageKey,
+  useHostConnection,
+} from "@/lib/host-connection";
 import { StateSocket } from "@/lib/state-socket";
 import { SELF_TOOL_NAMES, computeUpdateKey, findMajorHexokitUpdate, type MajorHexokitUpdate } from "@/lib/palette/update";
 import {
@@ -562,14 +566,27 @@ export function SessionProvider({ children }: SessionProviderProps) {
   // The latest MANUAL update-check result (the ⟳ / palette check commands).
   // Tab-local and deliberately non-persisted — see ManualCheckResult.
   const [manualCheck, setManualCheck] = useState<ManualCheckResult | null>(null);
+  const hostConn = useHostConnection();
+  const hostReady = hostConn.mode !== "bundled" || hostConn.status === "connected";
+  const hostScopeKey = hostConn.mode === "bundled" ? `${hostConn.hostId ?? ""}|${hostConn.origin}` : "viewer";
+  const updateDismissedStorageKey = hostStorageKey(UPDATE_DISMISSED_KEY, hostConn);
+  const serverStorageKey = hostStorageKey(SERVER_STORAGE_KEY, hostConn);
+
   // The composite key the user dismissed the notice for (localStorage-backed).
   const [updateDismissedKey, setUpdateDismissedKey] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(UPDATE_DISMISSED_KEY);
+      return localStorage.getItem(updateDismissedStorageKey);
     } catch {
       return null;
     }
   });
+  useEffect(() => {
+    try {
+      setUpdateDismissedKey(localStorage.getItem(updateDismissedStorageKey));
+    } catch {
+      setUpdateDismissedKey(null);
+    }
+  }, [updateDismissedStorageKey]);
   const { setIsConnected: setChromeConnected } = useChromeDispatch();
   const currentServer = useCurrentServerFromRoute();
   const currentServerRef = useRef<string | null>(currentServer);
@@ -709,12 +726,12 @@ export function SessionProvider({ children }: SessionProviderProps) {
     );
     if (!key) return;
     try {
-      localStorage.setItem(UPDATE_DISMISSED_KEY, key);
+      localStorage.setItem(updateDismissedStorageKey, key);
     } catch {
       // localStorage unavailable — dismissal is best-effort.
     }
     setUpdateDismissedKey(key);
-  }, [updateAvailable, manualCheck, daemonVersion, updateDismissedKey]);
+  }, [updateAvailable, manualCheck, daemonVersion, updateDismissedKey, updateDismissedStorageKey]);
 
   const [updating, setUpdating] = useState(false);
   const [updateWatchTarget, setUpdateWatchTarget] = useState<UpdateWatchTarget | null>(null);
@@ -948,11 +965,11 @@ export function SessionProvider({ children }: SessionProviderProps) {
   useEffect(() => {
     if (!currentServer) return;
     try {
-      localStorage.setItem(SERVER_STORAGE_KEY, currentServer);
+      localStorage.setItem(serverStorageKey, currentServer);
     } catch {
       // localStorage unavailable
     }
-  }, [currentServer]);
+  }, [currentServer, serverStorageKey]);
 
   // Mirror the current server's connection state into ChromeContext so the
   // existing connection dot in the top bar continues to reflect the active
@@ -967,6 +984,11 @@ export function SessionProvider({ children }: SessionProviderProps) {
   }, [currentServer, slicesByServer, setChromeConnected]);
 
   const fetchServers = useCallback(async () => {
+    if (!hostReady) {
+      setServers([]);
+      setServersLoaded(true);
+      return;
+    }
     const scheduleRetry = () => {
       if (!awaitingReconnectSnapshotRef.current || reconnectRetryTimerRef.current) return;
       reconnectRetryTimerRef.current = setTimeout(() => {
@@ -1026,8 +1048,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
   }, [pendingServer, servers]);
 
   useEffect(() => {
+    if (!hostReady) {
+      setServers([]);
+      setServersLoaded(true);
+      return;
+    }
     fetchServers();
-  }, [fetchServers]);
+  }, [fetchServers, hostReady, hostScopeKey]);
 
   /** Helper — apply a partial update to a server's slice, replacing the Map
    *  reference so React picks up the change. Skips the update if the server
@@ -1255,9 +1282,14 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const eventRef = useRef({ handleServerEvent, handleGlobalEvent, fetchServers });
   eventRef.current = { handleServerEvent, handleGlobalEvent, fetchServers };
 
-  // Construct + connect the socket exactly once (mount → unmount). All state is
-  // routed through eventRef so this effect has no changing dependencies.
+  // Construct + connect the socket once the host connection is ready. All state is
+  // routed through eventRef so this effect avoids handler-identity churn.
   useEffect(() => {
+    if (!hostReady) {
+      socketConnectedRef.current = false;
+      setChromeConnected(false);
+      return;
+    }
     const applyServerConnected = () => {
       // A subscription is "connected" only while the socket itself is up.
       const up = socketConnectedRef.current;
@@ -1266,8 +1298,9 @@ export function SessionProvider({ children }: SessionProviderProps) {
       }
     };
 
-    const socket = new StateSocket({
-      onEvent: (ev) => {
+    const socket = new StateSocket(
+      {
+        onEvent: (ev) => {
         if (ev.kind === "server" && ev.key) {
           eventRef.current.handleServerEvent(ev.type, ev.key, ev.data);
         } else if (ev.kind === "global") {
@@ -1368,7 +1401,11 @@ export function SessionProvider({ children }: SessionProviderProps) {
           }
         }
       },
-    });
+    },
+    hostConn.mode === "bundled"
+      ? { baseUrl: hostConn.origin, hostId: hostConn.hostId ?? undefined }
+      : undefined,
+    );
     socketRef.current = socket;
     socket.connect();
     return () => {
@@ -1398,7 +1435,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       subscribedServersRef.current.clear();
       ackedServersRef.current.clear();
     };
-  }, [updateSlice, clearReconnectTimers, clearReconnectGrace]);
+  }, [hostReady, hostScopeKey, hostConn.origin, hostConn.hostId, hostConn.mode, setChromeConnected, updateSlice, clearReconnectTimers, clearReconnectGrace]);
 
   // Diff the desired attach set against active server subscriptions. Newly
   // attached servers subscribe (seeding an empty slice for a stable initial

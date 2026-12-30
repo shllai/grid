@@ -1,5 +1,10 @@
 import type { OperatorNote, ProjectSession } from "@/types";
 import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-signal";
+import {
+  getActiveHostConnection,
+  hostFetch,
+  resolveHostHttpUrl,
+} from "@/lib/host-connection";
 
 export type { ProjectSession };
 
@@ -12,16 +17,19 @@ function withServer(url: string, server: string): string {
 /** In-flight GET request deduplication map. */
 const inFlight = new Map<string, Promise<Response>>();
 
-/** Deduplicate concurrent GET requests to the same URL. Non-GET requests pass through. */
+/** Deduplicate concurrent GET requests to the same host-resolved URL. Non-GET requests pass through. */
 export async function deduplicatedFetch(url: string, init?: RequestInit): Promise<Response> {
+  const conn = getActiveHostConnection();
   const method = init?.method?.toUpperCase() ?? "GET";
-  if (method !== "GET") return fetch(url, init);
+  if (method !== "GET") return hostFetch(url, init, conn);
 
-  const existing = inFlight.get(url);
+  const resolvedUrl = resolveHostHttpUrl(url, conn);
+  const cacheKey = conn.hostId ? `${conn.hostId}:${resolvedUrl}` : resolvedUrl;
+  const existing = inFlight.get(cacheKey);
   if (existing) return existing.then(r => r.clone());
 
-  const promise = fetch(url, init).finally(() => inFlight.delete(url));
-  inFlight.set(url, promise);
+  const promise = hostFetch(url, init, conn).finally(() => inFlight.delete(cacheKey));
+  inFlight.set(cacheKey, promise);
   return promise.then(r => r.clone());
 }
 
@@ -177,7 +185,7 @@ export async function getDaemonAutostart(): Promise<DaemonAutostartResponse> {
 }
 
 export async function setDaemonAutostart(enabled: boolean): Promise<DaemonAutostartResponse> {
-  const res = await fetch("/api/daemon/autostart", {
+  const res = await hostFetch("/api/daemon/autostart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),
@@ -216,7 +224,7 @@ export async function sendToWindow(
   } = { text, mode };
   if (target === "agent") body.target = target;
   if (opts?.append) body.append = true;
-  const res = await fetch(
+  const res = await hostFetch(
     withServer(`/api/windows/${encodeURIComponent(windowId)}/send`, server),
     {
       method: "POST",
@@ -247,7 +255,7 @@ export async function sendOperatorRequest(
   template: string,
   text?: string,
 ): Promise<OperatorRequestResult> {
-  const res = await fetch(
+  const res = await hostFetch(
     withServer(`/api/windows/${encodeURIComponent(windowId)}/operator-request`, server),
     {
       method: "POST",
@@ -305,7 +313,7 @@ export async function startOperator(
     if (target.window) body.window = target.window;
     if (target.dir) body.dir = target.dir;
   }
-  const res = await fetch(withServer("/api/operator/start", server), {
+  const res = await hostFetch(withServer("/api/operator/start", server), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -422,7 +430,7 @@ export async function restartCodeServer(): Promise<CodeServerRestartResult> {
  * with the server's validation message.
  */
 export async function saveOpenAIMCPKey(key: string): Promise<{ keySet: boolean }> {
-  const res = await fetch("/api/openai-mcp/key", {
+  const res = await hostFetch("/api/openai-mcp/key", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ key }),
@@ -547,7 +555,7 @@ export type UpdateTriggerOptions = { allowMajor?: boolean };
  *  daemon-down / not-brew / no-update / major-gate) so the chip can surface
  *  the failure. Server-independent (the daemon is one process). */
 export async function triggerUpdate(opts?: UpdateTriggerOptions): Promise<UpdateTriggerResult> {
-  const res = await fetch("/api/update", {
+  const res = await hostFetch("/api/update", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(opts?.allowMajor ? { allowMajor: true } : {}),
@@ -595,7 +603,7 @@ type UpdateCheckWireTool = {
  *  support — or 409 on a dev build) with the server's error message, so the
  *  palette check commands can raise an honest error toast. */
 export async function checkForUpdates(source?: "github"): Promise<UpdateCheckResult> {
-  const res = await fetch("/api/updates/check", {
+  const res = await hostFetch("/api/updates/check", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(source ? { source } : {}),
@@ -639,7 +647,7 @@ export async function checkForUpdates(source?: "github"): Promise<UpdateCheckRes
  *  `triggerUpdate()` (watch target; already-running is a resolved result).
  *  Rejects on a non-2xx (e.g. 409 not-brew). */
 export async function triggerForceUpdate(opts?: UpdateTriggerOptions): Promise<UpdateTriggerResult> {
-  const res = await fetch("/api/update", {
+  const res = await hostFetch("/api/update", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(opts?.allowMajor ? { force: true, allowMajor: true } : { force: true }),
@@ -656,7 +664,7 @@ export async function triggerForceUpdate(opts?: UpdateTriggerOptions): Promise<U
  *  (e.g. 409 on a dev build or a down daemon). Server-independent (the daemon
  *  is one process). */
 export async function triggerRestart(): Promise<UpdateTriggerResult> {
-  const res = await fetch("/api/restart", {
+  const res = await hostFetch("/api/restart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
@@ -675,7 +683,7 @@ export async function uploadFile(
   formData.append("file", file);
   if (window) formData.append("window", window);
 
-  const res = await fetch(withServer(`/api/sessions/${encodeURIComponent(session)}/upload`, server), {
+  const res = await hostFetch(withServer(`/api/sessions/${encodeURIComponent(session)}/upload`, server), {
     method: "POST",
     body: formData,
   });
@@ -825,12 +833,12 @@ function nullableStringSetting(value: unknown): string | null {
 export async function markAnnouncement(id: string, action: "shown" | "dismiss" | "read"): Promise<void> {
   const segment = encodeURIComponent(id);
   const path = action === "read" ? `posts/${segment}/read` : `${segment}/${action}`;
-  const res = await fetch(`/api/announcements/${path}`, { method: "POST" });
+  const res = await hostFetch(`/api/announcements/${path}`, { method: "POST" });
   if (!res.ok) await throwOnError(res);
 }
 
 export async function postSettings(patch: Record<string, unknown>): Promise<void> {
-  const res = await fetch("/api/settings", {
+  const res = await hostFetch("/api/settings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -867,7 +875,7 @@ export type FabConfigDocument =
 
 /** Re-reads fab on every call (never deduplicated: the tab's freshness rule). */
 export async function getFabConfig(): Promise<FabConfigDocument> {
-  const res = await fetch("/api/fab-config");
+  const res = await hostFetch("/api/fab-config");
   if (!res.ok) await throwOnError(res);
   return res.json();
 }
@@ -876,7 +884,7 @@ export async function getFabConfig(): Promise<FabConfigDocument> {
 export async function postFabConfig(
   patch: Record<string, string | number | boolean | null>,
 ): Promise<FabConfigDocument> {
-  const res = await fetch("/api/fab-config", {
+  const res = await hostFetch("/api/fab-config", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -1187,7 +1195,7 @@ export type GigCliModels = { cli: string; discovery?: string; from?: string; fet
 export type GigModelsDocument = { models: GigCliModels[]; warnings?: string[] };
 
 async function gigRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = init ? await fetch(path, init) : await fetch(path);
+  const res = init ? await hostFetch(path, init) : await hostFetch(path);
   if (!res.ok) await throwOnError(res);
   return res.json();
 }
@@ -1312,7 +1320,7 @@ export async function setInstanceColor(color: string | null): Promise<void> {
 }
 
 export async function initInstanceColor(color: string): Promise<string> {
-  const res = await fetch("/api/settings/instance-color/init", {
+  const res = await hostFetch("/api/settings/instance-color/init", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ value: color }),
@@ -1340,7 +1348,7 @@ export async function getVapidPublicKey(): Promise<string> {
 
 /** POST a browser PushSubscription (its JSON form) to the server's store. */
 export async function subscribePush(subscription: PushSubscriptionJSON): Promise<void> {
-  const res = await fetch("/api/push/subscribe", {
+  const res = await hostFetch("/api/push/subscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(subscription),
@@ -1593,7 +1601,7 @@ export async function postOperatorNote(
   id: string,
   text: string,
 ): Promise<OperatorNote> {
-  const res = await fetch("/api/operator/notes", {
+  const res = await hostFetch("/api/operator/notes", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ server, id, text }),
@@ -1715,7 +1723,7 @@ export async function getOperatorRunFile(
   id: string,
   kind: "brief" | "log",
 ): Promise<OperatorRunFile> {
-  const res = await fetch(
+  const res = await hostFetch(
     `/api/operator/runs/${encodeURIComponent(server)}/${encodeURIComponent(id)}/${kind}`,
   );
   if (!res.ok) await throwOnError(res);
@@ -1726,7 +1734,7 @@ export async function getOperatorRunFile(
  *  tick runs one check (and a run only if something changed). An omitted
  *  reason is `manual` server-side. */
 export async function postOperatorWake(server: string, reason?: string): Promise<void> {
-  const res = await fetch("/api/operator/wake", {
+  const res = await hostFetch("/api/operator/wake", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(reason ? { server, reason } : { server }),
@@ -1752,7 +1760,7 @@ export interface CronCreateBody {
 /** POST /api/cron/create — 201 with the created entry (assigned id included);
  *  a validation failure rejects with the server's 400 error text. */
 export async function createCron(server: string, body: CronCreateBody): Promise<CronEntry> {
-  const res = await fetch(withServer("/api/cron/create", server), {
+  const res = await hostFetch(withServer("/api/cron/create", server), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1773,7 +1781,7 @@ export async function muteCron(
 ): Promise<{ ok: boolean }> {
   const body: { id: string; muted: boolean; for?: string } = { id, muted };
   if (forDuration !== undefined) body.for = forDuration;
-  const res = await fetch(withServer("/api/cron/mute", server), {
+  const res = await hostFetch(withServer("/api/cron/mute", server), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1798,7 +1806,7 @@ export interface CronEditBody {
 /** POST /api/cron/edit — 200 with the updated entry; 400 carries the server's
  *  validation text; 409 when a cron tick is in progress (retryable). */
 export async function editCron(server: string, body: CronEditBody): Promise<CronEntry> {
-  const res = await fetch(withServer("/api/cron/edit", server), {
+  const res = await hostFetch(withServer("/api/cron/edit", server), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1814,7 +1822,7 @@ export async function pinCron(
   id: string,
   pinned: boolean,
 ): Promise<{ ok: boolean }> {
-  const res = await fetch(withServer("/api/cron/pin", server), {
+  const res = await hostFetch(withServer("/api/cron/pin", server), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, pinned }),
@@ -1825,7 +1833,7 @@ export async function pinCron(
 
 /** POST /api/cron/delete — `{id}`. 404 on an unknown id. */
 export async function deleteCron(server: string, id: string): Promise<{ ok: boolean }> {
-  const res = await fetch(withServer("/api/cron/delete", server), {
+  const res = await hostFetch(withServer("/api/cron/delete", server), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }),
@@ -1837,13 +1845,13 @@ export async function deleteCron(server: string, id: string): Promise<{ ok: bool
 // --- Embedded Tailscale (tsnet) ---
 
 export async function getTailscaleStatus(): Promise<TailscaleSignal> {
-  const res = await fetch("/api/tailscale/status");
+  const res = await hostFetch("/api/tailscale/status");
   if (!res.ok) await throwOnError(res);
   return narrowTailscaleSignal(await res.json());
 }
 
 export async function postTailscaleLogout(): Promise<TailscaleSignal> {
-  const res = await fetch("/api/tailscale/logout", {
+  const res = await hostFetch("/api/tailscale/logout", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
@@ -1853,7 +1861,7 @@ export async function postTailscaleLogout(): Promise<TailscaleSignal> {
 }
 
 export async function postTailscaleRename(hostname: string | null): Promise<TailscaleSignal> {
-  const res = await fetch("/api/tailscale/rename", {
+  const res = await hostFetch("/api/tailscale/rename", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ hostname }),
@@ -1863,7 +1871,7 @@ export async function postTailscaleRename(hostname: string | null): Promise<Tail
 }
 
 export async function postTailscaleRetry(): Promise<TailscaleSignal> {
-  const res = await fetch("/api/tailscale/retry", {
+  const res = await hostFetch("/api/tailscale/retry", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
@@ -1987,7 +1995,7 @@ function parseHostCheckResult(value: unknown): HostCheckResult | null {
 }
 
 export async function getHosts(): Promise<HostsListResponse> {
-  const res = await fetch("/api/hosts");
+  const res = await hostFetch("/api/hosts");
   if (!res.ok) await throwOnError(res);
   const data: unknown = await res.json();
   if (!isObjectRecord(data)) return { self: { hostname: "", os: "" }, hosts: [] };
@@ -1999,7 +2007,7 @@ export async function getHosts(): Promise<HostsListResponse> {
 }
 
 export async function addHost(req: HostAddRequest): Promise<HostAddResponse> {
-  const res = await fetch("/api/hosts/add", {
+  const res = await hostFetch("/api/hosts/add", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -2009,7 +2017,7 @@ export async function addHost(req: HostAddRequest): Promise<HostAddResponse> {
 }
 
 export async function removeHost(name: string): Promise<{ removed: boolean; name: string }> {
-  const res = await fetch("/api/hosts/remove", {
+  const res = await hostFetch("/api/hosts/remove", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
@@ -2022,7 +2030,7 @@ export async function checkHosts(req?: {
   name?: string;
   names?: string[];
 }): Promise<{ results: HostCheckResult[] }> {
-  const res = await fetch("/api/hosts/check", {
+  const res = await hostFetch("/api/hosts/check", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req ?? {}),
@@ -2041,7 +2049,7 @@ export async function updateHostUrl(req: {
   name: string;
   url: string;
 }): Promise<{ host: HostListEntry }> {
-  const res = await fetch("/api/hosts/update-url", {
+  const res = await hostFetch("/api/hosts/update-url", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -2275,7 +2283,7 @@ export async function scanHopRepos(
   if (opts.depth !== undefined) payload.depth = opts.depth;
   if (opts.group) payload.group = opts.group;
   if (opts.dryRun !== undefined) payload.dryRun = opts.dryRun;
-  const res = await fetch("/api/hop/scan", {
+  const res = await hostFetch("/api/hop/scan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -2295,7 +2303,7 @@ export async function scanHopRepos(
 export async function addHopRepo(dir: string, group?: string): Promise<HopScanResponse> {
   const payload: { dir: string; group?: string } = { dir };
   if (group) payload.group = group;
-  const res = await fetch("/api/hop/add", {
+  const res = await hostFetch("/api/hop/add", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -2309,7 +2317,7 @@ export async function addHopRepo(dir: string, group?: string): Promise<HopScanRe
 
 export async function cloneHopRepo(target: CloneHopTarget): Promise<HopCloneResponse> {
   const payload = typeof target === "string" ? { name: target } : target;
-  const res = await fetch("/api/hop/clone", {
+  const res = await hostFetch("/api/hop/clone", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -2327,7 +2335,7 @@ export async function cloneHopRepo(target: CloneHopTarget): Promise<HopCloneResp
 }
 
 export async function removeHopRepo(name: string): Promise<HopReposResponse> {
-  const res = await fetch("/api/hop/rm", {
+  const res = await hostFetch("/api/hop/rm", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
@@ -2558,7 +2566,7 @@ export interface PlanChartTab {
 /** Plain `fetch`, not the deduplicated one: a refetch after a `plans` event
  *  must not be handed the response of a request sent before the change. */
 async function getPlanJSON<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  const res = await hostFetch(url);
   if (!res.ok) await throwOnError(res);
   return res.json();
 }
@@ -2576,7 +2584,7 @@ export function listPlans(opts?: { includeUnbound?: boolean }): Promise<PlanList
 }
 
 export async function bindPlan(slug: string, server: string): Promise<PlanBindResponse> {
-  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/bind`, {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/bind`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ server }),
@@ -2590,7 +2598,7 @@ export function getPlan(slug: string): Promise<PlanDetail> {
 }
 
 export async function refreshPlan(slug: string): Promise<PlanDetail> {
-  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/refresh`, {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
@@ -2603,7 +2611,7 @@ export async function updatePlanPolicy(
   slug: string,
   patch: PlanPolicyPatch,
 ): Promise<PlanPolicyResponse> {
-  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/policy`, {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/policy`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -2613,7 +2621,7 @@ export async function updatePlanPolicy(
 }
 
 async function postPlanIssue<T>(slug: string, key: string, verb: string, body: object): Promise<T> {
-  const res = await fetch(
+  const res = await hostFetch(
     `/api/plans/${encodeURIComponent(slug)}/issues/${encodeURIComponent(key)}/${verb}`,
     {
       method: "POST",
@@ -2727,7 +2735,7 @@ export function getLinearAuthStatus(): Promise<LinearAuthStatus> {
 
 /** POST /api/linear/auth/key: verify and persist a write-only Personal API key. */
 export async function saveLinearAPIKey(apiKey: string): Promise<LinearAccountMetadata> {
-  const res = await fetch("/api/linear/auth/key", {
+  const res = await hostFetch("/api/linear/auth/key", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ api_key: apiKey }),
@@ -2740,7 +2748,7 @@ export async function saveLinearAPIKey(apiKey: string): Promise<LinearAccountMet
 export async function startLinearOAuth(
   opts: LinearOAuthStartOptions = {},
 ): Promise<LinearOAuthStartResponse> {
-  const res = await fetch("/api/linear/auth/oauth/start", {
+  const res = await hostFetch("/api/linear/auth/oauth/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(opts),
@@ -2753,7 +2761,7 @@ export async function startLinearOAuth(
 export async function completeLinearOAuth(
   body: LinearOAuthCompleteBody,
 ): Promise<LinearAccountMetadata> {
-  const res = await fetch("/api/linear/auth/oauth/complete", {
+  const res = await hostFetch("/api/linear/auth/oauth/complete", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -2764,7 +2772,7 @@ export async function completeLinearOAuth(
 
 /** POST /api/linear/auth/remove: disconnect one Linear organization account. */
 export async function removeLinearAccount(orgSlug: string): Promise<LinearAuthStatus> {
-  const res = await fetch("/api/linear/auth/remove", {
+  const res = await hostFetch("/api/linear/auth/remove", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ org_slug: orgSlug }),

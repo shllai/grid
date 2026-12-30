@@ -1,3 +1,8 @@
+import {
+  getActiveHostConnection,
+  hostKeyForConnection,
+  resolveHostWsUrl,
+} from "../host-connection";
 import { decodeWsBinaryFrame } from "./codec";
 import {
   GRID_BIN_KIND_SCROLLBACK,
@@ -101,17 +106,20 @@ interface InternalStream {
   callbacks: GridStreamCallbacks;
 }
 
-function gridTerminalsSocketURL(): string {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/ws/grid/terminals`;
+export interface GridTerminalMuxOptions {
+  hostKey?: string;
+  wsUrl?: string;
 }
 
 export class GridTerminalMux {
+  readonly hostKey: string;
+  readonly wsUrl: string | undefined;
   private ws: WebSocket | null = null;
   private nextStreamId = 1;
   private nextReqId = 1;
   private readonly streams = new Map<number, InternalStream>();
   private readonly pendingScrollback = new Map<number, PendingScrollbackReq>();
+  private readonly connectionListeners = new Set<(connected: boolean) => void>();
   private focusedStreamId = 0;
 
   private backoff = GRID_MUX_RECONNECT_BASE_MS;
@@ -123,6 +131,24 @@ export class GridTerminalMux {
   private pageHidden = false;
   private closed = false;
   private listenersRegistered = false;
+
+  constructor(opts: GridTerminalMuxOptions = {}) {
+    this.hostKey = opts.hostKey?.trim() || "default";
+    this.wsUrl = opts.wsUrl;
+  }
+
+  onConnectionChange(cb: (connected: boolean) => void): () => void {
+    this.connectionListeners.add(cb);
+    return () => {
+      this.connectionListeners.delete(cb);
+    };
+  }
+
+  private notifyConnectionChange(connected: boolean): void {
+    for (const cb of this.connectionListeners) {
+      cb(connected);
+    }
+  }
 
   private readonly onWakeEvent = () => {
     this.probeLiveness();
@@ -378,6 +404,10 @@ export class GridTerminalMux {
       }
       this.ws = null;
     }
+    this.notifyConnectionChange(false);
+    if (muxPool.get(this.hostKey) === this) {
+      muxPool.delete(this.hostKey);
+    }
   }
 
   private allocateStreamId(): number {
@@ -472,6 +502,11 @@ export class GridTerminalMux {
     });
   }
 
+  private resolveSocketUrl(): string {
+    if (this.wsUrl) return this.wsUrl;
+    return resolveHostWsUrl("/ws/grid/terminals", getActiveHostConnection());
+  }
+
   private ensureConnected(): void {
     if (this.closed || this.streams.size === 0) return;
     if (
@@ -480,7 +515,9 @@ export class GridTerminalMux {
     ) {
       return;
     }
-    const ws = new WebSocket(gridTerminalsSocketURL());
+    const targetUrl = this.resolveSocketUrl();
+    if (!targetUrl) return;
+    const ws = new WebSocket(targetUrl);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
@@ -490,6 +527,7 @@ export class GridTerminalMux {
       this.openedAt = Date.now();
       this.outstandingPingSince = null;
       this.syncHeartbeat();
+      this.notifyConnectionChange(true);
 
       for (const st of this.streams.values()) {
         if (!st.closed) {
@@ -516,6 +554,10 @@ export class GridTerminalMux {
       this.ws = null;
       this.stopHeartbeat();
       this.cancelWakeProbe();
+      for (const st of this.streams.values()) {
+        st.isOwner = false;
+      }
+      this.notifyConnectionChange(false);
       for (const [reqId, req] of this.pendingScrollback.entries()) {
         clearTimeout(req.timer);
         this.pendingScrollback.delete(reqId);
@@ -729,6 +771,10 @@ export class GridTerminalMux {
         // Ignore close errors
       }
     }
+    for (const st of this.streams.values()) {
+      st.isOwner = false;
+    }
+    this.notifyConnectionChange(false);
     if (!this.closed && this.streams.size > 0) {
       this.scheduleReconnect();
     }
@@ -774,11 +820,35 @@ export class GridTerminalMux {
   }
 }
 
-let singletonMux: GridTerminalMux | null = null;
+const muxPool = new Map<string, GridTerminalMux>();
 
-export function getGridTerminalMux(): GridTerminalMux {
-  if (!singletonMux) {
-    singletonMux = new GridTerminalMux();
+export function getGridTerminalMux(hostKey?: string, wsUrl?: string): GridTerminalMux {
+  const conn = getActiveHostConnection();
+  const key = hostKey?.trim() || hostKeyForConnection(conn);
+  const resolvedWsUrl = wsUrl ?? resolveHostWsUrl("/ws/grid/terminals", conn);
+  const existing = muxPool.get(key);
+  if (existing && (!wsUrl || existing.wsUrl === resolvedWsUrl)) {
+    return existing;
   }
-  return singletonMux;
+  if (existing) {
+    existing.close();
+    muxPool.delete(key);
+  }
+  const mux = new GridTerminalMux({ hostKey: key, wsUrl: resolvedWsUrl });
+  muxPool.set(key, mux);
+  return mux;
+}
+
+export function disposeGridTerminalMux(hostKey: string): void {
+  const existing = muxPool.get(hostKey);
+  if (!existing) return;
+  existing.close();
+  muxPool.delete(hostKey);
+}
+
+export function disposeAllGridTerminalMuxesForTest(): void {
+  for (const mux of muxPool.values()) {
+    mux.close();
+  }
+  muxPool.clear();
 }

@@ -22,6 +22,7 @@ import {
   switchShellServer,
 } from "@/lib/shell";
 import { BrowserHostStrip, ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
+import { BundledHostStatus } from "@/components/desktop-shell/bundled-host-status";
 import { ShellHostsProvider } from "@/components/desktop-shell/shell-hosts-context";
 import { ModifierHintsProvider } from "@/hooks/use-modifier-hints";
 import { ShellAccentReporter } from "@/components/desktop-shell/accent-reporter";
@@ -62,6 +63,7 @@ import { isModalOpen } from "@/lib/overlay-presence";
 import { CommandPalette, type PaletteAction } from "@/components/command-palette";
 import { getHosts, DAEMON_SERVER } from "@/api/client";
 import { fetchGridHost, resolveGridTarget } from "@/api/grid-client";
+import { useHostConnection } from "@/lib/host-connection";
 import { parseGridCanonicalRef } from "@/lib/grid-chords";
 import {
   resolvePasteJumpAction,
@@ -349,16 +351,22 @@ function AppLayoutContent() {
     layoutAttachServer(DAEMON_SERVER);
   }, [layoutAttachServer]);
 
+  const hostConn = useHostConnection();
+  const bundledBlocked = hostConn.mode === "bundled" && hostConn.status !== "connected";
   const [gridHost, setGridHost] = useState<ReconciledHost | null>(null);
   const refreshGridHost = useCallback(() => {
+    if (hostConn.mode === "bundled" && hostConn.status !== "connected") {
+      setGridHost(null);
+      return;
+    }
     void fetchGridHost()
       .then((res) => setGridHost(res))
       .catch(() => {});
-  }, []);
+  }, [hostConn.mode, hostConn.status]);
 
   useEffect(() => {
     refreshGridHost();
-  }, [refreshGridHost]);
+  }, [refreshGridHost, hostConn.origin, hostConn.hostId]);
 
   const fallbackConnected =
     layoutServers.length > 0 && layoutServers.every((s) => layoutConnectedByServer.get(s.name));
@@ -492,10 +500,10 @@ function AppLayoutContent() {
                 showQuickHostSwitcher={showQuickHostSwitcher}
               />
             )}
-            {isShell() && <ShellBadgeReporter />}
-            {isShell() && <ShellAccentReporter />}
-            {isShell() && <ShellNameplateReporter />}
-            {isShell() && <ShellCanonicalUrlReporter />}
+            {isShell() && !bundledBlocked && <ShellBadgeReporter />}
+            {isShell() && !bundledBlocked && <ShellAccentReporter />}
+            {isShell() && !bundledBlocked && <ShellNameplateReporter />}
+            {isShell() && !bundledBlocked && <ShellCanonicalUrlReporter />}
             <div
               role={!isShell() && showDesktopStrip ? "banner" : undefined}
               className="shrink-0 bg-bg-chrome"
@@ -530,9 +538,13 @@ function AppLayoutContent() {
               <AnnouncementPreview post={preview} placement="ticker" onRead={readPreview} onDismiss={dismissPreview} />
             )}
             <div className="rk-app-stage relative flex-1 min-h-0">
-              <Suspense fallback={null}>
-                <Outlet />
-              </Suspense>
+              {bundledBlocked ? (
+                <BundledHostStatus hostConn={hostConn} />
+              ) : (
+                <Suspense fallback={null}>
+                  <Outlet />
+                </Suspense>
+              )}
               <Suspense fallback={null}>
                 <QuakeTerminal />
               </Suspense>

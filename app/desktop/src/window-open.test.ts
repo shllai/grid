@@ -101,9 +101,13 @@ test("guest navigation to a non-http(s) scheme is denied, not forwarded", () => 
   assert.equal(guestNavigationAction("vscode://vscode-remote/ssh-remote+h/p"), "deny");
   assert.equal(guestNavigationAction("mailto:user@example.com"), "deny");
   assert.equal(guestNavigationAction("file:///etc/passwd"), "deny");
+  assert.equal(guestNavigationAction("grid-app://ui/"), "deny");
+  assert.equal(guestNavigationAction("GRID-APP://ui/workspace/shared-ws"), "deny");
   assert.equal(guestNavigationAction("about:blank"), "deny");
   assert.equal(guestNavigationAction("javascript:alert(1)"), "deny");
   assert.equal(guestNavigationAction("smb://fileserver/share"), "deny");
+  assert.equal(windowOpenAction("grid-app://ui/"), "deny");
+  assert.equal(windowOpenAction("file:///etc/passwd"), "deny");
 });
 
 test("parseCanonicalTabUrl parses canonical, @N, %40N, #%N, #<surface>, and #web/<n> fragments", () => {
