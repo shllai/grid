@@ -1816,4 +1816,24 @@ func TestCronSoleWriterParityAndTick(t *testing.T) {
 	if gotDir != dir || tickResp.Servers != 2 || tickResp.Fires != 1 || tickResp.Held || len(tickResp.Diags) != 0 {
 		t.Fatalf("unexpected tick response: gotDir=%q resp=%+v", gotDir, tickResp)
 	}
+
+	// POST /api/cron/edit must succeed while cron.AcquireProcessOwner is held.
+	relOwner, err := cron.AcquireProcessOwner(dir)
+	if err != nil {
+		t.Fatalf("AcquireProcessOwner: %v", err)
+	}
+	t.Cleanup(relOwner)
+	editPayload := fmt.Sprintf(`{"id":%q,"name":"once-fresh-edited","schedule":{"kind":"once","in":"20m"}}`, createdOnce.ID)
+	erec := httptest.NewRecorder()
+	router.ServeHTTP(erec, httptest.NewRequest(http.MethodPost, "/api/cron/edit?server=ws-a", strings.NewReader(editPayload)))
+	if erec.Code != http.StatusOK {
+		t.Fatalf("POST /api/cron/edit under ProcessOwner status = %d: %s", erec.Code, erec.Body.String())
+	}
+	var edited cronEntryJSON
+	if err := json.Unmarshal(erec.Body.Bytes(), &edited); err != nil {
+		t.Fatal(err)
+	}
+	if edited.Name != "once-fresh-edited" || edited.Schedule.Kind != cron.ScheduleOnce {
+		t.Fatalf("edited entry = %+v", edited)
+	}
 }

@@ -460,6 +460,15 @@ func TestAcquireProcessOwnerBlocksExternalAndSerializesInProcess(t *testing.T) {
 		t.Fatalf("watches len = %d, want %d", len(st.Watches), workers)
 	}
 
+	// In-process MigrateLegacy must also succeed while ProcessOwner is held.
+	migRes, err := MigrateLegacy(statePath)
+	if err != nil {
+		t.Fatalf("in-process MigrateLegacy under ProcessOwner: %v", err)
+	}
+	if migRes.StatePath != statePath {
+		t.Fatalf("MigrateLegacy StatePath = %q, want %q", migRes.StatePath, statePath)
+	}
+
 	// Release returns OS lock ownership to external callers.
 	release()
 	heldAfter, err := ProbeStateLock(statePath)

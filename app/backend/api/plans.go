@@ -91,11 +91,12 @@ type planDeps struct {
 	kicker     *planKicker
 	cronTicker func() bool
 
-	cacheOnce sync.Once
-	cache     *linear.HostCache
-	locks     keyedLocks
-	tickGates sync.Map
-	dedupe    *planmachine.NotifyDedupe
+	cacheOnce  sync.Once
+	cache      *linear.HostCache
+	locks      keyedLocks
+	tickGates  sync.Map
+	dedupeOnce sync.Once
+	dedupe     *planmachine.NotifyDedupe
 
 	accountStoreMu          sync.Mutex
 	accountStore            *linear.AccountStore
@@ -201,9 +202,9 @@ func (f planFetcher) GetTeamSchema(ctx context.Context, teamID string) (linear.T
 }
 
 func (s *Server) planNotifyDedupe() *planmachine.NotifyDedupe {
-	if s.plans.dedupe == nil {
+	s.plans.dedupeOnce.Do(func() {
 		s.plans.dedupe = planmachine.NewNotifyDedupe()
-	}
+	})
 	return s.plans.dedupe
 }
 

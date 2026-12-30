@@ -96,7 +96,7 @@ func Edit(dir, slug, id string, now time.Time, apply func(*Entry)) (Entry, bool,
 func acquireEditLock(dir string) (func(), error) {
 	deadline := time.Now().Add(editLockRetryBudget)
 	for {
-		release, err := acquireLock(LockPath(dir))
+		release, err := acquireLockForDir(dir)
 		if err == nil {
 			return release, nil
 		}

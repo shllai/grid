@@ -55,10 +55,6 @@ var (
 	operatorCreateReserve = 5 * time.Second
 )
 
-// operatorDeliverDeadline is the wall-clock budget for boot-readiness waits in
-// sibling callers (such as cron session respawn).
-var operatorDeliverDeadline = 25 * time.Second
-
 // operatorServerDeliverDeadline is the Host Operator delivery budget, paired
 // with WaitThroughWalls: with nobody watching the pane the wait rides out a
 // wall the user clears from the drawer.

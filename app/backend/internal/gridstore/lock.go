@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"grid/internal/apphome"
+	"grid/internal/filelock"
 )
 
 const (
@@ -83,15 +83,6 @@ type WriterLock struct {
 	owner WriterLockOwner
 }
 
-// AcquireDefaultWriterLock acquires <apphome.GridDir()>/server.lock.
-func AcquireDefaultWriterLock(owner WriterLockOwner) (*WriterLock, error) {
-	dir, err := apphome.GridDir()
-	if err != nil {
-		return nil, fmt.Errorf("gridstore: resolve GridDir: %w", err)
-	}
-	return AcquireWriterLock(dir, owner)
-}
-
 // AcquireWriterLock takes a non-blocking exclusive OS flock on <gridDir>/server.lock
 // (mode 0600) and atomically writes the owner JSON metadata while holding the lock.
 func AcquireWriterLock(gridDir string, owner WriterLockOwner) (*WriterLock, error) {
@@ -108,9 +99,9 @@ func AcquireWriterLock(gridDir string, owner WriterLockOwner) (*WriterLock, erro
 	}
 	_ = os.Chmod(lockPath, fileMode)
 
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := filelock.TryExclusive(f); err != nil {
 		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if errors.Is(err, filelock.ErrBusy) {
 			return nil, &WriterLockError{
 				Path:  lockPath,
 				Owner: readWriterLockOwnerWithRetry(lockPath),
@@ -138,45 +129,56 @@ func AcquireWriterLock(gridDir string, owner WriterLockOwner) (*WriterLock, erro
 // mutating lock contents.
 func ProbeWriterLock(gridDir string) (WriterLockStatus, error) {
 	lockPath := filepath.Join(gridDir, WriterLockFileName)
+	exists, held, err := probeLockFile(lockPath)
+	if err != nil {
+		return WriterLockStatus{}, err
+	}
+	if !exists {
+		return WriterLockStatus{Path: lockPath}, nil
+	}
+	var owner *WriterLockOwner
+	if held {
+		owner = readWriterLockOwnerWithRetry(lockPath)
+	} else {
+		owner = readWriterLockOwner(lockPath)
+	}
+	return WriterLockStatus{
+		Path:   lockPath,
+		Exists: true,
+		Held:   held,
+		Owner:  owner,
+	}, nil
+}
+
+func probeLockFile(lockPath string) (exists bool, held bool, err error) {
 	info, err := os.Lstat(lockPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return WriterLockStatus{Path: lockPath}, nil
+			return false, false, nil
 		}
-		return WriterLockStatus{}, fmt.Errorf("gridstore: stat writer lock %s: %w", lockPath, err)
+		return false, false, fmt.Errorf("gridstore: stat lock %s: %w", lockPath, err)
 	}
 	if info.IsDir() {
-		return WriterLockStatus{}, fmt.Errorf("gridstore: writer lock %s is a directory", lockPath)
+		return false, false, fmt.Errorf("gridstore: lock %s is a directory", lockPath)
 	}
 
 	f, err := os.OpenFile(lockPath, os.O_RDONLY, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return WriterLockStatus{Path: lockPath}, nil
+			return false, false, nil
 		}
-		return WriterLockStatus{}, fmt.Errorf("gridstore: open writer lock %s: %w", lockPath, err)
+		return false, false, fmt.Errorf("gridstore: open lock %s: %w", lockPath, err)
 	}
 	defer func() { _ = f.Close() }()
 
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return WriterLockStatus{
-				Path:   lockPath,
-				Exists: true,
-				Held:   true,
-				Owner:  readWriterLockOwnerWithRetry(lockPath),
-			}, nil
+	if err := filelock.TryExclusive(f); err != nil {
+		if errors.Is(err, filelock.ErrBusy) {
+			return true, true, nil
 		}
-		return WriterLockStatus{}, fmt.Errorf("gridstore: probe flock %s: %w", lockPath, err)
+		return false, false, fmt.Errorf("gridstore: probe flock %s: %w", lockPath, err)
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-
-	return WriterLockStatus{
-		Path:   lockPath,
-		Exists: true,
-		Held:   false,
-		Owner:  readWriterLockOwner(lockPath),
-	}, nil
+	return true, false, nil
 }
 
 // Path returns the server.lock file path.

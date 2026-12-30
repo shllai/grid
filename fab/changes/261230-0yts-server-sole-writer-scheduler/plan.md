@@ -218,57 +218,62 @@ All new behaviors MUST be verified on isolated throwaway fixtures (`XDG_STATE_HO
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `serverboot.Run` acquires exclusive non-blocking `<gridDir>/server.lock` with JSON owner metadata before store/scheduler/listener startup, and duplicate/simultaneous startups (`gridd`+`gridd`, `gridd`+`grid serve`) fail fast with `*WriterLockError` without double scheduling or state mutation.
-- [ ] A-002 R2: `state.db` upgrades losslessly from Schema v1 to Schema v2 (`meta.schema_version = '2'`, `meta.sole_writer = 'server'`) preserving all stable IDs and plan links; `OpenReadOnlyStore` permits offline reads while refusing writes with `ErrReadOnlyStore`; `GET /api/health` advertises `capabilities.soleWriter: true` and `store.schemaVersion: 2`.
-- [ ] A-003 R3: Running server holds continuous OS flocks on `operator/state.yaml.lock`, `cron/.lock`, and the `cron/` directory inode while in-process server mutations and ticks execute cleanly via Go mutexes.
-- [ ] A-004 R4: Both headless `gridd` and transition `grid serve` run the full shared `serverruntime` scheduler stack (`HostLoop`, `PlanTick`/`planKicker`, Grid-backed unbound `AutopilotStep`, `cron.Ticker` + respawner) over the server's singleton `*gridstore.Service`, and `riff.SpawnGrid` rejects nil `opts.Store`.
-- [ ] A-005 R5: Autopilot persists `DispatchOpID` + `SpawningWorktree`/`SpawningBranch`, passes `OpID` into `riff.SpawnGrid` / `state.db` `idempotency`, and runs `reconcileSpawning` before Q1–Q5 so server restarts during dispatch resume exactly one attempt across all three crash boundaries.
-- [ ] A-006 R6: All workspace-bound Plan bindings (`bind`/`unbind`), reads (`list`/`show`/`frontier`/`inbox`/`map`), clearing (`answer`/`reject`/`clear`/`state`), `policy`, `chart`, `tick`, `retry`, `result`, `propose`, and issue verbs execute via server HTTP operations through `gridclient`, preserving external Linear edits under fresh-read `content:` locks and enforcing `owner_host` fencing.
-- [ ] A-007 R7: All Autopilot (`queue`/`step`/`stop`/`status`/`rm`/`resume`/`pause`) and Operator (`track *`, `check`, `brief`, `adopt`, `wake`, `request`, `hooks` wake, `run-exec`) verbs execute via server HTTP operations through `gridclient`.
-- [ ] A-008 R8: All Cron verbs (`add`, `edit`, `rm`, `mute`, `pin`, `list`, `tick`) execute via server HTTP operations (`/api/cron*`, `POST /api/cron/tick`) through `gridclient` with full CLI parity.
-- [ ] A-009 R9: Offline `grid agent hook` sidecars, `grid context save|load|list`, and read-only `grid gig-context` / `grid tab url` succeed while the server is stopped without mutating `state.db`, and sidecars reconcile when the server starts.
-- [ ] A-010 R10: `gridstore.EvaluateWriterPreflight` and `grid doctor [--json]` `"sole-writer preflight"` emit explicit structured results (`clean`, `upgrade_ready`, `obsolete_writers_detected`, `incompatible_schema`) and actionable findings/remedies for obsolete writers.
+- [x] A-001 R1: `serverboot.Run` acquires exclusive non-blocking `<gridDir>/server.lock` with JSON owner metadata before store/scheduler/listener startup, and duplicate/simultaneous startups (`gridd`+`gridd`, `gridd`+`grid serve`) fail fast with `*WriterLockError` without double scheduling or state mutation.
+- [x] A-002 R2: `state.db` upgrades losslessly from Schema v1 to Schema v2 (`meta.schema_version = '2'`, `meta.sole_writer = 'server'`) preserving all stable IDs and plan links; `OpenReadOnlyStore` permits offline reads while refusing writes with `ErrReadOnlyStore`; `GET /api/health` advertises `capabilities.soleWriter: true` and `store.schemaVersion: 2`.
+- [x] A-003 R3: Running server holds continuous OS flocks on `operator/state.yaml.lock`, `cron/.lock`, and the `cron/` directory inode while in-process server mutations and ticks execute cleanly via Go mutexes.
+- [x] A-004 R4: Both headless `gridd` and transition `grid serve` run the full shared `serverruntime` scheduler stack (`HostLoop`, `PlanTick`/`planKicker`, Grid-backed unbound `AutopilotStep`, `cron.Ticker` + respawner) over the server's singleton `*gridstore.Service`, and `riff.SpawnGrid` rejects nil `opts.Store`.
+- [x] A-005 R5: Autopilot persists `DispatchOpID` + `SpawningWorktree`/`SpawningBranch`, passes `OpID` into `riff.SpawnGrid` / `state.db` `idempotency`, and runs `reconcileSpawning` before Q1–Q5 so server restarts during dispatch resume exactly one attempt across all three crash boundaries.
+- [x] A-006 R6: All workspace-bound Plan bindings (`bind`/`unbind`), reads (`list`/`show`/`frontier`/`inbox`/`map`), clearing (`answer`/`reject`/`clear`/`state`), `policy`, `chart`, `tick`, `retry`, `result`, `propose`, and issue verbs execute via server HTTP operations through `gridclient`, preserving external Linear edits under fresh-read `content:` locks and enforcing `owner_host` fencing.
+- [x] A-007 R7: All Autopilot (`queue`/`step`/`stop`/`status`/`rm`/`resume`/`pause`) and Operator (`track *`, `check`, `brief`, `adopt`, `wake`, `request`, `hooks` wake, `run-exec`) verbs execute via server HTTP operations through `gridclient`.
+- [x] A-008 R8: All Cron verbs (`add`, `edit`, `rm`, `mute`, `pin`, `list`, `tick`) execute via server HTTP operations (`/api/cron*`, `POST /api/cron/tick`) through `gridclient` with full CLI parity.
+- [x] A-009 R9: Offline `grid agent hook` sidecars, `grid context save|load|list`, and read-only `grid gig-context` / `grid tab url` succeed while the server is stopped without mutating `state.db`, and sidecars reconcile when the server starts.
+- [x] A-010 R10: `gridstore.EvaluateWriterPreflight` and `grid doctor [--json]` `"sole-writer preflight"` emit explicit structured results (`clean`, `upgrade_ready`, `obsolete_writers_detected`, `incompatible_schema`) and actionable findings/remedies for obsolete writers.
 
 ### Behavioral Correctness
 
-- [ ] A-011 R2: Pre-SHL-174 Schema v1 writers fail closed with `*IncompatibleSchemaError` against Schema v2 `state.db` both while the server is running and while it is stopped.
-- [ ] A-012 R3: External older writers targeting `operator/state.yaml` or `cron/` while the server runs fail closed (`ErrBusy`, `ErrEntriesBusy`, `ErrTickHeld`) without mutating state or firing duplicate ticks.
-- [ ] A-013 R6: `grid plan` clearing/policy/binding/tick verbs fail closed with host + remedy when the server is unreachable, with zero silent direct-Linear or direct-disk fallback writes.
-- [ ] A-014 R9: MCP tool-child isolation (`default_host` ignored, `--host` exit 2) holds across all newly routed `plan`, `operator`, and `cron` commands.
+- [x] A-011 R2: Pre-SHL-174 Schema v1 writers fail closed with `*IncompatibleSchemaError` against Schema v2 `state.db` both while the server is running and while it is stopped.
+- [x] A-012 R3: External older writers targeting `operator/state.yaml` or `cron/` while the server runs fail closed (`ErrBusy`, `ErrEntriesBusy`, `ErrTickHeld`) without mutating state or firing duplicate ticks.
+- [x] A-013 R6: `grid plan` clearing/policy/binding/tick verbs fail closed with host + remedy when the server is unreachable, with zero silent direct-Linear or direct-disk fallback writes.
+- [x] A-014 R9: MCP tool-child isolation (`default_host` ignored, `--host` exit 2) holds across all newly routed `plan`, `operator`, and `cron` commands.
 
 ### Removal Verification
 
-- [ ] A-015 R6: `writePlanDirectWithAccount` and direct `state.db` write paths in `cmd/grid/plan*.go` are removed with no dead fallback code left behind.
-- [ ] A-016 R7: Direct `operator/state.yaml`, `pass-*.lock`, `host.wake`, and `cron/*.yaml` CLI write paths in `cmd/grid/operator*.go` and `cmd/grid/cron*.go` are removed.
-- [ ] A-017 R4: Ad-hoc `gridstore.OpenDefaultStore()` calls inside server callbacks and `internal/riff/grid.go` fallback open are removed.
+- [x] A-015 R6: `writePlanDirectWithAccount` and direct `state.db` write paths in `cmd/grid/plan*.go` are removed with no dead fallback code left behind.
+- [x] A-016 R7: Direct `operator/state.yaml`, `pass-*.lock`, `host.wake`, and `cron/*.yaml` CLI write paths in `cmd/grid/operator*.go` and `cmd/grid/cron*.go` are removed.
+- [x] A-017 R4: Ad-hoc `gridstore.OpenDefaultStore()` calls inside server callbacks and `internal/riff/grid.go` fallback open are removed.
 
 ### Scenario Coverage
 
-- [ ] A-018 R1: Automated tests verify simultaneous/duplicate startup rejection (`gridd`+`gridd` and `gridd`+`grid serve` on distinct ports) and clean lock recovery after process exit.
-- [ ] A-019 R5: Automated tests verify restart-during-dispatch single-attempt resume across all three crash boundaries (pre-`wt create`, post-`wt create`, post-`SpawnGrid` commit) with zero duplicate worktrees or tabs.
-- [ ] A-020 R6: Automated tests verify external Linear edits to unrelated project/issue sections survive server `bind`, `unbind`, `policy`, and `answer` writes, and `owner_host` fencing rejects unauthorized cross-host binds (`409`) and skips non-owner ticks.
-- [ ] A-021 R10: Automated tests verify `EvaluateWriterPreflight` and `grid doctor --json` across `clean`, `upgrade_ready`, `obsolete_writers_detected` (all obsolete writer kinds), and `incompatible_schema`.
-- [ ] A-022 R11: `just lint`, `just test-backend`, `just test-backend-race`, `just test-demo`, and `just demo server-sole-writer --before main` pass cleanly on isolated fixtures without touching live workspaces.
+- [x] A-018 R1: Automated tests verify simultaneous/duplicate startup rejection (`gridd`+`gridd` and `gridd`+`grid serve` on distinct ports) and clean lock recovery after process exit.
+- [x] A-019 R5: Automated tests verify restart-during-dispatch single-attempt resume across all three crash boundaries (pre-`wt create`, post-`wt create`, post-`SpawnGrid` commit) with zero duplicate worktrees or tabs.
+- [x] A-020 R6: Automated tests verify external Linear edits to unrelated project/issue sections survive server `bind`, `unbind`, `policy`, and `answer` writes, and `owner_host` fencing rejects unauthorized cross-host binds (`409`) and skips non-owner ticks.
+- [x] A-021 R10: Automated tests verify `EvaluateWriterPreflight` and `grid doctor --json` across `clean`, `upgrade_ready`, `obsolete_writers_detected` (all obsolete writer kinds), and `incompatible_schema`.
+- [x] A-022 R11: `just lint`, `just test-backend`, `just test-backend-race`, `just test-demo`, and `just demo server-sole-writer --before main` pass cleanly on isolated fixtures without touching live workspaces.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-023 R5: Ambiguous or unreadable store state during `reconcileSpawning` leaves `Attempt.Spawning` intact so rule Q3 escalates fail-closed rather than spawning a duplicate attempt.
-- [ ] A-024 R1: Stale `server.lock` left after an ungraceful crash is cleanly overwritten on next server startup once OS `flock` succeeds, and `ProbeWriterLock` distinguishes live lock holders from stale metadata.
+- [x] A-023 R5: Ambiguous or unreadable store state during `reconcileSpawning` leaves `Attempt.Spawning` intact so rule Q3 escalates fail-closed rather than spawning a duplicate attempt.
+- [x] A-024 R1: Stale `server.lock` left after an ungraceful crash is cleanly overwritten on next server startup once OS `flock` succeeds, and `ProbeWriterLock` distinguishes live lock holders from stale metadata.
 
 ### Code Quality
 
-- [ ] A-025 Pattern consistency: New closed-set enums (`WriterPreflightStatus`, `ObsoleteWriterKind`, etc.) use named Go types with `Parse*` functions and `//exhaustive:enforce` switches where appropriate; all HTTP routes follow uniform `GET`/`POST` (Constitution IX).
-- [ ] A-026 No unnecessary duplication: Existing `internal/gridclient`, `internal/gridstore`, `internal/filelock`, `internal/fsatomic`, and `api` error/auth/version-guard middleware are reused without duplicating helpers; no comments narrate code or cite change IDs/PR numbers.
+- [x] A-025 Pattern consistency: New closed-set enums (`WriterPreflightStatus`, `ObsoleteWriterKind`, etc.) use named Go types with `Parse*` functions and `//exhaustive:enforce` switches where appropriate; all HTTP routes follow uniform `GET`/`POST` (Constitution IX).
+- [x] A-026 No unnecessary duplication: Existing `internal/gridclient`, `internal/gridstore`, `internal/filelock`, `internal/fsatomic`, and `api` error/auth/version-guard middleware are reused without duplicating helpers; no comments narrate code or cite change IDs/PR numbers.
 
 ### Security
 
-- [ ] A-027 R6: All subprocess calls in new/moved runtime code use `exec.CommandContext` with explicit argument slices and bounded timeouts; all user-provided IDs/slugs/keys/paths are validated before queries, lock paths, or subprocess execution; all new `/api/*` routes enforce `apiAuthMiddleware` and `apiVersionGuardMiddleware`.
+- [x] A-027 R6: All subprocess calls in new/moved runtime code use `exec.CommandContext` with explicit argument slices and bounded timeouts; all user-provided IDs/slugs/keys/paths are validated before queries, lock paths, or subprocess execution; all new `/api/*` routes enforce `apiAuthMiddleware` and `apiVersionGuardMiddleware`.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/grid/cron.go:95-96` (`cronDirFn`) — unused test seam left over after removing direct CLI `cronDir()` disk access (still referenced only by test cleanup in `cron_test.go` and `mcp_runner_test.go`)
+- `app/backend/internal/autopilot/grid_spawn.go` (`GridSpawner`) — superseded in server runtime by `serverruntime.GridPlanSpawner`; currently only referenced in `internal/autopilot/*_test.go`
 
 ## Assumptions
 

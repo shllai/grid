@@ -10,12 +10,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"grid/internal/apphome"
 	"grid/internal/cron"
-	"grid/internal/filelock"
 	"grid/internal/operator"
 )
 
@@ -425,14 +423,6 @@ func scanForeignStateLocks(opDir, cronDir string) []ObsoleteWriterFinding {
 }
 
 func probeReadOnlyLockHeld(lockPath string) bool {
-	f, err := os.OpenFile(lockPath, os.O_RDONLY, 0)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	if err := filelock.TryExclusive(f); err != nil {
-		return errors.Is(err, filelock.ErrBusy)
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false
+	_, held, err := probeLockFile(lockPath)
+	return err == nil && held
 }

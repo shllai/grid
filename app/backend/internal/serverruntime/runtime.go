@@ -55,6 +55,7 @@ type Runtime struct {
 	gridSvc          *gridstore.Service
 	planNotifyDedupe *planmachine.NotifyDedupe
 	planTickGates    sync.Map
+	respawnHooks     *cronRespawnHooks
 }
 
 // New constructs a Runtime with production defaults for omitted options.

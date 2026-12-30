@@ -23,6 +23,16 @@ const (
 	cronSessionCmdTimeout     = 5 * time.Second
 )
 
+type cronRespawnHooks struct {
+	listClosed       func(store *snapshot.Store, server string) ([]snapshot.ClosedWindow, error)
+	deleteClosed     func(store *snapshot.Store, server, id string) error
+	findGitRoot      func(dir string) string
+	spawn            func(ctx context.Context, opts riff.Options) (riff.Result, error)
+	setWindowOptions func(ctx context.Context, windowID, server string, ops []tmux.WindowOptionOp) error
+	deliver          func(ctx context.Context, engine *inject.Engine, t inject.Tmux, server, paneID, text string, opts inject.ReadyOpts) (inject.Readiness, error)
+	notify           func(ctx context.Context, title, body, url string) error
+}
+
 // CronSessionRespawner returns the production cron.Deps.SessionRespawner
 // bound to snapStore and the Runtime's gig facts and notification bridge.
 func (r *Runtime) CronSessionRespawner(snapStore *snapshot.Store) func(context.Context, cron.Fire) cron.Outcome {
@@ -38,7 +48,40 @@ func (r *Runtime) cronRespawnSession(ctx context.Context, store *snapshot.Store,
 	if store == nil {
 		return r.cronSessionRespawnEscalate(ctx, fire, "", "closed-window store unavailable")
 	}
-	closed, err := store.ListClosed(server)
+	listClosed := func(st *snapshot.Store, srv string) ([]snapshot.ClosedWindow, error) {
+		return st.ListClosed(srv)
+	}
+	deleteClosed := func(st *snapshot.Store, srv, id string) error {
+		return st.DeleteClosed(srv, id)
+	}
+	findGitRoot := config.FindGitRoot
+	spawnFn := riff.Spawn
+	setWindowOpts := tmux.SetWindowOptions
+	deliverFn := func(ctx context.Context, engine *inject.Engine, t inject.Tmux, srv, paneID, text string, opts inject.ReadyOpts) (inject.Readiness, error) {
+		return inject.DeliverWhenReady(ctx, t, srv, paneID, text, inject.SendOpts{Submit: true, Unattended: true}, engine, opts)
+	}
+	if r != nil && r.respawnHooks != nil {
+		if r.respawnHooks.listClosed != nil {
+			listClosed = r.respawnHooks.listClosed
+		}
+		if r.respawnHooks.deleteClosed != nil {
+			deleteClosed = r.respawnHooks.deleteClosed
+		}
+		if r.respawnHooks.findGitRoot != nil {
+			findGitRoot = r.respawnHooks.findGitRoot
+		}
+		if r.respawnHooks.spawn != nil {
+			spawnFn = r.respawnHooks.spawn
+		}
+		if r.respawnHooks.setWindowOptions != nil {
+			setWindowOpts = r.respawnHooks.setWindowOptions
+		}
+		if r.respawnHooks.deliver != nil {
+			deliverFn = r.respawnHooks.deliver
+		}
+	}
+
+	closed, err := listClosed(store, server)
 	if err != nil {
 		return r.cronSessionRespawnEscalate(ctx, fire, "", "list closed: "+err.Error())
 	}
@@ -65,13 +108,13 @@ func (r *Runtime) cronRespawnSession(ctx context.Context, store *snapshot.Store,
 	if len(rec.Window.Panes) > 0 {
 		cwd = rec.Window.Panes[0].Cwd
 	}
-	if config.FindGitRoot(cwd) == "" {
+	if findGitRoot(cwd) == "" {
 		return r.cronSessionRespawnEscalate(ctx, fire, "", fmt.Sprintf("cwd %q is not inside a git repository", cwd))
 	}
 
 	sctx, scancel := context.WithTimeout(ctx, cronSessionSpawnTimeout)
 	defer scancel()
-	res, err := riff.Spawn(sctx, riff.Options{
+	res, err := spawnFn(sctx, riff.Options{
 		Server:         server,
 		Session:        rec.Session,
 		Where:          "checkout",
@@ -87,12 +130,12 @@ func (r *Runtime) cronRespawnSession(ctx context.Context, store *snapshot.Store,
 	stampCtx, stampCancel := context.WithTimeout(ctx, cronSessionCmdTimeout)
 	defer stampCancel()
 	if wops := snapshot.WindowOptionOps(rec.Window); len(wops) > 0 {
-		if serr := tmux.SetWindowOptions(stampCtx, res.WindowID, server, wops); serr != nil {
+		if serr := setWindowOpts(stampCtx, res.WindowID, server, wops); serr != nil {
 			slog.Warn("cron session respawn: options not re-stamped on spawned window",
 				"server", server, "window", res.WindowID, "err", serr)
 		}
 	}
-	if derr := store.DeleteClosed(server, rec.ID); derr != nil {
+	if derr := deleteClosed(store, server, rec.ID); derr != nil {
 		slog.Warn("cron session respawn: closed-window record not dropped after resume",
 			"server", server, "id", rec.ID, "err", derr)
 	}
@@ -100,14 +143,13 @@ func (r *Runtime) cronRespawnSession(ctx context.Context, store *snapshot.Store,
 	dctx, dcancel := context.WithTimeout(ctx, cronSessionDeliverTimeout+cronSessionCmdTimeout)
 	defer dcancel()
 	engine := inject.NewEngine(cronSessionRespawnBuffer)
-	readiness, err := inject.DeliverWhenReady(
+	readiness, err := deliverFn(
 		dctx,
+		engine,
 		runtimeReadyTmux{},
 		server,
 		res.PaneID,
 		inject.Sanitize(fire.Text()),
-		inject.SendOpts{Submit: true, Unattended: true},
-		engine,
 		inject.ReadyOpts{
 			Deadline: cronSessionDeliverTimeout,
 			State:    runtimeBoundedPaneAgentState,
@@ -136,6 +178,12 @@ func (r *Runtime) cronSessionRespawnEscalate(ctx context.Context, fire cron.Fire
 	title := "cron: " + name
 	body := fmt.Sprintf("session respawn failed on %s: %s", server, detail)
 	deepLink := cron.PushURL(server, windowID)
+	if r != nil && r.respawnHooks != nil && r.respawnHooks.notify != nil {
+		if err := r.respawnHooks.notify(ctx, title, body, deepLink); err != nil {
+			slog.Warn("cron session respawn escalation notify failed", "server", server, "entry", fire.Entry.ID, "err", err)
+		}
+		return cron.Outcome{Status: "respawn-failed", Detail: detail, Restored: windowID != ""}
+	}
 	if srv, _ := r.currentServer(); srv != nil {
 		srv.Notify(ctx, title, body, deepLink)
 	} else if _, err := push.Notify(ctx, title, body, deepLink); err != nil {

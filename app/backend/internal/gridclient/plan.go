@@ -294,13 +294,6 @@ func (c *Client) UnbindPlan(ctx context.Context, workspace, account string) (Pla
 	return out, err
 }
 
-// RefreshPlan calls POST /api/plans/{id}/refresh.
-func (c *Client) RefreshPlan(ctx context.Context, id, account string) (PlanDetailResponse, error) {
-	var out PlanDetailResponse
-	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/refresh"+planQuerySuffix(account), DeadlinePlanRead, map[string]any{}, &out)
-	return out, err
-}
-
 // UpdatePlanPolicy calls POST /api/plans/{id}/policy.
 func (c *Client) UpdatePlanPolicy(ctx context.Context, id string, patch linear.PolicyPatch, account string) (PlanPolicyResponse, error) {
 	var out PlanPolicyResponse

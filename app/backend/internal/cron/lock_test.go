@@ -138,6 +138,18 @@ func TestAcquireProcessOwnerBlocksExternalAndAllowsInProcess(t *testing.T) {
 		t.Fatalf("entries = %d, diags = %+v, want 6 entries and 0 diags", len(entries), diags)
 	}
 
+	// In-process Edit (both name-only and schedule-changing) must succeed under ProcessOwner.
+	targetID := entries[0].ID
+	edited, found, err := Edit(dir, slug, targetID, time.Unix(1700000100, 0), func(e *Entry) {
+		e.Schedule = Schedule{Kind: ScheduleEvery, Interval: Duration{2 * time.Hour}}
+	})
+	if err != nil || !found || edited.Schedule.Interval.Duration != 2*time.Hour {
+		t.Fatalf("in-process Edit under ProcessOwner = (%+v, %v, %v)", edited, found, err)
+	}
+	if lines := ReadLog(filepath.Join(dir, slug+".log")); len(lines) != 1 || lines[0].Outcome != "rescheduled" {
+		t.Fatalf("Edit log lines = %+v, want 1 rescheduled line", lines)
+	}
+
 	release()
 	tickHeld, entriesHeld, err = ProbeLocks(dir)
 	if err != nil || tickHeld || entriesHeld {

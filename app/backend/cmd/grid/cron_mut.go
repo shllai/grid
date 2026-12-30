@@ -35,10 +35,10 @@ func newCronRmCmd() *cobra.Command {
 			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
-				return wrapGridClientErr(sink, false, err)
+				return wrapGridClientErr(sink, asJSON, err)
 			}
 			if err := client.CronDelete(cmdContext(cmd), slug, args[0]); err != nil {
-				return wrapGridClientErr(sink, false, mapCronNotFoundErr(args[0], err))
+				return wrapGridClientErr(sink, asJSON, mapCronNotFoundErr(args[0], err))
 			}
 			if asJSON {
 				sink.JSONResult(cronRmReceipt{ID: args[0], Removed: true})
@@ -140,7 +140,7 @@ func runCronMuteFlag(cmd *cobra.Command, id string, opts cronMuteOpts) error {
 	}
 	on := !opts.off
 	if _, err := client.CronMute(cmdContext(cmd), slug, id, on, ""); err != nil {
-		return wrapGridClientErr(sink, false, mapCronNotFoundErr(id, err))
+		return wrapGridClientErr(sink, opts.asJSON, mapCronNotFoundErr(id, err))
 	}
 	if opts.asJSON {
 		sink.JSONResult(cronMuteReceipt{ID: id, Muted: on})
@@ -172,7 +172,7 @@ func runCronMuteLease(cmd *cobra.Command, id string, opts cronMuteOpts) error {
 	}
 	resp, err := client.CronMute(cmdContext(cmd), slug, id, true, opts.forDur.String())
 	if err != nil {
-		return wrapGridClientErr(sink, false, mapCronNotFoundErr(id, err))
+		return wrapGridClientErr(sink, opts.asJSON, mapCronNotFoundErr(id, err))
 	}
 	until := resp.Until
 	if resp.UntilUnix > 0 {
