@@ -13,7 +13,45 @@
 - **Workspace authority (`internal/gridstore`)**: Pure-Go embedded SQLite (`modernc.org/sqlite`, WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db` is the durable authority for Grid workspaces, ordered tabs, split/stack layout trees, typed surfaces (`terminal`, `webview`, `vscode`, `gui`), Plan Machine bindings/issue links, idempotency, and closed-tab undo entries.
 - **Terminal multiplexer (`shllai/gmux`, `internal/gmux`)**: Detached per-workspace `gmuxd` daemons under `$XDG_STATE_HOME/grid/mux/<mux_id>/` own Grid PTYs over frozen HMXP v1 binary framing. The Go daemon relays `/ws/grid/terminals` with one lazy Unix socket per `(wsClient, mux_id)` so `gmuxd` terminals survive Go daemon restarts untouched. Pinned `gmux` + `gmuxd` versions live in `configs/gmux/pinned-version.env` (`scripts/ensure-pinned-gmux.sh`).
 - **Frontend & desktop shell**: Pure-Grid routes (`/`, `/workspace[/$workspace[/$tab]]`, `/plan/$id`; `/grid*` redirects), `<GridTerminal>` shared GPU/Canvas2D HMXP v1 renderer, and `window.gridShell` desktop bridge.
-- **Single release pipeline**: `just release` (guarded to clean `main`) pushes stable `vMAJOR.MINOR.PATCH` tags starting at `v0.1.0`. `.github/workflows/release.yml` publishes `grid-{version}-{os}-{arch}.tar.gz` (single `grid` binary at archive root), `checksums.txt`, and `grid-desktop-{version}-{arch}.{dmg,AppImage,exe}` (macOS built and ad-hoc-signed on `[self-hosted, parallels-macos]`). What's New Pages deploys via `.github/workflows/pages.yml` to `https://shllai.github.io/grid/`.
+- **Single release pipeline**: `just release` (guarded to clean `main`) pushes stable `vMAJOR.MINOR.PATCH` tags starting at `v0.1.0`. `.github/workflows/release.yml` publishes `grid-{version}-{os}-{arch}.tar.gz` (containing `grid`, `gridd`, `code-bridge/grid-code-bridge.vsix`, and `code-bridge/VERSION`), `checksums.txt`, and `grid-desktop-{version}-{arch}.{dmg,AppImage,exe}` (macOS built and ad-hoc-signed on `[self-hosted, parallels-macos]`). What's New Pages deploys via `.github/workflows/pages.yml` to `https://shllai.github.io/grid/`.
+
+### Headless Server (`gridd`), Transition `grid serve`, and Installer Contract
+
+- **Dual entrypoints over shared boot (`internal/serverboot`)**:
+  - `gridd` (`app/backend/cmd/gridd`) is the foreground headless server executable. It does not import `app/backend/build/frontendembed`, embeds zero browser SPA bytes, and answers non-API/WS routes with HTTP `404` JSON (`{"code":"headless_server","error":"..."}`).
+  - `grid serve` (`app/backend/cmd/grid`) is retained for the transition release as the browser-serving entrypoint on the exact same `serverboot.Run` lifecycle (`ServerMode: transition` + `frontendembed.Frontend`).
+- **Health negotiation & fail-closed write refusal**:
+  - `GET /api/health` preserves all legacy top-level fields and adds `serverMode` (`headless` | `transition`), `api` (`{current, min, max, header}`), `host` (`{id: "host_<ULID>", hostname, os, arch, ...}`), and live-derived `capabilities` (`headless`, `ui`, `gridStore`, `gmux`, `tmux`, `mcp`, `tunnel`, `codeBridge`, `apiNegotiation`).
+  - Mutating `POST /api/*` requests carrying an out-of-range `X-Grid-Api-Version` fail closed with HTTP `426 Upgrade Required` (`code: "incompatible_api_version"`); malformed headers return HTTP `400` (`code: "invalid_api_version"`). Absent headers remain allowed during transition; `GET /api/health` is never blocked.
+  - Opening `state.db` with a stored `meta['schema_version']` newer than supported refuses all writes fail-closed with HTTP `426` (`code: "incompatible_schema_version"`) while leaving `state.db` readable for diagnostics and untouched on disk.
+- **Running `gridd` and `grid serve` in full isolation**:
+  ```bash
+  # Create isolated state, config, and tmux dirs (never touch live ~/.local/state/grid)
+  ISO="$(mktemp -d)"
+  export HOME="$ISO/home" XDG_STATE_HOME="$ISO/state" GRID_CONFIG_DIR="$ISO/config" TMUX_TMPDIR="$ISO/tmux"
+  mkdir -p "$HOME" "$XDG_STATE_HOME" "$GRID_CONFIG_DIR" "$TMUX_TMPDIR"
+
+  # 1. Start foreground headless gridd on an isolated loopback port
+  GRID_HOST=127.0.0.1 GRID_PORT=21950 GRID_SERVER_ALLOWLIST=iso-test- ./gridd
+
+  # 2. Stop gridd and start transition grid serve against the SAME $XDG_STATE_HOME
+  #    (preserves identical host.id in state.db and all ws_*/tab_*/mux_id state)
+  GRID_HOST=127.0.0.1 GRID_PORT=21950 GRID_SERVER_ALLOWLIST=iso-test- ./grid serve
+  ```
+- **Mixed-version isolated runners (`scripts/test-e2e.sh` and `scripts/demo.sh`)**:
+  - `scripts/test-e2e.sh` supports `GRID_E2E_SERVER_MODE=serve|gridd`, `GRID_E2E_SERVER_BIN=<path>`, `GRID_E2E_SERVER_REF=<git-ref>`, `GRID_E2E_CLIENT_ROOT=<dir>`, `GRID_E2E_CLIENT_REF=<git-ref>`, and `GRID_E2E_CLI_BIN=<path>`, cleaning up temporary worktrees, `gmuxd` daemons, and tmux sockets on `EXIT`.
+  - `scripts/demo.sh` builds both `grid` and `gridd` (when `cmd/gridd` exists in the target ref) into the isolated CLI rig and supports `--server-ref <ref>`, `--client-ref <ref>`, `GRID_DEMO_SERVER_BIN`, and `GRID_DEMO_CLIENT_BIN`.
+- **Candidate & release archive contract (for `shll` installer handoff)**:
+  - Archive naming: `grid-{version}-{os}-{arch}.tar.gz` paired with `checksums.txt` (`sha256sum` format).
+  - Required archive entries:
+    ```text
+    grid
+    gridd
+    code-bridge/grid-code-bridge.vsix
+    code-bridge/VERSION
+    ```
+  - `internal/codebridge.Embedded()` resolves `<exe-dir>/code-bridge/` and `<exe-dir>/../share/grid/code-bridge/` (following symlinks) before falling back to the build-time embed FS, so `gridd` installs created from extracted archives resolve code-bridge assets cleanly.
+  - Build a local verified candidate fixture into `dist/candidate/` with `just build-candidate-archive` (uses `scripts/build.sh` + `scripts/package-archive.sh`).
 
 ---
 

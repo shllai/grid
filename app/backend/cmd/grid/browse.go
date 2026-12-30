@@ -12,10 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"grid/api"
 	"grid/internal/present"
 	"grid/internal/tmux"
 	"grid/internal/validate"
@@ -109,6 +111,7 @@ func postBrowserOpen(ctx context.Context, origin, window, server, pane, rawURL s
 		return true, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderAPIVersion, strconv.Itoa(api.APIVersionCurrent))
 	resp, err := browseClient.Do(req)
 	if err != nil {
 		return false, false, err

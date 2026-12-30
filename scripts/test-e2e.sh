@@ -20,6 +20,14 @@ set -euo pipefail
 # checkout (the demo lane's --before pass serves a base ref's code from a
 # temporary worktree); the harness itself — identity, lock, cleanup, and the
 # Playwright run — always belongs to THIS tree.
+#
+# Independent server/client selection (when GRID_E2E_APP_ROOT is unset):
+#   GRID_E2E_SERVER_MODE=serve|gridd (default: serve)
+#   GRID_E2E_SERVER_BIN=<path>       prebuilt gridd or grid binary
+#   GRID_E2E_SERVER_REF=<git-ref>    build server binary from detached worktree
+#   GRID_E2E_CLIENT_ROOT=<dir>       serve frontend from another directory
+#   GRID_E2E_CLIENT_REF=<git-ref>    serve frontend from detached worktree
+#   GRID_E2E_CLI_BIN=<path>          explicit grid CLI binary for specs
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/e2e-env.sh"
 GRID_CODE_SERVER_PORT="$E2E_CODE_SERVER_PORT"
@@ -198,6 +206,7 @@ E2E_DATA_HOME="$E2E_STATE_HOME/data"
 # per rig in the multi-rig lane). Empty until launch so cleanup running early
 # is a no-op for the group kill.
 DEV_PGIDS=()
+E2E_TEMP_WORKTREES=()
 _bench_wan_active=0
 
 reap_gmuxd_under() {
@@ -307,10 +316,17 @@ cleanup() {
       ;;
   esac
   reap_gmuxd_under "$E2E_STATE_HOME"
-  local _rs
+  local _rs _wt
   for _rs in ${RIG_STATE[@]+"${RIG_STATE[@]}"}; do
     [ "$_rs" = "$E2E_STATE_HOME" ] && continue
     reap_gmuxd_under "$_rs"
+  done
+  for _wt in ${E2E_TEMP_WORKTREES[@]+"${E2E_TEMP_WORKTREES[@]}"}; do
+    if [ -e "$_wt/.git" ]; then
+      git -C "$REPO_ROOT" worktree remove --force "$_wt" >/dev/null 2>&1 || true
+    else
+      rmdir "$_wt" 2>/dev/null || true
+    fi
   done
   rm -rf "$E2E_STATE_HOME"
 }
@@ -510,26 +526,95 @@ spawn_group() {
   DEV_PGIDS+=("$pgid")
 }
 
+E2E_SERVER_MODE="${GRID_E2E_SERVER_MODE:-serve}"
+case "$E2E_SERVER_MODE" in
+  serve|gridd) ;;
+  *)
+    echo "ERROR: invalid GRID_E2E_SERVER_MODE='$E2E_SERVER_MODE' (expected 'serve' or 'gridd')" >&2
+    exit 2
+    ;;
+esac
+
+resolve_ref_worktree() {
+  local ref="$1" label="$2" wt commit
+  if [[ "$ref" == -* ]]; then
+    echo "ERROR: $label ref must not start with '-': $ref" >&2
+    exit 2
+  fi
+  if ! commit="$(git -C "$REPO_ROOT" rev-parse --verify --end-of-options "${ref}^{commit}" 2>/dev/null)"; then
+    echo "ERROR: could not resolve $label ref '$ref'" >&2
+    exit 1
+  fi
+  wt="$(mktemp -d "/tmp/grid-e2e-${label}-XXXXXX")"
+  if ! git -C "$REPO_ROOT" worktree add --detach "$wt" -- "$commit" >/dev/null 2>&1; then
+    rmdir "$wt" 2>/dev/null || true
+    echo "ERROR: could not create temporary worktree for $label ref '$ref'" >&2
+    exit 1
+  fi
+  E2E_TEMP_WORKTREES+=("$wt")
+  E2E_WORKTREE_OUT="$wt"
+}
+
 if [ -n "${GRID_E2E_APP_ROOT:-}" ]; then
   # GRID_E2E_APP_ROOT (the demo lane's --before pass) serves another checkout's
   # code: `just dev` must resolve THAT tree's justfile and entrypoint.
   spawn_group "cd \"$GRID_E2E_APP_ROOT\" && GRID_PORT=$E2E_PORT GRID_SERVER_ALLOWLIST=$E2E_TMUX_FAMILY E2E_TMUX_FAMILY=$E2E_TMUX_FAMILY GRID_CODE_SERVER_PORT=$GRID_CODE_SERVER_PORT GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$E2E_STATE_HOME XDG_DATA_HOME=$E2E_DATA_HOME GRID_CONFIG_DIR=$GRID_CONFIG_DIR E2E_HARNESS=1 exec just dev"
 else
-  # Build the backend binary once into the run's state home and run it directly
-  # (no air / live-reload needed — the suite never edits Go sources mid-run,
-  # and in multi-rig mode every air instance would collide on app/backend/tmp/rk).
-  # In multi-rig mode every rig gets its own Vite dep-optimizer cache dir so
-  # concurrent Vite instances never race on node_modules/.vite; single-rig runs
-  # keep Vite's default node_modules/.vite cache so repeated local runs stay warm.
-  cp "$REPO_ROOT/configs/tmux/default.conf" "$REPO_ROOT/app/backend/build/tmux.conf"
-  echo "e2e harness: building the backend once..."
-  (cd "$REPO_ROOT/app/backend" && go build -o "$E2E_STATE_HOME/rk" ./cmd/grid)
+  # Resolve server binary (explicit prebuilt binary, detached git ref, or working tree).
+  E2E_BACKEND_BIN=""
+  if [ -n "${GRID_E2E_SERVER_BIN:-}" ]; then
+    if [ ! -x "$GRID_E2E_SERVER_BIN" ]; then
+      echo "ERROR: GRID_E2E_SERVER_BIN is not executable: $GRID_E2E_SERVER_BIN" >&2
+      exit 1
+    fi
+    E2E_BACKEND_BIN="$(cd "$(dirname "$GRID_E2E_SERVER_BIN")" && pwd)/$(basename "$GRID_E2E_SERVER_BIN")"
+  else
+    _server_src="$REPO_ROOT"
+    if [ -n "${GRID_E2E_SERVER_REF:-}" ]; then
+      resolve_ref_worktree "$GRID_E2E_SERVER_REF" "server"
+      _server_src="$E2E_WORKTREE_OUT"
+    fi
+    _server_pkg="./cmd/grid"
+    if [ "$E2E_SERVER_MODE" = "gridd" ]; then
+      _server_pkg="./cmd/gridd"
+    fi
+    if [ ! -d "$_server_src/app/backend/${_server_pkg#./}" ]; then
+      echo "ERROR: $_server_pkg not found in $_server_src/app/backend" >&2
+      exit 1
+    fi
+    cp "$_server_src/configs/tmux/default.conf" "$_server_src/app/backend/build/tmux.conf"
+    E2E_BACKEND_BIN="$E2E_STATE_HOME/rk"
+    echo "e2e harness: building $_server_pkg from $_server_src..."
+    (cd "$_server_src/app/backend" && go build -o "$E2E_BACKEND_BIN" "$_server_pkg")
+  fi
+
+  # Resolve client root (explicit directory, detached git ref, or working tree).
+  E2E_CLIENT_ROOT="$REPO_ROOT"
+  if [ -n "${GRID_E2E_CLIENT_ROOT:-}" ]; then
+    if [ ! -d "$GRID_E2E_CLIENT_ROOT/app/frontend" ]; then
+      echo "ERROR: GRID_E2E_CLIENT_ROOT missing app/frontend: $GRID_E2E_CLIENT_ROOT" >&2
+      exit 1
+    fi
+    E2E_CLIENT_ROOT="$(cd "$GRID_E2E_CLIENT_ROOT" && pwd)"
+  elif [ -n "${GRID_E2E_CLIENT_REF:-}" ]; then
+    resolve_ref_worktree "$GRID_E2E_CLIENT_REF" "client"
+    E2E_CLIENT_ROOT="$E2E_WORKTREE_OUT"
+    if [ ! -d "$E2E_CLIENT_ROOT/app/frontend/node_modules" ]; then
+      echo "e2e harness: installing frontend dependencies for client ref $GRID_E2E_CLIENT_REF..."
+      (cd "$E2E_CLIENT_ROOT/app/frontend" && pnpm install --frozen-lockfile --prefer-offline) >/dev/null
+    fi
+  fi
+
+  printf -v _q_repo_backend '%q' "$REPO_ROOT/app/backend"
+  printf -v _q_backend_bin '%q' "$E2E_BACKEND_BIN"
+  printf -v _q_client_dir '%q' "$E2E_CLIENT_ROOT/app/frontend"
   for (( i=0; i<E2E_WORKERS; i++ )); do
     _p="${RIG_PORT[$i]}"; _f="${RIG_FAMILY[$i]}"; _s="${RIG_STATE[$i]}"
-    spawn_group "cd $REPO_ROOT/app/backend && echo \$\$ > $_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_s XDG_DATA_HOME=$_s/data GRID_CONFIG_DIR=$_s/config exec $E2E_STATE_HOME/rk"
+    printf -v _q_s '%q' "$_s"
+    spawn_group "cd $_q_repo_backend && echo \$\$ > $_q_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_q_s XDG_DATA_HOME=$_q_s/data GRID_CONFIG_DIR=$_q_s/config exec $_q_backend_bin"
     _vite_cache=""
-    [ "$E2E_WORKERS" -gt 1 ] && _vite_cache="VITE_CACHE_DIR=$_s/vite"
-    spawn_group "cd $REPO_ROOT/app/frontend && GRID_PORT=$_p GRID_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"
+    [ "$E2E_WORKERS" -gt 1 ] && _vite_cache="VITE_CACHE_DIR=$_q_s/vite"
+    spawn_group "cd $_q_client_dir && GRID_PORT=$_p GRID_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"
   done
 fi
 
@@ -599,7 +684,15 @@ run_playwright() {
     "$SCRIPT_DIR/gui-perf-link.sh" on "$BENCH_BACKEND_PORT" "${GRID_BENCH_WAN_RTT:-100}" "${GRID_BENCH_WAN_MBIT:-20}" >&2
     _bench_wan_active=1
   fi
-  cd "$PLAYWRIGHT_DIR" && GRID_PORT=$E2E_PORT E2E_PORT=$E2E_PORT E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" GRID_CODE_SERVER_PORT="$GRID_CODE_SERVER_PORT" XDG_STATE_HOME="${RIG_STATE[0]}" GRID_CONFIG_DIR="$GRID_CONFIG_DIR" E2E_RIGS="$E2E_RIGS" GRID_E2E_WORKERS="$E2E_WORKERS" BENCH_BACKEND_PORT="$BENCH_BACKEND_PORT" BENCH_BACKEND_PID_FILE="$BENCH_BACKEND_PID_FILE" PWTEST_CHILD_PROCESS_TIMEOUT="${PWTEST_CHILD_PROCESS_TIMEOUT:-15000}" without_lock_fd node "$SCRIPT_DIR/playwright-exec.mjs" ${PLAYWRIGHT_CONFIG_ARGS[@]+"${PLAYWRIGHT_CONFIG_ARGS[@]}"} "$@"
+  local cli_bin_env=""
+  if [ -n "${GRID_E2E_CLI_BIN:-}" ]; then
+    if [ ! -x "$GRID_E2E_CLI_BIN" ]; then
+      echo "ERROR: GRID_E2E_CLI_BIN is not executable: $GRID_E2E_CLI_BIN" >&2
+      return 1
+    fi
+    cli_bin_env="$(cd "$(dirname "$GRID_E2E_CLI_BIN")" && pwd)/$(basename "$GRID_E2E_CLI_BIN")"
+  fi
+  cd "$PLAYWRIGHT_DIR" && GRID_PORT=$E2E_PORT E2E_PORT=$E2E_PORT E2E_TMUX_SERVER="$E2E_TMUX_SERVER" E2E_TMUX_FAMILY="$E2E_TMUX_FAMILY" GRID_CODE_SERVER_PORT="$GRID_CODE_SERVER_PORT" GRID_E2E_SERVER_MODE="$E2E_SERVER_MODE" GRID_E2E_CLI_BIN="$cli_bin_env" XDG_STATE_HOME="${RIG_STATE[0]}" GRID_CONFIG_DIR="$GRID_CONFIG_DIR" E2E_RIGS="$E2E_RIGS" GRID_E2E_WORKERS="$E2E_WORKERS" BENCH_BACKEND_PORT="$BENCH_BACKEND_PORT" BENCH_BACKEND_PID_FILE="$BENCH_BACKEND_PID_FILE" PWTEST_CHILD_PROCESS_TIMEOUT="${PWTEST_CHILD_PROCESS_TIMEOUT:-15000}" without_lock_fd node "$SCRIPT_DIR/playwright-exec.mjs" ${PLAYWRIGHT_CONFIG_ARGS[@]+"${PLAYWRIGHT_CONFIG_ARGS[@]}"} "$@"
 }
 
 # Concurrency throttle (load, not correctness — the derived identity already

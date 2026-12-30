@@ -28,6 +28,30 @@ func TestProbe_SuccessAndNormalization(t *testing.T) {
 			"version":      "v3.25.0",
 			"os":           "linux",
 			"tunnel":       6123,
+			"serverMode":   "headless",
+			"api": map[string]any{
+				"current": 1,
+				"min":     1,
+				"max":     1,
+				"header":  "X-Grid-Api-Version",
+			},
+			"host": map[string]any{
+				"id":       "host_01J00000000000000000000000",
+				"hostname": "loom2.local",
+				"os":       "linux",
+				"arch":     "amd64",
+			},
+			"capabilities": map[string]any{
+				"headless":       true,
+				"ui":             false,
+				"gridStore":      true,
+				"gmux":           true,
+				"tmux":           false,
+				"mcp":            true,
+				"tunnel":         true,
+				"codeBridge":     true,
+				"apiNegotiation": true,
+			},
 		})
 	}))
 	defer srv.Close()
@@ -41,6 +65,15 @@ func TestProbe_SuccessAndNormalization(t *testing.T) {
 	}
 	if info.CanonicalURL != "https://hk-loom2.tail1234.ts.net" {
 		t.Errorf("Probe() CanonicalURL = %q, want normalized origin", info.CanonicalURL)
+	}
+	if info.ServerMode != "headless" || info.API == nil || info.API.Current != 1 || info.API.Header != "X-Grid-Api-Version" {
+		t.Errorf("Probe() negotiation API/mode = mode=%q api=%+v", info.ServerMode, info.API)
+	}
+	if info.Host == nil || info.Host.ID != "host_01J00000000000000000000000" || info.Host.Arch != "amd64" {
+		t.Errorf("Probe() Host = %+v", info.Host)
+	}
+	if info.Capabilities == nil || !info.Capabilities.Headless || info.Capabilities.UI || !info.Capabilities.APINegotiation {
+		t.Errorf("Probe() Capabilities = %+v", info.Capabilities)
 	}
 }
 

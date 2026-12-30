@@ -66,6 +66,37 @@ export interface HealthTmuxCapability {
   optional: boolean;
 }
 
+export type HealthServerMode = "headless" | "transition";
+
+export interface HealthAPIVersion {
+  current: number;
+  min: number;
+  max: number;
+  header: string;
+}
+
+export interface HealthHostIdentity {
+  id?: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  instanceName?: string;
+  instanceColor?: string;
+  canonicalUrl?: string;
+}
+
+export interface HealthCapabilities {
+  headless: boolean;
+  ui: boolean;
+  gridStore: boolean;
+  gmux: boolean;
+  tmux: boolean;
+  mcp: boolean;
+  tunnel: boolean;
+  codeBridge: boolean;
+  apiNegotiation: boolean;
+}
+
 export interface HealthResponse {
   status: string;
   hostname: string;
@@ -99,6 +130,14 @@ export interface HealthResponse {
   gmux?: HealthGmuxCapability;
   /** Request-derived tmux capability summary (optional on Grid). */
   tmux?: HealthTmuxCapability;
+  /** Server runtime mode ("headless" for gridd, "transition" for grid serve). */
+  serverMode?: HealthServerMode;
+  /** Supported HTTP API version range and negotiation header. */
+  api?: HealthAPIVersion;
+  /** Durable host identity and platform metadata. */
+  host?: HealthHostIdentity;
+  /** Runtime capabilities derived from server wiring and probes. */
+  capabilities?: HealthCapabilities;
 }
 
 export async function getHealth(): Promise<HealthResponse> {

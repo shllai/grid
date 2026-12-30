@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Grid embedded SQLite workspace/tab/layout store (`internal/gridstore`) using pure-Go `modernc.org/sqlite` (WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db`, Schema v1 with prefixed ULIDs, single-transaction ACID mutations across `host`/`workspaces`/`idempotency`/`closed`, atomic cross-workspace moves, legacy JSON auto-import, lazy per-workspace gmuxd supervision, live reconciliation, sharded agent-state sidecars, and compatibility bridges."
+description: "Grid embedded SQLite workspace/tab/layout store (`internal/gridstore`) using pure-Go `modernc.org/sqlite` (WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db`, Schema v1 with durable `host_id` (`host_<ULID>`), prefixed ULIDs, fail-closed future `schema_version` write refusal, single-transaction ACID mutations, legacy JSON auto-import, lazy per-workspace gmuxd supervision, live reconciliation, and compatibility bridges."
 ---
 # Grid Store (`internal/gridstore`)
 
@@ -28,7 +28,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
 
 ## Embedded SQLite Engine & Schema
 
-- **Driver & lifecycle (`sqlite.go`)**: Uses pure-Go `modernc.org/sqlite` (zero CGo, `database/sql` driver `"sqlite"`) so `CGO_ENABLED=0` builds remain intact. `NewStore(dir string)` is non-erroring; `ensureOpen()` lazily creates `<dir>` (`0o700`), initializes `<dir>/state.db` (`0o600`), configures `SetMaxOpenConns(1)`, and bootstraps tables with plain `CREATE TABLE IF NOT EXISTS` DDL (no ORM or migration framework). `DBPath()` returns `<dir>/state.db`. `Store.Close()`, `Service.Close()`, and `api.Server.CloseGridService()` run `PRAGMA wal_checkpoint(TRUNCATE)` and close `*sql.DB` during `xk serve` graceful shutdown.
+- **Driver & lifecycle (`sqlite.go`)**: Uses pure-Go `modernc.org/sqlite` (zero CGo, `database/sql` driver `"sqlite"`) so `CGO_ENABLED=0` builds remain intact. `NewStore(dir string)` is non-erroring; `ensureOpen()` lazily creates `<dir>` (`0o700`), initializes `<dir>/state.db` (`0o600`), configures `SetMaxOpenConns(1)`, and checks `meta['schema_version']` before executing any DDL or `INSERT`. When `meta['schema_version'] > SchemaVersion1`, `ensureOpen()` leaves `state.db` unmodified on disk, records `*IncompatibleSchemaError{Path, Found, Supported}` on `Store`, keeps read-only diagnostic queries (`ReadHost`, `ReadWorkspace`, `HostID`, `ListWorkspaceIDs`) operational, skips WAL truncation in `Close()`, and fails every `withImmediateTx` write path (including runtime checks inside the transaction) with `*IncompatibleSchemaError` (`261230-glez-headless-gridd-server-negotiation`). Otherwise `bootstrapSchema` creates tables with plain `CREATE TABLE IF NOT EXISTS` DDL (no ORM or migration framework) and seeds `meta['schema_version'] = '1'` and `meta['host_id'] = NewHostID()` via `INSERT OR IGNORE`. `DBPath()` returns `<dir>/state.db`. `Store.Close()`, `Service.Close()`, and `api.Server.CloseGridService()` run `PRAGMA wal_checkpoint(TRUNCATE)` and close `*sql.DB` during server graceful shutdown.
 - **Connection PRAGMAs & locking**: Every opened SQLite connection sets via DSN:
   - `_busy_timeout=5000` (`PRAGMA busy_timeout=5000`)
   - `_journal_mode=WAL` (`PRAGMA journal_mode=WAL`)
@@ -38,7 +38,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
   - `_txlock=immediate` (`BEGIN IMMEDIATE` for write transactions; `ReadOnly` transactions use deferred WAL read snapshots)
 - **Bounded WAL checkpointing & hot-path isolation**: In addition to `wal_autocheckpoint=1000`, `Store` runs `PRAGMA wal_checkpoint(PASSIVE)` every `64` committed writes and `PRAGMA wal_checkpoint(TRUNCATE)` on `Close()`. Both `internal/gmux` and the `/ws/grid/terminals` relay path (`api/gmux_*`) are 100% free of `gridstore`, `database/sql`, and `sqlite` imports or calls.
 - **Relational schema (`state.db`)**:
-  - `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — stores `schema_version` (`1`) and `legacy_imported` marker.
+  - `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — stores `schema_version` (`1`), durable `host_id` (`host_<ULID>`, inserted once with `INSERT OR IGNORE` and exposed via `Store.HostID()` / `Service.HostID()`), and `legacy_imported` marker. (`261230-glez-headless-gridd-server-negotiation`)
   - `host (id INTEGER PRIMARY KEY CHECK (id = 1), schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL DEFAULT 0 CHECK (rev >= 0), updated_at TEXT NOT NULL, workspace_order_json TEXT NOT NULL)` — singleton host ordering and revision.
   - `workspaces (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, mux_id TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL CHECK (rev >= 0), updated_at TEXT NOT NULL, plan_project_slug TEXT NOT NULL DEFAULT '', doc_json TEXT NOT NULL)` — indexed workspace columns (including partial index `idx_workspaces_plan_project` on `plan_project_slug WHERE plan_project_slug != ''`) with full `WorkspaceDoc` JSON.
   - `plan_issue_links (workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, tab_id TEXT NOT NULL, surface_id TEXT NOT NULL DEFAULT '', plan_issue_key TEXT NOT NULL, PRIMARY KEY (workspace_id, tab_id, surface_id))` — indexed on `(workspace_id, plan_issue_key)` (`idx_plan_issue_links_ws_key`), storing tab-level (`surface_id = ''`) and surface-level (`surface_id = sfc_<ulid>`) issue links synchronized atomically inside the same `BEGIN IMMEDIATE` transaction as `doc_json` across `CreateWorkspace`, `updateWorkspaceRowTx`, `MutateTwoWorkspaces`, and `importLegacyIntoDB`. `bootstrapSchema` inspects `PRAGMA table_info(workspaces)` and `sqlite_master` to idempotently add `plan_project_slug` and backfill both `plan_project_slug` and `plan_issue_links` from existing `doc_json` rows on pre-existing v1 `state.db` files before creating `idx_workspaces_plan_project`. (`261229-c46h-grid-plan-machine-riff-operator`)
@@ -47,7 +47,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
 
 ## Schema v1, Prefixed ULIDs, and Closed-Set Enums
 
-- **Identifiers (`id.go`)**: Monotonic millisecond Crockford Base32 26-char ULIDs (`crypto/rand` + per-ms carry) with entity prefixes `ws_` (`Workspace`), `tab_` (`Tab`), `stk_` (`Stack`), `sfc_` (`Surface`), and `res_` (`Resource`). Strict allowlists (`ValidateID`, `ValidateWorkspaceSlug`, `ValidateTag`, `ValidateOpID`, `ValidateClosedID`, plus `hexomux.ValidateMuxID`) reject `/`, `\`, `..`, NUL, and control characters before any query or subprocess call (Constitution §I).
+- **Identifiers (`id.go`)**: Monotonic millisecond Crockford Base32 26-char ULIDs (`crypto/rand` + per-ms carry) with entity prefixes `host_` (`Host`), `ws_` (`Workspace`), `tab_` (`Tab`), `stk_` (`Stack`), `sfc_` (`Surface`), and `res_` (`Resource`). Strict allowlists (`ValidateHostID`, `ValidateID`, `ValidateWorkspaceSlug`, `ValidateTag`, `ValidateOpID`, `ValidateClosedID`, plus `hexomux.ValidateMuxID`) reject `/`, `\`, `..`, NUL, and control characters before any query or subprocess call (Constitution §I). (`261230-glez-headless-gridd-server-negotiation`)
 - **Closed-set enums (`types.go`)**: Named Go string types with `String()` and `Parse*` functions enforced via `//exhaustive:enforce` switches:
   - `SurfaceKind`: `terminal | webview | vscode | gui`
   - `LayoutNodeType`: `split | stack`
@@ -139,6 +139,14 @@ On first open when `<dir>/state.db` does not exist, `Store` SHALL import valid l
 - **THEN** `MuxManager.Stop(muxID)` terminates the `gmuxd` process and removes `gmux.sock` and `gmuxd.pid`
 - **AND GIVEN** Workspace B still references that `mux_id` on a moved `TerminalResource.MuxID`, **WHEN** Workspace A is deleted, **THEN** that `gmuxd` daemon stays alive until Workspace B is also deleted.
 
+### Requirement: Durable Host Identity and Fail-Closed Future Schema Guard
+`Store` SHALL persist a stable `host_<ULID>` identifier in `meta['host_id']` via `INSERT OR IGNORE` on first open (never overwritten across restarts or entrypoint switches between `gridd` and `grid serve`), and SHALL refuse all writes fail-closed with `*IncompatibleSchemaError` when `meta['schema_version']` exceeds `SchemaVersion1`, leaving `state.db` readable for diagnostics and unmodified on disk.
+
+#### Scenario: Rolled-Back Binary Reads State Without Mutating Future Schema DB
+- **GIVEN** a `state.db` carrying `meta['host_id'] = "host_01J..."` and `meta['schema_version'] = "2"`
+- **WHEN** a `SchemaVersion1` `Store` opens it and attempts `CreateWorkspace`, `MutateHost`, `MutateWorkspace`, or `DeleteWorkspace`
+- **THEN** `HostID()` and `ReadHost()` succeed for diagnostics while every write returns `*IncompatibleSchemaError{Found: 2, Supported: 1}` and leaves `state.db` unchanged.
+
 ## Design Decisions
 
 ### Embedded Single-File SQLite (`modernc.org/sqlite`) with WAL + `synchronous=FULL`
@@ -182,3 +190,9 @@ On first open when `<dir>/state.db` does not exist, `Store` SHALL import valid l
 **Why**: Supports indexed SQLite Plan Machine binding/tab queries without scanning or deserializing every workspace document while preventing JSON/relational drift and avoiding ORM or migration frameworks (Constitution §II).
 **Rejected**: Querying `doc_json` on every `ListPlanBindings` / `planWatcher` pass, or storing bindings outside `WorkspaceDoc` (breaks single-document CAS snapshots).
 *Introduced by*: 261229-c46h-grid-plan-machine-riff-operator
+
+### Durable `host_id` in `meta` and fail-closed `schema_version` guard
+**Decision**: Persist `host_<ULID>` in `state.db`'s existing `meta` table via `INSERT OR IGNORE`, and inspect `meta['schema_version']` ahead of `bootstrapSchema` DDL and inside `withImmediateTx` so `schema_version > SchemaVersion1` returns `*IncompatibleSchemaError` on writes while skipping WAL truncation on `Close()` and keeping read-only queries operational.
+**Why**: Reuses the sole Constitution §II SQLite authority so `gridd` and `grid serve` share one host identity without introducing a second file, and prevents a rolled-back binary from silently downgrading or corrupting a newer schema's database.
+**Rejected**: Storing `host_id` in a separate file (can drift across state snapshots or fail atomicity) or aborting `ensureOpen()` completely on future schemas (blocks read-only diagnostics and `/api/health`).
+*Introduced by*: 261230-glez-headless-gridd-server-negotiation

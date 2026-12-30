@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
+
+	"grid/api"
 )
 
 // tabWakeTimeout bounds the wake POST. Deliberately shorter than
@@ -47,6 +50,7 @@ func wakeTabHub(parent context.Context, server string) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderAPIVersion, strconv.Itoa(api.APIVersionCurrent))
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

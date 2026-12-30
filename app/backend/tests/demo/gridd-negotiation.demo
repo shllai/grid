@@ -1,0 +1,10 @@
+# Version, help, and transition notice for both entrypoints.
+gridd --version
+gridd --help | head -n 15
+grid serve --help | grep -A 3 'Transition notice'
+
+# 1. Start headless gridd in isolation, inspect /api/health, verify GET / returns 404 headless_server, create a workspace with X-Grid-Api-Version: 1, and verify X-Grid-Api-Version: 99 is refused with HTTP 426 and zero mutation.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GRID_SERVER_ALLOWLIST="$E2E_TMUX_FAMILY" gridd >/dev/null 2>&1 & pid=$!; trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT; python3 -I "$DEMO_FIXTURES/gridd-negotiation-probe.py" gridd
+
+# 2. Switch to transition `grid serve` against the SAME isolated state home and verify host.id + workspace continuity.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GRID_SERVER_ALLOWLIST="$E2E_TMUX_FAMILY" grid serve >/dev/null 2>&1 & pid=$!; trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT; python3 -I "$DEMO_FIXTURES/gridd-negotiation-probe.py" serve

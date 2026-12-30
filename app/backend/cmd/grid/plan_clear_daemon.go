@@ -14,9 +14,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"grid/api"
 	"grid/internal/linear"
 	"grid/internal/planmachine"
 	"grid/internal/tabaddr"
@@ -94,6 +96,7 @@ func postPlanDaemon(ctx context.Context, path string, body, out any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderAPIVersion, strconv.Itoa(api.APIVersionCurrent))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		var opErr *net.OpError
@@ -118,6 +121,7 @@ func postPlanDaemon(ctx context.Context, path string, body, out any) error {
 func planDaemonError(status int, raw []byte, origin string) error {
 	var body struct {
 		Error string `json:"error"`
+		Code  string `json:"code"`
 	}
 	_ = json.Unmarshal(raw, &body)
 	noRoute := body.Error == "" && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed)
@@ -127,6 +131,11 @@ func planDaemonError(status int, raw []byte, origin string) error {
 		return fmt.Errorf("%w: the daemon at %s has no plan routes", errNoPlanDaemon, origin)
 	case noKey:
 		return fmt.Errorf("%w: the daemon at %s has no Linear API key", errNoPlanDaemon, origin)
+	case status == http.StatusUpgradeRequired:
+		if body.Error != "" {
+			return fmt.Errorf("daemon at %s refused incompatible write (%s): %s", origin, body.Code, body.Error)
+		}
+		return fmt.Errorf("daemon at %s refused incompatible write (HTTP 426)", origin)
 	case body.Error != "":
 		return errors.New(body.Error)
 	default:

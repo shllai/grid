@@ -139,7 +139,7 @@ func (s *Server) handlePresentLegacy(w http.ResponseWriter, r *http.Request, win
 		return
 	}
 
-	servePresentFile(w, r, root, rel)
+	s.servePresentFile(w, r, root, rel)
 }
 
 // handlePresentContentKeyed serves the new content-keyed form
@@ -197,7 +197,7 @@ func (s *Server) handlePresentContentKeyed(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	servePresentFile(w, r, matched, tail)
+	s.servePresentFile(w, r, matched, tail)
 }
 
 // servePresentFile resolves rel under root with containment and serves the
@@ -207,19 +207,19 @@ func (s *Server) handlePresentContentKeyed(w http.ResponseWriter, r *http.Reques
 // read-only viewer shell instead of its bytes, unless the request carries
 // the explicit ?raw=1 escape hatch (no content negotiation — the raw form is
 // byte-for-byte the pre-shell behavior).
-func servePresentFile(w http.ResponseWriter, r *http.Request, root, rel string) {
+func (s *Server) servePresentFile(w http.ResponseWriter, r *http.Request, root, rel string) {
 	file, err := resolvePresentFile(root, rel)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	servePresentOpenedFile(w, r, file)
+	s.servePresentOpenedFile(w, r, file)
 }
 
 // servePresentOpenedFile serves an already-resolved contained file with the
 // shared viewer-shell / X-Present-Format / ?raw=1 / ServeContent contract and
 // closes file before returning.
-func servePresentOpenedFile(w http.ResponseWriter, r *http.Request, file *os.File) {
+func (s *Server) servePresentOpenedFile(w http.ResponseWriter, r *http.Request, file *os.File) {
 	defer file.Close()
 
 	info, err := file.Stat()
@@ -237,7 +237,7 @@ func servePresentOpenedFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 		w.Header().Set(presentFormatHeader, format)
 	}
 	if wantsPresentViewerShell(r, file.Name()) {
-		shell, shellErr := presentShellForRequest(r)
+		shell, shellErr := s.presentShellForRequest(r)
 		if shellErr == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", spaHTMLCacheControl)
@@ -300,9 +300,16 @@ func wantsPresentViewerShell(r *http.Request, resolvedName string) bool {
 // presentShellForRequest picks the shell bytes for a gated request: through
 // the Vite dev proxy, always the inline source shell (see
 // presentDevProxyHeader); otherwise the built shell via the sourcing seam.
-func presentShellForRequest(r *http.Request) ([]byte, error) {
+func (s *Server) presentShellForRequest(r *http.Request) ([]byte, error) {
 	if r.Header.Get(presentDevProxyHeader) != "" {
 		return []byte(devPresentViewerShell), nil
+	}
+	if s != nil && s.spaEmbedded && !useEmbeddedSPA {
+		sub, err := s.openEmbeddedSPASub()
+		if err != nil {
+			return nil, err
+		}
+		return fs.ReadFile(sub, "viewer.html")
 	}
 	return presentViewerShellFn()
 }

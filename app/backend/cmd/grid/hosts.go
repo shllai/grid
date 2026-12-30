@@ -12,10 +12,12 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"grid/api"
 	"grid/internal/daemon/autostart"
 	"grid/internal/hosts"
 
@@ -754,6 +756,7 @@ func linkPeerAndReport(ctx context.Context, sink outputSink, localOrigin, peerOr
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderAPIVersion, strconv.Itoa(api.APIVersionCurrent))
 
 	resp, err := tailscaleHTTPClient.Do(req)
 	if err != nil {

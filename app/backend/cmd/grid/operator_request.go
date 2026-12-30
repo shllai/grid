@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -239,6 +240,7 @@ func postOperatorRequest(cmd *cobra.Command, sink outputSink, tmpl api.OperatorT
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderAPIVersion, strconv.Itoa(api.APIVersionCurrent))
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

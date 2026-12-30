@@ -83,27 +83,31 @@ SHELL_PATHS=(
 
 usage() {
   cat >&2 <<'EOF'
-usage: just demo <name> [--before [<ref>]] [--desktop-only | --mobile-only] [--mp4]
+usage: just demo <name> [--before [<ref>]] [--server-ref <ref>] [--client-ref <ref>] [--desktop-only | --mobile-only] [--mp4]
 
-  <name>          app/backend/tests/demo/<name>.demo (CLI command list),
-                  app/frontend/tests/demo/<name>.demo.ts (web spec), or
-                  app/desktop/tests/demo/<name>.demo.ts (Electron shell spec,
-                  Linux/Xvfb only). Run each matching lane: CLI, web, shell.
-  --before [ref]  also run against <ref> (default: merge-base with the change's
-                  base branch, preferring its origin tracking ref, then falling
-                  back to origin/main or main). The shell pass builds and runs
-                  the base tree's app/desktop.
-  --desktop-only  record only the web lane's desktop project (1280x800);
-                  requires a web spec
-  --mobile-only   record only the web lane's mobile project (375x812); ditto
-  --mp4           additionally convert each WebM to MP4 via ffmpeg and print
-                  the MP4 paths instead
+  <name>             app/backend/tests/demo/<name>.demo (CLI command list),
+                     app/frontend/tests/demo/<name>.demo.ts (web spec), or
+                     app/desktop/tests/demo/<name>.demo.ts (Electron shell spec,
+                     Linux/Xvfb only). Run each matching lane: CLI, web, shell.
+  --before [ref]     also run against <ref> (default: merge-base with the change's
+                     base branch, preferring its origin tracking ref, then falling
+                     back to origin/main or main). The shell pass builds and runs
+                     the base tree's app/desktop.
+  --server-ref <ref> build/run the server binary from <ref> (independent of client)
+  --client-ref <ref> build/run the client binary/UI from <ref> (independent of server)
+  --desktop-only     record only the web lane's desktop project (1280x800);
+                     requires a web spec
+  --mobile-only      record only the web lane's mobile project (375x812); ditto
+  --mp4              additionally convert each WebM to MP4 via ffmpeg and print
+                     the MP4 paths instead
 EOF
 }
 
 name=""
 before=""
 before_ref=""
+server_ref=""
+client_ref=""
 mp4=""
 pw_project_args=()
 proj_names=(desktop mobile)
@@ -112,6 +116,14 @@ while [[ $# -gt 0 ]]; do
     --before)
       before=1
       if [[ $# -ge 2 && "$2" != --* ]]; then before_ref="$2"; shift; fi
+      ;;
+    --server-ref)
+      [[ $# -ge 2 ]] || { echo "ERROR: --server-ref requires a git ref" >&2; exit 2; }
+      server_ref="$2"; shift
+      ;;
+    --client-ref)
+      [[ $# -ge 2 ]] || { echo "ERROR: --client-ref requires a git ref" >&2; exit 2; }
+      client_ref="$2"; shift
       ;;
     --desktop-only)
       [[ " ${proj_names[*]} " == *" mobile "* && ${#proj_names[@]} -eq 1 ]] && { echo "ERROR: --desktop-only and --mobile-only are mutually exclusive" >&2; exit 2; }
@@ -147,10 +159,12 @@ if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
 fi
 
 # A dash-prefixed ref would reach git as an option, not a revision.
-if [[ -n "$before_ref" && "$before_ref" == -* ]]; then
-  echo "ERROR: --before ref must not start with '-': $before_ref" >&2
-  exit 2
-fi
+for _ref_check in "$before_ref" "$server_ref" "$client_ref"; do
+  if [[ -n "$_ref_check" && "$_ref_check" == -* ]]; then
+    echo "ERROR: ref must not start with '-': $_ref_check" >&2
+    exit 2
+  fi
+done
 
 # Input location selects lanes before any rig starts.
 cli_commands="$CLI_DEMO_DIR/$name.demo"
@@ -275,6 +289,12 @@ run_pass() {
   )
   [[ -n "$variant" ]] && env_args+=("DEMO_VARIANT=$variant")
   [[ -n "$app_root" ]] && env_args+=("GRID_E2E_APP_ROOT=$app_root")
+  if [[ "$variant" != "before" ]]; then
+    [[ -n "$server_ref" ]] && env_args+=("GRID_E2E_SERVER_REF=$server_ref")
+    [[ -n "$client_ref" ]] && env_args+=("GRID_E2E_CLIENT_REF=$client_ref")
+    [[ -n "${GRID_DEMO_SERVER_BIN:-}" ]] && env_args+=("GRID_E2E_SERVER_BIN=$GRID_DEMO_SERVER_BIN")
+    [[ -n "${GRID_DEMO_CLIENT_BIN:-}" ]] && env_args+=("GRID_E2E_CLI_BIN=$GRID_DEMO_CLIENT_BIN")
+  fi
   env "${env_args[@]}" "$SCRIPT_DIR/test-e2e.sh" "$name.demo.ts" ${pw_project_args[@]+"${pw_project_args[@]}"}
 }
 
@@ -293,6 +313,11 @@ run_shell_pass() {
   [[ -n "$variant" ]] && env_args+=("DEMO_VARIANT=$variant")
   if [[ -n "$app_root" ]]; then
     env_args+=("GRID_E2E_APP_ROOT=$app_root" "DEMO_SHELL_APP_DIR=$app_root/app/desktop")
+  else
+    [[ -n "$server_ref" ]] && env_args+=("GRID_E2E_SERVER_REF=$server_ref")
+    [[ -n "$client_ref" ]] && env_args+=("GRID_E2E_CLIENT_REF=$client_ref")
+    [[ -n "${GRID_DEMO_SERVER_BIN:-}" ]] && env_args+=("GRID_E2E_SERVER_BIN=$GRID_DEMO_SERVER_BIN")
+    [[ -n "${GRID_DEMO_CLIENT_BIN:-}" ]] && env_args+=("GRID_E2E_CLI_BIN=$GRID_DEMO_CLIENT_BIN")
   fi
   xvfb-run -a -s "-screen 0 1280x800x24" env "${env_args[@]}" "$SCRIPT_DIR/test-e2e.sh" "$name.demo.ts"
 }
@@ -399,17 +424,110 @@ build_cli() (
     go build -ldflags "-X main.version=$version -X main.planEndpoint=http://127.0.0.1:$cli_linear_port/graphql" -o "$binary" "$cmd_pkg"
 )
 
+build_cli_and_gridd() (
+  local app_root="$1" bin_dir="$2" version
+  version="$(git -C "$app_root" describe --tags --always 2>/dev/null || printf 'dev')"
+  cd "$app_root/app/backend" || return 1
+  cp "$app_root/configs/tmux/default.conf" build/tmux.conf || return 1
+  TEST_TELEMETRY_DIR="$cli_scratch/go-telemetry" \
+    go build -ldflags "-X main.version=$version -X main.planEndpoint=http://127.0.0.1:$cli_linear_port/graphql" -o "$bin_dir/" ./cmd/grid ./cmd/gridd
+)
+
+build_gridd() (
+  local app_root="$1" binary="$2" version
+  [ -d "$app_root/app/backend/cmd/gridd" ] || return 0
+  version="$(git -C "$app_root" describe --tags --always 2>/dev/null || printf 'dev')"
+  cd "$app_root/app/backend" || return 1
+  cp "$app_root/configs/tmux/default.conf" build/tmux.conf || return 1
+  TEST_TELEMETRY_DIR="$cli_scratch/go-telemetry" \
+    go build -ldflags "-X main.version=$version" -o "$binary" ./cmd/gridd
+)
+
+demo_temp_worktrees=()
+
+add_demo_worktree() {
+  local ref="$1" label="$2" commit wt
+  commit="$(git -C "$REPO_ROOT" rev-parse --verify --end-of-options "${ref}^{commit}")" || return 1
+  wt="$(mktemp -d "/tmp/rk-demo-${label}-XXXXXX")" || return 1
+  if ! git -C "$REPO_ROOT" worktree add --detach "$wt" -- "$commit" >&2; then
+    rmdir "$wt" 2>/dev/null || true
+    return 1
+  fi
+  demo_temp_worktrees+=("$wt")
+  DEMO_WORKTREE_OUT="$wt"
+}
+
 run_cli_pass() {
   local variant="$1" app_root="$2" rig="$cli_scratch/${1:-after}"
   if ! prepare_cli_rig "$rig"; then
     cli_problem="the CLI rig could not be prepared"
     return 1
   fi
-  printf 'Building the CLI for %s\n' "${variant:-after}" >&2
-  if ! build_cli "$app_root" "$rig/bin/grid" >&2; then
-    cli_problem="the CLI build failed"
-    return 1
+
+  local client_src="$app_root" server_src="$app_root"
+  if [[ "$variant" != "before" ]]; then
+    if [[ -n "$client_ref" ]]; then
+      if ! add_demo_worktree "$client_ref" client; then
+        cli_problem="the client ref worktree could not be created"
+        return 1
+      fi
+      client_src="$DEMO_WORKTREE_OUT"
+    fi
+    if [[ -n "$server_ref" ]]; then
+      if ! add_demo_worktree "$server_ref" server; then
+        cli_problem="the server ref worktree could not be created"
+        return 1
+      fi
+      server_src="$DEMO_WORKTREE_OUT"
+    fi
   fi
+
+  printf 'Building the CLI for %s\n' "${variant:-after}" >&2
+  if [[ "$client_src" == "$server_src" && -z "${GRID_DEMO_CLIENT_BIN:-}" && -z "${GRID_DEMO_SERVER_BIN:-}" && -d "$client_src/app/backend/cmd/grid" && -d "$client_src/app/backend/cmd/gridd" ]]; then
+    if ! build_cli_and_gridd "$client_src" "$rig/bin" >&2; then
+      cli_problem="the CLI build failed"
+      return 1
+    fi
+  else
+    if [[ "$variant" != "before" && -n "${GRID_DEMO_CLIENT_BIN:-}" ]]; then
+      if [[ ! -x "$GRID_DEMO_CLIENT_BIN" ]]; then
+        cli_problem="GRID_DEMO_CLIENT_BIN is not executable"
+        return 1
+      fi
+      cp "$GRID_DEMO_CLIENT_BIN" "$rig/bin/grid" && chmod +x "$rig/bin/grid" || {
+        cli_problem="could not stage GRID_DEMO_CLIENT_BIN"
+        return 1
+      }
+    elif ! build_cli "$client_src" "$rig/bin/grid" >&2; then
+      cli_problem="the CLI build failed"
+      return 1
+    fi
+
+    if [[ "$variant" != "before" && -n "${GRID_DEMO_SERVER_BIN:-}" ]]; then
+      if [[ ! -x "$GRID_DEMO_SERVER_BIN" ]]; then
+        cli_problem="GRID_DEMO_SERVER_BIN is not executable"
+        return 1
+      fi
+      cp "$GRID_DEMO_SERVER_BIN" "$rig/bin/gridd" && chmod +x "$rig/bin/gridd" || {
+        cli_problem="could not stage GRID_DEMO_SERVER_BIN"
+        return 1
+      }
+    elif [[ "$variant" != "before" && -n "$server_ref" ]]; then
+      if [[ -d "$server_src/app/backend/cmd/gridd" ]]; then
+        if ! build_gridd "$server_src" "$rig/bin/gridd" >&2; then
+          cli_problem="the server build failed"
+          return 1
+        fi
+      elif ! build_cli "$server_src" "$rig/bin/gridd" >&2; then
+        cli_problem="the server build failed"
+        return 1
+      fi
+    elif ! build_gridd "$server_src" "$rig/bin/gridd" >&2; then
+      cli_problem="the gridd build failed"
+      return 1
+    fi
+  fi
+
   if ! write_cli_transcript "$rig" > "$rig/transcript.md" ||
     ! mv -f "$rig/transcript.md" "$OUT_DIR/$name${variant:+-$variant}-cli.md"; then
     cli_problem="the CLI transcript could not be written"
@@ -422,7 +540,8 @@ cli_rig_path() {
 }
 
 run_cli_command() (
-  local rig="$1" cmd="$2"
+  local rig="$1" cmd="$2" server_bin="$rig/bin/grid"
+  [[ -x "$rig/bin/gridd" ]] && server_bin="$rig/bin/gridd"
   cd "$rig/work" || return 1
   "${cli_runner[@]}" -i \
     HOME="$rig/home" XDG_CONFIG_HOME="$rig/home/.config" XDG_STATE_HOME="$rig/home/.local/state" \
@@ -430,6 +549,7 @@ run_cli_command() (
     TMUX_TMPDIR="$rig/tmux" E2E_TMUX_FAMILY="$cli_family" DEMO_TMUX_SERVER="${cli_family}0" \
     GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 \
     DEMO_FIXTURES="$CLI_DEMO_DIR" DEMO_LINEAR_PORT="$cli_linear_port" \
+    DEMO_CLIENT_BIN="$rig/bin/grid" DEMO_SERVER_BIN="$server_bin" \
     PATH="$(cli_rig_path "$rig")" \
     TERM=xterm-256color LANG=C.UTF-8 NO_COLOR=1 bash -c "$cmd" </dev/null
 )
@@ -461,8 +581,24 @@ write_cli_transcript() {
 }
 
 cleanup_cli_rigs() {
-  local rig socket rig_path
+  local rig socket rig_path mux_base pidfile pid i
   for rig in "$cli_scratch"/{before,after}; do
+    for mux_base in "$rig/home/.local/state/grid/mux" "$rig/home/.local/state/hexokit/mux"; do
+      [[ -d "$mux_base" ]] || continue
+      for pidfile in "$mux_base"/*/gmuxd.pid; do
+        [[ -f "$pidfile" ]] || continue
+        pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
+        case "$pid" in ""|*[!0-9]*) continue ;; esac
+        if [[ "$pid" -gt 0 ]] && kill -0 "$pid" 2>/dev/null; then
+          kill -TERM "$pid" 2>/dev/null || true
+          for i in $(seq 1 20); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.05
+          done
+          kill -KILL "$pid" 2>/dev/null || true
+        fi
+      done
+    done
     [[ -d "$rig/tmux" ]] || continue
     rig_path="$(cli_rig_path "$rig")"
     while IFS= read -r -d '' socket; do
@@ -492,6 +628,15 @@ cleanup() {
   if [[ -n "$cli_scratch" ]]; then
     cleanup_cli_rigs
   fi
+  local wt
+  for wt in ${demo_temp_worktrees[@]+"${demo_temp_worktrees[@]}"}; do
+    if [[ -e "$wt/.git" ]]; then
+      git -C "$REPO_ROOT" worktree remove --force "$wt" >&2 ||
+        printf 'Could not remove the temporary worktree at %s\n' "$wt" >&2
+    else
+      rmdir "$wt" 2>/dev/null || true
+    fi
+  done
   if [[ -n "$before_wt" ]]; then
     if [[ -e "$before_wt/.git" ]]; then
       git -C "$REPO_ROOT" worktree remove --force "$before_wt" >&2 ||

@@ -51,6 +51,10 @@ dev-frontend:
 build:
     scripts/build.sh
 
+# Build and verify a self-contained dual-binary candidate archive fixture (dist/candidate/)
+build-candidate-archive:
+    scripts/build-candidate-archive.sh
+
 # Bump version, tag, and push a Grid release from `main` (CI handles the rest)
 release bump="patch":
     scripts/release.sh {{bump}}

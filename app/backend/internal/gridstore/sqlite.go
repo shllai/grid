@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -167,23 +168,67 @@ func (s *Store) ensureOpen() (*sql.DB, error) {
 		_ = os.Chmod(dbPath, fileMode)
 	}
 
-	if err := bootstrapSchema(ctx, db); err != nil {
+	incompatErr, err := bootstrapSchema(ctx, db, dbPath)
+	if err != nil {
 		cleanupFreshOnFail()
 		return nil, wrapSQLiteErr(dbPath, err)
 	}
 
-	if !existed && legacy != nil {
+	if !existed && legacy != nil && incompatErr == nil {
 		if err := importLegacyIntoDB(ctx, db, legacy); err != nil {
 			cleanupFreshOnFail()
 			return nil, wrapSQLiteErr(dbPath, err)
 		}
 	}
 
+	s.incompatibleSchemaErr = incompatErr
 	s.db = db
 	return s.db, nil
 }
 
-func bootstrapSchema(ctx context.Context, db *sql.DB) error {
+func readMetaSchemaVersion(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (int, bool, error) {
+	var hasMeta int
+	err := db.QueryRowContext(ctx,
+		`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'`,
+	).Scan(&hasMeta)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	var raw string
+	err = db.QueryRowContext(ctx,
+		`SELECT value FROM meta WHERE key = 'schema_version'`,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	v, convErr := strconv.Atoi(strings.TrimSpace(raw))
+	if convErr != nil {
+		return 0, true, &CorruptError{Err: fmt.Errorf("invalid meta schema_version %q: %w", raw, convErr)}
+	}
+	return v, true, nil
+}
+
+func bootstrapSchema(ctx context.Context, db *sql.DB, dbPath string) (*IncompatibleSchemaError, error) {
+	if ver, hasVer, err := readMetaSchemaVersion(ctx, db); err != nil {
+		return nil, err
+	} else if hasVer && ver > SchemaVersion1 {
+		// Leave newer-schema databases completely untouched on disk while keeping
+		// read-only diagnostic queries working.
+		return &IncompatibleSchemaError{
+			Path:      dbPath,
+			Found:     ver,
+			Supported: SchemaVersion1,
+		}, nil
+	}
+
 	var dummy int
 	hadPlanIssueLinksTable := db.QueryRowContext(ctx,
 		`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plan_issue_links'`,
@@ -191,36 +236,39 @@ func bootstrapSchema(ctx context.Context, db *sql.DB) error {
 
 	for _, stmt := range schemaDDL {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	hasPlanProjectSlug, err := tableHasColumn(ctx, db, "workspaces", "plan_project_slug")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !hasPlanProjectSlug {
 		if _, err := db.ExecContext(ctx,
 			`ALTER TABLE workspaces ADD COLUMN plan_project_slug TEXT NOT NULL DEFAULT ''`,
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if !hasPlanProjectSlug || !hadPlanIssueLinksTable {
 		if err := backfillPlanColumns(ctx, db); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	if _, err := db.ExecContext(ctx,
 		`CREATE INDEX IF NOT EXISTS idx_workspaces_plan_project ON workspaces(plan_project_slug) WHERE plan_project_slug != ''`,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')`); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('host_id', ?)`, NewHostID()); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 func tableHasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
@@ -309,12 +357,16 @@ func (s *Store) Close() error {
 	if s.db == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_, cpErr := s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
-	cancel()
+	var cpErr error
+	if s.incompatibleSchemaErr == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, cpErr = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		cancel()
+	}
 
 	closeErr := s.db.Close()
 	s.db = nil
+	s.incompatibleSchemaErr = nil
 	return errors.Join(cpErr, closeErr)
 }
 
@@ -347,6 +399,12 @@ func (s *Store) withImmediateTx(fn func(ctx context.Context, tx *sql.Tx) error) 
 	if err != nil {
 		return err
 	}
+	s.openMu.Lock()
+	incompatErr := s.incompatibleSchemaErr
+	s.openMu.Unlock()
+	if incompatErr != nil {
+		return incompatErr
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), sqliteTimeout)
 	defer cancel()
 
@@ -355,6 +413,16 @@ func (s *Store) withImmediateTx(fn func(ctx context.Context, tx *sql.Tx) error) 
 		return wrapSQLiteErr(s.DBPath(), err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if ver, hasVer, verr := readMetaSchemaVersion(ctx, tx); verr != nil {
+		return wrapSQLiteErr(s.DBPath(), verr)
+	} else if hasVer && ver > SchemaVersion1 {
+		return &IncompatibleSchemaError{
+			Path:      s.DBPath(),
+			Found:     ver,
+			Supported: SchemaVersion1,
+		}
+	}
 
 	if err := fn(ctx, tx); err != nil {
 		return wrapSQLiteErr(s.DBPath(), err)

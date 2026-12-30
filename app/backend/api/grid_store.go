@@ -67,6 +67,20 @@ func (s *Server) CloseGridService() error {
 	return sv.Close()
 }
 
+func (s *Server) healthGridService() *gridstore.Service {
+	s.gridServiceMu.Lock()
+	sv := s.gridService
+	allowDefault := s.allowDefaultGridSvc
+	s.gridServiceMu.Unlock()
+	if sv != nil {
+		return sv
+	}
+	if !allowDefault {
+		return nil
+	}
+	return s.getGridService()
+}
+
 func (s *Server) getGridService() *gridstore.Service {
 	s.gridServiceMu.Lock()
 	defer s.gridServiceMu.Unlock()
@@ -141,6 +155,17 @@ func (s *Server) writeGridError(w http.ResponseWriter, err error) {
 	var ic *gridstore.IdempotencyConflictError
 	if errors.As(err, &ic) {
 		writeErrorCode(w, http.StatusConflict, "idempotency_conflict", ic.Error())
+		return
+	}
+
+	var ise *gridstore.IncompatibleSchemaError
+	if errors.As(err, &ise) {
+		writeJSON(w, http.StatusUpgradeRequired, map[string]any{
+			"error":                  ise.Error(),
+			"code":                   "incompatible_schema_version",
+			"storedSchemaVersion":    ise.Found,
+			"supportedSchemaVersion": ise.Supported,
+		})
 		return
 	}
 

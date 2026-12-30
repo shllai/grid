@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
+	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -386,4 +389,91 @@ func TestSPAWellKnownShippedFileEmbedded(t *testing.T) {
 	setupEmbeddedSPA(t)
 
 	assertWellKnownFileServed(t, newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{}))
+}
+
+func TestParseServerMode(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    ServerMode
+		wantErr bool
+	}{
+		{raw: "transition", want: ServerModeTransition},
+		{raw: "headless", want: ServerModeHeadless},
+		{raw: "", wantErr: true},
+		{raw: "unknown", wantErr: true},
+	} {
+		got, err := ParseServerMode(tc.raw)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("ParseServerMode(%q) err=%v wantErr=%v", tc.raw, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseServerMode(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestHeadlessModeRejectsBrowserRoutesWithJSON404(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router, srv := NewTestRouterAndServerWithOptions(logger, &mockSessionFetcher{}, &mockTmuxOps{}, "test-host", RouterOptions{
+		ServerMode: ServerModeHeadless,
+	})
+	if srv.ServerMode() != ServerModeHeadless {
+		t.Fatalf("ServerMode = %q, want headless", srv.ServerMode())
+	}
+
+	for _, path := range []string{"/", "/workspace/demo", "/manifest.json", "/generated-icons/favicon.svg"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s: status = %d, want 404", path, rec.Code)
+			continue
+		}
+		var body map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Errorf("GET %s: decode JSON: %v", path, err)
+			continue
+		}
+		if body["code"] != "headless_server" {
+			t.Errorf("GET %s: code = %v, want headless_server", path, body["code"])
+		}
+	}
+
+	// API routes stay active in headless mode.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /api/health in headless mode: status = %d, want 200", rec.Code)
+	}
+}
+
+func TestTransitionModeWithInjectedSPAFS(t *testing.T) {
+	origUse := useEmbeddedSPA
+	useEmbeddedSPA = false
+	t.Cleanup(func() { useEmbeddedSPA = origUse })
+
+	spaFS := fstest.MapFS{
+		"frontend/index.html":    {Data: []byte("<html>transition-spa</html>")},
+		"frontend/manifest.json": {Data: []byte(`{"name":"Grid"}`)},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router, srv := NewTestRouterAndServerWithOptions(logger, &mockSessionFetcher{}, &mockTmuxOps{}, "test-host", RouterOptions{
+		ServerMode: ServerModeTransition,
+		SPAFS:      spaFS,
+	})
+	if srv.ServerMode() != ServerModeTransition {
+		t.Fatalf("ServerMode = %q, want transition", srv.ServerMode())
+	}
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "<html>transition-spa</html>" {
+		t.Errorf("GET / = %d %q, want 200 transition-spa", rec.Code, rec.Body.String())
+	}
+
+	recM := httptest.NewRecorder()
+	router.ServeHTTP(recM, httptest.NewRequest(http.MethodGet, "/manifest.json", nil))
+	if recM.Code != http.StatusOK || !strings.Contains(recM.Body.String(), `"Grid"`) {
+		t.Errorf("GET /manifest.json = %d %q", recM.Code, recM.Body.String())
+	}
 }

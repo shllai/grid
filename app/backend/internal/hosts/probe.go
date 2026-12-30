@@ -19,16 +19,52 @@ const (
 	maxProbeBodyBytes = 64 * 1024
 )
 
+// HealthAPIVersion describes the API version range advertised on GET /api/health.
+type HealthAPIVersion struct {
+	Current int    `json:"current"`
+	Min     int    `json:"min"`
+	Max     int    `json:"max"`
+	Header  string `json:"header"`
+}
+
+// HealthHostIdentity describes the durable host identity and metadata on GET /api/health.
+type HealthHostIdentity struct {
+	ID            string `json:"id,omitempty"`
+	Hostname      string `json:"hostname"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	InstanceName  string `json:"instanceName,omitempty"`
+	InstanceColor string `json:"instanceColor,omitempty"`
+	CanonicalURL  string `json:"canonicalUrl,omitempty"`
+}
+
+// HealthCapabilities describes runtime capabilities advertised on GET /api/health.
+type HealthCapabilities struct {
+	Headless       bool `json:"headless"`
+	UI             bool `json:"ui"`
+	GridStore      bool `json:"gridStore"`
+	Gmux           bool `json:"gmux"`
+	Tmux           bool `json:"tmux"`
+	MCP            bool `json:"mcp"`
+	Tunnel         bool `json:"tunnel"`
+	CodeBridge     bool `json:"codeBridge"`
+	APINegotiation bool `json:"apiNegotiation"`
+}
+
 // HealthInfo is the subset of GET /api/health consumed by host registration
 // and health checking.
 type HealthInfo struct {
-	Status       string `json:"status"`
-	Hostname     string `json:"hostname"`
-	InstanceName string `json:"instanceName,omitempty"`
-	CanonicalURL string `json:"canonicalUrl,omitempty"`
-	OS           string `json:"os,omitempty"`
-	Version      string `json:"version,omitempty"`
-	Tunnel       int    `json:"tunnel,omitempty"`
+	Status       string              `json:"status"`
+	Hostname     string              `json:"hostname"`
+	InstanceName string              `json:"instanceName,omitempty"`
+	CanonicalURL string              `json:"canonicalUrl,omitempty"`
+	OS           string              `json:"os,omitempty"`
+	Version      string              `json:"version,omitempty"`
+	Tunnel       int                 `json:"tunnel,omitempty"`
+	ServerMode   string              `json:"serverMode,omitempty"`
+	API          *HealthAPIVersion   `json:"api,omitempty"`
+	Host         *HealthHostIdentity `json:"host,omitempty"`
+	Capabilities *HealthCapabilities `json:"capabilities,omitempty"`
 }
 
 // CheckTarget describes one host entry to probe concurrently in CheckAll.

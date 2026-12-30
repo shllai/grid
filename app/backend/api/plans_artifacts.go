@@ -244,7 +244,7 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 	if sourceParam != "" {
 		for _, wtDir := range s.resolveSourceWorktrees(ctx, root, boundServer, sourceParam) {
 			if file, ferr := resolvePresentFile(wtDir, rel); ferr == nil {
-				servePresentOpenedFile(w, r, file)
+				s.servePresentOpenedFile(w, r, file)
 				return
 			}
 		}
@@ -252,7 +252,7 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 
 	// Tier 2: base repository checkout on disk.
 	if file, ferr := resolvePresentFile(root, rel); ferr == nil {
-		servePresentOpenedFile(w, r, file)
+		s.servePresentOpenedFile(w, r, file)
 		return
 	}
 
@@ -414,7 +414,7 @@ func (s *Server) serveGitArtifact(ctx context.Context, w http.ResponseWriter, r 
 		oid, resolvedRel, status := lookupGitBlob(ctx, root, ref, cleanRel, 0)
 		switch status {
 		case gitBlobFound:
-			return serveGitBlob(ctx, w, r, root, oid, resolvedRel)
+			return s.serveGitBlob(ctx, w, r, root, oid, resolvedRel)
 		case gitBlobRejected:
 			return false
 		case gitBlobMissing:
@@ -428,7 +428,7 @@ func (s *Server) serveGitArtifact(ctx context.Context, w http.ResponseWriter, r 
 			oid, resolvedRel, status := lookupGitBlob(ctx, root, ref, cleanRel, 0)
 			switch status {
 			case gitBlobFound:
-				return serveGitBlob(ctx, w, r, root, oid, resolvedRel)
+				return s.serveGitBlob(ctx, w, r, root, oid, resolvedRel)
 			case gitBlobRejected:
 				return false
 			case gitBlobMissing:
@@ -468,10 +468,10 @@ func readGitBlob(ctx context.Context, root, oid string) ([]byte, bool) {
 	return data, true
 }
 
-func serveGitBlob(ctx context.Context, w http.ResponseWriter, r *http.Request, root, oid, resolvedRel string) bool {
+func (s *Server) serveGitBlob(ctx context.Context, w http.ResponseWriter, r *http.Request, root, oid, resolvedRel string) bool {
 	format := presentResolvedFormat(resolvedRel)
 	if wantsPresentViewerShell(r, resolvedRel) {
-		if shell, shellErr := presentShellForRequest(r); shellErr == nil {
+		if shell, shellErr := s.presentShellForRequest(r); shellErr == nil {
 			if format != "" {
 				w.Header().Set(presentFormatHeader, format)
 			}

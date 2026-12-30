@@ -36,9 +36,9 @@ var spaPublicFallbackDirs = []string{"app/frontend/public", "../frontend/public"
 // root, e.g. "manifest.json", "generated-icons/icon-192.png") through the
 // same seam mountSPA branches on: the embedded FS in production, the local
 // filesystem (dist, then the public source dir) in dev.
-func readSPAAsset(relPath string) ([]byte, error) {
-	if useEmbeddedSPA {
-		sub, err := embeddedSPASub()
+func (s *Server) readSPAAsset(relPath string) ([]byte, error) {
+	if s != nil && s.usesEmbeddedSPA() {
+		sub, err := s.openEmbeddedSPASub()
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +91,7 @@ func applyChannelManifest(stock []byte) []byte {
 // each icon src carries ?c=<descriptor> (query-escaped so "+" becomes %2B).
 // String substitution, not a JSON round-trip, keeps everything else intact.
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	stock, err := readSPAAsset("manifest.json")
+	stock, err := s.readSPAAsset("manifest.json")
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -131,7 +131,7 @@ func (s *Server) handleGeneratedIcon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	asset := channelIconAsset(name)
-	stock, err := readSPAAsset("generated-icons/" + asset)
+	stock, err := s.readSPAAsset("generated-icons/" + asset)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -165,7 +165,7 @@ func (s *Server) handleGeneratedIcon(w http.ResponseWriter, r *http.Request) {
 // so an accent change reaches open tabs on their next load.
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	asset := channelIconAsset("favicon.svg")
-	stock, err := readSPAAsset("generated-icons/" + asset)
+	stock, err := s.readSPAAsset("generated-icons/" + asset)
 	if err != nil {
 		http.NotFound(w, r)
 		return
