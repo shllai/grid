@@ -158,3 +158,94 @@ func TestRunIsolatedHeadlessLifecycle(t *testing.T) {
 		t.Fatal("timed out waiting for serverboot.Run shutdown")
 	}
 }
+
+func TestRunLauncherRepointSkippedInHeadlessMode(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		mode           api.ServerMode
+		selfPath       string
+		wantRepointed  bool
+	}{
+		{
+			name:          "managed headless gridd leaves CLI launcher untouched",
+			mode:          api.ServerModeHeadless,
+			selfPath:      "/home/u/.local/share/shll/libexec/grid/1.0.0/gridd",
+			wantRepointed: false,
+		},
+		{
+			name:          "managed transition grid serve repairs stale CLI launcher",
+			mode:          api.ServerModeTransition,
+			selfPath:      "/home/u/.local/share/shll/libexec/grid/1.0.0/grid",
+			wantRepointed: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("HOME", tmp)
+			t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
+			t.Setenv(settings.ConfigDirEnv, filepath.Join(tmp, "config"))
+			t.Setenv("TMUX_TMPDIR", filepath.Join(tmp, "tmux"))
+			t.Setenv("PATH", t.TempDir())
+			t.Setenv("GRID_PORT", "")
+			t.Setenv("GRID_HOST", "127.0.0.1")
+
+			binDir := filepath.Join(tmp, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			launcher := filepath.Join(binDir, "grid")
+			initialTarget := "/home/u/.local/share/shll/libexec/grid/0.9.0/grid"
+			if err := os.Symlink(initialTarget, launcher); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			readyCh := make(chan struct{}, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- Run(ctx, Options{
+					Version:    "dev",
+					ServerMode: tc.mode,
+					BindAddr:   "127.0.0.1:0",
+					Hooks: Hooks{
+						TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+						Launcher: LauncherHooks{
+							ResolveSelf:  func() (string, error) { return tc.selfPath, nil },
+							LauncherPath: func() (string, error) { return launcher, nil },
+						},
+						OnServerReady: func(_ context.Context, _ string, _ *api.Server) {
+							readyCh <- struct{}{}
+						},
+					},
+				})
+			}()
+
+			select {
+			case <-readyCh:
+			case err := <-errCh:
+				t.Fatalf("Run exited early: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("timed out waiting for Run")
+			}
+
+			cancel()
+			if err := <-errCh; err != nil {
+				t.Fatalf("Run shutdown error: %v", err)
+			}
+
+			gotTarget, err := os.Readlink(launcher)
+			if err != nil {
+				t.Fatalf("Readlink(%s): %v", launcher, err)
+			}
+			wantTarget := initialTarget
+			if tc.wantRepointed {
+				wantTarget = tc.selfPath
+			}
+			if gotTarget != wantTarget {
+				t.Errorf("launcher target = %q, want %q", gotTarget, wantTarget)
+			}
+		})
+	}
+}

@@ -162,7 +162,9 @@ func Run(parentCtx context.Context, opts Options) error {
 
 	launcherHooks := opts.Hooks.Launcher.withDefaults()
 	selfManaged := ResolveManagedInstalled(launcherHooks.ResolveSelf)
-	RepointLauncher(selfManaged, launcherHooks)
+	if !opts.ServerMode.IsHeadless() {
+		RepointLauncher(selfManaged, launcherHooks)
+	}
 	if refreshed {
 		sweepCtx, sweepCancel := context.WithTimeout(parentCtx, 30*time.Second)
 		tmux.RefreshSweep(sweepCtx)

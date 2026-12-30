@@ -149,27 +149,27 @@ Automated Go tests, release/demo shell tests, and a CLI demo (`app/backend/tests
 ### Phase 1: Setup
 
 - [x] T001 Split embedded frontend assets into `app/backend/build/frontendembed/embed.go` (moving `Frontend` out of `app/backend/build/embed.go`, updating `app/backend/build/frontendembed/frontend/.gitkeep` or embed path while keeping `scripts/build.sh` and `.github/workflows/release.yml` aligned) and update `app/backend/api/spa.go` to accept an optional `SPAFS fs.FS` + `ServerMode` (`headless` vs `transition`) on `api.Server` <!-- R1 -->
-- [x] T002 [P] Update `app/backend/internal/codebridge/embedded.go` and `app/backend/internal/codebridge/version_test.go` to resolve `code-bridge/grid-code-bridge.vsix` and `code-bridge/VERSION` from archive-sibling directories (`<exe-dir>/code-bridge`, `<exe-dir>/../share/grid/code-bridge`) with fallback to embedded `build.CodeBridge` <!-- R7 -->
+- [x] T002 [P] Update `app/backend/internal/codebridge/embedded.go` and `app/backend/internal/codebridge/version_test.go` to resolve `code-bridge/grid-code-bridge.vsix` and `code-bridge/VERSION` from archive-sibling directories (`<exe-dir>/code-bridge`, `<exe-dir>/../share/grid/code-bridge`) with fallback to embedded `build.CodeBridge` <!-- R7 --> <!-- rework: HasAssets() embedded fs.Stat fallback should reject size == 0 to match Embedded() -->
 
 ### Phase 2: Core Implementation
 
 - [x] T003 Add `PrefixHost = "host_"`, `NewHostID()`, durable `meta['host_id']` bootstrap (`INSERT OR IGNORE`) + `HostID() (string, error)`, and fail-closed future `schema_version` detection (`IncompatibleSchemaError`) in `app/backend/internal/gridstore/id.go`, `app/backend/internal/gridstore/sqlite.go`, `app/backend/internal/gridstore/store.go`, `app/backend/internal/gridstore/service.go`, and unit tests in `app/backend/internal/gridstore/sqlite_test.go` <!-- R3 -->
-- [x] T004 Implement `ServerMode` closed-set enum, `APIVersionCurrent`/`Min`/`Max`/`HeaderAPIVersion` constants, `CheckAPIVersionCompatibility`, extended `GET /api/health` (`serverMode`, `api`, `host`, `capabilities`), and `X-Grid-Api-Version` write-refusal middleware + CORS header in `app/backend/api/health.go`, `app/backend/api/version_guard.go`, `app/backend/api/router.go`, `app/backend/api/grid_store.go`, `app/backend/api/spa.go`, plus comprehensive tests in `app/backend/api/health_test.go` and `app/backend/api/version_guard_test.go` <!-- R4 -->
+- [x] T004 Implement `ServerMode` closed-set enum, `APIVersionCurrent`/`Min`/`Max`/`HeaderAPIVersion` constants, `CheckAPIVersionCompatibility`, extended `GET /api/health` (`serverMode`, `api`, `host`, `capabilities`), and `X-Grid-Api-Version` write-refusal middleware + CORS header in `app/backend/api/health.go`, `app/backend/api/version_guard.go`, `app/backend/api/router.go`, `app/backend/api/grid_store.go`, `app/backend/api/spa.go`, plus comprehensive tests in `app/backend/api/health_test.go` and `app/backend/api/version_guard_test.go` <!-- R4 --> <!-- rework: remove zero-call-sites (*Server).SetServerMode in api/spa.go -->
 - [x] T005 [P] Update `app/backend/internal/hosts/probe.go` (`HealthInfo`), `app/backend/internal/hosts/probe_test.go`, `app/frontend/src/api/client.ts` (`HealthResponse`), and `app/backend/cmd/grid/plan_clear_daemon.go` (send `X-Grid-Api-Version` header and handle `426` refusal clearly) <!-- R4 -->
-- [x] T006 Extract shared server startup (`Run`, `Options`, `Hooks`, `setupSlog`, `warnReservedPorts`, `repointLauncher`, `startGHHooksWatcher`, `setupTailscale`, `watchTailscaleSettings`, `startAutorestoreOnBoot`, `gigFacts` helpers, graceful shutdown) from `app/backend/cmd/grid/serve.go` into `app/backend/internal/serverboot/` with unit tests, and refactor `app/backend/cmd/grid/serve.go` (plus `reserved.go`, `serve_autorestore.go`, `gig_facts_daemon.go`) to delegate to `serverboot.Run` with `Headless: false` and `frontendembed.Frontend` while keeping all existing `cmd/grid/serve*_test.go` tests passing <!-- R1 -->
-- [x] T007 Create foreground headless binary entrypoint `app/backend/cmd/gridd/main.go` (with `--version`/`-v`, `--help`/`-h`, ldflags `version` and `telemetryRelease`, `serverboot.Run` with `Headless: true`) and integration tests in `app/backend/cmd/gridd/main_test.go` verifying fresh startup, zero `frontendembed` dependency, headless `404` on `/`, shared `host.id` and workspace/tab preservation across `gridd` ↔ `grid serve`, and `426` refusal of incompatible writes <!-- R2 -->
+- [x] T006 Extract shared server startup (`Run`, `Options`, `Hooks`, `setupSlog`, `warnReservedPorts`, `repointLauncher`, `startGHHooksWatcher`, `setupTailscale`, `watchTailscaleSettings`, `startAutorestoreOnBoot`, `gigFacts` helpers, graceful shutdown) from `app/backend/cmd/grid/serve.go` into `app/backend/internal/serverboot/` with unit tests, and refactor `app/backend/cmd/grid/serve.go` (plus `reserved.go`, `serve_autorestore.go`, `gig_facts_daemon.go`) to delegate to `serverboot.Run` with `Headless: false` and `frontendembed.Frontend` while keeping all existing `cmd/grid/serve*_test.go` tests passing <!-- R1 --> <!-- rework: skip RepointLauncher in headless gridd mode so ~/.local/share/grid/bin/grid is never overwritten to point at gridd, and add regression test in serverboot/boot_test.go -->
+- [x] T007 Create foreground headless binary entrypoint `app/backend/cmd/gridd/main.go` (with `--version`/`-v`, `--help`/`-h`, ldflags `version` and `telemetryRelease`, `serverboot.Run` with `Headless: true`) and integration tests in `app/backend/cmd/gridd/main_test.go` verifying fresh startup, zero `frontendembed` dependency, headless `404` on `/`, shared `host.id` and workspace/tab preservation across `gridd` ↔ `grid serve`, and `426` refusal of incompatible writes <!-- R2 --> <!-- rework: align gridd --help text to omit MCP since WireMCP is unwired (capabilities.mcp is false) -->
 
 ### Phase 3: Integration & Edge Cases
 
 - [x] T008 Add shared archive packaging script `scripts/package-archive.sh`, update `scripts/build.sh` (build both `dist/grid` and `dist/gridd`, support `--archive` / candidate archive fixture output with `checksums.txt`), add `build-candidate-archive` thin recipe in `justfile`, and update `.github/workflows/release.yml` `build-binary` to compile and archive `grid`, `gridd`, and `code-bridge/{grid-code-bridge.vsix,VERSION}` for all 4 targets <!-- R7 -->
-- [x] T009 [P] Teach `scripts/test-e2e.sh` and `scripts/demo.sh` independent client/server selection (`GRID_E2E_SERVER_MODE`, `GRID_E2E_SERVER_BIN`, `GRID_E2E_SERVER_REF`, `GRID_E2E_CLIENT_ROOT`, `GRID_E2E_CLIENT_REF`, `GRID_E2E_CLI_BIN`, dual-binary CLI rig building both `grid` and `gridd` when present, `GRID_DEMO_SERVER_BIN`/`GRID_DEMO_CLIENT_BIN`/`--server-ref`/`--client-ref`) with full temp-worktree and process cleanup on `EXIT` <!-- R6 -->
+- [x] T009 [P] Teach `scripts/test-e2e.sh` and `scripts/demo.sh` independent client/server selection (`GRID_E2E_SERVER_MODE`, `GRID_E2E_SERVER_BIN`, `GRID_E2E_SERVER_REF`, `GRID_E2E_CLIENT_ROOT`, `GRID_E2E_CLIENT_REF`, `GRID_E2E_CLI_BIN`, dual-binary CLI rig building both `grid` and `gridd` when present, `GRID_DEMO_SERVER_BIN`/`GRID_DEMO_CLIENT_BIN`/`--server-ref`/`--client-ref`) with full temp-worktree and process cleanup on `EXIT` <!-- R6 --> <!-- rework: remove unused GRID_E2E_SMOKE_ONLY branch and quote E2E_BACKEND_BIN / E2E_CLIENT_ROOT in spawn_group -->
 - [x] T010 Add candidate archive + checksum verification tests to `scripts/test-release.sh` (or `scripts/test-package-archive.sh` wired into `scripts/test-release-suite.sh`) and extend `scripts/test-demo.sh` to verify dual-binary `grid`+`gridd` CLI rig and mixed server/client selector isolation <!-- R7 -->
 - [x] T011 Add CLI PR evidence demo `app/backend/tests/demo/gridd-negotiation.demo` exercising isolated `gridd` and `grid serve` startup, `/api/health` negotiation payload, shared `host.id` & workspace persistence across entrypoints, headless `/` refusal, and `X-Grid-Api-Version: 99` HTTP `426` write refusal <!-- R9 -->
 
 ### Phase 4: Polish
 
 - [x] T012 Amend `fab/project/constitution.md` (Governance `3.6.0` → `3.7.0`, `Last Amended: 2026-12-30`) with the opt-in client–server (`gridd`) transition & migration constraint, and update `docs/specs/architecture.md` with isolated run instructions for both `gridd` and `grid serve`, mixed-version runner selectors, and the candidate archive layout + checksum contract for the installer team <!-- R8 -->
-- [x] T013 Run full bounded verification (`just lint`, `just test-backend`, `just test-backend-race`, `just check`, `just test-frontend`, `just test-release`, `just test-demo`, `just build`, candidate archive check, and `just demo gridd-negotiation`) and fix any failures <!-- R9 -->
+- [x] T013 Run full bounded verification (`just lint`, `just test-backend`, `just test-backend-race`, `just check`, `just test-frontend`, `just test-release`, `just test-demo`, `just build`, candidate archive check, and `just demo gridd-negotiation`) and fix any failures <!-- R9 --> <!-- rework: re-verify affected suites after rework fixes -->
 
 ## Execution Order
 
@@ -183,51 +183,57 @@ Automated Go tests, release/demo shell tests, and a CLI demo (`app/backend/tests
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `app/backend/internal/serverboot` owns the extracted shared server startup, `app/backend/cmd/grid/serve.go` delegates to it, and `go list -deps ./cmd/gridd` contains no `frontendembed` package.
-- [ ] A-002 R2: `app/backend/cmd/gridd` builds and runs in the foreground, honors the same config/state precedence as `grid serve`, returns JSON `404` (`code: "headless_server"`) on non-API/WS routes, and `grid serve` still serves the browser SPA during transition.
-- [ ] A-003 R3: `gridstore` durably persists `host_<ULID>` in `state.db` `meta['host_id']` and preserves identical `host.id`, `ws_*`, `tab_*`, `stk_*`, `sfc_*`, `res_*`, and `mux_id` values across restarts and `gridd` ↔ `grid serve` switches.
-- [ ] A-004 R4: `GET /api/health` retains all existing fields and emits `serverMode`, `api` (`current`/`min`/`max`/`header`), `host` (`id`/`hostname`/`os`/`arch`/optional fields), and runtime-derived `capabilities`; `internal/hosts` and `app/frontend/src/api/client.ts` types match.
-- [ ] A-005 R5: `POST /api/*` with out-of-range `X-Grid-Api-Version` returns HTTP `426 Upgrade Required` (`code: "incompatible_api_version"`) with zero state mutation; malformed header returns `400` (`code: "invalid_api_version"`); absent header stays allowed; `GET /api/health` is never blocked; future `state.db` `schema_version` refuses writes fail-closed with HTTP `426` (`code: "incompatible_schema_version"`).
-- [ ] A-006 R6: `scripts/test-e2e.sh` supports `GRID_E2E_SERVER_MODE`, `GRID_E2E_SERVER_BIN`, `GRID_E2E_SERVER_REF`, `GRID_E2E_CLIENT_ROOT`, `GRID_E2E_CLIENT_REF`, and `GRID_E2E_CLI_BIN`, and `scripts/demo.sh` builds both `grid` and `gridd` (when present) and supports server/client ref/binary overrides with complete `EXIT` cleanup.
-- [ ] A-007 R7: `scripts/build.sh`, `scripts/package-archive.sh`, `just build-candidate-archive`, and `.github/workflows/release.yml` produce `grid-{version}-{os}-{arch}.tar.gz` containing `grid`, `gridd`, `code-bridge/grid-code-bridge.vsix`, and `code-bridge/VERSION` plus verified `checksums.txt`, and `internal/codebridge` resolves sibling archive assets before embedded fallback.
-- [ ] A-008 R8: `fab/project/constitution.md` (v3.7.0) documents the opt-in client–server migration rules, and `docs/specs/architecture.md` documents isolated `gridd` + `grid serve` execution, mixed-version runners, and the candidate archive contract for the installer team.
+- [x] A-001 R1: `app/backend/internal/serverboot` owns the extracted shared server startup, `app/backend/cmd/grid/serve.go` delegates to it, and `go list -deps ./cmd/gridd` contains no `frontendembed` package.
+- [x] A-002 R2: `app/backend/cmd/gridd` builds and runs in the foreground, honors the same config/state precedence as `grid serve`, returns JSON `404` (`code: "headless_server"`) on non-API/WS routes, and `grid serve` still serves the browser SPA during transition.
+- [x] A-003 R3: `gridstore` durably persists `host_<ULID>` in `state.db` `meta['host_id']` and preserves identical `host.id`, `ws_*`, `tab_*`, `stk_*`, `sfc_*`, `res_*`, and `mux_id` values across restarts and `gridd` ↔ `grid serve` switches.
+- [x] A-004 R4: `GET /api/health` retains all existing fields and emits `serverMode`, `api` (`current`/`min`/`max`/`header`), `host` (`id`/`hostname`/`os`/`arch`/optional fields), and runtime-derived `capabilities`; `internal/hosts` and `app/frontend/src/api/client.ts` types match.
+- [x] A-005 R5: `POST /api/*` with out-of-range `X-Grid-Api-Version` returns HTTP `426 Upgrade Required` (`code: "incompatible_api_version"`) with zero state mutation; malformed header returns `400` (`code: "invalid_api_version"`); absent header stays allowed; `GET /api/health` is never blocked; future `state.db` `schema_version` refuses writes fail-closed with HTTP `426` (`code: "incompatible_schema_version"`).
+- [x] A-006 R6: `scripts/test-e2e.sh` supports `GRID_E2E_SERVER_MODE`, `GRID_E2E_SERVER_BIN`, `GRID_E2E_SERVER_REF`, `GRID_E2E_CLIENT_ROOT`, `GRID_E2E_CLIENT_REF`, and `GRID_E2E_CLI_BIN`, and `scripts/demo.sh` builds both `grid` and `gridd` (when present) and supports server/client ref/binary overrides with complete `EXIT` cleanup.
+- [x] A-007 R7: `scripts/build.sh`, `scripts/package-archive.sh`, `just build-candidate-archive`, and `.github/workflows/release.yml` produce `grid-{version}-{os}-{arch}.tar.gz` containing `grid`, `gridd`, `code-bridge/grid-code-bridge.vsix`, and `code-bridge/VERSION` plus verified `checksums.txt`, and `internal/codebridge` resolves sibling archive assets before embedded fallback.
+- [x] A-008 R8: `fab/project/constitution.md` (v3.7.0) documents the opt-in client–server migration rules, and `docs/specs/architecture.md` documents isolated `gridd` + `grid serve` execution, mixed-version runners, and the candidate archive contract for the installer team.
 
 ### Behavioral Correctness
 
-- [ ] A-009 R2: Existing `cmd/grid/serve*_test.go` and `api/health_test.go` / `api/spa_test.go` behaviors pass without regressions for `grid serve` transition mode.
-- [ ] A-010 R5: CORS `AllowedMethods` remains `[GET, POST, OPTIONS]` (Constitution IX) while `AllowedHeaders` admits `X-Grid-Api-Version`.
-- [ ] A-011 R7: `.github/workflows/release.yml` keeps all actions 40-char SHA-pinned, job-scoped least-privilege permissions, and explicit `timeout-minutes` intact.
+- [x] A-009 R2: Existing `cmd/grid/serve*_test.go` and `api/health_test.go` / `api/spa_test.go` behaviors pass without regressions for `grid serve` transition mode.
+- [x] A-010 R5: CORS `AllowedMethods` remains `[GET, POST, OPTIONS]` (Constitution IX) while `AllowedHeaders` admits `X-Grid-Api-Version`.
+- [x] A-011 R7: `.github/workflows/release.yml` keeps all actions 40-char SHA-pinned, job-scoped least-privilege permissions, and explicit `timeout-minutes` intact.
 
 ### Scenario Coverage
 
-- [ ] A-012 R9: Go integration tests in `app/backend/cmd/gridd/main_test.go` exercise fresh `gridd` startup, workspace creation, restart, `gridd` ↔ `grid serve` state continuity, headless `/` 404, and incompatible write refusal (`426`).
-- [ ] A-013 R9: `scripts/test-release-suite.sh` verifies candidate archive layout (`grid`, `gridd`, `code-bridge/*`) and SHA-256 `checksums.txt` validation.
-- [ ] A-014 R9: `scripts/test-demo.sh` and `just demo gridd-negotiation` pass on isolated throwaway rigs and produce verifiable CLI evidence transcripts.
+- [x] A-012 R9: Go integration tests in `app/backend/cmd/gridd/main_test.go` exercise fresh `gridd` startup, workspace creation, restart, `gridd` ↔ `grid serve` state continuity, headless `/` 404, and incompatible write refusal (`426`).
+- [x] A-013 R9: `scripts/test-release-suite.sh` verifies candidate archive layout (`grid`, `gridd`, `code-bridge/*`) and SHA-256 `checksums.txt` validation.
+- [x] A-014 R9: `scripts/test-demo.sh` and `just demo gridd-negotiation` pass on isolated throwaway rigs and produce verifiable CLI evidence transcripts.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R5: Incompatible `X-Grid-Api-Version` (`0`, `-1`, `"abc"`, `2`, `99`) and future `state.db` `schema_version` (`2`) leave `state.db` revision and rows byte-for-byte unchanged.
-- [ ] A-016 R6: `scripts/demo.sh --before <older-ref>` succeeds cleanly even when the older ref has no `app/backend/cmd/gridd` directory.
-- [ ] A-017 R7: `internal/codebridge.Embedded()` degrades gracefully (`ok=false`, no error) when neither sibling archive assets nor embedded VSIX are present (dev build).
+- [x] A-015 R5: Incompatible `X-Grid-Api-Version` (`0`, `-1`, `"abc"`, `2`, `99`) and future `state.db` `schema_version` (`2`) leave `state.db` revision and rows byte-for-byte unchanged.
+- [x] A-016 R6: `scripts/demo.sh --before <older-ref>` succeeds cleanly even when the older ref has no `app/backend/cmd/gridd` directory.
+- [x] A-017 R7: `internal/codebridge.Embedded()` degrades gracefully (`ok=false`, no error) when neither sibling archive assets nor embedded VSIX are present (dev build).
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New Go enums (`api.ServerMode`) use a named type with constants and a `Parse*` function, and exhaustive switches follow `fab/project/code-review.md` (`just lint` passes cleanly).
-- [ ] A-019 No unnecessary duplication: Shared server boot (`internal/serverboot`) and archive packaging (`scripts/package-archive.sh`) avoid duplicating logic across `grid`/`gridd` or `build.sh`/`release.yml`.
-- [ ] A-020 Process execution discipline: All Go subprocess calls use `exec.CommandContext` with bounded timeouts; no shell string construction (`fab/project/code-quality.md`).
-- [ ] A-021 Thin justfile: Any new `justfile` recipe is a one-liner delegating to `scripts/` (Constitution VIII).
-- [ ] A-022 Verification green: `just lint`, `just test-backend`, `just test-backend-race`, `just check`, `just test-frontend`, `just test-release`, and `just test-demo` pass within fast-feedback bounds.
+- [x] A-018 Pattern consistency: New Go enums (`api.ServerMode`) use a named type with constants and a `Parse*` function, and exhaustive switches follow `fab/project/code-review.md` (`just lint` passes cleanly).
+- [x] A-019 No unnecessary duplication: Shared server boot (`internal/serverboot`) and archive packaging (`scripts/package-archive.sh`) avoid duplicating logic across `grid`/`gridd` or `build.sh`/`release.yml`.
+- [x] A-020 Process execution discipline: All Go subprocess calls use `exec.CommandContext` with bounded timeouts; no shell string construction (`fab/project/code-quality.md`).
+- [x] A-021 Thin justfile: Any new `justfile` recipe is a one-liner delegating to `scripts/` (Constitution VIII).
+- [x] A-022 Verification green: `just lint`, `just test-backend`, `just test-backend-race`, `just check`, `just test-frontend`, `just test-release`, and `just test-demo` pass within fast-feedback bounds.
 
 ### Security
 
-- [ ] A-023 R5: `X-Grid-Api-Version` parsing rejects arbitrary strings, negative numbers, and integer overflow without panic or handler execution.
-- [ ] A-024 R7: Candidate archive staging and `codebridge` sibling-path lookup resolve paths cleanly via `filepath.Join` / `os.Executable` without shell interpolation or path traversal.
+- [x] A-023 R5: `X-Grid-Api-Version` parsing rejects arbitrary strings, negative numbers, and integer overflow without panic or handler execution.
+- [x] A-024 R7: Candidate archive staging and `codebridge` sibling-path lookup resolve paths cleanly via `filepath.Join` / `os.Executable` without shell interpolation or path traversal.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/grid/serve.go:33-89,157-163` (`resolveManagedInstalled`, `warnReservedPorts`, `repointLauncher`, `startGHHooksWatcher`, `managedPollingEnabled`, `setupTailscale`, `watchTailscaleSettings`) — thin pass-through wrappers kept solely so legacy `cmd/grid/serve*_test.go` tests compile unchanged; removable once those tests migrate to `internal/serverboot`.
+- `app/backend/cmd/grid/serve_autorestore.go` (`startAutorestoreOnBoot`) and `app/backend/cmd/grid/gig_facts_daemon.go` (`startGigFacts`) — thin test-compatibility shims delegating directly to `internal/serverboot`.
+- `app/backend/api/spa.go:22-27` (`useEmbeddedSPA`, `embeddedSPASub`) — package-global SPA embed test seams made redundant by per-server `RouterOptions.SPAFS`; removable once older `api/spa_test.go` and `api/pwa_test.go` tests pass `RouterOptions.SPAFS`.
 
 ## Assumptions
 

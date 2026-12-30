@@ -18,7 +18,7 @@ var spaDir = "app/frontend/dist"
 
 // useEmbeddedSPA controls whether mountSPA serves from the package-level
 // embeddedSPASub test seam instead of the filesystem. Production builds supply
-// an embedded fs.FS via ServerOptions / SetSPAFS.
+// an embedded fs.FS via RouterOptions.SPAFS.
 var useEmbeddedSPA bool
 
 // embeddedSPASub returns the embedded frontend sub-FS. Overridden by tests to
@@ -75,11 +75,6 @@ func hasEmbeddedAssetsFS(fsys fs.FS) bool {
 	return false
 }
 
-// SetServerMode sets the server runtime mode (transition vs headless).
-func (s *Server) SetServerMode(mode ServerMode) {
-	s.serverMode = mode
-}
-
 // ServerMode returns the active server runtime mode, defaulting to
 // ServerModeTransition when unset.
 func (s *Server) ServerMode() ServerMode {
@@ -89,10 +84,10 @@ func (s *Server) ServerMode() ServerMode {
 	return s.serverMode
 }
 
-// SetSPAFS configures an optional embedded SPA filesystem (for example,
+// setSPAFS configures an optional embedded SPA filesystem (for example,
 // frontendembed.Frontend in transition mode). Passing nil leaves SPA serving in
 // filesystem mode (or disabled when ServerModeHeadless).
-func (s *Server) SetSPAFS(fsys fs.FS) {
+func (s *Server) setSPAFS(fsys fs.FS) {
 	s.spaFS = fsys
 	s.spaEmbedded = hasEmbeddedAssetsFS(fsys)
 }

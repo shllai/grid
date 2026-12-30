@@ -753,9 +753,9 @@ func NewRouterAndServerWithOptions(ctx context.Context, logger *slog.Logger, cfg
 		cronRunsDirFn:   operatorloop.Dir,
 		attachRegistry:  registry,
 		allowDefaultGridSvc: true,
-		serverMode:      opts.ServerMode,
+		serverMode:          opts.ServerMode,
 	}
-	s.SetSPAFS(opts.SPAFS)
+	s.setSPAFS(opts.SPAFS)
 	s.refreshCollectorFn = func(ctx context.Context) {
 		if s.prStatus != nil {
 			s.prStatus.RefreshNow(ctx)
@@ -840,7 +840,7 @@ func NewTestRouterAndServerWithOptions(logger *slog.Logger, sf SessionFetcher, o
 		hostname:   hostname,
 		serverMode: opts.ServerMode,
 	}
-	s.SetSPAFS(opts.SPAFS)
+	s.setSPAFS(opts.SPAFS)
 	seedTestPorts(s)
 	return s.buildRouter(), s
 }

@@ -51,9 +51,9 @@ Port resolution (lowest to highest):
   default %[1]d < 'port:' in ~/.config/grid/config.yaml < GRID_PORT
 
 Notes:
-  gridd runs strictly in the foreground and serves the HTTP/WebSocket/MCP API
+  gridd runs strictly in the foreground and serves the HTTP/WebSocket API
   without embedding or serving the browser UI. For the transition browser UI
-  entrypoint, use 'grid serve'.
+  entrypoint (with /mcp), use 'grid serve'.
 `, portpolicy.DaemonDefault)
 }
 

@@ -129,6 +129,27 @@ func TestEmbeddedSiblingArchiveLookup(t *testing.T) {
 		}
 	})
 
+	t.Run("ignores zero-byte sibling VSIX", func(t *testing.T) {
+		root := t.TempDir()
+		exe := filepath.Join(root, "gridd")
+		cbDir := filepath.Join(root, "code-bridge")
+		if err := os.MkdirAll(cbDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cbDir, vsixFilename), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cbDir, versionFilename), []byte("1.2.3"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		executablePathFn = func() (string, error) { return exe, nil }
+		_, _, ok := Embedded()
+		if HasAssets() != ok {
+			t.Errorf("HasAssets() = %v, want %v (matching Embedded())", HasAssets(), ok)
+		}
+	})
+
 	t.Run("degrades to ok=false when sibling absent and no embedded VSIX", func(t *testing.T) {
 		root := t.TempDir()
 		exe := filepath.Join(root, "gridd")

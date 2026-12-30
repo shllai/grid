@@ -70,7 +70,8 @@ func HasAssets() bool {
 		}
 		return true
 	}
-	if _, err := fs.Stat(build.CodeBridge, "codebridge/"+vsixFilename); err != nil {
+	info, err := fs.Stat(build.CodeBridge, "codebridge/"+vsixFilename)
+	if err != nil || info.IsDir() || info.Size() == 0 {
 		return false
 	}
 	v, err := build.CodeBridge.ReadFile("codebridge/" + versionFilename)

@@ -605,12 +605,16 @@ else
     fi
   fi
 
+  printf -v _q_repo_backend '%q' "$REPO_ROOT/app/backend"
+  printf -v _q_backend_bin '%q' "$E2E_BACKEND_BIN"
+  printf -v _q_client_dir '%q' "$E2E_CLIENT_ROOT/app/frontend"
   for (( i=0; i<E2E_WORKERS; i++ )); do
     _p="${RIG_PORT[$i]}"; _f="${RIG_FAMILY[$i]}"; _s="${RIG_STATE[$i]}"
-    spawn_group "cd $REPO_ROOT/app/backend && echo \$\$ > $_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_s XDG_DATA_HOME=$_s/data GRID_CONFIG_DIR=$_s/config exec $E2E_BACKEND_BIN"
+    printf -v _q_s '%q' "$_s"
+    spawn_group "cd $_q_repo_backend && echo \$\$ > $_q_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_q_s XDG_DATA_HOME=$_q_s/data GRID_CONFIG_DIR=$_q_s/config exec $_q_backend_bin"
     _vite_cache=""
-    [ "$E2E_WORKERS" -gt 1 ] && _vite_cache="VITE_CACHE_DIR=$_s/vite"
-    spawn_group "cd $E2E_CLIENT_ROOT/app/frontend && GRID_PORT=$_p GRID_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"
+    [ "$E2E_WORKERS" -gt 1 ] && _vite_cache="VITE_CACHE_DIR=$_q_s/vite"
+    spawn_group "cd $_q_client_dir && GRID_PORT=$_p GRID_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"
   done
 fi
 
@@ -676,10 +680,6 @@ E2E_RIGS+="]"
 # E2E_TMUX_FAMILY stays the worktree-level anchor so global teardown sweeps
 # every rig's sub-family; the other vars describe rig 0.
 run_playwright() {
-  if [ "${GRID_E2E_SMOKE_ONLY:-0}" = "1" ]; then
-    echo "e2e smoke: frontend :$E2E_PORT + backend :$(( E2E_PORT + 1 )) ($E2E_SERVER_MODE) healthy"
-    return 0
-  fi
   if [ "${GRID_BENCH_WAN:-0}" = "1" ]; then
     "$SCRIPT_DIR/gui-perf-link.sh" on "$BENCH_BACKEND_PORT" "${GRID_BENCH_WAN_RTT:-100}" "${GRID_BENCH_WAN_MBIT:-20}" >&2
     _bench_wan_active=1
