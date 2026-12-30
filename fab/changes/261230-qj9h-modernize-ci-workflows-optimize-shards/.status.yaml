@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-30T08:14:29Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T08:22:13Z", first_started_at: "2026-12-30T08:14:29Z", active_s: 202}
     apply: {started_at: "2026-12-30T10:21:07Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T10:29:32Z", first_started_at: "2026-12-30T08:22:13Z", active_s: 6471}
     review: {started_at: "2026-12-30T10:29:32Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T10:34:25Z", first_started_at: "2026-12-30T10:01:39Z", active_s: 1461}
-    hydrate: {started_at: "2026-12-30T10:34:25Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T10:34:25Z"}
+    hydrate: {started_at: "2026-12-30T10:34:25Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T10:36:29Z", first_started_at: "2026-12-30T10:34:25Z", active_s: 124}
+    ship: {started_at: "2026-12-30T10:36:29Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T10:36:29Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 1131
-    deleted: 51
-    net: 1080
+    added: 1248
+    deleted: 71
+    net: 1177
     excluding:
-        added: 570
-        deleted: 51
-        net: 519
+        added: 668
+        deleted: 71
+        net: 597
     tests:
-        added: 33
+        added: 30
         deleted: 3
-        net: 30
-    computed_at: "2026-12-30T10:29:32Z"
-    computed_at_stage: apply
+        net: 27
+    computed_at: "2026-12-30T10:36:29Z"
+    computed_at_stage: hydrate
+summary: Modernize Grid CI/Pages/Release workflows to Node 26 and node24 SHA-pinned actions, document read-only gmux audit and 5-shard recommendation, fix PlanOperatorPane modal-focus race and E2E post-summary/gmuxd teardown, and stub host-probing doctor seams in backend -race tests
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T10:34:25Z
+last_updated: 2026-12-30T10:36:29Z
