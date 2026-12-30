@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-30T12:58:32Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T13:08:19Z", first_started_at: "2026-12-30T11:59:04Z", active_s: 3260}
     review: {started_at: "2026-12-30T13:08:19Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T13:11:29Z", first_started_at: "2026-12-30T12:43:37Z", active_s: 1085}
     hydrate: {started_at: "2026-12-30T13:11:29Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T13:15:28Z", first_started_at: "2026-12-30T13:11:29Z", active_s: 239}
-    ship: {started_at: "2026-12-30T13:15:28Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T13:15:28Z"}
-prs: []
+    ship: {started_at: "2026-12-30T13:15:28Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T13:21:47Z", first_started_at: "2026-12-30T13:15:28Z", active_s: 379}
+prs:
+    - https://github.com/shllai/grid/pull/10
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 4482
-    deleted: 975
-    net: 3507
+    added: 4593
+    deleted: 1018
+    net: 3575
     excluding:
         added: 3865
         deleted: 973
@@ -50,9 +51,9 @@ true_impact:
         added: 1274
         deleted: 6
         net: 1268
-    computed_at: "2026-12-30T13:15:28Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-30T13:21:47Z"
+    computed_at_stage: ship
 summary: Extracted foreground headless gridd over shared serverboot, extended /api/health negotiation and fail-closed write refusal, added dual-binary candidate archives and mixed client/server isolated runner selection
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T13:15:28Z
+last_updated: 2026-12-30T13:21:47Z
