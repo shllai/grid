@@ -124,6 +124,14 @@ contextBridge.exposeInMainWorld("gridShell", {
   productName: shellArg(PRODUCT_ARG_PREFIX, "Grid"),
   cliName: shellArg(CLI_ARG_PREFIX, "grid"),
   defaultPort: shellDefaultPort(),
+  host: {
+    get: (): Promise<unknown> => ipcRenderer.invoke("host:binding"),
+    onChanged: (handler: (payload: unknown) => void): (() => void) => {
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on("host:binding-changed", listener);
+      return () => ipcRenderer.removeListener("host:binding-changed", listener);
+    },
+  },
   servers: {
     list: (): Promise<unknown> => ipcRenderer.invoke("servers:list"),
     switch: (id: string): Promise<unknown> => ipcRenderer.invoke("servers:switch", id),
@@ -160,7 +168,8 @@ contextBridge.exposeInMainWorld("gridShell", {
     },
   },
   badge: {
-    set: (count: number): Promise<unknown> => ipcRenderer.invoke("badge:set", count),
+    set: (count: number, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("badge:set", hostId !== undefined ? { count, hostId } : count),
   },
   windows: {
     // shell:new-window — duplicates the sender's window (same host, same
@@ -175,26 +184,31 @@ contextBridge.exposeInMainWorld("gridShell", {
     // shell:popout — opens a validated `?pop=` route as a same-host shell
     // window and resolves its window id. Gated exactly like
     // `shell:new-window`; the payload shape is validated main-side.
-    popout: (payload: { route: string; width?: number; height?: number }): Promise<unknown> =>
+    popout: (payload: { route: string; width?: number; height?: number; hostId?: string }): Promise<unknown> =>
       ipcRenderer.invoke("shell:popout", payload),
   },
   accent: {
-    set: (hex: string): Promise<unknown> => ipcRenderer.invoke("accent:set", hex),
+    set: (hex: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("accent:set", hostId !== undefined ? { hex, hostId } : hex),
   },
   nameplate: {
-    set: (report: { machine?: string; os?: string; agents?: number }): Promise<unknown> =>
+    set: (report: { machine?: string; os?: string; agents?: number; hostId?: string }): Promise<unknown> =>
       ipcRenderer.invoke("nameplate:set", report),
   },
   canonicalUrl: {
-    set: (url: string): Promise<unknown> => ipcRenderer.invoke("canonical-url:set", url),
+    set: (url: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("canonical-url:set", hostId !== undefined ? { url, hostId } : url),
   },
   hostIdentity: {
-    set: (payload: { displayName: string; hasInstanceName?: boolean }): Promise<unknown> =>
+    set: (payload: { displayName: string; hasInstanceName?: boolean; hostId?: string }): Promise<unknown> =>
       ipcRenderer.invoke("host-identity:set", payload),
   },
   tailscale: {
-    expectRename: (expectedOrigin: string): Promise<unknown> =>
-      ipcRenderer.invoke("tailscale:expect-rename", expectedOrigin),
+    expectRename: (expectedOrigin: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke(
+        "tailscale:expect-rename",
+        hostId !== undefined ? { expectedOrigin, hostId } : expectedOrigin,
+      ),
   },
   hosts: {
     list: (): Promise<unknown> => ipcRenderer.invoke("hosts:list"),
@@ -263,35 +277,58 @@ contextBridge.exposeInMainWorld("gridShell", {
     // create: `identity` is the optional retention identity (see the group
     // doc above) — undefined is dropped by the IPC clone, so older call
     // shapes stay intact.
-    create: (tabKey: string, url: string, identity?: string): Promise<unknown> =>
-      ipcRenderer.invoke("web:create", { tabKey, url, identity }),
-    destroy: (tabKey: string): Promise<unknown> =>
-      ipcRenderer.invoke("web:destroy", { tabKey }),
-    park: (tabKey: string): Promise<unknown> => ipcRenderer.invoke("web:park", { tabKey }),
-    bounds: (tabKey: string, x: number, y: number, width: number, height: number): Promise<unknown> =>
-      ipcRenderer.invoke("web:bounds", { tabKey, x, y, width, height }),
-    visible: (tabKey: string, visible: boolean): Promise<unknown> =>
-      ipcRenderer.invoke("web:visible", { tabKey, visible }),
-    load: (tabKey: string, url: string): Promise<unknown> =>
-      ipcRenderer.invoke("web:load", { tabKey, url }),
-    reload: (tabKey: string): Promise<unknown> => ipcRenderer.invoke("web:reload", { tabKey }),
-    back: (tabKey: string): Promise<unknown> => ipcRenderer.invoke("web:back", { tabKey }),
-    forward: (tabKey: string): Promise<unknown> =>
-      ipcRenderer.invoke("web:forward", { tabKey }),
-    find: (tabKey: string, text: string, forward: boolean, findNext: boolean): Promise<unknown> =>
-      ipcRenderer.invoke("web:find", { tabKey, text, forward, findNext }),
-    stopFind: (tabKey: string): Promise<unknown> =>
-      ipcRenderer.invoke("web:stop-find", { tabKey }),
-    zoom: (tabKey: string, factor: number): Promise<unknown> =>
-      ipcRenderer.invoke("web:zoom", { tabKey, factor }),
-    chords: (tabKey: string, chords: unknown): Promise<unknown> =>
-      ipcRenderer.invoke("web:chords", { tabKey, chords }),
-    devtools: (tabKey: string): Promise<unknown> =>
-      ipcRenderer.invoke("web:devtools", { tabKey }),
+    create: (tabKey: string, url: string, identity?: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:create", { tabKey, url, identity, ...(hostId !== undefined ? { hostId } : {}) }),
+    destroy: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:destroy", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
+    park: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:park", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
+    bounds: (
+      tabKey: string,
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      hostId?: string,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke("web:bounds", { tabKey, x, y, width, height, ...(hostId !== undefined ? { hostId } : {}) }),
+    visible: (tabKey: string, visible: boolean, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:visible", { tabKey, visible, ...(hostId !== undefined ? { hostId } : {}) }),
+    load: (tabKey: string, url: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:load", { tabKey, url, ...(hostId !== undefined ? { hostId } : {}) }),
+    reload: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:reload", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
+    back: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:back", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
+    forward: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:forward", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
+    find: (
+      tabKey: string,
+      text: string,
+      forward: boolean,
+      findNext: boolean,
+      hostId?: string,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke("web:find", {
+        tabKey,
+        text,
+        forward,
+        findNext,
+        ...(hostId !== undefined ? { hostId } : {}),
+      }),
+    stopFind: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:stop-find", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
+    zoom: (tabKey: string, factor: number, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:zoom", { tabKey, factor, ...(hostId !== undefined ? { hostId } : {}) }),
+    chords: (tabKey: string, chords: unknown, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:chords", { tabKey, chords, ...(hostId !== undefined ? { hostId } : {}) }),
+    devtools: (tabKey: string, hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:devtools", { tabKey, ...(hostId !== undefined ? { hostId } : {}) }),
     // The host's web-tile load mode (`direct`/`proxy`/`legacy`). Additive:
     // the SPA narrows this invoker's presence separately from the group, so
     // an older shell without it reads as `legacy` — today's behavior.
-    mode: (): Promise<unknown> => ipcRenderer.invoke("web:mode"),
+    mode: (hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("web:mode", hostId !== undefined ? { hostId } : undefined),
     // Returns the unsubscribe — a subscription that cannot be dropped leaks a
     // listener per engine mount, and every relayed event then fires N times.
     onEvent: (handler: (payload: unknown) => void): (() => void) => {

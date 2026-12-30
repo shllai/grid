@@ -14,6 +14,7 @@
  */
 
 import { getHealth, type HealthResponse } from "@/api/client";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { parseSettingsTab, type SettingsTab } from "@/lib/settings-address";
 import type { AppZoomStep } from "./app-zoom";
 import { parseStripPrefs, type StripEffect, type StripPrefs, type StoredStripMotion } from "./shell-strip";
@@ -577,9 +578,14 @@ export async function closeShellWindow(): Promise<boolean> {
   );
 }
 
+export function activeBundledHostId(): string | undefined {
+  const conn = getActiveHostConnection();
+  return conn.mode === "bundled" && conn.hostId ? conn.hostId : undefined;
+}
+
 /** The `badge` group — thin IPC invoker resolving unknown shapes. */
 interface ShellBadgeBridge {
-  set: (count: number) => Promise<unknown>;
+  set: (count: number, hostId?: string) => Promise<unknown>;
 }
 
 function isBadgeBridge(value: unknown): value is ShellBadgeBridge {
@@ -604,9 +610,10 @@ function badgeBridge(): ShellBadgeBridge | null {
 export async function setShellBadge(count: number): Promise<boolean> {
   const bridge = badgeBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   let result: unknown;
   try {
-    result = await bridge.set(count);
+    result = await (hostId ? bridge.set(count, hostId) : bridge.set(count));
   } catch {
     return false;
   }
@@ -617,7 +624,7 @@ export async function setShellBadge(count: number): Promise<boolean> {
 
 /** The bridge's `accent` group — thin IPC invoker resolving unknown shapes. */
 interface ShellAccentBridge {
-  set: (hex: string) => Promise<unknown>;
+  set: (hex: string, hostId?: string) => Promise<unknown>;
 }
 
 function isAccentBridge(value: unknown): value is ShellAccentBridge {
@@ -644,9 +651,10 @@ function accentBridge(): ShellAccentBridge | null {
 export async function setShellAccent(hex: string): Promise<boolean> {
   const bridge = accentBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   let result: unknown;
   try {
-    result = await bridge.set(hex);
+    result = await (hostId ? bridge.set(hex, hostId) : bridge.set(hex));
   } catch {
     return false;
   }
@@ -735,8 +743,9 @@ export interface ShellNameplateReport {
 export async function setShellNameplate(report: ShellNameplateReport): Promise<boolean> {
   const set = bridgeGroup("nameplate")?.set;
   if (typeof set !== "function") return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await set(report));
+    return isOkResult(await (hostId ? set({ ...report, hostId }) : set(report)));
   } catch {
     return false;
   }
@@ -748,8 +757,9 @@ export async function setShellNameplate(report: ShellNameplateReport): Promise<b
 export async function setShellCanonicalUrl(url: string): Promise<boolean> {
   const set = bridgeGroup("canonicalUrl")?.set;
   if (typeof set !== "function") return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await set(url));
+    return isOkResult(await (hostId ? set(url, hostId) : set(url)));
   } catch {
     return false;
   }
@@ -767,8 +777,9 @@ export interface ShellHostIdentityPayload {
 export async function setShellHostIdentity(payload: ShellHostIdentityPayload): Promise<boolean> {
   const set = bridgeGroup("hostIdentity")?.set;
   if (typeof set !== "function") return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await set(payload));
+    return isOkResult(await (hostId ? set({ ...payload, hostId }) : set(payload)));
   } catch {
     return false;
   }
@@ -782,8 +793,9 @@ export async function setShellHostIdentity(payload: ShellHostIdentityPayload): P
 export async function expectShellTailscaleRename(expectedOrigin: string): Promise<boolean> {
   const expectRename = bridgeGroup("tailscale")?.expectRename;
   if (typeof expectRename !== "function") return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await expectRename(expectedOrigin));
+    return isOkResult(await (hostId ? expectRename(expectedOrigin, hostId) : expectRename(expectedOrigin)));
   } catch {
     return false;
   }
@@ -1250,19 +1262,32 @@ export interface ShellWebChord {
  *  `create`'s third parameter is the retention identity (additive — an older
  *  shell's create ignores the extra argument; its guest simply never parks). */
 interface ShellWebBridge {
-  create: (tabKey: string, url: string, identity?: string) => Promise<unknown>;
-  destroy: (tabKey: string) => Promise<unknown>;
-  bounds: (tabKey: string, x: number, y: number, width: number, height: number) => Promise<unknown>;
-  visible: (tabKey: string, visible: boolean) => Promise<unknown>;
-  load: (tabKey: string, url: string) => Promise<unknown>;
-  reload: (tabKey: string) => Promise<unknown>;
-  back: (tabKey: string) => Promise<unknown>;
-  forward: (tabKey: string) => Promise<unknown>;
-  find: (tabKey: string, text: string, forward: boolean, findNext: boolean) => Promise<unknown>;
-  stopFind: (tabKey: string) => Promise<unknown>;
-  zoom: (tabKey: string, factor: number) => Promise<unknown>;
-  chords: (tabKey: string, chords: readonly ShellWebChord[]) => Promise<unknown>;
-  devtools: (tabKey: string) => Promise<unknown>;
+  create: (tabKey: string, url: string, identity?: string, hostId?: string) => Promise<unknown>;
+  destroy: (tabKey: string, hostId?: string) => Promise<unknown>;
+  bounds: (
+    tabKey: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    hostId?: string,
+  ) => Promise<unknown>;
+  visible: (tabKey: string, visible: boolean, hostId?: string) => Promise<unknown>;
+  load: (tabKey: string, url: string, hostId?: string) => Promise<unknown>;
+  reload: (tabKey: string, hostId?: string) => Promise<unknown>;
+  back: (tabKey: string, hostId?: string) => Promise<unknown>;
+  forward: (tabKey: string, hostId?: string) => Promise<unknown>;
+  find: (
+    tabKey: string,
+    text: string,
+    forward: boolean,
+    findNext: boolean,
+    hostId?: string,
+  ) => Promise<unknown>;
+  stopFind: (tabKey: string, hostId?: string) => Promise<unknown>;
+  zoom: (tabKey: string, factor: number, hostId?: string) => Promise<unknown>;
+  chords: (tabKey: string, chords: readonly ShellWebChord[], hostId?: string) => Promise<unknown>;
+  devtools: (tabKey: string, hostId?: string) => Promise<unknown>;
   onEvent: (handler: (payload: unknown) => void) => () => void;
 }
 
@@ -1315,7 +1340,7 @@ export function canShellWeb(): boolean {
 
 /** A `web` group that also carries the optional `mode` invoker (newer shells). */
 interface ShellWebModeBridge extends ShellWebBridge {
-  mode: () => Promise<unknown>;
+  mode: (hostId?: string) => Promise<unknown>;
 }
 
 /**
@@ -1346,36 +1371,38 @@ function isWebModeOk(value: unknown): value is { ok: true; mode: WebNativeMode }
 export async function shellWebMode(): Promise<WebNativeMode> {
   const bridge = webBridge();
   if (!bridge || !isWebModeBridge(bridge)) return "legacy";
+  const hostId = activeBundledHostId();
   let result: unknown;
   try {
-    result = await bridge.mode();
+    result = await (hostId ? bridge.mode(hostId) : bridge.mode());
   } catch {
     return "legacy";
   }
   return isWebModeOk(result) ? result.mode : "legacy";
 }
 
-let daemonOriginMemo: Promise<string | null> | null = null;
+let daemonOriginMemo: { originKey: string; promise: Promise<string | null> } | null = null;
 
 /**
  * The rk daemon's loopback origin (`http://127.0.0.1:<health.tunnel>`) from
- * the SPA's own same-origin `/api/health` — the target a `proxy`-mode guest
+ * the SPA's own `/api/health` — the target a `proxy`-mode guest
  * (dialed from the rk host through the tunnel) can reach regardless of what
- * public name the viewer used. The listen port is startup-bound, so a
- * successful read is memoized for the SPA lifetime; a failed or unusable
- * read resolves `null` (callers degrade to the viewer-origin load) and is
- * not memoized, so a later mount retries. Callers fetch only in `proxy`
- * mode. Never throws.
+ * public name the viewer used. Keyed on active host origin so switching hosts
+ * in bundled mode never reuses another host's tunnel port. Never throws.
  */
 export function shellDaemonOrigin(): Promise<string | null> {
-  if (daemonOriginMemo) return daemonOriginMemo;
+  const originKey = getActiveHostConnection().origin || "__default__";
+  if (daemonOriginMemo && daemonOriginMemo.originKey === originKey) {
+    return daemonOriginMemo.promise;
+  }
   const read = getHealth().then(
     (health) => daemonLoopbackOrigin(health.tunnel),
     () => null,
   );
-  daemonOriginMemo = read;
+  const entry = { originKey, promise: read };
+  daemonOriginMemo = entry;
   void read.then((origin) => {
-    if (origin === null && daemonOriginMemo === read) daemonOriginMemo = null;
+    if (origin === null && daemonOriginMemo === entry) daemonOriginMemo = null;
   });
   return read;
 }
@@ -1384,7 +1411,7 @@ export function shellDaemonOrigin(): Promise<string | null> {
  *  predating native-guest retention lack it — their tile-unmount path is
  *  destroy). */
 interface ShellWebParkBridge extends ShellWebBridge {
-  park: (tabKey: string) => Promise<unknown>;
+  park: (tabKey: string, hostId?: string) => Promise<unknown>;
 }
 
 /**
@@ -1434,8 +1461,9 @@ export async function createShellWebView(
 ): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.create(tabKey, url, identity));
+    return isOkResult(await (hostId ? bridge.create(tabKey, url, identity, hostId) : bridge.create(tabKey, url, identity)));
   } catch {
     return false;
   }
@@ -1448,8 +1476,9 @@ export async function createShellWebView(
 export async function destroyShellWebView(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.destroy(tabKey));
+    return isOkResult(await (hostId ? bridge.destroy(tabKey, hostId) : bridge.destroy(tabKey)));
   } catch {
     return false;
   }
@@ -1467,8 +1496,9 @@ export async function destroyShellWebView(tabKey: string): Promise<boolean> {
 export async function parkShellWebView(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge || !isWebParkBridge(bridge)) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.park(tabKey));
+    return isOkResult(await (hostId ? bridge.park(tabKey, hostId) : bridge.park(tabKey)));
   } catch {
     return false;
   }
@@ -1487,8 +1517,13 @@ export async function setShellWebViewBounds(
 ): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.bounds(tabKey, rect.x, rect.y, rect.width, rect.height));
+    return isOkResult(
+      await (hostId
+        ? bridge.bounds(tabKey, rect.x, rect.y, rect.width, rect.height, hostId)
+        : bridge.bounds(tabKey, rect.x, rect.y, rect.width, rect.height)),
+    );
   } catch {
     return false;
   }
@@ -1504,8 +1539,9 @@ export async function setShellWebViewVisible(
 ): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.visible(tabKey, visible));
+    return isOkResult(await (hostId ? bridge.visible(tabKey, visible, hostId) : bridge.visible(tabKey, visible)));
   } catch {
     return false;
   }
@@ -1518,8 +1554,9 @@ export async function setShellWebViewVisible(
 export async function loadShellWebView(tabKey: string, url: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.load(tabKey, url));
+    return isOkResult(await (hostId ? bridge.load(tabKey, url, hostId) : bridge.load(tabKey, url)));
   } catch {
     return false;
   }
@@ -1532,8 +1569,9 @@ export async function loadShellWebView(tabKey: string, url: string): Promise<boo
 export async function reloadShellWebView(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.reload(tabKey));
+    return isOkResult(await (hostId ? bridge.reload(tabKey, hostId) : bridge.reload(tabKey)));
   } catch {
     return false;
   }
@@ -1547,8 +1585,9 @@ export async function reloadShellWebView(tabKey: string): Promise<boolean> {
 export async function goBackShellWebView(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.back(tabKey));
+    return isOkResult(await (hostId ? bridge.back(tabKey, hostId) : bridge.back(tabKey)));
   } catch {
     return false;
   }
@@ -1561,8 +1600,9 @@ export async function goBackShellWebView(tabKey: string): Promise<boolean> {
 export async function goForwardShellWebView(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.forward(tabKey));
+    return isOkResult(await (hostId ? bridge.forward(tabKey, hostId) : bridge.forward(tabKey)));
   } catch {
     return false;
   }
@@ -1580,8 +1620,13 @@ export async function findShellWebView(
 ): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.find(tabKey, text, opts.forward, opts.findNext));
+    return isOkResult(
+      await (hostId
+        ? bridge.find(tabKey, text, opts.forward, opts.findNext, hostId)
+        : bridge.find(tabKey, text, opts.forward, opts.findNext)),
+    );
   } catch {
     return false;
   }
@@ -1594,8 +1639,9 @@ export async function findShellWebView(
 export async function stopFindShellWebView(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.stopFind(tabKey));
+    return isOkResult(await (hostId ? bridge.stopFind(tabKey, hostId) : bridge.stopFind(tabKey)));
   } catch {
     return false;
   }
@@ -1611,8 +1657,9 @@ export async function stopFindShellWebView(tabKey: string): Promise<boolean> {
 export async function setShellWebViewZoom(tabKey: string, factor: number): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.zoom(tabKey, factor));
+    return isOkResult(await (hostId ? bridge.zoom(tabKey, factor, hostId) : bridge.zoom(tabKey, factor)));
   } catch {
     return false;
   }
@@ -1630,8 +1677,9 @@ export async function setShellWebViewChords(
 ): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.chords(tabKey, chords));
+    return isOkResult(await (hostId ? bridge.chords(tabKey, chords, hostId) : bridge.chords(tabKey, chords)));
   } catch {
     return false;
   }
@@ -1645,8 +1693,9 @@ export async function setShellWebViewChords(
 export async function openShellWebViewDevTools(tabKey: string): Promise<boolean> {
   const bridge = webBridge();
   if (!bridge) return false;
+  const hostId = activeBundledHostId();
   try {
-    return isOkResult(await bridge.devtools(tabKey));
+    return isOkResult(await (hostId ? bridge.devtools(tabKey, hostId) : bridge.devtools(tabKey)));
   } catch {
     return false;
   }

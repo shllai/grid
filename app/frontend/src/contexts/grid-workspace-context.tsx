@@ -38,6 +38,7 @@ import {
   type UpdateWorkspaceRequest,
 } from "@/api/grid-client";
 import { useOptionalToast } from "@/components/toast";
+import { useHostConnection } from "@/lib/host-connection";
 import { parseGridSurfaceKindFragment } from "@/lib/grid-chords";
 import {
   collectGridSurfaces,
@@ -179,6 +180,10 @@ export function GridWorkspaceProvider({
   children,
 }: GridWorkspaceProviderProps) {
   const toast = useOptionalToast();
+  const hostConn = useHostConnection();
+  const hostReady = hostConn.mode !== "bundled" || hostConn.status === "connected";
+  const hostReadyRef = useRef(hostReady);
+  hostReadyRef.current = hostReady;
 
   const [hostData, setHostData] = useState<ReconciledHost | null>(null);
   const [hostLoading, setHostLoading] = useState(true);
@@ -236,6 +241,10 @@ export function GridWorkspaceProvider({
   }, [activeTab, focusedStackOverride]);
 
   const refreshHost = useCallback(async (): Promise<ReconciledHost | null> => {
+    if (!hostReadyRef.current) {
+      setHostLoading(false);
+      return null;
+    }
     try {
       const next = await fetchGridHost();
       hostRef.current = next;
@@ -276,6 +285,10 @@ export function GridWorkspaceProvider({
 
   const refreshWorkspace = useCallback(
     async (wsIdOrSlug?: string): Promise<ReconciledWorkspace | null> => {
+      if (!hostReadyRef.current) {
+        setWorkspaceLoading(false);
+        return null;
+      }
       const target = wsIdOrSlug ?? workspaceParamRef.current;
       if (!target) {
         setWorkspaceData(null);
@@ -330,8 +343,15 @@ export function GridWorkspaceProvider({
     }
   }, [refreshHost, refreshWorkspace]);
 
-  // Initial load and route-param changes.
+  // Initial load, host connection readiness, and route-param changes.
   useEffect(() => {
+    if (!hostReady) {
+      setHostData(null);
+      setWorkspaceData(null);
+      setHostLoading(false);
+      setWorkspaceLoading(false);
+      return;
+    }
     let active = true;
     void (async () => {
       const h = await refreshHost();
@@ -350,7 +370,7 @@ export function GridWorkspaceProvider({
     return () => {
       active = false;
     };
-  }, [workspaceParam, refreshHost, refreshWorkspace]);
+  }, [hostReady, hostConn.hostId, hostConn.origin, workspaceParam, refreshHost, refreshWorkspace]);
 
   // Clear ephemeral per-viewer maximize and GUI capture when active tab changes.
   const activeTabId = activeTab?.id ?? null;
@@ -404,7 +424,9 @@ export function GridWorkspaceProvider({
 
   // Re-reconcile cleanly on window focus and tab visibility restore (no polling).
   useEffect(() => {
+    if (!hostReady) return;
     const maybeRefresh = () => {
+      if (!hostReadyRef.current) return;
       const now = Date.now();
       if (now - lastFocusRefreshRef.current < 500) return;
       lastFocusRefreshRef.current = now;
@@ -423,7 +445,7 @@ export function GridWorkspaceProvider({
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [refreshHost, refreshWorkspace]);
+  }, [hostReady, refreshHost, refreshWorkspace]);
 
   const handleApiError = useCallback(
     (err: unknown) => {

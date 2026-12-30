@@ -17,6 +17,11 @@ import {
   type SubscribeStreamOpts,
 } from "@/lib/gmux/grid-mux";
 import {
+  hostKeyForConnection,
+  resolveHostWsUrl,
+  useHostConnection,
+} from "@/lib/host-connection";
+import {
   MAX_PASTE_LEN,
   type StreamPriority,
 } from "@/lib/gmux/types";
@@ -226,7 +231,13 @@ export function GridTerminalSurface({
     return () => ro.disconnect();
   }, [isLive]);
 
-  const baseMux = muxProp ?? getGridTerminalMux();
+  const hostConn = useHostConnection();
+  const baseMux =
+    muxProp ??
+    getGridTerminalMux(
+      hostKeyForConnection(hostConn),
+      resolveHostWsUrl("/ws/grid/terminals", hostConn),
+    );
   const muxProxy = useMemo<GridTerminalMux>(() => {
     return new Proxy(baseMux, {
       get(target, prop) {
@@ -322,9 +333,9 @@ export function GridTerminalSurface({
     () => [
       tabLinkCtx.canonicalUrl,
       tabLinkCtx.windowOrigin,
-      typeof window !== "undefined" ? window.location.origin : "",
+      hostConn.origin || (typeof window !== "undefined" ? window.location.origin : ""),
     ],
-    [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin],
+    [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin, hostConn.origin],
   );
 
   useEffect(() => {

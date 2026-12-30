@@ -1,0 +1,23 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-30T14:24:55Z"}
+{"args":"SHL-173: Connect a packaged Electron UI to two hosts","cmd":"fab-new","event":"command","ts":"2026-12-30T14:24:55Z"}
+{"delta":"+4.8","event":"confidence","score":4.8,"trigger":"calc-score","ts":"2026-12-30T14:27:52Z"}
+{"action":"exit","duration_s":177,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-30T14:27:52Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-30T14:32:54Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-30T14:33:20Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"6c043178","rung":"pane","stage":"apply","ts":"2026-12-30T14:35:46Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-30T14:37:37Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-30T14:39:40Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-30T14:39:40Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-30T14:41:12Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-30T14:42:23Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-30T14:43:13Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-30T14:43:13Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-30T14:49:02Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-30T14:53:04Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-30T14:54:14Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-30T15:32:37Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-30T15:37:00Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-30T15:56:13Z"}
+{"action":"end","cli":"pi","duration_s":4835,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"6c043178","rung":"pane","stage":"apply","state":"done","ts":"2026-12-30T15:56:21Z"}
+{"action":"exit","driver":"fab-fff","duration_s":5003,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-30T15:56:43Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-30T15:56:43Z"}

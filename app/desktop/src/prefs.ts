@@ -69,6 +69,7 @@ type ViewerKey = keyof ViewerValues;
 export interface ShellPrefs {
   strip: { effect: StripEffect; motion: StoredStripMotion; glint: boolean };
   view: { zoomLevel: number };
+  ui: { bundledUi: boolean };
   viewer: ViewerPrefs;
 }
 
@@ -78,6 +79,7 @@ export const DEFAULT_STRIP_EFFECT: StripEffect = "glow";
 export const DEFAULT_STRIP_MOTION: StripMotion = "slide";
 export const DEFAULT_STRIP_GLINT = true;
 export const DEFAULT_ZOOM_LEVEL = 0;
+export const DEFAULT_BUNDLED_UI = false;
 export const ZOOM_LEVEL_STEP = 0.5;
 // The menu's half-level steps nearest Chromium's 0.25× and 5× limits.
 export const ZOOM_LEVEL_MIN = -7.5;
@@ -112,6 +114,7 @@ export function defaultPrefs(): ShellPrefs {
   return {
     strip: { effect: DEFAULT_STRIP_EFFECT, motion: DEFAULT_STRIP_MOTION, glint: DEFAULT_STRIP_GLINT },
     view: { zoomLevel: DEFAULT_ZOOM_LEVEL },
+    ui: { bundledUi: DEFAULT_BUNDLED_UI },
     viewer: {},
   };
 }
@@ -227,6 +230,11 @@ function parsePrefs(value: unknown): ShellPrefs {
       prefs.view.zoomLevel = clampZoomLevel(view.zoomLevel);
     }
   }
+  if ("ui" in value && isRecord(value.ui)) {
+    if ("bundledUi" in value.ui && typeof value.ui.bundledUi === "boolean") {
+      prefs.ui.bundledUi = value.ui.bundledUi;
+    }
+  }
   if ("viewer" in value && isRecord(value.viewer)) {
     for (const [key, raw] of Object.entries(value.viewer)) {
       if (isViewerKey(key)) applyViewerValue(prefs.viewer, key, raw);
@@ -282,6 +290,8 @@ export function setPref(dir: string, key: unknown, value: unknown): ShellPrefs |
   } else if (key === "strip.glint" && typeof value === "boolean") {
     normalizeStoredSweep(prefs);
     prefs.strip.glint = value;
+  } else if (key === "ui.bundledUi" && typeof value === "boolean") {
+    prefs.ui.bundledUi = value;
   } else if (key.startsWith("viewer.")) {
     const viewerKey = key.slice("viewer.".length);
     if (!isViewerKey(viewerKey) || !applyViewerValue(prefs.viewer, viewerKey, value)) return null;
@@ -315,9 +325,9 @@ const LEGACY_PREFS_CHANGED_KEYS = new Set<string>([
 export function prefChangeChannels(keys: readonly string[]): Set<"prefs:changed" | "prefs:viewer-changed"> {
   // Older host pages treat every prefs:changed event as a reason to reopen
   // their sidebar. Only strip keys and the original three viewer keys ride
-  // prefs:changed; newer viewer keys ride prefs:viewer-changed.
+  // prefs:changed; newer viewer keys and `ui.*` keys ride prefs:viewer-changed.
   const channels = keys.map((key) =>
-    key.startsWith("viewer.") && !LEGACY_PREFS_CHANGED_KEYS.has(key)
+    (key.startsWith("viewer.") && !LEGACY_PREFS_CHANGED_KEYS.has(key)) || key.startsWith("ui.")
       ? "prefs:viewer-changed"
       : "prefs:changed",
   );

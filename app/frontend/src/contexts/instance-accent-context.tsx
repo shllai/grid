@@ -3,6 +3,7 @@ import { useTheme } from "@/contexts/theme-context";
 import { useToast } from "@/components/toast";
 import { getInstanceColor, initInstanceColor, setInstanceColor as setInstanceColorApi } from "@/api/client";
 import { useStripPrefs } from "@/hooks/use-strip-prefs";
+import { useHostConnection } from "@/lib/host-connection";
 import { isShell } from "@/lib/shell";
 import { randomHostColorValue } from "@/lib/host-colors";
 import {
@@ -45,6 +46,9 @@ const InstanceAccentContext = createContext<InstanceAccent | null>(null);
 export function InstanceAccentProvider({ children }: { children: React.ReactNode }) {
   const { theme } = useTheme();
   const { addToast } = useToast();
+  const hostConn = useHostConnection();
+  const hostReady = hostConn.mode !== "bundled" || hostConn.status === "connected";
+  const hostKey = hostConn.mode === "bundled" ? `${hostConn.hostId ?? ""}|${hostConn.origin}` : "viewer";
 
   // undefined = fetch pending; null = fetched, no explicit color set.
   const [explicit, setExplicit] = useState<string | null | undefined>(undefined);
@@ -52,16 +56,20 @@ export function InstanceAccentProvider({ children }: { children: React.ReactNode
   // authoritative resolution below overwrites it as soon as the fetch lands).
   const [echoSeed] = useState<string | null>(() => readInstanceColorEcho()?.value ?? null);
 
-  // Fetch the explicit setting once on mount (guarded for StrictMode
+  // Fetch the explicit setting once on mount / host ready (guarded for StrictMode
   // double-invoke, matching the AppShell getHealth pattern).
-  const didFetchRef = useRef(false);
+  const fetchedKeyRef = useRef<string | null>(null);
   const readFailedRef = useRef(false);
   const autoAssignedRef = useRef(false);
   const userSetRef = useRef(false);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
-    if (didFetchRef.current) return;
-    didFetchRef.current = true;
+    if (!hostReady) {
+      fetchedKeyRef.current = null;
+      return;
+    }
+    if (fetchedKeyRef.current === hostKey) return;
+    fetchedKeyRef.current = hostKey;
     // A pick or clear made before the read lands wins: the stale read must not
     // repaint over it (the write queue already carries the user's value).
     getInstanceColor()
@@ -72,7 +80,7 @@ export function InstanceAccentProvider({ children }: { children: React.ReactNode
         readFailedRef.current = true;
         if (!userSetRef.current) setExplicit(null);
       });
-  }, []);
+  }, [hostReady, hostKey]);
 
   // Resolution chain: explicit setting → (while pending) echo seed → none.
   // An authoritative empty read in the shell receives a random cell below.
@@ -124,7 +132,7 @@ export function InstanceAccentProvider({ children }: { children: React.ReactNode
   );
 
   useEffect(() => {
-    if (!isShell() || explicit !== null || autoAssignedRef.current || userSetRef.current || readFailedRef.current) return;
+    if (!hostReady || !isShell() || explicit !== null || autoAssignedRef.current || userSetRef.current || readFailedRef.current) return;
     autoAssignedRef.current = true;
     const candidate = randomHostColorValue();
     setExplicit(candidate);
@@ -135,7 +143,7 @@ export function InstanceAccentProvider({ children }: { children: React.ReactNode
     writeQueueRef.current = write.catch((err: unknown) => {
       addToast(err instanceof Error && err.message ? err.message : "Failed to save instance color");
     });
-  }, [explicit, addToast]);
+  }, [hostReady, explicit, addToast]);
 
   const value = useMemo<InstanceAccent>(
     () => ({

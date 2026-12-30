@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useToast } from "@/components/toast";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { useHostConnection } from "@/lib/host-connection";
 import { matchesCombo, shouldSuppressChord } from "@/lib/keybindings";
 import {
   useHasModifierHintsProvider,
@@ -127,11 +128,16 @@ export function ShellHostsProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("focus", fetchServers);
   }, [inShell, fetchServers]);
 
+  const hostConn = useHostConnection();
   const interactive = inShell && stripSwitcherEnabled(servers);
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
   const self = servers?.find(isSelfHost) ?? null;
-  const hostLabel = activeShellHostName(servers) ?? window.location.hostname;
+  const hostLabel =
+    activeShellHostName(servers) ??
+    (hostConn.mode === "bundled"
+      ? hostConn.name || (hostConn.status === "offline" ? "Offline" : "Connecting")
+      : window.location.hostname);
 
   const selectHost = useCallback(
     (id: string) => {

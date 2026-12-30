@@ -13,6 +13,11 @@ import { useKeybindings } from "@/hooks/use-keybindings";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import {
+  hostKeyForConnection,
+  resolveHostWsUrl,
+  useHostConnection,
+} from "@/lib/host-connection";
+import {
   ClipboardConsentController,
   type PendingClipboardRequest,
 } from "@/lib/gmux/clipboard-consent";
@@ -203,8 +208,14 @@ export function GridTerminal({
   const resolvedPalette = useMemo(() => new ResolvedPalette(activePalette), [activePalette]);
   const { bindings: appBindings, host: keybindingHost } = useKeybindings();
   const tabLinkCtx = useTabLinkContext();
+  const hostConn = useHostConnection();
 
-  const mux = muxProp ?? getGridTerminalMux();
+  const mux =
+    muxProp ??
+    getGridTerminalMux(
+      hostKeyForConnection(hostConn),
+      resolveHostWsUrl("/ws/grid/terminals", hostConn),
+    );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -698,8 +709,16 @@ export function GridTerminal({
       priority: initialPriority,
       maxFps: initialMaxFps,
     };
+    const unsubMuxConn = mux.onConnectionChange?.((connected) => {
+      if (!connected) {
+        setIsOwner(false);
+        setStatusMessage("Reconnecting");
+        callbacksRef.current.onOwnershipChange?.(false, false);
+      }
+    });
 
     return () => {
+      unsubMuxConn?.();
       handle.unsubscribe();
       streamRef.current = null;
       appliedPriorityRef.current = {
@@ -1341,7 +1360,9 @@ export function GridTerminal({
   const linkClassification = hoveredLink
     ? classifyTerminalLink(hoveredLink.link.uri, [
         tabLinkCtx.canonicalUrl,
-        tabLinkCtx.windowOrigin || (typeof window !== "undefined" ? window.location.origin : ""),
+        tabLinkCtx.windowOrigin ||
+          hostConn.origin ||
+          (typeof window !== "undefined" ? window.location.origin : ""),
       ])
     : null;
 

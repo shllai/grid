@@ -274,6 +274,11 @@ jobs:
       - name: Compile
         run: cd app/desktop && pnpm run compile
 
+      - name: Install frontend dependencies & stage bundled UI
+        run: |
+          (cd app/frontend && pnpm install --frozen-lockfile)
+          scripts/stage-desktop-ui.sh --build
+
       - name: Build DMGs (ad-hoc signed)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -325,6 +330,11 @@ jobs:
       - name: Compile
         run: cd app/desktop && pnpm run compile
 
+      - name: Install frontend dependencies & stage bundled UI
+        run: |
+          (cd app/frontend && pnpm install --frozen-lockfile)
+          scripts/stage-desktop-ui.sh --build
+
       # No signing on Linux — no codesign gate here (mac-only invariant).
       - name: Build Linux packages (AppImage, x64 + arm64)
         run: |
@@ -368,6 +378,11 @@ jobs:
 
       - name: Compile
         run: cd app/desktop && pnpm run compile
+
+      - name: Install frontend dependencies & stage bundled UI
+        run: |
+          (cd app/frontend && pnpm install --frozen-lockfile)
+          scripts/stage-desktop-ui.sh --build
 
       # Unsigned by design — no Authenticode (SmartScreen first-launch
       # friction accepted, mirroring the mac ad-hoc posture).

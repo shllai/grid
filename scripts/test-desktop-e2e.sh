@@ -9,5 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
   exec xvfb-run -a "$0" "$@"
 fi
+if [ -z "${GRID_DESKTOP_REBUILD_UI:-}" ] && [ "${GRID_DESKTOP_SKIP_UI_BUILD:-0}" != "1" ]; then
+  export GRID_DESKTOP_REBUILD_UI=1
+fi
 "$SCRIPT_DIR/compile-desktop.sh" "$SCRIPT_DIR/../app/desktop"
 GRID_E2E_LANE=desktop exec "$SCRIPT_DIR/test-e2e.sh" "$@"

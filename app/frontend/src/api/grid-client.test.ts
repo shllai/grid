@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  GRID_API_VERSION_HEADER,
+  getActiveHostConnection,
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
+import {
   GridApiError,
   addGridSurface,
   attachGridResource,
@@ -28,6 +34,7 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  resetActiveHostConnectionForTest();
   vi.restoreAllMocks();
 });
 
@@ -234,5 +241,53 @@ describe("grid-client", () => {
       status: 409,
       code: "duplicate_slug",
     });
+  });
+
+  it("prefixes bundled host origin, attaches X-Grid-Api-Version on POST, and fails closed on HTTP 426", async () => {
+    setActiveHostConnection({
+      hostId: "h1",
+      name: "host-a",
+      origin: "http://127.0.0.1:21001",
+      wsOrigin: "ws://127.0.0.1:21001",
+      mode: "bundled",
+      negotiatedApiVersion: 1,
+      health: { status: "ok" },
+      status: "connected",
+      error: null,
+      errorCode: null,
+    });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          schema_version: 1,
+          rev: 1,
+          updated_at: "",
+          workspace_order: [],
+          workspaces: {},
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(426, {
+          error: "incompatible schema version",
+          code: "incompatible_schema_version",
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    await fetchGridHost();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:21001/api/grid/host");
+
+    await expect(
+      createGridWorkspace({ expected_rev: 1, slug: "shared-ws", name: "Shared" }),
+    ).rejects.toMatchObject({
+      status: 426,
+      code: "incompatible_schema_version",
+    });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("http://127.0.0.1:21001/api/grid/workspaces");
+    const headers = new Headers((fetchMock.mock.calls[1]?.[1] as RequestInit).headers);
+    expect(headers.get(GRID_API_VERSION_HEADER)).toBe("1");
+    expect(getActiveHostConnection().status).toBe("version_incompatible");
   });
 });

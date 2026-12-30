@@ -12,6 +12,14 @@ if [[ "${2:-}" == "frozen" ]]; then
   ( cd "$dir" && pnpm install --frozen-lockfile --prefer-offline && pnpm run compile )
 else
   ( cd "$dir" && { [ -d node_modules ] || pnpm install; } && pnpm run compile )
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -x "$script_dir/stage-desktop-ui.sh" ]]; then
+    if [[ "${2:-}" == "test" ]]; then
+      "$script_dir/stage-desktop-ui.sh" --if-present --desktop-dir "$dir"
+    else
+      "$script_dir/stage-desktop-ui.sh" --if-needed --desktop-dir "$dir"
+    fi
+  fi
 fi
 if [[ "${2:-}" == "test" ]]; then
   ( cd "$dir" && pnpm test )

@@ -169,9 +169,9 @@ export function isSameUrlNavigation(currentUrl: string, targetUrl: string): bool
 }
 
 /**
- * True for http/https URLs only. Everything else (file:, smb:, about:blank,
- * garbage) must never reach `shell.openExternal` — passing arbitrary schemes
- * to openExternal is a known injection vector.
+ * True for http/https URLs only. Everything else (file:, grid-app:, smb:,
+ * about:blank, garbage) must never reach `shell.openExternal` or guest
+ * navigation — passing arbitrary or internal schemes is forbidden.
  */
 export function isHttpUrl(url: string): boolean {
   return url.startsWith("http://") || url.startsWith("https://");
@@ -201,10 +201,13 @@ export function windowOpenAction(url: string): "open-external" | "deny" {
 }
 
 /** Guest (web tile) navigation policy: guests browse anywhere http(s) in
- *  place; every other scheme is dropped — NOT forwarded to openExternal.
+ *  place; every other scheme (explicitly including `grid-app:` and `file:`) is
+ *  dropped — NOT forwarded to openExternal.
  *  Editor deeplinks and mailto: from a guest page are dropped too: the
  *  host-page forward exists for the SPA's own "Open in app" targets, and a
  *  guest is an arbitrary web page. */
 export function guestNavigationAction(url: string): "allow" | "deny" {
+  const lower = url.trim().toLowerCase();
+  if (lower.startsWith("grid-app:") || lower.startsWith("file:")) return "deny";
   return isHttpUrl(url) ? "allow" : "deny";
 }

@@ -63,6 +63,7 @@ import {
   nativeTheme,
   net,
   powerMonitor,
+  protocol,
   screen,
   session,
   shell,
@@ -72,6 +73,7 @@ import {
 } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -83,6 +85,27 @@ import {
   type PowerEvent,
   type PowerState,
 } from "./power-state";
+import {
+  BUNDLED_UI_ORIGIN,
+  BUNDLED_UI_SCHEME,
+  OFFLINE_HOST_ID,
+  bundledUiCspHeader,
+  bundledUiRouteUrl,
+  hasBundledUiIndex,
+  isAllowedBundledOutboundUrl,
+  isBundledUiMainFrame,
+  isBundledUiOrigin,
+  resolveBundledAssetRequest,
+  resolveBundledUiDir,
+  resolveBundledUiEnabled,
+  shouldStripBundledWsHeaders,
+  validateBundledHostBinding,
+} from "./bundled-ui";
+import {
+  checkServerApiCompatibility,
+  classifyTlsCertificateError,
+  type HealthApiVersion,
+} from "./api-version";
 import {
   augmentPath,
   daemonActionArgs,
@@ -197,6 +220,7 @@ import {
   parseNameplateReport,
   recoverPollDelayMs,
   removeHostViews,
+  removeView,
   removeWindowViews,
   setViewBadge,
   setViewNameplate,
@@ -427,7 +451,10 @@ function reloadFailedView(
   const entry = getView(views, windowId, host.id);
   if (!entry || entry.handle.webContents.isDestroyed()) return;
   viewLoadFailed.set(key, false);
-  void entry.handle.webContents.loadURL(host.url + (host.lastPath ?? ""));
+  const targetUrl = bundledUiEnabled
+    ? bundledUiRouteUrl(host.lastPath ?? "/")
+    : host.url + (host.lastPath ?? "");
+  void entry.handle.webContents.loadURL(targetUrl);
 }
 
 /** Per-(window, host) "this SPA speaks accent:set" flags (view-scoped — the
@@ -472,6 +499,28 @@ if (userDataIsolation.isolate) {
   app.setPath("userData", userDataIsolation.userDataPath);
 }
 
+const bundledUiEnabled = resolveBundledUiEnabled(
+  process.argv,
+  process.env,
+  loadPrefs(userDataDir()).ui.bundledUi,
+);
+const bundledUiDir = bundledUiEnabled ? resolveBundledUiDir(__dirname, process.env) : "";
+
+if (bundledUiEnabled) {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: BUNDLED_UI_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
+      },
+    },
+  ]);
+}
+
 // ─── Single-instance lock ────────────────────────────────────────────────────
 //
 // One process owns userData — two OS instances would collide on Chromium's
@@ -509,7 +558,13 @@ type PingResult =
       os?: string;
       latencyMs: number;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      certError?: boolean;
+      versionIncompatible?: boolean;
+      errorCode?: string;
+    };
 
 type IpcResult = { ok: true } | { ok: false; error: string };
 
@@ -607,6 +662,7 @@ function registeredOrigins(): Set<string> {
 }
 
 function isAllowedNavigation(url: string): boolean {
+  if (bundledUiEnabled && isBundledUiOrigin(url)) return true;
   if (url.startsWith(WELCOME_URL)) return true;
   const origin = originOf(url);
   return origin !== null && registeredOrigins().has(origin);
@@ -659,14 +715,14 @@ function focusedWindow(): BrowserWindow | null {
  * membership guard would no-op anyway).
  */
 function trackActiveId(hostId: string | null): void {
-  if (hostId === null || hostId === DEV_HOST_ID) return;
+  if (hostId === null || hostId === DEV_HOST_ID || hostId === OFFLINE_HOST_ID) return;
   setActiveHost(userDataDir(), hostId);
 }
 
 /** A window's title from its CURRENT registry state (host — route-leaf). */
 function titleForWindow(win: BrowserWindow): string {
   const hostId = activeHostForWindow(views, win.id);
-  if (hostId === null) return PRODUCT_NAME;
+  if (hostId === null || hostId === OFFLINE_HOST_ID) return PRODUCT_NAME;
   // A popout window titles from the page's DOCUMENT title (the SPA's popout
   // posture sets `<tab> #<n> — <session> · <server>[ · <host>]`), falling back to the ordinary
   // host — leaf form before the first page-title report. Checked BEFORE the
@@ -696,14 +752,16 @@ function setWindowTitle(win: BrowserWindow): void {
  * `captureLastPathForView` at close/destroy.
  */
 function routeForView(win: BrowserWindow, hostId: string): string {
+  if (hostId === OFFLINE_HOST_ID) return "/";
   const entry = getView(views, win.id, hostId);
   if (!entry) return "";
   const current = entry.handle.webContents.getURL();
   if (!current) return "";
   try {
     const url = new URL(current);
-    const expectedOrigin =
-      hostId === DEV_HOST_ID
+    const expectedOrigin = bundledUiEnabled
+      ? BUNDLED_UI_ORIGIN
+      : hostId === DEV_HOST_ID
         ? devUrl ? originOf(devUrl) : null
         : loadHosts(userDataDir()).hosts.find((host) => host.id === hostId)?.url ?? null;
     if (expectedOrigin === null || url.origin !== expectedOrigin) return "";
@@ -742,8 +800,17 @@ function reconcileHostsYaml(): void {
   }
 }
 
+function attachOfflineBundledView(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  attachHostView(win, { id: OFFLINE_HOST_ID, url: BUNDLED_UI_ORIGIN }, "/");
+}
+
 function showWelcome(win: BrowserWindow, query?: Record<string, string>): void {
   reconcileHostsYaml();
+  if (bundledUiEnabled) {
+    attachOfflineBundledView(win);
+    return;
+  }
   const current = activeView(views, win.id);
   if (current) {
     // The welcome page must never be covered by a guest of the outgoing host.
@@ -1097,10 +1164,12 @@ interface ViewHost {
   id: string;
   name: string;
   url: string;
+  canonicalUrl?: string;
   lastPath?: string;
 }
 
 function hostForView(hostId: string): ViewHost | null {
+  if (hostId === OFFLINE_HOST_ID) return null;
   if (hostId === DEV_HOST_ID && devUrl) {
     return { id: DEV_HOST_ID, name: originOf(devUrl) ?? PRODUCT_NAME, url: originOf(devUrl) ?? devUrl };
   }
@@ -1690,6 +1759,13 @@ function attachHostView(
       handle.setVisible(false);
     }
     win.contentView.removeChildView(current.handle);
+    if (current.hostId === OFFLINE_HOST_ID) {
+      const { state: afterRemove, removed } = removeView(views, windowId, OFFLINE_HOST_ID);
+      views = afterRemove;
+      if (removed && !removed.handle.webContents.isDestroyed()) {
+        removed.handle.webContents.close();
+      }
+    }
   }
   win.contentView.addChildView(entry.handle);
   syncViewBounds(win, entry.handle);
@@ -1720,12 +1796,18 @@ function attachHostView(
         : options?.openSettingsTab !== undefined
           ? mergeSettingsTabIntoRoute(route ?? host.lastPath, options.openSettingsTab)
           : (route ?? host.lastPath ?? "");
-    void entry.handle.webContents.loadURL(host.url + targetRoute);
+    const targetUrl = bundledUiEnabled
+      ? bundledUiRouteUrl(targetRoute || "/")
+      : host.url + targetRoute;
+    void entry.handle.webContents.loadURL(targetUrl);
   }
   entry.handle.webContents.focus();
   syncConnectingOverlay(win); // the incoming view may itself be mid-load
   blankWelcomeUnderlay(win);
   setWindowTitle(win);
+  if (bundledUiEnabled && !entry.handle.webContents.isDestroyed()) {
+    entry.handle.webContents.send("host:binding-changed", { hostId: host.id });
+  }
   // A warm flip shows a view whose SPA is already running: tell it which host
   // it replaced so its strip can slide the light from that square. A view
   // created just now is still loading (no listener), so it simply cuts.
@@ -1736,7 +1818,7 @@ function attachHostView(
     const wc = entry.handle.webContents;
     const navPath = options.navigatePath;
     if (viewLoadFailed.get(viewKey(windowId, host.id)) === true) {
-      void wc.loadURL(host.url + navPath);
+      void wc.loadURL(bundledUiEnabled ? bundledUiRouteUrl(navPath) : host.url + navPath);
     } else if (wc.isLoadingMainFrame()) {
       wc.once("did-finish-load", () => {
         if (!wc.isDestroyed()) wc.send("hosts:navigate", { path: navPath });
@@ -2507,6 +2589,7 @@ interface ParsedHealth {
   instanceColor?: string;
   version?: string;
   os?: string;
+  api?: HealthApiVersion;
 }
 
 function parseHealthBody(body: unknown): ParsedHealth | null {
@@ -2532,6 +2615,15 @@ function parseHealthBody(body: unknown): ParsedHealth | null {
   if ("os" in body && typeof body.os === "string" && body.os !== "") {
     out.os = body.os;
   }
+  if ("api" in body && typeof body.api === "object" && body.api !== null) {
+    const apiObj = body.api as Record<string, unknown>;
+    const parsedApi: HealthApiVersion = {};
+    if (typeof apiObj.current === "number") parsedApi.current = apiObj.current;
+    if (typeof apiObj.min === "number") parsedApi.min = apiObj.min;
+    if (typeof apiObj.max === "number") parsedApi.max = apiObj.max;
+    if (typeof apiObj.header === "string") parsedApi.header = apiObj.header;
+    out.api = parsedApi;
+  }
   return out;
 }
 
@@ -2545,10 +2637,27 @@ async function pingServer(
     res = await net.fetch(`${origin}/api/health`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
+  } catch (err) {
+    const cert = classifyTlsCertificateError(err);
+    if (cert.isCertError) {
+      return {
+        ok: false,
+        certError: true,
+        errorCode: cert.code ?? "ERR_CERT_INVALID",
+        error: `TLS certificate verification failed for ${origin} (${cert.code ?? "CERT_ERROR"}): ${cert.message}`,
+      };
+    }
     return { ok: false, error: `No response from ${origin} within ${Math.round(timeoutMs / 1000)}s` };
   }
   const latencyMs = Math.max(0, Date.now() - startedAt);
+  if (res.status === 426) {
+    return {
+      ok: false,
+      versionIncompatible: true,
+      errorCode: "incompatible_api_version",
+      error: `HTTP 426 Upgrade Required from ${origin}/api/health`,
+    };
+  }
   if (!res.ok) {
     return { ok: false, error: `HTTP ${res.status} from ${origin}/api/health` };
   }
@@ -2561,6 +2670,15 @@ async function pingServer(
   const health = parseHealthBody(body);
   if (!health) {
     return { ok: false, error: `Health response missing status "ok" — is this a ${PRODUCT_NAME} server?` };
+  }
+  const compat = checkServerApiCompatibility(health.api);
+  if (!compat.ok) {
+    return {
+      ok: false,
+      versionIncompatible: true,
+      errorCode: "incompatible_api_version",
+      error: compat.error,
+    };
   }
   return {
     ok: true,
@@ -3073,8 +3191,50 @@ async function isDaemonSender(event: IpcMainInvokeEvent): Promise<boolean> {
  * privileged action.
  */
 function isHostsSender(event: IpcMainInvokeEvent): boolean {
-  const url = event.senderFrame?.url;
-  return url !== undefined && isAllowedNavigation(url);
+  const frame = event.senderFrame;
+  if (!frame) return false;
+  if (frame !== event.sender.mainFrame) return false;
+  if (bundledUiEnabled) {
+    return isBundledUiMainFrame(frame.url, true);
+  }
+  return isAllowedNavigation(frame.url);
+}
+
+function payloadFieldHostId(payload: unknown): unknown {
+  if (typeof payload === "object" && payload !== null && "hostId" in payload) {
+    return (payload as { hostId: unknown }).hostId;
+  }
+  return undefined;
+}
+
+function stripPayloadHostId(payload: unknown): unknown {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return payload;
+  if (!("hostId" in payload)) return payload;
+  const copy = { ...(payload as Record<string, unknown>) };
+  delete copy.hostId;
+  return copy;
+}
+
+function resolveSenderHostView(
+  event: IpcMainInvokeEvent,
+  payloadHostId?: unknown,
+  opts: { allowOffline?: boolean } = {},
+): { ok: true; entry: ViewEntry<WebContentsView> } | { ok: false; error: string } {
+  if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+  const entry = findViewByWebContentsId(views, event.sender.id);
+  if (!entry) {
+    return { ok: false, error: "No host view" };
+  }
+  if (bundledUiEnabled) {
+    const check = validateBundledHostBinding(entry.hostId, payloadHostId, {
+      allowOffline: opts.allowOffline,
+      requireExplicitHostId: true,
+    });
+    if (!check.ok) return check;
+  } else if (payloadHostId !== undefined && payloadHostId !== entry.hostId) {
+    return { ok: false, error: "host binding mismatch" };
+  }
+  return { ok: true, entry };
 }
 
 /**
@@ -3301,18 +3461,24 @@ function parseWebChordsPayload(value: unknown): { tabKey: string; chords: ChordS
 }
 
 /** A web:* sender must be a registered-host page WITH a host view (the
- *  welcome page passes isHostsSender but owns no guests). */
-function webSenderHost(event: IpcMainInvokeEvent): ViewEntry<WebContentsView> | null {
-  if (!isHostsSender(event)) return null;
-  return findViewByWebContentsId(views, event.sender.id);
+ *  welcome / offline page passes isHostsSender but owns no guests). */
+function webSenderHost(
+  event: IpcMainInvokeEvent,
+  payload?: unknown,
+): ViewEntry<WebContentsView> | null {
+  const resolved = resolveSenderHostView(event, payloadFieldHostId(payload));
+  return resolved.ok ? resolved.entry : null;
 }
 
 /** …and the tabKey must belong to THAT sender. */
 function webSenderGuest(
   event: IpcMainInvokeEvent,
   tabKey: string,
+  payload?: unknown,
 ): WebViewEntry<WebContentsView> | null {
-  return webSenderHost(event) ? findWebViewBySender(webViews, event.sender.id, tabKey) : null;
+  return webSenderHost(event, payload)
+    ? findWebViewBySender(webViews, event.sender.id, tabKey)
+    : null;
 }
 
 /**
@@ -3334,6 +3500,30 @@ function senderWindow(event: IpcMainInvokeEvent): BrowserWindow | null {
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.handle("host:binding", (event) => {
+    const mode = bundledUiEnabled ? "bundled" : "viewer";
+    if (!isHostsSender(event)) {
+      return { mode, hostId: null, name: null, origin: null };
+    }
+    const entry = findViewByWebContentsId(views, event.sender.id);
+    if (!entry || entry.hostId === OFFLINE_HOST_ID) {
+      return {
+        mode,
+        hostId: entry?.hostId ?? null,
+        name: null,
+        origin: null,
+      };
+    }
+    const host = hostForView(entry.hostId);
+    return {
+      mode,
+      hostId: entry.hostId,
+      name: host?.name ?? null,
+      origin: host?.url ?? null,
+      ...(host?.canonicalUrl ? { canonicalUrl: host.canonicalUrl } : {}),
+    };
+  });
+
   ipcMain.handle(
     "welcome:test-host",
     async (event, rawUrl: unknown): Promise<PingResult> => {
@@ -3712,16 +3902,16 @@ function registerIpcHandlers(): void {
   // (opener, host, route) is focused (restored when minimized), not
   // duplicated — another opener window gets its OWN popout.
   ipcMain.handle("shell:popout", (event, payload: unknown): PopoutResult => {
-    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    const host = findViewByWebContentsId(views, event.sender.id);
-    if (!host) return { ok: false, error: "No host view" };
+    const resolved = resolveSenderHostView(event, payloadFieldHostId(payload));
+    if (!resolved.ok) return { ok: false, error: resolved.error };
+    const host = resolved.entry;
     const opener = windows.get(host.windowId);
     const viewHost = hostForView(host.hostId);
     if (!opener || opener.isDestroyed() || !viewHost) {
       return { ok: false, error: "No host view" };
     }
     const workArea = screen.getPrimaryDisplay().workAreaSize;
-    const parsed = parsePopoutPayload(payload, viewHost.url, {
+    const parsed = parsePopoutPayload(stripPayloadHostId(payload), viewHost.url, {
       width: workArea.width,
       height: workArea.height,
     });
@@ -3765,17 +3955,28 @@ function registerIpcHandlers(): void {
   // cache write. Non-view senders (the welcome page, a destroyed view's late
   // report) cache nothing — the aggregate is derived from displayed views
   // only, so there is no direct-paint branch.
-  ipcMain.handle("badge:set", (event, count: unknown): IpcResult => {
+  ipcMain.handle("badge:set", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    let count: unknown = payload;
+    let hostId: unknown;
+    if (typeof payload === "object" && payload !== null && "count" in payload) {
+      count = (payload as { count: unknown }).count;
+      hostId = payloadFieldHostId(payload);
+    }
     if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
       return { ok: false, error: "Invalid request" };
     }
-    const entry = findViewByWebContentsId(views, event.sender.id);
-    if (entry) {
-      views = setViewBadge(views, entry.windowId, entry.hostId, count);
-      repaintBadge(); // a cache change moves the aggregate when that host is displayed
-      notifyServersChanged(); // the host's square shows the count as an amber dot
+    const resolved = resolveSenderHostView(event, hostId);
+    if (!resolved.ok) {
+      if (!bundledUiEnabled && findViewByWebContentsId(views, event.sender.id) === null) {
+        return { ok: true };
+      }
+      return { ok: false, error: resolved.error };
     }
+    const entry = resolved.entry;
+    views = setViewBadge(views, entry.windowId, entry.hostId, count);
+    repaintBadge(); // a cache change moves the aggregate when that host is displayed
+    notifyServersChanged(); // the host's square shows the count as an amber dot
     return { ok: true };
   });
 
@@ -3785,14 +3986,18 @@ function registerIpcHandlers(): void {
   // persisted). Strictly validated whole-or-nothing; non-view senders cache
   // nothing.
   ipcMain.handle("nameplate:set", (event, payload: unknown): IpcResult => {
-    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    const report = parseNameplateReport(payload);
-    if (report === null) return { ok: false, error: "Invalid request" };
-    const entry = findViewByWebContentsId(views, event.sender.id);
-    if (entry) {
-      views = setViewNameplate(views, entry.windowId, entry.hostId, report);
-      notifyServersChanged();
+    const resolved = resolveSenderHostView(event, payloadFieldHostId(payload));
+    if (!resolved.ok) {
+      if (!bundledUiEnabled && isHostsSender(event) && findViewByWebContentsId(views, event.sender.id) === null) {
+        return { ok: true };
+      }
+      return { ok: false, error: resolved.error };
     }
+    const report = parseNameplateReport(stripPayloadHostId(payload));
+    if (report === null) return { ok: false, error: "Invalid request" };
+    const entry = resolved.entry;
+    views = setViewNameplate(views, entry.windowId, entry.hostId, report);
+    notifyServersChanged();
     return { ok: true };
   });
 
@@ -3837,8 +4042,21 @@ function registerIpcHandlers(): void {
   // clear, or a strict http(s) bare origin), persisted to hosts.json (and
   // hosts.yaml for direct-remote entries) for self/duplicate dedupe and
   // cross-host copy/share.
-  ipcMain.handle("canonical-url:set", (event, url: unknown): IpcResult => {
+  ipcMain.handle("canonical-url:set", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    let url: unknown = payload;
+    let hostId: unknown;
+    if (typeof payload === "object" && payload !== null && "url" in payload) {
+      url = (payload as { url: unknown }).url;
+      hostId = payloadFieldHostId(payload);
+    }
+    const resolved = resolveSenderHostView(event, hostId);
+    if (!resolved.ok) {
+      if (!bundledUiEnabled && findViewByWebContentsId(views, event.sender.id) === null) {
+        return { ok: true };
+      }
+      return { ok: false, error: resolved.error };
+    }
     if (typeof url !== "string") return { ok: false, error: "Invalid request" };
     const trimmed = url.trim();
     let normalizedUrl = "";
@@ -3847,15 +4065,13 @@ function registerIpcHandlers(): void {
       if (!norm.ok) return { ok: false, error: "Invalid request" };
       normalizedUrl = norm.origin;
     }
-    const entry = findViewByWebContentsId(views, event.sender.id);
-    if (entry) {
-      setHostCanonicalUrl(userDataDir(), entry.hostId, normalizedUrl, resolveHostsYamlPath());
-      notifyServersChanged();
-      if (normalizedUrl !== "") {
-        const hostEntry = loadHosts(userDataDir()).hosts.find((h) => h.id === entry.hostId);
-        if (hostEntry && canAutoSwitchHostUrl(hostEntry, normalizedUrl)) {
-          void tryAutoSwitchHostUrl(entry.hostId, normalizedUrl);
-        }
+    const entry = resolved.entry;
+    setHostCanonicalUrl(userDataDir(), entry.hostId, normalizedUrl, resolveHostsYamlPath());
+    notifyServersChanged();
+    if (normalizedUrl !== "") {
+      const hostEntry = loadHosts(userDataDir()).hosts.find((h) => h.id === entry.hostId);
+      if (hostEntry && canAutoSwitchHostUrl(hostEntry, normalizedUrl)) {
+        void tryAutoSwitchHostUrl(entry.hostId, normalizedUrl);
       }
     }
     return { ok: true };
@@ -3866,21 +4082,25 @@ function registerIpcHandlers(): void {
   // hosts.yaml + hosts.json subject to `!entry.nameOverride` (unless
   // `hasInstanceName` is true).
   ipcMain.handle("host-identity:set", (event, payload: unknown): IpcResult => {
-    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    const parsed = parseHostIdentityPayload(payload);
-    if (!parsed) return { ok: false, error: "Invalid request" };
-    const entry = findViewByWebContentsId(views, event.sender.id);
-    if (entry) {
-      const refreshed = refreshCachedHostName(
-        userDataDir(),
-        entry.hostId,
-        parsed.displayName,
-        resolveHostsYamlPath(),
-        { forceInstanceName: parsed.hasInstanceName },
-      );
-      if (refreshed.changed) {
-        rebuildMenu();
+    const resolved = resolveSenderHostView(event, payloadFieldHostId(payload));
+    if (!resolved.ok) {
+      if (!bundledUiEnabled && isHostsSender(event) && findViewByWebContentsId(views, event.sender.id) === null) {
+        return { ok: true };
       }
+      return { ok: false, error: resolved.error };
+    }
+    const parsed = parseHostIdentityPayload(stripPayloadHostId(payload));
+    if (!parsed) return { ok: false, error: "Invalid request" };
+    const entry = resolved.entry;
+    const refreshed = refreshCachedHostName(
+      userDataDir(),
+      entry.hostId,
+      parsed.displayName,
+      resolveHostsYamlPath(),
+      { forceInstanceName: parsed.hasInstanceName },
+    );
+    if (refreshed.changed) {
+      rebuildMenu();
     }
     return { ok: true };
   });
@@ -3889,12 +4109,18 @@ function registerIpcHandlers(): void {
   // origin before the SPA posts `/api/tailscale/rename` so Desktop Shell can
   // poll the new listener for up to 30 s, migrate `hosts.yaml` + `hosts.json`,
   // and reload live views onto the new origin even if `/ws/state` drops.
-  ipcMain.handle("tailscale:expect-rename", (event, expectedOrigin: unknown): IpcResult => {
-    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+  ipcMain.handle("tailscale:expect-rename", (event, payload: unknown): IpcResult => {
+    let expectedOrigin: unknown = payload;
+    let hostId: unknown;
+    if (typeof payload === "object" && payload !== null && "expectedOrigin" in payload) {
+      expectedOrigin = (payload as { expectedOrigin: unknown }).expectedOrigin;
+      hostId = payloadFieldHostId(payload);
+    }
+    const resolved = resolveSenderHostView(event, hostId);
+    if (!resolved.ok) return { ok: false, error: resolved.error };
+    const entry = resolved.entry;
     const normalizedOrigin = parseExpectRenameOrigin(expectedOrigin);
     if (!normalizedOrigin) return { ok: false, error: "Invalid request" };
-    const entry = findViewByWebContentsId(views, event.sender.id);
-    if (!entry) return { ok: false, error: "No host view" };
     const existing = loadHosts(userDataDir()).hosts.find((h) => h.id === entry.hostId);
     if (!shouldStartTailscaleRenameHandoff(existing, normalizedOrigin)) {
       return { ok: true };
@@ -3955,6 +4181,10 @@ function registerIpcHandlers(): void {
         active: added.list.activeId === added.host.id,
       };
       return { ok: true, host: info };
+    }
+
+    if (ping.certError || ping.versionIncompatible) {
+      return { ok: false, error: ping.error };
     }
 
     if (parsed.name === "") {
@@ -4154,17 +4384,28 @@ function registerIpcHandlers(): void {
   // badge:set there is no direct-paint branch, because nothing paints here.
   // A successful view-resolved persist marks rawAccentReported, demoting the
   // did-change-theme-color seam to older-SPA fallback for that host.
-  ipcMain.handle("accent:set", (event, hex: unknown): IpcResult => {
+  ipcMain.handle("accent:set", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    let hex: unknown = payload;
+    let hostId: unknown;
+    if (typeof payload === "object" && payload !== null && "hex" in payload) {
+      hex = (payload as { hex: unknown }).hex;
+      hostId = payloadFieldHostId(payload);
+    }
     if (typeof hex !== "string" || !isHostAccentHex(hex)) {
       return { ok: false, error: "Invalid request" };
     }
-    const entry = findViewByWebContentsId(views, event.sender.id);
-    if (entry) {
-      setHostAccentColor(userDataDir(), entry.hostId, hex);
-      rawAccentReported.set(viewKey(entry.windowId, entry.hostId), true);
-      notifyServersChanged(); // the host's square repaints in every strip
+    const resolved = resolveSenderHostView(event, hostId);
+    if (!resolved.ok) {
+      if (!bundledUiEnabled && findViewByWebContentsId(views, event.sender.id) === null) {
+        return { ok: true };
+      }
+      return { ok: false, error: resolved.error };
     }
+    const entry = resolved.entry;
+    setHostAccentColor(userDataDir(), entry.hostId, hex);
+    rawAccentReported.set(viewKey(entry.windowId, entry.hostId), true);
+    notifyServersChanged(); // the host's square repaints in every strip
     return { ok: true };
   });
 
@@ -4177,7 +4418,7 @@ function registerIpcHandlers(): void {
   // host webContents, so tabKeys never cross over.
   ipcMain.handle("web:create", async (event, payload: unknown): Promise<IpcResult> => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    const host = webSenderHost(event);
+    const host = webSenderHost(event, payload);
     if (!host) return { ok: false, error: "No host view" };
     // A host view whose window is gone is no host view at all — same rung.
     const win = windows.get(host.windowId);
@@ -4272,9 +4513,9 @@ function registerIpcHandlers(): void {
   // payload: main resolves the host from the sender view, like every web:*
   // handler. The answer awaits the host's proxy settle (probe included), so
   // it is final — the SPA asks before computing the guest's load URL.
-  ipcMain.handle("web:mode", async (event): Promise<WebModeResult> => {
+  ipcMain.handle("web:mode", async (event, payload?: unknown): Promise<WebModeResult> => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    const host = webSenderHost(event);
+    const host = webSenderHost(event, payload);
     if (!host) return { ok: false, error: "No host view" };
     const viewHost = hostForView(host.hostId);
     if (!viewHost) return { ok: false, error: "No host view" };
@@ -4284,10 +4525,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("web:destroy", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     destroyWebView(guest);
     return { ok: true };
@@ -4302,10 +4543,10 @@ function registerIpcHandlers(): void {
   // entry cannot park — it takes the pre-park destroy path instead.
   ipcMain.handle("web:park", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     const { state, parked, evicted } = parkWebView(webViews, guest.hostContentsId, guest.tabKey);
     if (parked === null) {
@@ -4323,10 +4564,10 @@ function registerIpcHandlers(): void {
   // until show: setBounds can reveal a hidden view (Electron 43 / Linux).
   ipcMain.handle("web:bounds", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebBoundsPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     const bounds = { x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height };
     webViews = setWebViewBounds(webViews, guest.hostContentsId, guest.tabKey, bounds);
@@ -4344,10 +4585,10 @@ function registerIpcHandlers(): void {
   // (same turn, same reason as the parked-bounds rule above).
   ipcMain.handle("web:visible", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebVisiblePayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     webViews = setWebViewVisible(webViews, guest.hostContentsId, guest.tabKey, parsed.visible);
     if (parsed.visible) {
@@ -4366,10 +4607,10 @@ function registerIpcHandlers(): void {
   // parseWebLoadPayload (the scheme allowlist holds on every entry).
   ipcMain.handle("web:load", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebLoadPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     void guest.handle.webContents.loadURL(parsed.url);
     return { ok: true };
@@ -4377,10 +4618,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("web:reload", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     guest.handle.webContents.reload();
     return { ok: true };
@@ -4392,10 +4633,10 @@ function registerIpcHandlers(): void {
   // stale render, not an error).
   ipcMain.handle("web:back", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     const history = guest.handle.webContents.navigationHistory;
     if (history.canGoBack()) history.goBack();
@@ -4404,10 +4645,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("web:forward", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     const history = guest.handle.webContents.navigationHistory;
     if (history.canGoForward()) history.goForward();
@@ -4418,10 +4659,10 @@ function registerIpcHandlers(): void {
   // bar; match ordinals arrive on the `found-in-page` relay.
   ipcMain.handle("web:find", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebFindPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     guest.handle.webContents.findInPage(parsed.text, {
       forward: parsed.forward,
@@ -4432,10 +4673,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("web:stop-find", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     guest.handle.webContents.stopFindInPage("clearSelection");
     return { ok: true };
@@ -4448,10 +4689,10 @@ function registerIpcHandlers(): void {
   // derived main-side — only applied and recorded.
   ipcMain.handle("web:zoom", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebZoomPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     webViews = setWebViewZoomFactor(webViews, guest.hostContentsId, guest.tabKey, parsed.factor);
     guest.handle.webContents.setZoomFactor(parsed.factor);
@@ -4463,10 +4704,10 @@ function registerIpcHandlers(): void {
   // before-input-event matcher in wireGuestRelay reads it per keydown.
   ipcMain.handle("web:chords", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebChordsPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     webViews = setWebViewChords(webViews, guest.hostContentsId, guest.tabKey, parsed.chords);
     return { ok: true };
@@ -4474,10 +4715,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("web:devtools", (event, payload: unknown): IpcResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (!webSenderHost(event)) return { ok: false, error: "No host view" };
+    if (!webSenderHost(event, payload)) return { ok: false, error: "No host view" };
     const parsed = parseWebTabKeyPayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    const guest = webSenderGuest(event, parsed.tabKey);
+    const guest = webSenderGuest(event, parsed.tabKey, payload);
     if (!guest) return { ok: false, error: "Unknown tab" };
     guest.handle.webContents.openDevTools({ mode: "detach" });
     return { ok: true };
@@ -4496,9 +4737,10 @@ function windowRecord(win: BrowserWindow): WindowRecord | null {
   if (popouts.has(win.id)) return null;
   const hostId = activeHostForWindow(views, win.id);
   if (hostId === DEV_HOST_ID) return null;
-  const route = hostId === null ? "" : routeForView(win, hostId);
+  const persistedHostId = hostId === OFFLINE_HOST_ID ? null : hostId;
+  const route = persistedHostId === null ? "" : routeForView(win, persistedHostId);
   const bounds: WindowBounds = win.getNormalBounds();
-  return { hostId, route, bounds };
+  return { hostId: persistedHostId, route, bounds };
 }
 
 /**
@@ -4689,7 +4931,10 @@ function openDuplicateWindow(sourceWin: BrowserWindow | null): void {
               : "",
         }
       : { hostId: null, route: "" };
-  const target = newWindowTarget(source);
+  const target = newWindowTarget({
+    hostId: source.hostId === OFFLINE_HOST_ID ? null : source.hostId,
+    route: source.route,
+  });
   const win = createWindow(null);
   if (target.hostId === null) {
     showWelcome(win);
@@ -4758,6 +5003,93 @@ app.on("web-contents-created", (_event, contents) => {
 
 void app.whenReady().then(() => {
   reconcileHostsYaml();
+
+  if (bundledUiEnabled) {
+    if (!hasBundledUiIndex(bundledUiDir)) {
+      console.error(
+        `Bundled UI mode enabled, but ${join(bundledUiDir, "index.html")} is missing. Stage the UI bundle or disable --bundled-ui.`,
+      );
+      app.exit(1);
+      return;
+    }
+
+    protocol.handle(BUNDLED_UI_SCHEME, async (request) => {
+      const resolved = resolveBundledAssetRequest(bundledUiDir, request.url, request.method);
+      if (resolved.kind === "error") {
+        return new Response(
+          JSON.stringify({ code: resolved.code, error: resolved.error }),
+          {
+            status: resolved.status,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          },
+        );
+      }
+      const headers: Record<string, string> = {
+        "Content-Type": resolved.mimeType,
+        "Cache-Control": resolved.cacheControl,
+      };
+      if (resolved.isHtml) {
+        headers["Content-Security-Policy"] = bundledUiCspHeader();
+      }
+      if (request.method.toUpperCase() === "HEAD") {
+        return new Response(null, { status: 200, headers });
+      }
+      try {
+        const body = await readFile(resolved.filePath);
+        return new Response(body, { status: 200, headers });
+      } catch {
+        return new Response(
+          JSON.stringify({ code: "not_found", error: "Failed to read bundled UI asset" }),
+          {
+            status: 404,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          },
+        );
+      }
+    });
+
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      if (typeof details.webContentsId !== "number") {
+        callback({});
+        return;
+      }
+      const entry = findViewByWebContentsId(views, details.webContentsId);
+      if (!entry) {
+        callback({});
+        return;
+      }
+      const host = entry.hostId === OFFLINE_HOST_ID ? null : hostForView(entry.hostId);
+      const allowed = isAllowedBundledOutboundUrl(
+        details.url,
+        host?.url ?? null,
+        host?.canonicalUrl ?? null,
+      );
+      callback({ cancel: !allowed });
+    });
+
+    session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+      if (typeof details.webContentsId === "number") {
+        const entry = findViewByWebContentsId(views, details.webContentsId);
+        if (entry && entry.hostId !== OFFLINE_HOST_ID) {
+          const host = hostForView(entry.hostId);
+          if (
+            host &&
+            shouldStripBundledWsHeaders(details.url, host.url, host.canonicalUrl ?? null)
+          ) {
+            const cleaned: Record<string, string> = {};
+            for (const [k, v] of Object.entries(details.requestHeaders)) {
+              const lower = k.toLowerCase();
+              if (lower === "origin" || lower === "sec-fetch-site") continue;
+              cleaned[k] = v;
+            }
+            callback({ requestHeaders: cleaned });
+            return;
+          }
+        }
+      }
+      callback({ requestHeaders: details.requestHeaders });
+    });
+  }
 
   appZoomLevel = loadPrefs(userDataDir()).view.zoomLevel;
 

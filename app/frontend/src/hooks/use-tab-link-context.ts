@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { useTailscale } from "@/contexts/session-context";
 import { shortHostLabel } from "@/lib/host-label";
+import { useHostConnection } from "@/lib/host-connection";
 import { normalizeTabOrigin } from "@/lib/tab-ref";
 
 export interface TabLinkContextValue {
@@ -22,13 +23,19 @@ export interface TabLinkContextValue {
 export function useTabLinkContext(): TabLinkContextValue {
   const tailscaleSignal = useTailscale();
   const instance = useOptionalInstanceName();
+  const hostConn = useHostConnection();
 
   const healthCanonicalUrl = instance?.canonicalUrl ?? null;
   const rawCanonical =
     tailscaleSignal !== null ? (tailscaleSignal.canonicalUrl || null) : healthCanonicalUrl;
   const canonicalUrl = rawCanonical ? normalizeTabOrigin(rawCanonical) : null;
 
-  const windowOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const windowOrigin =
+    hostConn.mode === "bundled"
+      ? hostConn.origin
+      : typeof window !== "undefined"
+        ? window.location.origin
+        : "";
   const shortHostName = (instance?.instanceName || shortHostLabel(instance?.hostname ?? "")).trim();
 
   return useMemo(

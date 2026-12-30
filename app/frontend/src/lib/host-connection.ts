@@ -1,0 +1,741 @@
+/**
+ * HostConnection — client-side host binding, API version negotiation, TLS/426
+ * fail-closed state, and host-scoped URL / storage resolution.
+ *
+ * In browser / legacy Electron viewer mode (`window.location.protocol !== "grid-app:"`
+ * and no explicit bundled connection), `mode` is `"viewer"` and root-relative
+ * paths (`/api/*`, `/ws/*`) stay root-relative for 100% browser parity.
+ *
+ * In opt-in bundled Electron UI mode (`grid-app://ui/`), `bootstrapBundledHostConnection`
+ * reads the main-process authoritative binding (`window.gridShell.host`), probes
+ * `GET <origin>/api/health`, negotiates `[GRID_CLIENT_API_MIN, GRID_CLIENT_API_MAX]`,
+ * and tracks `offline` / `connecting` / `connected` / `cert_error` /
+ * `version_incompatible` / `disconnected`.
+ */
+
+import { useSyncExternalStore } from "react";
+
+export const GRID_CLIENT_API_CURRENT = 1;
+export const GRID_CLIENT_API_MIN = 1;
+export const GRID_CLIENT_API_MAX = 1;
+export const GRID_API_VERSION_HEADER = "X-Grid-Api-Version";
+export const OFFLINE_HOST_SENTINEL = "__offline__";
+
+export type HostConnectionMode = "bundled" | "viewer";
+
+export type HostConnectionStatus =
+  | "offline"
+  | "connecting"
+  | "connected"
+  | "cert_error"
+  | "version_incompatible"
+  | "disconnected";
+
+export interface HostApiVersionInfo {
+  current?: number;
+  min?: number;
+  max?: number;
+  header?: string;
+}
+
+export interface HostHealthSummary {
+  status: string;
+  hostname?: string;
+  os?: string;
+  version?: string;
+  serverMode?: string;
+  canonicalUrl?: string;
+  instanceName?: string;
+  instanceColor?: string;
+  api?: HostApiVersionInfo;
+  host?: {
+    id?: string;
+    hostname?: string;
+    os?: string;
+    arch?: string;
+    instanceName?: string;
+    instanceColor?: string;
+    canonicalUrl?: string;
+  };
+}
+
+export interface HostConnection {
+  hostId: string | null;
+  durableHostId?: string | null;
+  name: string | null;
+  origin: string;
+  wsOrigin: string;
+  canonicalUrl?: string | null;
+  mode: HostConnectionMode;
+  negotiatedApiVersion: number | null;
+  health: HostHealthSummary | null;
+  status: HostConnectionStatus;
+  error: string | null;
+  errorCode: string | null;
+}
+
+export interface ShellHostBinding {
+  mode: HostConnectionMode;
+  hostId: string | null;
+  name: string | null;
+  origin: string | null;
+  canonicalUrl?: string;
+}
+
+export type ApiCompatibilityResult =
+  | { ok: true; negotiated: number }
+  | { ok: false; negotiated: null; error: string };
+
+export function checkServerApiCompatibility(
+  serverApi: HostApiVersionInfo | null | undefined,
+  clientMin: number = GRID_CLIENT_API_MIN,
+  clientMax: number = GRID_CLIENT_API_MAX,
+): ApiCompatibilityResult {
+  if (
+    !Number.isInteger(clientMin) ||
+    !Number.isInteger(clientMax) ||
+    clientMin <= 0 ||
+    clientMax < clientMin
+  ) {
+    return {
+      ok: false,
+      negotiated: null,
+      error: `Invalid client API version range ${clientMin}..${clientMax}`,
+    };
+  }
+
+  if (!serverApi || ((serverApi.min ?? 0) === 0 && (serverApi.max ?? 0) === 0)) {
+    if (clientMin <= 1 && 1 <= clientMax) {
+      return { ok: true, negotiated: 1 };
+    }
+    return {
+      ok: false,
+      negotiated: null,
+      error: `Incompatible API version: client supports ${clientMin}..${clientMax}, legacy server assumes 1`,
+    };
+  }
+
+  const sMin = serverApi.min;
+  const sMax = serverApi.max;
+  if (
+    typeof sMin !== "number" ||
+    typeof sMax !== "number" ||
+    !Number.isInteger(sMin) ||
+    !Number.isInteger(sMax) ||
+    sMin <= 0 ||
+    sMax < sMin
+  ) {
+    return {
+      ok: false,
+      negotiated: null,
+      error: `Invalid server API version range ${String(sMin)}..${String(sMax)}`,
+    };
+  }
+
+  if (clientMax < sMin || clientMin > sMax) {
+    return {
+      ok: false,
+      negotiated: null,
+      error: `Incompatible API version: client supports ${clientMin}..${clientMax}, server supports ${sMin}..${sMax}`,
+    };
+  }
+
+  const overlapMin = Math.max(clientMin, sMin);
+  const overlapMax = Math.min(clientMax, sMax);
+  const preferred = serverApi.current;
+  const negotiated =
+    typeof preferred === "number" &&
+    Number.isInteger(preferred) &&
+    preferred >= overlapMin &&
+    preferred <= overlapMax
+      ? preferred
+      : overlapMax;
+
+  return { ok: true, negotiated };
+}
+
+export function toWsOrigin(httpOrigin: string): string {
+  if (!httpOrigin) return "";
+  try {
+    const parsed = new URL(httpOrigin);
+    if (parsed.protocol === "https:") return `wss://${parsed.host}`;
+    if (parsed.protocol === "http:") return `ws://${parsed.host}`;
+    if (parsed.protocol === "wss:" || parsed.protocol === "ws:") return parsed.origin;
+  } catch {
+    // fall through
+  }
+  return "";
+}
+
+export function isBundledUiLocation(): boolean {
+  return typeof window !== "undefined" && window.location?.protocol === "grid-app:";
+}
+
+function defaultViewerConnection(): HostConnection {
+  const origin =
+    typeof window !== "undefined" && window.location && window.location.protocol !== "grid-app:"
+      ? window.location.origin
+      : "";
+  const wsOrigin = toWsOrigin(origin);
+  return {
+    hostId: null,
+    durableHostId: null,
+    name: null,
+    origin,
+    wsOrigin,
+    canonicalUrl: null,
+    mode: isBundledUiLocation() ? "bundled" : "viewer",
+    negotiatedApiVersion: isBundledUiLocation() ? null : GRID_CLIENT_API_CURRENT,
+    health: null,
+    status: isBundledUiLocation() ? "offline" : "connected",
+    error: null,
+    errorCode: null,
+  };
+}
+
+let activeConnection: HostConnection = defaultViewerConnection();
+const listeners = new Set<() => void>();
+
+function emitConnectionChange(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+export function getActiveHostConnection(): HostConnection {
+  return activeConnection;
+}
+
+export function setActiveHostConnection(next: HostConnection): void {
+  activeConnection = next;
+  emitConnectionChange();
+}
+
+export function resetActiveHostConnectionForTest(): void {
+  activeConnection = defaultViewerConnection();
+  emitConnectionChange();
+}
+
+export function subscribeHostConnection(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useHostConnection(): HostConnection {
+  return useSyncExternalStore(
+    subscribeHostConnection,
+    getActiveHostConnection,
+    getActiveHostConnection,
+  );
+}
+
+export function hostKeyForConnection(conn: HostConnection = activeConnection): string {
+  if (conn.hostId) return conn.hostId;
+  if (conn.origin) return conn.origin;
+  return "default";
+}
+
+function isAbsoluteUrl(pathOrUrl: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(pathOrUrl);
+}
+
+/**
+ * Resolve a root-relative HTTP path (e.g. `/api/health`) against `conn`.
+ * In viewer mode when `conn.origin` matches `window.location.origin` (or is
+ * unset), returns the root-relative path unchanged so existing browser/test
+ * expectations stay identical.
+ */
+export function resolveHostHttpUrl(
+  pathOrUrl: string,
+  conn: HostConnection = activeConnection,
+): string {
+  if (isAbsoluteUrl(pathOrUrl)) return pathOrUrl;
+  const normalizedPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
+  if (!conn.origin) return normalizedPath;
+  if (
+    conn.mode === "viewer" &&
+    typeof window !== "undefined" &&
+    window.location &&
+    conn.origin === window.location.origin
+  ) {
+    return normalizedPath;
+  }
+  return `${conn.origin.replace(/\/+$/, "")}${normalizedPath}`;
+}
+
+/**
+ * Resolve a root-relative WebSocket path (e.g. `/ws/state`) against `conn`.
+ */
+export function resolveHostWsUrl(
+  pathOrUrl: string,
+  conn: HostConnection = activeConnection,
+): string {
+  if (isAbsoluteUrl(pathOrUrl)) return pathOrUrl;
+  const normalizedPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
+  const wsOrigin = conn.wsOrigin || toWsOrigin(conn.origin);
+  if (wsOrigin) return `${wsOrigin}${normalizedPath}`;
+  if (typeof window !== "undefined" && window.location && window.location.protocol !== "grid-app:") {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}${normalizedPath}`;
+  }
+  return "";
+}
+
+/**
+ * Namespace browser localStorage keys per host in bundled mode so two hosts
+ * with identical workspace slugs or tab IDs never share local caches.
+ */
+export function hostStorageKey(
+  baseKey: string,
+  conn: HostConnection = activeConnection,
+): string {
+  if (conn.mode !== "bundled") return baseKey;
+  const scope = conn.hostId || conn.origin || "offline";
+  return `grid:host:${scope}:${baseKey}`;
+}
+
+const CERT_CODE_RE =
+  /^(?:ERR_CERT_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|ERR_TLS_CERT_ALTNAME_INVALID|HOSTNAME_MISMATCH)/i;
+const CERT_MSG_RE =
+  /ERR_CERT_[A-Z0-9_]+|self[- ]signed certificate|unable to verify the first certificate|certificate has expired|certificate is not yet valid|hostname\/ip does not match certificate|ERR_TLS_CERT_ALTNAME_INVALID|unable to get local issuer certificate/i;
+
+export function classifyConnectionError(err: unknown): {
+  status: "cert_error" | "disconnected";
+  code: string | null;
+  message: string;
+} {
+  const queue: unknown[] = [err];
+  let firstMsg = "Failed to connect to host";
+  let foundMsg = false;
+  let foundCode: string | null = null;
+
+  for (let i = 0; i < queue.length && i < 6; i++) {
+    const cur = queue[i];
+    if (cur === null || cur === undefined) continue;
+    if (typeof cur === "string") {
+      if (!foundMsg && cur.trim()) {
+        firstMsg = cur;
+        foundMsg = true;
+      }
+      if (CERT_MSG_RE.test(cur)) {
+        const match = cur.match(/ERR_CERT_[A-Z0-9_]+/i)?.[0] ?? foundCode ?? "CERT_ERROR";
+        return { status: "cert_error", code: match, message: firstMsg };
+      }
+      continue;
+    }
+    if (typeof cur !== "object") continue;
+    if ("code" in cur && typeof (cur as { code: unknown }).code === "string") {
+      const c = (cur as { code: string }).code;
+      if (!foundCode) foundCode = c;
+      if (CERT_CODE_RE.test(c)) {
+        const msg =
+          "message" in cur && typeof (cur as { message: unknown }).message === "string"
+            ? (cur as { message: string }).message
+            : firstMsg;
+        return { status: "cert_error", code: c, message: msg };
+      }
+    }
+    if ("message" in cur && typeof (cur as { message: unknown }).message === "string") {
+      const m = (cur as { message: string }).message;
+      if (!foundMsg && m.trim()) {
+        firstMsg = m;
+        foundMsg = true;
+      }
+      if (CERT_MSG_RE.test(m)) {
+        const match = m.match(/ERR_CERT_[A-Z0-9_]+/i)?.[0] ?? foundCode ?? "CERT_ERROR";
+        return { status: "cert_error", code: match, message: firstMsg };
+      }
+    }
+    if ("cause" in cur) queue.push((cur as { cause: unknown }).cause);
+  }
+
+  return { status: "disconnected", code: foundCode, message: firstMsg };
+}
+
+export function reportHostHttp426(
+  conn: HostConnection = activeConnection,
+  code?: string,
+  message?: string,
+): void {
+  const next: HostConnection = {
+    ...conn,
+    negotiatedApiVersion: null,
+    status: "version_incompatible",
+    errorCode: code || "incompatible_api_version",
+    error: message || "Server rejected API version (HTTP 426 Upgrade Required)",
+  };
+  if (
+    activeConnection.mode === conn.mode &&
+    activeConnection.hostId === conn.hostId &&
+    activeConnection.origin === conn.origin
+  ) {
+    setActiveHostConnection(next);
+  }
+}
+
+export class HostConnectionBlockedError extends Error {
+  constructor(
+    message: string,
+    public readonly status: HostConnectionStatus,
+    public readonly code?: string,
+  ) {
+    super(message);
+    this.name = "HostConnectionBlockedError";
+  }
+}
+
+function isApiPath(resolvedUrl: string): boolean {
+  if (resolvedUrl.startsWith("/api/")) return true;
+  try {
+    return new URL(resolvedUrl).pathname.startsWith("/api/");
+  } catch {
+    return false;
+  }
+}
+
+export function buildHostRequestInit(
+  resolvedUrl: string,
+  init: RequestInit | undefined,
+  conn: HostConnection,
+): RequestInit | undefined {
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (method !== "POST" || !isApiPath(resolvedUrl)) {
+    return init;
+  }
+  const headers = new Headers(init?.headers);
+  if (!headers.has(GRID_API_VERSION_HEADER)) {
+    const version = conn.negotiatedApiVersion ?? GRID_CLIENT_API_CURRENT;
+    headers.set(GRID_API_VERSION_HEADER, String(version));
+  }
+  return { ...init, headers };
+}
+
+/**
+ * Host-aware `fetch` wrapper used by `api/client.ts` and `api/grid-client.ts`.
+ * - Resolves root-relative URLs against `conn.origin` when in bundled/remote mode
+ * - Fails closed when bundled mode is `offline`, `cert_error`, or `version_incompatible`
+ * - Injects `X-Grid-Api-Version` on mutating `POST /api/*` calls
+ * - Transitions `HostConnection` to `version_incompatible` on HTTP `426`
+ */
+export async function hostFetch(
+  pathOrUrl: string,
+  init?: RequestInit,
+  conn: HostConnection = activeConnection,
+): Promise<Response> {
+  if (conn.mode === "bundled") {
+    if (
+      conn.status === "offline" ||
+      conn.status === "cert_error" ||
+      conn.status === "version_incompatible" ||
+      !conn.origin
+    ) {
+      throw new HostConnectionBlockedError(
+        conn.error || `Host connection is ${conn.status}`,
+        conn.status,
+        conn.errorCode ?? undefined,
+      );
+    }
+  }
+
+  const resolvedUrl = resolveHostHttpUrl(pathOrUrl, conn);
+  const nextInit = buildHostRequestInit(resolvedUrl, init, conn);
+  let res: Response;
+  try {
+    res = await fetch(resolvedUrl, nextInit);
+  } catch (err) {
+    const classified = classifyConnectionError(err);
+    if (classified.status === "cert_error" && conn.mode === "bundled") {
+      setActiveHostConnection({
+        ...conn,
+        status: "cert_error",
+        errorCode: classified.code,
+        error: classified.message,
+      });
+    }
+    throw err;
+  }
+
+  if (res.status === 426) {
+    let code = "incompatible_api_version";
+    let message = "Incompatible API or schema version (HTTP 426 Upgrade Required)";
+    try {
+      const cloned: unknown = await res.clone().json();
+      if (typeof cloned === "object" && cloned !== null) {
+        if ("code" in cloned && typeof cloned.code === "string") code = cloned.code;
+        if ("error" in cloned && typeof cloned.error === "string") message = cloned.error;
+      }
+    } catch {
+      // keep fallback message
+    }
+    reportHostHttp426(conn, code, message);
+  }
+
+  return res;
+}
+
+interface ShellHostBridge {
+  get: () => Promise<unknown>;
+  onChanged?: (handler: () => void) => () => void;
+}
+
+interface ShellHostsProbeBridge {
+  probe?: (url: string) => Promise<unknown>;
+}
+
+function readShellHostBridge(): ShellHostBridge | null {
+  if (typeof window === "undefined") return null;
+  const gs = (window as { gridShell?: unknown }).gridShell;
+  if (typeof gs !== "object" || gs === null || !("host" in gs)) return null;
+  const h = (gs as { host: unknown }).host;
+  if (typeof h !== "object" || h === null || !("get" in h)) return null;
+  if (typeof (h as { get: unknown }).get !== "function") return null;
+  return h as ShellHostBridge;
+}
+
+function readShellHostsProbeBridge(): ShellHostsProbeBridge | null {
+  if (typeof window === "undefined") return null;
+  const gs = (window as { gridShell?: unknown }).gridShell;
+  if (typeof gs !== "object" || gs === null || !("hosts" in gs)) return null;
+  const hosts = (gs as { hosts: unknown }).hosts;
+  if (typeof hosts !== "object" || hosts === null) return null;
+  return hosts as ShellHostsProbeBridge;
+}
+
+function parseShellHostBinding(raw: unknown): ShellHostBinding | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const mode = "mode" in raw && (raw as { mode: unknown }).mode === "bundled" ? "bundled" : "viewer";
+  const hostIdRaw = "hostId" in raw ? (raw as { hostId: unknown }).hostId : null;
+  const nameRaw = "name" in raw ? (raw as { name: unknown }).name : null;
+  const originRaw = "origin" in raw ? (raw as { origin: unknown }).origin : null;
+  const canonicalRaw = "canonicalUrl" in raw ? (raw as { canonicalUrl: unknown }).canonicalUrl : undefined;
+  return {
+    mode,
+    hostId: typeof hostIdRaw === "string" ? hostIdRaw : null,
+    name: typeof nameRaw === "string" ? nameRaw : null,
+    origin: typeof originRaw === "string" ? originRaw : null,
+    canonicalUrl: typeof canonicalRaw === "string" ? canonicalRaw : undefined,
+  };
+}
+
+function parseHealthSummary(raw: unknown): HostHealthSummary | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  if (!("status" in raw) || typeof (raw as { status: unknown }).status !== "string") return null;
+  return raw as HostHealthSummary;
+}
+
+export async function connectToBoundHost(
+  binding: ShellHostBinding,
+  probeFn?: (url: string) => Promise<unknown>,
+): Promise<HostConnection> {
+  if (
+    binding.mode !== "bundled" ||
+    !binding.hostId ||
+    binding.hostId === OFFLINE_HOST_SENTINEL ||
+    !binding.origin
+  ) {
+    const offline: HostConnection = {
+      hostId: null,
+      durableHostId: null,
+      name: null,
+      origin: "",
+      wsOrigin: "",
+      canonicalUrl: null,
+      mode: binding.mode,
+      negotiatedApiVersion: binding.mode === "bundled" ? null : GRID_CLIENT_API_CURRENT,
+      health: null,
+      status: binding.mode === "bundled" ? "offline" : "connected",
+      error: null,
+      errorCode: null,
+    };
+    setActiveHostConnection(offline);
+    return offline;
+  }
+
+  const origin = binding.origin.replace(/\/+$/, "");
+  const baseConn: HostConnection = {
+    hostId: binding.hostId,
+    durableHostId: null,
+    name: binding.name,
+    origin,
+    wsOrigin: toWsOrigin(origin),
+    canonicalUrl: binding.canonicalUrl ?? null,
+    mode: "bundled",
+    negotiatedApiVersion: null,
+    health: null,
+    status: "connecting",
+    error: null,
+    errorCode: null,
+  };
+  setActiveHostConnection(baseConn);
+
+  try {
+    const res = await fetch(`${origin}/api/health`, { method: "GET" });
+    if (res.status === 426) {
+      const next: HostConnection = {
+        ...baseConn,
+        status: "version_incompatible",
+        errorCode: "incompatible_api_version",
+        error: "Host rejected client API version (HTTP 426 Upgrade Required)",
+      };
+      setActiveHostConnection(next);
+      return next;
+    }
+    if (!res.ok) {
+      const next: HostConnection = {
+        ...baseConn,
+        status: "disconnected",
+        errorCode: `HTTP_${res.status}`,
+        error: `Health check failed with HTTP ${res.status}`,
+      };
+      setActiveHostConnection(next);
+      return next;
+    }
+    const body: unknown = await res.json().catch(() => null);
+    const health = parseHealthSummary(body);
+    if (!health || health.status !== "ok") {
+      const next: HostConnection = {
+        ...baseConn,
+        status: "disconnected",
+        errorCode: "invalid_health",
+        error: "Invalid /api/health payload from host",
+      };
+      setActiveHostConnection(next);
+      return next;
+    }
+
+    const compat = checkServerApiCompatibility(
+      health.api,
+      GRID_CLIENT_API_MIN,
+      GRID_CLIENT_API_MAX,
+    );
+    if (!compat.ok) {
+      const next: HostConnection = {
+        ...baseConn,
+        health,
+        durableHostId: health.host?.id ?? null,
+        status: "version_incompatible",
+        errorCode: "incompatible_api_version",
+        error: compat.error,
+      };
+      setActiveHostConnection(next);
+      return next;
+    }
+
+    const connected: HostConnection = {
+      ...baseConn,
+      health,
+      durableHostId: health.host?.id ?? null,
+      negotiatedApiVersion: compat.negotiated,
+      status: "connected",
+      error: null,
+      errorCode: null,
+    };
+    setActiveHostConnection(connected);
+    return connected;
+  } catch (err) {
+    let classified = classifyConnectionError(err);
+
+    // Chromium's renderer Fetch hides raw net::ERR_CERT_* behind TypeError("Failed to fetch").
+    // Fall back to main-process probe (if available) to surface exact TLS cert diagnostics.
+    if (classified.status !== "cert_error" && origin.startsWith("https://")) {
+      const prober = probeFn ?? readShellHostsProbeBridge()?.probe;
+      if (prober) {
+        try {
+          const probed: unknown = await prober(origin);
+          if (typeof probed === "object" && probed !== null) {
+            const certFlag = "certError" in probed && (probed as { certError: unknown }).certError === true;
+            const probeErr = "error" in probed && typeof (probed as { error: unknown }).error === "string"
+              ? (probed as { error: string }).error
+              : "";
+            const probeCode = "errorCode" in probed && typeof (probed as { errorCode: unknown }).errorCode === "string"
+              ? (probed as { errorCode: string }).errorCode
+              : null;
+            if (certFlag || CERT_MSG_RE.test(probeErr) || (probeCode && CERT_CODE_RE.test(probeCode))) {
+              classified = {
+                status: "cert_error",
+                code: probeCode ?? "ERR_CERT_AUTHORITY_INVALID",
+                message: probeErr || "TLS certificate verification failed",
+              };
+            }
+          }
+        } catch {
+          // ignore probe error
+        }
+      }
+    }
+
+    const failed: HostConnection = {
+      ...baseConn,
+      status: classified.status,
+      errorCode: classified.code,
+      error: classified.message,
+    };
+    setActiveHostConnection(failed);
+    return failed;
+  }
+}
+
+let bootstrapPromise: Promise<HostConnection> | null = null;
+let bindingListenerRegistered = false;
+
+/**
+ * Bootstrap bundled-UI host connection once at app startup (when running on
+ * `grid-app://ui/`). Returns immediately in viewer/browser mode.
+ */
+export async function bootstrapBundledHostConnection(): Promise<HostConnection> {
+  if (!isBundledUiLocation()) {
+    return getActiveHostConnection();
+  }
+  const bridge = readShellHostBridge();
+  if (!bridge) {
+    const offline: HostConnection = {
+      hostId: null,
+      durableHostId: null,
+      name: null,
+      origin: "",
+      wsOrigin: "",
+      canonicalUrl: null,
+      mode: "bundled",
+      negotiatedApiVersion: null,
+      health: null,
+      status: "offline",
+      error: null,
+      errorCode: null,
+    };
+    setActiveHostConnection(offline);
+    return offline;
+  }
+
+  if (!bindingListenerRegistered && typeof bridge.onChanged === "function") {
+    bindingListenerRegistered = true;
+    bridge.onChanged(() => {
+      void bridge.get().then((raw) => {
+        const parsed = parseShellHostBinding(raw);
+        if (parsed) void connectToBoundHost(parsed);
+      });
+    });
+  }
+
+  if (!bootstrapPromise) {
+    bootstrapPromise = bridge
+      .get()
+      .then((raw) => {
+        const parsed = parseShellHostBinding(raw);
+        if (!parsed) {
+          return connectToBoundHost({
+            mode: "bundled",
+            hostId: OFFLINE_HOST_SENTINEL,
+            name: null,
+            origin: null,
+          });
+        }
+        return connectToBoundHost(parsed);
+      })
+      .finally(() => {
+        bootstrapPromise = null;
+      });
+  }
+  return bootstrapPromise;
+}

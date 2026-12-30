@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { checkFrame } from "@/api/client";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { classifyAddress, proxyPortOf, rewriteSelfOriginUrl, toProxySrc, webTileSelfOrigins } from "@/lib/web-url";
 import {
   applyHighlights,
@@ -283,7 +284,10 @@ export function WebFrameIframe({
         if (doc) {
           try {
             const loc = iframe.contentWindow?.location;
-            if (loc && loc.origin === window.location.origin && loc.href !== "about:blank") {
+            const conn = getActiveHostConnection();
+            const hostOrigin =
+              conn.mode === "bundled" && conn.origin ? conn.origin : window.location.origin;
+            if (loc && loc.origin === hostOrigin && loc.href !== "about:blank") {
               setTrackedLocation(loc.pathname + loc.search + loc.hash);
               setTitle(doc.title !== "" ? doc.title : null);
               setFavicon(frameFavicon(doc));

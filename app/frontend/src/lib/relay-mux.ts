@@ -14,6 +14,7 @@
 // directions + JSON control ops open/opened/resize/close/closed. Stream ids are
 // client-allocated u32s, unique within a socket connection.
 
+import { getActiveHostConnection, resolveHostWsUrl } from "./host-connection";
 import { onShellPowerChanged } from "./shell";
 
 /** A live pane stream on the mux. Returned by openStream. */
@@ -131,11 +132,22 @@ export const SERVER_LIVENESS_TIMEOUT_MS = 90000;
 // fire). Only /ws/terminals holds attach clients — /ws/state is untouched.
 export const HIDDEN_RELEASE_GRACE_MS = 60000;
 
-/** Build the `/ws/terminals` URL from the current origin (ws/wss per protocol),
- *  mirroring state-socket.ts's stateSocketURL(). */
-function terminalsSocketURL(): string {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/ws/terminals`;
+export type RelayMuxOptions = {
+  baseUrl?: string;
+  hostId?: string;
+};
+
+function terminalsUrlFromBase(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol === "https:" || parsed.protocol === "wss:" ? "wss:" : "ws:";
+    const path = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "/ws/terminals";
+    return `${proto}//${parsed.host}${path}`;
+  } catch {
+    return trimmed;
+  }
 }
 
 /** RelayMux owns one WebSocket to `/ws/terminals`. Each openStream allocates a
@@ -153,6 +165,13 @@ export class RelayMux {
   private backoff = RECONNECT_BASE_MS;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private readonly baseUrl?: string;
+  readonly hostId: string | null;
+
+  constructor(opts: RelayMuxOptions = {}) {
+    this.baseUrl = opts.baseUrl;
+    this.hostId = opts.hostId ?? getActiveHostConnection().hostId;
+  }
   // Liveness (260723-rma2), mirroring state-socket.ts: `outstandingPingSince`
   // is set when a ping goes out with no prior ping outstanding and cleared by
   // ANY inbound frame; outstanding ≥ LIVENESS_TIMEOUT_MS ⇒ forceClose() into
@@ -316,7 +335,11 @@ export class RelayMux {
     ) {
       return;
     }
-    const ws = new WebSocket(terminalsSocketURL());
+    const wsUrl = this.baseUrl
+      ? terminalsUrlFromBase(this.baseUrl)
+      : resolveHostWsUrl("/ws/terminals", getActiveHostConnection());
+    if (!wsUrl) return;
+    const ws = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 

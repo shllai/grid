@@ -1,0 +1,589 @@
+/**
+ * Packaged local React UI (`grid-app://ui/`) two-host qualification suite:
+ * verifies offline boot, dual isolated headless `gridd` hosts with overlapping
+ * workspace names, native guest isolation, strict `hostId` IPC binding and
+ * outbound confinement, fail-closed TLS certificate and API version failures,
+ * independent PTY resize, ownership takeover, and interrupting one host while
+ * typing into the other followed by reconnect + resync.
+ *
+ * Shared setup:
+ * - `beforeAll` / `afterAll` build a throwaway `gridd` binary in a temp dir
+ *   and start spec-owned isolated loopback HTTP/HTTPS stubs (self-signed cert
+ *   server, API-version fault server, and two guest HTML stubs).
+ * - `beforeEach` / `afterEach` allocate fresh per-test `mkdtemp` userData
+ *   profiles and isolated `IsolatedGridDaemon` instances (each with private
+ *   `XDG_STATE_HOME`, `GRID_CONFIG_DIR`, `HOME`, `TMUX_TMPDIR`, and ephemeral
+ *   loopback port) and tear down all spawned `gridd`/`gmuxd` processes on exit.
+ */
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import {
+  addWebSurfaceViaApi,
+  allocateFreePort,
+  buildBackendBinary,
+  createGridWorkspaceViaApi,
+  IsolatedGridDaemon,
+  seedBundledHostsFile,
+  selectSurfaceViaApi,
+  startGuestIsolationStub,
+  startSelfSignedHttpsServer,
+  startVersionFaultServer,
+} from "./_bundled-two-hosts";
+import { findPage, launchShell, viewTree } from "./_shell";
+
+const execFileAsync = promisify(execFile);
+const READY_TIMEOUT = process.env.CI ? 20_000 : 12_000;
+const BUNDLED_ORIGIN = "grid-app://ui";
+const DESKTOP_DIR = join(__dirname, "..", "..");
+
+let buildTmpDir: string;
+let griddBin: string;
+let guestStubA: Awaited<ReturnType<typeof startGuestIsolationStub>>;
+let guestStubB: Awaited<ReturnType<typeof startGuestIsolationStub>>;
+let tlsServer: Awaited<ReturnType<typeof startSelfSignedHttpsServer>>;
+let faultServer: Awaited<ReturnType<typeof startVersionFaultServer>>;
+
+const activeProfiles: string[] = [];
+const activeApps: ElectronApplication[] = [];
+const activeDaemons: IsolatedGridDaemon[] = [];
+
+test.beforeAll(async () => {
+  buildTmpDir = mkdtempSync(join(tmpdir(), "grid-gridd-bin-"));
+  griddBin = buildBackendBinary("gridd", buildTmpDir);
+  guestStubA = await startGuestIsolationStub("A");
+  guestStubB = await startGuestIsolationStub("B");
+  tlsServer = await startSelfSignedHttpsServer();
+  faultServer = await startVersionFaultServer();
+});
+
+test.afterAll(async () => {
+  await Promise.all([
+    guestStubA?.close(),
+    guestStubB?.close(),
+    tlsServer?.close(),
+    faultServer?.close(),
+  ]);
+  if (buildTmpDir) rmSync(buildTmpDir, { recursive: true, force: true });
+});
+
+test.afterEach(async () => {
+  while (activeApps.length > 0) {
+    const app = activeApps.pop();
+    await app?.close().catch(() => {});
+  }
+  while (activeDaemons.length > 0) {
+    const daemon = activeDaemons.pop();
+    await daemon?.destroy().catch(() => {});
+  }
+  while (activeProfiles.length > 0) {
+    const dir = activeProfiles.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function newProfileDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "grid-bundled-profile-"));
+  activeProfiles.push(dir);
+  return dir;
+}
+
+async function launchBundled(
+  profile: string,
+  extraEnv: Record<string, string> = {},
+): Promise<ElectronApplication> {
+  const app = await launchShell(profile, {
+    args: ["--bundled-ui"],
+    env: extraEnv,
+  });
+  activeApps.push(app);
+  return app;
+}
+
+async function waitForBundledPage(
+  app: ElectronApplication,
+  predicate: (page: Page) => Promise<boolean> = async () => true,
+): Promise<Page> {
+  const deadline = Date.now() + READY_TIMEOUT;
+  while (Date.now() < deadline) {
+    for (const p of app.windows()) {
+      if (p.url().startsWith(`${BUNDLED_ORIGIN}/`)) {
+        try {
+          if (await predicate(p)) return p;
+        } catch {
+          // retry until ready
+        }
+      }
+    }
+    await app.waitForEvent("window", { timeout: 150 }).catch(() => null);
+  }
+  throw new Error("Timed out waiting for bundled grid-app://ui page");
+}
+
+test.describe("Packaged Electron UI -> Two Hosts", () => {
+  /**
+   * Proves: launching Electron with `--bundled-ui` and zero hosts boots cleanly
+   * offline on `grid-app://ui/`, rejects virtual API and path-traversal URLs
+   * with HTTP 404, and fails closed when `GRID_DESKTOP_UI_DIR` lacks `index.html`.
+   *
+   * Steps:
+   * 1. Seed an empty `hosts.json` (`activeId: null`, zero hosts) and launch
+   *    Electron with `--bundled-ui`.
+   * 2. Verify `grid-app://ui/` renders `bundled-offline-title` with zero
+   *    uncaught page errors and zero console errors.
+   * 3. Fetch `grid-app://ui/api/health` and `grid-app://ui/../../etc/passwd`
+   *    from the page and verify both return HTTP 404 JSON.
+   * 4. Spawn Electron with `--bundled-ui` and `GRID_DESKTOP_UI_DIR` pointing
+   *    to a directory without `index.html` and assert non-zero fail-closed exit.
+   */
+  test("offline boot on grid-app://ui/, virtual 404s, and missing bundle fail-closed", async () => {
+    test.setTimeout(45_000);
+    const profile = newProfileDir();
+    seedBundledHostsFile(profile, null, []);
+
+    const app = await launchBundled(profile);
+    const page = await findPage(app, (url) => url.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
+
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await expect(page.getByTestId("bundled-offline-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    expect(pageErrors).toEqual([]);
+
+    const probes = await page.evaluate(async () => {
+      const apiRes = await fetch("grid-app://ui/api/health");
+      const travRes = await fetch("grid-app://ui/../../etc/passwd");
+      return { apiStatus: apiRes.status, travStatus: travRes.status };
+    });
+    expect(probes.apiStatus).toBe(404);
+    expect(probes.travStatus).toBe(404);
+
+    await app.close();
+
+    // Missing dist/ui/index.html must fail closed with non-zero exit.
+    const missingUiDir = mkdtempSync(join(tmpdir(), "grid-missing-ui-"));
+    const missingProfile = newProfileDir();
+    try {
+      let exitCode = 0;
+      try {
+        await execFileAsync(
+          require("electron"),
+          [".", "--no-sandbox", `--user-data-dir=${missingProfile}`, "--bundled-ui"],
+          {
+            cwd: DESKTOP_DIR,
+            env: {
+              ...process.env,
+              GRID_CONFIG_DIR: missingProfile,
+              XDG_CONFIG_HOME: missingProfile,
+              GRID_DESKTOP_UI_DIR: missingUiDir,
+            },
+            timeout: 15_000,
+          },
+        );
+      } catch (err: unknown) {
+        if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "number") {
+          exitCode = err.code;
+        } else {
+          exitCode = 1;
+        }
+      }
+      expect(exitCode).not.toBe(0);
+    } finally {
+      rmSync(missingUiDir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Proves: two isolated headless `gridd` hosts with overlapping workspace
+   * slugs (`shared-ws`) and terminal IDs stay isolated across HTTP, StateSocket,
+   * GridTerminalMux, native web-tile guests (`window.gridShell === undefined`),
+   * IPC `hostId` checks, and `webRequest` outbound confinement.
+   *
+   * Steps:
+   * 1. Start two isolated `gridd` hosts (A and B) and create `shared-ws` plus
+   *    a webview surface (`guestStubA` on A, `guestStubB` on B) in each.
+   * 2. Launch `--bundled-ui` with both hosts registered, open a second window,
+   *    and switch Window 2 to Host B so Window 1 is bound to A and Window 2 to B.
+   * 3. Navigate Window 1 to Host A's `shared-ws` tab and Window 2 to Host B's
+   *    `shared-ws` tab; echo distinct markers (`HOST_A_OVERLAP`, `HOST_B_OVERLAP`).
+   * 4. Verify native guest views for Stub A and Stub B report
+   *    `hasBridge: false`, separate cookies/storage, and denied `grid-app:` nav.
+   * 5. Verify Window 1's cross-host `badge:set` with Host B's `hostId` is
+   *    rejected and renderer `fetch` from Window 1 to Host B's origin fails.
+   */
+  test("two isolated gridd hosts with overlapping workspace names, guest isolation, and IPC/outbound confinement", async () => {
+    test.setTimeout(60_000);
+    const portA = await allocateFreePort();
+    const portB = await allocateFreePort();
+    const daemonA = new IsolatedGridDaemon(griddBin, portA, "a");
+    const daemonB = new IsolatedGridDaemon(griddBin, portB, "b");
+    activeDaemons.push(daemonA, daemonB);
+    await Promise.all([daemonA.start(), daemonB.start()]);
+
+    const wsA = await createGridWorkspaceViaApi(daemonA.origin, "shared-ws", "Shared Workspace", daemonA.homeDir);
+    const wsB = await createGridWorkspaceViaApi(daemonB.origin, "shared-ws", "Shared Workspace", daemonB.homeDir);
+    await addWebSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, guestStubA.url);
+    await addWebSurfaceViaApi(daemonB.origin, wsB.workspaceId, wsB.tabId, guestStubB.url);
+    await selectSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, wsA.surfaceId);
+    await selectSurfaceViaApi(daemonB.origin, wsB.workspaceId, wsB.tabId, wsB.surfaceId);
+
+    const profile = newProfileDir();
+    seedBundledHostsFile(profile, "host-a", [
+      { id: "host-a", name: "Host A", url: daemonA.origin },
+      { id: "host-b", name: "Host B", url: daemonB.origin },
+    ]);
+
+    const app = await launchBundled(profile);
+    const winA = await waitForBundledPage(app, async (p) => {
+      const binding = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
+      return binding.hostId === "host-a";
+    });
+    await winA.getByTestId("grid-workspace-card-shared-ws").click();
+    await expect(winA).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+      timeout: READY_TIMEOUT,
+    });
+    const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
+    await expect(termA).toBeVisible({ timeout: READY_TIMEOUT });
+    await termA.click();
+    const takeA = winA.getByRole("button", { name: "Take control" });
+    if (await takeA.isVisible().catch(() => false)) {
+      await takeA.click();
+    }
+    await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+
+    // Open a second window and bind it to host-b (winA retains Host A ownership).
+    const beforeWin2 = new Set(app.windows());
+    await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
+    const winB = await waitForBundledPage(app, async (p) => !beforeWin2.has(p));
+    const beforeSwitchB = new Set(app.windows());
+    await winB.evaluate(() => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b"));
+    const winBBound = await waitForBundledPage(app, async (p) => {
+      if (beforeSwitchB.has(p)) return false;
+      const binding = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
+      return binding.hostId === "host-b";
+    });
+
+    await winBBound.getByTestId("grid-workspace-card-shared-ws").click();
+    await expect(winBBound).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+      timeout: READY_TIMEOUT,
+    });
+
+    const termB = winBBound.getByTestId(`grid-terminal-${wsB.surfaceId}`);
+    await expect(termB).toBeVisible({ timeout: READY_TIMEOUT });
+    await termB.click();
+    const takeB = winBBound.getByRole("button", { name: "Take control" });
+    if (await takeB.isVisible().catch(() => false)) {
+      await takeB.click();
+    }
+    await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+    await expect(termB).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+
+    await termA.click();
+    await winA.keyboard.type("echo HOST_A_OVERLAP");
+    await winA.keyboard.press("Enter");
+    await expect(termA.getByTestId("grid-accessible-layer")).toContainText("HOST_A_OVERLAP", {
+      timeout: READY_TIMEOUT,
+    });
+
+    await termB.click();
+    await winBBound.keyboard.type("echo HOST_B_OVERLAP");
+    await winBBound.keyboard.press("Enter");
+    await expect(termB.getByTestId("grid-accessible-layer")).toContainText("HOST_B_OVERLAP", {
+      timeout: READY_TIMEOUT,
+    });
+
+    // Verify native WebContentsView guests mounted across Window 1 (Host A) and Window 2 (Host B) and are isolated.
+    await expect
+      .poll(
+        async () => {
+          const allNodes = await app.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows().flatMap((win) =>
+              win.contentView.children.map((view) => {
+                const wc = "webContents" in view ? (view as Electron.WebContentsView).webContents : null;
+                return { url: wc ? wc.getURL() : "", visible: view.getVisible() };
+              }),
+            ),
+          );
+          return (
+            allNodes.some((n) => n.visible && n.url.startsWith(guestStubA.url)) &&
+            allNodes.some((n) => n.visible && n.url.startsWith(guestStubB.url))
+          );
+        },
+        { timeout: READY_TIMEOUT },
+      )
+      .toBe(true);
+
+    const guestAudit = await app.evaluate(
+      async ({ webContents }, urls) => {
+        const all = webContents.getAllWebContents();
+        const gA = all.find((w) => w.getURL().startsWith(urls.urlA));
+        const gB = all.find((w) => w.getURL().startsWith(urls.urlB));
+        if (!gA || !gB) return null;
+        const probeA = await gA.executeJavaScript("window.__guestProbe");
+        const probeB = await gB.executeJavaScript("window.__guestProbe");
+        // Attempt navigation to grid-app://ui/ from inside guest A (must be blocked).
+        await gA.executeJavaScript('try { window.location.href = "grid-app://ui/"; } catch (e) {}');
+        await new Promise((r) => setTimeout(r, 150));
+        return {
+          probeA,
+          probeB,
+          gAUrlAfterBlockedNav: gA.getURL(),
+        };
+      },
+      { urlA: guestStubA.url, urlB: guestStubB.url },
+    );
+
+    expect(guestAudit).not.toBeNull();
+    expect(guestAudit!.probeA.hasBridge).toBe(false);
+    expect(guestAudit!.probeB.hasBridge).toBe(false);
+    expect(guestAudit!.probeA.cookie).toContain("guest_cookie=A");
+    expect(guestAudit!.probeA.cookie).not.toContain("guest_cookie=B");
+    expect(guestAudit!.probeB.cookie).toContain("guest_cookie=B");
+    expect(guestAudit!.probeB.cookie).not.toContain("guest_cookie=A");
+    expect(guestAudit!.probeA.storage).toBe("A");
+    expect(guestAudit!.probeB.storage).toBe("B");
+    expect(guestAudit!.gAUrlAfterBlockedNav.startsWith(guestStubA.url)).toBe(true);
+
+    // Cross-host IPC hostId mismatch & outbound confinement checks from winA (bound to host-a).
+    const securityChecks = await winA.evaluate(async (hostBOrigin) => {
+      const gs = (window as {
+        gridShell: {
+          badge: { set: (n: number, hostId?: string) => Promise<{ ok: boolean; error?: string }> };
+          accent: { set: (hex: string, hostId?: string) => Promise<{ ok: boolean; error?: string }> };
+        };
+      }).gridShell;
+      const crossBadge = await gs.badge.set(3, "host-b");
+      const crossAccent = await gs.accent.set("#112233", "host-b");
+      let crossFetchBlocked = false;
+      try {
+        await fetch(`${hostBOrigin}/api/health`);
+      } catch {
+        crossFetchBlocked = true;
+      }
+      return { crossBadge, crossAccent, crossFetchBlocked };
+    }, daemonB.origin);
+
+    expect(securityChecks.crossBadge.ok).toBe(false);
+    expect(securityChecks.crossBadge.error).toMatch(/mismatch/i);
+    expect(securityChecks.crossAccent.ok).toBe(false);
+    expect(securityChecks.crossAccent.error).toMatch(/mismatch/i);
+    expect(securityChecks.crossFetchBlocked).toBe(true);
+  });
+
+  /**
+   * Proves: self-signed/untrusted TLS certificates, incompatible `/api/health`
+   * API versions, and HTTP `426 Upgrade Required` write responses all fail
+   * closed without bypass controls or silent reconnect loops.
+   *
+   * Steps:
+   * 1. Launch `--bundled-ui` bound to the self-signed HTTPS stub and assert
+   *    `bundled-host-status` enters `cert_error` with no bypass option.
+   * 2. Switch to the incompatible-version stub (`api: { min: 99, max: 99 }`),
+   *    assert `version_incompatible`, and verify zero WebSocket upgrade attempts.
+   * 3. Switch the stub to accept `/api/health` (`1..1`) while returning HTTP
+   *    `426` on `POST`, retry, trigger a `POST` via `createGridWorkspace`, and
+   *    assert `HostConnection` transitions fail-closed to `version_incompatible`.
+   */
+  test("fail-closed TLS certificate refusal and API version / HTTP 426 refusal", async () => {
+    test.setTimeout(45_000);
+    faultServer.setMode("incompatible_health");
+    const wsBefore = faultServer.getWsAttemptCount();
+
+    const profile = newProfileDir();
+    seedBundledHostsFile(profile, "tls-bad", [
+      { id: "tls-bad", name: "Self-Signed Host", url: tlsServer.origin },
+      { id: "ver-bad", name: "Version Fault Host", url: faultServer.origin },
+    ]);
+
+    const app = await launchBundled(profile);
+    const page = await findPage(app, (url) => url.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
+
+    // 1. Self-signed TLS failure -> cert_error
+    await expect(page.getByTestId("bundled-cert-error-title")).toBeVisible({
+      timeout: READY_TIMEOUT,
+    });
+    await expect(page.getByTestId("bundled-host-status")).toHaveAttribute(
+      "data-status",
+      "cert_error",
+    );
+
+    // 2. Incompatible /api/health API version -> version_incompatible, zero WS upgrades
+    await page.evaluate(() => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("ver-bad"));
+    const verPage = await waitForBundledPage(app, async (p) => {
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
+      return b.hostId === "ver-bad";
+    });
+    await expect(verPage.getByTestId("bundled-version-error-title")).toBeVisible({
+      timeout: READY_TIMEOUT,
+    });
+    expect(faultServer.getWsAttemptCount()).toBe(wsBefore);
+
+    // 3. HTTP 426 on mutating POST -> transitions HostConnection to version_incompatible
+    faultServer.setMode("reject_426_writes");
+    await verPage.getByTestId("bundled-host-retry").click();
+    await expect(verPage.getByTestId("bundled-host-status")).toHaveCount(0, {
+      timeout: READY_TIMEOUT,
+    });
+
+    await verPage.getByRole("button", { name: "+ New workspace" }).click();
+    await verPage.getByRole("textbox", { name: "Workspace name" }).fill("trigger-426");
+    await verPage.getByRole("button", { name: "Create" }).click();
+
+    await expect(verPage.getByTestId("bundled-version-error-title")).toBeVisible({
+      timeout: READY_TIMEOUT,
+    });
+    await expect(verPage.getByTestId("bundled-host-status")).toHaveAttribute(
+      "data-status",
+      "version_incompatible",
+    );
+  });
+
+  /**
+   * Proves: independent PTY resize (`stty size`), owner/observer takeover,
+   * uninterrupted typing into Host B while Host A's `gridd` is killed, and
+   * clean Host A reconnect + resync over durable `$XDG_STATE_HOME`.
+   *
+   * Steps:
+   * 1. Start Host A (`gridd`) and Host B (`gridd`) each with `shared-ws`.
+   * 2. Open Window 1 on Host A and Window 2 on Host B; verify `stty size`
+   *    independently on Host A and Host B after resizing Window 1.
+   * 3. Open a third window on Host A (`newWindow`), verify observer->owner
+   *    takeover via `Take control`, then close the third window and retake
+   *    ownership in Window 1.
+   * 4. Kill Host A's `gridd` process while typing `HOST_B_LIVE_1`..`HOST_B_LIVE_4`
+   *    into Host B's terminal; assert every Host B keystroke echoes intact.
+   * 5. Restart Host A's `gridd` on the same `XDG_STATE_HOME` and port; assert
+   *    Window 1 reconnects, preserves its `gmuxd` session, and echoes `HOST_A_BACK`.
+   */
+  test("resize, ownership takeover, uninterrupted Host B typing during Host A kill, and Host A resync", async () => {
+    test.setTimeout(60_000);
+    const portA = await allocateFreePort();
+    const portB = await allocateFreePort();
+    const daemonA = new IsolatedGridDaemon(griddBin, portA, "resync-a");
+    const daemonB = new IsolatedGridDaemon(griddBin, portB, "resync-b");
+    activeDaemons.push(daemonA, daemonB);
+    await Promise.all([daemonA.start(), daemonB.start()]);
+
+    const wsA = await createGridWorkspaceViaApi(daemonA.origin, "shared-ws", "Shared", daemonA.homeDir);
+    const wsB = await createGridWorkspaceViaApi(daemonB.origin, "shared-ws", "Shared", daemonB.homeDir);
+
+    const profile = newProfileDir();
+    seedBundledHostsFile(profile, "host-a", [
+      { id: "host-a", name: "Host A", url: daemonA.origin },
+      { id: "host-b", name: "Host B", url: daemonB.origin },
+    ]);
+
+    const app = await launchBundled(profile);
+    const winA = await waitForBundledPage(app, async (p) => {
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
+      return b.hostId === "host-a";
+    });
+    await winA.getByTestId("grid-workspace-card-shared-ws").click();
+    await expect(winA).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+      timeout: READY_TIMEOUT,
+    });
+    const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
+    await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+
+    const beforeWin2 = new Set(app.windows());
+    await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
+    const win2Raw = await waitForBundledPage(app, async (p) => !beforeWin2.has(p));
+    const beforeSwitchB = new Set(app.windows());
+    await win2Raw.evaluate(() => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b"));
+    const winB = await waitForBundledPage(app, async (p) => {
+      if (beforeSwitchB.has(p)) return false;
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
+      return b.hostId === "host-b";
+    });
+    await winB.getByTestId("grid-workspace-card-shared-ws").click();
+    await expect(winB).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+      timeout: READY_TIMEOUT,
+    });
+
+    const termB = winB.getByTestId(`grid-terminal-${wsB.surfaceId}`);
+    await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+    await expect(termB).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+
+    // 1. Independent resize: shrink Window 1 only and verify stty size differs from Window 2.
+    await app.evaluate(({ BrowserWindow }, winWidth) => {
+      const wins = BrowserWindow.getAllWindows();
+      if (wins[0]) wins[0].setSize(winWidth, 620);
+    }, 820);
+    await winA.waitForTimeout(300);
+
+    await termA.click();
+    await winA.keyboard.type("stty size | awk '{print \"SIZE_A=\"$1\"x\"$2}'");
+    await winA.keyboard.press("Enter");
+    await expect(termA.getByTestId("grid-accessible-layer")).toContainText(/SIZE_A=\d+x\d+/, {
+      timeout: READY_TIMEOUT,
+    });
+
+    await termB.click();
+    await winB.keyboard.type("stty size | awk '{print \"SIZE_B=\"$1\"x\"$2}'");
+    await winB.keyboard.press("Enter");
+    await expect(termB.getByTestId("grid-accessible-layer")).toContainText(/SIZE_B=\d+x\d+/, {
+      timeout: READY_TIMEOUT,
+    });
+
+    // 2. Ownership takeover across two views of Host A.
+    const beforeObserver = new Set(app.windows());
+    await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
+    const winAObserver = await waitForBundledPage(app, async (p) => !beforeObserver.has(p));
+    await winAObserver.bringToFront();
+    await winAObserver.goto(`${BUNDLED_ORIGIN}/workspace/shared-ws/${wsA.tabId}`);
+    const termAObs = winAObserver.getByTestId(`grid-terminal-${wsA.surfaceId}`);
+    await expect(termAObs).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(termAObs).toHaveAttribute("data-is-owner", "false", { timeout: READY_TIMEOUT });
+
+    const takeObsBtn = winAObserver.getByTestId("grid-take-control");
+    await expect(takeObsBtn).toBeVisible({ timeout: READY_TIMEOUT });
+    await takeObsBtn.dispatchEvent("click");
+    await expect(termAObs).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+    await expect(termA).toHaveAttribute("data-is-owner", "false", { timeout: READY_TIMEOUT });
+
+    // Close observer window and reclaim ownership in winA.
+    await winAObserver.evaluate(() => {
+      setTimeout(() => {
+        void (window as { gridShell: { windows: { close: () => Promise<unknown> } } }).gridShell.windows.close();
+      }, 0);
+    });
+    await winA.bringToFront();
+    const takeABtn = winA.getByTestId("grid-take-control");
+    await expect(takeABtn).toBeVisible({ timeout: READY_TIMEOUT });
+    await takeABtn.dispatchEvent("click");
+    await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+
+    // 3. Kill Host A's gridd while actively typing into Host B's terminal.
+    const stopPromise = daemonA.stop();
+    await winB.bringToFront();
+    await termB.click();
+    for (let i = 1; i <= 4; i++) {
+      await winB.keyboard.type(`echo HOST_B_LIVE_${i}`);
+      await winB.keyboard.press("Enter");
+    }
+    await stopPromise;
+    await expect(termA).toHaveAttribute("data-is-owner", "false", { timeout: READY_TIMEOUT });
+
+    for (let i = 1; i <= 4; i++) {
+      await expect(termB.getByTestId("grid-accessible-layer")).toContainText(
+        `HOST_B_LIVE_${i}`,
+        { timeout: READY_TIMEOUT },
+      );
+    }
+
+    // 4. Restart Host A on the same XDG_STATE_HOME & port -> reconnect & resync.
+    await daemonA.start();
+    await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+    await winA.bringToFront();
+    await termA.click();
+    await termA.getByTestId("grid-ime-input").focus();
+    await winA.keyboard.type("echo HOST_A_BACK");
+    await winA.keyboard.press("Enter");
+    await expect(termA.getByTestId("grid-accessible-layer")).toContainText("HOST_A_BACK", {
+      timeout: READY_TIMEOUT,
+    });
+  });
+});

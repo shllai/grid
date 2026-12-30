@@ -28,6 +28,7 @@ import { useOccludes } from "@/hooks/use-occludes";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { matchGridChord, parseGridSurfaceKindFragment } from "@/lib/grid-chords";
 import { buildCanonicalGridUrl } from "@/lib/tab-ref";
 import {
@@ -594,10 +595,15 @@ function GridWorkspacePageInner({
   const handleCopySurfaceLink = useCallback(
     (surfaceId: string) => {
       if (!workspace || !activeTab) return;
+      const conn = getActiveHostConnection();
       const origin =
         tabLinkCtx.canonicalUrl ||
         tabLinkCtx.windowOrigin ||
-        (typeof window !== "undefined" ? window.location.origin : "");
+        (conn.mode === "bundled" && conn.origin
+          ? conn.origin
+          : typeof window !== "undefined"
+            ? window.location.origin
+            : "");
       const url =
         buildCanonicalGridUrl({
           canonicalUrl: tabLinkCtx.canonicalUrl,
