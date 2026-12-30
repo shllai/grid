@@ -1,5 +1,5 @@
 ---
-description: "Go tests and testutil, pinned shllai/tmux test harness and stock-tmux CI lane, backend lint and race gates, exhaustive-switch and agent-CLI-name guards, Vitest/MSW fixtures, Playwright e2e multi-rig setup, Electron e2e, just demo CLI transcripts and recordings, Proves/Steps comments, @perf, perf-idle-cpu, and just bench-terminal."
+description: "Go tests and testutil, pinned shllai/gmux and shllai/tmux test harnesses and stock-tmux CI lane, backend lint and race gates, exhaustive-switch and agent-CLI-name guards, Vitest/MSW fixtures, Playwright e2e multi-rig setup, Electron e2e, just demo CLI transcripts and recordings, Proves/Steps comments, @perf, perf-idle-cpu, and just bench-terminal."
 type: memory
 ---
 # run-kit Architecture — Testing

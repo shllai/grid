@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>What's new in HexoKit</title>
-  <meta name="description" content="Release highlights for HexoKit and the shll toolkit.">
+  <title>What's new in Grid</title>
+  <meta name="description" content="Release highlights for Grid and the shll toolkit.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='7 10 50 44'%3E%3Cpolygon points='44,11.2 56,32 47.5,32 39.5,17.2' fill='%23b4b4b4'/%3E%3Cpolygon points='56,32 44,52.8 39.5,46.8 47.5,32' fill='%23b4b4b4'/%3E%3Cpolygon points='44,52.8 20,52.8 24.5,46.8 39.5,46.8' fill='%232a2a2a'/%3E%3Cpolygon points='20,52.8 8,32 16.5,32 24.5,46.8' fill='%232a2a2a'/%3E%3Cpolygon points='8,32 20,11.2 24.5,17.2 16.5,32' fill='%232a2a2a'/%3E%3Cpolygon points='20,11.2 44,11.2 39.5,17.2 24.5,17.2' fill='%23b4b4b4'/%3E%3Cpolygon points='24.5,17.2 39.5,17.2 47.5,32 32,32' fill='%23888888'/%3E%3Cpolygon points='47.5,32 39.5,46.8 24.5,46.8 32,32' fill='%23737373'/%3E%3Cpolygon points='24.5,46.8 16.5,32 24.5,17.2 32,32' fill='%23545454'/%3E%3C/svg%3E">
   <script>
     (function () {
       var saved = null;
-      try { saved = localStorage.getItem("hexokit-releases-theme"); } catch (e) {}
+      try { saved = localStorage.getItem("grid-releases-theme"); } catch (e) {}
       if (saved === "dark" || saved === "light") {
         document.documentElement.dataset.theme = saved;
       }
@@ -660,7 +660,7 @@
 <body data-upcoming="{{if .Upcoming}}true{{else}}false{{end}}">
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="https://hexokit.com" target="_blank" rel="noopener">
+      <a class="brand" href="https://github.com/shllai/grid" target="_blank" rel="noopener">
         <svg viewBox="7 10 50 44" aria-hidden="true">
           <polygon points="44,11.2 56,32 47.5,32 39.5,17.2" fill="#b4b4b4"/>
           <polygon points="56,32 44,52.8 39.5,46.8 47.5,32" fill="#b4b4b4"/>
@@ -672,7 +672,7 @@
           <polygon points="47.5,32 39.5,46.8 24.5,46.8 32,32" fill="#737373"/>
           <polygon points="24.5,46.8 16.5,32 24.5,17.2 32,32" fill="#545454"/>
         </svg>
-        <span class="brand-name">HexoKit</span>
+        <span class="brand-name">Grid</span>
       </a>
       <span class="crumb-sep" aria-hidden="true">/</span>
       <span class="crumb-leaf">What's new</span>
@@ -715,10 +715,10 @@
   <main id="page-main">
     <section class="hero">
       <div class="hero-top">
-        <h1>What's new in HexoKit</h1>
+        <h1>What's new in Grid</h1>
         {{if .Posts}}<span class="chip">{{.ReleaseCount}} {{if eq .ReleaseCount 1}}post{{else}}posts{{end}}</span>{{end}}
       </div>
-      <p class="hero-sub">Short, visual highlights for each minor release — also inside HexoKit under Help → What's new.</p>
+      <p class="hero-sub">Short, visual highlights for each minor release — also inside Grid under Help → What's new.</p>
       {{if .Posts}}
       <nav class="jump-rail js-only" aria-label="Jump to release" id="jump-rail">
         <span class="jump-label">Jump:</span>
@@ -769,10 +769,10 @@
 
   <footer>
     <div class="footer-inner">
-      <span>HexoKit release archive · <a href="index.json" style="color:var(--accent);text-decoration:none;">index.json</a></span>
+      <span>Grid release archive · <a href="index.json" style="color:var(--accent);text-decoration:none;">index.json</a></span>
       <span class="footer-links">
         <a href="https://hexokit.com" target="_blank" rel="noopener">hexokit.com</a>
-        <a href="https://github.com/shllai/hexokit" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/shllai/grid" target="_blank" rel="noopener">GitHub</a>
         <a href="https://shll.ai" target="_blank" rel="noopener">shll toolkit</a>
       </span>
     </div>
@@ -1065,12 +1065,12 @@
       bind("view-reader", function () { state.view = "reader"; render(false); });
       bind("theme-dark", function () {
         state.theme = "dark";
-        try { localStorage.setItem("hexokit-releases-theme", "dark"); } catch (e) {}
+        try { localStorage.setItem("grid-releases-theme", "dark"); } catch (e) {}
         render(true);
       });
       bind("theme-light", function () {
         state.theme = "light";
-        try { localStorage.setItem("hexokit-releases-theme", "light"); } catch (e) {}
+        try { localStorage.setItem("grid-releases-theme", "light"); } catch (e) {}
         render(true);
       });
       bind("sec-posts", function () { state.section = "posts"; state.readerId = null; render(false); });
@@ -1105,7 +1105,7 @@
       });
 
       window.addEventListener("message", function (e) {
-        if (!e.data || e.data.source !== "hexokit-whats-new" || e.data.type !== "key") return;
+        if (!e.data || e.data.source !== "grid-whats-new" || e.data.type !== "key") return;
         if (e.data.key === "ArrowLeft") stepReader(-1);
         else if (e.data.key === "ArrowRight") stepReader(1);
         else if (e.data.key === "Escape" && state.view === "reader") { state.view = "feed"; render(false); }

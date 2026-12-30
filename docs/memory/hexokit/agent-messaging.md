@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The xk mux substrate commands for messaging, pane inspection, and server operations across tmux and Grid hexomuxd terminals, plus xk grid import-tmux. Covers target resolution, state gates, confirmed sends and raw paste, await readiness and fleet wake, cursor-aware capture classification, and text and JSON receipts."
+description: "The grid mux substrate commands for messaging, pane inspection, and server operations across Grid gmuxd terminals and tmux, plus grid import-tmux. Covers target resolution, state gates, confirmed sends and raw paste, await readiness and fleet wake, cursor-aware capture classification, and text and JSON receipts."
 ---
 # Agent-to-Agent Messaging (`xk mux`)
 

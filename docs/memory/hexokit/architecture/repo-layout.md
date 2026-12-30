@@ -1,5 +1,5 @@
 ---
-description: "Repository layout at directory granularity — app/backend (cmd/xk, internal, api, frontend, build), app/frontend, app/code-bridge, app/desktop, config, scripts, .github, fab, docs — with pointers to the files that own the per-file detail."
+description: "Repository layout at directory granularity — app/backend (cmd/grid, internal, api, build), app/frontend, app/code-bridge, app/desktop, configs (gmux, tmux), scripts, .github, fab, docs — with pointers to the files that own the per-file detail."
 type: memory
 ---
 # run-kit Architecture — Repository Layout

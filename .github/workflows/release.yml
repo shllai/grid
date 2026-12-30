@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v*"
-      - "!v*-grid.*"
   workflow_dispatch:
     inputs:
       bump:
@@ -70,15 +69,17 @@ jobs:
             # Minor version bump — find the first tag of the previous minor version
             major=$(echo "$current_minor" | cut -d. -f1)
             minor=$(echo "$current_minor" | cut -d. -f2)
-            prev_minor=$((minor - 1))
-            prev_prefix="v${major}.${prev_minor}."
-            # Get the earliest tag matching the previous minor version
-            base_tag=$(git tag -l "${prev_prefix}*" --sort=version:refname | head -1)
-            if [ -n "$base_tag" ]; then
-              echo "base_tag=$base_tag" >> "$GITHUB_OUTPUT"
-              echo "Using base tag: $base_tag (minor version release)"
-            else
-              echo "No previous minor version tags found, using default"
+            if [ "$minor" -gt 0 ]; then
+              prev_minor=$((minor - 1))
+              prev_prefix="v${major}.${prev_minor}."
+              # Get the earliest tag matching the previous minor version
+              base_tag=$(git tag -l "${prev_prefix}*" --sort=version:refname | head -1)
+              if [ -n "$base_tag" ]; then
+                echo "base_tag=$base_tag" >> "$GITHUB_OUTPUT"
+                echo "Using base tag: $base_tag (minor version release)"
+              else
+                echo "No previous minor version tags found, using default"
+              fi
             fi
           fi
 
@@ -107,8 +108,8 @@ jobs:
         run: |
           mkdir -p embed-assets/codebridge
           cp -r app/frontend/dist embed-assets/frontend
-          cp "app/code-bridge/rk-code-bridge-${{ steps.version.outputs.version }}.vsix" \
-            embed-assets/codebridge/rk-code-bridge.vsix
+          cp "app/code-bridge/grid-code-bridge-${{ steps.version.outputs.version }}.vsix" \
+            embed-assets/codebridge/grid-code-bridge.vsix
           echo "${{ steps.version.outputs.version }}" > embed-assets/codebridge/VERSION
           cp configs/tmux/default.conf embed-assets/tmux.conf
 
@@ -183,22 +184,23 @@ jobs:
       - name: Compile and archive
         run: |
           cd app/backend
-          output="hexokit-${{ matrix.os }}-${{ matrix.arch }}"
+          version="${{ needs.prepare.outputs.version }}"
+          output="grid-${version}-${{ matrix.os }}-${{ matrix.arch }}"
           mkdir -p "../../dist/${output}"
           CGO_ENABLED=0 GOOS="${{ matrix.os }}" GOARCH="${{ matrix.arch }}" \
-            go build -ldflags "-s -w -X main.version=${{ needs.prepare.outputs.version }} -X main.telemetryRelease=true" \
-            -o "../../dist/${output}/hexokit" ./cmd/xk
+            go build -ldflags "-s -w -X main.version=${version} -X main.telemetryRelease=true" \
+            -o "../../dist/${output}/grid" ./cmd/grid
           if command -v pigz >/dev/null 2>&1; then
-            tar -I pigz -cf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit
+            tar -I pigz -cf "../../dist/${output}.tar.gz" -C "../../dist/${output}" grid
           else
-            tar -czf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit
+            tar -czf "../../dist/${output}.tar.gz" -C "../../dist/${output}" grid
           fi
 
       - name: Upload binary tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/hexokit-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+          path: dist/grid-${{ needs.prepare.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
           compression-level: 0
           retention-days: 1
 
@@ -217,14 +219,14 @@ jobs:
           merge-multiple: true
 
       - name: Generate checksums
-        run: (cd dist && sha256sum hexokit-*.tar.gz > checksums.txt)
+        run: (cd dist && sha256sum grid-*.tar.gz > checksums.txt)
 
       - name: Upload binaries and publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "${{ needs.prepare.outputs.tag }}" \
-            dist/hexokit-*.tar.gz dist/checksums.txt \
+            dist/grid-*.tar.gz dist/checksums.txt \
             --repo "${{ github.repository }}" --clobber
           gh release edit "${{ needs.prepare.outputs.tag }}" \
             --repo "${{ github.repository }}" --draft=false
@@ -262,7 +264,13 @@ jobs:
 
       - name: Verify ad-hoc signature
         run: |
-          for app in app/desktop/release/mac*/*.app; do
+          shopt -s nullglob
+          apps=(app/desktop/release/mac*/*.app)
+          if [ "${#apps[@]}" -eq 0 ]; then
+            echo "ERROR: No .app bundles found under app/desktop/release/mac*/" >&2
+            exit 1
+          fi
+          for app in "${apps[@]}"; do
             codesign --verify --deep --strict "$app"
             codesign -dv "$app"
           done
@@ -270,7 +278,7 @@ jobs:
       - name: Attach DMGs to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.dmg --clobber
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.dmg --repo "${{ github.repository }}" --clobber
 
   desktop-linux:
     needs: prepare
@@ -306,7 +314,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "${{ needs.prepare.outputs.tag }}" \
-            app/desktop/release/*.AppImage --clobber
+            app/desktop/release/*.AppImage --repo "${{ github.repository }}" --clobber
 
   desktop-windows:
     needs: prepare
@@ -346,4 +354,4 @@ jobs:
       - name: Attach Windows installer to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.exe --clobber
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.exe --repo "${{ github.repository }}" --clobber

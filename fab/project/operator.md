@@ -1,4 +1,4 @@
-# HexoKit — Operator Addendum
+# Grid — Operator Addendum
 
 For operators coordinating lane agents in this repo; `/fab-operator` loads it at startup when present. **Lane brief** is forwarded word for word to each lane's agent; **Operator duties** stay with the operator. The rules themselves live in the constitution and `context.md` — this file is the procedure, and each section names its source so it can be pruned when the source changes.
 
@@ -6,11 +6,11 @@ For operators coordinating lane agents in this repo; `/fab-operator` loads it at
 
 ### L1. Rig safety
 
-*Source: Constitution § PR Evidence (throwaway rig), `context.md` § Testing. The operator runs on the live HexoKit — breaking it breaks the operator.*
+*Source: Constitution § PR Evidence (throwaway rig), `context.md` § Testing. The operator runs on the live host — breaking it breaks the operator.*
 
 - In a fresh worktree, run `just setup` before any test or demo. Never borrow `node_modules` or browsers from a sibling worktree.
 - Run tests and recordings only through `just` (`test-backend`, `test-frontend`, `test-e2e`, `pw`, `demo`). Never `npx playwright`, `go test` or `pnpm test` directly.
-- Never touch the live daemon or the user's tmux server: no `xk serve`, no `xk serve --restart`, no `RK_PORT`.
+- Never touch the live daemon or the user's `gmuxd`/tmux servers: no `grid serve`, no `grid serve --restart`, no `GRID_PORT`.
 - Include rig waits in the deadline. On contention, release your own attempt and reschedule. Never stop another lane's rig.
 
 ### L1a. Fast feedback
@@ -29,10 +29,10 @@ For operators coordinating lane agents in this repo; `/fab-operator` loads it at
 | The diff…                                                                 | Evidence                                                                                   |
 |---------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
 | changes anything visible in the web UI                                    | `just demo <name> --before` (desktop + mobile), spec in `app/frontend/tests/demo/`       |
-| touches `app/desktop/src/` or a shell-only SPA path (`runkitShell`, native web tile, popout) | the same command with a spec in `app/desktop/tests/demo/` (shell lane)  |
+| touches `app/desktop/src/` or a shell-only SPA path (`gridShell`, native web tile, popout) | the same command with a spec in `app/desktop/tests/demo/` (shell lane)  |
 | behaves differently in the browser and the shell                          | both specs under one `<name>` — one command records both lanes                           |
 | changes shared agent delivery                                             | every supported agent (see `agent-injection-matrix.demo.ts`)                             |
-| changes what an `xk`, `rk`, or `hexokit` command prints or how it exits      | `just demo <name> --before` with a command list in `app/backend/tests/demo/` (text transcript) |
+| changes what a `grid` command prints or how it exits                      | `just demo <name> --before` with a command list in `app/backend/tests/demo/` (text transcript) |
 | has no observable effect                                                   | Write `No evidence: <reason>` and describe how you validated the change.                 |
 
 - Reuse a demo that covers the workflow or add a command list or spec.

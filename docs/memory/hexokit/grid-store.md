@@ -1,25 +1,25 @@
 ---
 type: memory
-description: "HexoKit embedded SQLite Grid workspace/tab/layout store (`internal/gridstore`) using pure-Go `modernc.org/sqlite` (WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/hexokit/grid/state.db`, Schema v1 with prefixed ULIDs, single-transaction ACID mutations across `host`/`workspaces`/`idempotency`/`closed`, atomic cross-workspace moves, legacy JSON auto-import, lazy per-workspace hexomuxd supervision, live reconciliation, sharded agent-state sidecars, and compatibility bridges."
+description: "Grid embedded SQLite workspace/tab/layout store (`internal/gridstore`) using pure-Go `modernc.org/sqlite` (WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db`, Schema v1 with prefixed ULIDs, single-transaction ACID mutations across `host`/`workspaces`/`idempotency`/`closed`, atomic cross-workspace moves, legacy JSON auto-import, lazy per-workspace gmuxd supervision, live reconciliation, sharded agent-state sidecars, and compatibility bridges."
 ---
 # Grid Store (`internal/gridstore`)
 
-**Domain**: hexokit
+**Domain**: hexokit (Grid)
 
 ## Overview
 
-`app/backend/internal/gridstore` implements HexoKit's durable embedded SQLite store (`state.db`, Constitution §II narrow carve-out) for Grid workspaces, ordered tabs, split/stack layout trees, typed surfaces, Plan Machine bindings/issue links, and backing resources under `$XDG_STATE_HOME/hexokit/grid/`, joined at read time with live `shllai/hexomux` (`hexomuxd`) instances, read-only `manifest.json` fallback, ephemeral `/ws/grid/terminals` viewer registrations, and sharded Constitution §X agent-state sidecars. Legacy tmux stores, routes, and `/ws/terminals` remain untouched alongside it (`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`).
+`app/backend/internal/gridstore` implements Grid's durable embedded SQLite store (`state.db`, Constitution §II narrow carve-out) — the workspace authority for Grid workspaces, ordered tabs, split/stack layout trees, typed surfaces, Plan Machine bindings/issue links, and backing resources under `$XDG_STATE_HOME/grid/grid/`, joined at read time with live `shllai/gmux` (`gmuxd`) instances, read-only `manifest.json` fallback, ephemeral `/ws/grid/terminals` viewer registrations, and sharded Constitution §X agent-state sidecars (`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`, SHL-139).
 
 ## On-Disk Layout
 
 ```text
-$XDG_STATE_HOME/hexokit/
+$XDG_STATE_HOME/grid/
 ├── grid/
 │   ├── state.db                       # single embedded SQLite DB (0600 inside 0700 dir; WAL + FULL)
 │   ├── state.db-wal                   # bounded SQLite write-ahead log
 │   └── state.db-shm                   # SQLite WAL shared-memory index
 ├── mux/
-│   └── <mux_id>/                      # per-workspace hexomuxd state dir (hexomux.sock, manifest.json, hexomuxd.pid)
+│   └── <mux_id>/                      # per-workspace gmuxd state dir (gmux.sock, manifest.json, gmuxd.pid)
 └── agent-state/
     └── <mux_id>/<terminal_id>.json    # Constitution X ephemeral agent-hook telemetry sidecars (plain JSON)
 ```
@@ -36,7 +36,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
   - `_foreign_keys=ON` (`PRAGMA foreign_keys=ON`)
   - `_pragma=wal_autocheckpoint(1000)` (`PRAGMA wal_autocheckpoint=1000`)
   - `_txlock=immediate` (`BEGIN IMMEDIATE` for write transactions; `ReadOnly` transactions use deferred WAL read snapshots)
-- **Bounded WAL checkpointing & hot-path isolation**: In addition to `wal_autocheckpoint=1000`, `Store` runs `PRAGMA wal_checkpoint(PASSIVE)` every `64` committed writes and `PRAGMA wal_checkpoint(TRUNCATE)` on `Close()`. Both `internal/hexomux` and the `/ws/grid/terminals` relay path (`api/hexomux_*`) are 100% free of `gridstore`, `database/sql`, and `sqlite` imports or calls.
+- **Bounded WAL checkpointing & hot-path isolation**: In addition to `wal_autocheckpoint=1000`, `Store` runs `PRAGMA wal_checkpoint(PASSIVE)` every `64` committed writes and `PRAGMA wal_checkpoint(TRUNCATE)` on `Close()`. Both `internal/gmux` and the `/ws/grid/terminals` relay path (`api/gmux_*`) are 100% free of `gridstore`, `database/sql`, and `sqlite` imports or calls.
 - **Relational schema (`state.db`)**:
   - `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — stores `schema_version` (`1`) and `legacy_imported` marker.
   - `host (id INTEGER PRIMARY KEY CHECK (id = 1), schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL DEFAULT 0 CHECK (rev >= 0), updated_at TEXT NOT NULL, workspace_order_json TEXT NOT NULL)` — singleton host ordering and revision.
@@ -83,15 +83,15 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
 - **Corrupt DB protection & WAL recovery**: Corrupt `state.db` files (`SQLITE_NOTADB`, `SQLITE_CORRUPT`, `SQLITE_FORMAT`) or malformed `doc_json`/`workspace_order_json`/invariants return `*CorruptError{Path: s.DBPath(), Err: err}` and never unlink, truncate, or overwrite `state.db`. Partial/truncated trailing uncommitted frames in `state.db-wal` recover cleanly to the last committed transaction on open.
 - **First-open legacy JSON auto-import (`import_legacy.go`)**: When `<dir>/state.db` is absent, `ensureOpen()` checks `<dir>` for legacy `host.json`, `workspaces/*.json`, `idempotency/*.json`, and `closed/<ws_id>/*.json`. Authoritative legacy files (`host.json` and `workspaces/*.json`) are parsed and validated in memory first; corrupt authoritative JSON aborts with `*CorruptError` before creating `state.db`. When `workspaces/*.json` exist without `host.json`, `HostDoc` is synthesized from the sorted workspaces. Valid records are inserted into `state.db` in one transaction while leaving legacy files, `snapshots/`, and live `tmux` untouched; once `state.db` exists, subsequent opens read `state.db` exclusively.
 
-## Lazy `hexomuxd` Supervision, Live Reconciliation & Two-Phase Lifecycle
+## Lazy `gmuxd` Supervision, Live Reconciliation & Two-Phase Lifecycle
 
-- **Lazy `MuxManager` (`daemon.go`)**: Resolves `<state>/mux/<mux_id>/hexomux.sock` via `internal/hexomux`. Empty workspaces and non-terminal-only tabs never start `hexomuxd`. `EnsureRunning` checks socket health and otherwise spawns `hexomuxd --state-dir <dir> --shards 2` (plus `--no-manifest` when `workspace.ephemeral == true`) under `<mux_id>.start.lock` using `exec.CommandContext` with explicit argv and `SysProcAttr{Setsid: true}`, recording `hexomuxd.pid` so `hexomuxd` survives Go daemon restarts and shutdowns (Constitution §II & §VI). `DialExisting` dials without spawning. `Stop(muxID string) error` validates `muxID` (`hexomux.ValidateMuxID`), sends `SIGTERM` to `-pid` and `pid` from `hexomuxd.pid`, polls up to `2s` (`20ms` interval) escalating to `SIGKILL` if still alive, and removes `hexomuxd.pid` and `hexomux.sock` best-effort (`StopForTest` delegates to `Stop`; missing `hexomuxd.pid` cleans stale `hexomux.sock` and returns `nil`) (`261228-vuei-grid-terminal-perf-webview-teardown`).
-- **Workspace deletion & E2E teardown hygiene (`service.go`, `scripts/test-e2e.sh`)**: `Service.DeleteWorkspace` captures candidate `mux_id`s (`doc.MuxID` plus each `TerminalResource.MuxID`) prior to deletion; after a non-replay delete succeeds, it closes live PTYs best-effort and invokes `sv.mux.Stop(muxID)` for each candidate `muxID` no longer referenced by any remaining workspace in `state.db` (`ws.MuxID` or `TerminalResource.MuxID`, failing safe on read errors). `scripts/test-e2e.sh` `cleanup()` runs `reap_hexomuxd_under` across `$E2E_STATE_HOME` and all multi-rig `${RIG_STATE[*]}` directories before `rm -rf` so detached `hexomuxd.pid` daemons never linger (`261228-vuei-grid-terminal-perf-webview-teardown`).
-- **Agent-state sidecars (`agentstate.go`)**: `$XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json` carries ephemeral Constitution §X telemetry (`mux_id`, `terminal_id`, `incarnation`, `pid`, `state`, `state_at`, `agent_session`, `agent_result`, `agent_turn`, `context_usage`, `step_start`, `updated_at`) as sharded per-terminal plain JSON files so 256 concurrent agent hooks never contend on `state.db`. Missing or corrupt sidecars degrade silently.
-- **Live reconciliation (`reconcile.go`)**: `ReconcileHost` and `ReconcileWorkspace` read `state.db` fresh (surfacing `store_state: "corrupt"` without mutating corrupt state; `ReconciledHostWorkspace` also carries `Protected`), dial each referenced `mux_id` via `DialExisting` (`2s` dial / `3s` RPC timeouts), call `ListTerminals` and `DescribeTerminal` (`CapTerminalMetadata`), read agent sidecars and viewer summaries (`ViewerLookup` over `HexomuxViewerRegistry`), and read `<state>/mux/<mux_id>/manifest.json` read-only when offline. Terminals classify honestly into `live | exited | restorable | missing | daemon_unavailable`; unreferenced `hexomuxd` terminals appear in `unattached_terminals` (`unattached`); detached resources appear in `detached_resources`; non-terminal surfaces classify into `ready | blocked | unreachable | code_server_unavailable | gui_unavailable`. `Service.Mux()` exposes the underlying `*MuxManager` alongside `Service.Store()`.
+- **Lazy `MuxManager` (`daemon.go`)**: Resolves `<state>/mux/<mux_id>/gmux.sock` via `internal/gmux`. Empty workspaces and non-terminal-only tabs never start `gmuxd`. `EnsureRunning` checks socket health and otherwise spawns `gmuxd --state-dir <dir> --shards 2` (plus `--no-manifest` when `workspace.ephemeral == true`) under `<mux_id>.start.lock` using `exec.CommandContext` with explicit argv and `SysProcAttr{Setsid: true}`, recording `gmuxd.pid` so `gmuxd` survives Go daemon restarts and shutdowns (Constitution §II & §VI). `DialExisting` dials without spawning. `Stop(muxID string) error` validates `muxID` (`gmux.ValidateMuxID`), sends `SIGTERM` to `-pid` and `pid` from `gmuxd.pid`, polls up to `2s` (`20ms` interval) escalating to `SIGKILL` if still alive, and removes `gmuxd.pid` and `gmux.sock` best-effort (`StopForTest` delegates to `Stop`; missing `gmuxd.pid` cleans stale `gmux.sock` and returns `nil`) (`261228-vuei-grid-terminal-perf-webview-teardown`).
+- **Workspace deletion & E2E teardown hygiene (`service.go`, `scripts/test-e2e.sh`)**: `Service.DeleteWorkspace` captures candidate `mux_id`s (`doc.MuxID` plus each `TerminalResource.MuxID`) prior to deletion; after a non-replay delete succeeds, it closes live PTYs best-effort and invokes `sv.mux.Stop(muxID)` for each candidate `muxID` no longer referenced by any remaining workspace in `state.db` (`ws.MuxID` or `TerminalResource.MuxID`, failing safe on read errors). `scripts/test-e2e.sh` `cleanup()` runs `reap_gmuxd_under` across `$E2E_STATE_HOME` and all multi-rig `${RIG_STATE[*]}` directories before `rm -rf` so detached `gmuxd.pid` daemons never linger (`261228-vuei-grid-terminal-perf-webview-teardown`).
+- **Agent-state sidecars (`agentstate.go`)**: `$XDG_STATE_HOME/grid/agent-state/<mux_id>/<terminal_id>.json` carries ephemeral Constitution §X telemetry (`mux_id`, `terminal_id`, `incarnation`, `pid`, `state`, `state_at`, `agent_session`, `agent_result`, `agent_turn`, `context_usage`, `step_start`, `updated_at`) as sharded per-terminal plain JSON files so 256 concurrent agent hooks never contend on `state.db`. Missing or corrupt sidecars degrade silently.
+- **Live reconciliation (`reconcile.go`)**: `ReconcileHost` and `ReconcileWorkspace` read `state.db` fresh (surfacing `store_state: "corrupt"` without mutating corrupt state; `ReconciledHostWorkspace` also carries `Protected`), dial each referenced `mux_id` via `DialExisting` (`2s` dial / `3s` RPC timeouts), call `ListTerminals` and `DescribeTerminal` (`CapTerminalMetadata`), read agent sidecars and viewer summaries (`ViewerLookup` over `GmuxViewerRegistry`), and read `<state>/mux/<mux_id>/manifest.json` read-only when offline. Terminals classify honestly into `live | exited | restorable | missing | daemon_unavailable`; unreferenced `gmuxd` terminals appear in `unattached_terminals` (`unattached`); detached resources appear in `detached_resources`; non-terminal surfaces classify into `ready | blocked | unreachable | code_server_unavailable | gui_unavailable`. `Service.Mux()` exposes the underlying `*MuxManager` alongside `Service.Store()`.
 - **Two-phase lifecycle (`service.go`)**:
   - Terminal creation (`CreateTab`, `AddSurface`, `ReopenClosed`, missing `RespawnResource`) calls `Store.CheckOpReplay` before spawning, runs `EnsureRunning` + `CreateTerminal` + `SetLabels` (`workspace`, `resource`), then commits atomically; on CAS/commit failure or concurrent replay, newly created PTYs are closed best-effort.
-  - `CloseDetach` removes `Surface`(s) from layout and `doc.Surfaces` while retaining the `Resource` unattached and keeping the PTY running; `CloseTerminate` atomically commits the removal, `idempotency`, and `closed` entry via `Store.MutateWorkspaceWithClosed`, then closes terminal PTYs best-effort on `hexomuxd` (never stopping host `code-server` or `rk-gui`). `ReopenClosed` atomically restores the entry and deletes the `closed` row via `Store.MutateWorkspaceWithClosed`.
+  - `CloseDetach` removes `Surface`(s) from layout and `doc.Surfaces` while retaining the `Resource` unattached and keeping the PTY running; `CloseTerminate` atomically commits the removal, `idempotency`, and `closed` entry via `Store.MutateWorkspaceWithClosed`, then closes terminal PTYs best-effort on `gmuxd` (never stopping host `code-server` or `grid-gui`). `ReopenClosed` atomically restores the entry and deletes the `closed` row via `Store.MutateWorkspaceWithClosed`.
   - `RespawnResource` on `restorable`/`exited` calls `RespawnTerminal` preserving `terminal_id` and atomically committing `last_incarnation = incarnation+1`; `missing` recreates from `Spawn` and rebinds `terminal_id` + `last_incarnation`.
 
 ## Compatibility Bridges
@@ -105,7 +105,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
 ## Requirements
 
 ### Requirement: Transactional Embedded SQLite Grid Store with CAS and Idempotency
-`internal/gridstore` SHALL persist Grid state (`host`, `workspaces`, `idempotency`, `closed`) in `$XDG_STATE_HOME/hexokit/grid/state.db` (`modernc.org/sqlite`, WAL + `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`) using fresh direct reads so external writes win, `op_id` idempotency verification before `expected_rev` CAS, corrupt-DB non-overwrite protection, and single-transaction `BEGIN IMMEDIATE` ACID commits (including `MutateWorkspaceWithClosed` and `MutateTwoWorkspaces`).
+`internal/gridstore` SHALL persist Grid state (`host`, `workspaces`, `idempotency`, `closed`) in `$XDG_STATE_HOME/grid/grid/state.db` (`modernc.org/sqlite`, WAL + `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`) using fresh direct reads so external writes win, `op_id` idempotency verification before `expected_rev` CAS, corrupt-DB non-overwrite protection, and single-transaction `BEGIN IMMEDIATE` ACID commits (including `MutateWorkspaceWithClosed` and `MutateTwoWorkspaces`).
 
 #### Scenario: Atomic Cross-Tab Move, Single-Tx Close/Reopen, and Conflict Handling
 - **GIVEN** a workspace at `rev = 2` with a live terminal in Tab A and a webview in Tab B
@@ -124,20 +124,20 @@ On first open when `<dir>/state.db` does not exist, `Store` SHALL import valid l
 - **THEN** `state.db` is populated with identical revisions, workspace order, tabs, surfaces, resources, idempotency entries, and closed entries while legacy files remain unmodified on disk
 - **AND WHEN** `Store` is reopened after subsequent SQLite mutations, **THEN** it reads `state.db` exclusively without re-importing.
 
-### Requirement: Lazy `hexomuxd` Supervision and Honest Reconciliation
-`MuxManager` SHALL never start `hexomuxd` for empty workspaces or non-terminal tabs, SHALL spawn per-workspace `hexomuxd` detached (`Setsid: true`) on first terminal creation so terminals survive Go daemon restarts, and `ReconcileWorkspace` SHALL join live `hexomuxd`, `manifest.json`, and agent sidecars into honest live states.
+### Requirement: Lazy `gmuxd` Supervision and Honest Reconciliation
+`MuxManager` SHALL never start `gmuxd` for empty workspaces or non-terminal tabs, SHALL spawn per-workspace `gmuxd` detached (`Setsid: true`) on first terminal creation so terminals survive Go daemon restarts, and `ReconcileWorkspace` SHALL join live `gmuxd`, `manifest.json`, and agent sidecars into honest live states.
 
-#### Scenario: `hexomuxd` Restart Recovery (`manifest.json` → `restorable` → `respawn`)
+#### Scenario: `gmuxd` Restart Recovery (`manifest.json` → `restorable` → `respawn`)
 - **GIVEN** a non-ephemeral workspace with a running terminal persisted to `manifest.json`
-- **WHEN** `hexomuxd` is killed and restarted on the same state directory
+- **WHEN** `gmuxd` is killed and restarted on the same state directory
 - **THEN** `ReconcileWorkspace` reports the terminal as `restorable` (never auto-launched) with saved `cwd`/`argv`
 - **AND WHEN** `RespawnResource` runs, **THEN** `terminal_id` is preserved, `incarnation` increments by 1, `WorkspaceDoc.last_incarnation` updates atomically, and reconciliation reports `live`.
 
-#### Scenario: Workspace Delete Stops Unreferenced `hexomuxd` and Preserves Shared `mux_id`
-- **GIVEN** Workspace A with a running `hexomuxd` daemon (`hexomuxd.pid` alive)
+#### Scenario: Workspace Delete Stops Unreferenced `gmuxd` and Preserves Shared `mux_id`
+- **GIVEN** Workspace A with a running `gmuxd` daemon (`gmuxd.pid` alive)
 - **WHEN** `Service.DeleteWorkspace` deletes Workspace A (`force: true`) and no remaining workspace references that `mux_id`
-- **THEN** `MuxManager.Stop(muxID)` terminates the `hexomuxd` process and removes `hexomux.sock` and `hexomuxd.pid`
-- **AND GIVEN** Workspace B still references that `mux_id` on a moved `TerminalResource.MuxID`, **WHEN** Workspace A is deleted, **THEN** that `hexomuxd` daemon stays alive until Workspace B is also deleted.
+- **THEN** `MuxManager.Stop(muxID)` terminates the `gmuxd` process and removes `gmux.sock` and `gmuxd.pid`
+- **AND GIVEN** Workspace B still references that `mux_id` on a moved `TerminalResource.MuxID`, **WHEN** Workspace A is deleted, **THEN** that `gmuxd` daemon stays alive until Workspace B is also deleted.
 
 ## Design Decisions
 

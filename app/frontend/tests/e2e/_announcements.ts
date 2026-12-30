@@ -2,7 +2,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 import type { AnnouncementNotice, AnnouncementSlot } from "../../src/lib/announcements";
 import { emitAnnouncements, mockStateSocket } from "./_state-socket-mock";
 
-const BASE = "https://releases.hexokit.com/";
+const BASE = "https://shllai.github.io/grid/";
 // Mirrors WELCOME_POST_ID in src/lib/whats-new.ts, which reads import.meta.env
 // and so cannot load in Playwright's Node runtime.
 export const WELCOME_POST_ID = "welcome";
@@ -65,8 +65,8 @@ export async function mockAnnouncements(
 
   // Every request to the release origin is either served here or aborted.
   await page.route(`${BASE}**`, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/index.json") {
+    const relPath = route.request().url().slice(BASE.length).split(/[?#]/)[0];
+    if (relPath === "index.json") {
       listRequests++;
       if (options.feedGate) await options.feedGate;
       await route.fulfill({
@@ -76,7 +76,7 @@ export async function mockAnnouncements(
       });
       return;
     }
-    const post = feed.find(({ id }) => path === `/${id}/`);
+    const post = feed.find(({ id }) => relPath === `${id}/`);
     if (!post) {
       await route.abort();
       return;

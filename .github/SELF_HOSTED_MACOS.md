@@ -8,10 +8,11 @@ macOS jobs. One runner processes one job at a time.
 
 ## Before merging / first release
 
-- In organization Settings → Actions → Runner groups, allow `shllai/hexokit`
+- In organization Settings → Actions → Runner groups, allow `shllai/grid`
   access to the runner's group. This repository is public: allowing public
   repositories requires an explicit group setting. Prefer a dedicated group
-  restricted to this repository and trusted release workflows.
+  restricted to trusted release repositories (`shllai/grid`, `shllai/hexokit`)
+  and release workflows.
 - Verify the runner is **Idle** and has the `self-hosted` and `parallels-macos`
   labels. Do not route untrusted pull-request code to this persistent VM.
 - Inside the guest, use the `parallels` account, not root. The runner is in

@@ -21,7 +21,7 @@
 - Shell string construction for subprocess calls — always use `exec.CommandContext` with argument slices (Go)
 - Inline tmux command construction — all tmux interaction goes through `internal/tmux/` (Go)
 - Polling from the client — use the SSE stream, not `setInterval` + fetch
-- Database/ORM/migration imports — database servers, ORMs, and migration frameworks are banned by constitution; the sole narrow carve-out is pure-Go embedded SQLite (`modernc.org/sqlite`, WAL + `synchronous=FULL`) exclusively inside `internal/gridstore` for `$XDG_STATE_HOME/hexokit/grid/state.db`
+- Database/ORM/migration imports — database servers, ORMs, and migration frameworks are banned by constitution; the sole narrow carve-out is pure-Go embedded SQLite (`modernc.org/sqlite`, WAL + `synchronous=FULL`) exclusively inside `internal/gridstore` for `$XDG_STATE_HOME/grid/grid/state.db`
 - Adding routes without explicit spec justification
 - Comment narration — comments must state constraints the code can't show (invariants, cross-file contracts, non-obvious "why"); never narrate the next line, mirror sibling code, address the reviewer ("this preserves X"), or cite change IDs / PR numbers (git history owns provenance)
 
@@ -36,13 +36,13 @@ Follow Constitution § Fast Feedback. Run tests through the repository's `just` 
 | Suite shard or benchmark workload | 5 minutes | 6 minutes |
 
 - **Iteration** — Start with one failing case, package, spec or benchmark workload. Use file and line filters on `just test-e2e` or `--only` on `just bench-terminal`. Run a small fixture check before a matrix. A full E2E run is never a prerequisite for trying a hypothesis.
-- **Qualification** — Before merge, verify lint, backend including race checks, frontend types and tests, release checks, pinned tmux, CLI demos, E2E, production build and applicable desktop checks. Use the full CI results on the current head and bounded local checks for any gaps. `just test` is full local qualification. Keep measurement runs serial on an idle machine.
+- **Qualification** — Before merge, verify lint, backend including race checks, frontend types and tests, release checks, pinned gmux and tmux, CLI demos, E2E, production build and applicable desktop checks. Use the full CI results on the current head and bounded local checks for any gaps. `just test` is full local qualification. Keep measurement runs serial on an idle machine.
 - **Partitioning** — Split by historical runtime, with setup and cleanup headroom. Preserve assertions, sample counts, ordering constraints and representative inputs. Save results per unit with revision and configuration. Resume only unchanged, valid units within a run. A missing shard, timeout or incomplete measurement is never a pass.
 - **Diagnosis** — Record the failing stage, elapsed time, last progress and artifact path. Distinguish a busy rig from a slow test. Isolate the cause and change one variable before retrying. Keep full logs in artifacts and send concise results to the agent.
 
 **Control-gallery screenshot baselines**: the `/__controls` gallery drift guard is enforced by committed PNG baselines — `app/frontend/tests/e2e/control-gallery.spec.ts` compares fine- and coarse-pointer screenshots against `app/frontend/tests/e2e/control-gallery.spec.ts-snapshots/`. Any change to `control-gallery.tsx` or to classes the Control primitive emits is changed surface for that spec: run `just test-e2e "control-gallery"`, regenerate both baselines, and visually review the PNG diff (only the intended cells should change).
 
-**Terminal Benchmark PR Contract**: any change touching `shllai/tmux` integration, `app/backend/api/terminals_ws.go`, `app/backend/internal/tmux*`, `app/frontend/src/components/terminal-client.tsx`, or `app/frontend/src/lib/relay-mux.ts` SHOULD run `just bench-terminal --before main` (or `--relay legacy` vs `--relay mux` for same-build A/B) and paste the resulting `### Terminal Benchmark (\`just bench-terminal\`)` Markdown table into the PR body.
+**Terminal Benchmark PR Contract**: any change touching `shllai/gmux` or `shllai/tmux` integration, `app/backend/internal/gmux*`, `app/backend/api/gmux_*`, `app/backend/api/terminals_ws.go`, `app/backend/internal/tmux*`, `app/frontend/src/components/grid/terminal/`, `app/frontend/src/components/terminal-client.tsx`, or `app/frontend/src/lib/relay-mux.ts` SHOULD run `just bench-terminal --before main` (or `--relay legacy` vs `--relay mux` for same-build A/B) and paste the resulting `### Terminal Benchmark (\`just bench-terminal\`)` Markdown table into the PR body.
 
 ## Test Strategy
 

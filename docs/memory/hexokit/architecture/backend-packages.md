@@ -1,5 +1,5 @@
 ---
-description: "Go package responsibilities and exported APIs under app/backend/internal, including gridstore, hexomux HMXP v1 client, autopilot, riff, tabaddr, fsatomic, apphome, MCP server, argv inverse, SDK client, stdioexec pool, settings, hop wrapper, gigfacts, bounded file reads, the agent-CLI-name regrowth guard, telemetry, locking, migration, and pruning. Also covers external Go dependencies and the What's new generator."
+description: "Go package responsibilities and exported APIs under app/backend/internal (module grid), including gridstore, gmux HMXP v1 client, buildid, autopilot, riff, tabaddr, fsatomic, apphome, MCP server, argv inverse, SDK client, stdioexec pool, settings, hop wrapper, gigfacts, bounded file reads, the agent-CLI-name regrowth guard, telemetry, locking, and pruning. Also covers external Go dependencies and the What's new generator."
 type: memory
 ---
 # run-kit Architecture — Backend Packages

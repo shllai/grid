@@ -1,5 +1,12 @@
 # Specifications Index
 
+> **Grid Authority & Provenance**: This repository (`shllai/grid`) is the standalone **Grid**
+> workspace and agent orchestration app backed by **`shllai/gmux`** (`gmux`/`gmuxd`, frozen HMXP v1)
+> and the embedded SQLite workspace store (`$XDG_STATE_HOME/grid/grid/state.db`). Grid originated
+> from HexoKit (`shllai/hexokit`); historical specs and `docs/wiki/` design studies are preserved
+> verbatim for design provenance. For post-implementation current truth, see
+> [`docs/memory/index.md`](../memory/index.md).
+
 > **Specs are pre-implementation artifacts** — what you *planned*. They capture conceptual design
 > intent, high-level decisions, and the "why" behind features. Specs are human-curated,
 > flat in structure, and deliberately size-controlled for quick reading.
@@ -16,18 +23,18 @@
 | Spec | Location |
 |------|----------|
 | Agent Orchestrator | [`docs/ao/`](../ao/) |
-| fab-kit | `~/code/sahil87/fab-kit/docs/` (source: `~/code/sahil87/fab-kit/fab/.kit/`) |
+| fab-kit | `~/code/shllai/fab-kit/docs/` (source: `~/code/shllai/fab-kit/fab/.kit/`) |
 
 ## Project Specs
 
 | Spec | Description |
 |------|-------------|
-| [Agent Messaging](agent-messaging.md) | The communication standard — one injection engine, the four-layer model (mechanism/convention/surface/policy), the channel matrix (write/read/wait), the three operator send lanes (chat direct / chat templated / request), the spawn-and-trust-wall readiness split (classification mechanical, judgment caller-side), and the target deltas from current state |
-| [Agent State](agent-state.md) | The `@rk_pane_agent_state` pane-option convention — two-tier ownership, value schema, writer/reader rules, shell reconciler, the moment→write table, and `gig events install` as the hook installer (cross-repo contract with fab-kit) |
-| [API](api.md) | HTTP, SSE, and WebSocket endpoint specification — the target API surface |
-| [Architecture](architecture.md) | System architecture, repository structure, data flow, build & deploy |
-| [Cron](cron.md) | rk-owned clock substrate — server-scoped cron entries fired into agents resolved at delivery time (role/session targets), idle-anchored backoff for the operator tick, orphan GC, the status-bar `◷` chip + watched-row overlay, the console's `Cron List | Cron Log` tabs on both form factors (the larger views), the Server page WATCHED zone (the fleet view), and the operator watchlist seam |
-| [Code Bridge](code-bridge.md) | `xk code exec` + the `rk-code-bridge` code-server extension — run VS Code palette commands in the `code` lens from a shell over a same-user Unix socket under `$XDG_STATE_HOME/hexokit/cb/`; protocol, host resolution, security stance, distribution via `xk code-server install`, phasing |
+| [Agent Messaging](agent-messaging.md) | The communication standard — one injection engine, the four-layer model (mechanism/convention/surface/policy), the channel matrix (write/read/wait), the three operator send lanes (chat direct / chat templated / request), the spawn-and-trust-wall readiness split (classification mechanical, judgment caller-side), and delivery across Grid `gmuxd` and tmux substrates |
+| [Agent State](agent-state.md) | Agent lifecycle state convention — two-tier ownership, value schema, writer/reader rules, shell reconciler, the moment→write table, and `gig` hook relay (`grid agent hook`, sharded sidecars under `$XDG_STATE_HOME/grid/agent-state/` plus `@rk_pane_agent_state` for tmux surfaces) |
+| [API](api.md) | HTTP, state-socket, and WebSocket endpoint specification — Grid workspaces/tabs/layouts, `/ws/grid/terminals` (`gmuxd` HMXP v1), `/ws/state`, and tmux compatibility routes |
+| [Architecture](architecture.md) | Standalone Grid system architecture (SQLite workspace authority, `gmux`/`gmuxd` terminal relay, pure-Grid routes, `grid` release pipeline) plus preserved HexoKit/`run-kit` origin baseline |
+| [Cron](cron.md) | Clock substrate — server/workspace-scoped cron entries fired into agents resolved at delivery time (role/session targets), idle-anchored backoff for the operator tick, orphan GC, the status-bar `◷` chip + watched-row overlay, the console's `Cron List | Cron Log` tabs, and the operator watchlist seam |
+| [Code Bridge](code-bridge.md) | `grid code exec` + the `grid-code-bridge` code-server extension — run VS Code palette commands in the `code` lens from a shell over a same-user Unix socket under `$XDG_STATE_HOME/grid/cb/`; protocol, host resolution, security stance, distribution via `grid code-server install` |
 | [CLI Layering](cli-layering.md) | Three-tool model — rk owns the tmux/agent substrate, gig owns agent CLI facts, fab owns pipeline choreography: delegation rules, the `xk mux`/`xk agent` grouping plan, hidden plumbing, the `fab pane` migration map, and the phased execution plan |
 | [Compose Box](compose.md) | Product contract for the compose box — the 3-chord Enter-key matrix (`Enter`/`Shift+Enter`/`Alt+Enter`, with `Cmd/Ctrl+Enter` as a silent `Enter` alias × compose/terminal text states), literal bracketed-paste append vs. unattended `draft_present` hold, unified surface contract (`strip`/`quake`/`broadcast`), discoverable Send/Insert affordances, and invariants |
 | [GUI Surface](gui.md) | The `gui` surface — the host's graphical desktop as a fourth tile kind beside tty/code/web: one GUI session per host supervised in the `rk-gui` sibling session, the `gui.enabled` off-by-default switch that both runs the backend and shows the 4th button, RFB over the `/ws/gui/{id}` relay rendered by noVNC, availability-vs-reachability, the fixed-by-default `gui.geometry` resize policy (`auto` = follow the tile), the Linux Xvnc / macOS view-only mirror split, agent verbs (`xk gui env\|exec\|shot`), and the C0–C6 phasing |

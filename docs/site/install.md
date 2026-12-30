@@ -1,6 +1,6 @@
 # Install & access
 
-How to install HexoKit, keep it up to date, check your runtime, set up a development environment, and reach the dashboard over HTTPS.
+How to install Grid, keep it up to date, check your runtime, set up a development environment, and reach the workspace UI over HTTPS.
 
 ## Install
 
@@ -10,31 +10,27 @@ Install via the [shll toolkit](https://shll.ai) bootstrap:
 curl -fsSL https://shll.ai/install | sh
 ```
 
-This installs the whole toolkit — HexoKit, its sibling tools (`wt` for the riff worktree flow, fab-kit, and the rest), and the shll meta-CLI — directly from GitHub Releases with zero Homebrew or `sudo` prerequisite, then wires shell completion and agent hooks. It puts the `hexokit` binary on your `PATH`, along with `xk` as a fully interchangeable short alias (`rk` and `run-kit` are aliases too), so every command below works the same whether you type `hexokit`, `xk`, or `rk`. To install only HexoKit and shll, run `curl -fsSL https://shll.ai/install | sh -s -- hexokit` instead (add siblings later with `shll install <tool>`).
+This installs the toolkit — including standalone `grid` (`shllai/grid`), its managed `gmux`/`gmuxd` terminal engine (`shllai/gmux`), and sibling tools (`wt`, `fab-kit`, `gig`, …) — directly from GitHub Releases (`grid-{version}-{os}-{arch}.tar.gz` and `gmux-{version}-{os}-{arch}.tar.gz` verified against `checksums.txt`) with zero Homebrew or `sudo` prerequisite. To install only Grid and shll, run `curl -fsSL https://shll.ai/install | sh -s -- grid` instead.
 
-Install your agent CLI (Claude Code, Codex, …) before HexoKit, or run `xk agent setup` after installing one — the install wires dashboard hooks only for agent CLIs already on your `PATH`.
+Install your agent CLI (Claude Code, Codex, …) before Grid, or run `grid agent setup` after installing one — the install wires dashboard hooks only for agent CLIs already on your `PATH`.
 
-From there, a clean install to a working dashboard with one agent running is:
+From there, a clean install to a working workspace with one agent running is:
 
 ```bash
-xk daemon start                 # start the dashboard daemon on :6123
-open http://localhost:6123      # open the dashboard in your browser
-
-# in a tmux session (tmux new -s work if you aren't in one):
-xk riff                         # spawn an agent workspace (--skill /name picks the slash-command)
+grid daemon start               # start the Grid daemon on :6133
+open http://localhost:6133      # open Grid in your browser
+grid riff                       # spawn an agent workspace (--skill /name picks the slash-command)
 ```
 
-The daemon listens on port **6123** by default. To move it durably, set `port: 4000` in `~/.config/hexokit/config.yaml` and run `xk daemon restart` — `RK_PORT` still wins when set (precedence: default 6123 < config.yaml < `RK_PORT`). Re-point any Tailscale Serve mapping or bookmarks after a move.
+The daemon listens on port **6133** by default (isolated from stable HexoKit on `:6123`). To move it durably, set `port: 4000` in `~/.config/grid/config.yaml` and run `grid daemon restart` — `GRID_PORT` still wins when set (precedence: default 6133 < config.yaml < `GRID_PORT`). Re-point any Tailscale Serve mapping or bookmarks after a move.
 
 Nothing starts the daemon again after a reboot unless you ask for it — see [Start at boot](#start-at-boot).
 
-> **Upgrading from before the HexoKit rename?** Your install keeps its pinned port — the one-time home migration wrote `port: 3000` into `~/.config/hexokit/config.yaml`, so nothing you pointed at it breaks. `xk doctor` shows a `port pin` row while you're pinned, with the steps to move to 6123 whenever you choose.
-
-On macOS and Linux, the [desktop app](#desktop-app) is an alternative front door: `xk desktop install`, then open the app — its welcome page starts the daemon for you (one **Start & connect** click) and can also connect to HexoKit on other machines via a URL, so the `daemon start` and `open` steps above collapse into opening the app.
+On macOS and Linux, the [desktop app](#desktop-app) (`Grid.app` / `grid-desktop`) is an alternative front door: `grid desktop install`, then open the app — its welcome page starts the daemon for you (one **Start & connect** click) and can also connect to Grid on other machines via a URL.
 
 The last step also needs your agent CLI on `PATH` — see [Prerequisites](#prerequisites) below.
 
-`shll setup agent` (which delegates to `xk agent setup`, and runs automatically at the end of a toolkit install) installs agent-harness hooks into your user-global agent configs — Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Kimi Code, OpenCode, and Antigravity CLI, each wired when its binary is on `PATH` — so windows running an agent report live **active/waiting/idle** state in the dashboard. It shows the diff and asks before writing; re-running is idempotent, and `xk agent setup --uninstall` removes exactly the HexoKit-owned entries. Codex additionally needs its native trust review (`/hooks` inside `codex`) before its hooks run. Until the setup has run (and agent sessions are restarted so new sessions pick up the hooks), agent state shows `—`. The same setup places the `/operator` skill (`~/.agents/skills/operator/`, plus `~/.claude/skills/operator/` when `claude` is on `PATH`) — a pointer to `xk skill operator` that `xk operator` types into the operator agent. See the [agent hook integrations](agent-hooks.md) page for the per-harness capability matrix and [Agent state in the README](https://github.com/shllai/hexokit/blob/main/README.md#agent-state) for how the hooks work.
+`shll setup agent` (which delegates to `grid agent setup`, and runs automatically at the end of a toolkit install) installs agent-harness hooks into your user-global agent configs — Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Kimi Code, OpenCode, and Antigravity CLI, each wired when its binary is on `PATH` — so terminals running an agent report live **active/waiting/idle** state in Grid. It shows the diff and asks before writing; re-running is idempotent, and `grid agent setup --uninstall` removes exactly the Grid-owned entries. Codex additionally needs its native trust review (`/hooks` inside `codex`) before its hooks run. Until the setup has run (and agent sessions are restarted so new sessions pick up the hooks), agent state shows `—`. The same setup places the `/grid-operator` skill — a pointer to `grid skill operator` that `grid operator` types into the operator agent. See the [agent hook integrations](agent-hooks.md) page for the per-harness capability matrix and [Agent state in the README](https://github.com/shllai/grid/blob/main/README.md#agent-state) for how the hooks work.
 
 ## tmux version (≥ 3.4)
 
@@ -79,39 +75,35 @@ xk daemon autostart off         # remove the registration; the running daemon an
 ## Upgrade
 
 ```bash
-xk update
+grid update
 ```
 
-`xk update` delegates to `shll update hexokit` and restarts the daemon so the new binary takes effect immediately. It covers the CLI and daemon only — the desktop app updates separately, via `xk desktop update` or the app's **Restart to Update** menu item (see [Desktop app](#desktop-app)).
-
-> **Upgrading from an earlier HexoKit?** Older installs had the agent-hook *logic* inlined in `~/.claude/settings.json`. Run `xk agent setup` once more to swap in the new delegating wrapper, then restart your agent sessions. Future hook fixes ship in the binary and track `xk update` with no re-setup.
-
-> **Coming from an older formula name?** HexoKit was previously published on Homebrew as `sahil87/tap/rk`, then `sahil87/tap/run-kit`, and `sahil87/tap/hexokit` (now frozen). If brew warns that `sahil87/tap/rk` or `sahil87/tap/run-kit` `was renamed to` a newer name, you have a legacy keg installed — remove it with a benign `brew uninstall` of that old name (your config and the `xk` / `rk` commands are unaffected), then run `curl -fsSL https://shll.ai/install | sh` if `xk` is no longer on your `PATH`.
+`grid update` delegates to `shll update grid` and restarts the daemon so the new binary takes effect immediately (while detached `gmuxd` workspace terminals keep running). It also runs the desktop and managed code-server update legs when installed.
 
 ## Desktop app
 
-The optional desktop shell wraps your dashboard in a native window and frees the browser-reserved `⌘` keyboard tier. Install and update it with the CLI (macOS and Linux):
+The optional desktop shell (`Grid.app`, `ai.shll.grid`) wraps Grid in a native window and frees the browser-reserved `⌘` keyboard tier. Install and update it with the CLI (macOS and Linux):
 
 ```bash
-xk desktop install    # fetch the latest release and install it
-xk desktop update     # same, but a no-op when already current
-xk desktop status     # installed vs latest version (read-only)
+grid desktop install    # fetch the latest shllai/grid release and install it
+grid desktop update     # same, but a no-op when already current
+grid desktop status     # installed vs latest version (read-only)
 ```
 
-The CLI path is the primary one for a reason. On macOS the DMGs are ad-hoc signed (no notarization), so a browser download is stamped with `com.apple.quarantine` and Gatekeeper blocks the app on every install and update; quarantine comes from the *downloading application* — command-line tools don't apply it — so the CLI produces a quarantine-free install that opens cleanly every time, verifying the download itself (SHA256 against the release digest, plus `codesign --verify --deep --strict`) before installing. Use `--path <dir>` to install somewhere other than `/Applications` (macOS) or `~/.local/state/hexokit/desktop` (Linux), and `--version <tag>` to pin a specific release.
+The CLI path is the primary one for a reason. On macOS the DMGs are ad-hoc signed (no notarization), so a browser download is stamped with `com.apple.quarantine` and Gatekeeper blocks the app on every install and update; quarantine comes from the *downloading application* — command-line tools don't apply it — so the CLI produces a quarantine-free install that opens cleanly every time, verifying the download itself (SHA256 against the release digest, plus `codesign --verify --deep --strict`) before installing. Use `--path <dir>` to install somewhere other than `/Applications` (macOS) or `~/.local/state/grid/desktop` (Linux), and `--version <tag>` to pin a specific release.
 
 On Linux the recommended path is the toolkit installer followed by the CLI:
 
 ```bash
-curl -fsSL https://shll.ai/install | sh   # installs the toolkit, including the CLI
-xk desktop install                            # installs the app
+curl -fsSL https://shll.ai/install | sh   # installs the toolkit, including grid + gmux
+grid desktop install                      # installs Grid desktop
 ```
 
-`xk desktop install` downloads the AppImage for your architecture, verifies its release digest (a release without one is refused), extracts it once into `~/.local/state/hexokit/desktop/<version>/` with an atomically-flipped `current` symlink, and writes a launcher entry, the icon, and a `hexokit-desktop` symlink in `~/.local/bin`. Updates arrive via `xk desktop update` or the app's **Restart to Update** menu item — the running app is quit gracefully, swapped, and relaunched. `xk desktop uninstall` removes the install and its desktop integration (your app settings under `~/.config/HexoKit` are kept).
+`grid desktop install` downloads `grid-desktop-<version>-<arch>.AppImage` for your architecture, verifies its release digest (a release without one is refused), extracts it once into `~/.local/state/grid/desktop/<version>/` with an atomically-flipped `current` symlink, and writes a `grid-desktop.desktop` launcher entry, icon, and `~/.local/bin/grid-desktop` symlink. Updates arrive via `grid desktop update` or the app's **Restart to Update** menu item — the running app is quit gracefully, swapped, and relaunched. `grid desktop uninstall` removes the install and its desktop integration (your app settings under `~/.config/Grid` are kept).
 
-Without the CLI on Linux, the fallback is manual: download the AppImage for your architecture (`x86_64` or `arm64`) from [GitHub Releases](https://github.com/shllai/hexokit/releases), `chmod +x` it, and run it — with `./hexokit-desktop-<version>-<arch>.AppImage --appimage-extract-and-run` when libfuse2 is missing. The manual path gets no launcher entry and no update notice. On macOS without the CLI: download the DMG, drag **HexoKit.app** into Applications, and clear quarantine via System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/HexoKit.app"`) — repeated on every manual update.
+Without the CLI on Linux, the fallback is manual: download `grid-desktop-<version>-<arch>.AppImage` for your architecture (`x86_64` or `arm64`) from [GitHub Releases](https://github.com/shllai/grid/releases), `chmod +x` it, and run it — with `./grid-desktop-<version>-<arch>.AppImage --appimage-extract-and-run` when libfuse2 is missing. The manual path gets no launcher entry and no update notice. On macOS without the CLI: download `grid-desktop-<version>-<arch>.dmg`, drag **Grid.app** into Applications, and clear quarantine via System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/Grid.app"`) — repeated on every manual update.
 
-Inside the app, the welcome page offers two ways to connect, in descending order of "already have it here": **This Mac** / **This Machine** (detects the local install and daemon state; one **Start & connect** button starts the daemon when needed — post-connect control lives under **Hosts → Local Daemon** in the menu) and **a URL** (any reachable `xk serve` instance, e.g. the Tailscale HTTPS endpoint below). The app never starts or stops the daemon on its own — every daemon action is an explicit click, and your tmux sessions survive all of them.
+Inside the app, the welcome page offers two ways to connect, in descending order of "already have it here": **This Mac** / **This Machine** (detects the local install and daemon state; one **Start & connect** button starts the daemon when needed — post-connect control lives under **Hosts → Local Daemon** in the menu) and **a URL** (any reachable `grid serve` instance, e.g. the Tailscale HTTPS endpoint below). The app never starts or stops the daemon on its own — every daemon action is an explicit click, and your `gmuxd` terminals survive all of them.
 
 ## code-server (the code lens)
 

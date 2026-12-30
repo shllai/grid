@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The rk-code-bridge extension and the xk code exec, editors, and commands verbs. Covers --editor selection, resolution and error envelopes, the same-user NDJSON socket and host registry under <state>/hexokit/cb/, tab identity and editor actions, liveness, boot signals, VSIX distribution, and the doctor row."
+description: "The grid-code-bridge extension and the grid code exec, editors, and commands verbs. Covers --editor selection, resolution and error envelopes, the same-user NDJSON socket and host registry under <state>/grid/cb/, tab identity and editor actions, liveness, boot signals, VSIX distribution, and the doctor row."
 ---
 # Code Bridge
 

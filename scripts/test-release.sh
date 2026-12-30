@@ -19,20 +19,34 @@ set -euo pipefail
 shift 2
 case "$1" in
   rev-parse) echo "$RELEASE_TEST_ROOT" ;;
-  status) ;;
+  status)
+    if [[ -n "${RELEASE_TEST_DIRTY:-}" ]]; then
+      echo " M README.md"
+    fi
+    ;;
   branch) printf '%s\n' "${RELEASE_TEST_BRANCH-main}" ;;
   tag)
     if [[ "$2" == "-l" ]]; then
-      if [[ -n "${RELEASE_TEST_TAGS:-}" ]]; then
-        printf '%s\n' "$RELEASE_TEST_TAGS"
+      pattern="${3:-}"
+      if [[ "${RELEASE_TEST_TAGS+set}" == "set" ]]; then
+        tags="$RELEASE_TEST_TAGS"
       else
-        echo v4.1.0-grid.3
-        echo v3.25.4
-        # Emit enough tags to exceed the pipe buffer and catch SIGPIPE (exit 141).
-        for ((i = 1000; i >= 1; i--)); do
-          echo "v0.0.$i"
-        done
+        tags="$(
+          echo v4.1.0-grid.3
+          echo v0.2.4
+          # Emit enough tags to exceed the pipe buffer and catch SIGPIPE (exit 141).
+          for ((i = 1000; i >= 1; i--)); do
+            echo "v0.0.$i"
+          done
+        )"
       fi
+      while IFS= read -r t; do
+        [[ -z "$t" ]] && continue
+        # shellcheck disable=SC2053
+        if [[ -z "$pattern" || "$t" == $pattern ]]; then
+          echo "$t"
+        fi
+      done <<< "$tags"
     else
       echo "$*" >> "$RELEASE_TEST_ROOT/git-calls"
     fi
@@ -61,8 +75,21 @@ run_case() {
   warnings="$(sed -n '/^warning:/p' <<< "$output")"
   [[ "$warnings" == "$warning" ]] || fail "$bump release expected warning '${warning}', got: $output"
   [[ "$(cat "$test_root/git-calls")" == "$(printf 'tag v%s\npush origin v%s' "$version" "$version")" ]] ||
-    fail "$bump release did not tag and push v$version"
+    fail "$bump release did not tag and push v$version (got: $(cat "$test_root/git-calls"))"
   echo "Verified $bump release v$version${warning:+ with warning}"
+}
+
+run_fail() {
+  local expected_substr="$1"
+  shift
+  : > "$test_root/git-calls"
+  local output status=0
+  output="$("$test_root/scripts/release.sh" "$@" 2>&1)" || status=$?
+  [[ "$status" -ne 0 ]] || fail "expected release.sh $* to fail, but it succeeded: $output"
+  [[ "$output" == *"$expected_substr"* ]] || fail "expected failure containing '$expected_substr', got: $output"
+  [[ "$output" != *"release-grid"* ]] || fail "unexpected retired release-grid reference in: $output"
+  [[ ! -s "$test_root/git-calls" ]] || fail "failed release.sh $* should not tag or push"
+  echo "Verified refusal ($*): $expected_substr"
 }
 
 write_post() {
@@ -80,31 +107,40 @@ write_post() {
 HTML
 }
 
-minor_warning="warning: no what's-new post for 3.26 (docs/whats-new/3.26/). Releasing anyway."
-major_warning="warning: no what's-new post for 4.0 (docs/whats-new/4.0/). Releasing anyway."
-check_warning="warning: could not check for a what's-new post for 3.26 (docs/whats-new/3.26/). Releasing anyway."
+# 1. First tag v0.1.0 independent of inherited version (empty repo and prerelease-only tags).
+RELEASE_TEST_TAGS="" run_case patch 0.1.0 ""
+RELEASE_TEST_TAGS="" run_case minor 0.1.0 "warning: no what's-new post for 0.1 (docs/whats-new/0.1/). Releasing anyway."
+RELEASE_TEST_TAGS="" run_case major 1.0.0 "warning: no what's-new post for 1.0 (docs/whats-new/1.0/). Releasing anyway."
+RELEASE_TEST_TAGS=$'v4.1.0-grid.3\nv4.0.0-rc1' run_case patch 0.1.0 ""
 
-run_case minor 3.26.0 "$minor_warning"
-run_case major 4.0.0 "$major_warning"
-write_post 3.26
-write_post 4.0
-run_case minor 3.26.0 ""
-run_case major 4.0.0 ""
+# 2. Subsequent stable bumps starting from v0.1.0.
+RELEASE_TEST_TAGS=$'v0.1.0' run_case patch 0.1.1 ""
+RELEASE_TEST_TAGS=$'v0.1.0' run_case minor 0.2.0 "warning: no what's-new post for 0.2 (docs/whats-new/0.2/). Releasing anyway."
+RELEASE_TEST_TAGS=$'v0.1.0' run_case major 1.0.0 "warning: no what's-new post for 1.0 (docs/whats-new/1.0/). Releasing anyway."
 
-write_post 3.25
-PATH="$test_root/without-go:$PATH" run_case patch 3.25.5 ""
+# 3. What's-new reminder behavior and large tag list (SIGPIPE guard).
+minor_warning="warning: no what's-new post for 0.3 (docs/whats-new/0.3/). Releasing anyway."
+major_warning="warning: no what's-new post for 1.0 (docs/whats-new/1.0/). Releasing anyway."
+check_warning="warning: could not check for a what's-new post for 0.3 (docs/whats-new/0.3/). Releasing anyway."
+
+run_case minor 0.3.0 "$minor_warning"
+run_case major 1.0.0 "$major_warning"
+write_post 0.3
+write_post 1.0
+run_case minor 0.3.0 ""
+run_case major 1.0.0 ""
+
+write_post 0.2
+PATH="$test_root/without-go:$PATH" run_case patch 0.2.5 ""
 [[ ! -e "$test_root/go-calls" ]] || fail "patch release called the post checker"
-PATH="$test_root/without-go:$PATH" run_case minor 3.26.0 "$check_warning"
+PATH="$test_root/without-go:$PATH" run_case minor 0.3.0 "$check_warning"
 [[ -s "$test_root/go-calls" ]] || fail "minor release did not exercise the unavailable checker"
 
-# Verify v4.0.0 + v4.1.0-grid.3 computes v4.0.1 on patch (canary prerelease tags ignored).
-RELEASE_TEST_TAGS=$'v4.1.0-grid.3\nv4.0.0' run_case patch 4.0.1 ""
+# Non-stable prerelease tags above a stable tag are ignored.
+RELEASE_TEST_TAGS=$'v0.3.0-rc.1\nv0.2.0' run_case patch 0.2.1 ""
 
-# Verify stable release refuses to run off branch 'main' (and hints release-grid on 'grid').
-: > "$test_root/git-calls"
-grid_status=0
-grid_out="$(RELEASE_TEST_BRANCH=grid "$test_root/scripts/release.sh" patch 2>&1)" || grid_status=$?
-[[ "$grid_status" -ne 0 ]] || fail "expected release.sh on grid branch to fail"
-[[ "$grid_out" == *"just release-grid"* ]] || fail "expected release-grid hint, got: $grid_out"
-[[ ! -s "$test_root/git-calls" ]] || fail "failed release.sh on grid branch should not tag or push"
-echo "Verified stable release refusal on grid branch"
+# 4. Refusals without pushing: wrong branches, detached HEAD, dirty working tree.
+RELEASE_TEST_BRANCH=grid run_fail "must run from branch 'main'" patch
+RELEASE_TEST_BRANCH=plan-shl-140 run_fail "must run from branch 'main'" patch
+RELEASE_TEST_BRANCH="" run_fail "detached HEAD" patch
+RELEASE_TEST_DIRTY=1 run_fail "Working tree not clean" patch

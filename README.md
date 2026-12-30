@@ -1,12 +1,12 @@
-# <img src="https://raw.githubusercontent.com/shllai/hexokit/main/assets/logo.svg" alt="HexoKit logo" width="32" height="32"> HexoKit
+# <img src="https://raw.githubusercontent.com/shllai/grid/main/assets/logo.svg" alt="Grid logo" width="32" height="32"> Grid
 
-> Part of [HexoKit](https://hexokit.com) — see all projects there.
+> Part of the [shll toolkit](https://shll.ai) (originated from [HexoKit](https://github.com/shllai/hexokit)).
 
-[![Latest release](https://img.shields.io/github/v/release/shllai/hexokit)](https://github.com/shllai/hexokit/releases) [![Downloads](https://img.shields.io/github/downloads/shllai/hexokit/total)](https://github.com/shllai/hexokit/releases) [![Stars](https://img.shields.io/github/stars/shllai/hexokit?style=social)](https://github.com/shllai/hexokit/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/shllai/grid)](https://github.com/shllai/grid/releases) [![Downloads](https://img.shields.io/github/downloads/shllai/grid/total)](https://github.com/shllai/grid/releases) [![Stars](https://img.shields.io/github/stars/shllai/grid?style=social)](https://github.com/shllai/grid/stargazers)
 
-**Your tmux, in the browser and on your phone.** HexoKit is a remote console for the machine you actually work on — every tmux session and pane as a live terminal, in a sidebar, from your desk or your couch. It's the modern, terminal-native answer to the old server web-console: nothing to configure, no database, state read straight from tmux.
+**Your workspaces and terminals, in the browser, desktop app, and on your phone.** Grid is a standalone workspace and agent orchestration app backed by [`gmux`](https://github.com/shllai/gmux) (`gmux`/`gmuxd`) and a local embedded SQLite workspace store (`$XDG_STATE_HOME/grid/grid/state.db`) — running cleanly side-by-side with stable HexoKit (`:6123`) on its own port (`:6133`), config (`~/.config/grid`), state (`~/.local/state/grid`), and `Grid.app`.
 
-What makes it so good right now is what tends to run in those panes: **AI coding agents, many at once.** `xk riff` spawns each one in its own [git worktree](https://github.com/shllai/wt), and the dashboard lets you watch the whole fleet. But HexoKit never wraps the agent — a pane is just a pane. It's equally a build, a REPL, an ssh session, `htop`. **The agent is one of the things you run, not the thing HexoKit is.** That's the point: when the agent tooling churns underneath you (and it does, monthly), the terminal layer stays put.
+What makes it so good right now is what tends to run in those terminals: **AI coding agents, many at once.** `grid riff` spawns each one in its own [git worktree](https://github.com/shllai/wt), and the workspace UI lets you watch and drive the whole fleet. Grid never wraps the agent — a terminal is just a `gmuxd` PTY. It's equally a build, a REPL, an ssh session, or `htop`, and detached per-workspace `gmuxd` daemons keep every terminal alive across `grid` daemon restarts.
 
 ## Install
 
@@ -14,110 +14,108 @@ What makes it so good right now is what tends to run in those panes: **AI coding
 curl -fsSL https://shll.ai/install | sh
 ```
 
-Installs the entire HexoKit toolkit directly from GitHub Releases via `shll`, with zero Homebrew or `sudo` prerequisite. HexoKit relies on its sibling tools (`wt` for the riff worktree flow), so the full-toolkit install is the supported path. It installs the `hexokit` command with `xk` as its fully interchangeable short name (`rk` and `run-kit` are aliases too) — every command here works with any of them.
+Installs the shll toolkit — including standalone `grid` and its managed `gmux`/`gmuxd` terminal engine — directly from GitHub Releases (`shllai/grid` and `shllai/gmux`) with SHA256 verification and zero Homebrew or `sudo` prerequisite.
 
-Install your agent CLI (Claude Code, Codex, …) before HexoKit, or run `xk agent setup` after installing one — the install wires dashboard hooks only for agent CLIs already on your `PATH`.
+Install your agent CLI (Claude Code, Codex, …) before Grid, or run `grid agent setup` after installing one — the install wires dashboard hooks only for agent CLIs already on your `PATH`.
 
-Requires **tmux ≥ 3.4** (checked at runtime; `xk doctor` reports your version). See the [install & access guide](docs/site/install.md) for prerequisites, upgrades, and troubleshooting.
+See the [install & access guide](docs/site/install.md) for prerequisites, upgrades, and troubleshooting.
 
 ## Quick start
 
 Three commands from install to a guided tour:
 
 ```bash
-xk daemon start                 # start the dashboard daemon on :6123
-open http://localhost:6123      # open the dashboard (xdg-open on Linux)
-
-# in a tmux session (tmux new -s work if you aren't in one):
-xk tutorial                     # guided first run — an agent walks you through the product, act by act
+grid daemon start               # start the Grid daemon on :6133
+open http://localhost:6133      # open Grid (xdg-open on Linux)
+grid tutorial                   # guided first run — an agent walks you through the product, act by act
 ```
 
-Then spawn your first real agent workspace — a git worktree, a tmux window inside it, your agent launched:
+Then spawn your first real agent workspace — a git worktree, a Grid tab backed by `gmuxd`, your agent launched:
 
 ```bash
-xk riff                         # spawn an agent workspace (--skill /name picks the slash-command)
+grid riff                       # spawn an agent workspace (--skill /name picks the slash-command)
 ```
 
-The new workspace appears in the sidebar; click into it to drive the agent — or any command — from the dashboard, on any device.
+The new workspace appears in the sidebar; click into it to drive the agent — or any command — from the browser, desktop app, or phone.
 
 Two optional extras:
 
-- `shll setup agent` (once per machine; run automatically at the end of a toolkit install) makes agent panes report live **busy/waiting/idle** state in the dashboard — see [Agent state](#agent-state).
-- The [desktop app](#desktop-app) is an alternative front door on macOS and Linux: `xk desktop install`, then one **Start & connect** click replaces the `daemon start` + `open` steps.
+- `shll setup agent` (once per machine; run automatically at the end of a toolkit install) makes agent terminals report live **busy/waiting/idle** state in Grid — see [Agent state](#agent-state).
+- The [desktop app](#desktop-app) is an alternative front door on macOS and Linux: `grid desktop install`, then one **Start & connect** click replaces the `daemon start` + `open` steps.
 
-To upgrade later, `xk update` delegates to `shll update hexokit` and restarts the daemon. Coming from an older Homebrew install, or something failing? See the [install & access guide](docs/site/install.md) and `xk doctor`.
+To upgrade later, `grid update` delegates to `shll update grid` and restarts the daemon while leaving live `gmuxd` terminals untouched. See the [install & access guide](docs/site/install.md) and `grid doctor`.
 
-## Why HexoKit?
+## Why Grid?
 
-|  | HexoKit |
+|  | Grid |
 |--|---------|
-| **It is** | A remote, phone-first **console for your tmux** — agent-agnostic, no database, state derived from tmux + filesystem. A spawner (`xk riff`) and a dashboard (`xk serve`) that compose. |
+| **It is** | A standalone, keyboard-first **workspace and terminal console** backed by `shllai/gmux` (`gmuxd`) and embedded SQLite workspace authority — agent-agnostic, restart-safe, and isolated from stable HexoKit. |
 | **It isn't** | An agent wrapper. It doesn't speak any agent's protocol, parse any agent's output, or care what's in the pane. That's deliberate — it's what makes it outlive whichever agent you run. |
 
-- **One command per parallel agent** — `xk riff` creates a worktree, opens a tmux window in it, and launches your agent. `xk riff -N 3` spawns three workspaces in parallel; failures roll back cleanly.
-- **Watch a whole fleet, from anywhere** — every tmux session and pane shows up in a sidebar. Click for a live browser terminal; split several tabs side by side; open the same dashboard on your phone over Tailscale.
+- **One command per parallel agent** — `grid riff` creates a worktree, opens a Grid tab backed by `gmuxd`, and launches your agent. `grid riff -N 3` spawns three workspaces in parallel; failures roll back cleanly.
+- **Watch a whole fleet, from anywhere** — workspaces, split/stacked tabs (`tty`, `code`, `web`, `gui`), and Linear plans live in one sidebar; open the same host on your phone over Tailscale.
 - **Mobile-first, keyboard-first** — `Cmd+K` command palette is the primary discovery surface. Touch targets are tuned for mobile so you can steer a session from your phone while away from your desk.
-- **The dashboard layer over [`fab-kit`](https://github.com/shllai/fab-kit) and [`wt`](https://github.com/shllai/wt)** — `xk riff --skill /fab-fff` launches a full fab-kit pipeline in an isolated worktree. Reach for HexoKit when you have more parallel changes than one terminal can hold.
+- **The workspace layer over [`fab-kit`](https://github.com/shllai/fab-kit), [`wt`](https://github.com/shllai/wt), and [`gmux`](https://github.com/shllai/gmux)** — `grid riff --skill /fab-fff` launches a full fab-kit pipeline in an isolated worktree.
 
 ## Screenshots
 
-<img alt="Desktop — terminal session with sidebar (servers, sessions, panes) and host stats" src="https://github.com/user-attachments/assets/fbbe6171-e265-424a-b3fa-1a3194de3a09" />
+<img alt="Desktop — terminal session with sidebar (workspaces, tabs, panes) and host stats" src="https://github.com/user-attachments/assets/fbbe6171-e265-424a-b3fa-1a3194de3a09" />
 
-<img alt="Desktop — driving an AI coding agent from the dashboard: workspaces and sessions in the sidebar, a live agent pane mid-task, host stats" src="https://raw.githubusercontent.com/shllai/hexokit/main/docs/img/dashboard-agent-session.webp" />
+<img alt="Desktop — driving an AI coding agent from the dashboard: workspaces and sessions in the sidebar, a live agent pane mid-task, host stats" src="https://raw.githubusercontent.com/shllai/grid/main/docs/img/dashboard-agent-session.webp" />
 
 <p>
-  <img width="32%" alt="Mobile menu — drawer with servers, sessions, and panes" src="https://github.com/user-attachments/assets/1326355e-6031-4620-9ce9-355b82bf8313" />
-  <img width="32%" alt="Mobile dashboard — session and window overview" src="https://github.com/user-attachments/assets/35645b54-d6d4-463f-8dc3-9d44e4c76dd5" />
+  <img width="32%" alt="Mobile menu — drawer with workspaces and tabs" src="https://github.com/user-attachments/assets/1326355e-6031-4620-9ce9-355b82bf8313" />
+  <img width="32%" alt="Mobile dashboard — workspace and tab overview" src="https://github.com/user-attachments/assets/35645b54-d6d4-463f-8dc3-9d44e4c76dd5" />
   <img width="32%" alt="Mobile terminal session" src="https://github.com/user-attachments/assets/f07a0166-7674-41fe-8376-ef34fd2a1afb" />
 </p>
 
 ## The mental model
 
-HexoKit is two independent halves that compose:
+Grid separates workspace/UI orchestration (`grid`), durable workspace state (`state.db`), and live terminal ownership (`gmuxd`):
 
 ```
-xk riff              xk serve
-  ▼                    ▼
-spawns agent        runs the
-workspaces ─────►   browser dashboard
-(tmux + worktree)   (watches tmux)
+grid riff              grid serve                 gmuxd (shllai/gmux)
+  ▼                      ▼                          ▼
+spawns agent         runs the HTTP/WS          owns workspace PTYs
+workspaces ──────►   workspace app ─────────►  over HMXP v1 sockets
+(worktree + tab)     (state.db + SPA)          (survives restarts)
 ```
 
-You can run either alone. Run `xk riff` in any tmux session without ever starting `xk serve` — you get the spawning behavior, no dashboard. Run `xk serve` and never call `xk riff` — you get a tmux browser dashboard for sessions you spawn manually. The two are designed to compose, not depend on each other.
+Restart `grid` and every `gmuxd` terminal stays alive — browsers and `Grid.app` reconnect automatically with a fresh snapshot.
 
-## `xk riff` — the spawner
+## `grid riff` — the spawner
 
-One invocation gives you a git worktree, a tmux window inside it, and one or more panes ready to go. The default pane runs your coding agent, but a pane can run anything — `xk riff` is a workspace launcher, not an agent launcher.
+One invocation gives you a git worktree and a Grid workspace tab backed by `gmuxd` with one or more surfaces ready to go.
 
 - **Pane array**: `--skill` and `--cmd` are repeatable; each occurrence adds one pane, in argv order.
 - **Layouts**: `--layout` picks `auto` (default), `tiled`, `even-*`, or `main-*`.
-- **Riff presets**: built-ins `discuss`, `incognito`, `blank` ship in the binary; add or override skills under `riff_presets` in `~/.config/hexokit/config.yaml`; invoke as `xk riff <name>`.
+- **Riff presets**: built-ins `discuss`, `incognito`, `blank` ship in the binary; add or override skills under `riff_presets` in `~/.config/grid/config.yaml`; invoke as `grid riff <name>`.
 - **Parallel**: `-N <N>` spawns N workspaces; failures roll back cleanly before exiting.
 - **wt passthrough**: flags after `--` go to `wt create` verbatim (e.g. `--base`, `--name`).
 
 ```bash
-xk riff --skill /fab-fff --cmd "just dev"       # 2 panes (agent + dev server)
-xk riff discuss -N 3                            # 3 parallel 'discuss' riff preset workspaces
+grid riff --skill /fab-fff --cmd "just dev"     # 2 panes (agent + dev server)
+grid riff discuss -N 3                          # 3 parallel 'discuss' riff preset workspaces
 ```
 
-**Prerequisites:** must be inside a tmux session and a git repository (or pass `--repo <path>`), with [`wt`](https://github.com/shllai/wt) and the launcher (default `claude --dangerously-skip-permissions`) on `PATH`. The launcher is resolved through [`gig`](https://github.com/shllai/gig) (`gig who session --json`), which owns the agent CLI definitions, roles and presets — point it at any agent CLI it defines.
+**Prerequisites:** a git repository (or `--repo <path>`), with [`wt`](https://github.com/shllai/wt), [`gmux`](https://github.com/shllai/gmux), and your launcher on `PATH` (resolved through [`gig`](https://github.com/shllai/gig)).
 
 See the [riff guide](docs/site/workflows.md) for the full reference.
 
-## `xk serve` — the HTTP server
+## `grid serve` — the HTTP server
 
-Start the HTTP server in the foreground. Configurable via `RK_HOST` (default `127.0.0.1`) and `RK_PORT` (default `6123`). The port also has a durable home: set `port: 4000` in `~/.config/hexokit/config.yaml` and run `xk daemon restart` — `RK_PORT` still wins when set (precedence: default 6123 < config.yaml < `RK_PORT`).
+Start the HTTP server in the foreground. Configurable via `GRID_HOST` (default `127.0.0.1`) and `GRID_PORT` (default `6133`). The port also has a durable home: set `port: 4000` in `~/.config/grid/config.yaml` and run `grid daemon restart` — `GRID_PORT` still wins when set (precedence: default 6133 < config.yaml < `GRID_PORT`).
 
-`RK_HOST` and `RK_PORT` control the daemon's bind address. The global `--host` flag selects a machine for a command to run on over MCP.
+`GRID_HOST` and `GRID_PORT` control the daemon's bind address. The global `--host` flag selects a machine for a command to run on over MCP.
 
 ```bash
-xk serve                                # foreground on 127.0.0.1:6123
-RK_HOST=0.0.0.0 RK_PORT=8080 xk serve   # bind all interfaces, port 8080
+grid serve                                  # foreground on 127.0.0.1:6133
+GRID_HOST=0.0.0.0 GRID_PORT=8080 grid serve # bind all interfaces, port 8080
 ```
 
-To run it in the background, use the `xk daemon` subcommands (`start`, `restart`, `stop`, `status`). The daemon runs in its own dedicated tmux server (`rk-daemon`), completely separate from your sessions; restarts are idempotent kill-and-restart with no polling loop or signal files. Restart the daemon and everything you're running keeps running — the console reconnects automatically. To have the OS start it once at boot, run `xk daemon autostart on` — see [Start at boot](docs/site/install.md#start-at-boot).
+To run it in the background, use the `grid daemon` subcommands (`start`, `restart`, `stop`, `status`). The daemon runs in its own dedicated tmux server (`grid-daemon`), isolated from stable HexoKit (`rk-daemon`) and from your workspace `gmuxd` daemons. Restart `grid` and every workspace terminal keeps running — the console reconnects automatically. To have the OS start it once at boot, run `grid daemon autostart on` — see [Start at boot](docs/site/install.md#start-at-boot).
 
-The daemon also manages a **code-server** beside it, powering the dashboard's `code` lens — a full editor at the window's git root, served same-origin behind `/code/`. It installs itself on first daemon start (or `xk code-server install`); a code-server you installed yourself is respected and never touched. Details in the [install & access guide](docs/site/install.md#code-server-the-code-lens).
+The daemon also manages a **code-server** beside it (with the embedded `grid-code-bridge` extension), powering the `code` surface — a full editor at the tab's git root, served same-origin behind `/code/`. Details in the [install & access guide](docs/site/install.md#code-server-the-code-lens).
 
 ## Status dots — read every window at a glance
 
@@ -128,7 +126,7 @@ Each window in the sidebar, dashboard, and pane panel carries a single **status 
 - **Overlays = additive flags**: a small **red center** flags a failed review/review-pr — inside the ring at rest, or as a **bullseye** (dark gap ring) over a solid while a rework agent is live; a **yellow halo** means an agent is waiting on you; a neutral **underbar** beneath the dot (sidebar row only) means the window is on the fab operator's watchlist.
 - **PR glyph** (right edge): the branch's PR on GitHub — green open · yellow checks running · red failing · purple merged · gray draft. The dot never renders PR state.
 
-![StatusDot compositional reference](https://raw.githubusercontent.com/shllai/hexokit/main/docs/img/status-dot-reference.svg)
+![StatusDot compositional reference](https://raw.githubusercontent.com/shllai/grid/main/docs/img/status-dot-reference.svg)
 
 See the [status dot reference](docs/site/status-dot.md) for the full legend, the per-state rendering, and the design rationale.
 
@@ -146,7 +144,7 @@ It delegates the hook install to `xk agent setup`, which asks `gig events instal
 
 The setup installs agent-harness hooks into your user-global agent configs, for every agent CLI gig knows and finds installed (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Kimi Code, OpenCode, Antigravity CLI, and any the toolkit adds later) — that stamp a `@rk_pane_agent_state` tmux pane option on lifecycle events. Each hook is a thin wrapper delegating to `xk agent hook`, so hook fixes ship in the binary and track `xk update` — no settings changes, no session restarts. Hooks work for any session, in any repo, under any workflow; re-running the setup is idempotent and never touches your other hooks. Until it's run (and agent sessions are restarted), agent state shows `—`. Codex additionally needs its native trust review: open `codex` and trust the HexoKit entries via `/hooks`.
 
-Which native event each CLI reports — verified versions, event mappings, honest gaps — is gig's [Supported agent CLIs](https://hexokit.com/gig/clis/#lifecycle-events) table; what the hooks write is in the [agent hook integrations guide](docs/site/agent-hooks.md); the cross-repo convention is documented in [`docs/specs/agent-state.md`](https://github.com/shllai/hexokit/blob/main/docs/specs/agent-state.md); upgrading from an older hook generation is covered in the [install & access guide](docs/site/install.md#upgrade).
+Which native event each CLI reports — verified versions, event mappings, honest gaps — is gig's [Supported agent CLIs](https://hexokit.com/gig/clis/#lifecycle-events) table; what the hooks write is in the [agent hook integrations guide](docs/site/agent-hooks.md); the cross-repo convention is documented in [`docs/specs/agent-state.md`](https://github.com/shllai/grid/blob/main/docs/specs/agent-state.md); upgrading from an older hook generation is covered in the [install & access guide](docs/site/install.md#upgrade).
 
 ## The operator — one agent to run the server
 
@@ -169,17 +167,17 @@ For a stable custom hostname or public access via Funnel, see the [Tailscale gui
 
 ## Desktop app
 
-A native desktop shell — an Electron window that wraps your dashboard and frees the browser-reserved `⌘` keyboard tier. Install and update it with the CLI (macOS and Linux):
+A native desktop shell (`Grid.app`, `ai.shll.grid`) — an Electron window that wraps Grid and frees the browser-reserved `⌘` keyboard tier. Install and update it with the CLI (macOS and Linux):
 
 ```sh
-xk desktop install    # fetch the latest release and install it
-xk desktop update     # same, but a no-op when already current
-xk desktop status     # installed vs latest version (read-only)
+grid desktop install    # fetch the latest shllai/grid release and install Grid.app / AppImage
+grid desktop update     # same, but a no-op when already current
+grid desktop status     # installed vs latest version (read-only)
 ```
 
-The CLI path matters: on macOS it produces a quarantine-free, digest-verified install that opens cleanly — a browser-downloaded DMG gets blocked by Gatekeeper on every install and update. On Linux it downloads the AppImage, verifies the release digest, extracts it into `~/.local/state/hexokit/desktop`, and writes a launcher entry plus a `hexokit-desktop` symlink in `~/.local/bin` (`xk desktop uninstall` removes it). Updates ship through `xk desktop update` or the app's **Restart to Update** menu item — the app never updates itself.
+The CLI path matters: on macOS it produces a quarantine-free, digest-verified install of `Grid.app` that opens cleanly — a browser-downloaded DMG gets blocked by Gatekeeper on every install and update. On Linux it downloads `grid-desktop-<version>-<arch>.AppImage`, verifies the release digest, extracts it into `~/.local/state/grid/desktop`, and writes a launcher entry plus a `grid-desktop` symlink in `~/.local/bin` (`grid desktop uninstall` removes it). Updates ship through `grid desktop update` or the app's **Restart to Update** menu item — the app never updates itself.
 
-The app's welcome page connects two ways: **This Mac / This Machine** (one-click daemon start) or **a URL**. It never starts, stops, or updates anything on its own, and your tmux sessions survive every daemon action. Details and the manual fallback are in the [install & access guide](docs/site/install.md#desktop-app).
+The app's welcome page connects two ways: **This Mac / This Machine** (one-click daemon start) or **a URL**. It never starts, stops, or updates anything on its own, and your `gmuxd` terminals survive every daemon action. Details and the manual fallback are in the [install & access guide](docs/site/install.md#desktop-app).
 
 ## Push notifications
 

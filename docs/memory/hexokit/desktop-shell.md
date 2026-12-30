@@ -1,5 +1,5 @@
 ---
-description: "Electron viewer shell: per-window host views and per-host web-tile guests (partitions, proxy/tunnel modes, park/adopt, app-wide zoom bounds, loading relay), same-host popouts, hosts.json/hosts.yaml/windows.json sync and restore, welcome Host Hub and dead-host recovery, SSH heal, local-daemon lifecycle, keyboard-tier menus, runkitShell bridge, titlebar/badge chrome, app prefs, packaging, updates, Electron e2e."
+description: "Electron viewer shell (Grid.app / grid-desktop): per-window host views and per-host web-tile guests (partitions, proxy/tunnel modes, park/adopt, app-wide zoom bounds, loading relay), same-host popouts, hosts.json/hosts.yaml/windows.json sync and restore, welcome Host Hub and dead-host recovery, SSH heal, local-daemon lifecycle, keyboard-tier menus, gridShell bridge, titlebar/badge chrome, app prefs, packaging, updates, Electron e2e."
 type: memory
 ---
 # Desktop Viewer Shell (`app/desktop`)
