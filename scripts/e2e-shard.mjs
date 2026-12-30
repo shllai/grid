@@ -9,9 +9,9 @@ import { pathToFileURL } from "node:url";
 export const DEFAULT_SPEC_DIR = "app/frontend/tests/e2e";
 export const DEFAULT_WEIGHT_SEC = 15;
 
-// Calibrated from post-SHL-163 CI run 52743182920 and per-spec measurements
-// (single-worker seconds). Unlisted specs are discovered automatically and
-// assigned DEFAULT_WEIGHT_SEC so newly added specs are never silently dropped.
+// Calibrated single-worker seconds per spec. Unlisted specs are discovered
+// automatically and assigned DEFAULT_WEIGHT_SEC so newly added specs are never
+// silently dropped.
 export const SPEC_WEIGHTS_SEC = Object.freeze({
   "settings-agents.spec.ts": 115,
   "plan-dag.spec.ts": 55,
@@ -63,6 +63,10 @@ export function specWeight(name, weights = SPEC_WEIGHTS_SEC, defaultWeight = DEF
   return Object.prototype.hasOwnProperty.call(weights, name) ? weights[name] : defaultWeight;
 }
 
+function compareCodeUnits(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 // Simulate Playwright's file-level worker pool (LPT across `workers` rigs) to
 // estimate a shard's wall-clock Playwright duration.
 export function estimateMakespan(specNames, workers = 2, weights = SPEC_WEIGHTS_SEC, defaultWeight = DEFAULT_WEIGHT_SEC) {
@@ -70,7 +74,7 @@ export function estimateMakespan(specNames, workers = 2, weights = SPEC_WEIGHTS_
   const loads = new Array(count).fill(0);
   const sorted = [...specNames].sort((a, b) => {
     const diff = specWeight(b, weights, defaultWeight) - specWeight(a, weights, defaultWeight);
-    return diff !== 0 ? diff : a.localeCompare(b);
+    return diff !== 0 ? diff : compareCodeUnits(a, b);
   });
   for (const name of sorted) {
     let minIdx = 0;
@@ -127,7 +131,7 @@ export function partitionSpecs(specs, total, options = {}) {
 
   const ordered = uniqueSpecs.sort((a, b) => {
     const diff = specWeight(b, weights, defaultWeight) - specWeight(a, weights, defaultWeight);
-    return diff !== 0 ? diff : a.localeCompare(b);
+    return diff !== 0 ? diff : compareCodeUnits(a, b);
   });
 
   const shards = Array.from({ length: totalShards }, (_, idx) => ({

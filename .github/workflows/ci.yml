@@ -95,7 +95,8 @@ jobs:
             just test-backend-race ./cmd/...
           else
             cp configs/tmux/default.conf app/backend/build/tmux.conf
-            mapfile -t pkgs < <(cd app/backend && go list ./... | grep -v '^grid/cmd/')
+            all_pkgs="$(cd app/backend && go list ./...)"
+            mapfile -t pkgs < <(printf '%s\n' "$all_pkgs" | grep -Ev '^grid/cmd(/|$)' || true)
             if [ "${#pkgs[@]}" -eq 0 ]; then
               echo "::error::go list ./... produced zero non-cmd packages"
               exit 1
@@ -346,7 +347,12 @@ jobs:
         # at 1 when a shard holds a single long spec (e.g. settings-agents) so
         # it gets all 4 vCPUs with zero idle-rig overhead.
         run: |
-          mapfile -t specs < <(node scripts/e2e-shard.mjs --list "${{ matrix.shard }}/5")
+          shard_out="$(node scripts/e2e-shard.mjs --list "${{ matrix.shard }}/5")"
+          mapfile -t specs <<< "$shard_out"
+          if [ "${#specs[@]}" -eq 0 ] || [ -z "${specs[0]}" ]; then
+            echo "::error::scripts/e2e-shard.mjs produced zero specs for shard ${{ matrix.shard }}/5"
+            exit 1
+          fi
           echo "Shard ${{ matrix.shard }}/5 (${#specs[@]} specs): ${specs[*]}"
           workers=2
           if [ "${#specs[@]}" -le 1 ]; then
