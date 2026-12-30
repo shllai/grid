@@ -726,12 +726,12 @@ export function SessionProvider({ children }: SessionProviderProps) {
     );
     if (!key) return;
     try {
-      localStorage.setItem(UPDATE_DISMISSED_KEY, key);
+      localStorage.setItem(updateDismissedStorageKey, key);
     } catch {
       // localStorage unavailable — dismissal is best-effort.
     }
     setUpdateDismissedKey(key);
-  }, [updateAvailable, manualCheck, daemonVersion, updateDismissedKey]);
+  }, [updateAvailable, manualCheck, daemonVersion, updateDismissedKey, updateDismissedStorageKey]);
 
   const [updating, setUpdating] = useState(false);
   const [updateWatchTarget, setUpdateWatchTarget] = useState<UpdateWatchTarget | null>(null);

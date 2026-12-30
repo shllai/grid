@@ -33,7 +33,7 @@ import {
   startSelfSignedHttpsServer,
   startVersionFaultServer,
 } from "./_bundled-two-hosts";
-import { findPage, launchShell, viewTree } from "./_shell";
+import { findPage, launchShell } from "./_shell";
 
 const execFileAsync = promisify(execFile);
 const READY_TIMEOUT = process.env.CI ? 20_000 : 12_000;

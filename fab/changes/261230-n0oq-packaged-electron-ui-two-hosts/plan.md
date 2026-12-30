@@ -132,40 +132,40 @@ Under bundled-UI multi-host operation, each host's `GridTerminalMux` SHALL indep
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `scripts/stage-desktop-ui.sh` and `scripts/build-desktop.sh` stage `app/frontend/dist/` into `app/desktop/dist/ui/`, `electron-builder.yml` packages it, and bundled-UI mode defaults to OFF unless opted in via `--bundled-ui`, `GRID_DESKTOP_BUNDLED_UI=1`, or `prefs.ui.bundledUi: true`
-- [ ] A-002 R2: Opt-in bundled Electron UI boots cleanly offline on `grid-app://ui/` with zero running servers, serves SPA routes and assets with path-traversal protection, and returns HTTP `404` for `/api/*`, `/ws/*`, and missing `/assets/*`
-- [ ] A-003 R3: Every host-scoped privileged IPC call in bundled-UI mode requires main-frame `grid-app://ui` origin and authoritative `hostId` match against the sender view's bound host; `window.gridShell.host` reflects main's binding
-- [ ] A-004 R4: Web-tile guests (`persist:rk-web:<host.id>`) have no `preload` (`window.gridShell === undefined`), deny-all permissions, per-host storage isolation, and cannot navigate to `grid-app:` or `file:`; bundled-UI outbound `/api/*`/`/ws/*` is confined to each view's bound host with WS header stripping scoped strictly to that host's `/ws/{state,grid/terminals,terminals,gui}` paths
-- [ ] A-005 R5: Invalid/self-signed TLS certificates fail closed with `"cert_error"` diagnostics (no bypass); client negotiates `[1, 1]` against `GET /api/health` (`api.{min,max}`), sends `X-Grid-Api-Version: 1` on `POST /api/*`, and fails closed into `"version_incompatible"` on range mismatch or HTTP `426`
-- [ ] A-006 R6: `HostConnection`, `api/{client,grid-client}.ts`, `StateSocket`, `GridTerminalMux` (host-keyed pool), `RelayMux`, and auxiliary URL/storage consumers route through host-scoped connections with zero cross-host leakage under overlapping workspace names and IDs
-- [ ] A-007 R7: Terminal resize, owner/observer takeover (`isOwner`/`takeOwnership`), reconnect `resync(lastSeenSeq)`, and interrupting Host A while typing into Host B work independently with zero dropped Host B keystrokes and clean Host A recovery
-- [ ] A-008 R8: Desktop CI (`.github/workflows/ci.yml`) and release workflows (`.github/workflows/release.yml`) build/stage the local React bundle and verify desktop packaging; Electron E2E, shell demo (`just demo bundled-ui-two-hosts`), and interactive latency comparison (bundled UI vs. existing viewer) run on isolated fixtures
+- [x] A-001 R1: `scripts/stage-desktop-ui.sh` and `scripts/build-desktop.sh` stage `app/frontend/dist/` into `app/desktop/dist/ui/`, `electron-builder.yml` packages it, and bundled-UI mode defaults to OFF unless opted in via `--bundled-ui`, `GRID_DESKTOP_BUNDLED_UI=1`, or `prefs.ui.bundledUi: true`
+- [x] A-002 R2: Opt-in bundled Electron UI boots cleanly offline on `grid-app://ui/` with zero running servers, serves SPA routes and assets with path-traversal protection, and returns HTTP `404` for `/api/*`, `/ws/*`, and missing `/assets/*`
+- [x] A-003 R3: Every host-scoped privileged IPC call in bundled-UI mode requires main-frame `grid-app://ui` origin and authoritative `hostId` match against the sender view's bound host; `window.gridShell.host` reflects main's binding
+- [x] A-004 R4: Web-tile guests (`persist:rk-web:<host.id>`) have no `preload` (`window.gridShell === undefined`), deny-all permissions, per-host storage isolation, and cannot navigate to `grid-app:` or `file:`; bundled-UI outbound `/api/*`/`/ws/*` is confined to each view's bound host with WS header stripping scoped strictly to that host's `/ws/{state,grid/terminals,terminals,gui}` paths
+- [x] A-005 R5: Invalid/self-signed TLS certificates fail closed with `"cert_error"` diagnostics (no bypass); client negotiates `[1, 1]` against `GET /api/health` (`api.{min,max}`), sends `X-Grid-Api-Version: 1` on `POST /api/*`, and fails closed into `"version_incompatible"` on range mismatch or HTTP `426`
+- [x] A-006 R6: `HostConnection`, `api/{client,grid-client}.ts`, `StateSocket`, `GridTerminalMux` (host-keyed pool), `RelayMux`, and auxiliary URL/storage consumers route through host-scoped connections with zero cross-host leakage under overlapping workspace names and IDs
+- [x] A-007 R7: Terminal resize, owner/observer takeover (`isOwner`/`takeOwnership`), reconnect `resync(lastSeenSeq)`, and interrupting Host A while typing into Host B work independently with zero dropped Host B keystrokes and clean Host A recovery
+- [x] A-008 R8: Desktop CI (`.github/workflows/ci.yml`) and release workflows (`.github/workflows/release.yml`) build/stage the local React bundle and verify desktop packaging; Electron E2E, shell demo (`just demo bundled-ui-two-hosts`), and interactive latency comparison (bundled UI vs. existing viewer) run on isolated fixtures
 
 ### Behavioral Correctness
 
-- [ ] A-009 R1: Default non-bundled Electron viewer mode (`grid serve` remote-origin loading) and existing browser SPA behavior continue passing all existing frontend and desktop E2E tests unchanged
-- [ ] A-010 R6: Concurrent `GET` requests to identical paths (`/api/health`, `/api/grid/host`) on Host A and Host B do not collide in `deduplicatedFetch`
+- [x] A-009 R1: Default non-bundled Electron viewer mode (`grid serve` remote-origin loading) and existing browser SPA behavior continue passing all existing frontend and desktop E2E tests unchanged
+- [x] A-010 R6: Concurrent `GET` requests to identical paths (`/api/health`, `/api/grid/host`) on Host A and Host B do not collide in `deduplicatedFetch`
 
 ### Scenario Coverage
 
-- [ ] A-011 R2, R6, R7: Electron E2E (`app/desktop/tests/e2e/bundled-ui-two-hosts.spec.ts`) proves offline startup, two isolated headless `gridd` hosts with overlapping workspace names (`shared-ws`), independent resize, ownership takeover, interrupting Host A while typing into Host B, and Host A reconnect/resync
-- [ ] A-012 R4, R5: Electron E2E and unit tests prove guest isolation (`window.gridShell === undefined`, separate cookie/storage jars), cross-host/subframe IPC rejection, fail-closed self-signed HTTPS cert refusal, and fail-closed incompatible API version / HTTP `426` refusal
-- [ ] A-013 R8: Interactive terminal latency comparison records `p50`/`p95`/`p99` ms for bundled UI vs. existing viewer on the isolated rig, and `just demo bundled-ui-two-hosts` produces a shell recording on private Xvfb
+- [x] A-011 R2, R6, R7: Electron E2E (`app/desktop/tests/e2e/bundled-ui-two-hosts.spec.ts`) proves offline startup, two isolated headless `gridd` hosts with overlapping workspace names (`shared-ws`), independent resize, ownership takeover, interrupting Host A while typing into Host B, and Host A reconnect/resync
+- [x] A-012 R4, R5: Electron E2E and unit tests prove guest isolation (`window.gridShell === undefined`, separate cookie/storage jars), cross-host/subframe IPC rejection, fail-closed self-signed HTTPS cert refusal, and fail-closed incompatible API version / HTTP `426` refusal
+- [x] A-013 R8: Interactive terminal latency comparison records `p50`/`p95`/`p99` ms for bundled UI vs. existing viewer on the isolated rig, and `just demo bundled-ui-two-hosts` produces a shell recording on private Xvfb
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R2, R3: Missing `dist/ui/index.html` when bundled-UI mode is opted in fails with a clear diagnostic rather than silently loading untrusted content; offline bundled-UI views cannot invoke host-scoped mutating IPC calls
-- [ ] A-015 R5: Pre-negotiation transition servers omitting `health.api` continue to interoperate with client version `1` (matching `api/version_guard.go`), while servers advertising incompatible ranges or returning HTTP `426` stop reconnect loops and surface upgrade guidance
+- [x] A-014 R2, R3: Missing `dist/ui/index.html` when bundled-UI mode is opted in fails with a clear diagnostic rather than silently loading untrusted content; offline bundled-UI views cannot invoke host-scoped mutating IPC calls
+- [x] A-015 R5: Pre-negotiation transition servers omitting `health.api` continue to interoperate with client version `1` (matching `api/version_guard.go`), while servers advertising incompatible ranges or returning HTTP `426` stop reconnect loops and surface upgrade guidance
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New desktop modules (`bundled-ui.ts`, `api-version.ts`) follow the electron-free pure-module + `node:test` pattern of `hosts.ts`/`views.ts`/`web-views.ts`; frontend TypeScript uses type narrowing over `as` casts and avoids magic strings/numbers
-- [ ] A-017 No unnecessary duplication: Existing utilities (`normalizeStrictOrigin`, `isLoopbackOrigin`, `views.ts`, `web-views.ts`, `api/client.ts`, `api/grid-client.ts`) are reused rather than duplicated
-- [ ] A-018 Test intent comments & fast feedback: Every Playwright `test()` in new/modified desktop E2E specs carries the required JSDoc `Proves:` + `Steps:` block (Constitution § Test Intent Comments), and all verification runs via `just` recipes within Constitution § Fast Feedback budgets without touching live workspaces
+- [x] A-016 Pattern consistency: New desktop modules (`bundled-ui.ts`, `api-version.ts`) follow the electron-free pure-module + `node:test` pattern of `hosts.ts`/`views.ts`/`web-views.ts`; frontend TypeScript uses type narrowing over `as` casts and avoids magic strings/numbers
+- [x] A-017 No unnecessary duplication: Existing utilities (`normalizeStrictOrigin`, `isLoopbackOrigin`, `views.ts`, `web-views.ts`, `api/client.ts`, `api/grid-client.ts`) are reused rather than duplicated
+- [x] A-018 Test intent comments & fast feedback: Every Playwright `test()` in new/modified desktop E2E specs carries the required JSDoc `Proves:` + `Steps:` block (Constitution § Test Intent Comments), and all verification runs via `just` recipes within Constitution § Fast Feedback budgets without touching live workspaces
 
 ### Security
 
-- [ ] A-019 R2, R3, R4: Zero `nodeIntegration`, `sandbox: true`, `contextIsolation: true`, no preload on web-tile guests, strict `grid-app://ui/` path containment (traversal/symlink escape rejected), strict main-frame + `hostId` IPC gating, no TLS `certificate-error` bypass, and zero weakening of `gridd`'s `checkSharedWSOrigin`
+- [x] A-019 R2, R3, R4: Zero `nodeIntegration`, `sandbox: true`, `contextIsolation: true`, no preload on web-tile guests, strict `grid-app://ui/` path containment (traversal/symlink escape rejected), strict main-frame + `hostId` IPC gating, no TLS `certificate-error` bypass, and zero weakening of `gridd`'s `checkSharedWSOrigin`
 
 ## Notes
 
@@ -176,6 +176,17 @@ Under bundled-UI multi-host operation, each host's `GridTerminalMux` SHALL indep
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/desktop/src/main.ts:4473,4570,4580-4770` — redundant `if (!isHostsSender(event))` checks and duplicate `webSenderHost(event, payload)` calls inside `web:*` handlers now that `webSenderHost`/`webSenderGuest` delegate to `resolveSenderHostView` (which already checks `isHostsSender`)
+- `app/desktop/src/main.ts:3274` — unused `opts: { allowOffline?: boolean }` parameter on `resolveSenderHostView` (no call site passes `allowOffline`)
+
+## Deferred Findings
+
+- should-fix — `app/desktop/tests/e2e/bundled-ui-latency.mjs:30-46,185-248` — (parsimony: `reuse-existing-utility`) reimplements `allocateFreePort`, backend binary build, isolated daemon startup, workspace/tab creation, and `gmuxd.pid` cleanup already in `app/desktop/tests/e2e/_bundled-two-hosts.ts`; consolidate into a shared helper
+- scope — `app/frontend/src/components/code-surface.tsx:88-102` — `codeServerSrc` and `codeServerWorkspaceSrc` still emit root-relative `/code/?...` URLs (and `app/desktop/src/bundled-ui.ts:163` sets `frame-src 'none'`), so opening a code-server iframe surface in bundled mode hits `grid-app://ui/code/` (404) and CSP; host-scope `/code/` URLs and bound-host `frame-src` if code-server surfaces are supported under bundled-UI mode
+- scope — `app/frontend/src/instance-accent.ts:45-60` — `INSTANCE_COLOR_STORAGE_KEY` localStorage echo cache is not host-namespaced via `hostStorageKey`, so in bundled mode switching hosts can briefly flash the previous host's cached accent color before `GET /api/settings/instance-color` resolves
 
 ## Assumptions
 

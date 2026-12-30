@@ -166,6 +166,7 @@ import {
   findHostByOrigin,
   HostEntry,
   HostInfo,
+  HostList,
   hostInfos,
   isHostAccentHex,
   loadHosts,
@@ -662,8 +663,8 @@ function registeredOrigins(): Set<string> {
 }
 
 function isAllowedNavigation(url: string): boolean {
-  if (bundledUiEnabled && isBundledUiOrigin(url)) return true;
   if (url.startsWith(WELCOME_URL)) return true;
+  if (bundledUiEnabled) return isBundledUiOrigin(url);
   const origin = originOf(url);
   return origin !== null && registeredOrigins().has(origin);
 }
@@ -783,6 +784,7 @@ function reconcileHostsYaml(): void {
   reconcilingHostsYaml = true;
   try {
     const res = syncHostsWithYaml(userDataDir(), resolveHostsYamlPath());
+    invalidateHostsCache();
     if (res.yamlError !== undefined) {
       console.warn(`hosts.yaml reconciliation skipped: ${res.yamlError}`);
       return;
@@ -1166,6 +1168,27 @@ interface ViewHost {
   url: string;
   canonicalUrl?: string;
   lastPath?: string;
+}
+
+let cachedHostsList: HostList | null = null;
+
+function invalidateHostsCache(): void {
+  cachedHostsList = null;
+}
+
+function getCachedHostsList(): HostList {
+  if (cachedHostsList === null) {
+    cachedHostsList = loadHosts(userDataDir());
+  }
+  return cachedHostsList;
+}
+
+function cachedHostForView(hostId: string): ViewHost | null {
+  if (hostId === OFFLINE_HOST_ID) return null;
+  if (hostId === DEV_HOST_ID && devUrl) {
+    return { id: DEV_HOST_ID, name: originOf(devUrl) ?? PRODUCT_NAME, url: originOf(devUrl) ?? devUrl };
+  }
+  return getCachedHostsList().hosts.find((host) => host.id === hostId) ?? null;
 }
 
 function hostForView(hostId: string): ViewHost | null {
@@ -1787,6 +1810,9 @@ function attachHostView(
   const paint = switchPaint(views, windowId, host.id);
   applyOverlayColor(paint.themeColor ?? DEFAULT_STRIP_COLOR, win);
   repaintBadge(); // the displayed set changed — recompute the aggregate
+  if (host.id !== OFFLINE_HOST_ID && !cachedHostForView(host.id)) {
+    invalidateHostsCache();
+  }
   if (created) {
     // Restore is creation-time only: warm switches keep the live route unless
     // an explicit navigatePath or settings deep-link was requested.
@@ -2203,6 +2229,7 @@ function broadcastToHostViews(channel: string, payload?: unknown): void {
 }
 
 function notifyServersChanged(): void {
+  invalidateHostsCache();
   if (serversChangedTimer !== null) return;
   serversChangedTimer = setTimeout(() => {
     serversChangedTimer = null;
@@ -2339,9 +2366,21 @@ async function tryAutoSwitchHostUrl(
   if (!migrated.ok || !migrated.changed) {
     return { switched: false, url: latest.url };
   }
+  invalidateHostsCache();
   if (!views.entries.some((e) => e.hostId === latest.id)) {
     hostProxyStates.delete(latest.id);
     closeHostProxyListener(latest.id);
+  }
+  if (bundledUiEnabled) {
+    for (const entry of views.entries) {
+      if (entry.hostId === latest.id && !entry.handle.webContents.isDestroyed()) {
+        entry.handle.webContents.send("host:binding-changed", {
+          hostId: latest.id,
+          origin: migrated.host.url,
+          canonicalUrl: migrated.host.canonicalUrl,
+        });
+      }
+    }
   }
   rebuildMenu();
   return { switched: true, url: migrated.host.url, previousUrl: latest.url };
@@ -2387,6 +2426,7 @@ function startTailscaleRenameHandoff(hostId: string, expectedOrigin: string): vo
         outcome.canonicalUrl ?? expectedOrigin,
       );
       if (!migrated.ok) return;
+      invalidateHostsCache();
 
       hostProxyStates.delete(hostId);
       closeHostProxyListener(hostId);
@@ -2408,7 +2448,11 @@ function startTailscaleRenameHandoff(hostId: string, expectedOrigin: string): vo
         if (curUrl && !isRecoverUrl(curUrl)) {
           try {
             const parsedUrl = new URL(curUrl);
-            if (parsedUrl.origin === previousUrl || parsedUrl.origin === migrated.host.url) {
+            if (
+              (bundledUiEnabled && isBundledUiOrigin(curUrl)) ||
+              parsedUrl.origin === previousUrl ||
+              parsedUrl.origin === migrated.host.url
+            ) {
               route = parsedUrl.pathname + parsedUrl.search;
             }
           } catch {
@@ -2418,7 +2462,16 @@ function startTailscaleRenameHandoff(hostId: string, expectedOrigin: string): vo
         stopLoadGraceRetry(entry.windowId, entry.hostId);
         stopRecoverHealthPoll(entry.windowId, entry.hostId);
         viewLoadFailed.delete(viewKey(entry.windowId, entry.hostId));
-        void wc.loadURL(migrated.host.url + route);
+        if (bundledUiEnabled) {
+          void wc.loadURL(bundledUiRouteUrl(route || "/"));
+          wc.send("host:binding-changed", {
+            hostId,
+            origin: migrated.host.url,
+            canonicalUrl: migrated.host.canonicalUrl,
+          });
+        } else {
+          void wc.loadURL(migrated.host.url + route);
+        }
         const win = windows.get(entry.windowId);
         if (win && !win.isDestroyed() && activeHostForWindow(views, win.id) === hostId) {
           setWindowTitle(win);
@@ -5058,7 +5111,7 @@ void app.whenReady().then(() => {
         callback({});
         return;
       }
-      const host = entry.hostId === OFFLINE_HOST_ID ? null : hostForView(entry.hostId);
+      const host = entry.hostId === OFFLINE_HOST_ID ? null : cachedHostForView(entry.hostId);
       const allowed = isAllowedBundledOutboundUrl(
         details.url,
         host?.url ?? null,
@@ -5071,7 +5124,7 @@ void app.whenReady().then(() => {
       if (typeof details.webContentsId === "number") {
         const entry = findViewByWebContentsId(views, details.webContentsId);
         if (entry && entry.hostId !== OFFLINE_HOST_ID) {
-          const host = hostForView(entry.hostId);
+          const host = cachedHostForView(entry.hostId);
           if (
             host &&
             shouldStripBundledWsHeaders(details.url, host.url, host.canonicalUrl ?? null)

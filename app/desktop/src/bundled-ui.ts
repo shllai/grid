@@ -204,9 +204,7 @@ function hasUnsafeRawPathSegments(rawUrl: string): boolean {
   }
   if (decoded.includes("\0") || decoded.includes("\\")) return true;
   for (const segment of rawPath.split("/")) {
-    if (segment === ".." || segment === ".") {
-      if (segment === "..") return true;
-    }
+    if (segment === "..") return true;
   }
   for (const segment of decoded.split("/")) {
     if (segment === "..") return true;
