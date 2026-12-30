@@ -437,7 +437,7 @@ The desktop shell stores app preferences in `<userData>/prefs.json` (schema `ver
 - `view.zoomLevel` stores one Chromium zoom level for the app. Finite levels are clamped to `[-7.5, 8.5]`. A missing, non-numeric, or non-finite level uses level `0` (Actual Size). (ctk1)
 - `viewer.terminalFontSize` accepts a finite number clamped to 8–24 px or `null` for an explicit reset to the device default. Only an absent key is eligible for seeding.
 - `viewer.sidebarOpen` accepts a boolean. An absent value uses the viewport default.
-- `viewer.sidebarWidth` accepts a finite number clamped to 160–400 px. The default is 220 px.
+- `viewer.sidebarWidth` accepts a finite number clamped to 160–480 px. The default is 220 px (`WIDTH_BOUNDS` in `app/desktop/src/prefs.ts`, aligned with `SIDEBAR_WIDTH_BOUNDS` in `app/frontend/src/lib/viewer-prefs.ts`). (`261230-rr6o-terminal-sizing-split-priority-sidebar-resize`)
 - `viewer.shellNotifications` accepts a boolean. The default is off. An explicit `false` is a saved value and prevents a seed.
 - `viewer.quakeOpacity` accepts a finite number clamped to 0.50–1.00 without rounding to slider steps. The default is 0.95.
 - `viewer.sidebarSectionBoards`, `viewer.sidebarSectionServer`, `viewer.sidebarSectionPane`, and `viewer.sidebarSectionHost` accept booleans for the sidebar's section-visibility rail toggles. (8apx)
