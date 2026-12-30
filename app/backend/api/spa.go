@@ -10,22 +10,21 @@ import (
 	"strings"
 	"sync"
 
-	"grid/build"
-
 	"github.com/go-chi/chi/v5"
 )
 
 // spaDir is the directory containing the built SPA assets (used in dev/filesystem mode).
 var spaDir = "app/frontend/dist"
 
-// useEmbeddedSPA controls whether mountSPA serves from the embedded FS or the filesystem.
-// Defaults to the result of hasEmbeddedAssets(); overridden by tests to force filesystem mode.
-var useEmbeddedSPA = hasEmbeddedAssets()
+// useEmbeddedSPA controls whether mountSPA serves from the package-level
+// embeddedSPASub test seam instead of the filesystem. Production builds supply
+// an embedded fs.FS via ServerOptions / SetSPAFS.
+var useEmbeddedSPA bool
 
 // embeddedSPASub returns the embedded frontend sub-FS. Overridden by tests to
 // serve a synthetic fs.FS (e.g. fstest.MapFS) through the embedded-mode
 // handler — the test-build embed.FS contains only .gitkeep.
-var embeddedSPASub = func() (fs.FS, error) { return fs.Sub(build.Frontend, "frontend") }
+var embeddedSPASub = func() (fs.FS, error) { return nil, fs.ErrNotExist }
 
 // Cache policies for SPA responses. Vite content-hashes every filename under
 // /assets/ (a rebuild changes the URL), so those files are safe to cache
@@ -58,10 +57,13 @@ func setSPACacheControl(w http.ResponseWriter, urlPath string) {
 	}
 }
 
-// hasEmbeddedAssets reports whether the embedded frontend FS contains real build output
-// (i.e., more than just the .gitkeep placeholder).
-func hasEmbeddedAssets() bool {
-	entries, err := fs.ReadDir(build.Frontend, "frontend")
+// hasEmbeddedAssetsFS reports whether an embedded frontend FS contains real
+// build output (i.e., more than just the .gitkeep placeholder).
+func hasEmbeddedAssetsFS(fsys fs.FS) bool {
+	if fsys == nil {
+		return false
+	}
+	entries, err := fs.ReadDir(fsys, "frontend")
 	if err != nil {
 		return false
 	}
@@ -73,8 +75,56 @@ func hasEmbeddedAssets() bool {
 	return false
 }
 
-func (s *Server) mountSPA(r chi.Router) {
+// SetServerMode sets the server runtime mode (transition vs headless).
+func (s *Server) SetServerMode(mode ServerMode) {
+	s.serverMode = mode
+}
+
+// ServerMode returns the active server runtime mode, defaulting to
+// ServerModeTransition when unset.
+func (s *Server) ServerMode() ServerMode {
+	if s.serverMode == "" {
+		return ServerModeTransition
+	}
+	return s.serverMode
+}
+
+// SetSPAFS configures an optional embedded SPA filesystem (for example,
+// frontendembed.Frontend in transition mode). Passing nil leaves SPA serving in
+// filesystem mode (or disabled when ServerModeHeadless).
+func (s *Server) SetSPAFS(fsys fs.FS) {
+	s.spaFS = fsys
+	s.spaEmbedded = hasEmbeddedAssetsFS(fsys)
+}
+
+func (s *Server) usesEmbeddedSPA() bool {
+	return useEmbeddedSPA || s.spaEmbedded
+}
+
+func (s *Server) openEmbeddedSPASub() (fs.FS, error) {
 	if useEmbeddedSPA {
+		return embeddedSPASub()
+	}
+	if s.spaFS != nil {
+		return fs.Sub(s.spaFS, "frontend")
+	}
+	return embeddedSPASub()
+}
+
+func (s *Server) handleHeadlessNotFound(w http.ResponseWriter, req *http.Request) {
+	if strings.HasPrefix(req.URL.Path, "/api/") || strings.HasPrefix(req.URL.Path, "/ws/") {
+		http.NotFound(w, req)
+		return
+	}
+	writeErrorCode(w, http.StatusNotFound, "headless_server", "headless server: browser UI is not served by gridd")
+}
+
+func (s *Server) mountSPA(r chi.Router) {
+	if s.ServerMode().IsHeadless() {
+		r.Get("/*", s.handleHeadlessNotFound)
+		return
+	}
+	if s.usesEmbeddedSPA() {
 		s.mountEmbeddedSPA(r)
 	} else {
 		s.mountFilesystemSPA(r)
@@ -84,7 +134,7 @@ func (s *Server) mountSPA(r chi.Router) {
 // mountEmbeddedSPA serves the SPA from the embedded filesystem (production mode).
 func (s *Server) mountEmbeddedSPA(r chi.Router) {
 	// Sub into the "frontend" subdirectory of the embed.FS.
-	sub, err := embeddedSPASub()
+	sub, err := s.openEmbeddedSPASub()
 	if err != nil {
 		s.logger.Error("failed to open embedded frontend", "err", err)
 		return

@@ -539,15 +539,15 @@ func repointLauncherAfterUpgrade(sink outputSink, oldExe, brewBinPath string) bo
 	})
 	if err != nil {
 		sink.Notef("warning: could not re-point hook launcher: %v\n", err)
-		return res.prev != "" && res.prev != oldExe
+		return res.Prev != "" && res.Prev != oldExe
 	}
 	//exhaustive:enforce
-	switch res.status {
+	switch res.Status {
 	case launcherAbsent, launcherForeign:
 		// Absent or user-owned non-symlink — nothing points to oldExe.
 		return true
 	case launcherCurrent, launcherRepointed:
-		if res.target == oldExe {
+		if res.Target == oldExe {
 			sink.Notef("warning: hook launcher still targets previous keg %s\n", oldExe)
 			return false
 		}

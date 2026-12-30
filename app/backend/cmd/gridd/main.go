@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"grid/api"
+	"grid/internal/portpolicy"
+	"grid/internal/serverboot"
+	"grid/internal/tmux"
+)
+
+// version is set at build time via ldflags: -X main.version=...
+var version = "dev"
+
+// telemetryRelease is "true" only in binaries the release workflow builds
+// (-X main.telemetryRelease=true).
+var telemetryRelease string
+
+func displayVersion() string {
+	if version == "dev" || strings.HasPrefix(version, "v") {
+		return version
+	}
+	return "v" + version
+}
+
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprintf(w, `gridd — headless foreground Grid server
+
+Usage:
+  gridd [flags]
+
+Flags:
+  -h, --help       Show help and exit
+  -v, --version    Show version and exit
+
+Environment variables:
+  GRID_HOST               Host interface to bind (default "127.0.0.1")
+  GRID_PORT               Port to bind (default %[1]d)
+  GRID_CODE_SERVER_PORT   Override code-server proxy port (default GRID_PORT+2)
+  GRID_CONFIG_DIR         Override config directory (default ~/.config/grid)
+  XDG_STATE_HOME          Override state directory (stores grid/state.db and mux/)
+  GRID_DAEMON_LOG         Optional file path to tee structured server logs
+  LOG_LEVEL               Set "debug" for verbose logging
+
+Port resolution (lowest to highest):
+  default %[1]d < 'port:' in ~/.config/grid/config.yaml < GRID_PORT
+
+Notes:
+  gridd runs strictly in the foreground and serves the HTTP/WebSocket/MCP API
+  without embedding or serving the browser UI. For the transition browser UI
+  entrypoint, use 'grid serve'.
+`, portpolicy.DaemonDefault)
+}
+
+func runArgs(ctx context.Context, args []string, stdout, stderr io.Writer, bindAddr string, hooks serverboot.Hooks) int {
+	fs := flag.NewFlagSet("gridd", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var showVersion bool
+	var showHelp bool
+	fs.BoolVar(&showVersion, "version", false, "print version and exit")
+	fs.BoolVar(&showVersion, "v", false, "print version and exit")
+	fs.BoolVar(&showHelp, "help", false, "show help and exit")
+	fs.BoolVar(&showHelp, "h", false, "show help and exit")
+	fs.Usage = func() { printUsage(stderr) }
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if showHelp {
+		printUsage(stdout)
+		return 0
+	}
+	if showVersion {
+		_, _ = fmt.Fprintf(stdout, "gridd version %s\n", displayVersion())
+		return 0
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "gridd: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+
+	tmux.EnsureUTF8Locale()
+	if err := serverboot.Run(ctx, serverboot.Options{
+		Version:          version,
+		TelemetryRelease: telemetryRelease == "true",
+		ServerMode:       api.ServerModeHeadless,
+		BindAddr:         bindAddr,
+		Hooks:            hooks,
+	}); err != nil {
+		_, _ = fmt.Fprintf(stderr, "gridd: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(runArgs(context.Background(), os.Args[1:], os.Stdout, os.Stderr, "", serverboot.Hooks{}))
+}

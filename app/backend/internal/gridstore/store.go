@@ -40,6 +40,19 @@ func (e *CorruptError) Error() string {
 
 func (e *CorruptError) Unwrap() error { return e.Err }
 
+// IncompatibleSchemaError indicates state.db records a schema_version newer
+// than this binary supports; writes are refused fail-closed to prevent
+// silent data corruption or downgrade.
+type IncompatibleSchemaError struct {
+	Path      string
+	Found     int
+	Supported int
+}
+
+func (e *IncompatibleSchemaError) Error() string {
+	return fmt.Sprintf("gridstore: incompatible schema version %d in %s (supported %d)", e.Found, e.Path, e.Supported)
+}
+
 // RevConflictError indicates a CAS expected_rev mismatch against disk state.
 type RevConflictError struct {
 	ExpectedRev      int64
@@ -65,8 +78,9 @@ func (e *IdempotencyConflictError) Error() string {
 type Store struct {
 	dir string
 
-	openMu sync.Mutex
-	db     *sql.DB
+	openMu                sync.Mutex
+	db                    *sql.DB
+	incompatibleSchemaErr *IncompatibleSchemaError
 
 	cpMu          sync.Mutex
 	writesSinceCP int
@@ -95,6 +109,26 @@ func (s *Store) EnsureDirs() error {
 		return fmt.Errorf("gridstore: mkdir %s: %w", s.dir, err)
 	}
 	return nil
+}
+
+// HostID returns the durable stable host identifier persisted in state.db's
+// meta table, generating it on first open if absent.
+func (s *Store) HostID() (string, error) {
+	var id string
+	err := s.withReadTx(func(ctx context.Context, tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'host_id'`).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := ValidateHostID(id); err != nil {
+		return "", &CorruptError{Path: s.DBPath(), Err: err}
+	}
+	return id, nil
 }
 
 // ReadHost reads host state fresh from state.db. Missing host row returns a

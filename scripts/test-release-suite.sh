@@ -9,3 +9,4 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 "$script_dir/test-release.sh"
 "$script_dir/test-latest-release-tag.sh"
+"$script_dir/test-package-archive.sh"

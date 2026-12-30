@@ -1,0 +1,24 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-30T11:51:33Z"}
+{"args":"SHL-170: Build and negotiate a headless Grid server (gridd)","cmd":"fab-new","event":"command","ts":"2026-12-30T11:51:33Z"}
+{"delta":"+0.0","event":"confidence","score":4.6,"trigger":"calc-score","ts":"2026-12-30T11:53:30Z"}
+{"action":"exit","duration_s":117,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-30T11:53:30Z"}
+{"delta":"+0.0","event":"confidence","score":4.6,"trigger":"calc-score","ts":"2026-12-30T11:54:02Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-30T11:58:15Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-30T11:59:04Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"4f331d69","rung":"pane","stage":"apply","ts":"2026-12-30T12:02:31Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-30T12:07:19Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-30T12:07:50Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-30T12:09:04Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-30T12:10:53Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-30T12:12:18Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-30T12:14:43Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-30T12:15:29Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-30T12:16:13Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-30T12:17:32Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-30T12:29:13Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-30T12:30:14Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-30T12:30:42Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-30T12:43:06Z"}
+{"action":"end","cli":"pi","duration_s":2435,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"4f331d69","rung":"pane","stage":"apply","state":"done","ts":"2026-12-30T12:43:06Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2673,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-30T12:43:37Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-30T12:43:37Z"}

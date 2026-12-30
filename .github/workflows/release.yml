@@ -109,8 +109,8 @@ jobs:
 
       - name: Stage embedded assets
         run: |
-          mkdir -p embed-assets/codebridge
-          cp -r app/frontend/dist embed-assets/frontend
+          mkdir -p embed-assets/codebridge embed-assets/frontendembed
+          cp -r app/frontend/dist embed-assets/frontendembed/frontend
           cp "app/code-bridge/grid-code-bridge-${{ steps.version.outputs.version }}.vsix" \
             embed-assets/codebridge/grid-code-bridge.vsix
           echo "${{ steps.version.outputs.version }}" > embed-assets/codebridge/VERSION
@@ -187,18 +187,28 @@ jobs:
 
       - name: Compile and archive
         run: |
-          cd app/backend
           version="${{ needs.prepare.outputs.version }}"
-          output="grid-${version}-${{ matrix.os }}-${{ matrix.arch }}"
-          mkdir -p "../../dist/${output}"
-          CGO_ENABLED=0 GOOS="${{ matrix.os }}" GOARCH="${{ matrix.arch }}" \
-            go build -ldflags "-s -w -X main.version=${version} -X main.telemetryRelease=true" \
-            -o "../../dist/${output}/grid" ./cmd/grid
-          if command -v pigz >/dev/null 2>&1; then
-            tar -I pigz -cf "../../dist/${output}.tar.gz" -C "../../dist/${output}" grid
-          else
-            tar -czf "../../dist/${output}.tar.gz" -C "../../dist/${output}" grid
-          fi
+          target_dir="dist/bin-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "$target_dir"
+          (
+            cd app/backend
+            CGO_ENABLED=0 GOOS="${{ matrix.os }}" GOARCH="${{ matrix.arch }}" \
+              go build -ldflags "-s -w -X main.version=${version} -X main.telemetryRelease=true" \
+              -o "../../${target_dir}/grid" ./cmd/grid
+            CGO_ENABLED=0 GOOS="${{ matrix.os }}" GOARCH="${{ matrix.arch }}" \
+              go build -ldflags "-s -w -X main.version=${version} -X main.telemetryRelease=true" \
+              -o "../../${target_dir}/gridd" ./cmd/gridd
+          )
+          ./scripts/package-archive.sh \
+            --version "${version}" \
+            --os "${{ matrix.os }}" \
+            --arch "${{ matrix.arch }}" \
+            --grid-bin "${target_dir}/grid" \
+            --gridd-bin "${target_dir}/gridd" \
+            --vsix "app/backend/build/codebridge/grid-code-bridge.vsix" \
+            --vsix-version "app/backend/build/codebridge/VERSION" \
+            --out-dir "dist" \
+            --no-checksums
 
       - name: Upload binary tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,160 @@
+package serverboot
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"grid/api"
+	"grid/internal/config"
+	"grid/internal/settings"
+	"grid/internal/tmux"
+)
+
+func TestManagedPollingEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name, ver, optIn string
+		want             bool
+	}{
+		{name: "dev default", ver: "dev"},
+		{name: "dev opt-in", ver: "dev", optIn: "1", want: true},
+		{name: "release default", ver: "1.2.3", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(DevAlwaysOnEnv, tc.optIn)
+			if got := ManagedPollingEnabled(tc.ver); got != tc.want {
+				t.Errorf("ManagedPollingEnabled(%q) = %v, want %v", tc.ver, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWarnReservedPorts(t *testing.T) {
+	buf := new(bytes.Buffer)
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	WarnReservedPorts(config.Config{Port: 21000}, "dev")
+	if buf.Len() != 0 {
+		t.Errorf("dev build on rig port warned unexpectedly: %s", buf.String())
+	}
+
+	WarnReservedPorts(config.Config{Port: 21000}, "1.2.3")
+	if !strings.Contains(buf.String(), "daemon :21000") || !strings.Contains(buf.String(), "block=rig") {
+		t.Errorf("release build on rig port missing expected warning: %s", buf.String())
+	}
+}
+
+func TestRepointLauncherAbsentAndForeign(t *testing.T) {
+	called := false
+	RepointLauncher(false, LauncherHooks{
+		LauncherPath: func() (string, error) {
+			called = true
+			return "", nil
+		},
+	})
+	if called {
+		t.Fatal("RepointLauncher(false) must not probe launcher path")
+	}
+
+	res, err := RepointLauncherTarget(LauncherHooks{
+		LauncherPath: func() (string, error) { return "/tmp/absent", nil },
+		Lstat:        func(string) (os.FileInfo, error) { return nil, fs.ErrNotExist },
+	}, func() (string, error) { return "/opt/grid", nil })
+	if err != nil || res.Status != LauncherAbsent {
+		t.Fatalf("absent status = (%v, %v), want LauncherAbsent", res.Status, err)
+	}
+}
+
+func TestStartGHHooksWatcherSkipsDev(t *testing.T) {
+	started := make(chan struct{}, 1)
+	watchFn := func(context.Context, time.Duration) { started <- struct{}{} }
+
+	StartGHHooksWatcher(context.Background(), "dev", watchFn)
+	select {
+	case <-started:
+		t.Fatal("dev build must not start gh-hooks watcher")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	StartGHHooksWatcher(context.Background(), "1.2.3", watchFn)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("release build did not start gh-hooks watcher")
+	}
+}
+
+func TestRunIsolatedHeadlessLifecycle(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
+	t.Setenv(settings.ConfigDirEnv, filepath.Join(tmp, "config"))
+	t.Setenv("TMUX_TMPDIR", filepath.Join(tmp, "tmux"))
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GRID_PORT", "")
+	t.Setenv("GRID_HOST", "127.0.0.1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	readyCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- Run(ctx, Options{
+			Version:    "dev",
+			ServerMode: api.ServerModeHeadless,
+			BindAddr:   "127.0.0.1:0",
+			Hooks: Hooks{
+				TmuxVersionProbe: func(context.Context) (tmux.Version, bool) { return tmux.Version{}, false },
+				OnServerReady: func(_ context.Context, addr string, _ *api.Server) {
+					readyCh <- addr
+				},
+			},
+		})
+	}()
+
+	var addr string
+	select {
+	case addr = <-readyCh:
+	case err := <-errCh:
+		t.Fatalf("Run exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for serverboot.Run OnServerReady")
+	}
+
+	resp, err := http.Get("http://" + addr + "/api/health")
+	if err != nil {
+		t.Fatalf("GET /api/health: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/health status = %d, want 200", resp.StatusCode)
+	}
+	var health map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if health["serverMode"] != "headless" {
+		t.Errorf("serverMode = %v, want headless", health["serverMode"])
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Run shutdown error: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for serverboot.Run shutdown")
+	}
+}

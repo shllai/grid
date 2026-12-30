@@ -1,0 +1,438 @@
+package serverboot
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"grid/api"
+	"grid/internal/announce"
+	"grid/internal/apphome"
+	"grid/internal/config"
+	"grid/internal/cron"
+	"grid/internal/daemon"
+	"grid/internal/operatorloop"
+	"grid/internal/sessions"
+	"grid/internal/settings"
+	"grid/internal/snapshot"
+	"grid/internal/stdioexec"
+	"grid/internal/tailnet"
+	"grid/internal/telemetry"
+	"grid/internal/tmux"
+	"grid/internal/tmuxctl"
+	"grid/internal/updatecheck"
+)
+
+const (
+	bootIDBytes     = 8
+	daemonLogDirMode  = 0o755
+	daemonLogFileMode = 0o644
+	// DevAlwaysOnEnv opts a dev build into managed background actuation.
+	DevAlwaysOnEnv = "GRID_DEV_ALWAYS_ON"
+)
+
+// Options configures a foreground Grid server run (shared by gridd and grid serve).
+type Options struct {
+	Version          string
+	TelemetryRelease bool
+	ServerMode       api.ServerMode
+	SPAFS            fs.FS
+	BindAddr         string
+	Hooks            Hooks
+}
+
+// Hooks supplies optional entrypoint-specific collaborators (for example,
+// grid serve's Cobra-backed /mcp handler or Host Operator loop).
+type Hooks struct {
+	TmuxVersionProbe      func(context.Context) (tmux.Version, bool)
+	GHHooksWatch          func(context.Context, time.Duration)
+	WireMCP               func(ctx context.Context, apiServer *api.Server, cfg config.Config, version string, logger *slog.Logger, dynamicOrigins func() []string)
+	BuildHostOperatorLoop func(snapStore *snapshot.Store) (*operatorloop.HostLoop, bool)
+	CronSessionRespawner  func(snapStore *snapshot.Store) func(context.Context, cron.Fire) cron.Outcome
+	WirePlanCallbacks     func(ctx context.Context, apiServer *api.Server)
+	Autorestore           AutorestoreHooks
+	Launcher              LauncherHooks
+	GigFacts              *GigFactsRuntime
+	OnServerReady         func(ctx context.Context, addr string, apiServer *api.Server)
+}
+
+// ManagedPollingEnabled reports whether background actuation is enabled for version.
+func ManagedPollingEnabled(version string) bool {
+	return version != "dev" || os.Getenv(DevAlwaysOnEnv) == "1"
+}
+
+// StartGHHooksWatcher starts the grid-gh-hooks watcher for non-dev builds.
+func StartGHHooksWatcher(ctx context.Context, version string, watchFn func(context.Context, time.Duration)) {
+	if version == "dev" {
+		return
+	}
+	if watchFn == nil {
+		watchFn = daemon.WatchGHHooksSettings
+	}
+	go watchFn(ctx, daemon.GHHooksWatchInterval)
+}
+
+// SetupSlog constructs the default slog logger, teeing to GRID_DAEMON_LOG when set.
+func SetupSlog(level slog.Level) *slog.Logger {
+	var out io.Writer = os.Stderr
+	logPath := os.Getenv(daemon.LogEnvVar)
+	var openErr error
+	if logPath != "" {
+		if err := os.MkdirAll(filepath.Dir(logPath), daemonLogDirMode); err != nil {
+			openErr = err
+		} else {
+			f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, daemonLogFileMode)
+			if err != nil {
+				openErr = err
+			} else {
+				out = io.MultiWriter(os.Stderr, f)
+			}
+		}
+	}
+
+	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
+	if openErr != nil {
+		logger.Warn("daemon log unavailable", "path", logPath, "err", openErr)
+	}
+	return logger
+}
+
+func newBootID() string {
+	b := make([]byte, bootIDBytes)
+	if _, err := rand.Read(b); err != nil {
+		slog.Warn("boot id generation failed; boot-based reload disabled", "err", err)
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+type announcedTelemetryNotice struct{ store *announce.Store }
+
+func (g announcedTelemetryNotice) ShownAt() (time.Time, bool) {
+	if g.store == nil {
+		return time.Time{}, false
+	}
+	shown, ok := g.store.FirstShownAt(announce.TelemetryNoticeID)
+	return shown, ok && !shown.IsZero()
+}
+
+// DaemonTelemetryConfig builds telemetry configuration for the running daemon.
+func DaemonTelemetryConfig(version string, release bool) telemetry.Config {
+	var gate announcedTelemetryNotice
+	if path, err := apphome.AnnouncementsPath(); err == nil {
+		gate.store = announce.NewStore(path, announce.Registry())
+	}
+	return telemetry.Config{Version: version, Release: release, Gate: gate}
+}
+
+// Run executes the shared foreground Grid HTTP/WebSocket server lifecycle until
+// parentCtx is canceled or SIGINT/SIGTERM is received, then shuts down cleanly.
+func Run(parentCtx context.Context, opts Options) error {
+	if opts.Version == "" {
+		opts.Version = "dev"
+	}
+	if opts.ServerMode == "" {
+		opts.ServerMode = api.ServerModeTransition
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+
+	cfg := config.Load()
+
+	refreshed, err := tmux.EnsureConfig()
+	if err != nil {
+		return fmt.Errorf("ensuring tmux config: %w", err)
+	}
+
+	launcherHooks := opts.Hooks.Launcher.withDefaults()
+	selfManaged := ResolveManagedInstalled(launcherHooks.ResolveSelf)
+	RepointLauncher(selfManaged, launcherHooks)
+	if refreshed {
+		sweepCtx, sweepCancel := context.WithTimeout(parentCtx, 30*time.Second)
+		tmux.RefreshSweep(sweepCtx)
+		sweepCancel()
+	}
+
+	logLevel := slog.LevelInfo
+	if l := os.Getenv("LOG_LEVEL"); l != "" {
+		if strings.EqualFold(l, "debug") {
+			logLevel = slog.LevelDebug
+		}
+	} else if strings.EqualFold(settings.Load().LogLevel, "debug") {
+		logLevel = slog.LevelDebug
+	}
+	logger := SetupSlog(logLevel)
+	slog.SetDefault(logger)
+
+	WarnReservedPorts(cfg, opts.Version)
+
+	probeTmux := opts.Hooks.TmuxVersionProbe
+	if probeTmux == nil {
+		probeTmux = tmux.CurrentVersion
+	}
+	vctx, vcancel := context.WithTimeout(parentCtx, tmux.TmuxTimeout)
+	v, vok := probeTmux(vctx)
+	vcancel()
+	if vok && v.BelowFloor() {
+		slog.Warn(tmux.UpgradeHint(runtime.GOOS, exec.LookPath, v.Raw))
+	}
+
+	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	stdioexec.EnableDefaultPool()
+	defer func() {
+		if err := stdioexec.CloseDefaultPool(); err != nil {
+			slog.Warn("stdioexec shutdown error", "err", err)
+		}
+	}()
+	tmux.EnableCommandPipe()
+	defer func() {
+		if err := tmux.CloseCommandPipes(); err != nil {
+			slog.Warn("tmux command pipe shutdown error", "err", err)
+		}
+	}()
+
+	gigRuntime := opts.Hooks.GigFacts
+	if gigRuntime == nil {
+		gigRuntime = NewGigFactsRuntime()
+	}
+	gigRuntime.Start(ctx)
+	go gigRuntime.Watch(ctx)
+
+	started := time.Now().Unix()
+	allowBackgroundActuation := ManagedPollingEnabled(opts.Version)
+
+	router, apiServer := api.NewRouterAndServerWithOptions(ctx, logger, cfg, allowBackgroundActuation, api.RouterOptions{
+		ServerMode: opts.ServerMode,
+		SPAFS:      opts.SPAFS,
+	})
+	if opts.Hooks.WirePlanCallbacks != nil {
+		opts.Hooks.WirePlanCallbacks(ctx, apiServer)
+	}
+	apiServer.SetGigFactsRefresher(gigRuntime.Refresh)
+	sessions.SetConversationLocator(gigRuntime.ChatLocator)
+	sessions.SetAgentFacts(gigRuntime.Store.Get)
+	apiServer.SetChatLocator(gigRuntime.ChatLocator)
+	apiServer.SetGigFactsSnapshot(gigRuntime.Store.Snapshot)
+
+	apiServer.SetVersion(opts.Version, newBootID(), selfManaged, started, cfg.Port)
+	if path, err := apphome.AnnouncementsPath(); err != nil {
+		logger.Warn("announcements state path unavailable", "error", err)
+	} else {
+		apiServer.SetAnnouncements(announce.NewStore(path, announce.Registry()))
+	}
+	updateChecker := updatecheck.New(opts.Version, selfManaged)
+	updateChecker.OnQualify = apiServer.WireUpdateAvailableBroadcast()
+	updateChecker.Start(ctx)
+	apiServer.SetUpdateChecker(updateChecker)
+
+	chatStatsWorker := daemon.NewChatStatsWorker(ctx, daemon.ChatStatsConfig{
+		OnStamped: apiServer.WakeSSE,
+	})
+	defer chatStatsWorker.Close()
+	apiServer.SetChatStatsObserver(chatStatsWorker)
+
+	supervisor := tmuxctl.NewSupervisor(api.NewHubSinkFactoryWithOptions(api.HubSinkOptions{
+		OnWakeSSE:       apiServer.WakeSSE,
+		OnChatStatsPane: chatStatsWorker.NotifyPane,
+	}))
+
+	if err := telemetry.RemoveLegacyState(); err != nil {
+		logger.Debug("telemetry: remove the retired install state", "error", err)
+	}
+	usage := telemetry.New(DaemonTelemetryConfig(opts.Version, opts.TelemetryRelease))
+	apiServer.SetTelemetryRecorder(usage.Recorder())
+	go usage.Run(ctx)
+
+	tailnetMgr := SetupTailscale(ctx, apiServer, router, cfg.Port, logger)
+	if opts.Hooks.WireMCP != nil {
+		opts.Hooks.WireMCP(ctx, apiServer, cfg, opts.Version, logger, tailnetMgr.MCPAllowedOrigins)
+	}
+
+	tmuxctl.SetStampOrigin(fmt.Sprintf("http://%s:%d", cfg.Host, cfg.Port))
+
+	var snapStore *snapshot.Store
+	var snapshotter *snapshot.Snapshotter
+	supervisor.OnSocketRemoved = tmux.EvictCommandPipe
+	if snapDir, err := snapshot.DefaultDir(); err != nil {
+		slog.Warn("layout snapshots disabled: state dir unresolvable", "err", err)
+	} else {
+		snapshot.MigrateLegacyDir(snapDir)
+		snapStore = snapshot.NewStore(snapDir)
+		snapshotter = snapshot.NewSnapshotter(supervisor, snapStore)
+		supervisor.OnSocketRemoved = func(name string) {
+			tmux.EvictCommandPipe(name)
+			snapshotter.OnServerRemoved(name)
+		}
+	}
+
+	if cronDir, err := cron.DefaultDir(); err != nil {
+		slog.Warn("cron ticker disabled: state dir unresolvable", "err", err)
+	} else {
+		deps := cron.Deps{Dir: cronDir, Deliverer: cron.NewEngineDeliverer()}
+		if snapStore != nil && opts.Hooks.CronSessionRespawner != nil {
+			deps.SessionRespawner = opts.Hooks.CronSessionRespawner(snapStore)
+		}
+		cron.NewTicker(deps).Start(ctx)
+	}
+
+	go daemon.WatchOpenAIMCPSettings(ctx, daemon.OpenAIMCPWatchInterval)
+	go WatchTailscaleSettings(ctx, tailnetMgr, TailscaleSettingsWatchInterval)
+	StartGHHooksWatcher(ctx, opts.Version, opts.Hooks.GHHooksWatch)
+
+	supervisorErr := supervisor.Start(ctx)
+	if supervisorErr != nil {
+		slog.Warn("tmuxctl supervisor failed to start; falling back to safety-net poll", "err", supervisorErr)
+	} else {
+		apiServer.SetActiveWindowProvider(supervisor)
+		apiServer.SetWindowChangeSubscriber(api.NewSupervisorSubscriber(supervisor))
+	}
+	if snapStore != nil {
+		var liveServers []string
+		if supervisorErr == nil {
+			liveServers = supervisor.Sockets()
+		} else if listed, err := tmux.ListServers(ctx); err == nil {
+			liveServers = listed
+		}
+		bootID := snapshot.HostBootID(ctx)
+		if err := snapStore.ReconcileOnStartup(liveServers, bootID); err != nil {
+			slog.Warn("snapshot: startup cohort reconcile failed", "err", err)
+		}
+		if markerPath, err := apphome.HomeSeededPath(); err != nil {
+			slog.Warn("home workspace seed skipped: state dir unresolvable", "err", err)
+		} else {
+			seeded, err := daemon.SeedHomeWorkspaceIfFresh(ctx, daemon.SeedHomeOptions{
+				MarkerPath:  markerPath,
+				LiveServers: liveServers,
+				SnapStore:   snapStore,
+			})
+			if err != nil {
+				slog.Warn("home workspace seed error", "seeded", seeded, "err", err)
+			}
+			if seeded && supervisorErr == nil {
+				supervisor.ObserveSocket(daemon.DefaultHomeServer)
+			}
+		}
+		snapshotter.Start(ctx)
+		if allowBackgroundActuation {
+			StartAutorestoreOnBoot(ctx, snapStore, liveServers, bootID, logger, opts.Hooks.Autorestore)
+		}
+	}
+
+	if opts.Hooks.BuildHostOperatorLoop != nil {
+		if hostLoop, ok := opts.Hooks.BuildHostOperatorLoop(snapStore); ok {
+			apiServer.SetHostWakeNotify(hostLoop.NotifyWake)
+			hostLoop.Start(ctx)
+		}
+	}
+	if allowBackgroundActuation {
+		apiServer.WatchManagedSockets(ctx, supervisor)
+	}
+
+	addr := opts.BindAddr
+	if addr == "" {
+		addr = fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, nil, apiServer, chatStatsWorker)
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+
+	server := &http.Server{
+		Addr:    ln.Addr().String(),
+		Handler: router,
+	}
+
+	if opts.Hooks.OnServerReady != nil {
+		opts.Hooks.OnServerReady(ctx, ln.Addr().String(), apiServer)
+	}
+
+	serveErrCh := make(chan error, 1)
+	go func() {
+		slog.Info("server starting", "addr", ln.Addr().String(), "mode", opts.ServerMode.String())
+		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErrCh <- err
+			return
+		}
+		serveErrCh <- nil
+	}()
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		slog.Info("shutting down...")
+	case sErr := <-serveErrCh:
+		if sErr != nil {
+			runErr = fmt.Errorf("server error: %w", sErr)
+			slog.Error("server error", "err", sErr)
+		}
+	}
+
+	shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, server, apiServer, chatStatsWorker)
+	return runErr
+}
+
+func shutdownCleanup(
+	_ context.Context,
+	supervisorErr error,
+	supervisor *tmuxctl.Supervisor,
+	tailnetMgr *tailnet.Manager,
+	server *http.Server,
+	apiServer *api.Server,
+	chatStatsWorker *daemon.ChatStatsWorker,
+) {
+	if supervisorErr == nil && supervisor != nil {
+		supCtx, supCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := supervisor.Stop(supCtx); err != nil {
+			slog.Warn("tmuxctl supervisor stop error", "err", err)
+		}
+		supCancel()
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if tailnetMgr != nil {
+		if err := tailnetMgr.Close(shutdownCtx); err != nil {
+			slog.Warn("tailnet shutdown error", "err", err)
+		}
+	}
+	if server != nil {
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			slog.Error("shutdown error", "err", err)
+		}
+	}
+	if apiServer != nil {
+		apiServer.StopPlanKicks(shutdownCtx)
+		if err := apiServer.CloseGridService(); err != nil {
+			slog.Warn("gridstore shutdown error", "err", err)
+		}
+	}
+	if chatStatsWorker != nil {
+		chatStatsWorker.Close()
+	}
+	if err := tmux.CloseCommandPipes(); err != nil {
+		slog.Warn("tmux command pipe shutdown error", "err", err)
+	}
+	if err := stdioexec.CloseDefaultPool(); err != nil {
+		slog.Warn("stdioexec shutdown error", "err", err)
+	}
+}

@@ -86,6 +86,9 @@ The restart mechanism uses tmux-based kill-and-restart on the dedicated `grid-da
 ### Toolkit Standards
 This tool is part of the shll toolkit and MUST conform to the toolkit's published standards. The standards are enumerated by running `shll standards` — each entry names what it governs; read one with `shll standards <name>`. Before changing the CLI surface, help output, README.md, or docs/site/, the change MUST be checked against the standards governing that surface. If shll is unavailable, the canonical sources are the shllai/shll-cli repository's docs/site/standards/ tree (rendered on https://shll.ai). Standards added or revised there bind this repo without further amendment to this constitution.
 
+### Client–Server Transition & Opt-In Migration
+`gridd` (`app/backend/cmd/gridd`) is the foreground headless server entrypoint (no embedded or served browser SPA); `grid serve` (`app/backend/cmd/grid`) is retained as the transition browser-serving entrypoint for one proposed transition release as an opt-in migration path. Both entrypoints MUST share `$XDG_STATE_HOME/grid/` (`state.db`, `mux/`, `agent-state/`) and keep all stable identifiers (`host_*`, `ws_*`, `tab_*`, `stk_*`, `sfc_*`, `res_*`, `mux_id`) intact across entrypoint switches, upgrades, and rollbacks. Clients and servers negotiate compatibility via `GET /api/health` (`serverMode`, `api`, `host`, `capabilities`), and servers MUST refuse incompatible mutating writes fail-closed (`X-Grid-Api-Version` out of range or `state.db` `schema_version` newer than supported → HTTP `426 Upgrade Required`) without mutating durable state. Live `gmuxd` terminals, running agents, and plan state MUST survive `gridd` upgrades and rollbacks per Principles II and VI.
+
 ## Governance
 
-**Version**: 3.6.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2026-12-29
+**Version**: 3.7.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2026-12-30

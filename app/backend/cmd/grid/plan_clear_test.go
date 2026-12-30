@@ -253,15 +253,18 @@ func TestPlanInbox(t *testing.T) {
 
 func TestPlanAnswerGoesToTheDaemon(t *testing.T) {
 	fake, cronDir := clearRig(t)
-	var path, sent string
+	var path, sent, apiVer string
 	useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		path, sent = r.URL.Path, string(raw)
+		path, sent, apiVer = r.URL.Path, string(raw), r.Header.Get("X-Grid-Api-Version")
 		_, _ = w.Write([]byte(`{"issue":"SHL-105","state":"Done","woke":[{"workspace":"work-ws","loop":false}],"unreadable":[]}`))
 	})
 	out, err := runPlanCLI(t, "", "answer", "shl-105", "--option", "1")
 	if err != nil {
 		t.Fatalf("%v (%s)", err, out)
+	}
+	if apiVer != "1" {
+		t.Fatalf("X-Grid-Api-Version = %q, want 1", apiVer)
 	}
 	if path != "/api/plans/"+clearSlug+"/issues/SHL-105/answer" || sent != `{"gist":"Ship both","result":"- **Outcome:** Ship both"}` {
 		t.Fatalf("path %s body %s", path, sent)
@@ -311,10 +314,11 @@ func TestPlanAnswerRefusalIsNotAFallback(t *testing.T) {
 		status int
 		msg    string
 	}{
-		"unknown plan":  {http.StatusNotFound, "unknown plan"},
-		"unknown issue": {http.StatusNotFound, "issue SHL-105 is not in this plan"},
-		"not allowed":   {http.StatusConflict, "SHL-105 is already Done"},
-		"linear down":   {http.StatusBadGateway, "Linear request failed"},
+		"unknown plan":     {http.StatusNotFound, "unknown plan"},
+		"unknown issue":    {http.StatusNotFound, "issue SHL-105 is not in this plan"},
+		"not allowed":      {http.StatusConflict, "SHL-105 is already Done"},
+		"linear down":      {http.StatusBadGateway, "Linear request failed"},
+		"incompatible 426": {http.StatusUpgradeRequired, "incompatible client API version 2"},
 	}
 	for name, refusal := range refusals {
 		t.Run(name, func(t *testing.T) {

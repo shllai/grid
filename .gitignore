@@ -170,9 +170,9 @@ app/desktop/test-results-demo/
 .bench/
 app/backend/rk
 
-# Go embed requires build/frontend/ to exist for compilation; track the .gitkeep
-app/backend/build/frontend/*
-!app/backend/build/frontend/.gitkeep
+# Go embed requires build/frontendembed/frontend/ to exist for compilation; track the .gitkeep
+app/backend/build/frontendembed/frontend/*
+!app/backend/build/frontendembed/frontend/.gitkeep
 
 # Go embed requires build/codebridge/ to exist for compilation; track the .gitkeep
 app/backend/build/codebridge/*

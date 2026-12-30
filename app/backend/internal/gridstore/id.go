@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	PrefixHost      = "host_"
 	PrefixWorkspace = "ws_"
 	PrefixTab       = "tab_"
 	PrefixStack     = "stk_"
@@ -127,6 +128,9 @@ func encodeULID(b [16]byte) string {
 	return string(dst[:])
 }
 
+// NewHostID generates a prefixed monotonic ULID for a host.
+func NewHostID() string { return PrefixHost + defaultULIDGen.next(time.Now()) }
+
 // NewWorkspaceID generates a prefixed monotonic ULID for a workspace.
 func NewWorkspaceID() string { return PrefixWorkspace + defaultULIDGen.next(time.Now()) }
 
@@ -181,6 +185,9 @@ func ValidateID(prefix, id string) error {
 	}
 	return nil
 }
+
+// ValidateHostID validates a host_<ulid> identifier.
+func ValidateHostID(id string) error { return ValidateID(PrefixHost, id) }
 
 // ValidateWorkspaceID validates a ws_<ulid> identifier.
 func ValidateWorkspaceID(id string) error { return ValidateID(PrefixWorkspace, id) }

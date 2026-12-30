@@ -744,3 +744,92 @@ func TestSQLiteHotPathIsolationFromGmux(t *testing.T) {
 		return strings.HasPrefix(name, "gmux_")
 	})
 }
+
+func TestSQLiteHostIDPersistenceAndFutureSchemaRefusal(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "grid")
+	store := NewStore(dir)
+
+	id1, err := store.HostID()
+	if err != nil {
+		t.Fatalf("HostID: %v", err)
+	}
+	if err := ValidateHostID(id1); err != nil {
+		t.Fatalf("ValidateHostID(%q): %v", id1, err)
+	}
+	if !strings.HasPrefix(id1, PrefixHost) {
+		t.Fatalf("HostID %q missing prefix %q", id1, PrefixHost)
+	}
+
+	wsID := NewWorkspaceID()
+	host, _, _, err := store.CreateWorkspace(newTestWorkspace(wsID), 0, OpSpec{})
+	if err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Reopen preserves identical host_id and workspace state.
+	reopened := NewStore(dir)
+	svc := NewService(reopened, nil, ServiceOptions{})
+	id2, err := svc.HostID()
+	if err != nil {
+		t.Fatalf("svc.HostID: %v", err)
+	}
+	if id2 != id1 {
+		t.Fatalf("host_id drifted across reopen: %q != %q", id2, id1)
+	}
+
+	// Simulate an upgrade writing schema_version = 2 and then rolling back.
+	db, err := reopened.ensureOpen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE meta SET value = '2' WHERE key = 'schema_version'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rolledBack := NewStore(dir)
+	t.Cleanup(func() { _ = rolledBack.Close() })
+
+	// Reads still succeed for diagnostics without mutating state.db.
+	gotID, err := rolledBack.HostID()
+	if err != nil || gotID != id1 {
+		t.Fatalf("HostID on future schema = (%q, %v), want %q", gotID, err, id1)
+	}
+	gotHost, err := rolledBack.ReadHost()
+	if err != nil || gotHost.Rev != host.Rev || len(gotHost.Workspaces) != 1 {
+		t.Fatalf("ReadHost on future schema = (%+v, %v), want rev=%d", gotHost, err, host.Rev)
+	}
+
+	// Every write path must fail closed with *IncompatibleSchemaError.
+	var se *IncompatibleSchemaError
+	if _, _, _, err := rolledBack.CreateWorkspace(newTestWorkspace(NewWorkspaceID()), host.Rev, OpSpec{}); !errors.As(err, &se) {
+		t.Fatalf("CreateWorkspace err = %v, want *IncompatibleSchemaError", err)
+	} else if se.Found != 2 || se.Supported != SchemaVersion1 {
+		t.Fatalf("IncompatibleSchemaError = %+v", se)
+	}
+	if _, _, _, err := rolledBack.MutateHost(host.Rev, OpSpec{}, func(h *HostDoc) ([]byte, error) {
+		return nil, nil
+	}); !errors.As(err, &se) {
+		t.Fatalf("MutateHost err = %v, want *IncompatibleSchemaError", err)
+	}
+	if _, _, _, err := rolledBack.MutateWorkspace(wsID, 1, OpSpec{}, func(d *WorkspaceDoc) ([]byte, error) {
+		d.Name = "mutated"
+		return nil, nil
+	}); !errors.As(err, &se) {
+		t.Fatalf("MutateWorkspace err = %v, want *IncompatibleSchemaError", err)
+	}
+	if _, _, err := rolledBack.DeleteWorkspace(wsID, host.Rev, true, OpSpec{}); !errors.As(err, &se) {
+		t.Fatalf("DeleteWorkspace err = %v, want *IncompatibleSchemaError", err)
+	}
+
+	// Verify state.db remained completely untouched.
+	afterHost, err := rolledBack.ReadHost()
+	if err != nil || afterHost.Rev != host.Rev || len(afterHost.Workspaces) != 1 {
+		t.Fatalf("state.db mutated after incompatible schema refusal: %+v err=%v", afterHost, err)
+	}
+}

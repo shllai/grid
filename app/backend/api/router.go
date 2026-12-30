@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -325,7 +326,19 @@ type Server struct {
 	// Grid plain-file workspace/tab/layout store (/api/grid/*).
 	gridServiceMu       sync.Mutex
 	gridService         *gridstore.Service
+	allowDefaultGridSvc bool
 	gridImportCaptureFn func(ctx context.Context, server string) (*snapshot.Snapshot, error)
+
+	// Runtime mode (transition browser UI vs headless gridd) and optional embedded SPA FS.
+	serverMode  ServerMode
+	spaFS       fs.FS
+	spaEmbedded bool
+}
+
+// RouterOptions configures optional server mode and embedded frontend assets.
+type RouterOptions struct {
+	ServerMode ServerMode
+	SPAFS      fs.FS
 }
 
 type tailnetController interface {
@@ -662,6 +675,12 @@ func prDetectorSource(branchEntries []prstatus.SeedBranchPR, urlEntries []prstat
 // such as the tmuxctl WindowChangeSubscriber once their Supervisor is up.
 // cfg is the caller's startup-resolved config snapshot (see NewRouter).
 func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Config, allowPRNudge bool) (chi.Router, *Server) {
+	return NewRouterAndServerWithOptions(ctx, logger, cfg, allowPRNudge, RouterOptions{})
+}
+
+// NewRouterAndServerWithOptions constructs the router and *Server with explicit
+// ServerMode and optional embedded SPA filesystem.
+func NewRouterAndServerWithOptions(ctx context.Context, logger *slog.Logger, cfg config.Config, allowPRNudge bool, opts RouterOptions) (chi.Router, *Server) {
 	hostname, _ := os.Hostname()
 
 	// The daemon's own username, for the frontend's derived SSH destination
@@ -733,7 +752,10 @@ func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Con
 		cronFactsFn:     cron.GatherFactsLive,
 		cronRunsDirFn:   operatorloop.Dir,
 		attachRegistry:  registry,
+		allowDefaultGridSvc: true,
+		serverMode:      opts.ServerMode,
 	}
+	s.SetSPAFS(opts.SPAFS)
 	s.refreshCollectorFn = func(ctx context.Context) {
 		if s.prStatus != nil {
 			s.prStatus.RefreshNow(ctx)
@@ -808,6 +830,20 @@ func seedTestPorts(s *Server) {
 	s.codeServerPort = cfg.ResolvedCodeServerPort()
 }
 
+// NewTestRouterAndServerWithOptions constructs a test router and *Server with
+// explicit ServerMode and optional embedded SPA filesystem.
+func NewTestRouterAndServerWithOptions(logger *slog.Logger, sf SessionFetcher, ops TmuxOps, hostname string, opts RouterOptions) (chi.Router, *Server) {
+	s := &Server{
+		logger:     logger,
+		sessions:   sf,
+		tmux:       ops,
+		hostname:   hostname,
+		serverMode: opts.ServerMode,
+	}
+	s.SetSPAFS(opts.SPAFS)
+	seedTestPorts(s)
+	return s.buildRouter(), s
+}
 // NewTestRouterAndServer is NewTestRouter plus the *Server, so tests can
 // drive the setter-wired surfaces (SetMCPHandler).
 func NewTestRouterAndServer(logger *slog.Logger, sf SessionFetcher, ops TmuxOps, hostname string) (chi.Router, *Server) {
@@ -976,13 +1012,14 @@ func (s *Server) buildRouter() chi.Router {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"*"},
 		AllowedMethods:   []string{"GET", "POST", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", HeaderAPIVersion},
 		ExposedHeaders:   []string{"X-Gig-Export-Id"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(s.apiVersionGuardMiddleware)
 
 	// API routes
 	r.Get("/api/health", s.handleHealth)
@@ -1211,15 +1248,17 @@ func (s *Server) buildRouter() chi.Router {
 	// non-preflight DELETE through without headers. See api/mcp.go.
 	r.Handle(mcp.HTTPRoutePath, http.HandlerFunc(s.handleMCP))
 
-	// PWA identity assets — explicit GET routes registered BEFORE the SPA
-	// catch-all so the instance accent (config.yaml instance_color, read per
-	// request) can tint the manifest, Dock icons, and tab favicon; with no
-	// owned accent these serve the stock bytes byte-identically. See api/pwa.go.
-	r.Get("/manifest.json", s.handleManifest)
-	r.Get("/generated-icons/favicon.svg", s.handleFavicon)
-	r.Get("/generated-icons/icon-192.png", s.handleGeneratedIcon)
-	r.Get("/generated-icons/icon-512.png", s.handleGeneratedIcon)
-	r.Get("/generated-icons/icon-512-maskable.png", s.handleGeneratedIcon)
+	if !s.ServerMode().IsHeadless() {
+		// PWA identity assets — explicit GET routes registered BEFORE the SPA
+		// catch-all so the instance accent (config.yaml instance_color, read per
+		// request) can tint the manifest, Dock icons, and tab favicon; with no
+		// owned accent these serve the stock bytes byte-identically. See api/pwa.go.
+		r.Get("/manifest.json", s.handleManifest)
+		r.Get("/generated-icons/favicon.svg", s.handleFavicon)
+		r.Get("/generated-icons/icon-192.png", s.handleGeneratedIcon)
+		r.Get("/generated-icons/icon-512.png", s.handleGeneratedIcon)
+		r.Get("/generated-icons/icon-512-maskable.png", s.handleGeneratedIcon)
+	}
 
 	// SPA static serving — catch-all, must be last
 	s.mountSPA(r)

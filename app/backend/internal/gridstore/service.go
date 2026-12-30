@@ -64,6 +64,14 @@ func NewService(store *Store, mux *MuxManager, opts ServiceOptions) *Service {
 // Store returns the underlying Store.
 func (sv *Service) Store() *Store { return sv.store }
 
+// HostID returns the durable stable host identifier persisted in state.db.
+func (sv *Service) HostID() (string, error) {
+	if sv == nil || sv.store == nil {
+		return "", errors.New("gridstore: store not initialized")
+	}
+	return sv.store.HostID()
+}
+
 // Mux returns the underlying MuxManager.
 func (sv *Service) Mux() *MuxManager { return sv.mux }
 

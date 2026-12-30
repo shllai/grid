@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"grid/internal/buildid"
+	"grid/internal/gridstore"
 	"grid/internal/portpolicy"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
@@ -579,4 +581,97 @@ func TestHealthEndpointRuntimeCapabilities(t *testing.T) {
 			t.Errorf("tmux.optional = false on standalone Grid, want true")
 		}
 	})
+}
+
+func TestHealthEndpointNegotiationPayload(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	origGmux := probeHealthGmuxFn
+	origTmux := probeHealthTmuxFn
+	origCB := probeHealthCodeBridgeFn
+	t.Cleanup(func() {
+		probeHealthGmuxFn = origGmux
+		probeHealthTmuxFn = origTmux
+		probeHealthCodeBridgeFn = origCB
+	})
+
+	probeHealthGmuxFn = func(context.Context) HealthGmuxCapability {
+		return HealthGmuxCapability{Available: true, Version: "gmuxd v0.1.3", Running: 1}
+	}
+	probeHealthTmuxFn = func(context.Context) HealthTmuxCapability {
+		return HealthTmuxCapability{Available: false, Optional: true}
+	}
+	probeHealthCodeBridgeFn = func() bool { return true }
+
+	for _, tc := range []struct {
+		name         string
+		mode         ServerMode
+		withMCP      bool
+		wantHeadless bool
+		wantUI       bool
+	}{
+		{name: "headless gridd", mode: ServerModeHeadless, withMCP: true, wantHeadless: true, wantUI: false},
+		{name: "transition grid serve", mode: ServerModeTransition, withMCP: false, wantHeadless: false, wantUI: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateSettings(t)
+			instName := "box-01"
+			if err := settings.SetInstanceName(&instName); err != nil {
+				t.Fatal(err)
+			}
+
+			store := gridstore.NewStore(filepath.Join(t.TempDir(), "grid"))
+			t.Cleanup(func() { _ = store.Close() })
+			wantHostID, err := store.HostID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sv := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+
+			router, srv := NewTestRouterAndServerWithOptions(logger, nil, nil, "test-host", RouterOptions{
+				ServerMode: tc.mode,
+			})
+			srv.SetGridService(sv)
+			if tc.withMCP {
+				srv.SetMCPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+			}
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+
+			var body struct {
+				Status       string             `json:"status"`
+				ServerMode   string             `json:"serverMode"`
+				API          HealthAPIVersion   `json:"api"`
+				Host         HealthHostIdentity `json:"host"`
+				Capabilities HealthCapabilities `json:"capabilities"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if body.ServerMode != tc.mode.String() {
+				t.Errorf("serverMode = %q, want %q", body.ServerMode, tc.mode.String())
+			}
+			if body.API.Current != APIVersionCurrent || body.API.Min != APIVersionMin || body.API.Max != APIVersionMax || body.API.Header != HeaderAPIVersion {
+				t.Errorf("api = %+v", body.API)
+			}
+			if body.Host.ID != wantHostID || body.Host.Hostname != "test-host" || body.Host.OS != runtime.GOOS || body.Host.Arch != runtime.GOARCH || body.Host.InstanceName != "box-01" {
+				t.Errorf("host = %+v (want id=%q)", body.Host, wantHostID)
+			}
+			if body.Capabilities.Headless != tc.wantHeadless ||
+				body.Capabilities.UI != tc.wantUI ||
+				!body.Capabilities.GridStore ||
+				!body.Capabilities.Gmux ||
+				body.Capabilities.Tmux ||
+				body.Capabilities.MCP != tc.withMCP ||
+				!body.Capabilities.Tunnel ||
+				!body.Capabilities.CodeBridge ||
+				!body.Capabilities.APINegotiation {
+				t.Errorf("capabilities = %+v", body.Capabilities)
+			}
+		})
+	}
 }

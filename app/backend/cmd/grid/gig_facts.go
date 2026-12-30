@@ -7,11 +7,7 @@ import (
 
 	"grid/internal/gigfacts"
 	"grid/internal/gigsettings"
-	"grid/internal/inject"
-	"grid/internal/proctree"
-	"grid/internal/promptscan"
-	"grid/internal/snapshot"
-	"grid/internal/tmux"
+	"grid/internal/serverboot"
 )
 
 // gigFactsLoadFn loads gig facts through gig (a current seed cache answers
@@ -58,42 +54,9 @@ func loadGigFacts(ctx context.Context, what string) error {
 	return nil
 }
 
-// applyGigFacts installs the facts in the pure engine packages: proctree's
-// process-name set, promptscan's composer glyphs, and inject's screen patterns.
-// An unavailable set — the zero value the daemon holds when there is no gig and
-// no seed, or any set with zero CLI definitions — leaves every engine in its
-// no-facts state: no composer is found (the OpenCode layout included) and no
-// process name classifies agent. A loaded set with zero glyphs still runs the
-// layout parsers; availability is about the load, not the glyph count.
+// applyGigFacts installs the facts in the pure engine packages.
 func applyGigFacts(facts gigfacts.Facts) {
-	if len(facts.CLIs) == 0 {
-		promptscan.ClearComposerGlyphs()
-		proctree.SetAgentCommNames(map[string]bool{})
-		inject.SetScreenPatterns(nil, nil, nil, nil)
-		snapshot.SetResumableCommand(nil)
-		snapshot.SetResumableCLI(nil)
-		tmux.SetResumeArgvResolver(nil)
-		chatLocator.FactsRefreshed()
-		return
-	}
-	set := facts.ScreenSet()
-	proctree.SetAgentCommNames(facts.CommNames())
-	promptscan.SetComposerGlyphs(set.Composer)
-	layouts := make([]promptscan.Layout, len(set.Layouts))
-	for i, l := range set.Layouts {
-		layouts[i] = promptscan.Layout(l)
-	}
-	promptscan.SetScreenLayouts(layouts, set.Dialogs)
-	inject.SetScreenPatterns(set.PasteChips, set.ImageChips, set.WallTexts(), set.Popups)
-	// Snapshot offers mark a window resumable when its recorded command names
-	// a CLI that can resume a chat — process facts mapped to can.resume.
-	snapshot.SetResumableCommand(facts.ResumableComm)
-	snapshot.SetResumableCLI(facts.CanResume)
-	tmux.SetResumeArgvResolver(facts.RecoverResumedChat)
-	// A refresh may carry definitions that can newly resolve a chat, so the
-	// locator's misses clear with it; found paths never do (a chat's file does
-	// not move).
-	chatLocator.FactsRefreshed()
+	serverboot.ApplyGigFacts(facts, chatLocator)
 }
 
 // requireGigVersion enforces the gig floor for a verb that needs gig's

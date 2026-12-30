@@ -77,6 +77,7 @@ printf 'settings=%s,%s,%s\n' "$TERM" "$LANG" "$NO_COLOR"
 printf 'path=%s\n' "$PATH"
 if read -r value; then echo 'stdin was open'; else echo 'stdin was closed'; fi
 test "$(command -v grid)" = "${HOME%/home}/bin/grid" && grid completion --help
+test "$(command -v gridd)" = "${HOME%/home}/bin/gridd" && gridd --version && test "$DEMO_CLIENT_BIN" = "${HOME%/home}/bin/grid" && test "$DEMO_SERVER_BIN" = "${HOME%/home}/bin/gridd"
 gh pr view && gig roster && fab status && wt list && code-server --help && claude --help && codex --help
 command -v launchctl systemctl
 grid daemon start && tmux -L grid-daemon show-environment -g PATH
@@ -207,6 +208,48 @@ just demo test-cli --before > default.out
 assert_line default.out "### Before ($fork_sha)"
 assert_cleanup "$before_md"
 assert_cleanup "$after_md"
+
+# Verify --server-ref and --client-ref mixed selection and complete worktree cleanup.
+cat > app/backend/tests/demo/test-mixed.demo <<'MIXED'
+test -x "$DEMO_CLIENT_BIN" && test -x "$DEMO_SERVER_BIN"
+grid --version
+gridd --version
+MIXED
+just demo test-mixed --server-ref "$fork" --client-ref "$base" > mixed_refs.out
+assert_line .demo/test-mixed-cli.md '[exit 0]'
+[[ "$(git worktree list --porcelain | grep -c '^worktree ')" -eq 1 ]] || fail "Mixed --server-ref/--client-ref leaked a temporary worktree"
+
+# Verify GRID_DEMO_SERVER_BIN / GRID_DEMO_CLIENT_BIN overrides.
+cat > bin/custom-grid <<'CUSTOM'
+#!/bin/sh
+echo "custom-grid $*"
+CUSTOM
+cat > bin/custom-gridd <<'CUSTOM'
+#!/bin/sh
+echo "custom-gridd $*"
+CUSTOM
+chmod +x bin/custom-grid bin/custom-gridd
+GRID_DEMO_CLIENT_BIN="$fixture/bin/custom-grid" GRID_DEMO_SERVER_BIN="$fixture/bin/custom-gridd" \
+  just demo test-mixed > custom_bins.out
+assert_line .demo/test-mixed-cli.md 'custom-grid --version'
+assert_line .demo/test-mixed-cli.md 'custom-gridd --version'
+
+# Verify --before against a ref that predates cmd/gridd succeeds cleanly.
+legacy_dir="$(mktemp -d /tmp/rk-demo-legacy-wt.XXXXXX)"
+git worktree add --detach "$legacy_dir" -- "$base" >/dev/null 2>&1
+rm -rf "$legacy_dir/app/backend/cmd/gridd"
+git -C "$legacy_dir" add -A
+legacy_commit="$(git -C "$legacy_dir" -c user.name='Demo Test' -c user.email='demo-test@example.invalid' commit -m 'Pre-gridd ref' >/dev/null && git -C "$legacy_dir" rev-parse HEAD)"
+git worktree remove --force "$legacy_dir" >/dev/null 2>&1
+cat > app/backend/tests/demo/test-pregridd.demo <<'PRE'
+grid --version
+if command -v gridd >/dev/null 2>&1; then echo "has-gridd"; else echo "no-gridd"; fi
+PRE
+just demo test-pregridd --before "$legacy_commit" > pregridd.out
+assert_line .demo/test-pregridd-before-cli.md 'no-gridd'
+assert_line .demo/test-pregridd-after-cli.md 'has-gridd'
+assert_line .demo/test-pregridd-before-cli.md '[exit 0]'
+assert_line .demo/test-pregridd-after-cli.md '[exit 0]'
 
 printf '%s\n' 'stale transcript' > "$before_md"
 just demo test-cli --before "$broken" > broken.out 2> broken.err

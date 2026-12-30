@@ -10,6 +10,7 @@ import (
 
 	"grid/internal/apphome"
 	"grid/internal/buildid"
+	"grid/internal/codebridge"
 	"grid/internal/gmux"
 	"grid/internal/settings"
 	"grid/internal/tmux"
@@ -33,9 +34,34 @@ type HealthTmuxCapability struct {
 	Optional  bool   `json:"optional"`
 }
 
+// HealthHostIdentity carries durable host identity and display metadata on GET /api/health.
+type HealthHostIdentity struct {
+	ID            string `json:"id,omitempty"`
+	Hostname      string `json:"hostname"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	InstanceName  string `json:"instanceName,omitempty"`
+	InstanceColor string `json:"instanceColor,omitempty"`
+	CanonicalURL  string `json:"canonicalUrl,omitempty"`
+}
+
+// HealthCapabilities summarizes live server capabilities derived from runtime wiring and probes.
+type HealthCapabilities struct {
+	Headless       bool `json:"headless"`
+	UI             bool `json:"ui"`
+	GridStore      bool `json:"gridStore"`
+	Gmux           bool `json:"gmux"`
+	Tmux           bool `json:"tmux"`
+	MCP            bool `json:"mcp"`
+	Tunnel         bool `json:"tunnel"`
+	CodeBridge     bool `json:"codeBridge"`
+	APINegotiation bool `json:"apiNegotiation"`
+}
+
 var (
-	probeHealthGmuxFn = probeHealthGmux
-	probeHealthTmuxFn = probeHealthTmux
+	probeHealthGmuxFn       = probeHealthGmux
+	probeHealthTmuxFn       = probeHealthTmux
+	probeHealthCodeBridgeFn = codebridge.HasAssets
 )
 
 func probeHealthGmux(ctx context.Context) HealthGmuxCapability {
@@ -98,24 +124,56 @@ func probeHealthTmux(ctx context.Context) HealthTmuxCapability {
 // empty — a new /api/config route for these fields would grow surface against
 // Constitution IV.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	body := map[string]any{
-		"status":   "ok",
-		"hostname": s.hostname,
-		// The daemon's listen port doubles as the tunnel capability
-		// advertisement: the desktop's probe targets the tunnel at this
-		// host's own listen port, so the field is always present on this
-		// build and its absence marks an older server. Startup-seeded — the
-		// bound listener cannot move mid-run.
-		"tunnel": s.listenPort,
-		// The daemon's operating system (runtime.GOOS — derived, never
-		// configured) feeds the desktop shell's host nameplate.
-		"os": runtime.GOOS,
-		// Product identity for clients probing /api/health.
-		"product": buildid.Current().DesktopProductName,
-		"gmux":    probeHealthGmuxFn(r.Context()),
-		"tmux":    probeHealthTmuxFn(r.Context()),
-	}
+	gmuxCap := probeHealthGmuxFn(r.Context())
+	tmuxCap := probeHealthTmuxFn(r.Context())
 	stored := settings.Load()
+	canonical := s.canonicalURL()
+	mode := s.ServerMode()
+
+	var hostID string
+	gridStoreOK := false
+	if sv := s.healthGridService(); sv != nil {
+		gridStoreOK = true
+		if id, err := sv.HostID(); err == nil {
+			hostID = id
+		}
+	}
+
+	hostInfo := HealthHostIdentity{
+		ID:            hostID,
+		Hostname:      s.hostname,
+		OS:            runtime.GOOS,
+		Arch:          runtime.GOARCH,
+		InstanceName:  stored.InstanceName,
+		InstanceColor: stored.InstanceColor,
+		CanonicalURL:  canonical,
+	}
+
+	caps := HealthCapabilities{
+		Headless:       mode.IsHeadless(),
+		UI:             !mode.IsHeadless(),
+		GridStore:      gridStoreOK,
+		Gmux:           gmuxCap.Available,
+		Tmux:           tmuxCap.Available,
+		MCP:            s.mcpHandler != nil,
+		Tunnel:         s.listenPort > 0,
+		CodeBridge:     probeHealthCodeBridgeFn(),
+		APINegotiation: true,
+	}
+
+	body := map[string]any{
+		"status":       "ok",
+		"hostname":     s.hostname,
+		"tunnel":       s.listenPort,
+		"os":           runtime.GOOS,
+		"product":      buildid.Current().DesktopProductName,
+		"serverMode":   mode.String(),
+		"api":          CurrentAPIVersionInfo(),
+		"host":         hostInfo,
+		"capabilities": caps,
+		"gmux":         gmuxCap,
+		"tmux":         tmuxCap,
+	}
 	if stored.SSHHost != "" {
 		body["sshHost"] = stored.SSHHost
 	}
@@ -128,7 +186,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if stored.InstanceColor != "" {
 		body["instanceColor"] = stored.InstanceColor
 	}
-	if canonical := s.canonicalURL(); canonical != "" {
+	if canonical != "" {
 		body["canonicalUrl"] = canonical
 	}
 	if s.version != "" {
