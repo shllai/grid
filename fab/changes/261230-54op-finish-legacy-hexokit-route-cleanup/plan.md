@@ -84,10 +84,26 @@ All affected checks MUST pass via the repository's isolated `just` recipes (`jus
 - **THEN** all backend (including `-race`), frontend unit, CLI demo, web E2E, desktop unit/E2E, lint, typecheck, and production build checks pass within Constitution § Fast Feedback budgets
 - **AND** the measured before/after inventory and retained-references catalog are documented accurately in `plan.md` Notes / memory / PR body.
 
+### CI & Stock-Tmux Compatibility: Retire Obsolete Stock-Tmux CI Lane and Opt-Outs
+
+#### R7: Retire `backend-stock-tmux` CI Job, Remove Obsolete Stock-Tmux CI Fallbacks/Demos, and Document `gridd` Blockers
+Grid's target is tmux-free with `gmux`-backed workspaces. Per user-approved scope update before merge, the repository SHALL retire obsolete stock-tmux compatibility while preserving live dependencies still used by the daemon launcher, sibling services, Host Operator, and one-way `Import from tmux`:
+- `.github/workflows/ci.yml` MUST remove the dedicated `backend-stock-tmux` job (`Backend (stock tmux compat)`) and remove `backend-stock-tmux` from `ci-gate` (`needs`, `echo`, and failure condition), keeping `if: ${{ always() }}` and all 6 remaining required jobs (`backend-test`, `backend-checks`, `frontend`, `e2e`, `code-bridge`, `desktop`) intact and reconciling cleanly with `SHL-154` PR #6.
+- `app/backend/internal/tmuxctl/integration_test.go` MUST remove the obsolete `GRID_TEST_STOCK_TMUX` CI-compat bypass from `mustEnforceCustomCapabilities()` so `CI=true` unconditionally enforces pinned `shllai/tmux` custom capabilities.
+- `scripts/test-backend.sh` and `scripts/test-backend-race.sh` (untouched by `SHL-154` PR #6) MUST remove the obsolete `GRID_TEST_STOCK_TMUX` opt-out while keeping `GRID_TEST_STOCK_GMUX` intact and leaving `scripts/test-e2e.sh`, `scripts/demo.sh`, `scripts/test-demo.sh`, and `scripts/bench-terminal.sh` untouched.
+- `app/backend/tests/demo/` MUST remove obsolete stock-tmux fork-drift/shim demos (`doctor-tmux-fork-drift.demo`, `upgrade-tmux-doctor-warn.demo`, `retire-tmux-shim.demo`).
+- `fab/project/context.md`, `plan.md` Notes, and memory docs (`docs/memory/hexokit/architecture/testing.md`, `docs/memory/hexokit/build-and-release.md`) MUST remove `backend-stock-tmux` claims and explicitly document every remaining tmux dependency waiting on `gridd` or a separate migration (daemon launcher/restart, sibling services, Host Operator, one-way `Import from tmux`, runtime `tmuxctl`/`cmdpipe` graceful fallback on hosts with optional system stock tmux, and pinned `shllai/tmux` test harnesses) with specific blockers and handoff targets.
+
+- **GIVEN** `.github/workflows/ci.yml` and `app/backend/internal/tmuxctl/integration_test.go` after cleanup
+- **WHEN** `ci-gate` evaluates required jobs and backend tests run under `CI=true`
+- **THEN** `backend-stock-tmux` is absent from both `jobs:` and `ci-gate` while all 6 remaining required jobs remain gated under `if: ${{ always() }}`
+- **AND** `mustEnforceCustomCapabilities()` returns `true` whenever `CI=true` with no stock-tmux CI opt-out, while live daemon/sibling/operator/import-tmux paths remain verified and intact.
+
 ### Non-Goals
 
 - **No shared URL prefix or active UI route restructuring** — belongs to `SHL-161` (*Backlog*). Active routes (`/`, `/workspace*`, `/grid*` redirects, `/plan/$id`, dev harnesses, `NotFoundPage`) remain unchanged.
-- **No CI workflow, runner script, or `plan-dag.spec.ts` timeout changes** — belongs to `SHL-154` (*In Progress*). `.github/workflows/*`, `scripts/*` (including `scripts/bench-terminal.sh`), and `plan-dag.spec.ts` timeout handling are out of scope.
+- **No CI modernization/sharding or `plan-dag.spec.ts` timeout changes** — belongs to `SHL-154` (*In Review*, PR #6). Aside from retiring `backend-stock-tmux` (+ `ci-gate` entry) in `.github/workflows/ci.yml` and removing `GRID_TEST_STOCK_TMUX` from `scripts/test-backend*.sh` per the user-approved scope update, all other workflows, runner scripts (`scripts/test-e2e.sh`, `run-check.mjs`, `playwright-exec.mjs`, `bench-terminal.sh`), shard counts, and `plan-dag.spec.ts` timeout handling stay with `SHL-154`.
+- **No removal of live tmux dependencies waiting on `gridd` / separate migrations** — daemon launcher (`grid-daemon`), sibling services (`grid-jobs`, `grid-code-server`, `grid-gui`, `grid-openai-mcp`, `grid-gh-hooks`), Host Operator (`_rk-operator`), one-way `Import from tmux`, and runtime `tmuxctl`/`cmdpipe` graceful fallback stay intact and documented with explicit `gridd` blockers.
 - **No removal of `internal/*` Go packages used by `cmd/grid/` CLI, `internal/mcp/`, Host Operator, Plan Machine, or tmux import** — preserves active CLI/MCP/imported-tmux/operator capabilities.
 - **No changes to live services** — all verification uses the repository's isolated throwaway `just` rigs.
 
@@ -143,6 +159,13 @@ All affected checks MUST pass via the repository's isolated `just` recipes (`jus
 
 - [x] T011 Run full isolated verification (`just lint`, `just check`, `just test-backend-race`, `just test-frontend`, `just test-demo`, `just build`, web E2E specs covering active Grid/imported-tmux/operator/browser/mobile routes, and desktop E2E) and append the measured before/after test inventory, deleted/ported specs list, and intentionally retained legacy references catalog to `plan.md` Notes <!-- R6 --> <!-- rework: update Notes inventory counts and deleted file lists accurately after removing use-sessions-scope and layout-drop -->
 
+### Phase 6: Stock-Tmux Compatibility Retirement (User-Approved Scope Update)
+
+- [x] T012 Retire the `backend-stock-tmux` CI job and its `ci-gate` references in `.github/workflows/ci.yml` (reconciled with `SHL-154` PR #6, keeping all 6 remaining required jobs gated under `if: ${{ always() }}`) <!-- R7 -->
+- [x] T013 Remove the obsolete `GRID_TEST_STOCK_TMUX` CI-compat bypass in `app/backend/internal/tmuxctl/integration_test.go` (`mustEnforceCustomCapabilities` and `TestMustEnforceCustomCapabilities`) and the unused `GRID_TEST_STOCK_TMUX` opt-out in `scripts/test-backend.sh` and `scripts/test-backend-race.sh` (leaving `scripts/test-e2e.sh`, `scripts/demo.sh`, `scripts/test-demo.sh`, and `scripts/bench-terminal.sh` untouched) <!-- R7 -->
+- [x] T014 [P] Delete obsolete stock-tmux fork-drift/shim backend demo transcripts (`app/backend/tests/demo/{doctor-tmux-fork-drift,upgrade-tmux-doctor-warn,retire-tmux-shim}.demo`) and update `fab/project/context.md` to reflect `backend-stock-tmux` retirement and `gridd` blockers <!-- R7 -->
+- [x] T015 Re-run relevant isolated checks (`just lint`, `just test-backend ./internal/tmuxctl/... ./internal/tmux/...`, `just test-demo`, `just test-backend-race`), update `plan.md` Notes with post-scope-update inventory, `SHL-154` workflow reconciliation, and explicit `gridd` blockers/handoff <!-- R7 -->
+
 ## Execution Order
 
 - T001 precedes T002–T003 so zero-caller verification confirms every route deletion before editing `router.go`.
@@ -182,7 +205,14 @@ All affected checks MUST pass via the repository's isolated `just` recipes (`jus
 ### Edge Cases & Error Handling
 
 - [x] A-015 R1: Requests to retired legacy API endpoints (e.g. `GET /api/keybindings`, `GET /api/recovery`, `POST /api/layout/borrow`) fail closed with `404` and do not panic or leak state *(verified via `TestRetiredLegacyRoutesNotDispatched`: GET returns `404`, POST returns `405` via chi's GET-only SPA catch-all — fail-closed, no handler dispatched)*
-- [x] A-016 R5: Out-of-scope files owned by `SHL-154` (`.github/workflows/*`, `scripts/*`, `plan-dag.spec.ts` timeout handling) and `SHL-161` (active route prefix/structure) remain unmodified
+- [x] A-016 R5: Out-of-scope files owned by `SHL-154` (other `.github/workflows/*` jobs, `scripts/test-e2e.sh`, `scripts/run-check.mjs`, `scripts/playwright-exec.mjs`, `scripts/bench-terminal.sh`, `plan-dag.spec.ts` timeout handling) and `SHL-161` (active route prefix/structure) remain unmodified
+
+### Stock-Tmux Compatibility Retirement
+
+- [x] A-021 R7: `.github/workflows/ci.yml` removes `backend-stock-tmux` and its `ci-gate` references while preserving `if: ${{ always() }}` and all 6 remaining required jobs (`backend-test`, `backend-checks`, `frontend`, `e2e`, `code-bridge`, `desktop`)
+- [x] A-022 R7: `app/backend/internal/tmuxctl/integration_test.go`, `scripts/test-backend.sh`, `scripts/test-backend-race.sh`, and `app/backend/tests/demo/` remove obsolete stock-tmux CI opt-outs and stock-tmux fork-drift demos while preserving live daemon/sibling/operator/import-tmux coverage and `just test-demo`
+- [x] A-023 R7: All remaining tmux dependencies waiting on `gridd` or separate migrations (daemon launcher/restart, sibling services, Host Operator, one-way `Import from tmux`, runtime `tmuxctl`/`cmdpipe` stock fallback, pinned `shllai/tmux` CI harnesses) are verified live and documented with specific blockers and handoff targets
+- [x] A-024 R7: Post-scope-update checks (`just lint`, `just test-backend ./internal/tmuxctl/... ./internal/tmux/...`, `just test-demo`, `just test-backend-race`) pass and `plan.md` Notes records updated counts and `SHL-154` reconciliation
 
 ### Code Quality
 
@@ -197,7 +227,7 @@ All affected checks MUST pass via the repository's isolated `just` recipes (`jus
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
 - **Baseline inventory (main `13196bab`)**: Go test files = 585; Frontend unit test files = 286; Frontend E2E specs = 36 (helpers = 24); Frontend demo specs = 134 (helpers = 5); Desktop unit test files = 23; Desktop E2E specs = 8; Desktop demo specs = 27; Backend demo specs = 49.
-- **Post-cleanup inventory (after T001–T011 + Rework Cycle 1)**: Go test files = 567 (-18 route-only `*_test.go` files); Frontend unit test files = 275 (-11 dead module unit test files, 5,036 tests passing across 275 files); Frontend E2E specs = 36 (0 deleted; helpers = 17, -7 unused helpers); Frontend demo specs = 38 (-96 legacy `/$server/$window` demo specs; helpers = 1, -4 orphaned demo helpers); Desktop unit test files = 23 (432 tests passing); Desktop E2E specs = 8; Desktop demo specs = 12 (-15 legacy tmux-route demo specs); Backend demo specs = 49 (CLI/daemon transcripts — zero retired HTTP endpoint references).
+- **Post-cleanup inventory (after T001–T015 + Rework Cycle 1)**: Go test files = 567 (-18 route-only `*_test.go` files); Frontend unit test files = 275 (-11 dead module unit test files, 5,036 tests passing across 275 files); Frontend E2E specs = 36 (0 deleted; helpers = 17, -7 unused helpers); Frontend demo specs = 38 (-96 legacy `/$server/$window` demo specs; helpers = 1, -4 orphaned demo helpers); Desktop unit test files = 23 (432 tests passing); Desktop E2E specs = 8; Desktop demo specs = 12 (-15 legacy tmux-route demo specs); Backend demo specs = 46 (-3 obsolete stock-tmux fork-drift/shim transcripts: `doctor-tmux-fork-drift.demo`, `upgrade-tmux-doctor-warn.demo`, `retire-tmux-shim.demo`); CI jobs = 6 required jobs in `ci-gate` (`backend-stock-tmux` retired).
 - **Deleted backend test files (18)**: `app/backend/api/{agent_preset,chat_export,closed,codebridge,codeopen,codeworkspace,fork,keybindings,layout_borrow,moveblock,moveblock_handler,open,recovery,sortwindows,status_refresh,tmux_config,windows_web,wt_targets}_test.go`.
 - **Deleted frontend unit test files (11)**: `app/frontend/src/contexts/{focused-pane-context,optimistic-context}.test.tsx`, `app/frontend/src/hooks/{use-create-group,use-create-tab,use-open-targets}.test.tsx`, `app/frontend/src/hooks/{use-sessions-scope,use-workspace-filter}.test.ts`, `app/frontend/src/lib/{gui-geometry,last-window-per-server,layout-drop,palette/gui}.test.ts` (with `layout-drop.ts` drop-zone geometry + unit tests folded into `grid-layout.ts` / `grid-layout.test.ts`).
 - **Deleted frontend E2E helpers (7)**: `app/frontend/tests/e2e/{_codex-hook-replay.ts,_gui-mock.ts,_gui.ts,_pinned-window-fit.sh,_pinned-window-fit.ts,_switch-network.ts,_web-tile.ts}`.
@@ -214,7 +244,16 @@ All affected checks MUST pass via the repository's isolated `just` recipes (`jus
   - `app/desktop/src/popout.ts` & `shell:popout`: retained per Assumption #5 due to `web-views.ts` native `WebContentsView` adoption integration.
   - `app/frontend/src/components/code-surface.tsx` & `CodeBridgeResult`: actively used by `GridVSCodeSurface` (`grid-vscode-surface.tsx`); dead `fetchCodeWorkspace`/`fetchCodeBridge`/`openFileInCode` client wrappers were removed.
   - `app/frontend/tests/bench/terminal-bench.spec.ts`, `app/frontend/tests/e2e/plan-dag.spec.ts` / `_plan-dag-mock.ts`, and `scripts/*`: left untouched per `SHL-154` boundary.
-- **Verification summary**:
+- **Stock-tmux retirement, `SHL-154` workflow reconciliation & `gridd` migration blockers**:
+  - Retired `backend-stock-tmux` and its `ci-gate` references in `.github/workflows/ci.yml`, removed `GRID_TEST_STOCK_TMUX` CI-compat opt-out in `internal/tmuxctl/integration_test.go`, `scripts/test-backend.sh`, and `scripts/test-backend-race.sh`, and deleted `app/backend/tests/demo/{doctor-tmux-fork-drift,upgrade-tmux-doctor-warn,retire-tmux-shim}.demo`.
+  - **Reconciliation with `SHL-154` PR #6 (`261230-qj9h-modernize-ci-workflows-optimize-shards`)**: PR #6 only added `timeout-minutes: 10` to `backend-stock-tmux` and did not touch `ci-gate` or `scripts/test-backend*.sh`; when merging/rebasing alongside PR #6, simply drop the retired `backend-stock-tmux` job block and keep PR #6's other workflow updates intact.
+  - **Live tmux dependencies retained until `gridd` or separate migrations (specific blockers & handoff)**:
+    1. **Daemon launcher & restart** (`cmd/grid/serve.go`, `internal/daemon/{daemon,restart,managedpath,envsync,seed_home}.go`, `autostart/systemd.go`): `grid daemon start` / `grid serve --restart` still launch/restart inside the `grid-daemon` tmux server. *Blocker*: `gridd` standalone process supervisor.
+    2. **Sibling services** (`internal/daemon/{codeserver,gui,openaimcp,ghhooks,jobs}.go`, `cmd/grid/gui_supervise.go`): `grid-jobs`, `grid-code-server`, `grid-gui`, `grid-openai-mcp`, `grid-gh-hooks` are supervised as tmux sessions on `grid-daemon`. *Blocker*: `gridd` sibling-service supervision migration.
+    3. **Host Operator & triage execution** (`grid-daemon/_rk-operator`, `internal/operator*`, `api/terminals_ws.go`, `QuakeTerminal`, `PlanOperatorPane`): Host Operator still runs on tmux panes over `/ws/terminals`, `/api/windows/{id}/{send,operator-request,open-url}`, and `/api/sessions/{session}/upload`. *Blocker*: Host Operator migration onto `gmuxd` + `gridd`.
+    4. **One-way `Import from tmux`** (`POST /api/grid/import-tmux`, `GET /api/servers`, `internal/snapshot/`, `internal/gridstore/import_tmux.go`): intentionally retained migration bridge for importing users' existing tmux workspaces into `gmuxd`-backed Grid workspaces. *Blocker*: explicit retirement after tmux-to-Grid migration window closes.
+    5. **Runtime `tmuxctl`/`cmdpipe` stock-tmux graceful dial fallback** (`internal/tmuxctl/client.go`, `internal/tmux/cmdpipe.go`) and **pinned `shllai/tmux` CI harnesses** (`configs/tmux/pinned-version.env`, `scripts/ensure-pinned-tmux.sh`): needed while items 1–4 + `present-viewer.spec.ts` + `scripts/test-demo.sh` remain live on hosts where optional system `tmux` may be stock. *Blocker*: retire together once `gridd`, Host Operator `gmuxd` cutover, and Grid-native `present` root derivation land.
+- **Post-scope-update checks**: `just lint` (0 issues), `just test-backend ./internal/tmuxctl/... ./internal/tmux/...` (pass), `just test-backend-race ./internal/tmuxctl/... ./internal/tmux/... ./internal/sessions/...` (pass under `-race`), `just test-pinned-tmux` (pass), `just test-pinned-gmux` (pass), `just test-demo` (pass), `fab docs-index docs/memory --check` (pass).
   - `just lint`: passed (`0 issues`).
   - `just check`: passed (`tsc --noEmit` in `app/frontend`).
   - `just build`: passed (frontend `tsc --noEmit && vite build`, `code-bridge` VSIX, Go embedded `dist/grid` binary).
@@ -234,7 +273,7 @@ All affected checks MUST pass via the repository's isolated `just` recipes (`jus
 | # | Grade | Decision | Rationale | Scores |
 |---|-------|----------|-----------|--------|
 | 1 | Certain | Preserve active Grid route paths (`/`, `/workspace*`, `/grid*` redirects, `/plan/$id`, dev harnesses, `NotFoundPage`) without introducing a shared URL prefix | `SHL-161` (Backlog) owns internal UI view simplification and shared URL prefix evaluation | S:95 R:95 A:100 D:100 |
-| 2 | Certain | Keep `.github/workflows/*`, `scripts/*`, and `plan-dag.spec.ts` timeout investigation untouched | Explicitly scoped to sibling `SHL-154` (In Progress) | S:100 R:95 A:100 D:100 |
+| 2 | Certain | Retire only `backend-stock-tmux` (+ `ci-gate` entry) in `.github/workflows/ci.yml` and unused `GRID_TEST_STOCK_TMUX` opt-outs in `scripts/test-backend*.sh` per user-approved scope update; leave all other `SHL-154` workflow/runner/shard/timeout work untouched | Reconciled directly against `SHL-154` PR #6 (`261230-qj9h-modernize-ci-workflows-optimize-shards`), which only added `timeout-minutes: 10` to `backend-stock-tmux` and did not touch `ci-gate` or `scripts/test-backend*.sh` | S:100 R:95 A:100 D:100 |
 | 3 | Certain | Keep `GET /api/servers`, `POST /api/servers/wake`, `GET /api/sessions`, `POST /api/sessions/{session}/upload`, `POST /api/windows/{windowId}/{send,operator-request,open-url}`, `POST /api/operator-request`, `/api/operator/*`, `/api/cron*`, `/api/preview-scope`, `/ws/terminals`, `/present/*`, `/code/*`, `/proxy/*`, `/mcp`, and all `internal/*` packages used by CLI/MCP | Required to preserve active imported-tmux, Host Operator, `grid browse`, `present` viewer, `code-server`, and `grid` CLI/MCP behavior | S:95 R:85 A:95 D:95 |
 | 4 | Certain | Remove confirmed zero-caller legacy HTTP routes & handlers from `app/backend/api/` after T001 re-verifies zero callers across frontend, desktop, CLI, MCP, and `code-bridge` | Static caller audit shows zero callers outside dead `api/client.ts` functions and route unit tests; T001 double-checks every candidate before deletion | S:85 R:80 A:90 D:85 |
 | 5 | Confident | Keep `app/desktop/src/popout.ts` / `shell:popout` intact unless zero coupling with `web-views.ts` is confirmed, while removing confirmed zero-writer frontend `popout`/`zen` slot dead code | Avoids destabilizing Electron `WebContentsView` guest adoption in `main.ts`/`web-views.ts` while removing verified dead frontend state | S:70 R:80 A:75 D:65 |

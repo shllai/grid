@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Run the full Go backend suite under -race with pinned shllai/tmux and
-# shllai/gmux prepended to PATH (skipped when GRID_TEST_STOCK_TMUX=1 or
-# GRID_TEST_STOCK_GMUX=1).
+# shllai/gmux prepended to PATH (set GRID_TEST_STOCK_GMUX=1 to opt out of
+# pinned gmux).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if [[ "${GRID_TEST_STOCK_TMUX:-}" != "1" ]]; then
-  PATH="$("$SCRIPT_DIR/ensure-pinned-tmux.sh"):$PATH"
-  export PATH
-fi
+PATH="$("$SCRIPT_DIR/ensure-pinned-tmux.sh"):$PATH"
+export PATH
 
 if [[ "${GRID_TEST_STOCK_GMUX:-}" != "1" ]]; then
   PATH="$("$SCRIPT_DIR/ensure-pinned-gmux.sh"):$PATH"
