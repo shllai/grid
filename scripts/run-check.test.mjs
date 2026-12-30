@@ -7,6 +7,13 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { budget, runUnit, units } from "./run-check.mjs";
 import { runPlaywright } from "./playwright-exec.mjs";
+import {
+  DEFAULT_WEIGHT_SEC,
+  discoverSpecs,
+  parseShardArg,
+  partitionSpecs,
+  verifyPartition,
+} from "./e2e-shard.mjs";
 import { reapGmuxdDir } from "../app/frontend/tests/e2e/global-teardown.ts";
 
 test("the maximum includes cleanup and a caller can only shorten it", () => {
@@ -201,4 +208,54 @@ test("reapGmuxdDir and test-e2e reap_gmuxd_under reap detached gmuxd.pid under b
   await delay(50);
   assert.throws(() => process.kill(shGridPid, 0), { code: "ESRCH" });
   assert.throws(() => process.kill(shHexokitPid, 0), { code: "ESRCH" });
+});
+
+test("e2e-shard covers every spec file exactly once with zero empty shards for N=5,6,7", () => {
+  const specs = discoverSpecs();
+  assert.ok(specs.length >= 20, `expected >= 20 web E2E specs, found ${specs.length}`);
+
+  for (const total of [5, 6, 7]) {
+    const shards = verifyPartition(specs, total);
+    assert.equal(shards.length, total);
+    const flattened = shards.flatMap((s) => s.specs).sort();
+    assert.deepEqual(flattened, specs);
+    // Deterministic across repeated runs.
+    assert.deepEqual(
+      shards.map((s) => s.specs),
+      partitionSpecs(specs, total).map((s) => s.specs),
+    );
+  }
+});
+
+test("e2e-shard auto-includes unlisted newly added specs and rejects invalid shard args", () => {
+  const synthetic = [...discoverSpecs(), "brand-new-unlisted-feature.spec.ts"];
+  const shards = verifyPartition(synthetic, 5);
+  const owner = shards.find((s) => s.specs.includes("brand-new-unlisted-feature.spec.ts"));
+  assert.ok(owner, "newly added unlisted spec must be assigned to a shard");
+  assert.ok(owner.totalWeight >= DEFAULT_WEIGHT_SEC);
+
+  for (const bad of ["0/5", "6/5", "1/0", "abc", "1/2/3", ""]) {
+    assert.throws(() => parseShardArg(bad), /shard/);
+  }
+  assert.throws(() => partitionSpecs(["a.spec.ts", "b.spec.ts"], 3), /exceeds spec count/);
+
+  const verifyRun = spawnSync(process.execPath, ["scripts/e2e-shard.mjs", "--verify", "5"], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  assert.equal(verifyRun.status, 0, verifyRun.stderr);
+
+  const listRun = spawnSync(process.execPath, ["scripts/e2e-shard.mjs", "--list", "1/5"], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  assert.equal(listRun.status, 0, listRun.stderr);
+  assert.match(listRun.stdout, /^tests\/e2e\/.+\.spec\.ts$/m);
+
+  const badRun = spawnSync(process.execPath, ["scripts/e2e-shard.mjs", "--list", "6/5"], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  assert.notEqual(badRun.status, 0);
+  assert.match(badRun.stderr, /out of range/);
 });
