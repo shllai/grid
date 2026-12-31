@@ -1,0 +1,134 @@
+{
+  "cases": [
+    {
+      "http_status": 400,
+      "body": {
+        "code": "invalid_request",
+        "error": "unknown tab kind \"vscode\""
+      }
+    },
+    {
+      "http_status": 400,
+      "body": {
+        "code": "invalid_api_version",
+        "error": "invalid X-Grid-Api-Version header \"v2\"",
+        "api": { "current": 2, "min": 2, "max": 2, "header": "X-Grid-Api-Version" }
+      }
+    },
+    {
+      "http_status": 401,
+      "body": {
+        "code": "unauthorized",
+        "error": "missing or invalid API token"
+      }
+    },
+    {
+      "http_status": 404,
+      "body": {
+        "code": "not_found",
+        "error": "tab tab_7kf3m9x2qp4d not found (retired)",
+        "tab_id": "tab_7kf3m9x2qp4d",
+        "retired": true
+      }
+    },
+    {
+      "http_status": 409,
+      "body": {
+        "code": "rev_conflict",
+        "error": "workspace revision conflict: expected 6, current is 7",
+        "current_rev": 7
+      }
+    },
+    {
+      "http_status": 409,
+      "body": {
+        "code": "idempotency_conflict",
+        "error": "op_id op_01JXYZ00000000000000000001 was already used with a different payload",
+        "op_id": "op_01JXYZ00000000000000000001"
+      }
+    },
+    {
+      "http_status": 409,
+      "body": {
+        "code": "active_work_confirmation_required",
+        "error": "tab tab_7kf3m9x2qp4d has active work; pass confirm_active_work=true to terminate",
+        "tab_id": "tab_7kf3m9x2qp4d"
+      }
+    },
+    {
+      "http_status": 409,
+      "body": {
+        "code": "plan_already_bound",
+        "error": "plan shllai:960a9fcf1722 is already bound on this host",
+        "plan_key": "shllai:960a9fcf1722"
+      }
+    },
+    {
+      "http_status": 409,
+      "body": {
+        "code": "stale_target",
+        "error": "terminal target tab_7kf3m9x2qp4d incarnation changed",
+        "tab_id": "tab_7kf3m9x2qp4d"
+      }
+    },
+    {
+      "http_status": 422,
+      "body": {
+        "code": "cross_host_move_forbidden",
+        "error": "cannot move tab tab_7kf3m9x2qp4d from host_y8m4k2qx7n3p to host_9p3n7xq2k4m8",
+        "host_id": "host_y8m4k2qx7n3p",
+        "target_host_id": "host_9p3n7xq2k4m8",
+        "tab_id": "tab_7kf3m9x2qp4d"
+      }
+    },
+    {
+      "http_status": 422,
+      "body": {
+        "code": "foreign_tab",
+        "error": "tab tab_7kf3m9x2qp4d does not belong to host host_y8m4k2qx7n3p",
+        "host_id": "host_y8m4k2qx7n3p",
+        "tab_id": "tab_7kf3m9x2qp4d"
+      }
+    },
+    {
+      "http_status": 426,
+      "body": {
+        "code": "incompatible_api_version",
+        "error": "incompatible client API version 1 (server supports 2..2)",
+        "client_api_version": 1,
+        "api": { "current": 2, "min": 2, "max": 2, "header": "X-Grid-Api-Version" }
+      }
+    },
+    {
+      "http_status": 426,
+      "body": {
+        "code": "incompatible_schema_version",
+        "error": "store schema version 2 is incompatible with supported version 3",
+        "stored_schema_version": 2,
+        "supported_schema_version": 3
+      }
+    },
+    {
+      "http_status": 500,
+      "body": {
+        "code": "store_corrupt",
+        "error": "corrupt store state",
+        "path": "/var/lib/grid/state.db"
+      }
+    },
+    {
+      "http_status": 500,
+      "body": {
+        "code": "id_reservation_exhausted",
+        "error": "failed to reserve tab id after 16 attempts"
+      }
+    },
+    {
+      "http_status": 503,
+      "body": {
+        "code": "engine_unavailable",
+        "error": "host gmuxd engine is unavailable"
+      }
+    }
+  ]
+}

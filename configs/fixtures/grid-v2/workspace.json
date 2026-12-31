@@ -1,0 +1,348 @@
+{
+  "with_origin": {
+    "store_state": "ok",
+    "workspace": {
+      "schema_version": 3,
+      "host_id": "host_y8m4k2qx7n3p",
+      "rev": 7,
+      "updated_at": "2026-12-31T12:00:00Z",
+      "name": "aws-01",
+      "canonical_origin": "https://hk-aws-01.bat-ordinal.ts.net",
+      "default_cwd": "/home/ubuntu/code/shllai/grid",
+      "agent_preset": "claude",
+      "operator_root": "/home/ubuntu/code/shllai/grid",
+      "selected_page_id": "pg_3mx8k4qp9w2d",
+      "page_order": ["pg_3mx8k4qp9w2d", "pg_6rv2t8yn4h5c"],
+      "pages": {
+        "pg_3mx8k4qp9w2d": {
+          "id": "pg_3mx8k4qp9w2d",
+          "title": "Release",
+          "focused_pane_id": "pane_01JXYZ00000000000000000001",
+          "focused_tab_id": "tab_7kf3m9x2qp4d",
+          "layout": {
+            "type": "split",
+            "dir": "h",
+            "weights": [0.55, 0.45],
+            "children": [
+              {
+                "type": "pane",
+                "id": "pane_01JXYZ00000000000000000001",
+                "active_tab_id": "tab_7kf3m9x2qp4d",
+                "tab_ids": ["tab_7kf3m9x2qp4d", "tab_4vn8p2w6ry9z"]
+              },
+              {
+                "type": "pane",
+                "id": "pane_01JXYZ00000000000000000002",
+                "active_tab_id": "tab_8cj5t3b7hm2e",
+                "tab_ids": ["tab_8cj5t3b7hm2e", "tab_5dq9g4k8ns3a"]
+              }
+            ]
+          },
+          "created_at": "2026-12-31T10:00:00Z",
+          "updated_at": "2026-12-31T12:00:00Z"
+        },
+        "pg_6rv2t8yn4h5c": {
+          "id": "pg_6rv2t8yn4h5c",
+          "title": "Scratch",
+          "focused_pane_id": "pane_01JXYZ00000000000000000003",
+          "focused_tab_id": "tab_9fx2r6m3vw7b",
+          "layout": {
+            "type": "pane",
+            "id": "pane_01JXYZ00000000000000000003",
+            "active_tab_id": "tab_9fx2r6m3vw7b",
+            "tab_ids": ["tab_9fx2r6m3vw7b"]
+          },
+          "created_at": "2026-12-31T11:00:00Z",
+          "updated_at": "2026-12-31T11:00:00Z"
+        }
+      },
+      "tabs": {
+        "tab_7kf3m9x2qp4d": {
+          "id": "tab_7kf3m9x2qp4d",
+          "page_id": "pg_3mx8k4qp9w2d",
+          "kind": "terminal",
+          "title": "Operator",
+          "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d",
+          "terminal": {
+            "spawn": {
+              "cwd": "/home/ubuntu/code/shllai/grid",
+              "argv": ["/bin/zsh", "-l"],
+              "cols": 120,
+              "rows": 36
+            }
+          },
+          "role": "operator",
+          "plan_key": "shllai:960a9fcf1722",
+          "created_at": "2026-12-31T10:00:00Z",
+          "updated_at": "2026-12-31T12:00:00Z"
+        },
+        "tab_4vn8p2w6ry9z": {
+          "id": "tab_4vn8p2w6ry9z",
+          "page_id": "pg_3mx8k4qp9w2d",
+          "kind": "webview",
+          "title": "Preview",
+          "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_4vn8p2w6ry9z",
+          "webview": {
+            "url": "https://hk-aws-01.bat-ordinal.ts.net/present/grid/mock.html"
+          },
+          "created_at": "2026-12-31T10:05:00Z",
+          "updated_at": "2026-12-31T10:05:00Z"
+        },
+        "tab_8cj5t3b7hm2e": {
+          "id": "tab_8cj5t3b7hm2e",
+          "page_id": "pg_3mx8k4qp9w2d",
+          "kind": "plan",
+          "title": "Grid Pages",
+          "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_8cj5t3b7hm2e",
+          "plan": {
+            "project_ref": "shllai:960a9fcf1722",
+            "viewport": {
+              "mode": "dag",
+              "pan_x": 120,
+              "pan_y": -40,
+              "zoom": 1.0,
+              "filters": { "state": "active" }
+            }
+          },
+          "created_at": "2026-12-31T10:10:00Z",
+          "updated_at": "2026-12-31T11:55:00Z"
+        },
+        "tab_5dq9g4k8ns3a": {
+          "id": "tab_5dq9g4k8ns3a",
+          "page_id": "pg_3mx8k4qp9w2d",
+          "kind": "settings",
+          "title": "Settings",
+          "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_5dq9g4k8ns3a",
+          "settings": {
+            "section": "hosts"
+          },
+          "created_at": "2026-12-31T10:15:00Z",
+          "updated_at": "2026-12-31T10:15:00Z"
+        },
+        "tab_9fx2r6m3vw7b": {
+          "id": "tab_9fx2r6m3vw7b",
+          "page_id": "pg_6rv2t8yn4h5c",
+          "kind": "terminal",
+          "title": "Scratch",
+          "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_9fx2r6m3vw7b",
+          "terminal": {
+            "spawn": {
+              "cwd": "/home/ubuntu",
+              "cols": 120,
+              "rows": 36
+            }
+          },
+          "created_at": "2026-12-31T11:00:00Z",
+          "updated_at": "2026-12-31T11:00:00Z"
+        }
+      },
+      "plan_bindings": [
+        {
+          "plan_key": "shllai:960a9fcf1722",
+          "org_slug": "shllai",
+          "project_slug": "960a9fcf1722",
+          "operator_tab_id": "tab_7kf3m9x2qp4d",
+          "operator_root": "/home/ubuntu/code/shllai/grid",
+          "bound_at": "2026-12-31T10:00:00Z",
+          "updated_at": "2026-12-31T12:00:00Z"
+        },
+        {
+          "plan_key": "acme-eng:plan-alpha-2026",
+          "org_slug": "acme-eng",
+          "project_slug": "plan-alpha-2026",
+          "operator_root": "/home/ubuntu/code/acme/alpha",
+          "bound_at": "2026-12-31T11:30:00Z",
+          "updated_at": "2026-12-31T11:30:00Z"
+        }
+      ]
+    },
+    "selection": {
+      "selected_page_id": "pg_3mx8k4qp9w2d",
+      "focused_tab_id": "tab_7kf3m9x2qp4d",
+      "visible_tab_ids": ["tab_7kf3m9x2qp4d", "tab_8cj5t3b7hm2e"]
+    },
+    "tabs": {
+      "tab_7kf3m9x2qp4d": {
+        "id": "tab_7kf3m9x2qp4d",
+        "page_id": "pg_3mx8k4qp9w2d",
+        "kind": "terminal",
+        "title": "Operator",
+        "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d",
+        "terminal": {
+          "state": "live",
+          "cols": 120,
+          "rows": 36,
+          "cwd": "/home/ubuntu/code/shllai/grid",
+          "shell_pid": 41203,
+          "owner_connected": true,
+          "subscriber_count": 1,
+          "active_work": true,
+          "viewers": [
+            {
+              "client_id": "cli_desktop_1",
+              "target_tab_id": "tab_7kf3m9x2qp4d",
+              "is_owner": true,
+              "priority": "high",
+              "device": "desktop",
+              "connected_at": "2026-12-31T11:50:00Z",
+              "last_active_at": "2026-12-31T12:00:00Z"
+            }
+          ]
+        },
+        "created_at": "2026-12-31T10:00:00Z",
+        "updated_at": "2026-12-31T12:00:00Z"
+      },
+      "tab_4vn8p2w6ry9z": {
+        "id": "tab_4vn8p2w6ry9z",
+        "page_id": "pg_3mx8k4qp9w2d",
+        "kind": "webview",
+        "title": "Preview",
+        "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_4vn8p2w6ry9z",
+        "webview": {
+          "url": "https://hk-aws-01.bat-ordinal.ts.net/present/grid/mock.html"
+        },
+        "state": "ready",
+        "created_at": "2026-12-31T10:05:00Z",
+        "updated_at": "2026-12-31T10:05:00Z"
+      },
+      "tab_8cj5t3b7hm2e": {
+        "id": "tab_8cj5t3b7hm2e",
+        "page_id": "pg_3mx8k4qp9w2d",
+        "kind": "plan",
+        "title": "Grid Pages",
+        "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_8cj5t3b7hm2e",
+        "plan": {
+          "project_ref": "shllai:960a9fcf1722",
+          "viewport": {
+            "mode": "dag",
+            "pan_x": 120,
+            "pan_y": -40,
+            "zoom": 1.0,
+            "filters": { "state": "active" }
+          }
+        },
+        "state": "ready",
+        "created_at": "2026-12-31T10:10:00Z",
+        "updated_at": "2026-12-31T11:55:00Z"
+      },
+      "tab_5dq9g4k8ns3a": {
+        "id": "tab_5dq9g4k8ns3a",
+        "page_id": "pg_3mx8k4qp9w2d",
+        "kind": "settings",
+        "title": "Settings",
+        "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_5dq9g4k8ns3a",
+        "settings": {
+          "section": "hosts"
+        },
+        "state": "ready",
+        "created_at": "2026-12-31T10:15:00Z",
+        "updated_at": "2026-12-31T10:15:00Z"
+      },
+      "tab_9fx2r6m3vw7b": {
+        "id": "tab_9fx2r6m3vw7b",
+        "page_id": "pg_6rv2t8yn4h5c",
+        "kind": "terminal",
+        "title": "Scratch",
+        "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_9fx2r6m3vw7b",
+        "terminal": {
+          "state": "live",
+          "cols": 120,
+          "rows": 36,
+          "cwd": "/home/ubuntu",
+          "shell_pid": 41288,
+          "active_work": false
+        },
+        "created_at": "2026-12-31T11:00:00Z",
+        "updated_at": "2026-12-31T11:00:00Z"
+      }
+    },
+    "engine": {
+      "reachable": true,
+      "status": "running",
+      "pid": 39012,
+      "pid_alive": true,
+      "socket_present": true,
+      "spawn_mode": "systemd",
+      "unit": "grid-mux.service"
+    }
+  },
+  "without_origin": {
+    "store_state": "ok",
+    "workspace": {
+      "schema_version": 3,
+      "host_id": "host_9p3n7xq2k4m8",
+      "rev": 1,
+      "updated_at": "2026-12-31T12:00:00Z",
+      "name": "MacBook",
+      "selected_page_id": "pg_2bc4df6gh8jk",
+      "page_order": ["pg_2bc4df6gh8jk"],
+      "pages": {
+        "pg_2bc4df6gh8jk": {
+          "id": "pg_2bc4df6gh8jk",
+          "title": "Local shell",
+          "focused_pane_id": "pane_01JXYZ00000000000000000001",
+          "focused_tab_id": "tab_7kf3m9x2qp4d",
+          "layout": {
+            "type": "pane",
+            "id": "pane_01JXYZ00000000000000000001",
+            "active_tab_id": "tab_7kf3m9x2qp4d",
+            "tab_ids": ["tab_7kf3m9x2qp4d"]
+          },
+          "created_at": "2026-12-31T12:00:00Z",
+          "updated_at": "2026-12-31T12:00:00Z"
+        }
+      },
+      "tabs": {
+        "tab_7kf3m9x2qp4d": {
+          "id": "tab_7kf3m9x2qp4d",
+          "page_id": "pg_2bc4df6gh8jk",
+          "kind": "terminal",
+          "title": "Local shell",
+          "terminal": {
+            "spawn": {
+              "cwd": "/Users/dev"
+            }
+          },
+          "created_at": "2026-12-31T12:00:00Z",
+          "updated_at": "2026-12-31T12:00:00Z"
+        }
+      },
+      "plan_bindings": []
+    },
+    "selection": {
+      "selected_page_id": "pg_2bc4df6gh8jk",
+      "focused_tab_id": "tab_7kf3m9x2qp4d",
+      "visible_tab_ids": ["tab_7kf3m9x2qp4d"]
+    },
+    "tabs": {
+      "tab_7kf3m9x2qp4d": {
+        "id": "tab_7kf3m9x2qp4d",
+        "page_id": "pg_2bc4df6gh8jk",
+        "kind": "terminal",
+        "title": "Local shell",
+        "terminal": {
+          "state": "live",
+          "cols": 120,
+          "rows": 36,
+          "cwd": "/Users/dev"
+        },
+        "created_at": "2026-12-31T12:00:00Z",
+        "updated_at": "2026-12-31T12:00:00Z"
+      }
+    },
+    "engine": {
+      "reachable": false,
+      "status": "not_started"
+    }
+  },
+  "forbidden_private_keys": [
+    "mux_id",
+    "terminal_id",
+    "incarnation",
+    "last_incarnation",
+    "workspace_slug",
+    "surface_id",
+    "resource_id",
+    "stack_id"
+  ]
+}

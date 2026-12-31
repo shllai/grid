@@ -1,6 +1,6 @@
 # Workspace, Page and Tab
 
-[Grid Pages](https://linear.app/shllai/project/grid-pages-960a9fcf1722) design target · [SHL-150](https://linear.app/shllai/issue/SHL-150) · [SHL-185](https://linear.app/shllai/issue/SHL-185) · [SHL-187](https://linear.app/shllai/issue/SHL-187) · [SHL-188](https://linear.app/shllai/issue/SHL-188)
+[Grid Pages](https://linear.app/shllai/project/grid-pages-960a9fcf1722) design target · [API v2 contract](api-v2.md) · [SHL-150](https://linear.app/shllai/issue/SHL-150) · [SHL-185](https://linear.app/shllai/issue/SHL-185) · [SHL-187](https://linear.app/shllai/issue/SHL-187) · [SHL-188](https://linear.app/shllai/issue/SHL-188) · [SHL-202](https://linear.app/shllai/issue/SHL-202)
 
 ## One Workspace per host
 
@@ -36,18 +36,18 @@ For Grid Pages, [SHL-198](https://linear.app/shllai/issue/SHL-198) defines a typ
 | Page | `pg_3mx8k4qp9w2d` | A layout on that host |
 | Tab | `tab_7kf3m9x2qp4d` | A single view, also used by CLI, MCP and Operator bindings |
 
-Generate IDs once with a secure random source. Enforce uniqueness at insertion in the owning store, retry collisions and keep retired IDs unavailable for reuse. A stale link must never open a different Tab. Preserve IDs across server restarts and layout changes. Pane identifiers stay internal to layout. Engine and terminal identifiers stay private to the server.
+Generate IDs once with a secure uniform random source (`crypto/rand`, exact 5-bit indexing into the 32-character alphabet with zero modulo bias). Enforce uniqueness at insertion through the transactional reservation boundary (`gridv2.IDReserver` / `gridv2.AllocateID`), retry collisions, and keep retired IDs durably unavailable for reuse. A stale link must never open a different Tab. Preserve IDs across server restarts and layout changes. Pane identifiers (`pane_<ULID>`) stay strictly internal to layout trees and are never public user, agent, CLI, or MCP addresses. Engine and terminal identifiers stay private to the server.
 
 ## One canonical address
 
-Share a Tab by combining its host's registered HTTPS origin with its complete Tab ID in a single path segment. The `tab_` prefix identifies the route. For example, **Copy Tab ID** and **Copy Link** on the same Tab produce these values.
+Share a Tab by combining its host's registered HTTPS origin with its complete Tab ID in a single path segment. The `tab_` prefix identifies the route. One shared canonical formatter (`gridv2.FormatTabAddress`, run on the server and returned to clients as `canonical_url`) produces these values for **Copy Tab ID** and **Copy Link**.
 
 ```text
 tab_7kf3m9x2qp4d
 https://grid.example.org/tab_7kf3m9x2qp4d
 ```
 
-Use `https://<fqdn>[:port]/tab_<id>` with the fully qualified DNS name and any nondefault port. For Tailscale use the full machine name under the tailnet's DNS domain. The host serves the link directly. No central redirect service, extra path prefix or short hostname is involved. Local aliases can differ between devices. If a host has no registered HTTPS origin, keep **Copy Tab ID** available and explain why **Copy Link** is unavailable.
+Use `https://<fqdn>[:port]/tab_<id>` with a valid lowercase fully qualified DNS domain name and any nondefault port (omitting default `:443`). For Tailscale use the full machine name under the tailnet's DNS domain. The host serves the link directly. No central redirect service, relay, extra path prefix, IP literal, short hostname, or local alias is allowed. Local aliases can differ between devices. If a host has no registered HTTPS origin, omit `canonical_url`, expose only the bare Tab ID, keep **Copy Tab ID** available, and explain why **Copy Link** is unavailable. See [API v2 contract](api-v2.md) and the shared fixtures under `configs/fixtures/grid-v2/`.
 
 A Tab ID is unique within its host. A bare ID requires an unambiguous [host selection](../api.md#resolve-one-host-before-acting). For an HTTPS link, resolve the exact registered origin and Tab ID together. Preserve the previous host's layout and focus the Tab on its current Page and Pane. The URL survives a rename, split, same-host move or `gridd` restart. Report an unknown origin, offline host or missing Tab without substituting the active host, a similar name or a reused terminal slot.
 

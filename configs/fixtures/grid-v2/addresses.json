@@ -1,0 +1,84 @@
+{
+  "format_valid": [
+    {
+      "name": "standard-https-fqdn",
+      "origin": "https://grid.example.org",
+      "tab_id": "tab_7kf3m9x2qp4d",
+      "expected_canonical_url": "https://grid.example.org/tab_7kf3m9x2qp4d",
+      "expected_display": "https://grid.example.org/tab_7kf3m9x2qp4d"
+    },
+    {
+      "name": "tailscale-fqdn",
+      "origin": "https://hk-aws-01.bat-ordinal.ts.net",
+      "tab_id": "tab_7kf3m9x2qp4d",
+      "expected_canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d",
+      "expected_display": "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d"
+    },
+    {
+      "name": "https-fqdn-nondefault-port",
+      "origin": "https://grid.example.org:8443",
+      "tab_id": "tab_4vn8p2w6ry9z",
+      "expected_canonical_url": "https://grid.example.org:8443/tab_4vn8p2w6ry9z",
+      "expected_display": "https://grid.example.org:8443/tab_4vn8p2w6ry9z"
+    },
+    {
+      "name": "https-fqdn-default-443-omitted-and-lowercased",
+      "origin": "HTTPS://Grid.Example.ORG:443",
+      "tab_id": "tab_7kf3m9x2qp4d",
+      "expected_canonical_url": "https://grid.example.org/tab_7kf3m9x2qp4d",
+      "expected_display": "https://grid.example.org/tab_7kf3m9x2qp4d"
+    },
+    {
+      "name": "no-registered-origin-exposes-id-only",
+      "origin": "",
+      "tab_id": "tab_7kf3m9x2qp4d",
+      "expected_canonical_url": "",
+      "expected_display": "tab_7kf3m9x2qp4d"
+    }
+  ],
+  "format_invalid": [
+    { "name": "http-scheme-rejected", "origin": "http://grid.example.org", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "short-hostname-rejected", "origin": "https://aws-01", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "localhost-rejected", "origin": "https://localhost:6133", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "ipv4-literal-rejected", "origin": "https://100.64.0.10", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "ipv6-literal-rejected", "origin": "https://[::1]:8443", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "path-prefix-rejected", "origin": "https://grid.example.org/grid", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "trailing-slash-origin-rejected", "origin": "https://grid.example.org/", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "userinfo-rejected", "origin": "https://user:pass@grid.example.org", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "query-in-origin-rejected", "origin": "https://grid.example.org?relay=1", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "fragment-in-origin-rejected", "origin": "https://grid.example.org#top", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "trailing-dot-fqdn-rejected", "origin": "https://grid.example.org.", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "numeric-tld-rejected", "origin": "https://grid.123", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "zero-port-rejected", "origin": "https://grid.example.org:0", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "leading-zero-port-rejected", "origin": "https://grid.example.org:08443", "tab_id": "tab_7kf3m9x2qp4d" },
+    { "name": "invalid-tab-id-rejected", "origin": "https://grid.example.org", "tab_id": "tab_bad" },
+    { "name": "grid-scheme-rejected", "origin": "grid://open", "tab_id": "tab_7kf3m9x2qp4d" }
+  ],
+  "parse_valid": [
+    {
+      "url": "https://grid.example.org/tab_7kf3m9x2qp4d",
+      "expected_origin": "https://grid.example.org",
+      "expected_tab_id": "tab_7kf3m9x2qp4d"
+    },
+    {
+      "url": "https://hk-aws-01.bat-ordinal.ts.net:8443/tab_4vn8p2w6ry9z",
+      "expected_origin": "https://hk-aws-01.bat-ordinal.ts.net:8443",
+      "expected_tab_id": "tab_4vn8p2w6ry9z"
+    }
+  ],
+  "parse_invalid": [
+    { "url": "http://grid.example.org/tab_7kf3m9x2qp4d", "reason": "non-HTTPS" },
+    { "url": "https://grid.example.org:443/tab_7kf3m9x2qp4d", "reason": "non-canonical default port 443" },
+    { "url": "https://Grid.Example.org/tab_7kf3m9x2qp4d", "reason": "non-canonical uppercase host" },
+    { "url": "https://grid.example.org/tabs/tab_7kf3m9x2qp4d", "reason": "extra path prefix rejected" },
+    { "url": "https://relay.shll.ai/aws-01/tab_7kf3m9x2qp4d", "reason": "relay prefix rejected" },
+    { "url": "https://grid.example.org/tab_7kf3m9x2qp4d/", "reason": "trailing slash rejected" },
+    { "url": "https://grid.example.org/tab_7kf3m9x2qp4d?foo=1", "reason": "query string rejected" },
+    { "url": "https://grid.example.org/tab_7kf3m9x2qp4d#frag", "reason": "fragment rejected" },
+    { "url": "https://aws-01/tab_7kf3m9x2qp4d", "reason": "short name rejected" },
+    { "url": "https://10.0.0.5/tab_7kf3m9x2qp4d", "reason": "IP literal rejected" },
+    { "url": "https://grid.example.org/pg_3mx8k4qp9w2d", "reason": "non-tab prefix rejected" },
+    { "url": "https://grid.example.org/tab_7kf3m9x2qp4D", "reason": "uppercase tab ID rejected" },
+    { "url": "grid://open?url=https%3A%2F%2Fgrid.example.org%2Ftab_7kf3m9x2qp4d", "reason": "app handoff scheme is not canonical share URL" }
+  ]
+}

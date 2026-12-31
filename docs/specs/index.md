@@ -7,7 +7,7 @@ Start with [Grid architecture](architecture.md) for the ownership model and the 
 | Question | Read |
 |---|---|
 | What belongs on the Mac and on a VM? Why Electron, a separate server and an independent terminal engine? | [Clients, installation and supervision](client-server.md) |
-| How does a client select a host and recover from an uncertain result? | [Host API](api.md) |
+| How does a client select a host and recover from an uncertain result? | [Host API](api.md) · [API v2 contract](grid-pages/api-v2.md) |
 | How do I copy a self-hosted Tab link and open it in Grid.app? | [Public IDs](grid-pages/index.md#public-ids) · [Canonical address and browser handoff](grid-pages/index.md#one-canonical-address) |
 | What does a Tab ID identify? Which moves and closes affect live work? | [Workspace, Page and Tab](grid-pages/index.md) |
 | How do I drag a solo Tab? What changes when I add a second one? | [Shell and terminal layout](surface-layout.md) · [Sidebar status](status-pyramid.md) · [Compose](compose.md) |

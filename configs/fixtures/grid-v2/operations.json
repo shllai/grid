@@ -1,0 +1,390 @@
+{
+  "update_workspace": {
+    "method": "POST",
+    "path": "/api/grid/workspace/update",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000001",
+      "name": "aws-01-prod",
+      "default_cwd": "/home/ubuntu/code/shllai/grid"
+    }
+  },
+  "select_tab": {
+    "method": "POST",
+    "path": "/api/grid/workspace/select",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000002",
+      "tab_id": "tab_8cj5t3b7hm2e"
+    }
+  },
+  "select_page": {
+    "method": "POST",
+    "path": "/api/grid/workspace/select",
+    "request": {
+      "expected_rev": 7,
+      "page_id": "pg_6rv2t8yn4h5c"
+    }
+  },
+  "create_page_solo": {
+    "method": "POST",
+    "path": "/api/grid/pages",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000003",
+      "title": "Build",
+      "select": true,
+      "tab": {
+        "kind": "terminal",
+        "title": "Build",
+        "terminal": {
+          "spawn": {
+            "cwd": "/home/ubuntu/code/shllai/grid",
+            "cols": 120,
+            "rows": 36
+          }
+        }
+      }
+    }
+  },
+  "reorder_pages": {
+    "method": "POST",
+    "path": "/api/grid/pages/order",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000004",
+      "page_order": ["pg_6rv2t8yn4h5c", "pg_3mx8k4qp9w2d"]
+    }
+  },
+  "update_page": {
+    "method": "POST",
+    "path": "/api/grid/pages/pg_3mx8k4qp9w2d/update",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000005",
+      "title": "Release v2"
+    }
+  },
+  "set_split_weights": {
+    "method": "POST",
+    "path": "/api/grid/pages/pg_3mx8k4qp9w2d/layout/weights",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000006",
+      "path": [],
+      "weights": [0.6, 0.4]
+    }
+  },
+  "close_page": {
+    "method": "POST",
+    "path": "/api/grid/pages/pg_6rv2t8yn4h5c/close",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000007",
+      "confirm_active_work": true
+    }
+  },
+  "create_tab_solo": {
+    "method": "POST",
+    "path": "/api/grid/tabs",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000008",
+      "placement": {
+        "mode": "solo",
+        "page_title": "Docs",
+        "focus": true
+      },
+      "tab": {
+        "kind": "webview",
+        "title": "Docs",
+        "webview": {
+          "url": "https://grid.example.org/docs"
+        }
+      }
+    }
+  },
+  "create_tab_top_left": {
+    "method": "POST",
+    "path": "/api/grid/tabs",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ00000000000000000009",
+      "placement": {
+        "mode": "top_left",
+        "page_id": "pg_3mx8k4qp9w2d",
+        "focus": false
+      },
+      "tab": {
+        "kind": "terminal",
+        "title": "SHL-202",
+        "plan_key": "shllai:960a9fcf1722",
+        "plan_issue": "SHL-202",
+        "terminal": {
+          "spawn": {
+            "cwd": "/home/ubuntu/code/shllai/grid.worktrees/plan-shl-202"
+          }
+        }
+      }
+    }
+  },
+  "create_tab_focused": {
+    "method": "POST",
+    "path": "/api/grid/tabs",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000A",
+      "placement": {
+        "mode": "focused",
+        "page_id": "pg_3mx8k4qp9w2d",
+        "focus": true
+      },
+      "tab": {
+        "kind": "plan",
+        "title": "Grid Pages (List)",
+        "plan": {
+          "project_ref": "shllai:960a9fcf1722",
+          "viewport": {
+            "mode": "list",
+            "zoom": 1.0
+          }
+        }
+      }
+    }
+  },
+  "create_tab_pane": {
+    "method": "POST",
+    "path": "/api/grid/tabs",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000B",
+      "placement": {
+        "mode": "tab_pane",
+        "anchor_tab_id": "tab_8cj5t3b7hm2e",
+        "index": 1,
+        "focus": true
+      },
+      "tab": {
+        "kind": "settings",
+        "title": "Connections",
+        "settings": {
+          "section": "connections"
+        }
+      }
+    }
+  },
+  "update_tab": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_8cj5t3b7hm2e/update",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000C",
+      "title": "Grid Pages DAG",
+      "viewport": {
+        "mode": "dag",
+        "pan_x": 200,
+        "pan_y": -10,
+        "zoom": 1.25
+      }
+    }
+  },
+  "split_tab": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_7kf3m9x2qp4d/split",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000D",
+      "dir": "v",
+      "side": "after",
+      "ratio": 0.5,
+      "focus": true,
+      "tab": {
+        "kind": "terminal",
+        "title": "Logs",
+        "terminal": {
+          "spawn": {
+            "cwd": "/home/ubuntu/code/shllai/grid"
+          }
+        }
+      }
+    }
+  },
+  "move_tab_to_page_top_left": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_7kf3m9x2qp4d/move",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000E",
+      "target_host_id": "host_y8m4k2qx7n3p",
+      "target": {
+        "mode": "page_top_left",
+        "target_page_id": "pg_6rv2t8yn4h5c"
+      },
+      "focus": true
+    }
+  },
+  "move_tab_to_new_page": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_4vn8p2w6ry9z/move",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000F",
+      "target": {
+        "mode": "new_page",
+        "page_title": "Preview"
+      },
+      "focus": true
+    }
+  },
+  "move_tab_to_tab_pane": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_4vn8p2w6ry9z/move",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000G",
+      "target": {
+        "mode": "tab_pane",
+        "target_tab_id": "tab_8cj5t3b7hm2e",
+        "index": 0
+      },
+      "focus": true
+    }
+  },
+  "move_tab_to_split_tab": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_9fx2r6m3vw7b/move",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000H",
+      "target": {
+        "mode": "split_tab",
+        "target_tab_id": "tab_8cj5t3b7hm2e",
+        "dir": "v",
+        "side": "after",
+        "ratio": 0.5
+      },
+      "focus": true
+    }
+  },
+  "close_tab": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_7kf3m9x2qp4d/close",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000J",
+      "confirm_active_work": true
+    },
+    "expected_binding_cleanup": {
+      "cleared_operator_plan_keys": ["shllai:960a9fcf1722"],
+      "deleted_issue_links": 1
+    }
+  },
+  "respawn_tab": {
+    "method": "POST",
+    "path": "/api/grid/tabs/tab_9fx2r6m3vw7b/respawn",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000K",
+      "cols": 140,
+      "rows": 42
+    }
+  },
+  "resolve_tab": {
+    "method": "GET",
+    "path": "/api/grid/resolve?target=tab_7kf3m9x2qp4d",
+    "response": {
+      "host_id": "host_y8m4k2qx7n3p",
+      "page_id": "pg_3mx8k4qp9w2d",
+      "tab_id": "tab_7kf3m9x2qp4d",
+      "kind": "terminal",
+      "title": "Operator",
+      "canonical_url": "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d"
+    }
+  },
+  "op_lookup": {
+    "method": "GET",
+    "path": "/api/grid/ops/op_01JXYZ00000000000000000001",
+    "response": {
+      "op_id": "op_01JXYZ00000000000000000001",
+      "status": "committed",
+      "rev": 8,
+      "at": "2026-12-31T12:01:00Z"
+    }
+  },
+  "bind_plan": {
+    "method": "POST",
+    "path": "/api/grid/plan-bindings/bind",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000M",
+      "plan_key": "shllai:960a9fcf1722",
+      "operator_tab_id": "tab_7kf3m9x2qp4d",
+      "operator_root": "/home/ubuntu/code/shllai/grid"
+    }
+  },
+  "unbind_plan": {
+    "method": "POST",
+    "path": "/api/grid/plan-bindings/unbind",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000N",
+      "plan_key": "acme-eng:plan-alpha-2026"
+    }
+  },
+  "set_plan_operator": {
+    "method": "POST",
+    "path": "/api/grid/plan-bindings/operator",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000P",
+      "plan_key": "shllai:960a9fcf1722",
+      "operator_tab_id": "tab_9fx2r6m3vw7b"
+    }
+  },
+  "clear_plan_operator": {
+    "method": "POST",
+    "path": "/api/grid/plan-bindings/operator",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000Q",
+      "plan_key": "shllai:960a9fcf1722",
+      "operator_tab_id": ""
+    }
+  },
+  "list_plan_bindings": {
+    "method": "GET",
+    "path": "/api/grid/plan-bindings",
+    "response": {
+      "host_id": "host_y8m4k2qx7n3p",
+      "rev": 7,
+      "bindings": [
+        {
+          "plan_key": "shllai:960a9fcf1722",
+          "org_slug": "shllai",
+          "project_slug": "960a9fcf1722",
+          "operator_tab_id": "tab_7kf3m9x2qp4d",
+          "operator_root": "/home/ubuntu/code/shllai/grid",
+          "bound_at": "2026-12-31T10:00:00Z",
+          "updated_at": "2026-12-31T12:00:00Z"
+        },
+        {
+          "plan_key": "acme-eng:plan-alpha-2026",
+          "org_slug": "acme-eng",
+          "project_slug": "plan-alpha-2026",
+          "operator_root": "/home/ubuntu/code/acme/alpha",
+          "bound_at": "2026-12-31T11:30:00Z",
+          "updated_at": "2026-12-31T11:30:00Z"
+        }
+      ],
+      "issue_links": [
+        {
+          "plan_key": "shllai:960a9fcf1722",
+          "issue_key": "SHL-202",
+          "tab_id": "tab_7kf3m9x2qp4d",
+          "role": "operator",
+          "linked_at": "2026-12-31T11:45:00Z"
+        }
+      ]
+    }
+  }
+}
