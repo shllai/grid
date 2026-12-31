@@ -21,7 +21,7 @@ import (
 
 	"grid/api"
 	"grid/internal/config"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/hosts"
 	"grid/internal/riff"
 	"grid/internal/settings"
@@ -324,14 +324,11 @@ func riffTargetFixture(t *testing.T) (repoRoot, tmuxLog, wtLog string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	initStore := gridstore.NewStore(gridDir)
-	seedGridWorkspace(t, initStore, "scratch")
-	_ = initStore.Close()
-	muxMgr := gridstore.NewMuxManager(muxDir, gmuxdBin)
+	muxMgr := gridpages.NewMuxManager(muxDir, gmuxdBin)
 	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	router, srv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "riff-test")
-	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "scratch"}), muxMgr, gridpages.ServiceOptions{})
 	t.Cleanup(func() { _ = svc.Close() })
 	srv.SetGridService(svc)
 	ts := httptest.NewServer(router)
@@ -412,26 +409,26 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 	var doc struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			WorkspaceSlug string   `json:"workspace_slug"`
-			TabID         string   `json:"tab_id"`
-			URL           string   `json:"url"`
-			Worktree      string   `json:"worktree"`
-			Branch        string   `json:"branch"`
-			Surfaces      []string `json:"surfaces"`
-			Resources     []string `json:"resources"`
+			HostID   string   `json:"host_id"`
+			PageID   string   `json:"page_id"`
+			TabID    string   `json:"tab_id"`
+			Tabs     []string `json:"tabs"`
+			URL      string   `json:"url"`
+			Worktree string   `json:"worktree"`
+			Branch   string   `json:"branch"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); err != nil {
 		t.Fatalf("stdout is not one JSON document: %v (%q)", err, stdout.String())
 	}
-	if !doc.OK || doc.Result.WorkspaceSlug != "scratch" || doc.Result.TabID == "" || doc.Result.Branch != "feature-x" {
-		t.Fatalf("receipt = %+v, want ok:true scratch feature-x", doc)
+	if !doc.OK || doc.Result.HostID == "" || doc.Result.PageID == "" || doc.Result.TabID == "" || doc.Result.Branch != "feature-x" {
+		t.Fatalf("receipt = %+v, want ok:true host/page/tab feature-x", doc)
 	}
-	if !strings.HasPrefix(doc.Result.URL, "http://127.0.0.1:") || !strings.Contains(doc.Result.URL, "/workspace/scratch/"+doc.Result.TabID) {
-		t.Errorf("url = %q, want http://127.0.0.1:<port>/workspace/scratch/%s...", doc.Result.URL, doc.Result.TabID)
+	if doc.Result.URL != doc.Result.TabID {
+		t.Errorf("url = %q, want bare tab id %q", doc.Result.URL, doc.Result.TabID)
 	}
-	if len(doc.Result.Surfaces) != 1 || len(doc.Result.Resources) != 1 {
-		t.Errorf("surfaces=%v resources=%v, want 1 each", doc.Result.Surfaces, doc.Result.Resources)
+	if len(doc.Result.Tabs) != 1 || doc.Result.Tabs[0] != doc.Result.TabID {
+		t.Errorf("tabs=%v, want [%s]", doc.Result.Tabs, doc.Result.TabID)
 	}
 	if !strings.HasSuffix(doc.Result.Worktree, "swift-fox") {
 		t.Errorf("worktree = %q, want the wt-created path", doc.Result.Worktree)
@@ -452,19 +449,19 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 		t.Fatalf("runRiff (repeat): %v", err)
 	}
 	doc.Result = struct {
-		WorkspaceSlug string   `json:"workspace_slug"`
-		TabID         string   `json:"tab_id"`
-		URL           string   `json:"url"`
-		Worktree      string   `json:"worktree"`
-		Branch        string   `json:"branch"`
-		Surfaces      []string `json:"surfaces"`
-		Resources     []string `json:"resources"`
+		HostID   string   `json:"host_id"`
+		PageID   string   `json:"page_id"`
+		TabID    string   `json:"tab_id"`
+		Tabs     []string `json:"tabs"`
+		URL      string   `json:"url"`
+		Worktree string   `json:"worktree"`
+		Branch   string   `json:"branch"`
 	}{}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); err != nil {
 		t.Fatalf("canonical stdout decode: %v (%q)", err, stdout.String())
 	}
-	if !strings.Contains(doc.Result.URL, "/workspace/scratch/"+doc.Result.TabID) {
-		t.Errorf("url = %q, want /workspace/scratch/%s", doc.Result.URL, doc.Result.TabID)
+	if doc.Result.URL != doc.Result.TabID {
+		t.Errorf("url = %q, want %s", doc.Result.URL, doc.Result.TabID)
 	}
 }
 
@@ -534,7 +531,7 @@ func TestRiffSessionFlagValidation(t *testing.T) {
 // os.Exit — observed out of process (the GRID_RIFF_SUBPROC re-exec pattern).
 func TestRiffJSONPreconditionEnvelope(t *testing.T) {
 	if os.Getenv("GRID_RIFF_SUBPROC") == "json-precondition" {
-		executeWithArgs([]string{"riff", "--repo", os.Getenv("GRID_RIFF_TEST_REPO"), "--json"})
+		executeWithArgs([]string{"riff", "--json"})
 		os.Exit(0) // unreachable when the precondition fired
 	}
 	ts, _, _, _, _ := startTestGridAPIServer(t)
@@ -542,9 +539,9 @@ func TestRiffJSONPreconditionEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := initTestGitRepo(t)
 
 	cmd := exec.Command(os.Args[0], "-test.run", "^TestRiffJSONPreconditionEnvelope$")
+	cmd.Dir = t.TempDir()
 	var env []string
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") ||
@@ -556,7 +553,6 @@ func TestRiffJSONPreconditionEnvelope(t *testing.T) {
 	}
 	cmd.Env = append(env,
 		"GRID_RIFF_SUBPROC=json-precondition",
-		"GRID_RIFF_TEST_REPO="+repo,
 		"GRID_HOST="+u.Hostname(),
 		"GRID_PORT="+u.Port(),
 		"GRID_CONFIG_DIR="+t.TempDir(),
@@ -582,7 +578,7 @@ func TestRiffJSONPreconditionEnvelope(t *testing.T) {
 	if jsonErr := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); jsonErr != nil {
 		t.Fatalf("child stdout is not one JSON document: %v (%q)", jsonErr, stdout.String())
 	}
-	if doc.OK || doc.Error.Code != "operational" || !strings.Contains(doc.Error.Message, "no Grid workspace found") {
+	if doc.OK || doc.Error.Code != "operational" || !strings.Contains(doc.Error.Message, "not inside a git repository") {
 		t.Errorf("envelope = %q, want ok:false operational naming the precondition", stdout.String())
 	}
 }
@@ -763,13 +759,10 @@ func TestRiffPassthroughBoundary(t *testing.T) {
 		t.Fatal(merr)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	initStore := gridstore.NewStore(gridDir)
-	seedGridWorkspace(t, initStore, "scratch")
-	_ = initStore.Close()
-	muxMgr := gridstore.NewMuxManager(muxDir, gmuxdBin)
+	muxMgr := gridpages.NewMuxManager(muxDir, gmuxdBin)
 	t.Cleanup(func() { muxMgr.StopForTest() })
 	router, srv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "riff-pass-test")
-	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "scratch"}), muxMgr, gridpages.ServiceOptions{})
 	t.Cleanup(func() { _ = svc.Close() })
 	srv.SetGridService(svc)
 	ts := httptest.NewServer(router)

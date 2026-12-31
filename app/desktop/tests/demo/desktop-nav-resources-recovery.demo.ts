@@ -83,23 +83,26 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
   try {
     await Promise.all([daemonAuth.start(), daemonSsh.start()]);
 
-    // Seed workspace on token-protected host.
-    const hostAuthRes = await fetch(`${daemonAuth.origin}/api/grid/host`, {
+    // Seed Page on token-protected host.
+    const wsAuthRes = await fetch(`${daemonAuth.origin}/api/grid/workspace`, {
       headers: { Authorization: `Bearer ${demoToken}` },
     });
-    const hostAuthDoc = (await hostAuthRes.json()) as { rev: number };
-    await fetch(`${daemonAuth.origin}/api/grid/workspaces`, {
+    const wsAuthDoc = (await wsAuthRes.json()) as { workspace: { rev: number } };
+    await fetch(`${daemonAuth.origin}/api/grid/pages`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Grid-Api-Version": "1",
+        "X-Grid-Api-Version": "2",
         Authorization: `Bearer ${demoToken}`,
       },
       body: JSON.stringify({
-        expected_rev: hostAuthDoc.rev,
-        slug: "auth-ws",
-        name: "Protected VM",
-        default_cwd: daemonAuth.homeDir,
+        expected_rev: wsAuthDoc.workspace.rev,
+        title: "auth-ws",
+        tab: {
+          kind: "terminal",
+          title: "dev",
+          terminal: { spawn: { cwd: daemonAuth.homeDir } },
+        },
       }),
     });
 
@@ -136,7 +139,7 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
     await authPage.getByTestId("bundled-auth-token-input").fill(demoToken);
     await pace(authPage);
     await authPage.getByTestId("bundled-auth-submit").click();
-    await expect(authPage.getByTestId("grid-workspace-card-auth-ws")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(authPage.locator('[data-page-title="auth-ws"]')).toBeVisible({ timeout: READY_TIMEOUT });
     await beat(authPage, 700);
 
     // 2. Add and switch to SSH-tunneled host.
@@ -165,8 +168,8 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null; origin: string | null }> } } }).gridShell.host.get())) as { name: string | null; origin: string | null };
       return b.name === "SSH VM" && typeof b.origin === "string" && b.origin.startsWith("http://127.0.0.1:");
     });
-    await sshPage.getByTestId("grid-workspace-card-ssh-ws").click();
-    await expect(sshPage).toHaveURL(/\/workspace\/ssh-ws/, { timeout: READY_TIMEOUT });
+    await sshPage.locator('[data-page-title="ssh-ws"]').click();
+    await expect(sshPage).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
     await beat(sshPage, 900);
 
     // 3. Pop out the pure-Grid web tab side-by-side.
@@ -179,10 +182,10 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
           };
         }).gridShell.windows.popout({ route, width: 620, height: 760, hostId: b.hostId });
       },
-      `/workspace/ssh-ws/${wsSsh.tabId}?pop=web`,
+      `/workspace/${wsSsh.workspaceId}/${wsSsh.tabId}?pop=web`,
     );
     const popPage = await waitForBundledPage(app, async (p) => p.url().includes("?pop=web"));
-    await expect(popPage.getByTestId("grid-workspace-content")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(popPage.getByTestId("grid-v2-shell")).toBeVisible({ timeout: READY_TIMEOUT });
     await app.evaluate(({ BrowserWindow }) => {
       const wins = BrowserWindow.getAllWindows();
       if (wins[0]) wins[0].setBounds({ x: 0, y: 0, width: 640, height: 800 });

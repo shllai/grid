@@ -15,7 +15,7 @@ import (
 )
 
 func windowSendReq(windowID, body string) *http.Request {
-	return httptest.NewRequest(http.MethodPost, "/api/windows/"+windowID+"/send?server=test", strings.NewReader(body))
+	return newV2TestRequest(http.MethodPost, "/api/windows/"+windowID+"/send?server=test", strings.NewReader(body))
 }
 
 func activePaneWindow(windowID string) []sessions.ProjectSession {

@@ -140,4 +140,5 @@ Install or update `Grid.app` (`ai.shll.grid`) via `shll install grid-desktop` or
 ## Troubleshooting
 
 - **`gridd` stopped or unreachable from `Grid.app` / CLI**: run `grid daemon supervise status` or `grid daemon supervise diagnose` offline to see whether only `gridd` stopped (`server_down_engines_alive` — restart with `grid daemon supervise start`, live `gmuxd` terminals stay intact) or an engine exited (`server_up_engine_lost` / `both_down`).
-- **Anything else broken**: run `grid doctor` to verify `gmuxd`, `state.db`, `gridd supervision`, `wt`, `gig`, agent hooks, and port availability.
+- **Anything else broken**: run `grid doctor` to verify `gmuxd`, `state.db` (schema v3 / API v2), `gridd supervision`, `wt`, `gig`, agent hooks, and port availability.
+- **Clean dev setup (schema v3 / API v2)**: `gridd` refuses incompatible pre-v3 `state.db` files read-only without mutating them (and refuses non-v2 API clients with HTTP `426`). To start fresh in development after upgrading from pre-v3 state, stop `gridd` and archive or delete `${XDG_STATE_HOME:-$HOME/.local/state}/grid/grid/state.db*` before restarting.

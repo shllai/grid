@@ -53,7 +53,8 @@ import {
   type SurfaceKind,
   type TemplateName,
 } from "./layout-tree";
-import { MIN_TILE_H, MIN_TILE_W } from "./grid-layout";
+const MIN_TILE_W = 150;
+const MIN_TILE_H = 100;
 import { hasCode, hasGui, type GuiHost, type ViewWindow } from "./window-view";
 
 export type { LayoutNode, LayoutSizes, Rect, SurfaceKind, TemplateName };

@@ -88,6 +88,13 @@ func (sv *Service) Close() error {
 	return sv.store.Close()
 }
 
+// TrackInFlightOp marks opID as in-flight until the returned cleanup function
+// runs so GET /api/grid/ops/{opId} reports status="in_flight" for multi-step
+// server operations such as POST /api/grid/riff.
+func (sv *Service) TrackInFlightOp(opID string) func() {
+	return sv.trackInFlight(opID)
+}
+
 func (sv *Service) trackInFlight(opID string) func() {
 	if opID == "" {
 		return func() {}
@@ -910,6 +917,9 @@ func (sv *Service) CaptureTerminal(ctx context.Context, req CaptureTerminalReq) 
 	}
 	for _, row := range snap.RowsData {
 		lines = append(lines, strings.TrimRight(gridCellsToText(row.Cells), " "))
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
 	}
 	if len(lines) > linesLimit {
 		lines = lines[len(lines)-linesLimit:]

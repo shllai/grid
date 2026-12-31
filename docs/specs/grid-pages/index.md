@@ -1,6 +1,6 @@
 # Workspace, Page and Tab
 
-[Grid Pages](https://linear.app/shllai/project/grid-pages-960a9fcf1722) design target · [API v2 contract](api-v2.md) · [SHL-150](https://linear.app/shllai/issue/SHL-150) · [SHL-185](https://linear.app/shllai/issue/SHL-185) · [SHL-187](https://linear.app/shllai/issue/SHL-187) · [SHL-188](https://linear.app/shllai/issue/SHL-188) · [SHL-202](https://linear.app/shllai/issue/SHL-202)
+[Grid Pages](https://linear.app/shllai/project/grid-pages-960a9fcf1722) (active in schema v3 / API v2) · [API v2 contract](api-v2.md) · [SHL-150](https://linear.app/shllai/issue/SHL-150) · [SHL-185](https://linear.app/shllai/issue/SHL-185) · [SHL-187](https://linear.app/shllai/issue/SHL-187) · [SHL-188](https://linear.app/shllai/issue/SHL-188) · [SHL-202](https://linear.app/shllai/issue/SHL-202) · [SHL-206](https://linear.app/shllai/issue/SHL-206)
 
 ## One Workspace per host
 

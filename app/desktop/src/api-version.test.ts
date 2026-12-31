@@ -12,23 +12,24 @@ import {
   classifyTlsCertificateError,
 } from "./api-version";
 
-test("client API constants match backend contract", () => {
-  assert.equal(GRID_CLIENT_API_CURRENT, 1);
-  assert.equal(GRID_CLIENT_API_MIN, 1);
-  assert.equal(GRID_CLIENT_API_MAX, 1);
+test("client API constants match backend v2 contract", () => {
+  assert.equal(GRID_CLIENT_API_CURRENT, 2);
+  assert.equal(GRID_CLIENT_API_MIN, 2);
+  assert.equal(GRID_CLIENT_API_MAX, 2);
   assert.equal(GRID_API_VERSION_HEADER, "X-Grid-Api-Version");
 });
 
-test("checkServerApiCompatibility negotiates matching and legacy servers and rejects mismatches", () => {
-  assert.deepEqual(checkServerApiCompatibility({ current: 1, min: 1, max: 1 }), {
+test("checkServerApiCompatibility negotiates API v2 and rejects legacy v1 and mismatches", () => {
+  assert.deepEqual(checkServerApiCompatibility({ current: 2, min: 2, max: 2 }), {
     ok: true,
-    negotiated: 1,
+    negotiated: 2,
   });
-  // Legacy server omitting api metadata interoperates with client v1.
-  assert.deepEqual(checkServerApiCompatibility(undefined), { ok: true, negotiated: 1 });
-  assert.deepEqual(checkServerApiCompatibility({ min: 0, max: 0 }), { ok: true, negotiated: 1 });
+  // Legacy servers omitting api metadata or advertising v1 are rejected by v2 client.
+  assert.equal(checkServerApiCompatibility(undefined).ok, false);
+  assert.equal(checkServerApiCompatibility({ min: 0, max: 0 }).ok, false);
+  assert.equal(checkServerApiCompatibility({ current: 1, min: 1, max: 1 }).ok, false);
 
-  // Multi-version overlap selects server current when within overlap.
+  // Explicit multi-version overlap selects server current when within overlap.
   assert.deepEqual(checkServerApiCompatibility({ current: 2, min: 1, max: 3 }, 1, 2), {
     ok: true,
     negotiated: 2,

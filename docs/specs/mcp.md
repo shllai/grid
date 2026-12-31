@@ -253,13 +253,27 @@ Rules:
   required); every tool's `annotations` are declared here, so a client can drive its
   confirmation UX from `destructiveHint` without reading a verb.
 
-### Allowlist v1 (34 tools)
+### Allowlist (40 tools — v1 base + Grid Pages v2)
 
 Annotations: **ro** = `readOnlyHint`, **destr** = `destructiveHint`, **idem** =
 `idempotentHint`. **Structured today** = the verb emits machine output at the time of
 writing; a *no* row enters the table as `result: text` and graduates to `json` when
-its verb gains `--json`. Sequencing (which change adds which row) is the plan doc's,
-not this spec's.
+its verb gains `--json`.
+
+Grid Pages v2 tools (6 tools, backed by `grid grid …` over API v2 with `X-Grid-Api-Version: 2`, canonical `tab_<12>` / `https://<fqdn>[:port]/tab_<12>` targets, and top-left default placement):
+
+| Intent | Tool | `grid` verb | Ann. | Structured |
+|--------|------|-------------|------|------------|
+| See | `grid_workspace` | `grid grid workspace show --json` | ro | yes |
+| See | `grid_resolve` | `grid grid resolve <target> --json` | ro | yes |
+| Spawn | `grid_page_create` | `grid grid page create --title <t> [--kind …] --json` | — | yes |
+| Spawn | `grid_tab_create` | `grid grid tab create --page <pg_12> [--solo] [--focused] … --json` | — | yes |
+| Steer UI | `grid_tab_move` | `grid grid tab move <tab_12\|url> --mode <m> [--page <pg_12>] [--target-tab <tab_12>] --json` | — | yes |
+| Clean up | `grid_tab_close` | `grid grid tab close <tab_12\|url> [--confirm-active-work] --json` | destr | yes |
+
+Terminal tools (`capture`, `send`, `answer`, `await`, `process`, `kill`) also accept canonical Grid Pages Tab IDs (`tab_<12>`) and canonical HTTPS Tab URLs (`https://<fqdn>[:port]/tab_<12>`) alongside legacy tmux targets, and reject retired v1 prefixes (`ws_`, `stk_`, `sfc_`, `res_`, `pane_`).
+
+Base allowlist (34 tools):
 
 | Intent | Tool | `rk` verb | Ann. | Structured today |
 |--------|------|-----------|------|------------------|

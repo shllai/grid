@@ -328,7 +328,7 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	t.Cleanup(func() { rig.srv.sseHub.dropStateConn(conn) })
 
 	// 1. Initial unconfigured status.
-	req := httptest.NewRequest(http.MethodGet, "/api/linear/auth/status", nil)
+	req := newV2TestRequest(http.MethodGet, "/api/linear/auth/status", nil)
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -344,7 +344,8 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 
 	// 2. Reject invalid / empty API keys (400).
 	for _, badBody := range []string{`{}`, `{"api_key":""}`, `{"api_key":"short"}`, `{"api_key":"lin_api_bad space"}`} {
-		req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(badBody))
+		req = newV2TestRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(badBody))
+		req.Header.Set(HeaderAPIVersion, "2")
 		rec = httptest.NewRecorder()
 		rig.router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
@@ -354,7 +355,8 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 
 	// 3. Linear 401 rejection redacts the candidate key.
 	const badSecret = "lin_api_unknown_secret_999"
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"`+badSecret+`"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"`+badSecret+`"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -367,7 +369,8 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	rig.mock.failViewer = true
 	rig.mock.viewerCode = http.StatusBadGateway
 	rig.mock.mu.Unlock()
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"lin_api_acme_secret_222"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"lin_api_acme_secret_222"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadGateway {
@@ -379,7 +382,8 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	rig.mock.mu.Unlock()
 
 	// 5. Connect acme via POST /api/linear/auth/key -> 0600 file + SSE notification + zero secret echoed.
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"lin_api_acme_secret_222"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"lin_api_acme_secret_222"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -403,7 +407,7 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 
 	// 6. Status lists only acme; LINEAR_API_KEY env var is ignored.
 	t.Setenv("LINEAR_API_KEY", "lin_api_env_secret_777")
-	req = httptest.NewRequest(http.MethodGet, "/api/linear/auth/status", nil)
+	req = newV2TestRequest(http.MethodGet, "/api/linear/auth/status", nil)
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	assertNoSecrets(t, rec.Body.String(), "lin_api_env_secret_777", "lin_api_acme_secret_222")
@@ -415,13 +419,15 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	}
 
 	// 7. Invalid / unknown remove targets -> 400 / 404.
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"../bad"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"../bad"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid remove org_slug = %d, want 400", rec.Code)
 	}
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"unknown"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"unknown"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -429,7 +435,8 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	}
 
 	// 8. Remove acme -> 200 OK, drops partition, SSE notified.
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"acme"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"acme"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -448,7 +455,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 
 	// 1. Empty setting falls back to built-in default public PKCE app + shll.ai callback.
 	rig.srv.SetLinearOAuthClientIDProvider(func() string { return "" })
-	req := httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req := newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -475,7 +483,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 		`{"redirect_uri":"http://evil.example.com/callback"}`,
 		`{"redirect_uri":"https://shll.ai/oauth/linear/callback/?foo=bar"}`,
 	} {
-		req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(badBody))
+		req = newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(badBody))
+		req.Header.Set(HeaderAPIVersion, "2")
 		rec = httptest.NewRecorder()
 		rig.router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
@@ -496,7 +505,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 		}
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -522,7 +532,7 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	lastChallenge = authURL.Query().Get("code_challenge")
 
 	// Callback exchanges code, persists shllai, and redirects 302 to /?settings=connections.
-	cbReq := httptest.NewRequest(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(startRes.State), nil)
+	cbReq := newV2TestRequest(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(startRes.State), nil)
 	cbRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(cbRec, cbReq)
 	if cbRec.Code != http.StatusFound || cbRec.Header().Get("Location") != "/?settings=connections" {
@@ -533,7 +543,7 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	}
 
 	// Replaying the consumed state must fail with 400.
-	replayReq := httptest.NewRequest(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(startRes.State), nil)
+	replayReq := newV2TestRequest(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(startRes.State), nil)
 	replayRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(replayRec, replayReq)
 	if replayRec.Code != http.StatusBadRequest {
@@ -541,7 +551,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	}
 
 	// 3. Popup mode with explicit loopback redirect_uri + Linear error handling.
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true,"redirect_uri":"http://127.0.0.1:6123/api/linear/auth/oauth/callback"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true,"redirect_uri":"http://127.0.0.1:6123/api/linear/auth/oauth/callback"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -551,7 +562,7 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	if startRes.RedirectURI != "http://127.0.0.1:6123/api/linear/auth/oauth/callback" {
 		t.Fatalf("localhost redirect_uri = %q", startRes.RedirectURI)
 	}
-	errCb := httptest.NewRequest(http.MethodGet, "/api/linear/auth/oauth/callback?error=access_denied&error_description=User%20denied&state="+url.QueryEscape(startRes.State), nil)
+	errCb := newV2TestRequest(http.MethodGet, "/api/linear/auth/oauth/callback?error=access_denied&error_description=User%20denied&state="+url.QueryEscape(startRes.State), nil)
 	errRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(errRec, errCb)
 	if errRec.Code != http.StatusBadRequest || !strings.Contains(errRec.Body.String(), "hexokit:linear-oauth") || !strings.Contains(errRec.Body.String(), "access_denied") {
@@ -559,11 +570,12 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	}
 
 	// 4. Popup success + manual completion via POST /api/linear/auth/oauth/complete (callback_url).
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true,"redirect_uri":"http://localhost:6123/api/linear/auth/oauth/callback"}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true,"redirect_uri":"http://localhost:6123/api/linear/auth/oauth/callback"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	_ = json.Unmarshal(rec.Body.Bytes(), &startRes)
-	popCb := httptest.NewRequest(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(startRes.State), nil)
+	popCb := newV2TestRequest(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(startRes.State), nil)
 	popRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(popRec, popCb)
 	if popRec.Code != http.StatusOK || !strings.Contains(popRec.Body.String(), "window.close()") || !strings.Contains(popRec.Body.String(), `"org_slug":"shllai"`) {
@@ -573,7 +585,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	// Manual completion for acme using callback_url.
 	rig.oauthCheck = nil
 	rig.srv.SetLinearOAuthRedirectURIProvider(nil)
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -584,7 +597,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 		t.Fatalf("manual start redirect_uri = %q, want %q", startRes.RedirectURI, linear.DefaultOAuthRedirectURI)
 	}
 
-	compReq := httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/complete", strings.NewReader(`{"callback_url":"`+linear.DefaultOAuthRedirectURI+`?code=code-acme&state=`+url.QueryEscape(startRes.State)+`"}`))
+	compReq := newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/complete", strings.NewReader(`{"callback_url":"`+linear.DefaultOAuthRedirectURI+`?code=code-acme&state=`+url.QueryEscape(startRes.State)+`"}`))
+	compReq.Header.Set(HeaderAPIVersion, "2")
 	compRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(compRec, compReq)
 	if compRec.Code != http.StatusOK {
@@ -600,14 +614,16 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	}
 
 	// 5. Expired state is rejected cleanly.
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req = newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	_ = json.Unmarshal(rec.Body.Bytes(), &startRes)
 	rig.mu.Lock()
 	rig.now = rig.now.Add(15 * time.Minute)
 	rig.mu.Unlock()
-	expReq := httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/complete", strings.NewReader(`{"state":"`+startRes.State+`","code":"code-acme"}`))
+	expReq := newV2TestRequest(http.MethodPost, "/api/linear/auth/oauth/complete", strings.NewReader(`{"state":"`+startRes.State+`","code":"code-acme"}`))
+	expReq.Header.Set(HeaderAPIVersion, "2")
 	expRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(expRec, expReq)
 	if expRec.Code != http.StatusBadRequest {
@@ -620,7 +636,8 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 
 	// Connect shllai and acme via POST /api/linear/auth/key.
 	for _, key := range []string{"lin_api_shllai_secret_111", "lin_api_acme_secret_222"} {
-		req := httptest.NewRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"`+key+`"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"`+key+`"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		rec := httptest.NewRecorder()
 		rig.router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -629,7 +646,7 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	}
 
 	// 1. GET /api/plans?include_unbound=1 fans out across both orgs with org_slug/org_name.
-	req := httptest.NewRequest(http.MethodGet, "/api/plans?include_unbound=1", nil)
+	req := newV2TestRequest(http.MethodGet, "/api/plans?include_unbound=1", nil)
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -661,7 +678,8 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	}
 
 	// 2. Bind ws-a to acme project -> persists qualified "acme:a1b2c3d4e5f6".
-	bindReq := httptest.NewRequest(http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/bind", strings.NewReader(`{"server":"ws-a"}`))
+	bindReq := newV2TestRequest(http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/bind", strings.NewReader(`{"server":"ws-a"}`))
+	bindReq.Header.Set(HeaderAPIVersion, "2")
 	bindRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(bindRec, bindReq)
 	if bindRec.Code != http.StatusOK {
@@ -675,7 +693,7 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	}
 
 	// GET /api/plans/acme:a1b2c3d4e5f6 includes org_slug and org_name.
-	detReq := httptest.NewRequest(http.MethodGet, "/api/plans/acme:a1b2c3d4e5f6", nil)
+	detReq := newV2TestRequest(http.MethodGet, "/api/plans/acme:a1b2c3d4e5f6", nil)
 	detRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(detRec, detReq)
 	if detRec.Code != http.StatusOK {
@@ -694,7 +712,8 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	rig.mock.rateLimited["acme"] = true
 	rig.mock.mu.Unlock()
 
-	refAcm := httptest.NewRequest(http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/refresh", nil)
+	refAcm := newV2TestRequest(http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/refresh", nil)
+	refAcm.Header.Set(HeaderAPIVersion, "2")
 	refAcmRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(refAcmRec, refAcm)
 	if refAcmRec.Code != http.StatusOK {
@@ -706,7 +725,8 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 		t.Fatalf("expected acme detail Stale=true after 429")
 	}
 
-	refShl := httptest.NewRequest(http.MethodPost, "/api/plans/shllai:573761b6c268/refresh", nil)
+	refShl := newV2TestRequest(http.MethodPost, "/api/plans/shllai:573761b6c268/refresh", nil)
+	refShl.Header.Set(HeaderAPIVersion, "2")
 	refShlRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(refShlRec, refShl)
 	if refShlRec.Code != http.StatusOK {
@@ -719,7 +739,7 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	}
 
 	// Status includes per-account RateLimit state (acme paused, shllai unpaused).
-	stReq := httptest.NewRequest(http.MethodGet, "/api/linear/auth/status", nil)
+	stReq := newV2TestRequest(http.MethodGet, "/api/linear/auth/status", nil)
 	stRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(stRec, stReq)
 	var st linearAuthStatusResponse
@@ -741,7 +761,7 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	}
 
 	// 4. ?account= filter restricts GET /api/plans to that org.
-	filtReq := httptest.NewRequest(http.MethodGet, "/api/plans?include_unbound=1&account=shllai", nil)
+	filtReq := newV2TestRequest(http.MethodGet, "/api/plans?include_unbound=1&account=shllai", nil)
 	filtRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(filtRec, filtReq)
 	if filtRec.Code != http.StatusOK {
@@ -764,7 +784,7 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 	if err := linear.WriteKey(rig.keyPath, "lin_api_shllai_secret_111"); err != nil {
 		t.Fatal(err)
 	}
-	legacyReq := httptest.NewRequest(http.MethodGet, "/api/plans?include_unbound=1", nil)
+	legacyReq := newV2TestRequest(http.MethodGet, "/api/plans?include_unbound=1", nil)
 	legacyRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(legacyRec, legacyReq)
 	if legacyRec.Code != http.StatusOK {
@@ -783,7 +803,8 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 func TestMultiOrgPlanWatcher_PartitionsProbesPerAccount(t *testing.T) {
 	rig := newLinearAuthTestRig(t)
 	for _, key := range []string{"lin_api_shllai_secret_111", "lin_api_acme_secret_222"} {
-		req := httptest.NewRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"`+key+`"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/linear/auth/key", strings.NewReader(`{"api_key":"`+key+`"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		rec := httptest.NewRecorder()
 		rig.router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -822,21 +843,21 @@ func TestLegacyKeyBindInvalidatesLegacyPartitionCache(t *testing.T) {
 
 	// Warm the legacy-key partition cache before binding (content is initially "").
 	preRec := httptest.NewRecorder()
-	rig.router.ServeHTTP(preRec, httptest.NewRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
+	rig.router.ServeHTTP(preRec, newV2TestRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
 	if preRec.Code != http.StatusOK {
 		t.Fatalf("warm GET = %d: %s", preRec.Code, preRec.Body.String())
 	}
 
 	// Bind stamps owner_host onto project content; handlePlanBind must invalidate the "legacy-key" partition.
 	bindRec := httptest.NewRecorder()
-	rig.router.ServeHTTP(bindRec, httptest.NewRequest(http.MethodPost, "/api/plans/573761b6c268/bind", strings.NewReader(`{"server":"ws-a"}`)))
+	rig.router.ServeHTTP(bindRec, newV2TestRequest(http.MethodPost, "/api/plans/573761b6c268/bind", strings.NewReader(`{"server":"ws-a"}`)))
 	if bindRec.Code != http.StatusOK {
 		t.Fatalf("bind = %d: %s", bindRec.Code, bindRec.Body.String())
 	}
 
 	// Subsequent GET must observe the freshly stamped owner_host rather than stale pre-bind cache.
 	postRec := httptest.NewRecorder()
-	rig.router.ServeHTTP(postRec, httptest.NewRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
+	rig.router.ServeHTTP(postRec, newV2TestRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
 	if postRec.Code != http.StatusOK {
 		t.Fatalf("post-bind GET = %d: %s", postRec.Code, postRec.Body.String())
 	}
@@ -857,7 +878,7 @@ func TestUnconfiguredPlanList_MergesMixedBareAndQualifiedWorkspaces(t *testing.T
 	rig.mu.Unlock()
 
 	rec := httptest.NewRecorder()
-	rig.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plans", nil))
+	rig.router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/plans", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/plans unconfigured = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -884,7 +905,7 @@ func TestLinearAuth_DefaultOAuthStatusAndRedirectOverride(t *testing.T) {
 	rig := newLinearAuthTestRig(t)
 	rig.srv.SetLinearOAuthClientIDProvider(func() string { return "" })
 
-	req := httptest.NewRequest(http.MethodGet, "/api/linear/auth/status", nil)
+	req := newV2TestRequest(http.MethodGet, "/api/linear/auth/status", nil)
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -901,7 +922,7 @@ func TestLinearAuth_DefaultOAuthStatusAndRedirectOverride(t *testing.T) {
 	rig.srv.SetLinearOAuthClientIDProvider(func() string { return "custom-client" })
 	rig.srv.SetLinearOAuthRedirectURIProvider(func() string { return "https://custom.example.com/cb" })
 	rec = httptest.NewRecorder()
-	rig.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/linear/auth/status", nil))
+	rig.router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/linear/auth/status", nil))
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}

@@ -17,16 +17,8 @@ import (
 	"grid/internal/gridv2"
 )
 
-// MuxMeta mirrors gmuxd.meta.json written beside gmuxd.pid for read-only reconciliation.
-type MuxMeta struct {
-	PID       int    `json:"pid"`
-	SpawnMode string `json:"spawn_mode"`
-	Unit      string `json:"unit,omitempty"`
-}
-
 // MuxEngine is the narrow host gmuxd supervision boundary used by Service.
-// *gridstore.MuxManager satisfies MuxEngine directly via structural typing so
-// gridpages has zero dependency on legacy schema v2 store packages.
+// *MuxManager satisfies MuxEngine directly.
 type MuxEngine interface {
 	EnsureRunning(ctx context.Context) (*gmux.Client, error)
 	DialExisting(ctx context.Context) (*gmux.Client, error)
@@ -197,6 +189,26 @@ func WriteAgentState(baseDir string, terminalID, incarnation uint64, sc gridv2.A
 		return err
 	}
 	return fsatomic.WriteFile(filepath.Join(root, strconv.FormatUint(terminalID, 10)+".json"), data, fileMode)
+}
+
+// UpdateAgentState reads any existing sidecar for terminalID, applies fn, and
+// atomically writes the updated sidecar back to disk.
+func UpdateAgentState(baseDir string, terminalID, incarnation uint64, fn func(sc *gridv2.AgentStateSidecar)) error {
+	if terminalID == 0 {
+		return fmt.Errorf("%w: terminal_id must be non-zero", ErrValidation)
+	}
+	cur, err := ReadAgentState(baseDir, terminalID)
+	if err != nil {
+		return err
+	}
+	var sc gridv2.AgentStateSidecar
+	if cur != nil {
+		sc = *cur
+	}
+	if fn != nil {
+		fn(&sc)
+	}
+	return WriteAgentState(baseDir, terminalID, incarnation, sc)
 }
 
 // RemoveAgentState removes an ephemeral agent-state sidecar best-effort.

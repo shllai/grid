@@ -21,7 +21,8 @@ import (
 	"github.com/gorilla/websocket"
 
 	"grid/internal/gmux"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
 type gridTestRig struct {
@@ -29,9 +30,9 @@ type gridTestRig struct {
 	muxDir   string
 	agentDir string
 	resolver gmux.BaseDirSocketResolver
-	store    *gridstore.Store
-	muxMgr   *gridstore.MuxManager
-	svc      *gridstore.Service
+	store    *gridpages.Store
+	muxMgr   *gridpages.MuxManager
+	svc      *gridpages.Service
 }
 
 func newGridTestRig(t *testing.T) *gridTestRig {
@@ -43,11 +44,11 @@ func newGridTestRig(t *testing.T) *gridTestRig {
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	gridDir := t.TempDir()
 	agentDir := t.TempDir()
-	store := gridstore.NewStore(gridDir)
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "test-host"})
 	t.Cleanup(func() { _ = store.Close() })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	t.Cleanup(func() { muxMgr.StopForTest() })
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: agentDir})
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{AgentStateDir: agentDir})
 	return &gridTestRig{
 		gridDir:  gridDir,
 		muxDir:   muxDir,
@@ -63,9 +64,9 @@ func (rig *gridTestRig) newServer(t *testing.T) (http.Handler, *Server) {
 	t.Helper()
 	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
 	srv.SetGmuxResolver(rig.resolver)
-	svc := gridstore.NewService(rig.store, rig.muxMgr, gridstore.ServiceOptions{
+	svc := gridpages.NewService(rig.store, rig.muxMgr, gridpages.ServiceOptions{
 		AgentStateDir: rig.agentDir,
-		Viewers:       viewerLookupAdapter{reg: srv.GmuxViewers()},
+		Viewers:       srv.GmuxViewers().GridV2Lookup(),
 	})
 	srv.SetGridService(svc)
 	return router, srv
@@ -78,20 +79,11 @@ func (rig *gridTestRig) requireGmuxd(t *testing.T) {
 	}
 }
 
-func (rig *gridTestRig) createWorkspace(t *testing.T, slug string) gridstore.WorkspaceDoc {
+func (rig *gridTestRig) createWorkspace(t *testing.T, _ string) gridv2.WorkspaceDoc {
 	t.Helper()
-	host, err := rig.store.ReadHost()
+	ws, err := rig.store.ReadWorkspace(t.Context())
 	if err != nil {
-		t.Fatalf("ReadHost: %v", err)
-	}
-	_, ws, _, err := rig.svc.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: host.Rev,
-		Slug:        slug,
-		Name:        slug,
-		Ephemeral:   true,
-	})
-	if err != nil {
-		t.Fatalf("CreateWorkspace %s: %v", slug, err)
+		t.Fatalf("ReadWorkspace: %v", err)
 	}
 	return ws
 }
@@ -100,47 +92,49 @@ type spawnedWSTerm struct {
 	wsID        string
 	tabID       string
 	sfcID       string
-	resID       string
 	terminalID  uint64
 	incarnation uint64
 }
 
-func (rig *gridTestRig) createTerminal(t *testing.T, wsID string, cols, rows uint16, argv ...string) spawnedWSTerm {
+func (rig *gridTestRig) createTerminal(t *testing.T, _ string, cols, rows uint16, argv ...string) spawnedWSTerm {
 	t.Helper()
 	rig.requireGmuxd(t)
-	ws, err := rig.store.ReadWorkspace(wsID)
+	ws, err := rig.store.ReadWorkspace(t.Context())
 	if err != nil {
 		t.Fatalf("ReadWorkspace: %v", err)
 	}
 	if len(argv) == 0 {
 		argv = []string{"/bin/sh"}
 	}
-	ws, tab, _, err := rig.svc.CreateTab(t.Context(), wsID, gridstore.CreateTabReq{
+	resp, err := rig.svc.CreatePage(t.Context(), gridv2.CreatePageReq{
 		ExpectedRev: ws.Rev,
 		Title:       "term",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  t.TempDir(),
-				Argv: argv,
-				Cols: cols,
-				Rows: rows,
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "term",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  t.TempDir(),
+					Argv: argv,
+					Cols: cols,
+					Rows: rows,
+				},
 			},
 		},
 	})
 	if err != nil {
-		t.Fatalf("CreateTab: %v", err)
+		t.Fatalf("CreatePage: %v", err)
 	}
-	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
-	resID := ws.Surfaces[sfcID].ResourceID
-	tr := ws.Resources[resID].Terminal
+	binding, _, err := rig.store.ReadTabTerminalBinding(t.Context(), resp.Tab.ID)
+	if err != nil {
+		t.Fatalf("ReadTabTerminalBinding: %v", err)
+	}
 	return spawnedWSTerm{
-		wsID:        ws.ID,
-		tabID:       tab.ID,
-		sfcID:       sfcID,
-		resID:       resID,
-		terminalID:  tr.TerminalID,
-		incarnation: tr.LastIncarnation,
+		wsID:        resp.Workspace.HostID,
+		tabID:       resp.Tab.ID,
+		sfcID:       resp.Tab.ID,
+		terminalID:  binding.TerminalID,
+		incarnation: binding.LastIncarnation,
 	}
 }
 
@@ -395,9 +389,9 @@ func TestGridWS_CrossStreamIsolationAndInvalidTarget(t *testing.T) {
 	wsA := rig.createWorkspace(t, "ws-a")
 	wsB := rig.createWorkspace(t, "ws-b")
 
-	t1 := rig.createTerminal(t, wsA.ID, 80, 24)
-	t2 := rig.createTerminal(t, wsA.ID, 80, 24)
-	t3 := rig.createTerminal(t, wsB.ID, 80, 24)
+	t1 := rig.createTerminal(t, wsA.HostID, 80, 24)
+	t2 := rig.createTerminal(t, wsA.HostID, 80, 24)
+	t3 := rig.createTerminal(t, wsB.HostID, 80, 24)
 
 	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
@@ -456,8 +450,8 @@ func TestGridWS_CrossStreamIsolationAndInvalidTarget(t *testing.T) {
 func TestGridWS_FocusedStreamResponsiveUnderSiblingFlood(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-flood")
-	focusTerm := rig.createTerminal(t, ws.ID, 80, 24)
-	floodTerm := rig.createTerminal(t, ws.ID, 80, 24)
+	focusTerm := rig.createTerminal(t, ws.HostID, 80, 24)
+	floodTerm := rig.createTerminal(t, ws.HostID, 80, 24)
 
 	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
@@ -590,7 +584,7 @@ func TestGridWS_SchedulerFocusPriorityAndCoalesce(t *testing.T) {
 func TestGridWS_ReconnectAndResync(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-reconnect")
-	term := rig.createTerminal(t, ws.ID, 80, 24)
+	term := rig.createTerminal(t, ws.HostID, 80, 24)
 
 	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
@@ -662,7 +656,7 @@ func TestGridWS_ReconnectAndResync(t *testing.T) {
 func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-owner")
-	term := rig.createTerminal(t, ws.ID, 80, 24, "/bin/sh", "-c", "cat")
+	term := rig.createTerminal(t, ws.HostID, 80, 24, "/bin/sh", "-c", "cat")
 	c := rig.dialExisting(t)
 
 	router, srv := rig.newServer(t)
@@ -789,7 +783,7 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-sb")
-	term := rig.createTerminal(t, ws.ID, 80, 10)
+	term := rig.createTerminal(t, ws.HostID, 80, 10)
 
 	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
@@ -980,8 +974,8 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-slow")
 	pad := strings.Repeat("A", 180)
-	floodTerm := rig.createTerminal(t, ws.ID, 200, 80, "/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\n" $i $((i+1)) $((i+2)) $((i+3)); i=$((i+4)); done`)
-	healthyTerm := rig.createTerminal(t, ws.ID, 80, 24)
+	floodTerm := rig.createTerminal(t, ws.HostID, 200, 80, "/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\n" $i $((i+1)) $((i+2)) $((i+3)); i=$((i+4)); done`)
+	healthyTerm := rig.createTerminal(t, ws.HostID, 80, 24)
 
 	router, srv := rig.newServer(t)
 	srv.SetGmuxSchedConfig(GmuxSchedConfig{
@@ -1072,7 +1066,7 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 func TestGridWS_GoDaemonRestartSurvival(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-survive")
-	term := rig.createTerminal(t, ws.ID, 80, 24)
+	term := rig.createTerminal(t, ws.HostID, 80, 24)
 	daemonClient := rig.dialExisting(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1144,7 +1138,7 @@ func TestGridWS_GoDaemonRestartSurvival(t *testing.T) {
 func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-extra")
-	term := rig.createTerminal(t, ws.ID, 80, 24)
+	term := rig.createTerminal(t, ws.HostID, 80, 24)
 
 	router, srv := rig.newServer(t)
 	ts := httptest.NewServer(router)

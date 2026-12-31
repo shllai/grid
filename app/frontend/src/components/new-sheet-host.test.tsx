@@ -28,50 +28,66 @@ vi.mock("@/api/client", async (importOriginal) => {
   };
 });
 
-vi.mock("@/api/grid-client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/api/grid-client")>();
+vi.mock("@/api/grid-v2-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/grid-v2-client")>();
   return {
     ...actual,
-    fetchGridHost: vi.fn().mockResolvedValue({
+    fetchGridV2Workspace: vi.fn().mockResolvedValue({
       store_state: "ok",
-      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
-      workspaces: [],
-    }),
-    createGridWorkspace: vi.fn().mockImplementation(async (req: { slug: string; name: string }) => ({
-      host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_1"], workspaces: {} },
       workspace: {
-        schema_version: 1,
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
         rev: 1,
         updated_at: "",
-        id: "ws_1",
-        slug: req.slug,
-        name: req.name,
-        tab_order: [],
+        name: "dev-host",
+        page_order: [],
+        pages: {},
         tabs: {},
-        surfaces: {},
-        resources: {},
+        plan_bindings: [],
+      },
+      selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
+    }),
+    createGridV2Page: vi.fn().mockImplementation(async (req: { title?: string }) => ({
+      workspace: {
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
+        rev: 2,
+        updated_at: "",
+        name: "dev-host",
+        page_order: ["pg_3mx8k4qp9w2d"],
+        pages: {},
+        tabs: {},
+        plan_bindings: [],
+      },
+      page: {
+        id: "pg_3mx8k4qp9w2d",
+        title: req.title ?? "Page",
+        focused_pane_id: "pane_01",
+        focused_tab_id: "tab_7kf3m9x2qp4d",
+        layout: { type: "pane", id: "pane_01", active_tab_id: "tab_7kf3m9x2qp4d", tab_ids: ["tab_7kf3m9x2qp4d"] },
+        created_at: "",
+        updated_at: "",
+      },
+      tab: {
+        id: "tab_7kf3m9x2qp4d",
+        page_id: "pg_3mx8k4qp9w2d",
+        kind: "terminal",
+        title: "Terminal",
+        created_at: "",
+        updated_at: "",
+      },
+      selection: {
+        selected_page_id: "pg_3mx8k4qp9w2d",
+        focused_tab_id: "tab_7kf3m9x2qp4d",
+        visible_tab_ids: ["tab_7kf3m9x2qp4d"],
       },
       idempotent_replay: false,
     })),
-    createGridTab: vi.fn().mockResolvedValue({
-      workspace: {
-        schema_version: 1,
-        rev: 2,
-        updated_at: "",
-        id: "ws_1",
-        slug: "billing",
-        name: "billing",
-        tab_order: ["tab_1"],
-        tabs: {},
-        surfaces: {},
-        resources: {},
-      },
-      tab: { id: "tab_1", title: "Terminal", layout: null },
-      idempotent_replay: false,
-    }),
   };
 });
-import { createGridWorkspace, createGridTab } from "@/api/grid-client";
+import { createGridV2Page } from "@/api/grid-v2-client";
 const bindPlan = client.bindPlan as unknown as ReturnType<typeof vi.fn>;
 const getWorktrees = client.getWorktrees as unknown as ReturnType<typeof vi.fn>;
 const getDirectories = client.getDirectories as unknown as ReturnType<typeof vi.fn>;
@@ -172,24 +188,16 @@ describe("NewSheetHost", () => {
     fireEvent.keyDown(folder, { key: "Enter" });
 
     await waitFor(() =>
-      expect(createGridWorkspace).toHaveBeenCalledWith({
+      expect(createGridV2Page).toHaveBeenCalledWith({
         expected_rev: 1,
-        slug: "billing",
-        name: "billing",
-        default_cwd: "~/code/billing",
-      }),
-    );
-    await waitFor(() =>
-      expect(createGridTab).toHaveBeenCalledWith("ws_1", {
-        expected_rev: 1,
-        title: "Terminal",
-        surface: { kind: "terminal", title: "Terminal", terminal: { cwd: "~/code/billing" } },
+        title: "billing",
+        tab: { kind: "terminal", title: "Terminal", terminal: { spawn: { cwd: "~/code/billing" } } },
       }),
     );
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/workspace/$workspace/$tab",
-        params: { workspace: "billing", tab: "tab_1" },
+        params: { workspace: "host_y8m4k2qx7n3p", tab: "tab_7kf3m9x2qp4d" },
       }),
     );
   });
@@ -217,11 +225,10 @@ describe("NewSheetHost", () => {
 
     await waitFor(() => expect(cloneHopRepo).toHaveBeenCalledWith("planner"));
     await waitFor(() =>
-      expect(createGridWorkspace).toHaveBeenCalledWith({
+      expect(createGridV2Page).toHaveBeenCalledWith({
         expected_rev: 1,
-        slug: "planner",
-        name: "planner",
-        default_cwd: "~/code/planner",
+        title: "planner",
+        tab: { kind: "terminal", title: "Terminal", terminal: { spawn: { cwd: "~/code/planner" } } },
       }),
     );
   });
@@ -233,14 +240,12 @@ describe("NewSheetHost", () => {
     fireEvent.keyDown(folder, { key: "Enter" });
 
     await waitFor(() =>
-      expect(createGridWorkspace).toHaveBeenCalledWith({
+      expect(createGridV2Page).toHaveBeenCalledWith({
         expected_rev: 1,
-        slug: "billing",
-        name: "billing",
-        default_cwd: "~/code/billing",
-        plan_project: "9a4f12e01234",
+        title: "billing",
+        tab: { kind: "terminal", title: "Terminal", terminal: { spawn: { cwd: "~/code/billing" } } },
       }),
     );
-    await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", "billing"));
+    await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", "host_y8m4k2qx7n3p"));
   });
 });

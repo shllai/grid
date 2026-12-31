@@ -28,7 +28,7 @@ function parseInitialConfig(): {
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search)
       : new URLSearchParams();
-  const rawTargets = params.get("t") || params.get("targets") || "sfc_01HARNESS000000000000000001";
+  const rawTargets = params.get("t") || params.get("targets") || "tab_000000000001";
   const rawReadOnly = params.get("readOnly") || "";
   const roParts = rawReadOnly.split(",");
   const backendParam = params.get("backend");
@@ -50,7 +50,7 @@ function parseInitialConfig(): {
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  if (targets.length === 0) targets.push("sfc_01HARNESS000000000000000001");
+  if (targets.length === 0) targets.push("tab_000000000001");
 
   const panes: HarnessPane[] = targets.map((target, idx) => {
     const ro = roParts.length === 1 ? roParts[0] === "1" : roParts[idx] === "1";
@@ -98,7 +98,7 @@ export function GridTerminalHarnessPage() {
 
   const addPane = useCallback(() => {
     setPanes((list) => {
-      const nextTarget = `sfc_01HARNESS0000000000000000${String(list.length + 1).padStart(2, "0")}`;
+      const nextTarget = `tab_${String(list.length + 1).padStart(12, "0")}`;
       return [
         ...list,
         {

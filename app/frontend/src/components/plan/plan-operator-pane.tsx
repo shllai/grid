@@ -7,7 +7,7 @@ import {
   startOperator,
   type PlanDetail,
 } from "@/api/client";
-import { fetchGridHost } from "@/api/grid-client";
+import { fetchGridV2Workspace } from "@/api/grid-v2-client";
 import { Control, controlClass } from "@/components/control";
 import { MODAL_LAYER_SELECTOR } from "@/hooks/use-focus-trap";
 import { CronConsole } from "@/components/cron-console";
@@ -19,7 +19,7 @@ import { TerminalClient } from "@/components/terminal-client";
 import { QuakeSegments, type QuakeSegment } from "@/components/terminal-activity-tabs";
 import { useOptionalToast } from "@/components/toast";
 import { WatchedTasks } from "@/components/watched-tasks";
-import { useOptionalGridWorkspace } from "@/contexts/grid-workspace-context";
+import { useOptionalGridV2Workspace } from "@/contexts/grid-v2-workspace-context";
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { useSessionContext } from "@/contexts/session-context";
 import { setComposeText } from "@/lib/compose-draft-store";
@@ -51,7 +51,7 @@ export function PlanOperatorPane({
   const navigate = useNavigate();
   const toast = useOptionalToast();
   const newSheet = useOptionalNewSheet();
-  const gridWorkspace = useOptionalGridWorkspace();
+  const gridWorkspace = useOptionalGridV2Workspace();
   const { servers, sessionsByServer, attachServer } = useSessionContext();
 
   useEffect(() => {
@@ -88,23 +88,21 @@ export function PlanOperatorPane({
 
   const isUnbound = detail.workspaces.length === 0;
   useEffect(() => {
-    if (!isUnbound || gridWorkspace?.hostData) return;
+    if (!isUnbound || gridWorkspace?.workspace) return;
     let cancelled = false;
-    fetchGridHost()
-      .then((host) => {
+    fetchGridV2Workspace()
+      .then((rec) => {
         if (cancelled) return;
-        const slugs = (host?.workspaces ?? [])
-          .filter((ws) => !ws.protected && ws.slug !== DAEMON_SERVER && ws.slug !== "_operator")
-          .map((ws) => ws.slug);
-        setFetchedGridWorkspaces(slugs);
+        const hid = rec?.workspace?.host_id;
+        setFetchedGridWorkspaces(hid ? [hid] : []);
       })
       .catch(() => {
-        // Legacy tmux-only / mocked environments may not serve /api/grid/host.
+        // Ignore transient fetch failures in offline/mocked environments.
       });
     return () => {
       cancelled = true;
     };
-  }, [isUnbound, gridWorkspace?.hostData]);
+  }, [isUnbound, gridWorkspace?.workspace]);
 
   const [startPending, setStartPending] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -152,14 +150,13 @@ export function PlanOperatorPane({
       seen.add(slug);
       out.push({ name: slug });
     };
-    const ctxWorkspaces = gridWorkspace?.hostData?.workspaces ?? [];
-    for (const ws of ctxWorkspaces) {
-      if (!ws.protected) add(ws.slug);
+    if (gridWorkspace?.workspace?.host_id) {
+      add(gridWorkspace.workspace.host_id);
     }
     for (const slug of fetchedGridWorkspaces) add(slug);
     for (const s of servers) add(s.name);
     return out;
-  }, [gridWorkspace?.hostData?.workspaces, fetchedGridWorkspaces, servers]);
+  }, [gridWorkspace?.workspace?.host_id, fetchedGridWorkspaces, servers]);
 
   async function handleBindWorkspace(workspace: string) {
     if (bindingWs !== null) return;

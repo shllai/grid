@@ -17,7 +17,7 @@ func TestPlanOperatorCronClientMethodsAuthNegotiationAndErrors(t *testing.T) {
 		if r.URL.Path == "/api/health" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "ok",
-				"api":    map[string]any{"current": 1, "min": 1, "max": 1, "header": HeaderAPIVersion},
+				"api":    map[string]any{"current": 2, "min": 2, "max": 2, "header": HeaderAPIVersion},
 				"capabilities": map[string]any{
 					"gridStore":  true,
 					"soleWriter": true,
@@ -56,7 +56,7 @@ func TestPlanOperatorCronClientMethodsAuthNegotiationAndErrors(t *testing.T) {
 	if err != nil || !unbindRes.OwnerCleared || unbindRes.Previous != "proj-1" {
 		t.Fatalf("UnbindPlan = (%+v, %v)", unbindRes, err)
 	}
-	if seenAuth != "Bearer secret-tok" || seenVer != "1" {
+	if seenAuth != "Bearer secret-tok" || seenVer != "2" {
 		t.Fatalf("auth/ver headers = (%q, %q)", seenAuth, seenVer)
 	}
 
@@ -92,7 +92,11 @@ func TestPlanOperatorCronClientMethodsAuthNegotiationAndErrors(t *testing.T) {
 func TestClientDeadlinesAndUnreachableHostError(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/health" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "capabilities": map[string]any{"gridStore": true}})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":       "ok",
+				"api":          map[string]any{"current": 2, "min": 2, "max": 2, "header": HeaderAPIVersion},
+				"capabilities": map[string]any{"gridStore": true},
+			})
 			return
 		}
 		time.Sleep(150 * time.Millisecond)

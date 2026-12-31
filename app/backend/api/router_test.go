@@ -123,6 +123,7 @@ func TestRetiredLegacyRoutesNotDispatched(t *testing.T) {
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set(HeaderAPIVersion, "2")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != tc.wantCode {

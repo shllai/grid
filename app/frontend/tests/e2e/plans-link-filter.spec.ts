@@ -110,67 +110,54 @@ async function mockPlanLinkRig(
   await mockStateSocket(page, { sessionsByServer: {} });
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
-  await page.route("**/api/grid/host", (route) =>
-    route.fulfill({
-      json: {
-        store_state: "ok",
-        host: {
-          schema_version: 1,
-          rev: 1,
-          updated_at: "2026-12-30T00:00:00Z",
-          workspace_order: [`ws_${SERVER}`],
-          workspaces: {},
-        },
-        workspaces: [
-          {
-            id: `ws_${SERVER}`,
-            slug: SERVER,
-            name: SERVER,
-            store_state: "ok",
-            tab_count: 1,
-            mux_running: false,
-          },
-        ],
-      },
-    }),
-  );
-  await page.route("**/api/grid/workspaces/*/closed", (route) =>
-    route.fulfill({ json: { entries: [] } }),
-  );
-  await page.route("**/api/grid/workspaces/*", (route) =>
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       json: {
         store_state: "ok",
         workspace: {
-          schema_version: 1,
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
           rev: 1,
           updated_at: "2026-12-30T00:00:00Z",
-          id: `ws_${SERVER}`,
-          slug: SERVER,
           name: SERVER,
-          tab_order: ["tab_1"],
-          tabs: {
-            tab_1: {
-              id: "tab_1",
-              title: "main",
-              focused_stack_id: "stk_1",
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          page_order: ["pg_3mx8k4qp9w2d"],
+          pages: {
+            pg_3mx8k4qp9w2d: {
+              id: "pg_3mx8k4qp9w2d",
+              title: SERVER,
+              focused_pane_id: "pane_01",
+              focused_tab_id: "tab_7kf3m9x2qp4d",
               layout: {
-                type: "stack",
-                id: "stk_1",
-                active_surface_id: "sfc_1",
-                surface_ids: ["sfc_1"],
+                type: "pane",
+                id: "pane_01",
+                active_tab_id: "tab_7kf3m9x2qp4d",
+                tab_ids: ["tab_7kf3m9x2qp4d"],
               },
+              created_at: "2026-12-30T00:00:00Z",
+              updated_at: "2026-12-30T00:00:00Z",
             },
           },
-          surfaces: {
-            sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: "main" },
+          tabs: {
+            tab_7kf3m9x2qp4d: {
+              id: "tab_7kf3m9x2qp4d",
+              page_id: "pg_3mx8k4qp9w2d",
+              kind: "webview",
+              title: "main",
+              webview: { url: "about:blank" },
+              created_at: "2026-12-30T00:00:00Z",
+              updated_at: "2026-12-30T00:00:00Z",
+            },
           },
-          resources: {
-            res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } },
-          },
+          plan_bindings: [],
         },
-        surfaces: {
-          sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
+        selection: {
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          focused_tab_id: "tab_7kf3m9x2qp4d",
+          visible_tab_ids: ["tab_7kf3m9x2qp4d"],
+        },
+        tabs: {
+          tab_7kf3m9x2qp4d: { id: "tab_7kf3m9x2qp4d", kind: "webview", state: "ready" },
         },
         engine: { reachable: false, status: "stopped" },
       },
@@ -426,7 +413,7 @@ test.describe("Plan Link picker — Mobile (375x812)", () => {
   }) => {
     await mockPlanLinkRig(page);
     await page.goto(`/workspace/${SERVER}`);
-    await expect(page.getByRole("group", { name: "Tab: main" })).toBeVisible({
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({
       timeout: 10_000,
     });
 

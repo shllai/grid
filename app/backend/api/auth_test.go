@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -9,31 +10,32 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
 func TestAPIAuthMiddleware(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	router, srv := NewTestRouterAndServer(logger, nil, nil, "auth-test-host")
-	store := gridstore.NewStore(t.TempDir())
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "auth-host"})
 	t.Cleanup(func() { _ = store.Close() })
-	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 	srv.SetGridService(svc)
 
 	// Unconfigured: requests succeed without token.
 	t.Setenv(EnvAPIToken, "")
-	req := httptest.NewRequest(http.MethodGet, "/api/grid/host", nil)
+	req := httptest.NewRequest(http.MethodGet, gridv2.PathWorkspace, nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("unconfigured GET /api/grid/host = %d, want 200", rec.Code)
+		t.Fatalf("unconfigured GET %s = %d, want 200", gridv2.PathWorkspace, rec.Code)
 	}
 
 	// Configured via GRID_API_TOKEN: /api/health stays readable, /api/grid/* requires Bearer token.
 	const token = "super-secret-grid-token-42"
 	t.Setenv(EnvAPIToken, token)
 
-	healthReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	healthReq := httptest.NewRequest(http.MethodGet, gridv2.PathHealth, nil)
 	healthRec := httptest.NewRecorder()
 	router.ServeHTTP(healthRec, healthReq)
 	if healthRec.Code != http.StatusOK {
@@ -41,8 +43,9 @@ func TestAPIAuthMiddleware(t *testing.T) {
 	}
 
 	// Missing token -> 401 before mutation.
-	createBody := []byte(`{"expected_rev":0,"slug":"ws-unauth","name":"Unauth"}`)
-	unauthReq := httptest.NewRequest(http.MethodPost, "/api/grid/workspaces", bytes.NewReader(createBody))
+	createBody := []byte(`{"expected_rev":1,"title":"Unauth","tab":{"kind":"webview","title":"W","webview":{"url":"https://example.org"}}}`)
+	unauthReq := httptest.NewRequest(http.MethodPost, gridv2.PathPages, bytes.NewReader(createBody))
+	unauthReq.Header.Set(HeaderAPIVersion, "2")
 	unauthRec := httptest.NewRecorder()
 	router.ServeHTTP(unauthRec, unauthReq)
 	if unauthRec.Code != http.StatusUnauthorized {
@@ -54,8 +57,9 @@ func TestAPIAuthMiddleware(t *testing.T) {
 	}
 
 	// Wrong token -> 401 before mutation.
-	wrongReq := httptest.NewRequest(http.MethodPost, "/api/grid/workspaces", bytes.NewReader(createBody))
+	wrongReq := httptest.NewRequest(http.MethodPost, gridv2.PathPages, bytes.NewReader(createBody))
 	wrongReq.Header.Set("Authorization", "Bearer wrong-token")
+	wrongReq.Header.Set(HeaderAPIVersion, "2")
 	wrongRec := httptest.NewRecorder()
 	router.ServeHTTP(wrongRec, wrongReq)
 	if wrongRec.Code != http.StatusUnauthorized {
@@ -63,30 +67,30 @@ func TestAPIAuthMiddleware(t *testing.T) {
 	}
 
 	// Verify state.db was NOT mutated by rejected requests.
-	ids, err := store.ListWorkspaceIDs()
-	if err != nil || len(ids) != 0 {
-		t.Fatalf("expected 0 workspaces after rejected requests, got %v (err=%v)", ids, err)
+	wsDoc, err := store.ReadWorkspace(context.Background())
+	if err != nil || len(wsDoc.PageOrder) != 0 {
+		t.Fatalf("expected 0 pages after rejected requests, got %v (err=%v)", wsDoc.PageOrder, err)
 	}
 
-	// Valid token -> 200 and mutates store.
-	okReq := httptest.NewRequest(http.MethodPost, "/api/grid/workspaces", bytes.NewReader(createBody))
+	// Valid token + API v2 header -> 200 and mutates store.
+	okReq := httptest.NewRequest(http.MethodPost, gridv2.PathPages, bytes.NewReader(createBody))
 	okReq.Header.Set("Authorization", "Bearer "+token)
-	okReq.Header.Set(HeaderAPIVersion, "1")
+	okReq.Header.Set(HeaderAPIVersion, "2")
 	okRec := httptest.NewRecorder()
 	router.ServeHTTP(okRec, okReq)
 	if okRec.Code != http.StatusOK {
 		t.Fatalf("valid token POST = %d (%s), want 200", okRec.Code, okRec.Body.String())
 	}
-	ids, err = store.ListWorkspaceIDs()
-	if err != nil || len(ids) != 1 {
-		t.Fatalf("expected 1 workspace after valid request, got %v (err=%v)", ids, err)
+	wsDoc, err = store.ReadWorkspace(context.Background())
+	if err != nil || len(wsDoc.PageOrder) != 1 {
+		t.Fatalf("expected 1 page after valid request, got %v (err=%v)", wsDoc.PageOrder, err)
 	}
 
-	// GET /api/grid/host also requires valid token.
-	getNoTok := httptest.NewRequest(http.MethodGet, "/api/grid/host", nil)
+	// GET /api/grid/workspace also requires valid token.
+	getNoTok := httptest.NewRequest(http.MethodGet, gridv2.PathWorkspace, nil)
 	getNoTokRec := httptest.NewRecorder()
 	router.ServeHTTP(getNoTokRec, getNoTok)
 	if getNoTokRec.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated GET /api/grid/host = %d, want 401", getNoTokRec.Code)
+		t.Fatalf("unauthenticated GET %s = %d, want 401", gridv2.PathWorkspace, getNoTokRec.Code)
 	}
 }

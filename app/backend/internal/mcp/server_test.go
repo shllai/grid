@@ -95,7 +95,9 @@ func TestServerInMemory(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"pattern", map[string]any{"target": "bogus"}, `argument "target" must match ^(%\d+|@\d+|=.+:.+)$`},
+		{"pattern", map[string]any{"target": "bogus"}, `argument "target" must match ` + targetArg.Pattern},
+		{"legacy_sfc_rejected", map[string]any{"target": "sfc_01JTEST"}, `argument "target" must match ` + targetArg.Pattern},
+		{"internal_pane_rejected", map[string]any{"target": "pane_01JTEST"}, `argument "target" must match ` + targetArg.Pattern},
 		{"missing", map[string]any{"lines": 10}, `missing required argument "target"`},
 		{"unknown", map[string]any{"target": "%3", "x": 1}, `unknown argument "x"`},
 	} {

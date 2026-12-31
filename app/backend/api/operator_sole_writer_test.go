@@ -11,10 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"grid/internal/autopilot"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/operator"
 )
 
@@ -48,25 +47,9 @@ func TestOperatorAndAutopilotHTTPRoutes(t *testing.T) {
 	}
 
 	gridDir := filepath.Join(tmp, "grid")
-	store := gridstore.NewStore(gridDir)
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "ws-op"})
 	t.Cleanup(func() { _ = store.Close() })
-	wsID := gridstore.NewWorkspaceID()
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "ws-op",
-		Name:          "Op",
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 
 	router, srv := NewTestRouterAndServerWithOptions(
 		slog.New(slog.NewTextHandler(io.Discard, nil)),

@@ -96,9 +96,9 @@ base("bundled electron UI offline boot -> two gridd hosts -> interrupt A while t
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ origin: string | null }> } } }).gridShell.host.get())) as { origin: string | null };
       return b.origin === daemonA.origin;
     });
-    await expect(winA.getByTestId("grid-workspace-card-shared-ws")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(winA.locator('[data-page-title="shared-ws"]')).toBeVisible({ timeout: READY_TIMEOUT });
     await beat(winA, 600);
-    await winA.getByTestId("grid-workspace-card-shared-ws").click();
+    await winA.locator('[data-page-title="shared-ws"]').click();
     const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
     await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
     await termA.click();
@@ -137,7 +137,7 @@ base("bundled electron UI offline boot -> two gridd hosts -> interrupt A while t
       if (wins[1]) wins[1].setBounds({ x: 640, y: 0, width: 640, height: 800 });
     });
 
-    await winB.getByTestId("grid-workspace-card-shared-ws").click();
+    await winB.locator('[data-page-title="shared-ws"]').click();
     const termB = winB.getByTestId(`grid-terminal-${wsB.surfaceId}`);
     await expect(termB).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
     await beat(winB, 600);

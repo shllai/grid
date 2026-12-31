@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,10 +17,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
+	"grid/internal/planbindings"
 	"grid/internal/prstatus"
 	"grid/internal/riff"
+	"grid/internal/tmux"
 )
 
 type panicOnTmuxOps struct {
@@ -46,14 +48,12 @@ type gridPlanRig struct {
 	router   chi.Router
 	srv      *Server
 	linear   *fakeLinearAPI
-	store    *gridstore.Store
-	muxMgr   *gridstore.MuxManager
-	svc      *gridstore.Service
+	store    *gridpages.Store
+	muxMgr   *gridpages.MuxManager
+	svc      *gridpages.Service
+	pb       *planbindings.Service
 	agentDir string
-	wsID     string
-	wsSlug   string
-	protID   string
-	protSlug string
+	hostID   string
 	repoRoot string
 	logs     *syncBuffer
 }
@@ -66,47 +66,33 @@ func newGridPlanRig(t *testing.T) *gridPlanRig {
 	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 	t.Setenv("TMUX", "")
 
-	store := gridstore.NewStore(t.TempDir())
+	repoRoot := t.TempDir()
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName: "Grid Workspace",
+		DefaultCwd:  repoRoot,
+	})
 	t.Cleanup(func() { _ = store.Close() })
+
+	wsDoc, err := store.ReadWorkspace(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateWorkspace(context.Background(), gridv2.UpdateWorkspaceReq{
+		ExpectedRev:  wsDoc.Rev,
+		OperatorRoot: &repoRoot,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	muxDir, err := os.MkdirTemp("", "api-gp-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	agentDir := t.TempDir()
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: agentDir})
-
-	repoRoot := t.TempDir()
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	t.Cleanup(func() { muxMgr.StopForTest() })
-	host, _, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
-		ExpectedRev:  0,
-		Slug:         "ws.grid",
-		Name:         "Grid Workspace",
-		DefaultCwd:   repoRoot,
-		OperatorRoot: repoRoot,
-		Ephemeral:    true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Read back created ID (CreateWorkspace generates wsID).
-	wsID, err := store.ResolveWorkspaceID("ws.grid")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, protDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: host.Rev,
-		Slug:        "operator-sys",
-		Name:        "Operator System",
-		Protected:   true,
-		Ephemeral:   true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	agentDir := t.TempDir()
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{AgentStateDir: agentDir})
 
 	fl := newFakeLinearAPI()
 	gql := httptest.NewServer(fl)
@@ -122,6 +108,7 @@ func newGridPlanRig(t *testing.T) *gridPlanRig {
 		"test-host",
 	)
 	srv.SetGridService(svc)
+	pb := srv.PlanBindingsService()
 	cronDir := t.TempDir()
 	srv.cronDirFn = func() (string, error) { return cronDir, nil }
 	srv.hostWakePathFn = func() (string, error) { return filepath.Join(cronDir, "host.wake"), nil }
@@ -132,7 +119,7 @@ func newGridPlanRig(t *testing.T) *gridPlanRig {
 	})
 	srv.plans.prs = prstatus.NewCollector(time.Hour)
 	srv.plans.spawnGrid = func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error) {
-		opts.ResolveArgvFn = func(_ context.Context, pane riff.PaneSpec, _ string, _ string) ([]string, error) {
+		opts.ResolveArgvFn = func(_ context.Context, _ riff.PaneSpec, _ string, _ string) ([]string, error) {
 			return []string{"/bin/sh", "-c", "printf 'CHART_PACKET_OK\\n'; sleep 30"}, nil
 		}
 		return riff.SpawnGrid(ctx, opts)
@@ -145,11 +132,9 @@ func newGridPlanRig(t *testing.T) *gridPlanRig {
 		store:    store,
 		muxMgr:   muxMgr,
 		svc:      svc,
+		pb:       pb,
 		agentDir: agentDir,
-		wsID:     wsID,
-		wsSlug:   "ws.grid",
-		protID:   protDoc.ID,
-		protSlug: protDoc.Slug,
+		hostID:   wsDoc.HostID,
 		repoRoot: repoRoot,
 		logs:     logs,
 	}
@@ -165,6 +150,9 @@ func doPlanReq(t *testing.T, router http.Handler, method, path, body string) *ht
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if method != http.MethodGet {
+		req.Header.Set(HeaderAPIVersion, "2")
+	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
@@ -174,29 +162,22 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 	rig := newGridPlanRig(t)
 	ctx := context.Background()
 
-	// 1. Bind refuses protected workspace with 403 and unknown workspace with 404.
-	protRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.protSlug+`"}`)
-	if protRec.Code != http.StatusForbidden {
-		t.Fatalf("protected bind status = %d, want 403: %s", protRec.Code, protRec.Body.String())
-	}
+	// 1. Unknown workspace fails with 404.
 	missRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"missing-ws"}`)
 	if missRec.Code != http.StatusNotFound {
 		t.Fatalf("missing bind status = %d, want 404: %s", missRec.Code, missRec.Body.String())
 	}
 
-	// 2. Bind regular dotted-slug Grid workspace.
-	bindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.wsSlug+`"}`)
+	// 2. Bind succeeds on host workspace.
+	bindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.hostID+`"}`)
 	if bindRec.Code != http.StatusOK {
-		t.Fatalf("bind status = %d, want 200: %s", bindRec.Code, bindRec.Body.String())
-	}
-	if got, err := rig.store.GetPlanProject(rig.wsSlug); err != nil || got != planSlug {
-		t.Fatalf("state.db plan_project_slug = (%q, %v), want %q", got, err, planSlug)
+		t.Fatalf("bind status = %d: %s", bindRec.Code, bindRec.Body.String())
 	}
 
-	// 3. GET /api/plans lists the Grid-bound plan.
+	// 3. GET /api/plans lists bound plan with host_id (zero tmux calls).
 	listRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans", "")
 	if listRec.Code != http.StatusOK {
-		t.Fatalf("list status = %d: %s", listRec.Code, listRec.Body.String())
+		t.Fatalf("GET /api/plans status = %d: %s", listRec.Code, listRec.Body.String())
 	}
 	var listBody struct {
 		Configured bool `json:"configured"`
@@ -209,41 +190,46 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !listBody.Configured || len(listBody.Plans) != 1 || listBody.Plans[0].SlugID != planSlug ||
-		len(listBody.Plans[0].Workspaces) != 1 || listBody.Plans[0].Workspaces[0] != rig.wsSlug {
-		t.Fatalf("unexpected GET /api/plans response: %+v", listBody)
+		len(listBody.Plans[0].Workspaces) != 1 || listBody.Plans[0].Workspaces[0] != rig.hostID {
+		t.Fatalf("unexpected GET /api/plans body: %+v", listBody)
 	}
 
 	// 4. Create a live stuck_agent Grid terminal linked to SHL-2 on gmuxd.
 	rig.linear.setState("SHL-2", "Needs Input")
 	rig.srv.planCache().InvalidateGraph(planSlug)
-	wsDoc, err := rig.store.ReadWorkspace(rig.wsID)
+	wsDoc, err := rig.store.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsDoc, stuckTab, _, err := rig.svc.CreateTab(ctx, rig.wsID, gridstore.CreateTabReq{
+	created, err := rig.svc.CreatePage(ctx, gridv2.CreatePageReq{
 		ExpectedRev: wsDoc.Rev,
-		Title:       "stuck-worker",
-		PlanIssue:   "SHL-2",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  rig.repoRoot,
-				Argv: []string{"/bin/sh", "-c", "printf 'STUCK_GRID_LINE\\n'; sleep 30"},
-				Cols: 80,
-				Rows: 24,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:      gridv2.TabTerminal,
+			Title:     "stuck-worker",
+			PlanIssue: "SHL-2",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  rig.repoRoot,
+					Argv: []string{"/bin/sh", "-c", "printf 'STUCK_GRID_LINE\\n'; sleep 30"},
+					Cols: 80,
+					Rows: 24,
+				},
 			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	stuckSfcID := gridstore.DFSSurfaces(stuckTab.Layout)[0]
-	stuckTermID := wsDoc.Resources[wsDoc.Surfaces[stuckSfcID].ResourceID].Terminal.TerminalID
-	if err := gridstore.WriteAgentState(rig.agentDir, gridstore.AgentStateSidecar{
-		TerminalID: stuckTermID,
-		State:      "waiting",
-		StateAt:    time.Now().Add(-5 * time.Minute).Unix(),
-		PID:        1234,
+	stuckTab := created.Tab
+	binding, _, err := rig.store.ReadTabTerminalBinding(ctx, stuckTab.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gridpages.WriteAgentState(rig.agentDir, binding.TerminalID, binding.LastIncarnation, gridv2.AgentStateSidecar{
+		State:   "waiting",
+		StateAt: time.Now().Add(-5 * time.Minute).Unix(),
+		PID:     1234,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -270,10 +256,9 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 			if iss.Identifier == "SHL-2" && len(iss.Tabs) == 1 && strings.Contains(iss.Tabs[0].PaneTail, "STUCK_GRID_LINE") {
 				foundTail = true
 				tab := iss.Tabs[0]
-				if tab.Workspace != rig.wsSlug || tab.TabID != stuckTab.ID || tab.SurfaceID != stuckSfcID ||
-					tab.URL != "/workspace/"+rig.wsSlug+"/"+stuckTab.ID+"#"+stuckSfcID ||
-					tab.AgentState != "waiting" || tab.IdleDuration == "" {
-					t.Fatalf("unexpected Grid planTabView: %+v", tab)
+				if tab.Workspace != rig.hostID || tab.TabID != stuckTab.ID || tab.URL != stuckTab.ID ||
+					tab.AgentState != tmux.AgentStateWaiting || tab.IdleDuration == "" {
+					t.Fatalf("unexpected Grid plan tab view: %+v", tab)
 				}
 			}
 		}
@@ -293,8 +278,8 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 		t.Fatalf("expected STUCK_GRID_LINE in pane_tail, got %q", shl2Tail)
 	}
 
-	// 5. POST /api/plans/{id}/issues/SHL-1/chart spawns checkout Grid tab, and second call dedupes.
-	chartRec1 := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-1/chart", `{"workspace":"`+rig.wsSlug+`"}`)
+	// 5. POST /api/plans/{id}/issues/SHL-1/chart spawns checkout Grid Tab, and second call dedupes.
+	chartRec1 := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-1/chart", `{"workspace":"`+rig.hostID+`"}`)
 	if chartRec1.Code != http.StatusOK {
 		t.Fatalf("chart #1 status = %d: %s", chartRec1.Code, chartRec1.Body.String())
 	}
@@ -302,8 +287,7 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 	if err := json.Unmarshal(chartRec1.Body.Bytes(), &c1); err != nil {
 		t.Fatal(err)
 	}
-	urlRe := regexp.MustCompile(`^/workspace/ws\.grid/tab_[0-9A-Z]{26}#sfc_[0-9A-Z]{26}$`)
-	if !c1.Created || c1.Workspace != rig.wsSlug || c1.TabID == "" || c1.SurfaceID == "" || !urlRe.MatchString(c1.URL) {
+	if !c1.Created || c1.Workspace != rig.hostID || gridv2.ValidateTabID(c1.TabID) != nil || c1.URL != c1.TabID {
 		t.Fatalf("unexpected chart #1 response: %+v", c1)
 	}
 
@@ -315,7 +299,7 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 	if err := json.Unmarshal(chartRec2.Body.Bytes(), &c2); err != nil {
 		t.Fatal(err)
 	}
-	if c2.Created || c2.TabID != c1.TabID || c2.SurfaceID != c1.SurfaceID || c2.URL != c1.URL {
+	if c2.Created || c2.TabID != c1.TabID || c2.URL != c1.URL {
 		t.Fatalf("expected chart #2 to focus existing Grid tab without spawning: c1=%+v c2=%+v", c1, c2)
 	}
 }
@@ -324,24 +308,30 @@ func TestGridPlanWatcherEmitsEventsAndOfflineTailDegradesGracefully(t *testing.T
 	rig := newGridPlanRig(t)
 	ctx := context.Background()
 
-	if err := rig.store.SetPlanProject(rig.wsSlug, planSlug); err != nil {
-		t.Fatal(err)
-	}
-
-	// Create a terminal tab WITHOUT running gmuxd (or stop gmuxd) to verify offline tail degradation.
-	wsDoc, err := rig.store.ReadWorkspace(rig.wsID)
+	wsDoc, err := rig.store.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsDoc, stuckTab, _, err := rig.svc.CreateTab(ctx, rig.wsID, gridstore.CreateTabReq{
+	bResp, err := rig.pb.Bind(ctx, gridv2.BindPlanReq{
 		ExpectedRev: wsDoc.Rev,
-		Title:       "offline-worker",
-		PlanIssue:   "SHL-2",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  rig.repoRoot,
-				Argv: []string{"/bin/sh", "-c", "sleep 30"},
+		PlanKey:     "x:" + planSlug,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := rig.svc.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: bResp.Rev,
+		Title:       "Offline",
+		Tab: gridv2.NewTabSpec{
+			Kind:      gridv2.TabTerminal,
+			Title:     "offline-worker",
+			PlanIssue: "SHL-2",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  rig.repoRoot,
+					Argv: []string{"/bin/sh", "-c", "sleep 30"},
+				},
 			},
 		},
 	})
@@ -418,8 +408,13 @@ func TestGridPlanWatcherEmitsEventsAndOfflineTailDegradesGracefully(t *testing.T
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	// Mutating Grid tab issue link triggers watcher broadcast.
-	if err := rig.store.SetTabPlanIssue(rig.wsSlug, stuckTab.ID, "SHL-1"); err != nil {
+	// Adding a plan_issue_link triggers watcher broadcast.
+	if _, _, _, err := rig.pb.LinkIssueTab(ctx, created.Workspace.Rev, "", gridv2.PlanIssueLink{
+		PlanKey:  "x:" + planSlug,
+		IssueKey: "SHL-1",
+		TabID:    created.Tab.ID,
+		Role:     "worker",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	w.pass(ctx)
@@ -491,7 +486,15 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 	rig := newGridPlanRig(t)
 	ctx := context.Background()
 
-	if err := rig.store.SetPlanProject(rig.wsSlug, planSlug); err != nil {
+	wsDoc, err := rig.store.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bResp, err := rig.pb.Bind(ctx, gridv2.BindPlanReq{
+		ExpectedRev: wsDoc.Rev,
+		PlanKey:     "x:" + planSlug,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -501,8 +504,6 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 	writeFabStatusWithPR(t, linkedWT, "261229-grid-wt", linkedPR)
 	writeFabStatusWithPR(t, mainRepo, "261229-main-co", mainPR)
 
-	// Snapshot carries live PR overlay; FindByIssueKey deliberately returns false
-	// so only linked-worktree gridCwd derivation can resolve SHL-2's PR.
 	rig.srv.plans.prs = snapshotOnlyPRSource{
 		snapshot: map[string]prstatus.PRStatus{
 			linkedPR: {
@@ -522,24 +523,22 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 		},
 	}
 
-	// SHL-2 (build): live Grid tab inside linked worktree subdirectory (verifies FindGitRoot + IsLinkedWorktree).
 	wtSubdir := filepath.Join(linkedWT, "sub")
 	if err := os.MkdirAll(wtSubdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wsDoc, err := rig.store.ReadWorkspace(rig.wsID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wsDoc, _, _, err = rig.svc.CreateTab(ctx, rig.wsID, gridstore.CreateTabReq{
-		ExpectedRev: wsDoc.Rev,
-		Title:       "build-wt",
-		PlanIssue:   "SHL-2",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  wtSubdir,
-				Argv: []string{"/bin/sh", "-c", "sleep 30"},
+	p1, err := rig.svc.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: bResp.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:      gridv2.TabTerminal,
+			Title:     "build-wt",
+			PlanIssue: "SHL-2",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  wtSubdir,
+					Argv: []string{"/bin/sh", "-c", "sleep 30"},
+				},
 			},
 		},
 	})
@@ -547,16 +546,18 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// SHL-3 (build): live Grid tab in main checkout (non-worktree) must NOT inherit mainPR.
-	_, _, _, err = rig.svc.CreateTab(ctx, rig.wsID, gridstore.CreateTabReq{
-		ExpectedRev: wsDoc.Rev,
-		Title:       "checkout-tab",
-		PlanIssue:   "SHL-3",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  mainRepo,
-				Argv: []string{"/bin/sh", "-c", "sleep 30"},
+	_, err = rig.svc.CreateTab(ctx, gridv2.CreateTabReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:      gridv2.TabTerminal,
+			Title:     "checkout-tab",
+			PlanIssue: "SHL-3",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  mainRepo,
+					Argv: []string{"/bin/sh", "-c", "sleep 30"},
+				},
 			},
 		},
 	})
@@ -564,7 +565,6 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ensure offline gmuxd is fine — spawn cwd still lives on the resource/tab.
 	rig.muxMgr.StopForTest()
 
 	detRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
@@ -613,13 +613,13 @@ func TestGridPlanMultiAccountQualifiedBinding(t *testing.T) {
 	rig.srv.SetLinearAccountStore(accStore)
 	rig.srv.SetLinearEndpoints(gqlSrv.URL, "", "")
 
-	bindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/bind", `{"server":"`+rig.wsSlug+`"}`)
+	bindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/bind", `{"server":"`+rig.hostID+`"}`)
 	if bindRec.Code != http.StatusOK {
 		t.Fatalf("grid bind status = %d: %s", bindRec.Code, bindRec.Body.String())
 	}
-	bound, err := rig.store.GetPlanProject(rig.wsSlug)
-	if err != nil || bound != "acme:a1b2c3d4e5f6" {
-		t.Fatalf("expected qualified binding acme:a1b2c3d4e5f6 in state.db, got (%q, %v)", bound, err)
+	b, ok, err := rig.pb.GetBinding(context.Background(), "acme:a1b2c3d4e5f6")
+	if err != nil || !ok || b.PlanKey != "acme:a1b2c3d4e5f6" {
+		t.Fatalf("expected qualified binding acme:a1b2c3d4e5f6 in state.db, got (%+v, %v, %v)", b, ok, err)
 	}
 
 	listRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans", "")

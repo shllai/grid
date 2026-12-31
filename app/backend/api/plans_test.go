@@ -268,8 +268,8 @@ func TestPlanBindAndRefresh(t *testing.T) {
 	rig := newPlanRig(t)
 	rig.tmux.bindings["spare"] = "aaaaaaaaaaaa"
 	code, out := rig.do(t, "POST", planPath+"/bind", `{"server":"spare"}`)
-	want := `{"name":"Plan to Plan","owner_host":"test-host","previous":"aaaaaaaaaaaa","slug_id":"573761b6c268","workspace":"spare"}`
-	if code != http.StatusOK || asJSON(t, out) != want || rig.tmux.bindings["spare"] != planSlug {
+	want := `{"name":"Plan to Plan","org_slug":"x","owner_host":"test-host","previous":"aaaaaaaaaaaa","slug_id":"573761b6c268","workspace":"spare"}`
+	if code != http.StatusOK || asJSON(t, out) != want || rig.tmux.bindings["spare"] != "x:"+planSlug {
 		t.Fatalf("bind: %d %s, binding %q", code, asJSON(t, out), rig.tmux.bindings["spare"])
 	}
 	assertWake(t, rig, "spare", "plan-bind")
@@ -306,7 +306,7 @@ func TestPlanBindOwnerHostFencing(t *testing.T) {
 	if code != http.StatusOK || out["owner_host"] != "test-host" || out["previous_owner"] != "aws-01" {
 		t.Fatalf("takeover bind: %d %s", code, asJSON(t, out))
 	}
-	if rig.tmux.bindings["spare"] != planSlug {
+	if rig.tmux.bindings["spare"] != "x:"+planSlug {
 		t.Fatalf("takeover bind did not bind tmux: %q", rig.tmux.bindings["spare"])
 	}
 	content, _, _ := rig.linear.snapshot()
@@ -1215,7 +1215,8 @@ func TestPlanLinkAndUnlink(t *testing.T) {
 	rig.linear.mu.Lock()
 	rig.linear.rateLimitReset = rig.srv.now().Add(45 * time.Second)
 	rig.linear.mu.Unlock()
-	req := httptest.NewRequest(http.MethodPost, "/api/plans/111122223333/link", nil)
+	req := newV2TestRequest(http.MethodPost, "/api/plans/111122223333/link", nil)
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
@@ -1249,7 +1250,7 @@ func TestPlanBind_BestEffortAutoLabel(t *testing.T) {
 	rig2 := newPlanRig(t)
 	rig2.linear.failNext("projectLabelCreate")
 	code, _ = rig2.do(t, http.MethodPost, planPath+"/bind", `{"server":"spare"}`)
-	if code != http.StatusOK || rig2.tmux.bindings["spare"] != planSlug {
+	if code != http.StatusOK || rig2.tmux.bindings["spare"] != "x:"+planSlug {
 		t.Fatalf("bind should succeed even if auto-label fails: code=%d binding=%q", code, rig2.tmux.bindings["spare"])
 	}
 	if !strings.Contains(rig2.logs.String(), "plan bind auto-label failed") {

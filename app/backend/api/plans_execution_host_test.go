@@ -18,7 +18,8 @@ import (
 	"time"
 
 	"grid/internal/autopilot"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
@@ -389,37 +390,12 @@ func newFakeHostDaemon(t *testing.T, hostname string, lin *sharedMultiPlanLinear
 		d.bindings[k] = v
 	}
 
-	muxMgr := gridstore.NewMuxManager(filepath.Join(dir, "mux"), "")
-	store := gridstore.NewStore(filepath.Join(dir, "grid"))
-
 	ops := &mockTmuxOps{}
 	ops.listServersResult = slices.Clone(liveServers)
 	fetcher := &mockSessionFetcher{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	router, srv := NewTestRouterWithRiffAndServer(logger, fetcher, ops, nil, hostname)
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
-		Viewers: viewerLookupAdapter{reg: srv.GmuxViewers()},
-	})
-	srv.SetGridService(svc)
-	t.Cleanup(func() { _ = svc.Close() })
-
-	var rev int64
-	for _, wsSlug := range liveServers {
-		if wsSlug == "" {
-			continue
-		}
-		_, _, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
-			ExpectedRev: rev,
-			OpID:        "seed-" + wsSlug,
-			Slug:        wsSlug,
-			Name:        wsSlug,
-			Protected:   isDaemonServerName(wsSlug),
-		})
-		if err != nil {
-			t.Fatalf("seed workspace %q: %v", wsSlug, err)
-		}
-		rev++
-	}
+	_ = dir
 
 	srv.hostsPathFn = func() (string, error) { return hFile, nil }
 	srv.hostWakePathFn = func() (string, error) { return wakePath, nil }
@@ -581,6 +557,9 @@ func (d *fakeHostDaemon) doJSON(t *testing.T, method, path, body string) (int, m
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if method != http.MethodGet {
+		req.Header.Set(HeaderAPIVersion, "2")
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -712,11 +691,11 @@ func TestPlanExecutionHostTwoHostRouting(t *testing.T) {
 	bindAPIV := hostB.seenPostAPIV["/api/plans/"+twoHostPlanOneSlug+"/bind"]
 	paths := slices.Clone(hostB.seenPaths)
 	hostB.mu.Unlock()
-	if bindAPIV != "1" {
-		t.Fatalf("peer POST /bind X-Grid-Api-Version = %q, want 1", bindAPIV)
+	if bindAPIV != "2" {
+		t.Fatalf("peer POST /bind X-Grid-Api-Version = %q, want 2", bindAPIV)
 	}
-	if !slices.Contains(paths, "GET /api/grid/host") {
-		t.Fatalf("expected peer to probe GET /api/grid/host first, saw %v", paths)
+	if !slices.Contains(paths, "GET /api/grid/workspace") {
+		t.Fatalf("expected peer to probe GET /api/grid/workspace first, saw %v", paths)
 	}
 
 	// Choice persists across reloads (fresh GET on hostA).
@@ -804,8 +783,8 @@ func TestPlanExecutionHostTwoHostRouting(t *testing.T) {
 	hostB.mu.Lock()
 	refreshAPIV := hostB.seenPostAPIV["/api/plans/"+twoHostPlanOneSlug+"/refresh"]
 	hostB.mu.Unlock()
-	if refreshAPIV != "1" {
-		t.Fatalf("peer POST /refresh X-Grid-Api-Version = %q, want 1", refreshAPIV)
+	if refreshAPIV != "2" {
+		t.Fatalf("peer POST /refresh X-Grid-Api-Version = %q, want 2", refreshAPIV)
 	}
 
 	resB2 := hostB.tickBoundWorkspaces(t, lin)
@@ -835,44 +814,30 @@ func TestPlanExecutionHostGridPeerDiscovery(t *testing.T) {
 		"ws-alpha": twoHostPlanOneSlug,
 	})
 
-	// Configure hostB as a pure-Grid peer backed by gridstore (no tmux servers).
+	// Configure hostB as a pure-Grid API v2 peer backed by gridpages (no tmux servers).
 	muxDir, err := os.MkdirTemp("", "eh-grid-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 
-	store := gridstore.NewStore(t.TempDir())
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "Grid Work"})
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	bDir := t.TempDir()
 	bWake := filepath.Join(bDir, "host.wake")
 	bRouter, bSrv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, nil, "grid-peer")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
-		Viewers: viewerLookupAdapter{reg: bSrv.GmuxViewers()},
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{
+		Viewers: bSrv.GmuxViewers().GridV2Lookup(),
 	})
 	bSrv.SetGridService(svc)
+	t.Cleanup(func() { _ = svc.Close() })
 	bSrv.hostWakePathFn = func() (string, error) { return bWake, nil }
 	bSrv.plans.cronTicker = func() bool { return true }
 	bSrv.SetPlanLinear(func() (PlanLinear, error) {
 		return &scopedLinearClient{shared: lin, host: &fakeHostDaemon{hidePlans: map[string]bool{}}}, nil
 	})
-
-	// Seed a protected workspace ("home") and a user workspace ("grid-work") in hostB's gridstore.
-	if _, _, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: 0,
-		OpID:        "seed-home",
-		Slug:        "home",
-		Name:        "Home",
-		Protected:   true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: 1,
-		OpID:        "seed-grid-work",
-		Slug:        "grid-work",
-		Name:        "Grid Work",
-	}); err != nil {
+	bHostID, err := store.HostID(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -896,22 +861,22 @@ func TestPlanExecutionHostGridPeerDiscovery(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("switch to Grid peer failed: %d %v", code, out)
 	}
-	if out["owner_host"] != "grid-peer" || out["workspace"] != "grid-work" {
-		t.Fatalf("expected non-protected grid-work chosen on Grid peer, got %v", out)
+	if out["owner_host"] != "grid-peer" || out["workspace"] != bHostID {
+		t.Fatalf("expected host workspace %s chosen on Grid peer, got %v", bHostID, out)
 	}
 
 	bMu.Lock()
 	gotPaths := slices.Clone(bPaths)
 	gotHeader := bBindHeader
 	bMu.Unlock()
-	if gotHeader != "1" {
-		t.Fatalf("Grid peer bind X-Grid-Api-Version = %q, want 1", gotHeader)
+	if gotHeader != "2" {
+		t.Fatalf("Grid peer bind X-Grid-Api-Version = %q, want 2", gotHeader)
 	}
 	if slices.Contains(gotPaths, "GET /api/servers") {
-		t.Fatalf("Grid peer should NOT fall back to GET /api/servers when GET /api/grid/host succeeds: %v", gotPaths)
+		t.Fatalf("Grid peer should NOT fall back to GET /api/servers when GET /api/grid/workspace succeeds: %v", gotPaths)
 	}
 
-	// Legacy HexoKit peer returning 404 (or 503) on /api/grid/host falls back to GET /api/servers.
+	// Legacy HexoKit peer returning 404 (or 503) on /api/grid/workspace falls back to GET /api/servers.
 	for _, fallbackStatus := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
 		legacyHost := newFakeHostDaemon(t, "legacy-peer", lin, []string{"rk-daemon", "legacy-ws"}, map[string]string{})
 		lin.addPlan("333333333333", "Legacy Plan", "## Goal\nLegacy.\n\n## Policy\n- **authority:** `build`\n")
@@ -919,7 +884,7 @@ func TestPlanExecutionHostGridPeerDiscovery(t *testing.T) {
 		var sawBindVer string
 		var lMu sync.Mutex
 		legacySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/grid/host" {
+			if r.URL.Path == gridv2.PathWorkspace {
 				http.Error(w, "not found", fallbackStatus)
 				return
 			}
@@ -941,7 +906,7 @@ func TestPlanExecutionHostGridPeerDiscovery(t *testing.T) {
 			t.Fatalf("fallback (%d) failed: %d %v", fallbackStatus, code, out)
 		}
 		lMu.Lock()
-		if !sawServers || sawBindVer != "1" {
+		if !sawServers || sawBindVer != "2" {
 			lMu.Unlock()
 			t.Fatalf("fallback (%d) sawServers=%v bindVer=%q", fallbackStatus, sawServers, sawBindVer)
 		}

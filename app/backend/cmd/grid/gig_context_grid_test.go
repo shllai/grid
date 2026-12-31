@@ -1,67 +1,51 @@
 package main
 
 import (
+	"context"
 	"testing"
-	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
 func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
-	store := gridstore.NewStore(t.TempDir())
-	wsID := gridstore.NewWorkspaceID()
-	tabID := gridstore.NewTabID()
-	stkID := gridstore.NewStackID()
-	sfcID := gridstore.NewSurfaceID()
-	resID := gridstore.NewResourceID()
+	ctx := context.Background()
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "hexokit"})
+	t.Cleanup(func() { _ = store.Close() })
 
-	doc := gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		AgentPreset:   "ws-preset",
-		TabOrder:      []string{tabID},
-		Tabs: map[string]gridstore.Tab{
-			tabID: {
-				ID:             tabID,
-				Title:          "tab-one",
-				AgentPreset:    "tab-preset",
-				FocusedStackID: stkID,
-				Layout: &gridstore.LayoutNode{
-					Type:            gridstore.LayoutStack,
-					ID:              stkID,
-					ActiveSurfaceID: sfcID,
-					SurfaceIDs:      []string{sfcID},
-				},
-			},
-		},
-		Surfaces: map[string]gridstore.Surface{
-			sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
-		},
-		Resources: map[string]gridstore.Resource{
-			resID: {
-				ID:   resID,
-				Kind: gridstore.SurfaceTerminal,
-				Terminal: &gridstore.TerminalResource{
-					TerminalID:      1001,
-					LastIncarnation: 1,
-				},
-			},
-		},
-	}
-	if _, _, _, err := store.CreateWorkspace(doc, 0, gridstore.OpSpec{}); err != nil {
+	wsDoc, err := store.ReadWorkspace(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	wsPreset := "ws-preset"
+	upd, err := store.UpdateWorkspace(ctx, gridv2.UpdateWorkspaceReq{
+		ExpectedRev: wsDoc.Rev,
+		AgentPreset: &wsPreset,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := store.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: upd.Workspace.Rev,
+		Title:       "Main",
+		Tab: gridv2.NewTabSpec{
+			Kind:        gridv2.TabTerminal,
+			Title:       "tab-one",
+			AgentPreset: "tab-preset",
+			Terminal:    &gridv2.TerminalTabSpec{},
+		},
+	}, gridpages.TerminalBinding{TerminalID: 1001, LastIncarnation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabID := created.Tab.ID
 
 	origEnv := gigCtxGmuxEnvFn
 	origStore := gigCtxGridStoreFn
 	gigCtxGmuxEnvFn = func() (string, string) {
 		return "1001", "/tmp/state/mux/gmux.sock"
 	}
-	gigCtxGridStoreFn = func() (*gridstore.Store, error) { return store, nil }
+	gigCtxGridStoreFn = func() (*gridpages.Store, error) { return store, nil }
 	t.Cleanup(func() {
 		gigCtxGmuxEnvFn = origEnv
 		gigCtxGridStoreFn = origStore
@@ -74,7 +58,7 @@ func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
 	}
 
 	// Clear tab -> falls back to workspace
-	if err := store.UpdatePresetBinding(wsID, tabID, ""); err != nil {
+	if err := store.UpdatePresetBinding(ctx, tabID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if p, src := answer(t, execGigContext(t)); p != "ws-preset" || src != "workspace hexokit" {
@@ -82,7 +66,7 @@ func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
 	}
 
 	// "none" -> builtin: true
-	if err := store.UpdatePresetBinding(wsID, "", "none"); err != nil {
+	if err := store.UpdatePresetBinding(ctx, "", "none"); err != nil {
 		t.Fatal(err)
 	}
 	if out := execGigContext(t); out != "{\"builtin\":true,\"source\":\"workspace hexokit\"}\n" {

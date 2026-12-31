@@ -153,7 +153,7 @@ func TestHopRepos_StatesAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newHopTestRouter(&mockHopOps{listRes: tc.listRes, listErr: tc.listErr})
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/api/hop/repos", nil)
+			req := newV2TestRequest(http.MethodGet, "/api/hop/repos", nil)
 			router.ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
@@ -185,7 +185,8 @@ func TestHopScan(t *testing.T) {
 		}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(`{}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(`{}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -206,7 +207,8 @@ func TestHopScan(t *testing.T) {
 		}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(`{"dir":"~/work","depth":2,"group":"work","dryRun":true}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(`{"dir":"~/work","depth":2,"group":"work","dryRun":true}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -230,7 +232,8 @@ func TestHopScan(t *testing.T) {
 
 		for _, body := range []string{"{", `{"dir":"~/code","depth":-1}`, `{"dir":"~/code","depth":6}`, `{"dir":"~/code","group":"../bad"}`} {
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(body))
+			req := newV2TestRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(body))
+			req.Header.Set(HeaderAPIVersion, "2")
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("body %s status = %d, want 400", body, rec.Code)
@@ -246,7 +249,8 @@ func TestHopScan(t *testing.T) {
 			ops := &mockHopOps{scanErr: err}
 			router := newHopTestRouter(ops)
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(`{"dir":"~/missing"}`))
+			req := newV2TestRequest(http.MethodPost, "/api/hop/scan", strings.NewReader(`{"dir":"~/missing"}`))
+			req.Header.Set(HeaderAPIVersion, "2")
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("err %v status = %d, want 400", err, rec.Code)
@@ -265,7 +269,8 @@ func TestHopAdd(t *testing.T) {
 		}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/add", strings.NewReader(`{"dir":"~/code/proj","group":"tools"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/add", strings.NewReader(`{"dir":"~/code/proj","group":"tools"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -281,7 +286,8 @@ func TestHopAdd(t *testing.T) {
 		router := newHopTestRouter(ops)
 		for _, body := range []string{"", "{", `{"dir":""}`} {
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/api/hop/add", strings.NewReader(body))
+			req := newV2TestRequest(http.MethodPost, "/api/hop/add", strings.NewReader(body))
+			req.Header.Set(HeaderAPIVersion, "2")
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("body %q status = %d, want 400", body, rec.Code)
@@ -298,7 +304,8 @@ func TestHopClone(t *testing.T) {
 		ops := &mockHopOps{cloneErr: hop.ErrRepoNotFound}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"name":"git@evil/repo"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"name":"git@evil/repo"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusBadRequest {
@@ -310,7 +317,8 @@ func TestHopClone(t *testing.T) {
 		ops := &mockHopOps{}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"name":"  "}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"name":"  "}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusBadRequest {
@@ -330,7 +338,8 @@ func TestHopClone(t *testing.T) {
 		}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"name":"planner"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"name":"planner"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -354,7 +363,8 @@ func TestHopClone(t *testing.T) {
 		}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"url":"git@github.com:acme/rocket.git","group":"work","overrideName":"rocket-cli"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(`{"url":"git@github.com:acme/rocket.git","group":"work","overrideName":"rocket-cli"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		router.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -376,7 +386,8 @@ func TestHopClone(t *testing.T) {
 			`{"url":"https://github.com/a/b.git","group":"BadGroup"}`,
 		} {
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(body))
+			req := newV2TestRequest(http.MethodPost, "/api/hop/clone", strings.NewReader(body))
+			req.Header.Set(HeaderAPIVersion, "2")
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("body %s status = %d, want 400", body, rec.Code)
@@ -402,13 +413,13 @@ func TestHopRepos_TreesQueryParam(t *testing.T) {
 	router := newHopTestRouter(ops)
 
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/hop/repos", nil))
+	router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/hop/repos", nil))
 	if rec.Code != http.StatusOK || ops.listTreesCalled {
 		t.Fatalf("default /api/hop/repos called trees=%v status=%d", ops.listTreesCalled, rec.Code)
 	}
 
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/hop/repos?trees=1", nil))
+	router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/hop/repos?trees=1", nil))
 	if rec.Code != http.StatusOK || !ops.listTreesCalled {
 		t.Fatalf("/api/hop/repos?trees=1 called trees=%v status=%d", ops.listTreesCalled, rec.Code)
 	}
@@ -428,7 +439,7 @@ func TestHopRm(t *testing.T) {
 		}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":"outbox"}`)))
+		router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":"outbox"}`)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
@@ -441,13 +452,13 @@ func TestHopRm(t *testing.T) {
 		ops := &mockHopOps{rmErr: hop.ErrRepoNotFound}
 		router := newHopTestRouter(ops)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":""}`)))
+		router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":""}`)))
 		if rec.Code != http.StatusBadRequest || ops.rmCalled {
 			t.Fatalf("empty name status=%d rmCalled=%v", rec.Code, ops.rmCalled)
 		}
 
 		rec = httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":"ghost"}`)))
+		router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/hop/rm", strings.NewReader(`{"name":"ghost"}`)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("unknown repo status=%d, want 400", rec.Code)
 		}

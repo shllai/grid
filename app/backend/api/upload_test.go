@@ -41,6 +41,7 @@ func createMultipartRequest(t *testing.T, url string, fields map[string]string, 
 	}
 
 	req := httptest.NewRequest(http.MethodPost, url, &buf)
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	return req
 }
@@ -140,6 +141,7 @@ func TestUploadMissingFile(t *testing.T) {
 	writer.Close()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/sessions/run-kit/upload", &buf)
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

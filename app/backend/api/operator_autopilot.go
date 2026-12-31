@@ -80,17 +80,6 @@ func (s *Server) validateAutopilotWorkspace(w http.ResponseWriter, raw string) (
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("%s is the system server; select a target workspace", ws))
 		return "", false
 	}
-	if sv := s.getGridService(); sv != nil {
-		if wsID, err := sv.Store().ResolveWorkspaceID(ws); err == nil {
-			if doc, rerr := sv.Store().ReadWorkspace(wsID); rerr == nil {
-				if doc.Protected {
-					writeErrorCode(w, http.StatusForbidden, "protected", fmt.Sprintf("workspace %q is protected", doc.Slug))
-					return "", false
-				}
-				return doc.Slug, true
-			}
-		}
-	}
 	return ws, true
 }
 

@@ -41,7 +41,7 @@ func TestPlanPolicyCLI(t *testing.T) {
 		if !strings.Contains(fake.content, "## Goal\nShip it.") {
 			t.Fatalf("external Goal lost:\n%s", fake.content)
 		}
-		if got := woken(t, cronDir); !slices.Equal(got, []string{"other-ws", "work-ws"}) {
+		if got := woken(t, cronDir); !slices.Equal(got, []string{activePlanRig.hostID}) {
 			t.Fatalf("woken = %v", got)
 		}
 		var doc struct {

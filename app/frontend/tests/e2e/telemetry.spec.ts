@@ -65,7 +65,10 @@ for (const { name, viewport, hasTouch } of [
         await expect(dialog).toBeVisible();
         await expect(toggle).toHaveAttribute("aria-checked", String(initial));
       } finally {
-        const restored = await page.request.post("/api/settings", { data: { [KEY]: initial } });
+        const restored = await page.request.post("/api/settings", {
+          headers: { "X-Grid-Api-Version": "2" },
+          data: { [KEY]: initial },
+        });
         expect(restored.ok()).toBe(true);
       }
     });

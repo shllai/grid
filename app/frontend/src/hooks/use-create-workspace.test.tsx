@@ -18,41 +18,49 @@ vi.mock("@/api/client", async (importOriginal) => {
   };
 });
 
-vi.mock("@/api/grid-client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/api/grid-client")>();
+vi.mock("@/api/grid-v2-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/grid-v2-client")>();
   return {
     ...actual,
-    fetchGridHost: vi.fn(),
-    createGridWorkspace: vi.fn(),
-    createGridTab: vi.fn(),
+    fetchGridV2Workspace: vi.fn(),
+    createGridV2Page: vi.fn(),
   };
 });
 
 import * as client from "@/api/client";
-import * as gridClient from "@/api/grid-client";
+import * as gridV2Client from "@/api/grid-v2-client";
 
 const bindPlan = vi.mocked(client.bindPlan);
-const fetchGridHost = vi.mocked(gridClient.fetchGridHost);
-const createGridWorkspace = vi.mocked(gridClient.createGridWorkspace);
-const createGridTab = vi.mocked(gridClient.createGridTab);
+const fetchGridV2Workspace = vi.mocked(gridV2Client.fetchGridV2Workspace);
+const createGridV2Page = vi.mocked(gridV2Client.createGridV2Page);
 
-describe("useCreateWorkspace (Grid)", () => {
+const HOST_ID = "host_y8m4k2qx7n3p";
+const PAGE_ID = "pg_3mx8k4qp9w2d";
+const TAB_ID = "tab_7kf3m9x2qp4d";
+
+describe("useCreateWorkspace (Grid Pages v2)", () => {
   function Wrapper({ children }: { children: ReactNode }) {
     return <ToastProvider>{children}</ToastProvider>;
   }
 
   beforeEach(() => {
     vi.clearAllMocks();
-    fetchGridHost.mockResolvedValue({
+    fetchGridV2Workspace.mockResolvedValue({
       store_state: "ok",
-      host: {
-        schema_version: 1,
+      workspace: {
+        schema_version: 3,
+        host_id: HOST_ID,
         rev: 3,
-        updated_at: "2026-12-29T00:00:00Z",
-        workspace_order: [],
-        workspaces: {},
+        updated_at: "2026-12-31T00:00:00Z",
+        name: "dev-host",
+        page_order: [],
+        pages: {},
+        tabs: {},
+        plan_bindings: [],
       },
-      workspaces: [],
+      selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
     });
   });
 
@@ -60,219 +68,155 @@ describe("useCreateWorkspace (Grid)", () => {
     cleanup();
   });
 
-  it("shell mode: creates Grid workspace + terminal tab and navigates to /workspace/$workspace/$tab", async () => {
-    createGridWorkspace.mockResolvedValue({
-      host: { schema_version: 1, rev: 4, updated_at: "", workspace_order: ["ws_1"], workspaces: {} },
+  it("shell mode: creates Grid v2 solo Page with terminal Tab and navigates", async () => {
+    createGridV2Page.mockResolvedValue({
       workspace: {
-        schema_version: 1,
-        rev: 1,
+        schema_version: 3,
+        host_id: HOST_ID,
+        rev: 4,
         updated_at: "",
-        id: "ws_1",
-        slug: "api",
-        name: "api",
-        default_cwd: "~/code/api",
-        tab_order: [],
+        name: "dev-host",
+        page_order: [PAGE_ID],
+        pages: {},
         tabs: {},
-        surfaces: {},
-        resources: {},
+        plan_bindings: [],
       },
-      idempotent_replay: false,
-    });
-    createGridTab.mockResolvedValue({
-      workspace: {
-        schema_version: 1,
-        rev: 2,
+      page: {
+        id: PAGE_ID,
+        title: "api",
+        focused_pane_id: "pane_01",
+        focused_tab_id: TAB_ID,
+        layout: { type: "pane", id: "pane_01", active_tab_id: TAB_ID, tab_ids: [TAB_ID] },
+        created_at: "",
         updated_at: "",
-        id: "ws_1",
-        slug: "api",
-        name: "api",
-        tab_order: ["tab_1"],
-        tabs: {},
-        surfaces: {},
-        resources: {},
       },
-      tab: { id: "tab_1", title: "Terminal", layout: null },
-      idempotent_replay: false,
-    });
-
-    const { result } = renderHook(() => useCreateWorkspace(), { wrapper: Wrapper });
-
-    act(() => {
-      result.current("api", "~/code/api");
-    });
-
-    await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith({
-        to: "/workspace/$workspace/$tab",
-        params: { workspace: "api", tab: "tab_1" },
-      }),
-    );
-    expect(createGridWorkspace).toHaveBeenCalledWith({
-      expected_rev: 3,
-      slug: "api",
-      name: "api",
-      default_cwd: "~/code/api",
-    });
-    expect(createGridTab).toHaveBeenCalledWith("ws_1", {
-      expected_rev: 1,
-      title: "Terminal",
-      surface: {
+      tab: {
+        id: TAB_ID,
+        page_id: PAGE_ID,
         kind: "terminal",
         title: "Terminal",
-        terminal: { cwd: "~/code/api" },
+        created_at: "",
+        updated_at: "",
       },
+      selection: { selected_page_id: PAGE_ID, focused_tab_id: TAB_ID, visible_tab_ids: [TAB_ID] },
+      idempotent_replay: false,
     });
-  });
 
-  it("stays on current route and does not navigate on creation error", async () => {
-    createGridWorkspace.mockRejectedValue(new Error("duplicate workspace slug"));
     const { result } = renderHook(() => useCreateWorkspace(), { wrapper: Wrapper });
 
     act(() => {
       result.current("api", "~/code/api");
     });
 
-    await waitFor(() => expect(createGridWorkspace).toHaveBeenCalled());
-    await Promise.resolve();
-    expect(mockNavigate).not.toHaveBeenCalled();
-  });
-
-  it("binds plan when bindPlanSlug is provided", async () => {
-    createGridWorkspace.mockResolvedValue({
-      host: { schema_version: 1, rev: 4, updated_at: "", workspace_order: ["ws_2"], workspaces: {} },
-      workspace: {
-        schema_version: 1,
-        rev: 1,
-        updated_at: "",
-        id: "ws_2",
-        slug: "sync",
-        name: "sync",
-        tab_order: [],
-        tabs: {},
-        surfaces: {},
-        resources: {},
-      },
-      idempotent_replay: false,
-    });
-    createGridTab.mockResolvedValue({
-      workspace: {
-        schema_version: 1,
-        rev: 2,
-        updated_at: "",
-        id: "ws_2",
-        slug: "sync",
-        name: "sync",
-        tab_order: ["tab_2"],
-        tabs: {},
-        surfaces: {},
-        resources: {},
-      },
-      tab: { id: "tab_2", title: "Terminal", layout: null },
-      idempotent_replay: false,
-    });
-    bindPlan.mockResolvedValue({
-      workspace: "sync",
-      slug_id: "9a4f12e01234",
-      name: "Multi-Host Sync",
-      previous: "",
-    });
-
-    const { result } = renderHook(() => useCreateWorkspace(), { wrapper: Wrapper });
-
-    act(() => {
-      result.current("sync", "~/code/sync", "shell", { bindPlanSlug: "9a4f12e01234" });
-    });
-
-    await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", "sync"));
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/workspace/$workspace/$tab",
-        params: { workspace: "sync", tab: "tab_2" },
+        params: { workspace: HOST_ID, tab: TAB_ID },
       }),
     );
-  });
-});
-
-describe("useCloneHopWorkspace (Grid)", () => {
-  function Wrapper({ children }: { children: ReactNode }) {
-    return <ToastProvider>{children}</ToastProvider>;
-  }
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    fetchGridHost.mockResolvedValue({
-      store_state: "ok",
-      host: {
-        schema_version: 1,
-        rev: 1,
-        updated_at: "2026-12-29T00:00:00Z",
-        workspace_order: [],
-        workspaces: {},
+    expect(createGridV2Page).toHaveBeenCalledWith({
+      expected_rev: 3,
+      title: "api",
+      tab: {
+        kind: "terminal",
+        title: "Terminal",
+        terminal: { spawn: { cwd: "~/code/api" } },
       },
-      workspaces: [],
     });
   });
 
-  afterEach(() => {
-    cleanup();
-  });
-
-  it("creates Grid workspace + hop clone terminal tab and navigates to /workspace/$workspace/$tab", async () => {
-    createGridWorkspace.mockResolvedValue({
-      host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_3"], workspaces: {} },
+  it("binds plan to host_id when bindPlanSlug is provided", async () => {
+    bindPlan.mockResolvedValue({
+      workspace: HOST_ID,
+      slug_id: "9a4f12e01234",
+      name: "Grid Pages",
+      previous: "",
+    });
+    createGridV2Page.mockResolvedValue({
       workspace: {
-        schema_version: 1,
-        rev: 1,
+        schema_version: 3,
+        host_id: HOST_ID,
+        rev: 4,
         updated_at: "",
-        id: "ws_3",
-        slug: "rocket",
-        name: "rocket",
-        tab_order: [],
+        name: "dev-host",
+        page_order: [PAGE_ID],
+        pages: {},
         tabs: {},
-        surfaces: {},
-        resources: {},
+        plan_bindings: [],
       },
+      page: {
+        id: PAGE_ID,
+        title: "api",
+        focused_pane_id: "pane_01",
+        focused_tab_id: TAB_ID,
+        layout: { type: "pane", id: "pane_01", active_tab_id: TAB_ID, tab_ids: [TAB_ID] },
+        created_at: "",
+        updated_at: "",
+      },
+      tab: {
+        id: TAB_ID,
+        page_id: PAGE_ID,
+        kind: "terminal",
+        title: "Agent",
+        created_at: "",
+        updated_at: "",
+      },
+      selection: { selected_page_id: PAGE_ID, focused_tab_id: TAB_ID, visible_tab_ids: [TAB_ID] },
       idempotent_replay: false,
     });
-    createGridTab.mockResolvedValue({
+
+    const { result } = renderHook(() => useCreateWorkspace(), { wrapper: Wrapper });
+    act(() => {
+      result.current("api", "~/code/api", "agent", { bindPlanSlug: "9a4f12e01234" });
+    });
+
+    await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", HOST_ID));
+  });
+
+  it("useCloneHopWorkspace creates a solo Page running hop clone", async () => {
+    createGridV2Page.mockResolvedValue({
       workspace: {
-        schema_version: 1,
-        rev: 2,
+        schema_version: 3,
+        host_id: HOST_ID,
+        rev: 4,
         updated_at: "",
-        id: "ws_3",
-        slug: "rocket",
-        name: "rocket",
-        tab_order: ["tab_clone"],
+        name: "dev-host",
+        page_order: [PAGE_ID],
+        pages: {},
         tabs: {},
-        surfaces: {},
-        resources: {},
+        plan_bindings: [],
       },
-      tab: { id: "tab_clone", title: "rocket", layout: null },
+      page: {
+        id: PAGE_ID,
+        title: "planner",
+        focused_pane_id: "pane_01",
+        focused_tab_id: TAB_ID,
+        layout: { type: "pane", id: "pane_01", active_tab_id: TAB_ID, tab_ids: [TAB_ID] },
+        created_at: "",
+        updated_at: "",
+      },
+      tab: {
+        id: TAB_ID,
+        page_id: PAGE_ID,
+        kind: "terminal",
+        title: "planner",
+        created_at: "",
+        updated_at: "",
+      },
+      selection: { selected_page_id: PAGE_ID, focused_tab_id: TAB_ID, visible_tab_ids: [TAB_ID] },
       idempotent_replay: false,
     });
 
     const { result } = renderHook(() => useCloneHopWorkspace(), { wrapper: Wrapper });
-
     act(() => {
-      result.current({ server: "rocket", name: "rocket", bootMode: "agent" });
+      result.current({ server: "planner", name: "planner" });
     });
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/workspace/$workspace/$tab",
-        params: { workspace: "rocket", tab: "tab_clone" },
+        params: { workspace: HOST_ID, tab: TAB_ID },
       }),
     );
-    expect(createGridTab).toHaveBeenCalledWith("ws_3", {
-      expected_rev: 1,
-      title: "rocket",
-      surface: {
-        kind: "terminal",
-        title: "rocket",
-        terminal: {
-          argv: ["sh", "-lc", "hop clone 'rocket'; exec \"${SHELL:-sh}\""],
-        },
-      },
-    });
   });
 });

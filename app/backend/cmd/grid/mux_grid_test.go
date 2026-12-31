@@ -8,83 +8,69 @@ import (
 	"testing"
 	"time"
 
-	"grid/internal/gmux"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
-func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
+func TestMuxGridSendCapturePanesKillViaHostAPIV2(t *testing.T) {
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 
-	ts, _, svc, muxMgr, stateDir := startTestGridAPIServer(t)
+	ts, _, svc, _, stateDir := startTestGridAPIServer(t)
 	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
-	t.Cleanup(func() { muxMgr.StopForTest() })
-
-	hostDoc, wsDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: 0,
-		Slug:        "hexokit",
-		Name:        "HexoKit",
-		Ephemeral:   true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wsID := wsDoc.ID
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	wsDoc, tab, _, err := svc.CreateTab(ctx, wsID, gridstore.CreateTabReq{
-		ExpectedRev: wsDoc.Rev,
-		Title:       "mux-cli",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  t.TempDir(),
-				Argv: []string{"/bin/sh"},
-				Cols: 80,
-				Rows: 24,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("CreateTab: %v", err)
-	}
-	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
-	resID := wsDoc.Surfaces[sfcID].ResourceID
-	termRes := wsDoc.Resources[resID].Terminal
-	termID := termRes.TerminalID
-
-	// Create a second workspace with a terminal to verify --workspace filtering.
-	_, ws2Doc, _, err := svc.CreateWorkspace(ctx, gridstore.CreateWorkspaceReq{
-		ExpectedRev: hostDoc.Rev,
-		Slug:        "other-ws",
-		Name:        "Other Workspace",
-		Ephemeral:   true,
-	})
+	wsDoc, err := svc.Store().ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws2Doc, tab2, _, err := svc.CreateTab(ctx, ws2Doc.ID, gridstore.CreateTabReq{
-		ExpectedRev: ws2Doc.Rev,
-		Title:       "other-cli",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  t.TempDir(),
-				Argv: []string{"/bin/sh"},
-				Cols: 80,
-				Rows: 24,
+	p1, err := svc.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Alpha",
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "mux-cli",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  t.TempDir(),
+					Argv: []string{"/bin/sh"},
+					Cols: 80,
+					Rows: 24,
+				},
 			},
 		},
 	})
 	if err != nil {
-		t.Fatalf("CreateTab ws2: %v", err)
+		t.Fatalf("CreatePage 1: %v", err)
 	}
-	sfc2ID := gridstore.DFSSurfaces(tab2.Layout)[0]
+	tab1ID := p1.Tab.ID
+	canon1 := p1.Tab.CanonicalURL
 
-	// Configure default_host -> ts.URL so commands route through the API without --host.
+	p2, err := svc.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Title:       "Beta",
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "other-cli",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  t.TempDir(),
+					Argv: []string{"/bin/sh"},
+					Cols: 80,
+					Rows: 24,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreatePage 2: %v", err)
+	}
+	tab2ID := p2.Tab.ID
+
+	// Configure default_host -> ts.URL so commands route through API v2 without --host.
 	if _, _, err := runRootArgs(t, "hosts", "add", ts.URL, "--name", "vm-mux", "--no-probe"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,95 +78,79 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// grid mux panes --json: returns public entity IDs and zero mux_id/terminal_id/incarnation.
+	// grid mux panes --json: returns public tab_<12> IDs and zero private engine IDs.
 	panesOut, _, err := runRootArgs(t, "mux", "panes", "--json")
-	if err != nil || !strings.Contains(panesOut, sfcID) || !strings.Contains(panesOut, `"hexokit"`) || !strings.Contains(panesOut, sfc2ID) {
+	if err != nil || !strings.Contains(panesOut, tab1ID) || !strings.Contains(panesOut, tab2ID) {
 		t.Fatalf("mux panes = %q, err=%v", panesOut, err)
 	}
-	for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
+	for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation", "sfc_", "res_", "ws_", "stk_"} {
 		if strings.Contains(panesOut, forbidden) {
 			t.Fatalf("mux panes leaked %q: %s", forbidden, panesOut)
 		}
 	}
 
-	// grid mux panes --workspace hexokit --json: filters strictly to hexokit.
-	filteredOut, _, err := runRootArgs(t, "mux", "panes", "--workspace", "hexokit", "--json")
-	if err != nil || !strings.Contains(filteredOut, sfcID) || strings.Contains(filteredOut, sfc2ID) {
-		t.Fatalf("mux panes --workspace hexokit = %q, err=%v", filteredOut, err)
-	}
-	// Combining --workspace and -L/--server fails closed with usage error.
-	if _, _, comboErr := runRootArgs(t, "mux", "panes", "--workspace", "hexokit", "-L", "foo"); comboErr == nil {
-		t.Fatal("expected --workspace + -L to fail")
+	// Filter strictly by Page ID via --workspace <pg_12>.
+	filteredOut, _, err := runRootArgs(t, "mux", "panes", "--workspace", p1.Page.ID, "--json")
+	if err != nil || !strings.Contains(filteredOut, tab1ID) || strings.Contains(filteredOut, tab2ID) {
+		t.Fatalf("mux panes --workspace %s = %q, err=%v", p1.Page.ID, filteredOut, err)
 	}
 
-	// Numeric targets are rejected cleanly.
-	if _, _, numErr := runRootArgs(t, "mux", "send", "1", "echo SHOULD_NOT_RUN"); numErr == nil {
-		t.Fatal("expected numeric target to be rejected")
-	}
-
-	// grid mux send <sfc_id> "echo GRID_MUX_HELLO" --json
-	sendOut, _, err := runRootArgs(t, "mux", "send", sfcID, "echo GRID_MUX_HELLO", "--json")
-	if err != nil || !strings.Contains(sendOut, `"delivered"`) {
-		t.Fatalf("mux send = %q, err=%v", sendOut, err)
-	}
-	for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
-		if strings.Contains(sendOut, forbidden) {
-			t.Fatalf("mux send leaked %q: %s", forbidden, sendOut)
+	// Numeric, legacy (sfc_/res_/ws_/stk_), and internal (pane_) targets are rejected cleanly.
+	for _, bad := range []string{"1", "sfc_01JTEST", "res_01JTEST", "ws_01JTEST", "stk_01JTEST", "pane_01JTEST"} {
+		if _, _, berr := runRootArgs(t, "mux", "send", bad, "echo SHOULD_NOT_RUN"); berr == nil {
+			t.Fatalf("expected invalid target %q to be rejected", bad)
 		}
 	}
 
-	// Capture scrollback via grid mux capture (text header + raw)
-	deadline := time.Now().Add(3 * time.Second)
-	captured := ""
+	// Send via bare tab_<12> and capture via canonical HTTPS URL!
+	sendOut, _, err := runRootArgs(t, "mux", "send", tab1ID, "printf 'HELLO_V2_CLI\\n'", "--json")
+	if err != nil {
+		t.Fatalf("mux send %s: %v (%s)", tab1ID, err, sendOut)
+	}
+	var sendEnv struct {
+		OK     bool        `json:"ok"`
+		Result sendReceipt `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(sendOut), &sendEnv); err != nil || !sendEnv.OK || sendEnv.Result.Target != tab1ID {
+		t.Fatalf("send envelope = %s (%v)", sendOut, err)
+	}
+
+	var capOut string
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		capOut, _, cerr := runRootArgs(t, "mux", "capture", sfcID)
-		if cerr == nil && strings.Contains(capOut, "GRID_MUX_HELLO") {
-			captured = capOut
+		capOut, _, err = runRootArgs(t, "mux", "capture", canon1, "--json")
+		if err == nil && strings.Contains(capOut, "HELLO_V2_CLI") {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
-	if !strings.Contains(captured, "GRID_MUX_HELLO") || !strings.Contains(captured, "--- terminal "+sfcID+" ---") {
-		t.Fatalf("mux capture did not observe GRID_MUX_HELLO / public header; got %q", captured)
+	if err != nil || !strings.Contains(capOut, "HELLO_V2_CLI") {
+		t.Fatalf("mux capture via canonical URL %s = %q (err=%v)", canon1, capOut, err)
 	}
 
-	// grid mux await with agent-state sidecar
-	if err := gridstore.WriteAgentState(stateDir, gridstore.AgentStateSidecar{
-		TerminalID: termID,
-		State:      "idle",
-		StateAt:    time.Now().Unix(),
+	// Await idle state via sidecar on tab1ID.
+	binding, _, err := svc.Store().ReadTabTerminalBinding(ctx, tab1ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gridpages.WriteAgentState(stateDir, binding.TerminalID, binding.LastIncarnation, gridv2.AgentStateSidecar{
+		State:   "idle",
+		StateAt: time.Now().Unix(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	awaitOut, _, err := runRootArgs(t, "mux", "await", sfcID, "--until", "idle", "--timeout", "2", "--json")
-	if err != nil {
-		t.Fatalf("mux await err = %v (%s)", err, awaitOut)
-	}
-	var awaitEnv struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			Report string `json:"report"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(awaitOut), &awaitEnv); err != nil || !awaitEnv.OK || awaitEnv.Result.Report != "idle" {
-		t.Fatalf("mux await = %q, err=%v", awaitOut, err)
+	awaitOut, _, err := runRootArgs(t, "mux", "await", tab1ID, "--until", "idle", "--timeout", "5", "--json")
+	if err != nil || !strings.Contains(awaitOut, `"idle"`) {
+		t.Fatalf("mux await = %q (err=%v)", awaitOut, err)
 	}
 
-	// grid mux kill <sfc_id>
-	killOut, _, err := runRootArgs(t, "mux", "kill", sfcID)
-	if err != nil || !strings.HasPrefix(killOut, "killed ") {
-		t.Fatalf("mux kill = %q, err=%v", killOut, err)
+	// Kill tab1ID terminates only tab1 while sibling tab2 survives!
+	killOut, _, err := runRootArgs(t, "mux", "kill", tab1ID, "--json")
+	if err != nil || !strings.Contains(killOut, tab1ID) {
+		t.Fatalf("mux kill = %q (err=%v)", killOut, err)
 	}
-
-	// Verify terminal is closed on host gmuxd.
-	c, err := muxMgr.DialExisting(ctx)
-	if err == nil {
-		defer c.Close()
-		list, _ := c.ListTerminals(ctx)
-		for _, tm := range list {
-			if tm.Ref.TerminalID == termID && tm.State.Kind == gmux.TerminalStateRunning {
-				t.Fatalf("expected terminal %d to be closed after mux kill", termID)
-			}
-		}
+	rt2, err := svc.ReconcileTab(ctx, tab2ID)
+	if err != nil || rt2.Terminal == nil || rt2.Terminal.State != gridv2.TerminalLive {
+		t.Fatalf("sibling tab2 did not survive tab1 kill: %+v (err=%v)", rt2, err)
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 	"grid/internal/cron"
 	"grid/internal/gigfacts"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
@@ -25,7 +25,8 @@ import (
 // ServerBridge is the minimal server contract consumed by serverruntime.
 // api.Server implements this interface without introducing an import cycle.
 type ServerBridge interface {
-	GridService() *gridstore.Service
+	GridService() *gridpages.Service
+	PlanBindings() *planbindings.Service
 	PlanRouter() (*linear.MultiHostCache, error)
 	PlanCache() *linear.HostCache
 	PlanChanged(slug string)
@@ -48,13 +49,13 @@ type Options struct {
 }
 
 // Runtime coordinates the server's singleton schedulers and Plan Machine /
-// Autopilot / Cron callbacks over a single *gridstore.Service.
+// Autopilot / Cron callbacks over a single *gridpages.Service + *planbindings.Service.
 type Runtime struct {
 	opts Options
 
 	mu               sync.Mutex
 	server           ServerBridge
-	gridSvc          *gridstore.Service
+	gridSvc          *gridpages.Service
 	planBindings     *planbindings.Service
 	planNotifyDedupe *planmachine.NotifyDedupe
 	planTickGates    sync.Map
@@ -89,8 +90,8 @@ func New(opts Options) *Runtime {
 	}
 }
 
-// AttachServer binds the server bridge and singleton gridstore.Service, and
-// registers the background plan kick handler.
+// AttachServer binds the server bridge, singleton gridpages.Service, and
+// planbindings.Service, and registers the background plan kick handler.
 func (r *Runtime) AttachServer(ctx context.Context, srv ServerBridge) {
 	if r == nil || srv == nil {
 		return
@@ -98,11 +99,14 @@ func (r *Runtime) AttachServer(ctx context.Context, srv ServerBridge) {
 	r.mu.Lock()
 	r.server = srv
 	r.gridSvc = srv.GridService()
+	if pb := srv.PlanBindings(); pb != nil {
+		r.planBindings = pb
+	}
 	r.mu.Unlock()
 	srv.SetPlanKick(ctx, r.KickPlanTick)
 }
 
-func (r *Runtime) currentServer() (ServerBridge, *gridstore.Service) {
+func (r *Runtime) currentServer() (ServerBridge, *gridpages.Service) {
 	if r == nil {
 		return nil, nil
 	}

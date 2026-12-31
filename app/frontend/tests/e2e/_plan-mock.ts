@@ -193,84 +193,64 @@ export async function mockPlan(
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
-  await page.route("**/api/grid/host", (route) =>
-    route.fulfill({
-      json: {
-        store_state: "ok",
-        host: {
-          schema_version: 1,
-          rev: 1,
-          updated_at: "2026-12-29T00:00:00Z",
-          workspace_order: [`ws_${SERVER}`],
-          workspaces: {},
-        },
-        workspaces: [
-          {
-            id: `ws_${SERVER}`,
-            slug: SERVER,
-            name: SERVER,
-            store_state: "ok",
-            tab_count: 2,
-            mux_running: false,
-          },
-        ],
-      },
-    }),
-  );
-  await page.route("**/api/grid/workspaces/*/closed", (route) =>
-    route.fulfill({ json: { entries: [] } }),
-  );
-  await page.route("**/api/grid/workspaces/*", (route) =>
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       json: {
         store_state: "ok",
         workspace: {
-          schema_version: 1,
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
           rev: 1,
           updated_at: "2026-12-29T00:00:00Z",
-          id: `ws_${SERVER}`,
-          slug: SERVER,
           name: SERVER,
-          tab_order: ["tab_home", "tab_chart"],
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          page_order: ["pg_3mx8k4qp9w2d"],
+          pages: {
+            pg_3mx8k4qp9w2d: {
+              id: "pg_3mx8k4qp9w2d",
+              title: SERVER,
+              focused_pane_id: "pane_01",
+              focused_tab_id: "tab_7kf3m9x2qp4d",
+              layout: {
+                type: "pane",
+                id: "pane_01",
+                active_tab_id: "tab_7kf3m9x2qp4d",
+                tab_ids: ["tab_7kf3m9x2qp4d", "tab_8mg4n8y3rq5e"],
+              },
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
+            },
+          },
           tabs: {
-            tab_home: {
-              id: "tab_home",
+            tab_7kf3m9x2qp4d: {
+              id: "tab_7kf3m9x2qp4d",
+              page_id: "pg_3mx8k4qp9w2d",
+              kind: "webview",
               title: "home-win",
-              origin_group: "dev",
-              focused_stack_id: "stk_1",
-              layout: {
-                type: "stack",
-                id: "stk_1",
-                active_surface_id: "sfc_1",
-                surface_ids: ["sfc_1"],
-              },
+              webview: { url: "about:blank" },
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
             },
-            tab_chart: {
-              id: "tab_chart",
+            tab_8mg4n8y3rq5e: {
+              id: "tab_8mg4n8y3rq5e",
+              page_id: "pg_3mx8k4qp9w2d",
+              kind: "webview",
               title: "chart-win",
-              origin_group: "dev",
-              legacy_window_id: "@2",
-              focused_stack_id: "stk_2",
-              layout: {
-                type: "stack",
-                id: "stk_2",
-                active_surface_id: "sfc_2",
-                surface_ids: ["sfc_2"],
-              },
+              webview: { url: "about:blank" },
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
             },
           },
-          surfaces: {
-            sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: "home-win" },
-            sfc_2: { id: "sfc_2", kind: "webview", resource_id: "res_2", title: "chart-win" },
-          },
-          resources: {
-            res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } },
-            res_2: { id: "res_2", kind: "webview", webview: { url: "about:blank" } },
-          },
+          plan_bindings: [],
         },
-        surfaces: {
-          sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
-          sfc_2: { id: "sfc_2", kind: "webview", resource_id: "res_2", state: "ready" },
+        selection: {
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          focused_tab_id: "tab_7kf3m9x2qp4d",
+          visible_tab_ids: ["tab_7kf3m9x2qp4d"],
+        },
+        tabs: {
+          tab_7kf3m9x2qp4d: { id: "tab_7kf3m9x2qp4d", kind: "webview", state: "ready" },
+          tab_8mg4n8y3rq5e: { id: "tab_8mg4n8y3rq5e", kind: "webview", state: "ready" },
         },
         engine: { reachable: false, status: "stopped" },
       },
@@ -279,11 +259,11 @@ export async function mockPlan(
   await page.route("**/api/grid/resolve*", (route) =>
     route.fulfill({
       json: {
-        workspace_id: `ws_${SERVER}`,
-        workspace_slug: SERVER,
-        tab_id: "tab_chart",
-        surface_id: "sfc_2",
-        canonical_path: `/workspace/${SERVER}/tab_chart#sfc_2`,
+        host_id: "host_y8m4k2qx7n3p",
+        page_id: "pg_3mx8k4qp9w2d",
+        tab_id: "tab_8mg4n8y3rq5e",
+        kind: "webview",
+        title: "chart-win",
       },
     }),
   );

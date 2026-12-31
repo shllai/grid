@@ -73,7 +73,7 @@ func TestCronList(t *testing.T) {
 		setupCronState(t)
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -129,7 +129,7 @@ func TestCronList(t *testing.T) {
 			"e2fg": {PaneID: "%6", AgentState: "idle", StateEpoch: T},
 		})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -178,7 +178,7 @@ func TestCronList(t *testing.T) {
 			"o3hi": {Unresolved: "no window carries role operator"},
 		})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -225,7 +225,7 @@ func TestCronList(t *testing.T) {
 			"s5jk": {Unresolved: "no pane stamped with session 4fe2"},
 		})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -261,7 +261,7 @@ func TestCronList(t *testing.T) {
 		// happened, so the entry must not read as resolved.
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -304,7 +304,7 @@ func TestCronList(t *testing.T) {
 		server.nowFn = func() time.Time { return time.Unix(T, 0) }
 		server.cronFactsFn = cronFactsStub(nil)
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -377,7 +377,7 @@ func TestCronListDeliveries(t *testing.T) {
 
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -425,7 +425,7 @@ func TestCronListDeliveries(t *testing.T) {
 				}
 				server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 				router := server.buildRouter()
-				req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+				req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, req)
 				if rec.Code != http.StatusOK {
@@ -455,7 +455,7 @@ func TestCronListDeliveries(t *testing.T) {
 		}
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req := newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -523,7 +523,7 @@ func TestCronCreateEntriesBusy(t *testing.T) {
 	server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 	before := tracker.count.Load()
 	router := server.buildRouter()
-	req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+	req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 		`{"schedule":{"kind":"every","interval":"1h"},"target":{"kind":"role","role":"operator"},"payload":"tick"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -546,7 +546,7 @@ func TestCronCreate(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"name":"operator tick","schedule":{"kind":"backoff","min":"60s","max":"30m"},"target":{"kind":"role","role":"operator"},"payload":"operator tick","deliver":"immediate","ifAbsent":"respawn","respawn":["rk","operator","-L","{server}"],"pinned":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -588,7 +588,7 @@ func TestCronCreate(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"schedule":{"kind":"every","interval":"1h"},"target":{"kind":"role","role":"operator"},"payload":"tick","ifAbsent":"respawn"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -610,7 +610,7 @@ func TestCronCreate(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"schedule":{"kind":"every","interval":"1h"},"target":{"kind":"role","role":"operator"},"payload":"nope","deliver":"bogus"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -632,7 +632,7 @@ func TestCronCreate(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"schedule":{"kind":"every"},"target":{"kind":"role","role":"operator"},"payload":"nope"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -650,7 +650,7 @@ func TestCronCreate(t *testing.T) {
 		setupCronState(t)
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"schedule":{"kind":"every","interval":"soon"},"target":{"kind":"role","role":"operator"},"payload":"nope"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -666,7 +666,7 @@ func TestCronCreate(t *testing.T) {
 		server.cronFactsFn = cronFactsStub(nil)
 		router := server.buildRouter()
 
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"schedule":{"kind":"cron","expr":"0 9 * * *","catchUp":"once"},"target":{"kind":"role","role":"operator"},"payload":"standup"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -686,7 +686,7 @@ func TestCronCreate(t *testing.T) {
 			t.Fatalf("persisted entries = %+v, want one with catch_up: once", entries)
 		}
 
-		req = httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil)
+		req = newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil)
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -710,7 +710,7 @@ func TestCronCreate(t *testing.T) {
 		dir := setupCronState(t)
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
+		req := newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(
 			`{"schedule":{"kind":"cron","expr":"0 9 * * *","catchUp":"always"},"target":{"kind":"role","role":"operator"},"payload":"standup"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -745,7 +745,8 @@ func TestCronDelete(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/delete?server=default", strings.NewReader(`{"id":"`+seeded.ID+`"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/cron/delete?server=default", strings.NewReader(`{"id":"`+seeded.ID+`"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -764,7 +765,8 @@ func TestCronDelete(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/delete?server=default", strings.NewReader(`{"id":"zzzz"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/cron/delete?server=default", strings.NewReader(`{"id":"zzzz"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -785,7 +787,8 @@ func TestCronMute(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(`{"id":"`+seeded.ID+`","muted":true}`))
+		req := newV2TestRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(`{"id":"`+seeded.ID+`","muted":true}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -806,7 +809,8 @@ func TestCronMute(t *testing.T) {
 		before := tracker.count.Load()
 		router := server.buildRouter()
 		start := time.Now()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(`{"id":"`+seeded.ID+`","muted":true,"for":"2h"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(`{"id":"`+seeded.ID+`","muted":true,"for":"2h"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -837,7 +841,8 @@ func TestCronMute(t *testing.T) {
 			`{"id":"` + seeded.ID + `","muted":true,"for":"soon"}`,
 			`{"id":"` + seeded.ID + `","muted":true,"for":"-5m"}`,
 		} {
-			req := httptest.NewRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(body))
+			req := newV2TestRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(body))
+			req.Header.Set(HeaderAPIVersion, "2")
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
@@ -857,7 +862,8 @@ func TestCronMute(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(`{"id":"zzzz","muted":true}`))
+		req := newV2TestRequest(http.MethodPost, "/api/cron/mute?server=default", strings.NewReader(`{"id":"zzzz","muted":true}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -871,7 +877,7 @@ func TestCronMute(t *testing.T) {
 // postCronPin fires one POST /api/cron/pin round-trip and returns the status.
 func postCronPin(t *testing.T, router http.Handler, id string, pinned bool) int {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/cron/pin?server=default", strings.NewReader(
+	req := newV2TestRequest(http.MethodPost, "/api/cron/pin?server=default", strings.NewReader(
 		`{"id":"`+id+`","pinned":`+strings.TrimSpace(string(mustJSON(pinned)))+`}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -886,7 +892,8 @@ func TestCronPin(t *testing.T) {
 		server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 		before := tracker.count.Load()
 		router := server.buildRouter()
-		req := httptest.NewRequest(http.MethodPost, "/api/cron/pin?server=default", strings.NewReader(`{"id":"`+seeded.ID+`","pinned":true}`))
+		req := newV2TestRequest(http.MethodPost, "/api/cron/pin?server=default", strings.NewReader(`{"id":"`+seeded.ID+`","pinned":true}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -951,7 +958,8 @@ const cronEditFixture = `entries:
 // postCronEdit fires one POST /api/cron/edit round-trip with the raw body.
 func postCronEdit(t *testing.T, router http.Handler, raw string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/cron/edit?server=default", strings.NewReader(raw))
+	req := newV2TestRequest(http.MethodPost, "/api/cron/edit?server=default", strings.NewReader(raw))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -1208,7 +1216,7 @@ func TestCronListOperatorLoop(t *testing.T) {
 	server.cronFactsFn = cronFactsStub(nil) // a loop entry has no target facts
 	server.cronRunsDirFn = func(context.Context, string) (string, error) { return runsDir, nil }
 	rec := httptest.NewRecorder()
-	server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil))
+	server.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
 	}
@@ -1268,7 +1276,7 @@ func TestCronListPlanSubscriptionAndEventReceipt(t *testing.T) {
 	}
 	server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 	rec := httptest.NewRecorder()
-	server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil))
+	server.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil))
 	var body struct {
 		Entries []struct {
 			WakeOn struct {
@@ -1353,7 +1361,7 @@ func TestCronListTargetServer(t *testing.T) {
 		return cron.GatherFacts(ctx, slug, entries, cronTargetServerTmux{t: t}, map[string]bool{"work": true, "home": true})
 	}
 	rec := httptest.NewRecorder()
-	server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=work", nil))
+	server.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=work", nil))
 	var out struct {
 		Entries    []cronEntryJSON
 		Deliveries []cronDeliveryJSON
@@ -1407,7 +1415,7 @@ func TestCronListBoundsForeignLookup(t *testing.T) {
 	router := server.buildRouter()
 	rec := httptest.NewRecorder()
 	start := time.Now()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=work", nil))
+	router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=work", nil))
 	if elapsed := time.Since(start); elapsed > 7*time.Second || seam.lookupErr != context.DeadlineExceeded {
 		t.Fatalf("cron list took %v, lookup error = %v, want a five-second deadline", elapsed, seam.lookupErr)
 	}
@@ -1435,7 +1443,7 @@ func TestCronCreateTargetServer(t *testing.T) {
 		t.Run(tc.target, func(t *testing.T) {
 			body := fmt.Sprintf(`{"schedule":{"kind":"every","interval":"1h"},"target":{"kind":"role","role":"conductor","server":%q},"payload":"tick"}`, tc.target)
 			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/cron/create?server=work", strings.NewReader(body)))
+			router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/cron/create?server=work", strings.NewReader(body)))
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 			}
@@ -1475,7 +1483,7 @@ func TestCronEditTargetServer(t *testing.T) {
 			server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 			router := server.buildRouter()
 			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/cron/edit?server=work",
+			router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/cron/edit?server=work",
 				strings.NewReader(`{"id":"ed01","name":"renamed"}`)))
 			var receipt struct {
 				Name   string
@@ -1511,7 +1519,7 @@ func TestCronCreateFreshAfter(t *testing.T) {
 			router := server.buildRouter()
 			body := fmt.Sprintf(`{"schedule":%s,"target":{"kind":"role","role":"conductor"},"payload":"tick","ifAbsent":"respawn","respawn":["rk","conductor"],"freshAfter":%q}`, tc.schedule, tc.threshold)
 			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(body)))
+			router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(body)))
 			entries := loadCronEntries(t, dir, "default")
 			if tc.wantErr != "" {
 				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.wantErr) || len(entries) != 0 {
@@ -1528,7 +1536,7 @@ func TestCronCreateFreshAfter(t *testing.T) {
 			}
 
 			rec = httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=default", nil))
+			router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=default", nil))
 			var result struct{ Entries []cronEntryJSON }
 			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK ||
 				len(result.Entries) != 1 || result.Entries[0].FreshAfter != "1h0m0s" {
@@ -1662,7 +1670,7 @@ func TestCronListServerAll(t *testing.T) {
 		}
 
 		rec := httptest.NewRecorder()
-		server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=all", nil))
+		server.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=all", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
 		}
@@ -1703,7 +1711,7 @@ func TestCronListServerAll(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", state)
 		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
 		rec := httptest.NewRecorder()
-		server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=all", nil))
+		server.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/cron?server=all", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
 		}
@@ -1737,7 +1745,7 @@ func TestCronSoleWriterParityAndTick(t *testing.T) {
 		"createdBy": {"session": "main", "pane": "%1", "at": 1700000100}
 	}`
 	crec := httptest.NewRecorder()
-	router.ServeHTTP(crec, httptest.NewRequest(http.MethodPost, "/api/cron/create?server=ws-a", strings.NewReader(createWakePayload)))
+	router.ServeHTTP(crec, newV2TestRequest(http.MethodPost, "/api/cron/create?server=ws-a", strings.NewReader(createWakePayload)))
 	if crec.Code != http.StatusCreated {
 		t.Fatalf("create wakeOn status = %d: %s", crec.Code, crec.Body.String())
 	}
@@ -1766,7 +1774,7 @@ func TestCronSoleWriterParityAndTick(t *testing.T) {
 		"freshAfter": "2m"
 	}`
 	orec := httptest.NewRecorder()
-	router.ServeHTTP(orec, httptest.NewRequest(http.MethodPost, "/api/cron/create?server=ws-a", strings.NewReader(createOncePayload)))
+	router.ServeHTTP(orec, newV2TestRequest(http.MethodPost, "/api/cron/create?server=ws-a", strings.NewReader(createOncePayload)))
 	if orec.Code != http.StatusCreated {
 		t.Fatalf("create once status = %d: %s", orec.Code, orec.Body.String())
 	}
@@ -1780,7 +1788,7 @@ func TestCronSoleWriterParityAndTick(t *testing.T) {
 
 	// Mute with lease returns until receipt.
 	mrec := httptest.NewRecorder()
-	router.ServeHTTP(mrec, httptest.NewRequest(http.MethodPost, "/api/cron/mute?server=ws-a", strings.NewReader(`{"id":"`+created.ID+`","muted":true,"for":"15m"}`)))
+	router.ServeHTTP(mrec, newV2TestRequest(http.MethodPost, "/api/cron/mute?server=ws-a", strings.NewReader(`{"id":"`+created.ID+`","muted":true,"for":"15m"}`)))
 	if mrec.Code != http.StatusOK {
 		t.Fatalf("mute status = %d: %s", mrec.Code, mrec.Body.String())
 	}
@@ -1805,7 +1813,7 @@ func TestCronSoleWriterParityAndTick(t *testing.T) {
 		return cron.TickResult{Servers: 2, Fires: 1}, nil
 	}
 	trec := httptest.NewRecorder()
-	router.ServeHTTP(trec, httptest.NewRequest(http.MethodPost, "/api/cron/tick", nil))
+	router.ServeHTTP(trec, newV2TestRequest(http.MethodPost, "/api/cron/tick", nil))
 	if trec.Code != http.StatusOK {
 		t.Fatalf("tick status = %d: %s", trec.Code, trec.Body.String())
 	}
@@ -1825,7 +1833,7 @@ func TestCronSoleWriterParityAndTick(t *testing.T) {
 	t.Cleanup(relOwner)
 	editPayload := fmt.Sprintf(`{"id":%q,"name":"once-fresh-edited","schedule":{"kind":"once","in":"20m"}}`, createdOnce.ID)
 	erec := httptest.NewRecorder()
-	router.ServeHTTP(erec, httptest.NewRequest(http.MethodPost, "/api/cron/edit?server=ws-a", strings.NewReader(editPayload)))
+	router.ServeHTTP(erec, newV2TestRequest(http.MethodPost, "/api/cron/edit?server=ws-a", strings.NewReader(editPayload)))
 	if erec.Code != http.StatusOK {
 		t.Fatalf("POST /api/cron/edit under ProcessOwner status = %d: %s", erec.Code, erec.Body.String())
 	}

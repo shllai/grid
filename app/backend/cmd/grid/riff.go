@@ -15,7 +15,7 @@ import (
 	"grid/internal/config"
 	"grid/internal/daemon"
 	"grid/internal/gridclient"
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/mcp"
 	"grid/internal/riff"
 	"grid/internal/settings"
@@ -337,17 +337,17 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 	isGridMode := true
 
 	if opts.server != "" {
-		if isGridMode {
-			if gridstore.ValidateWorkspaceID(opts.server) != nil && gridstore.ValidateWorkspaceSlug(opts.server) != nil {
-				return usageError(fmt.Errorf("invalid workspace %q for -L/--server in Grid mode", opts.server))
+		if gridv2.ValidateHostID(opts.server) != nil {
+			if msg := validate.ValidateServerName(opts.server); msg != "" {
+				return usageError(fmt.Errorf("invalid --server value: %s", msg))
 			}
-		} else if msg := validate.ValidateServerName(opts.server); msg != "" {
-			return usageError(fmt.Errorf("invalid --server value: %s", msg))
 		}
 	}
 	if opts.workspace != "" {
-		if gridstore.ValidateWorkspaceID(opts.workspace) != nil && gridstore.ValidateWorkspaceSlug(opts.workspace) != nil {
-			return usageError(fmt.Errorf("invalid --workspace value %q", opts.workspace))
+		if gridv2.ValidateHostID(opts.workspace) != nil && gridv2.ValidatePageID(opts.workspace) != nil {
+			if msg := validate.ValidateServerName(opts.workspace); msg != "" {
+				return usageError(fmt.Errorf("invalid --workspace value %q", opts.workspace))
+			}
 		}
 		if opts.server != "" && opts.server != opts.workspace {
 			return usageError(fmt.Errorf("--workspace %q and --server/-L %q disagree", opts.workspace, opts.server))
@@ -674,14 +674,20 @@ func quoteIfEmpty(s string) string {
 	return s
 }
 
-var riffNewOpIDFn = gridstore.NewOpID
+var riffNewOpIDFn = func() string {
+	id, err := gridv2.NewOpID()
+	if err != nil {
+		return ""
+	}
+	return id
+}
 
 func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repoRoot, session string, approval riff.ApprovalMode, client *gridclient.Client) error {
 	if client.Target().Source == gridclient.TargetSourceLocal && repoRoot == "" {
-		return &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "xk riff: not inside a git repository — cd into a repo or pass --repo <path>"}
+		return &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "grid riff: not inside a git repository — cd into a repo or pass --repo <path>"}
 	}
 	if opts.count < 1 {
-		return &riff.ExitCodeError{Code: riff.ExitValidation, Msg: fmt.Sprintf("xk riff: --count requires a positive integer (got %d)", opts.count)}
+		return &riff.ExitCodeError{Code: riff.ExitValidation, Msg: fmt.Sprintf("grid riff: --count requires a positive integer (got %d)", opts.count)}
 	}
 	canonicalLayout, err := riff.ResolveLayout(opts.layout)
 	if err != nil {
@@ -706,19 +712,19 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 	ctx, stop := signal.NotifyContext(cmdContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	explicitWS := strings.TrimSpace(opts.workspace)
-	if explicitWS == "" {
-		explicitWS = strings.TrimSpace(opts.server)
+	pageID := ""
+	if gridv2.ValidatePageID(strings.TrimSpace(opts.workspace)) == nil {
+		pageID = strings.TrimSpace(opts.workspace)
 	}
-	if explicitWS == "" && client.Target().Source == gridclient.TargetSourceLocal {
-		if slug := resolveCurrentGridWorkspaceSlug(); slug != "" {
-			explicitWS = slug
+	if pageID == "" && client.Target().Source == gridclient.TargetSourceLocal {
+		if curPage := resolveCurrentGridPageID(); curPage != "" {
+			pageID = curPage
 		}
 	}
 
 	resp, err := client.Riff(ctx, gridclient.RiffRequest{
 		OpID:           riffNewOpIDFn(),
-		Workspace:      explicitWS,
+		PageID:         pageID,
 		Group:          group,
 		RepoRoot:       repoRoot,
 		AgentPreset:    opts.agentPreset,
@@ -748,7 +754,7 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		return sink.Envelope(results, nil)
 	}
 	for _, r := range results {
-		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.WorkspaceSlug, r.TabID, len(r.SurfaceIDs), r.WorktreePath, r.URL)
+		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.PageID, r.TabID, len(r.TabIDs), r.WorktreePath, r.URL)
 	}
 	return nil
 }

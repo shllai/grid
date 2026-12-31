@@ -14,8 +14,8 @@ const PlanPage = lazy(() =>
 );
 
 const GridWorkspacePage = lazy(() =>
-  import("@/components/grid/grid-workspace-page").then((m) => ({
-    default: m.GridWorkspacePage,
+  import("@/components/grid/v2/grid-v2-entry").then((m) => ({
+    default: m.GridV2ShellEntry,
   })),
 );
 

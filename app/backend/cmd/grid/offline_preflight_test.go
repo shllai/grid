@@ -14,7 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
 func sha256File(t *testing.T, path string) [32]byte {
@@ -26,73 +27,54 @@ func sha256File(t *testing.T, path string) [32]byte {
 	return sha256.Sum256(b)
 }
 
-func seedOfflineSchemaV2GridStore(t *testing.T, gridDir string) (wsID, tabID, sfcID string) {
+func seedOfflineSchemaV3GridStore(t *testing.T, gridDir string) (hostID, pageID, tabID string) {
 	t.Helper()
-	store := gridstore.NewStore(gridDir)
-	wsID = gridstore.NewWorkspaceID()
-	tabID = gridstore.NewTabID()
-	stkID := gridstore.NewStackID()
-	sfcID = gridstore.NewSurfaceID()
-	resID := gridstore.NewResourceID()
-
-	doc := gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "offline-ws",
-		Name:          "Offline WS",
-		AgentPreset:   "ws-preset",
-		TabOrder:      []string{tabID},
-		Tabs: map[string]gridstore.Tab{
-			tabID: {
-				ID:             tabID,
-				Title:          "tab-main",
-				AgentPreset:    "tab-preset",
-				FocusedStackID: stkID,
-				Layout: &gridstore.LayoutNode{
-					Type:            gridstore.LayoutStack,
-					ID:              stkID,
-					ActiveSurfaceID: sfcID,
-					SurfaceIDs:      []string{sfcID},
-				},
-			},
-		},
-		Surfaces: map[string]gridstore.Surface{
-			sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
-		},
-		Resources: map[string]gridstore.Resource{
-			resID: {
-				ID:   resID,
-				Kind: gridstore.SurfaceTerminal,
-				Terminal: &gridstore.TerminalResource{
-					TerminalID:      2002,
-					LastIncarnation: 1,
-				},
-			},
-		},
+	ctx := context.Background()
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{
+		DefaultName:     "offline-ws",
+		CanonicalOrigin: "https://offline.example.org",
+	})
+	wsDoc, err := store.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("ReadWorkspace: %v", err)
 	}
-	if _, _, _, err := store.CreateWorkspace(doc, 0, gridstore.OpSpec{}); err != nil {
-		t.Fatalf("CreateWorkspace: %v", err)
+	wsPreset := "ws-preset"
+	upd, err := store.UpdateWorkspace(ctx, gridv2.UpdateWorkspaceReq{
+		ExpectedRev: wsDoc.Rev,
+		AgentPreset: &wsPreset,
+	})
+	if err != nil {
+		t.Fatalf("UpdateWorkspace: %v", err)
+	}
+	created, err := store.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: upd.Workspace.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:        gridv2.TabTerminal,
+			Title:       "tab-main",
+			AgentPreset: "tab-preset",
+			Terminal:    &gridv2.TerminalTabSpec{},
+		},
+	}, gridpages.TerminalBinding{TerminalID: 2002, LastIncarnation: 1})
+	if err != nil {
+		t.Fatalf("CreatePage: %v", err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close seed store: %v", err)
 	}
-	return wsID, tabID, sfcID
+	return wsDoc.HostID, created.Page.ID, created.Tab.ID
 }
 
-func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
+func TestOfflinePathsDoNotMutateSchemaV3StateDB(t *testing.T) {
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("TMUX_PANE", "")
 
 	gridDir := filepath.Join(stateHome, "grid", "grid")
-	_, tabID, sfcID := seedOfflineSchemaV2GridStore(t, gridDir)
+	_, _, tabID := seedOfflineSchemaV3GridStore(t, gridDir)
 	dbPath := filepath.Join(gridDir, "state.db")
 
-	// Checkpoint WAL & remove -wal/-shm, then make state.db read-only (0444) so
-	// any accidental write attempt would fail loudly.
 	_ = os.Remove(dbPath + "-wal")
 	_ = os.Remove(dbPath + "-shm")
 	if err := os.Chmod(dbPath, 0o444); err != nil {
@@ -120,12 +102,12 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 	}
 	t.Cleanup(func() { tabURLGmuxEnvFn = origTabEnv })
 
-	stdout, _, err := runTargetCmd(t, "", "tab", "url", "--pane")
+	stdout, _, err := runTargetCmd(t, "", "tab", "url")
 	if err != nil {
 		t.Fatalf("offline tab url: %v", err)
 	}
-	if !strings.Contains(stdout, "/workspace/offline-ws/"+tabID+"#"+sfcID) {
-		t.Fatalf("offline tab url = %q, want workspace/offline-ws/%s#%s", stdout, tabID, sfcID)
+	if !strings.Contains(stdout, "https://offline.example.org/"+tabID) {
+		t.Fatalf("offline tab url = %q, want https://offline.example.org/%s", stdout, tabID)
 	}
 
 	// 3. agent hook writes sidecar offline without touching state.db.
@@ -145,7 +127,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 		t.Fatalf("offline agent hook: %v", err)
 	}
 	agentStateDir := filepath.Join(stateHome, "grid", "agent-state")
-	sc, err := gridstore.ReadAgentState(agentStateDir, 2002)
+	sc, err := gridpages.ReadAgentState(agentStateDir, 2002)
 	if err != nil || sc == nil {
 		t.Fatalf("ReadAgentState = (%+v, %v)", sc, err)
 	}
@@ -153,7 +135,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 		t.Fatalf("unexpected sidecar: %+v", sc)
 	}
 
-	// 4. context save/load/list work offline without touching state.db.
+	// 4. context save works offline without touching state.db.
 	ctxRoot := newRootCmd()
 	ctxOut := &bytes.Buffer{}
 	ctxErr := &bytes.Buffer{}
@@ -180,19 +162,19 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		report   gridstore.WriterPreflightReport
+		report   gridpages.WriterPreflightReport
 		wantOK   bool
 		wantWarn bool
 		wantText string
 	}{
 		{
 			name: "clean",
-			report: gridstore.WriterPreflightReport{
-				Status:                 gridstore.WriterPreflightClean,
-				SchemaVersion:          2,
-				SupportedSchemaVersion: 2,
+			report: gridpages.WriterPreflightReport{
+				Status:                 gridpages.WriterPreflightClean,
+				SchemaVersion:          3,
+				SupportedSchemaVersion: 3,
 				SoleWriterActive:       true,
-				Findings:               []gridstore.ObsoleteWriterFinding{},
+				Findings:               []gridpages.ObsoleteWriterFinding{},
 			},
 			wantOK:   true,
 			wantWarn: false,
@@ -200,11 +182,11 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 		},
 		{
 			name: "upgrade_ready",
-			report: gridstore.WriterPreflightReport{
-				Status:                 gridstore.WriterPreflightUpgradeReady,
-				SchemaVersion:          1,
-				SupportedSchemaVersion: 2,
-				Findings:               []gridstore.ObsoleteWriterFinding{},
+			report: gridpages.WriterPreflightReport{
+				Status:                 gridpages.WriterPreflightUpgradeReady,
+				SchemaVersion:          0,
+				SupportedSchemaVersion: 3,
+				Findings:               []gridpages.ObsoleteWriterFinding{},
 			},
 			wantOK:   true,
 			wantWarn: true,
@@ -212,13 +194,13 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 		},
 		{
 			name: "obsolete_writers_detected",
-			report: gridstore.WriterPreflightReport{
-				Status:                 gridstore.WriterPreflightObsoleteWriters,
-				SchemaVersion:          1,
-				SupportedSchemaVersion: 2,
-				Findings: []gridstore.ObsoleteWriterFinding{
+			report: gridpages.WriterPreflightReport{
+				Status:                 gridpages.WriterPreflightObsoleteWriters,
+				SchemaVersion:          3,
+				SupportedSchemaVersion: 3,
+				Findings: []gridpages.ObsoleteWriterFinding{
 					{
-						Kind:   gridstore.ObsoleteWriterLegacyCronLoop,
+						Kind:   gridpages.ObsoleteWriterLegacyCronLoop,
 						Target: "cron/default.yaml",
 						Detail: "entry abc runs operator-loop",
 						Remedy: "remove legacy operator-loop entry",
@@ -230,11 +212,11 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 		},
 		{
 			name: "incompatible_schema",
-			report: gridstore.WriterPreflightReport{
-				Status:                 gridstore.WriterPreflightIncompatibleSchema,
-				SchemaVersion:          99,
-				SupportedSchemaVersion: 2,
-				Findings:               []gridstore.ObsoleteWriterFinding{},
+			report: gridpages.WriterPreflightReport{
+				Status:                 gridpages.WriterPreflightIncompatibleSchema,
+				SchemaVersion:          2,
+				SupportedSchemaVersion: 3,
+				Findings:               []gridpages.ObsoleteWriterFinding{},
 			},
 			wantOK:   false,
 			wantText: "[FAIL] sole-writer preflight (incompatible_schema)",
@@ -243,7 +225,7 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			soleWriterPreflightFn = func(context.Context) gridstore.WriterPreflightReport {
+			soleWriterPreflightFn = func(context.Context) gridpages.WriterPreflightReport {
 				return tc.report
 			}
 			rep := runDoctorChecks()
@@ -261,7 +243,6 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 				t.Fatalf("row = %+v, want OK=%v Warn=%v", *row, tc.wantOK, tc.wantWarn)
 			}
 
-			// Verify human rendering.
 			cmd := newDoctorCmd()
 			var out, errBuf bytes.Buffer
 			cmd.SetOut(&out)
@@ -280,7 +261,6 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 				t.Fatalf("human stderr = %q, want %q", errBuf.String(), tc.wantText)
 			}
 
-			// Verify --json envelope preserves structured preflight report.
 			jsonCmd := newDoctorCmd()
 			out.Reset()
 			errBuf.Reset()
@@ -311,9 +291,9 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 func TestDoctorSoleWriterPreflightLiveEvaluation(t *testing.T) {
 	stateHome := t.TempDir()
 	gridDir := filepath.Join(stateHome, "grid", "grid")
-	seedOfflineSchemaV2GridStore(t, gridDir)
+	seedOfflineSchemaV3GridStore(t, gridDir)
 
-	lock, err := gridstore.AcquireWriterLock(gridDir, gridstore.WriterLockOwner{
+	lock, err := gridpages.AcquireWriterLock(gridDir, gridpages.WriterLockOwner{
 		PID:        os.Getpid(),
 		ServerMode: "headless",
 		BindAddr:   "127.0.0.1:16133",
@@ -330,7 +310,7 @@ func TestDoctorSoleWriterPreflightLiveEvaluation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rep := gridstore.EvaluateWriterPreflight(context.Background(), gridstore.WriterPreflightOptions{
+	rep := gridpages.EvaluateWriterPreflight(context.Background(), gridpages.WriterPreflightOptions{
 		GridDir:          gridDir,
 		OperatorStateDir: filepath.Join(stateHome, "grid", "operator"),
 		CronDir:          filepath.Join(stateHome, "grid", "cron"),

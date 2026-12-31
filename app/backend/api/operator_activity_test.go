@@ -130,7 +130,7 @@ func (r *activityRig) writeRunFile(t *testing.T, id string, pathFn func(string, 
 
 func (r *activityRig) get(target string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	r.s.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	r.s.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodGet, target, nil))
 	return rec
 }
 
@@ -506,7 +506,7 @@ func TestOperatorActivityRoutesAreReadOnly(t *testing.T) {
 	r := newActivityRig(t)
 	for _, target := range []string{activityURL(), runFileURL(actServer, actRunC, "brief"), runFileURL(actServer, actRunC, "log")} {
 		rec := httptest.NewRecorder()
-		r.s.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, target, nil))
+		r.s.buildRouter().ServeHTTP(rec, newV2TestRequest(http.MethodPost, target, nil))
 		if rec.Code != http.StatusMethodNotAllowed && rec.Code != http.StatusNotFound {
 			t.Errorf("POST %s: status = %d, want 404/405", target, rec.Code)
 		}

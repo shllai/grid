@@ -3,8 +3,11 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const V2_HEADERS = { "X-Grid-Api-Version": "2" };
+
 export interface HarnessTerminalRig {
   readonly workspaceId: string;
+  readonly pageId: string;
   createTerminal(opts?: {
     cols?: number;
     rows?: number;
@@ -23,29 +26,41 @@ export async function createHarnessTerminalRig(
 ): Promise<HarnessTerminalRig> {
   const cmdDir = mkdtempSync(join(tmpdir(), "grid-harness-"));
 
-  const hostRes = await request.get("/api/grid/host");
-  if (!hostRes.ok()) {
-    throw new Error(`GET /api/grid/host failed: ${hostRes.status()}`);
+  const wsRes = await request.get("/api/grid/workspace");
+  if (!wsRes.ok()) {
+    throw new Error(`GET /api/grid/workspace failed: ${wsRes.status()}`);
   }
-  const hostBody = (await hostRes.json()) as { host: { rev: number } };
-  const slug = `${slugPrefix}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-  const wsRes = await request.post("/api/grid/workspaces", {
+  const wsBody = (await wsRes.json()) as { workspace: { host_id: string; rev: number } };
+  const workspaceId = wsBody.workspace.host_id;
+  const pageTitle = `${slugPrefix}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const pgRes = await request.post("/api/grid/pages", {
+    headers: V2_HEADERS,
     data: {
-      expected_rev: hostBody.host.rev,
-      slug,
-      name: slug,
-      default_cwd: "/tmp",
-      ephemeral: true,
+      expected_rev: wsBody.workspace.rev,
+      title: pageTitle,
+      tab: {
+        kind: "terminal",
+        title: "Harness seed",
+        terminal: {
+          spawn: {
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            argv: ["/bin/sh"],
+          },
+        },
+      },
     },
   });
-  if (!wsRes.ok()) {
-    throw new Error(`POST /api/grid/workspaces failed: ${wsRes.status()} ${await wsRes.text()}`);
+  if (!pgRes.ok()) {
+    throw new Error(`POST /api/grid/pages failed: ${pgRes.status()} ${await pgRes.text()}`);
   }
-  const wsBody = (await wsRes.json()) as {
-    workspace: { id: string; rev: number };
+  const pgBody = (await pgRes.json()) as {
+    workspace: { rev: number };
+    page: { id: string };
   };
-  const workspaceId = wsBody.workspace.id;
-  let rev = wsBody.workspace.rev;
+  const pageId = pgBody.page.id;
+  let rev = pgBody.workspace.rev;
   let seq = 0;
 
   async function addTab(opts: {
@@ -54,35 +69,39 @@ export async function createHarnessTerminalRig(
     argv?: string[];
   }): Promise<string> {
     const idx = ++seq;
-    const res = await request.post(`/api/grid/workspaces/${workspaceId}/tabs`, {
+    const res = await request.post("/api/grid/tabs", {
+      headers: V2_HEADERS,
       data: {
         expected_rev: rev,
-        title: `Harness ${idx}`,
-        surface: {
+        placement: { mode: "top_left", page_id: pageId },
+        tab: {
           kind: "terminal",
           title: `Harness ${idx}`,
           terminal: {
-            cwd: "/tmp",
-            cols: opts.cols ?? 80,
-            rows: opts.rows ?? 24,
-            argv: opts.argv ?? ["/bin/sh"],
+            spawn: {
+              cwd: "/tmp",
+              cols: opts.cols ?? 80,
+              rows: opts.rows ?? 24,
+              argv: opts.argv ?? ["/bin/sh"],
+            },
           },
         },
       },
     });
     if (!res.ok()) {
-      throw new Error(`POST /tabs failed: ${res.status()} ${await res.text()}`);
+      throw new Error(`POST /api/grid/tabs failed: ${res.status()} ${await res.text()}`);
     }
     const body = (await res.json()) as {
       workspace: { rev: number };
-      tab: { layout: { active_surface_id: string } };
+      tab: { id: string };
     };
     rev = body.workspace.rev;
-    return body.tab.layout.active_surface_id;
+    return body.tab.id;
   }
 
   return {
     workspaceId,
+    pageId,
     async createTerminal(opts) {
       const target = await addTab(opts ?? {});
       return { target };
@@ -105,11 +124,12 @@ export async function createHarnessTerminalRig(
     },
     async cleanup() {
       try {
-        const h = await request.get("/api/grid/host");
-        if (h.ok()) {
-          const hb = (await h.json()) as { host?: { rev: number } };
-          await request.post(`/api/grid/workspaces/${workspaceId}/delete`, {
-            data: { expected_rev: hb.host?.rev ?? rev, force: true },
+        const w = await request.get("/api/grid/workspace");
+        if (w.ok()) {
+          const wb = (await w.json()) as { workspace?: { rev: number } };
+          await request.post(`/api/grid/pages/${pageId}/close`, {
+            headers: V2_HEADERS,
+            data: { expected_rev: wb.workspace?.rev ?? rev },
           });
         }
       } catch {

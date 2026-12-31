@@ -12,7 +12,7 @@ import (
 	"grid/internal/buildid"
 	"grid/internal/codebridge"
 	"grid/internal/gmux"
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/settings"
 	"grid/internal/tmux"
 )
@@ -37,16 +37,17 @@ type HealthTmuxCapability struct {
 
 // HealthHostIdentity carries durable host identity and display metadata on GET /api/health.
 type HealthHostIdentity struct {
-	ID            string `json:"id,omitempty"`
-	Hostname      string `json:"hostname"`
-	OS            string `json:"os"`
-	Arch          string `json:"arch"`
-	InstanceName  string `json:"instanceName,omitempty"`
-	InstanceColor string `json:"instanceColor,omitempty"`
-	CanonicalURL  string `json:"canonicalUrl,omitempty"`
+	ID              string `json:"id,omitempty"`
+	Hostname        string `json:"hostname"`
+	OS              string `json:"os"`
+	Arch            string `json:"arch"`
+	InstanceName    string `json:"instanceName,omitempty"`
+	InstanceColor   string `json:"instanceColor,omitempty"`
+	CanonicalURL    string `json:"canonicalUrl,omitempty"`
+	CanonicalOrigin string `json:"canonical_url,omitempty"`
 }
 
-// HealthStoreInfo summarizes gridstore schema and sole-writer posture on GET /api/health.
+// HealthStoreInfo summarizes schema v3 store and sole-writer posture on GET /api/health.
 type HealthStoreInfo struct {
 	SchemaVersion int  `json:"schemaVersion"`
 	SoleWriter    bool `json:"soleWriter"`
@@ -141,16 +142,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	var hostID string
 	gridStoreOK := false
 	storeInfo := HealthStoreInfo{
-		SchemaVersion: gridstore.SchemaVersionCurrent,
+		SchemaVersion: gridv2.SchemaVersionCurrent,
 		SoleWriter:    true,
 	}
 	if sv := s.healthGridService(); sv != nil {
 		gridStoreOK = true
-		if id, err := sv.HostID(); err == nil {
+		if id, err := sv.HostID(r.Context()); err == nil {
 			hostID = id
 		}
 		if st := sv.Store(); st != nil {
-			if meta, err := st.ReadMetaInfo(); err == nil && meta.SchemaVersion > 0 {
+			if meta, err := st.ReadMetaInfo(r.Context()); err == nil && meta.SchemaVersion > 0 {
 				storeInfo = HealthStoreInfo{
 					SchemaVersion: meta.SchemaVersion,
 					SoleWriter:    meta.SoleWriter,
@@ -160,13 +161,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hostInfo := HealthHostIdentity{
-		ID:            hostID,
-		Hostname:      s.hostname,
-		OS:            runtime.GOOS,
-		Arch:          runtime.GOARCH,
-		InstanceName:  stored.InstanceName,
-		InstanceColor: stored.InstanceColor,
-		CanonicalURL:  canonical,
+		ID:              hostID,
+		Hostname:        s.hostname,
+		OS:              runtime.GOOS,
+		Arch:            runtime.GOARCH,
+		InstanceName:    stored.InstanceName,
+		InstanceColor:   stored.InstanceColor,
+		CanonicalURL:    canonical,
+		CanonicalOrigin: canonical,
 	}
 
 	caps := HealthCapabilities{
@@ -183,18 +185,26 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body := map[string]any{
-		"status":       "ok",
-		"hostname":     s.hostname,
-		"tunnel":       s.listenPort,
-		"os":           runtime.GOOS,
-		"product":      buildid.Current().DesktopProductName,
-		"serverMode":   mode.String(),
-		"api":          CurrentAPIVersionInfo(),
-		"host":         hostInfo,
-		"store":        storeInfo,
-		"capabilities": caps,
-		"gmux":         gmuxCap,
-		"tmux":         tmuxCap,
+		"status":         "ok",
+		"hostname":       s.hostname,
+		"tunnel":         s.listenPort,
+		"os":             runtime.GOOS,
+		"product":        buildid.Current().DesktopProductName,
+		"serverMode":     mode.String(),
+		"server_mode":    mode.String(),
+		"api":            CurrentAPIVersionInfo(),
+		"host":           hostInfo,
+		"store":          storeInfo,
+		"schema_version": storeInfo.SchemaVersion,
+		"capabilities":   caps,
+		"gmux":           gmuxCap,
+		"tmux":           tmuxCap,
+	}
+	if hostID != "" {
+		body["host_id"] = hostID
+	}
+	if canonical != "" {
+		body["canonical_url"] = canonical
 	}
 	if stored.SSHHost != "" {
 		body["sshHost"] = stored.SSHHost

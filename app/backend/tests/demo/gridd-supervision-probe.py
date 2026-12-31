@@ -25,7 +25,7 @@ def post_json(url: str, body: dict) -> dict:
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "X-Grid-Api-Version": "1"},
+        headers={"Content-Type": "application/json", "X-Grid-Api-Version": "2"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=5.0) as resp:
@@ -86,17 +86,18 @@ def main() -> int:
         health = wait_health(base)
         print("zero_workspace.serverMode =", health["serverMode"], "host_id_prefix =", health["host"]["id"][:5])
 
-        # 2. Create workspace + live terminal with foreground sleep child.
-        ws_resp = post_json(f"{base}/api/grid/workspaces", {"expected_rev": 0, "slug": "demo-ws", "name": "Demo WS"})
-        ws = ws_resp["workspace"]
+        # 2. Create Page + live terminal Tab with foreground sleep child.
+        ws_rec = get_json(f"{base}/api/grid/workspace")
+        rev = ws_rec["workspace"]["rev"]
         post_json(
-            f"{base}/api/grid/workspaces/{ws['id']}/tabs",
+            f"{base}/api/grid/pages",
             {
-                "expected_rev": ws["rev"],
-                "title": "agent",
-                "surface": {
+                "expected_rev": rev,
+                "title": "Demo Page",
+                "tab": {
                     "kind": "terminal",
-                    "terminal": {"cwd": str(work), "argv": ["/bin/sh", "-i", "-c", "sleep 30"]},
+                    "title": "agent",
+                    "terminal": {"spawn": {"cwd": str(work), "argv": ["/bin/sh", "-i", "-c", "sleep 30"]}},
                 },
             },
         )
@@ -104,19 +105,19 @@ def main() -> int:
         # Wait for live terminal with shell_pid & foreground_pid.
         term_info = None
         for _ in range(50):
-            rec = get_json(f"{base}/api/grid/workspaces/{ws['id']}")
+            rec = get_json(f"{base}/api/grid/workspace")
             eng = rec.get("engine") or {}
-            for sfc_id, sfc in rec.get("surfaces", {}).items():
-                t = sfc.get("terminal")
+            for tab_id, t_state in rec.get("tabs", {}).items():
+                t = t_state.get("terminal")
                 if t and t.get("state") == "live" and t.get("shell_pid") and t.get("foreground_pid") and eng.get("pid"):
                     gmuxd_pid = eng["pid"]
-                    term_info = (sfc_id, t["shell_pid"], t["foreground_pid"])
+                    term_info = (tab_id, t["shell_pid"], t["foreground_pid"])
                     break
             if term_info:
                 break
             time.sleep(0.1)
         assert term_info is not None and gmuxd_pid, "terminal never became live"
-        print("initial_live =", json.dumps({"gmuxd_pid": gmuxd_pid, "surface_id": term_info[0], "shell_pid": term_info[1], "foreground_pid": term_info[2]}))
+        print("initial_live =", json.dumps({"gmuxd_pid": gmuxd_pid, "tab_id": term_info[0], "shell_pid": term_info[1], "foreground_pid": term_info[2]}))
 
         # 3. Stop gridd (server loss only) and diagnose offline.
         stop_proc(gridd_proc, signal.SIGTERM)
@@ -126,7 +127,7 @@ def main() -> int:
         t_stop = eng_stop["terminals"][0]
         same_pids = (
             eng_stop["pid"] == gmuxd_pid
-            and t_stop["surface_id"] == term_info[0]
+            and t_stop["tab_id"] == term_info[0]
             and t_stop["shell_pid"] == term_info[1]
             and t_stop["foreground_pid"] == term_info[2]
         )

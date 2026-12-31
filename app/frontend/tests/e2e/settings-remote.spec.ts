@@ -380,7 +380,12 @@ test.describe("Settings → Hosts tab", () => {
    */
   test("live event: hosts refreshes Hosts list without page reload", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.request.post("/api/hosts/remove", { data: { name: "loom-2" } }).catch(() => undefined);
+    await page.request
+      .post("/api/hosts/remove", {
+        headers: { "X-Grid-Api-Version": "2" },
+        data: { name: "loom-2" },
+      })
+      .catch(() => undefined);
     await page.goto("/?settings=hosts");
 
     const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -388,7 +393,10 @@ test.describe("Settings → Hosts tab", () => {
     const row = dialog.getByTestId("other-host-row-loom-2");
     await expect(row).toHaveCount(0);
 
-    const addRes = await page.request.post("/api/hosts/add", { data: { url: peerOrigin } });
+    const addRes = await page.request.post("/api/hosts/add", {
+      headers: { "X-Grid-Api-Version": "2" },
+      data: { url: peerOrigin },
+    });
     expect(addRes.ok()).toBe(true);
 
     await expect(row).toBeVisible({ timeout: 10_000 });

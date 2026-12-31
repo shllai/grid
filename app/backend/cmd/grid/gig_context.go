@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/tmux"
 	"grid/internal/validate"
 
@@ -58,7 +58,7 @@ var (
 	gigCtxGmuxEnvFn = func() (termID, sock string) {
 		return strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("GMUX_SOCKET"))
 	}
-	gigCtxGridStoreFn = gridstore.OpenDefaultReadOnlyStore
+	gigCtxGridStoreFn = gridpages.OpenDefaultReadOnlyStore
 )
 
 func runGigContext(cmd *cobra.Command, _ []string) error {
@@ -135,7 +135,7 @@ func resolveGridGigContext(termStr, sock string) (gigContextAnswer, bool) {
 	if store.IsReadOnly() {
 		defer func() { _ = store.Close() }()
 	}
-	wsDoc, tabPtr, _, found, err := store.ResolveTerminalOwner(termID)
+	wsDoc, _, tabPtr, found, err := store.ResolveTerminalOwner(context.Background(), termID)
 	if err != nil || !found {
 		return gigContextAnswer{}, false
 	}
@@ -144,7 +144,7 @@ func resolveGridGigContext(termStr, sock string) (gigContextAnswer, bool) {
 		tabPreset = tabPtr.AgentPreset
 		tabTitle = tabPtr.Title
 	}
-	val, src := gridstore.ResolveGridPreset(tabPreset, wsDoc.AgentPreset, tabTitle, wsDoc.Slug)
+	val, src := gridpages.ResolveGridPreset(tabPreset, wsDoc.AgentPreset, tabTitle, wsDoc.Name)
 	if val == "" {
 		return gigContextAnswer{}, false
 	}

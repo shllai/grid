@@ -24,6 +24,7 @@ export interface GridV2StageProps {
   reconciledTabs: Record<string, ReconciledTabV2>;
   selection: WorkspaceSelection;
   maximizedTabId: string | null;
+  liveViews?: boolean;
   onSelectTab: (tabId: string) => void;
   onSplitTab: (tabId: string, dir: SplitDir) => void;
   onCloseTab: (tabId: string) => void;
@@ -125,6 +126,7 @@ export function GridV2Stage({
   reconciledTabs,
   selection,
   maximizedTabId,
+  liveViews = false,
   onSelectTab,
   onSplitTab,
   onCloseTab,
@@ -246,6 +248,7 @@ export function GridV2Stage({
               reconciled={reconciledTabs[activeTab.id]}
               workspace={workspace}
               selection={selection}
+              liveViews={liveViews}
               onFocusTab={onSelectTab}
               onRespawnTab={onRespawnTab}
               onUpdateWebviewUrl={onUpdateWebviewUrl}

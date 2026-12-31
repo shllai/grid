@@ -15,9 +15,9 @@
 
 import { useSyncExternalStore } from "react";
 
-export const GRID_CLIENT_API_CURRENT = 1;
-export const GRID_CLIENT_API_MIN = 1;
-export const GRID_CLIENT_API_MAX = 1;
+export const GRID_CLIENT_API_CURRENT = 2;
+export const GRID_CLIENT_API_MIN = 2;
+export const GRID_CLIENT_API_MAX = 2;
 export const GRID_API_VERSION_HEADER = "X-Grid-Api-Version";
 export const OFFLINE_HOST_SENTINEL = "__offline__";
 
@@ -832,7 +832,7 @@ export async function connectToBoundHost(
     // connecting in bundled mode so GRID_API_TOKEN-protected hosts transition
     // immediately to auth_required before mounting the workspace UI.
     try {
-      const authProbe = await fetch(`${origin}/api/grid/host`, {
+      const authProbe = await fetch(`${origin}/api/grid/workspace`, {
         method: "GET",
         ...(reqHeaders ? { headers: reqHeaders } : {}),
       });

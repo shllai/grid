@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"grid/internal/gridpages"
-	"grid/internal/gridstore"
 	"grid/internal/gridv2"
 )
 
@@ -33,10 +32,10 @@ func newDisposableMuxDir(t *testing.T) string {
 	return dir
 }
 
-func newDisposableMuxManager(t *testing.T, muxDir, bin string) *gridstore.MuxManager {
+func newDisposableMuxManager(t *testing.T, muxDir, bin string) *gridpages.MuxManager {
 	t.Helper()
-	mgr := gridstore.NewMuxManager(muxDir, bin)
-	mgr.SetSpawnMode(gridstore.MuxSpawnDirect)
+	mgr := gridpages.NewMuxManager(muxDir, bin)
+	mgr.SetSpawnMode(gridpages.MuxSpawnDirect)
 	t.Cleanup(func() { _ = mgr.Stop() })
 	return mgr
 }
@@ -266,8 +265,8 @@ func TestService_MoveAndRestartRetainLiveSessionIDsAndAssociations(t *testing.T)
 		BindingCleaner:     ps,
 		PlanBindingsReader: ps,
 	})
-	muxMgr2 := gridstore.NewMuxManager(muxDir, bin)
-	muxMgr2.SetSpawnMode(gridstore.MuxSpawnDirect)
+	muxMgr2 := gridpages.NewMuxManager(muxDir, bin)
+	muxMgr2.SetSpawnMode(gridpages.MuxSpawnDirect)
 	svc2 := gridpages.NewService(st2, muxMgr2, gridpages.ServiceOptions{AgentStateDir: agentDir})
 	defer func() { _ = svc2.Close() }()
 

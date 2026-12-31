@@ -360,31 +360,16 @@ func writeSuperviseDiagnoseText(out io.Writer, rep autostart.DiagnoseReport) {
 		fmt.Fprintf(out, "  error: %s\n", e.Error)
 	}
 	for _, t := range e.Terminals {
-		var sp, fp uint32
-		if t.ShellPID != nil {
-			sp = *t.ShellPID
-		}
-		if t.ForegroundPID != nil {
-			fp = *t.ForegroundPID
-		}
-		comm := ""
-		if t.ForegroundComm != nil {
-			comm = *t.ForegroundComm
-		}
-		target := t.SurfaceID
+		target := t.TabID
 		if target == "" {
 			target = "(unowned)"
 		}
-		wsLabel := t.WorkspaceSlug
-		if wsLabel == "" {
-			wsLabel = "-"
+		pageLabel := t.PageID
+		if pageLabel == "" {
+			pageLabel = "-"
 		}
-		tabLabel := t.TabID
-		if tabLabel == "" {
-			tabLabel = "-"
-		}
-		fmt.Fprintf(out, "  terminal %s (ws=%s tab=%s): state=%s shell_pid=%d fg_pid=%d fg_comm=%q cwd=%s\n",
-			target, wsLabel, tabLabel, t.State, sp, fp, comm, t.Cwd)
+		fmt.Fprintf(out, "  terminal %s (page=%s): state=%s shell_pid=%d fg_pid=%d fg_comm=%q cwd=%s\n",
+			target, pageLabel, t.State, t.ShellPID, t.ForegroundPID, t.ForegroundComm, t.Cwd)
 	}
 
 	if len(rep.Siblings) > 0 {

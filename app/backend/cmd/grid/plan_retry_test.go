@@ -22,7 +22,7 @@ func TestPlanRetry_ServerRoutedWithHintAndFailClosedAndRefusals(t *testing.T) {
 		if fake.find("SHL-13").state != "Ready" {
 			t.Fatalf("state = %q, want Ready", fake.find("SHL-13").state)
 		}
-		if got := woken(t, cronDir); !slices.Equal(got, []string{"other-ws", "work-ws"}) {
+		if got := woken(t, cronDir); !slices.Equal(got, []string{activePlanRig.hostID}) {
 			t.Fatalf("woken = %v", got)
 		}
 

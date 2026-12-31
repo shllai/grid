@@ -241,8 +241,8 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       const binding = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
       return binding.hostId === "host-a";
     });
-    await winA.getByTestId("grid-workspace-card-shared-ws").click();
-    await expect(winA).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+    await winA.locator('[data-page-title="shared-ws"]').click();
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
       timeout: READY_TIMEOUT,
     });
     const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
@@ -266,8 +266,8 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       return binding.hostId === "host-b";
     });
 
-    await winBBound.getByTestId("grid-workspace-card-shared-ws").click();
-    await expect(winBBound).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+    await winBBound.locator('[data-page-title="shared-ws"]').click();
+    await expect(winBBound).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
       timeout: READY_TIMEOUT,
     });
 
@@ -428,7 +428,7 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       timeout: READY_TIMEOUT,
     });
 
-    await verPage.getByRole("button", { name: "+ New workspace" }).click();
+    await verPage.getByRole("button", { name: "+ New Page" }).click();
     await verPage.getByRole("textbox", { name: "Workspace name" }).fill("trigger-426");
     await verPage.getByRole("button", { name: "Create" }).click();
 
@@ -481,8 +481,8 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
       return b.hostId === "host-a";
     });
-    await winA.getByTestId("grid-workspace-card-shared-ws").click();
-    await expect(winA).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+    await winA.locator('[data-page-title="shared-ws"]').click();
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
       timeout: READY_TIMEOUT,
     });
     const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
@@ -498,8 +498,8 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
       return b.hostId === "host-b";
     });
-    await winB.getByTestId("grid-workspace-card-shared-ws").click();
-    await expect(winB).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+    await winB.locator('[data-page-title="shared-ws"]').click();
+    await expect(winB).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
       timeout: READY_TIMEOUT,
     });
 

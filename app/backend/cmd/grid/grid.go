@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -8,8 +9,9 @@ import (
 	"text/tabwriter"
 
 	"grid/internal/gridclient"
-	"grid/internal/gridstore"
-	"grid/internal/validate"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
+	"grid/internal/hosts"
 
 	"github.com/spf13/cobra"
 )
@@ -17,19 +19,17 @@ import (
 func newGridCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "grid",
-		Short: "Operate Grid workspaces, tabs, surfaces, layouts, and address resolution via the host API",
-		Long:  "Manage Grid workspaces, tabs, surfaces, layouts, closed undo history, address resolution, and tmux imports over the Grid Host HTTP API.",
+		Short: "Operate the host Workspace, Pages, Tabs, and canonical addresses via Grid API v2",
+		Long:  "Manage the singleton host Workspace, Pages, split Pane layouts, Tabs, canonical Tab addresses, and operation receipts over Grid API v2.",
 	}
 	cmd.AddCommand(
-		newGridHostCmd(),
 		newGridWorkspaceCmd(),
+		newGridPageCmd(),
 		newGridTabCmd(),
-		newGridSurfaceCmd(),
-		newGridLayoutCmd(),
-		newGridClosedCmd(),
 		newGridResolveCmd(),
-		newGridImportTmuxCmd(),
+		newGridOpCmd(),
 	)
+	wrapSubcommandArgs(cmd)
 	return cmd
 }
 
@@ -42,34 +42,23 @@ func wrapSubcommandArgs(cmd *cobra.Command) {
 	}
 }
 
-func resolveHostRev(cmd *cobra.Command, client *gridclient.Client, explicit bool, expectedRev int64) (int64, error) {
+func resolveWorkspaceRev(cmd *cobra.Command, client *gridclient.Client, explicit bool, expectedRev int64) (int64, error) {
 	if explicit {
 		return expectedRev, nil
 	}
-	h, err := client.GetHost(cmdContext(cmd))
+	rec, err := client.GetWorkspace(cmdContext(cmd))
 	if err != nil {
 		return 0, err
 	}
-	return h.Host.Rev, nil
+	if rec.Workspace == nil {
+		return 0, fmt.Errorf("host workspace store state is %s: %s", rec.StoreState, rec.Error)
+	}
+	return rec.Workspace.Rev, nil
 }
 
-func resolveWSRev(cmd *cobra.Command, client *gridclient.Client, ws string, explicit bool, expectedRev int64) (int64, error) {
-	if explicit {
-		return expectedRev, nil
-	}
-	res, err := client.GetWorkspace(cmdContext(cmd), ws)
-	if err != nil {
-		return 0, err
-	}
-	if res.Workspace == nil {
-		return 0, fmt.Errorf("workspace %q store state is %s: %s", ws, res.StoreState, res.Error)
-	}
-	return res.Workspace.Rev, nil
-}
-
-// resolveCurrentGridWorkspaceSlug resolves the owning Grid workspace slug when
-// invoked from inside a local Grid terminal (GMUX_SOCKET + GMUX_TERMINAL_ID).
-func resolveCurrentGridWorkspaceSlug() string {
+// resolveCurrentGridPageID resolves the owning Grid Page ID when invoked from
+// inside a local Grid terminal (GMUX_SOCKET + GMUX_TERMINAL_ID).
+func resolveCurrentGridPageID() string {
 	if strings.TrimSpace(os.Getenv("GMUX_SOCKET")) == "" {
 		return ""
 	}
@@ -81,16 +70,16 @@ func resolveCurrentGridWorkspaceSlug() string {
 	if err != nil || tid == 0 {
 		return ""
 	}
-	store, err := gridstore.OpenDefaultReadOnlyStore()
+	store, err := gridpages.OpenDefaultReadOnlyStore()
 	if err != nil {
 		return ""
 	}
 	defer func() { _ = store.Close() }()
-	wsDoc, _, _, found, err := store.ResolveTerminalOwner(tid)
+	_, pg, _, found, err := store.ResolveTerminalOwner(nil, tid) //nolint:staticcheck // nil context handled by Store
 	if err != nil || !found {
 		return ""
 	}
-	return wsDoc.Slug
+	return pg.ID
 }
 
 func opIDOrNew(raw string) string {
@@ -98,74 +87,232 @@ func opIDOrNew(raw string) string {
 	if trimmed != "" {
 		return trimmed
 	}
-	return gridstore.NewOpID()
+	if id, err := gridv2.NewOpID(); err == nil {
+		return id
+	}
+	return ""
 }
 
-func buildSurfaceSpec(kindStr, title, webURL, cwd, cmdLine, vscodeFolder string) (*gridstore.SurfaceSpec, error) {
+func buildV2NewTabSpec(kindStr, title, webURL, cwd, cmdLine, projectRef, section string, tags []string, color, marker, flair, noteText, role, owner, agentPreset, planKey, planIssue string) (gridv2.NewTabSpec, error) {
 	if kindStr == "" {
-		if webURL != "" {
-			kindStr = string(gridstore.SurfaceWebview)
-		} else if vscodeFolder != "" {
-			kindStr = string(gridstore.SurfaceVSCode)
-		} else if cwd != "" || cmdLine != "" {
-			kindStr = string(gridstore.SurfaceTerminal)
-		} else {
-			return nil, nil
+		switch {
+		case webURL != "":
+			kindStr = gridv2.TabWebview.String()
+		case projectRef != "":
+			kindStr = gridv2.TabPlan.String()
+		case section != "":
+			kindStr = gridv2.TabSettings.String()
+		default:
+			kindStr = gridv2.TabTerminal.String()
 		}
 	}
-	kind, err := gridstore.ParseSurfaceKind(kindStr)
+	kind, err := gridv2.ParseTabKind(kindStr)
 	if err != nil {
-		return nil, usageError(err)
+		return gridv2.NewTabSpec{}, usageError(err)
 	}
-	spec := &gridstore.SurfaceSpec{
-		Kind:  kind,
-		Title: title,
+	if title == "" {
+		switch kind {
+		case gridv2.TabTerminal:
+			title = "Terminal"
+		case gridv2.TabWebview:
+			title = webURL
+			if title == "" {
+				title = "Web"
+			}
+		case gridv2.TabPlan:
+			title = projectRef
+			if title == "" {
+				title = "Plan"
+			}
+		case gridv2.TabSettings:
+			title = "Settings"
+		}
 	}
+
+	var note *gridv2.TabNote
+	if strings.TrimSpace(noteText) != "" {
+		note = &gridv2.TabNote{Text: strings.TrimSpace(noteText)}
+	}
+
+	spec := gridv2.NewTabSpec{
+		Kind:        kind,
+		Title:       title,
+		Tags:        tags,
+		Color:       color,
+		Marker:      marker,
+		Flair:       flair,
+		Note:        note,
+		Role:        role,
+		Owner:       owner,
+		AgentPreset: agentPreset,
+		PlanKey:     planKey,
+		PlanIssue:   planIssue,
+	}
+
 	//exhaustive:enforce
 	switch kind {
-	case gridstore.SurfaceTerminal:
+	case gridv2.TabTerminal:
 		var argv []string
 		if strings.TrimSpace(cmdLine) != "" {
 			argv = []string{"/bin/sh", "-c", cmdLine}
 		}
-		spec.Terminal = &gridstore.TerminalSpawnSpec{
-			Cwd:  cwd,
-			Argv: argv,
+		if cwd != "" || len(argv) > 0 {
+			spec.Terminal = &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  cwd,
+					Argv: argv,
+				},
+			}
+		} else {
+			spec.Terminal = &gridv2.TerminalTabSpec{}
 		}
-	case gridstore.SurfaceWebview:
-		spec.Webview = &gridstore.WebviewResource{URL: webURL}
-	case gridstore.SurfaceVSCode:
-		spec.VSCode = &gridstore.VSCodeResource{Folder: vscodeFolder}
-	case gridstore.SurfaceGUI:
-		spec.GUI = &gridstore.GuiResource{}
+	case gridv2.TabWebview:
+		if strings.TrimSpace(webURL) == "" {
+			return gridv2.NewTabSpec{}, usageError(errors.New("--url is required for webview tabs"))
+		}
+		spec.Webview = &gridv2.WebviewTabSpec{URL: strings.TrimSpace(webURL)}
+	case gridv2.TabPlan:
+		if strings.TrimSpace(projectRef) == "" {
+			return gridv2.NewTabSpec{}, usageError(errors.New("--project is required for plan tabs"))
+		}
+		spec.Plan = &gridv2.PlanTabSpec{ProjectRef: strings.TrimSpace(projectRef)}
+	case gridv2.TabSettings:
+		spec.Settings = &gridv2.SettingsTabSpec{Section: strings.TrimSpace(section)}
 	}
 	return spec, nil
 }
 
-// --- grid grid host ---
+// resolveTabTargetAndClient accepts either a bare tab_<12> (targeting the
+// active CLI host) or a canonical HTTPS Tab URL https://<fqdn>[:port]/tab_<12>
+// (strictly matching the registered host origin without substituting an active host).
+func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridclient.Client, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil, usageError(errors.New("tab ID (tab_<12>) or canonical HTTPS Tab URL is required"))
+	}
+	if err := rejectForbiddenLegacyID(trimmed); err != nil {
+		return "", nil, err
+	}
+	if strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://") {
+		parsedOrigin, parsedTabID, err := gridv2.ParseCanonicalTabURL(trimmed)
+		if err != nil {
+			return "", nil, usageError(err)
+		}
+		// If --host was explicitly passed, verify it matches the canonical URL origin.
+		if cmd != nil && cmd.Flags().Changed(hostFlagName) {
+			client, cerr := resolveGridClient(cmd)
+			if cerr != nil {
+				return "", nil, cerr
+			}
+			normTarget, nerr := hosts.NormalizeOrigin(client.Target().Origin)
+			if nerr == nil && normTarget != parsedOrigin {
+				// Allow when the server's /api/grid/resolve confirms the canonical URL.
+				if _, rerr := client.Resolve(cmdContext(cmd), trimmed); rerr != nil {
+					return "", nil, usageError(fmt.Errorf("canonical URL origin %q does not match --host origin %q", parsedOrigin, client.Target().Origin))
+				}
+			}
+			return parsedTabID, client, nil
+		}
+		// Match against registered hosts in hosts.yaml by exact origin (or canonical_url).
+		if hPath, herr := hostsPathFn(); herr == nil {
+			if hf, lerr := hosts.Load(hPath); lerr == nil {
+				for _, h := range hf.Hosts {
+					normURL, _ := hosts.NormalizeOrigin(h.URL)
+					normCanon, _ := hosts.NormalizeOrigin(h.CanonicalURL)
+					if normURL == parsedOrigin || normCanon == parsedOrigin {
+						return parsedTabID, gridclient.New(gridclient.Options{
+							Target: gridclient.Target{
+								Source: gridclient.TargetSourceFlag,
+								Name:   h.Name,
+								Origin: h.URL,
+							},
+						}), nil
+					}
+				}
+			}
+		}
+		// Check if local daemon owns this canonical origin via GET /api/grid/resolve.
+		localClient, lerr := resolveGridClient(cmd)
+		if lerr == nil {
+			if _, rerr := localClient.Resolve(cmdContext(cmd), trimmed); rerr == nil {
+				return parsedTabID, localClient, nil
+			}
+		}
+		return "", nil, fmt.Errorf("no registered Grid host matches canonical URL origin %q (register with 'grid hosts add' or pass matching --host)", parsedOrigin)
+	}
 
-func newGridHostCmd() *cobra.Command {
+	if err := gridv2.ValidateTabID(trimmed); err != nil {
+		return "", nil, usageError(err)
+	}
+	client, err := resolveGridClient(cmd)
+	if err != nil {
+		return "", nil, err
+	}
+	return trimmed, client, nil
+}
+
+func rejectForbiddenLegacyID(raw string) error {
+	for _, prefix := range []string{"ws_", "stk_", "sfc_", "res_", "pane_"} {
+		if strings.HasPrefix(raw, prefix) {
+			return usageError(fmt.Errorf("legacy/internal identifier %q is not supported in Grid Pages API v2; use public tab_<12> or pg_<12> IDs", raw))
+		}
+	}
+	return nil
+}
+
+// --- grid grid workspace ---
+
+func newGridWorkspaceCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "workspace",
+		Aliases: []string{"ws"},
+		Short:   "Inspect and update the singleton host Workspace",
+	}
+	cmd.AddCommand(
+		newGridWorkspaceShowCmd(),
+		newGridWorkspaceUpdateCmd(),
+		newGridWorkspaceSelectCmd(),
+	)
+	return cmd
+}
+
+func newGridWorkspaceShowCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "host [--json]",
-		Short: "Show Grid host state and workspace summary",
-		Args:  usageArgs(cobra.NoArgs),
+		Use:          "show [--json]",
+		Short:        "Show the reconciled host Workspace, Pages, Tabs, selection, plan bindings, and engine health",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			res, err := client.GetHost(cmdContext(cmd))
+			rec, err := client.GetWorkspace(cmdContext(cmd))
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
 			if asJSON {
-				return sink.Envelope(res, nil)
+				return sink.Envelope(rec, nil)
 			}
-			sink.Dataf("Host rev %d (%d workspaces)\n", res.Host.Rev, len(res.Workspaces))
-			for _, ws := range res.Workspaces {
-				sink.Dataf("  %s  %s  (%s, %d tabs, rev %d)\n", ws.ID, ws.Slug, ws.Name, ws.TabCount, ws.Rev)
+			ws := rec.Workspace
+			if ws == nil {
+				sink.Dataf("store_state: %s (%s)\n", rec.StoreState, rec.Error)
+				return nil
+			}
+			sink.Dataf("host_id: %s  name: %s  rev: %d  engine: %s\n", ws.HostID, ws.Name, ws.Rev, rec.Engine.Status)
+			if ws.CanonicalOrigin != "" {
+				sink.Dataf("origin:  %s\n", ws.CanonicalOrigin)
+			}
+			if len(ws.PageOrder) > 0 {
+				w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
+				fmt.Fprintln(w, "PAGE\tTITLE\tTABS\tFOCUSED")
+				for _, pgID := range ws.PageOrder {
+					pg := ws.Pages[pgID]
+					fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", pg.ID, pg.Title, len(gridv2.AllTabIDs(pg.Layout)), pg.FocusedTabID)
+				}
+				_ = w.Flush()
 			}
 			return nil
 		},
@@ -174,52 +321,176 @@ func newGridHostCmd() *cobra.Command {
 	return cmd
 }
 
-// --- grid grid workspace ---
-
-func newGridWorkspaceCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "workspace",
-		Short: "Manage Grid workspaces on the target host",
-	}
-	cmd.AddCommand(
-		newGridWorkspaceListCmd(),
-		newGridWorkspaceGetCmd(),
-		newGridWorkspaceCreateCmd(),
-		newGridWorkspaceUpdateCmd(),
-		newGridWorkspaceDeleteCmd(),
-		newGridWorkspaceOrderCmd(),
+func newGridWorkspaceUpdateCmd() *cobra.Command {
+	var (
+		name         string
+		defaultCwd   string
+		agentPreset  string
+		operatorRoot string
+		expectedRev  int64
+		opID         string
+		asJSON       bool
 	)
-	wrapSubcommandArgs(cmd)
-	return cmd
-}
-
-func newGridWorkspaceListCmd() *cobra.Command {
-	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "list [--json]",
-		Short: "List Grid workspaces",
-		Args:  cobra.NoArgs,
+		Use:          "update [--name ...] [--cwd ...] [--agent-preset ...] [--operator-root ...]",
+		Short:        "Update singleton host Workspace metadata",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			res, err := client.GetHost(cmdContext(cmd))
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			req := gridv2.UpdateWorkspaceReq{
+				ExpectedRev: rev,
+				OpID:        opIDOrNew(opID),
+			}
+			if cmd.Flags().Changed("name") {
+				req.Name = &name
+			}
+			if cmd.Flags().Changed("cwd") {
+				req.DefaultCwd = &defaultCwd
+			}
+			if cmd.Flags().Changed("agent-preset") {
+				req.AgentPreset = &agentPreset
+			}
+			if cmd.Flags().Changed("operator-root") {
+				req.OperatorRoot = &operatorRoot
+			}
+			resp, err := client.UpdateWorkspace(cmdContext(cmd), req)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
 			if asJSON {
-				return sink.Envelope(res, nil)
+				return sink.Envelope(resp, nil)
 			}
-			if len(res.Workspaces) == 0 {
-				sink.Dataf("No workspaces.\n")
-				return nil
+			sink.Dataf("updated %s (rev %d)\n", resp.Workspace.HostID, resp.Workspace.Rev)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "Display name")
+	cmd.Flags().StringVar(&defaultCwd, "cwd", "", "Default working directory")
+	cmd.Flags().StringVar(&agentPreset, "agent-preset", "", "Default agent preset")
+	cmd.Flags().StringVar(&operatorRoot, "operator-root", "", "Default operator root directory")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newGridWorkspaceSelectCmd() *cobra.Command {
+	var (
+		pageID      string
+		tabID       string
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
+	cmd := &cobra.Command{
+		Use:          "select [--page <pg_id>] [--tab <tab_id>]",
+		Short:        "Update host-scoped Page/Tab selection",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			if pageID == "" && tabID == "" {
+				return wrapGridClientErr(sink, asJSON, usageError(errors.New("at least one of --page or --tab is required")))
+			}
+			client, err := resolveGridClient(cmd)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			resp, err := client.Select(cmdContext(cmd), gridv2.SelectReq{
+				ExpectedRev: rev,
+				OpID:        opIDOrNew(opID),
+				PageID:      pageID,
+				TabID:       tabID,
+			})
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(resp, nil)
+			}
+			sink.Dataf("selected page=%s tab=%s (rev %d)\n", resp.Selection.SelectedPageID, resp.Selection.FocusedTabID, resp.Workspace.Rev)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&pageID, "page", "", "Page ID (pg_<12>)")
+	cmd.Flags().StringVar(&tabID, "tab", "", "Tab ID (tab_<12>)")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- grid grid page ---
+
+func newGridPageCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "page",
+		Aliases: []string{"pg"},
+		Short:   "Create, list, update, reorder, resize, and close Pages",
+	}
+	cmd.AddCommand(
+		newGridPageListCmd(),
+		newGridPageCreateCmd(),
+		newGridPageUpdateCmd(),
+		newGridPageOrderCmd(),
+		newGridPageWeightsCmd(),
+		newGridPageCloseCmd(),
+	)
+	return cmd
+}
+
+func newGridPageListCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:          "list [--json]",
+		Aliases:      []string{"ls"},
+		Short:        "List Pages on the host Workspace",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			client, err := resolveGridClient(cmd)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rec, err := client.GetWorkspace(cmdContext(cmd))
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if rec.Workspace == nil {
+				return wrapGridClientErr(sink, asJSON, fmt.Errorf("workspace unavailable (%s)", rec.StoreState))
+			}
+			pages := make([]gridv2.Page, 0, len(rec.Workspace.PageOrder))
+			for _, id := range rec.Workspace.PageOrder {
+				if pg, ok := rec.Workspace.Pages[id]; ok {
+					pages = append(pages, pg)
+				}
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"host_id":   rec.Workspace.HostID,
+					"rev":       rec.Workspace.Rev,
+					"selection": rec.Selection,
+					"pages":     pages,
+				}, nil)
 			}
 			w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tSLUG\tNAME\tTABS\tREV")
-			for _, ws := range res.Workspaces {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\n", ws.ID, ws.Slug, ws.Name, ws.TabCount, ws.Rev)
+			fmt.Fprintln(w, "PAGE\tTITLE\tTABS\tFOCUSED")
+			for _, pg := range pages {
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", pg.ID, pg.Title, len(gridv2.AllTabIDs(pg.Layout)), pg.FocusedTabID)
 			}
 			return w.Flush()
 		},
@@ -228,72 +499,155 @@ func newGridWorkspaceListCmd() *cobra.Command {
 	return cmd
 }
 
-func newGridWorkspaceGetCmd() *cobra.Command {
-	var asJSON bool
+func newGridPageCreateCmd() *cobra.Command {
+	var (
+		title       string
+		tabTitle    string
+		kind        string
+		webURL      string
+		cwd         string
+		cmdLine     string
+		projectRef  string
+		section     string
+		tags        []string
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
 	cmd := &cobra.Command{
-		Use:   "get <workspace> [--json]",
-		Short: "Inspect a Grid workspace and its reconciled tabs/surfaces",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Use:          "create [--title ...] [--kind terminal|webview|plan|settings] [--cwd ...] [--url ...] [--project ...] [--json]",
+		Short:        "Create a new solo Page with one initial Tab",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
+			if tabTitle == "" {
+				tabTitle = title
+			}
+			spec, err := buildV2NewTabSpec(kind, tabTitle, webURL, cwd, cmdLine, projectRef, section, tags, "", "", "", "", "", "", "", "", "")
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			res, err := client.GetWorkspace(cmdContext(cmd), args[0])
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			resp, err := client.CreatePage(cmdContext(cmd), gridv2.CreatePageReq{
+				ExpectedRev: rev,
+				OpID:        opIDOrNew(opID),
+				Title:       title,
+				Tab:         spec,
+			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
 			if asJSON {
-				return sink.Envelope(res, nil)
+				return sink.Envelope(resp, nil)
 			}
-			if res.Workspace == nil {
-				return fmt.Errorf("workspace %q unavailable: %s", args[0], res.Error)
-			}
-			ws := res.Workspace
-			sink.Dataf("%s (%s, rev %d, %d tabs)\n", ws.ID, ws.Slug, ws.Rev, len(ws.TabOrder))
-			for _, tabID := range ws.TabOrder {
-				tab := ws.Tabs[tabID]
-				sink.Dataf("  %s  %s (%d surfaces)\n", tab.ID, tab.Title, len(gridstore.DFSSurfaces(tab.Layout)))
-			}
+			sink.Dataf("%s %s %s\n", resp.Page.ID, resp.Tab.ID, resp.Tab.Address().Display())
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&title, "title", "", "Page title")
+	cmd.Flags().StringVar(&tabTitle, "tab-title", "", "Initial Tab title (defaults to --title)")
+	cmd.Flags().StringVar(&kind, "kind", "", "Initial Tab kind (terminal|webview|plan|settings)")
+	cmd.Flags().StringVar(&webURL, "url", "", "Webview URL")
+	cmd.Flags().StringVar(&cwd, "cwd", "", "Terminal working directory")
+	cmd.Flags().StringVar(&cmdLine, "cmd", "", "Terminal command string")
+	cmd.Flags().StringVar(&projectRef, "project", "", "Plan project_ref")
+	cmd.Flags().StringVar(&section, "section", "", "Settings section")
+	cmd.Flags().StringArrayVar(&tags, "tag", nil, "Tab tag (repeatable)")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
-func newGridWorkspaceCreateCmd() *cobra.Command {
-	var name, cwd, agentPreset, opID string
-	var ephemeral, asJSON bool
-	var expectedRev int64
-
+func newGridPageUpdateCmd() *cobra.Command {
+	var (
+		title       string
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
 	cmd := &cobra.Command{
-		Use:   "create <slug> [--name <name>] [--cwd <dir>] [--agent-preset <p>] [--ephemeral] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Create a Grid workspace",
-		Args:  cobra.ExactArgs(1),
+		Use:          "update <pg_id> --title <title> [--json]",
+		Short:        "Update Page metadata",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			slug := strings.TrimSpace(args[0])
-			if err := gridstore.ValidateWorkspaceSlug(slug); err != nil {
+			pageID := strings.TrimSpace(args[0])
+			if err := gridv2.ValidatePageID(pageID); err != nil {
 				return wrapGridClientErr(sink, asJSON, usageError(err))
 			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rev, err := resolveHostRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			resp, err := client.CreateWorkspace(cmdContext(cmd), gridstore.CreateWorkspaceReq{
+			req := gridv2.UpdatePageReq{
 				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
-				Slug:        slug,
-				Name:        name,
-				DefaultCwd:  cwd,
-				AgentPreset: agentPreset,
-				Ephemeral:   ephemeral,
+			}
+			if cmd.Flags().Changed("title") {
+				req.Title = &title
+			}
+			resp, err := client.UpdatePage(cmdContext(cmd), pageID, req)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(resp, nil)
+			}
+			sink.Dataf("updated %s (rev %d)\n", resp.Page.ID, resp.Workspace.Rev)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&title, "title", "", "New Page title")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newGridPageOrderCmd() *cobra.Command {
+	var (
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
+	cmd := &cobra.Command{
+		Use:          "order <pg_id>... [--json]",
+		Short:        "Reorder Pages in workspace.page_order",
+		Args:         cobra.MinimumNArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			for _, id := range args {
+				if err := gridv2.ValidatePageID(id); err != nil {
+					return wrapGridClientErr(sink, asJSON, usageError(err))
+				}
+			}
+			client, err := resolveGridClient(cmd)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			resp, err := client.ReorderPages(cmdContext(cmd), gridv2.ReorderPagesReq{
+				ExpectedRev: rev,
+				OpID:        opIDOrNew(opID),
+				PageOrder:   args,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -301,99 +655,65 @@ func newGridWorkspaceCreateCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("created workspace %s (%s)\n", resp.Workspace.ID, resp.Workspace.Slug)
+			sink.Dataf("reordered %d pages (rev %d)\n", len(resp.Workspace.PageOrder), resp.Workspace.Rev)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&name, "name", "", "Display name")
-	cmd.Flags().StringVar(&cwd, "cwd", "", "Default working directory")
-	cmd.Flags().StringVar(&agentPreset, "agent-preset", "", "Default agent preset")
-	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "Mark workspace ephemeral")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected host revision")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
-func newGridWorkspaceUpdateCmd() *cobra.Command {
-	var slug, name, cwd, agentPreset, opID string
-	var expectedRev int64
-	var asJSON bool
-
+func newGridPageWeightsCmd() *cobra.Command {
+	var (
+		pathRaw     string
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
 	cmd := &cobra.Command{
-		Use:   "update <workspace> [--slug <s>] [--name <n>] [--cwd <d>] [--agent-preset <p>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Update Grid workspace metadata",
-		Args:  cobra.ExactArgs(1),
+		Use:          "weights <pg_id> <w1> <w2>... [--path 0,1] [--json]",
+		Short:        "Update split weights on a Page layout tree",
+		Args:         cobra.MinimumNArgs(3),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
+			pageID := strings.TrimSpace(args[0])
+			if err := gridv2.ValidatePageID(pageID); err != nil {
+				return wrapGridClientErr(sink, asJSON, usageError(err))
+			}
+			weights := make([]float64, 0, len(args)-1)
+			for _, raw := range args[1:] {
+				v, err := strconv.ParseFloat(raw, 64)
+				if err != nil {
+					return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("invalid weight %q: %w", raw, err)))
+				}
+				weights = append(weights, v)
+			}
+			var path []int
+			if strings.TrimSpace(pathRaw) != "" {
+				for _, seg := range strings.Split(pathRaw, ",") {
+					idx, err := strconv.Atoi(strings.TrimSpace(seg))
+					if err != nil || idx < 0 {
+						return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("invalid path index %q", seg)))
+					}
+					path = append(path, idx)
+				}
+			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			req := gridstore.UpdateWorkspaceReq{
+			resp, err := client.SetSplitWeights(cmdContext(cmd), pageID, gridv2.SetSplitWeightsReq{
 				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
-			}
-			if cmd.Flags().Changed("slug") {
-				req.Slug = &slug
-			}
-			if cmd.Flags().Changed("name") {
-				req.Name = &name
-			}
-			if cmd.Flags().Changed("cwd") {
-				req.DefaultCwd = &cwd
-			}
-			if cmd.Flags().Changed("agent-preset") {
-				req.AgentPreset = &agentPreset
-			}
-			resp, err := client.UpdateWorkspace(cmdContext(cmd), args[0], req)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("updated workspace %s (%s, rev %d)\n", resp.Workspace.ID, resp.Workspace.Slug, resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&slug, "slug", "", "New workspace slug")
-	cmd.Flags().StringVar(&name, "name", "", "New display name")
-	cmd.Flags().StringVar(&cwd, "cwd", "", "New default working directory")
-	cmd.Flags().StringVar(&agentPreset, "agent-preset", "", "New agent preset")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-func newGridWorkspaceDeleteCmd() *cobra.Command {
-	var opID string
-	var expectedRev int64
-	var force, asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "delete <workspace> [--force] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Delete a Grid workspace",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveHostRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.DeleteWorkspace(cmdContext(cmd), args[0], gridstore.DeleteWorkspaceReq{
-				ExpectedRev: rev,
-				OpID:        opIDOrNew(opID),
-				Force:       force,
+				Path:        path,
+				Weights:     weights,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -401,40 +721,47 @@ func newGridWorkspaceDeleteCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("deleted workspace %s (host rev %d)\n", args[0], resp.Host.Rev)
+			sink.Dataf("updated weights on %s (rev %d)\n", resp.Page.ID, resp.Workspace.Rev)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "Force delete even if protected or non-empty")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected host revision")
+	cmd.Flags().StringVar(&pathRaw, "path", "", "Comma-separated split child indices (empty = root split)")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
-func newGridWorkspaceOrderCmd() *cobra.Command {
-	var opID string
-	var expectedRev int64
-	var asJSON bool
-
+func newGridPageCloseCmd() *cobra.Command {
+	var (
+		confirmActive bool
+		expectedRev   int64
+		opID          string
+		asJSON        bool
+	)
 	cmd := &cobra.Command{
-		Use:   "order <ws_id>... [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Reorder Grid workspaces on the host",
-		Args:  cobra.MinimumNArgs(1),
+		Use:          "close <pg_id> [--confirm-active-work] [--json]",
+		Short:        "Explicitly close a Page and all its Tabs (terminates terminals, clears bindings, retires IDs)",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
+			pageID := strings.TrimSpace(args[0])
+			if err := gridv2.ValidatePageID(pageID); err != nil {
+				return wrapGridClientErr(sink, asJSON, usageError(err))
+			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rev, err := resolveHostRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			resp, err := client.ReorderWorkspaces(cmdContext(cmd), gridstore.ReorderWorkspacesReq{
-				ExpectedRev:    rev,
-				OpID:           opIDOrNew(opID),
-				WorkspaceOrder: args,
+			resp, err := client.ClosePage(cmdContext(cmd), pageID, gridv2.ClosePageReq{
+				ExpectedRev:       rev,
+				OpID:              opIDOrNew(opID),
+				ConfirmActiveWork: confirmActive,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -442,11 +769,12 @@ func newGridWorkspaceOrderCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("reordered %d workspaces (host rev %d)\n", len(resp.Host.WorkspaceOrder), resp.Host.Rev)
+			sink.Dataf("closed %s (%d tabs, rev %d)\n", resp.ClosedPageID, len(resp.ClosedTabIDs), resp.Workspace.Rev)
 			return nil
 		},
 	}
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected host revision")
+	cmd.Flags().BoolVar(&confirmActive, "confirm-active-work", false, "Confirm terminating active terminal work")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
@@ -457,31 +785,149 @@ func newGridWorkspaceOrderCmd() *cobra.Command {
 func newGridTabCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tab",
-		Short: "Manage Grid tabs inside a workspace",
+		Short: "Create, list, show, update, split, move, close, and respawn Tabs",
 	}
 	cmd.AddCommand(
+		newGridTabListCmd(),
+		newGridTabShowCmd(),
 		newGridTabCreateCmd(),
 		newGridTabUpdateCmd(),
+		newGridTabSplitCmd(),
+		newGridTabMoveCmd(),
 		newGridTabCloseCmd(),
-		newGridTabOrderCmd(),
+		newGridTabRespawnCmd(),
 	)
-	wrapSubcommandArgs(cmd)
+	return cmd
+}
+
+func newGridTabListCmd() *cobra.Command {
+	var (
+		pageFilter string
+		asJSON     bool
+	)
+	cmd := &cobra.Command{
+		Use:          "list [--page <pg_id>] [--json]",
+		Aliases:      []string{"ls"},
+		Short:        "List Tabs on the host Workspace (or one Page)",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			if pageFilter != "" {
+				if err := gridv2.ValidatePageID(pageFilter); err != nil {
+					return wrapGridClientErr(sink, asJSON, usageError(err))
+				}
+			}
+			client, err := resolveGridClient(cmd)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rec, err := client.GetWorkspace(cmdContext(cmd))
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if rec.Workspace == nil {
+				return wrapGridClientErr(sink, asJSON, fmt.Errorf("workspace unavailable (%s)", rec.StoreState))
+			}
+			var tabs []gridv2.ReconciledTab
+			for _, pgID := range rec.Workspace.PageOrder {
+				if pageFilter != "" && pgID != pageFilter {
+					continue
+				}
+				pg := rec.Workspace.Pages[pgID]
+				for _, tid := range gridv2.AllTabIDs(pg.Layout) {
+					if rt, ok := rec.Tabs[tid]; ok {
+						tabs = append(tabs, rt)
+					}
+				}
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"host_id": rec.Workspace.HostID,
+					"rev":     rec.Workspace.Rev,
+					"tabs":    tabs,
+				}, nil)
+			}
+			w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
+			fmt.Fprintln(w, "TAB\tPAGE\tKIND\tSTATE\tTITLE\tADDRESS")
+			for _, rt := range tabs {
+				addr := rt.Tab.Address().Display()
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", rt.Tab.ID, rt.Tab.PageID, rt.Tab.Kind, rt.State, rt.Tab.Title, addr)
+			}
+			return w.Flush()
+		},
+	}
+	cmd.Flags().StringVar(&pageFilter, "page", "", "Filter to one Page ID (pg_<12>)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newGridTabShowCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:          "show <tab_id|canonical_url> [--json]",
+		Short:        "Show one reconciled Tab by bare tab_<12> or canonical HTTPS URL",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rt, err := client.GetTab(cmdContext(cmd), tabID)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(rt, nil)
+			}
+			sink.Dataf("%s  page=%s  kind=%s  state=%s  title=%q  address=%s\n",
+				rt.Tab.ID, rt.Tab.PageID, rt.Tab.Kind, rt.State, rt.Tab.Title, rt.Tab.Address().Display())
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newGridTabCreateCmd() *cobra.Command {
-	var title, kindStr, webURL, cwd, cmdLine, vscodeFolder, opID string
-	var tags []string
-	var expectedRev int64
-	var asJSON bool
-
+	var (
+		pageID      string
+		solo        bool
+		focused     bool
+		anchorTabID string
+		index       int
+		title       string
+		kind        string
+		webURL      string
+		cwd         string
+		cmdLine     string
+		projectRef  string
+		section     string
+		tags        []string
+		color       string
+		marker      string
+		flair       string
+		noteText    string
+		role        string
+		owner       string
+		agentPreset string
+		planKey     string
+		planIssue   string
+		noFocus     bool
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
 	cmd := &cobra.Command{
-		Use:   "create <workspace> [--title <t>] [--kind <terminal|webview|vscode|gui>] [--url <u>] [--cwd <d>] [--cmd <c>] [--folder <f>] [--tag <t>...] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Create a tab in a Grid workspace",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Use:          "create [--page <pg_id> | --solo | --focused | --anchor <tab_id>] [--title ...] [--kind terminal|webview|plan|settings] [--cwd ...] [--cmd ...] [--url ...] [--project ...] [--json]",
+		Short:        "Create a Tab (defaults to deterministic top-left placement on target/selected Page)",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
-			spec, err := buildSurfaceSpec(kindStr, title, webURL, cwd, cmdLine, vscodeFolder)
+			spec, err := buildV2NewTabSpec(kind, title, webURL, cwd, cmdLine, projectRef, section, tags, color, marker, flair, noteText, role, owner, agentPreset, planKey, planIssue)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
@@ -489,16 +935,68 @@ func newGridTabCreateCmd() *cobra.Command {
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
+			rec, err := client.GetWorkspace(cmdContext(cmd))
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			resp, err := client.CreateTab(cmdContext(cmd), args[0], gridstore.CreateTabReq{
+			if rec.Workspace == nil {
+				return wrapGridClientErr(sink, asJSON, fmt.Errorf("workspace unavailable (%s)", rec.StoreState))
+			}
+			rev := rec.Workspace.Rev
+			if cmd.Flags().Changed("expected-rev") {
+				rev = expectedRev
+			}
+
+			var placement gridv2.TabPlacement
+			switch {
+			case solo:
+				placement = gridv2.TabPlacement{Mode: gridv2.PlacementSolo}
+			case anchorTabID != "":
+				if err := gridv2.ValidateTabID(anchorTabID); err != nil {
+					return wrapGridClientErr(sink, asJSON, usageError(err))
+				}
+				placement = gridv2.TabPlacement{Mode: gridv2.PlacementTabPane, AnchorTabID: anchorTabID}
+			case focused:
+				targetPG := pageID
+				if targetPG == "" {
+					targetPG = pickDefaultPageID(rec.Workspace)
+				}
+				if targetPG == "" {
+					placement = gridv2.TabPlacement{Mode: gridv2.PlacementSolo}
+				} else {
+					placement = gridv2.TabPlacement{Mode: gridv2.PlacementFocused, PageID: targetPG}
+				}
+			default:
+				// CLI & agent launches default to deterministic top_left placement on
+				// the explicit --page, else the selected/first Page, else solo if empty.
+				targetPG := pageID
+				if targetPG != "" {
+					if err := gridv2.ValidatePageID(targetPG); err != nil {
+						return wrapGridClientErr(sink, asJSON, usageError(err))
+					}
+				} else {
+					targetPG = pickDefaultPageID(rec.Workspace)
+				}
+				if targetPG == "" {
+					placement = gridv2.TabPlacement{Mode: gridv2.PlacementSolo}
+				} else {
+					placement = gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: targetPG}
+				}
+			}
+			if cmd.Flags().Changed("index") {
+				idx := index
+				placement.Index = &idx
+			}
+			if noFocus {
+				f := false
+				placement.Focus = &f
+			}
+
+			resp, err := client.CreateTab(cmdContext(cmd), gridv2.CreateTabReq{
 				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
-				Title:       title,
-				Tags:        tags,
-				Surface:     spec,
+				Placement:   placement,
+				Tab:         spec,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -506,48 +1004,95 @@ func newGridTabCreateCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("created tab %s (%s, rev %d)\n", resp.Tab.ID, resp.Tab.Title, resp.Workspace.Rev)
+			sink.Dataf("%s %s %s\n", resp.Tab.ID, resp.Page.ID, resp.Tab.Address().Display())
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&pageID, "page", "", "Target Page ID (pg_<12>) for top-left placement")
+	cmd.Flags().BoolVar(&solo, "solo", false, "Create a new solo Page for this Tab")
+	cmd.Flags().BoolVar(&focused, "focused", false, "Place in Page's focused Pane instead of top-left")
+	cmd.Flags().StringVar(&anchorTabID, "anchor", "", "Place in the Pane containing anchor Tab ID (tab_<12>)")
+	cmd.Flags().IntVar(&index, "index", 0, "Insertion index within target Pane")
 	cmd.Flags().StringVar(&title, "title", "", "Tab title")
-	cmd.Flags().StringVar(&kindStr, "kind", "", "Initial surface kind (terminal|webview|vscode|gui)")
-	cmd.Flags().StringVar(&webURL, "url", "", "Initial webview URL")
-	cmd.Flags().StringVar(&cwd, "cwd", "", "Initial terminal working directory")
-	cmd.Flags().StringVar(&cmdLine, "cmd", "", "Initial terminal command")
-	cmd.Flags().StringVar(&vscodeFolder, "folder", "", "Initial vscode folder")
-	cmd.Flags().StringSliceVar(&tags, "tag", nil, "Tab tags")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
+	cmd.Flags().StringVar(&kind, "kind", "", "Tab kind (terminal|webview|plan|settings)")
+	cmd.Flags().StringVar(&webURL, "url", "", "Webview URL")
+	cmd.Flags().StringVar(&cwd, "cwd", "", "Terminal working directory")
+	cmd.Flags().StringVar(&cmdLine, "cmd", "", "Terminal command string")
+	cmd.Flags().StringVar(&projectRef, "project", "", "Plan project_ref")
+	cmd.Flags().StringVar(&section, "section", "", "Settings section")
+	cmd.Flags().StringArrayVar(&tags, "tag", nil, "Tab tag (repeatable)")
+	cmd.Flags().StringVar(&color, "color", "", "Tab color token")
+	cmd.Flags().StringVar(&marker, "marker", "", "Tab marker")
+	cmd.Flags().StringVar(&flair, "flair", "", "Tab flair")
+	cmd.Flags().StringVar(&noteText, "note", "", "Tab note text")
+	cmd.Flags().StringVar(&role, "role", "", "Tab role")
+	cmd.Flags().StringVar(&owner, "owner", "", "Tab owner")
+	cmd.Flags().StringVar(&agentPreset, "agent-preset", "", "Tab agent preset")
+	cmd.Flags().StringVar(&planKey, "plan-key", "", "Qualified plan_key (<org>:<project>)")
+	cmd.Flags().StringVar(&planIssue, "plan-issue", "", "Plan issue key (e.g. SHL-206)")
+	cmd.Flags().BoolVar(&noFocus, "no-focus", false, "Do not steal focus when creating Tab")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
-func newGridTabUpdateCmd() *cobra.Command {
-	var title, color, marker, note, opID string
-	var expectedRev int64
-	var asJSON bool
+func pickDefaultPageID(ws *gridv2.WorkspaceDoc) string {
+	if ws == nil {
+		return ""
+	}
+	if ws.SelectedPageID != "" {
+		if _, ok := ws.Pages[ws.SelectedPageID]; ok {
+			return ws.SelectedPageID
+		}
+	}
+	if len(ws.PageOrder) > 0 {
+		return ws.PageOrder[0]
+	}
+	return ""
+}
 
+func newGridTabUpdateCmd() *cobra.Command {
+	var (
+		title       string
+		tags        []string
+		color       string
+		marker      string
+		flair       string
+		noteText    string
+		clearNote   bool
+		webURL      string
+		section     string
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
 	cmd := &cobra.Command{
-		Use:   "update <workspace> <tab> [--title <t>] [--color <c>] [--marker <m>] [--note <n>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Update tab metadata",
-		Args:  cobra.ExactArgs(2),
+		Use:          "update <tab_id|canonical_url> [--title ...] [--url ...] [--section ...] [--json]",
+		Short:        "Partial-merge update of mutable Tab metadata and kind fields",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
+			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			req := gridstore.UpdateTabReq{
-				ExpectedRev: &rev,
+			req := gridv2.UpdateTabReq{
+				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
+				ClearNote:   clearNote,
 			}
 			if cmd.Flags().Changed("title") {
 				req.Title = &title
+			}
+			if cmd.Flags().Changed("tag") {
+				tCopy := append([]string(nil), tags...)
+				req.Tags = &tCopy
 			}
 			if cmd.Flags().Changed("color") {
 				req.Color = &color
@@ -555,167 +1100,244 @@ func newGridTabUpdateCmd() *cobra.Command {
 			if cmd.Flags().Changed("marker") {
 				req.Marker = &marker
 			}
-			if cmd.Flags().Changed("note") {
-				req.Note = &gridstore.TabNote{Text: note}
+			if cmd.Flags().Changed("flair") {
+				req.Flair = &flair
 			}
-			resp, err := client.UpdateTab(cmdContext(cmd), args[0], args[1], req)
+			if cmd.Flags().Changed("note") {
+				req.Note = &gridv2.TabNote{Text: noteText}
+			}
+			if cmd.Flags().Changed("url") {
+				req.WebviewURL = &webURL
+			}
+			if cmd.Flags().Changed("section") {
+				req.Section = &section
+			}
+			resp, err := client.UpdateTab(cmdContext(cmd), tabID, req)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("updated tab %s (rev %d)\n", args[1], resp.Workspace.Rev)
+			sink.Dataf("updated %s (rev %d)\n", resp.Tab.ID, resp.Workspace.Rev)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&title, "title", "", "Tab title")
-	cmd.Flags().StringVar(&color, "color", "", "Tab color")
+	cmd.Flags().StringArrayVar(&tags, "tag", nil, "Tab tags (replaces list)")
+	cmd.Flags().StringVar(&color, "color", "", "Tab color token")
 	cmd.Flags().StringVar(&marker, "marker", "", "Tab marker")
-	cmd.Flags().StringVar(&note, "note", "", "Tab note")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
+	cmd.Flags().StringVar(&flair, "flair", "", "Tab flair")
+	cmd.Flags().StringVar(&noteText, "note", "", "Tab note text")
+	cmd.Flags().BoolVar(&clearNote, "clear-note", false, "Clear Tab note")
+	cmd.Flags().StringVar(&webURL, "url", "", "Webview URL (webview Tabs only)")
+	cmd.Flags().StringVar(&section, "section", "", "Settings section (settings Tabs only)")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newGridTabSplitCmd() *cobra.Command {
+	var (
+		dirStr      string
+		sideStr     string
+		ratio       float64
+		title       string
+		kind        string
+		webURL      string
+		cwd         string
+		cmdLine     string
+		projectRef  string
+		section     string
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
+	cmd := &cobra.Command{
+		Use:          "split <tab_id|canonical_url> [--dir h|v] [--side before|after] [--ratio 0.5] [--kind ...] [--json]",
+		Short:        "Split the Pane containing a Tab and place a new Tab in the sibling Pane",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			dir, err := gridv2.ParseSplitDir(dirStr)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, usageError(err))
+			}
+			side, err := gridv2.ParseSplitSide(sideStr)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, usageError(err))
+			}
+			spec, err := buildV2NewTabSpec(kind, title, webURL, cwd, cmdLine, projectRef, section, nil, "", "", "", "", "", "", "", "", "")
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			req := gridv2.SplitTabReq{
+				ExpectedRev: rev,
+				OpID:        opIDOrNew(opID),
+				Dir:         dir,
+				Side:        side,
+				Tab:         spec,
+			}
+			if cmd.Flags().Changed("ratio") {
+				rVal := ratio
+				req.Ratio = &rVal
+			}
+			resp, err := client.SplitTab(cmdContext(cmd), tabID, req)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(resp, nil)
+			}
+			sink.Dataf("%s %s %s\n", resp.Tab.ID, resp.Page.ID, resp.Tab.Address().Display())
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&dirStr, "dir", "h", "Split direction (h|v)")
+	cmd.Flags().StringVar(&sideStr, "side", "after", "Placement side (before|after)")
+	cmd.Flags().Float64Var(&ratio, "ratio", 0.5, "Split ratio in (0,1)")
+	cmd.Flags().StringVar(&title, "title", "", "New Tab title")
+	cmd.Flags().StringVar(&kind, "kind", "", "New Tab kind (terminal|webview|plan|settings)")
+	cmd.Flags().StringVar(&webURL, "url", "", "Webview URL")
+	cmd.Flags().StringVar(&cwd, "cwd", "", "Terminal working directory")
+	cmd.Flags().StringVar(&cmdLine, "cmd", "", "Terminal command string")
+	cmd.Flags().StringVar(&projectRef, "project", "", "Plan project_ref")
+	cmd.Flags().StringVar(&section, "section", "", "Settings section")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newGridTabMoveCmd() *cobra.Command {
+	var (
+		modeStr      string
+		targetPageID string
+		targetTabID  string
+		targetHostID string
+		index        int
+		dirStr       string
+		sideStr      string
+		ratio        float64
+		pageTitle    string
+		expectedRev  int64
+		opID         string
+		asJSON       bool
+	)
+	cmd := &cobra.Command{
+		Use:          "move <tab_id|canonical_url> --mode new_page|page_top_left|tab_pane|split_tab [--page <pg_id>] [--target-tab <tab_id>] [--json]",
+		Short:        "Move a Tab on the same host (layout-only; preserves tab_<12>, live terminal, and plan/operator bindings)",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			mode, err := gridv2.ParseTabMoveMode(modeStr)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, usageError(err))
+			}
+			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			target := gridv2.TabMoveTarget{
+				Mode:         mode,
+				TargetPageID: targetPageID,
+				TargetTabID:  targetTabID,
+				PageTitle:    pageTitle,
+			}
+			if cmd.Flags().Changed("index") {
+				idx := index
+				target.Index = &idx
+			}
+			if dirStr != "" {
+				d, derr := gridv2.ParseSplitDir(dirStr)
+				if derr != nil {
+					return wrapGridClientErr(sink, asJSON, usageError(derr))
+				}
+				target.Dir = d
+			}
+			if sideStr != "" {
+				sd, serr := gridv2.ParseSplitSide(sideStr)
+				if serr != nil {
+					return wrapGridClientErr(sink, asJSON, usageError(serr))
+				}
+				target.Side = sd
+			}
+			if cmd.Flags().Changed("ratio") {
+				rVal := ratio
+				target.Ratio = &rVal
+			}
+			resp, err := client.MoveTab(cmdContext(cmd), tabID, gridv2.MoveTabReq{
+				ExpectedRev:  rev,
+				OpID:         opIDOrNew(opID),
+				TargetHostID: targetHostID,
+				Target:       target,
+			})
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(resp, nil)
+			}
+			sink.Dataf("moved %s -> %s (%s, rev %d)\n", resp.Tab.ID, resp.Page.ID, resp.Tab.Address().Display(), resp.Workspace.Rev)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&modeStr, "mode", "page_top_left", "Move mode (new_page|page_top_left|tab_pane|split_tab)")
+	cmd.Flags().StringVar(&targetPageID, "page", "", "Target Page ID (for page_top_left)")
+	cmd.Flags().StringVar(&targetTabID, "target-tab", "", "Target Tab ID (for tab_pane or split_tab)")
+	cmd.Flags().StringVar(&targetHostID, "target-host", "", "Optional target host ID (must equal current host_id; cross-host fails with 422)")
+	cmd.Flags().IntVar(&index, "index", 0, "Insertion index within target Pane")
+	cmd.Flags().StringVar(&dirStr, "dir", "", "Split direction for split_tab (h|v)")
+	cmd.Flags().StringVar(&sideStr, "side", "", "Split side for split_tab (before|after)")
+	cmd.Flags().Float64Var(&ratio, "ratio", 0.5, "Split ratio for split_tab")
+	cmd.Flags().StringVar(&pageTitle, "page-title", "", "New Page title for new_page")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newGridTabCloseCmd() *cobra.Command {
-	var opID string
-	var expectedRev int64
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "close <workspace> <tab> [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Close a tab and terminate its terminal sessions (recording closed undo history)",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.CloseTab(cmdContext(cmd), args[0], args[1], gridstore.CloseReq{
-				ExpectedRev: rev,
-				OpID:        opIDOrNew(opID),
-			})
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("closed tab %s (rev %d)\n", args[1], resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-func newGridTabOrderCmd() *cobra.Command {
-	var opID string
-	var expectedRev int64
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "order <workspace> <tab_id>... [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Reorder tabs inside a workspace",
-		Args:  cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.ReorderTabs(cmdContext(cmd), args[0], gridstore.ReorderTabsReq{
-				ExpectedRev: rev,
-				OpID:        opIDOrNew(opID),
-				TabOrder:    args[1:],
-			})
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("reordered %d tabs (rev %d)\n", len(resp.Workspace.TabOrder), resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-// --- grid grid surface ---
-
-func newGridSurfaceCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "surface",
-		Short: "Manage Grid surfaces inside tabs",
-	}
-	cmd.AddCommand(
-		newGridSurfaceAddCmd(),
-		newGridSurfaceMoveCmd(),
-		newGridSurfaceUpdateCmd(),
-		newGridSurfaceCloseCmd(),
+	var (
+		confirmActive bool
+		expectedRev   int64
+		opID          string
+		asJSON        bool
 	)
-	wrapSubcommandArgs(cmd)
-	return cmd
-}
-
-func newGridSurfaceAddCmd() *cobra.Command {
-	var kindStr, title, webURL, cwd, cmdLine, vscodeFolder, splitDir, stackID, opID string
-	var splitAfter, asJSON bool
-	var splitRatio float64
-	var expectedRev int64
-
 	cmd := &cobra.Command{
-		Use:   "add <workspace> <tab> [--kind <terminal|webview|vscode|gui>] [--title <t>] [--url <u>] [--cwd <d>] [--cmd <c>] [--folder <f>] [--split <h|v>] [--after] [--ratio <f>] [--stack <stk>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Add a surface to a tab",
-		Args:  cobra.ExactArgs(2),
+		Use:          "close <tab_id|canonical_url> [--confirm-active-work] [--json]",
+		Short:        "Explicitly close a Tab (no detach; terminates terminal, clears bindings atomically, retires ID)",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			spec, err := buildSurfaceSpec(kindStr, title, webURL, cwd, cmdLine, vscodeFolder)
+			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			if spec == nil {
-				return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("--kind (or --url/--cmd/--cwd/--folder) is required")))
-			}
-			if splitDir != "" {
-				if _, err := gridstore.ParseSplitDir(splitDir); err != nil {
-					return wrapGridClientErr(sink, asJSON, usageError(err))
-				}
-			}
-			client, err := resolveGridClient(cmd)
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.AddSurface(cmdContext(cmd), args[0], gridstore.AddSurfaceReq{
-				ExpectedRev:   rev,
-				OpID:          opIDOrNew(opID),
-				TabID:         args[1],
-				TargetStackID: stackID,
-				SplitDir:      splitDir,
-				SplitAfter:    splitAfter,
-				SplitRatio:    splitRatio,
-				Surface:       *spec,
+			resp, err := client.CloseTab(cmdContext(cmd), tabID, gridv2.CloseTabReq{
+				ExpectedRev:       rev,
+				OpID:              opIDOrNew(opID),
+				ConfirmActiveWork: confirmActive,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -723,337 +1345,41 @@ func newGridSurfaceAddCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("added surface %s (%s, rev %d)\n", resp.Surface.ID, resp.Surface.Kind, resp.Workspace.Rev)
+			sink.Dataf("closed %s (rev %d)\n", resp.ClosedTabID, resp.Workspace.Rev)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&kindStr, "kind", "", "Surface kind (terminal|webview|vscode|gui)")
-	cmd.Flags().StringVar(&title, "title", "", "Surface title")
-	cmd.Flags().StringVar(&webURL, "url", "", "Webview URL")
-	cmd.Flags().StringVar(&cwd, "cwd", "", "Terminal working directory")
-	cmd.Flags().StringVar(&cmdLine, "cmd", "", "Terminal command")
-	cmd.Flags().StringVar(&vscodeFolder, "folder", "", "VS Code folder")
-	cmd.Flags().StringVar(&stackID, "stack", "", "Target stack ID")
-	cmd.Flags().StringVar(&splitDir, "split", "", "Split direction (h|v)")
-	cmd.Flags().BoolVar(&splitAfter, "after", false, "Split after target stack")
-	cmd.Flags().Float64Var(&splitRatio, "ratio", 0, "Split ratio")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
+	cmd.Flags().BoolVar(&confirmActive, "confirm-active-work", false, "Confirm terminating active terminal work")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
-func newGridSurfaceMoveCmd() *cobra.Command {
-	var stackID, splitDir, opID string
-	var splitAfter, splitRoot, asJSON bool
-	var splitRatio float64
-	var expectedRev int64
-
-	cmd := &cobra.Command{
-		Use:   "move <workspace> <surface> <target-tab> [--stack <stk>] [--split <h|v>] [--after] [--ratio <f>] [--split-root] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Move a surface across stacks or tabs",
-		Args:  cobra.ExactArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			if splitDir != "" {
-				if _, err := gridstore.ParseSplitDir(splitDir); err != nil {
-					return wrapGridClientErr(sink, asJSON, usageError(err))
-				}
-			}
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.MoveSurface(cmdContext(cmd), args[0], gridstore.MoveSurfaceReq{
-				ExpectedRev:   rev,
-				OpID:          opIDOrNew(opID),
-				SurfaceID:     args[1],
-				TargetTabID:   args[2],
-				TargetStackID: stackID,
-				SplitDir:      splitDir,
-				SplitAfter:    splitAfter,
-				SplitRatio:    splitRatio,
-				SplitRoot:     splitRoot,
-			})
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("moved surface %s -> %s (rev %d)\n", args[1], args[2], resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&stackID, "stack", "", "Target stack ID")
-	cmd.Flags().StringVar(&splitDir, "split", "", "Split direction (h|v)")
-	cmd.Flags().BoolVar(&splitAfter, "after", false, "Split after target stack")
-	cmd.Flags().Float64Var(&splitRatio, "ratio", 0, "Split ratio")
-	cmd.Flags().BoolVar(&splitRoot, "split-root", false, "Split at tab root")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-func newGridSurfaceUpdateCmd() *cobra.Command {
-	var title, webURL, vscodeFolder, opID string
-	var expectedRev int64
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "update <workspace> <surface> [--title <t>] [--url <u>] [--folder <f>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Update surface title or backing target",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			req := gridstore.UpdateSurfaceReq{
-				ExpectedRev: &rev,
-				OpID:        opIDOrNew(opID),
-			}
-			if cmd.Flags().Changed("title") {
-				req.Title = &title
-			}
-			if cmd.Flags().Changed("url") {
-				req.WebviewURL = &webURL
-			}
-			if cmd.Flags().Changed("folder") {
-				req.VSCodeFolder = &vscodeFolder
-			}
-			resp, err := client.UpdateSurface(cmdContext(cmd), args[0], args[1], req)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("updated surface %s (rev %d)\n", args[1], resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&title, "title", "", "Surface title")
-	cmd.Flags().StringVar(&webURL, "url", "", "Webview URL")
-	cmd.Flags().StringVar(&vscodeFolder, "folder", "", "VS Code folder")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-func newGridSurfaceCloseCmd() *cobra.Command {
-	var opID string
-	var expectedRev int64
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "close <workspace> <surface> [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Close a surface and terminate its terminal session",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.CloseSurface(cmdContext(cmd), args[0], args[1], gridstore.CloseReq{
-				ExpectedRev: rev,
-				OpID:        opIDOrNew(opID),
-			})
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("closed surface %s (rev %d)\n", args[1], resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-// --- grid grid layout ---
-
-func newGridLayoutCmd() *cobra.Command {
-	var actionStr, stackID, surfaceID, opID string
-	var surfacesCSV, pathCSV, weightsCSV string
-	var expectedRev int64
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "layout <workspace> <tab> --action <focus_stack|select_surface|reorder_stack|set_split_weights> [flags]",
-		Short: "Mutate tab focus, active surface, stack order, or split weights",
-		Args:  usageArgs(cobra.ExactArgs(2)),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			action, err := gridstore.ParseLayoutAction(actionStr)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, usageError(err))
-			}
-
-			var surfaceIDs []string
-			if surfacesCSV != "" {
-				for _, p := range strings.Split(surfacesCSV, ",") {
-					if trimmed := strings.TrimSpace(p); trimmed != "" {
-						surfaceIDs = append(surfaceIDs, trimmed)
-					}
-				}
-			}
-			var pathInts []int
-			if pathCSV != "" {
-				for _, p := range strings.Split(pathCSV, ",") {
-					n, nerr := strconv.Atoi(strings.TrimSpace(p))
-					if nerr != nil {
-						return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("invalid --path index %q: %w", p, nerr)))
-					}
-					pathInts = append(pathInts, n)
-				}
-			}
-			var weights []float64
-			if weightsCSV != "" {
-				for _, p := range strings.Split(weightsCSV, ",") {
-					f, ferr := strconv.ParseFloat(strings.TrimSpace(p), 64)
-					if ferr != nil {
-						return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("invalid --weights value %q: %w", p, ferr)))
-					}
-					weights = append(weights, f)
-				}
-			}
-
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.UpdateLayout(cmdContext(cmd), args[0], gridstore.UpdateLayoutReq{
-				ExpectedRev: rev,
-				OpID:        opIDOrNew(opID),
-				TabID:       args[1],
-				Action:      action,
-				StackID:     stackID,
-				SurfaceID:   surfaceID,
-				SurfaceIDs:  surfaceIDs,
-				Path:        pathInts,
-				Weights:     weights,
-			})
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("updated layout %s/%s (%s, rev %d)\n", args[0], args[1], action, resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&actionStr, "action", "", "Layout action (focus_stack|select_surface|reorder_stack|set_split_weights)")
-	_ = cmd.MarkFlagRequired("action")
-	cmd.Flags().StringVar(&stackID, "stack", "", "Stack ID")
-	cmd.Flags().StringVar(&surfaceID, "surface", "", "Surface ID")
-	cmd.Flags().StringVar(&surfacesCSV, "surfaces", "", "Comma-separated surface IDs for reorder_stack")
-	cmd.Flags().StringVar(&pathCSV, "path", "", "Comma-separated split child indices for set_split_weights")
-	cmd.Flags().StringVar(&weightsCSV, "weights", "", "Comma-separated split weights for set_split_weights")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-// --- grid grid closed ---
-
-func newGridClosedCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "closed",
-		Short: "Inspect and reopen recently closed tabs/surfaces (undo history)",
-	}
-	cmd.AddCommand(
-		newGridClosedListCmd(),
-		newGridClosedReopenCmd(),
+func newGridTabRespawnCmd() *cobra.Command {
+	var (
+		expectedRev int64
+		opID        string
+		asJSON      bool
 	)
-	wrapSubcommandArgs(cmd)
-	return cmd
-}
-
-func newGridClosedListCmd() *cobra.Command {
-	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "list <workspace> [--json]",
-		Short: "List closed tabs/surfaces in undo history",
-		Args:  cobra.ExactArgs(1),
+		Use:          "respawn <tab_id|canonical_url> [--json]",
+		Short:        "Explicitly respawn a lost or exited terminal Tab preserving its ID and layout placement",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
+			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			entries, err := client.ListClosed(cmdContext(cmd), args[0])
+			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			if asJSON {
-				return sink.Envelope(map[string]any{"entries": entries}, nil)
-			}
-			if len(entries) == 0 {
-				sink.Dataf("No closed entries.\n")
-				return nil
-			}
-			w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tKIND\tTAB\tSURFACES")
-			for _, e := range entries {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%d\n", e.ID, e.Kind, optionalColumn(e.TabID), len(e.Surfaces))
-			}
-			return w.Flush()
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-func newGridClosedReopenCmd() *cobra.Command {
-	var targetTabID, opID string
-	var expectedRev int64
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "reopen <workspace> <closed_id> [--tab <tab_id>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Reopen a closed tab or surface",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWSRev(cmd, client, args[0], cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.ReopenClosed(cmdContext(cmd), args[0], args[1], gridstore.ReopenClosedReq{
+			resp, err := client.RespawnTab(cmdContext(cmd), tabID, gridv2.RespawnTabReq{
 				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
-				TargetTabID: targetTabID,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -1061,12 +1387,11 @@ func newGridClosedReopenCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("reopened %s in %s (rev %d)\n", args[1], resp.Workspace.Slug, resp.Workspace.Rev)
+			sink.Dataf("respawned %s (rev %d)\n", resp.Tab.ID, resp.Workspace.Rev)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&targetTabID, "tab", "", "Target tab ID for reopened surface")
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
@@ -1075,96 +1400,72 @@ func newGridClosedReopenCmd() *cobra.Command {
 // --- grid grid resolve ---
 
 func newGridResolveCmd() *cobra.Command {
-	var ws, tab, frag string
 	var asJSON bool
-
 	cmd := &cobra.Command{
-		Use:   "resolve [<ref>] [--workspace <ws> --tab <tab> [--fragment <frag>]] [--json]",
-		Short: "Resolve a canonical or legacy Grid tab/surface address",
-		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		Use:          "resolve <tab_id|canonical_url> [--json]",
+		Short:        "Resolve a bare tab_<12> or canonical HTTPS Tab URL on the target host",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			var ref string
-			if len(args) == 1 {
-				ref = args[0]
+			raw := strings.TrimSpace(args[0])
+			if err := rejectForbiddenLegacyID(raw); err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
 			}
-			if ref == "" && (ws == "" || tab == "") {
-				return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("pass <ref> or --workspace <ws> --tab <tab>")))
+			_, client, err := resolveTabTargetAndClient(cmd, raw)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			resolved, err := client.Resolve(cmdContext(cmd), raw)
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(resolved, nil)
+			}
+			display := resolved.TabID
+			if resolved.CanonicalURL != "" {
+				display = resolved.CanonicalURL
+			}
+			sink.Dataf("%s  page=%s  host=%s  kind=%s  address=%s\n",
+				resolved.TabID, resolved.PageID, resolved.HostID, resolved.Kind, display)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- grid grid op ---
+
+func newGridOpCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:          "op <op_id> [--json]",
+		Short:        "Query the durable receipt of an idempotent operation",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			opID := strings.TrimSpace(args[0])
+			if err := gridv2.ValidateOpID(opID); err != nil {
+				return wrapGridClientErr(sink, asJSON, usageError(err))
 			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			res, err := client.Resolve(cmdContext(cmd), ref, ws, tab, frag)
+			resp, err := client.LookupOp(cmdContext(cmd), opID)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
 			if asJSON {
-				return sink.Envelope(res, nil)
+				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("%s\n", res.CanonicalPath)
+			sink.Dataf("%s  status=%s\n", resp.OpID, resp.Status)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&ws, "workspace", "", "Workspace ID or slug")
-	cmd.Flags().StringVar(&tab, "tab", "", "Tab ID or legacy @N")
-	cmd.Flags().StringVar(&frag, "fragment", "", "Optional surface fragment")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
-}
-
-// --- grid grid import-tmux ---
-
-func newGridImportTmuxCmd() *cobra.Command {
-	var slug string
-	var name string
-	var asJSON bool
-
-	cmd := &cobra.Command{
-		Use:   "import-tmux <server> [--slug <slug>] [--name <name>] [--json]",
-		Short: "Perform a read-only import of a tmux server into a Grid workspace",
-		Long: "Read a tmux server's sessions, windows, panes, and @rk_* options via " +
-			"POST /api/grid/import-tmux and create a new Grid workspace document.\n\n" +
-			"The source tmux server and snapshot store are never modified.",
-		Args: usageArgs(cobra.ExactArgs(1)),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runGridImportTmux(cmd, args[0], slug, name, asJSON)
-		},
-	}
-	cmd.Flags().StringVar(&slug, "slug", "", "Workspace slug override (default: normalized server name)")
-	cmd.Flags().StringVar(&name, "name", "", "Workspace display name override (default: server name)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit imported workspace metadata as JSON")
-	return cmd
-}
-
-func runGridImportTmux(cmd *cobra.Command, server, slug, name string, asJSON bool) error {
-	sink := newSink(cmd)
-	if msg := validate.ValidateServerName(server); msg != "" {
-		return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("%s", msg)))
-	}
-	client, err := resolveGridClient(cmd)
-	if err != nil {
-		return wrapGridClientErr(sink, asJSON, err)
-	}
-	resp, err := client.ImportTmux(cmdContext(cmd), gridclient.ImportTmuxRequest{
-		Server: server,
-		Slug:   slug,
-		Name:   name,
-	})
-	if err != nil {
-		return wrapGridClientErr(sink, asJSON, err)
-	}
-	doc := resp.Workspace
-	if asJSON {
-		return sink.Envelope(map[string]any{
-			"workspace_id": doc.ID,
-			"slug":         doc.Slug,
-			"name":         doc.Name,
-			"tabs":         len(doc.TabOrder),
-			"surfaces":     len(doc.Surfaces),
-		}, nil)
-	}
-	sink.Dataf("imported %s -> workspace %s (%s, %d tabs, %d surfaces)\n",
-		server, doc.ID, doc.Slug, len(doc.TabOrder), len(doc.Surfaces))
-	return nil
 }

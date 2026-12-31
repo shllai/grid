@@ -7,23 +7,24 @@ import (
 	"fmt"
 	"strings"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
-// GridSpawner implements Spawner targeting a Grid workspace via gridstore.Service.
-// Attempt.Group maps to Tab.Tags=[Group] and Tab.OriginGroup=Group with zero
-// dummy tmux session created, while Attempt.Group in operator/state.yaml and
-// PlanDone completion tracking remain untouched.
+// GridSpawner implements Spawner targeting the singleton host Workspace via
+// gridpages.Service using deterministic top-left placement when any Page
+// exists (or a solo Page when the host has no Pages yet).
 type GridSpawner struct {
-	Service   *gridstore.Service
-	Workspace string // Grid ws_id or slug
+	Service   *gridpages.Service
+	PageID    string // optional explicit target pg_<12> (empty -> top-left on selected/first Page, else solo)
+	PlanKey   string
 	Run       Runner
 	Argv      []string // optional command argv (defaults to interactive shell)
 	PlanIssue string
 }
 
-// Spawn creates or reuses a worktree, runs Prepare, spawns a Grid terminal tab
-// stamped with Attempt.Group, and runs Opened with rollback on persistence failure.
+// Spawn creates or reuses a worktree, runs Prepare, spawns a Grid terminal Tab
+// using top-left placement, and runs Opened with rollback on persistence failure.
 func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 	if s.Service == nil {
 		return SpawnResult{}, errors.New("autopilot: GridSpawner requires non-nil Service")
@@ -90,13 +91,14 @@ func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, 
 		return SpawnResult{}, fmt.Errorf("could not determine branch for worktree %s", worktreePath)
 	}
 
-	tabRes, err := s.Service.SpawnOperatorTab(ctx, gridstore.OperatorTabSpec{
-		Workspace: s.Workspace,
+	tabRes, err := s.Service.SpawnOperatorTab(ctx, gridpages.OperatorTabSpec{
+		PageID:    s.PageID,
 		OpID:      req.OpID,
 		Group:     req.Session,
 		Title:     req.WorktreeName,
 		Cwd:       worktreePath,
 		Argv:      s.Argv,
+		PlanKey:   s.PlanKey,
 		PlanIssue: s.PlanIssue,
 		Note:      req.Note,
 	})
@@ -105,7 +107,7 @@ func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, 
 	}
 
 	spawnRes := SpawnResult{
-		PaneID:       tabRes.SurfaceID,
+		PaneID:       tabRes.TabID,
 		Session:      req.Session,
 		WindowID:     tabRes.TabID,
 		WorktreePath: worktreePath,
@@ -114,12 +116,13 @@ func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, 
 
 	if req.Opened != nil {
 		closeTab := func() error {
-			wsDoc, rerr := s.Service.Store().ReadWorkspace(tabRes.WorkspaceID)
+			wsDoc, rerr := s.Service.Store().ReadWorkspace(ctx)
 			if rerr != nil {
 				return rerr
 			}
-			_, _, cerr := s.Service.CloseTab(ctx, tabRes.WorkspaceID, tabRes.TabID, gridstore.CloseReq{
-				ExpectedRev: wsDoc.Rev,
+			_, cerr := s.Service.CloseTab(ctx, tabRes.TabID, gridv2.CloseTabReq{
+				ExpectedRev:       wsDoc.Rev,
+				ConfirmActiveWork: true,
 			})
 			return cerr
 		}

@@ -134,6 +134,138 @@ func (sv *Service) ListReconciledTerminals(ctx context.Context) ([]gridv2.Reconc
 	return out, nil
 }
 
+// TerminalPaneSnapshot summarizes one reconciled terminal Tab on the host
+// Workspace keyed strictly by public tab_<12> (zero tmux calls).
+type TerminalPaneSnapshot struct {
+	PageID     string
+	TabID      string
+	Cwd        string
+	Command    string
+	AgentState string
+	StateAt    int64
+	PID        int
+	Dead       bool
+}
+
+// SnapshotTerminalPanes snapshots every terminal Tab on the host Workspace
+// using ReconcileWorkspace (zero tmux calls), keyed by public tab_<12>.
+func (sv *Service) SnapshotTerminalPanes(ctx context.Context) (map[string]TerminalPaneSnapshot, error) {
+	if sv == nil || sv.store == nil {
+		return nil, errors.New("gridpages: service not configured")
+	}
+	rec, err := sv.ReconcileWorkspace(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if rec.StoreState != gridv2.StoreOK {
+		return nil, &CorruptError{Path: sv.store.DBPath(), Err: errors.New(rec.Error)}
+	}
+	doc := rec.Workspace
+	out := make(map[string]TerminalPaneSnapshot)
+	for _, pgID := range doc.PageOrder {
+		pg, ok := doc.Pages[pgID]
+		if !ok {
+			continue
+		}
+		for _, tabID := range gridv2.AllTabIDs(pg.Layout) {
+			rtab, ok := rec.Tabs[tabID]
+			if !ok || rtab.Kind != gridv2.TabTerminal || rtab.Terminal == nil {
+				continue
+			}
+			rt := rtab.Terminal
+			cwd := rt.Cwd
+			if cwd == "" {
+				cwd = doc.DefaultCwd
+			}
+			cmd := ""
+			if rt.ForegroundComm != "" {
+				cmd = rt.ForegroundComm
+			} else if len(rt.Argv) > 0 {
+				cmd = filepath.Base(rt.Argv[0])
+			}
+			agentState := ""
+			var stateAt int64
+			var pid int
+			if rt.Agent != nil {
+				agentState = rt.Agent.State
+				stateAt = rt.Agent.StateAt
+				pid = rt.Agent.PID
+			}
+			if pid == 0 && rt.ShellPID > 0 {
+				pid = rt.ShellPID
+			}
+			out[tabID] = TerminalPaneSnapshot{
+				PageID:     pgID,
+				TabID:      tabID,
+				Cwd:        cwd,
+				Command:    cmd,
+				AgentState: agentState,
+				StateAt:    stateAt,
+				PID:        pid,
+				Dead:       rt.State != gridv2.TerminalLive,
+			}
+		}
+	}
+	return out, nil
+}
+
+// SnapshotHostPaneCwds returns live terminal CWDs across the host Workspace.
+func (sv *Service) SnapshotHostPaneCwds(ctx context.Context) ([]string, error) {
+	panes, err := sv.SnapshotTerminalPanes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(panes))
+	out := make([]string, 0, len(panes))
+	for _, p := range panes {
+		if p.Dead || p.Cwd == "" {
+			continue
+		}
+		if _, dup := seen[p.Cwd]; dup {
+			continue
+		}
+		seen[p.Cwd] = struct{}{}
+		out = append(out, p.Cwd)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ProbedTerminal pairs a server-private gmuxd terminal_id with its reconciled
+// public telemetry for offline diagnostics (e.g., autostart.DiagnoseHost).
+type ProbedTerminal struct {
+	TerminalID uint64
+	Terminal   gridv2.ReconciledTerminal
+}
+
+// ProbeHostMux inspects the single host gmuxd read-only (never spawning gmuxd)
+// and returns its structured DaemonHealth alongside any live/restorable/exited
+// terminals reported by HMXP.
+func ProbeHostMux(ctx context.Context, mux MuxEngine, expectActive bool, agentStateDir string) (gridv2.DaemonHealth, []ProbedTerminal) {
+	sv := &Service{mux: mux, agentStateDir: agentStateDir}
+	snap := sv.probeHostMux(ctx, expectActive)
+	if !snap.health.Reachable {
+		return snap.health, nil
+	}
+	tids := make([]uint64, 0, len(snap.terminals))
+	for tid := range snap.terminals {
+		tids = append(tids, tid)
+	}
+	sort.Slice(tids, func(i, j int) bool { return tids[i] < tids[j] })
+	terms := make([]ProbedTerminal, 0, len(tids))
+	for _, tid := range tids {
+		terms = append(terms, ProbedTerminal{
+			TerminalID: tid,
+			Terminal: sv.reconcileTerminal(
+				gridv2.Tab{Kind: gridv2.TabTerminal},
+				TerminalBinding{TerminalID: tid},
+				snap,
+			),
+		})
+	}
+	return snap.health, terms
+}
+
 func (sv *Service) probeHostMux(ctx context.Context, expectActive bool) muxSnapshot {
 	snap := muxSnapshot{
 		terminals: make(map[uint64]gmux.TerminalInfo),
@@ -157,7 +289,7 @@ func (sv *Service) probeHostMux(ctx context.Context, expectActive bool) muxSnaps
 	)
 	if meta := readMuxMetaFile(stateDir); meta != nil {
 		pid = meta.PID
-		spawnMode = meta.SpawnMode
+		spawnMode = meta.SpawnMode.String()
 		unit = meta.Unit
 	}
 	if pid <= 0 {

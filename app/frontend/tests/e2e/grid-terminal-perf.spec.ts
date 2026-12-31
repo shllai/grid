@@ -23,20 +23,23 @@ test.use({
   contextOptions: { reducedMotion: "no-preference" },
 });
 
+const V2_HEADERS = { "X-Grid-Api-Version": "2" };
+
 async function cleanGridWorkspaces(request: APIRequestContext): Promise<void> {
-  const hostRes = await request.get("/api/grid/host");
-  if (!hostRes.ok()) return;
-  const hostBody = (await hostRes.json()) as {
-    host?: { rev: number; workspace_order?: string[] };
+  const wsRes = await request.get("/api/grid/workspace");
+  if (!wsRes.ok()) return;
+  const wsBody = (await wsRes.json()) as {
+    workspace?: { rev: number; page_order?: string[] };
   };
-  let rev = hostBody.host?.rev ?? 0;
-  for (const wsId of hostBody.host?.workspace_order ?? []) {
-    const delRes = await request.post(`/api/grid/workspaces/${wsId}/delete`, {
-      data: { expected_rev: rev, force: true },
+  let rev = wsBody.workspace?.rev ?? 1;
+  for (const pageId of wsBody.workspace?.page_order ?? []) {
+    const delRes = await request.post(`/api/grid/pages/${pageId}/close`, {
+      headers: V2_HEADERS,
+      data: { expected_rev: rev },
     });
     if (delRes.ok()) {
-      const delBody = (await delRes.json()) as { host?: { rev: number } };
-      rev = delBody.host?.rev ?? rev + 1;
+      const delBody = (await delRes.json()) as { workspace?: { rev: number } };
+      rev = delBody.workspace?.rev ?? rev + 1;
     }
   }
 }
@@ -62,81 +65,68 @@ async function seedGridPanes(
   tabId: string;
   surfaceIds: string[];
 }> {
-  const hostRes = await request.get("/api/grid/host");
-  const hostBody = (await hostRes.json()) as { host: { rev: number } };
-  const wsRes = await request.post("/api/grid/workspaces", {
+  const wsRes = await request.get("/api/grid/workspace");
+  const wsBody = (await wsRes.json()) as { workspace: { host_id: string; rev: number } };
+  const pgRes = await request.post("/api/grid/pages", {
+    headers: V2_HEADERS,
     data: {
-      expected_rev: hostBody.host.rev,
-      slug: `perf-${paneCount}`,
-      name: `Perf ${paneCount}`,
-      default_cwd: "/tmp",
-      ephemeral: true,
-    },
-  });
-  expect(wsRes.ok()).toBe(true);
-  const wsBody = (await wsRes.json()) as { workspace: { id: string; rev: number; slug: string } };
-  const wsId = wsBody.workspace.id;
-  let rev = wsBody.workspace.rev;
-
-  const tabRes = await request.post(`/api/grid/workspaces/${wsId}/tabs`, {
-    data: {
-      expected_rev: rev,
-      title: `Perf-${paneCount}`,
-      surface: {
+      expected_rev: wsBody.workspace.rev,
+      title: `Perf ${paneCount}`,
+      tab: {
         kind: "terminal",
         title: "P0",
-        terminal: { cwd: "/tmp", argv: ["/bin/sh", "-c", "exec cat"] },
+        terminal: { spawn: { cwd: "/tmp", argv: ["/bin/sh", "-c", "exec cat"] } },
       },
     },
   });
-  expect(tabRes.ok()).toBe(true);
-  const tabBody = (await tabRes.json()) as {
-    workspace: { rev: number };
-    tab: { id: string; focused_stack_id: string; layout: { active_surface_id: string } };
+  expect(pgRes.ok()).toBe(true);
+  const pgBody = (await pgRes.json()) as {
+    workspace: { host_id: string; rev: number };
+    page: { id: string };
+    tab: { id: string };
   };
-  rev = tabBody.workspace.rev;
-  const tabId = tabBody.tab.id;
-  const surfaceIds: string[] = [tabBody.tab.layout.active_surface_id];
+  let rev = pgBody.workspace.rev;
+  const pageId = pgBody.page.id;
+  const tabId = pgBody.tab.id;
+  const surfaceIds: string[] = [tabId];
 
   // Build a balanced 2x2 (V=4) or 4x4 (V=16) grid via breadth-first splitting
   // so every visible pane gets an equal share of the 1440x900 stage.
   const neighborCmd =
     "i=0; while true; do i=$((i+1)); printf '\\033[36m[stream %d] 0123456789abcdef0123456789abcdef\\033[0m\\n' \"$i\"; sleep 0.1; done";
 
-  const bfsQueue: Array<{ stackId: string; depth: number }> = [
-    { stackId: tabBody.tab.focused_stack_id, depth: 0 },
+  const bfsQueue: Array<{ targetTabId: string; depth: number }> = [
+    { targetTabId: tabId, depth: 0 },
   ];
 
   for (let idx = 1; idx < paneCount; idx++) {
     const parent = bfsQueue.shift()!;
     const dir = parent.depth % 2 === 0 ? "h" : "v";
-    const addRes = await request.post(`/api/grid/workspaces/${wsId}/surfaces/add`, {
+    const addRes = await request.post(`/api/grid/tabs/${parent.targetTabId}/split`, {
+      headers: V2_HEADERS,
       data: {
         expected_rev: rev,
-        tab_id: tabId,
-        target_stack_id: parent.stackId,
-        split_dir: dir,
-        split_after: true,
-        surface: {
+        dir,
+        side: "after",
+        tab: {
           kind: "terminal",
           title: `P${idx}`,
-          terminal: { cwd: "/tmp", argv: ["/bin/sh", "-c", neighborCmd] },
+          terminal: { spawn: { cwd: "/tmp", argv: ["/bin/sh", "-c", neighborCmd] } },
         },
       },
     });
     expect(addRes.ok()).toBe(true);
     const addBody = (await addRes.json()) as {
-      workspace: { rev: number; tabs: Record<string, { focused_stack_id: string }> };
-      surface: { id: string };
+      workspace: { rev: number };
+      tab: { id: string };
     };
     rev = addBody.workspace.rev;
-    surfaceIds.push(addBody.surface.id);
-    const childStackId = addBody.workspace.tabs[tabId].focused_stack_id;
-    bfsQueue.push({ stackId: parent.stackId, depth: parent.depth + 1 });
-    bfsQueue.push({ stackId: childStackId, depth: parent.depth + 1 });
+    surfaceIds.push(addBody.tab.id);
+    bfsQueue.push({ targetTabId: parent.targetTabId, depth: parent.depth + 1 });
+    bfsQueue.push({ targetTabId: addBody.tab.id, depth: parent.depth + 1 });
   }
 
-  return { wsId, slug: wsBody.workspace.slug, tabId, surfaceIds };
+  return { wsId: pgBody.workspace.host_id, slug: pgBody.workspace.host_id, tabId, surfaceIds };
 }
 
 async function attachCdp(page: Page) {
@@ -238,7 +228,7 @@ test.describe("@perf Grid Multi-Pane Performance", () => {
       });
 
       await page.goto(`/workspace/${slug}/${tabId}`);
-      await expect(page.locator("[data-testid^='grid-terminal-sfc_']")).toHaveCount(paneCount, {
+      await expect(page.locator("[data-testid^='grid-terminal-tab_']")).toHaveCount(paneCount, {
         timeout: 20_000,
       });
 

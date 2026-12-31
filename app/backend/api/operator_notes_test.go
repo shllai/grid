@@ -44,7 +44,7 @@ func writeNotesFile(t *testing.T, path, body string) {
 func getNotes(t *testing.T, router http.Handler, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/operator/notes"+query, nil))
+	router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/operator/notes"+query, nil))
 	return rec
 }
 
@@ -170,7 +170,7 @@ func TestOperatorNotes(t *testing.T) {
 func postNote(t *testing.T, router http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/operator/notes", bytes.NewBufferString(body)))
+	router.ServeHTTP(rec, newV2TestRequest(http.MethodPost, "/api/operator/notes", bytes.NewBufferString(body)))
 	return rec
 }
 

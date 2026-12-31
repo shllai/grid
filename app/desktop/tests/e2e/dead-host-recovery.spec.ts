@@ -495,7 +495,14 @@ test.describe(BOOTING_DAEMON_DESCRIBE, () => {
     const server = http.createServer((req, res) => {
       if (req.url === "/api/health") {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ status: "ok", hostname: "booting-e2e", tunnel: Number(parsed.port) }));
+        res.end(
+          JSON.stringify({
+            status: "ok",
+            hostname: "booting-e2e",
+            tunnel: Number(parsed.port),
+            api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
+          }),
+        );
         return;
       }
       res.setHeader("content-type", "text/html");

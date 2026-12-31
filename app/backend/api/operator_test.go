@@ -24,7 +24,7 @@ import (
 // operatorReq builds a POST /operator-request request for subject window @1
 // with the given body.
 func operatorReq(body string) *http.Request {
-	return httptest.NewRequest(http.MethodPost, "/api/windows/@1/operator-request", strings.NewReader(body))
+	return newV2TestRequest(http.MethodPost, "/api/windows/@1/operator-request", strings.NewReader(body))
 }
 
 // operatorSessions builds the two-window fixture: subject window @1 with a
@@ -55,7 +55,7 @@ func TestOperatorRequestGuards(t *testing.T) {
 		req  func() *http.Request
 	}{
 		{name: "invalid window ID", req: func() *http.Request {
-			return httptest.NewRequest(http.MethodPost, "/api/windows/not-a-window/operator-request", strings.NewReader(`{"template":"fix-tab-name"}`))
+			return newV2TestRequest(http.MethodPost, "/api/windows/not-a-window/operator-request", strings.NewReader(`{"template":"fix-tab-name"}`))
 		}},
 		{name: "invalid JSON", req: func() *http.Request { return operatorReq(`{not json`) }},
 	}
@@ -540,7 +540,7 @@ func TestRenderFixTabName(t *testing.T) {
 // serverOperatorReq builds a POST /api/operator-request request with the given
 // body (server-scoped route — no subject window).
 func serverOperatorReq(body string) *http.Request {
-	return httptest.NewRequest(http.MethodPost, "/api/operator-request", strings.NewReader(body))
+	return newV2TestRequest(http.MethodPost, "/api/operator-request", strings.NewReader(body))
 }
 
 // assertNoFetch posts body to the given route and asserts a 400 with ZERO
@@ -684,7 +684,8 @@ func TestServerOperatorRequestSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"spawn-task","text":"fix the flaky test"}`))
+	req := newV2TestRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"spawn-task","text":"fix the flaky test"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1244,7 +1245,8 @@ func TestServerOperatorRequestColorTabsSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"color-tabs"}`))
+	req := newV2TestRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"color-tabs"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1567,7 +1569,8 @@ func TestServerOperatorRequestUpdateAnnotationsSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"update-annotations"}`))
+	req := newV2TestRequest(http.MethodPost, "/api/operator-request?server=grid-daemon", strings.NewReader(`{"template":"update-annotations"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1842,7 +1845,8 @@ func TestUserMessageSuccess(t *testing.T) {
 	router, _ := newChatTestRouter(t, sf, ops)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/windows/@1/operator-request?server=grid-daemon", strings.NewReader(`{"template":"user-message","text":"ship it"}`))
+	req := newV2TestRequest(http.MethodPost, "/api/windows/@1/operator-request?server=grid-daemon", strings.NewReader(`{"template":"user-message","text":"ship it"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -1938,7 +1942,8 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 		ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "❯ "}}
 		router, _ := newChatTestRouter(t, sf, ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/windows/@7/operator-request?server=work", strings.NewReader(`{"template":"fix-tab-name"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/windows/@7/operator-request?server=work", strings.NewReader(`{"template":"fix-tab-name"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -1957,7 +1962,8 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 		ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "❯ "}}
 		router, _ := newChatTestRouter(t, sf, ops)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/operator-request?server=work", strings.NewReader(`{"template":"whats-stuck"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/operator-request?server=work", strings.NewReader(`{"template":"whats-stuck"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -1983,7 +1989,8 @@ func TestOperatorRequestCrossServerRoutesToHostOperatorAndQueuesOnDaemon(t *test
 		ops := &mockTmuxOps{}
 		server := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/windows/@7/operator-request?server=work", strings.NewReader(`{"template":"fix-tab-name"}`))
+		req := newV2TestRequest(http.MethodPost, "/api/windows/@7/operator-request?server=work", strings.NewReader(`{"template":"fix-tab-name"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		server.buildRouter().ServeHTTP(rec, req)
 		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":true`) {

@@ -58,18 +58,18 @@ def main() -> int:
             print("gridd GET / ->", err.code, err_body["code"])
 
         status1, created = post_json(
-            f"{base}/api/grid/workspaces",
-            {"expected_rev": 0, "slug": "alpha", "name": "Alpha"},
-            {"X-Grid-Api-Version": "1"},
+            f"{base}/api/grid/pages",
+            {"expected_rev": 1, "title": "Alpha"},
+            {"X-Grid-Api-Version": "2"},
         )
         assert status1 == 200, (status1, created)
-        ws_id = created["workspace"]["id"]
-        (home / "ws_id").write_text(ws_id)
-        print("gridd POST v1 workspace slug =", created["workspace"]["slug"], "rev =", created["host"]["rev"])
+        page_id = created["page"]["id"]
+        (home / "page_id").write_text(page_id)
+        print("gridd POST v2 page title =", created["page"]["title"], "rev =", created["workspace"]["rev"])
 
         status99, refused = post_json(
-            f"{base}/api/grid/workspaces",
-            {"expected_rev": 1, "slug": "blocked", "name": "Blocked"},
+            f"{base}/api/grid/pages",
+            {"expected_rev": 2, "title": "Blocked"},
             {"X-Grid-Api-Version": "99"},
         )
         print(
@@ -79,22 +79,22 @@ def main() -> int:
             f"supported={refused['api']['min']}..{refused['api']['max']}",
         )
 
-        with urllib.request.urlopen(f"{base}/api/grid/host", timeout=2.0) as resp:
-            host_after = json.loads(resp.read())["host"]
-        print("gridd host rev after refusal =", host_after["rev"], "workspaces =", len(host_after["workspaces"]))
+        with urllib.request.urlopen(f"{base}/api/grid/workspace", timeout=2.0) as resp:
+            ws_after = json.loads(resp.read())["workspace"]
+        print("gridd workspace rev after refusal =", ws_after["rev"], "pages =", len(ws_after["pages"]))
         return 0
 
     if phase == "serve":
         prev_host_id = (home / "gridd_host_id").read_text().strip()
-        prev_ws_id = (home / "ws_id").read_text().strip()
+        prev_page_id = (home / "page_id").read_text().strip()
         print("serve.serverMode =", health["serverMode"])
         print("serve.capabilities =", json.dumps(health["capabilities"], sort_keys=True))
         print("host.id preserved =", health["host"]["id"] == prev_host_id)
 
-        with urllib.request.urlopen(f"{base}/api/grid/host", timeout=2.0) as resp:
-            host_doc = json.loads(resp.read())["host"]
-        ws = host_doc["workspaces"][prev_ws_id]
-        print("workspace preserved =", ws["id"] == prev_ws_id and ws["slug"] == "alpha" and host_doc["rev"] == 1)
+        with urllib.request.urlopen(f"{base}/api/grid/workspace", timeout=2.0) as resp:
+            ws_doc = json.loads(resp.read())["workspace"]
+        pg = ws_doc["pages"][prev_page_id]
+        print("page preserved =", pg["id"] == prev_page_id and pg["title"] == "Alpha" and ws_doc["rev"] == 2)
         return 0
 
     raise ValueError(f"unknown phase {phase!r}")

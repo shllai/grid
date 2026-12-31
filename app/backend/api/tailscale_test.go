@@ -124,7 +124,7 @@ func TestTailscaleStatusRoute(t *testing.T) {
 	t.Run("unwired manager returns default StateOff", func(t *testing.T) {
 		_, router := newTailscaleTestServer(t, nil)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tailscale/status", nil))
+		router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/tailscale/status", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -149,7 +149,7 @@ func TestTailscaleStatusRoute(t *testing.T) {
 		}
 		_, router := newTailscaleTestServer(t, tc)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tailscale/status", nil))
+		router.ServeHTTP(rec, newV2TestRequest(http.MethodGet, "/api/tailscale/status", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -193,7 +193,7 @@ func TestTailscaleLoginAndRetryRoutes(t *testing.T) {
 
 		// Empty body
 		recEmpty := httptest.NewRecorder()
-		router.ServeHTTP(recEmpty, httptest.NewRequest(http.MethodPost, "/api/tailscale/login", nil))
+		router.ServeHTTP(recEmpty, newV2TestRequest(http.MethodPost, "/api/tailscale/login", nil))
 		if recEmpty.Code != http.StatusOK {
 			t.Fatalf("empty body login: status = %d", recEmpty.Code)
 		}

@@ -43,7 +43,7 @@ func TestPlanClearAcceptSkipCustom(t *testing.T) {
 	out := runSweep(t, "a\ns\ne\nShip on Monday\n")
 	wantAll(t, out,
 		"[1/3] SHL-105 · DECISION · unlocks 1", "Which switching model?", "1) Ship both (recommended)", "[a] accept 1  [1-2] pick  [e] custom",
-		"✓ SHL-105 Done · 2 workspaces woken", "[2/3] SHL-106 · GATE", "[3/3] SHL-108",
+		"✓ SHL-105 Done · 1 workspace woken", "[2/3] SHL-106 · GATE", "[3/3] SHL-108",
 		"2 answered (SHL-105, SHL-108) · 1 skipped (SHL-106)")
 	if !slices.Equal(fake.writes, []string{"comment", "map", "state", "comment", "state"}) {
 		t.Fatalf("writes = %v", fake.writes)
@@ -51,7 +51,7 @@ func TestPlanClearAcceptSkipCustom(t *testing.T) {
 	if got := fake.find("SHL-108").comments[0]; !strings.Contains(got, "- **Outcome:** Ship on Monday") {
 		t.Fatalf("comment = %q", got)
 	}
-	if len(woken(t, cronDir)) != 2 || strings.ContainsRune(out, '\x1b') {
+	if len(woken(t, cronDir)) != 1 || strings.ContainsRune(out, '\x1b') {
 		t.Fatalf("woken = %v out = %q", woken(t, cronDir), out)
 	}
 }

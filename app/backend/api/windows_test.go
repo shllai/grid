@@ -36,7 +36,7 @@ func TestDecodeWindowID(t *testing.T) {
 				}},
 			}
 			router := newTestRouter(sf, ops)
-			req := httptest.NewRequest(
+			req := newV2TestRequest(
 				http.MethodPost,
 				"/api/windows/"+tc.raw+"/send",
 				strings.NewReader(`{"mode":"enter"}`),

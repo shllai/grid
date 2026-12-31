@@ -20,7 +20,7 @@ import (
 	"grid/api"
 	"grid/internal/daemon"
 	"grid/internal/ghhooks"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/operator"
 	"grid/internal/portpolicy"
 )
@@ -106,7 +106,7 @@ func TestHooksReceiverWritesTheDoor(t *testing.T) {
 	hooksSourceFn = func() ghhooks.Source { return hooksSource(t) }
 
 	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
-	apiSrv.InitGridService(gridstore.NewStore(filepath.Join(stateHome, "grid", "grid")), nil)
+	apiSrv.InitGridService(gridpages.NewIntegratedStore(filepath.Join(stateHome, "grid", "grid"), gridpages.StoreOptions{}), nil)
 	apiSrv.SetNowFn(hooksNowFn)
 	apiHTTP := httptest.NewServer(apiRouter)
 	t.Cleanup(apiHTTP.Close)

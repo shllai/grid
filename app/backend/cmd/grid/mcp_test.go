@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"grid/api"
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 	"grid/internal/mcp"
 )
@@ -35,7 +35,7 @@ func TestMCPTableResolves(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "gui_exec", "gui_shot", "gui_status", "inventory", "kill", "new_server", "new_window", "notify", "operator", "operator_request", "panes", "process", "riff", "send", "sessions", "skill_topic", "snapshot_list", "snapshot_offers", "snapshot_restore", "snapshot_show", "status", "tab_code", "tab_layout", "tab_show", "tab_web", "tab_web_ls"}
+	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "grid_page_create", "grid_resolve", "grid_tab_close", "grid_tab_create", "grid_tab_move", "grid_workspace", "gui_exec", "gui_shot", "gui_status", "inventory", "kill", "new_server", "new_window", "notify", "operator", "operator_request", "panes", "process", "riff", "send", "sessions", "skill_topic", "snapshot_list", "snapshot_offers", "snapshot_restore", "snapshot_show", "status", "tab_code", "tab_layout", "tab_show", "tab_web", "tab_web_ls"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tool names = %v, want %v", names, want)
 	}
@@ -122,7 +122,7 @@ func TestMCPHelpNamesConnectorCommand(t *testing.T) {
 func TestMCP_NeverToolsExcludedAndToolChildIgnoresDefaultHost(t *testing.T) {
 	never := []string{
 		"serve", "daemon", "hosts", "desktop", "update", "agent setup", "agent hook",
-		"mux guard", "mux init-conf", "mux upgrade-tmux", "mcp", "grid",
+		"mux guard", "mux init-conf", "mux upgrade-tmux", "mcp",
 	}
 	for _, row := range mcp.Table {
 		for _, prefix := range never {
@@ -151,10 +151,18 @@ func TestMCP_NeverToolsExcludedAndToolChildIgnoresDefaultHost(t *testing.T) {
 	}
 
 	ts, _, svc, _, _ := startTestGridAPIServer(t)
-	if _, _, _, err := svc.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: 0,
-		Slug:        "local-mcp-ws",
-		Name:        "LocalMCP",
+	wsDoc, err := svc.Store().ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "LocalMCP",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Docs",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org"},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -166,10 +174,10 @@ func TestMCP_NeverToolsExcludedAndToolChildIgnoresDefaultHost(t *testing.T) {
 		t.Fatalf("inProcessMCPRunner --host exit = %d, remoteHits = %d (stdout=%s stderr=%s)", out.ExitCode, remoteHits.Load(), out.Stdout, out.Stderr)
 	}
 
-	// Running a Grid API command inside inProcessMCPRunner ignores default_host and uses local ts.URL.
-	outGrid := (inProcessMCPRunner{}).Run(t.Context(), []string{"grid", "host", "--json"}, "", mcp.ToolTimeoutCap)
-	if outGrid.ExitCode != 0 || remoteHits.Load() != 0 || !strings.Contains(string(outGrid.Stdout), "local-mcp-ws") {
-		t.Fatalf("inProcessMCPRunner grid host = exit %d remoteHits=%d stdout=%s stderr=%s", outGrid.ExitCode, remoteHits.Load(), outGrid.Stdout, outGrid.Stderr)
+	// Running a Grid API v2 command inside inProcessMCPRunner ignores default_host and uses local ts.URL.
+	outGrid := (inProcessMCPRunner{}).Run(t.Context(), []string{"grid", "workspace", "show", "--json"}, "", mcp.ToolTimeoutCap)
+	if outGrid.ExitCode != 0 || remoteHits.Load() != 0 || !strings.Contains(string(outGrid.Stdout), "LocalMCP") {
+		t.Fatalf("inProcessMCPRunner grid workspace show = exit %d remoteHits=%d stdout=%s stderr=%s", outGrid.ExitCode, remoteHits.Load(), outGrid.Stdout, outGrid.Stderr)
 	}
 }
 

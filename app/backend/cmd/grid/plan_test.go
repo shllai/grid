@@ -13,12 +13,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"grid/api"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/mcp"
+	"grid/internal/planbindings"
 	"grid/internal/settings"
 )
 
@@ -26,9 +27,11 @@ type planTestRig struct {
 	gql      *httptest.Server
 	apiTS    *httptest.Server
 	srv      *api.Server
-	store    *gridstore.Store
-	muxMgr   *gridstore.MuxManager
-	svc      *gridstore.Service
+	store    *gridpages.Store
+	muxMgr   *gridpages.MuxManager
+	svc      *gridpages.Service
+	pb       *planbindings.Service
+	hostID   string
 	gridDir  string
 	stateDir string
 	keyPath  string
@@ -36,43 +39,33 @@ type planTestRig struct {
 
 var activePlanRig *planTestRig
 
-func seedGridWorkspace(t *testing.T, st *gridstore.Store, slug string) {
+func testGridBinding(t *testing.T, _ string) string {
 	t.Helper()
-	if _, err := st.ResolveWorkspaceID(slug); err == nil {
-		return
-	}
-	host, err := st.ReadHost()
-	if err != nil {
-		t.Fatalf("ReadHost: %v", err)
-	}
-	wsID := gridstore.NewWorkspaceID()
-	doc := gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          slug,
-		Name:          slug,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}
-	if _, _, _, err := st.CreateWorkspace(doc, host.Rev, gridstore.OpSpec{}); err != nil {
-		t.Fatalf("CreateWorkspace(%s): %v", slug, err)
-	}
-}
-
-func testGridBinding(t *testing.T, slug string) string {
-	t.Helper()
-	if activePlanRig == nil {
+	if activePlanRig == nil || activePlanRig.pb == nil {
 		t.Fatal("activePlanRig is nil")
 	}
-	got, err := activePlanRig.store.GetPlanProject(slug)
+	listed, err := activePlanRig.pb.List(t.Context())
 	if err != nil {
-		t.Fatalf("GetPlanProject(%s): %v", slug, err)
+		t.Fatalf("pb.List: %v", err)
 	}
-	return got
+	if len(listed.Bindings) == 0 {
+		return ""
+	}
+	return listed.Bindings[0].PlanKey
+}
+
+func testBindPlanKey(t *testing.T, planKey string) {
+	t.Helper()
+	listed, err := activePlanRig.pb.List(t.Context())
+	if err != nil {
+		t.Fatalf("pb.List: %v", err)
+	}
+	if _, err := activePlanRig.pb.Bind(t.Context(), gridv2.BindPlanReq{
+		ExpectedRev: listed.Rev,
+		PlanKey:     planKey,
+	}); err != nil {
+		t.Fatalf("pb.Bind(%s): %v", planKey, err)
+	}
 }
 
 func setGridOriginEnv(t *testing.T, rawURL string) {
@@ -99,8 +92,7 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	t.Setenv(settings.ConfigDirEnv, cfgDir)
 	t.Setenv("GRID_CONFIG_DIR", cfgDir)
 
-	store := gridstore.NewStore(gridDir)
-	seedGridWorkspace(t, store, "work-ws")
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "work-ws"})
 	muxDir, err := os.MkdirTemp("", "pl-mux-*")
 	if err != nil {
 		t.Fatal(err)
@@ -109,8 +101,12 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 		_ = os.RemoveAll(muxDir)
 		_ = store.Close()
 	})
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
+	hostID, err := store.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	origKeyPath := planKeyPathFn
 	origOAuthPath := planOAuthPathFn
@@ -158,6 +154,8 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 		store:    store,
 		muxMgr:   muxMgr,
 		svc:      svc,
+		pb:       srv.PlanBindingsService(),
+		hostID:   hostID,
 		gridDir:  gridDir,
 		stateDir: stateDir,
 		keyPath:  keyPath,
@@ -314,7 +312,7 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 	if out, err := runPlanCLI(t, "", "bind", "https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview"); err != nil {
 		t.Fatalf("bind failed: %v (%s)", err, out)
 	}
-	if got := testGridBinding(t, "work-ws"); got != "573761b6c268" {
+	if got := testGridBinding(t, "work-ws"); linear.ExtractProjectSlug(got) != "573761b6c268" {
 		t.Fatalf("expected work-ws bound to 573761b6c268, got %q", got)
 	}
 
@@ -427,28 +425,19 @@ func TestPlanBindUnbindOwnerHostFencingAndFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bind --takeover failed: %v (%s)", err, out)
 	}
-	if updates != 1 || linear.ParseProjectPolicy(projectContent).OwnerHost != "mac-mini" || testGridBinding(t, "work-ws") != "573761b6c268" {
+	if updates != 1 || linear.ParseProjectPolicy(projectContent).OwnerHost != "mac-mini" || linear.ExtractProjectSlug(testGridBinding(t, "work-ws")) != "573761b6c268" {
 		t.Fatalf("takeover state mismatch: updates=%d owner=%q binding=%q", updates, linear.ParseProjectPolicy(projectContent).OwnerHost, testGridBinding(t, "work-ws"))
 	}
 	if !strings.Contains(out, `"previous_owner": "aws-01"`) || !strings.Contains(out, `"takeover": true`) {
 		t.Fatalf("unexpected takeover receipt:\n%s", out)
 	}
 
-	// 3. Second local workspace bound to same plan: unbinding one keeps owner_host.
-	seedGridWorkspace(t, activePlanRig.store, "second-ws")
-	if out, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "second-ws", "--json"); err != nil {
-		t.Fatalf("already-self bind second-ws failed: %v (%s)", err, out)
+	// 3. Repeat bind when already self-owned does not issue a redundant projectUpdate.
+	if out, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "work-ws", "--json"); err != nil {
+		t.Fatalf("already-self bind failed: %v (%s)", err, out)
 	}
 	if updates != 1 {
 		t.Fatalf("already-self bind should not issue a redundant projectUpdate: updates=%d", updates)
-	}
-	if out, err := runPlanCLI(t, "", "unbind", "-L", "second-ws", "--json"); err != nil {
-		t.Fatalf("unbind second-ws failed: %v (%s)", err, out)
-	} else if !strings.Contains(out, `"owner_host_cleared": false`) {
-		t.Fatalf("expected owner_host_cleared=false while sibling bound:\n%s", out)
-	}
-	if linear.ParseProjectPolicy(projectContent).OwnerHost != "mac-mini" {
-		t.Fatalf("owner_host dropped while sibling workspace still bound")
 	}
 
 	// 4. Unbinding when another host took over never clobbers foreign owner_host.
@@ -919,9 +908,7 @@ func TestPlanList_LabelFilteringAndAllFlag(t *testing.T) {
 	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
 		t.Fatal(err)
 	}
-	if err := activePlanRig.store.SetPlanProject("work-ws", "bbbb2222bbbb"); err != nil {
-		t.Fatal(err)
-	}
+	testBindPlanKey(t, "shllai:bbbb2222bbbb")
 
 	// Default `grid plan list --json`: returns only bound + `plan`-labeled projects (2 rows).
 	out, err := runPlanCLI(t, "", "list", "--json")
@@ -1089,7 +1076,7 @@ func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bind should succeed even if auto-label fails: %v\n%s", err, out)
 	}
-	if got := testGridBinding(t, "work-ws"); got != "573761b6c268" {
+	if got := testGridBinding(t, "work-ws"); linear.ExtractProjectSlug(got) != "573761b6c268" {
 		t.Fatalf("unexpected bind binding: %q", got)
 	}
 }

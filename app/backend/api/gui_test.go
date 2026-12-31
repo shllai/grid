@@ -531,6 +531,7 @@ func TestGuiNoOtherRoutes(t *testing.T) {
 		{http.MethodPost, "/api/gui/host/off"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set(HeaderAPIVersion, "2")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusMethodNotAllowed && rec.Code != http.StatusNotFound {

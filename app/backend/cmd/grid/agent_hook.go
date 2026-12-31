@@ -17,7 +17,8 @@ import (
 
 	"grid/internal/codexstate"
 	"grid/internal/gigfacts"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/ports"
 	"grid/internal/proctree"
 	"grid/internal/tmux"
@@ -571,10 +572,7 @@ func applyGridAgentHookOps(termStr, incStr, sockPath, agent, sessionID string, m
 	cancelSource := tmux.CancellationSourceFor(agent)
 	now := hookNowFn()
 
-	_ = gridstore.UpdateAgentState(agentHookStateDirFn(), terminalID, func(sc *gridstore.AgentStateSidecar) {
-		if inc > 0 {
-			sc.Incarnation = inc
-		}
+	_ = gridpages.UpdateAgentState(agentHookStateDirFn(), terminalID, inc, func(sc *gridv2.AgentStateSidecar) {
 		if pid > 0 {
 			sc.PID = pid
 		}

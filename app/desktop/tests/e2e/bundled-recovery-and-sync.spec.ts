@@ -133,24 +133,27 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     activeDaemons.push(daemonA, daemonB);
     await Promise.all([daemonA.start(), daemonB.start()]);
 
-    // Create workspace on token-protected daemonA with Authorization header.
+    // Create Page on token-protected daemonA with Authorization header.
     const authHeaders = {
       "Content-Type": "application/json",
-      "X-Grid-Api-Version": "1",
+      "X-Grid-Api-Version": "2",
       Authorization: `Bearer ${secretToken}`,
     };
-    const hostARes = await fetch(`${daemonA.origin}/api/grid/host`, {
+    const wsARes0 = await fetch(`${daemonA.origin}/api/grid/workspace`, {
       headers: { Authorization: `Bearer ${secretToken}` },
     });
-    const hostADoc = (await hostARes.json()) as { rev: number };
-    const wsARes = await fetch(`${daemonA.origin}/api/grid/workspaces`, {
+    const wsADoc0 = (await wsARes0.json()) as { workspace: { rev: number } };
+    const wsARes = await fetch(`${daemonA.origin}/api/grid/pages`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        expected_rev: hostADoc.rev,
-        slug: "auth-ws",
-        name: "Auth Workspace",
-        default_cwd: daemonA.homeDir,
+        expected_rev: wsADoc0.workspace.rev,
+        title: "auth-ws",
+        tab: {
+          kind: "terminal",
+          title: "dev",
+          terminal: { spawn: { cwd: daemonA.homeDir } },
+        },
       }),
     });
     expect(wsARes.ok).toBe(true);
@@ -187,7 +190,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === "host-b";
     });
-    await expect(winB.getByTestId("grid-workspace-card-open-ws")).toBeVisible({
+    await expect(winB.locator('[data-page-title="open-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
 
@@ -197,7 +200,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     await tokenInput.fill(secretToken);
     await winA.getByTestId("bundled-auth-submit").click();
 
-    await expect(winA.getByTestId("grid-workspace-card-auth-ws")).toBeVisible({
+    await expect(winA.locator('[data-page-title="auth-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
 
@@ -211,7 +214,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     expect(storageDump).not.toContain(secretToken);
 
     // Host B continues working without ever receiving Host A's token.
-    await expect(winB.getByTestId("grid-workspace-card-open-ws")).toBeVisible();
+    await expect(winB.locator('[data-page-title="open-ws"]')).toBeVisible();
   });
 
   /**
@@ -257,8 +260,8 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === "host-a";
     });
-    await winA.getByTestId("grid-workspace-card-ws-a").click();
-    await expect(winA).toHaveURL(/\/workspace\/ws-a/, { timeout: READY_TIMEOUT });
+    await winA.locator('[data-page-title="ws-a"]').click();
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
 
     // Open Window 2 on Host B.
     const beforeW2 = new Set(app.windows());
@@ -272,7 +275,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === "host-b";
     });
-    await winB.getByTestId("grid-workspace-card-ws-b").click();
+    await winB.locator('[data-page-title="ws-b"]').click();
     const termB = winB.getByTestId(`grid-terminal-${wsB.surfaceId}`);
     await expect(termB).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
 
@@ -300,7 +303,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     // Restart Host A and click Retry -> selected workspace ws-a restores cleanly.
     await daemonA.start();
     await winA.getByTestId("bundled-host-retry").click();
-    await expect(winA).toHaveURL(/\/workspace\/ws-a/, { timeout: READY_TIMEOUT });
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
     const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
     await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
 
@@ -442,7 +445,7 @@ process.exit(1);
     );
 
     await page.getByTestId("bundled-local-start").click();
-    await expect(page.getByTestId("grid-workspace-card-local-ws")).toBeVisible({
+    await expect(page.locator('[data-page-title="local-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
   });
@@ -545,10 +548,10 @@ process.exit(1);
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null }> } } }).gridShell.host.get())) as { name: string | null };
       return b.name === "legacy-box";
     });
-    await expect(winLegacy.getByTestId("grid-workspace-card-legacy-ws")).toBeVisible({
+    await expect(winLegacy.locator('[data-page-title="legacy-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
-    await expect(page.getByTestId("grid-workspace-card-ws-sync")).toBeVisible({
+    await expect(page.locator('[data-page-title="ws-sync"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
 

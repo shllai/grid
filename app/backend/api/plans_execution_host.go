@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
@@ -391,13 +391,6 @@ type peerPlanDetail struct {
 	ExecutionHost *planExecutionHostView `json:"execution_host,omitempty"`
 }
 
-type peerGridHostResponse struct {
-	Workspaces []struct {
-		Slug      string `json:"slug"`
-		Protected bool   `json:"protected,omitempty"`
-	} `json:"workspaces"`
-}
-
 type peerServerEntry struct {
 	Name string `json:"name"`
 }
@@ -417,26 +410,22 @@ func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) 
 	// Prefer Grid's SQLite workspace list (GET /api/grid/host); fall back to
 	// legacy /api/servers only when the peer returns 404 or 503.
 	gridCtx, gridCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
-	var gridHost peerGridHostResponse
+	var gridWS struct {
+		Workspace struct {
+			HostID string `json:"host_id"`
+		} `json:"workspace"`
+	}
 	gridCode, gridRaw, gridErr := s.peerJSONRequest(
 		gridCtx,
 		http.MethodGet,
-		peer.URL+"/api/grid/host",
+		peer.URL+gridv2.PathWorkspace,
 		nil,
 		planPeerReadMaxBytes,
-		&gridHost,
+		&gridWS,
 	)
 	gridCancel()
-	if gridErr == nil && gridCode == http.StatusOK {
-		out := make([]string, 0, len(gridHost.Workspaces))
-		for _, ws := range gridHost.Workspaces {
-			slug := strings.TrimSpace(ws.Slug)
-			if slug == "" || ws.Protected {
-				continue
-			}
-			out = append(out, slug)
-		}
-		return out, nil
+	if gridErr == nil && gridCode == http.StatusOK && gridWS.Workspace.HostID != "" {
+		return []string{gridWS.Workspace.HostID}, nil
 	}
 	if gridErr != nil || (gridCode != http.StatusNotFound && gridCode != http.StatusServiceUnavailable) {
 		msg := ""
@@ -562,7 +551,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	}
 	targetWS := strings.TrimSpace(body.Workspace)
 	if targetWS != "" {
-		if gridstore.ValidateWorkspaceID(targetWS) != nil && gridstore.ValidateWorkspaceSlug(targetWS) != nil {
+		if gridv2.ValidateHostID(targetWS) != nil {
 			if msg := validate.ValidateServerName(targetWS); msg != "" {
 				writeError(w, http.StatusBadRequest, msg)
 				return

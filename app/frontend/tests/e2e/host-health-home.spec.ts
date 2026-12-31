@@ -35,7 +35,7 @@ test.describe("HOST HEALTH home zone", () => {
     await expect(zone.getByText("mem")).toBeVisible();
 
     await expect(
-      page.getByRole("button", { name: "+ New workspace" }),
+      page.getByRole("button", { name: "+ New Page" }),
     ).toBeVisible();
   });
 });

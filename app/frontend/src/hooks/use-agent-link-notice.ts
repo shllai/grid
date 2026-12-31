@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { resolveGridTarget } from "@/api/grid-client";
+import { resolveGridV2Target } from "@/api/grid-v2-client";
 import type { PaletteAction } from "@/components/command-palette";
 import { useToast } from "@/components/toast";
 import { SessionContext, type OpenURLNotice } from "@/contexts/session-context";
@@ -22,12 +22,11 @@ export function useAgentLinkNotice(server?: string, window?: string, slot?: TopB
         current.onNavigate(link.windowId);
         return;
       }
-      void resolveGridTarget({ workspace: link.server, tab: link.windowId })
+      void resolveGridV2Target(link.windowId)
         .then((resolved) => {
           void navigate({
             to: "/workspace/$workspace/$tab",
-            params: { workspace: resolved.workspace_slug, tab: resolved.tab_id },
-            hash: resolved.surface_id || undefined,
+            params: { workspace: resolved.host_id, tab: resolved.tab_id },
           });
         })
         .catch(() => {

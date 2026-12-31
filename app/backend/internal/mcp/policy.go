@@ -143,11 +143,22 @@ var readOnlyAnn = Annotations{ReadOnly: true, Destructive: false, Idempotent: tr
 // generation. targetArg and windowArg are positional, so they carry their own
 // descriptions (there is no pflag usage to inherit).
 var (
+	gridTabIDPattern    = `^tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}$`
+	gridPageIDPattern   = `^pg_[0123456789abcdefghjkmnpqrstvwxyz]{12}$`
+	gridTabAddrPattern  = `^(tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}|https://[a-z0-9.-]+(:[0-9]+)?/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12})$`
+	gridTabKindEnum     = []string{"terminal", "webview", "plan", "settings"}
+	gridTabMoveModeEnum = []string{"new_page", "page_top_left", "tab_pane", "split_tab"}
+
 	serverArg = Arg{Name: "server", Flag: "-L", Type: ArgString}
 	targetArg = Arg{
 		Name: "target", Positional: 1, Type: ArgString, Required: true,
-		Pattern:     `^(%\d+|@\d+|=.+:.+)$`,
-		Description: "The pane or window to address: %N (pane), @N (window — resolves to its agent pane), or =session:window (exact)",
+		Pattern:     `^(tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}|https://[a-z0-9.-]+(:[0-9]+)?/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}|%\d+|@\d+|=.+:.+)$`,
+		Description: "The terminal Tab or pane to address: tab_<12>, canonical https://<fqdn>[:port]/tab_<12>, or legacy tmux %N / @N / =session:window",
+	}
+	gridTabTargetArg = Arg{
+		Name: "target", Positional: 1, Type: ArgString, Required: true,
+		Pattern:     gridTabAddrPattern,
+		Description: "Public Tab ID (tab_<12>) or canonical HTTPS Tab URL (https://<fqdn>[:port]/tab_<12>)",
 	}
 	windowArg = Arg{
 		Name: "window", Positional: 1, Type: ArgString, Required: true,
@@ -755,5 +766,89 @@ var Table = []Row{
 		},
 		Result:      ResultJSON,
 		Annotations: Annotations{Idempotent: true},
+	},
+	{
+		Tool:        "grid_workspace",
+		Path:        "grid workspace show",
+		Args:        []Arg{jsonLiteral},
+		Result:      ResultJSON,
+		Annotations: readOnlyAnn,
+		Description: "Inspect the reconciled singleton host Workspace (host_<12>), its Pages (pg_<12>), Tabs (tab_<12>), selection, bound plans, and host gmuxd engine health.",
+	},
+	{
+		Tool:        "grid_resolve",
+		Path:        "grid resolve",
+		Args:        []Arg{gridTabTargetArg, jsonLiteral},
+		Result:      ResultJSON,
+		Annotations: readOnlyAnn,
+		Description: "Resolve a bare tab_<12> or canonical HTTPS Tab URL (https://<fqdn>[:port]/tab_<12>) to its Page, Tab, and canonical_url.",
+	},
+	{
+		Tool: "grid_page_create",
+		Path: "grid page create",
+		Args: []Arg{
+			{Name: "title", Flag: "--title", Type: ArgString},
+			{Name: "tab_title", Flag: "--tab-title", Type: ArgString},
+			{Name: "kind", Flag: "--kind", Type: ArgString, Enum: gridTabKindEnum},
+			{Name: "url", Flag: "--url", Type: ArgString},
+			{Name: "cwd", Flag: "--cwd", Type: ArgString},
+			{Name: "project", Flag: "--project", Type: ArgString},
+			{Name: "section", Flag: "--section", Type: ArgString},
+			{Name: "tag", Flag: "--tag", Type: ArgStringArray},
+			jsonLiteral,
+		},
+		Result:      ResultJSON,
+		Annotations: Annotations{},
+		Description: "Create a new solo Page (pg_<12>) with one initial Tab (tab_<12>) on this host Workspace. No shell command strings over MCP.",
+	},
+	{
+		Tool: "grid_tab_create",
+		Path: "grid tab create",
+		Args: []Arg{
+			{Name: "page", Flag: "--page", Type: ArgString, Pattern: gridPageIDPattern},
+			{Name: "solo", Flag: "--solo", Type: ArgBoolean},
+			{Name: "anchor", Flag: "--anchor", Type: ArgString, Pattern: gridTabIDPattern},
+			{Name: "title", Flag: "--title", Type: ArgString},
+			{Name: "kind", Flag: "--kind", Type: ArgString, Enum: gridTabKindEnum},
+			{Name: "url", Flag: "--url", Type: ArgString},
+			{Name: "cwd", Flag: "--cwd", Type: ArgString},
+			{Name: "project", Flag: "--project", Type: ArgString},
+			{Name: "section", Flag: "--section", Type: ArgString},
+			{Name: "tag", Flag: "--tag", Type: ArgStringArray},
+			{Name: "no_focus", Flag: "--no-focus", Type: ArgBoolean},
+			jsonLiteral,
+		},
+		Result:      ResultJSON,
+		Annotations: Annotations{},
+		Description: "Create a Grid Tab (tab_<12>). Defaults to deterministic top-left placement on the target/selected Page (or a solo Page when empty or solo:true). No shell command strings over MCP.",
+	},
+	{
+		Tool: "grid_tab_move",
+		Path: "grid tab move",
+		Args: []Arg{
+			gridTabTargetArg,
+			{Name: "mode", Flag: "--mode", Type: ArgString, Enum: gridTabMoveModeEnum},
+			{Name: "page", Flag: "--page", Type: ArgString, Pattern: gridPageIDPattern},
+			{Name: "target_tab", Flag: "--target-tab", Type: ArgString, Pattern: gridTabIDPattern},
+			{Name: "dir", Flag: "--dir", Type: ArgString, Enum: []string{"h", "v"}},
+			{Name: "side", Flag: "--side", Type: ArgString, Enum: []string{"before", "after"}},
+			{Name: "page_title", Flag: "--page-title", Type: ArgString},
+			jsonLiteral,
+		},
+		Result:      ResultJSON,
+		Annotations: Annotations{},
+		Description: "Move a Tab on the same host (layout-only). Preserves tab_<12>, canonical URL, live terminal/session, and plan/operator bindings; cross-host moves are forbidden.",
+	},
+	{
+		Tool: "grid_tab_close",
+		Path: "grid tab close",
+		Args: []Arg{
+			gridTabTargetArg,
+			{Name: "confirm_active_work", Flag: "--confirm-active-work", Type: ArgBoolean},
+			jsonLiteral,
+		},
+		Result:      ResultJSON,
+		Annotations: Annotations{Destructive: true},
+		Description: "Explicitly close a Grid Tab (no detach). Terminates only that terminal Tab, preserves sibling terminals and host gmuxd, atomically clears affected Operator/issue bindings, and durably retires tab_<12>.",
 	},
 }

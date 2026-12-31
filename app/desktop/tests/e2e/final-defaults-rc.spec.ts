@@ -266,14 +266,14 @@ process.exit(1);
     });
     await page.getByTestId("bundled-local-start").click();
 
-    await expect(page.getByTestId("grid-workspace-card-rc-ws")).toBeVisible({
+    await expect(page.locator('[data-page-title="rc-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
     const callsLog = readFileSync(callsFile, "utf8");
     expect(callsLog).toContain(JSON.stringify(["daemon", "supervise", "on", "--now", "--json"]));
 
     // Open terminal and verify live gmuxd survives a local gridd restart.
-    await page.getByTestId("grid-workspace-card-rc-ws").click();
+    await page.locator('[data-page-title="rc-ws"]').click();
     const term = page.getByTestId(`grid-terminal-${ws.surfaceId}`);
     await expect(term).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
     await term.click();

@@ -551,7 +551,8 @@ func TestPlanRoutes_StaleWhileErrorOnRateLimitAnd429OnWrites(t *testing.T) {
 	}
 
 	// Writes MUST NOT serve stale data: POST .../answer returns HTTP 429.
-	req := httptest.NewRequest(http.MethodPost, answerPath, strings.NewReader(`{"result":"WebGL."}`))
+	req := newV2TestRequest(http.MethodPost, answerPath, strings.NewReader(`{"result":"WebGL."}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)

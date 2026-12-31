@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/operator"
 	"grid/internal/riff"
 
@@ -176,7 +176,9 @@ func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp st
 	stamp := e.env.now().UTC().Format(time.RFC3339)
 	opID := a.DispatchOpID
 	if opID == "" {
-		opID = gridstore.NewOpID()
+		if gen, err := gridv2.NewOpID(); err == nil {
+			opID = gen
+		}
 	}
 	req.OpID = opID
 	if err := e.guarded(id, fp, func(t *operator.Attempt) {

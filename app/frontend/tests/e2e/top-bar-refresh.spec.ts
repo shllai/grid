@@ -12,85 +12,69 @@ import { mockStateSocket } from "./_state-socket-mock";
  * `/workspace/default`.
  */
 
-const WS_ID = "ws_01JH8888888888888888888888";
-const TAB_ID = "tab_01JH8888888888888888888888";
-const SFC_ID = "sfc_01JH8888888888888888888888";
-const RES_ID = "res_01JH8888888888888888888888";
+const HOST_ID = "host_y8m4k2qx7n3p";
+const PAGE_ID = "pg_3mx8k4qp9w2d";
+const TAB_ID = "tab_7kf3m9x2qp4d";
 
 async function mockBackend(page: Page): Promise<void> {
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
   await page.route("**/api/servers", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
-  await page.route("**/api/grid/host", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        store_state: "ok",
-        host: {
-          schema_version: 1,
-          rev: 1,
-          updated_at: "2026-12-29T00:00:00Z",
-          workspace_order: [WS_ID],
-          workspaces: {},
-        },
-        workspaces: [
-          {
-            id: WS_ID,
-            slug: "default",
-            name: "Default",
-            store_state: "ok",
-            tab_count: 1,
-            mux_running: false,
-          },
-        ],
-      }),
-    }),
-  );
-  await page.route("**/api/grid/workspaces/*", (route) =>
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         store_state: "ok",
         workspace: {
-          schema_version: 1,
+          schema_version: 3,
+          host_id: HOST_ID,
           rev: 1,
           updated_at: "2026-12-29T00:00:00Z",
-          id: WS_ID,
-          slug: "default",
           name: "Default",
-          tab_order: [TAB_ID],
+          selected_page_id: PAGE_ID,
+          page_order: [PAGE_ID],
+          pages: {
+            [PAGE_ID]: {
+              id: PAGE_ID,
+              title: "Default",
+              focused_pane_id: "pane_01",
+              focused_tab_id: TAB_ID,
+              layout: {
+                type: "pane",
+                id: "pane_01",
+                active_tab_id: TAB_ID,
+                tab_ids: [TAB_ID],
+              },
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
+            },
+          },
           tabs: {
             [TAB_ID]: {
               id: TAB_ID,
+              page_id: PAGE_ID,
+              kind: "webview",
               title: "Webview",
-              focused_stack_id: "stk_1",
-              layout: {
-                type: "stack",
-                id: "stk_1",
-                active_surface_id: SFC_ID,
-                surface_ids: [SFC_ID],
-              },
+              webview: { url: "about:blank" },
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
             },
           },
-          surfaces: {
-            [SFC_ID]: { id: SFC_ID, kind: "webview", resource_id: RES_ID, title: "Webview" },
-          },
-          resources: {
-            [RES_ID]: { id: RES_ID, kind: "webview", webview: { url: "about:blank" } },
-          },
+          plan_bindings: [],
         },
-        surfaces: {
-          [SFC_ID]: { id: SFC_ID, kind: "webview", resource_id: RES_ID, state: "ready" },
+        selection: {
+          selected_page_id: PAGE_ID,
+          focused_tab_id: TAB_ID,
+          visible_tab_ids: [TAB_ID],
+        },
+        tabs: {
+          [TAB_ID]: { id: TAB_ID, kind: "webview", state: "ready" },
         },
         engine: { reachable: false, status: "stopped" },
       }),
     }),
-  );
-  await page.route("**/api/grid/workspaces/*/closed", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: '{"entries":[]}' }),
   );
   await mockStateSocket(page, { sessions: "[]" });
 }
@@ -100,8 +84,8 @@ const refreshButton = (page: Page) => page.getByRole("button", { name: "Refresh 
 test.describe("Top-bar RefreshButton", () => {
   test.beforeEach(async ({ page }) => {
     await mockBackend(page);
-    await page.goto(`/workspace/default/${TAB_ID}`);
-    await expect(page.getByTestId("workspace-tab-heading")).toBeVisible({ timeout: 10_000 });
+    await page.goto(`/workspace/${HOST_ID}/${TAB_ID}`);
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
   });
 
   /**

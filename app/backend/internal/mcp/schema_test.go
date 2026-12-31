@@ -257,7 +257,7 @@ func TestInputSchemaShape(t *testing.T) {
 		t.Error("literal --json leaked into properties")
 	}
 	target := props["target"].(map[string]any)
-	if target["type"] != "string" || target["pattern"] != `^(%\d+|@\d+|=.+:.+)$` {
+	if target["type"] != "string" || target["pattern"] != targetArg.Pattern {
 		t.Errorf("target prop = %v", target)
 	}
 	if target["description"] == nil || target["description"] == "" {

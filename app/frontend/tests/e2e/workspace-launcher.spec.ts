@@ -103,125 +103,120 @@ async function mockBackend(
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
-  await page.route("**/api/grid/host", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        store_state: "ok",
-        host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_hexokit"], workspaces: {} },
-        workspaces: [
-          {
-            id: "ws_hexokit",
-            slug: SERVER,
-            name: SERVER,
-            default_cwd: "/home/u/code/sahil87/hexokit",
-            store_state: "ok",
-            tab_count: 1,
-            mux_running: false,
-          },
-        ],
-      }),
-    }),
-  );
-  await page.route("**/api/grid/workspaces", async (route) => {
-    const body = JSON.parse(route.request().postData() ?? "{}") as {
-      slug: string;
-      name: string;
-      default_cwd?: string;
-    };
-    createdServers.push({ name: body.name, cwd: body.default_cwd });
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_hexokit", "ws_new"], workspaces: {} },
-        workspace: {
-          schema_version: 1,
-          rev: 1,
-          updated_at: "",
-          id: "ws_new",
-          slug: body.slug,
-          name: body.name,
-          default_cwd: body.default_cwd,
-          tab_order: [],
-          tabs: {},
-          surfaces: {},
-          resources: {},
-        },
-        idempotent_replay: false,
-      }),
-    });
-  });
-  await page.route("**/api/grid/workspaces/*/tabs", async (route) => {
-    const wsId = new URL(route.request().url()).pathname.split("/").at(-2) ?? "ws_new";
-    const body = JSON.parse(route.request().postData() ?? "{}") as {
-      title: string;
-      surface?: { terminal?: { argv?: string[] } };
-    };
-    createdGridTabs.push({ wsId, title: body.title, argv: body.surface?.terminal?.argv });
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        workspace: {
-          schema_version: 1,
-          rev: 2,
-          updated_at: "",
-          id: wsId,
-          slug: body.title.toLowerCase(),
-          name: body.title,
-          tab_order: ["tab_new"],
-          tabs: {
-            tab_new: {
-              id: "tab_new",
-              title: body.title,
-              focused_stack_id: "stk_1",
-              layout: { type: "stack", id: "stk_1", active_surface_id: "sfc_1", surface_ids: ["sfc_1"] },
-            },
-          },
-          surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: body.title } },
-          resources: { res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } } },
-        },
-        tab: { id: "tab_new", title: body.title, layout: null },
-        idempotent_replay: false,
-      }),
-    });
-  });
-  await page.route("**/api/grid/workspaces/*/closed", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: '{"entries":[]}' }),
-  );
-  await page.route("**/api/grid/workspaces/*", (route) =>
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         store_state: "ok",
         workspace: {
-          schema_version: 1,
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
           rev: 1,
           updated_at: "",
-          id: "ws_hexokit",
-          slug: SERVER,
           name: SERVER,
           default_cwd: "/home/u/code/sahil87/hexokit",
-          tab_order: ["tab_1"],
-          tabs: {
-            tab_1: {
-              id: "tab_1",
-              title: "sunny-merlin",
-              focused_stack_id: "stk_1",
-              layout: { type: "stack", id: "stk_1", active_surface_id: "sfc_1", surface_ids: ["sfc_1"] },
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          page_order: ["pg_3mx8k4qp9w2d"],
+          pages: {
+            pg_3mx8k4qp9w2d: {
+              id: "pg_3mx8k4qp9w2d",
+              title: SERVER,
+              focused_pane_id: "pane_01",
+              focused_tab_id: "tab_7kf3m9x2qp4d",
+              layout: {
+                type: "pane",
+                id: "pane_01",
+                active_tab_id: "tab_7kf3m9x2qp4d",
+                tab_ids: ["tab_7kf3m9x2qp4d"],
+              },
+              created_at: "",
+              updated_at: "",
             },
           },
-          surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: "sunny-merlin" } },
-          resources: { res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } } },
+          tabs: {
+            tab_7kf3m9x2qp4d: {
+              id: "tab_7kf3m9x2qp4d",
+              page_id: "pg_3mx8k4qp9w2d",
+              kind: "webview",
+              title: "sunny-merlin",
+              webview: { url: "about:blank" },
+              created_at: "",
+              updated_at: "",
+            },
+          },
+          plan_bindings: [],
         },
-        surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" } },
+        selection: {
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          focused_tab_id: "tab_7kf3m9x2qp4d",
+          visible_tab_ids: ["tab_7kf3m9x2qp4d"],
+        },
+        tabs: {
+          tab_7kf3m9x2qp4d: { id: "tab_7kf3m9x2qp4d", kind: "webview", state: "ready" },
+        },
         engine: { reachable: false, status: "stopped" },
       }),
     }),
   );
+  await page.route("**/api/grid/pages", async (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}") as {
+      title: string;
+      tab?: { title?: string; terminal?: { spawn?: { cwd?: string; argv?: string[] } } };
+    };
+    createdServers.push({ name: body.title, cwd: body.tab?.terminal?.spawn?.cwd });
+    createdGridTabs.push({
+      wsId: "host_y8m4k2qx7n3p",
+      title: body.tab?.title ?? body.title,
+      argv: body.tab?.terminal?.spawn?.argv,
+    });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        workspace: {
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
+          rev: 2,
+          updated_at: "",
+          name: SERVER,
+          selected_page_id: "pg_4nx9m5rq8x3e",
+          page_order: ["pg_3mx8k4qp9w2d", "pg_4nx9m5rq8x3e"],
+          pages: {},
+          tabs: {},
+          plan_bindings: [],
+        },
+        page: {
+          id: "pg_4nx9m5rq8x3e",
+          title: body.title,
+          focused_pane_id: "pane_02",
+          focused_tab_id: "tab_8mg4n8y3rq5e",
+          layout: {
+            type: "pane",
+            id: "pane_02",
+            active_tab_id: "tab_8mg4n8y3rq5e",
+            tab_ids: ["tab_8mg4n8y3rq5e"],
+          },
+          created_at: "",
+          updated_at: "",
+        },
+        tab: {
+          id: "tab_8mg4n8y3rq5e",
+          page_id: "pg_4nx9m5rq8x3e",
+          kind: "terminal",
+          title: body.tab?.title ?? body.title,
+          created_at: "",
+          updated_at: "",
+        },
+        selection: {
+          selected_page_id: "pg_4nx9m5rq8x3e",
+          focused_tab_id: "tab_8mg4n8y3rq5e",
+          visible_tab_ids: ["tab_8mg4n8y3rq5e"],
+        },
+        idempotent_replay: false,
+      }),
+    });
+  });
   await page.route("**/api/worktrees*", (route) =>
     route.fulfill({
       status: 200,
@@ -325,8 +320,8 @@ test.describe("workspace & hop launcher v2", () => {
   test("H2 tap-vs-hold: tap opens NewSheet, hold shows live-measured sidebar dial and blooms at 700ms", async ({ page }) => {
     await spoofMacShell(page);
     await mockBackend(page, "ready");
-    await page.goto(`/workspace/${SERVER}/tab_1`);
-    await expect(page.getByTestId("workspace-tab-heading")).toBeVisible();
+    await page.goto(`/workspace/${SERVER}/tab_7kf3m9x2qp4d`);
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible();
 
     // Quick tap (< 180ms) -> NewSheet
     await page.keyboard.press("Meta+KeyN");
@@ -378,8 +373,8 @@ test.describe("workspace & hop launcher v2", () => {
   test("auto-focused filter input, retired 1-9, Shell/Agent toggle, single-Esc dismiss, and Smart Filter C1 URL clone", async ({ page }) => {
     await spoofMacShell(page);
     const { createdServers, createdGridTabs } = await mockBackend(page, "ready");
-    await page.goto(`/workspace/${SERVER}/tab_1`);
-    await expect(page.getByTestId("workspace-tab-heading")).toBeVisible();
+    await page.goto(`/workspace/${SERVER}/tab_7kf3m9x2qp4d`);
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible();
 
     await page.keyboard.down("Meta");
     await page.keyboard.down("KeyN");

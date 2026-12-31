@@ -10,21 +10,25 @@ import (
 	"time"
 
 	"grid/internal/gigfacts"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 	"grid/internal/snapshot"
 )
 
 type fakeServerBridge struct {
-	svc      *gridstore.Service
+	svc      *gridpages.Service
+	pb       *planbindings.Service
 	origin   string
 	changed  []string
 	notified []string
 	facts    gigfacts.Snapshot
 }
 
-func (f *fakeServerBridge) GridService() *gridstore.Service { return f.svc }
+func (f *fakeServerBridge) GridService() *gridpages.Service    { return f.svc }
+func (f *fakeServerBridge) PlanBindings() *planbindings.Service { return f.pb }
 func (f *fakeServerBridge) PlanRouter() (*linear.MultiHostCache, error) {
 	return nil, errors.New("unconfigured")
 }
@@ -39,70 +43,62 @@ func (f *fakeServerBridge) Notify(_ context.Context, title, body, _ string) {
 func (f *fakeServerBridge) GigFactsSnapshot() gigfacts.Snapshot { return f.facts }
 
 func TestBuildGridPlanMachineEnvRequiresSingletonService(t *testing.T) {
-	if _, err := BuildGridPlanMachineEnv(context.Background(), GridPlanEnvOptions{Workspace: "ws"}); err == nil {
+	if _, err := BuildGridPlanMachineEnv(context.Background(), GridPlanEnvOptions{Workspace: "host_y8m4k2qx7n3p"}); err == nil {
 		t.Fatal("expected error when Service is nil")
 	}
 }
 
-func TestRuntimeUsesSingletonGridService(t *testing.T) {
+func TestRuntimeUsesSingletonGridServiceAndPlanBindings(t *testing.T) {
 	tmp := t.TempDir()
 	gridDir := filepath.Join(tmp, "grid")
-	store := gridstore.NewStore(gridDir)
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "Alpha"})
 	t.Cleanup(func() { _ = store.Close() })
 
-	wsID := gridstore.NewWorkspaceID()
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "alpha-ws",
-		Name:          "Alpha",
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
+	ctx := context.Background()
+	wsDoc, err := store.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetPlanProject("alpha-ws", "proj-1"); err != nil {
+	pb := planbindings.NewService(gridpages.NewPlanBindingsCoordinator(store))
+	if _, err := pb.Bind(ctx, gridv2.BindPlanReq{
+		ExpectedRev: wsDoc.Rev,
+		PlanKey:     "shllai:proj-1",
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 	statePath := filepath.Join(tmp, "operator", "state.yaml")
 	cronDir := filepath.Join(tmp, "cron")
 
 	rt := New(Options{
-		ResolveSelf:  func() (string, error) { return "/usr/local/bin/gridd", nil },
-		StatePathFn:  func() (string, error) { return statePath, nil },
-		CronDirFn:    func() (string, error) { return cronDir, nil },
+		ResolveSelf:    func() (string, error) { return "/usr/local/bin/gridd", nil },
+		StatePathFn:    func() (string, error) { return statePath, nil },
+		CronDirFn:      func() (string, error) { return cronDir, nil },
 		HostWakePathFn: func() (string, error) { return filepath.Join(tmp, "operator", "host.wake"), nil },
 	})
-	bridge := &fakeServerBridge{svc: svc, origin: "http://127.0.0.1:6133"}
-	rt.AttachServer(context.Background(), bridge)
+	bridge := &fakeServerBridge{svc: svc, pb: pb, origin: "https://grid.example.org"}
+	rt.AttachServer(ctx, bridge)
 
 	hl, ok := rt.BuildHostOperatorLoop(snapshot.NewStore(filepath.Join(tmp, "snapshots")))
 	if !ok || hl == nil {
 		t.Fatalf("BuildHostOperatorLoop = (%v, %v), want non-nil true", hl, ok)
 	}
 
-	slugs, err := rt.ListGridWorkspaces(context.Background())
-	if err != nil || len(slugs) != 1 || slugs[0] != "alpha-ws" {
-		t.Fatalf("ListGridWorkspaces = (%v, %v), want [alpha-ws]", slugs, err)
+	hosts, err := rt.ListGridWorkspaces(ctx)
+	if err != nil || len(hosts) != 1 || hosts[0] != wsDoc.HostID {
+		t.Fatalf("ListGridWorkspaces = (%v, %v), want [%s]", hosts, err, wsDoc.HostID)
 	}
-	proj, err := rt.GetGridWorkspacePlanProject(context.Background(), "alpha-ws")
-	if err != nil || proj != "proj-1" {
-		t.Fatalf("GetGridWorkspacePlanProject = (%q, %v), want proj-1", proj, err)
+	targets, err := rt.ListBoundPlanTargets(ctx, hosts)
+	if err != nil || len(targets) != 1 || targets[0].PlanKey.String() != "shllai:proj-1" {
+		t.Fatalf("ListBoundPlanTargets = (%+v, %v)", targets, err)
 	}
 
 	// Unbound workspace autopilot step runs cleanly over singleton Grid service.
-	pass, err := rt.RunUnboundWorkspaceAutopilotStep(context.Background(), "alpha-ws")
+	pass, err := rt.RunUnboundWorkspaceAutopilotStep(ctx, wsDoc.HostID)
 	if err != nil || pass == nil || pass.Busy {
 		t.Fatalf("RunUnboundWorkspaceAutopilotStep = (%+v, %v)", pass, err)
 	}
-	// Verify state.yaml was untouched on empty workspace.
 	if st, err := operator.Load(statePath); err != nil || len(st.Attempts) != 0 {
 		t.Fatalf("unexpected operator state: (%+v, %v)", st, err)
 	}
@@ -119,7 +115,7 @@ func TestGridSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 	tmp := t.TempDir()
-	store := gridstore.NewStore(filepath.Join(tmp, "grid"))
+	store := gridpages.NewIntegratedStore(filepath.Join(tmp, "grid"), gridpages.StoreOptions{DefaultName: "Snap WS"})
 	t.Cleanup(func() { _ = store.Close() })
 	muxDir, err := os.MkdirTemp("", "gmux-sr-")
 	if err != nil {
@@ -127,60 +123,58 @@ func TestGridSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	agentDir := filepath.Join(tmp, "agent-state")
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: agentDir})
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
+	t.Cleanup(func() { muxMgr.StopForTest() })
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{AgentStateDir: agentDir})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	_, ws, _, err := svc.CreateWorkspace(ctx, gridstore.CreateWorkspaceReq{
-		ExpectedRev: 0,
-		Slug:        "snap-ws",
-		Name:        "Snap WS",
-		Ephemeral:   true,
-	})
+	wsDoc, err := store.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest() })
-
-	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, gridstore.CreateTabReq{
-		ExpectedRev: ws.Rev,
-		Title:       "Worker",
-		Surface: &gridstore.SurfaceSpec{
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalSpawnSpec{
-				Cwd:  t.TempDir(),
-				Argv: []string{"/bin/sh", "-c", "sleep 30"},
-				Cols: 80,
-				Rows: 24,
+	created, err := svc.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "Worker",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  t.TempDir(),
+					Argv: []string{"/bin/sh", "-c", "sleep 30"},
+					Cols: 80,
+					Rows: 24,
+				},
 			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
-	termID := ws.Resources[ws.Surfaces[sfcID].ResourceID].Terminal.TerminalID
+	binding, _, err := store.ReadTabTerminalBinding(ctx, created.Tab.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	epoch := time.Now().Add(-2 * time.Minute).Unix()
-	if err := gridstore.WriteAgentState(agentDir, gridstore.AgentStateSidecar{
-		TerminalID: termID,
-		State:      "idle",
-		StateAt:    epoch,
-		PID:        os.Getpid(),
+	if err := gridpages.WriteAgentState(agentDir, binding.TerminalID, binding.LastIncarnation, gridv2.AgentStateSidecar{
+		State:   "idle",
+		StateAt: epoch,
+		PID:     os.Getpid(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := GridSnapshotPanes(ctx, svc, "snap-ws")
+	got, err := GridSnapshotPanes(ctx, svc)
 	if err != nil {
 		t.Fatalf("GridSnapshotPanes: %v", err)
 	}
-	p, ok := got[sfcID]
+	p, ok := got[created.Tab.ID]
 	if !ok {
-		t.Fatalf("missing surface %s in %+v", sfcID, got)
+		t.Fatalf("missing tab %s in %+v", created.Tab.ID, got)
 	}
-	if p.WindowID != tab.ID || p.AgentState != "idle" || p.AgentStateEpoch != epoch {
-		t.Fatalf("PaneInfo = %+v, want WindowID=%s AgentState=idle AgentStateEpoch=%d", p, tab.ID, epoch)
+	if p.WindowID != created.Tab.ID || p.AgentState != "idle" || p.AgentStateEpoch != epoch {
+		t.Fatalf("PaneInfo = %+v, want WindowID=%s AgentState=idle AgentStateEpoch=%d", p, created.Tab.ID, epoch)
 	}
 }

@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"grid/internal/gmux"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/ports"
 )
 
@@ -151,7 +152,7 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DiagnoseHost: %v", err)
 		}
-		if rep.Classification != DiagIdle || rep.StoreState != "uninitialized" || rep.Engine.Status != gridstore.EngineNotStarted {
+		if rep.Classification != DiagIdle || rep.StoreState != "uninitialized" || rep.Engine.Status != gridv2.EngineNotStarted {
 			t.Fatalf("unexpected idle report: %+v", rep)
 		}
 		if _, err := os.Stat(filepath.Join(tmp, "grid", "state.db")); !os.IsNotExist(err) {
@@ -168,43 +169,26 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		gridDir := filepath.Join(tmp, "grid")
 		muxDir := filepath.Join(tmp, "mux")
 
-		st := gridstore.NewStore(gridDir)
-		tabID := gridstore.NewTabID()
-		stkID := gridstore.NewStackID()
-		sfcID := gridstore.NewSurfaceID()
-		resID := gridstore.NewResourceID()
-		_, _, _, err = st.CreateWorkspace(gridstore.WorkspaceDoc{
-			SchemaVersion: gridstore.SchemaVersion1,
-			Slug:          "alpha",
-			Name:          "Alpha",
-			TabOrder:      []string{tabID},
-			Tabs: map[string]gridstore.Tab{
-				tabID: {
-					ID:             tabID,
-					Title:          "t",
-					FocusedStackID: stkID,
-					Layout: &gridstore.LayoutNode{
-						Type:            gridstore.LayoutStack,
-						ID:              stkID,
-						ActiveSurfaceID: sfcID,
-						SurfaceIDs:      []string{sfcID},
-					},
-				},
-			},
-			Surfaces: map[string]gridstore.Surface{
-				sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
-			},
-			Resources: map[string]gridstore.Resource{
-				resID: {
-					ID:       resID,
-					Kind:     gridstore.SurfaceTerminal,
-					Terminal: &gridstore.TerminalResource{TerminalID: 7, LastIncarnation: 3},
-				},
-			},
-		}, 0, gridstore.OpSpec{OpID: "op1"})
+		st := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "alpha"})
+		wsDoc, err := st.ReadWorkspace(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
+		created, err := st.CreatePage(context.Background(), gridv2.CreatePageReq{
+			ExpectedRev: wsDoc.Rev,
+			OpID:        "op1",
+			Title:       "Alpha",
+			Tab: gridv2.NewTabSpec{
+				Kind:     gridv2.TabTerminal,
+				Title:    "t",
+				Terminal: &gridv2.TerminalTabSpec{Spawn: &gridv2.TerminalSpawnSpec{Cwd: "/tmp/work"}},
+			},
+		}, gridpages.TerminalBinding{TerminalID: 7, LastIncarnation: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pageID := created.Page.ID
+		tabID := created.Tab.ID
 		_ = st.Close()
 
 		if err := os.MkdirAll(muxDir, 0o755); err != nil {
@@ -264,12 +248,12 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		if rep.Server.LogTail != "server stopped cleanly\n" {
 			t.Errorf("log tail = %q", rep.Server.LogTail)
 		}
-		if rep.Engine.Status != gridstore.EngineRunning || len(rep.Engine.Terminals) != 1 {
+		if rep.Engine.Status != gridv2.EngineRunning || len(rep.Engine.Terminals) != 1 {
 			t.Fatalf("engine = %+v", rep.Engine)
 		}
 		term := rep.Engine.Terminals[0]
-		if term.WorkspaceSlug != "alpha" || term.TabID != tabID || term.SurfaceID != sfcID ||
-			term.ShellPID == nil || *term.ShellPID != 1001 || term.ForegroundPID == nil || *term.ForegroundPID != 2002 {
+		if term.PageID != pageID || term.TabID != tabID ||
+			term.ShellPID != 1001 || term.ForegroundPID != 2002 {
 			t.Fatalf("terminal = %+v", term)
 		}
 		rawRep, _ := json.Marshal(rep)
@@ -316,7 +300,7 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		if rep.Classification != DiagServerUpEngineLost {
 			t.Fatalf("classification = %s, want server_up_engine_lost", rep.Classification)
 		}
-		if rep.Engine.Status != gridstore.EngineLost {
+		if rep.Engine.Status != gridv2.EngineLost {
 			t.Fatalf("engine = %+v, want engine_lost", rep.Engine)
 		}
 	})

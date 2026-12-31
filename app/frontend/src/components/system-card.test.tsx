@@ -21,7 +21,7 @@ vi.mock("@/api/client", async (importActual) => ({
   getHealth: () => getHealthMock(),
 }));
 
-import type { ReconciledHost } from "@/types/grid";
+import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import { SystemCard } from "./system-card";
 
 function daemonWindow(windowId: string, name: string, isActiveWindow = false) {
@@ -38,7 +38,7 @@ function daemonWindow(windowId: string, name: string, isActiveWindow = false) {
 
 function renderCard(
   overrides: Partial<SessionContextType> = {},
-  hostData?: ReconciledHost | null,
+  hostData?: ReconciledWorkspaceV2 | null,
 ) {
   return render(
     <ToastProvider>
@@ -146,10 +146,22 @@ describe("SystemCard — service rows", () => {
   });
 
   it("renders gmuxd primary row above jobs/code-server and tmux (optional) below, and handles degraded status", async () => {
-    const okHost: ReconciledHost = {
+    const okHost: ReconciledWorkspaceV2 = {
       store_state: "ok",
-      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
-      workspaces: [],
+      workspace: {
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
+        rev: 1,
+        updated_at: "",
+        name: "test-host",
+        page_order: [],
+        pages: {},
+        tabs: {},
+        plan_bindings: [],
+      },
+      selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
     };
     renderCard({}, okHost);
 
@@ -173,10 +185,11 @@ describe("SystemCard — service rows", () => {
       gmux: { available: false, running: 0 },
       tmux: { available: false, optional: true },
     });
-    const degradedHost: ReconciledHost = {
+    const degradedHost: ReconciledWorkspaceV2 = {
       store_state: "corrupt",
-      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
-      workspaces: [],
+      selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+      tabs: {},
+      engine: { reachable: false, status: "engine_lost" },
     };
     renderCard({}, degradedHost);
 

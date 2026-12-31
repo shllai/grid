@@ -10,7 +10,7 @@ import { useSessionContext } from "@/contexts/session-context";
 import { formatUptime } from "@/components/host-metrics";
 import { useToast } from "@/components/toast";
 import type { ProjectSession } from "@/types";
-import type { ReconciledHost } from "@/types/grid";
+import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
 type ServiceRow = {
@@ -47,7 +47,7 @@ function formatGmuxVersion(raw?: string): string {
 
 function deriveGmuxStatus(
   health: HealthResponse | null,
-  hostData?: ReconciledHost | null,
+  hostData?: ReconciledWorkspaceV2 | null,
 ): { text: string; degraded: boolean } {
   const storeState = hostData?.store_state;
   const storeError = storeState && storeState !== "ok";
@@ -69,7 +69,7 @@ function deriveGmuxStatus(
   }
 
   if (hostData) {
-    const running = hostData.workspaces.filter((w) => w.mux_running).length;
+    const running = hostData.engine?.reachable ? 1 : 0;
     const parts = [`${running} active`, storeSuffix].filter(Boolean);
     return { text: parts.join(" · "), degraded: Boolean(storeError) };
   }
@@ -94,7 +94,7 @@ function deriveTmuxStatus(health: HealthResponse | null): string {
  * Settings shortcut, primary gmuxd runtime + Grid store health, sibling
  * daemon services (jobs, code-server), and optional internal tmux status.
  */
-export function SystemCard({ hostData }: { hostData?: ReconciledHost | null }) {
+export function SystemCard({ hostData }: { hostData?: ReconciledWorkspaceV2 | null }) {
   const { daemonVersion, daemonStarted, daemonPort, sessionsByServer, restartNow } =
     useSessionContext();
   const { addToast } = useToast();

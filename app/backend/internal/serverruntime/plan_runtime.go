@@ -38,36 +38,20 @@ func ResolvePlanKeyFromContext(accountKey, projectURL, rawRef, slugID string) (o
 	return operator.NewPlanKey(org, project)
 }
 
-// ListBoundPlanTargets enumerates currently bound plans. When schema v3
-// plan_bindings is attached via AttachPlanBindings / Options.PlanBindings, all
-// bound plans on the host Workspace (with or without Operator Tabs) are
-// enumerated directly, replacing the legacy singleton workspace plan reference.
-func (r *Runtime) ListBoundPlanTargets(ctx context.Context, liveWorkspaces []string) ([]operatorloop.PlanTarget, error) {
-	if pb := r.currentPlanBindings(); pb != nil {
-		return ListPlanTargetsFromBindings(ctx, pb)
-	}
-	_, svc := r.currentServer()
-	if svc == nil {
-		return nil, errors.New("serverruntime: gridstore.Service unavailable")
-	}
-	out := make([]operatorloop.PlanTarget, 0, len(liveWorkspaces))
-	for _, ws := range liveWorkspaces {
-		rawRef, err := svc.Store().GetPlanProject(ws)
-		if err != nil {
-			continue
+// ListBoundPlanTargets enumerates all currently bound plans on the host
+// Workspace from schema v3 plan_bindings (with or without Operator Tabs).
+func (r *Runtime) ListBoundPlanTargets(ctx context.Context, _ []string) ([]operatorloop.PlanTarget, error) {
+	pb := r.currentPlanBindings()
+	if pb == nil {
+		srv, _ := r.currentServer()
+		if srv != nil {
+			pb = srv.PlanBindings()
 		}
-		rawRef = strings.TrimSpace(rawRef)
-		if rawRef == "" {
-			continue
-		}
-		pk, err := r.resolvePlanKey(ctx, "", rawRef)
-		if err != nil {
-			slog.Warn("plan machine: skipping unresolvable bound plan", "server", ws, "project", rawRef, "err", err)
-			continue
-		}
-		out = append(out, operatorloop.PlanTarget{Workspace: ws, PlanKey: pk})
 	}
-	return out, nil
+	if pb == nil {
+		return nil, errors.New("serverruntime: planbindings.Service unavailable")
+	}
+	return ListPlanTargetsFromBindings(ctx, pb)
 }
 
 // BatchProbeBoundPlans runs one batched aliased revision probe per Linear
@@ -213,11 +197,11 @@ func (r *Runtime) KickPlanTick(ctx context.Context, server string, plan operator
 }
 
 // RunPlanTick executes one per-plan serialized Plan Machine tick using the
-// server's singleton *gridstore.Service and shared MultiHostCache.
+// server's singleton *gridpages.Service and shared MultiHostCache.
 func (r *Runtime) RunPlanTick(ctx context.Context, target operatorloop.PlanTarget, _ string) (bool, error) {
 	srv, svc := r.currentServer()
 	if svc == nil {
-		return false, errors.New("serverruntime: gridstore.Service unavailable")
+		return false, errors.New("serverruntime: gridpages.Service unavailable")
 	}
 	server := strings.TrimSpace(target.Workspace)
 	plan := target.PlanKey
@@ -282,35 +266,6 @@ func (r *Runtime) RunPlanTick(ctx context.Context, target operatorloop.PlanTarge
 		slog.Info("plan machine tick applied actions", "server", server, "plan", plan.String(), "actions", len(res.Actions), "hitl_quiescent", res.HITLQuiescent)
 	}
 	return res.Changed, nil
-}
-
-func (r *Runtime) resolvePlanKey(ctx context.Context, explicitOrg, rawRef string) (operator.PlanKey, error) {
-	if explicitOrg == "" {
-		if pk, err := operator.ParsePlanKey(rawRef); err == nil {
-			return pk, nil
-		}
-	}
-	if pk, err := ResolvePlanKeyFromContext(explicitOrg, "", rawRef, ""); err == nil {
-		return pk, nil
-	}
-	router, err := r.planRouter()
-	if err != nil {
-		return operator.PlanKey{}, err
-	}
-	acct, parsed, rerr := router.ResolveProjectAccount(ctx, explicitOrg, rawRef)
-	if rerr != nil {
-		return operator.PlanKey{}, rerr
-	}
-	if acct == linear.LegacyOAuthAccountSlug || acct == linear.LegacyKeyAccountSlug {
-		if _, _, client, cerr := router.ResolveProjectClient(ctx, acct, parsed.SlugID); cerr == nil && client != nil {
-			if proj, perr := client.GetProject(ctx, parsed.SlugID); perr == nil {
-				if pk, kerr := ResolvePlanKeyFromContext(acct, proj.URL, rawRef, proj.SlugID); kerr == nil {
-					return pk, nil
-				}
-			}
-		}
-	}
-	return ResolvePlanKeyFromContext(acct, "", rawRef, parsed.SlugID)
 }
 
 func (r *Runtime) planRouter() (*linear.MultiHostCache, error) {

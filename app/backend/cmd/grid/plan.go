@@ -208,63 +208,18 @@ func resolvePlanWorkspaceWithClient(ctx context.Context, client *gridclient.Clie
 		explicit = srvTrim
 	}
 
-	host, err := client.GetHost(ctx)
+	wsRec, err := client.GetWorkspace(ctx)
 	if err != nil {
 		return "", err
 	}
-
-	if explicit != "" {
-		for _, ws := range host.Workspaces {
-			if ws.ID == explicit || ws.Slug == explicit {
-				return ws.Slug, nil
-			}
-		}
-		return "", fmt.Errorf("resolve Grid workspace %q: not found on %s", explicit, client.Target().DisplayHost())
+	if wsRec.Workspace == nil {
+		return "", fmt.Errorf("host workspace unavailable on %s (%s)", client.Target().DisplayHost(), wsRec.StoreState)
 	}
-
-	if slug := resolveCurrentGridWorkspaceSlug(); slug != "" {
-		return slug, nil
+	hostID := wsRec.Workspace.HostID
+	if explicit != "" && explicit != hostID && explicit != wsRec.Workspace.Name {
+		return "", fmt.Errorf("resolve Grid workspace %q: host workspace on %s is %s", explicit, client.Target().DisplayHost(), hostID)
 	}
-
-	if preferBound {
-		plansResp, err := client.ListPlans(ctx, false, accountFlag)
-		if err != nil {
-			return "", err
-		}
-		boundSet := map[string]bool{}
-		var boundList []string
-		for _, row := range plansResp.Plans {
-			for _, ws := range row.Workspaces {
-				if !boundSet[ws] {
-					boundSet[ws] = true
-					boundList = append(boundList, ws)
-				}
-			}
-		}
-		sort.Strings(boundList)
-		if len(boundList) == 1 {
-			return boundList[0], nil
-		}
-		if len(boundList) > 1 {
-			return "", usageError(fmt.Errorf("multiple Grid workspaces have bound plans (%s); pass --workspace <slug>", strings.Join(boundList, ", ")))
-		}
-	}
-
-	var userSlugs []string
-	for _, ws := range host.Workspaces {
-		if ws.Protected {
-			continue
-		}
-		userSlugs = append(userSlugs, ws.Slug)
-	}
-	switch len(userSlugs) {
-	case 1:
-		return userSlugs[0], nil
-	case 0:
-		return "", errors.New("no Grid workspace found; create one or pass --workspace <slug>")
-	default:
-		return "", usageError(fmt.Errorf("multiple Grid workspaces exist (%s); pass --workspace <slug>", strings.Join(userSlugs, ", ")))
-	}
+	return hostID, nil
 }
 
 func resolvePlanTargetWithClient(cmd *cobra.Command, argRef, serverFlag, workspaceFlag, accountFlag string, preferBound bool) (*gridclient.Client, string, string, error) {

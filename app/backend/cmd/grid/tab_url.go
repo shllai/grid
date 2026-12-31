@@ -8,7 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/tabaddr"
 	"grid/internal/tmux"
 	"grid/internal/validate"
@@ -46,7 +47,7 @@ var (
 	tabURLGmuxEnvFn = func() (termID, sock string) {
 		return strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("GMUX_SOCKET"))
 	}
-	tabURLGridStoreFn = gridstore.OpenDefaultReadOnlyStore
+	tabURLGridStoreFn = gridpages.OpenDefaultReadOnlyStore
 )
 
 type tabURLResult struct {
@@ -281,7 +282,7 @@ func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolve
 	if store.IsReadOnly() {
 		defer func() { _ = store.Close() }()
 	}
-	wsDoc, tabPtr, sfcPtr, found, err := store.ResolveTerminalOwner(termID)
+	wsDoc, _, tabPtr, found, err := store.ResolveTerminalOwner(tabContext(cmd), termID)
 	if err != nil {
 		return err
 	}
@@ -290,21 +291,23 @@ func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolve
 	}
 
 	self := cache.get(tabContext(cmd))
-	origin, hostLabel, canonical := localTabURLOrigin(self, "")
-	fragSfc := ""
-	if opts.pane && sfcPtr != nil {
-		fragSfc = sfcPtr.ID
+	origin := wsDoc.CanonicalOrigin
+	if origin == "" && self.canonicalURL != "" {
+		origin = self.canonicalURL
 	}
-	formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, wsDoc.Slug, tabPtr.ID, fragSfc)
+	hostLabel := self.displayName
+	if hostLabel == "" {
+		hostLabel = wsDoc.Name
+	}
+	addr, err := gridv2.FormatTabAddress(origin, tabPtr.ID)
 	if err != nil {
-		return err
+		// Fall back to bare Tab ID when origin is non-HTTPS or non-FQDN (e.g. local loopback).
+		addr = gridv2.TabAddress{TabID: tabPtr.ID}
 	}
-	shortAddr := tabaddr.FormatShortGrid("", wsDoc.Slug, tabPtr.ID, fragSfc)
+	formattedURL := addr.Display()
+	canonical := addr.CanonicalURL != ""
+	shortAddr := tabPtr.ID
 
-	sfcID := ""
-	if sfcPtr != nil {
-		sfcID = sfcPtr.ID
-	}
 	sink := newSink(cmd)
 	if opts.asJSON {
 		return sink.Envelope(tabURLResult{
@@ -312,9 +315,8 @@ func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolve
 			Short:     shortAddr,
 			Host:      hostLabel,
 			Canonical: canonical,
-			Server:    wsDoc.Slug,
+			Server:    wsDoc.HostID,
 			Window:    tabPtr.ID,
-			SurfaceID: sfcID,
 		}, nil)
 	}
 	if opts.short {
@@ -359,10 +361,7 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 		return nil
 	}
 
-	ws := parsed.Server
-	if ws == "" {
-		ws = serverFlag
-	}
+	_ = serverFlag
 	tab := parsed.TabID
 	frag := parsed.SurfaceID
 	if frag == "" {
@@ -382,17 +381,35 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 	if store.IsReadOnly() {
 		defer func() { _ = store.Close() }()
 	}
-	resolved, err := store.ResolveTarget(ws, tab, frag)
+	targetRef := tab
+	if targetRef == "" {
+		targetRef = frag
+	}
+	resolved, err := store.ResolveTarget(tabContext(cmd), targetRef)
 	if err != nil {
 		return err
 	}
 	self := cache.get(tabContext(cmd))
-	origin, hostLabel, canonical := localTabURLOrigin(self, parsed.Host)
-	formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, resolved.WorkspaceSlug, resolved.TabID, resolved.SurfaceID)
-	if err != nil {
-		return err
+	origin := ""
+	if resolved.CanonicalURL != "" {
+		if o, _, perr := gridv2.ParseCanonicalTabURL(resolved.CanonicalURL); perr == nil {
+			origin = o
+		}
 	}
-	shortAddr := tabaddr.FormatShortGrid("", resolved.WorkspaceSlug, resolved.TabID, resolved.SurfaceID)
+	if origin == "" && self.canonicalURL != "" {
+		origin = self.canonicalURL
+	}
+	addr, aerr := gridv2.FormatTabAddress(origin, resolved.TabID)
+	if aerr != nil {
+		addr = gridv2.TabAddress{TabID: resolved.TabID}
+	}
+	formattedURL := addr.Display()
+	canonical := addr.CanonicalURL != ""
+	shortAddr := resolved.TabID
+	hostLabel := self.displayName
+	if hostLabel == "" {
+		hostLabel = parsed.Host
+	}
 	sink := newSink(cmd)
 	if opts.asJSON {
 		return sink.Envelope(tabURLResult{
@@ -400,9 +417,8 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 			Short:     shortAddr,
 			Host:      hostLabel,
 			Canonical: canonical,
-			Server:    resolved.WorkspaceSlug,
+			Server:    resolved.HostID,
 			Window:    resolved.TabID,
-			SurfaceID: resolved.SurfaceID,
 		}, nil)
 	}
 	if opts.short {

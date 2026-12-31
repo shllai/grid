@@ -43,7 +43,7 @@ func (r *operatorRequestRecorder) server() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if req.URL.Path == "/api/health" {
-			_, _ = w.Write([]byte(`{"status":"ok","api":{"current":1,"min":1,"max":1,"header":"X-Grid-Api-Version"},"capabilities":{"gridStore":true,"soleWriter":true}}`))
+			_, _ = w.Write([]byte(`{"status":"ok","api":{"current":2,"min":2,"max":2,"header":"X-Grid-Api-Version"},"capabilities":{"gridStore":true,"soleWriter":true}}`))
 			return
 		}
 		r.requests++

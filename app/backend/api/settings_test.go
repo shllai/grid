@@ -31,6 +31,7 @@ func isolateSettings(t *testing.T) {
 func postJSON(t *testing.T, router http.Handler, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -552,6 +553,7 @@ func TestFoldedEndpoints_areGone(t *testing.T) {
 	for _, path := range paths {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set(HeaderAPIVersion, "2")
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
@@ -561,6 +563,7 @@ func TestFoldedEndpoints_areGone(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/boards/order", strings.NewReader(`{"order":["a"]}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

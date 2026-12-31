@@ -6,28 +6,29 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"grid/internal/gridstore"
-	"grid/internal/gmux"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/shellq"
-	"grid/internal/tabaddr"
 	"grid/internal/validate"
 )
 
-// GridOptions configures a Grid-backed `xk riff` multi-terminal split-tab spawn.
+// GridOptions configures a Grid Pages `grid riff` terminal spawn.
 type GridOptions struct {
-	Store              *gridstore.Store
-	Mux                *gridstore.MuxManager
-	OpID               string // optional idempotency op_<ULID> persisted in state.db idempotency table
-	Workspace          string // ws_id or slug (empty -> first non-protected host workspace)
-	Group              string // --session/--group -> Tab.Tags + Tab.OriginGroup
+	Service            *gridpages.Service
+	Store              *gridpages.Store
+	Mux                gridpages.MuxEngine
+	OpID               string // optional idempotency op_id persisted in state.db idempotency table
+	PageID             string // optional explicit target pg_<12>
+	Solo               bool   // force creating a new solo Page even for 1-pane spawns
+	Group              string // --session/--group -> Tab.Tags
 	RepoRoot           string
 	Where              string // "worktree" (default) or "checkout"
 	ExistingWorktree   string
@@ -39,6 +40,7 @@ type GridOptions struct {
 	WorktreeNoUpstream bool
 	TabTitle           string
 	Task               string
+	PlanKey            string
 	PlanIssue          string
 	Owner              string
 	Marker             string
@@ -52,73 +54,84 @@ type GridOptions struct {
 	ResolveArgvFn      func(ctx context.Context, pane PaneSpec, preset string, worktree string) ([]string, error)
 }
 
-// GridResult reports the created public Grid workspace/tab/surfaces/resources.
+// GridResult reports the created public Grid Pages identifiers (no private
+// engine IDs or legacy workspace/surface/resource IDs).
 type GridResult struct {
-	WorkspaceID   string   `json:"workspace_id"`
-	WorkspaceSlug string   `json:"workspace_slug"`
-	TabID         string   `json:"tab_id"`
-	URL           string   `json:"url"`
-	WorktreePath  string   `json:"worktree"`
-	Branch        string   `json:"branch"`
-	SurfaceIDs    []string `json:"surfaces"`
-	ResourceIDs   []string `json:"resources,omitempty"`
+	HostID       string   `json:"host_id"`
+	PageID       string   `json:"page_id"`
+	TabID        string   `json:"tab_id"`
+	TabIDs       []string `json:"tabs"`
+	URL          string   `json:"url"`
+	WorktreePath string   `json:"worktree"`
+	Branch       string   `json:"branch"`
 }
 
 // SpawnGrid creates a worktree via wt create (or uses RepoRoot in "checkout" mode),
-// lazily starts the workspace gmuxd, spawns N terminals via TERMINAL_CREATE,
-// and commits ONE Grid Tab with a SplitNode matching autoLayout(N) and one Stack per terminal.
+// lazily starts the single host gmuxd, and spawns N terminal Tabs on the host
+// Workspace (using top-left placement on a target Page for single-pane launches,
+// or a Page with split Panes for multi-pane launches).
 func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 	if opts.Where != "" && opts.Where != whereWorktree && opts.Where != whereCheckout {
-		return GridResult{}, ValidationErr("xk riff: invalid where %q (want %q or %q)", opts.Where, whereWorktree, whereCheckout)
+		return GridResult{}, ValidationErr("grid riff: invalid where %q (want %q or %q)", opts.Where, whereWorktree, whereCheckout)
 	}
 	planIssue := strings.TrimSpace(opts.PlanIssue)
 	if planIssue != "" {
 		if msg := validate.ValidateIssueKey(planIssue); msg != "" {
-			return GridResult{}, ValidationErr("xk riff: %s", msg)
+			return GridResult{}, ValidationErr("grid riff: %s", msg)
+		}
+	}
+	planKey := strings.TrimSpace(opts.PlanKey)
+	if planKey != "" {
+		if err := gridv2.ValidatePlanKey(planKey); err != nil {
+			return GridResult{}, ValidationErr("grid riff: %s", err.Error())
 		}
 	}
 	group := strings.TrimSpace(opts.Group)
 	if group != "" {
-		if err := gridstore.ValidateTag(group); err != nil {
-			return GridResult{}, ValidationErr("xk riff: %s", err.Error())
+		if err := gridv2.ValidateTag(group); err != nil {
+			return GridResult{}, ValidationErr("grid riff: %s", err.Error())
+		}
+	}
+	pageID := strings.TrimSpace(opts.PageID)
+	if pageID != "" {
+		if err := gridv2.ValidatePageID(pageID); err != nil {
+			return GridResult{}, ValidationErr("grid riff: %s", err.Error())
 		}
 	}
 
+	svc := opts.Service
 	store := opts.Store
+	if svc != nil && store == nil {
+		store = svc.Store()
+	}
 	if store == nil {
-		return GridResult{}, ValidationErr("xk riff: Store is required")
+		return GridResult{}, ValidationErr("grid riff: Store or Service is required")
 	}
-	if opts.OpID != "" {
-		if err := gridstore.ValidateOpID(opts.OpID); err != nil {
-			return GridResult{}, ValidationErr("xk riff: %s", err.Error())
+	if svc == nil {
+		muxMgr := opts.Mux
+		if muxMgr == nil {
+			muxMgr = gridpages.NewDefaultMuxManager()
 		}
-	}
-	muxMgr := opts.Mux
-	if muxMgr == nil {
-		muxMgr = gridstore.NewDefaultMuxManager()
+		svc = gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
 	}
 
-	wsTarget := strings.TrimSpace(opts.Workspace)
-	if wsTarget == "" {
-		slugs, err := store.ListUserWorkspaceSlugs()
-		if err != nil {
-			return GridResult{}, err
+	if opts.OpID != "" {
+		if err := gridv2.ValidateOpID(opts.OpID); err != nil {
+			return GridResult{}, ValidationErr("grid riff: %s", err.Error())
 		}
-		if len(slugs) == 0 {
-			return GridResult{}, fmt.Errorf("xk riff: no Grid workspace found (create one or pass --workspace)")
-		}
-		wsTarget = slugs[0]
 	}
-	wsID, err := store.ResolveWorkspaceID(wsTarget)
+
+	wsDoc, err := store.ReadWorkspace(ctx)
 	if err != nil {
-		return GridResult{}, fmt.Errorf("xk riff: resolve workspace %q: %w", wsTarget, err)
+		return GridResult{}, err
 	}
-	opSpec := gridstore.OpSpec{
+
+	opSpec := gridpages.OpSpec{
 		OpID: opts.OpID,
 	}
 	if opSpec.OpID != "" {
-		opSpec.Digest = gridSpawnOpDigest(wsID, opts)
-		if prevBytes, found, cerr := store.CheckOpReplay(wsID, opSpec); cerr != nil {
+		opSpec.Digest = gridSpawnOpDigest(wsDoc.HostID, opts)
+		if prevBytes, found, cerr := store.CheckOpReplay(ctx, opSpec); cerr != nil {
 			return GridResult{}, cerr
 		} else if found {
 			var replayed GridResult
@@ -126,10 +139,6 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 				return replayed, nil
 			}
 		}
-	}
-	wsDoc, err := store.ReadWorkspace(wsID)
-	if err != nil {
-		return GridResult{}, err
 	}
 
 	panes := append([]PaneSpec(nil), opts.EffectiveSpec.Panes...)
@@ -159,7 +168,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 			worktreePath = strings.TrimSpace(wsDoc.DefaultCwd)
 		}
 		if worktreePath == "" {
-			return GridResult{}, ValidationErr("xk riff: repo root is empty in checkout mode")
+			return GridResult{}, ValidationErr("grid riff: repo root is empty in checkout mode")
 		}
 		branch = readGitBranch(ctx, worktreePath)
 	default:
@@ -180,7 +189,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		}
 	}
 
-	effectivePreset, _ := gridstore.ResolveGridPreset(opts.AgentPreset, wsDoc.AgentPreset, "", wsDoc.Slug)
+	effectivePreset, _ := gridpages.ResolveGridPreset(opts.AgentPreset, wsDoc.AgentPreset, "", wsDoc.Name)
 
 	argvs := make([][]string, len(panes))
 	for i, p := range panes {
@@ -205,37 +214,6 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		argvs[i] = argv
 	}
 
-	client, err := muxMgr.EnsureRunning(ctx)
-	if err != nil {
-		cleanupWorktree()
-		return GridResult{}, err
-	}
-	defer client.Close()
-
-	var created []gmux.TerminalInfo
-	cleanupTerminals := func() {
-		for _, info := range created {
-			_ = client.CloseTerminal(context.Background(), info.Ref, true)
-		}
-		cleanupWorktree()
-	}
-
-	cwdPtr := &worktreePath
-	for _, argv := range argvs {
-		info, cerr := client.CreateTerminal(ctx, gmux.TerminalCreateMsg{
-			Cols: 120,
-			Rows: 36,
-			Argv: argv,
-			Cwd:  cwdPtr,
-		})
-		if cerr != nil {
-			cleanupTerminals()
-			return GridResult{}, cerr
-		}
-		created = append(created, info)
-	}
-
-	tabID := gridstore.NewTabID()
 	tabTitle := strings.TrimSpace(opts.TabTitle)
 	if tabTitle == "" && planIssue != "" {
 		tabTitle = planIssue
@@ -252,136 +230,205 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		tags = []string{group}
 	}
 
-	resources := make([]gridstore.Resource, len(created))
-	surfaces := make([]gridstore.Surface, len(created))
-	stacks := make([]*gridstore.LayoutNode, len(created))
-	sfcIDs := make([]string, len(created))
-	resIDs := make([]string, len(created))
-
-	for i, info := range created {
-		resID := gridstore.NewResourceID()
-		sfcID := gridstore.NewSurfaceID()
-		stkID := gridstore.NewStackID()
-		resources[i] = gridstore.Resource{
-			ID:   resID,
-			Kind: gridstore.SurfaceTerminal,
-			Terminal: &gridstore.TerminalResource{
-				TerminalID:      info.Ref.TerminalID,
-				LastIncarnation: info.Ref.Incarnation,
-				Spawn: &gridstore.TerminalSpawnSpec{
-					Cwd:  worktreePath,
-					Argv: append([]string(nil), argvs[i]...),
-					Cols: info.Cols,
-					Rows: info.Rows,
-				},
-			},
-		}
-		sfcPlanIssue := ""
-		if i == 0 {
-			sfcPlanIssue = planIssue
-		}
-		surfaces[i] = gridstore.Surface{
-			ID:         sfcID,
-			Kind:       gridstore.SurfaceTerminal,
-			ResourceID: resID,
-			PlanIssue:  sfcPlanIssue,
-		}
-		stacks[i] = &gridstore.LayoutNode{
-			Type:            gridstore.LayoutStack,
-			ID:              stkID,
-			ActiveSurfaceID: sfcID,
-			SurfaceIDs:      []string{sfcID},
-		}
-		sfcIDs[i] = sfcID
-		resIDs[i] = resID
-		_ = client.SetLabels(ctx, gmux.TerminalSetLabelsMsg{
-			TerminalID: info.Ref.TerminalID,
-			Set: map[string]string{
-				"workspace": wsDoc.ID,
-				"resource":  resID,
-			},
-		})
-	}
-
-	layoutName := opts.EffectiveSpec.Layout
-	if layoutName == "" {
-		layoutName = autoLayout(len(stacks))
-	}
-	rootLayout := buildGridLayoutForStacks(layoutName, stacks)
-
-	var tabNote *gridstore.TabNote
+	var tabNote *gridv2.TabNote
 	if note := strings.TrimSpace(opts.Note); note != "" {
-		tabNote = &gridstore.TabNote{
+		tabNote = &gridv2.TabNote{
 			Text: note,
 			At:   time.Now().Unix(),
 		}
 	}
 
-	tab := gridstore.Tab{
-		ID:             tabID,
-		Title:          tabTitle,
-		Tags:           tags,
-		Marker:         opts.Marker,
-		Note:           tabNote,
-		Owner:          opts.Owner,
-		OriginGroup:    group,
-		AgentPreset:    opts.AgentPreset,
-		PlanIssue:      planIssue,
-		FocusedStackID: stacks[0].ID,
-		Layout:         rootLayout,
+	// Determine placement for the primary (first) Tab:
+	// - Explicit PageID -> top_left on that Page.
+	// - Single pane and !Solo and an existing Page exists -> top_left on selected/first Page.
+	// - Multi-pane without explicit PageID, or Solo, or empty host -> new solo Page.
+	targetPageID := pageID
+	if targetPageID == "" && !opts.Solo && len(panes) == 1 {
+		if wsDoc.SelectedPageID != "" {
+			if _, ok := wsDoc.Pages[wsDoc.SelectedPageID]; ok {
+				targetPageID = wsDoc.SelectedPageID
+			}
+		}
+		if targetPageID == "" && len(wsDoc.PageOrder) > 0 {
+			targetPageID = wsDoc.PageOrder[0]
+		}
 	}
 
-	firstSfcID := ""
-	if len(sfcIDs) > 0 {
-		firstSfcID = sfcIDs[0]
+	var createdTabIDs []string
+	cleanupCreatedTabs := func() {
+		for i := len(createdTabIDs) - 1; i >= 0; i-- {
+			doc, rerr := store.ReadWorkspace(context.Background())
+			if rerr != nil {
+				break
+			}
+			_, _ = svc.CloseTab(context.Background(), createdTabIDs[i], gridv2.CloseTabReq{
+				ExpectedRev:       doc.Rev,
+				ConfirmActiveWork: true,
+			})
+		}
+		cleanupWorktree()
 	}
-	resURL := formatGridResultURL(opts.Origin, wsDoc.Slug, tabID, firstSfcID)
+
+	makeSpec := func(idx int) gridv2.NewTabSpec {
+		title := tabTitle
+		if len(argvs) > 1 {
+			title = fmt.Sprintf("%s-%d", tabTitle, idx+1)
+		}
+		issue := ""
+		if idx == 0 {
+			issue = planIssue
+		}
+		return gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: title,
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{
+					Cwd:  worktreePath,
+					Argv: append([]string(nil), argvs[idx]...),
+					Cols: 120,
+					Rows: 36,
+				},
+			},
+			Tags:        tags,
+			Marker:      opts.Marker,
+			Note:        tabNote,
+			Owner:       opts.Owner,
+			AgentPreset: opts.AgentPreset,
+			PlanKey:     planKey,
+			PlanIssue:   issue,
+		}
+	}
+
+	// Create first Tab (top-left on targetPageID, or new solo Page).
+	var (
+		firstResp gridv2.TabMutationResp
+		curRev    int64
+	)
+	for range 5 {
+		doc, rerr := store.ReadWorkspace(ctx)
+		if rerr != nil {
+			cleanupWorktree()
+			return GridResult{}, rerr
+		}
+		placement := gridv2.TabPlacement{Mode: gridv2.PlacementSolo}
+		if targetPageID != "" {
+			placement = gridv2.TabPlacement{
+				Mode:   gridv2.PlacementTopLeft,
+				PageID: targetPageID,
+			}
+		}
+		firstResp, err = svc.CreateTab(ctx, gridv2.CreateTabReq{
+			ExpectedRev: doc.Rev,
+			Placement:   placement,
+			Tab:         makeSpec(0),
+		})
+		if err == nil {
+			curRev = firstResp.Workspace.Rev
+			break
+		}
+		var rc *gridpages.RevConflictError
+		if errors.As(err, &rc) {
+			continue
+		}
+		cleanupWorktree()
+		return GridResult{}, err
+	}
+	if err != nil {
+		cleanupWorktree()
+		return GridResult{}, err
+	}
+
+	createdTabIDs = append(createdTabIDs, firstResp.Tab.ID)
+	finalPageID := firstResp.Page.ID
+
+	// Split remaining panes into sibling Panes on the same Page.
+	layoutName := opts.EffectiveSpec.Layout
+	if layoutName == "" || layoutName == "auto" {
+		layoutName = autoLayout(len(argvs))
+	}
+	for i := 1; i < len(argvs); i++ {
+		dir := splitDirForRiffPane(layoutName, i)
+		anchorTabID := createdTabIDs[len(createdTabIDs)-1]
+		if layoutName == "main-vertical" && i > 1 {
+			dir = gridv2.SplitVertical
+		} else if layoutName == "main-horizontal" && i > 1 {
+			dir = gridv2.SplitHorizontal
+		}
+		var splitResp gridv2.TabMutationResp
+		for range 5 {
+			splitResp, err = svc.SplitTab(ctx, anchorTabID, gridv2.SplitTabReq{
+				ExpectedRev: curRev,
+				Dir:         dir,
+				Side:        gridv2.SplitAfter,
+				Tab:         makeSpec(i),
+			})
+			if err == nil {
+				curRev = splitResp.Workspace.Rev
+				break
+			}
+			var rc *gridpages.RevConflictError
+			if errors.As(err, &rc) {
+				doc, rerr := store.ReadWorkspace(ctx)
+				if rerr != nil {
+					cleanupCreatedTabs()
+					return GridResult{}, rerr
+				}
+				curRev = doc.Rev
+				continue
+			}
+			cleanupCreatedTabs()
+			return GridResult{}, err
+		}
+		if err != nil {
+			cleanupCreatedTabs()
+			return GridResult{}, err
+		}
+		createdTabIDs = append(createdTabIDs, splitResp.Tab.ID)
+	}
+
+	origin := strings.TrimSpace(opts.Origin)
+	if origin == "" {
+		origin = firstResp.Workspace.CanonicalOrigin
+	}
+	resURL := formatGridResultURL(origin, firstResp.Tab.ID)
 	gridRes := GridResult{
-		WorkspaceID:   wsDoc.ID,
-		WorkspaceSlug: wsDoc.Slug,
-		TabID:         tabID,
-		URL:           resURL,
-		WorktreePath:  worktreePath,
-		Branch:        branch,
-		SurfaceIDs:    sfcIDs,
-		ResourceIDs:   resIDs,
-	}
-	resBytes, err := json.Marshal(gridRes)
-	if err != nil {
-		cleanupTerminals()
-		return GridResult{}, err
+		HostID:       firstResp.Workspace.HostID,
+		PageID:       finalPageID,
+		TabID:        firstResp.Tab.ID,
+		TabIDs:       createdTabIDs,
+		URL:          resURL,
+		WorktreePath: worktreePath,
+		Branch:       branch,
 	}
 
-	_, outBytes, replay, err := store.MutateWorkspace(wsID, wsDoc.Rev, opSpec, func(d *gridstore.WorkspaceDoc) ([]byte, error) {
-		for _, r := range resources {
-			d.Resources[r.ID] = r
-		}
-		for _, s := range surfaces {
-			d.Surfaces[s.ID] = s
-		}
-		d.Tabs[tab.ID] = tab
-		d.TabOrder = append(d.TabOrder, tab.ID)
-		return resBytes, nil
-	})
-	if err != nil {
-		cleanupTerminals()
-		return GridResult{}, err
-	}
-	if replay {
-		cleanupTerminals()
-		var replayed GridResult
-		if uerr := json.Unmarshal(outBytes, &replayed); uerr == nil && replayed.TabID != "" {
-			return replayed, nil
+	if opSpec.OpID != "" {
+		if resBytes, merr := json.Marshal(gridRes); merr == nil {
+			_ = store.RecordExternalOp(ctx, opSpec, resBytes)
 		}
 	}
 
 	return gridRes, nil
 }
 
-func gridSpawnOpDigest(wsID string, opts GridOptions) string {
+func splitDirForRiffPane(layoutName string, idx int) gridv2.SplitDir {
+	switch layoutName {
+	case "even-vertical", "main-horizontal":
+		return gridv2.SplitVertical
+	case "even-horizontal", "main-vertical":
+		return gridv2.SplitHorizontal
+	default:
+		if idx%2 == 1 {
+			return gridv2.SplitHorizontal
+		}
+		return gridv2.SplitVertical
+	}
+}
+
+func gridSpawnOpDigest(hostID string, opts GridOptions) string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s|%s|%s|%s|%s|%s|%s",
-		wsID,
+	_, _ = fmt.Fprintf(h, "%s|%s|%s|%s|%s|%s|%s|%s",
+		hostID,
+		strings.TrimSpace(opts.PageID),
 		strings.TrimSpace(opts.PlanIssue),
 		strings.TrimSpace(opts.WorktreeName),
 		strings.TrimSpace(opts.RepoRoot),
@@ -392,131 +439,11 @@ func gridSpawnOpDigest(wsID string, opts GridOptions) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func formatGridResultURL(origin, workspaceSlug, tabID, firstSfcID string) string {
-	if trimmed := strings.TrimSpace(origin); trimmed != "" {
-		if full, err := tabaddr.FormatCanonicalGridURL(trimmed, workspaceSlug, tabID, firstSfcID); err == nil {
-			return full
-		}
+func formatGridResultURL(origin, tabID string) string {
+	if addr, err := gridv2.FormatTabAddress(origin, tabID); err == nil {
+		return addr.Display()
 	}
-	u := "/workspace/" + workspaceSlug + "/" + tabID
-	if firstSfcID != "" {
-		u += "#" + firstSfcID
-	}
-	return u
-}
-
-func buildGridLayoutForStacks(layoutName string, stacks []*gridstore.LayoutNode) *gridstore.LayoutNode {
-	if len(stacks) == 0 {
-		return nil
-	}
-	if len(stacks) == 1 {
-		return stacks[0]
-	}
-
-	equalWeights := func(n int) []float64 {
-		raw := make([]float64, n)
-		for i := range raw {
-			raw[i] = 1.0
-		}
-		norm, _ := gridstore.NormalizeWeights(raw)
-		return norm
-	}
-
-	switch layoutName {
-	case "even-vertical":
-		return &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitVertical,
-			Weights:  equalWeights(len(stacks)),
-			Children: stacks,
-		}
-	case "even-horizontal":
-		return &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitHorizontal,
-			Weights:  equalWeights(len(stacks)),
-			Children: stacks,
-		}
-	case "main-horizontal":
-		if len(stacks) == 2 {
-			return &gridstore.LayoutNode{
-				Type:     gridstore.LayoutSplit,
-				Dir:      gridstore.SplitVertical,
-				Weights:  []float64{0.6, 0.4},
-				Children: stacks,
-			}
-		}
-		bottom := &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitHorizontal,
-			Weights:  equalWeights(len(stacks) - 1),
-			Children: stacks[1:],
-		}
-		return &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitVertical,
-			Weights:  []float64{0.6, 0.4},
-			Children: []*gridstore.LayoutNode{stacks[0], bottom},
-		}
-	case "main-vertical":
-		if len(stacks) == 2 {
-			return &gridstore.LayoutNode{
-				Type:     gridstore.LayoutSplit,
-				Dir:      gridstore.SplitHorizontal,
-				Weights:  []float64{0.6, 0.4},
-				Children: stacks,
-			}
-		}
-		right := &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitVertical,
-			Weights:  equalWeights(len(stacks) - 1),
-			Children: stacks[1:],
-		}
-		return &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitHorizontal,
-			Weights:  []float64{0.6, 0.4},
-			Children: []*gridstore.LayoutNode{stacks[0], right},
-		}
-	default: // "tiled"
-		if len(stacks) == 2 {
-			return &gridstore.LayoutNode{
-				Type:     gridstore.LayoutSplit,
-				Dir:      gridstore.SplitHorizontal,
-				Weights:  []float64{0.5, 0.5},
-				Children: stacks,
-			}
-		}
-		cols := int(math.Ceil(math.Sqrt(float64(len(stacks)))))
-		var rows []*gridstore.LayoutNode
-		for i := 0; i < len(stacks); i += cols {
-			end := i + cols
-			if end > len(stacks) {
-				end = len(stacks)
-			}
-			chunk := stacks[i:end]
-			if len(chunk) == 1 {
-				rows = append(rows, chunk[0])
-			} else {
-				rows = append(rows, &gridstore.LayoutNode{
-					Type:     gridstore.LayoutSplit,
-					Dir:      gridstore.SplitHorizontal,
-					Weights:  equalWeights(len(chunk)),
-					Children: chunk,
-				})
-			}
-		}
-		if len(rows) == 1 {
-			return rows[0]
-		}
-		return &gridstore.LayoutNode{
-			Type:     gridstore.LayoutSplit,
-			Dir:      gridstore.SplitVertical,
-			Weights:  equalWeights(len(rows)),
-			Children: rows,
-		}
-	}
+	return tabID
 }
 
 func defaultGridWtCreate(ctx context.Context, opts GridOptions) (string, string, error) {

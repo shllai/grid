@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"grid/api"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/settings"
 
 	"github.com/spf13/cobra"
@@ -49,8 +49,8 @@ func stubCronDir(t *testing.T) string {
 	t.Setenv(settings.ConfigDirEnv, cfgDir)
 	t.Setenv("GRID_CONFIG_DIR", cfgDir)
 
-	store := gridstore.NewStore(filepath.Join(stateHome, "grid", "grid"))
-	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+	store := gridpages.NewIntegratedStore(filepath.Join(stateHome, "grid", "grid"), gridpages.StoreOptions{})
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 
 	router, srv := api.NewTestRouterAndServerWithOptions(
 		slog.New(slog.NewTextHandler(io.Discard, nil)),

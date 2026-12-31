@@ -34,13 +34,13 @@ afterEach(() => {
 function bundledConn(overrides: Partial<HostConnection> = {}): HostConnection {
   return {
     hostId: "h1",
-    durableHostId: "host_01JXYZ",
+    durableHostId: "host_y8m4k2qx7n3p",
     name: "host-a",
     origin: "http://127.0.0.1:21001",
     wsOrigin: "ws://127.0.0.1:21001",
     canonicalUrl: null,
     mode: "bundled",
-    negotiatedApiVersion: 1,
+    negotiatedApiVersion: 2,
     health: { status: "ok" },
     status: "connected",
     error: null,
@@ -58,8 +58,8 @@ describe("host-connection", () => {
     const hostA = bundledConn({ hostId: "h1", origin: "http://127.0.0.1:21001", wsOrigin: "ws://127.0.0.1:21001" });
     const hostB = bundledConn({ hostId: "h2", origin: "https://host-b.ts.net", wsOrigin: "wss://host-b.ts.net" });
 
-    expect(resolveHostHttpUrl("/api/grid/host", hostA)).toBe("http://127.0.0.1:21001/api/grid/host");
-    expect(resolveHostHttpUrl("/api/grid/host", hostB)).toBe("https://host-b.ts.net/api/grid/host");
+    expect(resolveHostHttpUrl("/api/grid/workspace", hostA)).toBe("http://127.0.0.1:21001/api/grid/workspace");
+    expect(resolveHostHttpUrl("/api/grid/workspace", hostB)).toBe("https://host-b.ts.net/api/grid/workspace");
     expect(resolveHostWsUrl("/ws/grid/terminals", hostA)).toBe("ws://127.0.0.1:21001/ws/grid/terminals");
     expect(resolveHostWsUrl("/ws/state", hostB)).toBe("wss://host-b.ts.net/ws/state");
 
@@ -70,12 +70,13 @@ describe("host-connection", () => {
     expect(hostStorageKey("grid-server", hostB)).toBe("grid:host:h2:grid-server");
   });
 
-  it("negotiates API versions and handles legacy transition servers", () => {
-    expect(checkServerApiCompatibility({ current: 1, min: 1, max: 1 })).toEqual({
+  it("negotiates API v2 and rejects legacy v1 and mismatched servers", () => {
+    expect(checkServerApiCompatibility({ current: 2, min: 2, max: 2 })).toEqual({
       ok: true,
-      negotiated: 1,
+      negotiated: 2,
     });
-    expect(checkServerApiCompatibility(undefined)).toEqual({ ok: true, negotiated: 1 });
+    expect(checkServerApiCompatibility(undefined).ok).toBe(false);
+    expect(checkServerApiCompatibility({ current: 1, min: 1, max: 1 }).ok).toBe(false);
     expect(checkServerApiCompatibility({ current: 99, min: 99, max: 99 }).ok).toBe(false);
   });
 
@@ -108,7 +109,7 @@ describe("host-connection", () => {
 
     expect(conn.status).toBe("cert_error");
     expect(conn.errorCode).toBe("ERR_CERT_AUTHORITY_INVALID");
-    await expect(hostFetch("/api/grid/host", undefined, conn)).rejects.toBeInstanceOf(
+    await expect(hostFetch("/api/grid/workspace", undefined, conn)).rejects.toBeInstanceOf(
       HostConnectionBlockedError,
     );
   });
@@ -143,7 +144,7 @@ describe("host-connection", () => {
     });
     expect(incompat.status).toBe("version_incompatible");
     expect(incompat.negotiatedApiVersion).toBeNull();
-    await expect(hostFetch("/api/grid/workspaces", { method: "POST" }, incompat)).rejects.toBeInstanceOf(
+    await expect(hostFetch("/api/grid/pages", { method: "POST" }, incompat)).rejects.toBeInstanceOf(
       HostConnectionBlockedError,
     );
   });
@@ -164,14 +165,14 @@ describe("host-connection", () => {
     globalThis.fetch = fetchMock;
 
     const res = await hostFetch(
-      "/api/grid/workspaces",
-      { method: "POST", body: JSON.stringify({ slug: "s", name: "S", expected_rev: 0 }) },
+      "/api/grid/pages",
+      { method: "POST", body: JSON.stringify({ title: "S", expected_rev: 1 }) },
       conn,
     );
     expect(res.status).toBe(426);
 
     const sentHeaders = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers);
-    expect(sentHeaders.get(GRID_API_VERSION_HEADER)).toBe("1");
+    expect(sentHeaders.get(GRID_API_VERSION_HEADER)).toBe("2");
     expect(getActiveHostConnection().status).toBe("version_incompatible");
     expect(getActiveHostConnection().errorCode).toBe("incompatible_api_version");
   });
@@ -180,7 +181,7 @@ describe("host-connection", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/api/health")) {
-        return new Response(JSON.stringify({ status: "ok", api: { current: 1, min: 1, max: 1 } }), {
+        return new Response(JSON.stringify({ status: "ok", api: { current: 2, min: 2, max: 2 } }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -203,7 +204,7 @@ describe("host-connection", () => {
       origin: "http://127.0.0.1:21001",
     });
     expect(connA.status).toBe("auth_required");
-    await expect(hostFetch("/api/grid/host", undefined, connA)).rejects.toBeInstanceOf(
+    await expect(hostFetch("/api/grid/workspace", undefined, connA)).rejects.toBeInstanceOf(
       HostConnectionBlockedError,
     );
 
@@ -214,7 +215,7 @@ describe("host-connection", () => {
 
     // Token is never leaked to another host origin.
     const hostBConn = bundledConn({ hostId: "hB", origin: "http://127.0.0.1:21002" });
-    await hostFetch("/api/grid/host", undefined, hostBConn);
+    await hostFetch("/api/grid/workspace", undefined, hostBConn);
     const lastCallInit = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]?.[1] as RequestInit | undefined;
     expect(new Headers(lastCallInit?.headers).get("Authorization")).toBeNull();
 
