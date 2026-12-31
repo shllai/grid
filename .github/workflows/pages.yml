@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 # Publishes Grid's What's new archive and feed strictly to this repository's
-# GitHub Pages site (https://shllai.github.io/grid/), independent of HexoKit's
+# GitHub Pages site (https://grid.hexokit.com/), independent of HexoKit's
 # releases.hexokit.com Pages deployment.
 jobs:
   build:
