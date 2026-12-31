@@ -24,7 +24,7 @@ test.describe("Mobile layout", () => {
    */
   test("page does not overflow horizontally on /", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("region", { name: "Workspaces" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("region", { name: "Pages" })).toBeVisible({ timeout: 10_000 });
     const bodyWidth = await page.evaluate(() => document.body.scrollWidth);
     expect(bodyWidth).toBeLessThanOrEqual(MOBILE_VIEWPORT.width);
   });

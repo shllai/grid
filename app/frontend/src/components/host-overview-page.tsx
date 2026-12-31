@@ -19,6 +19,7 @@ import { GridV2Sidebar } from "@/components/grid/v2/grid-v2-sidebar";
 import { HostMetrics } from "@/components/host-metrics";
 import { SectionHeading } from "@/components/section-heading";
 import { Shell } from "@/components/shell/shell";
+import { StatusBar } from "@/components/status-bar";
 import { SystemCard } from "@/components/system-card";
 import { useToast } from "@/components/toast";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
@@ -388,7 +389,16 @@ export function HostOverviewPage() {
         sidebarChildren={sidebarElement}
         sidebarResizing={sidebarResizing}
         sidebarResizeHandle={sidebarResizeHandle}
-        statusBarChildren={null}
+        statusBarChildren={
+          !isMobile ? (
+            <StatusBar
+              window={null}
+              server={null}
+              isConnected={hostConnected}
+              showSidebarRail={sidebarOpen}
+            />
+          ) : null
+        }
       >
         <div
           style={{ gridArea: "content" }}

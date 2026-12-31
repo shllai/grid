@@ -345,6 +345,7 @@ test("*.ts.net auto-switches in place on reachable canonicalUrl while custom dom
           canonicalUrl: tsNewOrigin,
           version: "3.26.0",
           os: "linux",
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;
@@ -367,6 +368,7 @@ test("*.ts.net auto-switches in place on reachable canonicalUrl while custom dom
           canonicalUrl: tsNewOrigin,
           version: "3.26.0",
           os: "linux",
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;
@@ -389,6 +391,7 @@ test("*.ts.net auto-switches in place on reachable canonicalUrl while custom dom
           canonicalUrl: corpTargetOrigin,
           version: "3.26.0",
           os: "linux",
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;
@@ -413,6 +416,7 @@ test("*.ts.net auto-switches in place on reachable canonicalUrl while custom dom
           canonicalUrl: corpTargetOrigin,
           version: "3.26.0",
           os: "linux",
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;
@@ -543,6 +547,7 @@ test("hosts:check refreshes stale EC2 hostname while preserving nameOverride, an
           hostname: "aws-02",
           version: "3.26.0",
           os: "linux",
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;
@@ -564,6 +569,7 @@ test("hosts:check refreshes stale EC2 hostname while preserving nameOverride, an
           hostname: "aws-03",
           version: "3.26.0",
           os: "linux",
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;

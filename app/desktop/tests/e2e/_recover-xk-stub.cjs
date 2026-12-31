@@ -13,7 +13,14 @@ function startDaemon(origin) {
   daemonServer = http.createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.url === "/api/health") {
-      res.end(JSON.stringify({ status: "ok", hostname: "recover-e2e", tunnel: Number(url.port) }));
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          hostname: "recover-e2e",
+          tunnel: Number(url.port),
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
+        }),
+      );
       return;
     }
     if (req.url === "/api/sessions") {

@@ -12,7 +12,7 @@
  * - Plan-binding client methods -> plan PR (`SHL-203`)
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { PlansSection } from "@/components/sidebar/plans-section";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
@@ -116,10 +116,27 @@ function LiveSidebarGate({ children }: { children: React.ReactNode }) {
   const { sidebarOpen } = useChromeState();
   const { dismissSidebar } = useChromeDispatch();
 
+  useEffect(() => {
+    if (!isMobile || !sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        dismissSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isMobile, sidebarOpen, dismissSidebar]);
+
   if (isMobile) {
     if (!sidebarOpen) return null;
     return (
-      <div className="fixed inset-0 z-40 flex">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation"
+        className="fixed inset-0 z-40 flex"
+      >
         <div className="relative z-10 h-full">{children}</div>
         <button
           type="button"
