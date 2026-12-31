@@ -343,6 +343,21 @@ Issue text renders as Markdown with raw HTML disabled, and links carry `rel="noo
 
 Known gap: a failed save returns to the screen when the human has picked an option on the next card but typed nothing.
 
+### LinkPlanDialog & PlanProvider
+
+`PlanProvider` (`contexts/plan-context.tsx`) also mounts `<LinkPlanDialog />` (`app/frontend/src/components/plan/link-plan-dialog.tsx`) alongside `ClearQueueHost` and exposes `openLinkPlan`, `closeLinkPlan`, and `linkPlanOpen`:
+
+- On open, `LinkPlanDialog` fetches `discoverPlans()` (`GET /api/plans/discover`), lists active Linear projects across all connected orgs with search and org-filter chips, and marks each project's `Linked` / `Bound` state.
+- Selecting an unlinked project calls `linkPlan(slug, org)` (`POST /api/plans/{id}/link`), transitions the row to `Linked ✓`, refreshes the sidebar `PLANS` subscription, and keeps the user on the current route without navigating away. (`261230-quet-linear-oauth-plan-picker-host-links`)
+
+## Linear Auth Settings Card
+
+`LinearAuthSettingsCard` (`app/frontend/src/components/settings-linear-auth.tsx`, mounted under Settings → Hosts → Connections and addressable via `?settings=hosts/linear` or `?settings=connections`) manages multi-org Linear authentication over `/api/linear/auth/*`:
+
+- **Zero-config OAuth**: **Connect with Linear (OAuth)** calls `startLinearOAuth()`, opens Linear's authorize URL in a new tab (`window.open(..., "_blank", "noopener,noreferrer")`), and immediately opens and auto-focuses the 2-step `shll.ai` copy-paste completion panel (accepting either the full callback URL or raw code via Enter or submit).
+- **Custom OAuth app disclosure**: `linear.oauth_client_id` and `linear.oauth_redirect_uri` inputs sit inside a collapsed **Custom OAuth app** toggle (`linear-oauth-custom-toggle`) indicating whether the built-in public app or a custom override is active.
+- **Personal API key & accounts**: collapsed **Add Personal API Key** form writes keys write-only via `saveLinearAuthKey`; connected account rows display auth kind, rate-limit headroom, and inline-confirmed Disconnect (`removeLinearAccount`). (`261230-quet-linear-oauth-plan-picker-host-links`)
+
 ## Host Form Dialog
 
 `app/frontend/src/components/host-form-dialog.tsx` — the ONE Add/Edit host form of the desktop-shell titlebar strip: a mode-discriminated props union (`mode: "add" | "edit"` — narrowed by check, no `as` casts) on the shared `Dialog` shell inside a `z-[60]` wrapper (the strip's menu-stacking treatment — [top-bar](/hexokit/ui/top-bar.md) § Desktop-Shell Titlebar Strip). Both modes render the same field contract: Name (optional) above URL, same labels, same validation copy (the exported `INVALID_HOST_URL_MESSAGE` — `Enter a full http(s) URL, e.g. http://host:6123`), same inline error slot, same Cancel/primary button row; Enter in either field submits. The exported `reduceOrigin(raw): string | null` (full http(s) URL → origin, `null` when malformed) backs BOTH add mode's local validation and the strip's edit-mode save — one check paired with one copy constant.
