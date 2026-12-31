@@ -21,7 +21,7 @@ Per-host Workspace fold (`grid-v2-ws-fold:<hostKey>`) and per-Page expand/collap
 1. CLI or kind glyph (`StatusDot` / `CliIcon` for terminals with plain-shell fallback; kind icon for `plan`, `webview`, `settings`).
 2. Lower-right execution badge (`waiting` > `failed` > `working` > `idle` / `unknown` via `StatusDot`).
 3. Inline linked PR chip (`#NN` + status glyph/color from `pr-status-model.ts`, opening the link without selecting or dragging the row).
-4. Read-only Operator headset when `isOperator` (`plan_bindings[*].operator_tab_id` or `tab.role === "operator"`).
+4. Read-only role-aware Operator headset badge (`data-operator-role="plan" | "host" | "both"`, showing `Plan OP`, `Host OP`, or `Host + Plan OP`) derived from `workspace.host_operator_tab_id` and `plan_bindings[*].operator_tab_id`, updating immediately on takeover or close (`261231-lxsu-role-based-operators-headless-chores`).
 5. Right-aligned host-scoped unread pip (`lib/tab-unread.ts`: `useWindowUnread`, `useAnyWindowUnread`, `syncWindowUnread`). Selecting or focusing an unread Tab on the active host clears its unread pip without altering its execution badge or PR chip; background host selection never clears unread on non-active hosts.
 6. Distinct selection posture separating `current` (focused on the active host's selected Page) from `lit` (visible in a sibling split Pane) and idle rows.
 
