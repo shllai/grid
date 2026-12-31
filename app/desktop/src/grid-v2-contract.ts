@@ -180,6 +180,64 @@ function isValidFqdn(host: string): boolean {
   return true;
 }
 
+export function validateHttpsFqdnOrigin(rawOrigin: string): string | null {
+  if (!rawOrigin || rawOrigin !== rawOrigin.trim()) return null;
+  if (rawOrigin.includes("?") || rawOrigin.includes("#") || rawOrigin.includes("@")) return null;
+  for (let i = 0; i < rawOrigin.length; i++) {
+    const c = rawOrigin.charCodeAt(i);
+    if (c <= 0x20 || c >= 0x7f) return null;
+  }
+  const lowerScheme = rawOrigin.slice(0, 8).toLowerCase();
+  if (lowerScheme !== "https://") return null;
+
+  const afterScheme = rawOrigin.slice(8);
+  if (!afterScheme || afterScheme.includes("/") || afterScheme.includes("\\")) return null;
+  if (afterScheme.includes("[") || afterScheme.includes("]")) return null;
+
+  let u: URL;
+  try {
+    u = new URL(rawOrigin);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username !== "" || u.password !== "") return null;
+  if (u.pathname !== "/" && u.pathname !== "") return null;
+  if (u.search !== "" || u.hash !== "") return null;
+
+  const colonIdx = afterScheme.indexOf(":");
+  const rawHost = (colonIdx === -1 ? afterScheme : afterScheme.slice(0, colonIdx)).toLowerCase();
+  const rawPort = colonIdx === -1 ? "" : afterScheme.slice(colonIdx + 1);
+
+  if (!isValidFqdn(rawHost)) return null;
+  let normPort = "";
+  if (colonIdx !== -1) {
+    if (!ALL_DIGITS_RE.test(rawPort) || (rawPort.length > 1 && rawPort.startsWith("0"))) {
+      return null;
+    }
+    const portNum = Number(rawPort);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return null;
+    }
+    if (portNum !== 443) {
+      normPort = `:${portNum}`;
+    }
+  }
+  return `https://${rawHost}${normPort}`;
+}
+
+export function formatTabAddress(registeredHttpsOrigin: string, tabId: string): TabAddress | null {
+  if (!isValidPublicId("tab", tabId)) return null;
+  if (registeredHttpsOrigin === "") {
+    return { tab_id: tabId };
+  }
+  const normOrigin = validateHttpsFqdnOrigin(registeredHttpsOrigin);
+  if (!normOrigin) return null;
+  return {
+    tab_id: tabId,
+    canonical_url: `${normOrigin}/${tabId}`,
+  };
+}
+
 export function parseCanonicalTabUrl(
   rawUrl: string,
 ): { origin: string; tab_id: string } | null {

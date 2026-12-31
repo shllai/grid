@@ -10,12 +10,15 @@ import {
   GRID_V2_PATHS,
   GRID_V2_SCHEMA_VERSION,
   checkApiVersionV2Compatibility,
+  formatTabAddress,
   getTabDisplayAddress,
+  isCanonicalTabPath,
   isValidOpId,
   isValidPaneId,
   isValidPlanKey,
   isValidPublicId,
   parseCanonicalTabUrl,
+  validateHttpsFqdnOrigin,
   type GridV2ErrorCode,
   type PublicIdKind,
 } from "./grid-v2-contract.js";
@@ -83,9 +86,15 @@ test("shared cross-language fixtures under configs/fixtures/grid-v2", () => {
   const addresses = readFixture<{
     format_valid: Array<{
       name: string;
+      origin: string;
       tab_id: string;
       expected_canonical_url: string;
       expected_display: string;
+    }>;
+    format_invalid: Array<{
+      name: string;
+      origin: string;
+      tab_id: string;
     }>;
     parse_valid: Array<{ url: string; expected_origin: string; expected_tab_id: string }>;
     parse_invalid: Array<{ url: string; reason: string }>;
@@ -96,11 +105,17 @@ test("shared cross-language fixtures under configs/fixtures/grid-v2", () => {
       origin: tc.expected_origin,
       tab_id: tc.expected_tab_id,
     });
+    assert.equal(isCanonicalTabPath(`/${tc.expected_tab_id}`), true);
   }
   for (const tc of addresses.parse_invalid) {
     assert.equal(parseCanonicalTabUrl(tc.url), null, `${tc.url} (${tc.reason})`);
   }
+  assert.equal(isCanonicalTabPath("/_grid/tab_7kf3m9x2qp4d"), false);
+  assert.equal(isCanonicalTabPath("/tab_7kf3m9x2qp4d/extra"), false);
   for (const tc of addresses.format_valid) {
+    const formatted = formatTabAddress(tc.origin, tc.tab_id);
+    assert.ok(formatted, tc.name);
+    assert.equal(formatted.canonical_url ?? "", tc.expected_canonical_url, tc.name);
     assert.equal(
       getTabDisplayAddress({
         tab_id: tc.tab_id,
@@ -110,6 +125,12 @@ test("shared cross-language fixtures under configs/fixtures/grid-v2", () => {
       tc.name,
     );
   }
+  for (const tc of addresses.format_invalid) {
+    assert.equal(formatTabAddress(tc.origin, tc.tab_id), null, tc.name);
+  }
+  assert.equal(validateHttpsFqdnOrigin("HTTPS://Grid.Example.ORG:443"), "https://grid.example.org");
+  assert.equal(validateHttpsFqdnOrigin("https://hk-aws-01.bat-ordinal.ts.net:8443"), "https://hk-aws-01.bat-ordinal.ts.net:8443");
+  assert.equal(validateHttpsFqdnOrigin("https://short"), null);
 
   const apiVersion = readFixture<{
     compatibility_cases: Array<{

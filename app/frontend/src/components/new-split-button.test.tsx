@@ -89,7 +89,6 @@ describe("NewSplitButton trigger", () => {
 describe("NewSplitButton Creation Triad menu", () => {
   const terminalActions = () => [
     action("create-window"),
-    action("tab-launcher-open"),
     action("split-new-tab"),
     action("reopen-window"),
     action("create-server"),
@@ -108,7 +107,6 @@ describe("NewSplitButton Creation Triad menu", () => {
     expect(within(menu).getByText("IN work")).toBeInTheDocument();
     expect(within(menu).getAllByRole("menuitem").map((r) => r.getAttribute("data-action-id"))).toEqual([
       "create-window",
-      "tab-launcher-open",
       "split-new-tab",
       "reopen-window",
       "create-server",

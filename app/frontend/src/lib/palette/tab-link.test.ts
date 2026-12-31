@@ -248,4 +248,68 @@ describe("resolvePasteJumpAction", () => {
       resolvePasteJumpAction(makeInput({ query: "alpha/sfc_01JH9999999999999999999999" })),
     ).toBeNull();
   });
+
+  it("handles canonical https://<fqdn>/tab_<12> and bare tab_<12>, rejects unregistered origins without fallback, and ignores grid://", () => {
+    const onNavigateCanonicalTab = vi.fn();
+    const onNavigateShellHost = vi.fn();
+
+    const selfJump = resolvePasteJumpAction(
+      makeInput({
+        query: "https://hk-loom1.tail1234.ts.net/tab_7kf3m9x2qp4d",
+        onNavigateCanonicalTab,
+      }),
+    );
+    expect(selfJump?.disabled).toBeFalsy();
+    selfJump?.onSelect();
+    expect(onNavigateCanonicalTab).toHaveBeenCalledWith("tab_7kf3m9x2qp4d");
+
+    const bareJump = resolvePasteJumpAction(
+      makeInput({ query: "tab_4vn8p2w6ry9z", onNavigateCanonicalTab }),
+    );
+    expect(bareJump?.disabled).toBeFalsy();
+    bareJump?.onSelect();
+    expect(onNavigateCanonicalTab).toHaveBeenCalledWith("tab_4vn8p2w6ry9z");
+
+    const bareNoHost = resolvePasteJumpAction(
+      makeInput({
+        query: "tab_4vn8p2w6ry9z",
+        selfOrigins: [],
+        selfNames: [],
+        remoteHosts: [],
+      }),
+    );
+    expect(bareNoHost?.disabled).toBe(true);
+
+    const remoteShell = resolvePasteJumpAction(
+      makeInput({
+        query: "https://hk-loom2.tail1234.ts.net/tab_3mn7pq5rs9tv",
+        inShell: true,
+        onNavigateShellHost,
+      }),
+    );
+    expect(remoteShell?.disabled).toBeFalsy();
+    remoteShell?.onSelect();
+    expect(onNavigateShellHost).toHaveBeenCalledWith("h2", "/tab_3mn7pq5rs9tv");
+
+    // Unregistered origin must fail visibly without active-host fallback.
+    const unregistered = resolvePasteJumpAction(
+      makeInput({
+        query: "https://unknown.example.org/tab_7kf3m9x2qp4d",
+        inShell: true,
+        onNavigateCanonicalTab,
+        onNavigateShellHost,
+      }),
+    );
+    expect(unregistered?.disabled).toBe(true);
+    expect(unregistered?.description).toContain("Unregistered Grid host origin");
+
+    // Never expose grid:// as a shareable jump target.
+    expect(
+      resolvePasteJumpAction(
+        makeInput({
+          query: "grid://open?url=https%3A%2F%2Fhk-loom1.tail1234.ts.net%2Ftab_7kf3m9x2qp4d",
+        }),
+      ),
+    ).toBeNull();
+  });
 });

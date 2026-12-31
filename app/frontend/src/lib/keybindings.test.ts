@@ -92,7 +92,6 @@ describe("DEFAULT_BINDINGS integrity", () => {
       "shortcuts-overlay": "Slash",
       "settings-open": "Comma",
       "sidebar-toggle": "KeyS",
-      "quake-terminal": "KeyJ",
       "tty-toggle": "Digit1",
       "code-toggle": "Digit2",
       "web-toggle": "Digit3",
@@ -330,7 +329,7 @@ describe("DEFAULT_BINDINGS integrity", () => {
     });
   });
 
-  it("surface digits: tty/code/web/gui on Digit1/2/3/4 — ⌥⌘ on mac, ⇧Ctrl on Win/Linux; KeyJ reclaimed by quake-terminal", () => {
+  it("surface digits: tty/code/web/gui on Digit1/2/3/4 — ⌥⌘ on mac, ⇧Ctrl on Win/Linux", () => {
     const def = DEFAULT_BINDINGS.find((b) => b.actionId === "code-toggle");
     // Full-row equality: the recoded row keeps its shape, code aside.
     expect(def).toEqual({
@@ -345,26 +344,9 @@ describe("DEFAULT_BINDINGS integrity", () => {
       mapLabel: "code",
       ignoreInputs: true,
     });
-    // KeyJ belongs to exactly one row — quake-terminal's default (the
-    // sidebar-toggle class: ⇧Ctrl+J base, ⌘J mac demotion, global,
-    // ignoreInputs).
-    expect(DEFAULT_BINDINGS.find((b) => b.actionId === "quake-terminal")).toEqual({
-      actionId: "quake-terminal",
-      code: "KeyJ",
-      tier: "shifted",
-      macTier: "cmd",
-      scope: "global",
-      kind: "builtin",
-      label: "Quake terminal",
-      description: "toggle the quake terminal (open+focus ⇄ closed)",
-      mapLabel: "quake",
-      ignoreInputs: true,
-    });
     expect(
-      DEFAULT_BINDINGS.filter((b) => b.code === "KeyJ" || b.macCode === "KeyJ").map(
-        (b) => b.actionId,
-      ),
-    ).toEqual(["quake-terminal"]);
+      DEFAULT_BINDINGS.filter((b) => b.code === "KeyJ" || b.macCode === "KeyJ"),
+    ).toEqual([]);
     for (const [id, code, mapLabel] of [
       ["tty-toggle", "Digit1", "tty"],
       ["web-toggle", "Digit3", "web"],
@@ -453,26 +435,6 @@ describe("DEFAULT_BINDINGS integrity", () => {
         (b) => b.actionId,
       ),
     ).toEqual(["gui-toggle"]);
-    // Dispatch: KeyJ resolves to quake-terminal on every host — ⌘J on both
-    // mac hosts (the cmd-tier demotion; no browser claim on ⌘J), ⇧Ctrl+J on
-    // win/linux, where plain Ctrl+J stays with the pane (readline). On mac the
-    // demotion moves the default off the shifted tier, so ⇧⌘J matches nothing.
-    for (const host of [SHELL_OTHER, BROWSER_OTHER]) {
-      expect(
-        findMatches(chord({ code: "KeyJ", shiftKey: true, ctrlKey: true }), resolved(host), host.platform).map(
-          (b) => b.actionId,
-        ),
-      ).toEqual(["quake-terminal"]);
-      expect(findMatches(chord({ code: "KeyJ", ctrlKey: true }), resolved(host), host.platform)).toEqual([]);
-    }
-    for (const host of [SHELL_MAC, BROWSER_MAC]) {
-      expect(
-        findMatches(chord({ code: "KeyJ", metaKey: true }), resolved(host), host.platform).map((b) => b.actionId),
-      ).toEqual(["quake-terminal"]);
-      expect(
-        findMatches(chord({ code: "KeyJ", metaKey: true, shiftKey: true }), resolved(host), host.platform),
-      ).toEqual([]);
-    }
   });
 
   it("zen-toggle: Enter, shifted on BOTH platforms, terminal scope, ignoreInputs", () => {
@@ -909,7 +871,6 @@ describe("palette parity invariant", () => {
     "shortcuts-overlay": ["shortcuts-overlay"], // Help: Keyboard Shortcuts
     "settings-open": ["settings-open"], // Settings: Open
     "sidebar-toggle": ["sidebar-toggle", "sidebar-focus"],
-    "quake-terminal": ["quake-terminal"], // Operator: Open quake terminal
     "code-toggle": ["tile-show-code", "tile-hide-code"],
     "tty-toggle": ["tile-show-tty", "tile-hide-tty", "tile-focus-tty"],
     "web-toggle": ["tile-show-web", "tile-hide-web", "tile-focus-web"],
@@ -1266,17 +1227,8 @@ describe("override storage", () => {
     ).toEqual({ good: { code: "KeyU", tier: "shifted" }, disabled: null });
   });
 
-  it("parseOverrides maps a stored operator-console entry onto quake-terminal when no quake-terminal entry exists", () => {
-    expect(parseOverrides('{"operator-console":null}')).toEqual({ "quake-terminal": null });
-    expect(
-      parseOverrides('{"operator-console":{"code":"KeyJ","tier":"shifted"}}'),
-    ).toEqual({ "quake-terminal": { code: "KeyJ", tier: "shifted" } });
-  });
-
-  it("parseOverrides lets the quake-terminal entry win over a stored operator-console entry", () => {
-    expect(
-      parseOverrides('{"operator-console":{"code":"KeyJ","tier":"cmd"},"quake-terminal":null}'),
-    ).toEqual({ "quake-terminal": null });
+  it("parseOverrides drops retired operator-console and quake-terminal overrides", () => {
+    expect(parseOverrides('{"operator-console":null,"quake-terminal":{"code":"KeyJ","tier":"cmd"}}')).toEqual({});
   });
 
   it("round-trips diffs and removes the key when the diff empties", () => {
@@ -1570,21 +1522,21 @@ describe("applyCapture (steal-with-warning)", () => {
       SHELL_OTHER,
     );
     expect(other).toEqual({ overrides: {}, stolenFrom: null });
-    // ⇧Ctrl+J is quake-terminal's win/linux default: rebinding code-toggle
+    // ⇧Ctrl+S is sidebar-toggle's win/linux default: rebinding code-toggle
     // onto it stores the diff AND records the steal.
     const oldChord = applyCapture(
       resolveBindings(DEFAULT_BINDINGS, {}, SHELL_OTHER),
       {},
       "code-toggle",
-      { code: "KeyJ", tier: "shifted" },
+      { code: "KeyS", tier: "shifted" },
       SHELL_OTHER,
     );
-    expect(oldChord.stolenFrom).toBe("quake-terminal");
+    expect(oldChord.stolenFrom).toBe("sidebar-toggle");
     // The steal unbinds the victim: the diff carries code-toggle's new chord
-    // plus quake-terminal's disablement (null).
+    // plus sidebar-toggle's disablement (null).
     expect(oldChord.overrides).toEqual({
-      "code-toggle": { code: "KeyJ", tier: "shifted" },
-      "quake-terminal": null,
+      "code-toggle": { code: "KeyS", tier: "shifted" },
+      "sidebar-toggle": null,
     });
     // compose-toggle's macCode refinement: ⌘I is its mac own-default; the old
     // ⇧⌘E (its win/linux default) is NOT its mac default — a real diff there.
@@ -1738,9 +1690,9 @@ describe("shouldSuppressChord (shared input gating)", () => {
     expect(shouldSuppressChord(textarea)).toBe(false);
   });
 
-  it("DOES suppress inside a plain overlay textarea (e.g., Quake drawer or note composer)", () => {
+  it("DOES suppress inside a plain overlay textarea (e.g., note composer)", () => {
     const drawer = document.createElement("div");
-    drawer.setAttribute("data-testid", "quake-terminal-drawer");
+    drawer.setAttribute("data-testid", "note-composer-drawer");
     const textarea = document.createElement("textarea");
     drawer.appendChild(textarea);
     document.body.appendChild(drawer);
@@ -2608,9 +2560,10 @@ describe("split chords + the macCode refinement — 260807-rbx5", () => {
         "board-cycle-next": { code: "BracketRight", tier: "cmd" },
         "board-cycle-prev": { code: "BracketLeft", tier: "cmd" },
         "quake-terminal": { code: "KeyU", tier: "cmd" },
+        "sidebar-toggle": { code: "KeyU", tier: "cmd" },
       }),
     );
-    expect(parsed).toEqual({ "quake-terminal": { code: "KeyU", tier: "cmd" } });
+    expect(parsed).toEqual({ "sidebar-toggle": { code: "KeyU", tier: "cmd" } });
   });
 });
 

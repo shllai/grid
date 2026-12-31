@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
-import { QuakeSegments, TerminalActivityTabs, SEGMENTS } from "./terminal-activity-tabs";
+import { OperatorSegments, TerminalActivityTabs, SEGMENTS } from "./terminal-activity-tabs";
 import { validateTerminalSearch } from "@/lib/router-url";
 
 // The wrapper drives the router `tab` search param; navigations are recorded.
@@ -20,9 +20,9 @@ afterEach(() => {
   cleanup();
 });
 
-describe("QuakeSegments (controlled strip)", () => {
+describe("OperatorSegments (controlled strip)", () => {
   it("renders the four segments in order: Terminal, Tasks, Activity, Cron", () => {
-    render(<QuakeSegments value="terminal" onChange={() => {}} />);
+    render(<OperatorSegments value="terminal" onChange={() => {}} />);
 
     const strip = screen.getByTestId("terminal-activity-tabs");
     expect(strip).toHaveAttribute("role", "tablist");
@@ -40,7 +40,7 @@ describe("QuakeSegments (controlled strip)", () => {
   });
 
   it("sizes labels for the full label set: nowrap, no truncation, content-sized", () => {
-    render(<QuakeSegments value="terminal" onChange={() => {}} />);
+    render(<OperatorSegments value="terminal" onChange={() => {}} />);
 
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("whitespace-nowrap");
@@ -54,7 +54,7 @@ describe("QuakeSegments (controlled strip)", () => {
 
   it("calls onChange with the clicked tab and leaves selection to the owner (controlled)", () => {
     const onChange = vi.fn();
-    render(<QuakeSegments value="terminal" onChange={onChange} />);
+    render(<OperatorSegments value="terminal" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
     expect(onChange).toHaveBeenCalledWith("tasks");
@@ -67,17 +67,13 @@ describe("QuakeSegments (controlled strip)", () => {
   });
 
   it("renders Cron selected when the value prop says so", () => {
-    render(<QuakeSegments value="cron" onChange={() => {}} />);
+    render(<OperatorSegments value="cron" onChange={() => {}} />);
 
     expect(screen.getByRole("tab", { name: "Cron" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "false");
   });
 
   it("the segment union agrees with the tab values validateTerminalSearch accepts", () => {
-    // The strip's SEGMENTS, `QuakeTerminalRequest.segment`, and router-url.ts's
-    // literal union are three spellings of the same set — this guard fails the
-    // moment any one of them drifts (a probe of candidate values is the only
-    // way to read the leaf module's accepted set).
     const candidates = ["terminal", "tasks", "activity", "cron", "list", "log", "bogus", ""];
     const accepted = candidates.filter((v) => validateTerminalSearch({ tab: v }).tab === v);
     expect(SEGMENTS.map((s) => s.tab)).toEqual(accepted);

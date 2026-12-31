@@ -12,7 +12,7 @@ import { useToast } from "@/components/toast";
 import { controlClass } from "@/components/control";
 import { INPUT_FOCUS } from "@/components/controls";
 import { OperatorContextChip } from "@/components/operator-context-chip";
-import { getOperatorChatTarget, useOperatorChatChip } from "@/lib/quake-terminal";
+import { getOperatorChatTarget, useOperatorChatChip } from "@/lib/operator-chat";
 import {
   classifyComposeEnter,
   composeInsertKeycap,

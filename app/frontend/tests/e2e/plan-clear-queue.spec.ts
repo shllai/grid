@@ -275,13 +275,9 @@ for (const { name, viewport } of VIEWPORTS) {
       await armed(drawer);
       await drawer.getByRole("button", { name: "Discuss with Operator" }).click();
       await expect(drawer).toBeHidden();
-      if (viewport.width >= 1024) {
-        const compose = page.getByTestId("quake-terminal-compose-input");
-        await expect(compose).toBeVisible();
-        await expect(compose).toHaveValue(/Let's discuss G-1/);
-      } else {
-        await expect(page).toHaveURL(new RegExp(`/workspace/${DAEMON}$`));
-      }
+      const compose = page.getByTestId("plan-operator-compose-input");
+      await expect(compose).toBeVisible();
+      await expect(compose).toHaveValue(/Let's discuss G-1/);
     });
   });
 }

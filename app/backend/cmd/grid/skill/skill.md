@@ -72,11 +72,11 @@ One line each, keyed to the subcommand or option that does it:
 
 ## Addressing
 
-Every host, workspace, tab, pane, surface, and web tab has a canonical address (`path = tab`, `#fragment = target inside the tab`):
+Grid Pages Tabs use `https://<fqdn>[:port]/tab_<12>` (or bare `tab_<12>` when no HTTPS origin is registered; never share `grid://` launcher URLs). For optional tmux targets (`<canonicalUrl>/{server}/{N}`):
 
 - **Canonical URLs**: `https://<host>/{server}/{N}` (tab), `#%P` (tty pane), `#<surface>` (`tty`/`web`/`code`/`gui`), `#web/<n>` (`1..16`). Clicking or pasting opens and focuses the target in packaged `Grid.app` and browsers.
 - **Slash shorthand**: `[host/]{server}/(@N|%P)[/<surface>[/<n>]]`.
-- **`grid mux`** accepts `#tty` / `@N/tty` (alongside `#%P` and bare `@N`), rejecting `#web`/`#code`/`#gui`. `grid tab` accepts `#<surface>[/<n>]`. Depth: `grid skill address`.
+- **`grid mux`** accepts `tab_<12>`, `https://<fqdn>[:port]/tab_<12>`, and tmux `#tty` / `@N/tty` (alongside `#%P` and bare `@N`), rejecting `#web`/`#code`/`#gui`. `grid tab` accepts `#<surface>[/<n>]`. Depth: `grid skill address`.
 
 ## Where am I
 

@@ -11,6 +11,7 @@ import {
   tabRefFragment,
   tabRoutePath,
 } from "@/lib/tab-ref";
+import { isValidTabId, parseCanonicalTabUrl } from "@/types/grid-v2";
 import type { ProjectSession } from "@/types";
 
 export interface TabLinkPaletteInput {
@@ -107,6 +108,7 @@ export interface ResolvePasteJumpInput {
   inShell: boolean;
   remoteHosts: PasteJumpHost[];
   onNavigateLocal: (server: string, windowId: string, fragment?: string) => void;
+  onNavigateCanonicalTab?: (tabId: string) => void;
   onNavigateShellHost: (hostId: string, path: string) => void;
   onOpenExternal: (url: string) => void;
 }
@@ -163,9 +165,6 @@ export function resolvePasteJumpAction(input: ResolvePasteJumpInput): PaletteAct
   const trimmed = input.query.trim();
   if (trimmed === "") return null;
 
-  const ref = parseTabRef(trimmed);
-  if (!ref || ref.kind === "bare" || ref.isGrid) return null;
-
   const selfOriginSet = new Set<string>();
   const selfNameSet = new Set<string>();
 
@@ -202,6 +201,83 @@ export function resolvePasteJumpAction(input: ResolvePasteJumpInput): PaletteAct
     if (currentHost.name.trim()) selfNameSet.add(currentHost.name.trim().toLowerCase());
     if (currentHost.machine?.trim()) selfNameSet.add(currentHost.machine.trim().toLowerCase());
   }
+
+  // Canonical Grid Pages Tab URL: https://<fqdn>[:port]/tab_<12>
+  // Never infer host from active host; match registered origins strictly.
+  const canonicalV2 = parseCanonicalTabUrl(trimmed);
+  if (canonicalV2) {
+    const path = `/${canonicalV2.tab_id}`;
+    if (selfOriginSet.has(canonicalV2.origin)) {
+      const matchedSelf = input.remoteHosts.find((h) => hostMatchesOrigin(h, canonicalV2.origin));
+      const primarySelfName = input.selfNames.map((n) => n?.trim()).find((n): n is string => Boolean(n));
+      const hostLabel = matchedSelf?.name || primarySelfName || originHostname(canonicalV2.origin);
+      return {
+        id: "paste-jump",
+        label: `Jump to ${hostLabel} › ${canonicalV2.tab_id}`,
+        description: path,
+        onSelect: () => {
+          if (input.onNavigateCanonicalTab) {
+            input.onNavigateCanonicalTab(canonicalV2.tab_id);
+          } else {
+            input.onNavigateLocal("", canonicalV2.tab_id);
+          }
+        },
+      };
+    }
+    const matchedRemote = input.remoteHosts.find(
+      (h) => h !== currentHost && hostMatchesOrigin(h, canonicalV2.origin),
+    );
+    if (matchedRemote) {
+      return {
+        id: "paste-jump",
+        label: `Jump to ${matchedRemote.name} › ${canonicalV2.tab_id}`,
+        description: input.inShell ? path : trimmed,
+        onSelect: () => {
+          if (input.inShell) {
+            input.onNavigateShellHost(matchedRemote.id, path);
+          } else {
+            input.onOpenExternal(trimmed);
+          }
+        },
+      };
+    }
+    return {
+      id: "paste-jump",
+      label: `Jump to ${canonicalV2.origin} › ${canonicalV2.tab_id}`,
+      description: `Unregistered Grid host origin: ${canonicalV2.origin} — add host in Settings → Hosts`,
+      disabled: true,
+      onSelect: () => {},
+    };
+  }
+
+  // Bare tab_<12> remains usable when an unambiguous active host context exists.
+  if (isValidTabId(trimmed)) {
+    const hasUnambiguousHost = selfOriginSet.size > 0 || currentHost !== undefined;
+    if (!hasUnambiguousHost) {
+      return {
+        id: "paste-jump",
+        label: `Jump to ${trimmed}`,
+        description: "No active host context — select a host or paste full https://<fqdn>/tab_<12> URL",
+        disabled: true,
+        onSelect: () => {},
+      };
+    }
+    return {
+      id: "paste-jump",
+      label: `Jump to ${trimmed}`,
+      description: `/${trimmed}`,
+      onSelect: () => {
+        if (input.onNavigateCanonicalTab) {
+          input.onNavigateCanonicalTab(trimmed);
+        } else {
+          input.onNavigateLocal("", trimmed);
+        }
+      },
+    };
+  }
+
+  const ref = parseTabRef(trimmed);
+  if (!ref || ref.kind === "bare" || ref.isGrid) return null;
 
   const fragment = tabRefFragment(ref);
   const targetLabel = ref.windowId

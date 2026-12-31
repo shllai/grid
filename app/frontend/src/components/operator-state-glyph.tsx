@@ -1,17 +1,16 @@
-import { OPERATOR_STATE_DOT } from "@/lib/quake-terminal";
+import { OPERATOR_STATE_DOT } from "@/lib/operator-chat";
 
 /**
  * The ◉ operator glyph carrying the resolved operator's live-state dot,
  * positioned bottom-right with a background-colored cutout ring:
  * `active` green, `waiting` amber, every other resolved state grey, no
- * operator no dot (`OPERATOR_STATE_DOT` in lib/quake-terminal.ts owns the
- * mapped colors). Shared by every surface that names the operator — the quake
- * launcher button and the docked compose strip's addressee label.
+ * operator no dot (`OPERATOR_STATE_DOT` in lib/operator-chat.ts owns the
+ * mapped colors).
  */
 export function OperatorStateGlyph({
   agentState,
   showDot = true,
-  dotTestId = "quake-launcher-state",
+  dotTestId = "operator-state-dot",
 }: {
   agentState: string | undefined;
   showDot?: boolean;

@@ -94,6 +94,16 @@ test("resolveBundledAssetRequest serves index.html, SPA routes, and hashed asset
     assert.equal(spaRes.cacheControl, "no-store");
   }
 
+  const tabRes = resolveBundledAssetRequest(root, "grid-app://ui/tab_7kf3m9x2qp4d");
+  assert.equal(tabRes.kind, "file");
+  if (tabRes.kind === "file") {
+    assert.equal(tabRes.isHtml, true);
+    assert.equal(tabRes.cacheControl, "no-store");
+  }
+
+  const badTabRes = resolveBundledAssetRequest(root, "grid-app://ui/_grid/tab_7kf3m9x2qp4d");
+  assert.equal(badTabRes.kind, "error");
+
   const jsRes = resolveBundledAssetRequest(root, "grid-app://ui/assets/main-abc.js", "HEAD");
   assert.equal(jsRes.kind, "file");
   if (jsRes.kind === "file") {

@@ -297,17 +297,6 @@ export const DEFAULT_BINDINGS: readonly KeyBinding[] = [
   // stay live inside real text inputs — the compose strip is the motivating
   // focus home; the chords are modifier combos that never insert text.
   { actionId: "sidebar-toggle", code: "KeyS", tier: "shifted", macTier: "cmd", scope: "global", kind: "builtin", label: "Toggle sidebar", mapLabel: "sidebar", ignoreInputs: true },
-  // ⌘J/⇧Ctrl+J quake terminal — a chrome-level opener in the ⌘B
-  // sidebar-toggle class. KeyJ carries no claim in any tier on either host:
-  // ⌘J is page-interceptable in a mac browser (the ⌘L/⌘D class, per the
-  // claims data below) and absent from the shell's menu accelerator map; on
-  // Win/Linux the shifted tier keeps plain Ctrl+J (readline accept-line) with
-  // the pane. On desktop the chord TOGGLES the two-state machine (rest ⇄
-  // open+focused — focus and drawer linked), so ignoreInputs lets it release
-  // while the docked compose has focus; on mobile it plain-toggles the
-  // sheet. The palette action is the guaranteed fallback where a browser eats
-  // the chord.
-  { actionId: "quake-terminal", code: "KeyJ", tier: "shifted", macTier: "cmd", scope: "global", kind: "builtin", label: "Quake terminal", description: "toggle the quake terminal (open+focus ⇄ closed)", mapLabel: "quake", ignoreInputs: true },
   // ⌥⌘= / ⌥⌘− / ⌥⌘0 terminal-text zoom — the terminals-only counterpart of the
   // whole-app ⌘= / ⌘− / ⌘0, which stay native. Keyless base (the reopen-window
   // idiom: `code: ""` + `macCode`/`macTier`): Win/Linux ships no default
@@ -763,10 +752,8 @@ export function parseOverrides(raw: string | null): BindingOverrides {
     if (value === null) overrides[actionId] = null;
     else if (isCombo(value)) overrides[actionId] = { code: value.code, tier: value.tier };
   }
-  if ("operator-console" in overrides && !("quake-terminal" in overrides)) {
-    overrides["quake-terminal"] = overrides["operator-console"];
-  }
   delete overrides["operator-console"];
+  delete overrides["quake-terminal"];
   delete overrides["board-switch-conductors"];
   delete overrides["board-switch-operators"];
   delete overrides["board-cycle-next"];

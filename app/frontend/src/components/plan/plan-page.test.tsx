@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import type { BlockerCard, PlanDetail, PlanIssue } from "@/api/client";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
-import { setOperatorChatContext } from "@/lib/quake-terminal";
+import { queuePlanDiscussHandoff, setOperatorChatContext } from "@/lib/operator-chat";
 import { hydrateComposeDrafts } from "@/lib/compose-draft-store";
 import type { ProjectSession } from "@/types";
 import { PlanPage } from "./plan-page";
@@ -852,7 +852,7 @@ describe("PlanPage", () => {
     fireEvent.click(screen.getByTestId("plan-tab-operator"));
     expect(screen.getByTestId("plan-tab-operator")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("plan-operator-unbound-banner")).toBeInTheDocument();
-    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent("Plan: Plan to Plan");
+    expect(screen.getByTestId("operator-chat-context")).toHaveTextContent("Plan: Plan to Plan");
 
     fireEvent.click(screen.getByTestId("plan-operator-bind-workspace"));
     fireEvent.click(within(screen.getByTestId("plan-operator-bind-menu")).getByRole("button", { name: "hexokit" }));
@@ -1693,5 +1693,42 @@ describe("PlanPage", () => {
     expect(mobileBadge).toHaveTextContent("Disconnected");
     expect(mobileBadge).toHaveTextContent("aws-01");
     expect(screen.getByTestId("mobile-plan-execution-host-select")).toBeDisabled();
+  });
+
+  it("consumes a queued Discuss with Operator handoff on mount (desktop & mobile)", async () => {
+    const makeDaemonSessions = (): ProjectSession[] => [
+      {
+        name: "_rk-operator",
+        windows: [
+          {
+            windowId: "@99",
+            index: 0,
+            name: "operator",
+            worktreePath: "/tmp/plan",
+            activity: "idle",
+            isActiveWindow: true,
+            activityTimestamp: 0,
+            role: "operator",
+            agentState: "waiting",
+            panes: [{ paneId: "%99", paneIndex: 0, cwd: "/tmp/plan", command: "claude", isActive: true }],
+          },
+        ],
+      },
+    ];
+    mocks.sessionsByServer = new Map([["grid-daemon", makeDaemonSessions()]]);
+    mocks.params.id = "573761b6c268";
+    mocks.getPlan.mockResolvedValue(sampleDetail("merge-auto"));
+
+    queuePlanDiscussHandoff("Let's discuss G-1 in plan 573761b6c268.", "573761b6c268");
+    const desktopRender = render(<PlanPage />);
+    const compose = await screen.findByTestId("plan-operator-compose-input");
+    expect(compose).toHaveValue("Let's discuss G-1 in plan 573761b6c268.");
+    desktopRender.unmount();
+
+    mocks.isMobile = true;
+    queuePlanDiscussHandoff("Let's discuss G-1 on mobile.", "573761b6c268");
+    render(<PlanPage />);
+    const mobileCompose = await screen.findByTestId("plan-operator-compose-input");
+    expect(mobileCompose).toHaveValue("Let's discuss G-1 on mobile.");
   });
 });

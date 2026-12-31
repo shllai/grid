@@ -988,6 +988,46 @@ export function onShellNavigate(handler: (path: string) => void): () => void {
   });
 }
 
+export interface DeepLinkErrorPayload {
+  reason: "invalid_url" | "unregistered_origin" | "unrelated_route";
+  message: string;
+  origin: string | null;
+  rawUrl: string;
+}
+
+function isDeepLinkErrorReason(
+  value: unknown,
+): value is DeepLinkErrorPayload["reason"] {
+  return (
+    value === "invalid_url" ||
+    value === "unregistered_origin" ||
+    value === "unrelated_route"
+  );
+}
+
+/** Subscribe to `gridShell.deeplink.onError` (main-process deep-link rejection diagnostics). */
+export function onShellDeepLinkError(
+  handler: (payload: DeepLinkErrorPayload) => void,
+): () => void {
+  return subscribe("deeplink", "onError", (payload) => {
+    if (typeof payload !== "object" || payload === null) return;
+    const reason = Reflect.get(payload, "reason");
+    const message = Reflect.get(payload, "message");
+    const rawOrigin = Reflect.get(payload, "origin");
+    const rawUrlValue = Reflect.get(payload, "rawUrl");
+    if (!isDeepLinkErrorReason(reason)) return;
+    if (typeof message !== "string" || message === "") return;
+    const origin = typeof rawOrigin === "string" ? rawOrigin : null;
+    const rawUrl = typeof rawUrlValue === "string" ? rawUrlValue : "";
+    handler({
+      reason,
+      message,
+      origin,
+      rawUrl,
+    });
+  });
+}
+
 /** True when the shell exposes additive `gridShell.hosts.setUrl` (probe-gated in-place migration). */
 export function canSetShellHostEntryUrl(): boolean {
   return typeof bridgeGroup("hosts")?.setUrl === "function";

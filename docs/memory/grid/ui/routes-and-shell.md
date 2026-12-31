@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "TanStack route vocabulary, shell composition, host-scoped HTTP and WebSocket routing, API negotiation and offline recovery."
+description: "TanStack route vocabulary, canonical /tab_<12> routing, shell composition, host-scoped HTTP and WebSocket routing, API negotiation and offline recovery."
 ---
 # Routes and shell
 
@@ -13,13 +13,17 @@ description: "TanStack route vocabulary, shell composition, host-scoped HTTP and
 | Spoken name | Path | Component |
 |---|---|---|
 | Host | `/` | `HostOverviewPage` |
-| Grid | `/workspace`, `/workspace/$workspace`, `/workspace/$workspace/$tab` | `GridV2ShellEntry` |
+| Grid | `/$tab` (exact `^/tab_[0-9a-hjkmnp-tv-z]{12}$`), `/workspace`, `/workspace/$workspace`, `/workspace/$workspace/$tab` | `GridV2ShellEntry` |
 | Plan | `/plan/$id` | `PlanPage` |
 | Not Found | unmatched path | `NotFoundPage` inside the layout below the persistent top bar |
 
-The `/grid` variants redirect with history replacement and preserve the query and fragment. The splat catches unmatched server/window paths. `/__controls`, `/__grid-terminal`, and `/__grid-v2` (`GridV2HarnessPage`) exist only in development builds. `useTopBarMode` resolves the deepest active page. The Not Found case uses host mode without leaking unmatched parameters. `useOptionalRegisterTopBarSlot` in `top-bar-slot-context.tsx` registers the TopBar slot when `TopBarSlotProvider` is present and degrades to a no-op outside it.
+The `/grid` variants redirect to `/workspace*` with history replacement and preserve the query and fragment. The `/$tab` route renders `GridV2ShellEntry` (`initialTabId`) only when `isValidTabId` and `isCanonicalTabPath` pass; invalid Tab paths (`/tab_short`, `/tab_<12>/extra`, `/_grid/tab_<12>`), `/<server>/<window>`, `/board/*`, and other unmatched paths render `NotFoundPage` inside `AppLayout` (261231-zt4b-https-tab-links-handoff-cleanup). `/__controls`, `/__grid-terminal`, and `/__grid-v2` (`GridV2HarnessPage`) exist only in development builds. `useTopBarMode` resolves the deepest active page (treating `/tab_<12>` as workspace mode and Not Found as host mode without leaking unmatched parameters). `useOptionalRegisterTopBarSlot` in `top-bar-slot-context.tsx` registers the TopBar slot when `TopBarSlotProvider` is present and degrades to a no-op outside it.
 
-`Shell` owns the desktop stage, including the sidebar, content and bottom bar. The full-width status bar sits outside the inset stage. The sidebar has a separate mobile presentation. See [sidebar dimensions](/grid/ui/sidebar.md), [workspace state](/grid/ui/workspace.md) and [Plan views](/grid/ui/plans.md).
+`Shell` owns the desktop stage, including the sidebar, content and bottom bar, with pure-Grid navigation (`TopBar` renders `Workspace: <name>`, `Plan: <name>`, or solo `Host`, with no Quake drawer, Board switcher, or legacy server/window controls). The full-width status bar sits outside the inset stage. The sidebar has a separate mobile presentation. See [sidebar dimensions](/grid/ui/sidebar.md), [workspace state](/grid/ui/workspace.md) and [Plan views](/grid/ui/plans.md).
+
+### In-app Tab link handling
+
+`app/frontend/src/lib/tab-ref.ts`, `lib/terminal-links.ts`, `lib/palette/tab-link.ts`, and `app/frontend/src/app.tsx` classify canonical `https://<fqdn>[:port]/tab_<12>` URLs and bare `tab_<12>` references (with unambiguous host context). Canonical HTTPS URLs match origins strictly against registered hosts without inferring the target from the active host, surface visible errors on unregistered origins without fallback, leave external `/tab_<12>` sites alone to open externally, and never expose `grid://` as a shareable link. `lib/shell.ts` exposes `onShellDeepLinkError` so rejected `grid://open` or unregistered-origin Electron handoffs render visible diagnostics in the renderer.
 
 ### Grid Pages footer
 
@@ -34,4 +38,4 @@ The `/grid` variants redirect with history replacement and preserve the query an
 - `hostStorageKey` scopes host-specific storage such as drafts. `hostKeyForConnection` keeps terminal stream IDs and reconnection timers separate across hosts.
 - `BundledHostStatus` handles connection and recovery states before entering the workspace. HTTP 401 triggers `auth_required`. `submitHostAuthToken` retries with the selected host's in-memory credential. Certificate and version failures have separate diagnostics. Unavailable hosts never fall back to another machine.
 
-See [desktop isolation](/grid/ui/desktop-shell.md) for the security checks performed outside React. Test routing with `grid-host-overview.spec.ts` and `grid-pure-gmux.spec.ts`, and host resolution with `lib/host-connection.test.ts`.
+See [desktop isolation](/grid/ui/desktop-shell.md) for the security checks performed outside React. Test routing with `grid-host-overview.spec.ts`, `grid-pure-gmux.spec.ts`, `grid-v2-tab-links.spec.ts`, and `not-found.spec.ts`, and host resolution with `lib/host-connection.test.ts`.

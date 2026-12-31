@@ -30,7 +30,7 @@ import {
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { chordHintFor } from "@/lib/keybindings";
 import { ApiError, type WindowSendMode } from "@/api/client";
-import { dismissOperatorChatChip, setOperatorChatSubject } from "@/lib/quake-terminal";
+import { dismissOperatorChatChip, setOperatorChatSubject } from "@/lib/operator-chat";
 
 // The strip's only router use is the context chip's back-navigation; no
 // RouterProvider is mounted in these tests.
@@ -2623,7 +2623,7 @@ describe("ComposeStrip operator chat lane", () => {
   it("a plain submit rides the templated chat lane at the subject window and clears the draft", async () => {
     mountOperatorRoute();
 
-    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: srv/@5 "origin"');
+    expect(screen.getByTestId("operator-chat-context")).toHaveTextContent('from: srv/@5 "origin"');
     act(() => fireEvent.change(input(), { target: { value: "check the deploy" } }));
     await act(async () => {
       fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
@@ -2651,7 +2651,7 @@ describe("ComposeStrip operator chat lane", () => {
     act(() => fireEvent.click(screen.getByTestId("set-focus")));
     act(() => setOperatorChatSubject({ server: "p2p", windowId: "@9", name: "peer-win" }));
 
-    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: p2p/@9 "peer-win"');
+    expect(screen.getByTestId("operator-chat-context")).toHaveTextContent('from: p2p/@9 "peer-win"');
     act(() => fireEvent.change(input(), { target: { value: "check peer" } }));
     await act(async () => {
       fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
@@ -2665,7 +2665,7 @@ describe("ComposeStrip operator chat lane", () => {
   it("a dismissed chip returns the plain submit to the direct lane at the operator window", async () => {
     mountOperatorRoute();
     act(() => dismissOperatorChatChip());
-    expect(screen.queryByTestId("quake-terminal-context")).toBeNull();
+    expect(screen.queryByTestId("operator-chat-context")).toBeNull();
 
     act(() => fireEvent.change(input(), { target: { value: "plain message" } }));
     await act(async () => {
@@ -2682,7 +2682,7 @@ describe("ComposeStrip operator chat lane", () => {
     act(() => fireEvent.click(screen.getByTestId("set-focus")));
     act(() => setOperatorChatSubject({ server: "srv", windowId: "@1", name: "win" }));
 
-    expect(screen.queryByTestId("quake-terminal-context")).toBeNull();
+    expect(screen.queryByTestId("operator-chat-context")).toBeNull();
     act(() => fireEvent.change(input(), { target: { value: "one" } }));
     await act(async () => {
       fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
@@ -2715,7 +2715,7 @@ describe("ComposeStrip operator chat lane", () => {
         params: { workspace: "srv" },
       }),
     );
-    expect(screen.getByTestId("quake-terminal-context")).toBeInTheDocument();
+    expect(screen.getByTestId("operator-chat-context")).toBeInTheDocument();
   });
 
   it("a failed templated send rides the strip's error surface and keeps the draft", async () => {

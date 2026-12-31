@@ -29,7 +29,7 @@ describe("settings address grammar", () => {
     ["hosts/mcp", SETTINGS_PLACES.mcp],
     ["hosts/linear", SETTINGS_PLACES.linear],
     ["hosts/openai-mcp", SETTINGS_PLACES.openaiMcp],
-    ["shortcuts/quake-terminal", { tab: "shortcuts", section: "quake-terminal" }],
+    ["shortcuts/command-palette", { tab: "shortcuts", section: "command-palette" }],
     ["all/gui.enabled", SETTINGS_PLACES.gui],
   ] as const)("round-trips %s", (value, expected) => {
     expect(parseSettingsAddress(value)).toEqual(expected);

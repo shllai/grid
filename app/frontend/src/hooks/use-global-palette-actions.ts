@@ -7,7 +7,6 @@ import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { buildDiscussPrompt, extractIssueArtifacts } from "@/lib/plan-artifacts";
 import { buildPlanActions, buildPlanGlobalActions } from "@/lib/palette/plan";
-import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { useNewSheet } from "@/contexts/new-sheet-context";
 import { useCurrentServerFromRoute, useOpenAIMCP, useTailscale, useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
@@ -36,8 +35,9 @@ import { focusSidebarCurrentRow } from "@/lib/sidebar-events";
 import { adjacentShellServer, HOST_MENU_OPEN_EVENT, HOST_STRIP_FOCUS_EVENT } from "@/lib/shell-strip";
 import { buildNavActions, type NavMode } from "@/lib/palette/nav";
 import { buildShellHostCycleActions } from "@/lib/palette/shell";
-import { buildOperatorCheckNowAction, buildQuakeTerminalAction, buildQuakeTerminalActivityAction, buildQuakeTerminalCronAction, buildQuakeTerminalPinAction, buildQuakeTerminalResetSizeAction, buildQuakeTerminalTasksAction, buildOperatorStartAction } from "@/lib/palette/quake-terminal";
-import { useQuakeMachineState, useQuakePinned, useQuakeTerminalContext } from "@/lib/quake-terminal";
+import { buildOperatorCheckNowAction, buildOperatorStartAction } from "@/lib/palette/operator";
+import { queuePlanDiscussHandoff, resolveHostOperatorTarget } from "@/lib/operator-chat";
+import { useSessionContext } from "@/contexts/session-context";
 import { buildUpdateActions, buildMaintenanceActions, buildCheckActions } from "@/lib/palette/update";
 import { buildVersionAction, displayVersion } from "@/lib/palette/version";
 import { buildEasterEggActions } from "@/lib/palette/easter-eggs";
@@ -554,62 +554,24 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     [sidebarOpen, sidebarWidth, setSidebarOpen, persistSidebarWidth],
   );
 
-  // Quake terminal — the pull-down operator overlay's palette registration
-  // (Constitution V: the palette is the action registry of record and the
-  // guaranteed fallback where a browser eats the chord). Always listed: a
-  // server without an operator window is answered by the quake terminal's own hint
-  // line, not by hiding the opener. The id IS the registry actionId, so the
-  // effective ⌘J/⇧Ctrl+J hint attaches and the chord resolves this same
-  // toggle seam.
-  const quakeTerminalEntry: PaletteAction = useMemo(() => buildQuakeTerminalAction(), []);
-  // The cron-segment twin — always listed: cron needs no operator, so the
-  // desktop drawer renders the segment whenever a server resolves, and on
-  // mobile an operator-less server lands on the tmux Server page's Cron
-  // section instead of the operator route.
-  const quakeTerminalCronEntry: PaletteAction = useMemo(
-    () => buildQuakeTerminalCronAction(),
-    [],
-  );
-  // The Tasks twin — same always-listed gating: an operator-less
-  // server is answered by the segment's hint line, not by hiding the entry.
-  const quakeTerminalTasksEntry: PaletteAction = useMemo(
-    () => buildQuakeTerminalTasksAction(),
-    [],
-  );
-  // The Activity twin — same always-listed gating as Tasks.
-  const quakeTerminalActivityEntry: PaletteAction = useMemo(
-    () => buildQuakeTerminalActivityAction(),
-    [],
-  );
-  // The resize reset — the palette twin of the grips' double-click; a plain
-  // store write, always listed (inert where no drawer renders).
-  const quakeTerminalResetSizeEntry: PaletteAction = useMemo(
-    () => buildQuakeTerminalResetSizeAction(),
-    [],
-  );
-  // The pin — listed only while the desktop machine is `open` (degrade to
-  // absent: pinning a closed drawer is meaningless, and the pin slot resets
-  // at rest). The label toggles on the pin slot.
-  const quakeMachine = useQuakeMachineState();
-  const quakePinned = useQuakePinned();
-  const quakeTerminalPinEntry: PaletteAction = useMemo(
-    () => buildQuakeTerminalPinAction(quakePinned),
-    [quakePinned],
-  );
   // Start operator — listed only while the singleton Host Operator on
-  // rk-daemon has NO running window (degrade to absent, never disabled).
-  const quakeCtx = useQuakeTerminalContext();
+  // grid-daemon has NO running window (degrade to absent, never disabled).
+  const sessionCtx = useSessionContext();
+  const hostOperator = useMemo(
+    () => resolveHostOperatorTarget(sessionCtx?.sessionsByServer),
+    [sessionCtx?.sessionsByServer],
+  );
   const operatorStartEntry: PaletteAction | null = useMemo(
     () =>
-      !quakeCtx.target
+      !hostOperator.target
         ? buildOperatorStartAction(
             workspaceParam ?? DAEMON_SERVER,
             undefined,
-            () => requestQuakeTerminal({ action: "open" }),
+            () => addToast("Host Operator started", "info"),
             (message) => addToast(message, "error"),
           )
         : null,
-    [quakeCtx.target, workspaceParam, addToast],
+    [hostOperator.target, workspaceParam, addToast],
   );
 
   // Check now — the Activity header button's palette twin, waking the current
@@ -1054,12 +1016,12 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
                   currentIssue ?? { identifier: currentCard.key, title: currentCard.title },
                 )
               : `Let's discuss ${currentCard.key} (${currentCard.title}).`;
+            const planSlug = planDetail?.project.slug_id ?? planQueue?.planId ?? planQueue?.row?.slug_id;
             closeQueue();
-            requestQuakeTerminal({
-              action: "open",
-              server: targetServer ?? undefined,
-              draft: prompt,
-            });
+            queuePlanDiscussHandoff(prompt, planSlug);
+            if (planSlug) {
+              void navigate({ to: "/plan/$id", params: { id: planSlug } });
+            }
           }
         : undefined;
     const onPreviewArtifact =
@@ -1138,10 +1100,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       // formatted per platform and reflecting overrides; disabled bindings
       // (user-disabled or browser-reserved) render no hint (260730-g40a).
       withShortcutHints(
-        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions, gridOpenEntry],
+        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, operatorCheckNowEntry, ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions, gridOpenEntry],
         bindingByAction,
         bindingHost.platform,
       ),
-    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, gridOpenEntry, bindingByAction, bindingHost],
+    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, operatorCheckNowEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, gridOpenEntry, bindingByAction, bindingHost],
   );
 }

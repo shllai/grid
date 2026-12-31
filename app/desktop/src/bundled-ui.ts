@@ -15,6 +15,7 @@
 
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isCanonicalTabPath } from "./grid-v2-contract";
 import { normalizeStrictOrigin } from "./hosts-yaml";
 
 export const BUNDLED_UI_SCHEME = "grid-app";
@@ -222,6 +223,7 @@ const SPA_ROUTE_PREFIXES = [
 
 function isSpaHistoryRoute(pathname: string): boolean {
   if (pathname === "/") return true;
+  if (isCanonicalTabPath(pathname)) return true;
   return SPA_ROUTE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );

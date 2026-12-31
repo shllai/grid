@@ -12,7 +12,6 @@ import {
   type SettingsTab,
 } from "@/lib/settings-address";
 import { onShellOpenSettings } from "@/lib/shell";
-import { setQuakeMachineState } from "@/lib/quake-terminal";
 
 export type { SettingsTab } from "@/lib/settings-address";
 
@@ -58,10 +57,6 @@ export function SettingsDialogProvider({ children, onOpenRequest }: {
     // Traversal can return to the same Settings address on another history entry.
     if (sameAddress && action.type !== "PUSH") setArrival((n) => n + 1);
   }), [history]);
-
-  useLayoutEffect(() => {
-    if (isOpen) setQuakeMachineState("rest");
-  }, [isOpen]);
 
   useLayoutEffect(() => {
     discardPresetsIntentOutside(presetName, isOpen && address.tab === "agents");

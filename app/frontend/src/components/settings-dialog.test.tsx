@@ -393,7 +393,7 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("radiogroup", { name: "Host color" }).closest("[data-scope-dimmed]")).not.toBeNull();
     selectTab("Appearance");
     expect(screen.getByRole("group", { name: "Theme mode" }).closest("[data-scope-dimmed]")).toBeNull();
-    expect(screen.getByRole("slider", { name: "Quake terminal opacity" }).closest("[data-scope-dimmed]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Increase terminal font" }).closest("[data-scope-dimmed]")).toBeNull();
     fireEvent.click(local);
     expect(local).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(local);
@@ -425,9 +425,8 @@ describe("SettingsDialog", () => {
     expect(within(zoom).getByText("Terminal text")).toBeInTheDocument();
     expect(within(zoom).getByText("Your browser controls this")).toBeInTheDocument();
     expect(within(zoom).queryByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
-    const terminal = screen.getByRole("region", { name: "Terminal" });
     expect(within(zoom).getAllByRole("img", { name: "Stored in this browser, for mac-mini" })).toHaveLength(1);
-    expect(within(terminal).getAllByRole("img", { name: "Stored in this browser, for mac-mini" })).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Terminal" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Grid Desktop/ })).not.toBeInTheDocument();
 
     const badgeGroup = screen.getByRole("group", { name: "Status badge style" });
@@ -456,36 +455,17 @@ describe("SettingsDialog", () => {
     renderDialog();
     selectTab("Appearance");
     const zoom = within(screen.getByRole("region", { name: "Zoom" }));
-    const terminal = within(screen.getByRole("region", { name: "Terminal" }));
     const key = await zoom.findByText("viewer.terminalFontSize");
     expect(key.closest("[data-setting-scope]")).toHaveAttribute("data-setting-scope", "app");
-    expect(terminal.getByText("grid-quake-terminal-opacity").closest("[data-setting-scope]"))
-      .toHaveAttribute("data-setting-scope", "local");
   });
 
-  it("stores quake terminal opacity in localStorage", () => {
-    renderDialog();
-    selectTab("Appearance");
-
-    const slider = screen.getByRole("slider", { name: "Quake terminal opacity" });
-    // Default 0.95, clamped 0.5–1.0.
-    expect(slider).toHaveValue("0.95");
-    expect(slider).toHaveAttribute("min", "0.5");
-    expect(slider).toHaveAttribute("max", "1");
-
-    fireEvent.change(slider, { target: { value: "0.8" } });
-    expect(localStorage.getItem("grid-quake-terminal-opacity")).toBe("0.8");
-    // Per-viewer resident: nothing rides the registry seam.
-    expect(postSettings).not.toHaveBeenCalled();
-  });
-
-  it("marks notifications, opacity, easter eggs, theme, and status badge as app-wide after the dedicated subscription registers", async () => {
+  it("marks notifications, easter eggs, theme, and status badge as app-wide after the dedicated subscription registers", async () => {
     let receive: (payload: unknown) => void = () => {};
     window.gridShell = {
       version: "test",
       platform: "linux",
       prefs: {
-        get: async () => ({ ok: true, prefs: { viewer: { quakeOpacity: 0.8 } } }),
+        get: async () => ({ ok: true, prefs: { viewer: { shellNotifications: false } } }),
         set: vi.fn().mockResolvedValue({ ok: true }),
         onViewerChange: (handler: typeof receive) => { receive = handler; return () => {}; },
       },
@@ -500,7 +480,7 @@ describe("SettingsDialog", () => {
     expect(await behaviour.findByText("viewer.easterEggs")).toBeInTheDocument();
     expect(behaviour.getByText("viewer.easterEggs").closest("[data-setting-scope]"))
       .toHaveAttribute("data-setting-scope", "app");
-    await act(async () => receive({ viewer: { quakeOpacity: 0.8, shellNotifications: true } }));
+    await act(async () => receive({ viewer: { shellNotifications: true } }));
     expect(notifications.getByText("Enabled on this device")).toBeInTheDocument();
     selectTab("Appearance");
     const themeTopic = within(screen.getByRole("region", { name: "Theme" }));
@@ -508,10 +488,6 @@ describe("SettingsDialog", () => {
       .toHaveAttribute("data-setting-scope", "app");
     expect(themeTopic.getByText("viewer.statusBadgeStyle").closest("[data-setting-scope]"))
       .toHaveAttribute("data-setting-scope", "app");
-    const terminal = within(screen.getByRole("region", { name: "Terminal" }));
-    expect(terminal.getByText("viewer.quakeOpacity").closest("[data-setting-scope]"))
-      .toHaveAttribute("data-setting-scope", "app");
-    expect(terminal.getByRole("slider", { name: "Quake terminal opacity" })).toHaveValue("0.8");
   });
 
   describe("Appearance inline theme picker (260819-qkow)", () => {

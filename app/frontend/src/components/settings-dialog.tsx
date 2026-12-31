@@ -36,12 +36,6 @@ import { NOTIFICATIONS_HELP_URL } from "@/components/global-chrome";
 import { ThemePickerList } from "@/components/theme-picker-list";
 import { getRiffPresets } from "@/api/client";
 import { TELEMETRY_ENABLED_KEY } from "@/lib/palette/telemetry";
-import {
-  QUAKE_OPACITY_KEY,
-  QUAKE_OPACITY_MAX,
-  QUAKE_OPACITY_MIN,
-  useQuakeOpacity,
-} from "@/lib/quake-terminal";
 import { isMacroActionId } from "@/lib/macros";
 import { canUseShellPrefs, isShell } from "@/lib/shell";
 import { useStripPrefs } from "@/hooks/use-strip-prefs";
@@ -123,36 +117,6 @@ function ThemePairControl({ appWide }: { appWide: boolean }) {
           cancelOnLeave
           collapsible
         />
-      </div>
-    </PreferenceRow>
-  );
-}
-
-function QuakeOpacityControl({ appWide }: { appWide: boolean }) {
-  const [opacity, setOpacity] = useQuakeOpacity();
-  return (
-    <PreferenceRow
-      label="Quake terminal opacity"
-      sublabel="Desktop quake terminal background; 100% turns off the blur"
-      meta={appWide ? "viewer.quakeOpacity" : QUAKE_OPACITY_KEY}
-      scope={appWide ? "app" : "local"}
-      htmlFor="settings-quake-opacity"
-      anchor={SETTINGS_PLACES.quake}
-    >
-      <div className="flex items-center gap-2">
-        <input
-          id="settings-quake-opacity"
-          type="range"
-          min={QUAKE_OPACITY_MIN}
-          max={QUAKE_OPACITY_MAX}
-          step={0.05}
-          value={opacity}
-          onChange={(e) => setOpacity(Number(e.target.value))}
-          className="w-40 accent-accent-green"
-        />
-        <span className="text-xs text-text-primary min-w-[4ch] text-center" aria-live="polite">
-          {Math.round(opacity * 100)}%
-        </span>
       </div>
     </PreferenceRow>
   );
@@ -734,9 +698,6 @@ function AppearancePanel() {
       <SettingsTopic label="Zoom" anchor={SETTINGS_PLACES.zoom}>
         <TerminalFontControl appWide={confirmed !== null} />
         <AppZoomControl />
-      </SettingsTopic>
-      <SettingsTopic label="Terminal">
-        <QuakeOpacityControl appWide={sharesNotificationsAndOpacity} />
       </SettingsTopic>
     </div>
   );

@@ -20,11 +20,11 @@ function key(overrides: Partial<ComposeKeyInput> = {}): ComposeKeyInput {
   };
 }
 
-const SINGLE_PANE_SURFACES: ComposeSurface[] = ["strip", "quake"];
-const ALL_SURFACES: ComposeSurface[] = ["strip", "quake", "broadcast"];
+const SINGLE_PANE_SURFACES: ComposeSurface[] = ["strip"];
+const ALL_SURFACES: ComposeSurface[] = ["strip", "broadcast"];
 
 describe("classifyComposeEnter", () => {
-  it("plain Enter submits on all three surfaces (strip, quake, broadcast)", () => {
+  it("plain Enter submits on all surfaces (strip, broadcast)", () => {
     for (const surface of ALL_SURFACES) {
       expect(classifyComposeEnter(key(), surface)).toBe("submit");
     }
@@ -37,7 +37,7 @@ describe("classifyComposeEnter", () => {
     }
   });
 
-  it("Alt+Enter inserts without sending on strip and quake, stays default (disabled) on broadcast", () => {
+  it("Alt+Enter inserts without sending on strip, stays default (disabled) on broadcast", () => {
     for (const surface of SINGLE_PANE_SURFACES) {
       expect(classifyComposeEnter(key({ altKey: true }), surface)).toBe("insert");
     }

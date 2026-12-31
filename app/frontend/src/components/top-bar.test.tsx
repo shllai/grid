@@ -18,7 +18,6 @@ import { PaletteActionsProvider } from "@/contexts/palette-actions-context";
 import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
-import { getQuakeMachineState, setQuakeMachineState } from "@/lib/quake-terminal";
 
 const mockNavigate = vi.fn();
 const mockHistoryBack = vi.fn();
@@ -418,95 +417,6 @@ describe("TopBar", () => {
   });
 });
 
-describe("TopBar operator launcher", () => {
-  const stubDesktop = () =>
-    stubMatchMedia(
-      (q) =>
-        q.includes("prefers-color-scheme: dark") ||
-        q.includes("prefers-reduced-motion") ||
-        q.includes("min-width"),
-    );
-
-  const proto = HTMLElement.prototype;
-  const savedOffset = Object.getOwnPropertyDescriptor(proto, "offsetWidth");
-  const savedClient = Object.getOwnPropertyDescriptor(proto, "clientWidth");
-  const FULL_PX = 100;
-  const LABEL_PX = 70;
-  const COMPACT_PX = 30;
-  const stubWidths = (cellClientWidth: number) => {
-    Object.defineProperty(proto, "offsetWidth", {
-      configurable: true,
-      get(this: HTMLElement) {
-        const launcher = this.matches("[data-quake-terminal]") ? this : this.querySelector("[data-quake-terminal]");
-        if (launcher) {
-          if (!launcher.textContent?.includes("Operator")) return COMPACT_PX;
-          return launcher.querySelector("kbd") ? FULL_PX : LABEL_PX;
-        }
-        return COMPACT_PX;
-      },
-    });
-    Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => cellClientWidth });
-  };
-
-  beforeEach(() => {
-    stubDesktop();
-    setQuakeMachineState("rest");
-  });
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-    if (savedOffset) Object.defineProperty(proto, "offsetWidth", savedOffset);
-    else delete (proto as unknown as Record<string, unknown>).offsetWidth;
-    if (savedClient) Object.defineProperty(proto, "clientWidth", savedClient);
-    else delete (proto as unknown as Record<string, unknown>).clientWidth;
-  });
-
-  const ROOMY = 226;
-  const LABEL_ROW = ROOMY - (FULL_PX - LABEL_PX);
-
-  it("mounts in the right cluster across host, plan, and workspace modes", () => {
-    stubWidths(2000);
-    for (const overrides of [
-      { mode: "host" as const },
-      { mode: "plan" as const, planId: "p1", planName: "Grid" },
-      { mode: "workspace" as const, server: "alpha", sessionName: "Alpha" },
-    ]) {
-      renderTopBar(overrides);
-      const launcher = screen.getByTestId("quake-launcher");
-      expect(screen.getByTestId("top-bar-right")).toContainElement(launcher);
-      expect(launcher).toHaveTextContent("Operator");
-      cleanup();
-    }
-  });
-
-  it("folds full → label → glyph before overflowing", () => {
-    stubWidths(ROOMY);
-    renderTopBar({ mode: "host" });
-    expect(screen.getByTestId("quake-launcher").querySelector("kbd")).not.toBeNull();
-    cleanup();
-
-    stubWidths(LABEL_ROW);
-    renderTopBar({ mode: "host" });
-    const labelOnly = screen.getByTestId("quake-launcher");
-    expect(labelOnly).toHaveTextContent("Operator");
-    expect(labelOnly.querySelector("kbd")).toBeNull();
-    cleanup();
-
-    stubWidths(LABEL_ROW - 1);
-    renderTopBar({ mode: "host" });
-    expect(screen.getByTestId("quake-launcher")).toHaveAttribute("aria-label", "Operator");
-  });
-
-  it("opens the operator drawer from the overflowed menu row", () => {
-    stubWidths(COMPACT_PX + 42 - 1);
-    renderTopBar({ mode: "host" });
-    act(() => fireEvent.click(screen.getByLabelText("More controls")));
-    const row = within(screen.getByRole("menu", { name: "More controls" })).getByRole("menuitem", { name: /Operator/ });
-    act(() => fireEvent.click(row));
-    expect(getQuakeMachineState()).toBe("open");
-  });
-});
-
 describe("TopBar two-row desktop chrome portals", () => {
   beforeEach(() => {
     stubMatchMedia((q) => q.includes("min-width"));
@@ -879,7 +789,7 @@ describe("TopBar workspace mode", () => {
 
       fireEvent.click(within(res.toolDiv).getByRole("button", { name: "More controls" }));
       const menu = screen.getByRole("menu", { name: "More controls" });
-      expect(within(menu).getByRole("menuitem", { name: /Operator/ })).toBeInTheDocument();
+      expect(within(menu).queryByRole("menuitem", { name: /Operator/ })).toBeNull();
       expect(within(menu).getByRole("menuitem", { name: /Settings/ })).toBeInTheDocument();
       expect(within(menu).getByLabelText("App zoom")).toBeInTheDocument();
       expect(within(menu).queryByRole("menuitem", { name: /Split horizontal/ })).toBeNull();

@@ -51,6 +51,7 @@ func TestIsCanonicalTabPath(t *testing.T) {
 		"tab_7kf3m9x2qp4d",
 		"/tab_7kf3m9x2qp4d/",
 		"/tabs/tab_7kf3m9x2qp4d",
+		"/_grid/tab_7kf3m9x2qp4d",
 		"/pg_3mx8k4qp9w2d",
 		"/tab_7kf3m9x2qp4D",
 		"/tab_7kf3m9x2qp4",

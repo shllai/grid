@@ -17,7 +17,7 @@ import {
   resolvePlanTabNavigation,
   type PlanTabAddressInput,
 } from "@/lib/plan-address";
-import { requestQuakeTerminal } from "@/lib/quake-terminal";
+import { queuePlanDiscussHandoff } from "@/lib/operator-chat";
 import { CardView } from "./card-view";
 import { answerFor, releasedSince } from "./sweep";
 import type { SweepController } from "./use-sweep";
@@ -380,18 +380,16 @@ export default function ClearQueueDrawer({ plan, sweep }: { plan: PlanQueueState
 
   const handleDiscuss = useCallback(() => {
     if (!current) return;
-    const targetServer =
-      plan.server ?? plan.detail?.workspaces[0] ?? plan.row?.workspaces[0] ?? null;
     const prompt = plan.detail
       ? buildDiscussPrompt(plan.detail, currentIssue ?? { identifier: current.key, title: current.title })
       : `Let's discuss ${current.key} (${current.title}).`;
+    const planSlug = plan.detail?.project.slug_id ?? plan.planId ?? plan.row?.slug_id;
+    queuePlanDiscussHandoff(prompt, planSlug);
     plan.closeQueue();
-    requestQuakeTerminal({
-      action: "open",
-      server: targetServer ?? undefined,
-      draft: prompt,
-    });
-  }, [current, currentIssue, plan]);
+    if (planSlug) {
+      void navigate({ to: "/plan/$id", params: { id: planSlug } });
+    }
+  }, [current, currentIssue, navigate, plan]);
 
   return (
     <div className="fixed inset-0 z-40 bg-black/50" onClick={(e) => e.target === e.currentTarget && plan.closeQueue()}>

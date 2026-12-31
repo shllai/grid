@@ -1,6 +1,7 @@
 import { useMatches } from "@tanstack/react-router";
 import type { TopBarMode } from "@/components/top-bar";
 import { useTopBarNotFound } from "@/contexts/top-bar-slot-context";
+import { isCanonicalTabPath, isValidTabId } from "@/types/grid-v2";
 
 /**
  * The route-derived inputs of the top bar: its `mode` plus the route params
@@ -55,7 +56,9 @@ export function useTopBarMode(): {
     if (
       pathname === "/workspace" ||
       pathname === "/workspace/" ||
-      (typeof pathname === "string" && pathname.startsWith("/workspace/")) ||
+      (typeof pathname === "string" &&
+        (pathname.startsWith("/workspace/") || isCanonicalTabPath(pathname))) ||
+      (typeof tabParam === "string" && isValidTabId(tabParam)) ||
       (typeof routeId === "string" &&
         (routeId === "/workspace" ||
           routeId.endsWith("/workspace") ||

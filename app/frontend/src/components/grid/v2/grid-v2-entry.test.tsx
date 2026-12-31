@@ -17,8 +17,10 @@ import { resetActiveHostConnectionForTest } from "@/lib/host-connection";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import {
+  DEFAULT_HARNESS_HOSTS,
   GRID_V2_ACTIVATION_POINT,
   GridV2HarnessPage,
+  GridV2ShellEntry,
 } from "./grid-v2-entry";
 
 const navigateMock = vi.hoisted(() => vi.fn());
@@ -352,5 +354,169 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       "gpu-02 · Offline",
     );
     expect(screen.getByTestId("grid-v2-footer-host-btn")).toHaveTextContent("gpu-02");
+  });
+
+  it("focuses initialTabId on its current Page and Pane, and survives a same-host Tab move + remount", async () => {
+    const { unmount } = render(
+      <GridV2ShellEntry hosts={DEFAULT_HARNESS_HOSTS} initialTabId="tab_9fx2r6m3vw7b" />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_6rv2t8yn4h5c",
+      ),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-focused-tab-id",
+      "tab_9fx2r6m3vw7b",
+    );
+
+    // Move tab_9fx2r6m3vw7b onto pg_3mx8k4qp9w2d, then remount a fresh shell (simulating restart)
+    // with the exact same initialTabId.
+    fireEvent.click(screen.getByTestId("grid-v2-overflow-tab_9fx2r6m3vw7b"));
+    fireEvent.click(await screen.findByTestId("grid-v2-menu-move-tab_9fx2r6m3vw7b"));
+    fireEvent.click(await screen.findByTestId("grid-v2-menu-move-page-pg_3mx8k4qp9w2d"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_3mx8k4qp9w2d",
+      ),
+    );
+
+    unmount();
+
+    render(
+      <GridV2ShellEntry hosts={DEFAULT_HARNESS_HOSTS} initialTabId="tab_9fx2r6m3vw7b" />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-focused-tab-id",
+        "tab_9fx2r6m3vw7b",
+      ),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-selected-page-id",
+      "pg_3mx8k4qp9w2d",
+    );
+  });
+
+  it("renders visible non-fallback error states for missing/retired Tabs, offline hosts, unregistered origins, and deeplink:error", async () => {
+    const deeplinkListener: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    window.gridShell = {
+      version: "4.1.0",
+      platform: "linux",
+      deeplink: {
+        onError: (cb: (payload: unknown) => void) => {
+          deeplinkListener.cb = cb;
+          return () => {};
+        },
+      },
+    };
+
+    const { rerender } = render(
+      <GridV2ShellEntry hosts={DEFAULT_HARNESS_HOSTS} initialTabId="tab_000000000000" />,
+    );
+
+    const errStage = await screen.findByTestId("grid-v2-tab-resolve-error");
+    expect(errStage).toHaveAttribute("data-error-reason", "missing_tab");
+    expect(screen.queryByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeNull();
+
+    // Emit deeplink:error IPC event -> visible diagnostic banner without mutating active host.
+    deeplinkListener.cb?.({
+      reason: "unregistered_origin",
+      message: "Unregistered Grid host origin: https://unknown.example.org",
+      origin: "https://unknown.example.org",
+      rawUrl: "grid://open?url=https%3A%2F%2Funknown.example.org%2Ftab_7kf3m9x2qp4d",
+    });
+    expect(await screen.findByTestId("grid-v2-deeplink-error")).toHaveTextContent(
+      "https://unknown.example.org",
+    );
+
+    // Unregistered canonical URL fails visibly without falling back to active Host A.
+    rerender(
+      <GridV2ShellEntry
+        hosts={DEFAULT_HARNESS_HOSTS}
+        initialTargetUrl="https://unregistered.example.org/tab_7kf3m9x2qp4d"
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-resolve-error")).toHaveAttribute(
+        "data-error-reason",
+        "unregistered_origin",
+      ),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-host-id",
+      "host_y8m4k2qx7n3p",
+    );
+
+    // Offline host target fails visibly without falling back to Host A.
+    rerender(
+      <GridV2ShellEntry
+        hosts={DEFAULT_HARNESS_HOSTS}
+        initialHostId="host_3ab5cd7ef9gh"
+        initialTabId="tab_7kf3m9x2qp4d"
+      />,
+    );
+    const offlineStage = await screen.findByTestId("grid-v2-host-offline-stage");
+    expect(offlineStage).toHaveTextContent("gpu-02 · Offline");
+    expect(offlineStage).toHaveTextContent("tab_7kf3m9x2qp4d");
+  });
+
+  it("switches cross-host via canonical HTTPS URL while preserving the previous host's layout", async () => {
+    const hosts = [
+      DEFAULT_HARNESS_HOSTS[0],
+      {
+        ...DEFAULT_HARNESS_HOSTS[1],
+        canonicalUrl: "https://macbook.example.org",
+      },
+      DEFAULT_HARNESS_HOSTS[2],
+    ];
+    const { rerender } = render(<GridV2ShellEntry hosts={hosts} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    // Select Scratch on Host A first.
+    const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_6rv2t8yn4h5c",
+      ),
+    );
+
+    // Jump via canonical HTTPS URL for Host B.
+    rerender(
+      <GridV2ShellEntry
+        hosts={hosts}
+        initialTargetUrl="https://macbook.example.org/tab_3mn7pq5rs9tv"
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-host-id",
+        "host_9p3n7xq2k4m8",
+      ),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-focused-tab-id",
+      "tab_3mn7pq5rs9tv",
+    );
+
+    // Switching back to Host A confirms Host A's Scratch selection was preserved.
+    fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_y8m4k2qx7n3p"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-host-id",
+        "host_y8m4k2qx7n3p",
+      ),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-selected-page-id",
+      "pg_6rv2t8yn4h5c",
+    );
   });
 });

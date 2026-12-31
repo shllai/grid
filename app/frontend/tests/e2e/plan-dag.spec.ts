@@ -456,7 +456,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(operatorPane).toBeVisible();
     await expect(operatorPane.getByTestId("plan-operator-unbound-banner")).toBeVisible();
     await expect(operatorPane.getByTestId("plan-operator-bind-workspace")).toBeVisible();
-    await expect(operatorPane.getByTestId("quake-terminal-context")).toContainText(
+    await expect(operatorPane.getByTestId("operator-chat-context")).toContainText(
       "Plan: Plan to Plan",
     );
     const compose = operatorPane.getByTestId("plan-operator-compose-input");
@@ -737,7 +737,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     const pane = page.getByTestId("plan-operator-pane");
     await expect(pane).toBeVisible();
     await expect(pane).toContainText("Host Operator (grid-daemon)");
-    await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+    await expect(pane.getByTestId("operator-chat-context")).toContainText("Plan: Plan to Plan");
 
     const input = pane.getByTestId("plan-operator-compose-input");
     await input.fill("Check review queue");
@@ -749,8 +749,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     expect(String(stub.sends[0].text)).toContain("Check review queue");
 
     await pane.getByRole("button", { name: "Detach plan context" }).click();
-    await expect(pane.getByTestId("quake-terminal-context")).toHaveCount(0);
-    await expect(pane.getByTestId("quake-terminal-context-restore")).toHaveText(
+    await expect(pane.getByTestId("operator-chat-context")).toHaveCount(0);
+    await expect(pane.getByTestId("operator-chat-context-restore")).toHaveText(
       "+ Re-attach context",
     );
 
@@ -759,14 +759,14 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect.poll(() => stub.sends.length).toBe(2);
     expect(stub.sends[1].text).toBe("Unscoped ping");
 
-    await pane.getByTestId("quake-terminal-context-restore").click();
-    await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+    await pane.getByTestId("operator-chat-context-restore").click();
+    await expect(pane.getByTestId("operator-chat-context")).toContainText("Plan: Plan to Plan");
 
     await pane.getByRole("tab", { name: "Activity" }).click();
-    await expect(pane.getByTestId("quake-scope-current")).toHaveAttribute("aria-pressed", "true");
+    await expect(pane.getByTestId("operator-scope-current")).toHaveAttribute("aria-pressed", "true");
     await expect(pane.getByTestId("operator-activity-row")).toHaveCount(1);
-    await pane.getByTestId("quake-scope-all").click();
-    await expect(pane.getByTestId("quake-scope-all")).toHaveAttribute("aria-pressed", "true");
+    await pane.getByTestId("operator-scope-all").click();
+    await expect(pane.getByTestId("operator-scope-all")).toHaveAttribute("aria-pressed", "true");
 
     const p2 = await openPalette(page);
     await p2.fill("Plan: Switch to DAG view");
@@ -1271,7 +1271,7 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     const pane = mobileView.getByTestId("plan-operator-pane");
     await expect(pane).toBeVisible();
     await expect(pane.getByTestId("plan-operator-unbound-banner")).toBeVisible();
-    await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+    await expect(pane.getByTestId("operator-chat-context")).toContainText("Plan: Plan to Plan");
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

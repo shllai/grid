@@ -14,10 +14,10 @@ description: "Grid.app and React views, terminal rendering, controls, navigation
 | [desktop-shell](desktop-shell.md) | Local UI delivery, Electron IPC and request boundaries, direct and SSH hosts, guest partitions, deep links and desktop recovery. |
 | [grid-terminal](grid-terminal.md) | Grid terminal renderer and HMXP v1 state, host-keyed streams, shared GPU atlas, canvas sizing, sequence checks, recovery and the dev harness. |
 | [plans](plans.md) | Plans sidebar, multi-account project discovery, Link Linear project dialog, DAG navigation, issue inspector and execution-host controls. |
-| [routes-and-shell](routes-and-shell.md) | TanStack route vocabulary, shell composition, host-scoped HTTP and WebSocket routing, API negotiation and offline recovery. |
+| [routes-and-shell](routes-and-shell.md) | TanStack route vocabulary, canonical /tab_<12> routing, shell composition, host-scoped HTTP and WebSocket routing, API negotiation and offline recovery. |
 | [settings](settings.md) | Settings destinations and scopes, host and desktop preference persistence, offline edits and Linear account controls. |
 | [shortcuts](shortcuts.md) | Platform-specific Grid chord resolution, v2 Page/Pane/Tab creation and close shortcuts, dialog and editor focus, command palette integration and terminal input dispatch. |
 | [sidebar](sidebar.md) | Multi-host Page sidebar, status rows, collapsed Page rollups, Tab drag-and-drop moves, unread state, resize persistence and Plans panel. |
 | [terminal-input](terminal-input.md) | Grid terminal interaction, owner/observer sizing, trusted hyperlinks and clipboard, Tab Toolbar controls, Page-level ComposeStrip targeting, search, export and scrollback. |
 | [visual-design](visual-design.md) | Theme palette projection, reusable control sizing, pressed-state composition, signal colors and visual checks. |
-| [workspace](workspace.md) | Multi-host GridV2WorkspaceProvider slices, adaptive Pane Tab Bar and Tab Toolbar, application/x-grid-tab+json drag-and-drop, Copy Tab ID/Link, and unified Cancel/Terminate close. |
+| [workspace](workspace.md) | Multi-host GridV2WorkspaceProvider slices, canonical /tab_<12> resolution and focus, adaptive Pane Tab Bar and Tab Toolbar, application/x-grid-tab+json drag-and-drop, Copy Tab ID/Link, and unified Cancel/Terminate close. |

@@ -184,7 +184,8 @@ func buildV2NewTabSpec(kindStr, title, webURL, cwd, cmdLine, projectRef, section
 
 // resolveTabTargetAndClient accepts either a bare tab_<12> (targeting the
 // active CLI host) or a canonical HTTPS Tab URL https://<fqdn>[:port]/tab_<12>
-// (strictly matching the registered host origin without substituting an active host).
+// (strictly matching a registered host origin without falling back to an
+// unrelated active/default host).
 func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridclient.Client, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -193,11 +194,26 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 	if err := rejectForbiddenLegacyID(trimmed); err != nil {
 		return "", nil, err
 	}
-	if strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://") {
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "grid://") {
+		return "", nil, usageError(errors.New("grid:// launcher URLs are not shareable addresses; use https://<fqdn>[:port]/tab_<12> or bare tab_<12>"))
+	}
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
 		parsedOrigin, parsedTabID, err := gridv2.ParseCanonicalTabURL(trimmed)
 		if err != nil {
 			return "", nil, usageError(err)
 		}
+
+		// Load hosts.yaml once for strict origin matching and --host canonical_url lookup.
+		var hostsFile hosts.File
+		var hasHostsFile bool
+		if hPath, herr := hostsPathFn(); herr == nil {
+			if hf, lerr := hosts.Load(hPath); lerr == nil {
+				hostsFile = hf
+				hasHostsFile = true
+			}
+		}
+
 		// If --host was explicitly passed, verify it matches the canonical URL origin.
 		if cmd != nil && cmd.Flags().Changed(hostFlagName) {
 			client, cerr := resolveGridClient(cmd)
@@ -205,40 +221,69 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 				return "", nil, cerr
 			}
 			normTarget, nerr := hosts.NormalizeOrigin(client.Target().Origin)
-			if nerr == nil && normTarget != parsedOrigin {
-				// Allow when the server's /api/grid/resolve confirms the canonical URL.
-				if _, rerr := client.Resolve(cmdContext(cmd), trimmed); rerr != nil {
-					return "", nil, usageError(fmt.Errorf("canonical URL origin %q does not match --host origin %q", parsedOrigin, client.Target().Origin))
-				}
+			if nerr == nil && normTarget == parsedOrigin {
+				return parsedTabID, client, nil
 			}
-			return parsedTabID, client, nil
-		}
-		// Match against registered hosts in hosts.yaml by exact origin (or canonical_url).
-		if hPath, herr := hostsPathFn(); herr == nil {
-			if hf, lerr := hosts.Load(hPath); lerr == nil {
-				for _, h := range hf.Hosts {
+			var matchedHostHasCanonical bool
+			if hasHostsFile {
+				for _, h := range hostsFile.Hosts {
 					normURL, _ := hosts.NormalizeOrigin(h.URL)
 					normCanon, _ := hosts.NormalizeOrigin(h.CanonicalURL)
-					if normURL == parsedOrigin || normCanon == parsedOrigin {
-						return parsedTabID, gridclient.New(gridclient.Options{
-							Target: gridclient.Target{
-								Source: gridclient.TargetSourceFlag,
-								Name:   h.Name,
-								Origin: h.URL,
-							},
-						}), nil
+					if normURL == normTarget {
+						if normCanon == parsedOrigin {
+							return parsedTabID, client, nil
+						}
+						if normCanon != "" {
+							matchedHostHasCanonical = true
+						}
 					}
 				}
 			}
+			// Loopback --host URLs (e.g. local daemon or test server) without a
+			// conflicting registered canonical_url may own a registered HTTPS
+			// CanonicalOrigin; verify explicitly on the workspace.
+			if !matchedHostHasCanonical && isLoopbackHTTPOrigin(client.Target().Origin) {
+				if ws, werr := client.GetWorkspace(cmdContext(cmd)); werr == nil && ws.Workspace != nil && ws.Workspace.CanonicalOrigin == parsedOrigin {
+					return parsedTabID, client, nil
+				}
+			}
+			return "", nil, usageError(fmt.Errorf("canonical URL origin %q does not match --host %q", parsedOrigin, client.Target().Origin))
 		}
-		// Check if local daemon owns this canonical origin via GET /api/grid/resolve.
-		localClient, lerr := resolveGridClient(cmd)
-		if lerr == nil {
-			if _, rerr := localClient.Resolve(cmdContext(cmd), trimmed); rerr == nil {
+
+		// Match strictly against registered hosts in hosts.yaml by normalized url or canonical_url.
+		if hasHostsFile {
+			for _, h := range hostsFile.Hosts {
+				normURL, _ := hosts.NormalizeOrigin(h.URL)
+				normCanon, _ := hosts.NormalizeOrigin(h.CanonicalURL)
+				if normURL == parsedOrigin || normCanon == parsedOrigin {
+					return parsedTabID, gridclient.New(gridclient.Options{
+						Target: gridclient.Target{
+							Source: gridclient.TargetSourceFlag,
+							Name:   h.Name,
+							Origin: h.URL,
+						},
+					}), nil
+				}
+			}
+		}
+
+		// Only when no default_host redirects away from the local daemon, check
+		// whether the local daemon itself owns this canonical origin.
+		if !hasHostsFile || strings.TrimSpace(hostsFile.DefaultHost) == "" {
+			localOrigin := resolveOrigin(cmdContext(cmd))
+			localClient := gridclient.New(gridclient.Options{
+				Target: gridclient.Target{
+					Source: gridclient.TargetSourceLocal,
+					Name:   "local",
+					Origin: localOrigin,
+				},
+			})
+			if ws, werr := localClient.GetWorkspace(cmdContext(cmd)); werr == nil && ws.Workspace != nil && ws.Workspace.CanonicalOrigin == parsedOrigin {
 				return parsedTabID, localClient, nil
 			}
 		}
-		return "", nil, fmt.Errorf("no registered Grid host matches canonical URL origin %q (register with 'grid hosts add' or pass matching --host)", parsedOrigin)
+
+		return "", nil, fmt.Errorf("unregistered canonical URL origin %q: no matching host in hosts.yaml (register with 'grid hosts add' or pass matching --host)", parsedOrigin)
 	}
 
 	if err := gridv2.ValidateTabID(trimmed); err != nil {
@@ -249,6 +294,16 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 		return "", nil, err
 	}
 	return trimmed, client, nil
+}
+
+func isLoopbackHTTPOrigin(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://127.0.0.1:") ||
+		lower == "http://127.0.0.1" ||
+		strings.HasPrefix(lower, "http://localhost:") ||
+		lower == "http://localhost" ||
+		strings.HasPrefix(lower, "http://[::1]:") ||
+		lower == "http://[::1]"
 }
 
 func rejectForbiddenLegacyID(raw string) error {

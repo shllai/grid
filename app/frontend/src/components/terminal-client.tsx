@@ -13,7 +13,6 @@ import { TerminalLinkCard } from "@/components/terminal-link-card";
 import { TerminalLinkBar } from "@/components/terminal-link-bar";
 import { deriveXtermTheme } from "@/themes";
 import { dispatchComposeStripAttach } from "@/lib/compose-strip-events";
-import { isQuakeTerminalTarget } from "@/lib/quake-terminal";
 import { copyToClipboard } from "@/lib/clipboard";
 import { relayMux, type RelayStream } from "@/lib/relay-mux";
 import { isHostCycleChord, shouldRefuseTerminalChord } from "@/lib/keybindings";
@@ -660,11 +659,6 @@ export function TerminalClient({
     function handlePaste(e: ClipboardEvent) {
       const files = e.clipboardData?.files;
       if (!files || files.length === 0) return;
-      // File pastes originating inside the quake terminal belong to the
-      // quake terminal's own upload path — forwarding them to the strip would upload
-      // to the ROUTE's focused target (the tab below the quake terminal). Text paste
-      // is untouched everywhere (no files on the clipboard).
-      if (isQuakeTerminalTarget(e.target)) return;
       e.preventDefault();
       attachToStrip(files);
     }
@@ -686,16 +680,8 @@ export function TerminalClient({
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
-      // Drops landing on the quake terminal's embedded terminal belong to the
-      // quake terminal root's own drop handler (the event bubbles to it) — the strip
-      // forward would upload to the route's focused target instead. The
-      // drag-over highlight still clears: no dragleave follows a drop.
-      // preventDefault precedes the quake terminal early-return: blocking the
-      // browser's default drop action (URL/text navigation) must not depend
-      // on the drop bubbling to the quake terminal root.
       setDragOver(false);
       e.preventDefault();
-      if (isQuakeTerminalTarget(e.currentTarget)) return;
       const files = e.dataTransfer.files;
       if (files.length === 0) return;
       attachToStrip(files);

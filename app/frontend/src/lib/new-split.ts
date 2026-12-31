@@ -81,12 +81,6 @@ export function newSplitSections(mode: TopBarMode, target: NewSplitTarget): NewS
       header: group ? `IN ${server} › ${group}` : `IN ${server}`,
       rows: [
         { actionId: "create-window", label: "New tab", glyph: "＋" },
-        {
-          actionId: "tab-launcher-open",
-          label: "New tab… (launcher)",
-          glyph: "✦",
-          holdBadgeFor: "create-window",
-        },
         { actionId: "split-new-tab", label: "Split new tab…", glyph: "◫" },
         { actionId: "reopen-window", label: "Reopen closed tab", glyph: "↺" },
       ],

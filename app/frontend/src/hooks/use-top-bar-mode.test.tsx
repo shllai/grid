@@ -99,4 +99,16 @@ describe("useTopBarMode", () => {
     expect(workspaceOut.workspaceParam).toBeUndefined();
     expect(workspaceOut.tabParam).toBeUndefined();
   });
+
+  it("derives workspace mode for canonical /tab_<12> paths", () => {
+    const out = read([
+      {
+        params: { tab: "tab_7kf3m9x2qp4d" },
+        pathname: "/tab_7kf3m9x2qp4d",
+        routeId: "/app-layout/$tab",
+      },
+    ]);
+    expect(out.mode).toBe("workspace");
+    expect(out.tabParam).toBe("tab_7kf3m9x2qp4d");
+  });
 });

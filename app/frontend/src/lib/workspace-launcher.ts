@@ -1,18 +1,28 @@
 import type { HopRepo, HopStatus } from "@/api/client";
 import { MAX_SERVER_NAME_LENGTH, toSafeServerName, uniqueName } from "@/lib/names";
 import { normalizeFolder } from "@/lib/new-sheet";
-import {
-  TAB_LAUNCHER_HOLD_MS,
-  TAB_LAUNCHER_TAP_GRACE_MS,
-  radialPiePath,
-} from "@/lib/tab-launcher";
 import type { ProjectSession } from "@/types";
 
-export {
-  TAB_LAUNCHER_HOLD_MS as WORKSPACE_LAUNCHER_HOLD_MS,
-  TAB_LAUNCHER_TAP_GRACE_MS as WORKSPACE_LAUNCHER_TAP_GRACE_MS,
-  radialPiePath,
-};
+export const WORKSPACE_LAUNCHER_TAP_GRACE_MS = 180;
+export const WORKSPACE_LAUNCHER_HOLD_MS = 700;
+
+export function radialPiePath(
+  fraction: number,
+  cx: number,
+  cy: number,
+  r: number,
+): string {
+  const f = Math.max(0, Math.min(1, fraction));
+  if (f <= 0 || r <= 0) return "";
+  if (f >= 1) {
+    return `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx} ${cy + r} A ${r} ${r} 0 1 1 ${cx} ${cy - r} Z`;
+  }
+  const angle = -Math.PI / 2 + f * 2 * Math.PI;
+  const x1 = cx + r * Math.cos(angle);
+  const y1 = cy + r * Math.sin(angle);
+  const largeArc = f > 0.5 ? 1 : 0;
+  return `M ${cx} ${cy} L ${cx} ${cy - r} A ${r} ${r} 0 ${largeArc} 1 ${x1.toFixed(3)} ${y1.toFixed(3)} Z`;
+}
 
 export type WorkspaceBootMode = "shell" | "agent" | "operator";
 export type LauncherBootMode = "shell" | "agent";

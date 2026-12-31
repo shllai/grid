@@ -21,6 +21,7 @@ import {
   checkApiVersionV2Compatibility,
   deriveWorkspaceSelection,
   findPaneByTab,
+  formatTabAddress,
   getTabDisplayAddress,
   isCanonicalTabPath,
   isSoloPage,
@@ -31,6 +32,7 @@ import {
   parseCanonicalTabUrl,
   parsePlanKey,
   topLeftPane,
+  validateHttpsFqdnOrigin,
   type GridV2ApiError,
   type GridV2ErrorCode,
   type PublicIdKind,
@@ -113,13 +115,26 @@ describe("Grid Pages API v2 shared contract fixtures", () => {
     for (const tc of addressesFixture.parse_invalid) {
       expect(parseCanonicalTabUrl(tc.url), `${tc.url} (${tc.reason})`).toBeNull();
     }
+    expect(isCanonicalTabPath("/_grid/tab_7kf3m9x2qp4d")).toBe(false);
+    expect(isCanonicalTabPath("/tab_7kf3m9x2qp4d/extra")).toBe(false);
     for (const tc of addressesFixture.format_valid) {
+      const formatted = formatTabAddress(tc.origin, tc.tab_id);
+      expect(formatted, tc.name).not.toBeNull();
+      expect(formatted?.canonical_url ?? "", tc.name).toBe(tc.expected_canonical_url);
       const display = getTabDisplayAddress({
         id: tc.tab_id,
         canonical_url: tc.expected_canonical_url || undefined,
       });
       expect(display, tc.name).toBe(tc.expected_display);
     }
+    for (const tc of addressesFixture.format_invalid) {
+      expect(formatTabAddress(tc.origin, tc.tab_id), tc.name).toBeNull();
+    }
+    expect(validateHttpsFqdnOrigin("HTTPS://Grid.Example.ORG:443")).toBe("https://grid.example.org");
+    expect(validateHttpsFqdnOrigin("https://hk-aws-01.bat-ordinal.ts.net:8443")).toBe(
+      "https://hk-aws-01.bat-ordinal.ts.net:8443",
+    );
+    expect(validateHttpsFqdnOrigin("https://short")).toBeNull();
   });
 
   it("verifies API v2 client-server compatibility matrix", () => {

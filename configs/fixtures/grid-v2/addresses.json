@@ -71,6 +71,7 @@
     { "url": "https://grid.example.org:443/tab_7kf3m9x2qp4d", "reason": "non-canonical default port 443" },
     { "url": "https://Grid.Example.org/tab_7kf3m9x2qp4d", "reason": "non-canonical uppercase host" },
     { "url": "https://grid.example.org/tabs/tab_7kf3m9x2qp4d", "reason": "extra path prefix rejected" },
+    { "url": "https://grid.example.org/_grid/tab_7kf3m9x2qp4d", "reason": "/_grid/ prefix rejected" },
     { "url": "https://relay.shll.ai/aws-01/tab_7kf3m9x2qp4d", "reason": "relay prefix rejected" },
     { "url": "https://grid.example.org/tab_7kf3m9x2qp4d/", "reason": "trailing slash rejected" },
     { "url": "https://grid.example.org/tab_7kf3m9x2qp4d?foo=1", "reason": "query string rejected" },

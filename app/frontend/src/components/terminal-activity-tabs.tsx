@@ -13,39 +13,26 @@ const SEGMENTS = [
   { tab: "cron", label: "Cron" },
 ] as const;
 
-export type QuakeSegment = (typeof SEGMENTS)[number]["tab"];
+export type OperatorSegment = (typeof SEGMENTS)[number]["tab"];
 
-// The accepted tab values are exported for the union-agreement guard: the
-// strip's tabs, `QuakeTerminalRequest.segment`, and router-url.ts's literal
-// `tab` union are three spellings of the same set and must never drift.
 export { SEGMENTS };
 
 /**
- * The presentational `Terminal | Tasks | Activity | Cron`
- * segment strip — one controlled render shared by the mobile
- * operator route's tabs (`TerminalActivityTabs` below, driven by the router
- * `tab` search param) and the desktop quake terminal drawer (driven by
- * drawer-local component state). Both consumers get identical markup,
- * roles, and test ids. The file name and the `terminal-activity-tabs` test
- * id predate the extra segments and stay — renaming would churn every spec
- * for no behavior gain.
+ * The presentational `Terminal | Tasks | Activity | Cron` segment strip.
  */
-export function QuakeSegments({
+export function OperatorSegments({
   value,
   onChange,
   className,
 }: {
-  value: QuakeSegment;
-  onChange: (tab: QuakeSegment) => void;
-  /** Chrome override — the desktop drawer's folded header row drops the
-   *  strip's own border/background (the row carries both). Absent = the
-   *  standalone chrome (the mobile route's mount). */
+  value: OperatorSegment;
+  onChange: (tab: OperatorSegment) => void;
   className?: string;
 }) {
   return (
     <div
       role="tablist"
-      aria-label="Quake terminal segments"
+      aria-label="Operator segments"
       data-testid="terminal-activity-tabs"
       className={`flex shrink-0 ${className ?? "border-b border-border bg-bg-primary"}`}
     >
@@ -83,7 +70,7 @@ export function QuakeSegments({
 export function TerminalActivityTabs({ clearTongue }: { clearTongue?: boolean }) {
   const navigate = useNavigate();
   const search = validateTerminalSearch(useSearch({ strict: false }));
-  const active: QuakeSegment =
+  const active: OperatorSegment =
     search.tab === "tasks" ||
     search.tab === "activity" ||
     search.tab === "cron"
@@ -92,7 +79,7 @@ export function TerminalActivityTabs({ clearTongue }: { clearTongue?: boolean })
 
   return (
     <div className={clearTongue ? "shrink-0 pt-9" : "shrink-0"}>
-      <QuakeSegments
+      <OperatorSegments
         value={active}
         onChange={(tab) =>
           void navigate({

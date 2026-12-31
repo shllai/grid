@@ -10,6 +10,7 @@ import { resolveHostHttpUrl } from "@/lib/host-connection";
 import { isValidPlanId } from "@/lib/plan-address";
 import { validateAppLayoutSearch } from "@/lib/settings-address";
 import { normalizeTabOrigin, parseTabRef } from "@/lib/tab-ref";
+import { parseCanonicalTabUrl } from "@/types/grid-v2";
 import {
   classifyUrlTarget,
   proxyPortOf,
@@ -321,6 +322,39 @@ export function classifyTerminalLink(
 
   const currentHost = resolveCurrentHost(remoteHosts);
   const selfSet = buildSelfOriginSet(selfOrigins, currentHost);
+
+  const canonicalV2 = parseCanonicalTabUrl(uri.trim());
+  if (canonicalV2) {
+    if (selfSet.has(canonicalV2.origin)) {
+      return {
+        kind: "tab",
+        scope: "self",
+        server: "",
+        windowId: "",
+        tabId: canonicalV2.tab_id,
+        isGrid: true,
+        chip: canonicalV2.tab_id,
+      };
+    }
+    const matched = remoteHosts.find(
+      (h) => h !== currentHost && hostMatchesOrigin(h, canonicalV2.origin),
+    );
+    if (matched) {
+      return {
+        kind: "tab",
+        scope: "remote",
+        server: "",
+        windowId: "",
+        tabId: canonicalV2.tab_id,
+        isGrid: true,
+        hostId: matched.id,
+        chip: `${matched.name} › ${canonicalV2.tab_id}`,
+      };
+    }
+    // Unregistered origin or external site whose path matches /tab_<12>:
+    // never infer host from active host; leave alone as ordinary external URL.
+    return { kind: "external", chip: "external" };
+  }
 
   const plan = parsePlanUrl(uri);
   if (plan) {

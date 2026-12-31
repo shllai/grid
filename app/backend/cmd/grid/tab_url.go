@@ -68,27 +68,22 @@ func newTabURLCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "url [@N | <ref>] [--short] [--pane] [--json]",
 		Short: "Print the canonical URL (or short address) of a tab",
-		Long: "Print the canonical HTTPS tab URL (<origin>/workspace/{workspace}/{tab_id}[#<frag>]\n" +
-			"for Grid tabs, or <origin>/{server}/{N}[#<frag>] for tmux tabs) or\n" +
-			"short slash address ([host/]{server}/@N[/<surface>[/<n>]]) of the\n" +
-			"caller's own tab or an explicit tab, pane, surface, or web-tab ref.\n\n" +
+		Long: "Print the canonical HTTPS Tab URL (https://<fqdn>[:port]/tab_<12>, or bare\n" +
+			"tab_<12> when no HTTPS FQDN origin is registered for Grid Pages tabs; or\n" +
+			"<origin>/{server}/{N}[#<frag>] and [host/]{server}/@N for optional tmux tabs)\n" +
+			"of the caller's own tab or an explicit tab reference.\n\n" +
 			"With no positional argument, resolves the caller's own tab from\n" +
-			"$TMUX_PANE / $TMUX. Surface refs without @N (code, web/2, 2) also\n" +
-			"resolve against the caller's own tab. When the local daemon is\n" +
-			"stopped or local-only, falls back to the bind-derived origin\n" +
-			"(http://127.0.0.1:<port>) so the command still succeeds offline.\n\n" +
+			"$GMUX_TERMINAL_ID / $GMUX_SOCKET (Grid Pages) or $TMUX_PANE / $TMUX (tmux).\n\n" +
 			"Stdout carries only the URL or short address (survives --quiet).\n" +
-			"--pane appends #<pane> to the URL (or substitutes %P with --short),\n" +
+			"--pane appends #<pane> to tmux URLs (or substitutes %P with --short),\n" +
 			"and cannot be combined with a surface or web-tab reference.\n" +
 			"--json emits {url, short, host, canonical, server, window, pane?,\n" +
 			"surface?, index?} in the standard {\"ok\":true,\"result\":…} envelope.",
-		Example: `  hexokit tab url
-  hexokit tab url --short
-  hexokit tab url --pane
-  hexokit tab url web/2
-  hexokit tab url @12/code
-  hexokit tab url --json
-  hexokit tab url loom2/hexokit/@12`,
+		Example: `  grid tab url
+  grid tab url tab_7kf3m9x2qp4d
+  grid tab url https://grid.example.org/tab_7kf3m9x2qp4d
+  grid tab url --short
+  grid tab url --json`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -148,6 +143,10 @@ func runTabURL(cmd *cobra.Command, args []string, opts tabURLOpts) error {
 		self := cache.get(ctx)
 		origin, hostLabel, canonical = localTabURLOrigin(self, "")
 	} else {
+		trimmedArg := strings.TrimSpace(args[0])
+		if isGridV2TabURLTarget(trimmedArg) {
+			return runGridV2TabURL(cmd, opts, trimmedArg)
+		}
 		if parsed, perr := tabaddr.ParseRef(args[0]); perr == nil && parsed.IsGrid {
 			return runGridTabURLRef(cmd, opts, &cache, parsed, serverFlag)
 		}
@@ -246,6 +245,58 @@ func runTabURL(cmd *cobra.Command, args []string, opts tabURLOpts) error {
 			Pane:      paneID,
 			Surface:   surface,
 			Index:     index,
+		}, nil)
+	}
+	if opts.short {
+		sink.Dataf("%s\n", shortAddr)
+		return nil
+	}
+	sink.Dataf("%s\n", formattedURL)
+	return nil
+}
+
+func isGridV2TabURLTarget(raw string) bool {
+	lower := strings.ToLower(raw)
+	if gridv2.ValidateTabID(raw) == nil {
+		return true
+	}
+	if strings.HasPrefix(lower, "grid://") {
+		return true
+	}
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+		return strings.Contains(raw, "/"+gridv2.PrefixTab) || strings.Contains(raw, "/_grid/")
+	}
+	return false
+}
+
+func runGridV2TabURL(cmd *cobra.Command, opts tabURLOpts, raw string) error {
+	sink := newSink(cmd)
+	tabID, client, err := resolveTabTargetAndClient(cmd, raw)
+	if err != nil {
+		return wrapGridClientErr(sink, opts.asJSON, err)
+	}
+	resolved, err := client.Resolve(cmdContext(cmd), tabID)
+	if err != nil {
+		return wrapGridClientErr(sink, opts.asJSON, err)
+	}
+	formattedURL := resolved.TabID
+	canonical := false
+	if resolved.CanonicalURL != "" {
+		if _, _, perr := gridv2.ParseCanonicalTabURL(resolved.CanonicalURL); perr == nil {
+			formattedURL = resolved.CanonicalURL
+			canonical = true
+		}
+	}
+	shortAddr := resolved.TabID
+	hostLabel := client.Target().Name
+	if opts.asJSON {
+		return sink.Envelope(tabURLResult{
+			URL:       formattedURL,
+			Short:     shortAddr,
+			Host:      hostLabel,
+			Canonical: canonical,
+			Server:    resolved.HostID,
+			Window:    resolved.TabID,
 		}, nil)
 	}
 	if opts.short {

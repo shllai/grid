@@ -32,7 +32,9 @@ import {
   resolvePlanTabNavigation,
   type PlanTabAddressInput,
 } from "@/lib/plan-address";
-import { requestQuakeTerminal } from "@/lib/quake-terminal";
+import { setComposeText } from "@/lib/compose-draft-store";
+import { entryKey } from "@/store/window-store";
+import { DAEMON_SERVER } from "@/api/client";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS, normalizeBucket } from "./plan-buckets";
 import { StuckPaneTail } from "./stuck-pane-tail";
@@ -411,10 +413,7 @@ export function IssueInspector({
       onDiscussWithOperator(issue, prompt);
       return;
     }
-    requestQuakeTerminal({
-      action: "open",
-      draft: prompt,
-    });
+    setComposeText(entryKey(DAEMON_SERVER, "operator"), prompt);
   };
 
   const blockers = (issue.blocked_by ?? [])

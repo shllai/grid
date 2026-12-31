@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
+	"grid/internal/hosts"
 )
 
 func TestMuxGridSendCapturePanesKillViaHostAPIV2(t *testing.T) {
@@ -70,11 +72,15 @@ func TestMuxGridSendCapturePanesKillViaHostAPIV2(t *testing.T) {
 	}
 	tab2ID := p2.Tab.ID
 
-	// Configure default_host -> ts.URL so commands route through API v2 without --host.
-	if _, _, err := runRootArgs(t, "hosts", "add", ts.URL, "--name", "vm-mux", "--no-probe"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := runRootArgs(t, "hosts", "default", "vm-mux"); err != nil {
+	// Configure default_host -> ts.URL with its registered canonical_url.
+	configDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", configDir)
+	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
+		DefaultHost: "vm-mux",
+		Hosts: []hosts.Host{
+			{Name: "vm-mux", URL: ts.URL, CanonicalURL: "https://grid.example.org"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,8 +101,19 @@ func TestMuxGridSendCapturePanesKillViaHostAPIV2(t *testing.T) {
 		t.Fatalf("mux panes --workspace %s = %q, err=%v", p1.Page.ID, filteredOut, err)
 	}
 
-	// Numeric, legacy (sfc_/res_/ws_/stk_), and internal (pane_) targets are rejected cleanly.
-	for _, bad := range []string{"1", "sfc_01JTEST", "res_01JTEST", "ws_01JTEST", "stk_01JTEST", "pane_01JTEST"} {
+	// Numeric, legacy (sfc_/res_/ws_/stk_), internal (pane_), grid://, and unregistered URLs are rejected cleanly.
+	for _, bad := range []string{
+		"1",
+		"sfc_01JTEST",
+		"res_01JTEST",
+		"ws_01JTEST",
+		"stk_01JTEST",
+		"pane_01JTEST",
+		"grid://open?url=https%3A%2F%2Fgrid.example.org%2F" + tab1ID,
+		"http://grid.example.org/" + tab1ID,
+		"https://grid.example.org/_grid/" + tab1ID,
+		"https://unregistered.example.org/" + tab1ID,
+	} {
 		if _, _, berr := runRootArgs(t, "mux", "send", bad, "echo SHOULD_NOT_RUN"); berr == nil {
 			t.Fatalf("expected invalid target %q to be rejected", bad)
 		}

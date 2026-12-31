@@ -4,16 +4,20 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"grid/api"
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
+	"grid/internal/hosts"
 )
 
 func startTestGridAPIServer(t *testing.T) (*httptest.Server, *api.Server, *gridpages.Service, *gridpages.MuxManager, string) {
@@ -59,12 +63,15 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 	configDir := t.TempDir()
 	t.Setenv("GRID_CONFIG_DIR", configDir)
 
-	// Configure default_host -> ts.URL.
-	if _, _, err := runRootArgs(t, "hosts", "add", ts.URL, "--name", "vm-test", "--no-probe"); err != nil {
-		t.Fatalf("hosts add: %v", err)
-	}
-	if _, _, err := runRootArgs(t, "hosts", "default", "vm-test"); err != nil {
-		t.Fatalf("hosts default: %v", err)
+	// Configure default_host -> ts.URL with its registered canonical_url.
+	hPath := filepath.Join(configDir, "hosts.yaml")
+	if err := hosts.Save(hPath, hosts.File{
+		DefaultHost: "vm-test",
+		Hosts: []hosts.Host{
+			{Name: "vm-test", URL: ts.URL, CanonicalURL: "https://grid.example.org"},
+		},
+	}); err != nil {
+		t.Fatalf("hosts save: %v", err)
 	}
 
 	// 1. grid grid workspace show --json
@@ -181,5 +188,168 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 	retired, err := svc.Store().IsIDRetired(t.Context(), gridv2.PublicIDTab, tab1ID)
 	if err != nil || !retired {
 		t.Fatalf("expected %s to be durably retired: (%v, %v)", tab1ID, retired, err)
+	}
+}
+
+func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *testing.T) {
+	// Spy server acting as default_host "local" — must NEVER be called for unregistered origins.
+	var localHits atomic.Int32
+	localSpy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localHits.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer localSpy.Close()
+
+	// Real "prod" server with persistent stateDir so we can verify restart survival.
+	stateDir := t.TempDir()
+	muxDir := t.TempDir()
+	agentDir := t.TempDir()
+	const prodOrigin = "https://prod.example.org"
+
+	newProdRouter := func() (*gridpages.Store, *gridpages.Service, *httptest.Server) {
+		st := gridpages.NewIntegratedStore(stateDir, gridpages.StoreOptions{
+			DefaultName:     "prod",
+			CanonicalOrigin: prodOrigin,
+		})
+		muxMgr := gridpages.NewMuxManager(muxDir, "")
+		router, srv := api.NewTestRouterAndServerWithOptions(
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+			nil,
+			nil,
+			"prod",
+			api.RouterOptions{ServerMode: api.ServerModeHeadless},
+		)
+		svc := gridpages.NewService(st, muxMgr, gridpages.ServiceOptions{
+			AgentStateDir: agentDir,
+			Viewers:       srv.GmuxViewers().GridV2Lookup(),
+		})
+		srv.SetGridService(svc)
+		ts := httptest.NewServer(router)
+		return st, svc, ts
+	}
+
+	st1, svc1, ts1 := newProdRouter()
+	wsDoc, err := st1.ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := svc1.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "PageOne",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Docs",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/docs"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabID := created.Tab.ID
+	canonURL := prodOrigin + "/" + tabID
+
+	configDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", configDir)
+	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
+		DefaultHost: "local",
+		Hosts: []hosts.Host{
+			{Name: "local", URL: localSpy.URL, CanonicalURL: "https://local.example.org"},
+			{Name: "prod", URL: ts1.URL, CanonicalURL: prodOrigin},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Canonical URL resolves directly against prod even though default_host is local.
+	resOut, _, err := runRootArgs(t, "grid", "resolve", canonURL, "--json")
+	if err != nil {
+		t.Fatalf("grid resolve %s: %v", canonURL, err)
+	}
+	var resEnv struct {
+		OK     bool               `json:"ok"`
+		Result gridv2.ResolvedTab `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(resOut), &resEnv); err != nil || !resEnv.OK || resEnv.Result.PageID != created.Page.ID {
+		t.Fatalf("resolve envelope = %s (%v)", resOut, err)
+	}
+	if localHits.Load() != 0 {
+		t.Fatalf("local default_host received %d requests, want 0", localHits.Load())
+	}
+
+	// 2. Unregistered origin fails visibly without calling local default_host.
+	if _, _, err := runRootArgs(t, "grid", "resolve", "https://unknown.example.org/"+tabID); err == nil {
+		t.Fatalf("expected unregistered origin to fail")
+	}
+	if localHits.Load() != 0 {
+		t.Fatalf("unregistered origin unexpectedly called local default_host (%d hits)", localHits.Load())
+	}
+
+	// 3. Conflicting --host and non-canonical URLs / grid:// are rejected.
+	for _, badArgs := range [][]string{
+		{"grid", "resolve", canonURL, "--host", "local"},
+		{"grid", "resolve", "grid://open?url=https%3A%2F%2Fprod.example.org%2F" + tabID},
+		{"grid", "resolve", "http://prod.example.org/" + tabID},
+		{"grid", "resolve", "https://prod.example.org/_grid/" + tabID},
+		{"grid", "resolve", "https://short/" + tabID},
+	} {
+		if _, _, berr := runRootArgs(t, badArgs...); berr == nil {
+			t.Fatalf("expected failure for %v", badArgs)
+		}
+	}
+	if localHits.Load() != 0 {
+		t.Fatalf("invalid/conflicting calls touched local (%d hits)", localHits.Load())
+	}
+
+	// 4. Bare tab_<12> resolves with unambiguous --host prod.
+	if _, _, err := runRootArgs(t, "grid", "resolve", tabID, "--host", "prod", "--json"); err != nil {
+		t.Fatalf("bare tab ID with --host prod failed: %v", err)
+	}
+
+	// 5. Move tab to a new Page, then simulate gridd restart (close store + reopen on new port).
+	mvOut, _, err := runRootArgs(t, "grid", "tab", "move", canonURL, "--mode", "new_page", "--page-title", "PageTwo", "--json")
+	if err != nil {
+		t.Fatalf("grid tab move: %v", err)
+	}
+	var mvEnv struct {
+		OK     bool                   `json:"ok"`
+		Result gridv2.TabMutationResp `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(mvOut), &mvEnv); err != nil || !mvEnv.OK {
+		t.Fatalf("move envelope = %s (%v)", mvOut, err)
+	}
+	movedPageID := mvEnv.Result.Tab.PageID
+	if movedPageID == "" || movedPageID == created.Page.ID {
+		t.Fatalf("expected tab to move to a new page, stayed on %s (mvOut=%s)", movedPageID, mvOut)
+	}
+
+	ts1.Close()
+	_ = svc1.Close()
+
+	st2, svc2, ts2 := newProdRouter()
+	defer ts2.Close()
+	defer func() { _ = svc2.Close() }()
+	_ = st2
+
+	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
+		DefaultHost: "local",
+		Hosts: []hosts.Host{
+			{Name: "local", URL: localSpy.URL, CanonicalURL: "https://local.example.org"},
+			{Name: "prod", URL: ts2.URL, CanonicalURL: prodOrigin},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exact same canonical URL resolves to the new Page after restart!
+	afterOut, _, err := runRootArgs(t, "grid", "resolve", canonURL, "--json")
+	if err != nil {
+		t.Fatalf("resolve after restart failed: %v", err)
+	}
+	var afterEnv struct {
+		OK     bool               `json:"ok"`
+		Result gridv2.ResolvedTab `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(afterOut), &afterEnv); err != nil || !afterEnv.OK || afterEnv.Result.PageID != movedPageID {
+		t.Fatalf("resolve after restart = %s, want page_id=%s (%v)", afterOut, movedPageID, err)
 	}
 }
