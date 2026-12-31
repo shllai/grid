@@ -17,16 +17,8 @@ import (
 	"grid/internal/gridv2"
 )
 
-// MuxMeta mirrors gmuxd.meta.json written beside gmuxd.pid for read-only reconciliation.
-type MuxMeta struct {
-	PID       int    `json:"pid"`
-	SpawnMode string `json:"spawn_mode"`
-	Unit      string `json:"unit,omitempty"`
-}
-
 // MuxEngine is the narrow host gmuxd supervision boundary used by Service.
-// *gridstore.MuxManager satisfies MuxEngine directly via structural typing so
-// gridpages has zero dependency on legacy schema v2 store packages.
+// *MuxManager satisfies MuxEngine directly.
 type MuxEngine interface {
 	EnsureRunning(ctx context.Context) (*gmux.Client, error)
 	DialExisting(ctx context.Context) (*gmux.Client, error)

@@ -157,7 +157,7 @@ func (sv *Service) probeHostMux(ctx context.Context, expectActive bool) muxSnaps
 	)
 	if meta := readMuxMetaFile(stateDir); meta != nil {
 		pid = meta.PID
-		spawnMode = meta.SpawnMode
+		spawnMode = meta.SpawnMode.String()
 		unit = meta.Unit
 	}
 	if pid <= 0 {
