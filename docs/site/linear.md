@@ -1,6 +1,9 @@
 # Connect a Linear workspace to Grid or HexoKit
 
-Grid and HexoKit include a shared Linear OAuth app. **Most users can connect immediately** with their Linear account. If your organization requires its own app, [register it first](#register-your-own-linear-app) and use its client ID during sign-in.
+> [!WARNING]
+> **You don’t need to create an OAuth app for each Linear workspace.** Grid and HexoKit share a built-in public app. Leave **Custom OAuth app** blank and [connect in the app](#connect-in-the-app) or [sign in from a terminal](#connect-from-a-terminal). Authorize each workspace separately. Your workspace may require [admin approval](https://linear.app/docs/third-party-application-approvals).
+>
+> [Register your own app](#register-your-own-linear-app) only if your organization requires a separate registration.
 
 Choose the machine where your plans will run. In Grid.app, select that host before opening Settings. For the CLI, run the login command on that machine as the user who runs the service. For example, to run plans on a Linux VM from your Mac, select the VM in Grid.app or SSH into the VM. You can approve the request in your Mac's browser.
 
@@ -30,7 +33,7 @@ Open the printed authorization URL in your browser, approve the intended workspa
 
 ## Register your own Linear app
 
-Do this once per custom app. The same registration can serve both Grid and HexoKit. You need [Linear workspace admin access](https://linear.app/docs/api-and-webhooks) to create it.
+**Optional setup for administrators.** If you already have a public app, reuse its client ID when [connecting another workspace](#connect-in-the-app). You need [Linear workspace admin access](https://linear.app/docs/api-and-webhooks) to create a new app.
 
 1. In the workspace that will own the app, open **Settings → Administration → API → OAuth applications** and start a new application. Alternatively, [open Linear’s prefilled registration form](https://linear.app/settings/api/applications/new?distribution=private&oauth.client_name=Grid%20and%20HexoKit&display.description=Connect%20Grid%20and%20HexoKit%20to%20Linear%20for%20Plan%20Machine%20and%20issue%20workflows.&oauth.redirect_uris=https%3A%2F%2Fshll.ai%2Foauth%2Flinear%2Fcallback%2F&oauth.grant_types=authorization_code&webhook.enabled=false). It starts private. Check the selected workspace before saving.
 2. Fill in your own developer details and review the fields below. Copy this redirect URI exactly, **including the trailing slash**.
