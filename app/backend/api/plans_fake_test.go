@@ -638,7 +638,7 @@ func (planHop) List(context.Context) (hop.ListResult, error) {
 
 func (r *planRig) do(t *testing.T, method, path, body string) (int, map[string]any) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req := newV2TestRequest(method, path, strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	r.router.ServeHTTP(rec, req)
 	raw := rec.Body.String()

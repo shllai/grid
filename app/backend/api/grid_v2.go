@@ -25,15 +25,26 @@ type GridV2HandlerOptions struct {
 	// MountExtraRoutes optionally mounts additional API v2 routes (e.g., SHL-203
 	// /api/grid/plan-bindings* wired by SHL-206 at cutover).
 	MountExtraRoutes func(r chi.Router)
+	// ServiceFn optionally resolves *gridpages.Service dynamically per request
+	// (used by api.Server when SetGridService is called after router construction).
+	ServiceFn func() *gridpages.Service
 }
 
-// GridV2Handler serves the isolated Grid Pages API v2 layout, Workspace, Page,
+// GridV2Handler serves the Grid Pages API v2 layout, Workspace, Page,
 // Tab, resolve, op-lookup, and terminal HTTP routes backed by *gridpages.Service.
-// Global daemon startup and router cutover remain in SHL-206.
 type GridV2Handler struct {
 	svc    *gridpages.Service
 	opts   GridV2HandlerOptions
 	router chi.Router
+}
+
+func (h *GridV2Handler) service() *gridpages.Service {
+	if h.opts.ServiceFn != nil {
+		if sv := h.opts.ServiceFn(); sv != nil {
+			return sv
+		}
+	}
+	return h.svc
 }
 
 // NewGridV2Handler constructs an isolated API v2 HTTP handler with version-2
@@ -57,13 +68,18 @@ func (h *GridV2Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.router.ServeHTTP(w, r)
 }
 
-// RegisterRoutes mounts the API v2 middleware and all layout/Tab/terminal routes on r.
+// RegisterRoutes mounts the API v2 middleware, health, and all layout/Tab/terminal routes on r.
 func (h *GridV2Handler) RegisterRoutes(r chi.Router) {
 	r.Use(h.versionGuardMiddleware)
 	r.Use(h.authMiddleware)
 
 	r.Get(gridv2.PathHealth, h.handleHealth)
+	h.RegisterDataRoutes(r)
+}
 
+// RegisterDataRoutes mounts the Grid Pages API v2 data routes (/api/grid/*)
+// onto a router that already enforces auth and API v2 version negotiation.
+func (h *GridV2Handler) RegisterDataRoutes(r chi.Router) {
 	r.Get(gridv2.PathWorkspace, h.handleGetWorkspace)
 	r.Post(gridv2.PathWorkspaceUpdate, h.handleUpdateWorkspace)
 	r.Post(gridv2.PathWorkspaceSelect, h.handleSelect)
@@ -182,15 +198,16 @@ func decodeGridV2Body(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func (h *GridV2Handler) requireService(w http.ResponseWriter) bool {
-	if h.svc == nil || h.svc.Store() == nil {
+func (h *GridV2Handler) requireService(w http.ResponseWriter) (*gridpages.Service, bool) {
+	sv := h.service()
+	if sv == nil || sv.Store() == nil {
 		writeGridV2JSON(w, http.StatusServiceUnavailable, gridv2.APIError{
 			Code:  gridv2.ErrCodeEngineUnavailable,
 			Error: "grid v2 service is unavailable",
 		})
-		return false
+		return nil, false
 	}
-	return true
+	return sv, true
 }
 
 // GET /api/health
@@ -201,8 +218,8 @@ func (h *GridV2Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"api":            gridv2.CurrentAPIVersionInfo(),
 		"schema_version": gridv2.SchemaVersionCurrent,
 	}
-	if h.svc != nil && h.svc.Store() != nil {
-		if hostID, err := h.svc.HostID(r.Context()); err == nil {
+	if sv := h.service(); sv != nil && sv.Store() != nil {
+		if hostID, err := sv.HostID(r.Context()); err == nil {
 			resp["host_id"] = hostID
 		} else {
 			var schemaErr *gridpages.IncompatibleSchemaError
@@ -217,10 +234,11 @@ func (h *GridV2Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/grid/workspace
 func (h *GridV2Handler) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
-	rec, err := h.svc.ReconcileWorkspace(r.Context())
+	rec, err := sv.ReconcileWorkspace(r.Context())
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -230,14 +248,15 @@ func (h *GridV2Handler) handleGetWorkspace(w http.ResponseWriter, r *http.Reques
 
 // POST /api/grid/workspace/update
 func (h *GridV2Handler) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	var req gridv2.UpdateWorkspaceReq
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.UpdateWorkspace(r.Context(), req)
+	resp, err := sv.UpdateWorkspace(r.Context(), req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -247,14 +266,15 @@ func (h *GridV2Handler) handleUpdateWorkspace(w http.ResponseWriter, r *http.Req
 
 // POST /api/grid/workspace/select
 func (h *GridV2Handler) handleSelect(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	var req gridv2.SelectReq
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.Select(r.Context(), req)
+	resp, err := sv.Select(r.Context(), req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -264,11 +284,12 @@ func (h *GridV2Handler) handleSelect(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/grid/resolve?target=...
 func (h *GridV2Handler) handleResolve(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	target := strings.TrimSpace(r.URL.Query().Get("target"))
-	resolved, err := h.svc.ResolveTarget(r.Context(), target)
+	resolved, err := sv.ResolveTarget(r.Context(), target)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -278,11 +299,12 @@ func (h *GridV2Handler) handleResolve(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/grid/ops/{opId}
 func (h *GridV2Handler) handleLookupOp(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	opID := chi.URLParam(r, "opId")
-	resp, err := h.svc.LookupOp(r.Context(), opID)
+	resp, err := sv.LookupOp(r.Context(), opID)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -292,14 +314,15 @@ func (h *GridV2Handler) handleLookupOp(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/grid/pages
 func (h *GridV2Handler) handleCreatePage(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	var req gridv2.CreatePageReq
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.CreatePage(r.Context(), req)
+	resp, err := sv.CreatePage(r.Context(), req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -309,14 +332,15 @@ func (h *GridV2Handler) handleCreatePage(w http.ResponseWriter, r *http.Request)
 
 // POST /api/grid/pages/order
 func (h *GridV2Handler) handleReorderPages(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	var req gridv2.ReorderPagesReq
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.ReorderPages(r.Context(), req)
+	resp, err := sv.ReorderPages(r.Context(), req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -326,7 +350,8 @@ func (h *GridV2Handler) handleReorderPages(w http.ResponseWriter, r *http.Reques
 
 // POST /api/grid/pages/{pageId}/update
 func (h *GridV2Handler) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	pageID := chi.URLParam(r, "pageId")
@@ -334,7 +359,7 @@ func (h *GridV2Handler) handleUpdatePage(w http.ResponseWriter, r *http.Request)
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.UpdatePage(r.Context(), pageID, req)
+	resp, err := sv.UpdatePage(r.Context(), pageID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -344,7 +369,8 @@ func (h *GridV2Handler) handleUpdatePage(w http.ResponseWriter, r *http.Request)
 
 // POST /api/grid/pages/{pageId}/layout/weights
 func (h *GridV2Handler) handleSetSplitWeights(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	pageID := chi.URLParam(r, "pageId")
@@ -352,7 +378,7 @@ func (h *GridV2Handler) handleSetSplitWeights(w http.ResponseWriter, r *http.Req
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.SetSplitWeights(r.Context(), pageID, req)
+	resp, err := sv.SetSplitWeights(r.Context(), pageID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -362,7 +388,8 @@ func (h *GridV2Handler) handleSetSplitWeights(w http.ResponseWriter, r *http.Req
 
 // POST /api/grid/pages/{pageId}/close
 func (h *GridV2Handler) handleClosePage(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	pageID := chi.URLParam(r, "pageId")
@@ -370,7 +397,7 @@ func (h *GridV2Handler) handleClosePage(w http.ResponseWriter, r *http.Request) 
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.ClosePage(r.Context(), pageID, req)
+	resp, err := sv.ClosePage(r.Context(), pageID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -380,14 +407,15 @@ func (h *GridV2Handler) handleClosePage(w http.ResponseWriter, r *http.Request) 
 
 // POST /api/grid/tabs
 func (h *GridV2Handler) handleCreateTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	var req gridv2.CreateTabReq
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.CreateTab(r.Context(), req)
+	resp, err := sv.CreateTab(r.Context(), req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -397,11 +425,12 @@ func (h *GridV2Handler) handleCreateTab(w http.ResponseWriter, r *http.Request) 
 
 // GET /api/grid/tabs/{tabId}
 func (h *GridV2Handler) handleGetTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	tabID := chi.URLParam(r, "tabId")
-	rt, err := h.svc.ReconcileTab(r.Context(), tabID)
+	rt, err := sv.ReconcileTab(r.Context(), tabID)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -411,7 +440,8 @@ func (h *GridV2Handler) handleGetTab(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/grid/tabs/{tabId}/update
 func (h *GridV2Handler) handleUpdateTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	tabID := chi.URLParam(r, "tabId")
@@ -419,7 +449,7 @@ func (h *GridV2Handler) handleUpdateTab(w http.ResponseWriter, r *http.Request) 
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.UpdateTab(r.Context(), tabID, req)
+	resp, err := sv.UpdateTab(r.Context(), tabID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -429,7 +459,8 @@ func (h *GridV2Handler) handleUpdateTab(w http.ResponseWriter, r *http.Request) 
 
 // POST /api/grid/tabs/{tabId}/split
 func (h *GridV2Handler) handleSplitTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	tabID := chi.URLParam(r, "tabId")
@@ -437,7 +468,7 @@ func (h *GridV2Handler) handleSplitTab(w http.ResponseWriter, r *http.Request) {
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.SplitTab(r.Context(), tabID, req)
+	resp, err := sv.SplitTab(r.Context(), tabID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -447,7 +478,8 @@ func (h *GridV2Handler) handleSplitTab(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/grid/tabs/{tabId}/move
 func (h *GridV2Handler) handleMoveTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	tabID := chi.URLParam(r, "tabId")
@@ -455,7 +487,7 @@ func (h *GridV2Handler) handleMoveTab(w http.ResponseWriter, r *http.Request) {
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.MoveTab(r.Context(), tabID, req)
+	resp, err := sv.MoveTab(r.Context(), tabID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -465,7 +497,8 @@ func (h *GridV2Handler) handleMoveTab(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/grid/tabs/{tabId}/close
 func (h *GridV2Handler) handleCloseTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	tabID := chi.URLParam(r, "tabId")
@@ -473,7 +506,7 @@ func (h *GridV2Handler) handleCloseTab(w http.ResponseWriter, r *http.Request) {
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.CloseTab(r.Context(), tabID, req)
+	resp, err := sv.CloseTab(r.Context(), tabID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
@@ -483,7 +516,8 @@ func (h *GridV2Handler) handleCloseTab(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/grid/tabs/{tabId}/respawn
 func (h *GridV2Handler) handleRespawnTab(w http.ResponseWriter, r *http.Request) {
-	if !h.requireService(w) {
+	sv, ok := h.requireService(w)
+	if !ok {
 		return
 	}
 	tabID := chi.URLParam(r, "tabId")
@@ -491,7 +525,7 @@ func (h *GridV2Handler) handleRespawnTab(w http.ResponseWriter, r *http.Request)
 	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.RespawnTab(r.Context(), tabID, req)
+	resp, err := sv.RespawnTab(r.Context(), tabID, req)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return

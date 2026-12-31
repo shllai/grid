@@ -18,7 +18,7 @@ import (
 	"grid/api"
 	"grid/internal/gigfacts"
 	"grid/internal/gigfacts/gigfactstest"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/hosts"
 	"grid/internal/inject"
 	"grid/internal/mcp"
@@ -69,7 +69,7 @@ func TestMCPConcurrentInProcess(t *testing.T) {
 
 	cronRoot := t.TempDir()
 	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
-	apiSrv.InitGridService(gridstore.NewStore(t.TempDir()), nil)
+	apiSrv.InitGridService(gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{}), nil)
 	apiSrv.SetCronDirFn(func() (string, error) { return cronRoot, nil })
 	apiHTTP := httptest.NewServer(apiRouter)
 	t.Cleanup(apiHTTP.Close)

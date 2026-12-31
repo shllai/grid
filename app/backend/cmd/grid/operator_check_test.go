@@ -25,7 +25,7 @@ func stubCheck(t *testing.T, res operator.CheckResult, err error) *[]string {
 		if r.URL.Path == "/api/health" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status":       "ok",
-				"api":          map[string]any{"current": 1, "min": 1, "max": 1, "header": "X-Grid-Api-Version"},
+				"api":          map[string]any{"current": 2, "min": 2, "max": 2, "header": "X-Grid-Api-Version"},
 				"capabilities": map[string]any{"gridStore": true, "soleWriter": true},
 			})
 			return

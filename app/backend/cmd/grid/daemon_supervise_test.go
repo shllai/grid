@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"grid/internal/daemon/autostart"
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 )
 
 type fakeSupervisor struct {
@@ -158,16 +158,13 @@ func TestDaemonSuperviseStatusAndDiagnose_JSONAndText(t *testing.T) {
 
 	origDiag := superviseDiagnoseFn
 	t.Cleanup(func() { superviseDiagnoseFn = origDiag })
-	shPID := uint32(222)
-	fgPID := uint32(333)
-	fgComm := "sleep"
 	superviseDiagnoseFn = func(_ context.Context, _ autostart.DiagnoseOptions) (autostart.DiagnoseReport, error) {
 		return autostart.DiagnoseReport{
 			Classification: autostart.DiagServerDownEnginesAlive,
 			Summary:        "server loss only: Grid server is down, while 1 gmuxd engine(s) and 1 terminal(s) remain alive",
 			RecoveryHint:   "live terminals are unaffected — reconnect by running `grid daemon supervise start`",
 			StoreState:     "ok",
-			HostID:         "host_01JTEST",
+			HostID:         "host_y8m4k2qx7n3p",
 			Server: autostart.DiagnoseServerReport{
 				Running: false,
 				Host:    "127.0.0.1",
@@ -180,20 +177,19 @@ func TestDaemonSuperviseStatusAndDiagnose_JSONAndText(t *testing.T) {
 				LogTail: "clean shutdown\n",
 			},
 			Engine: autostart.DiagnoseEngineReport{
-				Status:        gridstore.EngineRunning,
+				Status:        gridv2.EngineRunning,
 				Reachable:     true,
 				PID:           999,
-				SpawnMode:     gridstore.MuxSpawnSystemd,
+				SpawnMode:     "systemd",
 				Unit:          "grid-mux.service",
 				SocketPresent: true,
 				Terminals: []autostart.DiagnoseTerminalReport{{
-					WorkspaceSlug:  "alpha",
-					TabID:          "tab_01J",
-					SurfaceID:      "sfc_01J",
-					State:          gridstore.TerminalLive,
-					ShellPID:       &shPID,
-					ForegroundPID:  &fgPID,
-					ForegroundComm: &fgComm,
+					PageID:         "pg_3mx8k4qp9w2d",
+					TabID:          "tab_7kf3m9x2qp4d",
+					State:          gridv2.TerminalLive,
+					ShellPID:       222,
+					ForegroundPID:  333,
+					ForegroundComm: "sleep",
 					Cwd:            "/tmp/alpha",
 				}},
 			},
@@ -218,7 +214,7 @@ func TestDaemonSuperviseStatusAndDiagnose_JSONAndText(t *testing.T) {
 	for _, want := range []string{
 		"Classification: server_down_engines_alive",
 		"Engine:         status=running pid=999",
-		"terminal sfc_01J (ws=alpha tab=tab_01J): state=live shell_pid=222 fg_pid=333",
+		"terminal tab_7kf3m9x2qp4d (page=pg_3mx8k4qp9w2d): state=live shell_pid=222 fg_pid=333",
 		"grid-jobs: running",
 		"clean shutdown",
 	} {

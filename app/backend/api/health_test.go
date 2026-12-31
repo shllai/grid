@@ -13,7 +13,8 @@ import (
 	"testing"
 
 	"grid/internal/buildid"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/portpolicy"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
@@ -620,13 +621,13 @@ func TestHealthEndpointNegotiationPayload(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			store := gridstore.NewStore(filepath.Join(t.TempDir(), "grid"))
+			store := gridpages.NewIntegratedStore(filepath.Join(t.TempDir(), "grid"), gridpages.StoreOptions{DefaultName: "test-host"})
 			t.Cleanup(func() { _ = store.Close() })
-			wantHostID, err := store.HostID()
+			wantHostID, err := store.HostID(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
-			sv := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+			sv := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 
 			router, srv := NewTestRouterAndServerWithOptions(logger, nil, nil, "test-host", RouterOptions{
 				ServerMode: tc.mode,
@@ -662,8 +663,8 @@ func TestHealthEndpointNegotiationPayload(t *testing.T) {
 			if body.Host.ID != wantHostID || body.Host.Hostname != "test-host" || body.Host.OS != runtime.GOOS || body.Host.Arch != runtime.GOARCH || body.Host.InstanceName != "box-01" {
 				t.Errorf("host = %+v (want id=%q)", body.Host, wantHostID)
 			}
-			if body.Store.SchemaVersion != gridstore.SchemaVersionCurrent || !body.Store.SoleWriter {
-				t.Errorf("store = %+v, want schemaVersion=%d soleWriter=true", body.Store, gridstore.SchemaVersionCurrent)
+			if body.Store.SchemaVersion != gridv2.SchemaVersionCurrent || !body.Store.SoleWriter {
+				t.Errorf("store = %+v, want schemaVersion=%d soleWriter=true", body.Store, gridv2.SchemaVersionCurrent)
 			}
 			if body.Capabilities.Headless != tc.wantHeadless ||
 				body.Capabilities.UI != tc.wantUI ||

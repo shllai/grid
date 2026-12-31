@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 )
 
@@ -43,19 +44,27 @@ func TestPlanSoleWriter_BindUnbindOwnerFencingAndExternalEdits(t *testing.T) {
 	rig.linear.content = "## Goal\nExternal edit from Linear UI.\n\n## Policy\n- authority: build\n- owner_host: other-host\n"
 	rig.linear.mu.Unlock()
 
-	bindConflict := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.wsSlug+`"}`)
+	bindConflict := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.hostID+`"}`)
 	if bindConflict.Code != http.StatusConflict {
 		t.Fatalf("cross-host bind without takeover = %d, want 409: %s", bindConflict.Code, bindConflict.Body.String())
 	}
-	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != "" {
-		t.Fatalf("binding mutated despite 409 refusal: %q", bound)
+	if listed, _ := rig.pb.List(t.Context()); len(listed.Bindings) != 0 {
+		t.Fatalf("binding mutated despite 409 refusal: %+v", listed.Bindings)
 	}
 
-	// Tick on non-owner host skips with Skipped: true (still bind via direct store for tick fencing check).
-	if err := rig.store.SetPlanProject(rig.wsSlug, planSlug); err != nil {
+	// Tick on non-owner host skips with Skipped: true (still bind directly for tick fencing check).
+	listed0, err := rig.pb.List(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	tickSkipped := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/tick", `{"workspace":"`+rig.wsSlug+`","dry_run":true}`)
+	bTick, err := rig.pb.Bind(t.Context(), gridv2.BindPlanReq{
+		ExpectedRev: listed0.Rev,
+		PlanKey:     "x:" + planSlug,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tickSkipped := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/tick", `{"workspace":"`+rig.hostID+`","dry_run":true}`)
 	if tickSkipped.Code != http.StatusOK {
 		t.Fatalf("tick on non-owner = %d: %s", tickSkipped.Code, tickSkipped.Body.String())
 	}
@@ -67,10 +76,15 @@ func TestPlanSoleWriter_BindUnbindOwnerFencingAndExternalEdits(t *testing.T) {
 	if !tickRes.Skipped || tickRes.OwnerHost != "other-host" {
 		t.Fatalf("expected Skipped=true owner_host=other-host, got %+v", tickRes)
 	}
-	_ = rig.store.ClearPlanProject(rig.wsSlug)
+	if _, err := rig.pb.Unbind(t.Context(), gridv2.UnbindPlanReq{
+		ExpectedRev: bTick.Rev,
+		PlanKey:     "x:" + planSlug,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 3. Bind with takeover=true transfers owner_host and preserves external Goal edit.
-	bindOK := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.wsSlug+`","takeover":true}`)
+	bindOK := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.hostID+`","takeover":true}`)
 	if bindOK.Code != http.StatusOK {
 		t.Fatalf("bind with takeover = %d: %s", bindOK.Code, bindOK.Body.String())
 	}
@@ -80,15 +94,15 @@ func TestPlanSoleWriter_BindUnbindOwnerFencingAndExternalEdits(t *testing.T) {
 		OwnerHost     string `json:"owner_host"`
 	}
 	_ = json.Unmarshal(bindOK.Body.Bytes(), &bindBody)
-	if bindBody.Workspace != rig.wsSlug || bindBody.PreviousOwner != "other-host" || bindBody.OwnerHost == "" {
+	if bindBody.Workspace != rig.hostID || bindBody.PreviousOwner != "other-host" || bindBody.OwnerHost == "" {
 		t.Fatalf("unexpected bind response: %+v", bindBody)
 	}
-	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != planSlug {
-		t.Fatalf("bound project = %q, want %q", bound, planSlug)
+	if listed, err := rig.pb.List(t.Context()); err != nil || len(listed.Bindings) != 1 || listed.Bindings[0].ProjectSlug != planSlug {
+		t.Fatalf("bound project = %+v (err=%v), want %q", listed.Bindings, err, planSlug)
 	}
 
 	// 4. Unbind clears state.db binding and self-owned owner_host while preserving Goal edit.
-	unbindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/unbind", `{"workspace":"`+rig.wsSlug+`"}`)
+	unbindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/unbind", `{"workspace":"`+rig.hostID+`"}`)
 	if unbindRec.Code != http.StatusOK {
 		t.Fatalf("POST unbind = %d: %s", unbindRec.Code, unbindRec.Body.String())
 	}
@@ -98,11 +112,11 @@ func TestPlanSoleWriter_BindUnbindOwnerFencingAndExternalEdits(t *testing.T) {
 		OwnerCleared bool   `json:"owner_cleared"`
 	}
 	_ = json.Unmarshal(unbindRec.Body.Bytes(), &unbindBody)
-	if !unbindBody.OwnerCleared || unbindBody.Previous != planSlug {
+	if !unbindBody.OwnerCleared || linear.ExtractProjectSlug(unbindBody.Previous) != planSlug {
 		t.Fatalf("unexpected unbind response: %+v", unbindBody)
 	}
-	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != "" {
-		t.Fatalf("binding not cleared: %q", bound)
+	if listed, _ := rig.pb.List(t.Context()); len(listed.Bindings) != 0 {
+		t.Fatalf("binding not cleared: %+v", listed.Bindings)
 	}
 	rig.linear.mu.Lock()
 	contentAfterUnbind := rig.linear.content

@@ -13,7 +13,7 @@ import (
 // TestTableShape pins the seeded allowlist: every timeout within the cap, and
 // no row exposing a forbidden flag form.
 func TestTableShape(t *testing.T) {
-	want := []string{"sessions", "panes", "inventory", "capture", "process", "status", "cron_list", "gui_status", "tab_show", "tab_web_ls", "send", "operator_request", "answer", "await", "snapshot_list", "snapshot_offers", "snapshot_show", "skill_topic", "gui_shot", "notify", "riff", "new_server", "snapshot_restore", "new_window", "operator", "cron_add", "tab_layout", "tab_web", "tab_code", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute"}
+	want := []string{"sessions", "panes", "inventory", "capture", "process", "status", "cron_list", "gui_status", "tab_show", "tab_web_ls", "send", "operator_request", "answer", "await", "snapshot_list", "snapshot_offers", "snapshot_show", "skill_topic", "gui_shot", "notify", "riff", "new_server", "snapshot_restore", "new_window", "operator", "cron_add", "tab_layout", "tab_web", "tab_code", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute", "grid_workspace", "grid_resolve", "grid_page_create", "grid_tab_create", "grid_tab_move", "grid_tab_close"}
 	if len(Table) != len(want) {
 		t.Fatalf("Table has %d rows, want %d", len(Table), len(want))
 	}
@@ -330,22 +330,20 @@ func TestReadOnlyAnnotations(t *testing.T) {
 			t.Errorf("row %q result = %v, want %v", row.Tool, row.Result, wantResult)
 		}
 	}
-	if seen != 16 {
-		t.Errorf("%d read-only rows, want the nine See rows plus inventory, await, snapshot_list, snapshot_offers, snapshot_show, skill_topic and gui_shot", seen)
+	if seen != 18 {
+		t.Errorf("%d read-only rows, want 18 (including grid_workspace and grid_resolve)", seen)
 	}
 }
 
-// TestMutationAnnotations pins the destructive/idempotent hints of the W2c
-// mutation rows: kill and cron_rm are destructive, operator and cron_mute are
-// idempotent, everything else carries no hints. snapshot_restore is neither:
-// it refuses a live server, so it never destroys, and a repeat call refuses
-// rather than converging.
+// TestMutationAnnotations pins the destructive/idempotent hints of the
+// mutation rows.
 func TestMutationAnnotations(t *testing.T) {
 	want := map[string]Annotations{
-		"kill":      {Destructive: true},
-		"cron_rm":   {Destructive: true},
-		"operator":  {Idempotent: true},
-		"cron_mute": {Idempotent: true},
+		"kill":           {Destructive: true},
+		"cron_rm":        {Destructive: true},
+		"grid_tab_close": {Destructive: true},
+		"operator":       {Idempotent: true},
+		"cron_mute":      {Idempotent: true},
 	}
 	for tool, ann := range want {
 		if row := findRow(t, tool); row.Annotations != ann {

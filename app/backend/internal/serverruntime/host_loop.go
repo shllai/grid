@@ -12,7 +12,7 @@ import (
 )
 
 // BuildHostOperatorLoop constructs the shared host-level HostLoop wired to
-// the server's singleton *gridstore.Service for both headless gridd and
+// the server's singleton *gridpages.Service for both headless gridd and
 // transition grid serve.
 func (r *Runtime) BuildHostOperatorLoop(snapStore *snapshot.Store) (*operatorloop.HostLoop, bool) {
 	if _, err := r.opts.ResolveSelf(); err != nil {
@@ -33,32 +33,26 @@ func (r *Runtime) BuildHostOperatorLoop(snapStore *snapshot.Store) (*operatorloo
 	return operatorloop.NewHostLoop(deps), true
 }
 
-// ListGridWorkspaces returns non-protected Grid workspace slugs from the
-// server's singleton *gridstore.Service.
-func (r *Runtime) ListGridWorkspaces(_ context.Context) ([]string, error) {
+// ListGridWorkspaces returns the singleton host Workspace ID (host_<12>) from
+// the server's *gridpages.Service.
+func (r *Runtime) ListGridWorkspaces(ctx context.Context) ([]string, error) {
 	_, svc := r.currentServer()
 	if svc == nil {
-		return nil, errors.New("serverruntime: gridstore.Service unavailable")
+		return nil, errors.New("serverruntime: gridpages.Service unavailable")
 	}
-	return svc.Store().ListUserWorkspaceSlugs()
-}
-
-// GetGridWorkspacePlanProject reads a Grid workspace's bound Linear project
-// from the server's singleton *gridstore.Service.
-func (r *Runtime) GetGridWorkspacePlanProject(_ context.Context, workspace string) (string, error) {
-	_, svc := r.currentServer()
-	if svc == nil {
-		return "", errors.New("serverruntime: gridstore.Service unavailable")
+	hostID, err := svc.HostID(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return svc.Store().GetPlanProject(workspace)
+	return []string{hostID}, nil
 }
 
 // RunUnboundWorkspaceAutopilotStep executes one deterministic Autopilot pass
-// for an unbound Grid workspace using the server's singleton *gridstore.Service.
+// for the host Workspace using the server's singleton *gridpages.Service.
 func (r *Runtime) RunUnboundWorkspaceAutopilotStep(ctx context.Context, server string) (*operatorloop.PassRecord, error) {
 	srv, svc := r.currentServer()
 	if svc == nil {
-		return nil, errors.New("serverruntime: gridstore.Service unavailable")
+		return nil, errors.New("serverruntime: gridpages.Service unavailable")
 	}
 	statePath, err := r.opts.StatePathFn()
 	if err != nil {

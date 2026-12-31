@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"grid/api"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/operator"
 	"grid/internal/settings"
 )
@@ -25,7 +25,7 @@ var (
 )
 
 // operatorSandbox points XDG_STATE_HOME / GRID_CONFIG_DIR at temp dirs, starts
-// an isolated api.Server + gridstore for CLI gridclient calls, and returns the
+// an isolated api.Server + gridpages for CLI gridclient calls, and returns the
 // host state.yaml path.
 func operatorSandbox(t *testing.T) string {
 	t.Helper()
@@ -39,8 +39,8 @@ func operatorSandbox(t *testing.T) string {
 
 	statePath := filepath.Join(stateHome, "grid", "operator", operator.HostStateFileName)
 	gridDir := filepath.Join(stateHome, "grid", "grid")
-	store := gridstore.NewStore(gridDir)
-	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{})
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 
 	router, srv := api.NewTestRouterAndServerWithOptions(
 		slog.New(slog.NewTextHandler(io.Discard, nil)),

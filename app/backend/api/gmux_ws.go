@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"grid/internal/gmux"
+	"grid/internal/gridpages"
 )
 
 var nextGridClientSeq atomic.Uint64
@@ -154,7 +155,7 @@ type muxClientEntry struct {
 
 type gridStream struct {
 	id          uint32
-	targetID    string // canonical public surface ID (sfc_<ULID>)
+	targetID    string // canonical public Tab ID (tab_<12>)
 	muxEntry    *muxClientEntry
 	terminalID  uint64 // private server-side gmuxd terminal ID
 	incarnation uint64 // private server-side gmuxd incarnation pinned on Subscribe
@@ -315,24 +316,19 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 		hc.emitError(ctl.ID, 0, gmux.ErrorInternal.String(), "grid store unavailable")
 		return
 	}
-	gt, err := resolveServerTerminalTarget(sv, ctl.Target)
+	resolveCtx, resolveCancel := context.WithTimeout(context.Background(), gmuxRPCTimeout)
+	binding, err := sv.ResolveTerminalTarget(resolveCtx, ctl.Target)
+	resolveCancel()
 	if err != nil {
-		var te *terminalTargetError
-		if errors.As(err, &te) {
-			code := gmux.ErrorInvalidArgument.String()
-			if te.status == http.StatusNotFound || te.status == http.StatusConflict {
-				code = gmux.ErrorTerminalNotFound.String()
-			}
-			hc.emitError(ctl.ID, 0, code, te.msg)
-			return
+		code := gmux.ErrorInvalidArgument.String()
+		var nf *gridpages.NotFoundError
+		if errors.As(err, &nf) || errors.Is(err, gridpages.ErrNotFound) || errors.Is(err, gridpages.ErrEngineUnavailable) {
+			code = gmux.ErrorTerminalNotFound.String()
 		}
-		hc.emitError(ctl.ID, 0, gmux.ErrorInternal.String(), err.Error())
+		hc.emitError(ctl.ID, 0, code, err.Error())
 		return
 	}
-	targetID := gt.sfcID
-	if targetID == "" {
-		targetID = gt.resID
-	}
+	targetID := binding.TabID
 
 	var prio gmux.Priority
 	if ctl.Priority == "" {
@@ -392,8 +388,8 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 		id:          ctl.ID,
 		targetID:    targetID,
 		muxEntry:    entry,
-		terminalID:  gt.termID,
-		incarnation: gt.storedIncarnation,
+		terminalID:  binding.TerminalID,
+		incarnation: binding.LastIncarnation,
 		clientGen:   1,
 		readOnly:    ctl.ReadOnly,
 		pendingSub:  true,
@@ -407,15 +403,15 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 		hc.emitError(ctl.ID, 0, gmux.ErrorInternal.String(), "mux connection closed during subscribe")
 		return
 	}
-	if _, dup := entry.byTerm[gt.termID]; dup {
+	if _, dup := entry.byTerm[binding.TerminalID]; dup {
 		hc.clientsMu.Unlock()
 		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), fmt.Sprintf("already subscribed to target %s", targetID))
 		return
 	}
-	entry.byTerm[gt.termID] = st
+	entry.byTerm[binding.TerminalID] = st
 	hc.schedMu.Lock()
 	if hc.closed {
-		delete(entry.byTerm, gt.termID)
+		delete(entry.byTerm, binding.TerminalID)
 		hc.schedMu.Unlock()
 		hc.clientsMu.Unlock()
 		return
@@ -426,12 +422,12 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 	hc.clientsMu.Unlock()
 
 	var expInc *uint64
-	if gt.storedIncarnation > 0 {
-		incVal := gt.storedIncarnation
+	if binding.LastIncarnation > 0 {
+		incVal := binding.LastIncarnation
 		expInc = &incVal
 	}
 	resp, err := entry.client.Subscribe(ctx, gmux.SubscribeMsg{
-		TerminalID:  gt.termID,
+		TerminalID:  binding.TerminalID,
 		Incarnation: expInc,
 		Priority:    prio,
 		MaxFPS:      ctl.MaxFPS,

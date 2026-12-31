@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/operator"
 	"grid/internal/stdioexec"
 )
@@ -152,7 +152,7 @@ type Env struct {
 	Server      string
 	PlanKey     operator.PlanKey
 	StatePath   string
-	GridService *gridstore.Service
+	GridService *gridpages.Service
 	Run         Runner
 	Spawn     Spawner
 	Panes     Panes

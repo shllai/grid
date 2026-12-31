@@ -29,21 +29,22 @@ import (
 	"grid/internal/fabsysconfig"
 	"grid/internal/gigfacts"
 	"grid/internal/gigsettings"
-	"grid/internal/gridstore"
-	"grid/internal/gui"
 	"grid/internal/gmux"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
+	"grid/internal/gui"
 	"grid/internal/hop"
 	"grid/internal/hosts"
 	"grid/internal/mcp"
 	"grid/internal/metrics"
 	"grid/internal/openaimcp"
 	"grid/internal/operatorloop"
+	"grid/internal/planbindings"
 	"grid/internal/ports"
 	"grid/internal/prstatus"
 	"grid/internal/riff"
 	"grid/internal/sessions"
 	"grid/internal/settings"
-	"grid/internal/snapshot"
 	"grid/internal/tailnet"
 	"grid/internal/tmux"
 	"grid/internal/updatecheck"
@@ -327,11 +328,10 @@ type Server struct {
 	gmuxViewers     *GmuxViewerRegistry
 	gmuxSchedCfg    GmuxSchedConfig
 
-	// Grid plain-file workspace/tab/layout store (/api/grid/*).
+	// Grid Pages schema v3 store & lifecycle service (/api/grid/*).
 	gridServiceMu       sync.Mutex
-	gridService         *gridstore.Service
+	gridService         *gridpages.Service
 	allowDefaultGridSvc bool
-	gridImportCaptureFn func(ctx context.Context, server string) (*snapshot.Snapshot, error)
 
 	// Riff singleflight deduplication (/api/grid/riff + /api/grid/ops/{opId}).
 	riffFlightsMu   sync.Mutex
@@ -929,6 +929,84 @@ func (s *Server) SetTailnet(tc tailnetController) {
 	s.tailnet = tc
 }
 
+// SetGridService injects a *gridpages.Service (primarily for serverboot and tests).
+func (s *Server) SetGridService(sv *gridpages.Service) {
+	s.gridServiceMu.Lock()
+	s.gridService = sv
+	s.gridServiceMu.Unlock()
+	if sv != nil && sv.Store() != nil {
+		s.SetPlanBindings(planbindings.NewService(gridpages.NewPlanBindingsCoordinator(sv.Store())))
+	} else {
+		s.SetPlanBindings(nil)
+	}
+}
+
+// GridService returns the server's singleton *gridpages.Service.
+func (s *Server) GridService() *gridpages.Service {
+	return s.getGridService()
+}
+
+// InitGridService binds an explicit schema v3 *gridpages.Store and *gridpages.MuxManager
+// as the server's singleton Grid Pages + multi-plan bindings services.
+func (s *Server) InitGridService(store *gridpages.Store, muxMgr *gridpages.MuxManager) *gridpages.Service {
+	if store == nil {
+		return nil
+	}
+	if muxMgr == nil {
+		muxMgr = gridpages.NewDefaultMuxManager()
+	}
+	sv := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{
+		Viewers: s.GmuxViewers().GridV2Lookup(),
+	})
+	s.SetGridService(sv)
+	return sv
+}
+
+// CloseGridService closes the server's Grid Pages SQLite store on shutdown.
+func (s *Server) CloseGridService() error {
+	s.gridServiceMu.Lock()
+	sv := s.gridService
+	s.gridService = nil
+	s.gridServiceMu.Unlock()
+	s.SetPlanBindings(nil)
+	if sv == nil {
+		return nil
+	}
+	return sv.Close()
+}
+
+func (s *Server) healthGridService() *gridpages.Service {
+	s.gridServiceMu.Lock()
+	sv := s.gridService
+	allowDefault := s.allowDefaultGridSvc
+	s.gridServiceMu.Unlock()
+	if sv != nil {
+		return sv
+	}
+	if !allowDefault {
+		return nil
+	}
+	return s.getGridService()
+}
+
+func (s *Server) getGridService() *gridpages.Service {
+	s.gridServiceMu.Lock()
+	defer s.gridServiceMu.Unlock()
+	return s.gridService
+}
+
+func (s *Server) requireGridService(w http.ResponseWriter) *gridpages.Service {
+	sv := s.getGridService()
+	if sv == nil || sv.Store() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, gridv2.APIError{
+			Code:  gridv2.ErrCodeEngineUnavailable,
+			Error: "grid service unavailable",
+		})
+		return nil
+	}
+	return sv
+}
+
 // SetGmuxResolver sets the SocketResolver used by /ws/grid/terminals.
 func (s *Server) SetGmuxResolver(r gmux.SocketResolver) {
 	s.gmuxResolver = r
@@ -1268,34 +1346,14 @@ func (s *Server) buildRouter() chi.Router {
 	// gmuxd Unix domain sockets (see api/gmux_ws.go).
 	r.Get("/ws/grid/terminals", s.handleGridTerminalsWS)
 
-	// Grid plain-file workspace/tab/layout store API (uniform GET/POST per Constitution §IX).
-	r.Get("/api/grid/host", s.handleGridHost)
-	r.Get("/api/grid/resolve", s.handleGridResolve)
-	r.Post("/api/grid/import-tmux", s.handleGridImportTmux)
-	r.Post("/api/grid/workspaces", s.handleGridWorkspaceCreate)
-	r.Post("/api/grid/workspaces/order", s.handleGridWorkspacesOrder)
-	r.Get("/api/grid/workspaces/{wsId}", s.handleGridWorkspaceGet)
-	r.Post("/api/grid/workspaces/{wsId}/update", s.handleGridWorkspaceUpdate)
-	r.Post("/api/grid/workspaces/{wsId}/delete", s.handleGridWorkspaceDelete)
-	r.Post("/api/grid/workspaces/{wsId}/tabs", s.handleGridTabCreate)
-	r.Post("/api/grid/workspaces/{wsId}/tabs/order", s.handleGridTabsOrder)
-	r.Post("/api/grid/workspaces/{wsId}/tabs/{tabId}/update", s.handleGridTabUpdate)
-	r.Post("/api/grid/workspaces/{wsId}/tabs/{tabId}/close", s.handleGridTabClose)
-	r.Post("/api/grid/workspaces/{wsId}/surfaces/add", s.handleGridSurfaceAdd)
-	r.Post("/api/grid/workspaces/{wsId}/surfaces/move", s.handleGridSurfaceMove)
-	r.Post("/api/grid/workspaces/{wsId}/surfaces/{surfaceId}/update", s.handleGridSurfaceUpdate)
-	r.Post("/api/grid/workspaces/{wsId}/surfaces/{surfaceId}/close", s.handleGridSurfaceClose)
-	r.Post("/api/grid/workspaces/{wsId}/layout", s.handleGridLayout)
-	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/respawn", s.handleGridResourceRespawn)
-	r.Get("/api/grid/workspaces/{wsId}/closed", s.handleGridClosedList)
-	r.Post("/api/grid/workspaces/{wsId}/closed/{closedId}/reopen", s.handleGridClosedReopen)
-	r.Get("/api/grid/terminals", s.handleGridTerminalsList)
-	r.Post("/api/grid/terminals/capture", s.handleGridTerminalCapture)
-	r.Post("/api/grid/terminals/send", s.handleGridTerminalSend)
-	r.Post("/api/grid/terminals/await", s.handleGridTerminalAwait)
-	r.Post("/api/grid/terminals/kill", s.handleGridTerminalKill)
+	// Grid Pages API v2 routes (Workspace, Pages, Tabs, Terminals, Resolve, Ops, Plan Bindings, Riff).
+	v2Handler := NewGridV2Handler(nil, GridV2HandlerOptions{
+		ServerMode: s.ServerMode().String(),
+		ServiceFn:  s.getGridService,
+	})
+	v2Handler.RegisterDataRoutes(r)
+	s.RegisterPlanBindingsV2Routes(r)
 	r.Post("/api/grid/riff", s.handleGridRiff)
-	r.Get("/api/grid/ops/{opId}", s.handleGridOpLookup)
 
 	// GUI relay — the raw RFB byte stream of the host desktop over WS (binary
 	// frames only; the backend never listens on TCP itself). See api/gui_ws.go.

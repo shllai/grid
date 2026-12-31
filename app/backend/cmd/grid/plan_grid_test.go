@@ -18,9 +18,11 @@ import (
 
 	"grid/internal/autopilot"
 	"grid/internal/fabconfig"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 	"grid/internal/planmachine"
 	"grid/internal/riff"
 	"grid/internal/serverruntime"
@@ -51,35 +53,9 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Replace work-ws with hexokit + protected operator-sys on the active rig store.
-	store := activePlanRig.store
-	if wsID, err := store.ResolveWorkspaceID("work-ws"); err == nil {
-		host, _ := store.ReadHost()
-		_, _, _ = store.DeleteWorkspace(wsID, host.Rev, true, gridstore.OpSpec{})
-	}
-	seedGridWorkspace(t, store, "hexokit")
-	host, _ := store.ReadHost()
-	protID := gridstore.NewWorkspaceID()
-	if _, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		ID:            protID,
-		Slug:          "operator-sys",
-		Name:          "Operator",
-		Protected:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, host.Rev, gridstore.OpSpec{}); err != nil {
-		t.Fatal(err)
-	}
+	hostID := activePlanRig.hostID
 
-	// Protected workspace cannot be bound.
-	if _, err := runPlanCLI(t, "", "bind", "6b716d6d3be3", "--workspace", "operator-sys"); err == nil || !strings.Contains(err.Error(), "protected") {
-		t.Fatalf("expected protected workspace refusal, got %v", err)
-	}
-
-	// Bind single user workspace without --workspace flag.
+	// Bind host Workspace without --workspace flag.
 	out, err := runPlanCLI(t, "", "bind", "6b716d6d3be3", "--json")
 	if err != nil {
 		t.Fatalf("grid plan bind failed: %v (%s)", err, out)
@@ -91,20 +67,20 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &bindEnv); err != nil {
 		t.Fatal(err)
 	}
-	if !bindEnv.OK || bindEnv.Result["store"] != "grid_sqlite" || bindEnv.Result["workspace"] != "hexokit" {
+	if !bindEnv.OK || bindEnv.Result["store"] != "grid_sqlite" || bindEnv.Result["workspace"] != hostID {
 		t.Fatalf("unexpected Grid bind receipt: %+v", bindEnv)
 	}
-	if got, gerr := store.GetPlanProject("hexokit"); gerr != nil || got != "6b716d6d3be3" {
-		t.Fatalf("state.db binding = (%q, %v), want 6b716d6d3be3", got, gerr)
+	if got := testGridBinding(t, ""); got != "shl:6b716d6d3be3" {
+		t.Fatalf("state.db binding = %q, want shl:6b716d6d3be3", got)
 	}
 
-	// List shows bound Grid workspace.
+	// List shows bound host Workspace.
 	listOut, err := runPlanCLI(t, "", "list", "--json")
 	if err != nil {
 		t.Fatalf("grid plan list failed: %v (%s)", err, listOut)
 	}
-	if !strings.Contains(listOut, `"hexokit"`) {
-		t.Fatalf("expected hexokit in plan list output, got %s", listOut)
+	if !strings.Contains(listOut, hostID) {
+		t.Fatalf("expected %s in plan list output, got %s", hostID, listOut)
 	}
 
 	// Show resolves bound plan from state.db with no argument.
@@ -116,23 +92,25 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 		t.Fatalf("expected project slug in plan show output, got %s", showOut)
 	}
 
-	// Chart emits canonical /workspace/{ws}/{tab_id}#{sfc_id} URL.
-	tabID := gridstore.NewTabID()
-	sfcID := gridstore.NewSurfaceID()
+	// Chart emits canonical Tab address.
+	tabID, err := gridv2.NewPublicID(gridv2.PublicIDTab)
+	if err != nil {
+		t.Fatal(err)
+	}
 	origHandler := activePlanRig.apiTS.Config.Handler
 	chartSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/chart") {
 			raw, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(raw), `"workspace":"hexokit"`) {
-				t.Errorf("expected workspace in chart body, got %s", raw)
+			if !strings.Contains(string(raw), hostID) {
+				t.Errorf("expected host workspace %s in chart body, got %s", hostID, raw)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"server":     "hexokit",
-				"workspace":  "hexokit",
-				"window_id":  tabID,
-				"tab_id":     tabID,
-				"surface_id": sfcID,
-				"created":    true,
+				"server":    hostID,
+				"workspace": hostID,
+				"window_id": tabID,
+				"tab_id":    tabID,
+				"url":       "https://grid.example.org/" + tabID,
+				"created":   true,
 			})
 			return
 		}
@@ -144,8 +122,8 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("grid plan chart failed: %v (%s)", err, chartOut)
 	}
-	if !strings.Contains(chartOut, "/workspace/hexokit/"+tabID+"#"+sfcID) {
-		t.Fatalf("expected canonical Grid URL in chart output, got %q", chartOut)
+	if !strings.Contains(chartOut, "https://grid.example.org/"+tabID) {
+		t.Fatalf("expected canonical Grid Tab URL in chart output, got %q", chartOut)
 	}
 
 	// Unbind clears state.db cleanly via real server.
@@ -154,8 +132,8 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("grid plan unbind failed: %v (%s)", err, unbindOut)
 	}
-	if got, gerr := store.GetPlanProject("hexokit"); gerr != nil || got != "" {
-		t.Fatalf("expected empty plan binding after unbind, got (%q, %v)", got, gerr)
+	if got := testGridBinding(t, ""); got != "" {
+		t.Fatalf("expected empty plan binding after unbind, got %q", got)
 	}
 }
 
@@ -235,38 +213,39 @@ func TestChannelGridPlanTickDispatchesIntoGmuxdAndStampsCanonicalURL(t *testing.
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
-	store := gridstore.NewStore(t.TempDir())
+	repoRoot := initTestGitRepo(t)
+	_ = os.MkdirAll(filepath.Join(repoRoot, "fab"), 0o755)
+	wtDir := initTestGitRepo(t)
+	_ = os.MkdirAll(filepath.Join(wtDir, "fab"), 0o755)
+
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName:     "HexoKit",
+		CanonicalOrigin: "https://hk.example.test",
+		DefaultCwd:      repoRoot,
+	})
 	t.Cleanup(func() { _ = store.Close() })
 	muxDir, err := os.MkdirTemp("", "xk-pg-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
-
-	repoRoot := initTestGitRepo(t)
-	_ = os.MkdirAll(filepath.Join(repoRoot, "fab"), 0o755)
-	wtDir := initTestGitRepo(t)
-	_ = os.MkdirAll(filepath.Join(wtDir, "fab"), 0o755)
-
-	wsID := gridstore.NewWorkspaceID()
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	t.Cleanup(func() { muxMgr.StopForTest() })
-	if _, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		OperatorRoot:  repoRoot,
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{}); err != nil {
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
+	pb := planbindings.NewService(gridpages.NewPlanBindingsCoordinator(store))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	wsDoc, err := store.ReadWorkspace(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetPlanProject("hexokit", "6b716d6d3be3"); err != nil {
+	if _, err := pb.Bind(ctx, gridv2.BindPlanReq{
+		ExpectedRev:  wsDoc.Rev,
+		PlanKey:      "shllai:6b716d6d3be3",
+		OperatorRoot: repoRoot,
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -293,17 +272,16 @@ func TestChannelGridPlanTickDispatchesIntoGmuxdAndStampsCanonicalURL(t *testing.
 	}
 
 	statePath := filepath.Join(t.TempDir(), "operator", "state.yaml")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 
 	env, err := serverruntime.BuildGridPlanMachineEnv(ctx, serverruntime.GridPlanEnvOptions{
-		Service:   svc,
-		Workspace: "hexokit",
-		PlanKey:   operator.PlanKey{Org: "shllai", Project: "6b716d6d3be3"},
-		StatePath: statePath,
-		Origin:    "https://hk.example.test",
-		Linear:    fl,
-		Run:       fakeWtRunner{wtPath: wtDir, branch: "feat/shl-40"},
+		Service:      svc,
+		PlanBindings: pb,
+		Workspace:    wsDoc.HostID,
+		PlanKey:      operator.PlanKey{Org: "shllai", Project: "6b716d6d3be3"},
+		StatePath:    statePath,
+		Origin:       "https://hk.example.test",
+		Linear:       fl,
+		Run:          fakeWtRunner{wtPath: wtDir, branch: "feat/shl-40"},
 		ResolveArgv: func(context.Context, riff.PaneSpec, string, string) ([]string, error) {
 			return []string{"/bin/sh", "-c", "sleep 30"}, nil
 		},
@@ -321,15 +299,15 @@ func TestChannelGridPlanTickDispatchesIntoGmuxdAndStampsCanonicalURL(t *testing.
 		t.Fatalf("unexpected TickResult: %+v", tickRes)
 	}
 
-	urlPattern := regexp.MustCompile(`^https://hk\.example\.test/workspace/hexokit/tab_[0-9A-Z]{26}#sfc_[0-9A-Z]{26}$`)
+	urlPattern := regexp.MustCompile(`^https://hk\.example\.test/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}$`)
 	if !urlPattern.MatchString(tickRes.Actions[0].TabURL) {
-		t.Fatalf("expected canonical Grid TabURL, got %q", tickRes.Actions[0].TabURL)
+		t.Fatalf("expected canonical Grid v2 TabURL, got %q", tickRes.Actions[0].TabURL)
 	}
 	if len(fl.comments) == 0 || !strings.Contains(fl.comments[0], tickRes.Actions[0].TabURL) {
 		t.Fatalf("expected dispatch comment to carry canonical Grid URL %q, got %v", tickRes.Actions[0].TabURL, fl.comments)
 	}
 
-	links, err := store.ListPlanIssueTabs("hexokit")
+	links, err := pb.ListIssueLinks(ctx, "shllai:6b716d6d3be3")
 	if err != nil || len(links) != 1 || links[0].IssueKey != "SHL-40" {
 		t.Fatalf("expected SHL-40 stamped in plan_issue_links, got %+v (err=%v)", links, err)
 	}
@@ -344,7 +322,7 @@ type recordingRollbackRunner struct {
 func (r *recordingRollbackRunner) Run(ctx context.Context, dir string, argv ...string) (string, error) {
 	if len(argv) >= 2 && argv[0] == "wt" && argv[1] == "create" {
 		b, _ := json.Marshal(map[string]any{
-			"ok": true,
+			"ok":     true,
 			"result": map[string]any{"path": r.wtPath, "branch": r.branch, "base_sha": "deadbeef"},
 		})
 		return string(b), nil
@@ -360,40 +338,24 @@ func TestGridPlanSpawnerRollsBackNewWorktreeOnPostCreateFailure(t *testing.T) {
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
-	store := gridstore.NewStore(t.TempDir())
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "HexoKit"})
 	t.Cleanup(func() { _ = store.Close() })
 	muxDir, err := os.MkdirTemp("", "xk-rb-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
-
-	wsID := gridstore.NewWorkspaceID()
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	t.Cleanup(func() { muxMgr.StopForTest() })
-	if _, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{}); err != nil {
-		t.Fatal(err)
-	}
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
 
 	repoRoot := initTestGitRepo(t)
 	wtDir := initTestGitRepo(t)
 	runner := &recordingRollbackRunner{wtPath: wtDir, branch: "feat/rollback-test"}
 
 	spawner := serverruntime.GridPlanSpawner{
-		Service:   svc,
-		Workspace: "hexokit",
-		Run:       runner,
+		Service: svc,
+		Run:     runner,
 		ResolveArgv: func(context.Context, riff.PaneSpec, string, string) ([]string, error) {
 			return []string{"/bin/sh", "-c", "sleep 30"}, nil
 		},
@@ -414,7 +376,7 @@ func TestGridPlanSpawnerRollsBackNewWorktreeOnPostCreateFailure(t *testing.T) {
 	if len(runner.wtDeletes) != 1 || runner.wtDeletes[0] != wtDir {
 		t.Fatalf("expected wt delete %q on post-wt-create failure, got %v", wtDir, runner.wtDeletes)
 	}
-	if doc, rerr := store.ReadWorkspace(wsID); rerr != nil || len(doc.TabOrder) != 0 {
-		t.Fatalf("expected 0 committed tabs after rollback, got %v (err=%v)", doc.TabOrder, rerr)
+	if doc, rerr := store.ReadWorkspace(context.Background()); rerr != nil || len(doc.Tabs) != 0 {
+		t.Fatalf("expected 0 committed tabs after rollback, got %v (err=%v)", doc.Tabs, rerr)
 	}
 }

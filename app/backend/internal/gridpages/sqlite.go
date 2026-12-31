@@ -59,6 +59,9 @@ func OpenReadOnlyStore(dir string, opts StoreOptions) *Store {
 	}
 }
 
+// IsReadOnly reports whether this Store was opened read-only.
+func (s *Store) IsReadOnly() bool { return s.readOnly }
+
 // Dir returns the store root directory.
 func (s *Store) Dir() string { return s.dir }
 

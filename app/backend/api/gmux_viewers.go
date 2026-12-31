@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"grid/internal/gmux"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
 // GmuxViewer describes an active /ws/grid/terminals viewer subscription
@@ -165,4 +167,30 @@ func sortViewers(v []GmuxViewer) {
 		}
 		return v[i].ClientID < v[j].ClientID
 	})
+}
+
+type gridV2ViewerAdapter struct {
+	reg *GmuxViewerRegistry
+}
+
+func (a gridV2ViewerAdapter) ViewersFor(tabID string) []gridv2.ViewerSummary {
+	raw := a.reg.ViewersFor(tabID)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]gridv2.ViewerSummary, 0, len(raw))
+	for _, v := range raw {
+		out = append(out, gridv2.ViewerSummary{
+			ClientID: v.ClientID,
+			IsOwner:  v.IsOwner,
+			Device:   v.Device,
+			Peer:     v.Peer,
+		})
+	}
+	return out
+}
+
+// GridV2Lookup returns a gridpages.ViewerLookup view over this registry.
+func (r *GmuxViewerRegistry) GridV2Lookup() gridpages.ViewerLookup {
+	return gridV2ViewerAdapter{reg: r}
 }

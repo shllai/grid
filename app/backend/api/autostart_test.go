@@ -20,7 +20,7 @@ func autostartRequest(t *testing.T, probe func(context.Context) (autostart.Statu
 	router, s := NewTestRouterAndServer(logger, nil, nil, "test-host")
 	s.autostartStatusFn = probe
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(method, "/api/daemon/autostart", nil))
+	router.ServeHTTP(rec, newV2TestRequest(method, "/api/daemon/autostart", nil))
 	return rec
 }
 
@@ -30,7 +30,8 @@ func autostartPostRequest(t *testing.T, setter func(context.Context, bool) (auto
 	router, s := NewTestRouterAndServer(logger, nil, nil, "test-host")
 	s.autostartSetFn = setter
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/daemon/autostart", strings.NewReader(body))
+	req := newV2TestRequest(http.MethodPost, "/api/daemon/autostart", strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(rec, req)
 	return rec

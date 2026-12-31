@@ -9,12 +9,11 @@ package api
 import (
 	"cmp"
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/planmachine"
 	"grid/internal/riff"
@@ -41,13 +40,15 @@ func (b planChartBody) validate(useGrid bool) string {
 			return "workspace and server disagree"
 		}
 		target := b.targetWorkspace()
-		if target != "" && gridstore.ValidateWorkspaceID(target) != nil && gridstore.ValidateWorkspaceSlug(target) != nil {
-			return "invalid workspace slug or id"
+		if target != "" && gridv2.ValidateHostID(target) != nil {
+			if msg := validate.ValidateServerName(target); msg != "" {
+				return msg
+			}
 		}
 	} else {
-		if b.Workspace != "" {
-			if gridstore.ValidateWorkspaceID(b.Workspace) != nil && gridstore.ValidateWorkspaceSlug(b.Workspace) != nil {
-				return "invalid workspace slug or id"
+		if b.Workspace != "" && gridv2.ValidateHostID(b.Workspace) != nil {
+			if msg := validate.ValidateServerName(b.Workspace); msg != "" {
+				return msg
 			}
 		}
 		if b.Server != "" {
@@ -136,12 +137,9 @@ func (s *Server) chartPlanIssueWithAccount(ctx context.Context, explicitOrg, slu
 	target := body.targetWorkspace()
 	if s.useGridPlans() && target != "" {
 		if sv := s.getGridService(); sv != nil {
-			if wsID, rerr := sv.Store().ResolveWorkspaceID(target); rerr == nil {
-				if doc, derr := sv.Store().ReadWorkspace(wsID); derr == nil {
-					if doc.Protected {
-						return planChartResponse{}, planErrorf(http.StatusForbidden, "workspace %q is protected", doc.Slug)
-					}
-					target = doc.Slug
+			if doc, derr := sv.Store().ReadWorkspace(ctx); derr == nil {
+				if target == doc.Name {
+					target = doc.HostID
 				}
 			}
 		}
@@ -158,10 +156,11 @@ func (s *Server) focusPlanTab(ctx context.Context, tab planTabView) (planChartRe
 		ws := cmp.Or(tab.Workspace, tab.Server)
 		tabID := cmp.Or(tab.TabID, tab.WindowID)
 		u := tab.URL
-		if u == "" && ws != "" && tabID != "" {
-			u = "/workspace/" + ws + "/" + tabID
-			if tab.SurfaceID != "" {
-				u += "#" + tab.SurfaceID
+		if u == "" && tabID != "" {
+			if addr, err := gridv2.FormatTabAddress(s.CanonicalOrigin(), tabID); err == nil {
+				u = addr.Display()
+			} else {
+				u = tabID
 			}
 		}
 		return planChartResponse{
@@ -292,21 +291,14 @@ func (s *Server) spawnGridPlanTab(ctx context.Context, workspace string, g *line
 	if sv == nil {
 		return none, planErrorf(http.StatusInternalServerError, "grid service unavailable")
 	}
-	wsID, err := sv.Store().ResolveWorkspaceID(workspace)
+	wsDoc, err := sv.Store().ReadWorkspace(ctx)
 	if err != nil {
-		if errors.Is(err, gridstore.ErrNotFound) {
-			return none, planErrorf(http.StatusNotFound, "no workspace %q", workspace)
-		}
-		return none, planErrorf(http.StatusBadRequest, "invalid workspace %q: %v", workspace, err)
+		return none, planErrorf(http.StatusInternalServerError, "read host workspace: %v", err)
 	}
-	wsDoc, err := sv.Store().ReadWorkspace(wsID)
-	if err != nil {
-		return none, planErrorf(http.StatusInternalServerError, "read workspace %q: %v", workspace, err)
+	if workspace != "" && workspace != wsDoc.HostID && workspace != wsDoc.Name {
+		return none, planErrorf(http.StatusNotFound, "no workspace %q", workspace)
 	}
-	if wsDoc.Protected {
-		return none, planErrorf(http.StatusForbidden, "workspace %q is protected", wsDoc.Slug)
-	}
-	repoRoot, err := s.chartRepoRoot(ctx, wsDoc.Slug, g.Project, issue)
+	repoRoot, err := s.chartRepoRoot(ctx, wsDoc.HostID, g.Project, issue)
 	if err != nil {
 		return none, err
 	}
@@ -320,31 +312,27 @@ func (s *Server) spawnGridPlanTab(ctx context.Context, workspace string, g *line
 		spawnFn = riff.SpawnGrid
 	}
 	res, err := spawnFn(ctx, riff.GridOptions{
+		Service:     sv,
 		Store:       sv.Store(),
 		Mux:         sv.Mux(),
-		Workspace:   wsDoc.Slug,
 		RepoRoot:    repoRoot,
 		Where:       "checkout",
 		Task:        planmachine.BuildChartPacket(g, issue),
 		TabTitle:    issue.Identifier,
 		AgentPreset: body.AgentPreset,
 		PlanIssue:   issue.Identifier,
+		Origin:      s.CanonicalOrigin(),
 	})
 	if err != nil {
 		return none, planErrorf(riffStatusForError(err), "%v", err)
 	}
-	var sfcID string
-	if len(res.SurfaceIDs) > 0 {
-		sfcID = res.SurfaceIDs[0]
-	}
 	s.NotifyPlansChanged(g.Project.SlugID)
 	return planChartResponse{
-		Server:    res.WorkspaceSlug,
-		Session:   res.WorkspaceSlug,
+		Server:    res.HostID,
+		Session:   res.HostID,
 		WindowID:  res.TabID,
-		Workspace: res.WorkspaceSlug,
+		Workspace: res.HostID,
 		TabID:     res.TabID,
-		SurfaceID: sfcID,
 		URL:       res.URL,
 		Created:   true,
 	}, nil

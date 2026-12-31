@@ -187,6 +187,7 @@ func TestHandlePreviewScopeEndpoint(t *testing.T) {
 	// handler must not error).
 	body := `{"conn":"abc","expanded":["a"]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/preview-scope", strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -196,6 +197,7 @@ func TestHandlePreviewScopeEndpoint(t *testing.T) {
 
 	// Missing conn → 400.
 	req = httptest.NewRequest(http.MethodPost, "/api/preview-scope", strings.NewReader(`{"expanded":["a"]}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -204,6 +206,7 @@ func TestHandlePreviewScopeEndpoint(t *testing.T) {
 
 	// Malformed body → 400.
 	req = httptest.NewRequest(http.MethodPost, "/api/preview-scope", strings.NewReader(`{not json`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -224,6 +227,7 @@ func TestHandlePreviewScopeSetsLiveConnection(t *testing.T) {
 
 	body, _ := json.Marshal(previewScopeRequest{Conn: "live-1", Expanded: []string{"sess-x"}})
 	req := httptest.NewRequest(http.MethodPost, "/api/preview-scope", strings.NewReader(string(body)))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec := httptest.NewRecorder()
 	s.handlePreviewScope(rec, req)
 

@@ -17,7 +17,8 @@ import (
 	"time"
 
 	"grid/api"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/serverboot"
 	"grid/internal/settings"
 	"grid/internal/tmux"
@@ -162,71 +163,45 @@ func TestGriddStartupStateContinuityAndIncompatibleWriteRefusal(t *testing.T) {
 	if health1.Status != "ok" || health1.ServerMode != "headless" || !health1.Capabilities.Headless || health1.Capabilities.UI || !health1.Capabilities.GridStore || !health1.Capabilities.APINegotiation {
 		t.Fatalf("unexpected gridd /api/health: %+v", health1)
 	}
-	if !strings.HasPrefix(health1.Host.ID, "host_") {
-		t.Fatalf("unexpected host.id: %q", health1.Host.ID)
+	if err := gridv2.ValidateHostID(health1.Host.ID); err != nil {
+		t.Fatalf("unexpected host.id: %q (%v)", health1.Host.ID, err)
 	}
-	if health1.API.Current != 1 || health1.API.Min != 1 || health1.API.Max != 1 || health1.API.Header != "X-Grid-Api-Version" {
+	if health1.API.Current != 2 || health1.API.Min != 2 || health1.API.Max != 2 || health1.API.Header != "X-Grid-Api-Version" {
 		t.Fatalf("unexpected api block: %+v", health1.API)
 	}
 
-	// Create workspace + tab with compatible X-Grid-Api-Version: 1.
-	createWSReq, _ := http.NewRequest(http.MethodPost, baseURL1+"/api/grid/workspaces", strings.NewReader(`{"expected_rev":0,"slug":"demo-ws","name":"Demo WS"}`))
-	createWSReq.Header.Set("Content-Type", "application/json")
-	createWSReq.Header.Set(api.HeaderAPIVersion, "1")
-	createWSResp, err := http.DefaultClient.Do(createWSReq)
+	// Create Page + initial Tab with compatible X-Grid-Api-Version: 2.
+	createPageReq, _ := http.NewRequest(http.MethodPost, baseURL1+gridv2.PathPages, strings.NewReader(`{"expected_rev":1,"title":"Demo Page","tab":{"kind":"webview","title":"Main","webview":{"url":"https://example.org"}}}`))
+	createPageReq.Header.Set("Content-Type", "application/json")
+	createPageReq.Header.Set(api.HeaderAPIVersion, "2")
+	createPageResp, err := http.DefaultClient.Do(createPageReq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wsCreated struct {
-		Host struct {
-			Rev int64 `json:"rev"`
-		} `json:"host"`
-		Workspace struct {
-			ID  string `json:"id"`
-			Rev int64  `json:"rev"`
-		} `json:"workspace"`
-	}
-	if err := json.NewDecoder(createWSResp.Body).Decode(&wsCreated); err != nil {
+	var pageCreated gridv2.CreatePageResp
+	if err := json.NewDecoder(createPageResp.Body).Decode(&pageCreated); err != nil {
 		t.Fatal(err)
 	}
-	createWSResp.Body.Close()
-	if createWSResp.StatusCode != http.StatusOK || !strings.HasPrefix(wsCreated.Workspace.ID, "ws_") {
-		t.Fatalf("create workspace = %d %+v", createWSResp.StatusCode, wsCreated)
+	createPageResp.Body.Close()
+	if createPageResp.StatusCode != http.StatusOK || gridv2.ValidatePageID(pageCreated.Page.ID) != nil || gridv2.ValidateTabID(pageCreated.Tab.ID) != nil {
+		t.Fatalf("create page = %d %+v", createPageResp.StatusCode, pageCreated)
 	}
 
-	createTabReq, _ := http.NewRequest(http.MethodPost, baseURL1+"/api/grid/workspaces/"+wsCreated.Workspace.ID+"/tabs", strings.NewReader(`{"expected_rev":1,"title":"Main"}`))
-	createTabReq.Header.Set("Content-Type", "application/json")
-	createTabReq.Header.Set(api.HeaderAPIVersion, "1")
-	createTabResp, err := http.DefaultClient.Do(createTabReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tabCreated struct {
-		Tab struct {
-			ID string `json:"id"`
-		} `json:"tab"`
-	}
-	if err := json.NewDecoder(createTabResp.Body).Decode(&tabCreated); err != nil {
-		t.Fatal(err)
-	}
-	createTabResp.Body.Close()
-	if createTabResp.StatusCode != http.StatusOK || !strings.HasPrefix(tabCreated.Tab.ID, "tab_") {
-		t.Fatalf("create tab = %d %+v", createTabResp.StatusCode, tabCreated)
-	}
-
-	// Incompatible write (X-Grid-Api-Version: 99) fails closed with HTTP 426 and zero mutation.
-	badReq, _ := http.NewRequest(http.MethodPost, baseURL1+"/api/grid/workspaces", strings.NewReader(`{"expected_rev":1,"slug":"blocked","name":"Blocked"}`))
-	badReq.Header.Set("Content-Type", "application/json")
-	badReq.Header.Set(api.HeaderAPIVersion, "99")
-	badResp, err := http.DefaultClient.Do(badReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var badBody map[string]any
-	_ = json.NewDecoder(badResp.Body).Decode(&badBody)
-	badResp.Body.Close()
-	if badResp.StatusCode != http.StatusUpgradeRequired || badBody["code"] != "incompatible_api_version" {
-		t.Fatalf("incompatible write = %d %v, want 426 incompatible_api_version", badResp.StatusCode, badBody)
+	// Incompatible write (X-Grid-Api-Version: 1 and 99) fails closed with HTTP 426 and zero mutation.
+	for _, badVer := range []string{"1", "99"} {
+		badReq, _ := http.NewRequest(http.MethodPost, baseURL1+gridv2.PathPages, strings.NewReader(`{"expected_rev":2,"title":"Blocked","tab":{"kind":"webview","title":"B","webview":{"url":"https://example.org"}}}`))
+		badReq.Header.Set("Content-Type", "application/json")
+		badReq.Header.Set(api.HeaderAPIVersion, badVer)
+		badResp, err := http.DefaultClient.Do(badReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var badBody map[string]any
+		_ = json.NewDecoder(badResp.Body).Decode(&badBody)
+		badResp.Body.Close()
+		if badResp.StatusCode != http.StatusUpgradeRequired || badBody["code"] != "incompatible_api_version" {
+			t.Fatalf("incompatible write v%s = %d %v, want 426 incompatible_api_version", badVer, badResp.StatusCode, badBody)
+		}
 	}
 
 	// Stop gridd cleanly.
@@ -308,26 +283,20 @@ func TestGriddStartupStateContinuityAndIncompatibleWriteRefusal(t *testing.T) {
 		t.Fatalf("host.id changed across gridd -> grid serve switch: %q != %q", health2.Host.ID, health1.Host.ID)
 	}
 
-	wsGetResp, err := http.Get(baseURL2 + "/api/grid/workspaces/" + wsCreated.Workspace.ID)
+	wsGetResp, err := http.Get(baseURL2 + gridv2.PathWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wsGot struct {
-		Workspace struct {
-			ID       string         `json:"id"`
-			Rev      int64          `json:"rev"`
-			TabOrder []string       `json:"tab_order"`
-			Tabs     map[string]any `json:"tabs"`
-		} `json:"workspace"`
-	}
+	var wsGot gridv2.ReconciledWorkspace
 	if err := json.NewDecoder(wsGetResp.Body).Decode(&wsGot); err != nil {
 		t.Fatal(err)
 	}
 	wsGetResp.Body.Close()
-	if wsGot.Workspace.ID != wsCreated.Workspace.ID ||
-		len(wsGot.Workspace.TabOrder) != 1 ||
-		wsGot.Workspace.TabOrder[0] != tabCreated.Tab.ID {
-		t.Fatalf("workspace/tab identity lost across gridd -> grid serve switch: %+v", wsGot.Workspace)
+	if wsGot.Workspace == nil || wsGot.Workspace.HostID != health1.Host.ID ||
+		len(wsGot.Workspace.PageOrder) != 1 ||
+		wsGot.Workspace.PageOrder[0] != pageCreated.Page.ID ||
+		wsGot.Workspace.Tabs[pageCreated.Tab.ID].ID != pageCreated.Tab.ID {
+		t.Fatalf("workspace/page/tab identity lost across gridd -> grid serve switch: %+v", wsGot.Workspace)
 	}
 
 	cancel2()
@@ -432,38 +401,21 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 		return string(out)
 	}
 
-	// 1. CLI creates a workspace + live gmuxd terminal tab via headless gridd.
-	wsOut := runCLI("grid", "workspace", "create", "rc-ws", "--name", "RC WS", "--cwd", workDir, "--json")
-	var wsEnv struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			Workspace struct {
-				ID  string `json:"id"`
-				Rev int64  `json:"rev"`
-			} `json:"workspace"`
-		} `json:"result"`
+	// 1. CLI creates a Page + live gmuxd terminal Tab via headless gridd.
+	pageOut := runCLI("grid", "page", "create", "--title", "RC Page", "--tab-title", "Shell", "--kind", "terminal", "--cwd", workDir, "--json")
+	var pageEnv struct {
+		OK     bool                  `json:"ok"`
+		Result gridv2.CreatePageResp `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(wsOut), &wsEnv); err != nil || !wsEnv.OK || wsEnv.Result.Workspace.ID == "" {
-		t.Fatalf("cli workspace create = %s (%v)", wsOut, err)
+	if err := json.Unmarshal([]byte(pageOut), &pageEnv); err != nil || !pageEnv.OK || pageEnv.Result.Page.ID == "" || pageEnv.Result.Tab.ID == "" {
+		t.Fatalf("cli page create = %s (%v)", pageOut, err)
 	}
-	wsID := wsEnv.Result.Workspace.ID
-
-	tabOut := runCLI("grid", "tab", "create", wsID, "--title", "Shell", "--kind", "terminal", "--cwd", workDir, "--json")
-	var tabEnv struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			Tab struct {
-				ID string `json:"id"`
-			} `json:"tab"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(tabOut), &tabEnv); err != nil || !tabEnv.OK || tabEnv.Result.Tab.ID == "" {
-		t.Fatalf("cli tab create = %s (%v)", tabOut, err)
-	}
+	pageID := pageEnv.Result.Page.ID
+	tabID := pageEnv.Result.Tab.ID
 
 	// 2. Capture live host gmuxd engine PID and terminal identity before restart.
 	muxDir := filepath.Join(stateHome, "grid", "mux")
-	enginePIDBefore, err := gridstore.ReadMuxPID(muxDir)
+	enginePIDBefore, err := gridpages.ReadMuxPID(muxDir)
 	if err != nil || enginePIDBefore <= 0 {
 		t.Fatalf("ReadMuxPID(%s) = (%d, %v)", muxDir, enginePIDBefore, err)
 	}
@@ -473,13 +425,9 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 		}
 	})
 
-	fetchTerminals := func(base string) []struct {
-		SurfaceID   string `json:"surface_id"`
-		State       string `json:"state"`
-		WorkspaceID string `json:"workspace_id"`
-	} {
+	fetchTerminals := func(base string) []gridv2.ReconciledTab {
 		t.Helper()
-		resp, gerr := http.Get(base + "/api/grid/terminals?workspace=" + wsID)
+		resp, gerr := http.Get(base + gridv2.PathTerminals)
 		if gerr != nil {
 			t.Fatalf("GET /api/grid/terminals: %v", gerr)
 		}
@@ -494,11 +442,7 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 			}
 		}
 		var body struct {
-			Terminals []struct {
-				SurfaceID   string `json:"surface_id"`
-				State       string `json:"state"`
-				WorkspaceID string `json:"workspace_id"`
-			} `json:"terminals"`
+			Terminals []gridv2.ReconciledTab `json:"terminals"`
 		}
 		if derr := json.Unmarshal(raw, &body); derr != nil {
 			t.Fatalf("decode terminals: %v", derr)
@@ -507,8 +451,8 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 	}
 
 	termsBefore := fetchTerminals(base1)
-	if len(termsBefore) != 1 || !strings.HasPrefix(termsBefore[0].SurfaceID, "sfc_") {
-		t.Fatalf("termsBefore = %+v, want 1 live surface", termsBefore)
+	if len(termsBefore) != 1 || termsBefore[0].Tab.ID != tabID {
+		t.Fatalf("termsBefore = %+v, want 1 live tab %s", termsBefore, tabID)
 	}
 
 	// 3. Verify preserved resource endpoints on headless gridd (never return headless_server 404).
@@ -548,20 +492,21 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 	}()
 	base2 := "http://" + addr2
 
-	// 5. After gridd restart: same engine PID, same terminal identity, and CLI sees same workspace.
-	enginePIDAfter, err := gridstore.ReadMuxPID(muxDir)
+	// 5. After gridd restart: same engine PID, same terminal identity, and CLI sees same Page + Tab.
+	enginePIDAfter, err := gridpages.ReadMuxPID(muxDir)
 	if err != nil || enginePIDAfter != enginePIDBefore {
 		t.Fatalf("engine PID changed across gridd restart: before=%d after=%d (err=%v)", enginePIDBefore, enginePIDAfter, err)
 	}
 	termsAfter := fetchTerminals(base2)
 	if len(termsAfter) != 1 ||
-		termsAfter[0].SurfaceID != termsBefore[0].SurfaceID ||
-		termsAfter[0].State != "live" {
+		termsAfter[0].Tab.ID != termsBefore[0].Tab.ID ||
+		termsAfter[0].Terminal == nil ||
+		termsAfter[0].Terminal.State != gridv2.TerminalLive {
 		t.Fatalf("terminal identity changed across gridd restart: before=%+v after=%+v", termsBefore, termsAfter)
 	}
 
-	wsListOut := runCLI("grid", "workspace", "list", "--json")
-	if !strings.Contains(wsListOut, wsID) || !strings.Contains(wsListOut, "rc-ws") {
-		t.Fatalf("CLI workspace list after gridd restart missing workspace %s: %s", wsID, wsListOut)
+	pgListOut := runCLI("grid", "page", "list", "--json")
+	if !strings.Contains(pgListOut, pageID) || !strings.Contains(pgListOut, "RC Page") {
+		t.Fatalf("CLI page list after gridd restart missing page %s: %s", pageID, pgListOut)
 	}
 }

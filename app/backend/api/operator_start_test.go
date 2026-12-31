@@ -48,7 +48,7 @@ func operatorStartRequestBody(server, body string) (*httptest.ResponseRecorder, 
 	if body != "" {
 		rdr = strings.NewReader(body)
 	}
-	return httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/operator/start?server="+server, rdr)
+	return httptest.NewRecorder(), newV2TestRequest(http.MethodPost, "/api/operator/start?server="+server, rdr)
 }
 
 // stubOperatorStartMainRoot swaps the main-worktree collapse seam for the

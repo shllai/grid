@@ -27,7 +27,7 @@ import (
 	"grid/internal/fabconfig"
 	"grid/internal/gigfacts"
 	"grid/internal/gmux"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/gui"
 	"grid/internal/hop"
 	"grid/internal/linear"
@@ -151,9 +151,9 @@ func countLostMuxEngines(muxDir string) int {
 			continue
 		}
 		dir := filepath.Join(muxDir, entry.Name())
-		pid, perr := gridstore.ReadMuxPID(dir)
+		pid, perr := gridpages.ReadMuxPID(dir)
 		if perr != nil {
-			if meta, merr := gridstore.ReadMuxMeta(dir); merr == nil && meta.PID > 0 {
+			if meta, merr := gridpages.ReadMuxMeta(dir); merr == nil && meta.PID > 0 {
 				pid = meta.PID
 				perr = nil
 			}
@@ -190,7 +190,7 @@ type doctorCheck struct {
 	Warn      bool                             `json:"warn,omitempty"`
 	Hint      string                           `json:"hint,omitempty"`
 	Note      string                           `json:"note,omitempty"`
-	Preflight *gridstore.WriterPreflightReport `json:"preflight,omitempty"`
+	Preflight *gridpages.WriterPreflightReport `json:"preflight,omitempty"`
 	// failLabel overrides the human [FAIL] row's default "<name> not found"
 	// lead-in for checks whose failures are not absences (the shim check fails
 	// on mis-wiring, not on a missing binary). Unexported on purpose: it is
@@ -432,10 +432,10 @@ func runDoctorChecks() doctorReport {
 
 var soleWriterPreflightFn = defaultSoleWriterPreflight
 
-func defaultSoleWriterPreflight(ctx context.Context) gridstore.WriterPreflightReport {
+func defaultSoleWriterPreflight(ctx context.Context) gridpages.WriterPreflightReport {
 	gridDir, _ := gridStoreDirFn()
 	healthURL := strings.TrimRight(resolveOrigin(ctx), "/") + "/api/health"
-	return gridstore.EvaluateWriterPreflight(ctx, gridstore.WriterPreflightOptions{
+	return gridpages.EvaluateWriterPreflight(ctx, gridpages.WriterPreflightOptions{
 		GridDir:   gridDir,
 		HealthURL: healthURL,
 	})
@@ -448,25 +448,25 @@ func soleWriterPreflightCheck() doctorCheck {
 	return soleWriterPreflightCheckFrom(rep)
 }
 
-func soleWriterPreflightCheckFrom(rep gridstore.WriterPreflightReport) doctorCheck {
+func soleWriterPreflightCheckFrom(rep gridpages.WriterPreflightReport) doctorCheck {
 	check := doctorCheck{
 		Name:      "sole-writer preflight",
 		Preflight: &rep,
 	}
 	//exhaustive:enforce
 	switch rep.Status {
-	case gridstore.WriterPreflightClean:
+	case gridpages.WriterPreflightClean:
 		check.OK = true
 		check.Note = fmt.Sprintf("clean (schema v%d, sole_writer=server)", rep.SchemaVersion)
-	case gridstore.WriterPreflightUpgradeReady:
+	case gridpages.WriterPreflightUpgradeReady:
 		check.OK = true
 		check.Warn = true
 		if rep.SchemaVersion == 0 {
-			check.Note = "upgrade_ready (state.db not initialized yet; start gridd or grid serve to initialize Schema v2)"
+			check.Note = "upgrade_ready (state.db not initialized yet; start gridd or grid serve to initialize Schema v3)"
 		} else {
-			check.Note = fmt.Sprintf("upgrade_ready (state.db schema v%d; start gridd or grid serve to upgrade to v%d)", rep.SchemaVersion, rep.SupportedSchemaVersion)
+			check.Note = fmt.Sprintf("upgrade_ready (state.db schema v%d; start gridd or grid serve)", rep.SchemaVersion)
 		}
-	case gridstore.WriterPreflightObsoleteWriters:
+	case gridpages.WriterPreflightObsoleteWriters:
 		check.OK = false
 		check.failLabel = "sole-writer preflight (obsolete_writers_detected)"
 		parts := make([]string, 0, len(rep.Findings))
@@ -482,10 +482,10 @@ func soleWriterPreflightCheckFrom(rep gridstore.WriterPreflightReport) doctorChe
 		} else {
 			check.Hint = strings.Join(parts, "; ")
 		}
-	case gridstore.WriterPreflightIncompatibleSchema:
+	case gridpages.WriterPreflightIncompatibleSchema:
 		check.OK = false
 		check.failLabel = "sole-writer preflight (incompatible_schema)"
-		check.Hint = fmt.Sprintf("state.db schema_version %d exceeds supported %d — upgrade grid/gridd", rep.SchemaVersion, rep.SupportedSchemaVersion)
+		check.Hint = fmt.Sprintf("state.db schema_version %d is incompatible with Schema v%d — back up or remove state.db before starting gridd", rep.SchemaVersion, rep.SupportedSchemaVersion)
 	}
 	if !check.OK && check.failLabel == "" {
 		check.failLabel = "sole-writer preflight"

@@ -16,7 +16,8 @@ import (
 	"grid/internal/config"
 	"grid/internal/fabstatus"
 	"grid/internal/gitinfo"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/planmachine"
 	"grid/internal/prstatus"
@@ -228,14 +229,6 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "%v", err))
 		return
 	}
-	bindings := map[string]string{}
-	if s.plans.v2Bindings == nil {
-		for ref, servers := range byRef {
-			for _, srv := range servers {
-				bindings[srv] = ref
-			}
-		}
-	}
 	configured := s.planConfigured()
 	out := planList{Configured: configured, Plans: []planRow{}}
 	refs := make([]string, 0, len(byRef))
@@ -256,11 +249,11 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 		row := planRow{
 			SlugID:     cmp.Or(parsed.SlugID, ref),
 			OrgSlug:    parsed.OrgSlug,
-			Workspaces: byRef[ref],
+			Workspaces: append([]string(nil), byRef[ref]...),
 		}
 		slices.Sort(row.Workspaces)
 		if out.Configured {
-			if projID := s.fillPlanRow(ctx, &row, ref, bindings); projID != "" {
+			if projID := s.fillPlanRow(ctx, &row, ref, byRef); projID != "" {
 				seenBound[projID] = true
 			}
 			seenBound[row.SlugID] = true
@@ -438,7 +431,7 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 	return row
 }
 
-func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, bindings map[string]string) string {
+func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, byRef map[string][]string) string {
 	accountKey, _, g, err := s.loadPlanAccount(ctx, row.OrgSlug, rawRef)
 	if err != nil {
 		s.logger.Warn("plan unavailable", "project", rawRef, "err", err)
@@ -448,7 +441,15 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, b
 	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()))
 	row.SlugID = g.Project.SlugID
 	row.OrgSlug, row.OrgName = s.planOrgInfo(accountKey, g.Project.URL)
-	row.Workspaces = planWorkspaces(bindings, g.Project)
+	row.Workspaces = planWorkspacesForSummaryByRef(byRef, linear.ProjectSummary{
+		ID:      g.Project.ID,
+		SlugID:  g.Project.SlugID,
+		URL:     g.Project.URL,
+		OrgSlug: row.OrgSlug,
+	})
+	if row.Workspaces == nil {
+		row.Workspaces = []string{}
+	}
 	row.Name = g.Project.Name
 	row.URL = g.Project.URL
 	row.planRowSummary = &planRowSummary{
@@ -685,7 +686,7 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 					issueIdx:   i,
 					tabIdx:     j,
 					server:     tab.view.Server,
-					paneID:     tab.view.SurfaceID,
+					paneID:     tab.view.TabID,
 					gridTermID: tab.gridTermID,
 				})
 				continue
@@ -726,7 +727,14 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 			)
 			if target.gridTermID != 0 && s.plans.capturePane == nil {
 				if sv := s.getGridService(); sv != nil {
-					raw, err = sv.CaptureTerminalTail(cctx, target.gridTermID, stuckPaneTailLines)
+					if capResp, cerr := sv.CaptureTerminal(cctx, gridpages.CaptureTerminalReq{
+						TabID: target.paneID,
+						Lines: stuckPaneTailLines,
+					}); cerr == nil {
+						raw = capResp.Content
+					} else {
+						err = cerr
+					}
 				}
 			} else {
 				raw, err = s.planCapturePane(cctx, target.paneID, stuckPaneTailLines, target.server)
@@ -848,52 +856,95 @@ func (s *Server) readGridPlanTabs(ctx context.Context, workspace string) workspa
 		read.unlisted = true
 		return read
 	}
-	stamped, err := sv.Store().ListPlanIssueTabs(workspace)
-	if err != nil {
-		s.logger.Warn("grid plan tabs unreadable", "workspace", workspace, "err", err)
-		read.unlisted = true
-		return read
+	pb := s.PlanBindingsService()
+	var links []gridv2.PlanIssueLink
+	if pb != nil {
+		if resp, err := pb.List(ctx); err == nil {
+			links = resp.IssueLinks
+		}
 	}
-	if len(stamped) == 0 {
-		return read
-	}
-	rec, rerr := sv.ReconcileWorkspace(ctx, workspace)
-	if rerr != nil || rec.StoreState != gridstore.StoreOK {
+	rec, rerr := sv.ReconcileWorkspace(ctx)
+	if rerr != nil || rec.StoreState != gridv2.StoreOK {
 		s.logger.Warn("grid plan tab reconcile incomplete", "workspace", workspace, "err", rerr)
 		read.unread = true
+		if len(links) == 0 {
+			return read
+		}
+	}
+	bindings, _ := sv.Store().ReadAllTerminalBindings(ctx)
+
+	// Collect issue -> tab links from plan_issue_links plus Tab.PlanIssue stamps.
+	type issueTabRef struct {
+		issueKey string
+		tabID    string
+	}
+	seen := map[issueTabRef]bool{}
+	var refs []issueTabRef
+	for _, l := range links {
+		key := issueTabRef{issueKey: l.IssueKey, tabID: l.TabID}
+		if !seen[key] {
+			seen[key] = true
+			refs = append(refs, key)
+		}
+	}
+	if rerr == nil {
+		for _, tab := range rec.Workspace.Tabs {
+			if tab.PlanIssue == "" {
+				continue
+			}
+			key := issueTabRef{issueKey: tab.PlanIssue, tabID: tab.ID}
+			if !seen[key] {
+				seen[key] = true
+				refs = append(refs, key)
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return read
+	}
+
+	hostID := rec.Workspace.HostID
+	if hostID == "" {
+		hostID = workspace
 	}
 	nowUnix := s.now().Unix()
-	for _, t := range stamped {
-		tabURL := "/workspace/" + t.WorkspaceSlug + "/" + t.TabID
-		if t.SurfaceID != "" {
-			tabURL += "#" + t.SurfaceID
+	for _, ref := range refs {
+		tab, ok := rec.Workspace.Tabs[ref.tabID]
+		if !ok {
+			continue
 		}
+		tabURL := tab.Address().Display()
 		view := planTabView{
-			Server:    t.WorkspaceSlug,
-			Session:   t.WorkspaceSlug,
-			WindowID:  t.TabID,
-			Workspace: t.WorkspaceSlug,
-			TabID:     t.TabID,
-			SurfaceID: t.SurfaceID,
+			Server:    hostID,
+			Session:   hostID,
+			WindowID:  tab.ID,
+			Workspace: hostID,
+			TabID:     tab.ID,
 			URL:       tabURL,
-			Name:      t.TabTitle,
+			Name:      tab.Title,
 		}
-		cwd := t.Cwd
-		termID := t.TerminalID
-		if rerr == nil && rec.Surfaces != nil {
-			if rs, ok := rec.Surfaces[t.SurfaceID]; ok && rs.Terminal != nil {
-				if rs.Terminal.Cwd != "" {
-					cwd = rs.Terminal.Cwd
+		cwd := ""
+		if tab.Terminal != nil && tab.Terminal.Spawn != nil {
+			cwd = tab.Terminal.Spawn.Cwd
+		}
+		var termID uint64
+		if b, bok := bindings[tab.ID]; bok {
+			termID = b.TerminalID
+		}
+		if rerr == nil && rec.Tabs != nil {
+			if rt, rok := rec.Tabs[tab.ID]; rok && rt.Terminal != nil {
+				if rt.Terminal.Cwd != "" {
+					cwd = rt.Terminal.Cwd
 				}
-				if rs.Terminal.Agent != nil {
-					view.AgentState = mapGridAgentState(rs.Terminal.Agent.State)
-					if rs.Terminal.Agent.StateAt > 0 && nowUnix >= rs.Terminal.Agent.StateAt {
-						view.IdleDuration = tmux.FormatAgentDuration(nowUnix - rs.Terminal.Agent.StateAt)
+				if rt.Terminal.Agent != nil {
+					view.AgentState = mapGridAgentState(rt.Terminal.Agent.State)
+					if rt.Terminal.Agent.StateAt > 0 && nowUnix >= rt.Terminal.Agent.StateAt {
+						view.IdleDuration = tmux.FormatAgentDuration(nowUnix - rt.Terminal.Agent.StateAt)
 					}
 				}
 			}
 		}
-		read.tabs[t.IssueKey] = append(read.tabs[t.IssueKey], planTab{
+		read.tabs[ref.issueKey] = append(read.tabs[ref.issueKey], planTab{
 			view:       view,
 			gridTermID: termID,
 			gridCwd:    cwd,

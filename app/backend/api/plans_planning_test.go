@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 )
 
@@ -676,14 +677,19 @@ func TestPlansPlanning_ProjectCreateAndValidation(t *testing.T) {
 	// Verify event: plans broadcast, zero real operator/host.wake side effect, and zero workspace binding changes.
 	sock.expect("newproj111222")
 	assertNoHostWakeFile(t, rig.srv)
-	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != "" {
-		t.Fatalf("project create unexpectedly bound workspace %q to %q", rig.wsSlug, bound)
+	if listed, _ := rig.pb.List(t.Context()); len(listed.Bindings) != 0 {
+		t.Fatalf("project create unexpectedly bound workspace %q to %+v", rig.hostID, listed.Bindings)
 	}
 }
 
 func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	rig := newGridPlanRig(t)
-	if err := rig.store.SetPlanProject(rig.wsSlug, planSlug); err != nil {
+	if listed, err := rig.pb.List(t.Context()); err != nil {
+		t.Fatal(err)
+	} else if _, err := rig.pb.Bind(t.Context(), gridv2.BindPlanReq{
+		ExpectedRev: listed.Rev,
+		PlanKey:     "x:" + planSlug,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	fake := newFakePlanningState()

@@ -5,61 +5,61 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 )
 
-func setupGridRiffTest(t *testing.T) (*gridstore.Store, *gridstore.MuxManager, string) {
+func setupGridRiffTest(t *testing.T, canonicalOrigin string) (*gridpages.Store, *gridpages.MuxManager, *gridpages.Service) {
 	t.Helper()
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
-	store := gridstore.NewStore(t.TempDir())
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName:     "HexoKit",
+		CanonicalOrigin: canonicalOrigin,
+	})
 	t.Cleanup(func() { _ = store.Close() })
+
+	// Set workspace agent preset.
+	wsDoc, err := store.ReadWorkspace(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsPreset := "ws-preset"
+	if _, err := store.UpdateWorkspace(context.Background(), gridv2.UpdateWorkspaceReq{
+		ExpectedRev: wsDoc.Rev,
+		AgentPreset: &wsPreset,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	muxDir, err := os.MkdirTemp("", "rf-mux-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-
-	wsID := gridstore.NewWorkspaceID()
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	t.Cleanup(func() { muxMgr.StopForTest() })
-	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		AgentPreset:   "ws-preset",
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store, muxMgr, wsID
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
+	return store, muxMgr, svc
 }
 
-func TestSpawnGridMultiTerminalSplitTab(t *testing.T) {
-	store, muxMgr, wsID := setupGridRiffTest(t)
+func TestSpawnGridMultiTerminalSplitPage(t *testing.T) {
+	store, muxMgr, svc := setupGridRiffTest(t, "https://hk.example.test")
 
 	wtDir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	res, err := SpawnGrid(ctx, GridOptions{
+		Service:   svc,
 		Store:     store,
 		Mux:       muxMgr,
-		Workspace: "hexokit",
 		Group:     "plan-grid",
 		RepoRoot:  t.TempDir(),
 		PlanIssue: "SHL-128",
@@ -82,48 +82,83 @@ func TestSpawnGridMultiTerminalSplitTab(t *testing.T) {
 		t.Fatalf("SpawnGrid: %v", err)
 	}
 
-	if len(res.ResourceIDs) != 2 || len(res.SurfaceIDs) != 2 || res.Branch != "feat/grid-riff" {
+	if err := gridv2.ValidateHostID(res.HostID); err != nil {
+		t.Fatalf("invalid host_id: %q (%v)", res.HostID, err)
+	}
+	if err := gridv2.ValidatePageID(res.PageID); err != nil {
+		t.Fatalf("invalid page_id: %q (%v)", res.PageID, err)
+	}
+	if len(res.TabIDs) != 2 || res.Branch != "feat/grid-riff" {
 		t.Fatalf("unexpected GridResult: %+v", res)
 	}
-	wantURL := "https://hk.example.test/workspace/hexokit/" + res.TabID + "#" + res.SurfaceIDs[0]
+	wantURL := "https://hk.example.test/" + res.TabID
 	if res.URL != wantURL {
 		t.Fatalf("res.URL = %q, want %q", res.URL, wantURL)
 	}
 
-	doc, err := store.ReadWorkspace(wsID)
+	doc, err := store.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tab := doc.Tabs[res.TabID]
-	if tab.OriginGroup != "plan-grid" || len(tab.Tags) != 1 || tab.Tags[0] != "plan-grid" ||
+	if len(tab.Tags) != 1 || tab.Tags[0] != "plan-grid" ||
 		tab.PlanIssue != "SHL-128" || tab.Owner != "operator" || tab.Marker != "auto" || tab.Note == nil || tab.Note.Text != "spawned for SHL-128" {
 		t.Fatalf("unexpected tab metadata: %+v", tab)
 	}
-	if doc.Surfaces[res.SurfaceIDs[0]].PlanIssue != "SHL-128" || doc.Surfaces[res.SurfaceIDs[1]].PlanIssue != "" {
-		t.Fatalf("unexpected surface plan_issue stamps: s0=%q s1=%q", doc.Surfaces[res.SurfaceIDs[0]].PlanIssue, doc.Surfaces[res.SurfaceIDs[1]].PlanIssue)
+	if doc.Tabs[res.TabIDs[1]].PlanIssue != "" {
+		t.Fatalf("secondary tab should not inherit plan_issue: %q", doc.Tabs[res.TabIDs[1]].PlanIssue)
 	}
-	if tab.Layout == nil || tab.Layout.Type != gridstore.LayoutSplit || tab.Layout.Dir != gridstore.SplitHorizontal || len(tab.Layout.Children) != 2 {
-		t.Fatalf("expected 2-child horizontal SplitNode for autoLayout(2), got %+v", tab.Layout)
-	}
-	links, err := store.ListPlanIssueTabs("hexokit")
-	if err != nil || len(links) != 1 || links[0].IssueKey != "SHL-128" || links[0].SurfaceID != res.SurfaceIDs[0] {
-		t.Fatalf("unexpected ListPlanIssueTabs: %+v, err=%v", links, err)
+	pg := doc.Pages[res.PageID]
+	if pg.Layout == nil || pg.Layout.Type != gridv2.LayoutSplit || pg.Layout.Dir != gridv2.SplitHorizontal || len(pg.Layout.Children) != 2 {
+		t.Fatalf("expected 2-child horizontal SplitNode, got %+v", pg.Layout)
 	}
 }
 
-func TestSpawnGridCheckoutModeWithTaskAndRelativeURL(t *testing.T) {
-	store, muxMgr, wsID := setupGridRiffTest(t)
+func TestSpawnGridCheckoutModeWithTaskAndTopLeftPlacement(t *testing.T) {
+	store, muxMgr, svc := setupGridRiffTest(t, "")
 
 	repoDir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+
+	// Seed a split Page with right Pane focused so we verify single-pane riff
+	// launches land deterministically in the TOP-LEFT Pane.
+	wsDoc, err := store.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := svc.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Main",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Left",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/left"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SplitTab(ctx, p1.Tab.ID, gridv2.SplitTabReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Dir:         gridv2.SplitHorizontal,
+		Side:        gridv2.SplitAfter,
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Right",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/right"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	var capturedPane PaneSpec
 	var capturedWorktree string
+	var capturedPreset string
 	res, err := SpawnGrid(ctx, GridOptions{
+		Service:   svc,
 		Store:     store,
 		Mux:       muxMgr,
-		Workspace: "hexokit",
 		RepoRoot:  repoDir,
 		Where:     whereCheckout,
 		Task:      "# Chart: SHL-128\nInspect status",
@@ -132,8 +167,9 @@ func TestSpawnGridCheckoutModeWithTaskAndRelativeURL(t *testing.T) {
 			t.Fatal("WtCreateFn must not run in checkout mode")
 			return "", "", nil
 		},
-		ResolveArgvFn: func(_ context.Context, pane PaneSpec, _ string, worktree string) ([]string, error) {
+		ResolveArgvFn: func(_ context.Context, pane PaneSpec, preset string, worktree string) ([]string, error) {
 			capturedPane = pane
+			capturedPreset = preset
 			capturedWorktree = worktree
 			return []string{"/bin/sh", "-c", "sleep 30"}, nil
 		},
@@ -141,96 +177,68 @@ func TestSpawnGridCheckoutModeWithTaskAndRelativeURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnGrid checkout: %v", err)
 	}
+	if capturedPreset != "ws-preset" {
+		t.Fatalf("expected workspace preset fallback 'ws-preset', got %q", capturedPreset)
+	}
 	if capturedWorktree != repoDir || capturedPane.Kind != PaneKindSkill || !strings.HasPrefix(capturedPane.Value, "# Chart: SHL-128") {
 		t.Fatalf("unexpected captured task resolution: wt=%q pane=%+v", capturedWorktree, capturedPane)
 	}
-	wantRel := "/workspace/hexokit/" + res.TabID + "#" + res.SurfaceIDs[0]
-	if res.URL != wantRel {
-		t.Fatalf("res.URL = %q, want %q", res.URL, wantRel)
+	// With no registered HTTPS origin, URL falls back to bare tab_<12>.
+	if res.URL != res.TabID {
+		t.Fatalf("res.URL = %q, want bare tab id %q", res.URL, res.TabID)
 	}
-	doc, err := store.ReadWorkspace(wsID)
+	if res.PageID != p1.Page.ID {
+		t.Fatalf("expected riff to land on existing page %s, got %s", p1.Page.ID, res.PageID)
+	}
+	afterDoc, err := store.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Tabs[res.TabID].Title != "SHL-128" {
-		t.Fatalf("expected default tab title SHL-128, got %q", doc.Tabs[res.TabID].Title)
+	tlPane := gridv2.TopLeftPane(afterDoc.Pages[p1.Page.ID].Layout)
+	if tlPane == nil || !slices.Contains(tlPane.TabIDs, res.TabID) {
+		t.Fatalf("single-pane riff did not land in top-left pane: tlPane=%+v tabID=%s", tlPane, res.TabID)
 	}
 }
 
-func TestSpawnGridCommitFailureRollsBackTerminals(t *testing.T) {
-	store, muxMgr, wsID := setupGridRiffTest(t)
-
-	wtDir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func TestSpawnGridIdempotentReplayAndValidation(t *testing.T) {
+	_, _, svc := setupGridRiffTest(t, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	_, err := SpawnGrid(ctx, GridOptions{
-		Store:     store,
-		Mux:       muxMgr,
-		Workspace: "hexokit",
-		RepoRoot:  t.TempDir(),
+	// Invalid where fails validation.
+	_, err := SpawnGrid(ctx, GridOptions{Service: svc, Where: "invalid"})
+	var ece *ExitCodeError
+	if !errors.As(err, &ece) || ece.Code != ExitValidation {
+		t.Fatalf("expected ExitValidation, got %v", err)
+	}
+
+	opID, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtCalls := 0
+	opts := GridOptions{
+		Service:  svc,
+		OpID:     opID,
+		RepoRoot: t.TempDir(),
+		Where:    whereWorktree,
 		EffectiveSpec: EffectiveSpec{
 			Panes: []PaneSpec{{Kind: PaneKindCmd, Value: "sleep 30"}},
 		},
 		WtCreateFn: func(_ context.Context, _ GridOptions) (string, string, error) {
-			// Advance workspace rev behind SpawnGrid's back so MutateWorkspace fails
-			// with RevConflictError AFTER CreateTerminal has spawned on gmuxd.
-			cur, rerr := store.ReadWorkspace(wsID)
-			if rerr != nil {
-				return "", "", rerr
-			}
-			if _, _, _, merr := store.MutateWorkspace(wsID, cur.Rev, gridstore.OpSpec{}, func(d *gridstore.WorkspaceDoc) ([]byte, error) {
-				d.DefaultCwd = "/tmp/concurrent-bump"
-				return nil, nil
-			}); merr != nil {
-				return "", "", merr
-			}
-			return wtDir, "feat/race", nil
+			wtCalls++
+			return t.TempDir(), "feat/idem", nil
 		},
-	})
-	var rc *gridstore.RevConflictError
-	if !errors.As(err, &rc) {
-		t.Fatalf("expected RevConflictError on commit failure, got %v", err)
 	}
-
-	doc, rerr := store.ReadWorkspace(wsID)
-	if rerr != nil {
-		t.Fatal(rerr)
+	r1, err := SpawnGrid(ctx, opts)
+	if err != nil {
+		t.Fatalf("first SpawnGrid: %v", err)
 	}
-	if len(doc.TabOrder) != 0 {
-		t.Fatalf("expected 0 tabs committed on rollback, got %v", doc.TabOrder)
+	r2, err := SpawnGrid(ctx, opts)
+	if err != nil {
+		t.Fatalf("replay SpawnGrid: %v", err)
 	}
-	if muxMgr.IsSocketPresent() {
-		c, derr := muxMgr.DialExisting(ctx)
-		if derr == nil {
-			defer c.Close()
-			terms, lerr := c.ListTerminals(ctx)
-			if lerr == nil && len(terms) != 0 {
-				t.Fatalf("expected rolled-back gmuxd terminals closed, still found %d", len(terms))
-			}
-		}
-	}
-}
-
-func TestSpawnGridValidationErrors(t *testing.T) {
-	dummyStore := gridstore.NewStore(t.TempDir())
-	cases := []struct {
-		name string
-		opts GridOptions
-	}{
-		{"nil store", GridOptions{}},
-		{"invalid op_id", GridOptions{Store: dummyStore, OpID: "bad/op"}},
-		{"invalid where", GridOptions{Store: dummyStore, Where: "bogus"}},
-		{"invalid plan issue", GridOptions{Store: dummyStore, PlanIssue: "bad;key"}},
-		{"invalid group", GridOptions{Store: dummyStore, Group: "bad/group"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := SpawnGrid(context.Background(), tc.opts)
-			var ec *ExitCodeError
-			if !errors.As(err, &ec) || ec.Code != ExitValidation {
-				t.Fatalf("expected ExitValidation error, got %v", err)
-			}
-		})
+	if wtCalls != 1 || r1.TabID != r2.TabID {
+		t.Fatalf("expected idempotent replay without second wt create: wtCalls=%d r1=%+v r2=%+v", wtCalls, r1, r2)
 	}
 }

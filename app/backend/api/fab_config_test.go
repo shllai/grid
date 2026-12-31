@@ -82,7 +82,8 @@ func fabConfigServer(stub *fabStub) *Server {
 }
 
 func fabPost(s *Server, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/fab-config", strings.NewReader(body))
+	req := newV2TestRequest(http.MethodPost, "/api/fab-config", strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec := httptest.NewRecorder()
 	s.handlePostFabConfig(rec, req)
 	return rec
@@ -93,7 +94,7 @@ func TestGetFabConfig_returnsFreshDispatchDocument(t *testing.T) {
 	s := fabConfigServer(stub)
 	for i := 0; i < 2; i++ {
 		rec := httptest.NewRecorder()
-		s.handleGetFabConfig(rec, httptest.NewRequest(http.MethodGet, "/api/fab-config", nil))
+		s.handleGetFabConfig(rec, newV2TestRequest(http.MethodGet, "/api/fab-config", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
 		}
@@ -135,7 +136,7 @@ func TestGetFabConfig_notInstalled(t *testing.T) {
 	}).WithLookPath(func(string) (string, error) { return "", errors.New("missing") })
 
 	rec := httptest.NewRecorder()
-	s.handleGetFabConfig(rec, httptest.NewRequest(http.MethodGet, "/api/fab-config", nil))
+	s.handleGetFabConfig(rec, newV2TestRequest(http.MethodGet, "/api/fab-config", nil))
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"installed":false}` {
 		t.Errorf("got %d %s, want 200 {\"installed\":false}", rec.Code, rec.Body.String())
 	}
@@ -217,7 +218,7 @@ func TestFabConfigAgentRoutesAreRemoved(t *testing.T) {
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`)))
+		router.ServeHTTP(rec, newV2TestRequest(tc.method, tc.path, strings.NewReader(`{}`)))
 		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s = %d, want 404/405 (route removed)", tc.method, tc.path, rec.Code)
 		}

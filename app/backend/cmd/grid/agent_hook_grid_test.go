@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 )
 
 func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
@@ -37,11 +37,11 @@ func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
 	}
 	runAgentHook(context.Background(), "claude", "active", hookFlagSet{chatField: "session_id", chatFieldSet: true})
 
-	sc, err := gridstore.ReadAgentState(stateDir, 1001)
+	sc, err := gridpages.ReadAgentState(stateDir, 1001)
 	if err != nil || sc == nil {
 		t.Fatalf("ReadAgentState = (%+v, %v)", sc, err)
 	}
-	if sc.State != "active" || sc.Incarnation != 2 || sc.AgentSession != "claude:sess-abc" || sc.StateAt != 1766797200 {
+	if sc.State != "active" || sc.AgentSession != "claude:sess-abc" || sc.StateAt != 1766797200 {
 		t.Fatalf("unexpected sidecar: %+v", sc)
 	}
 
@@ -50,7 +50,7 @@ func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
 		return strings.NewReader(`{"session_id":"sess-abc","hook_event_name":"Stop","last_assistant_message":"done"}`)
 	}
 	runAgentHook(context.Background(), "claude", "idle", hookFlagSet{chatField: "session_id", chatFieldSet: true})
-	sc2, err := gridstore.ReadAgentState(stateDir, 1001)
+	sc2, err := gridpages.ReadAgentState(stateDir, 1001)
 	if err != nil || sc2 == nil || sc2.State != "idle" || sc2.AgentResult == "" {
 		t.Fatalf("after idle: %+v, err=%v", sc2, err)
 	}

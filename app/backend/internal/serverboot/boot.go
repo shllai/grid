@@ -26,7 +26,7 @@ import (
 	"grid/internal/config"
 	"grid/internal/cron"
 	"grid/internal/daemon"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/operator"
 	"grid/internal/operatorloop"
 	"grid/internal/sessions"
@@ -166,7 +166,7 @@ func Run(parentCtx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("resolving grid dir: %w", err)
 	}
-	writerLock, err := gridstore.AcquireWriterLock(gridDir, gridstore.WriterLockOwner{
+	writerLock, err := gridpages.AcquireWriterLock(gridDir, gridpages.WriterLockOwner{
 		ServerMode: opts.ServerMode.String(),
 		Version:    opts.Version,
 		BindAddr:   addr,
@@ -214,13 +214,16 @@ func Run(parentCtx context.Context, opts Options) error {
 		return fmt.Errorf("acquiring cron process lock: %w", err)
 	}
 
-	gridStore := gridstore.NewStore(gridDir)
-	hostID, err := gridStore.HostID()
+	hostname, _ := os.Hostname()
+	gridStore := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{
+		DefaultName: hostname,
+	})
+	hostID, err := gridStore.HostID(parentCtx)
 	if err != nil {
 		_ = gridStore.Close()
 		return fmt.Errorf("opening grid store: %w", err)
 	}
-	if err := writerLock.UpdateOwner(gridstore.WriterLockOwner{HostID: hostID}); err != nil {
+	if err := writerLock.UpdateOwner(gridpages.WriterLockOwner{HostID: hostID}); err != nil {
 		slog.Warn("writer lock host_id update failed", "err", err)
 	}
 
@@ -295,7 +298,7 @@ func Run(parentCtx context.Context, opts Options) error {
 		ServerMode: opts.ServerMode,
 		SPAFS:      opts.SPAFS,
 	})
-	apiServer.InitGridService(gridStore, gridstore.NewDefaultMuxManager())
+	apiServer.InitGridService(gridStore, gridpages.NewDefaultMuxManager())
 	if opts.Hooks.WirePlanCallbacks != nil {
 		opts.Hooks.WirePlanCallbacks(ctx, apiServer)
 	}
@@ -335,6 +338,11 @@ func Run(parentCtx context.Context, opts Options) error {
 	go usage.Run(ctx)
 
 	tailnetMgr := SetupTailscale(ctx, apiServer, router, cfg.Port, logger)
+	if origin := apiServer.CanonicalOrigin(); origin != "" {
+		if serr := gridStore.SetCanonicalOrigin(ctx, origin); serr != nil {
+			logger.Warn("grid store canonical_origin sync failed", "origin", origin, "err", serr)
+		}
+	}
 	if opts.Hooks.WireMCP != nil {
 		opts.Hooks.WireMCP(ctx, apiServer, cfg, opts.Version, logger, tailnetMgr.MCPAllowedOrigins)
 	}
@@ -427,7 +435,7 @@ func Run(parentCtx context.Context, opts Options) error {
 		releaseOwnership()
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
-	if err := writerLock.UpdateOwner(gridstore.WriterLockOwner{BindAddr: ln.Addr().String()}); err != nil {
+	if err := writerLock.UpdateOwner(gridpages.WriterLockOwner{BindAddr: ln.Addr().String()}); err != nil {
 		slog.Warn("writer lock bind_addr update failed", "err", err)
 	}
 
@@ -507,7 +515,7 @@ func shutdownCleanup(
 	if apiServer != nil {
 		apiServer.StopPlanKicks(shutdownCtx)
 		if err := apiServer.CloseGridService(); err != nil {
-			slog.Warn("gridstore shutdown error", "err", err)
+			slog.Warn("gridpages shutdown error", "err", err)
 		}
 	}
 	if chatStatsWorker != nil {

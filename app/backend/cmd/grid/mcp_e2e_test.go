@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"grid/api"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/snapshot"
 	"grid/internal/testutil"
 	"grid/internal/tmux"
@@ -74,7 +74,7 @@ func TestMCPEndToEnd(t *testing.T) {
 	xdgState := t.TempDir()
 	cronDir := filepath.Join(xdgState, "grid", "cron")
 	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
-	apiSrv.InitGridService(gridstore.NewStore(filepath.Join(xdgState, "grid", "grid")), nil)
+	apiSrv.InitGridService(gridpages.NewIntegratedStore(filepath.Join(xdgState, "grid", "grid"), gridpages.StoreOptions{}), nil)
 	apiSrv.SetCronDirFn(func() (string, error) { return cronDir, nil })
 	apiHTTP := httptest.NewServer(apiRouter)
 	t.Cleanup(apiHTTP.Close)
@@ -141,7 +141,7 @@ func TestMCPEndToEnd(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	sort.Strings(names)
-	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "gui_exec", "gui_shot", "gui_status", "inventory", "kill", "new_server", "new_window", "notify", "operator", "operator_request", "panes", "process", "riff", "send", "sessions", "skill_topic", "snapshot_list", "snapshot_offers", "snapshot_restore", "snapshot_show", "status", "tab_code", "tab_layout", "tab_show", "tab_web", "tab_web_ls"}
+	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "grid_page_create", "grid_resolve", "grid_tab_close", "grid_tab_create", "grid_tab_move", "grid_workspace", "gui_exec", "gui_shot", "gui_status", "inventory", "kill", "new_server", "new_window", "notify", "operator", "operator_request", "panes", "process", "riff", "send", "sessions", "skill_topic", "snapshot_list", "snapshot_offers", "snapshot_restore", "snapshot_show", "status", "tab_code", "tab_layout", "tab_show", "tab_web", "tab_web_ls"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
@@ -421,8 +421,8 @@ func TestMCPEndToEnd(t *testing.T) {
 
 	// Negative 1: the schema pattern rejects a bogus target before exec.
 	res = call("capture", map[string]any{"server": server, "target": "bogus"})
-	if msg, want := rejection(res), `argument "target" must match ^(%\d+|@\d+|=.+:.+)$`; msg != want {
-		t.Errorf("bogus target message = %q, want %q", msg, want)
+	if msg := rejection(res); !strings.HasPrefix(msg, `argument "target" must match `) || !strings.Contains(msg, "tab_") {
+		t.Errorf("bogus target message = %q, want target pattern rejection mentioning tab_", msg)
 	}
 
 	// Negative 2: a well-formed but nonexistent pane surfaces the verb's stderr.

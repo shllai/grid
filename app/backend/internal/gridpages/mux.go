@@ -191,6 +191,26 @@ func WriteAgentState(baseDir string, terminalID, incarnation uint64, sc gridv2.A
 	return fsatomic.WriteFile(filepath.Join(root, strconv.FormatUint(terminalID, 10)+".json"), data, fileMode)
 }
 
+// UpdateAgentState reads any existing sidecar for terminalID, applies fn, and
+// atomically writes the updated sidecar back to disk.
+func UpdateAgentState(baseDir string, terminalID, incarnation uint64, fn func(sc *gridv2.AgentStateSidecar)) error {
+	if terminalID == 0 {
+		return fmt.Errorf("%w: terminal_id must be non-zero", ErrValidation)
+	}
+	cur, err := ReadAgentState(baseDir, terminalID)
+	if err != nil {
+		return err
+	}
+	var sc gridv2.AgentStateSidecar
+	if cur != nil {
+		sc = *cur
+	}
+	if fn != nil {
+		fn(&sc)
+	}
+	return WriteAgentState(baseDir, terminalID, incarnation, sc)
+}
+
 // RemoveAgentState removes an ephemeral agent-state sidecar best-effort.
 func RemoveAgentState(baseDir string, terminalID uint64) {
 	if terminalID == 0 {

@@ -19,7 +19,6 @@ import (
 	_ "modernc.org/sqlite"
 
 	"grid/internal/gridpages"
-	"grid/internal/gridstore"
 	"grid/internal/gridv2"
 )
 
@@ -473,8 +472,8 @@ func TestGridV2Handler_LiveDisposableGmuxTerminalsAndPrivateKeyAudit(t *testing.
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 
-	muxMgr := gridstore.NewMuxManager(muxDir, bin)
-	muxMgr.SetSpawnMode(gridstore.MuxSpawnDirect)
+	muxMgr := gridpages.NewMuxManager(muxDir, bin)
+	muxMgr.SetSpawnMode(gridpages.MuxSpawnDirect)
 	t.Cleanup(func() { _ = muxMgr.Stop() })
 
 	st := gridpages.NewStore(t.TempDir(), gridpages.StoreOptions{

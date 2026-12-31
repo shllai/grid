@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +37,14 @@ import (
 // symbols are package-private and cannot be shared across packages, and the spec
 // directs a small duplicated helper over exporting test-only logic from
 // production code.
+func newV2TestRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+		req.Header.Set(HeaderAPIVersion, "2")
+	}
+	return req
+}
+
 func TestMain(m *testing.M) {
 	// Hermetic default: no test may reach the developer's real gig for the
 	// preset or role lists. A failing fake gig leads PATH; tests that need a

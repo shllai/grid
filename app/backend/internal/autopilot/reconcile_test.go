@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/operator"
 )
 
 type reconcileGridHarness struct {
-	store     *gridstore.Store
-	muxMgr    *gridstore.MuxManager
-	svc       *gridstore.Service
-	wsID      string
-	wsSlug    string
+	store     *gridpages.Store
+	muxMgr    *gridpages.MuxManager
+	svc       *gridpages.Service
+	hostID    string
 	repo      *testRepo
 	statePath string
 }
@@ -29,7 +29,7 @@ func newReconcileGridHarness(t *testing.T) *reconcileGridHarness {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
 	tmp := t.TempDir()
-	store := gridstore.NewStore(filepath.Join(tmp, "grid"))
+	store := gridpages.NewIntegratedStore(filepath.Join(tmp, "grid"), gridpages.StoreOptions{DefaultName: "reconcile"})
 	t.Cleanup(func() { _ = store.Close() })
 
 	muxDir, err := os.MkdirTemp("", "ap-rec-*")
@@ -37,24 +37,11 @@ func newReconcileGridHarness(t *testing.T) *reconcileGridHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
-
-	wsID := gridstore.NewWorkspaceID()
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
 	t.Cleanup(func() { muxMgr.StopForTest() })
-	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "ws-reconcile",
-		Name:          "Reconcile",
-		Ephemeral:     true,
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
+
+	hostID, err := store.HostID(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,25 +51,24 @@ func newReconcileGridHarness(t *testing.T) *reconcileGridHarness {
 		store:     store,
 		muxMgr:    muxMgr,
 		svc:       svc,
-		wsID:      wsID,
-		wsSlug:    "ws-reconcile",
+		hostID:    hostID,
 		repo:      repo,
 		statePath: filepath.Join(tmp, "operator", "state.yaml"),
 	}
 }
 
 func (rh *reconcileGridHarness) panes(ctx context.Context) map[string]operator.PaneInfo {
-	raw, err := rh.svc.SnapshotWorkspacePanes(ctx, rh.wsSlug)
+	raw, err := rh.svc.SnapshotTerminalPanes(ctx)
 	if err != nil {
 		return map[string]operator.PaneInfo{}
 	}
 	out := make(map[string]operator.PaneInfo, len(raw))
-	for sfcID, wp := range raw {
+	for tabID, wp := range raw {
 		if wp.Dead {
 			continue
 		}
-		out[sfcID] = operator.PaneInfo{
-			PaneID:          sfcID,
+		out[tabID] = operator.PaneInfo{
+			PaneID:          tabID,
 			WindowID:        wp.TabID,
 			Cwd:             wp.Cwd,
 			Command:         wp.Command,
@@ -102,7 +88,7 @@ func (p gridHarnessPanes) Snapshot(ctx context.Context) (map[string]operator.Pan
 }
 
 func (p gridHarnessPanes) PID(ctx context.Context, paneID string) (int, error) {
-	raw, err := p.rh.svc.SnapshotWorkspacePanes(ctx, p.rh.wsSlug)
+	raw, err := p.rh.svc.SnapshotTerminalPanes(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -182,7 +168,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		spawner := &countingGridSpawner{
 			inner: GridSpawner{
 				Service:   rh.svc,
-				Workspace: rh.wsSlug,
+				PlanKey:   pk.String(),
 				Run:       fakeGridRunner{worktree: wtDir, branch: wtName},
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
 				PlanIssue: "SHL-1",
@@ -190,7 +176,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			crashAt: "post_commit",
 		}
 		env := Env{
-			Server:      rh.wsSlug,
+			Server:      rh.hostID,
 			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
@@ -212,7 +198,10 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}}, QueueOptions{}, operator.MergeModeMergeAuto); err != nil {
 			t.Fatal(err)
 		}
-		opID := gridstore.NewOpID()
+		opID, err := gridv2.NewOpID()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := spawner.inner.Spawn(context.Background(), SpawnRequest{
 			OpID:         opID,
 			Repo:         rh.repo.Dir,
@@ -258,9 +247,9 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		if ra.Pane == "" || ra.Spawning != "" || ra.DispatchOpID != "" || ra.Worktree != wtDir || ra.Branch != wtName {
 			t.Fatalf("unexpected resumed Attempt: %+v", ra)
 		}
-		wsDoc, err := rh.store.ReadWorkspace(rh.wsID)
-		if err != nil || len(wsDoc.TabOrder) != 1 {
-			t.Fatalf("expected exactly 1 tab in state.db, got %d (err=%v)", len(wsDoc.TabOrder), err)
+		wsDoc, err := rh.store.ReadWorkspace(context.Background())
+		if err != nil || len(wsDoc.Tabs) != 1 {
+			t.Fatalf("expected exactly 1 tab in state.db, got %d (err=%v)", len(wsDoc.Tabs), err)
 		}
 	})
 
@@ -275,14 +264,14 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		spawner := &countingGridSpawner{
 			inner: GridSpawner{
 				Service:   rh.svc,
-				Workspace: rh.wsSlug,
+				PlanKey:   pk.String(),
 				Run:       fakeGridRunner{worktree: wtDir, branch: wtName},
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
 				PlanIssue: "SHL-2",
 			},
 		}
 		env := Env{
-			Server:      rh.wsSlug,
+			Server:      rh.hostID,
 			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
@@ -303,10 +292,14 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}}, QueueOptions{}, operator.MergeModeMergeAuto); err != nil {
 			t.Fatal(err)
 		}
+		opIDB, err := gridv2.NewOpID()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := newEngine(env).patch(attemptID, func(a *operator.Attempt) {
 			a.Paused = false
 			a.Spawning = time.Now().UTC().Format(time.RFC3339)
-			a.DispatchOpID = gridstore.NewOpID()
+			a.DispatchOpID = opIDB
 			a.SpawningWorktree = wtDir
 			a.SpawningBranch = wtName
 		}); err != nil {
@@ -325,9 +318,9 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		if a.Pane == "" || a.Spawning != "" || a.SpawningWorktree != "" || a.Worktree != wtDir || a.Branch != wtName {
 			t.Fatalf("unexpected Attempt after Case B resume: %+v", a)
 		}
-		wsDoc, err := rh.store.ReadWorkspace(rh.wsID)
-		if err != nil || len(wsDoc.TabOrder) != 1 {
-			t.Fatalf("expected exactly 1 tab in state.db, got %d", len(wsDoc.TabOrder))
+		wsDoc, err := rh.store.ReadWorkspace(context.Background())
+		if err != nil || len(wsDoc.Tabs) != 1 {
+			t.Fatalf("expected exactly 1 tab in state.db, got %d", len(wsDoc.Tabs))
 		}
 	})
 
@@ -341,13 +334,11 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		if err := os.MkdirAll(wtDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		// Remove wtDir initially so Case C starts with no worktree on disk,
-		// and recreate it inside the fake Runner when wt create runs.
 		_ = os.RemoveAll(wtDir)
 		spawner := &countingGridSpawner{
 			inner: GridSpawner{
-				Service:   rh.svc,
-				Workspace: rh.wsSlug,
+				Service: rh.svc,
+				PlanKey: pk.String(),
 				Run: mkWorktreeRunner{
 					t:        t,
 					repoDir:  rh.repo.Dir,
@@ -359,7 +350,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			},
 		}
 		env := Env{
-			Server:      rh.wsSlug,
+			Server:      rh.hostID,
 			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
@@ -379,10 +370,14 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}}, QueueOptions{}, operator.MergeModeMergeAuto); err != nil {
 			t.Fatal(err)
 		}
+		opIDC, err := gridv2.NewOpID()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := newEngine(env).patch(attemptID, func(a *operator.Attempt) {
 			a.Paused = false
 			a.Spawning = time.Now().UTC().Format(time.RFC3339)
-			a.DispatchOpID = gridstore.NewOpID()
+			a.DispatchOpID = opIDC
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -409,9 +404,9 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 
 		// Seed two ambiguous operator tabs matching this plan's SHL-4 in state.db.
 		for i := 0; i < 2; i++ {
-			if _, err := rh.svc.SpawnOperatorTab(context.Background(), gridstore.OperatorTabSpec{
-				Workspace: rh.wsSlug,
+			if _, err := rh.svc.SpawnOperatorTab(context.Background(), gridpages.OperatorTabSpec{
 				Title:     wtName,
+				PlanKey:   pk.String(),
 				PlanIssue: "SHL-4",
 				Cwd:       rh.repo.Dir,
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
@@ -422,7 +417,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 
 		spawner := &countingGridSpawner{}
 		env := Env{
-			Server:      rh.wsSlug,
+			Server:      rh.hostID,
 			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
@@ -475,9 +470,9 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		runGit(t, rh.repo.Dir, "worktree", "add", "-b", wtNameA, wtDirA, "main")
 
 		// Plan A already has a live committed operator tab for SHL-1 on the workspace.
-		tabA, err := rh.svc.SpawnOperatorTab(context.Background(), gridstore.OperatorTabSpec{
-			Workspace: rh.wsSlug,
+		tabA, err := rh.svc.SpawnOperatorTab(context.Background(), gridpages.OperatorTabSpec{
 			Title:     wtNameA,
+			PlanKey:   planA.String(),
 			PlanIssue: "SHL-1",
 			Note:      operator.AttemptID(planA, "SHL-1") + " · spawned",
 			Cwd:       wtDirA,
@@ -487,12 +482,12 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Plan B on the SAME workspace crashed before wt create for its own SHL-1.
+		// Plan B on the SAME host Workspace crashed before wt create for its own SHL-1.
 		attemptB := operator.AttemptID(planB, "SHL-1")
 		spawnerB := &countingGridSpawner{
 			inner: GridSpawner{
-				Service:   rh.svc,
-				Workspace: rh.wsSlug,
+				Service: rh.svc,
+				PlanKey: planB.String(),
 				Run: mkWorktreeRunner{
 					t:        t,
 					repoDir:  rh.repo.Dir,
@@ -504,7 +499,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			},
 		}
 		envB := Env{
-			Server:      rh.wsSlug,
+			Server:      rh.hostID,
 			PlanKey:     planB,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
@@ -523,10 +518,14 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}}, QueueOptions{}, operator.MergeModeMergeAuto); err != nil {
 			t.Fatal(err)
 		}
+		opIDE, err := gridv2.NewOpID()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := newEngine(envB).patch(attemptB, func(a *operator.Attempt) {
 			a.Paused = false
 			a.Spawning = time.Now().UTC().Format(time.RFC3339)
-			a.DispatchOpID = gridstore.NewOpID()
+			a.DispatchOpID = opIDE
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -544,12 +543,12 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		aB := stAfter.Attempts[operator.IndexOfAttempt(stAfter.Attempts, attemptB)]
-		if aB.Pane == "" || aB.Pane == tabA.SurfaceID || aB.Branch != wtNameB {
+		if aB.Pane == "" || aB.Pane == tabA.TabID || aB.Branch != wtNameB {
 			t.Fatalf("Plan B hijacked Plan A or misbound: aB=%+v tabA=%+v", aB, tabA)
 		}
-		wsDoc, err := rh.store.ReadWorkspace(rh.wsID)
-		if err != nil || len(wsDoc.TabOrder) != 2 {
-			t.Fatalf("expected 2 isolated tabs in state.db, got %d (err=%v)", len(wsDoc.TabOrder), err)
+		wsDoc, err := rh.store.ReadWorkspace(context.Background())
+		if err != nil || len(wsDoc.Tabs) != 2 {
+			t.Fatalf("expected 2 isolated tabs in state.db, got %d (err=%v)", len(wsDoc.Tabs), err)
 		}
 	})
 }

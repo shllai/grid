@@ -23,6 +23,7 @@ const cronOnceNow = int64(1_796_474_400)
 func postCronCreate(t *testing.T, router http.Handler, raw string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/cron/create?server=default", strings.NewReader(raw))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

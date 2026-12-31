@@ -5,7 +5,7 @@
 // payloads, CAS revision, idempotent op_id, API version 2 negotiation,
 // and error envelopes.
 //
-// This package is a pure standard-library leaf package so gridstore, api,
+// This package is a pure standard-library leaf package so gridpages, api,
 // gridclient, mcp, operator, and cmd/grid can all share the contract without
 // import cycles.
 package gridv2

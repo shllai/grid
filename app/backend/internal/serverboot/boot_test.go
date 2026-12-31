@@ -19,7 +19,8 @@ import (
 	"grid/api"
 	"grid/internal/config"
 	"grid/internal/cron"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/operator"
 	"grid/internal/settings"
 	"grid/internal/tmux"
@@ -347,11 +348,11 @@ func TestRunRejectsDuplicateAndSimultaneousStartups(t *testing.T) {
 		t.Fatal("timed out waiting for primary serverboot.Run")
 	}
 
-	// Verify Schema v2 + sole_writer=server upgraded at startup, and locks are held.
-	ro := gridstore.OpenReadOnlyStore(filepath.Join(stateDir, "grid", "grid"))
-	meta, err := ro.ReadMetaInfo()
+	// Verify Schema v3 + sole_writer=server initialized at startup, and locks are held.
+	ro := gridpages.OpenReadOnlyStore(filepath.Join(stateDir, "grid", "grid"), gridpages.StoreOptions{})
+	meta, err := ro.ReadMetaInfo(context.Background())
 	_ = ro.Close()
-	if err != nil || meta.SchemaVersion != gridstore.SchemaVersion2 || !meta.SoleWriter {
+	if err != nil || meta.SchemaVersion != gridv2.SchemaVersionCurrent || !meta.SoleWriter {
 		t.Fatalf("unexpected startup store meta: (%+v, %v)", meta, err)
 	}
 	if held, err := operator.ProbeStateLock(filepath.Join(stateDir, "grid", "operator", operator.HostStateFileName)); err != nil || !held {
@@ -373,9 +374,9 @@ func TestRunRejectsDuplicateAndSimultaneousStartups(t *testing.T) {
 			},
 		},
 	})
-	var wle *gridstore.WriterLockError
+	var wle *gridpages.WriterLockError
 	if !errors.As(err2, &wle) {
-		t.Fatalf("expected *gridstore.WriterLockError on duplicate startup, got %v", err2)
+		t.Fatalf("expected *gridpages.WriterLockError on duplicate startup, got %v", err2)
 	}
 	if wle.Owner == nil || wle.Owner.BindAddr != addr1 || wle.Owner.ServerMode != "headless" {
 		t.Fatalf("unexpected WriterLockError owner: %+v (want bind=%s)", wle.Owner, addr1)
@@ -434,7 +435,7 @@ func TestRunRejectsDuplicateAndSimultaneousStartups(t *testing.T) {
 	// The loser must fail with *WriterLockError without waiting for raceCancel.
 	select {
 	case err := <-raceErrCh:
-		var lwle *gridstore.WriterLockError
+		var lwle *gridpages.WriterLockError
 		if !errors.As(err, &lwle) {
 			t.Fatalf("simultaneous loser error = %v, want *WriterLockError", err)
 		}

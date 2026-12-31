@@ -16,7 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 	"grid/internal/promptscan"
 	"grid/internal/riff"
@@ -28,15 +29,14 @@ const (
 	EnvAPIToken = "GRID_API_TOKEN"
 
 	// HeaderAPIVersion is the HTTP header carrying the negotiated Grid API version.
-	HeaderAPIVersion = "X-Grid-Api-Version"
+	HeaderAPIVersion = gridv2.HeaderAPIVersion
 
-	// DefaultClientAPIMin / DefaultClientAPIMax bound the API versions this client supports.
-	DefaultClientAPIMin = 1
-	DefaultClientAPIMax = 1
+	// DefaultClientAPIMin / DefaultClientAPIMax bound the API versions this client supports (API v2 clean break).
+	DefaultClientAPIMin = gridv2.APIVersionMin
+	DefaultClientAPIMax = gridv2.APIVersionMax
 
 	DeadlineRead      = 10 * time.Second
 	DeadlineMutate    = 15 * time.Second
-	DeadlineImport    = 30 * time.Second
 	DeadlineTerminal  = 15 * time.Second
 	DeadlineRiff      = 90 * time.Second
 	DeadlineAwaitCap  = 320 * time.Second
@@ -51,7 +51,7 @@ const (
 	reconcileWindow       = 10 * time.Second
 )
 
-// Options configures a Grid Host API Client.
+// Options configures a Grid Host API v2 Client.
 type Options struct {
 	Target         Target
 	HTTPClient     *http.Client
@@ -61,7 +61,7 @@ type Options struct {
 	RequestTimeout time.Duration // optional test override for request timeout
 }
 
-// Client communicates with a local or remote gridd/grid serve HTTP API.
+// Client communicates with a local or remote gridd/grid serve HTTP API v2.
 type Client struct {
 	target         Target
 	httpClient     *http.Client
@@ -131,8 +131,8 @@ func (c *Client) effectiveDeadline(opDefault time.Duration) time.Duration {
 	return opDefault
 }
 
-// EnsureCompatible probes GET /api/health and negotiates API version
-// compatibility before any mutation. Incompatible servers fail closed.
+// EnsureCompatible probes GET /api/health and negotiates API v2 compatibility
+// before any request. Incompatible servers fail closed.
 func (c *Client) EnsureCompatible(ctx context.Context) (hosts.HealthInfo, error) {
 	c.negMu.Lock()
 	if c.negotiated {
@@ -154,7 +154,7 @@ func (c *Client) EnsureCompatible(ctx context.Context) (hosts.HealthInfo, error)
 	probeCtx, cancel := context.WithTimeout(ctx, c.effectiveDeadline(DeadlineRead))
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, c.target.Origin+"/api/health", nil)
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, c.target.Origin+gridv2.PathHealth, nil)
 	if err != nil {
 		return hosts.HealthInfo{}, &ClientError{
 			Kind:    ErrKindUsage,
@@ -202,23 +202,16 @@ func (c *Client) EnsureCompatible(ctx context.Context) (hosts.HealthInfo, error)
 	if info.API != nil {
 		srvAPI = *info.API
 	}
-	ver, nerr := hosts.NegotiateAPIVersion(c.apiMin, c.apiMax, srvAPI)
-	if nerr != nil {
+	ver, verr := hosts.NegotiateAPIVersion(c.apiMin, c.apiMax, srvAPI)
+	if verr != nil {
 		return hosts.HealthInfo{}, &ClientError{
-			Kind:    ErrKindIncompatible,
-			Target:  c.target,
-			Message: nerr.Error(),
-			Remedy:  fmt.Sprintf("upgrade or align grid client and server on %s", c.target.DisplayHost()),
-			Cause:   nerr,
-		}
-	}
-
-	if info.Capabilities != nil && !info.Capabilities.GridStore {
-		return hosts.HealthInfo{}, &ClientError{
-			Kind:    ErrKindPrecondition,
-			Target:  c.target,
-			Message: "server does not advertise gridStore capability",
-			Remedy:  fmt.Sprintf("upgrade server on %s to a Grid-capable gridd/grid release", c.target.DisplayHost()),
+			Kind:       ErrKindIncompatible,
+			StatusCode: http.StatusUpgradeRequired,
+			ServerCode: string(gridv2.ErrCodeIncompatibleAPIVersion),
+			Target:     c.target,
+			Message:    verr.Error(),
+			Remedy:     "upgrade the CLI or target host gridd so their API v2 versions match",
+			Cause:      verr,
 		}
 	}
 
@@ -231,15 +224,15 @@ func (c *Client) EnsureCompatible(ctx context.Context) (hosts.HealthInfo, error)
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
-	var r io.Reader
+	var rdr io.Reader
 	if body != nil {
-		raw, err := json.Marshal(body)
+		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("marshal request: %w", err)
+			return nil, fmt.Errorf("encode request JSON: %w", err)
 		}
-		r = bytes.NewReader(raw)
+		rdr = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.target.Origin+path, r)
+	req, err := http.NewRequestWithContext(ctx, method, c.target.Origin+path, rdr)
 	if err != nil {
 		return nil, err
 	}
@@ -284,134 +277,144 @@ func (c *Client) doOnce(ctx context.Context, method, path string, timeout time.D
 			Message: fmt.Sprintf("response from %s exceeded %d bytes", path, maxResponseBytes),
 		}
 	}
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return &ClientError{
+			Kind:       ErrKindOperational,
+			StatusCode: resp.StatusCode,
+			Target:     c.target,
+			Message:    fmt.Sprintf("unexpected HTTP %d redirect from %s (redirects are refused)", resp.StatusCode, path),
+			Remedy:     "verify the host URL points directly to gridd/grid serve with no auth redirect",
+		}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return c.classifyHTTPError(resp.StatusCode, raw)
 	}
-	if outResp != nil && len(raw) > 0 {
-		if uerr := json.Unmarshal(raw, outResp); uerr != nil {
+
+	if outResp != nil {
+		if err := json.Unmarshal(raw, outResp); err != nil {
 			return &ClientError{
 				Kind:    ErrKindOperational,
 				Target:  c.target,
-				Message: fmt.Sprintf("decode response from %s: %v", path, uerr),
-				Cause:   uerr,
+				Message: fmt.Sprintf("decode %s response JSON: %v", path, err),
+				Cause:   err,
 			}
 		}
 	}
 	return nil
 }
 
-func isAmbiguousNetErr(err error, opCtx, parentCtx context.Context) bool {
-	if err == nil {
-		return false
-	}
+func (c *Client) classifyTransportErr(err error, opCtx, parentCtx context.Context, neverReplay bool) *ClientError {
 	if errors.Is(opCtx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
-		return true
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return true
-	}
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		if ue.Timeout() || errors.Is(ue.Err, io.EOF) || errors.Is(ue.Err, io.ErrUnexpectedEOF) {
-			return true
+		if neverReplay {
+			return &ClientError{
+				Kind:    ErrKindAmbiguousTimeout,
+				Target:  c.target,
+				Message: fmt.Sprintf("terminal send to %s timed out with uncertain delivery (never auto-replayed)", c.target.DisplayHost()),
+				Remedy:  "inspect the terminal with 'grid mux capture' before resending",
+				Cause:   err,
+			}
+		}
+		return &ClientError{
+			Kind:    ErrKindTimeout,
+			Target:  c.target,
+			Message: fmt.Sprintf("request to %s timed out", c.target.DisplayHost()),
+			Remedy:  unreachableRemedy(c.target),
+			Cause:   err,
 		}
 	}
-	return false
-}
-
-func (c *Client) classifyTransportErr(err error, opCtx, parentCtx context.Context, neverReplay bool) *ClientError {
-	if isAmbiguousNetErr(err, opCtx, parentCtx) {
-		remedy := "inspect server state or retry safely with op_id reconciliation"
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
 		kind := ErrKindTimeout
 		if neverReplay {
 			kind = ErrKindAmbiguousTimeout
-			remedy = "terminal input was NOT replayed; inspect the terminal with 'grid mux capture' or 'grid mux await' before deciding whether to send again"
 		}
 		return &ClientError{
 			Kind:    kind,
 			Target:  c.target,
-			Message: fmt.Sprintf("request to %s timed out or dropped ambiguously (%v)", c.target.DisplayHost(), err),
-			Remedy:  remedy,
+			Message: fmt.Sprintf("request to %s timed out: %v", c.target.DisplayHost(), err),
+			Remedy:  unreachableRemedy(c.target),
 			Cause:   err,
 		}
-	}
-	cause := err
-	var ue *url.Error
-	if errors.As(err, &ue) && ue.Err != nil {
-		cause = ue.Err
 	}
 	return &ClientError{
 		Kind:    ErrKindUnreachable,
 		Target:  c.target,
-		Message: fmt.Sprintf("host %s is unreachable (%v)", c.target.DisplayHost(), cause),
+		Message: fmt.Sprintf("Grid host %s unreachable: %v", c.target.DisplayHost(), err),
 		Remedy:  unreachableRemedy(c.target),
 		Cause:   err,
 	}
 }
 
 func (c *Client) classifyHTTPError(status int, raw []byte) *ClientError {
-	var doc struct {
-		Error    string `json:"error"`
-		Code     string `json:"code"`
-		Hint     string `json:"hint"`
-		ExitCode int    `json:"exit_code"`
+	var envelope struct {
+		Error      string `json:"error"`
+		Code       string `json:"code"`
+		Reason     string `json:"reason"`
+		Hint       string `json:"hint"`
+		ExitCode   int    `json:"exit_code"`
+		CurrentRev int64  `json:"current_rev"`
+		Retired    bool   `json:"retired"`
 	}
-	_ = json.Unmarshal(raw, &doc)
-	msg := strings.TrimSpace(doc.Error)
+	_ = json.Unmarshal(raw, &envelope)
+	msg := strings.TrimSpace(envelope.Error)
 	if msg == "" {
-		msg = fmt.Sprintf("HTTP %d from %s", status, c.target.DisplayHost())
+		msg = fmt.Sprintf("HTTP %d %s", status, http.StatusText(status))
 	}
 
-	var kind ErrorKind
-	remedy := strings.TrimSpace(doc.Hint)
-
-	switch {
-	case status == http.StatusUnauthorized || doc.Code == "unauthorized":
-		kind = ErrKindUnauthorized
-		if remedy == "" {
-			remedy = fmt.Sprintf("set matching %s in the environment (never in hosts.yaml) or verify Tailscale access on %s", EnvAPIToken, c.target.DisplayHost())
-		}
-	case status == http.StatusForbidden:
-		kind = ErrKindUnauthorized
-		if remedy == "" {
-			remedy = fmt.Sprintf("verify Tailscale or bearer token access on %s", c.target.DisplayHost())
-		}
-	case status == http.StatusUpgradeRequired || doc.Code == "incompatible_api_version" || doc.Code == "incompatible_schema_version":
-		kind = ErrKindIncompatible
-		if remedy == "" {
-			remedy = fmt.Sprintf("upgrade or align client and server versions on %s", c.target.DisplayHost())
-		}
-	case doc.Code == "stale_target" || doc.Code == "gone":
-		kind = ErrKindStaleTarget
-		if remedy == "" {
-			remedy = "re-resolve target with 'grid grid resolve' or list live terminals with 'grid mux panes'"
-		}
-	case doc.Code == "subprocess" || doc.ExitCode == 3:
-		kind = ErrKindSubprocess
-	case doc.Code == "precondition" || doc.ExitCode == 1:
-		kind = ErrKindPrecondition
-	case status == http.StatusBadRequest || doc.Code == "validation" || doc.Code == "invalid_request" || doc.ExitCode == 2:
-		kind = ErrKindValidation
-	case status == http.StatusNotFound || doc.Code == "not_found":
-		kind = ErrKindNotFound
-	case status == http.StatusConflict || doc.Code == "rev_conflict" || doc.Code == "idempotency_conflict" || doc.Code == "agent_busy" || doc.Code == "agent_waiting" || doc.Code == "protected" || doc.Code == "duplicate_slug":
-		kind = ErrKindConflict
-	default:
-		kind = ErrKindOperational
-	}
-
-	return &ClientError{
-		Kind:       kind,
-		Target:     c.target,
+	ce := &ClientError{
 		StatusCode: status,
-		ServerCode: doc.Code,
+		ServerCode: envelope.Code,
+		Target:     c.target,
 		Message:    msg,
-		Remedy:     remedy,
+		Remedy:     envelope.Hint,
 	}
+
+	switch status {
+	case http.StatusUnauthorized:
+		ce.Kind = ErrKindUnauthorized
+		if ce.Remedy == "" {
+			ce.Remedy = fmt.Sprintf("set %s to a valid token for %s", EnvAPIToken, c.target.DisplayHost())
+		}
+	case http.StatusUpgradeRequired:
+		ce.Kind = ErrKindIncompatible
+		if ce.Remedy == "" {
+			if envelope.Code == string(gridv2.ErrCodeIncompatibleSchemaVersion) {
+				ce.Remedy = "host state.db schema is not v3; back up or reset state.db before starting gridd"
+			} else {
+				ce.Remedy = "upgrade the CLI or target host gridd so their API v2 versions match"
+			}
+		}
+	case http.StatusBadRequest:
+		ce.Kind = ErrKindValidation
+	case http.StatusUnprocessableEntity:
+		ce.Kind = ErrKindValidation
+	case http.StatusNotFound:
+		ce.Kind = ErrKindNotFound
+		if envelope.Retired && ce.Remedy == "" {
+			ce.Remedy = "this Tab ID was closed and durably retired"
+		}
+	case http.StatusConflict:
+		if envelope.Code == string(gridv2.ErrCodeStaleTarget) {
+			ce.Kind = ErrKindStaleTarget
+		} else {
+			ce.Kind = ErrKindConflict
+		}
+		if envelope.Code == string(gridv2.ErrCodeRevConflict) && ce.Remedy == "" {
+			ce.Remedy = fmt.Sprintf("workspace rev is now %d; re-read and retry", envelope.CurrentRev)
+		}
+	case http.StatusPreconditionFailed:
+		ce.Kind = ErrKindPrecondition
+	case http.StatusBadGateway:
+		if envelope.Code == "subprocess" || envelope.ExitCode == 3 {
+			ce.Kind = ErrKindSubprocess
+		} else {
+			ce.Kind = ErrKindOperational
+		}
+	default:
+		ce.Kind = ErrKindOperational
+	}
+	return ce
 }
 
 func (c *Client) doGet(ctx context.Context, path string, timeout time.Duration, outResp any) error {
@@ -428,7 +431,7 @@ func (c *Client) doPost(ctx context.Context, path string, timeout time.Duration,
 	return c.doOnce(ctx, http.MethodPost, path, timeout, reqBody, outResp, false)
 }
 
-func (c *Client) doIdempotentPost(ctx context.Context, path, opID, scope string, timeout time.Duration, reqBody, outResp any) error {
+func (c *Client) doIdempotentPost(ctx context.Context, path, opID string, timeout time.Duration, reqBody, outResp any) error {
 	if _, err := c.EnsureCompatible(ctx); err != nil {
 		return err
 	}
@@ -448,23 +451,20 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID, scope string,
 	}
 
 	for {
-		lookup, lerr := c.LookupOp(ctx, opID, scope)
+		lookup, lerr := c.LookupOp(ctx, opID)
 		if lerr == nil {
-			opSt, perr := gridstore.ParseOpLookupStatus(lookup.Status)
-			if perr == nil {
-				//exhaustive:enforce
-				switch opSt {
-				case gridstore.OpStatusCommitted:
-					if err := c.decodeCommittedOpReceipt(opID, lookup.Result, outResp); err != nil {
-						return err
-					}
-					return nil
-				case gridstore.OpStatusUnknown:
-					// First call never reached/reserved on server — safe to retry once with same op_id.
-					return c.doOnce(ctx, http.MethodPost, path, timeout, reqBody, outResp, false)
-				case gridstore.OpStatusInFlight:
-					// Still executing on server — wait and poll, NEVER launch a second worker.
+			//exhaustive:enforce
+			switch lookup.Status {
+			case gridv2.OpStatusCommitted:
+				if err := c.decodeCommittedOpReceipt(opID, lookup.Result, outResp); err != nil {
+					return err
 				}
+				return nil
+			case gridv2.OpStatusUnknown:
+				// First call never reached/reserved on server — safe to retry once with same op_id.
+				return c.doOnce(ctx, http.MethodPost, path, timeout, reqBody, outResp, false)
+			case gridv2.OpStatusInFlight:
+				// Still executing on server — wait and poll, NEVER launch a second worker.
 			}
 		}
 		if !time.Now().Before(recDeadline) {
@@ -472,7 +472,7 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID, scope string,
 				Kind:    ErrKindAmbiguousTimeout,
 				Target:  c.target,
 				Message: fmt.Sprintf("operation %s timed out and remained in-flight during reconciliation", opID),
-				Remedy:  fmt.Sprintf("inspect operation receipt with 'GET %s/api/grid/ops/%s' before retrying", c.target.Origin, opID),
+				Remedy:  fmt.Sprintf("inspect operation receipt with 'grid grid op %s' before retrying", opID),
 				Cause:   err,
 			}
 		}
@@ -496,8 +496,7 @@ func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outR
 			Message: fmt.Sprintf("empty receipt for committed op %s", opID),
 		}
 	}
-
-	failDecode := func(err error) error {
+	if err := json.Unmarshal(trimmed, outResp); err != nil {
 		return &ClientError{
 			Kind:    ErrKindOperational,
 			Target:  c.target,
@@ -505,387 +504,157 @@ func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outR
 			Cause:   err,
 		}
 	}
-
 	switch dst := outResp.(type) {
-	case *HostMutationResponse:
-		var wrapped HostMutationResponse
-		if err := json.Unmarshal(trimmed, &wrapped); err == nil &&
-			(wrapped.Host.SchemaVersion != 0 || wrapped.Host.Rev != 0 || wrapped.Host.Workspaces != nil || wrapped.Host.WorkspaceOrder != nil) {
-			wrapped.IdempotentReplay = true
-			*dst = wrapped
-			return nil
-		}
-		var host gridstore.HostDoc
-		if err := json.Unmarshal(trimmed, &host); err != nil {
-			return failDecode(err)
-		}
-		if host.SchemaVersion == 0 && host.Rev == 0 && host.Workspaces == nil && host.WorkspaceOrder == nil {
-			return failDecode(errors.New("committed receipt missing host payload"))
-		}
-		*dst = HostMutationResponse{Host: host, IdempotentReplay: true}
-		return nil
-
-	case *WorkspaceMutationResponse:
-		var wrapped WorkspaceMutationResponse
-		if err := json.Unmarshal(trimmed, &wrapped); err == nil && wrapped.Workspace.ID != "" {
-			wrapped.IdempotentReplay = true
-			*dst = wrapped
-			return nil
-		}
-		var two struct {
-			Src gridstore.WorkspaceDoc `json:"src"`
-			Dst gridstore.WorkspaceDoc `json:"dst"`
-		}
-		if err := json.Unmarshal(trimmed, &two); err == nil && (two.Src.ID != "" || two.Dst.ID != "") {
-			ws := two.Src
-			if ws.ID == "" {
-				ws = two.Dst
-			}
-			*dst = WorkspaceMutationResponse{Workspace: ws, IdempotentReplay: true}
-			return nil
-		}
-		var ws gridstore.WorkspaceDoc
-		if err := json.Unmarshal(trimmed, &ws); err != nil {
-			return failDecode(err)
-		}
-		if ws.ID == "" {
-			return failDecode(errors.New("committed receipt missing workspace payload"))
-		}
-		*dst = WorkspaceMutationResponse{Workspace: ws, IdempotentReplay: true}
-		return nil
-
-	case *WorkspaceCreateResponse:
-		if err := json.Unmarshal(trimmed, dst); err != nil {
-			return failDecode(err)
-		}
-		if dst.Workspace.ID == "" {
-			return failDecode(errors.New("committed receipt missing created workspace payload"))
-		}
+	case *gridv2.WorkspaceMutationResp:
 		dst.IdempotentReplay = true
-		return nil
-
-	case *TabCreateResponse:
-		if err := json.Unmarshal(trimmed, dst); err != nil {
-			return failDecode(err)
-		}
-		if dst.Tab.ID == "" || dst.Workspace.ID == "" {
-			return failDecode(errors.New("committed receipt missing created tab payload"))
-		}
+	case *gridv2.CreatePageResp:
 		dst.IdempotentReplay = true
-		return nil
-
-	case *SurfaceAddResponse:
-		if err := json.Unmarshal(trimmed, dst); err != nil {
-			return failDecode(err)
-		}
-		if dst.Surface.ID == "" || dst.Workspace.ID == "" {
-			return failDecode(errors.New("committed receipt missing added surface payload"))
-		}
+	case *gridv2.PageMutationResp:
 		dst.IdempotentReplay = true
-		return nil
-
+	case *gridv2.TabMutationResp:
+		dst.IdempotentReplay = true
+	case *gridv2.CloseTabResp:
+		dst.IdempotentReplay = true
+	case *gridv2.ClosePageResp:
+		dst.IdempotentReplay = true
 	case *RiffResponse:
-		if err := json.Unmarshal(trimmed, dst); err != nil {
-			return failDecode(err)
-		}
-		if len(dst.Results) == 0 && dst.OpID == "" {
-			return failDecode(errors.New("committed receipt missing riff payload"))
-		}
 		dst.IdempotentReplay = true
-		return nil
-
-	default:
-		if err := json.Unmarshal(trimmed, outResp); err != nil {
-			return failDecode(err)
-		}
-		return nil
 	}
+	return nil
 }
 
-// OpLookupResponse is the response returned by GET /api/grid/ops/{opId}.
-type OpLookupResponse struct {
-	OpID             string          `json:"op_id"`
-	Scope            string          `json:"scope,omitempty"`
-	Status           string          `json:"status"`
-	Rev              int64           `json:"rev,omitempty"`
-	Result           json.RawMessage `json:"result,omitempty"`
-	IdempotentReplay bool            `json:"idempotent_replay,omitempty"`
-}
+// --- Operation Lookup ---
 
-// LookupOp queries GET /api/grid/ops/{opId}.
-func (c *Client) LookupOp(ctx context.Context, opID, scope string) (OpLookupResponse, error) {
-	if _, err := c.EnsureCompatible(ctx); err != nil {
-		return OpLookupResponse{}, err
-	}
-	p := "/api/grid/ops/" + url.PathEscape(opID)
-	if scope != "" {
-		p += "?scope=" + url.QueryEscape(scope)
-	}
-	var out OpLookupResponse
-	if err := c.doOnce(ctx, http.MethodGet, p, DeadlineRead, nil, &out, false); err != nil {
-		return OpLookupResponse{}, err
-	}
-	return out, nil
-}
-
-// --- Host, Workspace, Tab, Surface, Layout, Closed, Resolve, Import ---
-
-func (c *Client) GetHost(ctx context.Context) (gridstore.ReconciledHost, error) {
-	var out gridstore.ReconciledHost
-	err := c.doGet(ctx, "/api/grid/host", DeadlineRead, &out)
+func (c *Client) LookupOp(ctx context.Context, opID string) (gridv2.OpLookupResp, error) {
+	var out gridv2.OpLookupResp
+	err := c.doGet(ctx, gridv2.OpLookupPath(opID), DeadlineRead, &out)
 	return out, err
 }
 
-type WorkspaceCreateResponse struct {
-	Host             gridstore.HostDoc      `json:"host"`
-	Workspace        gridstore.WorkspaceDoc `json:"workspace"`
-	IdempotentReplay bool                   `json:"idempotent_replay"`
-}
+// --- Singleton Host Workspace ---
 
-func (c *Client) CreateWorkspace(ctx context.Context, req gridstore.CreateWorkspaceReq) (WorkspaceCreateResponse, error) {
-	var out WorkspaceCreateResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces", req.OpID, "host", DeadlineMutate, req, &out)
+func (c *Client) GetWorkspace(ctx context.Context) (gridv2.ReconciledWorkspace, error) {
+	var out gridv2.ReconciledWorkspace
+	err := c.doGet(ctx, gridv2.PathWorkspace, DeadlineRead, &out)
 	return out, err
 }
 
-type HostMutationResponse struct {
-	Host             gridstore.HostDoc `json:"host"`
-	IdempotentReplay bool              `json:"idempotent_replay"`
-}
-
-func (c *Client) ReorderWorkspaces(ctx context.Context, req gridstore.ReorderWorkspacesReq) (HostMutationResponse, error) {
-	var out HostMutationResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/order", req.OpID, "host", DeadlineMutate, req, &out)
+func (c *Client) UpdateWorkspace(ctx context.Context, req gridv2.UpdateWorkspaceReq) (gridv2.WorkspaceMutationResp, error) {
+	var out gridv2.WorkspaceMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.PathWorkspaceUpdate, req.OpID, DeadlineMutate, req, &out)
 	return out, err
 }
 
-func (c *Client) GetWorkspace(ctx context.Context, wsIDOrSlug string) (gridstore.ReconciledWorkspace, error) {
-	var out gridstore.ReconciledWorkspace
-	err := c.doGet(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug), DeadlineRead, &out)
+func (c *Client) Select(ctx context.Context, req gridv2.SelectReq) (gridv2.WorkspaceMutationResp, error) {
+	var out gridv2.WorkspaceMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.PathWorkspaceSelect, req.OpID, DeadlineMutate, req, &out)
 	return out, err
 }
 
-type WorkspaceMutationResponse struct {
-	Workspace        gridstore.WorkspaceDoc `json:"workspace"`
-	IdempotentReplay bool                   `json:"idempotent_replay"`
-}
-
-func (c *Client) UpdateWorkspace(ctx context.Context, wsIDOrSlug string, req gridstore.UpdateWorkspaceReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/update", req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req gridstore.DeleteWorkspaceReq) (HostMutationResponse, error) {
-	var out HostMutationResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/delete", req.OpID, "host", DeadlineMutate, req, &out)
-	return out, err
-}
-
-type TabCreateResponse struct {
-	Workspace        gridstore.WorkspaceDoc `json:"workspace"`
-	Tab              gridstore.Tab          `json:"tab"`
-	IdempotentReplay bool                   `json:"idempotent_replay"`
-}
-
-func (c *Client) CreateTab(ctx context.Context, wsIDOrSlug string, req gridstore.CreateTabReq) (TabCreateResponse, error) {
-	var out TabCreateResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/tabs", req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) ReorderTabs(ctx context.Context, wsIDOrSlug string, req gridstore.ReorderTabsReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/tabs/order", req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) UpdateTab(ctx context.Context, wsIDOrSlug, tabID string, req gridstore.UpdateTabReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	p := "/api/grid/workspaces/" + url.PathEscape(wsIDOrSlug) + "/tabs/" + url.PathEscape(tabID) + "/update"
-	err := c.doIdempotentPost(ctx, p, req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req gridstore.CloseReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	p := "/api/grid/workspaces/" + url.PathEscape(wsIDOrSlug) + "/tabs/" + url.PathEscape(tabID) + "/close"
-	err := c.doIdempotentPost(ctx, p, req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-type SurfaceAddResponse struct {
-	Workspace        gridstore.WorkspaceDoc `json:"workspace"`
-	Surface          gridstore.Surface      `json:"surface"`
-	IdempotentReplay bool                   `json:"idempotent_replay"`
-}
-
-func (c *Client) AddSurface(ctx context.Context, wsIDOrSlug string, req gridstore.AddSurfaceReq) (SurfaceAddResponse, error) {
-	var out SurfaceAddResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/surfaces/add", req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) MoveSurface(ctx context.Context, wsIDOrSlug string, req gridstore.MoveSurfaceReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/surfaces/move", req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) UpdateSurface(ctx context.Context, wsIDOrSlug, surfaceID string, req gridstore.UpdateSurfaceReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	p := "/api/grid/workspaces/" + url.PathEscape(wsIDOrSlug) + "/surfaces/" + url.PathEscape(surfaceID) + "/update"
-	err := c.doIdempotentPost(ctx, p, req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) CloseSurface(ctx context.Context, wsIDOrSlug, surfaceID string, req gridstore.CloseReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	p := "/api/grid/workspaces/" + url.PathEscape(wsIDOrSlug) + "/surfaces/" + url.PathEscape(surfaceID) + "/close"
-	err := c.doIdempotentPost(ctx, p, req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) UpdateLayout(ctx context.Context, wsIDOrSlug string, req gridstore.UpdateLayoutReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/layout", req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-func (c *Client) ListClosed(ctx context.Context, wsIDOrSlug string) ([]gridstore.ClosedEntry, error) {
-	var out struct {
-		Entries []gridstore.ClosedEntry `json:"entries"`
-	}
-	err := c.doGet(ctx, "/api/grid/workspaces/"+url.PathEscape(wsIDOrSlug)+"/closed", DeadlineRead, &out)
-	return out.Entries, err
-}
-
-func (c *Client) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string, req gridstore.ReopenClosedReq) (WorkspaceMutationResponse, error) {
-	var out WorkspaceMutationResponse
-	p := "/api/grid/workspaces/" + url.PathEscape(wsIDOrSlug) + "/closed/" + url.PathEscape(closedID) + "/reopen"
-	err := c.doIdempotentPost(ctx, p, req.OpID, wsIDOrSlug, DeadlineMutate, req, &out)
-	return out, err
-}
-
-type ResolveResponse struct {
-	gridstore.ResolvedTarget
-	TerminalState  gridstore.TerminalLiveState `json:"terminal_state,omitempty"`
-	OwnerConnected bool                        `json:"owner_connected,omitempty"`
-	OwnerClientID  string                      `json:"owner_client_id,omitempty"`
-	ViewerCount    int                         `json:"viewer_count,omitempty"`
-	Viewers        []gridstore.ViewerSummary   `json:"viewers,omitempty"`
-}
-
-func (c *Client) Resolve(ctx context.Context, ref, workspace, tab, fragment string) (ResolveResponse, error) {
+func (c *Client) Resolve(ctx context.Context, target string) (gridv2.ResolvedTab, error) {
 	q := url.Values{}
-	if ref != "" {
-		q.Set("ref", ref)
+	if strings.TrimSpace(target) != "" {
+		q.Set("target", strings.TrimSpace(target))
 	}
-	if workspace != "" {
-		q.Set("workspace", workspace)
-	}
-	if tab != "" {
-		q.Set("tab", tab)
-	}
-	if fragment != "" {
-		q.Set("fragment", fragment)
-	}
-	var out ResolveResponse
-	err := c.doGet(ctx, "/api/grid/resolve?"+q.Encode(), DeadlineRead, &out)
-	return out, err
-}
-
-type ImportTmuxRequest struct {
-	Server string `json:"server"`
-	Slug   string `json:"slug,omitempty"`
-	Name   string `json:"name,omitempty"`
-}
-
-type ImportTmuxResponse struct {
-	Workspace gridstore.WorkspaceDoc `json:"workspace"`
-	Host      gridstore.HostDoc      `json:"host"`
-}
-
-func (c *Client) ImportTmux(ctx context.Context, req ImportTmuxRequest) (ImportTmuxResponse, error) {
-	var out ImportTmuxResponse
-	err := c.doPost(ctx, "/api/grid/import-tmux", DeadlineImport, req, &out)
-	return out, err
-}
-
-// --- Terminals ---
-
-type TerminalInfo struct {
-	Target             string                      `json:"target,omitempty"`
-	State              gridstore.TerminalLiveState `json:"state"`
-	Title              string                      `json:"title,omitempty"`
-	Cwd                string                      `json:"cwd,omitempty"`
-	Command            string                      `json:"command,omitempty"`
-	Argv               []string                    `json:"argv,omitempty"`
-	WorkspaceID        string                      `json:"workspace_id,omitempty"`
-	WorkspaceSlug      string                      `json:"workspace_slug,omitempty"`
-	TabID              string                      `json:"tab_id,omitempty"`
-	SurfaceID          string                      `json:"surface_id,omitempty"`
-	ResourceID         string                      `json:"resource_id,omitempty"`
-	AgentState         *string                     `json:"agent_state,omitempty"`
-	AgentStateDuration *string                     `json:"agent_state_duration,omitempty"`
-	OwnerConnected     bool                        `json:"owner_connected"`
-	OwnerClientID      string                      `json:"owner_client_id,omitempty"`
-	ViewerCount        int                         `json:"viewer_count"`
-	Viewers            []gridstore.ViewerSummary   `json:"viewers,omitempty"`
-}
-
-func (c *Client) ListTerminals(ctx context.Context, workspace string) ([]TerminalInfo, error) {
-	q := url.Values{}
-	if workspace != "" {
-		q.Set("workspace", workspace)
-	}
-	p := "/api/grid/terminals"
+	p := gridv2.PathResolve
 	if enc := q.Encode(); enc != "" {
 		p += "?" + enc
 	}
-	var out struct {
-		Terminals []TerminalInfo `json:"terminals"`
-	}
+	var out gridv2.ResolvedTab
 	err := c.doGet(ctx, p, DeadlineRead, &out)
-	return out.Terminals, err
+	return out, err
 }
 
-type CaptureRequest struct {
-	Target   string `json:"target,omitempty"`
-	Lines    int    `json:"lines,omitempty"`
-	Classify bool   `json:"classify,omitempty"`
+// --- Pages ---
+
+func (c *Client) CreatePage(ctx context.Context, req gridv2.CreatePageReq) (gridv2.CreatePageResp, error) {
+	var out gridv2.CreatePageResp
+	err := c.doIdempotentPost(ctx, gridv2.PathPages, req.OpID, DeadlineMutate, req, &out)
+	return out, err
 }
 
-type CaptureQuestions struct {
-	Indicator   string  `json:"indicator"`
-	Reason      *string `json:"reason"`
-	Snippet     string  `json:"snippet,omitempty"`
-	Input       string  `json:"input,omitempty"`
-	Highlighted int     `json:"highlighted,omitempty"`
+func (c *Client) ReorderPages(ctx context.Context, req gridv2.ReorderPagesReq) (gridv2.WorkspaceMutationResp, error) {
+	var out gridv2.WorkspaceMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.PathPagesOrder, req.OpID, DeadlineMutate, req, &out)
+	return out, err
 }
 
-type CaptureResponse struct {
-	Target             string                    `json:"target"`
-	WorkspaceID        string                    `json:"workspace_id,omitempty"`
-	WorkspaceSlug      string                    `json:"workspace_slug,omitempty"`
-	TabID              string                    `json:"tab_id,omitempty"`
-	SurfaceID          string                    `json:"surface_id,omitempty"`
-	ResourceID         string                    `json:"resource_id,omitempty"`
-	Pane               string                    `json:"pane"`
-	Lines              int                       `json:"lines"`
-	Content            string                    `json:"content"`
-	CWD                string                    `json:"cwd,omitempty"`
-	AgentState         *string                   `json:"agent_state,omitempty"`
-	AgentStateDuration *string                   `json:"agent_state_duration,omitempty"`
-	Questions          *CaptureQuestions         `json:"questions,omitempty"`
-	OwnerConnected     bool                      `json:"owner_connected"`
-	OwnerClientID      string                    `json:"owner_client_id,omitempty"`
-	ViewerCount        int                       `json:"viewer_count"`
-	Viewers            []gridstore.ViewerSummary `json:"viewers,omitempty"`
+func (c *Client) UpdatePage(ctx context.Context, pageID string, req gridv2.UpdatePageReq) (gridv2.PageMutationResp, error) {
+	var out gridv2.PageMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.PageUpdatePath(pageID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
 }
 
-// ToPromptScan converts Questions into promptscan.Result for CLI rendering.
-func (q *CaptureQuestions) ToPromptScan() promptscan.Result {
+func (c *Client) SetSplitWeights(ctx context.Context, pageID string, req gridv2.SetSplitWeightsReq) (gridv2.PageMutationResp, error) {
+	var out gridv2.PageMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.PageLayoutWeightsPath(pageID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePageReq) (gridv2.ClosePageResp, error) {
+	var out gridv2.ClosePageResp
+	err := c.doIdempotentPost(ctx, gridv2.PageClosePath(pageID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+// --- Tabs ---
+
+func (c *Client) CreateTab(ctx context.Context, req gridv2.CreateTabReq) (gridv2.TabMutationResp, error) {
+	var out gridv2.TabMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.PathTabs, req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) GetTab(ctx context.Context, tabID string) (gridv2.ReconciledTab, error) {
+	var out gridv2.ReconciledTab
+	err := c.doGet(ctx, gridv2.TabGetPath(tabID), DeadlineRead, &out)
+	return out, err
+}
+
+func (c *Client) UpdateTab(ctx context.Context, tabID string, req gridv2.UpdateTabReq) (gridv2.TabMutationResp, error) {
+	var out gridv2.TabMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.TabUpdatePath(tabID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) SplitTab(ctx context.Context, tabID string, req gridv2.SplitTabReq) (gridv2.TabMutationResp, error) {
+	var out gridv2.TabMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.TabSplitPath(tabID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) MoveTab(ctx context.Context, tabID string, req gridv2.MoveTabReq) (gridv2.TabMutationResp, error) {
+	var out gridv2.TabMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.TabMovePath(tabID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) CloseTab(ctx context.Context, tabID string, req gridv2.CloseTabReq) (gridv2.CloseTabResp, error) {
+	var out gridv2.CloseTabResp
+	err := c.doIdempotentPost(ctx, gridv2.TabClosePath(tabID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) RespawnTab(ctx context.Context, tabID string, req gridv2.RespawnTabReq) (gridv2.TabMutationResp, error) {
+	var out gridv2.TabMutationResp
+	err := c.doIdempotentPost(ctx, gridv2.TabRespawnPath(tabID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+// --- Terminals (strictly tab_<12>) ---
+
+type CaptureRequest = gridpages.CaptureTerminalReq
+type CaptureQuestions = gridpages.CaptureQuestions
+type CaptureResponse = gridpages.CaptureTerminalResp
+type SendRequest = gridpages.SendTerminalReq
+type SendResponse = gridpages.SendTerminalResp
+type AwaitRequest = gridpages.AwaitTerminalReq
+type AwaitResponse = gridpages.AwaitTerminalResp
+type KillRequest = gridpages.KillTerminalReq
+type KillResponse = gridpages.KillTerminalResp
+
+// CaptureQuestionsToPromptScan converts CaptureQuestions into promptscan.Result.
+func CaptureQuestionsToPromptScan(q *CaptureQuestions) promptscan.Result {
 	if q == nil {
 		return promptscan.Result{}
 	}
@@ -901,31 +670,18 @@ func (q *CaptureQuestions) ToPromptScan() promptscan.Result {
 	return res
 }
 
+func (c *Client) ListTerminals(ctx context.Context) ([]gridv2.ReconciledTab, error) {
+	var out struct {
+		Terminals []gridv2.ReconciledTab `json:"terminals"`
+	}
+	err := c.doGet(ctx, gridv2.PathTerminals, DeadlineRead, &out)
+	return out.Terminals, err
+}
+
 func (c *Client) CaptureTerminal(ctx context.Context, req CaptureRequest) (CaptureResponse, error) {
 	var out CaptureResponse
-	err := c.doPost(ctx, "/api/grid/terminals/capture", DeadlineTerminal, req, &out)
+	err := c.doPost(ctx, gridv2.PathTerminalsCapture, DeadlineTerminal, req, &out)
 	return out, err
-}
-
-type SendRequest struct {
-	Target  string   `json:"target,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Keys    []string `json:"keys,omitempty"`
-	Raw     bool     `json:"raw,omitempty"`
-	NoEnter bool     `json:"no_enter,omitempty"`
-	Answer  bool     `json:"answer,omitempty"`
-	Force   bool     `json:"force,omitempty"`
-}
-
-type SendResponse struct {
-	Report        string `json:"report"`
-	Target        string `json:"target"`
-	WorkspaceID   string `json:"workspace_id,omitempty"`
-	WorkspaceSlug string `json:"workspace_slug,omitempty"`
-	TabID         string `json:"tab_id,omitempty"`
-	SurfaceID     string `json:"surface_id,omitempty"`
-	ResourceID    string `json:"resource_id,omitempty"`
-	Enter         bool   `json:"enter"`
 }
 
 // SendTerminal delivers terminal input via POST /api/grid/terminals/send.
@@ -935,27 +691,8 @@ func (c *Client) SendTerminal(ctx context.Context, req SendRequest) (SendRespons
 		return SendResponse{}, err
 	}
 	var out SendResponse
-	err := c.doOnce(ctx, http.MethodPost, "/api/grid/terminals/send", DeadlineTerminal, req, &out, true)
+	err := c.doOnce(ctx, http.MethodPost, gridv2.PathTerminalsSend, DeadlineTerminal, req, &out, true)
 	return out, err
-}
-
-type AwaitRequest struct {
-	Target      string `json:"target,omitempty"`
-	Until       string `json:"until,omitempty"`
-	AfterActive bool   `json:"after_active,omitempty"`
-	File        string `json:"file,omitempty"`
-	Timeout     int    `json:"timeout,omitempty"`
-}
-
-type AwaitResponse struct {
-	Report        string `json:"report"`
-	Target        string `json:"target"`
-	WorkspaceID   string `json:"workspace_id,omitempty"`
-	WorkspaceSlug string `json:"workspace_slug,omitempty"`
-	TabID         string `json:"tab_id,omitempty"`
-	SurfaceID     string `json:"surface_id,omitempty"`
-	ResourceID    string `json:"resource_id,omitempty"`
-	ElapsedMs     int64  `json:"elapsed_ms"`
 }
 
 func (c *Client) AwaitTerminal(ctx context.Context, req AwaitRequest) (AwaitResponse, error) {
@@ -970,28 +707,13 @@ func (c *Client) AwaitTerminal(ctx context.Context, req AwaitRequest) (AwaitResp
 		}
 	}
 	var out AwaitResponse
-	err := c.doPost(ctx, "/api/grid/terminals/await", deadline, req, &out)
+	err := c.doPost(ctx, gridv2.PathTerminalsAwait, deadline, req, &out)
 	return out, err
-}
-
-type KillRequest struct {
-	Target string `json:"target,omitempty"`
-	Force  bool   `json:"force,omitempty"`
-}
-
-type KillResponse struct {
-	Report        string `json:"report"`
-	Target        string `json:"target"`
-	WorkspaceID   string `json:"workspace_id,omitempty"`
-	WorkspaceSlug string `json:"workspace_slug,omitempty"`
-	TabID         string `json:"tab_id,omitempty"`
-	SurfaceID     string `json:"surface_id,omitempty"`
-	ResourceID    string `json:"resource_id,omitempty"`
 }
 
 func (c *Client) KillTerminal(ctx context.Context, req KillRequest) (KillResponse, error) {
 	var out KillResponse
-	err := c.doPost(ctx, "/api/grid/terminals/kill", DeadlineTerminal, req, &out)
+	err := c.doPost(ctx, gridv2.PathTerminalsKill, DeadlineTerminal, req, &out)
 	return out, err
 }
 
@@ -999,7 +721,8 @@ func (c *Client) KillTerminal(ctx context.Context, req KillRequest) (KillRespons
 
 type RiffRequest struct {
 	OpID               string          `json:"op_id,omitempty"`
-	Workspace          string          `json:"workspace,omitempty"`
+	PageID             string          `json:"page_id,omitempty"`
+	Solo               bool            `json:"solo,omitempty"`
 	Group              string          `json:"group,omitempty"`
 	RepoRoot           string          `json:"repo_root,omitempty"`
 	Where              string          `json:"where,omitempty"`
@@ -1012,6 +735,7 @@ type RiffRequest struct {
 	WorktreeNoUpstream bool            `json:"worktree_no_upstream,omitempty"`
 	TabTitle           string          `json:"tab_title,omitempty"`
 	Task               string          `json:"task,omitempty"`
+	PlanKey            string          `json:"plan_key,omitempty"`
 	PlanIssue          string          `json:"plan_issue,omitempty"`
 	Owner              string          `json:"owner,omitempty"`
 	Marker             string          `json:"marker,omitempty"`
@@ -1033,13 +757,13 @@ type RiffResponse struct {
 	IdempotentReplay bool              `json:"idempotent_replay"`
 }
 
-// Riff executes POST /api/grid/riff with op_id singleflight + GET /api/grid/ops/{opId}
-// reconciliation on ambiguous timeouts.
 func (c *Client) Riff(ctx context.Context, req RiffRequest) (RiffResponse, error) {
 	if req.OpID == "" {
-		req.OpID = gridstore.NewOpID()
+		if id, err := gridv2.NewOpID(); err == nil {
+			req.OpID = id
+		}
 	}
 	var out RiffResponse
-	err := c.doIdempotentPost(ctx, "/api/grid/riff", req.OpID, req.Workspace, DeadlineRiff, req, &out)
+	err := c.doIdempotentPost(ctx, "/api/grid/riff", req.OpID, DeadlineRiff, req, &out)
 	return out, err
 }

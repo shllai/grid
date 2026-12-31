@@ -20,7 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
@@ -94,7 +94,8 @@ type planDeps struct {
 
 	// v2Bindings, when configured (schema v3 / Grid Pages), backs multi-plan
 	// host bindings and replaces the singleton workspace plan reference.
-	v2Bindings *planbindings.Service
+	v2BindingsMu sync.Mutex
+	v2Bindings   *planbindings.Service
 
 	// kicker is nil until SetPlanKick: without it a write only leaves markers.
 	kicker     *planKicker
@@ -281,11 +282,18 @@ func (s *Server) planBoundProject(ctx context.Context, server string) (string, e
 		return s.plans.boundProject(ctx, server)
 	}
 	if s.useGridPlans() {
-		sv := s.getGridService()
-		if sv == nil {
-			return "", errors.New("grid service unavailable")
+		pb := s.PlanBindingsService()
+		if pb == nil {
+			return "", errors.New("plan bindings service unavailable")
 		}
-		return sv.Store().GetPlanProject(server)
+		resp, err := pb.List(ctx)
+		if err != nil {
+			return "", err
+		}
+		if len(resp.Bindings) == 0 {
+			return "", nil
+		}
+		return resp.Bindings[0].PlanKey, nil
 	}
 	return tmux.GetPlanProject(ctx, server)
 }
@@ -295,11 +303,36 @@ func (s *Server) planBindProject(ctx context.Context, server, slug string) error
 		return s.plans.bindProject(ctx, server, slug)
 	}
 	if s.useGridPlans() {
-		sv := s.getGridService()
-		if sv == nil {
-			return errors.New("grid service unavailable")
+		pb := s.PlanBindingsService()
+		if pb == nil {
+			return errors.New("plan bindings service unavailable")
 		}
-		return sv.Store().SetPlanProject(server, slug)
+		pk, err := serverruntime.ResolvePlanKeyFromContext("", "", slug, "")
+		if err != nil {
+			return fmt.Errorf("invalid plan binding key %q: %w", slug, err)
+		}
+		for range 5 {
+			cur, lerr := pb.List(ctx)
+			if lerr != nil {
+				return lerr
+			}
+			for _, b := range cur.Bindings {
+				if b.PlanKey == pk.String() {
+					return nil
+				}
+			}
+			_, berr := pb.Bind(ctx, gridv2.BindPlanReq{
+				ExpectedRev: cur.Rev,
+				PlanKey:     pk.String(),
+			})
+			if berr == nil {
+				return nil
+			}
+			if !errors.Is(berr, planbindings.ErrRevConflict) {
+				return berr
+			}
+		}
+		return fmt.Errorf("plan binding CAS conflict for %s", pk.String())
 	}
 	return tmux.SetPlanProject(ctx, server, slug)
 }
@@ -320,7 +353,11 @@ func (s *Server) planOperatorRoot(ctx context.Context, server string) (string, e
 		if sv == nil {
 			return "", errors.New("grid service unavailable")
 		}
-		return sv.Store().GetOperatorRoot(server)
+		doc, err := sv.Store().ReadWorkspace(ctx)
+		if err != nil {
+			return "", err
+		}
+		return doc.OperatorRoot, nil
 	}
 	return tmux.GetOperatorRoot(ctx, server)
 }
@@ -350,7 +387,11 @@ func (s *Server) planListServers(ctx context.Context) ([]string, error) {
 		if sv == nil {
 			return nil, errors.New("grid service unavailable")
 		}
-		return sv.Store().ListUserWorkspaceSlugs()
+		hostID, err := sv.HostID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return []string{hostID}, nil
 	}
 	return tmux.ListServersStrict(ctx)
 }
@@ -369,18 +410,18 @@ func (s *Server) planPRs() planPRSource {
 // workspace whose option cannot be read is left out and reported in failed.
 func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, failed []string, err error) {
 	if s.useGridPlans() && s.plans.listServers == nil && s.plans.boundProject == nil {
-		sv := s.getGridService()
-		if sv == nil {
-			return nil, nil, errors.New("list workspaces: grid service unavailable")
+		pb := s.PlanBindingsService()
+		if pb == nil {
+			return nil, nil, errors.New("list workspaces: plan bindings service unavailable")
 		}
-		raw, rerr := sv.Store().ListPlanBindings()
+		resp, rerr := pb.List(ctx)
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("list workspaces: %w", rerr)
 		}
-		bindings = make(map[string]string, len(raw))
-		for wsSlug, bound := range raw {
-			if norm := normalizeStoredPlanBinding(bound); norm != "" {
-				bindings[wsSlug] = norm
+		bindings = make(map[string]string, len(resp.Bindings))
+		for _, b := range resp.Bindings {
+			if norm := normalizeStoredPlanBinding(b.PlanKey); norm != "" {
+				bindings[resp.HostID] = norm
 			}
 		}
 		return bindings, nil, nil
@@ -805,9 +846,11 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.useGridPlans() {
-		if gridstore.ValidateWorkspaceID(body.Server) != nil && gridstore.ValidateWorkspaceSlug(body.Server) != nil {
-			writeError(w, http.StatusBadRequest, "invalid workspace slug or id")
-			return
+		if body.Server != "" && gridv2.ValidateHostID(body.Server) != nil {
+			if msg := validate.ValidateServerName(body.Server); msg != "" {
+				writeError(w, http.StatusBadRequest, msg)
+				return
+			}
 		}
 		if rejectDaemonWorkspaceCreate(w, body.Server) {
 			return
@@ -849,24 +892,14 @@ func (s *Server) bindPlanWithAccount(ctx context.Context, explicitOrg, rawSlug, 
 		if sv == nil {
 			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "grid service unavailable")
 		}
-		wsID, rerr := sv.Store().ResolveWorkspaceID(server)
-		if rerr != nil {
-			if errors.Is(rerr, gridstore.ErrNotFound) {
-				return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
-			}
-			return planBindResponse{}, planErrorf(http.StatusBadRequest, "invalid workspace %q: %v", server, rerr)
-		}
-		doc, derr := sv.Store().ReadWorkspace(wsID)
+		doc, derr := sv.Store().ReadWorkspace(ctx)
 		if derr != nil {
-			if errors.Is(derr, gridstore.ErrNotFound) {
-				return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
-			}
-			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read workspace %q: %v", server, derr)
+			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read host workspace: %v", derr)
 		}
-		if doc.Protected {
-			return planBindResponse{}, planErrorf(http.StatusForbidden, "workspace %q is protected and cannot be bound to a plan", doc.Slug)
+		if server != "" && server != doc.HostID && server != doc.Name {
+			return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q (host workspace is %s)", server, doc.HostID)
 		}
-		server = doc.Slug
+		server = doc.HostID
 	} else {
 		// Setting an option would start a server that is not running.
 		live, err := s.planListServers(ctx)
@@ -928,8 +961,22 @@ func (s *Server) bindPlanLocked(ctx context.Context, accountKey string, client P
 		s.invalidatePlanCache(accountKey, project.SlugID)
 	}
 
+	orgSlug, _ := s.planOrgInfo(accountKey, project.URL)
+	if orgSlug == "" {
+		orgSlug = linear.ParseProjectRef(project.URL).OrgSlug
+	}
+	if orgSlug == "" && project.URL != "" {
+		if u, uerr := url.Parse(project.URL); uerr == nil {
+			segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+			if len(segs) >= 2 && segs[1] == "project" && segs[0] != "" {
+				orgSlug = strings.ToLower(segs[0])
+			}
+		}
+	}
 	bindTarget := project.SlugID
-	if s.useMultiAccountLinear() {
+	if orgSlug != "" {
+		bindTarget = orgSlug + ":" + project.SlugID
+	} else if s.useMultiAccountLinear() {
 		if router, rerr := s.linearRouter(); rerr == nil && router != nil {
 			bindTarget = router.BindingTargetForAccount(accountKey, project.SlugID)
 		}
@@ -942,15 +989,11 @@ func (s *Server) bindPlanLocked(ctx context.Context, accountKey string, client P
 			}
 			s.invalidatePlanCache(accountKey, project.SlugID)
 		}
-		if errors.Is(err, gridstore.ErrProtected) {
-			return planBindResponse{}, planErrorf(http.StatusForbidden, "workspace %q is protected and cannot be bound to a plan", server)
-		}
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
 	}
 	if _, _, lerr := client.AddProjectLabel(ctx, project.SlugID, linear.PlanProjectLabel, linear.PlanProjectLabelColor); lerr != nil {
 		s.logger.Warn("plan bind auto-label failed", "project", project.SlugID, "err", lerr)
 	}
-	orgSlug, _ := s.planOrgInfo(accountKey, project.URL)
 	return planBindResponse{
 		Workspace:     server,
 		SlugID:        project.SlugID,

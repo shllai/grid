@@ -10,8 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
+	"grid/internal/planbindings"
 	"grid/internal/planmachine"
 	"grid/internal/serverruntime"
 	"grid/internal/validate"
@@ -54,34 +55,18 @@ func (s *Server) resolveIssueAccountClient(ctx context.Context, explicitOrg, slu
 	return accountKey, rc, err
 }
 
-func (s *Server) resolveWritableGridWorkspace(raw string) (gridstore.WorkspaceDoc, error) {
+func (s *Server) resolveWritableGridWorkspace(ctx context.Context, raw string) (gridv2.WorkspaceDoc, error) {
 	sv := s.getGridService()
 	if sv == nil {
-		return gridstore.WorkspaceDoc{}, planErrorf(http.StatusInternalServerError, "grid service unavailable")
+		return gridv2.WorkspaceDoc{}, planErrorf(http.StatusInternalServerError, "grid service unavailable")
+	}
+	doc, err := sv.Store().ReadWorkspace(ctx)
+	if err != nil {
+		return gridv2.WorkspaceDoc{}, planErrorf(http.StatusInternalServerError, "read host workspace: %v", err)
 	}
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return gridstore.WorkspaceDoc{}, planErrorf(http.StatusBadRequest, "workspace is required")
-	}
-	if gridstore.ValidateWorkspaceID(trimmed) != nil && gridstore.ValidateWorkspaceSlug(trimmed) != nil {
-		return gridstore.WorkspaceDoc{}, planErrorf(http.StatusBadRequest, "invalid workspace slug or id")
-	}
-	wsID, err := sv.Store().ResolveWorkspaceID(trimmed)
-	if err != nil {
-		if errors.Is(err, gridstore.ErrNotFound) {
-			return gridstore.WorkspaceDoc{}, planErrorf(http.StatusNotFound, "no workspace %q", trimmed)
-		}
-		return gridstore.WorkspaceDoc{}, planErrorf(http.StatusBadRequest, "invalid workspace %q: %v", trimmed, err)
-	}
-	doc, err := sv.Store().ReadWorkspace(wsID)
-	if err != nil {
-		if errors.Is(err, gridstore.ErrNotFound) {
-			return gridstore.WorkspaceDoc{}, planErrorf(http.StatusNotFound, "no workspace %q", trimmed)
-		}
-		return gridstore.WorkspaceDoc{}, planErrorf(http.StatusInternalServerError, "read workspace %q: %v", trimmed, err)
-	}
-	if doc.Protected {
-		return gridstore.WorkspaceDoc{}, planErrorf(http.StatusForbidden, "workspace %q is protected", doc.Slug)
+	if trimmed != "" && trimmed != doc.HostID && trimmed != doc.Name {
+		return gridv2.WorkspaceDoc{}, planErrorf(http.StatusNotFound, "no workspace %q (host workspace is %s)", trimmed, doc.HostID)
 	}
 	return doc, nil
 }
@@ -91,6 +76,7 @@ func (s *Server) resolveWritableGridWorkspace(raw string) (gridstore.WorkspaceDo
 type planUnbindBody struct {
 	Workspace string `json:"workspace"`
 	Server    string `json:"server"`
+	PlanKey   string `json:"plan_key"`
 }
 
 type planUnbindResponse struct {
@@ -115,34 +101,58 @@ func (s *Server) handlePlanUnbind(w http.ResponseWriter, r *http.Request) {
 	if rejectDaemonWorkspaceCreate(w, target) {
 		return
 	}
-	doc, err := s.resolveWritableGridWorkspace(target)
+	doc, err := s.resolveWritableGridWorkspace(r.Context(), target)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
 
-	sv := s.getGridService()
-	previous := doc.PlanProject
-	if previous == "" {
-		writeJSON(w, http.StatusOK, planUnbindResponse{Workspace: doc.Slug})
+	pb := s.PlanBindingsService()
+	if pb == nil {
+		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "plan bindings service unavailable"))
+		return
+	}
+	listed, err := pb.List(r.Context())
+	if err != nil {
+		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "list bindings: %v", err))
+		return
+	}
+	if len(listed.Bindings) == 0 {
+		writeJSON(w, http.StatusOK, planUnbindResponse{Workspace: doc.HostID})
+		return
+	}
+	unbindKey := strings.TrimSpace(body.PlanKey)
+	if unbindKey == "" {
+		if len(listed.Bindings) > 1 {
+			s.writePlanError(w, planErrorf(http.StatusBadRequest, "multiple plans are bound on this host; specify plan_key or use POST /api/grid/plan-bindings/unbind"))
+			return
+		}
+		unbindKey = listed.Bindings[0].PlanKey
+	}
+
+	if _, err := pb.Unbind(r.Context(), gridv2.UnbindPlanReq{
+		ExpectedRev: listed.Rev,
+		PlanKey:     unbindKey,
+	}); err != nil {
+		if errors.Is(err, planbindings.ErrNotFound) {
+			writeJSON(w, http.StatusOK, planUnbindResponse{Workspace: doc.HostID})
+			return
+		}
+		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "unbind plan %s: %v", unbindKey, err))
 		return
 	}
 
-	if err := sv.Store().ClearPlanProject(doc.ID); err != nil {
-		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "clear workspace binding: %v", err))
-		return
-	}
-
+	previous := unbindKey
 	prevSlug := linear.ExtractProjectSlug(previous)
 	ownerCleared := false
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
 
-	bindings, err := sv.Store().ListPlanBindings()
+	afterList, lerr := pb.List(ctx)
 	stillBound := false
-	if err == nil {
-		for _, boundRef := range bindings {
-			if linear.ExtractProjectSlug(boundRef) == prevSlug {
+	if lerr == nil {
+		for _, b := range afterList.Bindings {
+			if linear.ExtractProjectSlug(b.PlanKey) == prevSlug {
 				stillBound = true
 				break
 			}
@@ -168,7 +178,7 @@ func (s *Server) handlePlanUnbind(w http.ResponseWriter, r *http.Request) {
 	}
 	s.NotifyPlansChanged(prevSlug)
 	writeJSON(w, http.StatusOK, planUnbindResponse{
-		Workspace:    doc.Slug,
+		Workspace:    doc.HostID,
 		Previous:     previous,
 		OwnerCleared: ownerCleared,
 	})
@@ -219,46 +229,38 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 	if wsTarget == "" {
 		wsTarget = strings.TrimSpace(body.Server)
 	}
-	if wsTarget == "" && rawID != "" {
-		// Resolve single bound workspace for this plan when omitted.
-		bindings, err := sv.Store().ListPlanBindings()
-		if err != nil {
-			s.writePlanError(w, planErrorf(http.StatusInternalServerError, "list bindings: %v", err))
-			return
-		}
-		wantSlug := linear.ExtractProjectSlug(rawID)
-		var matched []string
-		for ws, bound := range bindings {
-			if linear.ExtractProjectSlug(bound) == wantSlug {
-				matched = append(matched, ws)
-			}
-		}
-		slices.Sort(matched)
-		if len(matched) == 1 {
-			wsTarget = matched[0]
-		} else if len(matched) > 1 {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("multiple workspaces bound to %s (%s); specify workspace", wantSlug, strings.Join(matched, ", ")))
-			return
-		}
-	}
-	if wsTarget == "" {
-		writeError(w, http.StatusBadRequest, "workspace is required")
-		return
-	}
 	if rejectDaemonWorkspaceCreate(w, wsTarget) {
 		return
 	}
-	doc, err := s.resolveWritableGridWorkspace(wsTarget)
+	doc, err := s.resolveWritableGridWorkspace(r.Context(), wsTarget)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
 
+	pb := s.PlanBindingsService()
 	projectRef := rawID
 	if projectRef == "" {
-		projectRef = strings.TrimSpace(doc.PlanProject)
+		if pb != nil {
+			listed, lerr := pb.List(r.Context())
+			if lerr != nil {
+				s.writePlanError(w, planErrorf(http.StatusInternalServerError, "list bindings: %v", lerr))
+				return
+			}
+			if len(listed.Bindings) == 1 {
+				projectRef = listed.Bindings[0].PlanKey
+			} else if len(listed.Bindings) > 1 {
+				keys := make([]string, 0, len(listed.Bindings))
+				for _, b := range listed.Bindings {
+					keys = append(keys, b.PlanKey)
+				}
+				slices.Sort(keys)
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("multiple plans bound on this host (%s); specify plan id", strings.Join(keys, ", ")))
+				return
+			}
+		}
 		if projectRef == "" {
-			writeError(w, http.StatusConflict, fmt.Sprintf("workspace %q has no bound plan", doc.Slug))
+			writeError(w, http.StatusConflict, fmt.Sprintf("host workspace %q has no bound plan", doc.HostID))
 			return
 		}
 	}
@@ -295,7 +297,7 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 	if !body.DryRun {
 		s.invalidatePlanCache(accountKey, ref.SlugID)
 	}
-	statePath, err := s.operatorStatePath(ctx, doc.Slug)
+	statePath, err := s.operatorStatePath(ctx, doc.HostID)
 	if err != nil {
 		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "resolve operator state path: %v", err))
 		return
@@ -303,19 +305,20 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 
 	selfHost, isSelf := s.selfOwnerIdentity()
 	env, err := serverruntime.BuildGridPlanMachineEnv(ctx, serverruntime.GridPlanEnvOptions{
-		Service:    sv,
-		Workspace:  doc.Slug,
-		PlanKey:    planKey,
-		StatePath:  statePath,
-		DryRun:     body.DryRun,
-		Origin:     s.CanonicalOrigin(),
-		Linear:     planTickLinearAdapter{planAnswerClient{client, s}},
-		Dedupe:     s.planNotifyDedupe(),
-		SelfHost:   selfHost,
-		IsSelfHost: isSelf,
-		Notify:     s.Notify,
+		Service:      sv,
+		PlanBindings: pb,
+		Workspace:    doc.HostID,
+		PlanKey:      planKey,
+		StatePath:    statePath,
+		DryRun:       body.DryRun,
+		Origin:       s.CanonicalOrigin(),
+		Linear:       planTickLinearAdapter{planAnswerClient{client, s}},
+		Dedupe:       s.planNotifyDedupe(),
+		SelfHost:     selfHost,
+		IsSelfHost:   isSelf,
+		Notify:       s.Notify,
 		Wake: func(_ context.Context, reason string) {
-			s.wakePlanWorkspaces([]string{doc.Slug}, reason)
+			s.wakePlanWorkspaces([]string{doc.HostID}, reason)
 		},
 	})
 	if err != nil {

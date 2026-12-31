@@ -22,7 +22,8 @@ import (
 	"grid/internal/autopilot"
 	"grid/internal/cron"
 	"grid/internal/filelock"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/operator"
 	"grid/internal/riff"
@@ -92,7 +93,7 @@ func TestSoleWriterE2E_DuplicateStartupRejectedAndLockRecovery(t *testing.T) {
 
 	addr1, cancel1, done1 := startBootServerForE2E(t, api.ServerModeHeadless)
 
-	// 1. Verify /api/health advertises soleWriter + Schema v2.
+	// 1. Verify /api/health advertises soleWriter + Schema v3 + API v2.
 	resp, err := http.Get("http://" + addr1 + "/api/health")
 	if err != nil {
 		t.Fatalf("GET /api/health: %v", err)
@@ -101,6 +102,7 @@ func TestSoleWriterE2E_DuplicateStartupRejectedAndLockRecovery(t *testing.T) {
 	var health struct {
 		Status       string `json:"status"`
 		ServerMode   string `json:"serverMode"`
+		API          gridv2.HealthAPIVersion `json:"api"`
 		Capabilities struct {
 			SoleWriter bool `json:"soleWriter"`
 		} `json:"capabilities"`
@@ -112,12 +114,11 @@ func TestSoleWriterE2E_DuplicateStartupRejectedAndLockRecovery(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
 		t.Fatalf("decode /api/health: %v", err)
 	}
-	if !health.Capabilities.SoleWriter || !health.Store.SoleWriter || health.Store.SchemaVersion != 2 {
+	if !health.Capabilities.SoleWriter || !health.Store.SoleWriter || health.Store.SchemaVersion != 3 || health.API.Current != 2 {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
-	// 2. Second startup (grid serve transition mode) on a distinct port against the
-	// same state dir must fail fast with *gridstore.WriterLockError.
+	// 2. Second startup against the same state dir fails fast with *gridpages.WriterLockError.
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel2()
 	err2 := serverboot.Run(ctx2, serverboot.Options{
@@ -125,9 +126,9 @@ func TestSoleWriterE2E_DuplicateStartupRejectedAndLockRecovery(t *testing.T) {
 		ServerMode: api.ServerModeTransition,
 		BindAddr:   "127.0.0.1:0",
 	})
-	var lockErr *gridstore.WriterLockError
+	var lockErr *gridpages.WriterLockError
 	if !errors.As(err2, &lockErr) {
-		t.Fatalf("second startup err = %v, want *gridstore.WriterLockError", err2)
+		t.Fatalf("second startup err = %v, want *gridpages.WriterLockError", err2)
 	}
 	if lockErr.Owner.PID != os.Getpid() {
 		t.Fatalf("lock owner PID = %d, want %d", lockErr.Owner.PID, os.Getpid())
@@ -144,7 +145,7 @@ func TestSoleWriterE2E_DuplicateStartupRejectedAndLockRecovery(t *testing.T) {
 		t.Fatalf("first server did not exit cleanly")
 	}
 
-	st, err := gridstore.ProbeWriterLock(gridDir)
+	st, err := gridpages.ProbeWriterLock(gridDir)
 	if err != nil || st.Held {
 		t.Fatalf("ProbeWriterLock after clean stop = (%+v, %v), want Held=false", st, err)
 	}
@@ -162,8 +163,6 @@ func TestSoleWriterE2E_OlderWritersBlocked(t *testing.T) {
 
 	_, cancel, done := startBootServerForE2E(t, api.ServerModeHeadless)
 
-	// 1. OS flock on operator/state.yaml.lock is continuously held by the server
-	// so external legacy processes fail with ErrBusy.
 	opStatePath := filepath.Join(opDir, "state.yaml")
 	if held, err := operator.ProbeStateLock(opStatePath); err != nil || !held {
 		t.Fatalf("ProbeStateLock while server runs = (%v, %v), want held=true", held, err)
@@ -177,8 +176,6 @@ func TestSoleWriterE2E_OlderWritersBlocked(t *testing.T) {
 		t.Fatalf("external TryExclusive on state.yaml.lock = %v, want filelock.ErrBusy", err)
 	}
 
-	// 2. External OS flocks on cron/.lock and cron/.entries.lock fail with ErrBusy,
-	// and cron.ProbeLocks confirms both server locks are continuously held.
 	tickHeld, entriesHeld, err := cron.ProbeLocks(cronDir)
 	if err != nil || !tickHeld || !entriesHeld {
 		t.Fatalf("cron.ProbeLocks = (%v, %v, %v), want (true, true, nil)", tickHeld, entriesHeld, err)
@@ -200,34 +197,25 @@ func TestSoleWriterE2E_OlderWritersBlocked(t *testing.T) {
 		t.Fatalf("external TryExclusive on cronDir = %v, want filelock.ErrBusy", err)
 	}
 
-	// Stop server cleanly; Schema v2 state.db remains at schema_version=2 so
-	// Schema v1-only writers stay fenced even during server downtime.
 	cancel()
 	<-done
 
-	ro := gridstore.OpenReadOnlyStore(gridDir)
-	meta, err := ro.ReadMetaInfo()
+	ro := gridpages.OpenReadOnlyStore(gridDir, gridpages.StoreOptions{})
+	meta, err := ro.ReadMetaInfo(context.Background())
 	_ = ro.Close()
-	if err != nil || meta.SchemaVersion != gridstore.SchemaVersion2 || !meta.SoleWriter {
-		t.Fatalf("ReadMetaInfo after stop = (%+v, %v), want schema v2 sole_writer", meta, err)
+	if err != nil || meta.SchemaVersion != gridv2.SchemaVersionCurrent || !meta.SoleWriter {
+		t.Fatalf("ReadMetaInfo after stop = (%+v, %v), want schema v3 sole_writer", meta, err)
 	}
-	// OpenReadOnlyStore refuses mutations with ErrReadOnlyStore.
-	roWrite := gridstore.OpenReadOnlyStore(gridDir)
+	roWrite := gridpages.OpenReadOnlyStore(gridDir, gridpages.StoreOptions{})
 	defer func() { _ = roWrite.Close() }()
-	wsID := gridstore.NewWorkspaceID()
-	if _, _, _, err := roWrite.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion2,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "ro-blocked",
-		Name:          "ro-blocked",
-	}, 0, gridstore.OpSpec{}); !errors.Is(err, gridstore.ErrReadOnlyStore) {
-		t.Fatalf("read-only mutation err = %v, want ErrReadOnlyStore", err)
+	if _, err := roWrite.CreatePage(context.Background(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "ro-blocked",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "W", Webview: &gridv2.WebviewTabSpec{URL: "https://example.org"}},
+	}, gridpages.TerminalBinding{}); !errors.Is(err, gridpages.ErrReadOnly) {
+		t.Fatalf("read-only mutation err = %v, want ErrReadOnly", err)
 	}
 
-	// Legacy Schema v1 writer check against state.db:
-	// schema_version=2 > SchemaVersion1 fails closed with IncompatibleSchemaError.
 	db, err := sql.Open("sqlite", filepath.Join(gridDir, "state.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -237,8 +225,8 @@ func TestSoleWriterE2E_OlderWritersBlocked(t *testing.T) {
 	if err := db.QueryRow(`SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'schema_version'`).Scan(&ver); err != nil {
 		t.Fatalf("query schema_version: %v", err)
 	}
-	if ver <= gridstore.SchemaVersion1 {
-		t.Fatalf("schema_version = %d, want > %d so Schema v1 writers fail closed", ver, gridstore.SchemaVersion1)
+	if ver != gridv2.SchemaVersionCurrent {
+		t.Fatalf("schema_version = %d, want %d", ver, gridv2.SchemaVersionCurrent)
 	}
 }
 
@@ -280,72 +268,50 @@ func (p e2eGridPanes) PID(_ context.Context, paneID string) (int, error) {
 }
 
 func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
+	ctx := context.Background()
 	tmp := t.TempDir()
 	gridDir := filepath.Join(tmp, "grid")
-	store := gridstore.NewStore(gridDir)
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "e2e-repo"})
 	t.Cleanup(func() { _ = store.Close() })
-	svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
 
-	wsID := gridstore.NewWorkspaceID()
-	tabID := gridstore.NewTabID()
-	stkID := gridstore.NewStackID()
-	sfcID := gridstore.NewSurfaceID()
-	resID := gridstore.NewResourceID()
-	opID := gridstore.NewOpID()
+	wsDoc, err := store.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opID, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	wtPath := filepath.Join(tmp, "wt-task-1")
 	if err := os.MkdirAll(wtPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	// Crash boundary: SpawnGrid already committed a tab in state.db under opID,
-	// while operator state still holds Attempt.Spawning != "" before attach ran.
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion2,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "e2e-repo",
-		Name:          "e2e-repo",
-		TabOrder:      []string{tabID},
-		Tabs: map[string]gridstore.Tab{
-			tabID: {
-				ID:             tabID,
-				Title:          "t-1",
-				FocusedStackID: stkID,
-				Layout: &gridstore.LayoutNode{
-					Type:            gridstore.LayoutStack,
-					ID:              stkID,
-					ActiveSurfaceID: sfcID,
-					SurfaceIDs:      []string{sfcID},
-				},
-			},
+	created, err := store.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:     gridv2.TabTerminal,
+			Title:    "t-1",
+			Owner:    "operator",
+			Terminal: &gridv2.TerminalTabSpec{Spawn: &gridv2.TerminalSpawnSpec{Cwd: wtPath}},
 		},
-		Surfaces: map[string]gridstore.Surface{
-			sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
-		},
-		Resources: map[string]gridstore.Resource{
-			resID: {
-				ID:       resID,
-				Kind:     gridstore.SurfaceTerminal,
-				Terminal: &gridstore.TerminalResource{TerminalID: 42, LastIncarnation: 1},
-			},
-		},
-	}, 0, gridstore.OpSpec{})
+	}, gridpages.TerminalBinding{TerminalID: 42, LastIncarnation: 1})
 	if err != nil {
-		t.Fatalf("CreateWorkspace: %v", err)
+		t.Fatalf("CreatePage: %v", err)
 	}
-	resJSON, err := json.Marshal(gridstore.OperatorTabResult{
-		WorkspaceID:   wsID,
-		WorkspaceSlug: "e2e-repo",
-		TabID:         tabID,
-		SurfaceID:     sfcID,
-		ResourceID:    resID,
+	tabID := created.Tab.ID
+	resJSON, err := json.Marshal(gridpages.OperatorTabResult{
+		HostID: wsDoc.HostID,
+		PageID: created.Page.ID,
+		TabID:  tabID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordOp(wsID, gridstore.OpSpec{OpID: opID}, 1, resJSON); err != nil {
-		t.Fatalf("RecordOp: %v", err)
+	if err := store.RecordExternalOp(ctx, gridpages.OpSpec{OpID: opID}, resJSON); err != nil {
+		t.Fatalf("RecordExternalOp: %v", err)
 	}
 
 	statePath := filepath.Join(tmp, "operator", "state.yaml")
@@ -353,14 +319,14 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 	e2ePlanKey := operator.PlanKey{Org: "shllai", Project: "e2e-plan"}
 	attemptID := operator.AttemptID(e2ePlanKey, "SHL-174-E2E")
 	env := autopilot.Env{
-		Server:      "e2e-repo",
+		Server:      wsDoc.HostID,
 		PlanKey:     e2ePlanKey,
 		StatePath:   statePath,
 		GridService: svc,
 		Spawn:       spawner,
 		Panes: e2eGridPanes{
 			live: map[string]operator.PaneInfo{
-				sfcID: {PaneID: sfcID, Cwd: wtPath, Command: "sh"},
+				tabID: {PaneID: tabID, WindowID: tabID, Cwd: wtPath, Command: "sh"},
 			},
 		},
 		Session: func(context.Context, string) (string, error) { return "proj", nil },
@@ -369,7 +335,7 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 	if err := operator.Mutate(statePath, func(st *operator.State) error {
 		st.Attempts = append(st.Attempts, operator.Attempt{
 			ID:               attemptID,
-			Workspace:        "e2e-repo",
+			Workspace:        wsDoc.HostID,
 			PlanKey:          e2ePlanKey,
 			IssueKey:         "SHL-174-E2E",
 			Repo:             tmp,
@@ -387,7 +353,7 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 		t.Fatalf("seed operator state: %v", err)
 	}
 
-	res, err := autopilot.Step(context.Background(), env)
+	res, err := autopilot.Step(ctx, env)
 	if err != nil {
 		t.Fatalf("autopilot.Step error: %v", err)
 	}
@@ -399,8 +365,8 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := stAfter.Attempts[0]
-	if a.Pane != sfcID || a.Spawning != "" || a.DispatchOpID != "" || a.Worktree != wtPath || a.Branch != "feat/t-1" {
-		t.Fatalf("resumed attempt = %+v, want Pane=%s Spawning='' Worktree=%s", a, sfcID, wtPath)
+	if a.Pane != tabID || a.Spawning != "" || a.DispatchOpID != "" || a.Worktree != wtPath || a.Branch != "feat/t-1" {
+		t.Fatalf("resumed attempt = %+v, want Pane=%s Spawning='' Worktree=%s", a, tabID, wtPath)
 	}
 }
 
@@ -413,7 +379,7 @@ type e2eFakePlanLinear struct {
 func (f *e2eFakePlanLinear) ListProjects(context.Context) ([]linear.ProjectSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return []linear.ProjectSummary{{ID: "proj-id", SlugID: f.slug, Name: "E2E Plan"}}, nil
+	return []linear.ProjectSummary{{ID: "proj-id", SlugID: f.slug, Name: "E2E Plan", URL: "https://linear.app/shllai/project/" + f.slug}}, nil
 }
 
 func (f *e2eFakePlanLinear) ListProjectsByLabel(context.Context, string) ([]linear.ProjectSummary, error) {
@@ -437,6 +403,7 @@ func (f *e2eFakePlanLinear) GetProject(_ context.Context, _ string) (linear.Proj
 		ID:      "proj-id",
 		SlugID:  f.slug,
 		Name:    "E2E Plan",
+		URL:     "https://linear.app/shllai/project/" + f.slug,
 		Content: f.content,
 		Policy:  linear.ParseProjectPolicy(f.content),
 	}, nil
@@ -449,6 +416,7 @@ func (f *e2eFakePlanLinear) GetProjectGraph(_ context.Context, _ string) (*linea
 		ID:      "proj-id",
 		SlugID:  f.slug,
 		Name:    "E2E Plan",
+		URL:     "https://linear.app/shllai/project/" + f.slug,
 		Content: f.content,
 		Policy:  linear.ParseProjectPolicy(f.content),
 	}
@@ -485,20 +453,8 @@ func (f *e2eFakePlanLinear) UpdateIssueState(context.Context, string, string) (l
 func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.T) {
 	_, gridDir, _, _ := isolateSoleWriterEnv(t)
 
-	store := gridstore.NewStore(gridDir)
+	store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "plan-ws"})
 	t.Cleanup(func() { _ = store.Close() })
-
-	wsID := gridstore.NewWorkspaceID()
-	if _, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion2,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "plan-ws",
-		Name:          "plan-ws",
-	}, 0, gridstore.OpSpec{}); err != nil {
-		t.Fatal(err)
-	}
 
 	fake := &e2eFakePlanLinear{
 		slug:    "e2e-plan",
@@ -524,8 +480,8 @@ func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.
 	if err := bindFailCmd.Execute(); err == nil {
 		t.Fatalf("expected cross-host bind without --takeover to fail; stdout=%s", out.String())
 	}
-	if bound, _ := store.GetPlanProject("plan-ws"); bound != "" {
-		t.Fatalf("cross-host bind mutated state.db: %q", bound)
+	if listed, _ := apiSrv.PlanBindingsService().List(context.Background()); len(listed.Bindings) != 0 {
+		t.Fatalf("cross-host bind mutated state.db: %+v", listed.Bindings)
 	}
 
 	// 2. Policy mutation via CLI preserves external Linear Goal edit.
@@ -545,7 +501,7 @@ func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.
 		t.Fatalf("policy mutation did not preserve external edit or update review_cap:\n%s", afterPolicy)
 	}
 
-	// 3. Bind with --takeover + unbind preserves external edit.
+	// 3. Bind with --takeover preserves external edit.
 	out.Reset()
 	errBuf.Reset()
 	bindOKCmd := newRootCmd()
@@ -555,8 +511,8 @@ func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.
 	if err := bindOKCmd.Execute(); err != nil {
 		t.Fatalf("plan bind --takeover failed: %v (stderr=%s)", err, errBuf.String())
 	}
-	if bound, _ := store.GetPlanProject("plan-ws"); bound != "e2e-plan" {
-		t.Fatalf("bound project = %q, want e2e-plan", bound)
+	if listed, err := apiSrv.PlanBindingsService().List(context.Background()); err != nil || len(listed.Bindings) != 1 || listed.Bindings[0].ProjectSlug != "e2e-plan" {
+		t.Fatalf("bound projects = %+v (err=%v), want e2e-plan", listed.Bindings, err)
 	}
 
 	// Non-nil riff.SpawnGrid Store guard remains enforced.
@@ -596,7 +552,7 @@ func TestSoleWriterE2E_PreflightCLIReportsObsoleteAndClean(t *testing.T) {
 		t.Fatalf("doctor --json output missing obsolete writer classification: %s", out.String())
 	}
 
-	// 2. Remove legacy entry and start live Schema v2 server -> doctor --json reports clean!
+	// 2. Remove legacy entry and start live Schema v3 server -> doctor --json reports clean!
 	_ = os.Remove(filepath.Join(cronDir, "default.yaml"))
 	addr, cancel, done := startBootServerForE2E(t, api.ServerModeHeadless)
 	u, _ := url.Parse("http://" + addr)
@@ -610,7 +566,7 @@ func TestSoleWriterE2E_PreflightCLIReportsObsoleteAndClean(t *testing.T) {
 	cleanCmd.SetErr(&errBuf)
 	cleanCmd.SetArgs([]string{"--json"})
 	if err := cleanCmd.Execute(); err != nil {
-		t.Fatalf("doctor --json failed against live v2 server: %v (%s)", err, out.String())
+		t.Fatalf("doctor --json failed against live v3 server: %v (%s)", err, out.String())
 	}
 	if !strings.Contains(out.String(), `"clean"`) || !strings.Contains(out.String(), `"sole_writer_active": true`) {
 		t.Fatalf("doctor --json output missing clean preflight: %s", out.String())

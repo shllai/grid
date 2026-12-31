@@ -47,6 +47,7 @@ func TestPushSubscribe_storesValid(t *testing.T) {
 
 	body := `{"endpoint":"https://push.example/x","keys":{"p256dh":"p","auth":"a"}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -74,6 +75,7 @@ func TestPushSubscribe_rejectsInvalid(t *testing.T) {
 	}
 	for _, body := range cases {
 		req := httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(body))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -90,6 +92,7 @@ func TestNotify_emptyBodyRejected(t *testing.T) {
 
 	for _, body := range []string{`{}`, `{"body":""}`, `{"body":"   "}`} {
 		req := httptest.NewRequest(http.MethodPost, "/api/notify", strings.NewReader(body))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -116,6 +119,7 @@ func TestNotify_noSubscriptionsReturnsSummary(t *testing.T) {
 
 	// No subscriptions stored → fan-out is a no-op, returns {sent:0, pruned:0}.
 	req := httptest.NewRequest(http.MethodPost, "/api/notify", strings.NewReader(`{"body":"hi"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -175,6 +179,7 @@ func TestNotify_URLValidationAndCanonicalPush(t *testing.T) {
 
 	// Relative path: broadcast stays relative, Web Push gets canonical origin.
 	req := httptest.NewRequest(http.MethodPost, "/api/notify", strings.NewReader(`{"body":"ready","url":"/hexokit/12"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -201,6 +206,7 @@ func TestNotify_URLValidationAndCanonicalPush(t *testing.T) {
 	} {
 		pushedURL = ""
 		req = httptest.NewRequest(http.MethodPost, "/api/notify", strings.NewReader(`{"body":"ready","url":"`+absURL+`"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -233,6 +239,7 @@ func TestNotify_URLValidationAndCanonicalPush(t *testing.T) {
 		pushedURL = "untouched"
 		b, _ := json.Marshal(map[string]string{"body": "hi", "url": badURL})
 		req = httptest.NewRequest(http.MethodPost, "/api/notify", strings.NewReader(string(b)))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)

@@ -52,6 +52,12 @@ var hostArgvSamples = map[string]string{
 	"kill":             `{"server":"work","target":"%3"}`,
 	"cron_rm":          `{"server":"work","id":"abc123"}`,
 	"cron_mute":        `{"server":"work","id":"abc123","for":"1h0m0s"}`,
+	"grid_workspace":   `{}`,
+	"grid_resolve":     `{"target":"tab_7kf3m9x2qp4d"}`,
+	"grid_page_create": `{"title":"Release","kind":"webview","url":"https://example.org"}`,
+	"grid_tab_create":  `{"page":"pg_3mx8k4qp9w2d","title":"Logs","kind":"webview","url":"https://example.org"}`,
+	"grid_tab_move":    `{"target":"tab_7kf3m9x2qp4d","mode":"page_top_left","page":"pg_3mx8k4qp9w2d"}`,
+	"grid_tab_close":   `{"target":"tab_7kf3m9x2qp4d","confirm_active_work":true}`,
 }
 
 func TestHostArgvRoundTrip(t *testing.T) {

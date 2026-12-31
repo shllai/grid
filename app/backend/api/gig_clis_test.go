@@ -212,6 +212,7 @@ func TestGigClisInstallAndUpgrade_refreshAndErrors(t *testing.T) {
 
 		// 1. Dry-run skips refresh.
 		req := httptest.NewRequest(http.MethodPost, "/api/gig/clis/install", strings.NewReader(`{"cli":"codex","dry_run":true}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -221,6 +222,7 @@ func TestGigClisInstallAndUpgrade_refreshAndErrors(t *testing.T) {
 
 		// 2. Live failed package manager skips refresh and returns structured 200.
 		req = httptest.NewRequest(http.MethodPost, "/api/gig/clis/install", strings.NewReader(`{"cli":"pi","method":"npm"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -234,6 +236,7 @@ func TestGigClisInstallAndUpgrade_refreshAndErrors(t *testing.T) {
 
 		// 3. Live install success invokes refresh once.
 		req = httptest.NewRequest(http.MethodPost, "/api/gig/clis/install", strings.NewReader(`{"cli":"codex","method":"brew"}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -243,6 +246,7 @@ func TestGigClisInstallAndUpgrade_refreshAndErrors(t *testing.T) {
 
 		// 4. Live upgrade success invokes refresh again.
 		req = httptest.NewRequest(http.MethodPost, "/api/gig/clis/upgrade", strings.NewReader(`{"cli":"claude","acp":true}`))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.Header.Set("Content-Type", "application/json")
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)

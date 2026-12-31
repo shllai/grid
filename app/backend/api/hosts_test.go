@@ -37,6 +37,7 @@ func newTestHostsServer(t *testing.T) (http.Handler, *Server, string) {
 
 func doJSONPost(router http.Handler, path string, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -623,6 +624,7 @@ func TestHostsMutationsEmitHostsEvent(t *testing.T) {
 func TestHostsLinkEndpoint(t *testing.T) {
 	doLinkReq := func(router http.Handler, remoteAddr, xff, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/hosts/link", strings.NewReader(body))
+		req.Header.Set(HeaderAPIVersion, "2")
 		req.RemoteAddr = remoteAddr
 		if xff != "" {
 			req.Header.Set("X-Forwarded-For", xff)

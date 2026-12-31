@@ -11,7 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/operator"
 )
@@ -177,49 +178,25 @@ func clearRig(t *testing.T) (fake *clearLinear, cronDir string) {
 	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
 		t.Fatal(err)
 	}
-	seedGridWorkspace(t, activePlanRig.store, "other-ws")
-	if err := activePlanRig.store.SetPlanProject("work-ws", clearSlug); err != nil {
-		t.Fatal(err)
-	}
-	if err := activePlanRig.store.SetPlanProject("other-ws", clearSlug); err != nil {
-		t.Fatal(err)
-	}
-	if wsID, err := activePlanRig.store.ResolveWorkspaceID("work-ws"); err == nil {
-		if doc, err := activePlanRig.store.ReadWorkspace(wsID); err == nil {
-			tabID := gridstore.NewTabID()
-			stkID := gridstore.NewStackID()
-			sfcID := gridstore.NewSurfaceID()
-			resID := gridstore.NewResourceID()
-			_, _, _, _ = activePlanRig.store.MutateWorkspace(wsID, doc.Rev, gridstore.OpSpec{}, func(d *gridstore.WorkspaceDoc) ([]byte, error) {
-				d.TabOrder = []string{tabID}
-				d.Tabs[tabID] = gridstore.Tab{
-					ID:             tabID,
-					Title:          "work",
-					FocusedStackID: stkID,
-					Layout: &gridstore.LayoutNode{
-						Type:            gridstore.LayoutStack,
-						ID:              stkID,
-						ActiveSurfaceID: sfcID,
-						SurfaceIDs:      []string{sfcID},
-					},
-				}
-				d.Surfaces[sfcID] = gridstore.Surface{ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID}
-				d.Resources[resID] = gridstore.Resource{
-					ID:       resID,
-					Kind:     gridstore.SurfaceTerminal,
-					Terminal: &gridstore.TerminalResource{TerminalID: 5001, LastIncarnation: 1},
-				}
-				return nil, nil
-			})
-			t.Setenv("GMUX_SOCKET", filepath.Join(activePlanRig.stateDir, "grid", "mux", "gmux.sock"))
-			t.Setenv("GMUX_TERMINAL_ID", "5001")
-		}
+	testBindPlanKey(t, "shllai:"+clearSlug)
+	if doc, err := activePlanRig.store.ReadWorkspace(t.Context()); err == nil {
+		_, _ = activePlanRig.store.CreatePage(t.Context(), gridv2.CreatePageReq{
+			ExpectedRev: doc.Rev,
+			Title:       "work",
+			Tab: gridv2.NewTabSpec{
+				Kind:     gridv2.TabTerminal,
+				Title:    "work",
+				Terminal: &gridv2.TerminalTabSpec{},
+			},
+		}, gridpages.TerminalBinding{TerminalID: 5001, LastIncarnation: 1})
+		t.Setenv("GMUX_SOCKET", filepath.Join(activePlanRig.stateDir, "grid", "mux", "gmux.sock"))
+		t.Setenv("GMUX_TERMINAL_ID", "5001")
 	}
 	return fake, filepath.Join(activePlanRig.stateDir, "grid", "operator")
 }
 
 // useDaemon points GRID_HOST/GRID_PORT at a custom mock handler (answering
-// /api/health, /api/grid/host, and GET /api/plans automatically unless overridden),
+// /api/health, /api/grid/workspace, and GET /api/plans automatically unless overridden),
 // or at a closed port when handler is nil.
 func useDaemon(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
@@ -233,22 +210,24 @@ func useDaemon(t *testing.T, handler http.HandlerFunc) {
 		case r.URL.Path == "/api/health":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status":       "ok",
-				"api":          map[string]any{"current": 1, "min": 1, "max": 1, "header": "X-Grid-Api-Version"},
+				"api":          gridv2.CurrentAPIVersionInfo(),
 				"capabilities": map[string]any{"gridStore": true, "soleWriter": true},
 			})
-		case r.URL.Path == "/api/grid/host" && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"store_state": "ok",
-				"workspaces": []map[string]any{
-					{"id": "ws_01TESTWORK", "slug": "work-ws"},
-					{"id": "ws_01TESTOTHR", "slug": "other-ws"},
+		case r.URL.Path == gridv2.PathWorkspace && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(gridv2.ReconciledWorkspace{
+				StoreState: gridv2.StoreOK,
+				Workspace: &gridv2.WorkspaceDoc{
+					SchemaVersion: gridv2.SchemaVersionCurrent,
+					HostID:        "host_y8m4k2qx7n3p",
+					Rev:           1,
+					Name:          "work-ws",
 				},
 			})
 		case r.URL.Path == "/api/plans" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"configured": true,
 				"plans": []map[string]any{
-					{"slug_id": clearSlug, "workspaces": []string{"other-ws", "work-ws"}},
+					{"slug_id": clearSlug, "workspaces": []string{"host_y8m4k2qx7n3p"}},
 				},
 			})
 		default:
@@ -266,10 +245,8 @@ func woken(t *testing.T, opDir string) []string {
 		t.Fatal(err)
 	}
 	out := []string{}
-	for _, ws := range []string{"other-ws", "work-ws"} {
-		if _, ok := triggers[ws]; ok {
-			out = append(out, ws)
-		}
+	for k := range triggers {
+		out = append(out, k)
 	}
 	return out
 }
@@ -310,14 +287,14 @@ func TestPlanAnswerGoesToTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v (%s)", err, out)
 	}
-	if !strings.Contains(out, "✓ SHL-105 Done · 2 workspaces woken") {
+	if !strings.Contains(out, "✓ SHL-105 Done · 1 workspace woken") {
 		t.Fatalf("unexpected answer output:\n%s", out)
 	}
 	if !slices.Equal(fake.writes, []string{"comment", "map", "state"}) {
 		t.Fatalf("writes = %v", fake.writes)
 	}
-	if len(woken(t, cronDir)) != 2 {
-		t.Fatalf("woken = %v, want 2", woken(t, cronDir))
+	if len(woken(t, cronDir)) != 1 {
+		t.Fatalf("woken = %v, want 1", woken(t, cronDir))
 	}
 }
 
@@ -413,7 +390,7 @@ func TestPlanChart(t *testing.T) {
 		_, _ = w.Write([]byte(`{"server":"work-ws","session":"hexokit","window_id":"@7","created":true}`))
 	})
 	out, err := runPlanCLI(t, "", "chart", "SHL-105")
-	if err != nil || !strings.HasSuffix(strings.TrimSpace(out), "/work-ws/7") || sent != `{"server":"work-ws","workspace":"work-ws"}` {
+	if err != nil || !strings.HasSuffix(strings.TrimSpace(out), "/work-ws/7") || sent != `{"server":"host_y8m4k2qx7n3p","workspace":"host_y8m4k2qx7n3p"}` {
 		t.Fatalf("out = %q sent = %s err = %v", out, sent, err)
 	}
 }

@@ -19,7 +19,8 @@ import (
 	"grid/internal/apphome"
 	"grid/internal/buildid"
 	"grid/internal/config"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/gui"
 	"grid/internal/ports"
 	"grid/internal/tmux"
@@ -122,29 +123,28 @@ type DiagnoseServerReport struct {
 }
 
 // DiagnoseTerminalReport summarizes one live/restorable terminal inside the host
-// gmuxd engine using public Grid entity identifiers only.
+// gmuxd engine using public Grid Pages entity identifiers only.
 type DiagnoseTerminalReport struct {
-	WorkspaceSlug  string                      `json:"workspace_slug,omitempty"`
-	TabID          string                      `json:"tab_id,omitempty"`
-	SurfaceID      string                      `json:"surface_id,omitempty"`
-	State          gridstore.TerminalLiveState `json:"state"`
-	ShellPID       *uint32                     `json:"shell_pid,omitempty"`
-	ForegroundPID  *uint32                     `json:"foreground_pid,omitempty"`
-	ForegroundComm *string                     `json:"foreground_comm,omitempty"`
-	Cwd            string                      `json:"cwd,omitempty"`
+	PageID         string                   `json:"page_id,omitempty"`
+	TabID          string                   `json:"tab_id,omitempty"`
+	State          gridv2.TerminalLiveState `json:"state"`
+	ShellPID       int                      `json:"shell_pid,omitempty"`
+	ForegroundPID  int                      `json:"foreground_pid,omitempty"`
+	ForegroundComm string                   `json:"foreground_comm,omitempty"`
+	Cwd            string                   `json:"cwd,omitempty"`
 }
 
 // DiagnoseEngineReport summarizes the single host gmuxd engine probed offline.
 type DiagnoseEngineReport struct {
-	Status        gridstore.DaemonEngineStatus `json:"status"`
-	Reachable     bool                         `json:"reachable"`
-	PID           int                          `json:"pid,omitempty"`
-	PIDAlive      *bool                        `json:"pid_alive,omitempty"`
-	SocketPresent bool                         `json:"socket_present,omitempty"`
-	SpawnMode     gridstore.MuxSpawnMode       `json:"spawn_mode,omitempty"`
-	Unit          string                       `json:"unit,omitempty"`
-	Error         string                       `json:"error,omitempty"`
-	Terminals     []DiagnoseTerminalReport     `json:"terminals,omitempty"`
+	Status        gridv2.DaemonEngineStatus `json:"status"`
+	Reachable     bool                      `json:"reachable"`
+	PID           int                       `json:"pid,omitempty"`
+	PIDAlive      bool                      `json:"pid_alive,omitempty"`
+	SocketPresent bool                      `json:"socket_present,omitempty"`
+	SpawnMode     string                    `json:"spawn_mode,omitempty"`
+	Unit          string                    `json:"unit,omitempty"`
+	Error         string                    `json:"error,omitempty"`
+	Terminals     []DiagnoseTerminalReport  `json:"terminals,omitempty"`
 }
 
 // DiagnoseReport is the complete offline diagnostic document.
@@ -161,9 +161,8 @@ type DiagnoseReport struct {
 }
 
 type diagTerminalOwner struct {
-	workspaceSlug string
-	tabID         string
-	surfaceID     string
+	pageID string
+	tabID  string
 }
 
 // DiagnoseHost inspects supervisor state, port ownership, state.db (read-only),
@@ -264,14 +263,14 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	}
 
 	// 2. Read-only state.db inspection (never creates state.db if absent).
-	expectedActive, owners, hostID, storeState, storeErr := inspectStoreReadOnly(opts.GridDir)
+	expectedActive, owners, hostID, storeState, storeErr := inspectStoreReadOnly(ctx, opts.GridDir)
 	report.HostID = hostID
 	report.StoreState = storeState
 	report.StoreError = storeErr
 
 	// 3. Probe the single host gmuxd engine over HMXP (read-only, never spawning).
-	muxMgr := gridstore.NewMuxManager(opts.MuxDir, "")
-	health, terms := gridstore.ProbeHostMux(ctx, muxMgr, expectedActive, opts.AgentStateDir)
+	muxMgr := gridpages.NewMuxManager(opts.MuxDir, "")
+	health, terms := gridpages.ProbeHostMux(ctx, muxMgr, expectedActive, opts.AgentStateDir)
 	eng := DiagnoseEngineReport{
 		Status:        health.Status,
 		Reachable:     health.Reachable,
@@ -285,9 +284,8 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	for _, pt := range terms {
 		owner := owners[pt.TerminalID]
 		eng.Terminals = append(eng.Terminals, DiagnoseTerminalReport{
-			WorkspaceSlug:  owner.workspaceSlug,
+			PageID:         owner.pageID,
 			TabID:          owner.tabID,
-			SurfaceID:      owner.surfaceID,
 			State:          pt.Terminal.State,
 			ShellPID:       pt.Terminal.ShellPID,
 			ForegroundPID:  pt.Terminal.ForegroundPID,
@@ -319,7 +317,7 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	return report, nil
 }
 
-func inspectStoreReadOnly(gridDir string) (expectedActive bool, owners map[uint64]diagTerminalOwner, hostID string, storeState string, storeErr string) {
+func inspectStoreReadOnly(ctx context.Context, gridDir string) (expectedActive bool, owners map[uint64]diagTerminalOwner, hostID string, storeState string, storeErr string) {
 	owners = make(map[uint64]diagTerminalOwner)
 	if gridDir == "" {
 		return false, owners, "", "uninitialized", ""
@@ -336,46 +334,39 @@ func inspectStoreReadOnly(gridDir string) (expectedActive bool, owners map[uint6
 		return false, owners, "", "corrupt", "state.db is a directory"
 	}
 
-	store := gridstore.OpenReadOnlyStore(gridDir)
+	store := gridpages.OpenReadOnlyStore(gridDir, gridpages.StoreOptions{})
 	defer func() { _ = store.Close() }()
 
-	if hid, herr := store.HostID(); herr == nil {
-		hostID = hid
-	}
-	hostDoc, err := store.ReadHost()
+	doc, err := store.ReadWorkspace(ctx)
 	if err != nil {
-		var ce *gridstore.CorruptError
-		if errors.As(err, &ce) {
-			return false, owners, hostID, "corrupt", ce.Error()
+		var incompat *gridpages.IncompatibleSchemaError
+		if errors.As(err, &incompat) {
+			return false, owners, "", "incompatible_schema", incompat.Error()
 		}
+		var ce *gridpages.CorruptError
+		if errors.As(err, &ce) {
+			return false, owners, "", "corrupt", ce.Error()
+		}
+		return false, owners, "", "error", err.Error()
+	}
+	hostID = doc.HostID
+
+	bindings, err := store.ReadAllTerminalBindings(ctx)
+	if err != nil {
 		return false, owners, hostID, "error", err.Error()
 	}
-	for _, wsID := range hostDoc.WorkspaceOrder {
-		doc, rerr := store.ReadWorkspace(wsID)
-		if rerr != nil {
+	for tabID, b := range bindings {
+		if b.TerminalID == 0 {
 			continue
 		}
-		resToSfc := make(map[string]string, len(doc.Surfaces))
-		for sfcID, sfc := range doc.Surfaces {
-			resToSfc[sfc.ResourceID] = sfcID
+		expectedActive = true
+		pageID := ""
+		if tab, ok := doc.Tabs[tabID]; ok {
+			pageID = tab.PageID
 		}
-		sfcToTab := make(map[string]string, len(doc.Surfaces))
-		for _, tabID := range doc.TabOrder {
-			tab := doc.Tabs[tabID]
-			for _, sfcID := range gridstore.DFSSurfaces(tab.Layout) {
-				sfcToTab[sfcID] = tabID
-			}
-		}
-		for resID, res := range doc.Resources {
-			if res.Kind == gridstore.SurfaceTerminal && res.Terminal != nil {
-				expectedActive = true
-				sfcID := resToSfc[resID]
-				owners[res.Terminal.TerminalID] = diagTerminalOwner{
-					workspaceSlug: doc.Slug,
-					tabID:         sfcToTab[sfcID],
-					surfaceID:     sfcID,
-				}
-			}
+		owners[b.TerminalID] = diagTerminalOwner{
+			pageID: pageID,
+			tabID:  tabID,
 		}
 	}
 	return expectedActive, owners, hostID, "ok", ""
@@ -386,13 +377,13 @@ func classifyDiagnosis(srv DiagnoseServerReport, eng DiagnoseEngineReport) (Diag
 	liveTermCount := len(eng.Terminals)
 	//exhaustive:enforce
 	switch eng.Status {
-	case gridstore.EngineRunning:
+	case gridv2.EngineRunning:
 		engineRunning = true
-	case gridstore.EngineLost:
+	case gridv2.EngineLost:
 		engineLost = true
-	case gridstore.EngineUnreachable:
+	case gridv2.EngineUnreachable:
 		// Transient timeout / unreachable while PID is alive — not confirmed lost.
-	case gridstore.EngineNotStarted:
+	case gridv2.EngineNotStarted:
 		// Cleanly idle / not yet spawned.
 	}
 

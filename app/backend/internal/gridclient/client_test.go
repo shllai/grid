@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 )
 
@@ -94,88 +94,89 @@ func TestResolveTarget_PrecedenceAndFailClosed(t *testing.T) {
 	}
 }
 
-func TestClient_APINegotiationCompatibleOlderServerAnd426FailClosed(t *testing.T) {
-	// 1. Compatible older server omitting api block on /api/health.
+func TestClient_APIV2NegotiationAnd426FailClosed(t *testing.T) {
+	// 1. Compatible API v2 server sends X-Grid-Api-Version: 2.
 	var gotVersionHeader string
-	var mutHits atomic.Int32
-	olderSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/health" {
+	var hits atomic.Int32
+	v2Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gridv2.PathHealth {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status":   "ok",
-				"hostname": "old-vm",
+				"hostname": "vm-v2",
+				"api":      gridv2.CurrentAPIVersionInfo(),
 			})
 			return
 		}
 		gotVersionHeader = r.Header.Get(HeaderAPIVersion)
-		mutHits.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"store_state": "ok",
-			"host":        map[string]any{"id": "host_1"},
-			"workspaces":  []any{},
+		hits.Add(1)
+		_ = json.NewEncoder(w).Encode(gridv2.ReconciledWorkspace{
+			StoreState: gridv2.StoreOK,
+			Workspace: &gridv2.WorkspaceDoc{
+				SchemaVersion: gridv2.SchemaVersionCurrent,
+				HostID:        "host_y8m4k2qx7n3p",
+				Rev:           1,
+			},
 		})
 	}))
-	defer olderSrv.Close()
+	defer v2Srv.Close()
 
-	clientNewer := New(Options{
-		Target:       Target{Source: TargetSourceFlag, Name: "old-vm", Origin: olderSrv.URL},
-		ClientAPIMin: 1,
-		ClientAPIMax: 2,
-	})
-	if _, err := clientNewer.GetHost(t.Context()); err != nil {
-		t.Fatalf("newer client against legacy server failed: %v", err)
+	cV2 := New(Options{Target: Target{Source: TargetSourceFlag, Name: "vm-v2", Origin: v2Srv.URL}})
+	ws, err := cV2.GetWorkspace(t.Context())
+	if err != nil {
+		t.Fatalf("GetWorkspace against v2 server failed: %v", err)
 	}
-	if gotVersionHeader != "1" || mutHits.Load() != 1 {
-		t.Fatalf("gotVersionHeader=%q mutHits=%d", gotVersionHeader, mutHits.Load())
+	if gotVersionHeader != "2" || hits.Load() != 1 || ws.Workspace.HostID != "host_y8m4k2qx7n3p" {
+		t.Fatalf("gotVersionHeader=%q hits=%d ws=%+v", gotVersionHeader, hits.Load(), ws)
 	}
 
-	// 2. Incompatible server advertising [3, 4] fails closed BEFORE mutation.
-	incompatHits := atomic.Int32{}
-	futureSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/health" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "ok",
-				"api":    map[string]any{"current": 4, "min": 3, "max": 4, "header": HeaderAPIVersion},
-			})
-			return
-		}
-		incompatHits.Add(1)
-	}))
-	defer futureSrv.Close()
-
-	clientIncompat := New(Options{
-		Target:       Target{Source: TargetSourceDefault, Name: "future-vm", Origin: futureSrv.URL},
-		ClientAPIMin: 1,
-		ClientAPIMax: 2,
-	})
-	_, err := clientIncompat.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: 0,
-		Slug:        "ws1",
-		Name:        "WS1",
-	})
-	var ce *ClientError
-	if !errors.As(err, &ce) || ce.Kind != ErrKindIncompatible || incompatHits.Load() != 0 || !strings.Contains(ce.Error(), "future-vm") {
-		t.Fatalf("expected incompatible fail-closed before mutation, err=%v hits=%d", err, incompatHits.Load())
-	}
-
-	// 3. HTTP 426 Upgrade Required from server is mapped to ErrKindIncompatible.
-	srv426 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/health" {
+	// 2. Legacy v1 server (or server omitting api block) is rejected fail-closed BEFORE mutation.
+	v1Hits := atomic.Int32{}
+	v1Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gridv2.PathHealth {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "ok",
 				"api":    map[string]any{"current": 1, "min": 1, "max": 1, "header": HeaderAPIVersion},
 			})
 			return
 		}
+		v1Hits.Add(1)
+	}))
+	defer v1Srv.Close()
+
+	cIncompat := New(Options{Target: Target{Source: TargetSourceDefault, Name: "legacy-vm", Origin: v1Srv.URL}})
+	_, err = cIncompat.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "W",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org"},
+		},
+	})
+	var ce *ClientError
+	if !errors.As(err, &ce) || ce.Kind != ErrKindIncompatible || v1Hits.Load() != 0 || !strings.Contains(ce.Error(), "legacy-vm") {
+		t.Fatalf("expected incompatible fail-closed before mutation, err=%v hits=%d", err, v1Hits.Load())
+	}
+
+	// 3. HTTP 426 Upgrade Required (incompatible schema) is mapped to ErrKindIncompatible.
+	srv426 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gridv2.PathHealth {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"api":    gridv2.CurrentAPIVersionInfo(),
+			})
+			return
+		}
 		w.WriteHeader(http.StatusUpgradeRequired)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": "incompatible schema_version 99",
-			"code":  "incompatible_schema_version",
+		_ = json.NewEncoder(w).Encode(gridv2.APIError{
+			Code:  gridv2.ErrCodeIncompatibleSchemaVersion,
+			Error: "incompatible schema_version 2",
 		})
 	}))
 	defer srv426.Close()
 
 	c426 := New(Options{Target: Target{Source: TargetSourceFlag, Name: "s426", Origin: srv426.URL}})
-	_, err = c426.ImportTmux(t.Context(), ImportTmuxRequest{Server: "demo"})
+	_, err = c426.GetWorkspace(t.Context())
 	if !errors.As(err, &ce) || ce.Kind != ErrKindIncompatible || ce.StatusCode != http.StatusUpgradeRequired {
 		t.Fatalf("expected ErrKindIncompatible on 426, got %v", err)
 	}
@@ -188,38 +189,40 @@ func TestClient_RiffTimeoutReconciliationAndSendNeverReplay(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/health":
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+		case r.URL.Path == gridv2.PathHealth:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"api":    gridv2.CurrentAPIVersionInfo(),
+			})
 		case r.URL.Path == "/api/grid/riff":
 			riffPosts.Add(1)
-			// Simulate slow server exceeding client request timeout while server commits.
 			time.Sleep(150 * time.Millisecond)
-			_ = json.NewEncoder(w).Encode(RiffResponse{
-				Results: nil,
-			})
+			_ = json.NewEncoder(w).Encode(RiffResponse{})
 		case strings.HasPrefix(r.URL.Path, "/api/grid/ops/"):
 			n := opLookups.Add(1)
 			if n == 1 {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"op_id":  "op_test1",
-					"status": "in_flight",
+				_ = json.NewEncoder(w).Encode(gridv2.OpLookupResp{
+					OpID:   "op_test1",
+					Status: gridv2.OpStatusInFlight,
 				})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"op_id":  "op_test1",
-				"status": "committed",
+				"status": gridv2.OpStatusCommitted,
 				"result": map[string]any{
 					"op_id":             "op_test1",
 					"idempotent_replay": true,
 					"results": []map[string]any{{
-						"workspace_id":   "ws_01",
-						"workspace_slug": "hexokit",
-						"tab_id":         "tab_01",
+						"host_id": "host_y8m4k2qx7n3p",
+						"page_id": "pg_3mx8k4qp9w2d",
+						"tab_id":  "tab_7kf3m9x2qp4d",
+						"tabs":    []string{"tab_7kf3m9x2qp4d"},
+						"url":     "tab_7kf3m9x2qp4d",
 					}},
 				},
 			})
-		case r.URL.Path == "/api/grid/terminals/send":
+		case r.URL.Path == gridv2.PathTerminalsSend:
 			sendPosts.Add(1)
 			time.Sleep(150 * time.Millisecond)
 			_ = json.NewEncoder(w).Encode(map[string]any{"report": "delivered"})
@@ -231,116 +234,70 @@ func TestClient_RiffTimeoutReconciliationAndSendNeverReplay(t *testing.T) {
 		Target:         Target{Source: TargetSourceFlag, Name: "slow-vm", Origin: srv.URL},
 		RequestTimeout: 50 * time.Millisecond,
 	})
-
-	// Pre-negotiate health so timeout budget goes cleanly to POST.
 	if _, err := client.EnsureCompatible(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. Riff times out on POST -> reconciles in_flight -> committed via GET /api/grid/ops/{opId} with ZERO second POST!
-	resp, err := client.Riff(t.Context(), RiffRequest{
-		OpID:      "op_test1",
-		Workspace: "hexokit",
-	})
+	// 1. Riff times out -> reconciles in_flight -> committed via GET /api/grid/ops/{opId} with ZERO second POST.
+	resp, err := client.Riff(t.Context(), RiffRequest{OpID: "op_test1"})
 	if err != nil {
 		t.Fatalf("Riff reconciliation err = %v", err)
 	}
-	if riffPosts.Load() != 1 || opLookups.Load() < 2 || len(resp.Results) != 1 || resp.Results[0].TabID != "tab_01" {
+	if riffPosts.Load() != 1 || opLookups.Load() < 2 || len(resp.Results) != 1 || resp.Results[0].TabID != "tab_7kf3m9x2qp4d" {
 		t.Fatalf("riffPosts=%d opLookups=%d resp=%+v", riffPosts.Load(), opLookups.Load(), resp)
 	}
 
-	// 2. SendTerminal times out -> NEVER retries, returns ErrKindAmbiguousTimeout with warning.
-	_, err = client.SendTerminal(t.Context(), SendRequest{Target: "sfc_1", Text: "hello"})
+	// 2. SendTerminal times out -> NEVER retries, returns ErrKindAmbiguousTimeout.
+	_, err = client.SendTerminal(t.Context(), SendRequest{TabID: "tab_7kf3m9x2qp4d", Text: "hello"})
 	var ce *ClientError
 	if !errors.As(err, &ce) || ce.Kind != ErrKindAmbiguousTimeout || sendPosts.Load() != 1 {
 		t.Fatalf("expected ErrKindAmbiguousTimeout with 1 send POST, got err=%v sendPosts=%d", err, sendPosts.Load())
 	}
-	if !strings.Contains(ce.Error(), "NOT replayed") {
-		t.Fatalf("expected NOT replayed warning in error: %v", ce)
+	if !strings.Contains(ce.Error(), "never auto-replayed") {
+		t.Fatalf("expected never auto-replayed warning in error: %v", ce)
 	}
 }
 
-func TestClient_IdempotentPostReconciliation_BareHostWorkspaceAndTwoWorkspaceReceipts(t *testing.T) {
-	wsID := gridstore.NewWorkspaceID()
-	wsID2 := gridstore.NewWorkspaceID()
-	tabID := gridstore.NewTabID()
-	sfcID := gridstore.NewSurfaceID()
-	stkID := gridstore.NewStackID()
-
-	bareHost := gridstore.HostDoc{
-		SchemaVersion:  1,
-		Rev:            7,
-		WorkspaceOrder: []string{wsID, wsID2},
-		Workspaces: map[string]gridstore.WorkspaceSummary{
-			wsID:  {ID: wsID, Slug: "alpha", Name: "Alpha"},
-			wsID2: {ID: wsID2, Slug: "beta", Name: "Beta"},
-		},
-	}
-	bareWS := gridstore.WorkspaceDoc{
-		SchemaVersion: 1,
+func TestClient_IdempotentPostReconciliationV2(t *testing.T) {
+	wsDoc := gridv2.WorkspaceDoc{
+		SchemaVersion: gridv2.SchemaVersionCurrent,
+		HostID:        "host_y8m4k2qx7n3p",
 		Rev:           12,
-		ID:            wsID,
-		Slug:          "alpha",
 		Name:          "Alpha Updated",
-		TabOrder:      []string{tabID},
-		Tabs: map[string]gridstore.Tab{
-			tabID: {
-				ID:             tabID,
-				Title:          "main",
-				FocusedStackID: stkID,
-				Layout: &gridstore.LayoutNode{
-					Type:            gridstore.LayoutStack,
-					ID:              stkID,
-					ActiveSurfaceID: sfcID,
-					SurfaceIDs:      []string{sfcID},
-				},
-			},
-		},
-		Surfaces:  map[string]gridstore.Surface{},
-		Resources: map[string]gridstore.Resource{},
 	}
-	twoWS := map[string]any{
-		"src": bareWS,
-		"dst": gridstore.WorkspaceDoc{
-			SchemaVersion: 1,
-			Rev:           4,
-			ID:            wsID2,
-			Slug:          "beta",
-			Name:          "Beta",
-		},
-	}
+	pageDoc := gridv2.Page{ID: "pg_3mx8k4qp9w2d", Title: "Release"}
+	tabDoc := gridv2.Tab{ID: "tab_7kf3m9x2qp4d", PageID: pageDoc.ID, Kind: gridv2.TabWebview, Title: "Docs"}
 
 	receipts := map[string]any{
-		"op_reorder_ws": bareHost,
-		"op_delete_ws":  bareHost,
-		"op_update_ws":  bareWS,
-		"op_layout":     bareWS,
-		"op_close_tab":  bareWS,
-		"op_move_intra": bareWS,
-		"op_move_cross": twoWS,
-		"op_empty":      nil,
+		"op_update_ws": gridv2.WorkspaceMutationResp{Workspace: wsDoc},
+		"op_create_pg": gridv2.PageMutationResp{Workspace: wsDoc, Page: pageDoc},
+		"op_move_tab":  gridv2.TabMutationResp{Workspace: wsDoc, Page: pageDoc, Tab: tabDoc},
+		"op_close_tab": gridv2.CloseTabResp{Workspace: wsDoc, ClosedTabID: tabDoc.ID},
+		"op_empty":     nil,
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/health" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+		if r.URL.Path == gridv2.PathHealth {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"api":    gridv2.CurrentAPIVersionInfo(),
+			})
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/grid/ops/") {
 			opID := strings.TrimPrefix(r.URL.Path, "/api/grid/ops/")
 			res, ok := receipts[opID]
 			if !ok {
-				_ = json.NewEncoder(w).Encode(map[string]any{"op_id": opID, "status": "unknown"})
+				_ = json.NewEncoder(w).Encode(gridv2.OpLookupResp{OpID: opID, Status: gridv2.OpStatusUnknown})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"op_id":  opID,
-				"status": "committed",
+				"status": gridv2.OpStatusCommitted,
 				"result": res,
 			})
 			return
 		}
-		// Simulate ambiguous timeout on all POSTs.
 		time.Sleep(150 * time.Millisecond)
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	}))
@@ -354,81 +311,44 @@ func TestClient_IdempotentPostReconciliation_BareHostWorkspaceAndTwoWorkspaceRec
 		t.Fatal(err)
 	}
 
-	// ReorderWorkspaces -> bare HostDoc
-	reord, err := client.ReorderWorkspaces(t.Context(), gridstore.ReorderWorkspacesReq{
-		ExpectedRev:    6,
-		OpID:           "op_reorder_ws",
-		WorkspaceOrder: []string{wsID, wsID2},
-	})
-	if err != nil || !reord.IdempotentReplay || reord.Host.Rev != 7 || len(reord.Host.WorkspaceOrder) != 2 {
-		t.Fatalf("ReorderWorkspaces reconciled = (%+v, %v)", reord, err)
-	}
-
-	// DeleteWorkspace -> bare HostDoc
-	del, err := client.DeleteWorkspace(t.Context(), wsID2, gridstore.DeleteWorkspaceReq{
-		ExpectedRev: 6,
-		OpID:        "op_delete_ws",
-	})
-	if err != nil || !del.IdempotentReplay || del.Host.Rev != 7 {
-		t.Fatalf("DeleteWorkspace reconciled = (%+v, %v)", del, err)
-	}
-
-	// UpdateWorkspace -> bare WorkspaceDoc
 	newName := "Alpha Updated"
-	upd, err := client.UpdateWorkspace(t.Context(), wsID, gridstore.UpdateWorkspaceReq{
+	upd, err := client.UpdateWorkspace(t.Context(), gridv2.UpdateWorkspaceReq{
 		ExpectedRev: 11,
 		OpID:        "op_update_ws",
 		Name:        &newName,
 	})
-	if err != nil || !upd.IdempotentReplay || upd.Workspace.ID != wsID || upd.Workspace.Rev != 12 || upd.Workspace.Name != "Alpha Updated" {
+	if err != nil || !upd.IdempotentReplay || upd.Workspace.Rev != 12 || upd.Workspace.Name != "Alpha Updated" {
 		t.Fatalf("UpdateWorkspace reconciled = (%+v, %v)", upd, err)
 	}
 
-	// UpdateLayout -> bare WorkspaceDoc
-	lay, err := client.UpdateLayout(t.Context(), wsID, gridstore.UpdateLayoutReq{
+	pg, err := client.CreatePage(t.Context(), gridv2.CreatePageReq{
 		ExpectedRev: 11,
-		OpID:        "op_layout",
-		TabID:       tabID,
-		Action:      gridstore.LayoutActionFocusStack,
-		StackID:     stkID,
+		OpID:        "op_create_pg",
+		Title:       "Release",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "Docs", Webview: &gridv2.WebviewTabSpec{URL: "https://example.org"}},
 	})
-	if err != nil || !lay.IdempotentReplay || lay.Workspace.ID != wsID || lay.Workspace.Rev != 12 {
-		t.Fatalf("UpdateLayout reconciled = (%+v, %v)", lay, err)
+	if err != nil || !pg.IdempotentReplay || pg.Page.ID != pageDoc.ID {
+		t.Fatalf("CreatePage reconciled = (%+v, %v)", pg, err)
 	}
 
-	// CloseTab -> bare WorkspaceDoc
-	cls, err := client.CloseTab(t.Context(), wsID, tabID, gridstore.CloseReq{
+	mv, err := client.MoveTab(t.Context(), tabDoc.ID, gridv2.MoveTabReq{
+		ExpectedRev: 11,
+		OpID:        "op_move_tab",
+		Target:      gridv2.TabMoveTarget{Mode: gridv2.MoveNewPage},
+	})
+	if err != nil || !mv.IdempotentReplay || mv.Tab.ID != tabDoc.ID {
+		t.Fatalf("MoveTab reconciled = (%+v, %v)", mv, err)
+	}
+
+	cls, err := client.CloseTab(t.Context(), tabDoc.ID, gridv2.CloseTabReq{
 		ExpectedRev: 11,
 		OpID:        "op_close_tab",
 	})
-	if err != nil || !cls.IdempotentReplay || cls.Workspace.ID != wsID || cls.Workspace.Rev != 12 {
+	if err != nil || !cls.IdempotentReplay || cls.ClosedTabID != tabDoc.ID {
 		t.Fatalf("CloseTab reconciled = (%+v, %v)", cls, err)
 	}
 
-	// MoveSurface (intra-workspace bare WorkspaceDoc)
-	mv1, err := client.MoveSurface(t.Context(), wsID, gridstore.MoveSurfaceReq{
-		ExpectedRev: 11,
-		OpID:        "op_move_intra",
-		SurfaceID:   sfcID,
-		TargetTabID: tabID,
-	})
-	if err != nil || !mv1.IdempotentReplay || mv1.Workspace.ID != wsID || mv1.Workspace.Rev != 12 {
-		t.Fatalf("MoveSurface(intra) reconciled = (%+v, %v)", mv1, err)
-	}
-
-	// MoveSurface (cross-workspace {src, dst})
-	mv2, err := client.MoveSurface(t.Context(), wsID, gridstore.MoveSurfaceReq{
-		ExpectedRev: 11,
-		OpID:        "op_move_cross",
-		SurfaceID:   sfcID,
-		TargetTabID: tabID,
-	})
-	if err != nil || !mv2.IdempotentReplay || mv2.Workspace.ID != wsID || mv2.Workspace.Rev != 12 {
-		t.Fatalf("MoveSurface(cross) reconciled = (%+v, %v)", mv2, err)
-	}
-
-	// Empty committed receipt must fail explicitly rather than returning zeroed struct.
-	if _, err := client.UpdateWorkspace(t.Context(), wsID, gridstore.UpdateWorkspaceReq{
+	if _, err := client.UpdateWorkspace(t.Context(), gridv2.UpdateWorkspaceReq{
 		ExpectedRev: 11,
 		OpID:        "op_empty",
 	}); err == nil {

@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"grid/internal/autopilot"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 )
 
 func TestRuntimeLockPlanTickIsolatesPlansAndSerializesSamePlan_RaceSafe(t *testing.T) {
@@ -87,26 +88,16 @@ func TestBuildGridPlanMachineEnvIsolatesTwoPlansAcrossRestart_RaceSafe(t *testin
 	gridDir := filepath.Join(tmp, "grid")
 	statePath := filepath.Join(tmp, "operator", operator.HostStateFileName)
 
-	openService := func() (*gridstore.Store, *gridstore.Service) {
-		store := gridstore.NewStore(gridDir)
-		svc := gridstore.NewService(store, nil, gridstore.ServiceOptions{})
-		return store, svc
+	openService := func() (*gridpages.Store, *gridpages.Service, *planbindings.Service) {
+		store := gridpages.NewIntegratedStore(gridDir, gridpages.StoreOptions{DefaultName: "aws-01"})
+		svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
+		pb := planbindings.NewService(gridpages.NewPlanBindingsCoordinator(store))
+		return store, svc, pb
 	}
 
-	store1, _ := openService()
-	wsID := gridstore.NewWorkspaceID()
-	if _, _, _, err := store1.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "aws-01",
-		Name:          "aws-01",
-		TabOrder:      []string{},
-		Tabs:          map[string]gridstore.Tab{},
-		Surfaces:      map[string]gridstore.Surface{},
-		Resources:     map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{}); err != nil {
+	store1, _, _ := openService()
+	hostID, err := store1.HostID(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,14 +109,14 @@ func TestBuildGridPlanMachineEnvIsolatesTwoPlansAcrossRestart_RaceSafe(t *testin
 	if err := operator.Mutate(statePath, func(st *operator.State) error {
 		st.Attempts = append(st.Attempts,
 			operator.Attempt{
-				ID: idA, Workspace: "aws-01", PlanKey: planA, IssueKey: "SHL-1",
+				ID: idA, Workspace: hostID, PlanKey: planA, IssueKey: "SHL-1",
 				Branch: operator.PlanWorktreeName(planA, "SHL-1"),
-				Pane:   "sfc_a", Escalated: map[string]interface{}{},
+				Pane:   "tab_3mx8k4qp9w2d", Escalated: map[string]interface{}{},
 			},
 			operator.Attempt{
-				ID: idB, Workspace: "aws-01", PlanKey: planB, IssueKey: "SHL-1",
+				ID: idB, Workspace: hostID, PlanKey: planB, IssueKey: "SHL-1",
 				Branch: operator.PlanWorktreeName(planB, "SHL-1"),
-				Pane:   "sfc_b", Escalated: map[string]interface{}{},
+				Pane:   "tab_7kf3m9x2qp4d", Escalated: map[string]interface{}{},
 			},
 		)
 		return nil
@@ -137,24 +128,26 @@ func TestBuildGridPlanMachineEnvIsolatesTwoPlansAcrossRestart_RaceSafe(t *testin
 	if err := store1.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store2, svc2 := openService()
+	store2, svc2, pb2 := openService()
 	t.Cleanup(func() { _ = store2.Close() })
 
 	ctx := context.Background()
 	envA, err := BuildGridPlanMachineEnv(ctx, GridPlanEnvOptions{
-		Service:   svc2,
-		Workspace: "aws-01",
-		PlanKey:   planA,
-		StatePath: statePath,
+		Service:      svc2,
+		PlanBindings: pb2,
+		Workspace:    hostID,
+		PlanKey:      planA,
+		StatePath:    statePath,
 	})
 	if err != nil {
 		t.Fatalf("BuildGridPlanMachineEnv(planA): %v", err)
 	}
 	envB, err := BuildGridPlanMachineEnv(ctx, GridPlanEnvOptions{
-		Service:   svc2,
-		Workspace: "aws-01",
-		PlanKey:   planB,
-		StatePath: statePath,
+		Service:      svc2,
+		PlanBindings: pb2,
+		Workspace:    hostID,
+		PlanKey:      planB,
+		StatePath:    statePath,
 	})
 	if err != nil {
 		t.Fatalf("BuildGridPlanMachineEnv(planB): %v", err)
@@ -162,9 +155,10 @@ func TestBuildGridPlanMachineEnvIsolatesTwoPlansAcrossRestart_RaceSafe(t *testin
 
 	// Invalid / empty PlanKey must fail closed.
 	if _, err := BuildGridPlanMachineEnv(ctx, GridPlanEnvOptions{
-		Service:   svc2,
-		Workspace: "aws-01",
-		StatePath: statePath,
+		Service:      svc2,
+		PlanBindings: pb2,
+		Workspace:    hostID,
+		StatePath:    statePath,
 	}); err == nil {
 		t.Fatal("expected BuildGridPlanMachineEnv to reject empty PlanKey")
 	}

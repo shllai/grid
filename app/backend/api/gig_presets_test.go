@@ -13,7 +13,8 @@ import (
 	"testing"
 
 	"grid/internal/gigsettings"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/testutil"
 	"grid/internal/tmux"
 )
@@ -51,6 +52,7 @@ func gigRequest(t *testing.T, ops TmuxOps, method, path, body string) *httptest.
 	t.Helper()
 	router := newTestRouter(&mockSessionFetcher{}, ops)
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -277,6 +279,7 @@ func TestGigPresets_refreshModelsAlsoRefreshesFacts(t *testing.T) {
 	s.SetGigFactsRefresher(func(context.Context) error { refreshed++; return nil })
 
 	req := httptest.NewRequest(http.MethodPost, "/api/gig/models/refresh", strings.NewReader(""))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(rec, req)
@@ -589,52 +592,64 @@ func TestGigPresetsRenameAndDeleteSweepsGridWorkspaces(t *testing.T) {
 		testutil.GigRule{Match: "preset rm late --json", Stdout: `{"schema":1,"result":{"name":"late"}}`},
 	))
 
-	store := gridstore.NewStore(t.TempDir())
-	wsID := gridstore.NewWorkspaceID()
-	tabID := gridstore.NewTabID()
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		AgentPreset:   "night",
-		TabOrder:      []string{tabID},
-		Tabs: map[string]gridstore.Tab{
-			tabID: {ID: tabID, Title: "t1", AgentPreset: "night"},
-		},
-		Surfaces:  map[string]gridstore.Surface{},
-		Resources: map[string]gridstore.Resource{},
-	}, 0, gridstore.OpSpec{})
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "HexoKit"})
+	t.Cleanup(func() { _ = store.Close() })
+	wsDoc, err := store.ReadWorkspace(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	night := "night"
+	upd, err := store.UpdateWorkspace(context.Background(), gridv2.UpdateWorkspaceReq{
+		ExpectedRev: wsDoc.Rev,
+		AgentPreset: &night,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := store.CreatePage(context.Background(), gridv2.CreatePageReq{
+		ExpectedRev: upd.Workspace.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:        gridv2.TabWebview,
+			Title:       "t1",
+			AgentPreset: "night",
+			Webview:     &gridv2.WebviewTabSpec{URL: "https://example.org"},
+		},
+	}, gridpages.TerminalBinding{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabID := pg.Tab.ID
 
 	router, srv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, nil, "test-host")
-	srv.SetGridService(gridstore.NewService(store, gridstore.NewMuxManager(t.TempDir(), ""), gridstore.ServiceOptions{}))
+	srv.SetGridService(gridpages.NewService(store, gridpages.NewMuxManager(t.TempDir(), ""), gridpages.ServiceOptions{}))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/gig/presets/rename", strings.NewReader(`{"from":"night","to":"late"}`))
+	req.Header.Set(HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderAPIVersion, "2")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rename status = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	afterRename, err := store.ReadWorkspace(wsID)
+	afterRename, err := store.ReadWorkspace(context.Background())
 	if err != nil || afterRename.AgentPreset != "late" || afterRename.Tabs[tabID].AgentPreset != "late" {
 		t.Fatalf("after rename Grid doc = %+v, err=%v", afterRename, err)
 	}
 
 	reqDel := httptest.NewRequest(http.MethodPost, "/api/gig/presets/delete", strings.NewReader(`{"name":"late"}`))
+	reqDel.Header.Set(HeaderAPIVersion, "2")
 	reqDel.Header.Set("Content-Type", "application/json")
+	reqDel.Header.Set(HeaderAPIVersion, "2")
 	recDel := httptest.NewRecorder()
 	router.ServeHTTP(recDel, reqDel)
 	if recDel.Code != http.StatusOK {
 		t.Fatalf("delete status = %d: %s", recDel.Code, recDel.Body.String())
 	}
 
-	afterDel, err := store.ReadWorkspace(wsID)
+	afterDel, err := store.ReadWorkspace(context.Background())
 	if err != nil || afterDel.AgentPreset != "" || afterDel.Tabs[tabID].AgentPreset != "" {
 		t.Fatalf("after delete Grid doc = %+v, err=%v", afterDel, err)
 	}

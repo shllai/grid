@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,9 +16,30 @@ import (
 	"testing"
 	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/riff"
 )
+
+func doGridJSON(t *testing.T, router http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set(HeaderAPIVersion, "2")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
 
 func initTestRepoForAPIRiff(t *testing.T) string {
 	t.Helper()
@@ -49,24 +72,14 @@ func TestGridRiff_SingleflightIdempotencyAndOpLookup(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 
-	store := gridstore.NewStore(t.TempDir())
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "RiffWS"})
 	t.Cleanup(func() { _ = store.Close() })
-	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	muxMgr := gridpages.NewMuxManager(muxDir, "")
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	router, srv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, nil, "test-host")
-	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
+	svc := gridpages.NewService(store, muxMgr, gridpages.ServiceOptions{})
 	srv.SetGridService(svc)
-
-	_, wsDoc, _, err := svc.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
-		ExpectedRev: 0,
-		Slug:        "riffws",
-		Name:        "RiffWS",
-		Ephemeral:   true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	repo := initTestRepoForAPIRiff(t)
 	wtPath := t.TempDir()
@@ -86,10 +99,12 @@ func TestGridRiff_SingleflightIdempotencyAndOpLookup(t *testing.T) {
 		return riff.SpawnGrid(ctx, opts)
 	}
 
-	opID := gridstore.NewOpID()
+	opID, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload := map[string]any{
 		"op_id":     opID,
-		"workspace": "riffws",
 		"repo_root": repo,
 		"panes":     []map[string]any{{"kind": "cmd", "value": "sleep 30"}},
 	}
@@ -135,7 +150,6 @@ func TestGridRiff_SingleflightIdempotencyAndOpLookup(t *testing.T) {
 	// Concurrent second POST with different payload must fail 409 idempotency_conflict.
 	conflictPayload := map[string]any{
 		"op_id":     opID,
-		"workspace": "riffws",
 		"repo_root": repo,
 		"panes":     []map[string]any{{"kind": "cmd", "value": "echo different"}},
 	}
@@ -192,9 +206,9 @@ func TestGridRiff_SingleflightIdempotencyAndOpLookup(t *testing.T) {
 		t.Fatalf("unexpected committed lookup: %s", comm.Body.String())
 	}
 
-	// Workspace has exactly ONE tab.
-	docNow, err := store.ReadWorkspace(wsDoc.ID)
-	if err != nil || len(docNow.TabOrder) != 1 {
-		t.Fatalf("expected 1 tab in workspace, got %v (err=%v)", docNow.TabOrder, err)
+	// Host Workspace has exactly ONE Tab.
+	docNow, err := store.ReadWorkspace(context.Background())
+	if err != nil || len(docNow.Tabs) != 1 {
+		t.Fatalf("expected 1 tab in host workspace, got %v (err=%v)", docNow.Tabs, err)
 	}
 }

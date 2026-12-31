@@ -33,7 +33,8 @@ func wakeServer(t *testing.T) (*Server, string, *int) {
 
 func postWake(s *Server, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/operator/wake", strings.NewReader(body))
+	req := newV2TestRequest(http.MethodPost, "/api/operator/wake", strings.NewReader(body))
+	req.Header.Set(HeaderAPIVersion, "2")
 	s.buildRouter().ServeHTTP(rec, req)
 	return rec
 }
@@ -153,7 +154,7 @@ func TestOperatorWake_OnlyPostIsRouted(t *testing.T) {
 	s, wakePath, _ := wakeServer(t)
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodPatch} {
 		rec := httptest.NewRecorder()
-		s.buildRouter().ServeHTTP(rec, httptest.NewRequest(method, "/api/operator/wake?server=work", strings.NewReader(`{"server":"work"}`)))
+		s.buildRouter().ServeHTTP(rec, newV2TestRequest(method, "/api/operator/wake?server=work", strings.NewReader(`{"server":"work"}`)))
 		if rec.Code != http.StatusMethodNotAllowed && rec.Code != http.StatusNotFound {
 			t.Errorf("%s status = %d, want 404/405", method, rec.Code)
 		}

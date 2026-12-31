@@ -10,20 +10,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"grid/internal/config"
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/riff"
 	"grid/internal/settings"
 	"grid/internal/validate"
 )
 
-const gridRiffServerTimeout = 90 * time.Second
+const (
+	gridRiffServerTimeout   = 90 * time.Second
+	gridRiffRollbackTimeout = 10 * time.Second
+)
 
 type gridRiffFlight struct {
 	opID   string
-	scope  string
 	digest string
 	done   chan struct{}
 	resp   gridRiffResp
@@ -32,7 +33,8 @@ type gridRiffFlight struct {
 
 type gridRiffReq struct {
 	OpID               string          `json:"op_id,omitempty"`
-	Workspace          string          `json:"workspace,omitempty"`
+	PageID             string          `json:"page_id,omitempty"`
+	Solo               bool            `json:"solo,omitempty"`
 	Group              string          `json:"group,omitempty"`
 	RepoRoot           string          `json:"repo_root,omitempty"`
 	Where              string          `json:"where,omitempty"`
@@ -45,6 +47,7 @@ type gridRiffReq struct {
 	WorktreeNoUpstream bool            `json:"worktree_no_upstream,omitempty"`
 	TabTitle           string          `json:"tab_title,omitempty"`
 	Task               string          `json:"task,omitempty"`
+	PlanKey            string          `json:"plan_key,omitempty"`
 	PlanIssue          string          `json:"plan_issue,omitempty"`
 	Owner              string          `json:"owner,omitempty"`
 	Marker             string          `json:"marker,omitempty"`
@@ -78,48 +81,6 @@ func (s *Server) getRiffGridSpawnFn() func(context.Context, riff.GridOptions) (r
 	return riff.SpawnGrid
 }
 
-func resolveGridWorkspaceDocForRiff(store *gridstore.Store, explicit string) (gridstore.WorkspaceDoc, error) {
-	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		wsID, err := store.ResolveWorkspaceID(trimmed)
-		if err != nil {
-			if errors.Is(err, gridstore.ErrNotFound) {
-				return gridstore.WorkspaceDoc{}, &riff.ExitCodeError{
-					Code: riff.ExitPrecondition,
-					Msg:  fmt.Sprintf("xk riff: resolve Grid workspace %q: %v", trimmed, err),
-				}
-			}
-			return gridstore.WorkspaceDoc{}, err
-		}
-		doc, err := store.ReadWorkspace(wsID)
-		if err != nil {
-			return gridstore.WorkspaceDoc{}, err
-		}
-		if doc.Protected {
-			return gridstore.WorkspaceDoc{}, &riff.ExitCodeError{
-				Code: riff.ExitPrecondition,
-				Msg:  fmt.Sprintf("xk riff: %s is a protected system workspace — create or switch to a regular workspace", doc.Slug),
-			}
-		}
-		return doc, nil
-	}
-
-	slugs, err := store.ListUserWorkspaceSlugs()
-	if err != nil {
-		return gridstore.WorkspaceDoc{}, err
-	}
-	if len(slugs) == 0 {
-		return gridstore.WorkspaceDoc{}, &riff.ExitCodeError{
-			Code: riff.ExitPrecondition,
-			Msg:  "xk riff: no Grid workspace found (create one or pass --workspace)",
-		}
-	}
-	wsID, err := store.ResolveWorkspaceID(slugs[0])
-	if err != nil {
-		return gridstore.WorkspaceDoc{}, err
-	}
-	return store.ReadWorkspace(wsID)
-}
-
 func (s *Server) writeRiffError(w http.ResponseWriter, err error) {
 	var ece *riff.ExitCodeError
 	if errors.As(err, &ece) {
@@ -146,7 +107,7 @@ func (s *Server) writeRiffError(w http.ResponseWriter, err error) {
 		})
 		return
 	}
-	s.writeGridError(w, err)
+	writeGridV2Error(w, err)
 }
 
 // POST /api/grid/riff
@@ -156,14 +117,21 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req gridRiffReq
-	if !decodeGridBody(w, r, &req) {
+	if !decodeGridV2Body(w, r, &req) {
 		return
 	}
 
 	req.OpID = strings.TrimSpace(req.OpID)
 	if req.OpID != "" {
-		if err := gridstore.ValidateOpID(req.OpID); err != nil {
-			s.writeGridError(w, err)
+		if err := gridv2.ValidateOpID(req.OpID); err != nil {
+			writeGridV2Error(w, err)
+			return
+		}
+	}
+	req.PageID = strings.TrimSpace(req.PageID)
+	if req.PageID != "" {
+		if err := gridv2.ValidatePageID(req.PageID); err != nil {
+			writeGridV2Error(w, err)
 			return
 		}
 	}
@@ -174,7 +142,7 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 	if req.Count < 1 {
 		s.writeRiffError(w, &riff.ExitCodeError{
 			Code: riff.ExitValidation,
-			Msg:  fmt.Sprintf("xk riff: --count requires a positive integer (got %d)", req.Count),
+			Msg:  fmt.Sprintf("grid riff: --count requires a positive integer (got %d)", req.Count),
 		})
 		return
 	}
@@ -208,9 +176,9 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wsDoc, err := resolveGridWorkspaceDocForRiff(sv.Store(), req.Workspace)
+	wsDoc, err := sv.Store().ReadWorkspace(r.Context())
 	if err != nil {
-		s.writeRiffError(w, err)
+		writeGridV2Error(w, err)
 		return
 	}
 
@@ -239,7 +207,7 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 	if repoRoot == "" && strings.TrimSpace(req.ExistingWorktree) == "" {
 		s.writeRiffError(w, &riff.ExitCodeError{
 			Code: riff.ExitPrecondition,
-			Msg:  "xk riff: not inside a git repository — pass --repo <path>",
+			Msg:  "grid riff: not inside a git repository — pass --repo <path>",
 		})
 		return
 	}
@@ -262,14 +230,14 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		repoRoot = abs
 	}
 
-	digest, err := gridstore.DigestPayload(req)
+	digest, err := gridpages.DigestOperation("riff", wsDoc.HostID, req)
 	if err != nil {
-		s.writeGridError(w, err)
+		writeGridV2Error(w, err)
 		return
 	}
 
 	var flight *gridRiffFlight
-	flightKey := wsDoc.ID + "\x00" + req.OpID
+	flightKey := wsDoc.HostID + "\x00" + req.OpID
 
 	if req.OpID != "" {
 		s.riffFlightsMu.Lock()
@@ -279,7 +247,7 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		if existing, ok := s.riffFlights[flightKey]; ok {
 			s.riffFlightsMu.Unlock()
 			if existing.digest != digest {
-				s.writeGridError(w, &gridstore.IdempotencyConflictError{OpID: req.OpID})
+				writeGridV2Error(w, &gridpages.IdempotencyConflictError{OpID: req.OpID})
 				return
 			}
 			select {
@@ -298,17 +266,17 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		resBytes, found, rerr := sv.Store().CheckOpReplay(wsDoc.ID, gridstore.OpSpec{OpID: req.OpID, Digest: digest})
+		resBytes, found, rerr := sv.Store().CheckOpReplay(r.Context(), gridpages.OpSpec{OpID: req.OpID, Digest: digest})
 		if rerr != nil {
 			s.riffFlightsMu.Unlock()
-			s.writeGridError(w, rerr)
+			writeGridV2Error(w, rerr)
 			return
 		}
 		if found {
 			s.riffFlightsMu.Unlock()
 			var replay gridRiffResp
 			if uerr := json.Unmarshal(resBytes, &replay); uerr != nil {
-				s.writeGridError(w, fmt.Errorf("decode stored idempotent riff receipt for %s: %w", req.OpID, uerr))
+				writeGridV2Error(w, fmt.Errorf("decode stored idempotent riff receipt for %s: %w", req.OpID, uerr))
 				return
 			}
 			replay.IdempotentReplay = true
@@ -318,7 +286,6 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 
 		flight = &gridRiffFlight{
 			opID:   req.OpID,
-			scope:  wsDoc.ID,
 			digest: digest,
 			done:   make(chan struct{}),
 		}
@@ -326,21 +293,25 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		s.riffFlightsMu.Unlock()
 	}
 
+	untrackInFlight := sv.TrackInFlightOp(req.OpID)
 	flightFinished := false
 	finishFlight := func(resp gridRiffResp, ferr error) {
-		if flight == nil || flightFinished {
+		if flightFinished {
 			return
 		}
 		flightFinished = true
-		flight.resp = resp
-		flight.err = ferr
-		close(flight.done)
-		s.riffFlightsMu.Lock()
-		delete(s.riffFlights, flightKey)
-		s.riffFlightsMu.Unlock()
+		untrackInFlight()
+		if flight != nil {
+			flight.resp = resp
+			flight.err = ferr
+			close(flight.done)
+			s.riffFlightsMu.Lock()
+			delete(s.riffFlights, flightKey)
+			s.riffFlightsMu.Unlock()
+		}
 	}
 	defer func() {
-		if flight != nil && !flightFinished {
+		if !flightFinished {
 			finishFlight(gridRiffResp{}, errors.New("riff aborted unexpectedly"))
 		}
 	}()
@@ -352,7 +323,7 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 		for _, p := range spec.Panes {
 			if p.Kind == riff.PaneKindSkill {
 				if perr := riff.CheckPickedPreset(spawnCtx, req.AgentPreset, repoRoot); perr != nil {
-					e := &riff.ExitCodeError{Code: riff.ExitValidation, Msg: "xk riff: " + perr.Error()}
+					e := &riff.ExitCodeError{Code: riff.ExitValidation, Msg: "grid riff: " + perr.Error()}
 					finishFlight(gridRiffResp{}, e)
 					s.writeRiffError(w, e)
 					return
@@ -364,16 +335,18 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 
 	origin := s.CanonicalOrigin()
 	if origin == "" {
-		origin = requestOrigin(r)
+		origin = wsDoc.CanonicalOrigin
 	}
 
 	spawnFn := s.getRiffGridSpawnFn()
 	results := make([]riff.GridResult, 0, req.Count)
 	for i := 0; i < req.Count; i++ {
 		res, serr := spawnFn(spawnCtx, riff.GridOptions{
+			Service:            sv,
 			Store:              sv.Store(),
 			Mux:                sv.Mux(),
-			Workspace:          wsDoc.Slug,
+			PageID:             req.PageID,
+			Solo:               req.Solo,
 			Group:              strings.TrimSpace(req.Group),
 			RepoRoot:           repoRoot,
 			Where:              req.Where,
@@ -386,6 +359,7 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 			WorktreeNoUpstream: req.WorktreeNoUpstream,
 			TabTitle:           req.TabTitle,
 			Task:               req.Task,
+			PlanKey:            req.PlanKey,
 			PlanIssue:          req.PlanIssue,
 			Owner:              req.Owner,
 			Marker:             req.Marker,
@@ -396,12 +370,15 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 			EffectiveSpec:      spec,
 		})
 		if serr != nil {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), gridTerminalRPCTimeout)
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), gridRiffRollbackTimeout)
 			for _, prev := range results {
-				if docNow, rerr := sv.Store().ReadWorkspace(prev.WorkspaceID); rerr == nil {
-					_, _, _ = sv.CloseTab(rbCtx, prev.WorkspaceID, prev.TabID, gridstore.CloseReq{
-						ExpectedRev: docNow.Rev,
-					})
+				for _, tid := range prev.TabIDs {
+					if docNow, rerr := sv.Store().ReadWorkspace(rbCtx); rerr == nil {
+						_, _ = sv.CloseTab(rbCtx, tid, gridv2.CloseTabReq{
+							ExpectedRev:       docNow.Rev,
+							ConfirmActiveWork: true,
+						})
+					}
 				}
 			}
 			rbCancel()
@@ -419,14 +396,10 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.OpID != "" {
-		rev := wsDoc.Rev
-		if wsNow, rerr := sv.Store().ReadWorkspace(wsDoc.ID); rerr == nil {
-			rev = wsNow.Rev
-		}
 		if rawResp, merr := json.Marshal(resp); merr == nil {
-			if recErr := sv.Store().RecordOp(wsDoc.ID, gridstore.OpSpec{OpID: req.OpID, Digest: digest}, rev, rawResp); recErr != nil {
+			if recErr := sv.Store().RecordExternalOp(spawnCtx, gridpages.OpSpec{OpID: req.OpID, Digest: digest}, rawResp); recErr != nil {
 				finishFlight(gridRiffResp{}, recErr)
-				s.writeGridError(w, recErr)
+				writeGridV2Error(w, recErr)
 				return
 			}
 		}
@@ -434,72 +407,4 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 
 	finishFlight(resp, nil)
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// GET /api/grid/ops/{opId}?scope=...
-func (s *Server) handleGridOpLookup(w http.ResponseWriter, r *http.Request) {
-	sv := s.requireGridService(w)
-	if sv == nil {
-		return
-	}
-	opID := strings.TrimSpace(chi.URLParam(r, "opId"))
-	if err := gridstore.ValidateOpID(opID); err != nil {
-		s.writeGridError(w, err)
-		return
-	}
-
-	rawScope := strings.TrimSpace(r.URL.Query().Get("scope"))
-	resolvedScope := rawScope
-	if resolvedScope != "" && resolvedScope != "host" {
-		wsID, err := sv.Store().ResolveWorkspaceID(resolvedScope)
-		if err != nil {
-			s.writeGridError(w, err)
-			return
-		}
-		resolvedScope = wsID
-	}
-
-	// Check in-flight singleflight map first.
-	s.riffFlightsMu.Lock()
-	var inFlightScope string
-	foundInFlight := false
-	for _, fl := range s.riffFlights {
-		if fl.opID == opID && (resolvedScope == "" || fl.scope == resolvedScope) {
-			foundInFlight = true
-			inFlightScope = fl.scope
-			break
-		}
-	}
-	s.riffFlightsMu.Unlock()
-
-	if foundInFlight {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"op_id":  opID,
-			"scope":  inFlightScope,
-			"status": gridstore.OpStatusInFlight.String(),
-		})
-		return
-	}
-
-	entry, found, err := sv.Store().LookupOp(opID, resolvedScope)
-	if err != nil {
-		s.writeGridError(w, err)
-		return
-	}
-	if !found {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"op_id":  opID,
-			"status": gridstore.OpStatusUnknown.String(),
-		})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"op_id":             entry.OpID,
-		"scope":             entry.Scope,
-		"status":            gridstore.OpStatusCommitted.String(),
-		"rev":               entry.Rev,
-		"result":            entry.ResultJSON,
-		"idempotent_replay": true,
-	})
 }

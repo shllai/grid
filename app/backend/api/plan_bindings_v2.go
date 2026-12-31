@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/operator"
 	"grid/internal/planbindings"
@@ -35,6 +36,14 @@ func WithPlanBindingsWake(fn func(planKey operator.PlanKey, reason string)) Plan
 	}
 }
 
+// WithPlanBindingsServiceFn resolves *planbindings.Service dynamically per
+// request (used when mounting routes on api.Server before SetPlanBindings runs).
+func WithPlanBindingsServiceFn(fn func() *planbindings.Service) PlanBindingsHandlerOption {
+	return func(h *PlanBindingsHandler) {
+		h.svcFn = fn
+	}
+}
+
 // PlanBindingsHandler serves the Grid Pages API v2 multi-plan binding routes:
 //   - GET  /api/grid/plan-bindings
 //   - POST /api/grid/plan-bindings/bind
@@ -45,9 +54,19 @@ func WithPlanBindingsWake(fn func(planKey operator.PlanKey, reason string)) Plan
 // returns canonical gridv2.APIError envelopes on all errors.
 type PlanBindingsHandler struct {
 	svc       *planbindings.Service
+	svcFn     func() *planbindings.Service
 	onChanged func(planKey string)
 	onWake    func(planKey operator.PlanKey, reason string)
 	router    chi.Router
+}
+
+func (h *PlanBindingsHandler) service() *planbindings.Service {
+	if h.svcFn != nil {
+		if sv := h.svcFn(); sv != nil {
+			return sv
+		}
+	}
+	return h.svc
 }
 
 // NewPlanBindingsHandler constructs a standalone API v2 plan-bindings HTTP
@@ -93,14 +112,15 @@ func apiV2VersionGuardMiddleware(next http.Handler) http.Handler {
 }
 
 func (h *PlanBindingsHandler) handleList(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
+	sv := h.service()
+	if sv == nil {
 		writeJSON(w, gridv2.ErrCodeEngineUnavailable.HTTPStatus(), gridv2.APIError{
 			Code:  gridv2.ErrCodeEngineUnavailable,
 			Error: "plan bindings service unavailable",
 		})
 		return
 	}
-	resp, err := h.svc.List(r.Context())
+	resp, err := sv.List(r.Context())
 	if err != nil {
 		status, apiErr := planbindings.MapAPIError(err)
 		writeJSON(w, status, apiErr)
@@ -110,7 +130,8 @@ func (h *PlanBindingsHandler) handleList(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *PlanBindingsHandler) handleBind(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
+	sv := h.service()
+	if sv == nil {
 		writeJSON(w, gridv2.ErrCodeEngineUnavailable.HTTPStatus(), gridv2.APIError{
 			Code:  gridv2.ErrCodeEngineUnavailable,
 			Error: "plan bindings service unavailable",
@@ -121,7 +142,7 @@ func (h *PlanBindingsHandler) handleBind(w http.ResponseWriter, r *http.Request)
 	if !decodeStrictV2JSON(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.Bind(r.Context(), req)
+	resp, err := sv.Bind(r.Context(), req)
 	if err != nil {
 		status, apiErr := planbindings.MapAPIError(err)
 		writeJSON(w, status, apiErr)
@@ -141,7 +162,8 @@ func (h *PlanBindingsHandler) handleBind(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *PlanBindingsHandler) handleUnbind(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
+	sv := h.service()
+	if sv == nil {
 		writeJSON(w, gridv2.ErrCodeEngineUnavailable.HTTPStatus(), gridv2.APIError{
 			Code:  gridv2.ErrCodeEngineUnavailable,
 			Error: "plan bindings service unavailable",
@@ -152,7 +174,7 @@ func (h *PlanBindingsHandler) handleUnbind(w http.ResponseWriter, r *http.Reques
 	if !decodeStrictV2JSON(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.Unbind(r.Context(), req)
+	resp, err := sv.Unbind(r.Context(), req)
 	if err != nil {
 		status, apiErr := planbindings.MapAPIError(err)
 		writeJSON(w, status, apiErr)
@@ -165,7 +187,8 @@ func (h *PlanBindingsHandler) handleUnbind(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *PlanBindingsHandler) handleSetOperator(w http.ResponseWriter, r *http.Request) {
-	if h.svc == nil {
+	sv := h.service()
+	if sv == nil {
 		writeJSON(w, gridv2.ErrCodeEngineUnavailable.HTTPStatus(), gridv2.APIError{
 			Code:  gridv2.ErrCodeEngineUnavailable,
 			Error: "plan bindings service unavailable",
@@ -176,7 +199,7 @@ func (h *PlanBindingsHandler) handleSetOperator(w http.ResponseWriter, r *http.R
 	if !decodeStrictV2JSON(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.SetOperator(r.Context(), req)
+	resp, err := sv.SetOperator(r.Context(), req)
 	if err != nil {
 		status, apiErr := planbindings.MapAPIError(err)
 		writeJSON(w, status, apiErr)
@@ -260,26 +283,43 @@ func (r *sliceReader) Read(p []byte) (int, error) {
 // so plan enumeration and API v2 plan-binding routes use plan_bindings instead
 // of the legacy singleton workspace plan reference.
 func (s *Server) SetPlanBindings(svc *planbindings.Service) {
+	s.plans.v2BindingsMu.Lock()
 	s.plans.v2Bindings = svc
+	s.plans.v2BindingsMu.Unlock()
 }
 
-// PlanBindingsService returns the Server's multi-plan bindings service, if set.
+// PlanBindingsService returns the Server's multi-plan bindings service, lazily
+// constructing one over GridService().Store() when not explicitly injected.
 func (s *Server) PlanBindingsService() *planbindings.Service {
+	s.plans.v2BindingsMu.Lock()
+	defer s.plans.v2BindingsMu.Unlock()
+	if s.plans.v2Bindings != nil {
+		return s.plans.v2Bindings
+	}
+	if sv := s.getGridService(); sv != nil && sv.Store() != nil {
+		s.plans.v2Bindings = planbindings.NewService(gridpages.NewPlanBindingsCoordinator(sv.Store()))
+	}
 	return s.plans.v2Bindings
+}
+
+// PlanBindings implements serverruntime.ServerBridge.
+func (s *Server) PlanBindings() *planbindings.Service {
+	return s.PlanBindingsService()
 }
 
 // RegisterPlanBindingsV2Routes mounts the API v2 plan-binding endpoints onto r
 // backed by s.PlanBindingsService() and wired to Server change/kick hooks.
 func (s *Server) RegisterPlanBindingsV2Routes(r chi.Router) {
 	h := NewPlanBindingsHandler(
-		s.plans.v2Bindings,
+		nil,
+		WithPlanBindingsServiceFn(s.PlanBindingsService),
 		WithPlanBindingsChanged(func(planKey string) {
 			s.PlanChanged(planKey)
 		}),
 		WithPlanBindingsWake(func(planKey operator.PlanKey, _ string) {
 			hostID := ""
-			if s.plans.v2Bindings != nil {
-				if id, err := s.plans.v2Bindings.HostID(context.Background()); err == nil {
+			if pb := s.PlanBindingsService(); pb != nil {
+				if id, err := pb.HostID(context.Background()); err == nil {
 					hostID = id
 				}
 			}
@@ -294,16 +334,18 @@ func (s *Server) RegisterPlanBindingsV2Routes(r chi.Router) {
 // independent host plan_bindings are returned directly; otherwise it falls back
 // to legacy workspace-level enumeration until cutover (SHL-206).
 func (s *Server) planBindingsByRef(ctx context.Context) (byRef map[string][]string, failed []string, err error) {
-	if s.plans.v2Bindings != nil {
-		resp, lerr := s.plans.v2Bindings.List(ctx)
-		if lerr != nil {
-			return nil, nil, lerr
+	if s.plans.listServers == nil && s.plans.boundProject == nil {
+		if pb := s.PlanBindingsService(); pb != nil {
+			resp, lerr := pb.List(ctx)
+			if lerr != nil {
+				return nil, nil, lerr
+			}
+			byRef = make(map[string][]string, len(resp.Bindings))
+			for _, b := range resp.Bindings {
+				byRef[b.PlanKey] = append(byRef[b.PlanKey], resp.HostID)
+			}
+			return byRef, nil, nil
 		}
-		byRef = make(map[string][]string, len(resp.Bindings))
-		for _, b := range resp.Bindings {
-			byRef[b.PlanKey] = append(byRef[b.PlanKey], resp.HostID)
-		}
-		return byRef, nil, nil
 	}
 	bindings, failed, err := s.planBindings(ctx)
 	if err != nil {

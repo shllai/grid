@@ -6,9 +6,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
-	"grid/internal/gridstore"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 )
 
@@ -381,58 +381,35 @@ func TestTabURLGmuxSelfAndGridRef(t *testing.T) {
 		CanonicalURL: "https://hk-loom2.tail1234.ts.net",
 	}, true, "loom2.local", "")
 
-	store := gridstore.NewStore(t.TempDir())
-	wsID := gridstore.NewWorkspaceID()
-	tabID := gridstore.NewTabID()
-	stkID := gridstore.NewStackID()
-	sfcID := gridstore.NewSurfaceID()
-	resID := gridstore.NewResourceID()
-
-	doc := gridstore.WorkspaceDoc{
-		SchemaVersion: gridstore.SchemaVersion1,
-		Rev:           1,
-		UpdatedAt:     time.Now().UTC(),
-		ID:            wsID,
-		Slug:          "hexokit",
-		Name:          "HexoKit",
-		TabOrder:      []string{tabID},
-		Tabs: map[string]gridstore.Tab{
-			tabID: {
-				ID:             tabID,
-				Title:          "dev",
-				FocusedStackID: stkID,
-				Layout: &gridstore.LayoutNode{
-					Type:            gridstore.LayoutStack,
-					ID:              stkID,
-					ActiveSurfaceID: sfcID,
-					SurfaceIDs:      []string{sfcID},
-				},
-			},
-		},
-		Surfaces: map[string]gridstore.Surface{
-			sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
-		},
-		Resources: map[string]gridstore.Resource{
-			resID: {
-				ID:   resID,
-				Kind: gridstore.SurfaceTerminal,
-				Terminal: &gridstore.TerminalResource{
-					TerminalID:      1001,
-					LastIncarnation: 1,
-				},
-			},
-		},
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName:     "HexoKit",
+		CanonicalOrigin: "https://hk-loom2.tail1234.ts.net",
+	})
+	t.Cleanup(func() { _ = store.Close() })
+	wsDoc, err := store.ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, _, _, err := store.CreateWorkspace(doc, 0, gridstore.OpSpec{}); err != nil {
-		t.Fatalf("CreateWorkspace: %v", err)
+	created, err := store.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:     gridv2.TabTerminal,
+			Title:    "dev",
+			Terminal: &gridv2.TerminalTabSpec{},
+		},
+	}, gridpages.TerminalBinding{TerminalID: 1001, LastIncarnation: 1})
+	if err != nil {
+		t.Fatalf("CreatePage: %v", err)
 	}
+	tabID := created.Tab.ID
 
 	origEnv := tabURLGmuxEnvFn
 	origStore := tabURLGridStoreFn
 	tabURLGmuxEnvFn = func() (string, string) {
 		return "1001", "/tmp/state/mux/gmux.sock"
 	}
-	tabURLGridStoreFn = func() (*gridstore.Store, error) { return store, nil }
+	tabURLGridStoreFn = func() (*gridpages.Store, error) { return store, nil }
 	t.Cleanup(func() {
 		tabURLGmuxEnvFn = origEnv
 		tabURLGridStoreFn = origStore
@@ -440,34 +417,12 @@ func TestTabURLGmuxSelfAndGridRef(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
 
 	stdout, _, err := runTargetCmd(t, "", "tab", "url")
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"\n" {
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/"+tabID+"\n" {
 		t.Fatalf("grid tab url = %q, %v", stdout, err)
 	}
 
-	stdout, _, err = runTargetCmd(t, "", "tab", "url", "--pane")
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#"+sfcID+"\n" {
-		t.Fatalf("grid tab url --pane = %q, %v", stdout, err)
-	}
-
 	stdout, _, err = runTargetCmd(t, "", "tab", "url", "--short")
-	if err != nil || stdout != "hexokit/"+tabID+"\n" {
+	if err != nil || stdout != tabID+"\n" {
 		t.Fatalf("grid tab url --short = %q, %v", stdout, err)
-	}
-
-	stdout, _, err = runTargetCmd(t, "", "tab", "url", "hexokit/"+tabID+"#"+sfcID)
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#"+sfcID+"\n" {
-		t.Fatalf("grid tab url explicit shorthand = %q, %v", stdout, err)
-	}
-
-	// Legacy /grid/... URL normalizes to canonical /workspace/... URL.
-	stdout, _, err = runTargetCmd(t, "", "tab", "url", "https://hk-loom2.tail1234.ts.net/grid/hexokit/"+tabID+"#"+sfcID)
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#"+sfcID+"\n" {
-		t.Fatalf("grid tab url legacy /grid ref = %q, %v", stdout, err)
-	}
-
-	// Canonical /workspace/... URL with surface-kind fragment preserves kind fragment.
-	stdout, _, err = runTargetCmd(t, "", "tab", "url", "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#webview")
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#webview\n" {
-		t.Fatalf("grid tab url kind fragment = %q, %v", stdout, err)
 	}
 }
