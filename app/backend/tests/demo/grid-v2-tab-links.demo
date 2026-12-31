@@ -1,0 +1,16 @@
+# Canonical HTTPS Tab URL resolution, grid tab url, and fail-closed unregistered/invalid rejection.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done; curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/grid/workspace" >/dev/null 2>&1; kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true; sleep 0.3; sqlite3 "$XDG_STATE_HOME/grid/grid/state.db" "UPDATE workspace SET canonical_origin = 'https://prod.example.org' WHERE id = 1;"; GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done
+
+# 1. Register host (with canonical_url), create a Page + Tab, resolve bare tab_<12>, resolve canonical URL, and print grid tab url.
+grid hosts add "http://127.0.0.1:$DEMO_LINEAR_PORT" --name prod --no-probe >/dev/null 2>&1; python3 -c 'import os,pathlib,re; p=pathlib.Path(os.environ["HOME"],".config","grid","hosts.yaml"); txt=p.read_text(); m=re.search(r"^([ ]+)url:",txt,re.M); indent=m.group(1) if m else "      "; p.write_text(txt+f"{indent}canonical_url: https://prod.example.org\n")'
+grid grid page create --title "DemoPage" --tab-title "Docs" --kind webview --url https://example.org/docs --host prod --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["tab"]["id"])' > "$HOME/tab_id.txt"
+grid grid resolve "$(cat "$HOME/tab_id.txt")" --host prod --json
+grid tab url "$(cat "$HOME/tab_id.txt")" --host prod
+grid grid resolve "https://prod.example.org/$(cat "$HOME/tab_id.txt")" --json
+
+# 2. Unregistered origin, grid:// launcher scheme, and /_grid/ prefix all fail visibly without fallback.
+grid grid resolve "https://unknown.example.org/$(cat "$HOME/tab_id.txt")" || true
+grid grid resolve "grid://open?url=https%3A%2F%2Fprod.example.org%2F$(cat "$HOME/tab_id.txt")" || true
+grid grid resolve "https://prod.example.org/_grid/$(cat "$HOME/tab_id.txt")" || true
+
+kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true

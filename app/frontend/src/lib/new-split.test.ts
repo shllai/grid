@@ -32,7 +32,6 @@ describe("newSplitSections", () => {
     expect(sections.map((s) => s.header)).toEqual(["IN work", "WORKSPACES & GROUPS", "OTHER"]);
     expect(ids(sections)).toEqual([
       "create-window",
-      "tab-launcher-open",
       "split-new-tab",
       "reopen-window",
       "create-server",

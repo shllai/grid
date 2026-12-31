@@ -25,7 +25,6 @@ import {
   WhatsNewMenuRow,
   KeyboardMenuRow,
   RestartMenuRow,
-  QuakeTerminalMenuRow,
   type OverflowMenuRow,
   type MenuGroup,
 } from "@/components/top-bar-overflow-menu";
@@ -46,7 +45,6 @@ import {
 } from "@/components/top-bar-icons";
 import { PlanMenuRow, PlanPill } from "@/components/plan-clear-queue/plan-pill";
 import { usePlanQueue } from "@/contexts/plan-context";
-import { QuakeLauncher, QuakeLauncherFocusCapture } from "@/components/quake-launcher";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { computeFit, orderForFit, type FitItem } from "@/lib/top-bar-overflow";
@@ -609,23 +607,6 @@ export function TopBar({
       menuRender: () => null,
     },
     {
-      id: "quake-terminal",
-      modes: ["host", "plan", "workspace"],
-      menuGroup: "app",
-      menuOnly: isMobile || twoRowDesktop || showWorkspaceTab,
-      dropLast: true,
-      dividerAfter: true,
-      barRender: (probe) => (
-        <QuakeLauncher routeServer={server || null} routeWindow={currentWindow?.windowId ?? null} probe={probe} />
-      ),
-      compactBarRenders: (["label", "glyph"] as const).map((form) => (probe?: boolean) => (
-        <QuakeLauncher routeServer={server || null} routeWindow={currentWindow?.windowId ?? null} form={form} probe={probe} />
-      )),
-      menuRender: () => (
-        <QuakeTerminalMenuRow routeServer={server || null} routeWindow={currentWindow?.windowId ?? null} />
-      ),
-    },
-    {
       id: "terminal-font",
       modes: ["workspace"],
       menuOnly: true,
@@ -900,7 +881,6 @@ export function TopBar({
         // single-row mode keeps +12px (`px-3`). Hidden: no inline padding.
         style={headShown ? { paddingLeft: sidebarHeadWidth + (twoRowDesktop ? 6 : 12) } : undefined}
       >
-        <QuakeLauncherFocusCapture />
         {twoRowDesktop && (
           <BarControls slot={leftSlot}>
             <TipGroup>
@@ -1399,27 +1379,11 @@ function HeadingPrefix({
 
 
 /**
- * Display-only universal center heading for board / server / host (change
- * 260704-pr0p). Renders the same boot sweep as `WindowHeading` but with NO
- * rename affordance (board has no rename API; the server/board name is
- * display-only). Two shapes:
+ * Display-only universal center heading for Workspace / Plan / Host.
+ * Renders the same boot sweep without rename affordance:
  *  - prefixed: a static `PageType:` sibling span + the boot-swept name
- *    (`Board: <board>`, `tmux Server: <server>`).
- *  - solo: just the type word swept alone (`Host`) — no prefix, no name; it
- *    is the leaf/name-equivalent, so it stays visible at all breakpoints and
- *    renders primary-medium (PageHeading's solo rule).
- *
- * Hover replays the sweep behind the 140ms intent delay; mouseleave resolves to
- * rest; the sweep plays once on MOUNT and once on every later name change;
- * reduced motion skips the sweep entirely. Not remounted per route so a name
- * change replays instead of a fresh mount re-seeding the prev-name ref.
- *
- * A11y: the identity carries a STABLE `aria-label` (the churn glyphs are
- * `aria-hidden` inside SweepCells). The label sits on a `role="group"` wrapper
- * — `aria-label` is prohibited on the implicit `role="generic"` of a bare
- * `<span>`/`<div>` (ARIA 1.2), and `group` names the prefix+name as one
- * identity atom WITHOUT introducing a document-outline heading (intake
- * assumption #18: no `<h1>`/heading is added to the top bar).
+ *    (`Workspace: <name>`, `Plan: <name>`).
+ *  - solo: just the type word swept alone (`Host`).
  */
 function PageHeadingDisplay({
   prefix,

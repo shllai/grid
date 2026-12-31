@@ -567,4 +567,39 @@ describe("Grid canonical /workspace/{ws}/{tab_id} addressing", () => {
     );
     expect(gridRoutePath("hexokit")).toBe("/workspace/hexokit");
   });
+
+  it("parses canonical Grid Pages https://<fqdn>[:port]/tab_<12> URLs and bare tab_<12> IDs while rejecting grid:// and /_grid/", () => {
+    expect(parseTabRef("https://hk-loom2.tail1234.ts.net:8443/tab_7kf3m9x2qp4d")).toEqual({
+      kind: "url",
+      origin: "https://hk-loom2.tail1234.ts.net:8443",
+      host: "hk-loom2.tail1234.ts.net",
+      server: "",
+      windowId: "",
+      paneId: "",
+      surface: "",
+      index: 0,
+      tabId: "tab_7kf3m9x2qp4d",
+      isGrid: true,
+    });
+    expect(parseTabRef("tab_7kf3m9x2qp4d")).toEqual({
+      kind: "bare",
+      origin: "",
+      host: "",
+      server: "",
+      windowId: "",
+      paneId: "",
+      surface: "",
+      index: 0,
+      tabId: "tab_7kf3m9x2qp4d",
+      isGrid: true,
+    });
+    for (const bad of [
+      "grid://open?url=https%3A%2F%2Fhk-loom2.tail1234.ts.net%2Ftab_7kf3m9x2qp4d",
+      "https://hk-loom2.tail1234.ts.net/_grid/tab_7kf3m9x2qp4d",
+      "http://hk-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d",
+      "https://short/tab_7kf3m9x2qp4d",
+    ]) {
+      expect(parseTabRef(bad), bad).toBeNull();
+    }
+  });
 });

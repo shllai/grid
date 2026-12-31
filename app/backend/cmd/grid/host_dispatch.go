@@ -176,6 +176,8 @@ func isGridHostAPICommand(cmd *cobra.Command, args []string) bool {
 	switch path {
 	case "mux send", "mux capture", "mux kill", "mux await", "mux panes":
 		return isGridMuxInvocation(cmd, args...)
+	case "tab url":
+		return len(args) == 1 && isGridV2TabURLTarget(strings.TrimSpace(args[0]))
 	}
 	if strings.HasPrefix(path, "plan ") {
 		return path != "plan init" && path != "plan auth" && !strings.HasPrefix(path, "plan auth ")

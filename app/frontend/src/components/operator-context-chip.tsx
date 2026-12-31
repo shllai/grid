@@ -3,13 +3,13 @@ import {
   dismissOperatorChatChip,
   restoreOperatorChatChip,
   useOperatorChatContext,
-} from "@/lib/quake-terminal";
+} from "@/lib/operator-chat";
 
 /**
  * The chat-lane context chip — renders the active route context (`window` or
- * `plan`) beside whichever compose surface is active (`QuakeCompose`,
+ * `plan`) beside whichever compose surface is active (`OperatorCompose`,
  * `PlanOperatorPane`, or `ComposeStrip`), reading the ONE chat-context store
- * in lib/quake-terminal.ts so all compose surfaces stay in lockstep.
+ * in lib/operator-chat.ts so all compose surfaces stay in lockstep.
  */
 export function OperatorContextChip({
   server,
@@ -19,7 +19,6 @@ export function OperatorContextChip({
   onNavigate,
 }: {
   server: string | null;
-  /** Cap the chip's width (the quake launcher's slim box); the compose strip has room. */
   compact?: boolean;
   /** Render the subtle `host-wide` indicator when no route context applies. */
   showHostWide?: boolean;
@@ -34,7 +33,7 @@ export function OperatorContextChip({
     if (!showHostWide) return null;
     return (
       <span
-        data-testid="quake-terminal-host-wide"
+        data-testid="operator-chat-host-wide"
         className="inline-flex shrink-0 items-center rounded border border-dashed border-border px-1.5 py-0.5 text-[10.5px] text-text-secondary"
       >
         host-wide
@@ -47,7 +46,7 @@ export function OperatorContextChip({
     return (
       <button
         type="button"
-        data-testid="quake-terminal-context-restore"
+        data-testid="operator-chat-context-restore"
         onClick={restoreOperatorChatChip}
         className="inline-flex shrink-0 items-center gap-1 rounded border border-dashed border-border px-1.5 py-0.5 text-[10.5px] text-text-secondary transition-colors hover:border-text-secondary hover:text-text-primary coarse:min-h-[36px]"
       >
@@ -61,7 +60,7 @@ export function OperatorContextChip({
     const labelText = `from: ${context.server}/${context.windowId}${context.name ? ` "${context.name}"` : ""}`;
     return (
       <span
-        data-testid="quake-terminal-context"
+        data-testid="operator-chat-context"
         className={`inline-flex min-w-0 shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs text-text-secondary ${
           compact ? "max-w-[20ch]" : ""
         }`}
@@ -95,7 +94,7 @@ export function OperatorContextChip({
   const planLabel = `Plan: ${context.name}`;
   return (
     <span
-      data-testid="quake-terminal-context"
+      data-testid="operator-chat-context"
       className={`inline-flex min-w-0 shrink-0 items-center gap-1 rounded border border-accent/45 bg-accent/10 px-1.5 py-0.5 text-xs text-text-primary ${
         compact ? "max-w-[22ch]" : ""
       }`}

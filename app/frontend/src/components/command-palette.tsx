@@ -12,7 +12,7 @@ import { useOccludes } from "@/hooks/use-occludes";
 import { INPUT_FOCUS } from "@/components/controls";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { matchesCombo, type EffectiveBinding } from "@/lib/keybindings";
-import { shouldShowAskOperatorRow } from "@/lib/quake-terminal";
+import { shouldShowAskOperatorRow } from "@/lib/operator-chat";
 import { rankActions } from "@/lib/palette/rank";
 import { readPaletteMru, recordPaletteUse } from "@/lib/palette/mru";
 

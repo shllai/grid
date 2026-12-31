@@ -5,7 +5,10 @@ import type { PaletteAction } from "@/components/command-palette";
 import { useToast } from "@/components/toast";
 import { SessionContext, type OpenURLNotice } from "@/contexts/session-context";
 import type { TopBarSlot } from "@/contexts/top-bar-slot-context";
-import { urlSegmentToWindowId } from "@/lib/router-url";
+
+function normalizeWindowId(segment: string): string {
+  return segment.startsWith("@") ? segment : `@${segment}`;
+}
 
 export function useAgentLinkNotice(server?: string, window?: string, slot?: TopBarSlot): PaletteAction | null {
   const subscribe = useContext(SessionContext)?.subscribeOpenURL;
@@ -46,7 +49,7 @@ export function useAgentLinkNotice(server?: string, window?: string, slot?: TopB
         const sameTab =
           link.server === server &&
           window !== undefined &&
-          link.windowId === urlSegmentToWindowId(window);
+          link.windowId === normalizeWindowId(window);
         if (sameTab && !link.fullUrl) return;
         const message = link.fullUrl
           ? `Web strip is full in ${link.tabName}. Agent link: ${link.fullUrl}`

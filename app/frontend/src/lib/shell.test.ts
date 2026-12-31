@@ -35,6 +35,7 @@ import {
   listShellServers,
   loadShellWebView,
   onShellAttached,
+  onShellDeepLinkError,
   onShellHostsChanged,
   onShellNavigate,
   onShellPowerChanged,
@@ -1499,5 +1500,43 @@ describe("SSH tunnel and localDaemon bridges", () => {
     expect((await startShellLocalDaemon()).ok).toBe(true);
     expect((await restartShellLocalDaemon()).ok).toBe(true);
     expect((await stopShellLocalDaemon()).ok).toBe(true);
+  });
+});
+
+describe("onShellDeepLinkError", () => {
+  it("subscribes to deeplink:error and narrows valid payloads", () => {
+    const listener: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    const dispose = vi.fn();
+    window.gridShell = {
+      version: "1.2.3",
+      platform: "darwin",
+      deeplink: {
+        onError: (handler: (payload: unknown) => void) => {
+          listener.cb = handler;
+          return dispose;
+        },
+      },
+    };
+
+    const events: unknown[] = [];
+    const off = onShellDeepLinkError((payload) => events.push(payload));
+    listener.cb?.(null);
+    listener.cb?.({ reason: "other", message: "bad" });
+    listener.cb?.({
+      reason: "unregistered_origin",
+      message: "Unregistered Grid host origin: https://unknown.example.org",
+      origin: "https://unknown.example.org",
+      rawUrl: "grid://open?url=https%3A%2F%2Funknown.example.org%2Ftab_7kf3m9x2qp4d",
+    });
+    expect(events).toEqual([
+      {
+        reason: "unregistered_origin",
+        message: "Unregistered Grid host origin: https://unknown.example.org",
+        origin: "https://unknown.example.org",
+        rawUrl: "grid://open?url=https%3A%2F%2Funknown.example.org%2Ftab_7kf3m9x2qp4d",
+      },
+    ]);
+    off();
+    expect(dispose).toHaveBeenCalledOnce();
   });
 });

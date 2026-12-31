@@ -38,7 +38,7 @@ The server runs the single shared formatter `gridv2.FormatTabAddress(registeredH
 
 - **Registered HTTPS FQDN origin present**: `https://<fqdn>[:port]/tab_<12>`. Scheme is strictly `https`. Hostname must be a valid lowercase DNS FQDN (at least two RFC 1123 labels, non-numeric TLD). IPv4/IPv6 literals, single-label short names, local aliases, userinfo, path prefixes, relays, queries, and fragments are rejected. Default port `:443` is omitted.
 - **No registered origin**: `canonical_url` is omitted and clients expose only the bare `tab_<12>` ID (`TabAddress.Display()` / `getTabDisplayAddress`).
-- **Navigation boundary**: `SHL-187` owns browser launch pages, `grid://open?url=...` handoff, and Grid.app routing for `^/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}$`.
+- **Browser-to-desktop handoff & routing**: Headless `gridd` serves minimal HTML on `GET /tab_<12>` with **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>` built solely from the server's trusted `CanonicalOrigin` and validated `tab_<12>`) and **Download Grid**, rejecting arbitrary query parameters (`400`). Grid.app (`app/desktop`) and the web SPA (`^/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}$`) revalidate canonical URLs strictly against registered host origins without active-host fallback (`SHL-187`).
 
 ## API version negotiation (`X-Grid-Api-Version: 2`)
 

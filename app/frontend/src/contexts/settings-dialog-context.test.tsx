@@ -10,7 +10,6 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { SettingsDialogProvider, useSettingsDialog } from "./settings-dialog-context";
-import { getQuakeMachineState, setQuakeMachineState } from "@/lib/quake-terminal";
 import { agentPresetAddress, SETTINGS_PLACES, validateAppLayoutSearch } from "@/lib/settings-address";
 
 const cancelArrival = vi.fn();
@@ -64,7 +63,6 @@ function click(name: string) {
 afterEach(() => {
   cleanup();
   cancelArrival.mockClear();
-  setQuakeMachineState("rest");
   delete window.gridShell;
 });
 
@@ -165,25 +163,6 @@ describe("SettingsDialogContext URL adapter", () => {
     await waitFor(() => checkLocation("shortcuts"));
     click("close");
     await waitFor(() => checkLocation(undefined));
-  });
-
-  it.each(["back", "forward"] as const)("rests the quake drawer when %s reopens Settings", async (direction) => {
-    const { history } = await renderAt("/");
-    setQuakeMachineState("open");
-    click("open");
-    await waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("open"));
-    expect(getQuakeMachineState()).toBe("rest");
-
-    if (direction === "back") {
-      act(() => history.push("/"));
-    } else {
-      act(() => history.back());
-    }
-    await waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("closed"));
-    setQuakeMachineState("open");
-    act(() => history[direction]());
-    await waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("open"));
-    expect(getQuakeMachineState()).toBe("rest");
   });
 
   it("underlies isolated controls with an inert default", () => {

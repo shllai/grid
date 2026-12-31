@@ -9,8 +9,10 @@ Grid Pages v2 uses a single public Tab identity across Grid.app, CLI, MCP, plans
 - **Host ID**: `host_<12>` (durable per-host Workspace identity; lowercase Crockford Base32)
 - **Page ID**: `pg_<12>` (a split layout Page inside one host Workspace)
 - **Tab ID**: `tab_<12>` (the sole public unit for views, terminals, plan bindings, CLI, and MCP)
-- **Canonical HTTPS Tab URL**: `https://<fqdn>[:port]/tab_<12>` (single path segment, lowercase FQDN, default `:443` omitted; omitted when a host has no registered HTTPS origin — use bare `tab_<12>` locally)
-- **Retired prefixes rejected**: `ws_`, `stk_`, `sfc_`, `res_`, and internal `pane_<ULID>` are never accepted as public addresses.
+- **Canonical HTTPS Tab URL**: `https://<fqdn>[:port]/tab_<12>` (single path segment, lowercase FQDN, default `:443` omitted; omitted when a host has no registered HTTPS origin — use bare `tab_<12>` locally).
+- **Browser-to-desktop handoff**: headless `gridd` serves minimal HTML on `GET /tab_<12>` with **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`) and **Download Grid**. `grid://open` is strictly an internal OS launcher handoff — never expose `grid://` as a second shareable address.
+- **Strict origin matching**: canonical HTTPS Tab URLs resolve strictly against registered origins in `hosts.yaml` (`url` or `canonical_url`) without falling back to `default_host` or the active host; bare `tab_<12>` stays usable when host context is unambiguous.
+- **Retired prefixes rejected**: `ws_`, `stk_`, `sfc_`, `res_`, and internal `pane_<ULID>` (plus `/_grid/` prefixes) are never accepted as public addresses.
 
 ```sh
 grid grid workspace show --json                                  # host_id, pages, tabs, plan_bindings
@@ -19,6 +21,7 @@ grid grid tab create --page pg_<12> --kind terminal --json       # lands in the 
 grid grid tab move tab_<12> --mode page_top_left --page pg_<12> --json
 grid grid tab close tab_<12> --json                              # closes Tab + cleans up plan bindings atomically
 grid grid resolve https://host.example.ts.net/tab_<12> --json    # resolves bare tab_<12> or canonical URL
+grid tab url tab_<12>                                            # prints https://<fqdn>[:port]/tab_<12> or bare tab_<12>
 ```
 
 ## Legacy tmux addressing ladder (optional tmux targets)

@@ -36,8 +36,11 @@ func isGridMuxInvocation(cmd *cobra.Command, targets ...string) bool {
 	}
 	for _, t := range targets {
 		trimmed := strings.TrimSpace(t)
+		lower := strings.ToLower(trimmed)
 		if strings.HasPrefix(trimmed, gridv2.PrefixTab) ||
-			(strings.HasPrefix(trimmed, "https://") && strings.Contains(trimmed, "/"+gridv2.PrefixTab)) ||
+			strings.HasPrefix(lower, "grid://") ||
+			((strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")) &&
+				(strings.Contains(trimmed, "/"+gridv2.PrefixTab) || strings.Contains(trimmed, "/_grid/"))) ||
 			strings.HasPrefix(trimmed, "ws_") ||
 			strings.HasPrefix(trimmed, "stk_") ||
 			strings.HasPrefix(trimmed, "sfc_") ||

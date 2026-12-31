@@ -116,7 +116,6 @@ import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 import { narrowTailscaleSignal } from "@/lib/tailscale-signal";
 import * as screenBreakStore from "@/lib/screen-break-store";
-import { setQuakeMachineState } from "@/lib/quake-terminal";
 import type { ProjectSession, WindowInfo } from "@/types";
 
 // The help-topic twins' only seam is `openHelpTopic`; the registry stays real
@@ -1009,13 +1008,11 @@ describe("useGlobalPaletteActions — operator page entries", () => {
     mockStartOperator.mockReset();
     captured = [];
     localStorage.clear();
-    setQuakeMachineState("rest");
   });
   afterEach(() => {
     cleanup();
     localStorage.clear();
     vi.unstubAllGlobals();
-    setQuakeMachineState("rest");
   });
 
   it("lists Operator: Start operator iff rk-daemon has no Host Operator window", () => {

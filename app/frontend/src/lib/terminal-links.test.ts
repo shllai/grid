@@ -150,6 +150,66 @@ describe("classifyTerminalLink", () => {
     });
   });
 
+  it("classifies canonical https://<fqdn>/tab_<12> by registered origin without active-host inference", () => {
+    expect(
+      classifyTerminalLink(
+        "https://hk-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d",
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({
+      kind: "tab",
+      scope: "self",
+      server: "",
+      windowId: "",
+      tabId: "tab_7kf3m9x2qp4d",
+      isGrid: true,
+      chip: "tab_7kf3m9x2qp4d",
+    });
+
+    expect(
+      classifyTerminalLink(
+        "https://hk-mac.tail1234.ts.net/tab_4vn8p2w6ry9z",
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({
+      kind: "tab",
+      scope: "remote",
+      server: "",
+      windowId: "",
+      tabId: "tab_4vn8p2w6ry9z",
+      isGrid: true,
+      hostId: "host-mac",
+      chip: "macbook › tab_4vn8p2w6ry9z",
+    });
+
+    // External sites with /tab_<12> and /_grid/ paths must stay external without active-host inference.
+    expect(
+      classifyTerminalLink(
+        "https://external.example.com/tab_7kf3m9x2qp4d",
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({ kind: "external", chip: "external" });
+
+    expect(
+      classifyTerminalLink(
+        "https://hk-loom2.tail1234.ts.net/_grid/tab_7kf3m9x2qp4d",
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({ kind: "external", chip: "external" });
+
+    expect(
+      classifyTerminalLink(
+        "grid://open?url=https%3A%2F%2Fhk-loom2.tail1234.ts.net%2Ftab_7kf3m9x2qp4d",
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({ kind: "external", chip: "external" });
+  });
+
   it("classifies same-origin internal SPA routes as app-route and host-served content for web tile", () => {
     expect(
       classifyTerminalLink("https://hk-loom2.tail1234.ts.net/workspace/alpha", selfOrigins),

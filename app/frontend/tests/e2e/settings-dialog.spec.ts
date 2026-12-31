@@ -884,17 +884,17 @@ test.describe("Settings dialog", () => {
    * asynchronous panel mounts, without a bespoke focus request.
    *
    * Steps:
-   * 1. Navigate to `?settings=shortcuts/quake-terminal`.
-   * 2. Assert the Shortcuts tab and the `data-actionid=quake-terminal` row
+   * 1. Navigate to `?settings=shortcuts/command-palette`.
+   * 2. Assert the Shortcuts tab and the `data-actionid=command-palette` row
    *    are visible and the row receives focus through its rebind control.
    */
   test("a shortcuts deep address focuses its binding row", async ({ page }) => {
-    await page.goto(`/?settings=shortcuts/quake-terminal`);
+    await page.goto(`/?settings=shortcuts/command-palette`);
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
-    const row = dialog.locator('[data-actionid="quake-terminal"]');
+    const row = dialog.locator('[data-actionid="command-palette"]');
     await expect(row).toBeVisible();
-    await expect(row.getByRole("button", { name: "Change binding for Quake terminal" })).toBeFocused();
+    await expect(row.getByRole("button", { name: "Change binding for Command palette" })).toBeFocused();
   });
 
   /**

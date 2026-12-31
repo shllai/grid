@@ -39,6 +39,7 @@ import {
   fetchGridV2Workspace,
   moveGridV2Tab,
   reorderGridV2Pages,
+  resolveGridV2Target,
   respawnGridV2Tab,
   selectGridV2Workspace,
   setGridV2HostOperator,
@@ -72,6 +73,9 @@ import { reportShellGridV2State, reportShellGridV2TabAddress } from "@/lib/shell
 import { markWindowRead } from "@/lib/tab-unread";
 import {
   deriveWorkspaceSelection,
+  isValidTabId,
+  parseCanonicalTabUrl,
+  validateHttpsFqdnOrigin,
   type DaemonHealthV2,
   type GridV2ErrorCode,
   type MoveTabRespV2,
@@ -81,6 +85,7 @@ import {
   type ReconciledTabV2,
   type ReconciledWorkspaceV2,
   type SetHostOperatorRespV2,
+  type ResolvedTabV2,
   type SplitDir,
   type SplitSide,
   type TabBindingCleanupResult,
@@ -213,6 +218,23 @@ export type SafeClosePageOutcome =
 export type MoveTabOutcome =
   | { ok: true; response: MoveTabRespV2 }
   | { ok: false; error: GridV2StateError };
+
+export type ResolveAndFocusReason =
+  | "invalid_url"
+  | "unregistered_origin"
+  | "offline_host"
+  | "retired_tab"
+  | "missing_tab"
+  | "request_error";
+
+export type ResolveAndFocusOutcome =
+  | { ok: true; resolved: ResolvedTabV2; hostKey: string }
+  | {
+      ok: false;
+      reason: ResolveAndFocusReason;
+      error: GridV2StateError;
+      origin?: string;
+    };
 
 export interface GridV2HostEntry {
   hostKey: string;
@@ -386,6 +408,10 @@ export interface GridV2WorkspaceContextValue {
   // Active-host selection
   selectPage: (pageId: string) => Promise<boolean>;
   selectTab: (tabId: string) => Promise<boolean>;
+
+  // Canonical Tab URL & Tab ID resolution/focus (no fallback on error)
+  resolveAndFocusTab: (tabId: string) => Promise<ResolveAndFocusOutcome>;
+  resolveAndFocusTabUrl: (rawUrl: string) => Promise<ResolveAndFocusOutcome>;
 
   // Creation (solo, top-left, focused, anchor-pane — active host & host-targeted)
   createSoloPage: (
@@ -1156,6 +1182,140 @@ export function GridV2WorkspaceProvider({
     async (tabId: string): Promise<boolean> =>
       selectTabOnKey(hostKeyRef.current, connRef.current, tabId),
     [selectTabOnKey],
+  );
+
+  const resolveAndFocusTabOnKey = useCallback(
+    async (
+      key: string,
+      targetConn: HostConnection,
+      tabId: string,
+    ): Promise<ResolveAndFocusOutcome> => {
+      if (!isValidTabId(tabId)) {
+        return {
+          ok: false,
+          reason: "invalid_url",
+          error: {
+            kind: "request_error",
+            code: "invalid_request",
+            message: `Invalid Tab ID "${tabId}"`,
+            tabId,
+          },
+        };
+      }
+      if (!isConnReadyForFetch(targetConn)) {
+        const err: GridV2StateError = {
+          kind: "request_error",
+          message: `${targetConn.name ?? key} is unavailable (${targetConn.status})`,
+          tabId,
+          hostId: targetConn.durableHostId ?? targetConn.hostId ?? undefined,
+        };
+        return { ok: false, reason: "offline_host", error: err };
+      }
+
+      let resolved: ResolvedTabV2;
+      try {
+        resolved = await resolveGridV2Target(tabId, targetConn);
+      } catch (err) {
+        const classified = classifyV2Error(err);
+        let reason: ResolveAndFocusReason = "request_error";
+        if (classified.kind === "retired_tab") reason = "retired_tab";
+        else if (classified.code === "not_found") reason = "missing_tab";
+        else if (classified.code === "engine_unavailable") reason = "offline_host";
+        updateHostSlice(key, (s) => ({ ...s, error: classified }));
+        return { ok: false, reason, error: classified };
+      }
+
+      const cachedTab = slicesRef.current[key]?.workspaceData?.workspace?.tabs[resolved.tab_id];
+      if (!cachedTab || cachedTab.page_id !== resolved.page_id) {
+        await refreshHostByKey(key, targetConn);
+      }
+      const selected = await selectTabOnKey(key, targetConn, resolved.tab_id);
+      if (!selected) {
+        const sliceErr = slicesRef.current[key]?.error ?? {
+          kind: "request_error" as const,
+          message: `Unable to focus Tab ${resolved.tab_id}`,
+          tabId: resolved.tab_id,
+        };
+        return { ok: false, reason: "request_error", error: sliceErr };
+      }
+      return { ok: true, resolved, hostKey: key };
+    },
+    [refreshHostByKey, selectTabOnKey, updateHostSlice],
+  );
+
+  const resolveAndFocusTab = useCallback(
+    async (tabId: string): Promise<ResolveAndFocusOutcome> =>
+      resolveAndFocusTabOnKey(hostKeyRef.current, connRef.current, tabId),
+    [resolveAndFocusTabOnKey],
+  );
+
+  const resolveAndFocusTabUrl = useCallback(
+    async (rawUrl: string): Promise<ResolveAndFocusOutcome> => {
+      const parsed = parseCanonicalTabUrl(rawUrl);
+      if (!parsed) {
+        return {
+          ok: false,
+          reason: "invalid_url",
+          error: {
+            kind: "request_error",
+            code: "invalid_request",
+            message: `Invalid canonical Tab URL "${rawUrl}"`,
+          },
+        };
+      }
+
+      let matchedHost: HostConnection | null = null;
+      for (const h of registeredHostsRef.current) {
+        const k = hostKeyForConnection(h);
+        const normOrigin = validateHttpsFqdnOrigin(h.origin);
+        const normCanon = h.canonicalUrl ? validateHttpsFqdnOrigin(h.canonicalUrl) : null;
+        const wsOriginRaw = slicesRef.current[k]?.workspaceData?.workspace?.canonical_origin;
+        const wsCanon = wsOriginRaw ? validateHttpsFqdnOrigin(wsOriginRaw) : null;
+        if (
+          normOrigin === parsed.origin ||
+          normCanon === parsed.origin ||
+          wsCanon === parsed.origin
+        ) {
+          matchedHost = h;
+          break;
+        }
+      }
+
+      if (!matchedHost) {
+        return {
+          ok: false,
+          reason: "unregistered_origin",
+          origin: parsed.origin,
+          error: {
+            kind: "host_boundary",
+            code: "foreign_tab",
+            message: `Unregistered Grid host origin: ${parsed.origin}`,
+            tabId: parsed.tab_id,
+          },
+        };
+      }
+
+      const targetKey = hostKeyForConnection(matchedHost);
+      if (targetKey !== hostKeyRef.current) {
+        selectHost(targetKey);
+      }
+      if (!isConnReadyForFetch(matchedHost)) {
+        return {
+          ok: false,
+          reason: "offline_host",
+          origin: parsed.origin,
+          error: {
+            kind: "request_error",
+            message: `${matchedHost.name ?? targetKey} is unavailable (${matchedHost.status})`,
+            tabId: parsed.tab_id,
+            hostId: matchedHost.durableHostId ?? matchedHost.hostId ?? undefined,
+          },
+        };
+      }
+
+      return resolveAndFocusTabOnKey(targetKey, matchedHost, parsed.tab_id);
+    },
+    [resolveAndFocusTabOnKey, selectHost],
   );
 
   // --- Creation ---
@@ -2028,6 +2188,8 @@ export function GridV2WorkspaceProvider({
       selectHostTab,
       selectPage,
       selectTab,
+      resolveAndFocusTab,
+      resolveAndFocusTabUrl,
       createSoloPage,
       createSoloPageOnHost,
       createSoloTab,
@@ -2088,6 +2250,8 @@ export function GridV2WorkspaceProvider({
       selectHostTab,
       selectPage,
       selectTab,
+      resolveAndFocusTab,
+      resolveAndFocusTabUrl,
       createSoloPage,
       createSoloPageOnHost,
       createSoloTab,

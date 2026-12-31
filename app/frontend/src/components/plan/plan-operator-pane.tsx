@@ -14,9 +14,9 @@ import { CronConsole } from "@/components/cron-console";
 import { CronStaleBanner } from "@/components/cron-stale-banner";
 import { OperatorActivity } from "@/components/operator-activity";
 import { OperatorStateGlyph } from "@/components/operator-state-glyph";
-import { QuakeCompose, QuakeScopeFilter } from "@/components/quake-terminal";
+import { OperatorCompose, OperatorScopeFilter } from "@/components/operator-compose";
 import { TerminalClient } from "@/components/terminal-client";
-import { QuakeSegments, type QuakeSegment } from "@/components/terminal-activity-tabs";
+import { OperatorSegments, type OperatorSegment } from "@/components/terminal-activity-tabs";
 import { useOptionalToast } from "@/components/toast";
 import { WatchedTasks } from "@/components/watched-tasks";
 import { useOptionalGridV2Workspace } from "@/contexts/grid-v2-workspace-context";
@@ -28,7 +28,7 @@ import {
   attachOperatorFiles,
   findOperatorWindow,
   resolveHostOperatorTarget,
-} from "@/lib/quake-terminal";
+} from "@/lib/operator-chat";
 import { entryKey } from "@/store/window-store";
 
 const NO_HOST_OPERATOR_HINT = "no host operator running — run xk operator";
@@ -63,7 +63,7 @@ export function PlanOperatorPane({
     [sessionsByServer],
   );
 
-  const [segment, setSegment] = useState<QuakeSegment>("terminal");
+  const [segment, setSegment] = useState<OperatorSegment>("terminal");
   const primaryWorkspace = useMemo(
     () => detail.workspaces.find((ws) => ws && ws !== DAEMON_SERVER) ?? null,
     [detail.workspaces],
@@ -238,7 +238,7 @@ export function PlanOperatorPane({
             scoped: {detail.project.name} · {primaryWorkspace ?? `unbound (${DAEMON_SERVER})`}
           </span>
         </div>
-        <QuakeSegments value={segment} onChange={setSegment} className="" />
+        <OperatorSegments value={segment} onChange={setSegment} className="" />
       </div>
 
       {/* Unbound Wave 0 informational banner */}
@@ -297,7 +297,7 @@ export function PlanOperatorPane({
 
       {/* Scope toggle on non-terminal segments */}
       {segment !== "terminal" && (
-        <QuakeScopeFilter
+        <OperatorScopeFilter
           workspace={primaryWorkspace}
           effectiveScope={effectiveScope}
           onSelect={setUserScopeChoice}
@@ -369,14 +369,13 @@ export function PlanOperatorPane({
       )}
 
       {/* Docked compose bar sharing the singleton Host Operator draft seam */}
-      <QuakeCompose
+      <OperatorCompose
         server={server}
         target={target}
         segment={segment}
         compact={compact}
         chipCompact={compact}
         showHostWide={false}
-        trackEngaged={false}
         inputRef={textareaRef}
         testIdPrefix="plan-operator-compose"
         errorTestId="plan-operator-compose-error"

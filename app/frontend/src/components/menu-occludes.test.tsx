@@ -2,7 +2,6 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { TtyOverflowMenu } from "./minimal-terminal";
 import { DetailsPopover } from "./details-popover";
-import { WebOverflowMenu } from "./web-overflow-menu";
 import { ComposeHistoryFlyout } from "./compose-history-flyout";
 import { _resetForTests, count, isModalOpen, isOccludingOpen } from "@/lib/overlay-presence";
 
@@ -48,33 +47,6 @@ describe("menu overlay-presence registration", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(count("transient")).toBe(0);
-  });
-
-  it("WebOverflowMenu registers for its whole mount (it mounts only while open)", () => {
-    const anchorRef = { current: null };
-    const { unmount } = render(
-      <WebOverflowMenu
-        anchorRef={anchorRef}
-        supports={{ history: true, find: true, meta: true, zoomGestures: false, devtools: false }}
-        canGoBack={false}
-        canGoForward={false}
-        mobile={false}
-        zoom={1}
-        onZoom={vi.fn()}
-        onBack={vi.fn()}
-        onForward={vi.fn()}
-        onFind={vi.fn()}
-        onOpenExternal={vi.fn()}
-        onInspect={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    );
-    expect(count("transient")).toBe(1);
-    expect(isOccludingOpen()).toBe(true);
-
-    unmount();
-    expect(count("transient")).toBe(0);
-    expect(isOccludingOpen()).toBe(false);
   });
 
   it("ComposeHistoryFlyout registers for its whole mount (it mounts only while open)", () => {

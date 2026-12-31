@@ -24,6 +24,7 @@ import {
   GridV2WorkspaceProvider,
   formatHostStatusLabel,
   useGridV2Workspace,
+  type ResolveAndFocusReason,
 } from "@/contexts/grid-v2-workspace-context";
 import { useRegisterOptionalPaletteActions } from "@/contexts/palette-actions-context";
 import { useOptionalRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
@@ -41,6 +42,7 @@ import {
   triggerGridV2TabExport,
 } from "@/lib/grid-v2-tab-actions";
 import type { HostConnection } from "@/lib/host-connection";
+import { onShellDeepLinkError, type DeepLinkErrorPayload } from "@/lib/shell";
 import {
   chordHintFor,
   findMatches,
@@ -88,6 +90,10 @@ export interface GridV2ShellEntryProps {
   /** Single explicit connection override when `hosts` is omitted. */
   connection?: HostConnection;
   initialHostId?: string;
+  /** Optional canonical Tab ID (`tab_<12>`) from `/tab_<12>` or `/workspace/.../$tab`. */
+  initialTabId?: string;
+  /** Optional canonical HTTPS Tab URL (`https://<fqdn>[:port]/tab_<12>`) to resolve across hosts. */
+  initialTargetUrl?: string;
   /** Mount live `<GridTerminal>` and `<iframe>` views (defaults true when `hosts` is omitted). */
   liveViews?: boolean;
 }
@@ -127,14 +133,25 @@ function EnsureStandaloneProviders({ children }: { children: React.ReactNode }) 
   return <>{content}</>;
 }
 
+interface TabResolveErrorState {
+  reason: ResolveAndFocusReason;
+  message: string;
+  tabId?: string;
+  origin?: string;
+}
+
 function GridV2InnerShell({
   liveViews = false,
+  initialTabId,
+  initialTargetUrl,
   onOpenPlan,
   onOpenPlanQueue,
   onOpenWorkspace,
   onOpenHostOverview,
 }: {
   liveViews?: boolean;
+  initialTabId?: string;
+  initialTargetUrl?: string;
   onOpenPlan?: (slugId: string) => void;
   onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (targetHostId: string) => void;
@@ -157,6 +174,8 @@ function GridV2InnerShell({
     reconciledTabs,
     maximizedTabId,
     pendingCloseConfirmation,
+    resolveAndFocusTab,
+    resolveAndFocusTabUrl,
   } = ctx;
 
   const isMobile = useIsMobile();
@@ -169,7 +188,72 @@ function GridV2InnerShell({
   const [findOpenTabId, setFindOpenTabId] = useState<string | null>(null);
   const [pendingTakeover, setPendingTakeover] =
     useState<PendingOperatorTakeover | null>(null);
+  const [deepLinkError, setDeepLinkError] = useState<DeepLinkErrorPayload | null>(null);
+  const [tabResolveError, setTabResolveError] = useState<TabResolveErrorState | null>(null);
+  const [resolvingTarget, setResolvingTarget] = useState<boolean>(
+    Boolean(initialTabId || initialTargetUrl),
+  );
   const exportHandlesRef = useRef<Map<string, GridTerminalExportHandle>>(new Map());
+
+  useEffect(() => {
+    return onShellDeepLinkError((payload) => {
+      setDeepLinkError(payload);
+      toast?.addToast(payload.message, "error");
+    });
+  }, [toast]);
+
+  const activeHostEntry = useMemo(
+    () => hosts.find((h) => h.hostKey === hostKey) ?? hosts[0],
+    [hosts, hostKey],
+  );
+
+  // Resolve and focus initial `/tab_<12>` or canonical HTTPS URL without falling back on error.
+  useEffect(() => {
+    if (!initialTargetUrl && !initialTabId) {
+      setTabResolveError(null);
+      setResolvingTarget(false);
+      return;
+    }
+    if (!initialTargetUrl && activeHostEntry && !activeHostEntry.available) {
+      setResolvingTarget(activeHostEntry.status === "connecting");
+      return;
+    }
+
+    let cancelled = false;
+    setResolvingTarget(true);
+    setTabResolveError(null);
+
+    const run = initialTargetUrl
+      ? resolveAndFocusTabUrl(initialTargetUrl)
+      : resolveAndFocusTab(initialTabId!);
+
+    void run.then((outcome) => {
+      if (cancelled) return;
+      setResolvingTarget(false);
+      if (outcome.ok) {
+        setTabResolveError(null);
+      } else {
+        setTabResolveError({
+          reason: outcome.reason,
+          message: outcome.error.message,
+          tabId: outcome.error.tabId ?? initialTabId,
+          origin: outcome.origin,
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+    // Re-run only when the target URL/ID, active host availability, or target host changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    initialTabId,
+    initialTargetUrl,
+    activeHostEntry?.available,
+    activeHostEntry?.status,
+    initialTargetUrl ? null : hostKey,
+  ]);
 
   const handleFindOpenChange = useCallback((tabId: string, open: boolean) => {
     setFindOpenTabId((prev) => {
@@ -197,11 +281,6 @@ function GridV2InnerShell({
     [setSidebarOpen, sidebarOpen],
   );
 
-  const activeHostEntry = useMemo(
-    () => hosts.find((h) => h.hostKey === hostKey) ?? hosts[0],
-    [hosts, hostKey],
-  );
-
   const topBarSlot = useMemo(
     () => ({
       connected: Boolean(activeHostEntry?.available ?? true),
@@ -227,6 +306,7 @@ function GridV2InnerShell({
   useOptionalRegisterTopBarSlot(topBarSlot);
 
   const handleDestinationSelected = useCallback(() => {
+    setTabResolveError(null);
     if (isMobile) dismissSidebar();
   }, [dismissSidebar, isMobile]);
 
@@ -844,7 +924,29 @@ function GridV2InnerShell({
                 : "bg-bg-primary overflow-hidden"
             }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
           >
-            {error && (
+            {deepLinkError && (
+              <div
+                role="alert"
+                data-testid="grid-v2-deeplink-error"
+                data-error-reason={deepLinkError.reason}
+                className="px-3 py-2 border-b border-red-500/40 bg-red-500/10 text-red-200 text-xs flex items-center justify-between gap-2 shrink-0"
+              >
+                <span>
+                  [deep-link] {deepLinkError.message}
+                  {deepLinkError.origin ? ` (${deepLinkError.origin})` : ""}
+                </span>
+                <button
+                  type="button"
+                  data-testid="grid-v2-dismiss-deeplink-error"
+                  onClick={() => setDeepLinkError(null)}
+                  className="rounded border border-red-400/50 px-2 py-0.5 text-[11px]"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {error && !tabResolveError && (
               <div
                 role="alert"
                 data-testid="grid-v2-error-banner"
@@ -868,7 +970,43 @@ function GridV2InnerShell({
             )}
 
             <div className="flex-1 min-h-0 flex flex-col">
-              {activeHostEntry && !activeHostEntry.available ? (
+              {tabResolveError ? (
+                <div
+                  role="alert"
+                  data-testid="grid-v2-tab-resolve-error"
+                  data-error-reason={tabResolveError.reason}
+                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-xs text-text-secondary"
+                >
+                  <div className="text-sm font-semibold text-text-primary">
+                    {tabResolveError.reason === "unregistered_origin"
+                      ? "Unregistered Grid Host Origin"
+                      : tabResolveError.reason === "retired_tab"
+                        ? "Tab Retired"
+                        : tabResolveError.reason === "offline_host"
+                          ? "Host Offline"
+                          : "Tab Link Not Found"}
+                  </div>
+                  <div className="max-w-md">{tabResolveError.message}</div>
+                  {tabResolveError.tabId && (
+                    <div className="text-[11px] text-text-muted">
+                      Target: {tabResolveError.tabId}
+                      {tabResolveError.origin ? ` · ${tabResolveError.origin}` : ""}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="grid-v2-tab-resolve-dismiss"
+                    onClick={() => {
+                      setTabResolveError(null);
+                      ctx.clearError();
+                      onOpenWorkspace?.(hostId ?? "");
+                    }}
+                    className="rounded border border-border-default px-3 py-1 text-xs text-text-primary hover:bg-bg-secondary"
+                  >
+                    Return to Workspace
+                  </button>
+                </div>
+              ) : activeHostEntry && !activeHostEntry.available ? (
                 <div
                   data-testid="grid-v2-host-offline-stage"
                   className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-secondary"
@@ -881,13 +1019,18 @@ function GridV2InnerShell({
                       activeHostEntry.error?.message ||
                       "Host is currently unavailable. Actions stay scoped to this host."}
                   </div>
+                  {initialTabId && (
+                    <div className="text-[11px] text-text-muted">
+                      Cannot resolve {initialTabId} while host is offline.
+                    </div>
+                  )}
                 </div>
-              ) : loading && !workspace ? (
+              ) : (loading && !workspace) || resolvingTarget ? (
                 <div
                   data-testid="grid-v2-loading"
                   className="flex-1 flex items-center justify-center text-xs text-text-muted"
                 >
-                  Loading Grid Pages workspace…
+                  {resolvingTarget ? "Resolving canonical Tab link…" : "Loading Grid Pages workspace…"}
                 </div>
               ) : workspace && selectedPage ? (
                 <GridV2Stage
@@ -928,7 +1071,7 @@ function GridV2InnerShell({
               )}
             </div>
 
-            {activeHostEntry?.available !== false && workspace && selectedPage && (
+            {activeHostEntry?.available !== false && !tabResolveError && workspace && selectedPage && (
               <GridV2PageCompose />
             )}
 
@@ -958,13 +1101,23 @@ function GridV2InnerShell({
   );
 }
 
-function LiveRouterInnerShell({ liveViews }: { liveViews: boolean }) {
+function LiveRouterInnerShell({
+  liveViews,
+  initialTabId,
+  initialTargetUrl,
+}: {
+  liveViews: boolean;
+  initialTabId?: string;
+  initialTargetUrl?: string;
+}) {
   const navigate = useNavigate();
   const { hostId } = useGridV2Workspace();
 
   return (
     <GridV2InnerShell
       liveViews={liveViews}
+      initialTabId={initialTabId}
+      initialTargetUrl={initialTargetUrl}
       onOpenPlan={(slugId) => void navigate({ to: "/plan/$id", params: { id: slugId } })}
       onOpenPlanQueue={(slugId) => void navigate({ to: "/plan/$id", params: { id: slugId } })}
       onOpenWorkspace={(targetHostId) =>
@@ -985,11 +1138,19 @@ export function GridV2ShellEntry({
   hosts,
   connection,
   initialHostId,
+  initialTabId,
+  initialTargetUrl,
   liveViews,
 }: GridV2ShellEntryProps) {
   const [selectedHostId, setSelectedHostId] = useState<string | null>(
     () => initialHostId ?? hosts?.[0]?.hostId ?? hosts?.[0]?.origin ?? null,
   );
+
+  useEffect(() => {
+    if (initialHostId) {
+      setSelectedHostId(initialHostId);
+    }
+  }, [initialHostId]);
 
   const activeConnection = useMemo<HostConnection | undefined>(() => {
     if (hosts && hosts.length > 0) {
@@ -1010,9 +1171,17 @@ export function GridV2ShellEntry({
         onSelectHost={setSelectedHostId}
       >
         {effectiveLiveViews ? (
-          <LiveRouterInnerShell liveViews={effectiveLiveViews} />
+          <LiveRouterInnerShell
+            liveViews={effectiveLiveViews}
+            initialTabId={initialTabId}
+            initialTargetUrl={initialTargetUrl}
+          />
         ) : (
-          <GridV2InnerShell liveViews={false} />
+          <GridV2InnerShell
+            liveViews={false}
+            initialTabId={initialTabId}
+            initialTargetUrl={initialTargetUrl}
+          />
         )}
       </GridV2WorkspaceProvider>
     </EnsureStandaloneProviders>

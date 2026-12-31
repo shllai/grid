@@ -1,15 +1,12 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useQuakeOpacity } from "./quake-terminal";
 import { isShellNotificationsEnabled } from "./shell-notifications";
 import {
   EASTER_EGGS_STORAGE_KEY,
-  LEGACY_QUAKE_OPACITY_KEY,
   PANEL_BOARDS_HEIGHT_KEY,
   PANEL_BOARDS_OPEN_KEY,
   PANEL_SERVER_HEIGHT_KEY,
   PANEL_SERVER_OPEN_KEY,
-  QUAKE_OPACITY_KEY,
   SESSIONS_SCOPE_STORAGE_KEY,
   SHELL_NOTIFICATIONS_KEY,
   SIDEBAR_OPEN_STORAGE_KEY,
@@ -59,7 +56,7 @@ function shell(initial: object, registration: Registration = "working") {
   return { set, seed, dispose, push: (viewer: object) => push({ viewer }) };
 }
 
-describe("notifications and opacity viewer preferences", () => {
+describe("notifications viewer preferences", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -73,89 +70,48 @@ describe("notifications and opacity viewer preferences", () => {
       localStorage.setItem(TERMINAL_FONT_STORAGE_KEY, "16");
       localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, "true");
       localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, "240");
-      localStorage.setItem(QUAKE_OPACITY_KEY, "0.7");
-      const app = shell({ quakeOpacity: 1, shellNotifications: true }, registration);
-      const { result } = renderHook(() => ({ viewer: useViewerPrefs(), opacity: useQuakeOpacity() }));
+      const app = shell({ shellNotifications: true }, registration);
+      const { result } = renderHook(() => useViewerPrefs());
       await waitFor(() => expect(app.seed).toHaveBeenCalledExactlyOnceWith({
         terminalFontSize: 16, sidebarOpen: true, sidebarWidth: 240,
       }));
-      act(() => app.push({ quakeOpacity: 1, shellNotifications: true }));
-      expect(result.current.viewer.sharesNotificationsAndOpacity).toBe(false);
-      expect(result.current.opacity[0]).toBe(0.7);
+      act(() => app.push({ shellNotifications: true }));
+      expect(result.current.sharesNotificationsAndOpacity).toBe(false);
       expect(isShellNotificationsEnabled()).toBe(false);
-      act(() => result.current.opacity[1](0.8));
-      expect(localStorage.getItem(QUAKE_OPACITY_KEY)).toBe("0.8");
       expect(app.set).not.toHaveBeenCalled();
     },
   );
 
-  it("seeds the retired opacity and enabled notifications, then echoes the confirmed values", async () => {
-    localStorage.setItem(LEGACY_QUAKE_OPACITY_KEY, "0.75");
+  it("seeds enabled notifications and echoes confirmed values", async () => {
     localStorage.setItem(SHELL_NOTIFICATIONS_KEY, "on");
     const app = shell({});
-    const { result, unmount } = renderHook(() => ({ viewer: useViewerPrefs(), opacity: useQuakeOpacity() }));
-    expect(result.current.opacity[0]).toBe(0.75);
+    const { result, unmount } = renderHook(() => useViewerPrefs());
     await waitFor(() => expect(app.seed).toHaveBeenCalledExactlyOnceWith({
-      quakeOpacity: 0.75, shellNotifications: true,
+      shellNotifications: true,
     }));
-    act(() => app.push({ quakeOpacity: 0.85, shellNotifications: false }));
-    expect(result.current.viewer.sharesNotificationsAndOpacity).toBe(true);
-    expect(result.current.opacity[0]).toBe(0.85);
-    expect(localStorage.getItem(QUAKE_OPACITY_KEY)).toBe("0.85");
-    expect(localStorage.getItem(LEGACY_QUAKE_OPACITY_KEY)).toBeNull();
+    act(() => app.push({ shellNotifications: false }));
+    expect(result.current.sharesNotificationsAndOpacity).toBe(true);
     expect(localStorage.getItem(SHELL_NOTIFICATIONS_KEY)).toBeNull();
     unmount();
     expect(app.dispose).toHaveBeenCalledOnce();
   });
 
   it("keeps app defaults when the cache has no seed, even if a legacy page writes later", async () => {
-    localStorage.setItem(QUAKE_OPACITY_KEY, "invalid");
     const app = shell({});
-    const { result } = renderHook(() => ({ viewer: useViewerPrefs(), opacity: useQuakeOpacity() }));
-    await waitFor(() => expect(result.current.viewer.confirmed).toEqual({}));
+    const { result } = renderHook(() => useViewerPrefs());
+    await waitFor(() => expect(result.current.confirmed).toEqual({}));
     expect(app.seed).not.toHaveBeenCalled();
     localStorage.setItem(SHELL_NOTIFICATIONS_KEY, "on");
-    localStorage.setItem(QUAKE_OPACITY_KEY, "0.75");
-    act(() => window.dispatchEvent(new StorageEvent("storage", { key: QUAKE_OPACITY_KEY, newValue: "0.75" })));
-    expect(result.current.opacity[0]).toBe(0.95);
     expect(isShellNotificationsEnabled()).toBe(false);
   });
 
   it("shows confirmed app values even when localStorage is blocked", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
-    const app = shell({ quakeOpacity: 0.75, shellNotifications: true });
-    const { result } = renderHook(useQuakeOpacity);
-    await waitFor(() => expect(result.current[0]).toBe(0.75));
-    expect(isShellNotificationsEnabled()).toBe(true);
+    const app = shell({ shellNotifications: true });
+    renderHook(() => useViewerPrefs());
+    await waitFor(() => expect(isShellNotificationsEnabled()).toBe(true));
     expect(app.seed).not.toHaveBeenCalled();
-  });
-
-  it("keeps the latest slider edit visible through older confirmations and cache events", async () => {
-    const app = shell({ quakeOpacity: 0.95 });
-    const finish: (() => void)[] = [];
-    app.set.mockImplementation(() => new Promise((resolve) => {
-      finish.push(() => resolve({ ok: true }));
-    }));
-    const { result } = renderHook(useQuakeOpacity);
-    await waitFor(() => expect(localStorage.getItem(QUAKE_OPACITY_KEY)).toBe("0.95"));
-    act(() => {
-      result.current[1](0.7);
-      result.current[1](0.65);
-    });
-    expect(app.set.mock.calls).toEqual([["viewer.quakeOpacity", 0.7], ["viewer.quakeOpacity", 0.65]]);
-    expect(result.current[0]).toBe(0.65);
-    await act(async () => {
-      app.push({ quakeOpacity: 0.7 });
-      window.dispatchEvent(new StorageEvent("storage", { key: QUAKE_OPACITY_KEY, newValue: "0.7" }));
-      finish[0]();
-    });
-    expect(result.current[0]).toBe(0.65);
-    await act(async () => {
-      app.push({ quakeOpacity: 0.65 });
-      finish[1]();
-    });
-    expect(result.current[0]).toBe(0.65);
   });
 
   it("seeds and echoes left-panel section visibility, panel open, panel height, and sessions scope", async () => {

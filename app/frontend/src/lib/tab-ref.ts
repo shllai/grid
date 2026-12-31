@@ -1,5 +1,9 @@
 import { MAX_SERVER_NAME_LENGTH, SERVER_NAME_PATTERN } from "@/lib/names";
-import { windowIdToUrlSegment } from "@/lib/router-url";
+import { isValidTabId, parseCanonicalTabUrl } from "@/types/grid-v2";
+
+function windowIdToUrlSegment(windowId: string): string {
+  return windowId.replace(/^@/, "");
+}
 
 /**
  * Pure TypeScript twin of Go's `app/backend/internal/tabaddr/ref.go`.
@@ -179,6 +183,28 @@ function parseUrlFragmentOrGrid(frag: string): {
 }
 
 function parseUrlRef(trimmed: string): TabRef | null {
+  const canonicalV2 = parseCanonicalTabUrl(trimmed);
+  if (canonicalV2) {
+    let hostname = "";
+    try {
+      hostname = new URL(canonicalV2.origin).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    } catch {
+      return null;
+    }
+    return {
+      kind: "url",
+      origin: canonicalV2.origin,
+      host: hostname,
+      server: "",
+      windowId: "",
+      paneId: "",
+      surface: "",
+      index: 0,
+      tabId: canonicalV2.tab_id,
+      isGrid: true,
+    };
+  }
+
   // Split optional `#<frag>` before `new URL()` so literal `%N` pane tokens are
   // not misinterpreted or percent-decoded.
   let baseRaw = trimmed;
@@ -305,6 +331,21 @@ function isPivotSegment(seg: string): boolean {
 }
 
 function parseShorthandOrBareRef(trimmed: string): TabRef | null {
+  if (isValidTabId(trimmed)) {
+    return {
+      kind: "bare",
+      origin: "",
+      host: "",
+      server: "",
+      windowId: "",
+      paneId: "",
+      surface: "",
+      index: 0,
+      tabId: trimmed,
+      isGrid: true,
+    };
+  }
+
   let baseRaw = trimmed;
   let fragPane = "";
   let fragSurface = "";

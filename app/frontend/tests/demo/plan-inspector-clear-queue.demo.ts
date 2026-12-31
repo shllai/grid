@@ -43,12 +43,12 @@ test("plan inspector and clear queue UX", async ({ page }, testInfo) => {
     await expect(inspector.getByTestId("inspector-unbound-chart-hint")).toBeVisible();
     await beat(page, 1_500);
 
-    // 1. Discuss with Operator pre-fills unsent draft even when unbound
+    // 1. Discuss with Operator pre-fills unsent draft in Plan Operator pane even when unbound
     await inspector.getByRole("button", { name: "Discuss with Operator" }).click();
-    const compose = page.getByTestId("quake-terminal-compose-input");
+    const compose = page.getByTestId("plan-operator-compose-input");
     await expect(compose).toHaveValue(/Let's discuss SHL-14/);
     await beat(page, 1_500);
-    await page.getByRole("button", { name: "Collapse quake terminal" }).click();
+    await page.getByTestId("plan-tab-dag").click();
     await expect(compose).toBeHidden();
 
     // Custom answer directly without selecting a preset chip

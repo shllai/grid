@@ -32,7 +32,7 @@ export type ComposeEnterAction = "submit" | "insert" | "default";
 
 /** Which compose surface is classifying the keydown. Required (no default) so
  * every caller declares its policy explicitly. */
-export type ComposeSurface = "strip" | "broadcast" | "quake";
+export type ComposeSurface = "strip" | "broadcast";
 
 /** The subset of a keyboard event the classifier reads — structural so both
  * React synthetic events and plain objects (tests) satisfy it. */

@@ -46,7 +46,7 @@ import {
 import {
   resolveHostOperatorTarget,
   setOperatorChatContext,
-} from "@/lib/quake-terminal";
+} from "@/lib/operator-chat";
 import { entryKey } from "@/store/window-store";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { DagCanvas } from "./dag-canvas";
@@ -480,6 +480,24 @@ function PlanPageContent({ planId }: { planId: string }) {
     handleDiscussIssue(selectedIssue, buildDiscussPrompt(detail, selectedIssue));
   }, [detail, selectedIssue, handleDiscussIssue]);
   const clearPendingOperatorDraft = useCallback(() => setPendingOperatorDraft(null), []);
+
+  useEffect(() => {
+    const onPlanDiscuss = (ev: Event) => {
+      if (!(ev instanceof CustomEvent) || typeof ev.detail?.prompt !== "string") return;
+      const prompt = ev.detail.prompt;
+      if (hostOperatorTarget) {
+        setComposeText(entryKey(DAEMON_SERVER, hostOperatorTarget.window.windowId), prompt);
+        setPendingOperatorDraft(null);
+      } else {
+        setPendingOperatorDraft(prompt);
+      }
+      setDesktopTab("operator");
+      setMobileTab("operator");
+      setOperatorFocusSignal((n) => n + 1);
+    };
+    document.addEventListener("rk:plan-discuss-operator", onPlanDiscuss);
+    return () => document.removeEventListener("rk:plan-discuss-operator", onPlanDiscuss);
+  }, [hostOperatorTarget]);
 
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
   const queueOpen = planQueue?.isOpen ?? false;

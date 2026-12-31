@@ -576,7 +576,13 @@ export async function startGuestIsolationStub(label: string): Promise<{
 export function seedBundledHostsFile(
   configHome: string,
   activeId: string | null,
-  hosts: Array<{ id: string; name: string; url: string; sshTunnel?: { target: string; remotePort: number; sshPort?: number } }>,
+  hosts: Array<{
+    id: string;
+    name: string;
+    url: string;
+    canonicalUrl?: string;
+    sshTunnel?: { target: string; remotePort: number; sshPort?: number };
+  }>,
 ): void {
   mkdirSync(configHome, { recursive: true });
   writeFileSync(

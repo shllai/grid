@@ -58,10 +58,10 @@ Teach the phrase: end any request with **"…and present it to me"** — results
 grid present "$RK/tutorial/tutorial.html#ch3"
 ```
 
-Grid is agents in **parallel**, and the operator hires — from anywhere: **⌘J** (⇧Ctrl+J) drops the quake terminal under the top bar — or click **Operator** in the top bar; type in the drawer's compose, Enter sends, the reply streams in the drawer; ⌘J or Esc tucks it away. Everything can start from there.
+Grid is agents in **parallel**, and the operator hires: open the Operator Tab (or Plan Operator pane on `/plan/$id`) to message the Host Operator directly; Enter sends, and replies stream live. Everything can start from there.
 
-- **Console path (preferred)**: operator found in Preflight → the **user** presses ⌘J and types: *"Start an agent in a new window — call it tour-worker — that builds a one-page brief of this project; have it ask me ONE question first, then present the result and notify me."*
-- **No operator**: run `grid operator` — it opens the pinned singleton and boots the operator agent; hire via ⌘J as above — or press **Start operator** in the quake terminal (⌘J) / the `Operator: Start operator` palette entry. If fab is missing it fails — one line, then hire directly: `grid tab new --name tour-worker`, start the same agent CLI, deliver the same brief (one question — "exec or engineer?" — then present + notify).
+- **Operator Tab path (preferred)**: operator found in Preflight → the **user** switches to the Operator Tab and types: *"Start an agent in a new Tab — call it tour-worker — that builds a one-page brief of this project; have it ask me ONE question first, then present the result and notify me."*
+- **No operator**: run `grid operator` — it opens the pinned singleton and boots the operator agent; or press **Start operator** in the Plan Operator pane / the `Operator: Start operator` command-palette entry (`⌘K`). If fab is missing it fails — one line, then hire directly: `grid tab new --name tour-worker`, start the same agent CLI, deliver the same brief (one question — "exec or engineer?" — then present + notify).
 
 While it boots: **two rows busy at once** — have them find both. That's the product.
 
@@ -79,10 +79,10 @@ Wait for the worker's question (`grid mux await` / `grid mux capture`; don't nar
 grid present "$RK/tutorial/tutorial.html#ch5"
 ```
 
-Three closers, user-driven. **Phone**: same address, any device — offer `xk notify "open me on your phone" --title HexoKit` (fail-silent if unsubscribed); the pull-tab **tongue** under the top bar jumps to the operator. **Habit pair**: **⌘J to ask, ⌘K to find** (⇧Ctrl+J / ⇧Ctrl+K) — have them try ⌘K: `color`, then `settings`; every action lives there. **Challenge**: start one real agent on something they actually want — ⌘J the operator ("Start a claude session on <repo>") — phrase included. Engineers: `xk skill` (+ `display`, `mux`, `code`).
+Three closers, user-driven. **Phone / Browser**: share a Tab's canonical `https://<fqdn>/tab_<12>` link (via Copy Link or `grid tab url`) — offer `grid notify "open me on your phone" --title Grid` (fail-silent if unsubscribed). **Command Palette (`⌘K`)**: every action and canonical Tab paste-jump lives there — have them try `⌘K`: `color`, then `settings`. **Challenge**: start one real agent on something they actually want — ask the operator ("Start a claude session on <repo>") — phrase included. Engineers: `grid skill` (+ `display`, `mux`, `code`).
 
 ## Cleanup and recap
 
-Ask first: keep or remove the worker window and its brief (their first artifact — default keep). Restore this tab: both captures and the live reads are envelopes, so compare `xk tab web ls --json`'s `.result` with the web-tab capture's `.result` and remove tabs absent from it, highest index first; restore every `@rk_win_*` key from the original-state capture's `.result` with `tmux set-option -w <key> <value>`; unset (`tmux set-option -wu <key>`) current keys absent from it; verify with `xk tab show --json` (again reading `.result`); then `rm -rf /tmp/xk-tutorial`.
+Ask first: keep or remove the worker window and its brief (their first artifact — default keep). Restore this tab: both captures and the live reads are envelopes, so compare `grid tab web ls --json`'s `.result` with the web-tab capture's `.result` and remove tabs absent from it, highest index first; restore every `@rk_win_*` key from the original-state capture's `.result` with `tmux set-option -w <key> <value>`; unset (`tmux set-option -wu <key>`) current keys absent from it; verify with `grid tab show --json` (again reading `.result`); then `rm -rf /tmp/xk-tutorial`.
 
-Recap in their words: **rows are agents; the halo means "needs you"; "present it to me" gets pages; ⌘J asks the operator; ⌘K finds everything; your phone works too.** Invite the solo experiment and end.
+Recap in their words: **rows are agents; the halo means "needs you"; "present it to me" gets pages; the Operator hires in parallel; ⌘K finds everything; canonical Tab links work everywhere.** Invite the solo experiment and end.

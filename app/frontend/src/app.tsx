@@ -6,7 +6,7 @@ import { useNavigate, useRouter, Outlet } from "@tanstack/react-router";
 import { ChromeProvider, useChromeDispatch } from "@/contexts/chrome-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
 import { TopBarSlotProvider, useTopBarSlot } from "@/contexts/top-bar-slot-context";
-import { requestQuakeTerminal, findOperatorWindow } from "@/lib/quake-terminal";
+import { findOperatorWindow, sendOperatorMessage } from "@/lib/operator-chat";
 import { useKeybindingDispatch, type KeybindingHoldHandlers } from "@/hooks/use-keybinding-dispatch";
 import {
   canCloseShellWindow,
@@ -17,10 +17,12 @@ import {
   listShellHosts,
   listShellServers,
   newShellWindow,
+  onShellDeepLinkError,
   onShellNavigate,
   openShellHostPath,
   openTerminalPlanLink,
   switchShellServer,
+  type DeepLinkErrorPayload,
 } from "@/lib/shell";
 import { BrowserHostStrip, ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
 import { BundledHostStatus } from "@/components/desktop-shell/bundled-host-status";
@@ -85,8 +87,6 @@ import type { ProjectSession } from "@/types";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 
 const SettingsDialog = lazy(() => import("@/components/settings-dialog").then((m) => ({ default: m.SettingsDialog })));
-const QuakeTerminal = lazy(() => import("@/components/quake-terminal").then((m) => ({ default: m.QuakeTerminal })));
-const QuakeTerminalTongue = lazy(() => import("@/components/quake-terminal").then((m) => ({ default: m.QuakeTerminalTongue })));
 
 function safeDecodeRouteSegment(seg: string): string {
   try {
@@ -267,19 +267,28 @@ function AppLayoutContent() {
         const frag = tabRefFragment(classification);
         if (classification.isGrid && classification.tabId) {
           if (classification.scope === "self") {
-            void layoutNavigate({
-              to: "/workspace/$workspace/$tab",
-              params: {
-                workspace: classification.server,
-                tab: classification.tabId,
-              },
-              search: {},
-              hash: frag || undefined,
-            });
+            if (!classification.server) {
+              void layoutNavigate({
+                to: "/$tab",
+                params: { tab: classification.tabId },
+              });
+            } else {
+              void layoutNavigate({
+                to: "/workspace/$workspace/$tab",
+                params: {
+                  workspace: classification.server,
+                  tab: classification.tabId,
+                },
+                search: {},
+                hash: frag || undefined,
+              });
+            }
             return;
           }
           if (classification.scope === "remote" && isShell() && classification.hostId) {
-            const path = gridRoutePath(classification.server, classification.tabId, frag);
+            const path = classification.server
+              ? gridRoutePath(classification.server, classification.tabId, frag)
+              : `/${classification.tabId}`;
             if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
             else void switchShellServer(classification.hostId);
             return;
@@ -382,13 +391,23 @@ function AppLayoutContent() {
   const globalActions = useGlobalPaletteActions(paletteOpen, topBarSlot);
   const navigate = useNavigate();
   const router = useRouter();
+  const [deepLinkError, setDeepLinkError] = useState<DeepLinkErrorPayload | null>(null);
   useEffect(() => {
     return onShellNavigate((path) => {
+      setDeepLinkError(null);
       void router.navigate({ href: path });
     });
   }, [router]);
 
-  const { workspaceParam } = useTopBarMode();
+  const { mode: topBarMode, workspaceParam } = useTopBarMode();
+
+  useEffect(() => {
+    return onShellDeepLinkError((payload) => {
+      if (topBarMode === "workspace") return;
+      setDeepLinkError(payload);
+      layoutAddToast(payload.message, "error");
+    });
+  }, [layoutAddToast, topBarMode]);
 
   const workspaceLauncherRef = useRef<WorkspaceLauncherController | null>(null);
   const workspaceLauncherPhaseRef = useRef<WorkspaceLauncherPhase>("idle");
@@ -478,7 +497,6 @@ function AppLayoutContent() {
     {
       "new-app-window": canNewShellWindow() ? () => void newShellWindow() : undefined,
       "close-app-window": canCloseShellWindow() ? () => void closeShellWindow() : undefined,
-      "quake-terminal": () => requestQuakeTerminal({ action: "toggle" }),
       "terminal-font-increase": increaseTerminalFont,
       "terminal-font-decrease": decreaseTerminalFont,
       "terminal-font-reset": resetTerminalFont,
@@ -553,6 +571,27 @@ function AppLayoutContent() {
             {preview && previewPlacement === "ticker" && (
               <AnnouncementPreview post={preview} placement="ticker" onRead={readPreview} onDismiss={dismissPreview} />
             )}
+            {deepLinkError && topBarMode !== "workspace" && (
+              <div
+                role="alert"
+                data-testid="deeplink-error-banner"
+                data-error-reason={deepLinkError.reason}
+                className="px-3 py-2 border-b border-red-500/40 bg-red-500/10 text-red-200 text-xs flex items-center justify-between gap-2 shrink-0"
+              >
+                <span>
+                  [deep-link] {deepLinkError.message}
+                  {deepLinkError.origin ? ` (${deepLinkError.origin})` : ""}
+                </span>
+                <button
+                  type="button"
+                  data-testid="dismiss-deeplink-error"
+                  onClick={() => setDeepLinkError(null)}
+                  className="rounded border border-red-400/50 px-2 py-0.5 text-[11px]"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <div className="rk-app-stage relative flex-1 min-h-0">
               {bundledBlocked ? (
                 <BundledHostStatus hostConn={hostConn} />
@@ -561,12 +600,6 @@ function AppLayoutContent() {
                   <Outlet />
                 </Suspense>
               )}
-              <Suspense fallback={null}>
-                <QuakeTerminal />
-              </Suspense>
-              <Suspense fallback={null}>
-                <QuakeTerminalTongue />
-              </Suspense>
               <Suspense fallback={null}>
                 <SettingsDialog />
               </Suspense>
@@ -693,18 +726,16 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
   }, [isPaletteOpen]);
 
   const { sessionsByServer } = useSessionContext();
-  const hasOperator =
-    findOperatorWindow(sessionsByServer.get(DAEMON_SERVER) ?? []) !== undefined;
+  const operatorTarget = findOperatorWindow(sessionsByServer.get(DAEMON_SERVER) ?? []);
+  const hasOperator = operatorTarget !== undefined;
   const askOperator = useMemo(
     () => ({
       hasOperator,
-      onAsk: (query: string) =>
-        requestQuakeTerminal({
-          action: "open",
-          send: query,
-        }),
+      onAsk: (query: string) => {
+        void sendOperatorMessage(DAEMON_SERVER, operatorTarget, query);
+      },
     }),
-    [hasOperator],
+    [hasOperator, operatorTarget],
   );
 
   const resolveQueryAction = useCallback(
@@ -757,6 +788,12 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
         sessionsByServer,
         inShell: isShell(),
         remoteHosts,
+        onNavigateCanonicalTab: (tabId) => {
+          void navigate({
+            to: "/$tab",
+            params: { tab: tabId },
+          });
+        },
         onNavigateLocal: (targetServer, windowId) => {
           void resolveGridV2Target(windowId)
             .then((resolved) => {

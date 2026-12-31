@@ -173,7 +173,11 @@ import {
   LATEST_DESKTOP_RELEASE_PAGE_URL,
   parseLatestGithubRelease,
 } from "./update-check";
-import { extractDeepLinkFromArgv, resolveDeepLink } from "./deep-link";
+import {
+  extractDeepLinkFromArgv,
+  resolveDeepLinkOutcome,
+  type DeepLinkOutcome,
+} from "./deep-link";
 import {
   type SshTunnelConfig,
   SshTunnelManager,
@@ -560,16 +564,50 @@ if (bundledUiEnabled) {
 
 let pendingDeepLinkUrl: string | null = null;
 
+function emitDeepLinkError(
+  win: BrowserWindow | null,
+  outcome: Extract<DeepLinkOutcome, { ok: false }>,
+): void {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  const payload = {
+    reason: outcome.reason,
+    message: outcome.message,
+    origin: outcome.origin ?? null,
+    rawUrl: outcome.rawUrl,
+  };
+  const current = activeView(views, win.id);
+  const targetWc =
+    current && !current.handle.webContents.isDestroyed()
+      ? current.handle.webContents
+      : win.webContents;
+  if (!targetWc || targetWc.isDestroyed()) return;
+  if (targetWc.isLoadingMainFrame()) {
+    targetWc.once("did-finish-load", () => {
+      if (!targetWc.isDestroyed()) targetWc.send("deeplink:error", payload);
+    });
+  } else {
+    targetWc.send("deeplink:error", payload);
+  }
+}
+
 function handleDeepLinkUrl(rawUrl: string): boolean {
   reconcileHostsYaml();
-  const resolved = resolveDeepLink(rawUrl, loadHosts(userDataDir()));
-  if (!resolved) return false;
+  const outcome = resolveDeepLinkOutcome(rawUrl, loadHosts(userDataDir()));
   const targetWin = focusedWindow() ?? mostRecentMainWindow() ?? [...windows.values()][0] ?? null;
   if (!targetWin) {
     pendingDeepLinkUrl = rawUrl;
     return true;
   }
-  return openHostPath(targetWin, resolved.hostId, resolved.route).ok;
+  if (!outcome.ok) {
+    if (outcome.reason === "invalid_url" || outcome.reason === "unregistered_origin") {
+      emitDeepLinkError(targetWin, outcome);
+      return true;
+    }
+    return false;
+  }
+  return openHostPath(targetWin, outcome.hostId, outcome.route).ok;
 }
 
 app.on("open-url", (event, url) => {
@@ -2484,8 +2522,14 @@ function tryRouteCanonicalTabDeeplink(
     return openHostPath(sourceWin, tabMatch.hostId, tabMatch.path).ok;
   }
 
-  const deepMatch = resolveDeepLink(url, list);
-  if (!deepMatch) return false;
+  const deepOutcome = resolveDeepLinkOutcome(url, list);
+  if (!deepOutcome.ok) {
+    if (/^grid:/i.test(url.trim())) {
+      emitDeepLinkError(sourceWin, deepOutcome);
+      return true;
+    }
+    return false;
+  }
   // In legacy viewer mode, same-host http(s) navigation is already allowed by
   // isAllowedNavigation(url) and used by direct page.goto/reload flows; route
   // bundled-mode canonical links, grid:// links, cross-host jumps, and
@@ -2494,9 +2538,9 @@ function tryRouteCanonicalTabDeeplink(
     source === "window-open" ||
     bundledUiEnabled ||
     /^grid:/i.test(url.trim()) ||
-    deepMatch.hostId !== hostView.hostId
+    deepOutcome.hostId !== hostView.hostId
   ) {
-    return openHostPath(sourceWin, deepMatch.hostId, deepMatch.route).ok;
+    return openHostPath(sourceWin, deepOutcome.hostId, deepOutcome.route).ok;
   }
   return false;
 }

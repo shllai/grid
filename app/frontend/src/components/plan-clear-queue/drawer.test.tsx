@@ -9,8 +9,10 @@ import {
   type PlanDetail,
 } from "@/api/client";
 import type { PlanQueueState } from "@/contexts/plan-context";
+import { getComposeDraft, hydrateComposeDrafts } from "@/lib/compose-draft-store";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
-import { QUAKE_TERMINAL_EVENT, type QuakeTerminalRequest } from "@/lib/quake-terminal";
+import { entryKey } from "@/store/window-store";
+import { DAEMON_SERVER } from "@/api/client";
 import ClearQueueDrawer from "./drawer";
 import { ARM_MS, useSweep, type SweepController } from "./use-sweep";
 
@@ -346,29 +348,23 @@ describe("ClearQueueDrawer", () => {
     expect(button("✕ Reject → Canceled")).toBeTruthy();
   });
 
-  it("closes drawer and pre-fills Operator draft on Discuss with Operator, and shows unbound Chart in Tab hint", async () => {
-    const requests: QuakeTerminalRequest[] = [];
-    const onQuake = (e: Event) => {
-      requests.push((e as CustomEvent<QuakeTerminalRequest>).detail);
-    };
-    document.addEventListener(QUAKE_TERMINAL_EVENT, onQuake);
-    try {
-      render(<Harness data={detail([card("X-1")], { workspaces: [] })} server={null} />);
-      expect((button("Chart in Tab") as HTMLButtonElement).disabled).toBe(true);
-      expect(screen.getByTestId("clear-queue-unbound-chart-hint").textContent).toContain(
-        "Bind a workspace to chart in tab — Discuss with Operator works now.",
-      );
-      await ready();
-      fireEvent.click(button("Discuss with Operator"));
-      expect(closeQueue).toHaveBeenCalledTimes(1);
-      expect(requests).toHaveLength(1);
-      expect(requests[0]).toMatchObject({
-        action: "open",
-        draft: "Let's discuss X-1 (X-1 title) in plan Plan Machine (abc).",
-      });
-    } finally {
-      document.removeEventListener(QUAKE_TERMINAL_EVENT, onQuake);
-    }
+  it("closes drawer, seeds Operator draft, and navigates to plan on Discuss with Operator", async () => {
+    hydrateComposeDrafts();
+    render(<Harness data={detail([card("X-1")], { workspaces: [] })} server={null} />);
+    expect((button("Chart in Tab") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("clear-queue-unbound-chart-hint").textContent).toContain(
+      "Bind a workspace to chart in tab — Discuss with Operator works now.",
+    );
+    await ready();
+    fireEvent.click(button("Discuss with Operator"));
+    expect(closeQueue).toHaveBeenCalledTimes(1);
+    expect(getComposeDraft(entryKey(DAEMON_SERVER, "operator")).text).toBe(
+      "Let's discuss X-1 (X-1 title) in plan Plan Machine (abc).",
+    );
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/plan/$id",
+      params: { id: "abc" },
+    });
   });
 
   it("renders stuck_agent pane tail in CardView and layers ArtifactPreviewModal Escape cleanly above ClearQueueDrawer", async () => {

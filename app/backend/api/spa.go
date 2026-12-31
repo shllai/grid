@@ -111,6 +111,10 @@ func (s *Server) handleHeadlessNotFound(w http.ResponseWriter, req *http.Request
 		http.NotFound(w, req)
 		return
 	}
+	if strings.HasPrefix(req.URL.Path, "/tab_") {
+		s.handleTabHandoff(w, req)
+		return
+	}
 	writeErrorCode(w, http.StatusNotFound, "headless_server", "headless server: browser UI is not served by gridd")
 }
 

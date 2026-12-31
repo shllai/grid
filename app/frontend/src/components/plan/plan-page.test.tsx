@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import type { BlockerCard, PlanDetail, PlanIssue } from "@/api/client";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
-import { setOperatorChatContext } from "@/lib/quake-terminal";
+import { setOperatorChatContext } from "@/lib/operator-chat";
 import { hydrateComposeDrafts } from "@/lib/compose-draft-store";
 import type { ProjectSession } from "@/types";
 import { PlanPage } from "./plan-page";
@@ -852,7 +852,7 @@ describe("PlanPage", () => {
     fireEvent.click(screen.getByTestId("plan-tab-operator"));
     expect(screen.getByTestId("plan-tab-operator")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("plan-operator-unbound-banner")).toBeInTheDocument();
-    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent("Plan: Plan to Plan");
+    expect(screen.getByTestId("operator-chat-context")).toHaveTextContent("Plan: Plan to Plan");
 
     fireEvent.click(screen.getByTestId("plan-operator-bind-workspace"));
     fireEvent.click(within(screen.getByTestId("plan-operator-bind-menu")).getByRole("button", { name: "hexokit" }));

@@ -118,6 +118,19 @@ ipcRenderer.on("hosts:navigate", (_event: unknown, payload: unknown): void => {
   for (const listener of navigateListeners) listener(payload);
 });
 
+const deepLinkErrorListeners = new Set<(payload: unknown) => void>();
+let pendingDeepLinkErrorPayload: unknown;
+let hasPendingDeepLinkError = false;
+
+ipcRenderer.on("deeplink:error", (_event: unknown, payload: unknown): void => {
+  if (deepLinkErrorListeners.size === 0) {
+    pendingDeepLinkErrorPayload = payload;
+    hasPendingDeepLinkError = true;
+    return;
+  }
+  for (const listener of deepLinkErrorListeners) listener(payload);
+});
+
 contextBridge.exposeInMainWorld("gridShell", {
   version: shellArg(VERSION_ARG_PREFIX, "0.0.0"),
   platform: process.platform,
@@ -266,6 +279,22 @@ contextBridge.exposeInMainWorld("gridShell", {
       const listener = (): void => handler();
       ipcRenderer.on("servers:changed", listener);
       return () => ipcRenderer.removeListener("servers:changed", listener);
+    },
+  },
+  deeplink: {
+    onError: (handler: (payload: unknown) => void): (() => void) => {
+      deepLinkErrorListeners.add(handler);
+      if (hasPendingDeepLinkError) {
+        const queued = pendingDeepLinkErrorPayload;
+        pendingDeepLinkErrorPayload = undefined;
+        hasPendingDeepLinkError = false;
+        queueMicrotask(() => {
+          if (deepLinkErrorListeners.has(handler)) handler(queued);
+        });
+      }
+      return () => {
+        deepLinkErrorListeners.delete(handler);
+      };
     },
   },
   prefs: {

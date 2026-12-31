@@ -3,11 +3,13 @@ import {
   createRootRoute,
   createRoute,
   redirect,
+  useRouterState,
 } from "@tanstack/react-router";
 import { lazy } from "react";
 import { RootWrapper, AppLayout } from "@/app";
 import { HostOverviewPage } from "@/components/host-overview-page";
 import { NotFoundPage } from "@/components/not-found-page";
+import { isCanonicalTabPath, isValidTabId } from "@/types/grid-v2";
 
 const PlanPage = lazy(() =>
   import("@/components/plan/plan-page").then((m) => ({ default: m.PlanPage })),
@@ -99,11 +101,37 @@ const workspaceDetailRoute = createRoute({
   component: GridWorkspacePage,
 });
 
+function WorkspaceTabRoute() {
+  const { workspace, tab } = workspaceTabRoute.useParams();
+  return (
+    <GridWorkspacePage
+      initialHostId={workspace}
+      initialTabId={isValidTabId(tab) ? tab : undefined}
+    />
+  );
+}
+
 const workspaceTabRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/workspace/$workspace/$tab",
   parseParams: (params) => ({ workspace: params.workspace, tab: params.tab }),
-  component: GridWorkspacePage,
+  component: WorkspaceTabRoute,
+});
+
+function CanonicalTabRoute() {
+  const { tab } = canonicalTabRoute.useParams();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  if (!isValidTabId(tab) || !isCanonicalTabPath(pathname)) {
+    return <NotFoundPage />;
+  }
+  return <GridWorkspacePage initialTabId={tab} />;
+}
+
+const canonicalTabRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/$tab",
+  parseParams: (params) => ({ tab: params.tab }),
+  component: CanonicalTabRoute,
 });
 
 const gridIndexRoute = createRoute({
@@ -201,6 +229,7 @@ const routeTree = rootRoute.addChildren([
     workspaceIndexRoute,
     workspaceDetailRoute,
     workspaceTabRoute,
+    canonicalTabRoute,
     gridIndexRoute,
     gridWorkspaceRoute,
     gridTabRoute,

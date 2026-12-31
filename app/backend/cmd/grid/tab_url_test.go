@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"grid/api"
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/hosts"
@@ -424,5 +429,103 @@ func TestTabURLGmuxSelfAndGridRef(t *testing.T) {
 	stdout, _, err = runTargetCmd(t, "", "tab", "url", "--short")
 	if err != nil || stdout != tabID+"\n" {
 		t.Fatalf("grid tab url --short = %q, %v", stdout, err)
+	}
+}
+
+func TestTabURL_GridV2ExplicitTabAndCanonicalURL(t *testing.T) {
+	tsWithOrigin, _, svcWithOrigin, _, _ := startTestGridAPIServer(t)
+	wsDoc, err := svcWithOrigin.Store().ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := svcWithOrigin.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Docs",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/docs"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabOriginID := created.Tab.ID
+
+	// Second server with NO registered HTTPS origin (should emit bare tab_<12>).
+	noOriginStore := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName: "local-only",
+	})
+	t.Cleanup(func() { _ = noOriginStore.Close() })
+	noOriginRouter, noOriginSrv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"local-only",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	noOriginSvc := gridpages.NewService(noOriginStore, nil, gridpages.ServiceOptions{})
+	t.Cleanup(func() { _ = noOriginSvc.Close() })
+	noOriginSrv.SetGridService(noOriginSvc)
+	tsNoOrigin := httptest.NewServer(noOriginRouter)
+	t.Cleanup(tsNoOrigin.Close)
+
+	noWsDoc, err := noOriginStore.ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	noOriginCreated, err := noOriginSvc.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: noWsDoc.Rev,
+		Title:       "Local",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Notes",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/notes"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabNoOriginID := noOriginCreated.Tab.ID
+
+	configDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", configDir)
+	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
+		DefaultHost: "local-only",
+		Hosts: []hosts.Host{
+			{Name: "local-only", URL: tsNoOrigin.URL},
+			{Name: "prod", URL: tsWithOrigin.URL, CanonicalURL: "https://grid.example.org"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Bare tab_<12> on host with registered HTTPS origin emits https://<fqdn>/<tab_id>.
+	out, _, err := runRootArgs(t, "tab", "url", tabOriginID, "--host", "prod")
+	if err != nil || out != "https://grid.example.org/"+tabOriginID+"\n" {
+		t.Fatalf("tab url %s --host prod = %q (err=%v)", tabOriginID, out, err)
+	}
+
+	// 2. Canonical URL resolves directly against prod even with default_host=local-only.
+	out, _, err = runRootArgs(t, "tab", "url", "https://grid.example.org/"+tabOriginID)
+	if err != nil || out != "https://grid.example.org/"+tabOriginID+"\n" {
+		t.Fatalf("tab url canonical = %q (err=%v)", out, err)
+	}
+
+	// 3. Bare tab_<12> on host without HTTPS origin emits bare tab_<12> (never /workspace/... or grid://).
+	out, _, err = runRootArgs(t, "tab", "url", tabNoOriginID)
+	if err != nil || out != tabNoOriginID+"\n" {
+		t.Fatalf("tab url local-only = %q (err=%v)", out, err)
+	}
+
+	// 4. grid:// and unregistered canonical URLs are rejected.
+	for _, bad := range []string{
+		"grid://open?url=https%3A%2F%2Fgrid.example.org%2F" + tabOriginID,
+		"https://unknown.example.org/" + tabOriginID,
+		"https://grid.example.org/_grid/" + tabOriginID,
+	} {
+		if _, _, berr := runRootArgs(t, "tab", "url", bad); berr == nil {
+			t.Fatalf("expected failure for tab url %q", bad)
+		}
 	}
 }

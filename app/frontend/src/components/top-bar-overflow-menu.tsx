@@ -20,11 +20,7 @@ import { useUpdateCheck } from "@/hooks/use-update-check";
 import { Tip } from "@/components/tip";
 import { HELP_URL, HelpIcon } from "@/components/global-chrome";
 import { MoreVerticalGlyph, RestartGlyph, SparklesGlyph } from "@/components/top-bar-icons";
-import { HeadsetIcon, KeyboardIcon } from "@/components/sidebar/icons";
-import { requestQuakeTerminal } from "@/lib/quake-terminal";
-import { useQuakeLauncher, type LauncherProps } from "@/components/quake-launcher";
-import { OperatorStateGlyph } from "@/components/operator-state-glyph";
-import { useIsMobile } from "@/hooks/use-is-mobile";
+import { KeyboardIcon } from "@/components/sidebar/icons";
 import { HELP_TOPICS, openHelpTopic } from "@/lib/help-topics";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { useKeybindings } from "@/hooks/use-keybindings";
@@ -258,37 +254,6 @@ export function KeyboardMenuRow() {
     >
       <KeyboardIcon size={14} />
       <span className="flex-1">Keyboard shortcuts</span>
-      {chord && (
-        <kbd aria-hidden="true" className={MENU_ROW_KBD_CLASS}>
-          {chord}
-        </kbd>
-      )}
-    </button>
-  );
-}
-
-/** The "Operator" row — the launcher's menu form. On mobile (no keyboard for
- *  the chord) it fires the document-event open the palette action dispatches:
- *  navigation to the operator window's terminal route, owned by the
- *  layout-mounted quake terminal. On desktop it is the overflowed launcher
- *  button, so it carries the button's click semantics (open the drawer,
- *  re-focus the docked compose). The
- *  trailing keycap shows the host-effective chord, omitted when unbound or
- *  disabled. */
-export function QuakeTerminalMenuRow({ routeServer, routeWindow }: LauncherProps) {
-  const isMobile = useIsMobile();
-  const { agentState, noOperator, chord, activate } = useQuakeLauncher({ routeServer, routeWindow });
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      data-quake-terminal=""
-      onClick={isMobile ? () => requestQuakeTerminal({ action: "open" }) : activate}
-      className={controlClass({ variant: "menu-row" })}
-    >
-      {noOperator ? <HeadsetIcon size={14} /> : <OperatorStateGlyph agentState={agentState} />}
-      <span className="flex-1">Operator</span>
       {chord && (
         <kbd aria-hidden="true" className={MENU_ROW_KBD_CLASS}>
           {chord}

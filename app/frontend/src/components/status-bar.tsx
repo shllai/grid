@@ -42,7 +42,6 @@ import { controlClass } from "@/components/control";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useOccludes } from "@/hooks/use-occludes";
 import { formatDuration, parseFabChange } from "@/lib/format";
-import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import {
   computeStatusBarFold,
   type StatusBarFold,
@@ -363,10 +362,8 @@ function useClockChipState(server: string | null | undefined): ClockChipState {
   return { kind: "next", text: `◷ in ${rel}`, tip: `Clock — next fire ${soonestName} in ${rel}` };
 }
 
-/** The chip and its overflow row share the one open action: the quake
- *  terminal on its Cron segment. */
 function openCron(): void {
-  requestQuakeTerminal({ action: "open", segment: "cron" });
+  // No-op after Quake drawer retirement; StatusBar is evaluated for removal in T008.
 }
 
 /** The `◷` clock chip — the right-cluster glance at the server's cron clock.
