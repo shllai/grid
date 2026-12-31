@@ -301,7 +301,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null; origin: string | null }> } } }).gridShell.host.get())) as { name: string | null; origin: string | null };
       return b.name === "SSH VM" && typeof b.origin === "string" && b.origin.startsWith("http://127.0.0.1:");
     });
-    await expect(relaunchedPage).toHaveURL(/\/workspace\/ssh-ws/, { timeout: READY_TIMEOUT });
+    await expect(relaunchedPage).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
     const termAfter = relaunchedPage.getByTestId(`grid-terminal-${wsSsh.surfaceId}`);
     await expect(termAfter.getByTestId("grid-accessible-layer")).toContainText("SSH_AFTER_RELAUNCH", {
       timeout: READY_TIMEOUT,
@@ -458,7 +458,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     const wsA = await createGridWorkspaceViaApi(daemonA.origin, "shared-ws", "Shared A", daemonA.homeDir);
     const webId = await addWebSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, guestStub.url);
     await selectSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, webId);
-    await createGridWorkspaceViaApi(daemonB.origin, "shared-ws", "Shared B", daemonB.homeDir);
+    const wsB = await createGridWorkspaceViaApi(daemonB.origin, "shared-ws", "Shared B", daemonB.homeDir);
 
     const profile = newTempDir("grid-pop-profile-");
     seedBundledHostsFile(profile, "host-a", [
@@ -485,7 +485,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
 
     // Navigate on Host A so history has >1 entry, then switch to Host B and back via deep link.
     await winA.locator('[data-page-title="shared-ws"]').click();
-    await expect(winA).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
       timeout: READY_TIMEOUT,
     });
 
@@ -514,41 +514,41 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     // routes to Host B cleanly inside the shell.
     await winB.evaluate((targetUrl) => {
       window.open(targetUrl, "_blank");
-    }, `${daemonA.origin}/workspace/shared-ws/${wsA.tabId}`);
+    }, `${daemonA.origin}/workspace/${wsA.workspaceId}/${wsA.tabId}`);
 
     const returnedA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === "host-a";
     });
-    await expect(returnedA).toHaveURL(new RegExp(`/workspace/shared-ws/${wsA.tabId}`), {
+    await expect(returnedA).toHaveURL(new RegExp(`/workspace/${wsA.workspaceId}/${wsA.tabId}`), {
       timeout: READY_TIMEOUT,
     });
 
-    await returnedA.evaluate(() => {
-      window.open("grid://host/Host%20B/workspace/shared-ws", "_blank");
-    });
+    await returnedA.evaluate((targetUrl) => {
+      window.open(targetUrl, "_blank");
+    }, `grid://host/Host%20B/workspace/${wsB.workspaceId}`);
     const jumpedB = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === "host-b";
     });
-    await expect(jumpedB).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
+    await expect(jumpedB).toHaveURL(new RegExp(`/workspace/${wsB.workspaceId}(?:/|$)`), {
       timeout: READY_TIMEOUT,
     });
 
     // Return to Host A via hosts.openPath for the popout check below.
     await jumpedB.evaluate(async (tabPath) => {
       await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath("host-a", tabPath);
-    }, `/workspace/shared-ws/${wsA.tabId}`);
+    }, `/workspace/${wsA.workspaceId}/${wsA.tabId}`);
     const readyA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === "host-a";
     });
-    await expect(readyA).toHaveURL(new RegExp(`/workspace/shared-ws/${wsA.tabId}`), {
+    await expect(readyA).toHaveURL(new RegExp(`/workspace/${wsA.workspaceId}/${wsA.tabId}`), {
       timeout: READY_TIMEOUT,
     });
 
-    // Pure-Grid popout route `/workspace/shared-ws/<tabId>?pop=web` opens & deduplicates.
-    const popRoute = `/workspace/shared-ws/${wsA.tabId}?pop=web`;
+    // Pure-Grid popout route `/workspace/<hostId>/<tabId>?pop=web` opens & deduplicates.
+    const popRoute = `/workspace/${wsA.workspaceId}/${wsA.tabId}?pop=web`;
     const pop1 = await readyA.evaluate(
       async (route) =>
         (window as {

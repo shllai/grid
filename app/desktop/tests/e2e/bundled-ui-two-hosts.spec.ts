@@ -428,7 +428,7 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       timeout: READY_TIMEOUT,
     });
 
-    await verPage.getByRole("button", { name: "+ New workspace" }).click();
+    await verPage.getByRole("button", { name: "+ New Page" }).click();
     await verPage.getByRole("textbox", { name: "Workspace name" }).fill("trigger-426");
     await verPage.getByRole("button", { name: "Create" }).click();
 

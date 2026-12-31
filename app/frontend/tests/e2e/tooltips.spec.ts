@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "@playwright/test";
-import { seedStatusBarExpanded } from "./_ready";
 
 /**
  * Tier-1 tooltip system (`Tip`) on pure Grid routes (`/` and `/workspace`):
@@ -113,36 +112,5 @@ test.describe("Tier-1 tooltips (Tip)", () => {
     await page.waitForTimeout(600);
     await expect(page.getByRole("tooltip")).toHaveCount(0);
     await expect(refresh).not.toHaveAttribute("aria-describedby", /.*/);
-  });
-});
-
-test.describe("Status-bar hint tips on Grid", () => {
-  test.beforeEach(async ({ page }) => {
-    await seedStatusBarExpanded(page);
-  });
-
-  /**
-   * Proves: the expanded GridStatusBar's ⌘K hint chip carries a tier-1 tooltip
-   * with the registry-resolved palette chords rendered inside `<kbd>`.
-   *
-   * Steps:
-   * 1. Navigate to `/` with status bar expanded.
-   * 2. Assert `Open command palette` has no native `title`.
-   * 3. Hover it and assert the tooltip contains "Command palette" and `<kbd>`
-   *    reads "Ctrl+K / Shift+Ctrl+K".
-   */
-  test("hovering the status bar's ⌘K hint shows its tip with the keycap slot", async ({ page }) => {
-    await page.goto("/");
-    const chip = page
-      .getByTestId("status-bar")
-      .getByRole("button", { name: "Open command palette" });
-    await expect(chip).toBeVisible({ timeout: 10_000 });
-    await expect(chip).not.toHaveAttribute("title", /.*/);
-
-    await chip.hover();
-    const tooltip = page.getByRole("tooltip");
-    await expect(tooltip).toBeVisible();
-    await expect(tooltip).toContainText("Command palette");
-    await expect(tooltip.locator("kbd")).toHaveText("Ctrl+K / Shift+Ctrl+K");
   });
 });

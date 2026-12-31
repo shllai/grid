@@ -814,7 +814,10 @@ test.describe("Settings dialog", () => {
       expect(await pollSetting(page, "daemon.autorestore")).toBe(true);
     } finally {
       await page.request
-        .post("/api/settings", { data: { "daemon.autorestore": initialStored } })
+        .post("/api/settings", {
+          headers: { "X-Grid-Api-Version": "2" },
+          data: { "daemon.autorestore": initialStored },
+        })
         .catch(() => {});
     }
   });

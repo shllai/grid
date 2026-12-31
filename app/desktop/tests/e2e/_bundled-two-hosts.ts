@@ -295,18 +295,9 @@ export async function addWebSurfaceViaApi(
   const wsRes = await fetch(`${origin}/api/grid/workspace`);
   if (!wsRes.ok) throw new Error(`GET /api/grid/workspace failed: ${wsRes.status}`);
   const wsBody = (await wsRes.json()) as {
-    workspace: {
-      rev: number;
-      selected_page_id?: string;
-      page_order: string[];
-      tabs: Record<string, { page_id: string }>;
-    };
+    workspace: { rev: number };
   };
-  const pageId =
-    wsBody.workspace.tabs[tabId]?.page_id ??
-    wsBody.workspace.selected_page_id ??
-    wsBody.workspace.page_order[0];
-  const addRes = await fetch(`${origin}/api/grid/tabs`, {
+  const addRes = await fetch(`${origin}/api/grid/tabs/${encodeURIComponent(tabId)}/split`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -314,7 +305,8 @@ export async function addWebSurfaceViaApi(
     },
     body: JSON.stringify({
       expected_rev: wsBody.workspace.rev,
-      placement: { mode: "top_left", page_id: pageId },
+      dir: "h",
+      side: "after",
       tab: {
         kind: "webview",
         title: "Stub",
@@ -322,7 +314,7 @@ export async function addWebSurfaceViaApi(
       },
     }),
   });
-  if (!addRes.ok) throw new Error(`POST /api/grid/tabs failed: ${addRes.status}`);
+  if (!addRes.ok) throw new Error(`POST /api/grid/tabs/${tabId}/split failed: ${addRes.status}`);
   const body = (await addRes.json()) as { tab: { id: string } };
   return body.tab.id;
 }
@@ -336,18 +328,15 @@ export async function selectSurfaceViaApi(
   const wsRes = await fetch(`${origin}/api/grid/workspace`);
   if (!wsRes.ok) throw new Error(`GET /api/grid/workspace failed: ${wsRes.status}`);
   const wsBody = (await wsRes.json()) as { workspace: { rev: number } };
-  const res = await fetch(
-    `${origin}/api/grid/tabs/${encodeURIComponent(surfaceId)}/select`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Grid-Api-Version": "2",
-      },
-      body: JSON.stringify({ expected_rev: wsBody.workspace.rev }),
+  const res = await fetch(`${origin}/api/grid/workspace/select`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Grid-Api-Version": "2",
     },
-  );
-  if (!res.ok) throw new Error(`POST /api/grid/tabs/select failed: ${res.status}`);
+    body: JSON.stringify({ expected_rev: wsBody.workspace.rev, tab_id: surfaceId }),
+  });
+  if (!res.ok) throw new Error(`POST /api/grid/workspace/select failed: ${res.status}`);
 }
 
 export async function startSelfSignedHttpsServer(): Promise<{

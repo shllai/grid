@@ -154,7 +154,10 @@ for (const { name, width, height, touch } of [
         await expect.poll(() => fake.mutations)
           .toEqual([`${telemetryNotice.id}/shown`, `${telemetryNotice.id}/dismiss`]);
       } finally {
-        const restored = await page.request.post("/api/settings", { data: { [KEY]: initial } });
+        const restored = await page.request.post("/api/settings", {
+          headers: { "X-Grid-Api-Version": "2" },
+          data: { [KEY]: initial },
+        });
         expect(restored.ok()).toBe(true);
       }
     });

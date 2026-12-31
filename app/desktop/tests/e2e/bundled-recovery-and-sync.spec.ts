@@ -261,7 +261,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       return b.hostId === "host-a";
     });
     await winA.locator('[data-page-title="ws-a"]').click();
-    await expect(winA).toHaveURL(/\/workspace\/ws-a/, { timeout: READY_TIMEOUT });
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
 
     // Open Window 2 on Host B.
     const beforeW2 = new Set(app.windows());
@@ -303,7 +303,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     // Restart Host A and click Retry -> selected workspace ws-a restores cleanly.
     await daemonA.start();
     await winA.getByTestId("bundled-host-retry").click();
-    await expect(winA).toHaveURL(/\/workspace\/ws-a/, { timeout: READY_TIMEOUT });
+    await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
     const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
     await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
 

@@ -115,9 +115,13 @@ async function runPaletteAction(page: Page, label: string) {
 
 async function resetConnector(page: Page) {
   await page.request.post("/api/settings", {
+    headers: { "X-Grid-Api-Version": "2" },
     data: { "openai_mcp.enabled": false, "openai_mcp.tunnel_id": null },
   });
-  await page.request.post("/api/openai-mcp/key", { data: { key: "" } });
+  await page.request.post("/api/openai-mcp/key", {
+    headers: { "X-Grid-Api-Version": "2" },
+    data: { key: "" },
+  });
 }
 
 test.describe("ChatGPT connector", () => {
@@ -204,7 +208,10 @@ test.describe("ChatGPT connector", () => {
    *    asking for an API key.
    */
   test("tunnel ID validates inline and the key is write-only", async ({ page }) => {
-    await page.request.post("/api/settings", { data: { "openai_mcp.enabled": true } });
+    await page.request.post("/api/settings", {
+      headers: { "X-Grid-Api-Version": "2" },
+      data: { "openai_mcp.enabled": true },
+    });
     await page.goto("/");
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     const dialog = await openRemoteSettings(page);

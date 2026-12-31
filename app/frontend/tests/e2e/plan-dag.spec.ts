@@ -578,14 +578,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     expect(rowBox).not.toBeNull();
     expect(rowBox!.height).toBeLessThanOrEqual(32);
 
-    // PLANS appears above Workspaces in DOM order.
-    const plansBeforeWork = await sidebar.evaluate((el) => {
-      const p = el.querySelector(`[data-testid="sidebar-plan-item-573761b6c268"]`);
-      const w = el.querySelector(`[data-testid="grid-workspace-item-default"]`);
-      if (!p || !w) return false;
-      return Boolean(p.compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING);
-    });
-    expect(plansBeforeWork).toBe(true);
+    // Both Pages and PLANS render inside the Grid Pages v2 sidebar.
+    await expect(sidebar.getByTestId("grid-v2-page-row-pg_3mx8k4qp9w2a")).toBeVisible();
 
     // Hover bound row -> right-edge flyout card with full title, facts, and Grid workspace action.
     const quietRow = sidebar.getByTestId("sidebar-plan-item-3c8d4e5f6a7b");
@@ -613,9 +607,9 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     const pop = page.getByTestId("sidebar-plan-bind-popover-9a4f12e01234");
     await expect(pop).toBeVisible();
     await expect(pop.getByTestId("sidebar-plan-create-ws-9a4f12e01234")).toBeVisible();
-    await pop.getByRole("button", { name: "Bind existing: sandbox" }).click();
+    await pop.getByRole("button", { name: "Bind existing: host_y8m4k2qx7n3p" }).click();
 
-    await expect.poll(() => stub.binds).toEqual([{ slug: "9a4f12e01234", server: "sandbox" }]);
+    await expect.poll(() => stub.binds).toEqual([{ slug: "9a4f12e01234", server: "host_y8m4k2qx7n3p" }]);
     await expect(pop).toBeHidden();
     await expect(unboundRow).toContainText("◈");
 
@@ -1175,7 +1169,7 @@ test.describe("Plan DAG Mobile (375x812)", () => {
       });
 
       await page.goto(`/workspace/${PLAN_SERVER}`);
-      await expect(page.getByTestId("grid-workspace-content")).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
       await page.getByRole("button", { name: "Toggle navigation" }).click();
       const drawer = page.getByTestId("grid-sidebar");
       await expect(drawer).toBeVisible({ timeout: 10_000 });

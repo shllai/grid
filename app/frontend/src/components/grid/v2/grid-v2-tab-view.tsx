@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { GridTerminal } from "@/components/grid-terminal/grid-terminal";
+import { WebFrameNative } from "@/components/web-frame-native";
+import { canShellWeb } from "@/lib/shell";
+import type { FrameChromeState } from "@/lib/web-frame-engine";
 import {
   adaptGridV2PlanView,
   adaptGridV2SettingsView,
@@ -50,6 +53,11 @@ export function GridV2TabView({
 }: GridV2TabViewProps) {
   const address = gridV2TabAddressView(tab);
   const [urlDraft, setUrlDraft] = useState(tab.webview?.url ?? "");
+  const interactRef = useRef<(() => void) | undefined>(undefined);
+  const reclaimRef = useRef<((e: KeyboardEvent) => boolean) | undefined>(undefined);
+  const noopFrameState = useCallback((_url: string, _state: FrameChromeState) => {}, []);
+  const noop = useCallback(() => {}, []);
+  const noopWire = useCallback(() => () => {}, []);
 
   if (tab.kind === "terminal") {
     const view = adaptGridV2TerminalView(tab, reconciled, workspace, selection, readOnly);
@@ -95,10 +103,11 @@ export function GridV2TabView({
             <div className="flex-1 min-h-0 relative overflow-hidden">
               <GridTerminal
                 target={view.streamTarget}
+                testId={`grid-terminal-${tab.id}`}
                 priority={view.posture.priority}
                 focused={view.posture.focused}
                 readOnly={readOnly}
-                takeOwnership={!readOnly}
+                takeOwnership={false}
                 allowTakeover={!readOnly}
               />
             </div>
@@ -191,11 +200,31 @@ export function GridV2TabView({
             </div>
           )}
           {liveViews && !view.isEmptyUrl && (
-            <iframe
-              src={view.url}
-              title={view.title || "Webview"}
-              className="flex-1 min-h-0 w-full border border-border rounded bg-bg-card"
-            />
+            canShellWeb() && !view.url.includes("/code/") ? (
+              <div className="flex-1 min-h-0 w-full relative border border-border rounded overflow-hidden">
+                <WebFrameNative
+                  url={view.url}
+                  active={view.visible}
+                  zoom={1}
+                  onState={noopFrameState}
+                  onLoad={noop}
+                  registerHandle={noop}
+                  unregisterHandle={noop}
+                  interactRef={interactRef}
+                  wireGestureListeners={noopWire}
+                  reclaimRef={reclaimRef}
+                  onZoomStep={noop}
+                  chordTable={[]}
+                  retentionScope={{ server: workspace.host_id, windowId: tab.id }}
+                />
+              </div>
+            ) : (
+              <iframe
+                src={view.url}
+                title={view.title || "Webview"}
+                className="flex-1 min-h-0 w-full border border-border rounded bg-bg-card"
+              />
+            )
           )}
         </div>
       </div>

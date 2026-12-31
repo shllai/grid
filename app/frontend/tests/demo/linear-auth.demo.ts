@@ -66,7 +66,7 @@ test("Settings Linear auth card and multi-org plan badges", async ({ page }, tes
   if (!mobile) {
     await expect(page.getByTestId("grid-sidebar")).toBeVisible({ timeout: READY_TIMEOUT });
   } else {
-    await expect(page.getByTestId("grid-workspace-content")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: READY_TIMEOUT });
   }
 
   // Open Settings → Hosts → Connections.
