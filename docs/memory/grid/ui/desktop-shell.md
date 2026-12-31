@@ -29,4 +29,12 @@ The trusted UI can start while every host is unavailable. `preload.ts` exposes `
 
 ## Verification
 
-Use the Electron-free tests for `bundled-ui`, `deep-link`, `hosts-yaml` and `ssh-tunnel` to exercise path traversal, origin matching, host persistence and launch arguments. `just demo bundled-ui-two-hosts` covers offline start and two independently bound servers. Test switch, reconnect and credential failure with overlapping workspace names so wrong-host routing is observable.
+Use the Electron-free tests for `bundled-ui`, `deep-link`, `hosts-yaml`, `ssh-tunnel`, and `grid-v2-bridge` to exercise path traversal, origin matching, host persistence, launch arguments, and API v2 host-scoped Page/Tab IPC isolation. `just demo bundled-ui-two-hosts` covers offline start and two independently bound servers. Test switch, reconnect and credential failure with overlapping workspace names so wrong-host routing is observable.
+
+## Grid Pages API v2 desktop bridge
+
+`app/desktop/src/grid-v2-bridge.ts` (and renderer wrapper `app/frontend/src/lib/shell-grid-v2.ts`) holds the Electron-free API v2 desktop bridge with `DESKTOP_GRID_V2_ACTIVATION_POINT` as the cutover seam for `api-version.ts`, `preload.ts`, and `main.ts`:
+
+- `negotiateDesktopHostV2` enforces `X-Grid-Api-Version: 2`, durable `host_<12>` identity, and strict HTTPS FQDN canonical origin parsing (null/ID-only fallback when absent).
+- `DesktopHostV2Registry` tracks `(windowId, hostId)` Page/Tab selection (`selectedPageId`, `focusedTabId`, `visibleTabIds`, waiting/active-work counts), preserving each host's selection across host switches and deduping waiting counts across duplicate windows.
+- `parseV2HostStateReport`, `parseV2TabAddressPayload`, `parseV2WebGuestPayload`, and `validateV2MoveBridgeRequest` enforce sender host binding, reject `pane_<ULID>` and retired `ws_`/`stk_`/`sfc_`/`res_` prefixes, scope native web guests to `(hostId, tab_<12>)`, and fail closed on cross-host moves (`422 cross_host_move_forbidden`).

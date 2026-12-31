@@ -37,6 +37,14 @@ const GridTerminalHarnessPage = import.meta.env.DEV
     )
   : null;
 
+const GridV2HarnessPage = import.meta.env.DEV
+  ? lazy(() =>
+      import("@/components/grid/v2/grid-v2-entry").then((m) => ({
+        default: m.GridV2HarnessPage,
+      })),
+    )
+  : null;
+
 import { validateAppLayoutSearch } from "@/lib/settings-address";
 
 export { NotFoundPage };
@@ -159,6 +167,14 @@ const gridTerminalHarnessRoute = GridTerminalHarnessPage
     })
   : null;
 
+const gridV2HarnessRoute = GridV2HarnessPage
+  ? createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/__grid-v2",
+      component: GridV2HarnessPage,
+    })
+  : null;
+
 // Catch-all splat route inside `appLayoutRoute` so unmatched URLs (including
 // retired `/<server>` and `/<server>/<window>` paths) render `NotFoundPage`
 // inside `AppLayout` below the persistent `TopBar`, rather than falling back to
@@ -190,6 +206,7 @@ const routeTree = rootRoute.addChildren([
     gridTabRoute,
     ...(controlGalleryRoute ? [controlGalleryRoute] : []),
     ...(gridTerminalHarnessRoute ? [gridTerminalHarnessRoute] : []),
+    ...(gridV2HarnessRoute ? [gridV2HarnessRoute] : []),
     notFoundSplatRoute,
   ]),
 ]);

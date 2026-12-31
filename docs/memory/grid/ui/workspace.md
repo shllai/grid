@@ -28,3 +28,12 @@ Route fragments can select a surface within a Tab. The context finds the owning 
 - `GridGuiSurface` handles the remote desktop. Keyboard capture has priority over workspace commands. See [shortcuts](/grid/ui/shortcuts.md).
 
 Coverage spans `grid-workspace.spec.ts`, `grid-surface-polish.spec.ts`, `grid-ui-craft.spec.ts` and the component tests beside `GridStack` and `GridSurfaceView`.
+
+## Grid Pages API v2 isolated modules
+
+The clean-break API v2 Page and Tab consumer stack lives beside the current wiring with an isolated activation entry point (`GRID_V2_ACTIVATION_POINT` in `app/frontend/src/components/grid/v2/grid-v2-entry.tsx`):
+
+- **Non-plan HTTP client** (`app/frontend/src/api/grid-v2-client.ts`): sends `X-Grid-Api-Version: 2`, accepts per-call `HostConnection`, validates public IDs client-side (rejecting `pane_<ULID>`), parses all 16 `GridV2ErrorCode` envelopes into `GridV2ClientError`, and omits `/api/grid/plan-bindings*` methods.
+- **Host-scoped state** (`app/frontend/src/contexts/grid-v2-workspace-context.tsx`): `GridV2WorkspaceProvider` keeps isolated per-host slices, per-host serialized CAS mutation queues, `selection` (`selected_page_id`, `focused_tab_id`, `visible_tab_ids`), solo/top-left/focused/anchor-pane creation, live splits, same-host moves with `cross_host_move_forbidden` guard, safe close with `pendingCloseConfirmation`, and server-formatted Tab addresses with bare-ID fallback.
+- **Layout & existing view adapters** (`app/frontend/src/lib/grid-v2-layout.ts`, `app/frontend/src/lib/grid-v2-view-adapters.ts`, `app/frontend/src/components/grid/v2/grid-v2-stage.tsx`, `grid-v2-tab-view.tsx`): compute split geometry, Tab-ID-addressed drop targets, live split stream posture (`high` for all visible writable splits, `normal` read-only, `paused` hidden; keyboard/cursor on `focused_tab_id` only), and `WindowInfo`/kind view adapters with zero `pane_` DOM leakage.
+- **Verification**: tested independently against `configs/fixtures/grid-v2/` via `GridV2MockServer` (`app/frontend/src/test-utils/grid-v2-mock-server.ts`), unit/component suites (`grid-v2-client.test.ts`, `grid-v2-layout.test.ts`, `grid-v2-view-adapters.test.ts`, `grid-v2-workspace-context.test.tsx`, `grid-v2-entry.test.tsx`, `shell-grid-v2.test.ts`), and Playwright E2E/demo on the dev-only `/__grid-v2` harness route (`grid-v2-pages.spec.ts`, `grid-v2-pages.demo.ts`).
