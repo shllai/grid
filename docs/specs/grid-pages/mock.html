@@ -574,7 +574,7 @@ const issues=[
 [184,'Linear connection',0,'done',[],'Connect a Linear account and choose the host for an entire plan.',150],
 [185,'Host workspace model',1,'done',[],'Use one Workspace per host, a single terminal engine and independent bindings for multiple plans.',150],
 [186,'Page & Tab shell',1,'run',[183,185],'Build the Pane Tab Bar, shared Tab Toolbar and collapsible Page rows. Keep the composer attached to the last visible terminal.',155],
-[187,'Internal link routing',1,'wait',[186],'Resolve registered host links under /_grid/ and preserve the layout on each host.',161],
+[187,'Internal link routing',1,'wait',[186],'Open a direct HTTPS Tab link on the registered host and preserve each host’s layout.',161],
 [188,'Plan & Settings Tabs',1,'wait',[187],'Give each Plan Tab its own viewport. Closing the view keeps scheduling active.',161],
 [189,'Linear workflow states',2,'done',[184],'Use the default team states and derive alerts from work that needs attention.',150],
 [190,'Planning CLI',2,'review',[189],'Add project, milestone and issue commands with dry runs and an explicit Linear account.',150],
@@ -586,11 +586,13 @@ const issues=[
 [195,'End-to-end verification',5,'wait',[153,190,194],'Test the shipped behavior on isolated hosts and verify the updated docs and skills.']]
 const parents={150:'Plan & Operator',155:'Grid UI',161:'Internal views',147:'Dispatch'}
 const issueSet=()=>issues.map(([id,title,ms,state,deps,desc,parent])=>({id,title,ms,state,deps,desc,parent,mode:id===195?'agent':'fab'}))
+// Numeric keys drive the mock layout. A Tab keeps its public ID when it moves.
+const mockTabId=()=> 'tab_'+Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>'0123456789abcdefghjkmnpqrstvwxyz'[b&31]).join('')
 let seq=0
-function tab(type,name,state='',extra={}){return {id:++seq,type,name:name||names[type],state,log:[],zoom:1,dx:0,dy:0,closed:[0],...extra}}
+function tab(type,name,state='',extra={}){return {id:++seq,tabId:mockTabId(),type,name:name||names[type],state,log:[],zoom:1,dx:0,dy:0,closed:[0],...extra}}
 function pane(...tabs){return {tabs,active:tabs[0].id}}
 function page(name,...panes){return {id:++seq,name,panes,expanded:true,focus:0,ratio:59,max:-1,last:null}}
-function host(name,local=false){
+function host(name,origin,local=false){
  const plan=tab('plan','Grid Pages','',{plan:0}),op=tab('terminal','Operator','green',{role:true}),sh=tab('terminal','Shell','sub')
  const first=page('Plan & Operator',pane(plan),pane(op));first.last=op.id;first.panes[1].example=sh
  const next=page('Tab shell',pane(tab('terminal','SHL-186','green',{worker:186})),pane(tab('web','Preview')));next.ratio=55
@@ -605,9 +607,9 @@ function host(name,local=false){
  }else{
   pages.push(page('Desktop links',pane(tab('terminal','Desktop links','sub',{cli:'codex',pr:{id:14,state:'merged',real:true}}))))
  }
- return {name,local,pages,sel:pages[0].id,issues:issueSet(),auth:'Deliver',branch:'main',paused:false,operator:local?null:op.id,history:[],future:[],draft:'',zoomSettings:13}
+ return {name,origin,local,pages,sel:pages[0].id,issues:issueSet(),auth:'Deliver',branch:'main',paused:false,operator:local?null:op.id,history:[],future:[],draft:'',zoomSettings:13}
 }
-let hosts=[host('aws-01'),host('MacBook',true)],h=hosts[0],side=innerWidth>870,timer
+let hosts=[host('aws-01','https://grid.example.org'),host('MacBook','https://laptop.example.org:8443',true)],h=hosts[0],side=innerWidth>870,timer
 const P=()=>h.pages.find(p=>p.id===h.sel)||h.pages[0],A=p=>p.tabs.find(t=>t.id===p.active)||p.tabs[0],T=()=>A(P().panes[P().focus]),allTabs=p=>p.panes.flatMap(pn=>pn.tabs),tabs=()=>h.pages.flatMap(allTabs),find=id=>tabs().find(t=>t.id===+id),pgFor=id=>h.pages.find(p=>allTabs(p).some(t=>t.id===+id)),get=id=>h.issues.find(i=>i.id===+id)
 const visible=()=>P().panes.filter((p,i)=>P().max>=0?P().max===i:innerWidth>700||P().focus===i).map(A).filter(t=>t.type==='terminal')
 const target=()=>visible().find(t=>t.id===P().last)||visible()[0],complete=()=>h.issues.filter(i=>i.state==='done').length
@@ -968,13 +970,14 @@ function act(s,el,e){
  case 'close':if(t.type!=='terminal')return closeTab(t)
  return modal('Terminate '+t.name+'?',`<p>Closing this Tab ends its terminal session on ${h.name}.${n===h.operator?' The plan will keep running without an assigned Operator.':''} Other terminals stay open.</p><p class="sub small">Simulation only. No real process will be affected.</p>`,'terminate:'+n,'Terminate',true)
  case 'terminate':return closeTab(t)
- case 'info':return modal(t.name,'<p class="mono">'+h.name+' / tab_'+n+'<br>'+esc(pgFor(n).name)+' · '+t.type+'</p>')
+ case 'info':return modal(t.name,'<p class="mono">'+h.origin+'/'+t.tabId+'<br>'+esc(pgFor(n).name)+' · '+t.type+'</p>')
  case 'more':return pop(el,label('Tab actions')+(t.type==='plan'&&t.plan!==1?line('planmenu:'+n,'workflow','Plan views')+line((t.list?'graph:':'list:')+n,'list',t.list?'View graph':'View list')+line('base','git-branch','Base · '+h.branch)+line('authority','shield-check','Authority · '+h.auth)+line('pause',h.paused?'play':'pause',h.paused?'Resume dispatch':'Pause dispatch')+line('filters:'+n,'list-filter','Filter issues'):'')+line('newat:'+n,'plus','New Tab',key('⌘ T'))+line('move:'+n,'folder-input','Move to Page')+line('rename:'+n,'pencil','Rename Tab')+line('copy:'+n,'copy','Copy Tab ID')+line('link:'+n,'link','Copy link')+(t.type==='terminal'?line('assign:'+n,'crown',h.operator===n?'Remove Operator role':'Assign as Plan Operator'):'')+line('close:'+n,'x','Close Tab'))
  case 'newat':return pop(el,tabChoices(p.panes.findIndex(q=>q.active===n)))
  case 'move':return pop(el,label('Move to Page')+h.pages.filter(q=>q!==pgFor(n)).map(q=>line('moveTo:'+n+':'+q.id,'panels-top-left',q.name)).join('')+line('moveTo:'+n+':new','plus','New Page'))
  case 'moveTo':return move(t,y)
  case 'rename':return modal('Rename Tab','<input class="field" maxlength="40" value="'+esc(t.name)+'">','renameSave:'+n,'Rename')
- case 'link':case 'copy':copy((cmd==='link'?'https://'+h.name.toLowerCase()+'.example.invalid/_grid/':'')+'tab_'+n);return
+ case 'link':return copy(h.origin+'/'+t.tabId)
+ case 'copy':return copy(t.tabId)
  case 'assign':return modal('Plan Operator','<p>'+(h.operator===n?'Remove the Operator role from '+esc(t.name)+'?':'Hand off Grid Pages to '+esc(t.name)+'? The previous terminal stays open.')+'</p>','confirmOp:'+n,'Confirm')
  case 'confirmOp':h.operator=h.operator===n?null:n;break
  case 'authority':return pop(el,label('Merge authority')+['Explore','Build','Deliver'].map((s,i)=>line('choose:'+s,['compass','hammer','shield-check'][i],s,h.auth===s?I('check','purple'):'')).join(''))
@@ -1015,7 +1018,7 @@ document.addEventListener('dragstart',e=>{
  let id=+origin.dataset.drag,p=o.pages.find(q=>allTabs(q).some(t=>t.id===id))
  if(!p)return e.preventDefault()
  moving={o,id,p}
- e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','tab_'+id)
+ e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',allTabs(p).find(t=>t.id===id).tabId)
  document.body.classList.add('moving')
  document.querySelector('.ws[data-ws="'+hosts.indexOf(o)+'"]')?.classList.add('sourceWs')
  all('[data-drop="'+p.id+'"]').forEach(el=>el.classList.add('sourcePage'))

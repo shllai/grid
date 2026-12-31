@@ -586,7 +586,7 @@
     </div>
     <div class="meta">
       Linear: Grid Pages (960a9fcf1722)<br/>
-      Updated: 2026-12-30 · Interactive Prototype
+      Updated: 2026-12-31 · Interactive Prototype
     </div>
   </div>
 
@@ -594,7 +594,7 @@
     <span class="lock-pill">✓ 1 Host = 1 Workspace → Page → [Pane] → Tab</span>
     <span class="lock-pill">✓ Zero-duplicate 1-Tab vs 2-Tab Toolbars</span>
     <span class="lock-pill">✓ Multi-host sidebar tree + same-host drag</span>
-    <span class="lock-pill blue">✓ https://&lt;host&gt;/_grid/tab_&lt;id&gt;</span>
+    <span class="lock-pill blue">✓ https://&lt;fqdn&gt;/tab_&lt;id&gt;</span>
     <span class="lock-pill blue">✓ Default Linear states · DAG | List · Evidence guard</span>
     <span class="lock-pill purple">✓ Role-based Plan/Host Operators + headless chores</span>
     <span class="lock-pill purple">✓ Explicit modes: fab | code | agent | operator | human</span>
@@ -633,7 +633,7 @@
   <div class="sim-stage">
     <div class="sim-caption">
       <span><strong>Try interacting:</strong> toggle <code>1 vs 2 Tabs / Pane</code>, drag any Tab onto another Page (or try dragging onto <code>MacBook</code> to see the host boundary!), switch <code>DAG | List</code>, try setting a non-<code>human</code> issue to <code>Done</code>, resize the split gutter or sidebar (160–480px), or switch the ComposeStrip target dropdown.</span>
-      <span id="sim-url-hint">Canonical: <code>https://aws-01.ts.net/_grid/tab_01j9a</code></span>
+      <span id="sim-url-hint">Canonical: <code>https://grid.example.org/tab_7kf3m9x2qp4d</code></span>
     </div>
 
     <div class="sim-window" id="sim-window">
@@ -641,7 +641,7 @@
       <div class="app-row1" id="app-row1">
         <div class="traffic"><span class="t-red"></span><span class="t-yel"></span><span class="t-grn"></span></div>
         <button class="g-icon-btn" id="btn-toggle-sb" title="Toggle sidebar (⌘B)">◧</button>
-        <div class="url-crumb" id="url-crumb">https://aws-01.ts.net/<b>_grid/tab_01j9a</b></div>
+        <div class="url-crumb" id="url-crumb">https://grid.example.org/<b>tab_7kf3m9x2qp4d</b></div>
         <div class="spacer"></div>
         <span style="font-size:10.5px;color:var(--g-faint)">Tabs/pane:</span>
         <div class="mini-seg" id="hdr-tpp">
@@ -773,7 +773,7 @@
     sidebarWidth: 252,
     splitRatio: 57, // % for left pane in 2-pane split
     wsExpanded: { "aws-01": true, "macbook": true, "aws-02": false },
-    pageExpanded: { "pg_plan": true, "pg_desk": false },
+    pageExpanded: { "pg_3mx8k4qp9w2d": true, "pg_9qr5eykx840m": false },
     msOpen: { m0: false, m1: true, m4: true },
     planView: "dag", // "dag" | "list"
     planZoom: 100,
@@ -782,16 +782,16 @@
     deskLeftTab: "dag",
     deskRtTab: "op",
     deskBotTab: "dev",
-    composeTarget: "tab_01j9a",
+    composeTarget: "tab_7kf3m9x2qp4d",
     authority: "deliver",
     baseBranch: "main",
     planPaused: false,
-    operatorTab: { id: "tab_01j9a", name: "claude-op" },
+    operatorTab: { id: "tab_7kf3m9x2qp4d", name: "claude-op" },
     selectedIssue: "SHL-185",
     issues: {
       "SHL-185": {
         key: "SHL-185", title: "Simplify gridstore (Page -> Tab) & multi-plan bindings",
-        state: "In Progress", mode: "fab", parent: "SHL-150", ms: "M1", workerTab: "tab_01j5s",
+        state: "In Progress", mode: "fab", parent: "SHL-150", ms: "M1", workerTab: "tab_8pntx35b27jq",
         blocks: ["SHL-186", "SHL-153"], related: ["SHL-179"],
         worktree: "plan-shl-185 (retained · 2 commits · clean)",
         preflight: "repo: grid · base: main · mode: fab · init: fab sync (ok)"
@@ -805,10 +805,10 @@
       },
       "SHL-192": {
         key: "SHL-192", title: "Role-based Plan & Host Operators + headless chores",
-        state: "In Progress", mode: "operator", parent: "SHL-150", ms: "M3", workerTab: "tab_01j9a",
+        state: "In Progress", mode: "operator", parent: "SHL-150", ms: "M3", workerTab: "tab_7kf3m9x2qp4d",
         blocks: ["SHL-193"], related: [],
         worktree: "operator checkout (~/code/shllai/grid)",
-        preflight: "Claimed by claude-op (tab_01j9a) via grid plan claim SHL-192"
+        preflight: "Claimed by claude-op (tab_7kf3m9x2qp4d) via grid plan claim SHL-192"
       },
       "SHL-194": {
         key: "SHL-194", title: "Authority/base controls, worktree retention & preflight",
@@ -830,9 +830,9 @@
       { cls: "t-grn", text: "Grid Pages · owner_host=aws-01 · authority=deliver · base=main" },
       { cls: "t-dim", text: "  M0: 3/3 Done · M1: 1 In Progress · Needs You: 1 (SHL-194 unset mode)" },
       { cls: "", text: "" },
-      { cls: "t-pur", text: "★ Role: Plan Operator for Grid Pages (tab_01j9a)" },
+      { cls: "t-pur", text: "★ Role: Plan Operator for Grid Pages (tab_7kf3m9x2qp4d)" },
       { cls: "t-dim", text: "$ grid plan claim SHL-192" },
-      { cls: "t-blu", text: "✓ Claimed attempt #1 for SHL-192 on tab_01j9a" },
+      { cls: "t-blu", text: "✓ Claimed attempt #1 for SHL-192 on tab_7kf3m9x2qp4d" },
       { cls: "t-dim", text: "$ grid plan report SHL-192 --pass \"Operator handoff + headless fix-tab-name verified\"" },
       { cls: "t-grn", text: "✓ Recorded PASS evidence for SHL-192 → gridd verified & marked Done" },
       { cls: "t-dim", text: "  (background fix-tab-name ran in ephemeral headless worker — chat untouched)" }
@@ -840,9 +840,9 @@
   };
 
   const HOSTS = {
-    "aws-01": { name: "aws-01", color: "#3dd68c", glow: "rgba(61,214,140,0.16)", lat: "24 ms", origin: "https://aws-01.ts.net", offline: false },
-    "macbook": { name: "MacBook", color: "#5ca8ff", glow: "rgba(92,168,255,0.16)", lat: "Local", origin: "https://macbook.ts.net", offline: false },
-    "aws-02": { name: "aws-02", color: "#f2b84b", glow: "rgba(242,184,75,0.16)", lat: "Offline", origin: "https://aws-02.ts.net", offline: true }
+    "aws-01": { name: "aws-01", color: "#3dd68c", glow: "rgba(61,214,140,0.16)", lat: "24 ms", origin: "https://grid.example.org", offline: false },
+    "macbook": { name: "MacBook", color: "#5ca8ff", glow: "rgba(92,168,255,0.16)", lat: "Local", origin: "https://laptop.example.org:8443", offline: false },
+    "aws-02": { name: "aws-02", color: "#f2b84b", glow: "rgba(242,184,75,0.16)", lat: "Offline", origin: "https://remote.example.org", offline: true }
   };
 
   const SCEN_NAMES = {
@@ -880,8 +880,8 @@
     const isPlan = state.scenario === "plan-split" && state.host === "aws-01";
     const isSolo = state.scenario === "solo" && state.host === "aws-01";
     const isDesk = state.scenario === "desk" && state.host === "aws-01";
-    const expPlan = state.pageExpanded["pg_plan"];
-    const expDesk = state.pageExpanded["pg_desk"];
+    const expPlan = state.pageExpanded["pg_3mx8k4qp9w2d"];
+    const expDesk = state.pageExpanded["pg_9qr5eykx840m"];
 
     sb.innerHTML = `
       <div class="sb-sec"><span>Workspaces (1 Host = 1 Workspace)</span></div>
@@ -898,7 +898,7 @@
         ${state.wsExpanded["aws-01"] ? `
           <!-- Multi-Tab Page: Plan + Operator -->
           <div class="sb-row page-row ${isPlan && !expPlan ? "current" : ""}" data-drop-ws="aws-01" data-drop-pg="Grid Pages · Control" data-act="sel-scen" data-v="plan-split">
-            <span data-act="tog-pg" data-pg="pg_plan">${expPlan ? "▾" : "▸"}</span>
+            <span data-act="tog-pg" data-pg="pg_3mx8k4qp9w2d">${expPlan ? "▾" : "▸"}</span>
             ${!expPlan ? cliMark("claude", "working") : ""}
             <span class="title">Grid Pages · Control</span>
             ${!expPlan ? `<span class="pr-chip green">#23</span><span class="cnt">3</span><span class="unread-pip"></span>` : `<span class="cnt">3</span>`}
@@ -922,7 +922,7 @@
 
           <!-- 4-Pane Desk Page: collapsed rollup demo! -->
           <div class="sb-row page-row ${isDesk && !expDesk ? "current" : ""}" data-drop-ws="aws-01" data-drop-pg="Release Desk" data-act="sel-scen" data-v="desk">
-            <span data-act="tog-pg" data-pg="pg_desk">${expDesk ? "▾" : "▸"}</span>
+            <span data-act="tog-pg" data-pg="pg_9qr5eykx840m">${expDesk ? "▾" : "▸"}</span>
             ${!expDesk ? cliMark("pi", "waiting") : ""}
             <span class="title">Release Desk</span>
             ${!expDesk ? `<span class="pr-chip draft">#25</span><span class="cnt">4</span><span class="unread-pip"></span>` : `<span class="cnt">4</span>`}
@@ -1005,7 +1005,7 @@
           <button class="g-btn ${state.planPaused ? "amber" : ""}" data-act="tog-pause" title="Pause new dispatch">${state.planPaused ? "▶" : "⏸"}</button>
         </div>
         <div class="tt-common" title="Shell-owned common Tab Toolbar controls">
-          <button class="g-icon-btn" data-act="copy-url" data-v="tab_01j8p" title="Copy /_grid/ link">🔗</button>
+          <button class="g-icon-btn" data-act="copy-url" data-v="tab_2tdezjnpc7g6" title="Copy Tab link">🔗</button>
           <button class="g-icon-btn" data-act="toast" data-v="Split right">◫</button>
           <button class="g-icon-btn" data-act="toast" data-v="Maximize Pane">⛶</button>
           <button class="g-icon-btn" data-act="toast" data-v="Closing Plan Tab leaves Grid Pages running!">×</button>
@@ -1052,7 +1052,7 @@
 
         <div class="ms-box ${state.msOpen.m1 ? "open" : ""}">
           <div class="ms-head" data-act="tog-ms" data-v="m1">
-            <span class="ms-title">${state.msOpen.m1 ? "▾" : "▸"} M1 · Page &amp; Tab Core + /_grid/ Views</span>
+            <span class="ms-title">${state.msOpen.m1 ? "▾" : "▸"} M1 · Page &amp; Tab Core + Tab Links</span>
             <span class="ms-meta"><span class="chip prog">1 In Progress · 2 Todo</span></span>
           </div>
           ${state.msOpen.m1 ? `<div class="ms-body">
@@ -1159,7 +1159,7 @@
         <div class="tt-common" title="Shell-owned common Tab Toolbar controls">
           <button class="g-icon-btn" data-act="toast" data-v="Find in terminal" title="Find">⌕</button>
           <button class="g-icon-btn" data-act="toast" data-v="Export terminal text" title="Export">↓</button>
-          <button class="g-icon-btn" data-act="copy-url" data-v="${opts.tabId || "tab_01j9a"}" title="Copy /_grid/ link">🔗</button>
+          <button class="g-icon-btn" data-act="copy-url" data-v="${opts.tabId}" title="Copy Tab link">🔗</button>
           <button class="g-icon-btn" data-act="toast" data-v="Split right" title="Split right">◫</button>
           <button class="g-icon-btn" data-act="toast" data-v="Maximize Pane" title="Maximize">⛶</button>
           <button class="g-icon-btn" data-act="demo-close" title="Close Terminal Tab">×</button>
@@ -1192,17 +1192,17 @@
     document.querySelectorAll("#scen-seg button").forEach(b => b.classList.toggle("active", b.dataset.scen === state.scenario));
     document.querySelectorAll("#tpp-seg button, #hdr-tpp button").forEach(b => b.classList.toggle("active", b.dataset.tpp === state.tabsPerPane));
 
-    let curTabId = "tab_01j9a";
+    let curTabId = "tab_7kf3m9x2qp4d";
     let pageLabel = "Grid Pages · Control";
     let tabLabel = state.operatorTab.name;
 
     if (state.scenario === "plan-split") {
       const leftHasTwo = state.tabsPerPane !== "1";
       const rightHasTwo = state.tabsPerPane === "2";
-      curTabId = state.leftTab === "dag" ? "tab_01j8p" : "tab_01j8w";
+      curTabId = state.leftTab === "dag" ? "tab_2tdezjnpc7g6" : "tab_nkfde6ga3drb";
       setComposeTargets([
         { id: state.operatorTab.id, label: state.operatorTab.name },
-        ...(rightHasTwo ? [{ id: "tab_01jsh", label: "Shell (zsh)" }] : [])
+        ...(rightHasTwo ? [{ id: "tab_1pawnbm9ye7t", label: "Shell (zsh)" }] : [])
       ]);
 
       const leftPane = `
@@ -1221,7 +1221,7 @@
           ${(leftHasTwo && state.leftTab === "preview") ? `
             <div class="tab-toolbar">
               <div class="tt-kind-slot"><button class="g-icon-btn">◀</button><button class="g-icon-btn">▶</button><button class="g-icon-btn">↻</button><div class="tt-url">https://shll.ai/grid/pages-preview</div></div>
-              <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01j8w">🔗</button><button class="g-icon-btn">◫</button><button class="g-icon-btn">×</button></div>
+              <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_nkfde6ga3drb">🔗</button><button class="g-icon-btn">◫</button><button class="g-icon-btn">×</button></div>
             </div>
             <div class="pane-content" style="align-items:center;justify-content:center;padding:24px;color:var(--g-dim);text-align:center">
               <div style="margin:auto;max-width:340px">
@@ -1238,7 +1238,7 @@
         focused: true,
         flexStyle: `flex:${100 - state.splitRatio}`,
         title: state.rightTab === "op" ? state.operatorTab.name : "Shell (zsh)",
-        tabId: state.rightTab === "op" ? state.operatorTab.id : "tab_01jsh",
+        tabId: state.rightTab === "op" ? state.operatorTab.id : "tab_1pawnbm9ye7t",
         isOp: state.rightTab === "op",
         cliKind: state.rightTab === "op" ? "claude" : "terminal",
         cli: state.rightTab === "op" ? "claude · 34%" : "zsh",
@@ -1251,14 +1251,14 @@
 
       stage.innerHTML = leftPane + `<div class="split-gutter" id="split-gutter" title="Drag to resize split panes"></div>` + rightPane;
     } else if (state.scenario === "solo") {
-      pageLabel = "SHL-185 · gridstore"; tabLabel = "SHL-185 · gridstore"; curTabId = "tab_01j5s";
-      setComposeTargets([{ id: "tab_01j5s", label: "SHL-185 · gridstore" }]);
+      pageLabel = "SHL-185 · gridstore"; tabLabel = "SHL-185 · gridstore"; curTabId = "tab_8pntx35b27jq";
+      setComposeTargets([{ id: "tab_8pntx35b27jq", label: "SHL-185 · gridstore" }]);
       stage.innerHTML = renderTerminalPane({
         focused: true,
         title: "SHL-185 · gridstore",
         cliKind: "codex",
         cli: "codex · 28%",
-        tabId: "tab_01j5s",
+        tabId: "tab_8pntx35b27jq",
         tabs: state.tabsPerPane === "2" ? [
           { id: "w", label: "SHL-185 · gridstore", cli: "codex", exec: "waiting", active: true },
           { id: "sh", label: "Shell", cli: "terminal", exec: "", active: false }
@@ -1272,11 +1272,13 @@
         ]
       });
     } else if (state.scenario === "desk") {
-      pageLabel = "Release Desk"; tabLabel = "claude-op"; curTabId = "tab_01j9a";
+      pageLabel = "Release Desk";
+      tabLabel = state.deskRtTab === "op" ? "claude-op" : "SHL-185 worker";
+      curTabId = state.deskRtTab === "op" ? "tab_7kf3m9x2qp4d" : "tab_8pntx35b27jq";
       setComposeTargets([
-        { id: "tab_01j9a", label: "claude-op" },
-        { id: "tab_01j5s", label: "SHL-185 worker" },
-        { id: "tab_01jdv", label: "dev-server (zsh)" }
+        { id: "tab_7kf3m9x2qp4d", label: "claude-op" },
+        { id: "tab_8pntx35b27jq", label: "SHL-185 worker" },
+        { id: "tab_q84rdh67w8pc", label: "dev-server (zsh)" }
       ]);
       const left = `
         <div class="pane" style="flex:1.15">
@@ -1286,14 +1288,15 @@
             <button class="g-icon-btn">+</button>
           </div>
           ${state.deskLeftTab === "dag" ? renderPlanTabContent(true, false) : `
-            <div class="tab-toolbar"><div class="tt-kind-slot"><div class="tt-url">https://github.com/shllai/grid/pull/23</div></div><div class="tt-common"><button class="g-icon-btn">🔗</button><button class="g-icon-btn">×</button></div></div>
+            <div class="tab-toolbar"><div class="tt-kind-slot"><div class="tt-url">https://github.com/shllai/grid/pull/23</div></div><div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_60vtm3dfk98a">🔗</button><button class="g-icon-btn">×</button></div></div>
             <div class="pane-content" style="padding:16px;color:var(--g-dim)">PR #23 · All 20 CI shards green · eligible under authority: deliver.</div>
           `}
         </div>
       `;
       const rightTop = renderTerminalPane({
         focused: true,
-        title: state.deskRtTab === "op" ? "claude-op" : "SHL-185 worker",
+        title: tabLabel,
+        tabId: curTabId,
         isOp: state.deskRtTab === "op",
         cliKind: state.deskRtTab === "op" ? "claude" : "pi",
         onTabAct: "desk-rt",
@@ -1310,7 +1313,7 @@
         <div class="pane">
           <div class="tab-toolbar">
             <div class="tt-kind-slot"><span class="drag-grip" draggable="true" data-drag-tab="VS Code" data-drag-ws="${state.host}">⋮⋮</span><span>{}</span><strong>VS Code</strong><span class="tt-tag green">100% height</span></div>
-            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01jvs">🔗</button><button class="g-icon-btn">⛶</button><button class="g-icon-btn">×</button></div>
+            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_wf9v7b31a89p">🔗</button><button class="g-icon-btn">⛶</button><button class="g-icon-btn">×</button></div>
           </div>
           <div class="pane-content" style="padding:10px;font-size:11px;color:var(--g-dim)">type Page struct { ID, Title string; Layout *PaneNode }</div>
         </div>
@@ -1318,6 +1321,7 @@
       const bottom = renderTerminalPane({
         focused: false,
         title: state.deskBotTab === "dev" ? "dev-server" : "test-runner",
+        tabId: state.deskBotTab === "dev" ? "tab_q84rdh67w8pc" : "tab_ze24t46k8baw",
         cliKind: "terminal", cli: "zsh", onTabAct: "desk-bot",
         tabs: [
           { id: "dev", label: "dev-server", cli: "terminal", active: state.deskBotTab === "dev" },
@@ -1325,18 +1329,18 @@
         ],
         lines: [
           { cls: "t-dim", text: "[gridd] listening on :6133 · 1 lazy gmuxd · 2 independent bound plans" },
-          { cls: "t-grn", text: "[headless-chore] fix-tab-name ran one-shot on tab_01j5s (0.4s)" }
+          { cls: "t-grn", text: "[headless-chore] fix-tab-name ran one-shot on tab_8pntx35b27jq (0.4s)" }
         ]
       });
       stage.innerHTML = `<div class="split-v"><div class="split-h" style="flex:1.7">${left}<div class="split-v">${rightTop}${rightBot}</div></div><div style="flex:0.72;min-height:0;display:flex">${bottom}</div></div>`;
     } else if (state.scenario === "settings") {
-      pageLabel = "Settings"; tabLabel = "Linear & Hosts"; curTabId = "tab_01jst";
+      pageLabel = "Settings"; tabLabel = "Linear & Hosts"; curTabId = "tab_mg7hrcv3xak5";
       setComposeTargets([]); // 0 terminals visible -> ComposeStrip hides!
       stage.innerHTML = `
         <div class="pane focused">
           <div class="tab-toolbar">
             <div class="tt-kind-slot"><span class="drag-grip" draggable="true" data-drag-tab="Settings" data-drag-ws="${state.host}">⋮⋮</span><span>⚙</span><strong>Settings</strong><span class="tt-tag green">First-class Tab (SHL-188)</span><span class="tt-tag">0 terminals visible → ComposeStrip hidden</span></div>
-            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01jst">🔗</button><button class="g-icon-btn">×</button></div>
+            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_mg7hrcv3xak5">🔗</button><button class="g-icon-btn">×</button></div>
           </div>
           <div class="pane-content" style="padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-content:start">
             <div class="insp-sec" style="padding:12px">
@@ -1350,21 +1354,21 @@
             </div>
             <div class="insp-sec" style="padding:12px">
               <div class="insp-lbl">Canonical Internal URLs (SHL-187)</div>
-              <div class="insp-note">Single clickable HTTPS prefix for Linear, browser, mobile &amp; Grid.app:</div>
-              <code>https://aws-01.ts.net/_grid/tab_01j9a</code>
-              <div class="insp-note">Cross-host links navigate to that host's Workspace and preserve this host's layout. Headless servers resolve /_grid/ without hosting the desktop UI.</div>
+              <div class="insp-note">Copy the direct HTTPS link for this Tab.</div>
+              <code style="overflow-wrap:anywhere">${hostInfo.origin}/${curTabId}</code>
+              <div class="insp-note">Grid.app focuses the Tab on its host. In a browser, gridd offers Open in Grid and Download Grid without serving the desktop UI.</div>
             </div>
           </div>
         </div>
       `;
     } else if (state.scenario === "offline") {
-      pageLabel = "Offline Host"; tabLabel = "aws-02"; curTabId = "tab_01joff";
+      pageLabel = "Offline Host"; tabLabel = "aws-02"; curTabId = "tab_g59w3p8f4k1h";
       setComposeTargets([]);
       stage.innerHTML = `
         <div class="pane focused">
           <div class="tab-toolbar">
             <div class="tt-kind-slot"><strong>Whole-Plan Host Placement &amp; hop Recovery (SHL-153)</strong><span class="tt-tag amber">owner_host: aws-02 (unreachable)</span></div>
-            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01joff">🔗</button></div>
+            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_g59w3p8f4k1h">🔗</button></div>
           </div>
           <div class="pane-content" style="padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-content:start">
             <div class="insp-sec" style="padding:12px;border-color:rgba(242,184,75,0.45)">
@@ -1387,8 +1391,8 @@
       `;
     }
 
-    const fullUrl = `${hostInfo.origin}/_grid/${curTabId}`;
-    $("url-crumb").innerHTML = `${hostInfo.origin}/<b>_grid/${curTabId}</b>`;
+    const fullUrl = `${hostInfo.origin}/${curTabId}`;
+    $("url-crumb").innerHTML = `${hostInfo.origin}/<b>${curTabId}</b>`;
     $("sim-url-hint").innerHTML = `Canonical: <code>${fullUrl}</code>`;
 
     // Footer Status Bar
@@ -1491,8 +1495,8 @@
       <h3>Plan Operator Role · Grid Pages</h3>
       <p>Any existing terminal Tab on <code>${state.host}</code> can take over the Plan Operator role. Takeover demotes the prior Tab without killing it and reconciles outstanding operator claims (SHL-192).</p>
       <div class="insp-sec">
-        <button class="g-btn ${state.operatorTab.id === "tab_01j9a" ? "purple" : ""}" data-act="set-op" data-id="tab_01j9a" data-name="claude-op">🎧 claude-op (tab_01j9a)</button>
-        <button class="g-btn ${state.operatorTab.id === "tab_01j5s" ? "purple" : ""}" data-act="set-op" data-id="tab_01j5s" data-name="codex-tab">Take over with codex-tab (tab_01j5s)</button>
+        <button class="g-btn ${state.operatorTab.id === "tab_7kf3m9x2qp4d" ? "purple" : ""}" data-act="set-op" data-id="tab_7kf3m9x2qp4d" data-name="claude-op">🎧 claude-op (tab_7kf3m9x2qp4d)</button>
+        <button class="g-btn ${state.operatorTab.id === "tab_8pntx35b27jq" ? "purple" : ""}" data-act="set-op" data-id="tab_8pntx35b27jq" data-name="codex-tab">Take over with codex-tab (tab_8pntx35b27jq)</button>
         <button class="g-btn" data-act="set-op" data-id="none" data-name="Unassigned">Unassign (gridd ticks continue)</button>
       </div>
       <div class="sim-modal-actions"><button class="g-btn" data-act="close-modal">Close</button></div>
@@ -1631,7 +1635,7 @@
     else if (act === "confirm-terminate") { closeModal(); showToast("Terminated session · sibling terminals & gmuxd alive"); }
     else if (act === "close-modal") closeModal();
     else if (act === "copy-url") {
-      const u = `${HOSTS[state.host].origin}/_grid/${val}`;
+      const u = `${HOSTS[state.host].origin}/${val}`;
       navigator.clipboard?.writeText(u).catch(() => {});
       showToast(`Copied ${u}`);
     } else if (act === "toast") showToast(val);

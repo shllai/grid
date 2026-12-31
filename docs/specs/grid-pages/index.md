@@ -26,15 +26,40 @@ Grid.app sidebar                          Selected Page on aws-01
 
 The sidebar exposes all registered hosts together. Selecting a Tab under another host navigates directly to its Workspace and preserves the previous layout. Putting both hosts in the tree does not mix their Pages. Cross-host live moves would have to transfer a process, filesystem context and authority. Refuse them in v1. See [shell behavior](../surface-layout.md).
 
+## Public IDs
+
+For Grid Pages, [SHL-198](https://linear.app/shllai/issue/SHL-198) defines a type prefix followed by **12 random lowercase Crockford Base32 characters**. Use the alphabet `0123456789abcdefghjkmnpqrstvwxyz`. The suffix carries 60 random bits and encodes neither time nor position.
+
+| Entity | Example | What it identifies |
+|---|---|---|
+| Host | `host_y8m4k2qx7n3p` | The durable server identity, independent of its display name and network address |
+| Page | `pg_3mx8k4qp9w2d` | A layout on that host |
+| Tab | `tab_7kf3m9x2qp4d` | A single view, also used by CLI, MCP and Operator bindings |
+
+Generate IDs once with a secure random source. Enforce uniqueness at insertion in the owning store, retry collisions and keep retired IDs unavailable for reuse. A stale link must never open a different Tab. Preserve IDs across server restarts and layout changes. Pane identifiers stay internal to layout. Engine and terminal identifiers stay private to the server.
+
 ## One canonical address
 
-A Tab ID is stable and unique **within its host**. The portable address combines the registered HTTPS origin and the ID. For example, a reviewer can paste `https://aws-01.example.org/_grid/tab_01J9A` into Linear (ID shortened here). A CLI caller can supply a bare `tab_…` using the [host selection rules](../api.md). A Tab title, sidebar index, Page name, Pane position and private `(mux_id, terminal_id)` are all unsuitable addresses.
+Share a Tab by combining its host's registered HTTPS origin with its complete Tab ID in a single path segment. The `tab_` prefix identifies the route. For example, **Copy Tab ID** and **Copy Link** on the same Tab produce these values.
 
-1. Recognize the reserved `/_grid/` path on a registered origin. Resolve the host and Tab together. An arbitrary website containing the path gains no Grid privileges.
-2. Navigate to the Tab's **current** Page and Pane. A headless host must resolve the link without serving the desktop bundle. The same address works after a rename, split or move.
-3. Report an unavailable host or missing Tab. Never substitute a similarly named target, a reused terminal slot or the current host.
+```text
+tab_7kf3m9x2qp4d
+https://grid.example.org/tab_7kf3m9x2qp4d
+```
 
-HTTPS keeps a single clickable form for Linear, desktop, browsers and future mobile clients. Maintaining a public `grid://` scheme alongside it would split link handling. The packaged renderer's private `grid-app://ui/` origin is a separate implementation detail. Retire the old `/<server>/<window>` navigation, Boards and Quake drawer. See [SHL-161](https://linear.app/shllai/issue/SHL-161) and [SHL-187](https://linear.app/shllai/issue/SHL-187).
+Use `https://<fqdn>[:port]/tab_<id>` with the fully qualified DNS name and any nondefault port. For Tailscale use the full machine name under the tailnet's DNS domain. The host serves the link directly. No central redirect service, extra path prefix or short hostname is involved. Local aliases can differ between devices. If a host has no registered HTTPS origin, keep **Copy Tab ID** available and explain why **Copy Link** is unavailable.
+
+A Tab ID is unique within its host. A bare ID requires an unambiguous [host selection](../api.md#resolve-one-host-before-acting). For an HTTPS link, resolve the exact registered origin and Tab ID together. Preserve the previous host's layout and focus the Tab on its current Page and Pane. The URL survives a rename, split, same-host move or `gridd` restart. Report an unknown origin, offline host or missing Tab without substituting the active host, a similar name or a reused terminal slot.
+
+### Opening a link
+
+1. **Inside Grid.app**, resolve the canonical URL directly. An arbitrary website with a matching path gets no Grid privileges.
+2. **In a browser**, the host's `gridd` serves a small HTML page with **Open in Grid** and **Download Grid**. Keep both actions available if automatic launch is blocked or declined. A headless host needs no desktop bundle.
+3. **At app launch**, the button passes the percent-encoded HTTPS link to the existing Electron handler. For the example above, the handoff is `grid://open?url=https%3A%2F%2Fgrid.example.org%2Ftab_7kf3m9x2qp4d`. Build it from the trusted origin and validated Tab ID. Reject arbitrary redirect targets. Grid.app revalidates the URL, resolves the registered host and applies normal authentication and authorization.
+
+Only the HTTPS URL is shared. The `grid://` scheme launches the app. The private `grid-app://ui/` origin loads the packaged renderer. Retire old `/<server>/<window>` navigation, Boards and Quake drawer.
+
+[SHL-161](https://linear.app/shllai/issue/SHL-161) records the decision. [SHL-199](https://linear.app/shllai/issue/SHL-199) covers the copy actions and [SHL-187](https://linear.app/shllai/issue/SHL-187) covers routing and browser handoff.
 
 ## What closes?
 

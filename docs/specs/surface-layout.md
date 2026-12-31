@@ -15,7 +15,7 @@ A solo Page renders as one flat row. Multiple Tabs make a collapsible group. Kee
 | One | Hidden | The single header carries the drag grip, glyph, title, Operator badge, kind controls and common actions. |
 | Two or more | Draggable titled pills and **+** | A second row shows the active Tab's controls. Drop the duplicate title. A terminal can show its working directory and a plan gets room for its Plan bar. |
 
-The shell always owns copy ID/link, split right or below, maximize, overflow and close. Kinds contribute only their controls, such as terminal usage, Find and Export, a URL field or plan controls. A separate inner terminal utility bar wastes rows. A single crowded tab strip would starve the URL and Plan controls of space. The number of Tabs in **each Pane** determines the header automatically.
+The shell always owns [Copy Tab ID and Copy Link](grid-pages/index.md#one-canonical-address), split right or below, maximize, overflow and close. Kinds contribute only their controls, such as terminal usage, Find and Export, a URL field or plan controls. A separate inner terminal utility bar wastes rows. A single crowded tab strip would starve the URL and Plan controls of space. The number of Tabs in **each Pane** determines the header automatically.
 
 - Drag a sidebar Tab, a pill or the solo toolbar grip onto a Page or **+** on the same host. Preserve the live Tab and focus its destination. Refuse a cross-host drop with a hint such as “Tabs stay on aws-01”.
 - `⌘T` and Pane **+** use the focused Pane, falling back to top-left. Page-row **+**, CLI additions, agents and plan spawns use top-left so an unrelated focus change cannot redirect them.
