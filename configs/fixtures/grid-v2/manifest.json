@@ -1,0 +1,49 @@
+{
+  "contract_version": 2,
+  "api_version": {
+    "current": 2,
+    "min": 2,
+    "max": 2,
+    "header": "X-Grid-Api-Version"
+  },
+  "schema_version": 3,
+  "public_id_alphabet": "0123456789abcdefghjkmnpqrstvwxyz",
+  "public_id_body_length": 12,
+  "files": {
+    "ids": "configs/fixtures/grid-v2/ids.json",
+    "addresses": "configs/fixtures/grid-v2/addresses.json",
+    "api_version": "configs/fixtures/grid-v2/api-version.json",
+    "workspace": "configs/fixtures/grid-v2/workspace.json",
+    "operations": "configs/fixtures/grid-v2/operations.json",
+    "errors": "configs/fixtures/grid-v2/errors.json"
+  },
+  "routes": [
+    { "method": "GET", "path": "/api/health", "version_exempt": true, "success_status": 200 },
+    { "method": "GET", "path": "/api/grid/workspace", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/workspace/update", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/workspace/select", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "GET", "path": "/api/grid/resolve", "success_status": 200 },
+    { "method": "GET", "path": "/api/grid/ops/{opId}", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/pages", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/pages/order", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/pages/{pageId}/update", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/pages/{pageId}/layout/weights", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/pages/{pageId}/close", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/tabs", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "GET", "path": "/api/grid/tabs/{tabId}", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/tabs/{tabId}/update", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/tabs/{tabId}/split", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/tabs/{tabId}/move", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/tabs/{tabId}/close", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/tabs/{tabId}/respawn", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "GET", "path": "/api/grid/terminals", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/terminals/capture", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/terminals/send", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/terminals/await", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/terminals/kill", "success_status": 200 },
+    { "method": "GET", "path": "/api/grid/plan-bindings", "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/plan-bindings/bind", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/plan-bindings/unbind", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/plan-bindings/operator", "cas": true, "idempotent": true, "success_status": 200 }
+  ]
+}

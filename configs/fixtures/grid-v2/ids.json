@@ -1,0 +1,72 @@
+{
+  "public_ids": {
+    "valid": [
+      { "kind": "host", "id": "host_y8m4k2qx7n3p" },
+      { "kind": "host", "id": "host_000000000000" },
+      { "kind": "host", "id": "host_zzzzzzzzzzzz" },
+      { "kind": "page", "id": "pg_3mx8k4qp9w2d" },
+      { "kind": "page", "id": "pg_0123456789ab" },
+      { "kind": "tab", "id": "tab_7kf3m9x2qp4d" },
+      { "kind": "tab", "id": "tab_cdefghjkmnpq" },
+      { "kind": "tab", "id": "tab_rstvwxyz0123" }
+    ],
+    "invalid": [
+      { "kind": "host", "id": "", "reason": "empty" },
+      { "kind": "host", "id": "host_Y8M4K2QX7N3P", "reason": "uppercase rejected" },
+      { "kind": "host", "id": "host_01JXYZ00000000000000000001", "reason": "legacy 26-char ULID rejected" },
+      { "kind": "host", "id": "ws_y8m4k2qx7n3p", "reason": "retired ws_ prefix rejected" },
+      { "kind": "page", "id": "pg_3mx8k4qp9w2", "reason": "too short (11 chars)" },
+      { "kind": "page", "id": "pg_3mx8k4qp9w2de", "reason": "too long (13 chars)" },
+      { "kind": "page", "id": "pg_3mx8i4qp9w2d", "reason": "excluded char i" },
+      { "kind": "page", "id": "pg_3mx8l4qp9w2d", "reason": "excluded char l" },
+      { "kind": "page", "id": "pg_3mx8o4qp9w2d", "reason": "excluded char o" },
+      { "kind": "page", "id": "pg_3mx8u4qp9w2d", "reason": "excluded char u" },
+      { "kind": "page", "id": "stk_3mx8k4qp9w2d", "reason": "retired stk_ prefix rejected" },
+      { "kind": "tab", "id": "tab_7kf3m9x2qp4D", "reason": "mixed case rejected" },
+      { "kind": "tab", "id": "sfc_7kf3m9x2qp4d", "reason": "retired sfc_ prefix rejected" },
+      { "kind": "tab", "id": "res_7kf3m9x2qp4d", "reason": "retired res_ prefix rejected" },
+      { "kind": "tab", "id": "tab_../etc/passw", "reason": "path traversal rejected" },
+      { "kind": "tab", "id": "tab_7kf3m9x2qp4\n", "reason": "control char rejected" },
+      { "kind": "tab", "id": "pg_3mx8k4qp9w2d", "reason": "wrong entity prefix" }
+    ]
+  },
+  "pane_ids": {
+    "valid": [
+      "pane_01JXYZ00000000000000000001",
+      "pane_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    ],
+    "invalid": [
+      { "id": "", "reason": "empty" },
+      { "id": "pane_3mx8k4qp9w2d", "reason": "12-char short suffix rejected for pane ULID" },
+      { "id": "pane_01jxyz00000000000000000001", "reason": "lowercase ULID rejected" },
+      { "id": "pane_80000000000000000000000000", "reason": "ULID timestamp overflow (>7)" },
+      { "id": "pane_01I00000000000000000000000", "reason": "excluded ULID char I" },
+      { "id": "stk_01JXYZ00000000000000000001", "reason": "retired stk_ prefix rejected" }
+    ]
+  },
+  "op_ids": {
+    "valid": [
+      "op_01JXYZ00000000000000000001",
+      "cli:move:2026-12-31.01"
+    ],
+    "invalid": [
+      { "id": "", "reason": "empty" },
+      { "id": "../bad", "reason": "path traversal" },
+      { "id": "bad/slash", "reason": "slash" },
+      { "id": "-leading-dash", "reason": "must start with alphanumeric" }
+    ]
+  },
+  "plan_keys": {
+    "valid": [
+      { "plan_key": "shllai:960a9fcf1722", "org_slug": "shllai", "project_slug": "960a9fcf1722" },
+      { "plan_key": "acme-eng:plan-alpha-2026", "org_slug": "acme-eng", "project_slug": "plan-alpha-2026" }
+    ],
+    "invalid": [
+      { "plan_key": "960a9fcf1722", "reason": "unqualified bare slug rejected for plan_key" },
+      { "plan_key": "Shllai:960a9fcf1722", "reason": "uppercase org_slug rejected" },
+      { "plan_key": ":960a9fcf1722", "reason": "empty org_slug" },
+      { "plan_key": "shllai:", "reason": "empty project_slug" },
+      { "plan_key": "shllai:a:b", "reason": "multiple colons" }
+    ]
+  }
+}

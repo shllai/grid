@@ -1,0 +1,155 @@
+{
+  "server_info": {
+    "current": 2,
+    "min": 2,
+    "max": 2,
+    "header": "X-Grid-Api-Version"
+  },
+  "request_cases": [
+    {
+      "name": "health-get-no-header-allowed",
+      "method": "GET",
+      "path": "/api/health",
+      "headers": [],
+      "expected_status": 0
+    },
+    {
+      "name": "health-get-v1-header-allowed-for-diagnosis",
+      "method": "GET",
+      "path": "/api/health",
+      "headers": ["1"],
+      "expected_status": 0
+    },
+    {
+      "name": "options-preflight-exempt",
+      "method": "OPTIONS",
+      "path": "/api/grid/tabs",
+      "headers": [],
+      "expected_status": 0
+    },
+    {
+      "name": "get-workspace-v2-allowed",
+      "method": "GET",
+      "path": "/api/grid/workspace",
+      "headers": ["2"],
+      "expected_status": 0
+    },
+    {
+      "name": "get-workspace-no-header-allowed-for-diagnostics",
+      "method": "GET",
+      "path": "/api/grid/workspace",
+      "headers": [],
+      "expected_status": 0
+    },
+    {
+      "name": "get-workspace-explicit-v1-rejected-426",
+      "method": "GET",
+      "path": "/api/grid/workspace",
+      "headers": ["1"],
+      "expected_status": 426,
+      "expected_code": "incompatible_api_version"
+    },
+    {
+      "name": "post-tabs-v2-allowed",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["2"],
+      "expected_status": 0
+    },
+    {
+      "name": "post-tabs-missing-header-rejected-426",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": [],
+      "expected_status": 426,
+      "expected_code": "incompatible_api_version"
+    },
+    {
+      "name": "post-tabs-v1-rejected-426",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["1"],
+      "expected_status": 426,
+      "expected_code": "incompatible_api_version"
+    },
+    {
+      "name": "post-tabs-v3-rejected-426",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["3"],
+      "expected_status": 426,
+      "expected_code": "incompatible_api_version"
+    },
+    {
+      "name": "post-tabs-empty-header-rejected-400",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["   "],
+      "expected_status": 400,
+      "expected_code": "invalid_api_version"
+    },
+    {
+      "name": "post-tabs-non-numeric-rejected-400",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["v2"],
+      "expected_status": 400,
+      "expected_code": "invalid_api_version"
+    },
+    {
+      "name": "post-tabs-zero-rejected-400",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["0"],
+      "expected_status": 400,
+      "expected_code": "invalid_api_version"
+    },
+    {
+      "name": "post-tabs-negative-rejected-400",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["-2"],
+      "expected_status": 400,
+      "expected_code": "invalid_api_version"
+    },
+    {
+      "name": "post-tabs-duplicate-headers-rejected-400",
+      "method": "POST",
+      "path": "/api/grid/tabs",
+      "headers": ["2", "2"],
+      "expected_status": 400,
+      "expected_code": "invalid_api_version"
+    }
+  ],
+  "compatibility_cases": [
+    {
+      "name": "v2-client-with-v2-server",
+      "client_min": 2,
+      "client_max": 2,
+      "server": { "current": 2, "min": 2, "max": 2, "header": "X-Grid-Api-Version" },
+      "expect_ok": true,
+      "expected_negotiated": 2
+    },
+    {
+      "name": "v2-client-with-v1-server-rejected",
+      "client_min": 2,
+      "client_max": 2,
+      "server": { "current": 1, "min": 1, "max": 1, "header": "X-Grid-Api-Version" },
+      "expect_ok": false
+    },
+    {
+      "name": "v2-client-with-legacy-unversioned-server-rejected",
+      "client_min": 2,
+      "client_max": 2,
+      "server": { "current": 0, "min": 0, "max": 0, "header": "" },
+      "expect_ok": false
+    },
+    {
+      "name": "v1-client-with-v2-server-rejected",
+      "client_min": 1,
+      "client_max": 1,
+      "server": { "current": 2, "min": 2, "max": 2, "header": "X-Grid-Api-Version" },
+      "expect_ok": false
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Host API and recovery
 
-[Client–server design](client-server.md) · [Tab addresses](grid-pages/index.md) · [Plan Machine](plan-to-plan/spec-plan-machine.md)
+[Client–server design](client-server.md) · [Tab addresses](grid-pages/index.md) · [API v2 contract](grid-pages/api-v2.md) · [Plan Machine](plan-to-plan/spec-plan-machine.md)
 
 ## Resolve one host before acting
 
@@ -20,14 +20,14 @@ An offline, unknown, unauthorized or incompatible target must return a host-spec
 
 1. Bind HTTP and WebSocket traffic to that host. Use loopback locally and authenticated HTTPS/WSS or a trusted tunnel remotely. Preserve certificate and origin checks. Keep authentication per host, including recovery from HTTP 401.
 2. Read `GET /api/health`. Identify the host by durable `host.id`, independent of display name. The shipped baseline uses a prefixed ULID. Grid Pages specifies [shorter public IDs](grid-pages/index.md#public-ids). Inspect `serverMode`, API range and capabilities before enabling optional operations. The API version is independent of package versions and HMXP framing.
-3. Use GET for reads and POST for mutations under `/api/`. Negotiate `X-Grid-Api-Version`. Malformed versions return 400 and incompatible writes fail with 426. Keep health available for diagnosis. A newer unsupported store schema also blocks writes. A client must never bypass this by editing the store.
+3. Use GET for reads and POST for mutations under `/api/`. Negotiate `X-Grid-Api-Version` (`2` in [API v2](grid-pages/api-v2.md)). Malformed versions return 400 and missing (on write) or incompatible versions fail with 426. Keep `GET /api/health` available for diagnosis. A newer or incompatible store schema also blocks writes with 426 without modifying the store. A client must never bypass this by editing the store.
 4. Subscribe to `/ws/state` and `/ws/grid/terminals` for the selected host. Refresh snapshots and terminal ownership before accepting input after reconnect. An outage on one host leaves the other usable.
 
 ## Resolve ambiguous operations
 
 A lost response after a launch leaves two possibilities. The server may already have spawned the worker, or the request may never have arrived. For `POST /api/grid/riff` keep the operation ID, query `GET /api/grid/ops/{opId}` and reconcile the durable attempt and worktree. Reuse the key when retrying a supported idempotent operation. Never blindly replay terminal input. The server validates ownership and incarnation before delivery.
 
-Grid Pages changes public workspace operations to use `tab_id` across CLI, MCP, links and agent sends. The server resolves the private engine target. Only the exact path matching `^/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}$` is a Tab navigation route. A browser GET serves the [launch page](grid-pages/index.md#opening-a-link) without mutating workspace state. Leave API, stream and resource routes unchanged. See [SHL-170](https://linear.app/shllai/issue/SHL-170), [SHL-171](https://linear.app/shllai/issue/SHL-171), [SHL-174](https://linear.app/shllai/issue/SHL-174), [SHL-185](https://linear.app/shllai/issue/SHL-185) and [SHL-187](https://linear.app/shllai/issue/SHL-187).
+Grid Pages changes public workspace operations to use `tab_id` across CLI, MCP, links and agent sends (see the complete route, payload, CAS `expected_rev`, idempotent `op_id`, and error-code contract in [API v2](grid-pages/api-v2.md) and `configs/fixtures/grid-v2/`). The server resolves the private engine target. Only the exact path matching `^/tab_[0123456789abcdefghjkmnpqrstvwxyz]{12}$` is a Tab navigation route. A browser GET serves the [launch page](grid-pages/index.md#opening-a-link) without mutating workspace state. Leave stream and resource routes unchanged. See [SHL-170](https://linear.app/shllai/issue/SHL-170), [SHL-171](https://linear.app/shllai/issue/SHL-171), [SHL-174](https://linear.app/shllai/issue/SHL-174), [SHL-185](https://linear.app/shllai/issue/SHL-185), [SHL-187](https://linear.app/shllai/issue/SHL-187) and [SHL-202](https://linear.app/shllai/issue/SHL-202).
 
 ## Resources on a headless host
 

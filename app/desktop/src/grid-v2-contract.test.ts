@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  GRID_V2_API_VERSION,
+  GRID_V2_API_VERSION_HEADER,
+  GRID_V2_ERROR_STATUS,
+  GRID_V2_PATHS,
+  GRID_V2_SCHEMA_VERSION,
+  checkApiVersionV2Compatibility,
+  getTabDisplayAddress,
+  isValidOpId,
+  isValidPaneId,
+  isValidPlanKey,
+  isValidPublicId,
+  parseCanonicalTabUrl,
+  type GridV2ErrorCode,
+  type PublicIdKind,
+} from "./grid-v2-contract.js";
+
+const fixturesDir = join(__dirname, "..", "..", "..", "configs", "fixtures", "grid-v2");
+
+function readFixture<T>(name: string): T {
+  return JSON.parse(readFileSync(join(fixturesDir, name), "utf8")) as T;
+}
+
+test("shared cross-language fixtures under configs/fixtures/grid-v2", () => {
+  const manifest = readFixture<{
+    contract_version: number;
+    schema_version: number;
+    api_version: { current: number; min: number; max: number; header: string };
+  }>("manifest.json");
+  assert.equal(manifest.contract_version, GRID_V2_API_VERSION);
+  assert.equal(manifest.schema_version, GRID_V2_SCHEMA_VERSION);
+  assert.equal(manifest.api_version.header, GRID_V2_API_VERSION_HEADER);
+
+  const ids = readFixture<{
+    public_ids: {
+      valid: Array<{ kind: PublicIdKind; id: string }>;
+      invalid: Array<{ kind: PublicIdKind; id: string; reason: string }>;
+    };
+    pane_ids: {
+      valid: string[];
+      invalid: Array<{ id: string; reason: string }>;
+    };
+    op_ids: {
+      valid: string[];
+      invalid: Array<{ id: string; reason: string }>;
+    };
+    plan_keys: {
+      valid: Array<{ plan_key: string }>;
+      invalid: Array<{ plan_key: string; reason: string }>;
+    };
+  }>("ids.json");
+
+  for (const tc of ids.public_ids.valid) {
+    assert.equal(isValidPublicId(tc.kind, tc.id), true, `valid ${tc.kind}:${tc.id}`);
+  }
+  for (const tc of ids.public_ids.invalid) {
+    assert.equal(isValidPublicId(tc.kind, tc.id), false, `invalid ${tc.kind}:${tc.id} (${tc.reason})`);
+  }
+  for (const id of ids.pane_ids.valid) {
+    assert.equal(isValidPaneId(id), true, `valid pane ${id}`);
+  }
+  for (const tc of ids.pane_ids.invalid) {
+    assert.equal(isValidPaneId(tc.id), false, `invalid pane ${tc.id} (${tc.reason})`);
+  }
+  for (const id of ids.op_ids.valid) {
+    assert.equal(isValidOpId(id), true, `valid op ${id}`);
+  }
+  for (const tc of ids.op_ids.invalid) {
+    assert.equal(isValidOpId(tc.id), false, `invalid op ${tc.id} (${tc.reason})`);
+  }
+  for (const tc of ids.plan_keys.valid) {
+    assert.equal(isValidPlanKey(tc.plan_key), true, `valid plan_key ${tc.plan_key}`);
+  }
+  for (const tc of ids.plan_keys.invalid) {
+    assert.equal(isValidPlanKey(tc.plan_key), false, `invalid plan_key ${tc.plan_key}`);
+  }
+
+  const addresses = readFixture<{
+    format_valid: Array<{
+      name: string;
+      tab_id: string;
+      expected_canonical_url: string;
+      expected_display: string;
+    }>;
+    parse_valid: Array<{ url: string; expected_origin: string; expected_tab_id: string }>;
+    parse_invalid: Array<{ url: string; reason: string }>;
+  }>("addresses.json");
+
+  for (const tc of addresses.parse_valid) {
+    assert.deepEqual(parseCanonicalTabUrl(tc.url), {
+      origin: tc.expected_origin,
+      tab_id: tc.expected_tab_id,
+    });
+  }
+  for (const tc of addresses.parse_invalid) {
+    assert.equal(parseCanonicalTabUrl(tc.url), null, `${tc.url} (${tc.reason})`);
+  }
+  for (const tc of addresses.format_valid) {
+    assert.equal(
+      getTabDisplayAddress({
+        tab_id: tc.tab_id,
+        canonical_url: tc.expected_canonical_url || undefined,
+      }),
+      tc.expected_display,
+      tc.name,
+    );
+  }
+
+  const apiVersion = readFixture<{
+    compatibility_cases: Array<{
+      name: string;
+      client_min: number;
+      client_max: number;
+      server: { current: number; min: number; max: number; header: string };
+      expect_ok: boolean;
+      expected_negotiated?: number;
+    }>;
+  }>("api-version.json");
+
+  for (const tc of apiVersion.compatibility_cases) {
+    const res = checkApiVersionV2Compatibility(tc.server, tc.client_min, tc.client_max);
+    assert.equal(res.ok, tc.expect_ok, tc.name);
+    if (tc.expect_ok) {
+      assert.equal(res.negotiated, tc.expected_negotiated, tc.name);
+    }
+  }
+
+  const errors = readFixture<{
+    cases: Array<{ http_status: number; body: { code: GridV2ErrorCode; error: string } }>;
+  }>("errors.json");
+  for (const tc of errors.cases) {
+    assert.equal(GRID_V2_ERROR_STATUS[tc.body.code], tc.http_status, tc.body.code);
+  }
+  assert.equal(GRID_V2_PATHS.tabMove("tab_7kf3m9x2qp4d"), "/api/grid/tabs/tab_7kf3m9x2qp4d/move");
+});
