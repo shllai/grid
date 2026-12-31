@@ -480,6 +480,7 @@ export function GridV2Stage({
             onUpdatePlanMode={onUpdatePlanMode}
             onDragStartTab={(tid) => setDraggingTabId(tid)}
             onDragEndTab={() => {
+              clearActiveGridTabDrag();
               setDraggingTabId(null);
               setDropTarget(null);
             }}

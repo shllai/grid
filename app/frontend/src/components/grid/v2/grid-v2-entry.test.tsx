@@ -257,7 +257,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     await waitFor(() =>
       expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
         "data-selected-page-id",
-        "pg_6rv2t8yn4h5c",
+        "pg_4kn9p2xr7m5q",
       ),
     );
 
@@ -286,7 +286,8 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(await screen.findByTestId("grid-v2-close-confirm")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("grid-v2-close-cancel"));
 
-    fireEvent.click(screen.getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d"));
+    const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Close" }));
     expect(await screen.findByTestId("grid-v2-close-confirm")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("grid-v2-close-cancel"));

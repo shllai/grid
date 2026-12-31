@@ -435,9 +435,10 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
     await page.getByTestId("grid-v2-close-cancel").click();
 
     // 4. Sidebar Tab row actions -> Close
-    const sidebarOpRow = page.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d");
+    const hostASection = page.getByTestId(`grid-v2-host-section-${V2_HOST_A_ID}`);
+    const sidebarOpRow = hostASection.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d");
     await sidebarOpRow.hover();
-    await page.getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d").click();
+    await hostASection.getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d").click();
     await page.getByRole("menuitem", { name: "Close" }).click();
     await expect(page.getByTestId("grid-v2-close-confirm")).toBeVisible();
     await page.getByTestId("grid-v2-close-cancel").click();

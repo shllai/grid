@@ -740,7 +740,6 @@ function GridV2InnerShell({
                   selection={selection}
                   maximizedTabId={maximizedTabId}
                   liveViews={liveViews}
-                  singlePaneMode={isMobile}
                   findOpenTabId={findOpenTabId}
                   onFindOpenChange={handleFindOpenChange}
                   onRegisterExportHandle={handleRegisterExportHandle}
@@ -769,7 +768,7 @@ function GridV2InnerShell({
             </div>
 
             {activeHostEntry?.available !== false && workspace && selectedPage && (
-              <GridV2PageCompose liveViews={liveViews} />
+              <GridV2PageCompose />
             )}
 
             {isMobile && (
@@ -781,14 +780,12 @@ function GridV2InnerShell({
         </Shell>
       </div>
 
-      {pendingCloseConfirmation && (
-        <GridV2CloseConfirmDialog
-          confirmation={pendingCloseConfirmation}
-          mutating={mutating}
-          onCancel={ctx.cancelPendingClose}
-          onTerminate={() => void ctx.confirmPendingClose()}
-        />
-      )}
+      <GridV2CloseConfirmDialog
+        confirmation={pendingCloseConfirmation}
+        mutating={mutating}
+        onCancel={ctx.cancelPendingClose}
+        onConfirm={() => void ctx.confirmPendingClose()}
+      />
     </div>
   );
 }

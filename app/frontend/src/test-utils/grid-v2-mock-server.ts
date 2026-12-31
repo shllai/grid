@@ -510,7 +510,7 @@ export class GridV2MockServer {
       const localRec = hostB.tabs?.["tab_7kf3m9x2qp4d"]?.terminal;
       if (localRec) {
         localRec.agent = {
-          state: "waiting",
+          state: "idle",
           agent_session: "codex:sess-local-1",
           ...localRec.agent,
           context_usage:

@@ -30,7 +30,10 @@ import { useOccludes } from "@/hooks/use-occludes";
 import { pinDragImage } from "@/lib/drag-image";
 import { tabKindMeta } from "@/lib/grid-v2-layout";
 import { copyGridV2TabId, copyGridV2TabLink } from "@/lib/grid-v2-tab-actions";
-import { writeGridV2TabDragData } from "@/lib/grid-v2-tab-drag";
+import {
+  clearActiveGridTabDrag,
+  writeGridV2TabDragData,
+} from "@/lib/grid-v2-tab-drag";
 import {
   adaptGridV2PlanView,
   adaptGridV2SettingsView,
@@ -233,13 +236,18 @@ export function GridV2TabToolbar({
               draggable
               onDragStart={(e) => {
                 pinDragImage(e);
-                writeGridV2TabDragData(e.dataTransfer, {
-                  host_id: workspace.host_id,
-                  tab_id: tab.id,
-                });
+                writeGridV2TabDragData(
+                  e.dataTransfer,
+                  {
+                    host_id: workspace.host_id,
+                    tab_id: tab.id,
+                  },
+                  { hostName: workspace.name ?? workspace.host_id },
+                );
                 onDragStartTab?.(tab.id);
               }}
               onDragEnd={() => {
+                clearActiveGridTabDrag();
                 onDragEndTab?.();
               }}
               title={`Drag ${tab.title} to another Page`}

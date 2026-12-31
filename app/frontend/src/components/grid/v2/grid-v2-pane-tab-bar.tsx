@@ -16,7 +16,10 @@ import { TileCloseGlyph } from "@/components/top-bar-icons";
 import { useOccludes } from "@/hooks/use-occludes";
 import { pinDragImage } from "@/lib/drag-image";
 import { tabKindMeta } from "@/lib/grid-v2-layout";
-import { writeGridV2TabDragData } from "@/lib/grid-v2-tab-drag";
+import {
+  clearActiveGridTabDrag,
+  writeGridV2TabDragData,
+} from "@/lib/grid-v2-tab-drag";
 import type {
   LayoutPaneNode,
   ReconciledTabV2,
@@ -121,13 +124,18 @@ export function GridV2PaneTabBar({
                 return;
               }
               pinDragImage(e);
-              writeGridV2TabDragData(e.dataTransfer, {
-                host_id: workspace.host_id,
-                tab_id: t.id,
-              });
+              writeGridV2TabDragData(
+                e.dataTransfer,
+                {
+                  host_id: workspace.host_id,
+                  tab_id: t.id,
+                },
+                { hostName: workspace.name ?? workspace.host_id },
+              );
               onDragStartTab?.(t.id);
             }}
             onDragEnd={() => {
+              clearActiveGridTabDrag();
               onDragEndTab?.();
             }}
             onClick={() => onSelectTab(t.id)}
