@@ -17,9 +17,7 @@ import {
   resolvePlanTabNavigation,
   type PlanTabAddressInput,
 } from "@/lib/plan-address";
-import { setComposeText } from "@/lib/compose-draft-store";
-import { entryKey } from "@/store/window-store";
-import { DAEMON_SERVER } from "@/api/client";
+import { queuePlanDiscussHandoff } from "@/lib/operator-chat";
 import { CardView } from "./card-view";
 import { answerFor, releasedSince } from "./sweep";
 import type { SweepController } from "./use-sweep";
@@ -385,10 +383,9 @@ export default function ClearQueueDrawer({ plan, sweep }: { plan: PlanQueueState
     const prompt = plan.detail
       ? buildDiscussPrompt(plan.detail, currentIssue ?? { identifier: current.key, title: current.title })
       : `Let's discuss ${current.key} (${current.title}).`;
-    setComposeText(entryKey(DAEMON_SERVER, "operator"), prompt);
-    document.dispatchEvent(new CustomEvent("rk:plan-discuss-operator", { detail: { prompt } }));
-    plan.closeQueue();
     const planSlug = plan.detail?.project.slug_id ?? plan.planId ?? plan.row?.slug_id;
+    queuePlanDiscussHandoff(prompt, planSlug);
+    plan.closeQueue();
     if (planSlug) {
       void navigate({ to: "/plan/$id", params: { id: planSlug } });
     }

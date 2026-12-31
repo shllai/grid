@@ -36,7 +36,7 @@ import { adjacentShellServer, HOST_MENU_OPEN_EVENT, HOST_STRIP_FOCUS_EVENT } fro
 import { buildNavActions, type NavMode } from "@/lib/palette/nav";
 import { buildShellHostCycleActions } from "@/lib/palette/shell";
 import { buildOperatorCheckNowAction, buildOperatorStartAction } from "@/lib/palette/operator";
-import { resolveHostOperatorTarget } from "@/lib/operator-chat";
+import { queuePlanDiscussHandoff, resolveHostOperatorTarget } from "@/lib/operator-chat";
 import { useSessionContext } from "@/contexts/session-context";
 import { buildUpdateActions, buildMaintenanceActions, buildCheckActions } from "@/lib/palette/update";
 import { buildVersionAction, displayVersion } from "@/lib/palette/version";
@@ -1016,9 +1016,9 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
                   currentIssue ?? { identifier: currentCard.key, title: currentCard.title },
                 )
               : `Let's discuss ${currentCard.key} (${currentCard.title}).`;
-            closeQueue();
-            document.dispatchEvent(new CustomEvent("rk:plan-discuss-operator", { detail: { prompt } }));
             const planSlug = planDetail?.project.slug_id ?? planQueue?.planId ?? planQueue?.row?.slug_id;
+            closeQueue();
+            queuePlanDiscussHandoff(prompt, planSlug);
             if (planSlug) {
               void navigate({ to: "/plan/$id", params: { id: planSlug } });
             }

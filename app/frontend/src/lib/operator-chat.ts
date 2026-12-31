@@ -206,9 +206,39 @@ function subscribeFlags(listener: () => void): () => void {
   };
 }
 
-export function resetOperatorComposeFlags(): void {
-  composeFlags.clear();
-  for (const listener of composeListeners) listener();
+export type PendingPlanDiscuss = {
+  planSlug: string | null;
+  prompt: string;
+};
+
+let pendingPlanDiscuss: PendingPlanDiscuss | null = null;
+
+/**
+ * Queue a Discuss with Operator handoff across routes and emit the live
+ * event for an already-mounted PlanPage matching the target plan.
+ */
+export function queuePlanDiscussHandoff(prompt: string, planSlug?: string | null): void {
+  const normalizedSlug = planSlug ?? null;
+  pendingPlanDiscuss = { planSlug: normalizedSlug, prompt };
+  document.dispatchEvent(
+    new CustomEvent("rk:plan-discuss-operator", {
+      detail: { prompt, planSlug: normalizedSlug },
+    }),
+  );
+}
+
+/**
+ * Consume a pending Discuss with Operator handoff if it targets `planSlug`
+ * (or has no specific slug).
+ */
+export function consumePlanDiscussHandoff(planSlug: string): string | null {
+  if (!pendingPlanDiscuss) return null;
+  if (pendingPlanDiscuss.planSlug && pendingPlanDiscuss.planSlug !== planSlug) {
+    return null;
+  }
+  const prompt = pendingPlanDiscuss.prompt;
+  pendingPlanDiscuss = null;
+  return prompt;
 }
 
 export function setOperatorComposeText(

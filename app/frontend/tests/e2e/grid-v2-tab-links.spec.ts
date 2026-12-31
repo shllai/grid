@@ -236,7 +236,7 @@ test.describe("Canonical HTTPS Tab links, headless gridd handoff, and SPA routin
         join(gridd.stateDir, "grid", "grid", "state.db"),
         "UPDATE workspace SET canonical_origin = 'https://grid.example.org:8443' WHERE id = 1;",
       ],
-      { stdio: "pipe" },
+      { stdio: "pipe", timeout: 5_000 },
     );
     await gridd.start();
   });

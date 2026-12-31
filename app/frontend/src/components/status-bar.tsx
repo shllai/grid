@@ -362,10 +362,6 @@ function useClockChipState(server: string | null | undefined): ClockChipState {
   return { kind: "next", text: `◷ in ${rel}`, tip: `Clock — next fire ${soonestName} in ${rel}` };
 }
 
-function openCron(): void {
-  // No-op after Quake drawer retirement; StatusBar is evaluated for removal in T008.
-}
-
 /** The `◷` clock chip — the right-cluster glance at the server's cron clock.
  *  The fold carries it at priority 4 in its next-fire state; the stale state
  *  never folds (the connection-dot precedent: an alarm must be visible at
@@ -387,20 +383,17 @@ function ClockChip({
       : "Operator loop stale — no recent check"
     : state.tip;
   const node = (
-    <button
-      type="button"
+    <span
       aria-label={probe ? undefined : "Cron list"}
       data-testid={probe ? undefined : "status-bar-clock"}
-      tabIndex={probe ? -1 : undefined}
-      onClick={openCron}
       className={`flex items-center rounded border px-1 transition-colors ${
         stale
-          ? "border-signal-yellow/50 text-signal-yellow hover:border-signal-yellow"
-          : "border-border text-text-secondary hover:border-text-secondary"
+          ? "border-signal-yellow/50 text-signal-yellow"
+          : "border-border text-text-secondary"
       }`}
     >
       {text}
-    </button>
+    </span>
   );
   if (probe) return node;
   return (
@@ -623,7 +616,7 @@ function OverflowMenu({
       case "ld":
         return metrics ? textRow("ld", `ld ${loadPercent(metrics)}%`) : null;
       case "clock":
-        return clock?.kind === "next" ? actionRow("clk", "◷ Cron", openCron) : null;
+        return clock?.kind === "next" ? textRow("clk", "◷ Cron") : null;
       case "server":
         return server ? copyRow("server", server, "", server, "Copy workspace name") : null;
       case "host":

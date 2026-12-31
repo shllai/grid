@@ -161,7 +161,7 @@ Automated test suites SHALL verify route parsing, CLI resolution, `gridd` browse
 
 ### Phase 3: Legacy View Removal & Integration
 
-- [x] T007 Remove the Quake drawer (`app/frontend/src/components/quake-terminal.tsx`, `quake-launcher.tsx`, `app/frontend/src/lib/quake-terminal.ts`, `app/frontend/src/lib/palette/quake-terminal.ts`, their test files, `QuakeTerminalMenuRow` in `top-bar-overflow-menu.tsx`, `<QuakeTerminal />` / `<QuakeTerminalTongue />` in `app.tsx`, `QuakeLauncher` in `top-bar.tsx`, `"quake-terminal"` keybinding in `lib/keybindings.ts` and `settings-shortcuts-panel.tsx`, and unused quake CSS rules in `globals.css`) <!-- R8 -->
+- [x] T007 Remove the Quake drawer (`app/frontend/src/components/quake-terminal.tsx`, `quake-launcher.tsx`, `app/frontend/src/lib/quake-terminal.ts`, `app/frontend/src/lib/palette/quake-terminal.ts`, their test files, `QuakeTerminalMenuRow` in `top-bar-overflow-menu.tsx`, `<QuakeTerminal />` / `<QuakeTerminalTongue />` in `app.tsx`, `QuakeLauncher` in `top-bar.tsx`, `"quake-terminal"` keybinding in `lib/keybindings.ts` and `settings-shortcuts-panel.tsx`, and unused quake CSS rules in `globals.css`) <!-- R8 --> <!-- rework: fix plan-clear-queue Discuss with Operator event race on mount, remove unused resetOperatorComposeFlags, and address low-effort should-fix findings -->
 - [x] T008 Remove remaining Boards references, obsolete `/<server>/<window>` navigation, and dead HexoKit/tmux-only UI views after an import audit across `app/frontend/src/` (`top-bar.tsx`, `top-bar-overflow-menu.tsx`, `lib/router-url.ts`, and unreferenced legacy components/libs/tests such as `terminal-client.tsx`, `minimal-terminal.tsx`, `terminal-activity-tabs.tsx`, `terminal-link-bar.tsx`, `status-bar.tsx`, `status-bar-fold.ts`, `use-status-bar-expanded.ts`, `needs-you-band.tsx`, `server-watched-zone/`, `watched-table.tsx`, `watched-tasks.tsx`, `tab-launcher-overlay.tsx`, `workspace-launcher-overlay.tsx`, `new-sheet*`, `new-split-button.tsx`, `create-workspace-dialog.tsx`, `sidebar/row-flyout-card.tsx`, `lib/relay-mux.ts`, and obsolete E2E specs for removed views), keeping active Grid Pages routes and `tsc --noEmit` + `just test-frontend` green <!-- R8 -->
 - [x] T009 Add Playwright web & headless-handoff E2E tests in `app/frontend/tests/e2e/grid-v2-tab-links.spec.ts` (with Constitution Test Intent Comments) covering: headless `gridd` `GET /tab_<12>` launch page (including blocked/declined auto-launch and missing Grid.app keeping **Open in Grid** + **Download Grid** clickable, invalid paths 404), SPA `/tab_<12>` focus, cross-host navigation preserving previous host layout, missing/retired Tab visible failure, offline host visible failure, unregistered origin visible failure, invalid paths → Not Found, and verifying the exact same canonical URL works after a same-host Tab move and after a `gridd` restart <!-- R3, R4, R6, R10 -->
 - [x] T010 [P] Add Playwright desktop shell E2E tests in `app/desktop/tests/e2e/tab-link-handoff.spec.ts` (with Constitution Test Intent Comments) covering `grid://open?url=...` revalidation, cross-host navigation preserving previous host layout, normal auth/401 retention, arbitrary redirect rejection, and visible error on unregistered origins without active-host fallback <!-- R5, R10 -->
@@ -183,56 +183,65 @@ Automated test suites SHALL verify route parsing, CLI resolution, `gridd` browse
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Canonical URLs of the exact form `https://<registered-fqdn>[:port]/tab_<12>` (12 lowercase Crockford Base32 chars, full Tailscale DNS names, nondefault port preserved, `:443` omitted) parse identically in backend, desktop, frontend, and CLI, while short names, `/_grid/`, central domains, extra segments, query/fragment, IP literals, non-HTTPS, and legacy/internal IDs are rejected, and `grid://` is never exposed as a shareable address
-- [ ] A-002 R2: Canonical HTTPS URLs resolve strictly against registered host origins without ever inferring target host from the viewer's active host or CLI default host; bare `tab_<12>` remains usable with an unambiguous host context; external sites and unrelated routes are left alone with zero Grid privileges
-- [ ] A-003 R3: Headless `gridd` serves minimal self-contained HTML on exact `GET /tab_<12>` with security headers and zero SPA bundle, public link service, or Apple domain association dependency, leaving invalid paths (`404`) and unrelated routes untouched
-- [ ] A-004 R4: Headless `gridd` builds **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`) solely from the server's trusted `CanonicalOrigin` and validated `tab_<12>`, offers **Download Grid** (`https://github.com/shllai/grid/releases/latest`), keeps both actions visibly clickable when auto-launch is blocked/declined or Grid.app is missing, rejects arbitrary redirect/query params, and fails closed without a registered HTTPS origin
-- [ ] A-005 R5: Electron revalidates `grid://open?url=...` and in-app canonical Tab URLs strictly, switches to registered hosts while preserving outgoing host layout and normal authentication/authorization, isolates external `/tab_<12>` URLs, and surfaces visible errors for unregistered origins or invalid targets without fallback
-- [ ] A-006 R6: Frontend `/tab_<12>` route resolves the Tab on the target host and focuses its current Page and Pane, survives same-host moves and `gridd` restarts with the exact same URL, renders `NotFoundPage` on invalid paths, and fails visibly without fallback on missing/retired Tabs, offline hosts, or unregistered origins
-- [ ] A-007 R7: CLI (`grid grid resolve`, `grid grid tab *`, `grid mux *`, `grid tab url`) resolves canonical HTTPS Tab URLs via exact registered host matching and bare `tab_<12>` via unambiguous host context, fails visibly on unregistered origins / invalid URLs / conflicting `--host` / missing Tabs, and never emits legacy `/workspace/...` or `grid://` for Grid Pages Tabs
-- [ ] A-008 R8: Quake drawer, Boards references, obsolete `/<server>/<window>` navigation, and dead HexoKit/tmux-only UI views are completely removed while active Grid Pages routes (`GridV2ShellEntry`, `HostOverviewPage`, `PlanPage`, `SettingsDialog`, `CodeSurface`, `GuiSurface`, `<GridTerminal>`, `ComposeStrip`) build and pass tests
-- [ ] A-009 R9: Affected docs, design examples, and CLI skill/link examples (`cmd/grid/skill/*`, `docs/site/skill/*`, `docs/specs/grid-pages/*`, `fab/project/context.md`) reflect canonical Tab links, browser handoff, and legacy removal, with embedded and site skill files synced
+- [x] A-001 R1: Canonical URLs of the exact form `https://<registered-fqdn>[:port]/tab_<12>` (12 lowercase Crockford Base32 chars, full Tailscale DNS names, nondefault port preserved, `:443` omitted) parse identically in backend, desktop, frontend, and CLI, while short names, `/_grid/`, central domains, extra segments, query/fragment, IP literals, non-HTTPS, and legacy/internal IDs are rejected, and `grid://` is never exposed as a shareable address
+- [x] A-002 R2: Canonical HTTPS URLs resolve strictly against registered host origins without ever inferring target host from the viewer's active host or CLI default host; bare `tab_<12>` remains usable with an unambiguous host context; external sites and unrelated routes are left alone with zero Grid privileges
+- [x] A-003 R3: Headless `gridd` serves minimal self-contained HTML on exact `GET /tab_<12>` with security headers and zero SPA bundle, public link service, or Apple domain association dependency, leaving invalid paths (`404`) and unrelated routes untouched
+- [x] A-004 R4: Headless `gridd` builds **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`) solely from the server's trusted `CanonicalOrigin` and validated `tab_<12>`, offers **Download Grid** (`https://github.com/shllai/grid/releases/latest`), keeps both actions visibly clickable when auto-launch is blocked/declined or Grid.app is missing, rejects arbitrary redirect/query params, and fails closed without a registered HTTPS origin
+- [x] A-005 R5: Electron revalidates `grid://open?url=...` and in-app canonical Tab URLs strictly, switches to registered hosts while preserving outgoing host layout and normal authentication/authorization, isolates external `/tab_<12>` URLs, and surfaces visible errors for unregistered origins or invalid targets without fallback
+- [x] A-006 R6: Frontend `/tab_<12>` route resolves the Tab on the target host and focuses its current Page and Pane, survives same-host moves and `gridd` restarts with the exact same URL, renders `NotFoundPage` on invalid paths, and fails visibly without fallback on missing/retired Tabs, offline hosts, or unregistered origins
+- [x] A-007 R7: CLI (`grid grid resolve`, `grid grid tab *`, `grid mux *`, `grid tab url`) resolves canonical HTTPS Tab URLs via exact registered host matching and bare `tab_<12>` via unambiguous host context, fails visibly on unregistered origins / invalid URLs / conflicting `--host` / missing Tabs, and never emits legacy `/workspace/...` or `grid://` for Grid Pages Tabs
+- [x] A-008 R8: Quake drawer, Boards references, obsolete `/<server>/<window>` navigation, and dead HexoKit/tmux-only UI views are completely removed while active Grid Pages routes (`GridV2ShellEntry`, `HostOverviewPage`, `PlanPage`, `SettingsDialog`, `CodeSurface`, `GuiSurface`, `<GridTerminal>`, `ComposeStrip`) build and pass tests
+- [x] A-009 R9: Affected docs, design examples, and CLI skill/link examples (`cmd/grid/skill/*`, `docs/site/skill/*`, `docs/specs/grid-pages/*`, `fab/project/context.md`) reflect canonical Tab links, browser handoff, and legacy removal, with embedded and site skill files synced
 
 ### Behavioral Correctness
 
-- [ ] A-010 R2: Navigating across hosts via canonical HTTPS Tab URL preserves the outgoing host's Page/Pane layout and selection untouched
-- [ ] A-011 R6: Moving a Tab to another Page on the same host or restarting `gridd` preserves the exact canonical HTTPS URL and focuses the Tab in its updated Page and Pane
-- [ ] A-012 R5: Opening a canonical URL for a host requiring `GRID_API_TOKEN` retains normal `401` authentication flow in Electron without bypassing authorization
+- [x] A-010 R2: Navigating across hosts via canonical HTTPS Tab URL preserves the outgoing host's Page/Pane layout and selection untouched
+- [x] A-011 R6: Moving a Tab to another Page on the same host or restarting `gridd` preserves the exact canonical HTTPS URL and focuses the Tab in its updated Page and Pane
+- [x] A-012 R5: Opening a canonical URL for a host requiring `GRID_API_TOKEN` retains normal `401` authentication flow in Electron without bypassing authorization
 
 ### Removal Verification
 
-- [ ] A-013 R8: Zero references to `QuakeTerminal`, `QuakeLauncher`, `quake-terminal`, `⌘J` quake shortcut, `Board: <board>`, `tmux Server: <server>`, or removed legacy HexoKit/tmux-only view components remain in `app/frontend/src/`
-- [ ] A-014 R8: Legacy routes (`/<server>/<window>`, `/board/<name>`, `/_grid/tab_<12>`) render `NotFoundPage` in SPA and `404` in headless `gridd`
+- [x] A-013 R8: Zero references to `QuakeTerminal`, `QuakeLauncher`, `quake-terminal`, `⌘J` quake shortcut, `Board: <board>`, `tmux Server: <server>`, or removed legacy HexoKit/tmux-only view components remain in `app/frontend/src/`
+- [x] A-014 R8: Legacy routes (`/<server>/<window>`, `/board/<name>`, `/_grid/tab_<12>`) render `NotFoundPage` in SPA and `404` in headless `gridd`
 
 ### Scenario Coverage
 
-- [ ] A-015 R10: Backend Go tests pass for `gridd` tab handoff (`api/tab_handoff_test.go`) and CLI resolution (`cmd/grid/grid_test.go`, `tab_url_test.go`, `mux_grid_test.go`)
-- [ ] A-016 R10: Desktop Node unit tests pass for `deep-link.test.ts`, `window-open.test.ts`, and `grid-v2-bridge.test.ts`
-- [ ] A-017 R10: Frontend Vitest unit tests pass with `tsc --noEmit` clean
-- [ ] A-018 R10: Playwright web + headless-handoff E2E (`grid-v2-tab-links.spec.ts`) and desktop shell E2E (`tab-link-handoff.spec.ts`) pass with Constitution Test Intent Comments, covering blocked launch, missing app, cross-host navigation, missing Tabs, invalid paths, unregistered origins, and move/restart URL survival
+- [x] A-015 R10: Backend Go tests pass for `gridd` tab handoff (`api/tab_handoff_test.go`) and CLI resolution (`cmd/grid/grid_test.go`, `tab_url_test.go`, `mux_grid_test.go`)
+- [x] A-016 R10: Desktop Node unit tests pass for `deep-link.test.ts`, `window-open.test.ts`, and `grid-v2-bridge.test.ts`
+- [x] A-017 R10: Frontend Vitest unit tests pass with `tsc --noEmit` clean
+- [x] A-018 R10: Playwright web + headless-handoff E2E (`grid-v2-tab-links.spec.ts`) and desktop shell E2E (`tab-link-handoff.spec.ts`) pass with Constitution Test Intent Comments, covering blocked launch, missing app, cross-host navigation, missing Tabs, invalid paths, unregistered origins, and move/restart URL survival
 
 ### Edge Cases & Error Handling
 
-- [ ] A-019 R4: Spoofed `Host` / `X-Forwarded-Host` headers and arbitrary query parameters (`?redirect=`, `?url=`) on `GET /tab_<12>` cannot alter the `grid://open?url=...` href or cause open redirects
-- [ ] A-020 R5: Malformed `grid://open` URLs (`javascript:`, `file:`, `http://`, extra query params, path traversal, unregistered origin) fail visibly in Electron without navigating to external origins or falling back to the active host
-- [ ] A-021 R6: Durably retired Tab IDs (`404` with `retired: true`), unknown Tab IDs, and offline hosts produce distinct visible errors without substituting another Tab or host
+- [x] A-019 R4: Spoofed `Host` / `X-Forwarded-Host` headers and arbitrary query parameters (`?redirect=`, `?url=`) on `GET /tab_<12>` cannot alter the `grid://open?url=...` href or cause open redirects
+- [x] A-020 R5: Malformed `grid://open` URLs (`javascript:`, `file:`, `http://`, extra query params, path traversal, unregistered origin) fail visibly in Electron without navigating to external origins or falling back to the active host
+- [x] A-021 R6: Durably retired Tab IDs (`404` with `retired: true`), unknown Tab IDs, and offline hosts produce distinct visible errors without substituting another Tab or host
 
 ### Security
 
-- [ ] A-022 R3: Headless `gridd` handoff HTML sets strict CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and exposes zero private Tab/engine/terminal metadata to unauthenticated browser requests
-- [ ] A-023 R2: Arbitrary external websites with a `/tab_<12>` path receive zero Grid shell privileges or privileged IPC
+- [x] A-022 R3: Headless `gridd` handoff HTML sets strict CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and exposes zero private Tab/engine/terminal metadata to unauthenticated browser requests
+- [x] A-023 R2: Arbitrary external websites with a `/tab_<12>` path receive zero Grid shell privileges or privileged IPC
 
 ### Code Quality
 
-- [ ] A-024 Pattern consistency: New Go, Electron TypeScript, and React code follows surrounding naming, typed error handling, and structure patterns (`exec.CommandContext` timeouts, strict type narrowing over `as` casts, no magic strings)
-- [ ] A-025 No unnecessary duplication: Shared canonical URL validation (`internal/gridv2`, `desktop/src/grid-v2-contract.ts`, `frontend/src/types/grid-v2.ts`) is reused across every layer rather than duplicated with ad-hoc regexes
-- [ ] A-026 Constitution & lint compliance: `just lint` passes cleanly, all new Playwright `test()` blocks carry Constitution Test Intent Comments, and no comment narration or forbidden patterns are introduced
+- [x] A-024 Pattern consistency: New Go, Electron TypeScript, and React code follows surrounding naming, typed error handling, and structure patterns (`exec.CommandContext` timeouts, strict type narrowing over `as` casts, no magic strings)
+- [x] A-025 No unnecessary duplication: Shared canonical URL validation (`internal/gridv2`, `desktop/src/grid-v2-contract.ts`, `frontend/src/types/grid-v2.ts`) is reused across every layer rather than duplicated with ad-hoc regexes
+- [x] A-026 Constitution & lint compliance: `just lint` passes cleanly, all new Playwright `test()` blocks carry Constitution Test Intent Comments, and no comment narration or forbidden patterns are introduced
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/lib/viewer-prefs-cache.ts:20-21,144-158` (`QUAKE_OPACITY_KEY`, `LEGACY_QUAKE_OPACITY_KEY`, `readCachedQuakeOpacity`, `writeCachedQuakeOpacity`) and `quakeOpacity` handling in `viewer-prefs.ts` / `viewer-prefs-store.ts` — no UI consumer remains after removing `QuakeOpacityControl` from `settings-dialog.tsx`.
+- `app/backend/cmd/grid/tab_url.go:379-409` (`parsed.Kind == tabaddr.RefURL && parsed.TabID != ""` branch in `runGridTabURLRef`) — shadowed by `isGridV2TabURLTarget` for `http(s)://.../tab_*` URLs and emits legacy `/workspace/...` URLs.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/lib/viewer-prefs-cache.ts:20-21,144-158` (and `viewer-prefs.ts`, `viewer-prefs-store.ts`) — leftover `quakeOpacity` preference persistence has no remaining UI consumer after removing `QuakeOpacityControl`.
 
 ## Assumptions
 

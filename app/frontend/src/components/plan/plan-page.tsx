@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   DAEMON_SERVER,
@@ -44,6 +44,7 @@ import {
   type PlanArtifact,
 } from "@/lib/plan-artifacts";
 import {
+  consumePlanDiscussHandoff,
   resolveHostOperatorTarget,
   setOperatorChatContext,
 } from "@/lib/operator-chat";
@@ -181,8 +182,8 @@ function PlanPageContent({ planId }: { planId: string }) {
     [sessionsByServer],
   );
 
-  // Stamp active plan context into the Host Operator chat-context store so both
-  // the embedded Operator tab and ⌘J Quake Drawer attach `Plan: <name>`.
+  // Stamp active plan context into the Host Operator chat-context store so the
+  // embedded Operator tab attaches `Plan: <name>`.
   const planSlug = detail?.project.slug_id ?? planId;
   const planName = detail?.project.name ?? planId;
   const planPrimaryWorkspace = detail?.workspaces[0] ?? null;
@@ -484,6 +485,9 @@ function PlanPageContent({ planId }: { planId: string }) {
   useEffect(() => {
     const onPlanDiscuss = (ev: Event) => {
       if (!(ev instanceof CustomEvent) || typeof ev.detail?.prompt !== "string") return;
+      const evSlug = typeof ev.detail?.planSlug === "string" ? ev.detail.planSlug : null;
+      if (evSlug && evSlug !== planId) return;
+      consumePlanDiscussHandoff(planId);
       const prompt = ev.detail.prompt;
       if (hostOperatorTarget) {
         setComposeText(entryKey(DAEMON_SERVER, hostOperatorTarget.window.windowId), prompt);
@@ -497,7 +501,7 @@ function PlanPageContent({ planId }: { planId: string }) {
     };
     document.addEventListener("rk:plan-discuss-operator", onPlanDiscuss);
     return () => document.removeEventListener("rk:plan-discuss-operator", onPlanDiscuss);
-  }, [hostOperatorTarget]);
+  }, [hostOperatorTarget, planId]);
 
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
   const queueOpen = planQueue?.isOpen ?? false;
@@ -542,17 +546,34 @@ function PlanPageContent({ planId }: { planId: string }) {
   );
   useRegisterPaletteActions(paletteActions);
 
-  // Clear stale policy error, preview modal, and tab selection on plan switch
+  // Clear stale policy error, preview modal, and tab selection on plan switch,
+  // unless a pending Discuss with Operator handoff queued before mount applies.
+  const handoffAppliedPlanRef = useRef<string | null>(null);
   useEffect(() => {
+    if (handoffAppliedPlanRef.current === planId) return;
+    handoffAppliedPlanRef.current = planId;
     setPolicyError(null);
     setOptimisticMergeMode(null);
     setExecutionHostError(null);
     setOptimisticExecutionHost(null);
     setPreviewArtifact(null);
-    setDesktopTab("dag");
-    setMobileTab("frontier");
-    setPendingOperatorDraft(null);
-  }, [planId]);
+    const pendingPrompt = consumePlanDiscussHandoff(planId);
+    if (pendingPrompt !== null) {
+      if (hostOperatorTarget) {
+        setComposeText(entryKey(DAEMON_SERVER, hostOperatorTarget.window.windowId), pendingPrompt);
+        setPendingOperatorDraft(null);
+      } else {
+        setPendingOperatorDraft(pendingPrompt);
+      }
+      setDesktopTab("operator");
+      setMobileTab("operator");
+      setOperatorFocusSignal((n) => n + 1);
+    } else {
+      setDesktopTab("dag");
+      setMobileTab("frontier");
+      setPendingOperatorDraft(null);
+    }
+  }, [planId, hostOperatorTarget]);
   useEffect(() => {
     setPreviewArtifact(null);
   }, [selectedIssue?.identifier]);

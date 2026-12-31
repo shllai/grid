@@ -180,7 +180,7 @@ test("canonical HTTPS tab links, headless handoff HTML, SPA /tab_<12> focus, and
         join(stateDir, "grid", "grid", "state.db"),
         "UPDATE workspace SET canonical_origin = 'https://grid.example.org:8443' WHERE id = 1;",
       ],
-      { stdio: "pipe" },
+      { stdio: "pipe", timeout: 5_000 },
     );
     await startGridd(binPath, port);
 

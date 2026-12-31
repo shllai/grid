@@ -9,10 +9,8 @@ import {
   type PlanDetail,
 } from "@/api/client";
 import type { PlanQueueState } from "@/contexts/plan-context";
-import { getComposeDraft, hydrateComposeDrafts } from "@/lib/compose-draft-store";
+import { consumePlanDiscussHandoff } from "@/lib/operator-chat";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
-import { entryKey } from "@/store/window-store";
-import { DAEMON_SERVER } from "@/api/client";
 import ClearQueueDrawer from "./drawer";
 import { ARM_MS, useSweep, type SweepController } from "./use-sweep";
 
@@ -348,8 +346,7 @@ describe("ClearQueueDrawer", () => {
     expect(button("✕ Reject → Canceled")).toBeTruthy();
   });
 
-  it("closes drawer, seeds Operator draft, and navigates to plan on Discuss with Operator", async () => {
-    hydrateComposeDrafts();
+  it("closes drawer, queues Operator handoff, and navigates to plan on Discuss with Operator", async () => {
     render(<Harness data={detail([card("X-1")], { workspaces: [] })} server={null} />);
     expect((button("Chart in Tab") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("clear-queue-unbound-chart-hint").textContent).toContain(
@@ -358,7 +355,7 @@ describe("ClearQueueDrawer", () => {
     await ready();
     fireEvent.click(button("Discuss with Operator"));
     expect(closeQueue).toHaveBeenCalledTimes(1);
-    expect(getComposeDraft(entryKey(DAEMON_SERVER, "operator")).text).toBe(
+    expect(consumePlanDiscussHandoff("abc")).toBe(
       "Let's discuss X-1 (X-1 title) in plan Plan Machine (abc).",
     );
     expect(mockNavigate).toHaveBeenCalledWith({
