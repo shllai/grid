@@ -134,7 +134,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		res.PlanComplete = f.PlanComplete
 		res.Skipped = true
 		res.SkipReason = fmt.Sprintf(
-			"owned by host %q (this host: %q); run `xk plan bind %s --takeover` to transfer ownership",
+			"owned by host %q (this host: %q); run `grid plan bind %s --takeover` to transfer ownership",
 			res.OwnerHost, strings.TrimSpace(env.SelfHost), g.Project.SlugID,
 		)
 		return res, nil
@@ -555,8 +555,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			r, rErr := env.ResolveRepo(ctx, iss.Repo, policy.DefaultRepo)
 			if rErr != nil || strings.TrimSpace(r) == "" {
 				idx := idxByKey[iss.Identifier]
-				msg := fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
-				flagIssueAlert(idx, msg, ActionEscalate, "unresolvable repo: "+iss.Repo, "", "")
+				var (
+					msg     string
+					detail  = "unresolvable repo: " + iss.Repo
+					repoErr *RepoResolutionError
+				)
+				if errors.As(rErr, &repoErr) {
+					msg = FormatRepoRecoveryComment(repoErr)
+					detail = fmt.Sprintf("repo %s (%s)", cmp.Or(repoErr.RepoName, iss.Repo), repoErr.Reason)
+				} else {
+					msg = fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
+				}
+				flagIssueAlert(idx, msg, ActionEscalate, detail, "", "")
 				continue
 			}
 			repoPath = r

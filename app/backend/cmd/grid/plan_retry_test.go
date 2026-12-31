@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -75,6 +77,52 @@ func TestPlanRetry_ServerRoutedWithHintAndFailClosedAndRefusals(t *testing.T) {
 					t.Fatalf("refused retry wrote to Linear: %v", fake.writes[before:])
 				}
 			})
+		}
+	})
+
+	t.Run("routes --clone, --clone-url, --group, and --op-id through clone-and-retry", func(t *testing.T) {
+		clearRig(t)
+		var (
+			gotPath string
+			gotBody map[string]any
+		)
+		useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issue":       "SHL-13",
+				"state":       "Ready",
+				"cloned_repo": "payments",
+				"cloned_path": "/code/payments",
+				"op_id":       gotBody["op_id"],
+				"woke":        []any{},
+			})
+		})
+
+		out, err := runPlanCLI(t, "", "retry", "SHL-13", "--clone-url", "https://github.com/org/payments.git", "--group", "work", "--op-id", "op_testclone123", "--json")
+		if err != nil {
+			t.Fatalf("retry --clone-url failed: %v (%s)", err, out)
+		}
+		if !strings.HasSuffix(gotPath, "/issues/SHL-13/clone-and-retry") {
+			t.Fatalf("path = %q, want .../clone-and-retry", gotPath)
+		}
+		if gotBody["url"] != "https://github.com/org/payments.git" || gotBody["group"] != "work" || gotBody["op_id"] != "op_testclone123" {
+			t.Fatalf("unexpected request body: %+v", gotBody)
+		}
+
+		// --clone alone hits clone-and-retry with empty url.
+		gotBody = nil
+		out2, err := runPlanCLI(t, "", "retry", "SHL-13", "--clone", "--op-id", "op_testclone456", "--json")
+		if err != nil {
+			t.Fatalf("retry --clone failed: %v (%s)", err, out2)
+		}
+		if !strings.HasSuffix(gotPath, "/issues/SHL-13/clone-and-retry") || gotBody["op_id"] != "op_testclone456" {
+			t.Fatalf("unexpected --clone request: path=%q body=%+v", gotPath, gotBody)
+		}
+
+		// --group without --clone-url fails fast as usage error (exit 2).
+		if _, err := runPlanCLI(t, "", "retry", "SHL-13", "--group", "work"); err == nil || exitCode(err) != 2 {
+			t.Fatalf("expected usage error exit 2 for --group without --clone-url, got %v", err)
 		}
 	})
 }

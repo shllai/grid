@@ -115,8 +115,13 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 		SelfHost:   selfHost,
 		IsSelfHost: isSelfHost,
 		ResolveRepo: func(rCtx context.Context, repoLabel, defaultRepo string) (string, error) {
+			hopClient := hop.NewClient()
 			return planmachine.ResolveRepoRoot(rCtx, planmachine.RepoSources{
-				ListRepos: hop.NewClient().List,
+				ListRepos:       hopClient.List,
+				CloneRepo:       hopClient.Clone,
+				Host:            selfHost,
+				DryRun:          opts.DryRun,
+				StrictRepoMatch: true,
 				OperatorRoot: func(oCtx context.Context, _ string) (string, error) {
 					if opts.PlanBindings != nil {
 						if root, rerr := ResolvePlanOperatorRoot(oCtx, opts.PlanBindings, opts.PlanKey); rerr == nil && root != "" {

@@ -14,6 +14,23 @@ import (
 	"grid/internal/operator"
 )
 
+// Reconcile runs spawning/committed-op reconciliation against state.db and git
+// worktrees without advancing or spawning any new queue items. Callers (such as
+// plan retry handlers) invoke this before inspecting or dropping an attempt.
+func Reconcile(ctx context.Context, env Env) (*StepResult, error) {
+	return passLocked(env, func() (*StepResult, error) {
+		e := newEngine(env)
+		st, f, err := e.observe(ctx)
+		if err != nil {
+			return e.res, err
+		}
+		if !e.env.DryRun && e.env.GridService != nil {
+			e.reconcileSpawning(ctx, st, f)
+		}
+		return e.res, nil
+	})
+}
+
 // reconcileSpawning reconciles attempts interrupted mid-dispatch (Spawning != ""
 // && Pane == "") against schema v3 state.db and git worktrees before Q1-Q5 decide runs.
 // Returns true if any attempt in state.yaml was updated.
@@ -199,6 +216,11 @@ func (e *engine) resumeCommittedTab(
 	}, session); err != nil {
 		return false
 	}
+	_ = e.patch(a.ID, func(cur *operator.Attempt) {
+		if len(cur.Escalated) > 0 {
+			cur.Escalated = nil
+		}
+	})
 	e.act(ActResumed, a.ID, fmt.Sprintf("%s in %s", tabID, session))
 	return true
 }

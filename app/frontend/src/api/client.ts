@@ -1,4 +1,6 @@
 import type { OperatorNote, ProjectSession } from "@/types";
+import type { OpLookupRespV2 } from "@/types/grid-v2";
+import { lookupGridV2Op, newGridV2OpId } from "@/api/grid-v2-client";
 import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-signal";
 import {
   getActiveHostConnection,
@@ -40,6 +42,10 @@ export class ApiError extends Error {
     public readonly code?: string,
     public readonly windowId?: string,
     public readonly field?: string,
+    public readonly reason?: string,
+    public readonly missing?: string,
+    public readonly remediation?: string,
+    public readonly tabId?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -53,13 +59,21 @@ export async function throwOnError(res: Response): Promise<never> {
   let code: string | undefined;
   let windowId: string | undefined;
   let field: string | undefined;
+  let reason: string | undefined;
+  let missing: string | undefined;
+  let remediation: string | undefined;
+  let tabId: string | undefined;
   if (typeof data === "object" && data !== null) {
     if ("error" in data && typeof data.error === "string") message = data.error;
     if ("code" in data && typeof data.code === "string") code = data.code;
     if ("windowId" in data && typeof data.windowId === "string") windowId = data.windowId;
     if ("field" in data && typeof data.field === "string") field = data.field;
+    if ("reason" in data && typeof data.reason === "string") reason = data.reason;
+    if ("missing" in data && typeof data.missing === "string") missing = data.missing;
+    if ("remediation" in data && typeof data.remediation === "string") remediation = data.remediation;
+    if ("tab_id" in data && typeof data.tab_id === "string") tabId = data.tab_id;
   }
-  throw new ApiError(message, res.status, code, windowId, field);
+  throw new ApiError(message, res.status, code, windowId, field, reason, missing, remediation, tabId);
 }
 
 export interface HealthGmuxCapability {
@@ -97,12 +111,19 @@ export interface HealthCapabilities {
   headless: boolean;
   ui: boolean;
   gridStore: boolean;
+  soleWriter?: boolean;
   gmux: boolean;
   tmux: boolean;
   mcp: boolean;
   tunnel: boolean;
   codeBridge: boolean;
   apiNegotiation: boolean;
+  hop?: boolean;
+  git?: boolean;
+  gh?: boolean;
+  wt?: boolean;
+  fab?: boolean;
+  linearAuth?: boolean;
 }
 
 export interface HealthResponse {
@@ -2376,6 +2397,26 @@ export interface UpstreamResult {
   result: string;
 }
 
+export type RepoMissingReason =
+  | "hop_missing"
+  | "hop_unconfigured"
+  | "repo_unregistered"
+  | "repo_not_cloned"
+  | "clone_auth_failed"
+  | "clone_failed"
+  | "no_repo_configured";
+
+export interface RepoRecoveryView {
+  reason: RepoMissingReason | string;
+  repo?: string;
+  host?: string;
+  missing: string;
+  remediation?: string;
+  clone_url?: string;
+  can_clone_by_name: boolean;
+  needs_url: boolean;
+}
+
 /** One human blocker with everything needed to clear it (`clear_queue`). */
 export interface BlockerCard {
   key: string;
@@ -2390,6 +2431,7 @@ export interface BlockerCard {
   options: BlockerOption[];
   upstream: UpstreamResult[];
   actions: BlockerAction[];
+  repo_recovery?: RepoRecoveryView;
 }
 
 export interface PlanCounts {
@@ -2491,6 +2533,8 @@ export interface PlanExecutionHostResponse {
   workspace: string;
   policy: PlanProjectPolicy;
   execution_host: PlanExecutionHost;
+  op_id?: string;
+  idempotent_replay?: boolean;
 }
 
 export interface PlanResultRecord {
@@ -2546,6 +2590,7 @@ export interface PlanIssue {
   result?: PlanResultRecord | null;
   tabs: PlanTab[];
   pr: PlanPR | null;
+  repo_recovery?: RepoRecoveryView;
 }
 
 export interface PlanDetail {
@@ -2716,7 +2761,7 @@ export async function updatePlanPolicy(
 
 export async function updatePlanExecutionHost(
   slug: string,
-  req: { host: string; workspace?: string },
+  req: { host: string; workspace?: string; op_id?: string },
 ): Promise<PlanExecutionHostResponse> {
   const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/execution-host`, {
     method: "POST",
@@ -2725,6 +2770,64 @@ export async function updatePlanExecutionHost(
   });
   if (!res.ok) await throwOnError(res);
   return res.json();
+}
+
+export interface PlanRetryResponse extends PlanWakes {
+  issue: string;
+  state: string;
+  hint_comment_id?: string;
+  op_id?: string;
+  idempotent_replay?: boolean;
+}
+
+export interface PlanCloneAndRetryRequest {
+  repo?: string;
+  url?: string;
+  group?: string;
+  hint?: string;
+  op_id?: string;
+}
+
+export interface PlanCloneAndRetryResponse extends PlanWakes {
+  issue: string;
+  state: string;
+  cloned_repo: string;
+  cloned_path?: string;
+  hint_comment_id?: string;
+  op_id?: string;
+  idempotent_replay?: boolean;
+}
+
+/** Generate a stable `op_<ULID>` operation ID for idempotent plan retries. */
+export function newPlanOpId(nowMs?: number): string {
+  return newGridV2OpId(nowMs);
+}
+
+/** True when an error represents an ambiguous transport/timeout drop where the
+ *  server may have committed the mutation under `op_id`. */
+export function isAmbiguousPlanOpError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true;
+  return err.status === 408 || err.status >= 502;
+}
+
+export function getGridOpStatus(opId: string): Promise<OpLookupRespV2> {
+  return lookupGridV2Op(opId);
+}
+
+export function retryPlanIssue(
+  slug: string,
+  key: string,
+  opts?: { hint?: string; op_id?: string },
+): Promise<PlanRetryResponse> {
+  return postPlanIssue<PlanRetryResponse>(slug, key, "retry", opts ?? {});
+}
+
+export function cloneAndRetryPlanIssue(
+  slug: string,
+  key: string,
+  req: PlanCloneAndRetryRequest,
+): Promise<PlanCloneAndRetryResponse> {
+  return postPlanIssue<PlanCloneAndRetryResponse>(slug, key, "clone-and-retry", req);
 }
 
 async function postPlanIssue<T>(slug: string, key: string, verb: string, body: object): Promise<T> {

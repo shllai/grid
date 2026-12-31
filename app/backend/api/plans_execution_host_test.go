@@ -876,6 +876,17 @@ func TestPlanExecutionHostGridPeerDiscovery(t *testing.T) {
 		t.Fatalf("Grid peer should NOT fall back to GET /api/servers when GET /api/grid/workspace succeeds: %v", gotPaths)
 	}
 
+	// Second independent plan CAN also switch onto the same Grid Pages v2 host_<12> without boundToOther conflict.
+	lin.addPlan("444444444444", "Second Plan On Grid Peer", "## Goal\nCoexist.\n\n## Policy\n- **authority:** `build`\n")
+	opID2, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code2, out2 := hostA.doJSON(t, http.MethodPost, "/api/plans/444444444444/execution-host", `{"host":"grid-peer","op_id":"`+opID2+`"}`)
+	if code2 != http.StatusOK || out2["workspace"] != bHostID {
+		t.Fatalf("second plan switch to Grid peer failed: %d %v", code2, out2)
+	}
+
 	// Legacy HexoKit peer returning 404 (or 503) on /api/grid/workspace falls back to GET /api/servers.
 	for _, fallbackStatus := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
 		legacyHost := newFakeHostDaemon(t, "legacy-peer", lin, []string{"rk-daemon", "legacy-ws"}, map[string]string{})

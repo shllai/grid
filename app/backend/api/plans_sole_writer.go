@@ -1,17 +1,23 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"grid/internal/autopilot"
 	"grid/internal/gridv2"
+	"grid/internal/hop"
 	"grid/internal/linear"
+	"grid/internal/operator"
 	"grid/internal/planbindings"
 	"grid/internal/planmachine"
 	"grid/internal/serverruntime"
@@ -74,9 +80,10 @@ func (s *Server) resolveWritableGridWorkspace(ctx context.Context, raw string) (
 // --- POST /api/plans/unbind ---
 
 type planUnbindBody struct {
-	Workspace string `json:"workspace"`
-	Server    string `json:"server"`
-	PlanKey   string `json:"plan_key"`
+	Workspace     string `json:"workspace"`
+	Server        string `json:"server"`
+	PlanKey       string `json:"plan_key"`
+	PreserveOwner bool   `json:"preserve_owner,omitempty"`
 }
 
 type planUnbindResponse struct {
@@ -128,6 +135,14 @@ func (s *Server) handlePlanUnbind(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		unbindKey = listed.Bindings[0].PlanKey
+	} else {
+		wantSlug := linear.ExtractProjectSlug(unbindKey)
+		for _, b := range listed.Bindings {
+			if b.PlanKey == unbindKey || (wantSlug != "" && linear.ExtractProjectSlug(b.PlanKey) == wantSlug) {
+				unbindKey = b.PlanKey
+				break
+			}
+		}
 	}
 
 	if _, err := pb.Unbind(r.Context(), gridv2.UnbindPlanReq{
@@ -158,7 +173,7 @@ func (s *Server) handlePlanUnbind(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if !stillBound && prevSlug != "" {
+	if !body.PreserveOwner && !stillBound && prevSlug != "" {
 		if accountKey, _, client, cerr := s.resolvePlanClient(ctx, explicitOrg, previous); cerr == nil && client != nil {
 			unlock := s.plans.locks.lock("content:" + prevSlug)
 			proj, gerr := client.GetProject(ctx, prevSlug)
@@ -345,13 +360,91 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 
 type planRetryBody struct {
 	Hint string `json:"hint"`
+	OpID string `json:"op_id,omitempty"`
 }
 
 type planRetryResponse struct {
-	Issue         string `json:"issue"`
-	State         string `json:"state"`
-	HintCommentID string `json:"hint_comment_id,omitempty"`
+	Issue            string `json:"issue"`
+	State            string `json:"state"`
+	HintCommentID    string `json:"hint_comment_id,omitempty"`
+	OpID             string `json:"op_id,omitempty"`
+	IdempotentReplay bool   `json:"idempotent_replay,omitempty"`
 	planWakes
+}
+
+func (s *Server) reconcilePlanIssueBeforeRetry(ctx context.Context, accountKey string, g *linear.PlanGraph, issueKey string) (string, error) {
+	planKey, kerr := serverruntime.ResolvePlanKeyFromContext(accountKey, g.Project.URL, "", g.Project.SlugID)
+	sv := s.getGridService()
+	if sv != nil && kerr == nil {
+		hostID, _ := sv.HostID(ctx)
+		if statePath, serr := s.operatorStatePath(ctx, hostID); serr == nil && statePath != "" {
+			apEnv := serverruntime.NewGridAutopilotEnv(serverruntime.GridAutopilotEnvOptions{
+				Service:   sv,
+				Workspace: hostID,
+				PlanKey:   planKey,
+				StatePath: statePath,
+			})
+			_, _ = autopilot.Reconcile(ctx, apEnv)
+
+			if st, lerr := operator.Load(statePath); lerr == nil {
+				panes, perr := serverruntime.GridSnapshotPanes(ctx, sv)
+				wantID := planmachine.AutopilotItemID(planKey, issueKey)
+				for _, att := range st.Attempts {
+					matches := att.ID == wantID ||
+						(att.PlanKey.Project != "" && strings.EqualFold(att.PlanKey.Project, g.Project.SlugID) && strings.EqualFold(att.IssueKey, issueKey))
+					if !matches || att.IsDone() || att.Skipped || att.Pane == "" {
+						continue
+					}
+					if perr == nil {
+						if _, alive := panes[att.Pane]; alive {
+							return att.Pane, nil
+						}
+					}
+				}
+			}
+		}
+		if rec, rerr := sv.ReconcileWorkspace(ctx); rerr == nil && rec.StoreState == gridv2.StoreOK {
+			for _, tab := range rec.Workspace.Tabs {
+				if tab.Owner != "operator" || !strings.EqualFold(tab.PlanIssue, issueKey) {
+					continue
+				}
+				if tab.PlanKey != "" && tab.PlanKey != planKey.String() {
+					continue
+				}
+				if rt, ok := rec.Tabs[tab.ID]; ok && rt.Terminal != nil && rt.Terminal.State == gridv2.TerminalLive {
+					return tab.ID, nil
+				}
+			}
+		}
+		return "", nil
+	}
+
+	if s.plans.operatorAttempts != nil {
+		attempts, err := s.plans.operatorAttempts()
+		if err != nil {
+			return "", err
+		}
+		for _, att := range attempts {
+			if att.IsDone() || att.Skipped || len(att.Escalated) > 0 || att.Pane == "" {
+				continue
+			}
+			if att.PlanKey.Project != "" && !strings.EqualFold(att.PlanKey.Project, g.Project.SlugID) {
+				continue
+			}
+			if strings.EqualFold(att.IssueKey, issueKey) {
+				return att.Pane, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func (s *Server) writeAttemptAlreadyRunning(w http.ResponseWriter, issueKey, tabID string) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"code":   "attempt_already_running",
+		"error":  fmt.Sprintf("%s already has a live worker (%s); focus it instead of launching a duplicate", issueKey, tabID),
+		"tab_id": tabID,
+	})
 }
 
 func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
@@ -368,12 +461,24 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	body.OpID = strings.TrimSpace(body.OpID)
+	exec, replayHandled := s.beginPlanOp(w, r, "plan.retry", slug+":"+key, body.OpID, body)
+	if replayHandled {
+		return
+	}
+	defer exec.cleanupOnPanic()
+
+	failOp := func(err error) {
+		exec.abort(err)
+		s.writePlanError(w, err)
+	}
+
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
 
 	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
-		s.writePlanError(w, err)
+		failOp(err)
 		return
 	}
 	unlock := s.plans.locks.lock("issue:" + key)
@@ -382,7 +487,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	// Re-fetch fresh issue state before mutating.
 	iss, err := findPlanIssue(g, key)
 	if err != nil {
-		s.writePlanError(w, err)
+		failOp(err)
 		return
 	}
 	freshIss, ferr := client.GetIssue(ctx, iss.Identifier)
@@ -390,12 +495,18 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		iss = freshIss
 	}
 	if linear.ActorForKind(iss.Kind) != linear.ActorAI {
-		s.writePlanError(w, planErrorf(http.StatusConflict, "%s is %q (not an AI-owned issue); only build, research, or prototype issues can be retried", key, iss.Kind))
+		failOp(planErrorf(http.StatusConflict, "%s is %q (not an AI-owned issue); only build, research, or prototype issues can be retried", key, iss.Kind))
 		return
 	}
 	switch iss.CanonicalState {
 	case linear.StateDone, linear.StateCanceled, linear.StateDuplicate:
-		s.writePlanError(w, planErrorf(http.StatusConflict, "%s is %s (terminal); cannot retry a closed issue", key, iss.CanonicalState))
+		failOp(planErrorf(http.StatusConflict, "%s is %s (terminal); cannot retry a closed issue", key, iss.CanonicalState))
+		return
+	}
+
+	if liveTabID, _ := s.reconcilePlanIssueBeforeRetry(ctx, accountKey, g, iss.Identifier); liveTabID != "" {
+		exec.abort(fmt.Errorf("%s already has live worker %s", iss.Identifier, liveTabID))
+		s.writeAttemptAlreadyRunning(w, iss.Identifier, liveTabID)
 		return
 	}
 
@@ -407,7 +518,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	cm, cerr := client.CreateComment(ctx, iss.ID, commentBody)
 	if cerr != nil {
-		s.writePlanError(w, cerr)
+		failOp(cerr)
 		return
 	}
 	if hint != "" {
@@ -417,17 +528,345 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, iss, linear.StateReady)
 	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
-		s.writePlanError(w, err)
+		failOp(err)
 		return
 	}
 	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, "plan-retry:"+iss.Identifier)
 	s.NotifyPlansChanged(g.Project.SlugID)
-	writeJSON(w, http.StatusOK, planRetryResponse{
+
+	resp := planRetryResponse{
 		Issue:         iss.Identifier,
 		State:         linear.StateReady,
 		HintCommentID: hintCommentID,
+		OpID:          execOpID(exec),
 		planWakes:     woke,
+	}
+	if _, cerr := exec.commit(ctx, resp); cerr != nil {
+		writeGridV2Error(w, cerr)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// --- POST /api/plans/{id}/issues/{key}/clone-and-retry ---
+
+type planCloneAndRetryBody struct {
+	Repo  string `json:"repo,omitempty"`
+	URL   string `json:"url,omitempty"`
+	Group string `json:"group,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	OpID  string `json:"op_id,omitempty"`
+}
+
+type planCloneAndRetryResponse struct {
+	Issue            string `json:"issue"`
+	State            string `json:"state"`
+	ClonedRepo       string `json:"cloned_repo"`
+	ClonedPath       string `json:"cloned_path,omitempty"`
+	HintCommentID    string `json:"hint_comment_id,omitempty"`
+	OpID             string `json:"op_id,omitempty"`
+	IdempotentReplay bool   `json:"idempotent_replay,omitempty"`
+	planWakes
+}
+
+func classifyCloneAndRetryError(err error, repoName, hostLabel string) (status int, recErr *planmachine.RepoResolutionError) {
+	if hostLabel == "" {
+		hostLabel = "owner host"
+	}
+	safeErr := ""
+	if err != nil {
+		safeErr = planmachine.RedactRepoCredentials(err.Error())
+	}
+	switch {
+	case errors.Is(err, hop.ErrHopMissing):
+		return http.StatusUnprocessableEntity, &planmachine.RepoResolutionError{
+			Reason:      planmachine.RepoMissingHopMissing,
+			RepoName:    repoName,
+			Host:        hostLabel,
+			Missing:     fmt.Sprintf("`hop` binary is not installed on %s", hostLabel),
+			Remediation: fmt.Sprintf("Install `hop` on %s and configure ~/.config/hop/hop.yaml, then retry.", hostLabel),
+			Cause:       err,
+		}
+	case errors.Is(err, hop.ErrRepoNotFound):
+		return http.StatusUnprocessableEntity, &planmachine.RepoResolutionError{
+			Reason:      planmachine.RepoMissingUnregistered,
+			RepoName:    repoName,
+			Host:        hostLabel,
+			Missing:     fmt.Sprintf("repo %q is not registered in hop on %s", repoName, hostLabel),
+			CanClone:    true,
+			Remediation: fmt.Sprintf("Provide a git URL in Clone & Retry (or run `hop clone <url>` / `hop add <dir>` on %s).", hostLabel),
+			Cause:       err,
+		}
+	case planmachine.IsCloneAuthError(err):
+		return http.StatusUnprocessableEntity, &planmachine.RepoResolutionError{
+			Reason:      planmachine.RepoMissingCloneAuthFailed,
+			RepoName:    repoName,
+			Host:        hostLabel,
+			Missing:     fmt.Sprintf("git SSH/HTTPS credentials failed cloning %q on %s: %s", repoName, hostLabel, safeErr),
+			CanClone:    true,
+			Remediation: fmt.Sprintf("Configure SSH keys or git credentials on %s, then retry.", hostLabel),
+			Cause:       errors.New(safeErr),
+		}
+	default:
+		return http.StatusUnprocessableEntity, &planmachine.RepoResolutionError{
+			Reason:      planmachine.RepoMissingCloneFailed,
+			RepoName:    repoName,
+			Host:        hostLabel,
+			Missing:     fmt.Sprintf("hop clone %s failed on %s: %s", repoName, hostLabel, safeErr),
+			CanClone:    true,
+			Remediation: fmt.Sprintf("Verify the git URL, network, and hop configuration on %s, then retry.", hostLabel),
+			Cause:       errors.New(safeErr),
+		}
+	}
+}
+
+func writeStructuredRepoError(w http.ResponseWriter, status int, recErr *planmachine.RepoResolutionError) {
+	writeJSON(w, status, map[string]any{
+		"code":        string(recErr.Reason),
+		"reason":      string(recErr.Reason),
+		"repo":        recErr.RepoName,
+		"host":        recErr.Host,
+		"missing":     recErr.Missing,
+		"remediation": recErr.Remediation,
+		"can_clone":   recErr.CanClone,
+		"error":       recErr.Error(),
 	})
+}
+
+func (s *Server) handlePlanCloneAndRetry(w http.ResponseWriter, r *http.Request) {
+	slug, key, ok := planIssueParams(w, r)
+	if !ok {
+		return
+	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
+	var body planCloneAndRetryBody
+	if !decodePlanBodyStrict(w, r, &body, true) {
+		return
+	}
+
+	body.Repo = strings.TrimSpace(body.Repo)
+	body.URL = strings.TrimSpace(body.URL)
+	body.Group = strings.TrimSpace(body.Group)
+	body.Hint = strings.TrimSpace(body.Hint)
+	body.OpID = strings.TrimSpace(body.OpID)
+
+	if body.URL != "" {
+		if err := hop.ValidateCloneURL(body.URL); err != nil {
+			writeErrorCode(w, http.StatusBadRequest, "invalid_clone_url", err.Error())
+			return
+		}
+	}
+	if body.Group != "" {
+		if err := hop.ValidateGroupName(body.Group); err != nil {
+			writeErrorCode(w, http.StatusBadRequest, "invalid_group", err.Error())
+			return
+		}
+	}
+	if body.Repo != "" {
+		if err := hop.ValidateOverrideName(body.Repo); err != nil {
+			writeErrorCode(w, http.StatusBadRequest, "invalid_repo_name", err.Error())
+			return
+		}
+	}
+
+	exec, replayHandled := s.beginPlanOp(w, r, "plan.clone_and_retry", slug+":"+key, body.OpID, body)
+	if replayHandled {
+		return
+	}
+	defer exec.cleanupOnPanic()
+
+	failOp := func(err error) {
+		exec.abort(err)
+		s.writePlanError(w, err)
+	}
+
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+
+	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
+	if err != nil {
+		failOp(err)
+		return
+	}
+
+	// Enforce owner_host fencing against fresh Linear policy before touching hop or Linear.
+	if freshProj, perr := client.GetProject(ctx, g.Project.SlugID); perr == nil {
+		g.Project = freshProj
+	}
+	selfHost, isSelf := s.selfOwnerIdentity()
+	hostLabel := cmp.Or(selfHost, s.hostname, "owner host")
+	if owner := strings.TrimSpace(g.Project.Policy.OwnerHost); owner != "" && selfHost != "" && !isSelf(owner) {
+		failOp(planErrorf(
+			http.StatusConflict,
+			"plan %s is owned by host %q (this host: %q); run clone-and-retry on the owning host",
+			g.Project.SlugID, owner, hostLabel,
+		))
+		return
+	}
+
+	unlock := s.plans.locks.lock("issue:" + key)
+	defer unlock()
+
+	iss, err := findPlanIssue(g, key)
+	if err != nil {
+		failOp(err)
+		return
+	}
+	freshIss, ferr := client.GetIssue(ctx, iss.Identifier)
+	if ferr == nil {
+		iss = freshIss
+	}
+	if linear.ActorForKind(iss.Kind) != linear.ActorAI {
+		failOp(planErrorf(http.StatusConflict, "%s is %q (not an AI-owned issue); only build, research, or prototype issues can be retried", key, iss.Kind))
+		return
+	}
+	switch iss.CanonicalState {
+	case linear.StateDone, linear.StateCanceled, linear.StateDuplicate:
+		failOp(planErrorf(http.StatusConflict, "%s is %s (terminal); cannot retry a closed issue", key, iss.CanonicalState))
+		return
+	}
+
+	if liveTabID, _ := s.reconcilePlanIssueBeforeRetry(ctx, accountKey, g, iss.Identifier); liveTabID != "" {
+		exec.abort(fmt.Errorf("%s already has live worker %s", iss.Identifier, liveTabID))
+		s.writeAttemptAlreadyRunning(w, iss.Identifier, liveTabID)
+		return
+	}
+
+	targetRepo := cmp.Or(body.Repo, iss.Repo, g.Project.Policy.DefaultRepo)
+	hopClient := s.hopOps()
+	var clonedRepo, clonedPath string
+
+	if body.URL != "" {
+		res, cerr := hopClient.CloneURL(ctx, body.URL, body.Group, body.Repo)
+		if cerr != nil {
+			status, recErr := classifyCloneAndRetryError(cerr, cmp.Or(targetRepo, hop.DeriveRepoNameFromURL(body.URL)), hostLabel)
+			exec.abort(recErr)
+			writeStructuredRepoError(w, status, recErr)
+			return
+		}
+		clonedRepo = cmp.Or(res.Repo.Name, body.Repo, hop.DeriveRepoNameFromURL(body.URL))
+		clonedPath = res.Repo.Path
+	} else {
+		if targetRepo == "" {
+			recErr := &planmachine.RepoResolutionError{
+				Reason:      planmachine.RepoMissingNoRepoConfigured,
+				Host:        hostLabel,
+				Missing:     fmt.Sprintf("no `repo:<name>` label on %s, no `default_repo` in ## Policy, and no `url` supplied", iss.Identifier),
+				Remediation: "Provide a git `url` or `repo` name, or add a `repo:<name>` label in Linear.",
+			}
+			exec.abort(recErr)
+			writeStructuredRepoError(w, http.StatusUnprocessableEntity, recErr)
+			return
+		}
+		list, lerr := hopClient.List(ctx)
+		if lerr != nil || list.Status == hop.StatusMissing {
+			recErr := &planmachine.RepoResolutionError{
+				Reason:      planmachine.RepoMissingHopMissing,
+				RepoName:    targetRepo,
+				Host:        hostLabel,
+				Missing:     fmt.Sprintf("`hop` binary is not installed on %s", hostLabel),
+				Remediation: fmt.Sprintf("Install `hop` on %s and configure ~/.config/hop/hop.yaml.", hostLabel),
+				Cause:       lerr,
+			}
+			exec.abort(recErr)
+			writeStructuredRepoError(w, http.StatusUnprocessableEntity, recErr)
+			return
+		}
+		if list.Status == hop.StatusUnconfigured {
+			recErr := &planmachine.RepoResolutionError{
+				Reason:      planmachine.RepoMissingHopUnconfigured,
+				RepoName:    targetRepo,
+				Host:        hostLabel,
+				Missing:     fmt.Sprintf("hop is not configured (~/.config/hop/hop.yaml missing or empty) on %s", hostLabel),
+				Remediation: fmt.Sprintf("Configure hop (`hop add <dir>` or clone with a git URL) on %s.", hostLabel),
+			}
+			exec.abort(recErr)
+			writeStructuredRepoError(w, http.StatusUnprocessableEntity, recErr)
+			return
+		}
+		var matched *hop.Repo
+		for i := range list.Repos {
+			if strings.EqualFold(list.Repos[i].Name, targetRepo) {
+				matched = &list.Repos[i]
+				break
+			}
+		}
+		if matched == nil {
+			recErr := &planmachine.RepoResolutionError{
+				Reason:      planmachine.RepoMissingUnregistered,
+				RepoName:    targetRepo,
+				Host:        hostLabel,
+				Missing:     fmt.Sprintf("repo %q is not registered in hop on %s", targetRepo, hostLabel),
+				CanClone:    true,
+				Remediation: fmt.Sprintf("Provide a git URL to clone and register %q on %s.", targetRepo, hostLabel),
+			}
+			exec.abort(recErr)
+			writeStructuredRepoError(w, http.StatusUnprocessableEntity, recErr)
+			return
+		}
+		alreadyOnDisk := matched.Cloned
+		if !alreadyOnDisk && matched.Path != "" {
+			if _, serr := os.Stat(filepath.Join(matched.Path, ".git")); serr == nil {
+				alreadyOnDisk = true
+			}
+		}
+		if alreadyOnDisk {
+			clonedRepo = matched.Name
+			clonedPath = matched.Path
+		} else {
+			res, cerr := hopClient.Clone(ctx, matched.Name)
+			if cerr != nil {
+				status, recErr := classifyCloneAndRetryError(cerr, matched.Name, hostLabel)
+				recErr.CloneURL = planmachine.RedactRepoCredentials(matched.URL)
+				exec.abort(recErr)
+				writeStructuredRepoError(w, status, recErr)
+				return
+			}
+			clonedRepo = cmp.Or(res.Repo.Name, matched.Name)
+			clonedPath = cmp.Or(res.Repo.Path, matched.Path)
+		}
+	}
+
+	var hintCommentID string
+	commentBody := linear.RetryCommentPrefix + "."
+	if body.Hint != "" {
+		commentBody = linear.RetryHintCommentPrefix + " " + body.Hint
+	}
+	cm, cerr := client.CreateComment(ctx, iss.ID, commentBody)
+	if cerr != nil {
+		failOp(cerr)
+		return
+	}
+	if body.Hint != "" {
+		hintCommentID = cm.ID
+	}
+
+	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, iss, linear.StateReady)
+	s.invalidatePlanCache(accountKey, g.Project.SlugID)
+	if err != nil {
+		failOp(err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, "plan-retry:"+iss.Identifier)
+	s.NotifyPlansChanged(g.Project.SlugID)
+
+	resp := planCloneAndRetryResponse{
+		Issue:         iss.Identifier,
+		State:         linear.StateReady,
+		ClonedRepo:    clonedRepo,
+		ClonedPath:    clonedPath,
+		HintCommentID: hintCommentID,
+		OpID:          execOpID(exec),
+		planWakes:     woke,
+	}
+	if _, cerr := exec.commit(ctx, resp); cerr != nil {
+		writeGridV2Error(w, cerr)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- POST /api/plans/{id}/issues/{key}/result ---

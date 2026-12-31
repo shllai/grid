@@ -3,6 +3,7 @@ package gridpages
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -202,12 +203,44 @@ type OperatorTabResult struct {
 	CanonicalURL string `json:"canonical_url,omitempty"`
 }
 
+func decodeCommittedOperatorTab(raw json.RawMessage) (OperatorTabResult, bool) {
+	if len(raw) == 0 {
+		return OperatorTabResult{}, false
+	}
+	var mut gridv2.TabMutationResp
+	if err := json.Unmarshal(raw, &mut); err == nil && mut.Tab.ID != "" {
+		return OperatorTabResult{
+			HostID:       mut.Workspace.HostID,
+			PageID:       mut.Page.ID,
+			TabID:        mut.Tab.ID,
+			CanonicalURL: mut.Tab.CanonicalURL,
+		}, true
+	}
+	var direct OperatorTabResult
+	if err := json.Unmarshal(raw, &direct); err == nil && direct.TabID != "" {
+		return direct, true
+	}
+	return OperatorTabResult{}, false
+}
+
 // SpawnOperatorTab spawns an operator/plan attempt terminal directly into the
 // host Workspace using top-left placement on the target Page (or a new solo
 // Page when the host has no Pages yet), with bounded CAS retry.
 func (sv *Service) SpawnOperatorTab(ctx context.Context, spec OperatorTabSpec) (OperatorTabResult, error) {
 	if sv == nil || sv.store == nil {
 		return OperatorTabResult{}, fmt.Errorf("%w: nil gridpages service", ErrValidation)
+	}
+
+	opID := strings.TrimSpace(spec.OpID)
+	if opID != "" {
+		if err := gridv2.ValidateOpID(opID); err != nil {
+			return OperatorTabResult{}, err
+		}
+		if lookup, err := sv.store.LookupCommittedOp(ctx, opID); err == nil && lookup.Status == gridv2.OpStatusCommitted {
+			if cached, ok := decodeCommittedOperatorTab(lookup.Result); ok {
+				return cached, nil
+			}
+		}
 	}
 
 	var tags []string
@@ -240,6 +273,14 @@ func (sv *Service) SpawnOperatorTab(ctx context.Context, spec OperatorTabSpec) (
 	}
 
 	for range 5 {
+		if opID != "" {
+			if lookup, err := sv.store.LookupCommittedOp(ctx, opID); err == nil && lookup.Status == gridv2.OpStatusCommitted {
+				if cached, ok := decodeCommittedOperatorTab(lookup.Result); ok {
+					return cached, nil
+				}
+			}
+		}
+
 		doc, err := sv.store.ReadWorkspace(ctx)
 		if err != nil {
 			return OperatorTabResult{}, err
@@ -271,7 +312,7 @@ func (sv *Service) SpawnOperatorTab(ctx context.Context, spec OperatorTabSpec) (
 
 		req := gridv2.CreateTabReq{
 			ExpectedRev: doc.Rev,
-			OpID:        spec.OpID,
+			OpID:        opID,
 			Placement:   placement,
 			Tab: gridv2.NewTabSpec{
 				Kind:  gridv2.TabTerminal,

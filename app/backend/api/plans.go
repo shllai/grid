@@ -123,6 +123,9 @@ type planDeps struct {
 	// artifactFetchAt throttles miss-only git fetches per resolved repo root.
 	artifactFetchMu sync.Mutex
 	artifactFetchAt map[string]time.Time
+
+	opFlightsMu sync.Mutex
+	opFlights   map[string]*planOpFlight
 }
 
 // keyedLocks serializes work sharing a key. Keys are taken only for issues and
@@ -277,6 +280,10 @@ func (s *Server) useGridPlans() bool {
 	return true
 }
 
+func (s *Server) isGridMultiPlanHost() bool {
+	return s.useGridPlans() && s.plans.listServers == nil && s.plans.boundProject == nil && s.getGridService() != nil
+}
+
 func (s *Server) planBoundProject(ctx context.Context, server string) (string, error) {
 	if s.plans.boundProject != nil {
 		return s.plans.boundProject(ctx, server)
@@ -406,9 +413,10 @@ func (s *Server) planPRs() planPRSource {
 	return nil
 }
 
-// planBindings maps each live workspace to the project it is bound to. A
-// workspace whose option cannot be read is left out and reported in failed.
-func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, failed []string, err error) {
+// planBindings maps each live workspace (or host_<12> in Grid Pages v2) to
+// the list of normalized plan refs bound to it. A workspace whose option
+// cannot be read is left out and reported in failed.
+func (s *Server) planBindings(ctx context.Context) (bindings map[string][]string, failed []string, err error) {
 	if s.useGridPlans() && s.plans.listServers == nil && s.plans.boundProject == nil {
 		pb := s.PlanBindingsService()
 		if pb == nil {
@@ -418,10 +426,12 @@ func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, 
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("list workspaces: %w", rerr)
 		}
-		bindings = make(map[string]string, len(resp.Bindings))
+		bindings = make(map[string][]string)
 		for _, b := range resp.Bindings {
 			if norm := normalizeStoredPlanBinding(b.PlanKey); norm != "" {
-				bindings[resp.HostID] = norm
+				if !slices.Contains(bindings[resp.HostID], norm) {
+					bindings[resp.HostID] = append(bindings[resp.HostID], norm)
+				}
 			}
 		}
 		return bindings, nil, nil
@@ -435,7 +445,7 @@ func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, 
 	s.eachWorkspace(ctx, servers, func(ctx context.Context, i int, server string) {
 		bound[i], errs[i] = s.planBoundProject(ctx, server)
 	})
-	bindings = map[string]string{}
+	bindings = map[string][]string{}
 	for i, server := range servers {
 		if errs[i] != nil {
 			s.logger.Warn("plan binding unreadable", "server", server, "err", errs[i])
@@ -443,7 +453,7 @@ func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, 
 			continue
 		}
 		if norm := normalizeStoredPlanBinding(bound[i]); norm != "" {
-			bindings[server] = norm
+			bindings[server] = []string{norm}
 		}
 	}
 	return bindings, failed, nil
@@ -480,12 +490,17 @@ func (s *Server) eachWorkspace(ctx context.Context, workspaces []string, read fu
 }
 
 // planWorkspaces lists the workspaces bound to the project, sorted.
-func planWorkspaces(bindings map[string]string, p linear.Project) []string {
+func planWorkspaces(bindings map[string][]string, p linear.Project) []string {
 	out := []string{}
-	for server, raw := range bindings {
-		ref := linear.ExtractProjectSlug(raw)
-		if ref == p.SlugID || ref == p.ID {
-			out = append(out, server)
+	for server, refs := range bindings {
+		for _, raw := range refs {
+			ref := linear.ExtractProjectSlug(raw)
+			if ref == p.SlugID || (p.ID != "" && ref == p.ID) {
+				if !slices.Contains(out, server) {
+					out = append(out, server)
+				}
+				break
+			}
 		}
 	}
 	slices.Sort(out)
@@ -944,9 +959,13 @@ func (s *Server) bindPlanLocked(ctx context.Context, accountKey string, client P
 		previousOwner = currentOwner
 	}
 
-	previous, err := s.planBoundProject(ctx, server)
-	if err != nil {
-		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", err)
+	previous := ""
+	if !s.isGridMultiPlanHost() {
+		var berr error
+		previous, berr = s.planBoundProject(ctx, server)
+		if berr != nil {
+			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", berr)
+		}
 	}
 
 	stampedOwner := false

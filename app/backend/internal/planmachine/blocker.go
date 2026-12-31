@@ -62,9 +62,10 @@ type BlockerCard struct {
 	Reason      string             `json:"reason"`
 	Explanation linear.Explanation `json:"explanation"`
 	Question    string             `json:"question"`
-	Options     []BlockerOption    `json:"options"`
-	Upstream    []UpstreamResult   `json:"upstream"`
-	Actions     []BlockerAction    `json:"actions"`
+	Options      []BlockerOption    `json:"options"`
+	Upstream     []UpstreamResult   `json:"upstream"`
+	Actions      []BlockerAction    `json:"actions"`
+	RepoRecovery *RepoRecoveryView  `json:"repo_recovery,omitempty"`
 }
 
 // Allows reports whether the card offers action.
@@ -116,17 +117,18 @@ func blockerCard(g *linear.PlanGraph, ci linear.ClassifiedIssue) BlockerCard {
 	iss := ci.Issue
 	upstream := upstreamResults(directUpstream(g, iss))
 	card := BlockerCard{
-		Key:         iss.Identifier,
-		Title:       iss.Title,
-		URL:         iss.URL,
-		Kind:        iss.Kind,
-		Type:        blockerType(g.Project.Policy, ci),
-		UnlockCount: ci.UnlockCount,
-		Reason:      ci.Reason,
-		Explanation: ci.Explanation,
-		Question:    blockerQuestion(iss),
-		Options:     []BlockerOption{},
-		Upstream:    upstream,
+		Key:          iss.Identifier,
+		Title:        iss.Title,
+		URL:          iss.URL,
+		Kind:         iss.Kind,
+		Type:         blockerType(g.Project.Policy, ci),
+		UnlockCount:  ci.UnlockCount,
+		Reason:       ci.Reason,
+		Explanation:  ci.Explanation,
+		Question:     blockerQuestion(iss),
+		Options:      []BlockerOption{},
+		Upstream:     upstream,
+		RepoRecovery: ExtractRepoRecovery(iss),
 	}
 	card.Actions = blockerActions(card.Type, iss)
 	if card.Allows(BlockerAnswer) {

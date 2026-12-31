@@ -118,7 +118,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
   const { openSettings } = useSettingsDialog();
-  const { servers, sessionsByServer, isConnectedByServer } = useSessionContext();
+  const { servers, sessionsByServer, isConnectedByServer, reconnecting = false } = useSessionContext();
   const [gridWorkspace, setGridWorkspace] = useState<ReconciledWorkspaceV2 | null>(null);
   const [sidebarMutating, setSidebarMutating] = useState(false);
 
@@ -138,7 +138,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   // Reuse PlanProvider's shared detail when mounted inside AppLayout; fall back
   // to an isolated usePlanDetail when rendered standalone in unit tests.
   const planQueue = usePlanQueue();
-  const standalonePlan = usePlanDetail(planQueue ? null : planId);
+  const standalonePlan = usePlanDetail(planQueue ? null : planId, { reconnecting });
   const standaloneLinearAuth = useLinearAuthStatus(planQueue === null);
   const detail: PlanDetail | null = planQueue ? planQueue.detail : standalonePlan.detail;
   const showOrgBadge = planQueue?.multiOrg ?? standaloneLinearAuth.accounts.length > 1;
@@ -146,6 +146,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   const projectOrgName = detail?.project.org_name || planQueue?.row?.org_name || "";
   const loading = planQueue ? (planQueue.detailLoading ?? false) : standalonePlan.loading;
   const error = planQueue ? planQueue.detailError : standalonePlan.error;
+  const isDisconnected = Boolean(reconnecting) || (planQueue?.disconnected ?? standalonePlan.disconnected);
   const refresh = planQueue?.refreshDetail ?? standalonePlan.refresh;
   const setDetail = planQueue?.setDetail ?? standalonePlan.setDetail;
   const openQueue = useCallback(
@@ -293,7 +294,13 @@ function PlanPageContent({ planId }: { planId: string }) {
 
   const handleChangeMergeMode = useCallback(
     (nextMode: string) => {
-      if (!detail || savingPolicy || nextMode === currentMergeMode || !isPlanMergeMode(nextMode)) {
+      if (
+        !detail ||
+        isDisconnected ||
+        savingPolicy ||
+        nextMode === currentMergeMode ||
+        !isPlanMergeMode(nextMode)
+      ) {
         return;
       }
       setSavingPolicy(true);
@@ -323,7 +330,7 @@ function PlanPageContent({ planId }: { planId: string }) {
           setSavingPolicy(false);
         });
     },
-    [addToast, currentMergeMode, detail, planId, refetchQuietly, savingPolicy, setDetail],
+    [addToast, currentMergeMode, detail, isDisconnected, planId, refetchQuietly, savingPolicy, setDetail],
   );
 
   const executionHostOptions = useMemo<PlanExecutionHostOption[]>(() => {
@@ -363,6 +370,7 @@ function PlanPageContent({ planId }: { planId: string }) {
     (nextHost: string) => {
       if (
         !detail ||
+        isDisconnected ||
         savingExecutionHost ||
         activeWorkers.length > 0 ||
         !nextHost ||
@@ -408,6 +416,7 @@ function PlanPageContent({ planId }: { planId: string }) {
       addToast,
       currentExecutionHost,
       detail,
+      isDisconnected,
       planId,
       refetchQuietly,
       savingExecutionHost,
@@ -715,6 +724,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                 currentExecutionHost={currentExecutionHost}
                 activeWorkers={activeWorkers}
                 savingExecutionHost={savingExecutionHost}
+                isDisconnected={isDisconnected}
                 onChangeExecutionHost={handleChangeExecutionHost}
                 onSelectIssue={handleSelectIssue}
                 onOpenClearQueue={openQueue}
@@ -822,14 +832,16 @@ function PlanPageContent({ planId }: { planId: string }) {
                       aria-label="Execution host"
                       data-testid="plan-execution-host-select"
                       value={currentExecutionHost}
-                      disabled={savingExecutionHost || activeWorkers.length > 0}
+                      disabled={isDisconnected || savingExecutionHost || activeWorkers.length > 0}
                       aria-describedby={
                         activeWorkers.length > 0 ? "plan-execution-host-active-note" : undefined
                       }
                       title={
-                        activeWorkers.length > 0
-                          ? `Active ${activeWorkers.length === 1 ? "worker" : "workers"} (${activeWorkers.join(", ")}) must finish before switching`
-                          : "Choose which Grid host owns this plan"
+                        isDisconnected
+                          ? `Disconnected — reconnect before switching execution host (plan continues running on ${currentExecutionHost})`
+                          : activeWorkers.length > 0
+                            ? `Active ${activeWorkers.length === 1 ? "worker" : "workers"} (${activeWorkers.join(", ")}) must finish before switching`
+                            : "Choose which Grid host owns this plan"
                       }
                       onChange={(e) => handleChangeExecutionHost(e.target.value)}
                       className="h-[24px] cursor-pointer rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none hover:border-accent-green focus:border-accent-green disabled:cursor-not-allowed disabled:opacity-50"
@@ -861,7 +873,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                     <select
                       aria-label="merge_mode policy selector"
                       value={currentMergeMode}
-                      disabled={savingPolicy}
+                      disabled={isDisconnected || savingPolicy}
                       onChange={(e) => handleChangeMergeMode(e.target.value)}
                       className="h-[24px] cursor-pointer rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none hover:border-accent-green focus:border-accent-green disabled:opacity-50"
                     >
@@ -932,6 +944,22 @@ function PlanPageContent({ planId }: { planId: string }) {
                   )}
                 </div>
               </header>
+
+              {isDisconnected && (
+                <div
+                  role="status"
+                  data-testid="plan-disconnected-stale-badge"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-signal-yellow/60 bg-signal-yellow/10 px-3 py-1.5 font-mono text-[11px] text-signal-yellow"
+                >
+                  <span>
+                    ◷ Disconnected · stale (plan continues running on{" "}
+                    <strong>{currentExecutionHost}</strong>)
+                  </span>
+                  <span className="text-[10.5px] text-text-secondary">
+                    Reconnecting automatically · execution-host handoff paused
+                  </span>
+                </div>
+              )}
 
               {policyError && (
                 <div
@@ -1163,6 +1191,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                         <IssueInspector
                           detail={detail}
                           issue={selectedIssue}
+                          isDisconnected={isDisconnected}
                           onSelectIssue={handleSelectIssue}
                           onOpenClearQueue={openQueue}
                           onMutated={refetchQuietly}

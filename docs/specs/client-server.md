@@ -31,7 +31,7 @@ Keep browser development and tests, optional filesystem UI serving via `grid ser
 
 `gridd` is the sole writer to the host's Grid store (`${XDG_STATE_HOME:-~/.local/state}/grid/grid/state.db`, SQLite WAL, schema v3). It holds the server lock before accepting writes and owns the Operator, Plan Bindings, and cron locks. A second service using the same state directory fails at startup. Incompatible database schema versions (such as pre-v3 `state.db` files) are refused read-only without mutating the file — clean dev setups should archive or remove any stale `state.db*` files before launching `gridd`. A separate CLI writer or a scheduler inside every viewer would race layout changes and could launch duplicate workers.
 
-The service runs PlanTick, Autopilot, PR probes and cron. Desktop, CLI and MCP go through the same server operations. Internal jobs call those operations directly to avoid a CLI-to-server loop. Local hooks can record transient observations while offline. Linear owns plan content and dependencies, GitHub owns PR and check evidence. [Plan execution](plan-to-plan/spec-plan-machine.md) describes how the service reconciles them. See [SHL-171](https://linear.app/shllai/issue/SHL-171) and [SHL-174](https://linear.app/shllai/issue/SHL-174).
+The service runs PlanTick, Autopilot, PR probes and cron locally for plans owned by that host (`owner_host` fencing) across multi-plan `plan_bindings` on the host's singleton `host_<12>` Workspace. Desktop (even with no local `gridd` running), CLI and MCP talk directly to the bound host's HTTP API for plan inspection, deliberate execution-host handoff, and recovery. Internal jobs call those operations directly to avoid a CLI-to-server loop. Local hooks can record transient observations while offline. Linear owns plan content and dependencies, GitHub owns PR and check evidence. [Plan execution](plan-to-plan/spec-plan-machine.md) describes how the service reconciles them. See [SHL-171](https://linear.app/shllai/issue/SHL-171) and [SHL-174](https://linear.app/shllai/issue/SHL-174).
 
 ## Why keep gmux separate?
 
@@ -53,7 +53,7 @@ Run `gridd` in the foreground under the OS service manager. A `grid-daemon` Work
 
 | Event | Required outcome |
 |---|---|
-| Client quits or connection drops | Keep workers, plans and PTYs running. Reconcile state on reconnect. |
+| Client quits or connection drops | Keep workers, plans and PTYs running on `owner_host`; never fail over automatically. UI surfaces stale state and guards offline handoff until reconnect, then reconciles fresh plan snapshots and pending `op_id` receipts (`GET /api/grid/ops/{opId}`). |
 | Server stops, crashes or upgrades | Keep the engine alive. On restart verify the same engine, child PIDs and terminal identities, refresh snapshots and resume each attempt once. |
 | Engine unreachable | Diagnose ownership and connectivity before deciding it is lost. Avoid starting a competing engine. |
 | Engine dies or machine reboots | Report lost sessions honestly. Retained descriptors can support an explicit respawn. Never replay commands to simulate continuity. |

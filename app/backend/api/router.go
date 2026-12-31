@@ -1201,6 +1201,7 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/plans/{id}/issues/{key}/state", s.handlePlanState)
 	r.Post("/api/plans/{id}/issues/{key}/chart", s.handlePlanChart)
 	r.Post("/api/plans/{id}/issues/{key}/retry", s.handlePlanRetry)
+	r.Post("/api/plans/{id}/issues/{key}/clone-and-retry", s.handlePlanCloneAndRetry)
 	r.Post("/api/plans/{id}/issues/{key}/result", s.handlePlanResult)
 	r.Post("/api/plans/{id}/issues/{key}/comment", s.handlePlanIssueComment)
 	r.Post("/api/plans/{id}/issues/{key}/block", s.handlePlanIssueBlock)

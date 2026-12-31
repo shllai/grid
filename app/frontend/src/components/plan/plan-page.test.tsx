@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   isMobile: false,
   plansGen: 0,
+  reconnecting: false,
   openQueue: vi.fn(),
   addToast: vi.fn(),
   registerPalette: vi.fn(),
@@ -99,6 +100,14 @@ vi.mock("@/contexts/session-context", async (importOriginal) => ({
     servers: mocks.servers,
     sessionsByServer: mocks.sessionsByServer,
     isConnectedByServer: new Map(),
+    reconnecting: mocks.reconnecting,
+    attachServer: vi.fn(),
+  }),
+  useOptionalSessionContext: () => ({
+    servers: mocks.servers,
+    sessionsByServer: mocks.sessionsByServer,
+    isConnectedByServer: new Map(),
+    reconnecting: mocks.reconnecting,
     attachServer: vi.fn(),
   }),
   usePlansGen: () => mocks.plansGen,
@@ -308,6 +317,7 @@ beforeEach(() => {
   mocks.params = { id: "573761b6c268" };
   mocks.isMobile = false;
   mocks.plansGen = 0;
+  mocks.reconnecting = false;
   mocks.servers = [
     { name: "grid-daemon", sessionCount: 1 },
     { name: "hexokit", sessionCount: 1 },
@@ -1622,5 +1632,66 @@ describe("PlanPage", () => {
     } finally {
       dialog.remove();
     }
+  });
+
+  it("preserves last snapshot, shows disconnected stale badge, disables handoff offline, and auto-reconciles on reconnect (desktop & mobile)", async () => {
+    const initial = sampleDetail("merge-auto");
+    initial.execution_host = {
+      current: "aws-01",
+      owner_host: "aws-01",
+      local_host: "mac-mini",
+      is_local: false,
+      active_workers: [],
+      hosts: [
+        { name: "mac-mini", is_local: true, configured: true },
+        { name: "aws-01", url: "https://aws-01.example", is_local: false, configured: true },
+      ],
+    };
+    const refreshed = sampleDetail("merge-auto");
+    refreshed.execution_host = initial.execution_host;
+    refreshed.project.name = "Plan to Plan (Reconciled)";
+
+    mocks.getPlan.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed);
+
+    const { rerender, unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("dag-node-SHL-14")).toBeInTheDocument());
+    expect(screen.queryByTestId("plan-disconnected-stale-badge")).toBeNull();
+
+    // Simulate client disconnect: snapshot stays readable, stale badge renders, handoff disabled.
+    mocks.reconnecting = true;
+    rerender(<PlanPage />);
+
+    const badge = screen.getByTestId("plan-disconnected-stale-badge");
+    expect(badge).toHaveTextContent("Disconnected");
+    expect(badge).toHaveTextContent("aws-01");
+    expect(screen.getByTestId("dag-node-SHL-14")).toBeInTheDocument();
+
+    const select = screen.getByTestId("plan-execution-host-select") as HTMLSelectElement;
+    expect(select).toBeDisabled();
+    expect(select.value).toBe("aws-01");
+    fireEvent.change(select, { target: { value: "mac-mini" } });
+    expect(mocks.updatePlanExecutionHost).not.toHaveBeenCalled();
+
+    // Reconnect triggers automatic GET /api/plans/{id} reconciliation and clears stale badge.
+    mocks.reconnecting = false;
+    rerender(<PlanPage />);
+    await waitFor(() => expect(mocks.getPlan).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("plan-disconnected-stale-badge")).toBeNull();
+    expect(select).not.toBeDisabled();
+    unmount();
+
+    // Mobile viewport also preserves snapshot, shows mobile stale badge, and disables handoff offline.
+    mocks.isMobile = true;
+    mocks.reconnecting = false;
+    mocks.getPlan.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed);
+    const mobileRender = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-view")).toBeInTheDocument());
+
+    mocks.reconnecting = true;
+    mobileRender.rerender(<PlanPage />);
+    const mobileBadge = screen.getByTestId("mobile-plan-disconnected-stale-badge");
+    expect(mobileBadge).toHaveTextContent("Disconnected");
+    expect(mobileBadge).toHaveTextContent("aws-01");
+    expect(screen.getByTestId("mobile-plan-execution-host-select")).toBeDisabled();
   });
 });

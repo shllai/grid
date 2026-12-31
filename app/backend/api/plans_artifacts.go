@@ -106,7 +106,15 @@ func (s *Server) planOperatorAttempts() ([]operator.Attempt, error) {
 	if s.plans.operatorAttempts != nil {
 		return s.plans.operatorAttempts()
 	}
-	statePath, err := operator.HostStatePath()
+	var (
+		statePath string
+		err       error
+	)
+	if s.operatorStatePathFn != nil {
+		statePath, err = s.operatorStatePathFn(context.Background(), "")
+	} else {
+		statePath, err = operator.HostStatePath()
+	}
 	if err != nil {
 		return nil, err
 	}

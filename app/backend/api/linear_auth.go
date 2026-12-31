@@ -264,9 +264,11 @@ func (s *Server) notifyLinearAuthPlansChanged(ctx context.Context, orgSlug strin
 		slugs = append(slugs, orgSlug)
 	}
 	if bindings, _, err := s.planBindings(ctx); err == nil {
-		for _, ref := range bindings {
-			if slug := linear.ExtractProjectSlug(ref); slug != "" {
-				slugs = append(slugs, slug)
+		for _, refs := range bindings {
+			for _, ref := range refs {
+				if slug := linear.ExtractProjectSlug(ref); slug != "" {
+					slugs = append(slugs, slug)
+				}
 			}
 		}
 	}

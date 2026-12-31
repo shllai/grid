@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   chartPlanIssue,
-  movePlanIssue,
+  newPlanOpId,
+  retryPlanIssue,
   type PlanBucket,
   type PlanDetail,
   type PlanExecutionHostOption,
@@ -48,6 +49,7 @@ export function MobilePlanView({
   currentExecutionHost,
   activeWorkers,
   savingExecutionHost,
+  isDisconnected = false,
   onChangeExecutionHost,
   onSelectIssue,
   onOpenClearQueue,
@@ -78,6 +80,7 @@ export function MobilePlanView({
   currentExecutionHost: string;
   activeWorkers: readonly string[];
   savingExecutionHost: boolean;
+  isDisconnected?: boolean;
   onChangeExecutionHost: (next: string) => void;
   onSelectIssue: (key: string) => void;
   onOpenClearQueue: (focusKey?: string) => void;
@@ -119,7 +122,8 @@ export function MobilePlanView({
   };
 
   const quickRetry = (key: string) => {
-    void movePlanIssue(detail.project.slug_id, key, "Ready")
+    if (isDisconnected) return;
+    void retryPlanIssue(detail.project.slug_id, key, { op_id: newPlanOpId() })
       .then(() => {
         onMutated();
       })
@@ -207,7 +211,7 @@ export function MobilePlanView({
           <select
             aria-label="merge_mode policy selector"
             value={currentMergeMode}
-            disabled={savingPolicy}
+            disabled={isDisconnected || savingPolicy}
             onChange={(e) => onChangeMergeMode(e.target.value)}
             className="min-h-[28px] coarse:min-h-[36px] max-w-[146px] rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none focus:border-accent-green disabled:opacity-50"
           >
@@ -239,14 +243,16 @@ export function MobilePlanView({
               aria-label="Execution host"
               data-testid="mobile-plan-execution-host-select"
               value={currentExecutionHost}
-              disabled={savingExecutionHost || activeWorkers.length > 0}
+              disabled={isDisconnected || savingExecutionHost || activeWorkers.length > 0}
               aria-describedby={
                 activeWorkers.length > 0 ? "mobile-plan-execution-host-active-note" : undefined
               }
               title={
-                activeWorkers.length > 0
-                  ? `Active ${activeWorkers.length === 1 ? "worker" : "workers"} (${activeWorkers.join(", ")}) must finish before switching`
-                  : "Choose which Grid host owns this plan"
+                isDisconnected
+                  ? `Disconnected — reconnect before switching execution host (plan continues running on ${currentExecutionHost})`
+                  : activeWorkers.length > 0
+                    ? `Active ${activeWorkers.length === 1 ? "worker" : "workers"} (${activeWorkers.join(", ")}) must finish before switching`
+                    : "Choose which Grid host owns this plan"
               }
               onChange={(e) => onChangeExecutionHost(e.target.value)}
               className="min-h-[28px] coarse:min-h-[36px] max-w-[168px] rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none focus:border-accent-green disabled:cursor-not-allowed disabled:opacity-50"
@@ -324,6 +330,18 @@ export function MobilePlanView({
           </button>
         )}
       </div>
+
+      {/* Disconnected stale indicator (separate from Linear rate-limit staleness) */}
+      {isDisconnected && (
+        <div
+          role="status"
+          data-testid="mobile-plan-disconnected-stale-badge"
+          className="border-b border-signal-yellow/60 bg-signal-yellow/10 px-3 py-1.5 font-mono text-[10.5px] text-signal-yellow"
+        >
+          ◷ Disconnected · stale (plan continues running on{" "}
+          <strong>{currentExecutionHost}</strong>)
+        </div>
+      )}
 
       {/* Tab body */}
       {activeTab === "operator" ? (
@@ -411,8 +429,9 @@ export function MobilePlanView({
                           {card.actions.includes("retry") && (
                             <button
                               type="button"
+                              disabled={isDisconnected}
                               onClick={() => quickRetry(card.key)}
-                              className="min-h-[26px] coarse:min-h-[36px] rounded border border-signal-blue/60 bg-bg-inset px-2 font-mono text-[10px] font-semibold text-signal-blue"
+                              className="min-h-[26px] coarse:min-h-[36px] rounded border border-signal-blue/60 bg-bg-inset px-2 font-mono text-[10px] font-semibold text-signal-blue disabled:opacity-45"
                             >
                               Retry
                             </button>
@@ -589,6 +608,7 @@ export function MobilePlanView({
             <IssueInspector
               detail={detail}
               issue={selectedIssue}
+              isDisconnected={isDisconnected}
               onSelectIssue={(k) => onSelectIssue(k)}
               onOpenClearQueue={(k) => {
                 setInspectorOpen(false);

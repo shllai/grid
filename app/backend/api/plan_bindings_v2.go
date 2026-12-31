@@ -1,11 +1,13 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -332,7 +334,7 @@ func (s *Server) RegisterPlanBindingsV2Routes(r chi.Router) {
 // planBindingsByRef returns plan_ref -> []host_or_workspace for all bound plans.
 // When SetPlanBindings has been configured (schema v3 / Grid Pages), all
 // independent host plan_bindings are returned directly; otherwise it falls back
-// to legacy workspace-level enumeration until cutover (SHL-206).
+// to legacy workspace-level enumeration.
 func (s *Server) planBindingsByRef(ctx context.Context) (byRef map[string][]string, failed []string, err error) {
 	if s.plans.listServers == nil && s.plans.boundProject == nil {
 		if pb := s.PlanBindingsService(); pb != nil {
@@ -342,7 +344,13 @@ func (s *Server) planBindingsByRef(ctx context.Context) (byRef map[string][]stri
 			}
 			byRef = make(map[string][]string, len(resp.Bindings))
 			for _, b := range resp.Bindings {
-				byRef[b.PlanKey] = append(byRef[b.PlanKey], resp.HostID)
+				ref := cmp.Or(normalizeStoredPlanBinding(b.PlanKey), b.PlanKey)
+				if ref == "" {
+					continue
+				}
+				if !slices.Contains(byRef[ref], resp.HostID) {
+					byRef[ref] = append(byRef[ref], resp.HostID)
+				}
 			}
 			return byRef, nil, nil
 		}
@@ -352,8 +360,12 @@ func (s *Server) planBindingsByRef(ctx context.Context) (byRef map[string][]stri
 		return nil, nil, err
 	}
 	byRef = make(map[string][]string, len(bindings))
-	for server, ref := range bindings {
-		byRef[ref] = append(byRef[ref], server)
+	for server, refs := range bindings {
+		for _, ref := range refs {
+			if !slices.Contains(byRef[ref], server) {
+				byRef[ref] = append(byRef[ref], server)
+			}
+		}
 	}
 	return byRef, failed, nil
 }

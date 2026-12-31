@@ -672,15 +672,18 @@ func TestOperatorHostSkillRules(t *testing.T) {
 }
 
 // TestPlanTopicRules pins the Plan Machine contracts documented by
-// `xk skill plan`: project policy keys, single-owner kinds and the 1-PR leaf
-// rule, Chart in Tab confirmation and never-mark-AI-Done guardrails, fog
-// graduation via `xk plan propose` (Backlog-only), the full CLI verb set, and
-// `/plan/$id` + `?plan=queue` UI URLs.
+// `grid skill plan`: project policy keys, whole-plan placement on multi-plan
+// host bindings (`host_<12>`), `owner_host` fencing & deliberate handoff,
+// missing-repo recovery via `hop` + `op_id` retry reconciliation, single-owner
+// kinds and the 1-PR leaf rule, Chart in Tab guardrails, fog graduation via
+// `grid plan propose` (Backlog-only), the full CLI verb set, and `/plan/$id` +
+// `?plan=queue` UI URLs.
 func TestPlanTopicRules(t *testing.T) {
 	topic := string(skillTopics["plan"])
 	for _, want := range []string{
-		"@rk_srv_plan_project",
-		"@rk_win_plan_issue",
+		"host_<12>",
+		"tab_<12>",
+		"plan_bindings",
 		"## Goal",
 		"## Policy",
 		"**authority:**",
@@ -690,31 +693,37 @@ func TestPlanTopicRules(t *testing.T) {
 		"**owner_host:**",
 		"--takeover",
 		"--owner-host",
+		"never fails over automatically",
 		"1 build leaf = 1 repo = 1 PR",
 		"--parent",
-		"xk plan issue block",
+		"grid plan issue block",
 		"Never write before confirmation",
 		"NEVER mark `Done`",
-		"xk plan propose",
+		"grid plan propose",
 		"no `--state` flag",
 		"Backlog",
-		"xk plan auth",
-		"xk plan init",
-		"xk plan list",
-		"xk plan bind",
-		"xk plan unbind",
-		"xk plan show",
-		"xk plan frontier",
-		"xk plan tick",
-		"xk plan inbox",
-		"xk plan clear",
-		"xk plan answer",
-		"xk plan reject",
-		"xk plan retry",
-		"xk plan result",
-		"xk plan chart",
-		"xk plan policy",
-		"xk plan map update",
+		"grid plan auth",
+		"grid plan init",
+		"grid plan list",
+		"grid plan bind",
+		"grid plan unbind",
+		"grid plan bindings",
+		"grid plan show",
+		"grid plan frontier",
+		"grid plan tick",
+		"grid plan inbox",
+		"grid plan clear",
+		"grid plan answer",
+		"grid plan reject",
+		"grid plan retry",
+		"--clone",
+		"--clone-url",
+		"--op-id",
+		"GET /api/grid/ops/{opId}",
+		"grid plan result",
+		"grid plan chart",
+		"grid plan policy",
+		"grid plan map update",
 		"grid plan project create",
 		"grid plan milestone list",
 		"grid plan milestone create",
