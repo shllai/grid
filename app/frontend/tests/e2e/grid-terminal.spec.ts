@@ -1,31 +1,28 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startIsolatedGmux, type IsolatedGmux } from "./_gmux";
+import { createHarnessTerminalRig, type HarnessTerminalRig } from "./_gmux";
 
 /**
  * End-to-end verification of the `<GridTerminal>` renderer, HMXP v1 client,
  * shared GPU glyph-atlas engine, and full interaction inventory wired directly
- * to a real isolated `gmuxd` daemon via `/ws/grid/terminals`.
+ * to the single host `gmuxd` engine via `/ws/grid/terminals`.
  *
  * Shared setup:
- * - `beforeAll` spawns an isolated `gmuxd` instance under the rig's
- *   `$XDG_STATE_HOME/hexokit/mux/<muxId>` directory (`startIsolatedGmux`) so
- *   every test talks to a real daemon over the rig's Go `/ws/grid/terminals`
- *   relay without touching live `xk serve` or user tmux servers.
- * - `afterAll` stops the isolated `gmuxd` process and removes its temp dir.
+ * - `beforeEach` creates a disposable Grid workspace on the rig's live `gridd`
+ *   which lazily manages the single host `gmuxd` under `$XDG_STATE_HOME/grid/mux`.
+ * - `afterEach` deletes the workspace (`force: true`) and cleans temp scripts.
  * - Tests navigate to the dev-only `/__grid-terminal` harness route with
- *   explicit `muxId` and terminal IDs (`t=...`), collecting any uncaught
- *   `pageerror` exceptions to guarantee zero runtime errors.
+ *   public surface targets (`t=sfc_...`), collecting any uncaught `pageerror`
+ *   exceptions to guarantee zero runtime errors.
  */
 
-let mux: IsolatedGmux;
-const MUX_ID = `e2e-grid-${process.pid}`;
+let rig: HarnessTerminalRig;
 
-test.beforeAll(async () => {
-  mux = await startIsolatedGmux(MUX_ID);
+test.beforeEach(async ({ request }) => {
+  rig = await createHarnessTerminalRig(request, "e2e-term");
 });
 
-test.afterAll(async () => {
-  await mux?.stop();
+test.afterEach(async () => {
+  await rig?.cleanup();
 });
 
 async function gotoHarness(
@@ -37,7 +34,7 @@ async function gotoHarness(
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text());
   });
-  const params = new URLSearchParams({ muxId: MUX_ID, ...query });
+  const params = new URLSearchParams(query);
   await page.goto(`/__grid-terminal?${params.toString()}`);
   await expect(page.getByTestId("grid-terminal-harness")).toBeVisible();
   return errors;
@@ -61,10 +58,10 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
   test("renders truecolor, wide CJK, emoji, ?2026 sync output, and shares 1 GPU context", async ({
     page,
   }) => {
-    const s1 = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-    const s2 = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-    const t1 = String(s1.info.ref.terminalId);
-    const t2 = String(s2.info.ref.terminalId);
+    const s1 = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
+    const s2 = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
+    const t1 = s1.target;
+    const t2 = s2.target;
 
     const errors = await gotoHarness(page, { t: `${t1},${t2}` });
 
@@ -117,8 +114,8 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
     context,
   }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const s = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-    const tid = String(s.info.ref.terminalId);
+    const s = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
+    const tid = s.target;
     const errors = await gotoHarness(page, { t: tid });
 
     const term = page.getByTestId("grid-terminal-0");
@@ -209,12 +206,12 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
     page,
     browser,
   }) => {
-    const s1 = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-    const s2 = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-    const i3 = await mux.createTerminal({ cols: 80, rows: 24, argv: ["/bin/sh"] });
-    const t1 = String(s1.info.ref.terminalId);
-    const t2 = String(s2.info.ref.terminalId);
-    const t3 = String(i3.ref.terminalId);
+    const s1 = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
+    const s2 = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
+    const i3 = await rig.createTerminal({ cols: 80, rows: 24, argv: ["/bin/sh"] });
+    const t1 = s1.target;
+    const t2 = s2.target;
+    const t3 = i3.target;
 
     const errors = await gotoHarness(page, { t: `${t1},${t2}` });
 
@@ -226,7 +223,7 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
     // Switch pane 0 -> t3
     await page.getByTestId("harness-pane-0-term-input").fill(t3);
     await page.getByTestId("harness-pane-0-switch").click();
-    await expect(term0).toHaveAttribute("data-terminal-id", t3);
+    await expect(term0).toHaveAttribute("data-target", t3);
     await expect(term0).toHaveAttribute("data-is-owner", "true");
 
     s2.runScript(`printf 'STILL_ON_TWO\\r\\n'`);
@@ -284,8 +281,8 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
   test("handles keyboard, IME, paged scrollback + FindBar + export, and WebGL context loss", async ({
     page,
   }) => {
-    const fresh = await mux.createTerminal({ cols: 80, rows: 24, argv: ["/bin/sh"] });
-    const tid = String(fresh.ref.terminalId);
+    const fresh = await rig.createTerminal({ cols: 80, rows: 24, argv: ["/bin/sh"] });
+    const tid = fresh.target;
     const errors = await gotoHarness(page, { t: tid });
 
     const term = page.getByTestId("grid-terminal-0");
@@ -362,8 +359,8 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
    *    renders in the accessible text layer with zero uncaught errors.
    */
   test("renders cleanly without overflow at mobile 375x812 viewport", async ({ page }) => {
-    const fresh = await mux.createTerminal({ cols: 80, rows: 24, argv: ["/bin/sh"] });
-    const tid = String(fresh.ref.terminalId);
+    const fresh = await rig.createTerminal({ cols: 80, rows: 24, argv: ["/bin/sh"] });
+    const tid = fresh.target;
     await page.setViewportSize({ width: 375, height: 812 });
     const errors = await gotoHarness(page, { t: tid });
 

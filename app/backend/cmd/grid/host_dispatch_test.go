@@ -515,6 +515,9 @@ func TestHostDispatch_LocalOnlyIgnoresDefaultHostAndHeadlessDeniesMCP(t *testing
 	if exitCode(err) != 1 || !strings.Contains(stdoutOrErr(stderr, err), "capabilities.mcp: false") || !strings.Contains(stdoutOrErr(stderr, err), "headless-vm") {
 		t.Fatalf("expected headless mcp_disabled naming host, got exit=%d stderr=%q err=%v", exitCode(err), stderr, err)
 	}
+	if strings.Contains(stdoutOrErr(stderr, err), "--mux") {
+		t.Fatalf("headless mcp_disabled hint leaked removed --mux flag: %q", stdoutOrErr(stderr, err))
+	}
 }
 
 func stdoutOrErr(stderr string, err error) string {

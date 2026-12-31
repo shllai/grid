@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -495,45 +494,6 @@ func TestEnumParseRoundTrips(t *testing.T) {
 	}
 	if btn, err := ParseMouseButton("extra:3"); err != nil || btn.Kind != MouseButtonExtra || btn.Extra != 3 {
 		t.Fatalf("ParseMouseButton(extra:3) = (%+v, %v)", btn, err)
-	}
-}
-
-func TestValidateMuxIDAndResolvers(t *testing.T) {
-	valid := []string{"a", "ws_01", "mux-1.2_3", strings.Repeat("a", 64)}
-	for _, id := range valid {
-		if err := ValidateMuxID(id); err != nil {
-			t.Errorf("ValidateMuxID(%q) unexpected error: %v", id, err)
-		}
-	}
-
-	invalid := []string{
-		"",
-		"../escape",
-		"a..b",
-		"foo/bar",
-		`foo\bar`,
-		"foo\x00bar",
-		".leading-dot",
-		"-leading-dash",
-		"has space",
-		strings.Repeat("a", 65),
-	}
-	for _, id := range invalid {
-		if err := ValidateMuxID(id); !errors.Is(err, ErrInvalidMuxID) {
-			t.Errorf("ValidateMuxID(%q) = %v, want ErrInvalidMuxID", id, err)
-		}
-	}
-
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	p, err := (StateDirResolver{}).SocketPath("ws_01")
-	if err != nil {
-		t.Fatalf("StateDirResolver.SocketPath: %v", err)
-	}
-	if !strings.HasSuffix(p, filepath.Join("grid", "mux", "ws_01", "gmux.sock")) {
-		t.Fatalf("unexpected StateDirResolver path: %s", p)
-	}
-	if _, err := (StateDirResolver{}).SocketPath("../evil"); !errors.Is(err, ErrInvalidMuxID) {
-		t.Fatalf("expected ErrInvalidMuxID, got %v", err)
 	}
 }
 

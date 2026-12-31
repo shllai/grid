@@ -29,11 +29,11 @@ func TestDaemonEngineStatus_Enum(t *testing.T) {
 	}
 }
 
-func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
+func TestProbeHostMux_ClassifiesAllEngineStatuses(t *testing.T) {
 	t.Run("not_started when clean", func(t *testing.T) {
 		muxDir := newShortMuxDir(t)
 		mux := NewMuxManager(muxDir, "")
-		h, terms := ProbeMux(context.Background(), mux, "ws_clean", false, "")
+		h, terms := ProbeHostMux(context.Background(), mux, false, "")
 		if h.Reachable || h.Status != EngineNotStarted || h.SocketPresent || h.PID != 0 || len(terms) != 0 {
 			t.Fatalf("unexpected health = %+v, terms=%v", h, terms)
 		}
@@ -42,8 +42,7 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 	t.Run("running with meta sidecar", func(t *testing.T) {
 		muxDir := newShortMuxDir(t)
 		mux := NewMuxManager(muxDir, "")
-		muxID := "ws_run"
-		stateDir, _ := mux.StateDir(muxID)
+		stateDir, _ := mux.StateDir()
 		if err := os.MkdirAll(stateDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -102,13 +101,12 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 		}()
 		writeMuxPIDAndMeta(stateDir, MuxMeta{
 			PID:       os.Getpid(),
-			MuxID:     muxID,
 			SpawnMode: MuxSpawnSystemd,
-			Unit:      "grid-mux-ws_run.service",
+			Unit:      "grid-mux.service",
 		})
 
-		h, _ := ProbeMux(context.Background(), mux, muxID, true, "")
-		if !h.Reachable || h.Status != EngineRunning || h.PID != os.Getpid() || h.PIDAlive == nil || !*h.PIDAlive || !h.SocketPresent || h.SpawnMode != MuxSpawnSystemd || h.Unit != "grid-mux-ws_run.service" {
+		h, _ := ProbeHostMux(context.Background(), mux, true, "")
+		if !h.Reachable || h.Status != EngineRunning || h.PID != os.Getpid() || h.PIDAlive == nil || !*h.PIDAlive || !h.SocketPresent || h.SpawnMode != MuxSpawnSystemd || h.Unit != "grid-mux.service" {
 			t.Fatalf("unexpected running health = %+v", h)
 		}
 	})
@@ -116,17 +114,15 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 	t.Run("engine_lost when pid dead", func(t *testing.T) {
 		muxDir := newShortMuxDir(t)
 		mux := NewMuxManager(muxDir, "")
-		muxID := "ws_deadpid"
-		stateDir, _ := mux.StateDir(muxID)
+		stateDir, _ := mux.StateDir()
 		if err := os.MkdirAll(stateDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeMuxPIDAndMeta(stateDir, MuxMeta{
 			PID:       99999999,
-			MuxID:     muxID,
 			SpawnMode: MuxSpawnDirect,
 		})
-		h, _ := ProbeMux(context.Background(), mux, muxID, true, "")
+		h, _ := ProbeHostMux(context.Background(), mux, true, "")
 		if h.Reachable || h.Status != EngineLost || h.PID != 99999999 || h.PIDAlive == nil || *h.PIDAlive {
 			t.Fatalf("unexpected dead-pid health = %+v", h)
 		}
@@ -135,8 +131,7 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 	t.Run("engine_lost when stale refused socket", func(t *testing.T) {
 		muxDir := newShortMuxDir(t)
 		mux := NewMuxManager(muxDir, "")
-		muxID := "ws_stale"
-		stateDir, _ := mux.StateDir(muxID)
+		stateDir, _ := mux.StateDir()
 		if err := os.MkdirAll(stateDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +147,7 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		h, _ := ProbeMux(context.Background(), mux, muxID, false, "")
+		h, _ := ProbeHostMux(context.Background(), mux, false, "")
 		if h.Reachable || h.Status != EngineLost || !h.SocketPresent {
 			t.Fatalf("unexpected stale-socket health = %+v", h)
 		}
@@ -161,7 +156,7 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 	t.Run("engine_lost when terminal resource expects engine and socket absent", func(t *testing.T) {
 		muxDir := newShortMuxDir(t)
 		mux := NewMuxManager(muxDir, "")
-		h, _ := ProbeMux(context.Background(), mux, "ws_expected", true, "")
+		h, _ := ProbeHostMux(context.Background(), mux, true, "")
 		if h.Reachable || h.Status != EngineLost {
 			t.Fatalf("unexpected expected-active health = %+v", h)
 		}
@@ -170,8 +165,7 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 	t.Run("unreachable when pid alive and socket times out", func(t *testing.T) {
 		muxDir := newShortMuxDir(t)
 		mux := NewMuxManager(muxDir, "")
-		muxID := "ws_hang"
-		stateDir, _ := mux.StateDir(muxID)
+		stateDir, _ := mux.StateDir()
 		if err := os.MkdirAll(stateDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -193,12 +187,11 @@ func TestProbeMux_ClassifiesAllEngineStatuses(t *testing.T) {
 		}()
 		writeMuxPIDAndMeta(stateDir, MuxMeta{
 			PID:       os.Getpid(),
-			MuxID:     muxID,
 			SpawnMode: MuxSpawnDirect,
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 		defer cancel()
-		h, _ := ProbeMux(ctx, mux, muxID, true, "")
+		h, _ := ProbeHostMux(ctx, mux, true, "")
 		if h.Reachable || h.Status != EngineUnreachable || h.PIDAlive == nil || !*h.PIDAlive {
 			t.Fatalf("unexpected unreachable health = %+v", h)
 		}
@@ -225,7 +218,7 @@ func TestReconcileWorkspace_RealGmuxdSIGKILLReportsEngineLost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { mux.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { mux.StopForTest() })
 
 	ws, _, _, err = svc.CreateTab(ctx, ws.ID, CreateTabReq{
 		ExpectedRev: ws.Rev,
@@ -243,10 +236,10 @@ func TestReconcileWorkspace_RealGmuxdSIGKILLReportsEngineLost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dh1 := rec1.Daemons[ws.MuxID]
-	if !dh1.Reachable || dh1.Status != EngineRunning || dh1.PID <= 0 {
-		t.Fatalf("before SIGKILL daemon health = %+v, want running", dh1)
+	if rec1.Engine == nil || !rec1.Engine.Reachable || rec1.Engine.Status != EngineRunning || rec1.Engine.PID <= 0 {
+		t.Fatalf("before SIGKILL daemon health = %+v, want running", rec1.Engine)
 	}
+	dh1 := *rec1.Engine
 
 	// Kill gmuxd directly with SIGKILL to simulate real engine loss.
 	if err := syscall.Kill(dh1.PID, syscall.SIGKILL); err != nil {
@@ -264,7 +257,10 @@ func TestReconcileWorkspace_RealGmuxdSIGKILLReportsEngineLost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dh2 := rec2.Daemons[ws.MuxID]
+	if rec2.Engine == nil {
+		t.Fatalf("expected non-nil Engine after SIGKILL")
+	}
+	dh2 := *rec2.Engine
 	if dh2.Reachable || dh2.Status != EngineLost || dh2.PID != dh1.PID || dh2.PIDAlive == nil || *dh2.PIDAlive {
 		t.Fatalf("after SIGKILL daemon health = %+v (want status=engine_lost, pid=%s, pid_alive=false)", dh2, strconv.Itoa(dh1.PID))
 	}

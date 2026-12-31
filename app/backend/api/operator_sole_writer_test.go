@@ -58,7 +58,6 @@ func TestOperatorAndAutopilotHTTPRoutes(t *testing.T) {
 		ID:            wsID,
 		Slug:          "ws-op",
 		Name:          "Op",
-		MuxID:         wsID,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},
 		Surfaces:      map[string]gridstore.Surface{},

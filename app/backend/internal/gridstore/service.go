@@ -119,7 +119,6 @@ func (sv *Service) CreateWorkspace(_ context.Context, req CreateWorkspaceReq) (H
 		ID:            wsID,
 		Slug:          req.Slug,
 		Name:          name,
-		MuxID:         wsID,
 		DefaultCwd:    req.DefaultCwd,
 		AgentPreset:   req.AgentPreset,
 		OperatorRoot:  req.OperatorRoot,
@@ -222,8 +221,8 @@ type DeleteWorkspaceReq struct {
 	Force       bool   `json:"force,omitempty"`
 }
 
-// DeleteWorkspace deletes the workspace, best-effort closes any live terminals,
-// and stops the workspace's gmuxd daemon when no remaining workspace references it.
+// DeleteWorkspace deletes the workspace and best-effort closes only that
+// workspace's live terminals, preserving the shared host gmuxd and sibling workspaces.
 func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req DeleteWorkspaceReq) (HostDoc, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -234,27 +233,13 @@ func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req D
 		return HostDoc{}, false, err
 	}
 
-	// Capture workspace mux_id and terminal resources prior to delete so we can
-	// close PTYs and terminate any unreferenced gmuxd daemons if delete succeeds.
-	var candidateMuxIDs []string
-	seenMuxID := map[string]struct{}{}
-	addMuxCandidate := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, ok := seenMuxID[id]; ok {
-			return
-		}
-		seenMuxID[id] = struct{}{}
-		candidateMuxIDs = append(candidateMuxIDs, id)
-	}
+	// Capture workspace terminal resources prior to delete so we can close
+	// only this workspace's PTYs while leaving the host gmuxd running.
 	var terms []TerminalResource
 	if doc, rerr := sv.store.ReadWorkspace(wsID); rerr == nil {
-		addMuxCandidate(doc.MuxID)
 		for _, res := range doc.Resources {
 			if res.Kind == SurfaceTerminal && res.Terminal != nil {
 				terms = append(terms, *res.Terminal)
-				addMuxCandidate(res.Terminal.MuxID)
 			}
 		}
 	}
@@ -267,38 +252,8 @@ func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req D
 		for _, tr := range terms {
 			sv.bestEffortCloseTerminal(ctx, tr)
 		}
-		for _, muxID := range candidateMuxIDs {
-			if !sv.isMuxIDReferenced(muxID) {
-				_ = sv.mux.Stop(muxID)
-			}
-		}
 	}
 	return host, replay, nil
-}
-
-func (sv *Service) isMuxIDReferenced(muxID string) bool {
-	if muxID == "" || sv.store == nil {
-		return false
-	}
-	ids, err := sv.store.ListWorkspaceIDs()
-	if err != nil {
-		return true
-	}
-	for _, id := range ids {
-		doc, err := sv.store.ReadWorkspace(id)
-		if err != nil {
-			return true
-		}
-		if doc.MuxID == muxID {
-			return true
-		}
-		for _, res := range doc.Resources {
-			if res.Kind == SurfaceTerminal && res.Terminal != nil && res.Terminal.MuxID == muxID {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // SurfaceSpec defines a surface + resource to create inside a tab.
@@ -403,8 +358,8 @@ func (sv *Service) CreateTab(ctx context.Context, wsIDOrSlug string, req CreateT
 	}
 
 	type createTabResult struct {
-		Workspace WorkspaceDoc `json:"workspace"`
-		Tab       Tab          `json:"tab"`
+		Workspace storedWorkspaceDoc `json:"workspace"`
+		Tab       Tab                `json:"tab"`
 	}
 
 	updated, resBytes, wasReplay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, op, func(d *WorkspaceDoc) ([]byte, error) {
@@ -424,9 +379,9 @@ func (sv *Service) CreateTab(ctx context.Context, wsIDOrSlug string, req CreateT
 		} else {
 			d.TabOrder = append(d.TabOrder, tab.ID)
 		}
-		out := createTabResult{Workspace: *d, Tab: tab}
-		out.Workspace.Rev = d.Rev + 1
-		return json.Marshal(out)
+		stored := toStoredWorkspaceDoc(*d)
+		stored.Rev = d.Rev + 1
+		return json.Marshal(createTabResult{Workspace: stored, Tab: tab})
 	})
 	if err != nil {
 		if spawnedTerm != nil {
@@ -440,7 +395,7 @@ func (sv *Service) CreateTab(ctx context.Context, wsIDOrSlug string, req CreateT
 		}
 		var decoded createTabResult
 		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Tab.ID != "" {
-			return decoded.Workspace, decoded.Tab, true, nil
+			return fromStoredWorkspaceDoc(decoded.Workspace), decoded.Tab, true, nil
 		}
 	}
 	return updated, updated.Tabs[tabID], wasReplay, nil
@@ -452,11 +407,11 @@ func (sv *Service) checkCreateTabReplay(wsID string, op OpSpec) (WorkspaceDoc, T
 		return WorkspaceDoc{}, Tab{}, false, err
 	}
 	var decoded struct {
-		Workspace WorkspaceDoc `json:"workspace"`
-		Tab       Tab          `json:"tab"`
+		Workspace storedWorkspaceDoc `json:"workspace"`
+		Tab       Tab                `json:"tab"`
 	}
 	if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Tab.ID != "" {
-		return decoded.Workspace, decoded.Tab, true, nil
+		return fromStoredWorkspaceDoc(decoded.Workspace), decoded.Tab, true, nil
 	}
 	return WorkspaceDoc{}, Tab{}, false, nil
 }
@@ -598,11 +553,11 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 		return WorkspaceDoc{}, Surface{}, false, rerr
 	} else if found {
 		var decoded struct {
-			Workspace WorkspaceDoc `json:"workspace"`
-			Surface   Surface      `json:"surface"`
+			Workspace storedWorkspaceDoc `json:"workspace"`
+			Surface   Surface            `json:"surface"`
 		}
 		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Surface.ID != "" {
-			return decoded.Workspace, decoded.Surface, true, nil
+			return fromStoredWorkspaceDoc(decoded.Workspace), decoded.Surface, true, nil
 		}
 	}
 
@@ -627,8 +582,8 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 	}
 
 	type addResult struct {
-		Workspace WorkspaceDoc `json:"workspace"`
-		Surface   Surface      `json:"surface"`
+		Workspace storedWorkspaceDoc `json:"workspace"`
+		Surface   Surface            `json:"surface"`
 	}
 
 	updated, resBytes, wasReplay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, op, func(d *WorkspaceDoc) ([]byte, error) {
@@ -652,9 +607,9 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 			}
 		}
 		d.Tabs[req.TabID] = tab
-		out := addResult{Workspace: *d, Surface: sfc}
-		out.Workspace.Rev = d.Rev + 1
-		return json.Marshal(out)
+		stored := toStoredWorkspaceDoc(*d)
+		stored.Rev = d.Rev + 1
+		return json.Marshal(addResult{Workspace: stored, Surface: sfc})
 	})
 	if err != nil {
 		if res.Kind == SurfaceTerminal && res.Terminal != nil {
@@ -668,7 +623,7 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 		}
 		var decoded addResult
 		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Surface.ID != "" {
-			return decoded.Workspace, decoded.Surface, true, nil
+			return fromStoredWorkspaceDoc(decoded.Workspace), decoded.Surface, true, nil
 		}
 	}
 	return updated, sfc, wasReplay, nil
@@ -809,26 +764,15 @@ func (sv *Service) UpdateSurface(_ context.Context, wsIDOrSlug, surfaceID string
 	return doc, replay, err
 }
 
-// CloseReq selects view-detach vs resource-terminate semantics.
+// CloseReq carries CAS and idempotency metadata for explicit close.
 type CloseReq struct {
 	ExpectedRev int64  `json:"expected_rev"`
 	OpID        string `json:"op_id,omitempty"`
-	Mode        string `json:"mode,omitempty"` // "detach" | "terminate" (default "terminate")
 }
 
-func parseCloseModeOrDefault(raw string) (CloseMode, error) {
-	if raw == "" {
-		return CloseTerminate, nil
-	}
-	return ParseCloseMode(raw)
-}
-
-// CloseSurface detaches or terminates a single surface.
+// CloseSurface explicitly closes a single surface and unconditionally
+// terminates only its backing terminal session (preserving siblings and host gmuxd).
 func (sv *Service) CloseSurface(ctx context.Context, wsIDOrSlug, surfaceID string, req CloseReq) (WorkspaceDoc, bool, error) {
-	mode, err := parseCloseModeOrDefault(req.Mode)
-	if err != nil {
-		return WorkspaceDoc{}, false, err
-	}
 	if err := ValidateSurfaceID(surfaceID); err != nil {
 		return WorkspaceDoc{}, false, err
 	}
@@ -871,23 +815,15 @@ func (sv *Service) CloseSurface(ctx context.Context, wsIDOrSlug, surfaceID strin
 				}
 			}
 			delete(d.Surfaces, surfaceID)
-
-			var closedEntry *ClosedEntry
-			//exhaustive:enforce
-			switch mode {
-			case CloseDetach:
-				// Keep Resource in d.Resources and keep PTY running.
-			case CloseTerminate:
-				delete(d.Resources, sfc.ResourceID)
-				if res.Kind == SurfaceTerminal && res.Terminal != nil {
-					tr := *res.Terminal
-					termToClose = &tr
-				}
-				closedEntry = &ClosedEntry{
-					Kind:      ClosedSurface,
-					Surfaces:  []Surface{sfc},
-					Resources: []Resource{res},
-				}
+			delete(d.Resources, sfc.ResourceID)
+			if res.Kind == SurfaceTerminal && res.Terminal != nil {
+				tr := *res.Terminal
+				termToClose = &tr
+			}
+			closedEntry := &ClosedEntry{
+				Kind:      ClosedSurface,
+				Surfaces:  []Surface{sfc},
+				Resources: []Resource{res},
 			}
 			return nil, closedEntry, nil
 		},
@@ -896,18 +832,15 @@ func (sv *Service) CloseSurface(ctx context.Context, wsIDOrSlug, surfaceID strin
 		return WorkspaceDoc{}, false, err
 	}
 
-	if !replay && mode == CloseTerminate && termToClose != nil {
+	if !replay && termToClose != nil {
 		sv.bestEffortCloseTerminal(ctx, *termToClose)
 	}
 	return doc, replay, nil
 }
 
-// CloseTab detaches or terminates an entire tab and all its surfaces.
+// CloseTab explicitly closes an entire tab and unconditionally terminates only
+// its backing terminal sessions (preserving sibling tabs/workspaces and host gmuxd).
 func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req CloseReq) (WorkspaceDoc, bool, error) {
-	mode, err := parseCloseModeOrDefault(req.Mode)
-	if err != nil {
-		return WorkspaceDoc{}, false, err
-	}
 	if err := ValidateTabID(tabID); err != nil {
 		return WorkspaceDoc{}, false, err
 	}
@@ -947,15 +880,9 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 				closedSurfaces = append(closedSurfaces, sfc)
 				if res, rok := d.Resources[sfc.ResourceID]; rok {
 					closedResources = append(closedResources, res)
-					//exhaustive:enforce
-					switch mode {
-					case CloseDetach:
-						// Keep Resource unattached and PTY alive.
-					case CloseTerminate:
-						delete(d.Resources, sfc.ResourceID)
-						if res.Kind == SurfaceTerminal && res.Terminal != nil {
-							termsToClose = append(termsToClose, *res.Terminal)
-						}
+					delete(d.Resources, sfc.ResourceID)
+					if res.Kind == SurfaceTerminal && res.Terminal != nil {
+						termsToClose = append(termsToClose, *res.Terminal)
 					}
 				}
 				delete(d.Surfaces, sfcID)
@@ -970,16 +897,13 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 			}
 			d.TabOrder = filtered
 
-			var closedEntry *ClosedEntry
-			if mode == CloseTerminate {
-				tabCopy := tab
-				closedEntry = &ClosedEntry{
-					Kind:      ClosedTab,
-					TabID:     tabID,
-					Tab:       &tabCopy,
-					Surfaces:  closedSurfaces,
-					Resources: closedResources,
-				}
+			tabCopy := tab
+			closedEntry := &ClosedEntry{
+				Kind:      ClosedTab,
+				TabID:     tabID,
+				Tab:       &tabCopy,
+				Surfaces:  closedSurfaces,
+				Resources: closedResources,
 			}
 			return nil, closedEntry, nil
 		},
@@ -988,7 +912,7 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 		return WorkspaceDoc{}, false, err
 	}
 
-	if !replay && mode == CloseTerminate {
+	if !replay {
 		for _, tr := range termsToClose {
 			sv.bestEffortCloseTerminal(ctx, tr)
 		}
@@ -1085,11 +1009,11 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		return WorkspaceDoc{}, ReconciledTerminal{}, false, rerr
 	} else if found {
 		var decoded struct {
-			Workspace WorkspaceDoc       `json:"workspace"`
+			Workspace storedWorkspaceDoc `json:"workspace"`
 			Terminal  ReconciledTerminal `json:"terminal"`
 		}
-		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Terminal.TerminalID != 0 {
-			return decoded.Workspace, decoded.Terminal, true, nil
+		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Workspace.ID != "" {
+			return fromStoredWorkspaceDoc(decoded.Workspace), decoded.Terminal, true, nil
 		}
 	}
 
@@ -1111,7 +1035,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 	}
 	tctx, cancel := context.WithTimeout(ctx, serviceTimeout)
 	defer cancel()
-	client, err := sv.mux.EnsureRunning(tctx, tr.MuxID, wsDoc.Ephemeral)
+	client, err := sv.mux.EnsureRunning(tctx)
 	if err != nil {
 		return WorkspaceDoc{}, ReconciledTerminal{}, false, err
 	}
@@ -1199,19 +1123,16 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 	})
 
 	rt := ReconciledTerminal{
-		MuxID:       tr.MuxID,
-		TerminalID:  info.Ref.TerminalID,
-		Incarnation: info.Ref.Incarnation,
-		State:       TerminalLive,
-		Cols:        info.Cols,
-		Rows:        info.Rows,
-		Title:       info.Title,
-		Cwd:         cwd,
-		Argv:        append([]string(nil), argv...),
+		State: TerminalLive,
+		Cols:  info.Cols,
+		Rows:  info.Rows,
+		Title: info.Title,
+		Cwd:   cwd,
+		Argv:  append([]string(nil), argv...),
 	}
 
 	type respawnResult struct {
-		Workspace WorkspaceDoc       `json:"workspace"`
+		Workspace storedWorkspaceDoc `json:"workspace"`
 		Terminal  ReconciledTerminal `json:"terminal"`
 	}
 
@@ -1232,9 +1153,9 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 			r.Terminal.Spawn.Argv = append([]string(nil), argv...)
 		}
 		d.Resources[resID] = r
-		out := respawnResult{Workspace: *d, Terminal: rt}
-		out.Workspace.Rev = d.Rev + 1
-		return json.Marshal(out)
+		stored := toStoredWorkspaceDoc(*d)
+		stored.Rev = d.Rev + 1
+		return json.Marshal(respawnResult{Workspace: stored, Terminal: rt})
 	})
 	if err != nil {
 		if createdNew {
@@ -1247,142 +1168,11 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 			_ = client.CloseTerminal(context.Background(), info.Ref, true)
 		}
 		var decoded respawnResult
-		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Terminal.TerminalID != 0 {
-			return decoded.Workspace, decoded.Terminal, true, nil
+		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Workspace.ID != "" {
+			return fromStoredWorkspaceDoc(decoded.Workspace), decoded.Terminal, true, nil
 		}
 	}
 	return updated, rt, wasReplay, nil
-}
-
-// AttachResourceReq re-attaches a detached resource OR adopts an unattached gmuxd terminal.
-type AttachResourceReq struct {
-	ExpectedRev   int64   `json:"expected_rev"`
-	OpID          string  `json:"op_id,omitempty"`
-	TabID         string  `json:"tab_id"`
-	TargetStackID string  `json:"target_stack_id,omitempty"`
-	Index         *int    `json:"index,omitempty"` // nil appends; non-nil inserts at index (0 = front)
-	SplitDir      string  `json:"split_dir,omitempty"`
-	SplitAfter    bool    `json:"split_after,omitempty"`
-	SplitRatio    float64 `json:"split_ratio,omitempty"`
-	Title         string  `json:"title,omitempty"`
-
-	// For adopting an unattached gmuxd terminal when resource_id == "adopt":
-	MuxID       string `json:"mux_id,omitempty"`
-	TerminalID  uint64 `json:"terminal_id,omitempty"`
-	Incarnation uint64 `json:"incarnation,omitempty"`
-}
-
-// AttachResource attaches an unattached Resource (from CloseDetach) or adopts
-// an unattached gmuxd terminal into tab_id.
-func (sv *Service) AttachResource(_ context.Context, wsIDOrSlug, resID string, req AttachResourceReq) (WorkspaceDoc, Surface, bool, error) {
-	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
-	if err != nil {
-		return WorkspaceDoc{}, Surface{}, false, err
-	}
-	if err := ValidateTabID(req.TabID); err != nil {
-		return WorkspaceDoc{}, Surface{}, false, err
-	}
-	var splitDir SplitDir
-	if req.SplitDir != "" {
-		splitDir, err = ParseSplitDir(req.SplitDir)
-		if err != nil {
-			return WorkspaceDoc{}, Surface{}, false, err
-		}
-	}
-	digest, err := DigestPayload(struct {
-		ResID string            `json:"res_id"`
-		Req   AttachResourceReq `json:"req"`
-	}{ResID: resID, Req: req})
-	if err != nil {
-		return WorkspaceDoc{}, Surface{}, false, err
-	}
-
-	type attachResult struct {
-		Workspace WorkspaceDoc `json:"workspace"`
-		Surface   Surface      `json:"surface"`
-	}
-
-	var attachedSurface Surface
-	updated, resBytes, wasReplay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
-		tab, ok := d.Tabs[req.TabID]
-		if !ok {
-			return nil, ErrNotFound
-		}
-
-		var targetResID string
-		var kind SurfaceKind
-		if resID == "adopt" {
-			if err := gmux.ValidateMuxID(req.MuxID); err != nil {
-				return nil, err
-			}
-			if req.TerminalID == 0 {
-				return nil, fmt.Errorf("%w: terminal_id required to adopt", ErrValidation)
-			}
-			newResID := NewResourceID()
-			d.Resources[newResID] = Resource{
-				ID:   newResID,
-				Kind: SurfaceTerminal,
-				Terminal: &TerminalResource{
-					MuxID:           req.MuxID,
-					TerminalID:      req.TerminalID,
-					LastIncarnation: req.Incarnation,
-				},
-			}
-			targetResID = newResID
-			kind = SurfaceTerminal
-		} else {
-			if err := ValidateResourceID(resID); err != nil {
-				return nil, err
-			}
-			res, ok := d.Resources[resID]
-			if !ok {
-				return nil, ErrNotFound
-			}
-			for _, existing := range d.Surfaces {
-				if existing.ResourceID == resID {
-					return nil, fmt.Errorf("%w: resource %s is already attached to surface %s", ErrValidation, resID, existing.ID)
-				}
-			}
-			targetResID = resID
-			kind = res.Kind
-		}
-
-		sfc := Surface{
-			ID:         NewSurfaceID(),
-			Kind:       kind,
-			ResourceID: targetResID,
-			Title:      req.Title,
-		}
-		attachedSurface = sfc
-		d.Surfaces[sfc.ID] = sfc
-		if req.SplitDir != "" {
-			if _, serr := SplitStack(&tab, req.TargetStackID, splitDir, req.SplitAfter, req.SplitRatio, sfc.ID); serr != nil {
-				return nil, serr
-			}
-		} else {
-			idx := -1
-			if req.Index != nil {
-				idx = *req.Index
-			}
-			if ierr := InsertIntoStack(&tab, req.TargetStackID, sfc.ID, idx); ierr != nil {
-				return nil, ierr
-			}
-		}
-		d.Tabs[req.TabID] = tab
-		out := attachResult{Workspace: *d, Surface: sfc}
-		out.Workspace.Rev = d.Rev + 1
-		return json.Marshal(out)
-	})
-	if err != nil {
-		return WorkspaceDoc{}, Surface{}, false, err
-	}
-	if wasReplay {
-		var decoded attachResult
-		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Surface.ID != "" {
-			return decoded.Workspace, decoded.Surface, true, nil
-		}
-	}
-	return updated, attachedSurface, wasReplay, nil
 }
 
 // ListClosed returns the workspace's recently-closed undo ring newest-first.
@@ -1422,8 +1212,7 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 	if resBytes, found, rerr := sv.store.CheckOpReplay(wsID, op); rerr != nil {
 		return WorkspaceDoc{}, false, rerr
 	} else if found {
-		var decoded WorkspaceDoc
-		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.ID != "" {
+		if decoded, uerr := unmarshalStoredWorkspaceDoc(resBytes); uerr == nil && decoded.ID != "" {
 			return decoded, true, nil
 		}
 	}
@@ -1530,8 +1319,7 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		for _, tr := range spawned {
 			sv.bestEffortCloseTerminal(ctx, tr)
 		}
-		var decoded WorkspaceDoc
-		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.ID != "" {
+		if decoded, uerr := unmarshalStoredWorkspaceDoc(resBytes); uerr == nil && decoded.ID != "" {
 			return decoded, true, nil
 		}
 		return doc, true, nil
@@ -1610,7 +1398,7 @@ func (sv *Service) prepareSurfaceResourceWithID(ctx context.Context, ws Workspac
 
 		tctx, cancel := context.WithTimeout(ctx, serviceTimeout)
 		defer cancel()
-		client, err := sv.mux.EnsureRunning(tctx, ws.MuxID, ws.Ephemeral)
+		client, err := sv.mux.EnsureRunning(tctx)
 		if err != nil {
 			return Surface{}, Resource{}, err
 		}
@@ -1642,7 +1430,6 @@ func (sv *Service) prepareSurfaceResourceWithID(ctx context.Context, ws Workspac
 			ID:   resID,
 			Kind: SurfaceTerminal,
 			Terminal: &TerminalResource{
-				MuxID:           ws.MuxID,
 				TerminalID:      info.Ref.TerminalID,
 				LastIncarnation: info.Ref.Incarnation,
 				Spawn:           &spawnSpec,
@@ -1683,7 +1470,7 @@ func (sv *Service) bestEffortCloseTerminal(ctx context.Context, tr TerminalResou
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	client, err := sv.mux.DialExisting(cctx, tr.MuxID)
+	client, err := sv.mux.DialExisting(cctx)
 	if err != nil {
 		return
 	}

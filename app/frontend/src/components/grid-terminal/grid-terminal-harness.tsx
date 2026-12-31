@@ -11,16 +11,15 @@ import { GridTerminal } from "./grid-terminal";
 
 interface HarnessPane {
   key: string;
-  terminalId: number;
+  target: string;
   readOnly: boolean;
   takeOwnership: boolean;
   findOpen: boolean;
-  draftTerminalId: string;
+  draftTarget: string;
   title: string;
 }
 
 function parseInitialConfig(): {
-  muxId: string;
   panes: HarnessPane[];
   backend: PreferredBackend;
   fontSize: number;
@@ -29,8 +28,7 @@ function parseInitialConfig(): {
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search)
       : new URLSearchParams();
-  const muxId = params.get("muxId") || "e2e-mux";
-  const rawTerms = params.get("t") || params.get("terminals") || "1";
+  const rawTargets = params.get("t") || params.get("targets") || "sfc_01HARNESS000000000000000001";
   const rawReadOnly = params.get("readOnly") || "";
   const roParts = rawReadOnly.split(",");
   const backendParam = params.get("backend");
@@ -48,26 +46,26 @@ function parseInitialConfig(): {
         ? 11
         : 13;
 
-  const termIds = rawTerms
+  const targets = rawTargets
     .split(",")
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  if (termIds.length === 0) termIds.push(1);
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (targets.length === 0) targets.push("sfc_01HARNESS000000000000000001");
 
-  const panes: HarnessPane[] = termIds.map((terminalId, idx) => {
+  const panes: HarnessPane[] = targets.map((target, idx) => {
     const ro = roParts.length === 1 ? roParts[0] === "1" : roParts[idx] === "1";
     return {
       key: `pane-${idx + 1}`,
-      terminalId,
+      target,
       readOnly: ro,
       takeOwnership: params.get("takeOwnership") === "1",
       findOpen: false,
-      draftTerminalId: String(terminalId),
-      title: `Terminal ${terminalId}`,
+      draftTarget: target,
+      title: target,
     };
   });
 
-  return { muxId, panes, backend, fontSize };
+  return { panes, backend, fontSize };
 }
 
 export function GridTerminalHarnessPage() {
@@ -75,7 +73,6 @@ export function GridTerminalHarnessPage() {
   const { theme } = useTheme();
   const { setTheme } = useThemeActions();
 
-  const [muxId, setMuxId] = useState(initial.muxId);
   const [panes, setPanes] = useState<HarnessPane[]>(initial.panes);
   const [backend, setBackend] = useState<PreferredBackend>(initial.backend);
   const [fontSize, setFontSize] = useState(initial.fontSize);
@@ -101,18 +98,17 @@ export function GridTerminalHarnessPage() {
 
   const addPane = useCallback(() => {
     setPanes((list) => {
-      const maxId = list.reduce((m, p) => Math.max(m, p.terminalId), 0);
-      const nextId = maxId + 1;
+      const nextTarget = `sfc_01HARNESS0000000000000000${String(list.length + 1).padStart(2, "0")}`;
       return [
         ...list,
         {
           key: `pane-${Date.now()}-${list.length + 1}`,
-          terminalId: nextId,
+          target: nextTarget,
           readOnly: false,
           takeOwnership: false,
           findOpen: false,
-          draftTerminalId: String(nextId),
-          title: `Terminal ${nextId}`,
+          draftTarget: nextTarget,
+          title: nextTarget,
         },
       ];
     });
@@ -129,17 +125,6 @@ export function GridTerminalHarnessPage() {
     >
       {/* Harness controls */}
       <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-b border-border bg-bg-chrome shrink-0">
-        <label className="flex items-center gap-1">
-          <span className="text-text-secondary">mux:</span>
-          <input
-            type="text"
-            data-testid="harness-mux-input"
-            value={muxId}
-            onChange={(e) => setMuxId(e.target.value)}
-            className="w-24 px-1.5 py-0.5 rounded bg-bg-card border border-border text-text-primary"
-          />
-        </label>
-
         <button
           type="button"
           data-testid="harness-add-pane"
@@ -245,22 +230,21 @@ export function GridTerminalHarnessPage() {
                 {pane.title}
               </span>
               <input
-                type="number"
-                min={1}
+                type="text"
                 data-testid={`harness-pane-${idx}-term-input`}
-                value={pane.draftTerminalId}
+                value={pane.draftTarget}
                 onChange={(e) =>
-                  updatePane(pane.key, (p) => ({ ...p, draftTerminalId: e.target.value }))
+                  updatePane(pane.key, (p) => ({ ...p, draftTarget: e.target.value }))
                 }
-                className="w-14 px-1 py-0.5 rounded bg-bg-inset border border-border text-text-primary"
+                className="w-28 px-1 py-0.5 rounded bg-bg-inset border border-border text-text-primary"
               />
               <button
                 type="button"
                 data-testid={`harness-pane-${idx}-switch`}
                 onClick={() => {
-                  const nextId = Number(pane.draftTerminalId);
-                  if (Number.isFinite(nextId) && nextId > 0) {
-                    updatePane(pane.key, (p) => ({ ...p, terminalId: nextId }));
+                  const nextTarget = pane.draftTarget.trim();
+                  if (nextTarget) {
+                    updatePane(pane.key, (p) => ({ ...p, target: nextTarget }));
                   }
                 }}
                 className="px-1.5 py-0.5 rounded border border-border hover:border-accent-green"
@@ -303,8 +287,7 @@ export function GridTerminalHarnessPage() {
             <div className="flex-1 min-h-0">
               <GridTerminal
                 testId={`grid-terminal-${idx}`}
-                muxId={muxId}
-                terminalId={pane.terminalId}
+                target={pane.target}
                 readOnly={pane.readOnly}
                 takeOwnership={pane.takeOwnership}
                 preferredBackend={backend}
@@ -316,7 +299,7 @@ export function GridTerminalHarnessPage() {
                 }
                 onFocusRequest={() => setFocusedPaneKey(pane.key)}
                 onTitleChange={(title) =>
-                  updatePane(pane.key, (p) => ({ ...p, title: title || `Terminal ${p.terminalId}` }))
+                  updatePane(pane.key, (p) => ({ ...p, title: title || p.target }))
                 }
                 onBell={() => setBellCount((c) => c + 1)}
                 onProgressChange={setProgress}

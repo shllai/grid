@@ -3,7 +3,6 @@ package gridstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -73,7 +72,7 @@ func pushClosedTx(ctx context.Context, tx *sql.Tx, wsID string, entry ClosedEntr
 		nanos++
 	}
 
-	data, err := json.Marshal(entry)
+	data, err := marshalStoredClosedEntry(entry)
 	if err != nil {
 		return entry, fmt.Errorf("closed push marshal %s: %w", wsID, err)
 	}
@@ -123,8 +122,8 @@ func (s *Store) ListClosed(wsID string) ([]ClosedEntry, error) {
 			if err := rows.Scan(&raw); err != nil {
 				return err
 			}
-			var rec ClosedEntry
-			if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			rec, uerr := unmarshalStoredClosedEntry([]byte(raw))
+			if uerr != nil {
 				continue
 			}
 			out = append(out, rec)
@@ -158,9 +157,9 @@ func (s *Store) LoadClosed(wsID, closedID string) (*ClosedEntry, error) {
 			}
 			return err
 		}
-		var rec ClosedEntry
-		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-			return fmt.Errorf("decode closed entry %s/%s: %w", wsID, closedID, err)
+		rec, uerr := unmarshalStoredClosedEntry([]byte(raw))
+		if uerr != nil {
+			return fmt.Errorf("decode closed entry %s/%s: %w", wsID, closedID, uerr)
 		}
 		entry = &rec
 		return nil

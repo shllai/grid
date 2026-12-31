@@ -28,7 +28,7 @@ func setupGridRiffTest(t *testing.T) (*gridstore.Store, *gridstore.MuxManager, s
 	muxMgr := gridstore.NewMuxManager(muxDir, "")
 
 	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		Rev:           1,
@@ -36,7 +36,6 @@ func setupGridRiffTest(t *testing.T) (*gridstore.Store, *gridstore.MuxManager, s
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		AgentPreset:   "ws-preset",
 		Ephemeral:     true,
 		TabOrder:      []string{},
@@ -83,7 +82,7 @@ func TestSpawnGridMultiTerminalSplitTab(t *testing.T) {
 		t.Fatalf("SpawnGrid: %v", err)
 	}
 
-	if len(res.TerminalIDs) != 2 || len(res.SurfaceIDs) != 2 || res.Branch != "feat/grid-riff" {
+	if len(res.ResourceIDs) != 2 || len(res.SurfaceIDs) != 2 || res.Branch != "feat/grid-riff" {
 		t.Fatalf("unexpected GridResult: %+v", res)
 	}
 	wantURL := "https://hk.example.test/workspace/hexokit/" + res.TabID + "#" + res.SurfaceIDs[0]
@@ -201,8 +200,8 @@ func TestSpawnGridCommitFailureRollsBackTerminals(t *testing.T) {
 	if len(doc.TabOrder) != 0 {
 		t.Fatalf("expected 0 tabs committed on rollback, got %v", doc.TabOrder)
 	}
-	if muxMgr.IsSocketPresent(wsID) {
-		c, derr := muxMgr.DialExisting(ctx, wsID)
+	if muxMgr.IsSocketPresent() {
+		c, derr := muxMgr.DialExisting(ctx)
 		if derr == nil {
 			defer c.Close()
 			terms, lerr := c.ListTerminals(ctx)

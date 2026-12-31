@@ -8,17 +8,17 @@ description: "Grid terminal inspection, input validation, busy and waiting guard
 
 ## Resolving a Grid target
 
-`cmd/grid/mux_grid.go` sends Grid terminal operations to `/api/grid/terminals` through `internal/gridclient`. Outside a tool invocation, target selection uses explicit `--host`, then the configured default, then the local origin. [MCP](/grid/automation/mcp.md) confines tool calls to the serving machine.
+`cmd/grid/mux_grid.go` sends Grid terminal operations to `/api/grid/terminals` through `internal/gridclient` using public Grid entity `target` IDs (`sfc_<ULID>`, `res_<ULID>`, `tab_<ULID>`, or canonical Grid refs; self-targeting inside a local Grid terminal resolves `GMUX_TERMINAL_ID` via read-only `state.db` to its public `sfc_<ULID>` before calling HTTP). `--mux` and `--expected-incarnation` are removed, and raw numeric terminal targets are rejected. Outside a tool invocation, target selection uses explicit `--host`, then the configured default, then the local origin. [MCP](/grid/automation/mcp.md) confines tool calls to the serving machine.
 
-`api/grid_terminals.go` resolves the target through the workspace store and checks the current gmux terminal and incarnation. A moved or replaced resource can produce `409 stale_target`. Resolve again before further writes. Never substitute a terminal by its position in a list.
+`api/grid_terminals.go` resolves the public target through the workspace store and verifies the stored private `(terminal_id, last_incarnation)` internally against the host `gmuxd`. A moved or replaced resource produces `409 stale_target` naming only the public target. Resolve again before further writes. Never substitute a terminal by its position in a list.
 
 | CLI | Server behavior |
 |---|---|
-| `grid mux panes` | GET the inventory for discovery. |
-| `grid mux capture` | POST to `/capture` for scrollback and terminal metadata. |
+| `grid mux panes [--workspace <ws>]` | GET `/api/grid/terminals` (optional `?workspace=`) returning public workspace/tab/surface IDs with zero `mux_id`/`terminal_id`/`incarnation`. |
+| `grid mux capture` | POST to `/capture` for scrollback and terminal metadata (`--- terminal <target> ---`). |
 | `grid mux await` | POST to `/await` with an explicit condition and timeout. Use `--after-active` when an initial idle sample could satisfy the condition too soon. |
-| `grid mux send` | POST to `/send`. A supplied expected incarnation guards against a different process occupying the target. |
-| `grid mux kill` | POST to `/kill`. Recheck activity and identity before terminating. |
+| `grid mux send` | POST to `/send`; server verifies stored incarnation internally against `gmuxd` before delivery. |
+| `grid mux kill` | POST to `/kill`; terminates only that terminal session while leaving siblings and host `gmuxd` alive. |
 
 ## Interpreting a send
 

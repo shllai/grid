@@ -40,7 +40,6 @@ async function mockBackend(page: Page): Promise<void> {
             id: WS_ID,
             slug: "default",
             name: "Default",
-            mux_id: WS_ID,
             store_state: "ok",
             tab_count: 1,
             mux_running: false,
@@ -62,7 +61,6 @@ async function mockBackend(page: Page): Promise<void> {
           id: WS_ID,
           slug: "default",
           name: "Default",
-          mux_id: WS_ID,
           tab_order: [TAB_ID],
           tabs: {
             [TAB_ID]: {
@@ -87,7 +85,7 @@ async function mockBackend(page: Page): Promise<void> {
         surfaces: {
           [SFC_ID]: { id: SFC_ID, kind: "webview", resource_id: RES_ID, state: "ready" },
         },
-        daemons: { [WS_ID]: { mux_id: WS_ID, reachable: false } },
+        engine: { reachable: false, status: "stopped" },
       }),
     }),
   );

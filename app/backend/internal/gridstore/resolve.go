@@ -4,15 +4,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"grid/internal/gmux"
 )
 
 // ResolvedTarget is the result of resolving a canonical or legacy Grid tab/surface reference.
 type ResolvedTarget struct {
 	WorkspaceID   string `json:"workspace_id"`
 	WorkspaceSlug string `json:"workspace_slug"`
-	MuxID         string `json:"mux_id"`
 	TabID         string `json:"tab_id"`
 	SurfaceID     string `json:"surface_id,omitempty"`
 	ResourceID    string `json:"resource_id,omitempty"`
@@ -45,7 +42,6 @@ func (s *Store) ResolveTargetWithOrigin(origin, wsSlugOrID, tabOrLegacyWindow, f
 	out := ResolvedTarget{
 		WorkspaceID:   doc.ID,
 		WorkspaceSlug: doc.Slug,
-		MuxID:         doc.MuxID,
 		TabID:         tab.ID,
 		CanonicalPath: "/workspace/" + doc.Slug + "/" + tab.ID,
 	}
@@ -182,11 +178,8 @@ func resolveFragmentInTab(doc WorkspaceDoc, tab Tab, frag string) (Surface, erro
 }
 
 // ResolveTerminalOwner locates the WorkspaceDoc, Tab (if currently placed), and
-// Surface owning (muxID, terminalID) by scanning grid/workspaces/*.json.
-func (s *Store) ResolveTerminalOwner(muxID string, terminalID uint64) (WorkspaceDoc, *Tab, *Surface, bool, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return WorkspaceDoc{}, nil, nil, false, err
-	}
+// Surface owning terminalID by scanning workspaces in state.db.
+func (s *Store) ResolveTerminalOwner(terminalID uint64) (WorkspaceDoc, *Tab, *Surface, bool, error) {
 	if terminalID == 0 {
 		return WorkspaceDoc{}, nil, nil, false, fmt.Errorf("%w: terminal_id must be non-zero", ErrValidation)
 	}
@@ -202,7 +195,7 @@ func (s *Store) ResolveTerminalOwner(muxID string, terminalID uint64) (Workspace
 		var matchedResID string
 		for resID, res := range doc.Resources {
 			if res.Kind == SurfaceTerminal && res.Terminal != nil &&
-				res.Terminal.MuxID == muxID && res.Terminal.TerminalID == terminalID {
+				res.Terminal.TerminalID == terminalID {
 				matchedResID = resID
 				break
 			}

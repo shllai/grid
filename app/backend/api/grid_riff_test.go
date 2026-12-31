@@ -66,7 +66,7 @@ func TestGridRiff_SingleflightIdempotencyAndOpLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsDoc.ID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	repo := initTestRepoForAPIRiff(t)
 	wtPath := t.TempDir()

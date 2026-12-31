@@ -15,7 +15,6 @@ function makeWorkspaceDoc(rev: number, title = "Tab 1"): WorkspaceDoc {
     id: "ws_1",
     slug: "alpha",
     name: "Alpha",
-    mux_id: "ws_1",
     tab_order: ["tab_1"],
     tabs: {
       tab_1: {
@@ -46,14 +45,13 @@ const sampleHost: ReconciledHost = {
     rev: 1,
     updated_at: "2026-12-27T00:00:00Z",
     workspace_order: ["ws_1"],
-    workspaces: { ws_1: { id: "ws_1", slug: "alpha", name: "Alpha", mux_id: "ws_1" } },
+    workspaces: { ws_1: { id: "ws_1", slug: "alpha", name: "Alpha" } },
   },
   workspaces: [
     {
       id: "ws_1",
       slug: "alpha",
       name: "Alpha",
-      mux_id: "ws_1",
       store_state: "ok",
       rev: 1,
       tab_count: 1,
@@ -69,7 +67,6 @@ function makeReconciled(ws: WorkspaceDoc): ReconciledWorkspace {
     surfaces: {
       sfc_1: { ...ws.surfaces.sfc_1, state: "ready" },
     },
-    daemons: {},
   };
 }
 

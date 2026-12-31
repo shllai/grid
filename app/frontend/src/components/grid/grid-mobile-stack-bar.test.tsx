@@ -39,8 +39,6 @@ describe("GridMobileStackBar", () => {
 
     unregisterTerminal = registerActiveGridTerminal({
       surfaceId: "sfc_term",
-      muxId: "ws_1",
-      terminalId: 1,
       title: "Shell",
       canWrite: () => true,
       sendKey,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -181,9 +182,8 @@ func TestGriddStartupStateContinuityAndIncompatibleWriteRefusal(t *testing.T) {
 			Rev int64 `json:"rev"`
 		} `json:"host"`
 		Workspace struct {
-			ID    string `json:"id"`
-			MuxID string `json:"mux_id"`
-			Rev   int64  `json:"rev"`
+			ID  string `json:"id"`
+			Rev int64  `json:"rev"`
 		} `json:"workspace"`
 	}
 	if err := json.NewDecoder(createWSResp.Body).Decode(&wsCreated); err != nil {
@@ -315,7 +315,6 @@ func TestGriddStartupStateContinuityAndIncompatibleWriteRefusal(t *testing.T) {
 	var wsGot struct {
 		Workspace struct {
 			ID       string         `json:"id"`
-			MuxID    string         `json:"mux_id"`
 			Rev      int64          `json:"rev"`
 			TabOrder []string       `json:"tab_order"`
 			Tabs     map[string]any `json:"tabs"`
@@ -326,7 +325,6 @@ func TestGriddStartupStateContinuityAndIncompatibleWriteRefusal(t *testing.T) {
 	}
 	wsGetResp.Body.Close()
 	if wsGot.Workspace.ID != wsCreated.Workspace.ID ||
-		wsGot.Workspace.MuxID != wsCreated.Workspace.MuxID ||
 		len(wsGot.Workspace.TabOrder) != 1 ||
 		wsGot.Workspace.TabOrder[0] != tabCreated.Tab.ID {
 		t.Fatalf("workspace/tab identity lost across gridd -> grid serve switch: %+v", wsGot.Workspace)
@@ -440,9 +438,8 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 		OK     bool `json:"ok"`
 		Result struct {
 			Workspace struct {
-				ID    string `json:"id"`
-				MuxID string `json:"mux_id"`
-				Rev   int64  `json:"rev"`
+				ID  string `json:"id"`
+				Rev int64  `json:"rev"`
 			} `json:"workspace"`
 		} `json:"result"`
 	}
@@ -450,7 +447,6 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 		t.Fatalf("cli workspace create = %s (%v)", wsOut, err)
 	}
 	wsID := wsEnv.Result.Workspace.ID
-	muxID := wsEnv.Result.Workspace.MuxID
 
 	tabOut := runCLI("grid", "tab", "create", wsID, "--title", "Shell", "--kind", "terminal", "--cwd", workDir, "--json")
 	var tabEnv struct {
@@ -465,8 +461,8 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 		t.Fatalf("cli tab create = %s (%v)", tabOut, err)
 	}
 
-	// 2. Capture live gmuxd engine PID and terminal identity before restart.
-	muxDir := filepath.Join(stateHome, "grid", "mux", muxID)
+	// 2. Capture live host gmuxd engine PID and terminal identity before restart.
+	muxDir := filepath.Join(stateHome, "grid", "mux")
 	enginePIDBefore, err := gridstore.ReadMuxPID(muxDir)
 	if err != nil || enginePIDBefore <= 0 {
 		t.Fatalf("ReadMuxPID(%s) = (%d, %v)", muxDir, enginePIDBefore, err)
@@ -478,8 +474,7 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 	})
 
 	fetchTerminals := func(base string) []struct {
-		TerminalID  uint64 `json:"terminal_id"`
-		Incarnation uint64 `json:"incarnation"`
+		SurfaceID   string `json:"surface_id"`
 		State       string `json:"state"`
 		WorkspaceID string `json:"workspace_id"`
 	} {
@@ -489,23 +484,31 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 			t.Fatalf("GET /api/grid/terminals: %v", gerr)
 		}
 		defer resp.Body.Close()
+		raw, rerr := io.ReadAll(resp.Body)
+		if rerr != nil {
+			t.Fatalf("read terminals: %v", rerr)
+		}
+		for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
+			if strings.Contains(string(raw), forbidden) {
+				t.Fatalf("GET /api/grid/terminals leaked %q: %s", forbidden, string(raw))
+			}
+		}
 		var body struct {
 			Terminals []struct {
-				TerminalID  uint64 `json:"terminal_id"`
-				Incarnation uint64 `json:"incarnation"`
+				SurfaceID   string `json:"surface_id"`
 				State       string `json:"state"`
 				WorkspaceID string `json:"workspace_id"`
 			} `json:"terminals"`
 		}
-		if derr := json.NewDecoder(resp.Body).Decode(&body); derr != nil {
+		if derr := json.Unmarshal(raw, &body); derr != nil {
 			t.Fatalf("decode terminals: %v", derr)
 		}
 		return body.Terminals
 	}
 
 	termsBefore := fetchTerminals(base1)
-	if len(termsBefore) != 1 {
-		t.Fatalf("termsBefore len = %d, want 1 (%+v)", len(termsBefore), termsBefore)
+	if len(termsBefore) != 1 || !strings.HasPrefix(termsBefore[0].SurfaceID, "sfc_") {
+		t.Fatalf("termsBefore = %+v, want 1 live surface", termsBefore)
 	}
 
 	// 3. Verify preserved resource endpoints on headless gridd (never return headless_server 404).
@@ -552,8 +555,8 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 	}
 	termsAfter := fetchTerminals(base2)
 	if len(termsAfter) != 1 ||
-		termsAfter[0].TerminalID != termsBefore[0].TerminalID ||
-		termsAfter[0].Incarnation != termsBefore[0].Incarnation {
+		termsAfter[0].SurfaceID != termsBefore[0].SurfaceID ||
+		termsAfter[0].State != "live" {
 		t.Fatalf("terminal identity changed across gridd restart: before=%+v after=%+v", termsBefore, termsAfter)
 	}
 

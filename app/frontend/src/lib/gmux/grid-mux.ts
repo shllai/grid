@@ -27,9 +27,7 @@ export const GRID_MUX_WAKE_PROBE_TIMEOUT_MS = 3000;
 export const GRID_MUX_SCROLLBACK_TIMEOUT_MS = 10000;
 
 export interface SubscribeStreamOpts {
-  muxId: string;
-  terminalId: number;
-  incarnation?: number;
+  target: string;
   priority?: StreamPriority;
   maxFps?: number;
   readOnly?: boolean;
@@ -60,9 +58,8 @@ export type ScrollbackAnchorInput =
 
 export interface GridStreamHandle {
   readonly id: number;
-  readonly muxId: string;
-  readonly terminalId: number;
-  readonly incarnation: number;
+  readonly target: string;
+  readonly subscribed: boolean;
   readonly readOnly: boolean;
   readonly isOwner: boolean;
   setCallbacks(callbacks: GridStreamCallbacks): void;
@@ -99,7 +96,7 @@ interface InternalStream {
   opts: SubscribeStreamOpts;
   requestedPriority: StreamPriority;
   offscreenPaused: boolean;
-  incarnation: number;
+  subscribed: boolean;
   isOwner: boolean;
   hasSubscribedOnce: boolean;
   closed: boolean;
@@ -202,7 +199,7 @@ export class GridTerminalMux {
       opts: { ...opts, priority: defaultPriority },
       requestedPriority: defaultPriority,
       offscreenPaused: false,
-      incarnation: opts.incarnation ?? 0,
+      subscribed: false,
       isOwner: false,
       hasSubscribedOnce: false,
       closed: false,
@@ -220,14 +217,11 @@ export class GridTerminalMux {
       get id() {
         return st.id;
       },
-      get muxId() {
-        return st.opts.muxId;
+      get target() {
+        return st.opts.target;
       },
-      get terminalId() {
-        return st.opts.terminalId;
-      },
-      get incarnation() {
-        return st.incarnation;
+      get subscribed() {
+        return st.subscribed;
       },
       get readOnly() {
         return Boolean(st.opts.readOnly);
@@ -278,7 +272,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "inputText",
           id: st.id,
-          incarnation: st.incarnation,
           text,
         });
       },
@@ -287,7 +280,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "inputKey",
           id: st.id,
-          incarnation: st.incarnation,
           key,
           modifiers,
           kind,
@@ -298,7 +290,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "inputPaste",
           id: st.id,
-          incarnation: st.incarnation,
           data,
           encoding,
         });
@@ -308,7 +299,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "inputRaw",
           id: st.id,
-          incarnation: st.incarnation,
           dataBase64,
         });
       },
@@ -317,7 +307,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "inputMouse",
           id: st.id,
-          incarnation: st.incarnation,
           kind,
           button,
           col,
@@ -330,7 +319,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "inputFocus",
           id: st.id,
-          incarnation: st.incarnation,
           focused,
         });
       },
@@ -339,7 +327,6 @@ export class GridTerminalMux {
         return mux.sendControl({
           op: "resize",
           id: st.id,
-          incarnation: st.incarnation,
           cols,
           rows,
           cellWidthPx,
@@ -428,7 +415,7 @@ export class GridTerminalMux {
   }
 
   private canWriteStream(st: InternalStream): boolean {
-    return !st.closed && !st.opts.readOnly && st.isOwner && st.incarnation > 0;
+    return !st.closed && !st.opts.readOnly && st.isOwner && st.subscribed;
   }
 
   private unsubscribeStream(id: number): void {
@@ -472,8 +459,8 @@ export class GridTerminalMux {
     if (st.closed) {
       return Promise.reject(new Error("Stream is closed"));
     }
-    if (st.incarnation <= 0) {
-      return Promise.reject(new Error("Stream incarnation not yet established"));
+    if (!st.subscribed) {
+      return Promise.reject(new Error("Stream not yet subscribed"));
     }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error("GridTerminalMux WebSocket is not open"));
@@ -490,7 +477,6 @@ export class GridTerminalMux {
         op: "scrollbackGet",
         id: st.id,
         reqId,
-        incarnation: st.incarnation,
         anchor,
         limit,
       });
@@ -556,6 +542,7 @@ export class GridTerminalMux {
       this.cancelWakeProbe();
       for (const st of this.streams.values()) {
         st.isOwner = false;
+        st.subscribed = false;
       }
       this.notifyConnectionChange(false);
       for (const [reqId, req] of this.pendingScrollback.entries()) {
@@ -581,13 +568,7 @@ export class GridTerminalMux {
     this.sendControl({
       op: "subscribe",
       id: st.id,
-      muxId: st.opts.muxId,
-      terminalId: st.opts.terminalId,
-      ...(st.incarnation > 0
-        ? { incarnation: st.incarnation }
-        : st.opts.incarnation !== undefined
-          ? { incarnation: st.opts.incarnation }
-          : {}),
+      target: st.opts.target,
       priority: effectivePriority,
       ...(st.opts.maxFps !== undefined ? { maxFps: st.opts.maxFps } : {}),
       ...(st.opts.readOnly ? { readOnly: true } : {}),
@@ -621,7 +602,7 @@ export class GridTerminalMux {
       case "subscribed": {
         const st = this.streams.get(parsed.id);
         if (!st || st.closed) return;
-        st.incarnation = parsed.incarnation;
+        st.subscribed = true;
         st.isOwner = parsed.isOwner;
         st.callbacks.onSubscribed?.(parsed);
         break;
@@ -630,6 +611,7 @@ export class GridTerminalMux {
         const st = this.streams.get(parsed.id);
         if (!st) return;
         st.closed = true;
+        st.subscribed = false;
         this.streams.delete(parsed.id);
         if (this.focusedStreamId === parsed.id) {
           this.focusedStreamId = 0;
@@ -660,9 +642,6 @@ export class GridTerminalMux {
       case "stateChanged": {
         const st = this.streams.get(parsed.id);
         if (!st || st.closed) return;
-        if (parsed.incarnation > st.incarnation) {
-          st.incarnation = parsed.incarnation;
-        }
         st.callbacks.onStateChanged?.(parsed);
         break;
       }
@@ -700,10 +679,6 @@ export class GridTerminalMux {
     if (!st || st.closed) return;
 
     if (decoded.kind === GRID_BIN_KIND_SNAPSHOT) {
-      const snapInc = Number(decoded.snapshot.ref.incarnation);
-      if (snapInc > st.incarnation) {
-        st.incarnation = snapInc;
-      }
       st.callbacks.onSnapshot?.(decoded.snapshot);
     } else if (decoded.kind === GRID_BIN_KIND_UPDATE) {
       st.callbacks.onUpdate?.(decoded.update);
@@ -773,6 +748,7 @@ export class GridTerminalMux {
     }
     for (const st of this.streams.values()) {
       st.isOwner = false;
+      st.subscribed = false;
     }
     this.notifyConnectionChange(false);
     if (!this.closed && this.streams.size > 0) {

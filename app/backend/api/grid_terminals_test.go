@@ -39,11 +39,19 @@ func newTestGridTerminalRig(t *testing.T) (http.Handler, *Server, *gridstore.Ser
 	return router, srv, svc, muxMgr, stateDir
 }
 
+func assertNoPrivateEngineIDs(t *testing.T, label, payload string) {
+	t.Helper()
+	for _, forbidden := range []string{"mux_id", "muxId", "terminal_id", "terminalId", "last_incarnation", "incarnation"} {
+		if strings.Contains(payload, forbidden) {
+			t.Fatalf("%s leaked private key %q in payload: %s", label, forbidden, payload)
+		}
+	}
+}
+
 func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testing.T) {
 	router, srv, svc, muxMgr, stateDir := newTestGridTerminalRig(t)
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
-	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
 	_, wsDoc, _, err := svc.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "termws",
@@ -53,8 +61,7 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsID = wsDoc.ID
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	wsID := wsDoc.ID
 
 	wsDoc, tab, _, err := svc.CreateTab(t.Context(), wsID, gridstore.CreateTabReq{
 		ExpectedRev: wsDoc.Rev,
@@ -76,25 +83,23 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 	resID := wsDoc.Surfaces[sfcID].ResourceID
 	termRes := wsDoc.Resources[resID].Terminal
 	termID := termRes.TerminalID
-	inc := termRes.LastIncarnation
 
-	// Register live viewer ownership in GmuxViewers().
+	// Register live viewer ownership in GmuxViewers() keyed by public target sfcID.
 	srv.GmuxViewers().Upsert(GmuxViewer{
 		ClientID:    "viewer-owner-1",
-		MuxID:       termRes.MuxID,
-		TerminalID:  termID,
-		Incarnation: inc,
+		TargetID:    sfcID,
 		IsOwner:     true,
 		Priority:    gmux.PriorityHigh,
 		Device:      "desktop",
 		ConnectedAt: time.Now(),
 	})
 
-	// 1. GET /api/grid/terminals reports ownership & incarnation.
+	// 1. GET /api/grid/terminals reports ownership & public IDs with zero private ID leakage.
 	rec := doGridJSON(t, router, http.MethodGet, "/api/grid/terminals?workspace=termws", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/grid/terminals = %d: %s", rec.Code, rec.Body.String())
 	}
+	assertNoPrivateEngineIDs(t, "GET /api/grid/terminals", rec.Body.String())
 	var listResp struct {
 		Terminals []GridTerminalInfo `json:"terminals"`
 	}
@@ -102,41 +107,48 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 		t.Fatal(err)
 	}
 	if len(listResp.Terminals) != 1 || listResp.Terminals[0].OwnerClientID != "viewer-owner-1" ||
-		listResp.Terminals[0].ViewerCount != 1 || listResp.Terminals[0].Incarnation != inc {
+		listResp.Terminals[0].ViewerCount != 1 || listResp.Terminals[0].Target != sfcID || listResp.Terminals[0].SurfaceID != sfcID {
 		t.Fatalf("unexpected terminals list: %+v", listResp.Terminals)
 	}
 
-	// 2. GET /api/grid/resolve reports ownership/incarnation and rejects stale expected_incarnation.
+	// 2. GET /api/grid/host and GET /api/grid/workspaces/{ws} leak zero private IDs and report single host engine.
+	hostRec := doGridJSON(t, router, http.MethodGet, "/api/grid/host", nil)
+	if hostRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/grid/host = %d: %s", hostRec.Code, hostRec.Body.String())
+	}
+	assertNoPrivateEngineIDs(t, "GET /api/grid/host", hostRec.Body.String())
+
+	wsRec := doGridJSON(t, router, http.MethodGet, "/api/grid/workspaces/"+wsID, nil)
+	if wsRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/grid/workspaces = %d: %s", wsRec.Code, wsRec.Body.String())
+	}
+	assertNoPrivateEngineIDs(t, "GET /api/grid/workspaces", wsRec.Body.String())
+
+	// 3. GET /api/grid/resolve reports ownership without private IDs.
 	resOK := doGridJSON(t, router, http.MethodGet, "/api/grid/resolve?workspace=termws&tab="+tab.ID+"&fragment=tty", nil)
 	if resOK.Code != http.StatusOK {
 		t.Fatalf("GET /api/grid/resolve = %d: %s", resOK.Code, resOK.Body.String())
 	}
+	assertNoPrivateEngineIDs(t, "GET /api/grid/resolve", resOK.Body.String())
 	if !strings.Contains(resOK.Body.String(), "viewer-owner-1") {
 		t.Fatalf("expected owner_client_id in resolve response: %s", resOK.Body.String())
 	}
-	resStale := doGridJSON(t, router, http.MethodGet, "/api/grid/resolve?workspace=termws&tab="+tab.ID+"&fragment=tty&expected_incarnation=999", nil)
-	if resStale.Code != http.StatusConflict || !strings.Contains(resStale.Body.String(), `"stale_target"`) {
-		t.Fatalf("expected 409 stale_target on resolve, got %d: %s", resStale.Code, resStale.Body.String())
+
+	// 4. Raw numeric targets fail closed with 400 and removed /attach route returns 404.
+	numRec := doGridJSON(t, router, http.MethodPost, "/api/grid/terminals/capture", map[string]any{"target": "1"})
+	if numRec.Code != http.StatusBadRequest {
+		t.Fatalf("numeric target status = %d, want 400: %s", numRec.Code, numRec.Body.String())
+	}
+	attachRec := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/resources/"+resID+"/attach", map[string]any{
+		"expected_rev": wsDoc.Rev,
+		"tab_id":       tab.ID,
+	})
+	if attachRec.Code != http.StatusNotFound && attachRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("removed /attach status = %d, want 404 or 405: %s", attachRec.Code, attachRec.Body.String())
 	}
 
-	// 3. Stale expected_incarnation rejected on send/capture/await/kill before mutation.
-	for _, endpoint := range []string{"/api/grid/terminals/capture", "/api/grid/terminals/send", "/api/grid/terminals/await", "/api/grid/terminals/kill"} {
-		body := map[string]any{
-			"target":               sfcID,
-			"expected_incarnation": inc + 7,
-		}
-		if endpoint == "/api/grid/terminals/send" {
-			body["text"] = "echo SHOULD_NOT_RUN"
-		}
-		r := doGridJSON(t, router, http.MethodPost, endpoint, body)
-		if r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), `"stale_target"`) {
-			t.Fatalf("%s stale_target = %d: %s", endpoint, r.Code, r.Body.String())
-		}
-	}
-
-	// 4. Agent-state gate on send (active -> 409 agent_busy; waiting -> 409 agent_waiting unless answer=true).
+	// 5. Agent-state gate on send (active -> 409 agent_busy; waiting -> 409 agent_waiting).
 	if err := gridstore.WriteAgentState(stateDir, gridstore.AgentStateSidecar{
-		MuxID:      termRes.MuxID,
 		TerminalID: termID,
 		State:      "active",
 		StateAt:    time.Now().Unix(),
@@ -152,7 +164,6 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 	}
 
 	if err := gridstore.WriteAgentState(stateDir, gridstore.AgentStateSidecar{
-		MuxID:      termRes.MuxID,
 		TerminalID: termID,
 		State:      "waiting",
 		StateAt:    time.Now().Unix(),
@@ -169,7 +180,6 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 
 	// Reset to idle, send command, and capture output.
 	if err := gridstore.WriteAgentState(stateDir, gridstore.AgentStateSidecar{
-		MuxID:      termRes.MuxID,
 		TerminalID: termID,
 		State:      "idle",
 		StateAt:    time.Now().Unix(),
@@ -177,13 +187,13 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 		t.Fatal(err)
 	}
 	sendOK := doGridJSON(t, router, http.MethodPost, "/api/grid/terminals/send", map[string]any{
-		"target":               sfcID,
-		"expected_incarnation": inc,
-		"text":                 "echo API_TERM_OK",
+		"target": sfcID,
+		"text":   "echo API_TERM_OK",
 	})
 	if sendOK.Code != http.StatusOK || !strings.Contains(sendOK.Body.String(), `"delivered"`) {
 		t.Fatalf("send OK = %d: %s", sendOK.Code, sendOK.Body.String())
 	}
+	assertNoPrivateEngineIDs(t, "POST /api/grid/terminals/send", sendOK.Body.String())
 
 	deadline := time.Now().Add(3 * time.Second)
 	found := false
@@ -195,6 +205,7 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 		})
 		if capRec.Code == http.StatusOK && strings.Contains(capRec.Body.String(), "API_TERM_OK") {
 			found = true
+			assertNoPrivateEngineIDs(t, "POST /api/grid/terminals/capture", capRec.Body.String())
 			if !strings.Contains(capRec.Body.String(), "viewer-owner-1") {
 				t.Fatalf("expected viewer ownership on capture: %s", capRec.Body.String())
 			}
@@ -206,7 +217,7 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 		t.Fatal("capture never observed API_TERM_OK")
 	}
 
-	// 5. Await idle succeeds immediately.
+	// 6. Await idle succeeds immediately without leaking private IDs.
 	awaitRec := doGridJSON(t, router, http.MethodPost, "/api/grid/terminals/await", map[string]any{
 		"target":  sfcID,
 		"until":   "idle",
@@ -215,14 +226,44 @@ func TestGridTerminals_ListOwnershipCaptureSendAwaitKillAndStaleTarget(t *testin
 	if awaitRec.Code != http.StatusOK || !strings.Contains(awaitRec.Body.String(), `"idle"`) {
 		t.Fatalf("await = %d: %s", awaitRec.Code, awaitRec.Body.String())
 	}
+	assertNoPrivateEngineIDs(t, "POST /api/grid/terminals/await", awaitRec.Body.String())
 
-	// 6. Kill succeeds, and subsequent capture rejects with stale_target (409).
+	// 7. External respawn causes server-side LastIncarnation mismatch -> 409 stale_target without leaking IDs.
+	c, derr := muxMgr.DialExisting(t.Context())
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	if _, rerr := c.RespawnTerminal(t.Context(), gmux.TerminalRespawnMsg{
+		Ref:  gmux.TerminalRef{TerminalID: termID, Incarnation: termRes.LastIncarnation},
+		Argv: []string{"/bin/sh"},
+	}); rerr != nil {
+		_ = c.Close()
+		t.Fatalf("external RespawnTerminal: %v", rerr)
+	}
+	_ = c.Close()
+
+	staleSend := doGridJSON(t, router, http.MethodPost, "/api/grid/terminals/send", map[string]any{
+		"target": sfcID,
+		"text":   "echo STALE_SHOULD_FAIL",
+	})
+	if staleSend.Code != http.StatusConflict || !strings.Contains(staleSend.Body.String(), `"stale_target"`) {
+		t.Fatalf("expected 409 stale_target after external respawn, got %d: %s", staleSend.Code, staleSend.Body.String())
+	}
+	assertNoPrivateEngineIDs(t, "stale_target error", staleSend.Body.String())
+
+	// Grid RespawnResource updates state.db LastIncarnation, then Kill succeeds.
+	wsDoc, _, _, err = svc.RespawnResource(t.Context(), wsID, resID, gridstore.RespawnResourceReq{ExpectedRev: wsDoc.Rev})
+	if err != nil {
+		t.Fatalf("RespawnResource: %v", err)
+	}
+
 	killRec := doGridJSON(t, router, http.MethodPost, "/api/grid/terminals/kill", map[string]any{
 		"target": sfcID,
 	})
 	if killRec.Code != http.StatusOK || !strings.Contains(killRec.Body.String(), `"killed"`) {
 		t.Fatalf("kill = %d: %s", killRec.Code, killRec.Body.String())
 	}
+	assertNoPrivateEngineIDs(t, "POST /api/grid/terminals/kill", killRec.Body.String())
 
 	afterKill := doGridJSON(t, router, http.MethodPost, "/api/grid/terminals/capture", map[string]any{
 		"target": sfcID,

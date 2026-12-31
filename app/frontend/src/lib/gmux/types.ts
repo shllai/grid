@@ -388,9 +388,7 @@ export type GridWsClientControl =
   | {
       op: "subscribe";
       id: number;
-      muxId: string;
-      terminalId: number;
-      incarnation?: number;
+      target: string;
       priority?: StreamPriority;
       maxFps?: number;
       readOnly?: boolean;
@@ -401,11 +399,10 @@ export type GridWsClientControl =
   | { op: "resync"; id: number; lastSeenSeq: number }
   | { op: "setPriority"; id: number; priority: StreamPriority; maxFps?: number }
   | { op: "focus"; id: number }
-  | { op: "inputText"; id: number; incarnation: number; text: string }
+  | { op: "inputText"; id: number; text: string }
   | {
       op: "inputKey";
       id: number;
-      incarnation: number;
       key: string;
       modifiers?: number;
       kind?: KeyEventKind;
@@ -413,26 +410,23 @@ export type GridWsClientControl =
   | {
       op: "inputPaste";
       id: number;
-      incarnation: number;
       data: string;
       encoding?: "utf8" | "base64";
     }
-  | { op: "inputRaw"; id: number; incarnation: number; dataBase64: string }
+  | { op: "inputRaw"; id: number; dataBase64: string }
   | {
       op: "inputMouse";
       id: number;
-      incarnation: number;
       kind: MouseEventKind;
       button: MouseButton;
       col: number;
       row: number;
       modifiers?: number;
     }
-  | { op: "inputFocus"; id: number; incarnation: number; focused: boolean }
+  | { op: "inputFocus"; id: number; focused: boolean }
   | {
       op: "resize";
       id: number;
-      incarnation: number;
       cols: number;
       rows: number;
       cellWidthPx?: number;
@@ -442,7 +436,6 @@ export type GridWsClientControl =
       op: "scrollbackGet";
       id: number;
       reqId: number;
-      incarnation: number;
       anchor:
         | { kind: "offsetFromBottom"; offset: number }
         | { kind: "beforeLineId"; lineId: number }
@@ -455,9 +448,7 @@ export type GridWsServerControl =
   | {
       op: "subscribed";
       id: number;
-      muxId: string;
-      terminalId: number;
-      incarnation: number;
+      target: string;
       priority: StreamPriority;
       effectiveMaxFps: number;
       isOwner: boolean;
@@ -478,8 +469,6 @@ export type GridWsServerControl =
   | {
       op: "stateChanged";
       id: number;
-      terminalId: number;
-      incarnation: number;
       state: TerminalStateKind;
       exitCode: number | null;
       signal: number | null;
@@ -487,8 +476,6 @@ export type GridWsServerControl =
   | {
       op: "terminalEvent";
       id: number;
-      terminalId: number;
-      incarnation: number;
       eventSeq: number;
       event: TerminalEventBody;
     }

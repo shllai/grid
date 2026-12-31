@@ -130,7 +130,7 @@ func TestClosedSetEnumsRoundTrip(t *testing.T) {
 
 	for _, s := range []TerminalLiveState{
 		TerminalLive, TerminalExited, TerminalRestorable,
-		TerminalMissing, TerminalDaemonUnavailable, TerminalUnattached,
+		TerminalMissing, TerminalDaemonUnavailable,
 	} {
 		parsed, err := ParseTerminalLiveState(s.String())
 		if err != nil || parsed != s {
@@ -152,16 +152,6 @@ func TestClosedSetEnumsRoundTrip(t *testing.T) {
 	}
 	if _, err := ParseSurfaceLiveState("bogus"); err == nil {
 		t.Fatal("expected error for bogus SurfaceLiveState")
-	}
-
-	for _, m := range []CloseMode{CloseDetach, CloseTerminate} {
-		parsed, err := ParseCloseMode(m.String())
-		if err != nil || parsed != m {
-			t.Fatalf("CloseMode %q roundtrip = (%q, %v)", m, parsed, err)
-		}
-	}
-	if _, err := ParseCloseMode("bogus"); err == nil {
-		t.Fatal("expected error for bogus CloseMode")
 	}
 
 	for _, h := range []StoreHealth{StoreOK, StoreCorrupt} {
@@ -212,7 +202,6 @@ func TestSchemaJSONRoundTrip(t *testing.T) {
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		TabOrder:      []string{tabID},
 		Tabs: map[string]Tab{
 			tabID: {
@@ -236,7 +225,6 @@ func TestSchemaJSONRoundTrip(t *testing.T) {
 				ID:   resID,
 				Kind: SurfaceTerminal,
 				Terminal: &TerminalResource{
-					MuxID:           wsID,
 					TerminalID:      1001,
 					LastIncarnation: 1,
 					Spawn:           &TerminalSpawnSpec{Cwd: "/tmp", Argv: []string{"/bin/sh"}, Cols: 120, Rows: 36},
@@ -248,6 +236,11 @@ func TestSchemaJSONRoundTrip(t *testing.T) {
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
+	}
+	for _, forbidden := range []string{"mux_id", "terminal_id", "last_incarnation", "incarnation"} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Fatalf("public WorkspaceDoc JSON leaked %q: %s", forbidden, string(raw))
+		}
 	}
 	var decoded WorkspaceDoc
 	if err := json.Unmarshal(raw, &decoded); err != nil {

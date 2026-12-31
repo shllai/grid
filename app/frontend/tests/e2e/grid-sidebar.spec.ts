@@ -242,8 +242,6 @@ test.describe("Grid Sidebar Chrome & Launcher Parity", () => {
       };
       if (json.surfaces?.[t2.surfaceId]?.terminal) {
         json.surfaces[t2.surfaceId].terminal!.agent = {
-          mux_id: ws.id,
-          terminal_id: 1,
           state: "waiting",
           agent_session: "claude:s2",
           agent_result: `res-${resultCounter}`,
@@ -262,8 +260,6 @@ test.describe("Grid Sidebar Chrome & Launcher Parity", () => {
       };
       if (json.surfaces?.[t2.surfaceId]?.terminal) {
         json.surfaces[t2.surfaceId].terminal!.agent = {
-          mux_id: ws.id,
-          terminal_id: 1,
           state: "waiting",
           agent_session: "claude:s2",
           agent_result: `res-${resultCounter}`,

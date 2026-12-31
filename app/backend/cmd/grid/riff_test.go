@@ -326,13 +326,9 @@ func riffTargetFixture(t *testing.T) (repoRoot, tmuxLog, wtLog string) {
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	initStore := gridstore.NewStore(gridDir)
 	seedGridWorkspace(t, initStore, "scratch")
-	scratchID, err := initStore.ResolveWorkspaceID("scratch")
-	if err != nil {
-		t.Fatalf("ResolveWorkspaceID(scratch): %v", err)
-	}
 	_ = initStore.Close()
 	muxMgr := gridstore.NewMuxManager(muxDir, gmuxdBin)
-	t.Cleanup(func() { muxMgr.StopForTest(scratchID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	router, srv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "riff-test")
 	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
@@ -422,7 +418,7 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 			Worktree      string   `json:"worktree"`
 			Branch        string   `json:"branch"`
 			Surfaces      []string `json:"surfaces"`
-			Terminals     []uint64 `json:"terminals"`
+			Resources     []string `json:"resources"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); err != nil {
@@ -434,8 +430,8 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 	if !strings.HasPrefix(doc.Result.URL, "http://127.0.0.1:") || !strings.Contains(doc.Result.URL, "/workspace/scratch/"+doc.Result.TabID) {
 		t.Errorf("url = %q, want http://127.0.0.1:<port>/workspace/scratch/%s...", doc.Result.URL, doc.Result.TabID)
 	}
-	if len(doc.Result.Surfaces) != 1 || len(doc.Result.Terminals) != 1 {
-		t.Errorf("surfaces=%v terminals=%v, want 1 each", doc.Result.Surfaces, doc.Result.Terminals)
+	if len(doc.Result.Surfaces) != 1 || len(doc.Result.Resources) != 1 {
+		t.Errorf("surfaces=%v resources=%v, want 1 each", doc.Result.Surfaces, doc.Result.Resources)
 	}
 	if !strings.HasSuffix(doc.Result.Worktree, "swift-fox") {
 		t.Errorf("worktree = %q, want the wt-created path", doc.Result.Worktree)
@@ -462,7 +458,7 @@ func TestRiffTargetingFlagsJSONReceipt(t *testing.T) {
 		Worktree      string   `json:"worktree"`
 		Branch        string   `json:"branch"`
 		Surfaces      []string `json:"surfaces"`
-		Terminals     []uint64 `json:"terminals"`
+		Resources     []string `json:"resources"`
 	}{}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); err != nil {
 		t.Fatalf("canonical stdout decode: %v (%q)", err, stdout.String())
@@ -769,10 +765,9 @@ func TestRiffPassthroughBoundary(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	initStore := gridstore.NewStore(gridDir)
 	seedGridWorkspace(t, initStore, "scratch")
-	scratchID, _ := initStore.ResolveWorkspaceID("scratch")
 	_ = initStore.Close()
 	muxMgr := gridstore.NewMuxManager(muxDir, gmuxdBin)
-	t.Cleanup(func() { muxMgr.StopForTest(scratchID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	router, srv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "riff-pass-test")
 	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
 	t.Cleanup(func() { _ = svc.Close() })

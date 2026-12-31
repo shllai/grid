@@ -107,7 +107,7 @@ describe("GridTerminalMux", () => {
     globalThis.WebSocket = origWs;
   });
 
-  it("multiplexes independent streams and switches one pane without disturbing another", () => {
+  it("multiplexes independent streams by public target and switches one pane without disturbing another", () => {
     const mux = new GridTerminalMux();
     const onSubA = vi.fn();
     const onSnapA = vi.fn();
@@ -115,11 +115,11 @@ describe("GridTerminalMux", () => {
     const onSnapB = vi.fn();
 
     const handleA = mux.subscribe(
-      { muxId: "default", terminalId: 1 },
+      { target: "sfc_A" },
       { onSubscribed: onSubA, onSnapshot: onSnapA },
     );
     const handleB = mux.subscribe(
-      { muxId: "default", terminalId: 2 },
+      { target: "sfc_B" },
       { onSubscribed: onSubB, onSnapshot: onSnapB },
     );
 
@@ -129,13 +129,13 @@ describe("GridTerminalMux", () => {
     ws.simulateOpen();
 
     expect(ws.sent.filter((m) => m.op === "subscribe")).toHaveLength(2);
+    expect(ws.sent[0]).not.toHaveProperty("muxId");
+    expect(ws.sent[0]).not.toHaveProperty("terminalId");
 
     ws.simulateJson({
       op: "subscribed",
       id: handleA.id,
-      muxId: "default",
-      terminalId: 1,
-      incarnation: 10,
+      target: "sfc_A",
       priority: "high",
       effectiveMaxFps: 60,
       isOwner: true,
@@ -143,18 +143,16 @@ describe("GridTerminalMux", () => {
     ws.simulateJson({
       op: "subscribed",
       id: handleB.id,
-      muxId: "default",
-      terminalId: 2,
-      incarnation: 20,
+      target: "sfc_B",
       priority: "high",
       effectiveMaxFps: 60,
       isOwner: true,
     });
 
-    // Switch Pane A to terminal 3 while Pane B keeps streaming terminal 2
+    // Switch Pane A to sfc_C while Pane B keeps streaming sfc_B
     handleA.unsubscribe();
     const handleA2 = mux.subscribe(
-      { muxId: "default", terminalId: 3 },
+      { target: "sfc_C" },
       { onSubscribed: onSubA, onSnapshot: onSnapA },
     );
     expect(handleA2.id).not.toBe(handleA.id);
@@ -177,8 +175,7 @@ describe("GridTerminalMux", () => {
   it("reconnects with backoff and never auto-escalates takeOwnership on reconnect", () => {
     const mux = new GridTerminalMux();
     const handle = mux.subscribe({
-      muxId: "default",
-      terminalId: 1,
+      target: "sfc_1",
       takeOwnership: true,
     });
 
@@ -186,15 +183,14 @@ describe("GridTerminalMux", () => {
     ws1.simulateOpen();
     expect(ws1.sent[0]).toMatchObject({
       op: "subscribe",
+      target: "sfc_1",
       takeOwnership: true,
     });
 
     ws1.simulateJson({
       op: "subscribed",
       id: handle.id,
-      muxId: "default",
-      terminalId: 1,
-      incarnation: 4,
+      target: "sfc_1",
       priority: "high",
       effectiveMaxFps: 60,
       isOwner: true,
@@ -208,8 +204,9 @@ describe("GridTerminalMux", () => {
     ws2.simulateOpen();
 
     expect(ws2.sent[0].op).toBe("subscribe");
+    expect(ws2.sent[0].target).toBe("sfc_1");
     expect(ws2.sent[0].takeOwnership).toBeUndefined();
-    expect(ws2.sent[0].incarnation).toBe(4);
+    expect(ws2.sent[0]).not.toHaveProperty("incarnation");
 
     mux.close();
   });
@@ -217,8 +214,7 @@ describe("GridTerminalMux", () => {
   it("enforces readOnly guard client-side and resolves scrollbackGet by reqId", async () => {
     const mux = new GridTerminalMux();
     const ro = mux.subscribe({
-      muxId: "default",
-      terminalId: 1,
+      target: "sfc_1",
       readOnly: true,
     });
     const ws = MockWebSocket.instances[0];
@@ -226,9 +222,7 @@ describe("GridTerminalMux", () => {
     ws.simulateJson({
       op: "subscribed",
       id: ro.id,
-      muxId: "default",
-      terminalId: 1,
-      incarnation: 2,
+      target: "sfc_1",
       priority: "normal",
       effectiveMaxFps: 30,
       isOwner: false,
@@ -238,10 +232,11 @@ describe("GridTerminalMux", () => {
     expect(ro.resize(80, 24)).toBe(false);
     expect(ws.sent.some((m) => m.op === "inputText" || m.op === "resize")).toBe(false);
 
-    // ScrollbackGet still works for readOnly observers
+    // ScrollbackGet still works for readOnly observers without incarnation
     const sbPromise = ro.scrollbackGet({ kind: "offsetFromBottom", offset: 0 }, 50);
     const reqMsg = ws.sent.find((m) => m.op === "scrollbackGet")!;
     expect(reqMsg).toBeTruthy();
+    expect(reqMsg).not.toHaveProperty("incarnation");
 
     const sbBuf = new ArrayBuffer(9 + 16 + 4 + 4 + 8 + 8 + 8 + 8 + 2 + 2 + 2);
     const view = new DataView(sbBuf);
@@ -249,8 +244,8 @@ describe("GridTerminalMux", () => {
     new Uint8Array(sbBuf)[4] = GRID_BIN_KIND_SCROLLBACK;
     view.setUint32(5, reqMsg.reqId as number, false);
     let p = 9;
+    view.setBigUint64(p, 0n, true); p += 8;
     view.setBigUint64(p, 1n, true); p += 8;
-    view.setBigUint64(p, 2n, true); p += 8;
     view.setUint32(p, 0, true); p += 4;
     view.setUint32(p, 0, true); p += 4;
     view.setBigUint64(p, 1n, true); p += 8;
@@ -270,7 +265,7 @@ describe("GridTerminalMux", () => {
 
   it("pauses streams on page hidden and restores requested priority on visible", () => {
     const mux = new GridTerminalMux();
-    mux.subscribe({ muxId: "default", terminalId: 1, priority: "high" });
+    mux.subscribe({ target: "sfc_1", priority: "high" });
     const ws = MockWebSocket.instances[0];
     ws.simulateOpen();
 
@@ -293,15 +288,13 @@ describe("GridTerminalMux", () => {
 
   it("blocks resize and input frames after ownershipChanged demotes owner until regained", () => {
     const mux = new GridTerminalMux();
-    const handle = mux.subscribe({ muxId: "default", terminalId: 1 });
+    const handle = mux.subscribe({ target: "sfc_1" });
     const ws = MockWebSocket.instances[0];
     ws.simulateOpen();
     ws.simulateJson({
       op: "subscribed",
       id: handle.id,
-      muxId: "default",
-      terminalId: 1,
-      incarnation: 3,
+      target: "sfc_1",
       priority: "high",
       effectiveMaxFps: 60,
       isOwner: true,
@@ -314,8 +307,6 @@ describe("GridTerminalMux", () => {
     ws.simulateJson({
       op: "terminalEvent",
       id: handle.id,
-      terminalId: 1,
-      incarnation: 3,
       eventSeq: 1,
       event: { type: "ownershipChanged", ownerConnected: true, isOwner: false },
     });
@@ -328,8 +319,6 @@ describe("GridTerminalMux", () => {
     ws.simulateJson({
       op: "terminalEvent",
       id: handle.id,
-      terminalId: 1,
-      incarnation: 3,
       eventSeq: 2,
       event: { type: "ownershipChanged", ownerConnected: true, isOwner: true },
     });
@@ -340,7 +329,7 @@ describe("GridTerminalMux", () => {
     mux.close();
   });
 
-  it("isolates overlapping muxId/terminalId streams, resize, resync, and disconnect across two host muxes", () => {
+  it("isolates overlapping target streams, resize, resync, and disconnect across two host muxes", () => {
     const muxA = getGridTerminalMux("host-a", "ws://127.0.0.1:21001/ws/grid/terminals");
     const muxB = getGridTerminalMux("host-b", "ws://127.0.0.1:21002/ws/grid/terminals");
     expect(muxA).not.toBe(muxB);
@@ -353,13 +342,12 @@ describe("GridTerminalMux", () => {
     const snapA = vi.fn();
     const snapB = vi.fn();
 
-    // Both hosts use identical muxId ("ws_shared") and terminalId (1).
     const hA = muxA.subscribe(
-      { muxId: "ws_shared", terminalId: 1, takeOwnership: true },
+      { target: "sfc_shared", takeOwnership: true },
       { onSnapshot: snapA },
     );
     const hB = muxB.subscribe(
-      { muxId: "ws_shared", terminalId: 1, takeOwnership: true },
+      { target: "sfc_shared", takeOwnership: true },
       { onSnapshot: snapB },
     );
 
@@ -377,9 +365,7 @@ describe("GridTerminalMux", () => {
     wsA.simulateJson({
       op: "subscribed",
       id: hA.id,
-      muxId: "ws_shared",
-      terminalId: 1,
-      incarnation: 1,
+      target: "sfc_shared",
       priority: "high",
       effectiveMaxFps: 60,
       isOwner: true,
@@ -387,9 +373,7 @@ describe("GridTerminalMux", () => {
     wsB.simulateJson({
       op: "subscribed",
       id: hB.id,
-      muxId: "ws_shared",
-      terminalId: 1,
-      incarnation: 1,
+      target: "sfc_shared",
       priority: "high",
       effectiveMaxFps: 60,
       isOwner: true,

@@ -369,16 +369,29 @@ export function parseSuperviseDiagnose(output: string): SuperviseDiagnoseReport 
     typeof server.supervisor === "object" && server.supervisor !== null
       ? (server.supervisor as Record<string, unknown>)
       : null;
-  const engines = Array.isArray(report.engines) ? report.engines : [];
+  const engineObj =
+    typeof report.engine === "object" && report.engine !== null && !Array.isArray(report.engine)
+      ? (report.engine as Record<string, unknown>)
+      : null;
+  let enginesTotal = 0;
   let enginesRunning = 0;
-  for (const eng of engines) {
-    if (
-      typeof eng === "object" &&
-      eng !== null &&
-      "status" in eng &&
-      (eng as { status?: unknown }).status === "running"
-    ) {
-      enginesRunning++;
+  if (engineObj) {
+    enginesTotal = 1;
+    if (engineObj.status === "running") {
+      enginesRunning = 1;
+    }
+  } else {
+    const engines = Array.isArray(report.engines) ? report.engines : [];
+    enginesTotal = engines.length;
+    for (const eng of engines) {
+      if (
+        typeof eng === "object" &&
+        eng !== null &&
+        "status" in eng &&
+        (eng as { status?: unknown }).status === "running"
+      ) {
+        enginesRunning++;
+      }
     }
   }
   return {
@@ -392,7 +405,7 @@ export function parseSuperviseDiagnose(output: string): SuperviseDiagnoseReport 
     legacyTmuxRunning: server.legacy_tmux_running === true,
     supervisorRegistered: sup ? sup.registered === true : false,
     supervisorActive: sup && typeof sup.active === "string" ? sup.active : null,
-    enginesTotal: engines.length,
+    enginesTotal,
     enginesRunning,
   };
 }

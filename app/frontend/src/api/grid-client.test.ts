@@ -8,7 +8,6 @@ import {
 import {
   GridApiError,
   addGridSurface,
-  attachGridResource,
   closeGridSurface,
   closeGridTab,
   createGridTab,
@@ -57,7 +56,6 @@ describe("grid-client", () => {
           id: "ws_1",
           slug: "alpha",
           name: "Alpha",
-          mux_id: "ws_1",
           tab_order: [],
           tabs: {},
           surfaces: {},
@@ -95,7 +93,6 @@ describe("grid-client", () => {
       id: "ws_1",
       slug: "alpha",
       name: "Alpha",
-      mux_id: "ws_1",
       tab_order: [],
       tabs: {},
       surfaces: {},
@@ -163,7 +160,7 @@ describe("grid-client", () => {
     await createGridTab("ws_1", { expected_rev: 1, title: "t1" });
     await reorderGridTabs("ws_1", { expected_rev: 2, tab_order: ["tab_1"] });
     await updateGridTab("ws_1", "tab_1", { expected_rev: 2, title: "t2" });
-    await closeGridTab("ws_1", "tab_1", { expected_rev: 3, mode: "detach" });
+    await closeGridTab("ws_1", "tab_1", { expected_rev: 3 });
     await addGridSurface("ws_1", {
       expected_rev: 3,
       tab_id: "tab_1",
@@ -176,9 +173,8 @@ describe("grid-client", () => {
       split_dir: "h",
       split_after: true,
     });
-    await closeGridSurface("ws_1", "sfc_1", { expected_rev: 5, mode: "terminate" });
+    await closeGridSurface("ws_1", "sfc_1", { expected_rev: 5 });
     await respawnGridResource("ws_1", "res_1", { expected_rev: 5 });
-    await attachGridResource("ws_1", "res_1", { expected_rev: 5, tab_id: "tab_1" });
     await fetchGridClosed("ws_1");
     await reopenGridClosed("ws_1", "123", { expected_rev: 6 });
     await resolveGridTarget({ ref: "/alpha/tab_1#sfc_1" });
@@ -198,7 +194,6 @@ describe("grid-client", () => {
       { url: "/api/grid/workspaces/ws_1/surfaces/move", method: "POST" },
       { url: "/api/grid/workspaces/ws_1/surfaces/sfc_1/close", method: "POST" },
       { url: "/api/grid/workspaces/ws_1/resources/res_1/respawn", method: "POST" },
-      { url: "/api/grid/workspaces/ws_1/resources/res_1/attach", method: "POST" },
       { url: "/api/grid/workspaces/ws_1/closed", method: "GET" },
       { url: "/api/grid/workspaces/ws_1/closed/123/reopen", method: "POST" },
       { url: "/api/grid/resolve?ref=%2Falpha%2Ftab_1%23sfc_1", method: "GET" },
@@ -219,7 +214,6 @@ describe("grid-client", () => {
             id: "ws_1",
             slug: "legacy",
             name: "Legacy",
-            mux_id: "ws_1",
             tab_order: [],
             tabs: {},
             surfaces: {},

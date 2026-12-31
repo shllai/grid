@@ -1,0 +1,58 @@
+id: 7k8f
+name: 261231-7k8f-host-gmuxd-remove-detach-hide-ids
+created: 2026-12-31T07:51:25Z
+created_by: sahil-noon
+change_type: refactor
+issues:
+    - SHL-196
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 14
+    acceptance_count: 22
+    acceptance_completed: 22
+confidence:
+    certain: 3
+    confident: 7
+    tentative: 0
+    unresolved: 0
+    score: 4.7
+    fuzzy: true
+    dimensions:
+        signal: 76.5
+        reversibility: 78.0
+        competence: 88.5
+        disambiguation: 79.5
+stage_metrics:
+    intake: {started_at: "2026-12-31T07:51:25Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T07:55:33Z", first_started_at: "2026-12-31T07:51:25Z", active_s: 186}
+    apply: {started_at: "2026-12-31T10:19:41Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T11:00:50Z", first_started_at: "2026-12-31T07:55:33Z", active_s: 8997}
+    review: {started_at: "2026-12-31T11:00:50Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T11:08:04Z", first_started_at: "2026-12-31T09:44:21Z", active_s: 2554}
+    hydrate: {started_at: "2026-12-31T11:08:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T11:13:24Z", first_started_at: "2026-12-31T11:08:04Z", active_s: 320}
+    ship: {started_at: "2026-12-31T11:13:24Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T11:23:33Z", first_started_at: "2026-12-31T11:13:24Z", active_s: 609}
+prs:
+    - https://github.com/shllai/grid/pull/29
+base_branch: main
+true_impact:
+    added: 3836
+    deleted: 4466
+    net: -630
+    excluding:
+        added: 3188
+        deleted: 4392
+        net: -1204
+    tests:
+        added: 1315
+        deleted: 1273
+        net: 42
+    computed_at: "2026-12-31T11:23:33Z"
+    computed_at_stage: ship
+summary: Single lazy host gmuxd, strictly private engine/terminal IDs, and terminate-only close semantics
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-31T11:23:33Z

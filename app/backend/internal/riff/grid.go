@@ -52,17 +52,16 @@ type GridOptions struct {
 	ResolveArgvFn      func(ctx context.Context, pane PaneSpec, preset string, worktree string) ([]string, error)
 }
 
-// GridResult reports the created Grid workspace/tab/surfaces/terminals.
+// GridResult reports the created public Grid workspace/tab/surfaces/resources.
 type GridResult struct {
 	WorkspaceID   string   `json:"workspace_id"`
 	WorkspaceSlug string   `json:"workspace_slug"`
-	MuxID         string   `json:"mux_id"`
 	TabID         string   `json:"tab_id"`
 	URL           string   `json:"url"`
 	WorktreePath  string   `json:"worktree"`
 	Branch        string   `json:"branch"`
 	SurfaceIDs    []string `json:"surfaces"`
-	TerminalIDs   []uint64 `json:"terminals"`
+	ResourceIDs   []string `json:"resources,omitempty"`
 }
 
 // SpawnGrid creates a worktree via wt create (or uses RepoRoot in "checkout" mode),
@@ -206,7 +205,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 		argvs[i] = argv
 	}
 
-	client, err := muxMgr.EnsureRunning(ctx, wsDoc.MuxID, wsDoc.Ephemeral)
+	client, err := muxMgr.EnsureRunning(ctx)
 	if err != nil {
 		cleanupWorktree()
 		return GridResult{}, err
@@ -257,7 +256,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 	surfaces := make([]gridstore.Surface, len(created))
 	stacks := make([]*gridstore.LayoutNode, len(created))
 	sfcIDs := make([]string, len(created))
-	termIDs := make([]uint64, len(created))
+	resIDs := make([]string, len(created))
 
 	for i, info := range created {
 		resID := gridstore.NewResourceID()
@@ -267,7 +266,6 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 			ID:   resID,
 			Kind: gridstore.SurfaceTerminal,
 			Terminal: &gridstore.TerminalResource{
-				MuxID:           wsDoc.MuxID,
 				TerminalID:      info.Ref.TerminalID,
 				LastIncarnation: info.Ref.Incarnation,
 				Spawn: &gridstore.TerminalSpawnSpec{
@@ -295,7 +293,7 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 			SurfaceIDs:      []string{sfcID},
 		}
 		sfcIDs[i] = sfcID
-		termIDs[i] = info.Ref.TerminalID
+		resIDs[i] = resID
 		_ = client.SetLabels(ctx, gmux.TerminalSetLabelsMsg{
 			TerminalID: info.Ref.TerminalID,
 			Set: map[string]string{
@@ -341,13 +339,12 @@ func SpawnGrid(ctx context.Context, opts GridOptions) (GridResult, error) {
 	gridRes := GridResult{
 		WorkspaceID:   wsDoc.ID,
 		WorkspaceSlug: wsDoc.Slug,
-		MuxID:         wsDoc.MuxID,
 		TabID:         tabID,
 		URL:           resURL,
 		WorktreePath:  worktreePath,
 		Branch:        branch,
 		SurfaceIDs:    sfcIDs,
-		TerminalIDs:   termIDs,
+		ResourceIDs:   resIDs,
 	}
 	resBytes, err := json.Marshal(gridRes)
 	if err != nil {

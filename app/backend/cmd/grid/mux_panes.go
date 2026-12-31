@@ -44,8 +44,9 @@ import (
 
 func newMuxPanesCmd() *cobra.Command {
 	var asJSON bool
+	var workspace string
 	cmd := &cobra.Command{
-		Use:   "panes [--json]",
+		Use:   "panes [--workspace <ws>] [--json]",
 		Short: "Enumerate every pane on the server with substrate facts",
 		Long: "List one row per pane across all sessions of the resolved tmux server: " +
 			"session, window (index:name), pane id, active markers, command, cwd, and " +
@@ -57,16 +58,19 @@ func newMuxPanesCmd() *cobra.Command {
 			"a live agent), null otherwise.\n\n" +
 			"--json emits the machine-readable array, wrapped in the standard " +
 			"{\"ok\":true,\"result\":…} envelope. The server resolves via the " +
-			"family's -L/--server flag (default: your own server, from $TMUX).",
+			"family's -L/--server flag (default: your own server, from $TMUX). " +
+			"For Grid workspaces, --workspace filters terminals by workspace ID or slug.",
 		Example: `  xk mux panes
   xk mux panes --json
+  xk mux panes --workspace default
   xk mux panes -L foo`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runMuxPanes(cmd, asJSON)
+			return runMuxPanes(cmd, asJSON, workspace)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "Filter to a Grid workspace (ID or slug)")
 	return cmd
 }
 
@@ -113,9 +117,14 @@ type muxPanesRow struct {
 
 // runMuxPanes is the testable core: resolve server → enumerate → render
 // (table / json).
-func runMuxPanes(cmd *cobra.Command, asJSON bool) error {
+func runMuxPanes(cmd *cobra.Command, asJSON bool, workspace string) error {
+	if wf := cmd.Flags().Lookup("workspace"); wf != nil && wf.Changed {
+		if sf := cmd.Flags().Lookup("server"); sf != nil && sf.Changed {
+			return usageError(fmt.Errorf("--workspace cannot be combined with -L/--server"))
+		}
+	}
 	if isGridMuxInvocation(cmd) {
-		return runMuxGridPanes(cmd, asJSON)
+		return runMuxGridPanes(cmd, asJSON, workspace)
 	}
 	parent := cmd.Context()
 	if parent == nil {

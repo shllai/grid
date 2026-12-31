@@ -17,7 +17,6 @@ export interface GridSurfaceViewProps {
   onFocusRequest: () => void;
   onRespawn: (resourceId: string) => void;
   onRetry: () => void;
-  onDetach: (surfaceId: string) => void;
   onCloseView: (surfaceId: string) => void;
   onTerminate: (surfaceId: string) => void;
   onUpdateWebviewUrl: (surfaceId: string, url: string) => void;
@@ -37,7 +36,6 @@ export function GridSurfaceView({
   onFocusRequest,
   onRespawn,
   onRetry,
-  onDetach,
   onCloseView,
   onTerminate,
   onUpdateWebviewUrl,
@@ -56,7 +54,6 @@ export function GridSurfaceView({
           onFocusRequest={onFocusRequest}
           onRespawn={() => onRespawn(surface.resource_id)}
           onRetry={onRetry}
-          onDetach={() => onDetach(surface.id)}
           onCloseView={() => onCloseView(surface.id)}
           onTerminate={() => onTerminate(surface.id)}
         />

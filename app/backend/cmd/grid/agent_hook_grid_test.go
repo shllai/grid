@@ -12,7 +12,6 @@ import (
 
 func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
 	stateDir := t.TempDir()
-	muxID := gridstore.NewWorkspaceID()
 
 	origEnv := agentHookGmuxEnvFn
 	origDir := agentHookStateDirFn
@@ -21,7 +20,7 @@ func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
 
 	agentHookStateDirFn = func() string { return stateDir }
 	agentHookGmuxEnvFn = func() (string, string, string) {
-		return "1001", "2", "/tmp/state/mux/" + muxID + "/gmux.sock"
+		return "1001", "2", "/tmp/state/mux/gmux.sock"
 	}
 	hookNowFn = func() time.Time { return time.Unix(1766797200, 0).UTC() }
 	t.Cleanup(func() {
@@ -38,7 +37,7 @@ func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
 	}
 	runAgentHook(context.Background(), "claude", "active", hookFlagSet{chatField: "session_id", chatFieldSet: true})
 
-	sc, err := gridstore.ReadAgentState(stateDir, muxID, 1001)
+	sc, err := gridstore.ReadAgentState(stateDir, 1001)
 	if err != nil || sc == nil {
 		t.Fatalf("ReadAgentState = (%+v, %v)", sc, err)
 	}
@@ -51,7 +50,7 @@ func TestAgentHookGmuxSidecarAndNeverFail(t *testing.T) {
 		return strings.NewReader(`{"session_id":"sess-abc","hook_event_name":"Stop","last_assistant_message":"done"}`)
 	}
 	runAgentHook(context.Background(), "claude", "idle", hookFlagSet{chatField: "session_id", chatFieldSet: true})
-	sc2, err := gridstore.ReadAgentState(stateDir, muxID, 1001)
+	sc2, err := gridstore.ReadAgentState(stateDir, 1001)
 	if err != nil || sc2 == nil || sc2.State != "idle" || sc2.AgentResult == "" {
 		t.Fatalf("after idle: %+v, err=%v", sc2, err)
 	}

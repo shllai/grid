@@ -7,8 +7,7 @@ export type TerminalLiveState =
   | "exited"
   | "restorable"
   | "missing"
-  | "daemon_unavailable"
-  | "unattached";
+  | "daemon_unavailable";
 
 export type SurfaceLiveState =
   | "loading"
@@ -17,8 +16,6 @@ export type SurfaceLiveState =
   | "blocked"
   | "code_server_unavailable"
   | "gui_unavailable";
-
-export type CloseMode = "detach" | "terminate";
 
 export type StoreHealth = "ok" | "corrupt";
 
@@ -50,7 +47,6 @@ export interface WorkspaceSummary {
   id: string;
   slug: string;
   name: string;
-  mux_id: string;
 }
 
 export interface HostDoc {
@@ -96,6 +92,7 @@ export interface Surface {
   kind: SurfaceKind;
   resource_id: string;
   title?: string;
+  plan_issue?: string;
 }
 
 export interface TerminalSpawnSpec {
@@ -107,9 +104,6 @@ export interface TerminalSpawnSpec {
 }
 
 export interface TerminalResource {
-  mux_id: string;
-  terminal_id: number;
-  last_incarnation: number;
   spawn?: TerminalSpawnSpec;
   legacy_pane_id?: string;
 }
@@ -147,7 +141,6 @@ export interface WorkspaceDoc {
   id: string;
   slug: string;
   name: string;
-  mux_id: string;
   default_cwd?: string;
   agent_preset?: string;
   operator_root?: string;
@@ -163,9 +156,7 @@ export interface WorkspaceDoc {
 
 export interface ViewerSummary {
   client_id: string;
-  mux_id: string;
-  terminal_id: number;
-  incarnation: number;
+  target_id: string;
   is_owner: boolean;
   priority: string;
   device?: string;
@@ -174,9 +165,16 @@ export interface ViewerSummary {
   last_active_at: string;
 }
 
+export type DaemonEngineStatus = "running" | "not_started" | "engine_lost" | "unreachable";
+
 export interface DaemonHealth {
-  mux_id: string;
   reachable: boolean;
+  status?: DaemonEngineStatus;
+  pid?: number;
+  pid_alive?: boolean;
+  socket_present?: boolean;
+  spawn_mode?: string;
+  unit?: string;
   error?: string;
 }
 
@@ -184,7 +182,6 @@ export interface ReconciledHostWorkspace {
   id: string;
   slug: string;
   name: string;
-  mux_id: string;
   default_cwd?: string;
   ephemeral?: boolean;
   protected?: boolean;
@@ -205,9 +202,6 @@ export interface ReconciledHost {
 }
 
 export interface AgentStateSidecar {
-  mux_id: string;
-  terminal_id: number;
-  incarnation?: number;
   pid?: number;
   state?: string;
   state_at?: number;
@@ -220,9 +214,6 @@ export interface AgentStateSidecar {
 }
 
 export interface ReconciledTerminal {
-  mux_id: string;
-  terminal_id: number;
-  incarnation: number;
   state: TerminalLiveState;
   cols?: number;
   rows?: number;
@@ -249,20 +240,13 @@ export interface ReconciledSurface extends Surface {
   terminal?: ReconciledTerminal;
 }
 
-export interface ReconciledResource extends Omit<Resource, "terminal"> {
-  terminal?: ReconciledTerminal;
-  surface_state?: SurfaceLiveState;
-}
-
 export interface ReconciledWorkspace {
   store_state: StoreHealth;
   error?: string;
   path?: string;
   workspace?: WorkspaceDoc;
   surfaces?: Record<string, ReconciledSurface>;
-  unattached_terminals?: ReconciledTerminal[];
-  detached_resources?: ReconciledResource[];
-  daemons?: Record<string, DaemonHealth>;
+  engine?: DaemonHealth;
 }
 
 export interface ClosedEntry {
@@ -279,7 +263,6 @@ export interface ClosedEntry {
 export interface ResolvedTarget {
   workspace_id: string;
   workspace_slug: string;
-  mux_id: string;
   tab_id: string;
   surface_id?: string;
   resource_id?: string;

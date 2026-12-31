@@ -222,12 +222,8 @@ func resolvePlanWorkspaceWithClient(ctx context.Context, client *gridclient.Clie
 		return "", fmt.Errorf("resolve Grid workspace %q: not found on %s", explicit, client.Target().DisplayHost())
 	}
 
-	if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-		for _, ws := range host.Workspaces {
-			if ws.MuxID == sock {
-				return ws.Slug, nil
-			}
-		}
+	if slug := resolveCurrentGridWorkspaceSlug(); slug != "" {
+		return slug, nil
 	}
 
 	if preferBound {

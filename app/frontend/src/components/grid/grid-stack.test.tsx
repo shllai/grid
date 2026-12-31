@@ -24,7 +24,7 @@ const resources: Record<string, Resource> = {
   res_1: {
     id: "res_1",
     kind: "terminal",
-    terminal: { mux_id: "ws_1", terminal_id: 1, last_incarnation: 1, spawn: {} },
+    terminal: { spawn: {} },
   },
   res_2: {
     id: "res_2",
@@ -50,11 +50,9 @@ function makeProps(
     onSelectSurface: vi.fn(),
     onReorderStack: vi.fn(),
     onAddSurface: vi.fn(),
-    onAttachResource: vi.fn(),
     onSplitOutSurface: vi.fn(),
     onMoveSurfaceToTab: vi.fn(),
     onSmartCloseSurface: vi.fn(),
-    onDetachSurface: vi.fn(),
     onRequestTerminateSurface: vi.fn(),
     onToggleMaximize: vi.fn(),
     onCopySurfaceLink: vi.fn(),

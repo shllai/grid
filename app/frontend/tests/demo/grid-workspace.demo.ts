@@ -117,13 +117,13 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
     await page.keyboard.press("Escape");
     await beat(page, 500);
 
-    // Smart Close detach -> re-attach
+    // Explicit close -> Recently Closed -> Reopen
     await page.getByTestId(`grid-stack-close-${stk1}`).click();
-    await expect(page.getByTestId("grid-detached-tray")).toBeVisible();
+    await expect(page.getByTestId("grid-closed-tray")).toBeVisible();
     await beat(page, 600);
     await page
-      .getByTestId("grid-detached-tray")
-      .locator("[data-testid^='grid-attach-btn-']")
+      .getByTestId("grid-closed-tray")
+      .locator("[data-testid^='grid-reopen-btn-']")
       .first()
       .click();
     await beat(page, 700);

@@ -79,8 +79,7 @@ func newGridPlanRig(t *testing.T) *gridPlanRig {
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: agentDir})
 
 	repoRoot := t.TempDir()
-	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	host, _, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev:  0,
 		Slug:         "ws.grid",
@@ -93,11 +92,10 @@ func newGridPlanRig(t *testing.T) *gridPlanRig {
 		t.Fatal(err)
 	}
 	// Read back created ID (CreateWorkspace generates wsID).
-	wsID, err = store.ResolveWorkspaceID("ws.grid")
+	wsID, err := store.ResolveWorkspaceID("ws.grid")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
 
 	_, protDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: host.Rev,
@@ -242,7 +240,6 @@ func TestGridPlansBindListDetailStuckTailAndChartDedupe(t *testing.T) {
 	stuckSfcID := gridstore.DFSSurfaces(stuckTab.Layout)[0]
 	stuckTermID := wsDoc.Resources[wsDoc.Surfaces[stuckSfcID].ResourceID].Terminal.TerminalID
 	if err := gridstore.WriteAgentState(rig.agentDir, gridstore.AgentStateSidecar{
-		MuxID:      wsDoc.MuxID,
 		TerminalID: stuckTermID,
 		State:      "waiting",
 		StateAt:    time.Now().Add(-5 * time.Minute).Unix(),
@@ -351,7 +348,7 @@ func TestGridPlanWatcherEmitsEventsAndOfflineTailDegradesGracefully(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	rig.muxMgr.StopForTest(wsDoc.MuxID)
+	rig.muxMgr.StopForTest()
 	rig.linear.setState("SHL-2", "Needs Input")
 
 	// Offline gmuxd degrades silently to empty pane_tail and HTTP 200.
@@ -568,7 +565,7 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 	}
 
 	// Ensure offline gmuxd is fine — spawn cwd still lives on the resource/tab.
-	rig.muxMgr.StopForTest(wsDoc.MuxID)
+	rig.muxMgr.StopForTest()
 
 	detRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
 	if detRec.Code != http.StatusOK {

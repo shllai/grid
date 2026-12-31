@@ -104,7 +104,6 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
     id: "ws_1",
     slug: "alpha",
     name: "Alpha",
-    mux_id: "ws_1",
     default_cwd: "/code/alpha",
     protected: opts?.protectedWs,
     tag_styles: {
@@ -154,12 +153,12 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
       res_1: {
         id: "res_1",
         kind: "terminal",
-        terminal: { mux_id: "ws_1", terminal_id: 1, last_incarnation: 1 },
+        terminal: {},
       },
       res_2: {
         id: "res_2",
         kind: "terminal",
-        terminal: { mux_id: "ws_1", terminal_id: 2, last_incarnation: 1 },
+        terminal: {},
       },
       res_3: {
         id: "res_3",
@@ -177,8 +176,8 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
       updated_at: "2026-12-29T00:00:00Z",
       workspace_order: ["ws_1", "ws_2"],
       workspaces: {
-        ws_1: { id: "ws_1", slug: "alpha", name: "Alpha", mux_id: "ws_1" },
-        ws_2: { id: "ws_2", slug: "beta", name: "Beta", mux_id: "ws_2" },
+        ws_1: { id: "ws_1", slug: "alpha", name: "Alpha" },
+        ws_2: { id: "ws_2", slug: "beta", name: "Beta" },
       },
     },
     workspaces: [
@@ -186,7 +185,6 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
         id: "ws_1",
         slug: "alpha",
         name: "Alpha",
-        mux_id: "ws_1",
         store_state: "ok",
         tab_count: 3,
         mux_running: true,
@@ -196,7 +194,6 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
         id: "ws_2",
         slug: "beta",
         name: "Beta",
-        mux_id: "ws_2",
         store_state: "ok",
         tab_count: 1,
         mux_running: false,
@@ -212,9 +209,6 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
       sfc_1: {
         ...wsDoc.surfaces.sfc_1,
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
           foreground_comm: "zsh",
         },
@@ -222,13 +216,8 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
       sfc_2: {
         ...wsDoc.surfaces.sfc_2,
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 2,
-          incarnation: 1,
           state: "live",
           agent: {
-            mux_id: "ws_1",
-            terminal_id: 2,
             state: "waiting",
             agent_session: "claude:sess-2",
             agent_result: opts?.agentResult ?? "res-1",
@@ -240,16 +229,6 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
         state: "ready",
       },
     },
-    detached_resources: [
-      {
-        id: "res_det_1",
-        kind: "terminal",
-        terminal: { mux_id: "ws_1", terminal_id: 9, incarnation: 1, state: "live" },
-      },
-    ],
-    unattached_terminals: [
-      { mux_id: "ws_1", terminal_id: 12, incarnation: 1, state: "unattached" },
-    ],
   };
 
   const closedEntries: ClosedEntry[] = [
@@ -276,9 +255,6 @@ function makeFixtures(opts?: { protectedWs?: boolean; agentResult?: string }) {
     onReorderTabs: vi.fn(),
     onRenameTab: vi.fn(),
     onRequestCloseTab: vi.fn(),
-    onAttachDetached: vi.fn(),
-    onAdoptUnattached: vi.fn(),
-    onTerminateDetached: vi.fn(),
     closedEntries,
     onReopenClosed: vi.fn(),
   };
@@ -313,16 +289,8 @@ describe("GridSidebar", () => {
     expect(aside.textContent).not.toContain("✎");
     expect(aside.textContent).not.toContain("×");
 
-    // Detached & Closed trays preserved with expected testids
-    fireEvent.click(screen.getByTestId("grid-attach-btn-res_det_1"));
-    expect(props.onAttachDetached).toHaveBeenCalledWith("res_det_1");
-
-    fireEvent.click(screen.getByTestId("grid-detached-terminate-btn-res_det_1"));
-    expect(props.onTerminateDetached).toHaveBeenCalledWith("res_det_1");
-
-    fireEvent.click(screen.getByTestId("grid-adopt-btn-12"));
-    expect(props.onAdoptUnattached).toHaveBeenCalledWith("ws_1", 12, 1);
-
+    // Detached tray removed; Recently Closed tray preserved
+    expect(screen.queryByTestId("grid-detached-tray")).toBeNull();
     fireEvent.click(screen.getByTestId("grid-reopen-btn-closed_1"));
     expect(props.onReopenClosed).toHaveBeenCalledWith("closed_1");
   });

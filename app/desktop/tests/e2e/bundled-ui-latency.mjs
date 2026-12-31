@@ -313,6 +313,12 @@ async function main() {
     }
     const muxRoot = join(stateDir, "grid", "mux");
     try {
+      const pid = Number(readFileSync(join(muxRoot, "gmuxd.pid"), "utf8").trim());
+      if (Number.isInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
+    } catch {
+      // ignore
+    }
+    try {
       for (const entry of readdirSync(muxRoot)) {
         try {
           const pid = Number(readFileSync(join(muxRoot, entry, "gmuxd.pid"), "utf8").trim());

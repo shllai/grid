@@ -769,8 +769,6 @@ func (c *Client) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string, 
 
 type ResolveResponse struct {
 	gridstore.ResolvedTarget
-	TerminalID     uint64                      `json:"terminal_id,omitempty"`
-	Incarnation    uint64                      `json:"incarnation,omitempty"`
 	TerminalState  gridstore.TerminalLiveState `json:"terminal_state,omitempty"`
 	OwnerConnected bool                        `json:"owner_connected,omitempty"`
 	OwnerClientID  string                      `json:"owner_client_id,omitempty"`
@@ -778,7 +776,7 @@ type ResolveResponse struct {
 	Viewers        []gridstore.ViewerSummary   `json:"viewers,omitempty"`
 }
 
-func (c *Client) Resolve(ctx context.Context, ref, workspace, tab, fragment string, expectedIncarnation uint64) (ResolveResponse, error) {
+func (c *Client) Resolve(ctx context.Context, ref, workspace, tab, fragment string) (ResolveResponse, error) {
 	q := url.Values{}
 	if ref != "" {
 		q.Set("ref", ref)
@@ -791,9 +789,6 @@ func (c *Client) Resolve(ctx context.Context, ref, workspace, tab, fragment stri
 	}
 	if fragment != "" {
 		q.Set("fragment", fragment)
-	}
-	if expectedIncarnation > 0 {
-		q.Set("expected_incarnation", strconv.FormatUint(expectedIncarnation, 10))
 	}
 	var out ResolveResponse
 	err := c.doGet(ctx, "/api/grid/resolve?"+q.Encode(), DeadlineRead, &out)
@@ -820,9 +815,7 @@ func (c *Client) ImportTmux(ctx context.Context, req ImportTmuxRequest) (ImportT
 // --- Terminals ---
 
 type TerminalInfo struct {
-	MuxID              string                      `json:"mux_id"`
-	TerminalID         uint64                      `json:"terminal_id"`
-	Incarnation        uint64                      `json:"incarnation"`
+	Target             string                      `json:"target,omitempty"`
 	State              gridstore.TerminalLiveState `json:"state"`
 	Title              string                      `json:"title,omitempty"`
 	Cwd                string                      `json:"cwd,omitempty"`
@@ -841,11 +834,8 @@ type TerminalInfo struct {
 	Viewers            []gridstore.ViewerSummary   `json:"viewers,omitempty"`
 }
 
-func (c *Client) ListTerminals(ctx context.Context, muxID, workspace string) ([]TerminalInfo, error) {
+func (c *Client) ListTerminals(ctx context.Context, workspace string) ([]TerminalInfo, error) {
 	q := url.Values{}
-	if muxID != "" {
-		q.Set("mux_id", muxID)
-	}
 	if workspace != "" {
 		q.Set("workspace", workspace)
 	}
@@ -861,12 +851,9 @@ func (c *Client) ListTerminals(ctx context.Context, muxID, workspace string) ([]
 }
 
 type CaptureRequest struct {
-	Target              string `json:"target,omitempty"`
-	MuxID               string `json:"mux_id,omitempty"`
-	TerminalID          uint64 `json:"terminal_id,omitempty"`
-	ExpectedIncarnation uint64 `json:"expected_incarnation,omitempty"`
-	Lines               int    `json:"lines,omitempty"`
-	Classify            bool   `json:"classify,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Lines    int    `json:"lines,omitempty"`
+	Classify bool   `json:"classify,omitempty"`
 }
 
 type CaptureQuestions struct {
@@ -878,9 +865,12 @@ type CaptureQuestions struct {
 }
 
 type CaptureResponse struct {
-	MuxID              string                    `json:"mux_id"`
-	TerminalID         uint64                    `json:"terminal_id"`
-	Incarnation        uint64                    `json:"incarnation"`
+	Target             string                    `json:"target"`
+	WorkspaceID        string                    `json:"workspace_id,omitempty"`
+	WorkspaceSlug      string                    `json:"workspace_slug,omitempty"`
+	TabID              string                    `json:"tab_id,omitempty"`
+	SurfaceID          string                    `json:"surface_id,omitempty"`
+	ResourceID         string                    `json:"resource_id,omitempty"`
 	Pane               string                    `json:"pane"`
 	Lines              int                       `json:"lines"`
 	Content            string                    `json:"content"`
@@ -918,25 +908,24 @@ func (c *Client) CaptureTerminal(ctx context.Context, req CaptureRequest) (Captu
 }
 
 type SendRequest struct {
-	Target              string   `json:"target,omitempty"`
-	MuxID               string   `json:"mux_id,omitempty"`
-	TerminalID          uint64   `json:"terminal_id,omitempty"`
-	ExpectedIncarnation uint64   `json:"expected_incarnation,omitempty"`
-	Text                string   `json:"text,omitempty"`
-	Keys                []string `json:"keys,omitempty"`
-	Raw                 bool     `json:"raw,omitempty"`
-	NoEnter             bool     `json:"no_enter,omitempty"`
-	Answer              bool     `json:"answer,omitempty"`
-	Force               bool     `json:"force,omitempty"`
+	Target  string   `json:"target,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Keys    []string `json:"keys,omitempty"`
+	Raw     bool     `json:"raw,omitempty"`
+	NoEnter bool     `json:"no_enter,omitempty"`
+	Answer  bool     `json:"answer,omitempty"`
+	Force   bool     `json:"force,omitempty"`
 }
 
 type SendResponse struct {
-	Report      string `json:"report"`
-	Target      string `json:"target"`
-	MuxID       string `json:"mux_id"`
-	TerminalID  uint64 `json:"terminal_id"`
-	Incarnation uint64 `json:"incarnation"`
-	Enter       bool   `json:"enter"`
+	Report        string `json:"report"`
+	Target        string `json:"target"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	WorkspaceSlug string `json:"workspace_slug,omitempty"`
+	TabID         string `json:"tab_id,omitempty"`
+	SurfaceID     string `json:"surface_id,omitempty"`
+	ResourceID    string `json:"resource_id,omitempty"`
+	Enter         bool   `json:"enter"`
 }
 
 // SendTerminal delivers terminal input via POST /api/grid/terminals/send.
@@ -951,23 +940,22 @@ func (c *Client) SendTerminal(ctx context.Context, req SendRequest) (SendRespons
 }
 
 type AwaitRequest struct {
-	Target              string `json:"target,omitempty"`
-	MuxID               string `json:"mux_id,omitempty"`
-	TerminalID          uint64 `json:"terminal_id,omitempty"`
-	ExpectedIncarnation uint64 `json:"expected_incarnation,omitempty"`
-	Until               string `json:"until,omitempty"`
-	AfterActive         bool   `json:"after_active,omitempty"`
-	File                string `json:"file,omitempty"`
-	Timeout             int    `json:"timeout,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Until       string `json:"until,omitempty"`
+	AfterActive bool   `json:"after_active,omitempty"`
+	File        string `json:"file,omitempty"`
+	Timeout     int    `json:"timeout,omitempty"`
 }
 
 type AwaitResponse struct {
-	Report      string `json:"report"`
-	Target      string `json:"target"`
-	MuxID       string `json:"mux_id"`
-	TerminalID  uint64 `json:"terminal_id"`
-	Incarnation uint64 `json:"incarnation"`
-	ElapsedMs   int64  `json:"elapsed_ms"`
+	Report        string `json:"report"`
+	Target        string `json:"target"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	WorkspaceSlug string `json:"workspace_slug,omitempty"`
+	TabID         string `json:"tab_id,omitempty"`
+	SurfaceID     string `json:"surface_id,omitempty"`
+	ResourceID    string `json:"resource_id,omitempty"`
+	ElapsedMs     int64  `json:"elapsed_ms"`
 }
 
 func (c *Client) AwaitTerminal(ctx context.Context, req AwaitRequest) (AwaitResponse, error) {
@@ -987,19 +975,18 @@ func (c *Client) AwaitTerminal(ctx context.Context, req AwaitRequest) (AwaitResp
 }
 
 type KillRequest struct {
-	Target              string `json:"target,omitempty"`
-	MuxID               string `json:"mux_id,omitempty"`
-	TerminalID          uint64 `json:"terminal_id,omitempty"`
-	ExpectedIncarnation uint64 `json:"expected_incarnation,omitempty"`
-	Force               bool   `json:"force,omitempty"`
+	Target string `json:"target,omitempty"`
+	Force  bool   `json:"force,omitempty"`
 }
 
 type KillResponse struct {
-	Report      string `json:"report"`
-	Target      string `json:"target"`
-	MuxID       string `json:"mux_id"`
-	TerminalID  uint64 `json:"terminal_id"`
-	Incarnation uint64 `json:"incarnation"`
+	Report        string `json:"report"`
+	Target        string `json:"target"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	WorkspaceSlug string `json:"workspace_slug,omitempty"`
+	TabID         string `json:"tab_id,omitempty"`
+	SurfaceID     string `json:"surface_id,omitempty"`
+	ResourceID    string `json:"resource_id,omitempty"`
 }
 
 func (c *Client) KillTerminal(ctx context.Context, req KillRequest) (KillResponse, error) {

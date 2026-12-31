@@ -120,7 +120,7 @@ func headlessMCPDeniedError(ctx context.Context, host mcpHost, rawHost string) (
 	return envelopeError{
 		Code:    envelopeCodeOperational,
 		Message: fmt.Sprintf("host %s (%s) is running headless gridd with /mcp disabled (capabilities.mcp: false)", label, origin),
-		Hint:    "use Grid API commands ('grid grid', 'grid mux --mux', 'grid riff') or run 'grid serve' on that host for MCP",
+		Hint:    "use Grid API commands ('grid grid', 'grid mux panes', 'grid mux send <target>', 'grid riff') or run 'grid serve' on that host for MCP",
 		Reason:  "mcp_disabled",
 	}, true
 }

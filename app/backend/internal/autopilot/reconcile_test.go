@@ -41,7 +41,7 @@ func newReconcileGridHarness(t *testing.T) *reconcileGridHarness {
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
 
 	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		Rev:           1,
@@ -49,7 +49,6 @@ func newReconcileGridHarness(t *testing.T) *reconcileGridHarness {
 		ID:            wsID,
 		Slug:          "ws-reconcile",
 		Name:          "Reconcile",
-		MuxID:         wsID,
 		Ephemeral:     true,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},

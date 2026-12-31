@@ -656,9 +656,6 @@ function PlanPageContent({ planId }: { planId: string }) {
       onReorderTabs={noop}
       onRenameTab={noop}
       onRequestCloseTab={noop}
-      onAttachDetached={noop}
-      onAdoptUnattached={noop}
-      onTerminateDetached={noop}
       closedEntries={[]}
       onReopenClosed={noop}
     />

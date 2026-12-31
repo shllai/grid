@@ -219,24 +219,11 @@ export class GridTerminalState {
   }
 
   /**
-   * Deduplicate an ordered one-shot terminalEvent by (terminalId, incarnation, eventSeq).
-   * Returns true if the event is new and applied, false if stale or duplicate.
+   * Deduplicate an ordered one-shot terminalEvent by eventSeq on the active
+   * stream generation. Returns true if the event is new and applied, false if
+   * stale or duplicate.
    */
-  applyTerminalEvent(
-    terminalId: bigint,
-    incarnation: bigint,
-    eventSeq: bigint,
-    event: TerminalEventBody,
-  ): boolean {
-    if (this.working && terminalId !== this.working.terminalId) {
-      return false;
-    }
-    if (this.eventIncarnation !== null && incarnation < this.eventIncarnation) {
-      return false;
-    }
-    if (this.eventIncarnation === null || incarnation > this.eventIncarnation) {
-      this.resetEventsForIncarnation(incarnation);
-    }
+  applyTerminalEvent(eventSeq: bigint, event: TerminalEventBody): boolean {
     if (eventSeq <= this.lastEventSeq) {
       return false;
     }

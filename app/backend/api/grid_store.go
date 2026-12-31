@@ -13,8 +13,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"grid/internal/gridstore"
 	"grid/internal/gmux"
+	"grid/internal/gridstore"
 	"grid/internal/tabaddr"
 )
 
@@ -22,11 +22,11 @@ type viewerLookupAdapter struct {
 	reg *GmuxViewerRegistry
 }
 
-func (a viewerLookupAdapter) ViewersFor(muxID string, terminalID uint64) []gridstore.ViewerSummary {
+func (a viewerLookupAdapter) ViewersFor(targetID string) []gridstore.ViewerSummary {
 	if a.reg == nil {
 		return nil
 	}
-	raw := a.reg.ViewersFor(muxID, terminalID)
+	raw := a.reg.ViewersFor(targetID)
 	if len(raw) == 0 {
 		return nil
 	}
@@ -34,9 +34,7 @@ func (a viewerLookupAdapter) ViewersFor(muxID string, terminalID uint64) []grids
 	for _, v := range raw {
 		out = append(out, gridstore.ViewerSummary{
 			ClientID:     v.ClientID,
-			MuxID:        v.MuxID,
-			TerminalID:   v.TerminalID,
-			Incarnation:  v.Incarnation,
+			TargetID:     v.TargetID,
 			IsOwner:      v.IsOwner,
 			Priority:     v.Priority.String(),
 			Device:       v.Device,
@@ -218,8 +216,7 @@ func (s *Server) writeGridError(w http.ResponseWriter, err error) {
 		errors.Is(err, gridstore.ErrInvalidEnum),
 		errors.Is(err, gridstore.ErrValidation),
 		errors.Is(err, gridstore.ErrLayoutNotFound),
-		errors.Is(err, gridstore.ErrLayoutInvalid),
-		errors.Is(err, gmux.ErrInvalidMuxID):
+		errors.Is(err, gridstore.ErrLayoutInvalid):
 		writeErrorCode(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		s.logger.Error("grid store request failed", "error", err)
@@ -580,30 +577,6 @@ func (s *Server) handleGridResourceRespawn(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// POST /api/grid/workspaces/{wsId}/resources/{resId}/attach
-func (s *Server) handleGridResourceAttach(w http.ResponseWriter, r *http.Request) {
-	sv := s.requireGridService(w)
-	if sv == nil {
-		return
-	}
-	wsID := chi.URLParam(r, "wsId")
-	resID := chi.URLParam(r, "resId")
-	var req gridstore.AttachResourceReq
-	if !decodeGridBody(w, r, &req) {
-		return
-	}
-	ws, sfc, replay, err := sv.AttachResource(r.Context(), wsID, resID, req)
-	if err != nil {
-		s.writeGridError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"workspace":         ws,
-		"surface":           sfc,
-		"idempotent_replay": replay,
-	})
-}
-
 // GET /api/grid/workspaces/{wsId}/closed
 func (s *Server) handleGridClosedList(w http.ResponseWriter, r *http.Request) {
 	sv := s.requireGridService(w)
@@ -642,7 +615,7 @@ func (s *Server) handleGridClosedReopen(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// GET /api/grid/resolve?ref=... | ?workspace=...&tab=...&fragment=...&expected_incarnation=...
+// GET /api/grid/resolve?ref=... | ?workspace=...&tab=...&fragment=...
 func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 	sv := s.requireGridService(w)
 	if sv == nil {
@@ -654,16 +627,6 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 	tab := strings.TrimSpace(q.Get("tab"))
 	frag := strings.TrimSpace(q.Get("fragment"))
 	origin := ""
-
-	var expectedIncarnation uint64
-	if rawExp := strings.TrimSpace(q.Get("expected_incarnation")); rawExp != "" {
-		parsed, err := strconv.ParseUint(rawExp, 10, 64)
-		if err != nil || parsed == 0 {
-			writeErrorCode(w, http.StatusBadRequest, "invalid_request", "expected_incarnation must be a positive integer")
-			return
-		}
-		expectedIncarnation = parsed
-	}
 
 	if rawRef != "" {
 		parsed, err := tabaddr.ParseRef(rawRef)
@@ -698,8 +661,6 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 
 	type gridResolveResponse struct {
 		gridstore.ResolvedTarget
-		TerminalID     uint64                      `json:"terminal_id,omitempty"`
-		Incarnation    uint64                      `json:"incarnation,omitempty"`
 		TerminalState  gridstore.TerminalLiveState `json:"terminal_state,omitempty"`
 		OwnerConnected bool                        `json:"owner_connected,omitempty"`
 		OwnerClientID  string                      `json:"owner_client_id,omitempty"`
@@ -712,14 +673,16 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 		if doc, rerr := sv.Store().ReadWorkspace(resolved.WorkspaceID); rerr == nil {
 			if res, ok := doc.Resources[resolved.ResourceID]; ok && res.Kind == gridstore.SurfaceTerminal && res.Terminal != nil {
 				tr := res.Terminal
-				resp.TerminalID = tr.TerminalID
-				resp.Incarnation = tr.LastIncarnation
+				targetLabel := resolved.SurfaceID
+				if targetLabel == "" {
+					targetLabel = resolved.ResourceID
+				}
 				resp.TerminalState = gridstore.TerminalDaemonUnavailable
 
-				if sv.Mux() != nil && sv.Mux().IsSocketPresent(tr.MuxID) {
+				if sv.Mux() != nil && sv.Mux().IsSocketPresent() {
 					ctx, cancel := context.WithTimeout(r.Context(), gridTerminalRPCTimeout)
 					defer cancel()
-					if client, derr := sv.Mux().DialExisting(ctx, tr.MuxID); derr == nil {
+					if client, derr := sv.Mux().DialExisting(ctx); derr == nil {
 						defer client.Close()
 						if terms, lerr := client.ListTerminals(ctx); lerr == nil {
 							var found *gmux.TerminalInfo
@@ -730,21 +693,16 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 								}
 							}
 							if found == nil {
-								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d not found in mux %s", tr.TerminalID, tr.MuxID))
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal for target %s is no longer active", targetLabel))
 								return
 							}
-							resp.Incarnation = found.Ref.Incarnation
 							resp.TerminalState = mapGmuxState(found.State.Kind)
 							if found.State.Kind != gmux.TerminalStateRunning {
-								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d in mux %s is %s", tr.TerminalID, tr.MuxID, found.State.Kind))
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("target %s is %s", targetLabel, found.State.Kind))
 								return
 							}
 							if tr.LastIncarnation > 0 && found.Ref.Incarnation != tr.LastIncarnation {
-								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d incarnation %d does not match stored incarnation %d", tr.TerminalID, found.Ref.Incarnation, tr.LastIncarnation))
-								return
-							}
-							if expectedIncarnation > 0 && found.Ref.Incarnation != expectedIncarnation {
-								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d incarnation %d does not match expected_incarnation %d", tr.TerminalID, found.Ref.Incarnation, expectedIncarnation))
+								writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("target %s session restarted (stale)", targetLabel))
 								return
 							}
 							var detPtr *gmux.TerminalDetails
@@ -753,12 +711,9 @@ func (s *Server) handleGridResolve(w http.ResponseWriter, r *http.Request) {
 									detPtr = &det
 								}
 							}
-							resp.OwnerConnected, resp.OwnerClientID, resp.ViewerCount, resp.Viewers = s.ownershipForTerminal(tr.MuxID, tr.TerminalID, detPtr)
+							resp.OwnerConnected, resp.OwnerClientID, resp.ViewerCount, resp.Viewers = s.ownershipForTerminal(targetLabel, detPtr)
 						}
 					}
-				} else if expectedIncarnation > 0 && resp.Incarnation != expectedIncarnation {
-					writeErrorCode(w, http.StatusConflict, "stale_target", fmt.Sprintf("terminal %d incarnation %d does not match expected_incarnation %d", tr.TerminalID, resp.Incarnation, expectedIncarnation))
-					return
 				}
 			}
 		}

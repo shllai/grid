@@ -18,7 +18,7 @@ Route fragments can select a surface within a Tab. The context finds the owning 
 
 `components/grid/grid-stage.tsx` lays out the tree. `GridStack` owns surface tabs, `GridSplitSash` handles the split divider, and `lib/grid-layout.ts` centralizes geometry. The outer 18 px targets a root split. At corners the nearest edge wins. Tile edge bands are 25% of the relevant dimension, clamped to 28–110 px. Minimum tile dimensions are 150 × 100 px. The drag ghost and preview distinguish a valid operation from an invalid drop before committing it.
 
-`GridCloseDialog` distinguishes ending a live terminal resource from closing a Tab containing live terminals. Detach retains the resource for reattachment. Terminate ends the selected work. Cancel dismisses the confirmation. The current implementation still exposes these choices. Closing UI chrome, hiding a split and killing its terminal have different effects.
+`GridCloseDialog` confirms explicit termination of a live terminal surface or a Tab containing live terminals (Cancel vs. Terminate). `CloseDetach`, `detached_resources`, `unattached_terminals`, and `/resources/{resId}/attach` are removed: switching tabs/workspaces, moving surfaces, disconnecting, quitting Grid.app, or restarting `gridd` preserves running terminals, while explicit close terminates only the closed session(s) and leaves sibling terminals and the host `gmuxd` alive. `GridStatusBar` renders single host engine health from `workspaceData.engine` without private engine or terminal IDs.
 
 ## Surface consumers
 

@@ -59,7 +59,6 @@ export interface GridTerminalSurfaceProps {
   onFocusRequest: () => void;
   onRespawn: () => void;
   onRetry: () => void;
-  onDetach: () => void;
   onCloseView: () => void;
   onTerminate: () => void;
 }
@@ -158,13 +157,13 @@ function projectTerminalToWindowInfo(
     agentSession,
   );
   const cwd = term.cwd || term.manifest_cwd || "";
-  const paneId = `%${term.terminal_id}`;
+  const paneId = surface.id;
   const command = term.foreground_comm || term.argv?.[0] || "sh";
 
   return {
-    windowId: String(term.terminal_id),
+    windowId: surface.id,
     index: 0,
-    name: surface.title || term.title || `Terminal #${term.terminal_id}`,
+    name: surface.title || term.title || "Terminal",
     worktreePath: cwd,
     activity: "active",
     isActiveWindow: true,
@@ -201,7 +200,6 @@ export function GridTerminalSurface({
   onFocusRequest,
   onRespawn,
   onRetry,
-  onDetach,
   onCloseView,
   onTerminate,
 }: GridTerminalSurfaceProps) {
@@ -288,19 +286,15 @@ export function GridTerminalSurface({
   }, []);
 
   // Register live focused stream sender in module store for ComposeStrip & mobile bar.
-  const termMuxId = term?.mux_id;
-  const termId = term?.terminal_id;
   const termTitle = term?.title;
   useEffect(() => {
-    if (!activeFocused || !termMuxId || termId === undefined) return;
+    if (!activeFocused || !term) return;
     return registerActiveGridTerminal({
       surfaceId: surface.id,
-      muxId: termMuxId,
-      terminalId: termId,
-      title: surface.title || termTitle || `Terminal #${termId}`,
+      title: surface.title || termTitle || "Terminal",
       canWrite: () => {
         const h = streamRef.current;
-        return Boolean(h && h.isOwner && !h.readOnly && h.incarnation > 0);
+        return Boolean(h && h.isOwner && !h.readOnly && h.subscribed);
       },
       sendText: (text) => streamRef.current?.inputText(text) ?? false,
       sendKey: (key, modifiers, kind) =>
@@ -311,7 +305,7 @@ export function GridTerminalSurface({
         streamRef.current?.inputRaw(dataBase64) ?? false,
       focusTerminal,
     });
-  }, [activeFocused, focusTerminal, surface.id, surface.title, termId, termMuxId, termTitle]);
+  }, [activeFocused, focusTerminal, surface.id, surface.title, term, termTitle]);
 
   // Wire TERMINAL_FIND_OPEN_EVENT and terminal-find keybinding when focused & active.
   useEffect(() => {
@@ -433,14 +427,14 @@ export function GridTerminalSurface({
 
   const terminalAdapter = useMemo<ComposeTerminalAdapter | null>(() => {
     if (!term) return null;
-    const label = surface.title || term.title || `Terminal #${term.terminal_id}`;
+    const label = surface.title || term.title || "Terminal";
     return {
-      draftKey: `grid:${term.mux_id}:${term.terminal_id}`,
+      draftKey: `grid:${surface.id}`,
       label,
       canUpload: false,
       onSend: async (text, mode) => {
         const handle = streamRef.current;
-        if (!handle || !handle.isOwner || handle.readOnly || handle.incarnation <= 0) {
+        if (!handle || !handle.isOwner || handle.readOnly || !handle.subscribed) {
           throw new Error("Terminal stream is read-only or not owner");
         }
         if (mode === "enter") {
@@ -479,14 +473,10 @@ export function GridTerminalSurface({
       <GridSurfaceStateOverlay
         state={termRes ? "loading" : "missing"}
         surfaceTitle={surface.title || "Terminal"}
-        muxId={termRes?.mux_id}
-        terminalId={termRes?.terminal_id}
-        incarnation={termRes?.last_incarnation}
         cwd={termRes?.spawn?.cwd}
         argv={termRes?.spawn?.argv}
         busy={mutating}
         onRespawn={onRespawn}
-        onDetach={onDetach}
         onTerminate={onTerminate}
       />
     );
@@ -497,9 +487,6 @@ export function GridTerminalSurface({
       <GridSurfaceStateOverlay
         state={term.state}
         surfaceTitle={surface.title || term.title || "Terminal"}
-        muxId={term.mux_id}
-        terminalId={term.terminal_id}
-        incarnation={term.incarnation}
         cwd={term.manifest_cwd || term.cwd || termRes?.spawn?.cwd}
         argv={term.manifest_argv || term.argv || termRes?.spawn?.argv}
         exitCode={term.exit_code}
@@ -533,9 +520,8 @@ export function GridTerminalSurface({
       ref={surfaceRef}
       className="flex flex-col h-full w-full min-h-0 min-w-0 relative"
       data-testid={`grid-terminal-surface-${surface.id}`}
-      data-mux-id={term.mux_id}
-      data-terminal-id={String(term.terminal_id)}
-      data-incarnation={String(term.incarnation)}
+      data-target={surface.id}
+      data-surface-id={surface.id}
       onPointerDown={onFocusRequest}
     >
       <div
@@ -560,9 +546,7 @@ export function GridTerminalSurface({
       <div className="flex-1 min-h-0 min-w-0 relative">
         <GridTerminal
           mux={muxProxy}
-          muxId={term.mux_id}
-          terminalId={term.terminal_id}
-          incarnation={term.incarnation}
+          target={surface.id}
           readOnly={readOnly}
           focused={focused && activeInStack}
           priority={priority}

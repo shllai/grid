@@ -42,7 +42,6 @@ func seedOfflineSchemaV2GridStore(t *testing.T, gridDir string) (wsID, tabID, sf
 		ID:            wsID,
 		Slug:          "offline-ws",
 		Name:          "Offline WS",
-		MuxID:         wsID,
 		AgentPreset:   "ws-preset",
 		TabOrder:      []string{tabID},
 		Tabs: map[string]gridstore.Tab{
@@ -67,7 +66,6 @@ func seedOfflineSchemaV2GridStore(t *testing.T, gridDir string) (wsID, tabID, sf
 				ID:   resID,
 				Kind: gridstore.SurfaceTerminal,
 				Terminal: &gridstore.TerminalResource{
-					MuxID:           wsID,
 					TerminalID:      2002,
 					LastIncarnation: 1,
 				},
@@ -90,7 +88,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
 
 	gridDir := filepath.Join(stateHome, "grid", "grid")
-	wsID, tabID, sfcID := seedOfflineSchemaV2GridStore(t, gridDir)
+	_, tabID, sfcID := seedOfflineSchemaV2GridStore(t, gridDir)
 	dbPath := filepath.Join(gridDir, "state.db")
 
 	// Checkpoint WAL & remove -wal/-shm, then make state.db read-only (0444) so
@@ -107,7 +105,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 	// 1. gig-context uses OpenDefaultReadOnlyStore offline.
 	origGigEnv := gigCtxGmuxEnvFn
 	gigCtxGmuxEnvFn = func() (string, string) {
-		return "2002", "/tmp/state/mux/" + wsID + "/gmux.sock"
+		return "2002", "/tmp/state/mux/gmux.sock"
 	}
 	t.Cleanup(func() { gigCtxGmuxEnvFn = origGigEnv })
 
@@ -118,7 +116,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 	// 2. tab url uses OpenDefaultReadOnlyStore offline.
 	origTabEnv := tabURLGmuxEnvFn
 	tabURLGmuxEnvFn = func() (string, string) {
-		return "2002", "/tmp/state/mux/" + wsID + "/gmux.sock"
+		return "2002", "/tmp/state/mux/gmux.sock"
 	}
 	t.Cleanup(func() { tabURLGmuxEnvFn = origTabEnv })
 
@@ -132,7 +130,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 
 	// 3. agent hook writes sidecar offline without touching state.db.
 	t.Setenv("GMUX_TERMINAL_ID", "2002")
-	t.Setenv("GMUX_SOCKET", "/tmp/state/mux/"+wsID+"/gmux.sock")
+	t.Setenv("GMUX_SOCKET", "/tmp/state/mux/gmux.sock")
 	t.Setenv("GMUX_INCARNATION", "3")
 	origHookStdin := hookStdinFn
 	hookStdinFn = func() io.Reader {
@@ -147,7 +145,7 @@ func TestOfflinePathsDoNotMutateSchemaV2StateDB(t *testing.T) {
 		t.Fatalf("offline agent hook: %v", err)
 	}
 	agentStateDir := filepath.Join(stateHome, "grid", "agent-state")
-	sc, err := gridstore.ReadAgentState(agentStateDir, wsID, 2002)
+	sc, err := gridstore.ReadAgentState(agentStateDir, 2002)
 	if err != nil || sc == nil {
 		t.Fatalf("ReadAgentState = (%+v, %v)", sc, err)
 	}

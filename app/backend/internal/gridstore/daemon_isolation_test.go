@@ -103,22 +103,12 @@ func TestMuxSpawnMode_Enum(t *testing.T) {
 	}
 }
 
-func TestSystemdAndLaunchdMuxNames_Validation(t *testing.T) {
-	u, err := SystemdMuxUnitName("ws_01JXYZ")
-	if err != nil || u != "grid-mux-ws_01JXYZ.service" {
-		t.Fatalf("SystemdMuxUnitName = (%q, %v)", u, err)
+func TestSystemdAndLaunchdHostMuxNames(t *testing.T) {
+	if u := SystemdHostMuxUnitName(); u != "grid-mux.service" {
+		t.Fatalf("SystemdHostMuxUnitName = %q, want grid-mux.service", u)
 	}
-	l, err := LaunchdMuxLabel("ws_01JXYZ")
-	if err != nil || l != "ai.shll.grid.mux.ws_01JXYZ" {
-		t.Fatalf("LaunchdMuxLabel = (%q, %v)", l, err)
-	}
-	for _, bad := range []string{"", "../evil", "a/b", "bad\nid", "bad space"} {
-		if _, err := SystemdMuxUnitName(bad); err == nil {
-			t.Errorf("SystemdMuxUnitName(%q) unexpectedly succeeded", bad)
-		}
-		if _, err := LaunchdMuxLabel(bad); err == nil {
-			t.Errorf("LaunchdMuxLabel(%q) unexpectedly succeeded", bad)
-		}
+	if l := LaunchdHostMuxLabel(); l != "ai.shll.grid.mux" {
+		t.Fatalf("LaunchdHostMuxLabel = %q, want ai.shll.grid.mux", l)
 	}
 }
 
@@ -135,7 +125,6 @@ func TestMuxManager_SystemdMode_SpawnAndStop(t *testing.T) {
 	}
 
 	var calls [][]string
-	muxID := "ws_01JTESTSYSD"
 	m := NewMuxManager(muxDir, binPath)
 	m.SetSpawnMode(MuxSpawnSystemd)
 	m.sys = muxOSSys{
@@ -154,7 +143,7 @@ func TestMuxManager_SystemdMode_SpawnAndStop(t *testing.T) {
 		run: func(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, int, error) {
 			calls = append(calls, append([]string{name}, args...))
 			if name == "systemd-run" {
-				startMockHMXPServer(t, filepath.Join(muxDir, muxID, "gmux.sock"))
+				startMockHMXPServer(t, filepath.Join(muxDir, "gmux.sock"))
 			}
 			if name == "systemctl" && len(args) >= 3 && args[1] == "show" {
 				return []byte("987654\n"), 0, nil
@@ -165,13 +154,13 @@ func TestMuxManager_SystemdMode_SpawnAndStop(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := m.EnsureRunning(ctx, muxID, true)
+	c, err := m.EnsureRunning(ctx)
 	if err != nil {
 		t.Fatalf("EnsureRunning(systemd): %v", err)
 	}
 	_ = c.Close()
 
-	// Verify systemd-run args, stripped env, and sidecar files.
+	// Verify systemd-run args, stripped env, persistent manifest (no --no-manifest), and sidecar files.
 	var runCall []string
 	for _, call := range calls {
 		if call[0] == "systemd-run" {
@@ -185,50 +174,50 @@ func TestMuxManager_SystemdMode_SpawnAndStop(t *testing.T) {
 	joined := strings.Join(runCall, " ")
 	for _, want := range []string{
 		"--user", "--no-block",
-		"--unit=grid-mux-" + muxID + ".service",
+		"--unit=grid-mux.service",
 		"--property=KillMode=process",
 		"--property=CollectMode=inactive-or-failed",
-		"--property=StandardOutput=append:" + filepath.Join(muxDir, muxID, "gmuxd.log"),
+		"--property=StandardOutput=append:" + filepath.Join(muxDir, "gmuxd.log"),
 		"--setenv=HOME=/home/u",
 		"--setenv=PATH=/usr/bin",
-		"-- " + binPath + " --state-dir " + filepath.Join(muxDir, muxID) + " --shards 2 --no-manifest",
+		"-- " + binPath + " --state-dir " + muxDir + " --shards 2",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("systemd-run missing %q in:\n%s", want, joined)
 		}
 	}
-	for _, forbidden := range []string{"INVOCATION_ID", "TMUX="} {
+	for _, forbidden := range []string{"INVOCATION_ID", "TMUX=", "--no-manifest"} {
 		if strings.Contains(joined, forbidden) {
-			t.Errorf("systemd-run leaked stripped env %q in:\n%s", forbidden, joined)
+			t.Errorf("systemd-run leaked forbidden token %q in:\n%s", forbidden, joined)
 		}
 	}
 
-	pid, err := ReadMuxPID(filepath.Join(muxDir, muxID))
+	pid, err := ReadMuxPID(muxDir)
 	if err != nil || pid != 987654 {
 		t.Errorf("ReadMuxPID = (%d, %v), want (987654, nil)", pid, err)
 	}
-	meta, err := ReadMuxMeta(filepath.Join(muxDir, muxID))
+	meta, err := ReadMuxMeta(muxDir)
 	if err != nil {
 		t.Fatalf("ReadMuxMeta: %v", err)
 	}
-	if meta.SpawnMode != MuxSpawnSystemd || meta.Unit != "grid-mux-"+muxID+".service" || meta.PID != 987654 || meta.MuxID != muxID {
+	if meta.SpawnMode != MuxSpawnSystemd || meta.Unit != "grid-mux.service" || meta.PID != 987654 {
 		t.Errorf("meta = %+v", meta)
 	}
 
 	calls = nil
-	if err := m.Stop(muxID); err != nil {
+	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
 	var stopped bool
 	for _, call := range calls {
-		if call[0] == "systemctl" && strings.Contains(strings.Join(call, " "), "stop grid-mux-"+muxID+".service") {
+		if call[0] == "systemctl" && strings.Contains(strings.Join(call, " "), "stop grid-mux.service") {
 			stopped = true
 		}
 	}
 	if !stopped {
 		t.Errorf("Stop did not invoke systemctl --user stop; calls=%v", calls)
 	}
-	if _, err := os.Stat(filepath.Join(muxDir, muxID, muxMetaFilename)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(muxDir, muxMetaFilename)); !os.IsNotExist(err) {
 		t.Errorf("gmuxd.meta.json still present after Stop: %v", err)
 	}
 }
@@ -247,8 +236,7 @@ func TestMuxManager_LaunchdMode_SpawnAndStop(t *testing.T) {
 	fakeHome := t.TempDir()
 
 	var calls [][]string
-	muxID := "ws_01JTESTLCHD"
-	label := "ai.shll.grid.mux." + muxID
+	label := "ai.shll.grid.mux"
 	m := NewMuxManager(muxDir, binPath)
 	m.SetSpawnMode(MuxSpawnLaunchd)
 	m.sys = muxOSSys{
@@ -277,7 +265,7 @@ func TestMuxManager_LaunchdMode_SpawnAndStop(t *testing.T) {
 		run: func(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, int, error) {
 			calls = append(calls, append([]string{name}, args...))
 			if name == "launchctl" && len(args) >= 1 && args[0] == "bootstrap" {
-				startMockHMXPServer(t, filepath.Join(muxDir, muxID, "gmux.sock"))
+				startMockHMXPServer(t, filepath.Join(muxDir, "gmux.sock"))
 				return nil, 0, nil
 			}
 			if name == "launchctl" && len(args) >= 1 && args[0] == "bootout" {
@@ -295,7 +283,7 @@ func TestMuxManager_LaunchdMode_SpawnAndStop(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := m.EnsureRunning(ctx, muxID, false)
+	c, err := m.EnsureRunning(ctx)
 	if err != nil {
 		t.Fatalf("EnsureRunning(launchd): %v", err)
 	}
@@ -327,7 +315,7 @@ func TestMuxManager_LaunchdMode_SpawnAndStop(t *testing.T) {
 		t.Errorf("launchd mux plist leaked XPC_SERVICE_NAME:\n%s", plistStr)
 	}
 
-	meta, err := ReadMuxMeta(filepath.Join(muxDir, muxID))
+	meta, err := ReadMuxMeta(muxDir)
 	if err != nil {
 		t.Fatalf("ReadMuxMeta: %v", err)
 	}
@@ -336,7 +324,7 @@ func TestMuxManager_LaunchdMode_SpawnAndStop(t *testing.T) {
 	}
 
 	calls = nil
-	if err := m.Stop(muxID); err != nil {
+	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop(launchd): %v", err)
 	}
 	var bootedOut bool
@@ -371,7 +359,7 @@ func TestMuxManager_AutoModeFallbacksAndDirectSidecar(t *testing.T) {
 				return nil, 1, nil
 			},
 			startDirect: func(bin string, argv []string, logPath string) (int, error) {
-				startMockHMXPServer(t, filepath.Join(muxDir, "ws_iso", "gmux.sock"))
+				startMockHMXPServer(t, filepath.Join(muxDir, "gmux.sock"))
 				return 112233, nil
 			},
 			now: time.Now,
@@ -379,13 +367,13 @@ func TestMuxManager_AutoModeFallbacksAndDirectSidecar(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		c, err := m.EnsureRunning(ctx, "ws_iso", false)
+		c, err := m.EnsureRunning(ctx)
 		if err != nil {
 			t.Fatalf("EnsureRunning: %v", err)
 		}
 		_ = c.Close()
 
-		meta, err := ReadMuxMeta(filepath.Join(muxDir, "ws_iso"))
+		meta, err := ReadMuxMeta(muxDir)
 		if err != nil {
 			t.Fatalf("ReadMuxMeta: %v", err)
 		}
@@ -407,7 +395,7 @@ func TestMuxManager_AutoModeFallbacksAndDirectSidecar(t *testing.T) {
 			isDir:       func(string) bool { return false }, // no /run/systemd/system (container)
 			lookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
 			startDirect: func(bin string, argv []string, logPath string) (int, error) {
-				startMockHMXPServer(t, filepath.Join(muxDir, "ws_nod", "gmux.sock"))
+				startMockHMXPServer(t, filepath.Join(muxDir, "gmux.sock"))
 				return 334455, nil
 			},
 			now: time.Now,
@@ -415,13 +403,13 @@ func TestMuxManager_AutoModeFallbacksAndDirectSidecar(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		c, err := m.EnsureRunning(ctx, "ws_nod", false)
+		c, err := m.EnsureRunning(ctx)
 		if err != nil {
 			t.Fatalf("EnsureRunning: %v", err)
 		}
 		_ = c.Close()
 
-		meta, err := ReadMuxMeta(filepath.Join(muxDir, "ws_nod"))
+		meta, err := ReadMuxMeta(muxDir)
 		if err != nil {
 			t.Fatalf("ReadMuxMeta: %v", err)
 		}
@@ -445,7 +433,6 @@ func TestMuxManager_AutoModeFallbacksAndDirectSidecar(t *testing.T) {
 }
 
 func TestMuxManager_Stop_RejectsTamperedMetaUnit(t *testing.T) {
-	muxID := "ws_01JTAMPER"
 	for _, tc := range []struct {
 		name string
 		mode MuxSpawnMode
@@ -459,8 +446,7 @@ func TestMuxManager_Stop_RejectsTamperedMetaUnit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stateRoot := t.TempDir()
 			muxDir := filepath.Join(stateRoot, "mux")
-			stateDir := filepath.Join(muxDir, muxID)
-			if err := os.MkdirAll(stateDir, 0o755); err != nil {
+			if err := os.MkdirAll(muxDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			// Create a sentinel file that a path-traversal plist removal would hit if unvalidated.
@@ -468,8 +454,7 @@ func TestMuxManager_Stop_RejectsTamperedMetaUnit(t *testing.T) {
 			if err := os.WriteFile(escapeTarget, []byte("keep"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			writeMuxPIDAndMeta(stateDir, MuxMeta{
-				MuxID:     muxID,
+			writeMuxPIDAndMeta(muxDir, MuxMeta{
 				SpawnMode: tc.mode,
 				Unit:      tc.unit,
 			})
@@ -480,7 +465,7 @@ func TestMuxManager_Stop_RejectsTamperedMetaUnit(t *testing.T) {
 				t.Fatalf("tampered meta.Unit %q must not invoke %s %v", tc.unit, name, args)
 				return nil, 1, nil
 			}
-			if err := m.Stop(muxID); err != nil {
+			if err := m.Stop(); err != nil {
 				t.Fatalf("Stop: %v", err)
 			}
 			if _, err := os.Stat(escapeTarget); err != nil {

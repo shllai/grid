@@ -34,7 +34,6 @@ const sampleWorkspace: WorkspaceDoc = {
   id: "ws_1",
   slug: "alpha",
   name: "Alpha",
-  mux_id: "mux_alpha",
   tab_order: ["tab_1"],
   tabs: {},
   surfaces: {},
@@ -51,9 +50,6 @@ const sampleTermSurface: Surface = {
 const sampleTermReconciled: ReconciledSurface = {
   ...sampleTermSurface,
   terminal: {
-    mux_id: "mux_alpha",
-    terminal_id: 7,
-    incarnation: 3,
     state: "live",
   },
 };
@@ -79,7 +75,7 @@ function renderGridStatusBar(
                 >
                   <GridStatusBar
                     workspace={sampleWorkspace}
-                    daemonHealth={{ mux_id: "mux_alpha", reachable: true }}
+                    daemonHealth={{ reachable: true }}
                     focusedSurface={sampleTermSurface}
                     focusedReconciled={sampleTermReconciled}
                     onOpenShortcuts={vi.fn()}
@@ -174,9 +170,11 @@ describe("GridStatusBar", () => {
     fireEvent.click(screen.getByTestId("grid-diagnostics-trigger"));
     const popover = screen.getByTestId("grid-diagnostics-popover");
     expect(popover).toHaveTextContent("alpha · rev 12");
-    expect(popover).toHaveTextContent("live (mux_alpha)");
+    expect(popover).toHaveTextContent("live");
     expect(popover).toHaveTextContent("sfc_term_1 · res_term_1");
-    expect(popover).toHaveTextContent("term #7 · inc #3 (live)");
+    expect(popover).not.toHaveTextContent("mux_alpha");
+    expect(popover).not.toHaveTextContent("term #");
+    expect(popover).not.toHaveTextContent("inc #");
 
     // Clicking ? Keyboard shortcuts invokes onOpenShortcuts and closes popover
     fireEvent.click(screen.getByTestId("grid-shortcuts-trigger"));

@@ -6,13 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"grid/internal/gridstore"
-	"grid/internal/gmux"
 	"grid/internal/tmux"
 	"grid/internal/validate"
 
@@ -123,8 +121,7 @@ func pickGigContextAnswer(f tmux.PanePresetFacts, serverLabel string) (gigContex
 }
 
 func resolveGridGigContext(termStr, sock string) (gigContextAnswer, bool) {
-	muxID := filepath.Base(filepath.Dir(sock))
-	if err := gmux.ValidateMuxID(muxID); err != nil {
+	if strings.TrimSpace(sock) == "" {
 		return gigContextAnswer{}, false
 	}
 	termID, err := strconv.ParseUint(termStr, 10, 64)
@@ -138,7 +135,7 @@ func resolveGridGigContext(termStr, sock string) (gigContextAnswer, bool) {
 	if store.IsReadOnly() {
 		defer func() { _ = store.Close() }()
 	}
-	wsDoc, tabPtr, _, found, err := store.ResolveTerminalOwner(muxID, termID)
+	wsDoc, tabPtr, _, found, err := store.ResolveTerminalOwner(termID)
 	if err != nil || !found {
 		return gigContextAnswer{}, false
 	}

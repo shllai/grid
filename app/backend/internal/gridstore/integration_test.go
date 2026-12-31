@@ -12,8 +12,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"grid/internal/gmux"
 )
 
 func newShortMuxDir(t *testing.T) string {
@@ -26,9 +24,9 @@ func newShortMuxDir(t *testing.T) string {
 	return dir
 }
 
-func killDaemonForMux(t *testing.T, muxDir, muxID string) {
+func killHostDaemon(t *testing.T, muxDir string) {
 	t.Helper()
-	pidPath := filepath.Join(muxDir, muxID, "gmuxd.pid")
+	pidPath := filepath.Join(muxDir, "gmuxd.pid")
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
 		return
@@ -62,7 +60,7 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Create empty workspace -> 0 gmuxd processes.
+	// Create two empty workspaces -> 0 gmuxd processes.
 	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "empty-ws",
@@ -71,8 +69,16 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateWorkspace: %v", err)
 	}
-	if muxMgr.IsSocketPresent(ws.MuxID) {
-		t.Fatal("gmuxd socket must not exist for empty workspace")
+	_, _, _, err = svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: 1,
+		Slug:        "empty-ws-2",
+		Name:        "Empty Workspace 2",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorkspace 2: %v", err)
+	}
+	if muxMgr.IsSocketPresent() {
+		t.Fatal("gmuxd socket must not exist for empty workspaces")
 	}
 
 	// Create webview-only tab + add vscode/gui surfaces -> still 0 gmuxd processes.
@@ -108,11 +114,21 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 		t.Fatalf("muxDir must remain empty for zero-terminal workspace, got %v", entries)
 	}
 
+	hostRec, err := svc.ReconcileHost(ctx)
+	if err != nil {
+		t.Fatalf("ReconcileHost: %v", err)
+	}
+	for _, hw := range hostRec.Workspaces {
+		if hw.MuxRunning {
+			t.Fatalf("expected MuxRunning=false before any terminal exists: %+v", hw)
+		}
+	}
+
 	rec, err := svc.ReconcileWorkspace(ctx, ws.ID)
 	if err != nil {
 		t.Fatalf("ReconcileWorkspace: %v", err)
 	}
-	if rec.StoreState != StoreOK || len(rec.Surfaces) != 3 {
+	if rec.StoreState != StoreOK || len(rec.Surfaces) != 3 || rec.Engine != nil {
 		t.Fatalf("unexpected reconciled workspace: %+v", rec)
 	}
 	for _, s := range rec.Surfaces {
@@ -132,7 +148,7 @@ func TestIntegration_EmptyWorkspaceAndWebviewOnlyTabZeroDaemons(t *testing.T) {
 	}
 }
 
-func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testing.T) {
+func TestIntegration_AtomicCrossTabMoveExplicitCloseIsolationAndDaemonRestart(t *testing.T) {
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
@@ -148,20 +164,30 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	_, ws, _, err := svc1.CreateWorkspace(ctx, CreateWorkspaceReq{
+	host, wsA, _, err := svc1.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
-		Slug:        "grid-int",
-		Name:        "Grid Integration",
+		Slug:        "grid-int-a",
+		Name:        "Grid Integration A",
 		Ephemeral:   true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { killDaemonForMux(t, muxDir, ws.MuxID) })
+	t.Cleanup(func() { killHostDaemon(t, muxDir) })
 
-	// Create Tab A with terminal 1 + split terminal 2, and Tab B with a webview.
-	ws, tabA, _, err := svc1.CreateTab(ctx, ws.ID, CreateTabReq{
-		ExpectedRev: ws.Rev,
+	_, wsB, _, err := svc1.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Slug:        "grid-int-b",
+		Name:        "Grid Integration B",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create Tab A with terminal 1 + split terminal 2, Tab B with a webview, and a terminal in wsB.
+	wsA, tabA, _, err := svc1.CreateTab(ctx, wsA.ID, CreateTabReq{
+		ExpectedRev: wsA.Rev,
 		Title:       "Tab A",
 		Surface: &SurfaceSpec{
 			Kind:     SurfaceTerminal,
@@ -171,8 +197,10 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	if err != nil {
 		t.Fatalf("CreateTab A: %v", err)
 	}
-	ws, sfcMove, _, err := svc1.AddSurface(ctx, ws.ID, AddSurfaceReq{
-		ExpectedRev: ws.Rev,
+	sfcKeepA := DFSSurfaces(tabA.Layout)[0]
+
+	wsA, sfcMove, _, err := svc1.AddSurface(ctx, wsA.ID, AddSurfaceReq{
+		ExpectedRev: wsA.Rev,
 		TabID:       tabA.ID,
 		SplitDir:    "h",
 		SplitAfter:  true,
@@ -184,8 +212,8 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	if err != nil {
 		t.Fatalf("AddSurface split: %v", err)
 	}
-	ws, tabB, _, err := svc1.CreateTab(ctx, ws.ID, CreateTabReq{
-		ExpectedRev: ws.Rev,
+	wsA, tabB, _, err := svc1.CreateTab(ctx, wsA.ID, CreateTabReq{
+		ExpectedRev: wsA.Rev,
 		Title:       "Tab B",
 		Surface: &SurfaceSpec{
 			Kind:    SurfaceWebview,
@@ -195,23 +223,51 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	if err != nil {
 		t.Fatalf("CreateTab B: %v", err)
 	}
+	wsB, tabWSB, _, err := svc1.CreateTab(ctx, wsB.ID, CreateTabReq{
+		ExpectedRev: wsB.Rev,
+		Title:       "Tab WSB",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 60"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateTab WSB: %v", err)
+	}
+	sfcWSB := DFSSurfaces(tabWSB.Layout)[0]
 
-	// Capture live terminal_id, incarnation, and shell_pid before cross-tab move.
-	recBefore, err := svc1.ReconcileWorkspace(ctx, ws.ID)
+	// Capture live private terminal_id/incarnation and shell_pid before cross-tab move.
+	recBefore, err := svc1.ReconcileWorkspace(ctx, wsA.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeTerm := recBefore.Surfaces[sfcMove.ID].Terminal
-	if beforeTerm == nil || beforeTerm.State != TerminalLive || beforeTerm.ShellPID == nil {
-		t.Fatalf("expected live terminal with ShellPID before move, got %+v", beforeTerm)
+	if recBefore.Engine == nil || !recBefore.Engine.Reachable || recBefore.Engine.PID <= 0 {
+		t.Fatalf("expected live single host engine, got %+v", recBefore.Engine)
 	}
-	origTID := beforeTerm.TerminalID
-	origInc := beforeTerm.Incarnation
-	origPID := *beforeTerm.ShellPID
-	preMoveRev := ws.Rev
+	hostEnginePID := recBefore.Engine.PID
+
+	beforeKeep := recBefore.Surfaces[sfcKeepA].Terminal
+	beforeMove := recBefore.Surfaces[sfcMove.ID].Terminal
+	if beforeKeep == nil || beforeKeep.ShellPID == nil || beforeMove == nil || beforeMove.State != TerminalLive || beforeMove.ShellPID == nil {
+		t.Fatalf("expected live terminals with ShellPID before move, keep=%+v move=%+v", beforeKeep, beforeMove)
+	}
+	origTID := wsA.Resources[sfcMove.ResourceID].Terminal.TerminalID
+	origInc := wsA.Resources[sfcMove.ResourceID].Terminal.LastIncarnation
+	origMovePID := *beforeMove.ShellPID
+	origKeepPID := *beforeKeep.ShellPID
+
+	recWSB, err := svc1.ReconcileWorkspace(ctx, wsB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recWSB.Engine == nil || recWSB.Engine.PID != hostEnginePID {
+		t.Fatalf("expected shared host gmuxd PID %d across workspaces, got %+v", hostEnginePID, recWSB.Engine)
+	}
+	origWSBPID := *recWSB.Surfaces[sfcWSB].Terminal.ShellPID
+	preMoveRev := wsA.Rev
 
 	// Atomic cross-tab move from Tab A -> Tab B: increments rev by 1, collapses Tab A split, zero PTY restart.
-	ws, _, err = svc1.MoveSurface(ctx, ws.ID, MoveSurfaceReq{
+	wsA, _, err = svc1.MoveSurface(ctx, wsA.ID, MoveSurfaceReq{
 		ExpectedRev: preMoveRev,
 		SurfaceID:   sfcMove.ID,
 		TargetTabID: tabB.ID,
@@ -219,11 +275,11 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	if err != nil {
 		t.Fatalf("MoveSurface: %v", err)
 	}
-	if ws.Rev != preMoveRev+1 {
-		t.Fatalf("rev = %d, want %d (single atomic write)", ws.Rev, preMoveRev+1)
+	if wsA.Rev != preMoveRev+1 {
+		t.Fatalf("rev = %d, want %d (single atomic write)", wsA.Rev, preMoveRev+1)
 	}
-	if ws.Tabs[tabA.ID].Layout == nil || ws.Tabs[tabA.ID].Layout.Type != LayoutStack {
-		t.Fatalf("Tab A should collapse to single stack after move, got %+v", ws.Tabs[tabA.ID].Layout)
+	if wsA.Tabs[tabA.ID].Layout == nil || wsA.Tabs[tabA.ID].Layout.Type != LayoutStack {
+		t.Fatalf("Tab A should collapse to single stack after move, got %+v", wsA.Tabs[tabA.ID].Layout)
 	}
 
 	// Simulate Go daemon restart: brand-new Store/MuxManager/Service on the same dirs!
@@ -231,7 +287,7 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	mux2 := NewMuxManager(muxDir, "")
 	svc2 := NewService(store2, mux2, ServiceOptions{AgentStateDir: agentDir})
 
-	recAfterRestart, err := svc2.ReconcileWorkspace(ctx, ws.ID)
+	recAfterRestart, err := svc2.ReconcileWorkspace(ctx, wsA.ID)
 	if err != nil {
 		t.Fatalf("ReconcileWorkspace after Go restart: %v", err)
 	}
@@ -239,55 +295,71 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 	if afterTerm == nil || afterTerm.State != TerminalLive || afterTerm.ShellPID == nil {
 		t.Fatalf("expected live terminal after Go restart, got %+v", afterTerm)
 	}
-	if afterTerm.TerminalID != origTID || afterTerm.Incarnation != origInc || *afterTerm.ShellPID != origPID {
+	wsAReloaded, err := store2.ReadWorkspace(wsA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloadedTR := wsAReloaded.Resources[sfcMove.ResourceID].Terminal
+	if reloadedTR.TerminalID != origTID || reloadedTR.LastIncarnation != origInc || *afterTerm.ShellPID != origMovePID {
 		t.Fatalf("terminal restarted across move/Go-restart: before=(%d,%d,%d) after=(%d,%d,%d)",
-			origTID, origInc, origPID, afterTerm.TerminalID, afterTerm.Incarnation, *afterTerm.ShellPID)
+			origTID, origInc, origMovePID, reloadedTR.TerminalID, reloadedTR.LastIncarnation, *afterTerm.ShellPID)
 	}
 
-	// CloseDetach keeps Resource unattached and PTY alive in detached_resources; AttachResource re-attaches without restart.
-	movedResID := sfcMove.ResourceID
-	ws, _, err = svc2.CloseSurface(ctx, ws.ID, sfcMove.ID, CloseReq{
-		ExpectedRev: ws.Rev,
-		Mode:        string(CloseDetach),
-	})
-	if err != nil {
-		t.Fatalf("CloseDetach: %v", err)
-	}
-	recDetached, err := svc2.ReconcileWorkspace(ctx, ws.ID)
+	// Public ReconciledWorkspace JSON must contain zero private engine/terminal IDs.
+	pubBytes, err := json.Marshal(recAfterRestart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recDetached.DetachedResources) != 1 || recDetached.DetachedResources[0].ID != movedResID ||
-		recDetached.DetachedResources[0].Terminal == nil || recDetached.DetachedResources[0].Terminal.State != TerminalLive {
-		t.Fatalf("expected live detached resource %s, got %+v", movedResID, recDetached.DetachedResources)
+	for _, forbidden := range []string{"mux_id", "muxId", "terminal_id", "terminalId", "last_incarnation", "incarnation"} {
+		if strings.Contains(string(pubBytes), forbidden) {
+			t.Fatalf("ReconciledWorkspace public JSON leaked %q: %s", forbidden, string(pubBytes))
+		}
 	}
 
-	ws, reattachedSfc, _, err := svc2.AttachResource(ctx, ws.ID, movedResID, AttachResourceReq{
-		ExpectedRev: ws.Rev,
-		TabID:       tabB.ID,
+	// Explicit CloseSurface closes ONLY sfcMove on gmuxd and records undo entry;
+	// sibling sfcKeepA, wsB terminal sfcWSB, and host gmuxd PID remain alive!
+	wsA, _, err = svc2.CloseSurface(ctx, wsA.ID, sfcMove.ID, CloseReq{
+		ExpectedRev: wsA.Rev,
 	})
 	if err != nil {
-		t.Fatalf("AttachResource: %v", err)
+		t.Fatalf("CloseSurface: %v", err)
 	}
-	recReattached, err := svc2.ReconcileWorkspace(ctx, ws.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := recReattached.Surfaces[reattachedSfc.ID].Terminal; got == nil || got.ShellPID == nil || *got.ShellPID != origPID {
-		t.Fatalf("reattached terminal shell_pid changed: got %+v, want %d", got, origPID)
-	}
-
-	// CloseTerminate closes PTY on gmuxd and records undo entry in grid/closed/<ws_id>/.
-	ws, _, err = svc2.CloseSurface(ctx, ws.ID, reattachedSfc.ID, CloseReq{
-		ExpectedRev: ws.Rev,
-		Mode:        string(CloseTerminate),
-	})
-	if err != nil {
-		t.Fatalf("CloseTerminate: %v", err)
-	}
-	closedList, err := svc2.ListClosed(ctx, ws.ID)
+	closedList, err := svc2.ListClosed(ctx, wsA.ID)
 	if err != nil || len(closedList) != 1 || closedList[0].Kind != ClosedSurface {
 		t.Fatalf("expected 1 closed surface entry, got (%+v, %v)", closedList, err)
+	}
+
+	recAfterCloseA, err := svc2.ReconcileWorkspace(ctx, wsA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recAfterCloseA.Engine == nil || recAfterCloseA.Engine.PID != hostEnginePID || !recAfterCloseA.Engine.Reachable {
+		t.Fatalf("host gmuxd drifted after CloseSurface: got %+v, want pid=%d", recAfterCloseA.Engine, hostEnginePID)
+	}
+	if keep := recAfterCloseA.Surfaces[sfcKeepA].Terminal; keep == nil || keep.State != TerminalLive || keep.ShellPID == nil || *keep.ShellPID != origKeepPID {
+		t.Fatalf("sibling terminal sfcKeepA disturbed on CloseSurface: got %+v, want shell_pid=%d", keep, origKeepPID)
+	}
+	recAfterCloseB, err := svc2.ReconcileWorkspace(ctx, wsB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other := recAfterCloseB.Surfaces[sfcWSB].Terminal; other == nil || other.State != TerminalLive || other.ShellPID == nil || *other.ShellPID != origWSBPID {
+		t.Fatalf("sibling workspace terminal sfcWSB disturbed on CloseSurface: got %+v, want shell_pid=%d", other, origWSBPID)
+	}
+
+	c, err := mux2.DialExisting(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	terms, err := c.ListTerminals(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tm := range terms {
+		if tm.Ref.TerminalID == origTID {
+			t.Fatalf("closed terminal %d still present on host gmuxd", origTID)
+		}
 	}
 }
 
@@ -304,7 +376,7 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// Persistent (non-ephemeral) workspace -> gmuxd runs WITH manifest.json enabled.
+	// Persistent (non-ephemeral) workspace -> host gmuxd always runs with manifest.json enabled.
 	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "persist-ws",
@@ -314,7 +386,7 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { killDaemonForMux(t, muxDir, ws.MuxID) })
+	t.Cleanup(func() { killHostDaemon(t, muxDir) })
 
 	termCwd := t.TempDir()
 	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
@@ -337,7 +409,7 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	origInc := ws.Resources[resID].Terminal.LastIncarnation
 
 	// Wait briefly for gmuxd to flush manifest.json.
-	manifestPath := filepath.Join(muxDir, ws.MuxID, "manifest.json")
+	manifestPath := filepath.Join(muxDir, "manifest.json")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if data, rerr := os.ReadFile(manifestPath); rerr == nil && strings.Contains(string(data), strconv.FormatUint(origTermID, 10)) {
@@ -347,8 +419,8 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	}
 
 	// Kill gmuxd -> offline reconciliation reports daemon_unavailable + manifest metadata.
-	killDaemonForMux(t, muxDir, ws.MuxID)
-	_ = os.Remove(filepath.Join(muxDir, ws.MuxID, "gmux.sock"))
+	killHostDaemon(t, muxDir)
+	_ = os.Remove(filepath.Join(muxDir, "gmux.sock"))
 
 	recOffline, err := svc.ReconcileWorkspace(ctx, ws.ID)
 	if err != nil {
@@ -360,7 +432,7 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	}
 
 	// Restart gmuxd on the same state dir -> loads manifest.json -> terminal is restorable (never auto-launched).
-	c, err := muxMgr.EnsureRunning(ctx, ws.MuxID, false)
+	c, err := muxMgr.EnsureRunning(ctx)
 	if err != nil {
 		t.Fatalf("restart gmuxd: %v", err)
 	}
@@ -371,8 +443,8 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	restTerm := recRestorable.Surfaces[sfcID].Terminal
-	if restTerm == nil || restTerm.State != TerminalRestorable || restTerm.TerminalID != origTermID || restTerm.Cwd != termCwd {
-		t.Fatalf("expected restorable terminal %d with cwd %q, got %+v", origTermID, termCwd, restTerm)
+	if restTerm == nil || restTerm.State != TerminalRestorable || restTerm.Cwd != termCwd {
+		t.Fatalf("expected restorable terminal with cwd %q, got %+v", termCwd, restTerm)
 	}
 
 	// Respawn preserves terminal_id, increments incarnation, and updates WorkspaceDoc atomically.
@@ -382,11 +454,11 @@ func TestIntegration_GmuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RespawnResource: %v", err)
 	}
-	if respTerm.TerminalID != origTermID || respTerm.Incarnation != origInc+1 {
-		t.Fatalf("respawned = (%d, %d), want (%d, %d)", respTerm.TerminalID, respTerm.Incarnation, origTermID, origInc+1)
+	if respTerm.State != TerminalLive {
+		t.Fatalf("expected TerminalLive on respawn, got %+v", respTerm)
 	}
-	if got := wsAfter.Resources[resID].Terminal.LastIncarnation; got != origInc+1 {
-		t.Fatalf("WorkspaceDoc.last_incarnation = %d, want %d", got, origInc+1)
+	if gotTR := wsAfter.Resources[resID].Terminal; gotTR.TerminalID != origTermID || gotTR.LastIncarnation != origInc+1 {
+		t.Fatalf("WorkspaceDoc terminal = (%d, %d), want (%d, %d)", gotTR.TerminalID, gotTR.LastIncarnation, origTermID, origInc+1)
 	}
 
 	recLive, err := svc.ReconcileWorkspace(ctx, ws.ID)
@@ -471,7 +543,7 @@ func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
 		ExpectedRev: ws.Rev,
@@ -484,7 +556,7 @@ func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, _, err = svc.CloseTab(ctx, ws.ID, tab.ID, CloseReq{ExpectedRev: ws.Rev, Mode: string(CloseTerminate)})
+	ws, _, err = svc.CloseTab(ctx, ws.ID, tab.ID, CloseReq{ExpectedRev: ws.Rev})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +590,7 @@ func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
 	if err != nil || !wasReplay2 || wsReplay.Rev != wsAfter.Rev {
 		t.Fatalf("ReopenClosed replay = (replay=%v, rev=%d, err=%v)", wasReplay2, wsReplay.Rev, err)
 	}
-	c, derr := muxMgr.DialExisting(ctx, ws.MuxID)
+	c, derr := muxMgr.DialExisting(ctx)
 	if derr != nil {
 		t.Fatal(derr)
 	}
@@ -574,7 +646,7 @@ func TestIntegration_UpdateWorkspaceSlugCollisionAtomicity(t *testing.T) {
 	_ = ws1
 }
 
-func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.T) {
+func TestIntegration_CASRollbackClosesLeakedPTY(t *testing.T) {
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
@@ -596,7 +668,7 @@ func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	// Create one initial terminal tab (rev=2).
 	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
@@ -634,7 +706,7 @@ func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.
 		t.Fatal("expected RevConflictError on AddSurface")
 	}
 
-	c, err := muxMgr.DialExisting(ctx, ws.MuxID)
+	c, err := muxMgr.DialExisting(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,23 +714,6 @@ func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.
 	terms, err := c.ListTerminals(ctx)
 	if err != nil || len(terms) != 1 {
 		t.Fatalf("expected exactly 1 terminal after CAS rollbacks, got %d (err=%v)", len(terms), err)
-	}
-
-	// Create an unreferenced PTY directly on gmuxd -> must appear in unattached_terminals.
-	extra, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{
-		Cols: 80,
-		Rows: 24,
-		Argv: []string{"/bin/sh", "-c", "sleep 30"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, err := svc.ReconcileWorkspace(ctx, ws.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rec.UnattachedTerminals) != 1 || rec.UnattachedTerminals[0].TerminalID != extra.Ref.TerminalID || rec.UnattachedTerminals[0].State != TerminalUnattached {
-		t.Fatalf("expected unattached terminal %d, got %+v", extra.Ref.TerminalID, rec.UnattachedTerminals)
 	}
 }
 
@@ -731,7 +786,7 @@ func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { killDaemonForMux(t, muxDir, ws.MuxID) })
+	t.Cleanup(func() { killHostDaemon(t, muxDir) })
 
 	ws, tabA, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
 		ExpectedRev: ws.Rev,
@@ -745,6 +800,9 @@ func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	sfcTerm := DFSSurfaces(tabA.Layout)[0]
+	resID := ws.Surfaces[sfcTerm].ResourceID
+	origTID := ws.Resources[resID].Terminal.TerminalID
+	origInc := ws.Resources[resID].Terminal.LastIncarnation
 
 	ws, tabB, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
 		ExpectedRev: ws.Rev,
@@ -800,16 +858,17 @@ func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
 	if afterTerm == nil || afterTerm.State != TerminalLive || afterTerm.ShellPID == nil {
 		t.Fatalf("expected live terminal after split-move, got %+v", afterTerm)
 	}
-	if afterTerm.TerminalID != beforeTerm.TerminalID ||
-		afterTerm.Incarnation != beforeTerm.Incarnation ||
+	afterTR := ws.Resources[resID].Terminal
+	if afterTR.TerminalID != origTID ||
+		afterTR.LastIncarnation != origInc ||
 		*afterTerm.ShellPID != *beforeTerm.ShellPID {
 		t.Fatalf("terminal restarted on split-move: before=(%d,%d,%d) after=(%d,%d,%d)",
-			beforeTerm.TerminalID, beforeTerm.Incarnation, *beforeTerm.ShellPID,
-			afterTerm.TerminalID, afterTerm.Incarnation, *afterTerm.ShellPID)
+			origTID, origInc, *beforeTerm.ShellPID,
+			afterTR.TerminalID, afterTR.LastIncarnation, *afterTerm.ShellPID)
 	}
 }
 
-func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesSharedMuxID(t *testing.T) {
+func TestIntegration_DeleteWorkspacePreservesHostGmuxdAndSiblingWorkspace(t *testing.T) {
 	if _, err := exec.LookPath("gmuxd"); err != nil {
 		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
@@ -823,7 +882,6 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesShare
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. Protected workspace with running gmuxd -> DeleteWorkspace(force: true) terminates daemon + removes socket/pid.
 	host, wsA, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "del-ws-a",
@@ -834,9 +892,9 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesShare
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsA.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
-	wsA, _, _, err = svc.CreateTab(ctx, wsA.ID, CreateTabReq{
+	wsA, tabA, _, err := svc.CreateTab(ctx, wsA.ID, CreateTabReq{
 		ExpectedRev: wsA.Rev,
 		Title:       "shell-a",
 		Surface: &SurfaceSpec{
@@ -847,38 +905,8 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesShare
 	if err != nil {
 		t.Fatal(err)
 	}
+	tidA := wsA.Resources[wsA.Surfaces[DFSSurfaces(tabA.Layout)[0]].ResourceID].Terminal.TerminalID
 
-	pidPathA := filepath.Join(muxDir, wsA.MuxID, "gmuxd.pid")
-	sockPathA := filepath.Join(muxDir, wsA.MuxID, "gmux.sock")
-	pidBytesA, err := os.ReadFile(pidPathA)
-	if err != nil {
-		t.Fatalf("expected gmuxd.pid for wsA: %v", err)
-	}
-	pidA, err := strconv.Atoi(strings.TrimSpace(string(pidBytesA)))
-	if err != nil || pidA <= 0 || syscall.Kill(pidA, 0) != nil {
-		t.Fatalf("expected alive gmuxd pid for wsA, got %q", string(pidBytesA))
-	}
-
-	host, _, err = svc.DeleteWorkspace(ctx, wsA.ID, DeleteWorkspaceReq{
-		ExpectedRev: host.Rev,
-		Force:       true,
-	})
-	if err != nil {
-		t.Fatalf("DeleteWorkspace(force=true) wsA: %v", err)
-	}
-	if syscall.Kill(pidA, 0) == nil {
-		t.Fatalf("expected gmuxd pid %d to be terminated after DeleteWorkspace", pidA)
-	}
-	if _, err := os.Stat(pidPathA); !os.IsNotExist(err) {
-		t.Fatalf("expected gmuxd.pid removed, got err=%v", err)
-	}
-	if _, err := os.Stat(sockPathA); !os.IsNotExist(err) {
-		t.Fatalf("expected gmux.sock removed, got err=%v", err)
-	}
-
-	// 2. Shared mux_id across workspaces (terminal moved from wsB -> wsC):
-	// deleting wsB must preserve wsB.MuxID daemon while wsC still references it,
-	// and deleting wsC afterward must terminate it.
 	host, wsB, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
 		ExpectedRev: host.Rev,
 		Slug:        "del-ws-b",
@@ -888,8 +916,6 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesShare
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsB.MuxID) })
-
 	wsB, tabB, _, err := svc.CreateTab(ctx, wsB.ID, CreateTabReq{
 		ExpectedRev: wsB.Rev,
 		Title:       "shell-b",
@@ -902,94 +928,53 @@ func TestIntegration_DeleteWorkspaceTerminatesUnreferencedGmuxdAndPreservesShare
 		t.Fatal(err)
 	}
 	sfcB := DFSSurfaces(tabB.Layout)[0]
-	resB := wsB.Surfaces[sfcB].ResourceID
 
-	host, wsC, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
-		ExpectedRev: host.Rev,
-		Slug:        "del-ws-c",
-		Name:        "Delete C",
-		Ephemeral:   true,
-	})
+	pidPath := filepath.Join(muxDir, "gmuxd.pid")
+	pidBytes, err := os.ReadFile(pidPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("expected host gmuxd.pid: %v", err)
 	}
-	wsC, tabC, _, err := svc.CreateTab(ctx, wsC.ID, CreateTabReq{
-		ExpectedRev: wsC.Rev,
-		Title:       "target-c",
-		Surface: &SurfaceSpec{
-			Kind:    SurfaceWebview,
-			Webview: &WebviewResource{URL: "/present/doc.html"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	hostPID, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil || hostPID <= 0 || syscall.Kill(hostPID, 0) != nil {
+		t.Fatalf("expected alive host gmuxd pid, got %q", string(pidBytes))
 	}
 
-	_, wsC, _, _, err = store.MutateTwoWorkspaces(
-		wsB.ID, wsC.ID, wsB.Rev, wsC.Rev,
-		OpSpec{OpID: "move-shared-mux", Digest: "d-shared"},
-		func(src, dst *WorkspaceDoc) ([]byte, error) {
-			sfc := src.Surfaces[sfcB]
-			res := src.Resources[resB]
-			tb := src.Tabs[tabB.ID]
-			if _, derr := DetachSurface(&tb, sfcB); derr != nil {
-				return nil, derr
-			}
-			src.Tabs[tabB.ID] = tb
-			delete(src.Surfaces, sfcB)
-			delete(src.Resources, resB)
-
-			dst.Resources[resB] = res
-			dst.Surfaces[sfcB] = sfc
-			tc := dst.Tabs[tabC.ID]
-			if ierr := InsertIntoStack(&tc, "", sfcB, -1); ierr != nil {
-				return nil, ierr
-			}
-			dst.Tabs[tabC.ID] = tc
-			return nil, nil
-		},
-	)
-	if err != nil {
-		t.Fatalf("MutateTwoWorkspaces: %v", err)
-	}
-
-	pidBytesB, err := os.ReadFile(filepath.Join(muxDir, wsB.MuxID, "gmuxd.pid"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pidB, err := strconv.Atoi(strings.TrimSpace(string(pidBytesB)))
-	if err != nil || pidB <= 0 || syscall.Kill(pidB, 0) != nil {
-		t.Fatalf("expected alive gmuxd pid for wsB, got %q", string(pidBytesB))
-	}
-
-	// Delete wsB: wsC still references wsB.MuxID on its moved terminal resource, so daemon MUST stay alive.
-	host, _, err = svc.DeleteWorkspace(ctx, wsB.ID, DeleteWorkspaceReq{
+	// Delete wsA: closes wsA's terminal while keeping host gmuxd and wsB's terminal alive!
+	host, _, err = svc.DeleteWorkspace(ctx, wsA.ID, DeleteWorkspaceReq{
 		ExpectedRev: host.Rev,
 		Force:       true,
 	})
 	if err != nil {
-		t.Fatalf("DeleteWorkspace wsB: %v", err)
+		t.Fatalf("DeleteWorkspace(force=true) wsA: %v", err)
 	}
-	if syscall.Kill(pidB, 0) != nil {
-		t.Fatalf("shared gmuxd pid %d was killed prematurely while still referenced by wsC", pidB)
+	if syscall.Kill(hostPID, 0) != nil {
+		t.Fatalf("host gmuxd pid %d must survive DeleteWorkspace", hostPID)
 	}
-	recC, err := svc.ReconcileWorkspace(ctx, wsC.ID)
+
+	recB, err := svc.ReconcileWorkspace(ctx, wsB.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := recC.Surfaces[sfcB].Terminal; got == nil || got.State != TerminalLive {
-		t.Fatalf("moved terminal in wsC should remain live, got %+v", got)
+	if recB.Engine == nil || recB.Engine.PID != hostPID || !recB.Engine.Reachable {
+		t.Fatalf("host engine drifted after DeleteWorkspace: %+v", recB.Engine)
+	}
+	if got := recB.Surfaces[sfcB].Terminal; got == nil || got.State != TerminalLive {
+		t.Fatalf("sibling workspace terminal should remain live, got %+v", got)
 	}
 
-	// Delete wsC: now wsB.MuxID is unreferenced, so daemon MUST terminate cleanly.
-	_, _, err = svc.DeleteWorkspace(ctx, wsC.ID, DeleteWorkspaceReq{
-		ExpectedRev: host.Rev,
-		Force:       true,
-	})
+	c, err := muxMgr.DialExisting(ctx)
 	if err != nil {
-		t.Fatalf("DeleteWorkspace wsC: %v", err)
+		t.Fatal(err)
 	}
-	if syscall.Kill(pidB, 0) == nil {
-		t.Fatalf("expected shared gmuxd pid %d to terminate after last referencing workspace wsC deleted", pidB)
+	defer c.Close()
+	terms, err := c.ListTerminals(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, tm := range terms {
+		if tm.Ref.TerminalID == tidA {
+			t.Fatalf("deleted workspace terminal %d still present on host gmuxd", tidA)
+		}
+	}
+	_ = host
 }

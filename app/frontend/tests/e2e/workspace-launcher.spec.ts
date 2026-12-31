@@ -115,7 +115,6 @@ async function mockBackend(
             id: "ws_hexokit",
             slug: SERVER,
             name: SERVER,
-            mux_id: "ws_hexokit",
             default_cwd: "/home/u/code/sahil87/hexokit",
             store_state: "ok",
             tab_count: 1,
@@ -144,7 +143,6 @@ async function mockBackend(
           id: "ws_new",
           slug: body.slug,
           name: body.name,
-          mux_id: "ws_new",
           default_cwd: body.default_cwd,
           tab_order: [],
           tabs: {},
@@ -173,7 +171,6 @@ async function mockBackend(
           id: wsId,
           slug: body.title.toLowerCase(),
           name: body.title,
-          mux_id: wsId,
           tab_order: ["tab_new"],
           tabs: {
             tab_new: {
@@ -207,7 +204,6 @@ async function mockBackend(
           id: "ws_hexokit",
           slug: SERVER,
           name: SERVER,
-          mux_id: "ws_hexokit",
           default_cwd: "/home/u/code/sahil87/hexokit",
           tab_order: ["tab_1"],
           tabs: {
@@ -222,7 +218,7 @@ async function mockBackend(
           resources: { res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } } },
         },
         surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" } },
-        daemons: { ws_hexokit: { mux_id: "ws_hexokit", reachable: false } },
+        engine: { reachable: false, status: "stopped" },
       }),
     }),
   );

@@ -8,24 +8,22 @@ import (
 	"grid/internal/gmux"
 )
 
-// GmuxViewer describes an active /ws/grid/terminals viewer subscription.
+// GmuxViewer describes an active /ws/grid/terminals viewer subscription
+// keyed solely by public Grid entity targetID (no private engine/terminal IDs).
 type GmuxViewer struct {
-	ClientID     string           `json:"clientId"`
-	MuxID        string           `json:"muxId"`
-	TerminalID   uint64           `json:"terminalId"`
-	Incarnation  uint64           `json:"incarnation"`
-	IsOwner      bool             `json:"isOwner"`
+	ClientID     string        `json:"clientId"`
+	TargetID     string        `json:"targetId"`
+	IsOwner      bool          `json:"isOwner"`
 	Priority     gmux.Priority `json:"priority"`
-	Device       string           `json:"device"`
-	Peer         string           `json:"peer"`
-	ConnectedAt  time.Time        `json:"connectedAt"`
-	LastActiveAt time.Time        `json:"lastActiveAt"`
+	Device       string        `json:"device"`
+	Peer         string        `json:"peer"`
+	ConnectedAt  time.Time     `json:"connectedAt"`
+	LastActiveAt time.Time     `json:"lastActiveAt"`
 }
 
 type viewerEntryKey struct {
-	clientID   string
-	muxID      string
-	terminalID uint64
+	clientID string
+	targetID string
 }
 
 // GmuxViewerRegistry is an ephemeral in-memory index of active
@@ -53,20 +51,19 @@ func (r *GmuxViewerRegistry) Upsert(v GmuxViewer) {
 		r.entries = make(map[viewerEntryKey]GmuxViewer)
 	}
 	r.entries[viewerEntryKey{
-		clientID:   v.ClientID,
-		muxID:      v.MuxID,
-		terminalID: v.TerminalID,
+		clientID: v.ClientID,
+		targetID: v.TargetID,
 	}] = v
 	r.mu.Unlock()
 }
 
 // UpdateOwner updates the IsOwner flag for a viewer subscription.
-func (r *GmuxViewerRegistry) UpdateOwner(clientID, muxID string, terminalID uint64, isOwner bool) {
+func (r *GmuxViewerRegistry) UpdateOwner(clientID, targetID string, isOwner bool) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	k := viewerEntryKey{clientID: clientID, muxID: muxID, terminalID: terminalID}
+	k := viewerEntryKey{clientID: clientID, targetID: targetID}
 	if v, ok := r.entries[k]; ok {
 		v.IsOwner = isOwner
 		v.LastActiveAt = time.Now()
@@ -76,12 +73,12 @@ func (r *GmuxViewerRegistry) UpdateOwner(clientID, muxID string, terminalID uint
 }
 
 // UpdatePriority updates the Priority for a viewer subscription.
-func (r *GmuxViewerRegistry) UpdatePriority(clientID, muxID string, terminalID uint64, prio gmux.Priority) {
+func (r *GmuxViewerRegistry) UpdatePriority(clientID, targetID string, prio gmux.Priority) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	k := viewerEntryKey{clientID: clientID, muxID: muxID, terminalID: terminalID}
+	k := viewerEntryKey{clientID: clientID, targetID: targetID}
 	if v, ok := r.entries[k]; ok {
 		v.Priority = prio
 		v.LastActiveAt = time.Now()
@@ -106,12 +103,12 @@ func (r *GmuxViewerRegistry) Touch(clientID string, at time.Time) {
 }
 
 // Remove deletes a single viewer subscription.
-func (r *GmuxViewerRegistry) Remove(clientID, muxID string, terminalID uint64) {
+func (r *GmuxViewerRegistry) Remove(clientID, targetID string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	delete(r.entries, viewerEntryKey{clientID: clientID, muxID: muxID, terminalID: terminalID})
+	delete(r.entries, viewerEntryKey{clientID: clientID, targetID: targetID})
 	r.mu.Unlock()
 }
 
@@ -129,15 +126,15 @@ func (r *GmuxViewerRegistry) RemoveClient(clientID string) {
 	r.mu.Unlock()
 }
 
-// ViewersFor returns a sorted snapshot of active viewers for (muxID, terminalID).
-func (r *GmuxViewerRegistry) ViewersFor(muxID string, terminalID uint64) []GmuxViewer {
-	if r == nil {
+// ViewersFor returns a sorted snapshot of active viewers for targetID.
+func (r *GmuxViewerRegistry) ViewersFor(targetID string) []GmuxViewer {
+	if r == nil || targetID == "" {
 		return nil
 	}
 	r.mu.RLock()
 	var out []GmuxViewer
 	for k, v := range r.entries {
-		if k.muxID == muxID && k.terminalID == terminalID {
+		if k.targetID == targetID {
 			out = append(out, v)
 		}
 	}
@@ -163,11 +160,8 @@ func (r *GmuxViewerRegistry) AllViewers() []GmuxViewer {
 
 func sortViewers(v []GmuxViewer) {
 	sort.Slice(v, func(i, j int) bool {
-		if v[i].MuxID != v[j].MuxID {
-			return v[i].MuxID < v[j].MuxID
-		}
-		if v[i].TerminalID != v[j].TerminalID {
-			return v[i].TerminalID < v[j].TerminalID
+		if v[i].TargetID != v[j].TargetID {
+			return v[i].TargetID < v[j].TargetID
 		}
 		return v[i].ClientID < v[j].ClientID
 	})

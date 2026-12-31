@@ -711,12 +711,8 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		explicitWS = strings.TrimSpace(opts.server)
 	}
 	if explicitWS == "" && client.Target().Source == gridclient.TargetSourceLocal {
-		if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-			if strings.Contains(sock, "/") {
-				explicitWS = filepath.Base(filepath.Dir(sock))
-			} else {
-				explicitWS = sock
-			}
+		if slug := resolveCurrentGridWorkspaceSlug(); slug != "" {
+			explicitWS = slug
 		}
 	}
 
@@ -752,7 +748,7 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		return sink.Envelope(results, nil)
 	}
 	for _, r := range results {
-		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.WorkspaceSlug, r.TabID, len(r.TerminalIDs), r.WorktreePath, r.URL)
+		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.WorkspaceSlug, r.TabID, len(r.SurfaceIDs), r.WorktreePath, r.URL)
 	}
 	return nil
 }

@@ -10,7 +10,6 @@ import {
 } from "@/lib/grid-layout";
 import type {
   LayoutNode,
-  ReconciledResource,
   ReconciledSurface,
   Resource,
   SplitDir,
@@ -27,7 +26,6 @@ export interface GridStageProps {
   surfaces: Record<string, Surface>;
   resources: Record<string, Resource>;
   reconciledSurfaces?: Record<string, ReconciledSurface>;
-  detachedResources?: ReconciledResource[];
   defaultCwd?: string;
   focusedStackId: string | null;
   maximizedStackId: string | null;
@@ -39,7 +37,6 @@ export interface GridStageProps {
   onReorderStack: (stackId: string, surfaceIds: string[]) => void;
   onCommitSplitWeights: (path: number[], weights: number[]) => void;
   onAddSurface: (stackId: string, kind: SurfaceKind) => void;
-  onAttachResource: (stackId: string, resourceId: string) => void;
   onMoveSurface: (opts: {
     surface_id: string;
     target_tab_id: string;
@@ -50,7 +47,6 @@ export interface GridStageProps {
     split_root?: boolean;
   }) => void;
   onSmartCloseSurface: (surfaceId: string) => void;
-  onDetachSurface: (surfaceId: string) => void;
   onRequestTerminateSurface: (surfaceId: string) => void;
   onToggleMaximize: (stackId: string) => void;
   onCopySurfaceLink: (surfaceId: string) => void;
@@ -71,7 +67,6 @@ export function GridStage({
   surfaces,
   resources,
   reconciledSurfaces,
-  detachedResources = [],
   defaultCwd,
   focusedStackId,
   maximizedStackId,
@@ -83,10 +78,8 @@ export function GridStage({
   onReorderStack,
   onCommitSplitWeights,
   onAddSurface,
-  onAttachResource,
   onMoveSurface,
   onSmartCloseSurface,
-  onDetachSurface,
   onRequestTerminateSurface,
   onToggleMaximize,
   onCopySurfaceLink,
@@ -268,7 +261,6 @@ export function GridStage({
           surfaces={surfaces}
           resources={resources}
           reconciledSurfaces={reconciledSurfaces}
-          detachedResources={detachedResources}
           defaultCwd={defaultCwd}
           isFocused={node.id === focusedStackId}
           isMaximized={node.id === maximizedStackId}
@@ -280,7 +272,6 @@ export function GridStage({
           onSelectSurface={onSelectSurface}
           onReorderStack={onReorderStack}
           onAddSurface={onAddSurface}
-          onAttachResource={onAttachResource}
           onSplitOutSurface={(surfaceId, stackId, dir, after) =>
             onMoveSurface({
               surface_id: surfaceId,
@@ -295,7 +286,6 @@ export function GridStage({
             onMoveSurface({ surface_id: surfaceId, target_tab_id: targetTabId })
           }
           onSmartCloseSurface={onSmartCloseSurface}
-          onDetachSurface={onDetachSurface}
           onRequestTerminateSurface={onRequestTerminateSurface}
           onToggleMaximize={onToggleMaximize}
           onCopySurfaceLink={onCopySurfaceLink}

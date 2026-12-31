@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-
-	"grid/internal/gmux"
 )
 
 const weightSumTolerance = 1e-6
@@ -52,9 +50,6 @@ func ValidateHost(doc HostDoc) error {
 		if strings.TrimSpace(summary.Name) == "" || hasUnsafeControlOnly(summary.Name) {
 			return fmt.Errorf("%w: invalid workspace summary name %q", ErrValidation, summary.Name)
 		}
-		if err := gmux.ValidateMuxID(summary.MuxID); err != nil {
-			return fmt.Errorf("%w: workspace summary mux_id %v", ErrValidation, err)
-		}
 		if prevID, dup := seenSlugs[summary.Slug]; dup {
 			return fmt.Errorf("%w: duplicate workspace slug %q (%s and %s)", ErrValidation, summary.Slug, prevID, summary.ID)
 		}
@@ -64,8 +59,8 @@ func ValidateHost(doc HostDoc) error {
 }
 
 // ValidateWorkspace enforces Schema v1 structural invariants on WorkspaceDoc:
-// strict ID/slug/tag allowlists, tab_order bijection, 1:1 surface->resource and
-// stack->surface placement, valid split weights, and focused_stack_id integrity.
+// strict ID/slug/tag allowlists, tab_order bijection, strict 1:1 surface<->resource
+// and stack->surface placement, valid split weights, and focused_stack_id integrity.
 func ValidateWorkspace(doc WorkspaceDoc) error {
 	if doc.SchemaVersion != SchemaVersion1 {
 		return fmt.Errorf("%w: unsupported workspace schema_version %d", ErrValidation, doc.SchemaVersion)
@@ -81,9 +76,6 @@ func ValidateWorkspace(doc WorkspaceDoc) error {
 	}
 	if strings.TrimSpace(doc.Name) == "" || hasUnsafeControlOnly(doc.Name) {
 		return fmt.Errorf("%w: invalid workspace name %q", ErrValidation, doc.Name)
-	}
-	if err := gmux.ValidateMuxID(doc.MuxID); err != nil {
-		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	for tag := range doc.TagStyles {
 		if err := ValidateTag(tag); err != nil {
@@ -101,7 +93,7 @@ func ValidateWorkspace(doc WorkspaceDoc) error {
 		}
 	}
 
-	// Validate Surfaces and 1:1 resource references (unattached resources are permitted).
+	// Validate Surfaces and strict 1:1 surface <-> resource bijection.
 	usedResources := make(map[string]string, len(doc.Surfaces))
 	for key, sfc := range doc.Surfaces {
 		if key != sfc.ID {
@@ -128,6 +120,13 @@ func ValidateWorkspace(doc WorkspaceDoc) error {
 			return fmt.Errorf("%w: resource %s bound to multiple surfaces (%s and %s)", ErrValidation, sfc.ResourceID, prevSfc, sfc.ID)
 		}
 		usedResources[sfc.ResourceID] = sfc.ID
+	}
+	if len(usedResources) != len(doc.Resources) {
+		for resID := range doc.Resources {
+			if _, ok := usedResources[resID]; !ok {
+				return fmt.Errorf("%w: unattached resource %s has no referencing surface", ErrValidation, resID)
+			}
+		}
 	}
 
 	// Validate tab_order <-> tabs bijection.
@@ -200,9 +199,6 @@ func validateResource(res Resource) error {
 	case SurfaceTerminal:
 		if res.Terminal == nil || res.Webview != nil || res.VSCode != nil || res.GUI != nil {
 			return fmt.Errorf("%w: resource %s terminal payload mismatch", ErrValidation, res.ID)
-		}
-		if err := gmux.ValidateMuxID(res.Terminal.MuxID); err != nil {
-			return fmt.Errorf("%w: resource %s mux_id %v", ErrValidation, res.ID, err)
 		}
 		if res.Terminal.TerminalID == 0 {
 			return fmt.Errorf("%w: resource %s terminal_id must be non-zero", ErrValidation, res.ID)

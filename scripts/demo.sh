@@ -554,7 +554,7 @@ run_cli_command() (
     HOME="$rig/home" XDG_CONFIG_HOME="$rig/home/.config" XDG_STATE_HOME="$rig/home/.local/state" \
     XDG_DATA_HOME="$rig/home/.local/share" XDG_CACHE_HOME="$rig/home/.cache" \
     TMUX_TMPDIR="$rig/tmux" E2E_TMUX_FAMILY="$cli_family" DEMO_TMUX_SERVER="${cli_family}0" \
-    GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 \
+    GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 GRID_MUX_SPAWN_MODE=direct \
     DEMO_FIXTURES="$CLI_DEMO_DIR" DEMO_LINEAR_PORT="$cli_linear_port" \
     DEMO_CLIENT_BIN="$rig/bin/grid" DEMO_SERVER_BIN="$server_bin" DEMO_GMUX_DIR="$cli_gmux_dir" \
     PATH="$(cli_rig_path "$rig")" \
@@ -592,7 +592,7 @@ cleanup_cli_rigs() {
   for rig in "$cli_scratch"/{before,after}; do
     for mux_base in "$rig/home/.local/state/grid/mux" "$rig/home/.local/state/hexokit/mux"; do
       [[ -d "$mux_base" ]] || continue
-      for pidfile in "$mux_base"/*/gmuxd.pid; do
+      for pidfile in "$mux_base/gmuxd.pid" "$mux_base"/*/gmuxd.pid; do
         [[ -f "$pidfile" ]] || continue
         pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
         case "$pid" in ""|*[!0-9]*) continue ;; esac

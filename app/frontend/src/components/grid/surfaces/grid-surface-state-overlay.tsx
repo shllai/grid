@@ -10,9 +10,6 @@ export type GridOverlayState =
 export interface GridSurfaceStateOverlayProps {
   state: GridOverlayState;
   surfaceTitle?: string;
-  muxId?: string;
-  terminalId?: number;
-  incarnation?: number;
   cwd?: string;
   argv?: string[];
   exitCode?: number | null;
@@ -22,7 +19,6 @@ export interface GridSurfaceStateOverlayProps {
   busy?: boolean;
   onRespawn?: () => void;
   onRetry?: () => void;
-  onDetach?: () => void;
   onCloseView?: () => void;
   onTerminate?: () => void;
   onRestartService?: () => void;
@@ -49,9 +45,6 @@ function isSafeExternalUrl(url?: string): boolean {
 export function GridSurfaceStateOverlay({
   state,
   surfaceTitle,
-  muxId,
-  terminalId,
-  incarnation,
   cwd,
   argv,
   exitCode,
@@ -61,7 +54,6 @@ export function GridSurfaceStateOverlay({
   busy = false,
   onRespawn,
   onRetry,
-  onDetach,
   onCloseView,
   onTerminate,
   onRestartService,
@@ -75,7 +67,7 @@ export function GridSurfaceStateOverlay({
   switch (state) {
     case "restorable":
       heading = "Terminal Restorable";
-      detail = `Saved terminal #${terminalId ?? "?"} is ready to restore (next incarnation #${(incarnation ?? 0) + 1}).`;
+      detail = "Saved terminal is ready to restore.";
       toneClass = "text-accent";
       break;
     case "exited":
@@ -90,12 +82,12 @@ export function GridSurfaceStateOverlay({
       break;
     case "missing":
       heading = "Terminal Missing";
-      detail = `Terminal #${terminalId ?? "?"} is absent from live gmuxd and manifest.json.`;
+      detail = "Terminal is absent from live gmuxd and manifest.json.";
       toneClass = "text-amber-400";
       break;
     case "daemon_unavailable":
       heading = "Terminal Daemon Unavailable";
-      detail = `gmuxd socket for ${muxId ?? "workspace"} is unreachable. Non-terminal surfaces (Webview, VS Code, GUI) remain unaffected.`;
+      detail = "Host gmuxd socket is unreachable. Non-terminal surfaces (Webview, VS Code, GUI) remain unaffected.";
       toneClass = "text-red-400";
       break;
     case "loading":
@@ -130,7 +122,6 @@ export function GridSurfaceStateOverlay({
       break;
     case "live":
     case "ready":
-    case "unattached":
       heading = "Surface Ready";
       detail = "";
       break;
@@ -154,15 +145,8 @@ export function GridSurfaceStateOverlay({
 
         <p className="text-text-secondary leading-relaxed">{detail}</p>
 
-        {(cwd || argvText || url || muxId) && (
+        {(cwd || argvText || url) && (
           <div className="rounded border border-border/70 bg-bg-inset p-2.5 space-y-1 text-[11px] text-text-muted break-all">
-            {muxId && (
-              <div>
-                <span className="text-text-secondary">mux:</span> {muxId}
-                {terminalId ? ` · term #${terminalId}` : ""}
-                {incarnation ? ` · inc #${incarnation}` : ""}
-              </div>
-            )}
             {cwd && (
               <div>
                 <span className="text-text-secondary">cwd:</span> {cwd}
@@ -251,18 +235,6 @@ export function GridSurfaceStateOverlay({
               className="px-3 py-1.5"
             >
               Open External
-            </Control>
-          )}
-
-          {onDetach && (state === "loading" || state === "disconnected") && (
-            <Control
-              variant="wide"
-              disabled={busy}
-              onClick={onDetach}
-              data-testid="grid-overlay-detach-btn"
-              className="px-3 py-1.5"
-            >
-              Detach View
             </Control>
           )}
 

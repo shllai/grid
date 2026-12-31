@@ -53,15 +53,13 @@ type apiViewerAdapter struct {
 	srv *api.Server
 }
 
-func (a apiViewerAdapter) ViewersFor(muxID string, terminalID uint64) []gridstore.ViewerSummary {
-	raw := a.srv.GmuxViewers().ViewersFor(muxID, terminalID)
+func (a apiViewerAdapter) ViewersFor(targetID string) []gridstore.ViewerSummary {
+	raw := a.srv.GmuxViewers().ViewersFor(targetID)
 	out := make([]gridstore.ViewerSummary, 0, len(raw))
 	for _, v := range raw {
 		out = append(out, gridstore.ViewerSummary{
 			ClientID:     v.ClientID,
-			MuxID:        v.MuxID,
-			TerminalID:   v.TerminalID,
-			Incarnation:  v.Incarnation,
+			TargetID:     v.TargetID,
 			IsOwner:      v.IsOwner,
 			Priority:     v.Priority.String(),
 			Device:       v.Device,
@@ -147,8 +145,8 @@ func TestGridCLISubcommands_WorkspaceTabSurfaceLayoutClosedResolve(t *testing.T)
 	if err := json.Unmarshal([]byte(wsOut), &wsEnv); err != nil {
 		t.Fatal(err)
 	}
-	wsID := wsEnv.Result.Workspace.ID
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	_ = wsEnv.Result.Workspace.ID
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	// 3. grid grid tab create (webview) + grid grid surface add (webview split)
 	tabOut, _, err := runRootArgs(t, "grid", "tab", "create", "alpha", "--title", "Docs", "--kind", "webview", "--url", "https://example.com", "--json")
@@ -188,7 +186,7 @@ func TestGridCLISubcommands_WorkspaceTabSurfaceLayoutClosedResolve(t *testing.T)
 	}
 
 	// 6. grid grid tab close -> closed list -> closed reopen (undo history!)
-	if _, _, err := runRootArgs(t, "grid", "tab", "close", "alpha", tabID, "--mode", "terminate", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "grid", "tab", "close", "alpha", tabID, "--json"); err != nil {
 		t.Fatalf("tab close: %v", err)
 	}
 	closedOut, _, err := runRootArgs(t, "grid", "closed", "list", "alpha", "--json")

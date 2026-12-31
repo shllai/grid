@@ -106,9 +106,9 @@ async function waitForBundledPage(
   throw new Error(`Timed out waiting for bundled grid-app://ui page (saw: ${lastSnapshot})`);
 }
 
-function readMuxPid(stateDir: string, muxId: string): number | null {
+function readMuxPid(stateDir: string): number | null {
   try {
-    const pid = Number(readFileSync(join(stateDir, "grid", "mux", muxId, "gmuxd.pid"), "utf8").trim());
+    const pid = Number(readFileSync(join(stateDir, "grid", "mux", "gmuxd.pid"), "utf8").trim());
     return Number.isInteger(pid) && pid > 1 ? pid : null;
   } catch {
     return null;
@@ -270,7 +270,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     expect(webModeRes.ok).toBe(true);
     expect(webModeRes.mode).not.toBe("direct");
 
-    const muxPidBefore = readMuxPid(daemonSsh.stateDir, wsSsh.muxId);
+    const muxPidBefore = readMuxPid(daemonSsh.stateDir);
     expect(muxPidBefore).not.toBeNull();
     expect(isPidAlive(muxPidBefore!)).toBe(true);
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Control } from "@/components/control";
 import { surfaceKindMeta } from "@/lib/grid-layout";
-import type { ReconciledResource, SurfaceKind, Tab, WorkspaceDoc } from "@/types/grid";
+import type { SurfaceKind, Tab, WorkspaceDoc } from "@/types/grid";
 
 export function GridCorruptBanner({
   message,
@@ -224,16 +224,12 @@ export function GridEmptyWorkspace({
 
 export function GridEmptyTab({
   tab,
-  detachedResources = [],
   busy = false,
   onAddSurface,
-  onAttachResource,
 }: {
   tab: Tab;
-  detachedResources?: ReconciledResource[];
   busy?: boolean;
   onAddSurface: (kind: SurfaceKind) => void;
-  onAttachResource: (resId: string) => void;
 }) {
   return (
     <div
@@ -265,29 +261,6 @@ export function GridEmptyTab({
             );
           })}
         </div>
-
-        {detachedResources.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-border">
-            <div className="text-[11px] uppercase tracking-wider text-text-muted">
-              Attach Detached Resource
-            </div>
-            {detachedResources.map((res) => (
-              <Control
-                key={res.id}
-                variant="wide"
-                type="button"
-                disabled={busy}
-                onClick={() => onAttachResource(res.id)}
-                className="w-full px-3 py-1.5 justify-between"
-              >
-                <span>
-                  {res.kind} {res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id}
-                </span>
-                <span className="text-accent">Attach</span>
-              </Control>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

@@ -663,7 +663,6 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 		tabIdx     int
 		server     string
 		paneID     string
-		gridMuxID  string
 		gridTermID uint64
 	}
 	var targets []captureTarget
@@ -673,13 +672,12 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 		}
 		issueTabs := tabs[iss.Identifier]
 		for j, tab := range issueTabs {
-			if tab.gridMuxID != "" && tab.gridTermID != 0 {
+			if tab.gridTermID != 0 {
 				targets = append(targets, captureTarget{
 					issueIdx:   i,
 					tabIdx:     j,
 					server:     tab.view.Server,
 					paneID:     tab.view.SurfaceID,
-					gridMuxID:  tab.gridMuxID,
 					gridTermID: tab.gridTermID,
 				})
 				continue
@@ -718,9 +716,9 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 				raw string
 				err error
 			)
-			if target.gridMuxID != "" && target.gridTermID != 0 && s.plans.capturePane == nil {
+			if target.gridTermID != 0 && s.plans.capturePane == nil {
 				if sv := s.getGridService(); sv != nil {
-					raw, err = sv.CaptureTerminalTail(cctx, target.gridMuxID, target.gridTermID, stuckPaneTailLines)
+					raw, err = sv.CaptureTerminalTail(cctx, target.gridTermID, stuckPaneTailLines)
 				}
 			} else {
 				raw, err = s.planCapturePane(cctx, target.paneID, stuckPaneTailLines, target.server)
@@ -777,7 +775,6 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 type planTab struct {
 	view       planTabView
 	window     *tmux.WindowInfo
-	gridMuxID  string
 	gridTermID uint64
 	gridCwd    string
 }
@@ -874,18 +871,11 @@ func (s *Server) readGridPlanTabs(ctx context.Context, workspace string) workspa
 			Name:      t.TabTitle,
 		}
 		cwd := t.Cwd
-		muxID := t.MuxID
 		termID := t.TerminalID
 		if rerr == nil && rec.Surfaces != nil {
 			if rs, ok := rec.Surfaces[t.SurfaceID]; ok && rs.Terminal != nil {
 				if rs.Terminal.Cwd != "" {
 					cwd = rs.Terminal.Cwd
-				}
-				if rs.Terminal.MuxID != "" {
-					muxID = rs.Terminal.MuxID
-				}
-				if rs.Terminal.TerminalID != 0 {
-					termID = rs.Terminal.TerminalID
 				}
 				if rs.Terminal.Agent != nil {
 					view.AgentState = mapGridAgentState(rs.Terminal.Agent.State)
@@ -897,7 +887,6 @@ func (s *Server) readGridPlanTabs(ctx context.Context, workspace string) workspa
 		}
 		read.tabs[t.IssueKey] = append(read.tabs[t.IssueKey], planTab{
 			view:       view,
-			gridMuxID:  muxID,
 			gridTermID: termID,
 			gridCwd:    cwd,
 		})

@@ -18,9 +18,14 @@ $XDG_STATE_HOME/grid/
 │   ├── state.db-wal                   # bounded SQLite write-ahead log
 │   └── state.db-shm                   # SQLite WAL shared-memory index
 ├── mux/
-│   └── <mux_id>/                      # per-workspace gmuxd state dir (gmux.sock, manifest.json, gmuxd.pid, gmuxd.meta.json)
+│   ├── gmux.sock                      # single host gmuxd Unix socket
+│   ├── manifest.json                  # host gmuxd restorable terminal manifest
+│   ├── gmuxd.pid                      # host gmuxd PID
+│   ├── gmuxd.meta.json                # host gmuxd supervision sidecar ({pid, spawn_mode, unit, bin_path, started_at})
+│   ├── gmuxd.log                      # stdout/stderr append log
+│   └── gmuxd.start.lock               # single-flight spawn flock
 └── agent-state/
-    └── <mux_id>/<terminal_id>.json    # Constitution X ephemeral agent-hook telemetry sidecars (plain JSON)
+    └── <terminal_id>.json             # Constitution X ephemeral agent-hook telemetry sidecars (plain JSON)
 ```
 
 Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `AgentStateDir()`).
@@ -35,11 +40,11 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
   - `_foreign_keys=ON` (`PRAGMA foreign_keys=ON`)
   - `_pragma=wal_autocheckpoint(1000)` (`PRAGMA wal_autocheckpoint=1000`)
   - `_txlock=immediate` (`BEGIN IMMEDIATE` for write transactions; `ReadOnly` transactions use deferred WAL read snapshots)
-- **Bounded WAL checkpointing & hot-path isolation**: In addition to `wal_autocheckpoint=1000`, `Store` runs `PRAGMA wal_checkpoint(PASSIVE)` every `64` committed writes and `PRAGMA wal_checkpoint(TRUNCATE)` on `Close()`. Both `internal/gmux` and the `/ws/grid/terminals` relay path (`api/gmux_*`) are 100% free of `gridstore`, `database/sql`, and `sqlite` imports or calls.
+- **Bounded WAL checkpointing & hot-path isolation**: In addition to `wal_autocheckpoint=1000`, `Store` runs `PRAGMA wal_checkpoint(PASSIVE)` every `64` committed writes and `PRAGMA wal_checkpoint(TRUNCATE)` on `Close()`. `internal/gmux` is 100% free of `gridstore`, `database/sql`, and `sqlite` imports or calls; `/ws/grid/terminals` resolves public entity `target` IDs via `gridstore` only at `subscribe` time while keeping the frame hot path off SQLite.
 - **Relational schema (`state.db`)**:
   - `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — stores `schema_version` (`2`), `sole_writer` (`server`), durable `host_id` (`host_<ULID>`, inserted once with `INSERT OR IGNORE` and exposed via `Store.HostID()` / `Service.HostID()`), and `legacy_imported` marker.
   - `host (id INTEGER PRIMARY KEY CHECK (id = 1), schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL DEFAULT 0 CHECK (rev >= 0), updated_at TEXT NOT NULL, workspace_order_json TEXT NOT NULL)` — singleton host ordering and revision.
-  - `workspaces (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, mux_id TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL CHECK (rev >= 0), updated_at TEXT NOT NULL, plan_project_slug TEXT NOT NULL DEFAULT '', doc_json TEXT NOT NULL)` — indexed workspace columns (including partial index `idx_workspaces_plan_project` on `plan_project_slug WHERE plan_project_slug != ''`) with full `WorkspaceDoc` JSON.
+  - `workspaces (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, mux_id TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL CHECK (rev >= 0), updated_at TEXT NOT NULL, plan_project_slug TEXT NOT NULL DEFAULT '', doc_json TEXT NOT NULL)` — indexed workspace columns (including partial index `idx_workspaces_plan_project` on `plan_project_slug WHERE plan_project_slug != ''`) with `doc_json` persisted through `codec.go`'s private storage representation (`storedWorkspaceDoc` / `storedTerminalResource`) so `terminal_id` and `last_incarnation` stay durable on disk while remaining `json:"-"` on public wire structs (the legacy `mux_id` column stores empty string internally and is never exposed publicly).
   - `plan_issue_links (workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, tab_id TEXT NOT NULL, surface_id TEXT NOT NULL DEFAULT '', plan_issue_key TEXT NOT NULL, PRIMARY KEY (workspace_id, tab_id, surface_id))` — indexed on `(workspace_id, plan_issue_key)` (`idx_plan_issue_links_ws_key`), storing tab-level (`surface_id = ''`) and surface-level (`surface_id = sfc_<ulid>`) issue links synchronized atomically inside the same `BEGIN IMMEDIATE` transaction as `doc_json` across `CreateWorkspace`, `updateWorkspaceRowTx`, `MutateTwoWorkspaces`, and `importLegacyIntoDB`. `bootstrapSchema` inspects `PRAGMA table_info(workspaces)` and `sqlite_master` to idempotently add `plan_project_slug` and backfill both `plan_project_slug` and `plan_issue_links` from existing `doc_json` rows on pre-existing v1 `state.db` files before creating `idx_workspaces_plan_project`.
   - `idempotency (seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE, op_id TEXT NOT NULL, digest TEXT NOT NULL, rev INTEGER NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (scope, op_id), CHECK ((scope = 'host' AND workspace_id IS NULL) OR (scope = workspace_id)))` — indexed on `(scope, seq DESC)`.
   - `closed (workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, id TEXT NOT NULL, closed_at_ns INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('tab', 'surface')), entry_json TEXT NOT NULL, PRIMARY KEY (workspace_id, id))` — indexed on `(workspace_id, closed_at_ns DESC)`.
@@ -78,6 +83,14 @@ A writer lock protects a running instance. The schema guard also protects a stop
 
 See [workspace layout](/grid/workspaces.md) for document invariants and [terminal lifetime](/grid/terminal-lifetime.md) for process reconciliation.
 
+## Design Decisions
+
+### Storage-Private `TerminalResource` Engine Fields vs. Public Wire JSON
+**Decision**: Keep `TerminalID` and `LastIncarnation` persisted inside `state.db` (`workspaces.doc_json`) via `internal/gridstore/codec.go`'s private storage codec while marking public wire serialization free of `mux_id`, `terminal_id`, `last_incarnation`, and `incarnation`, and scrubbing the 16-byte HMXP v1 `TerminalRef` prefix on `/ws/grid/terminals` outbound binary frames (`terminal_id = 0`, `incarnation = per-stream monotonic generation`).
+**Why**: Makes leakage of private engine IDs structurally impossible across every HTTP endpoint, WebSocket frame, CLI output, and MCP receipt while preserving `gridd` restart reconciliation, server-side incarnation verification, and frozen HMXP v1 binary frame decoding.
+**Rejected**: Ad-hoc field stripping in individual handlers (error-prone as new endpoints serialize `WorkspaceDoc`) or keeping `terminalId`/`incarnation` on `/ws/grid/terminals` control frames (leaks engine slots to clients).
+*Introduced by*: 261231-7k8f-host-gmuxd-remove-detach-hide-ids
+
 ## Implementation references
 
-`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`, SHL-139, [server negotiation](https://github.com/shllai/grid/pull/10), [writer and scheduler ownership](https://github.com/shllai/grid/pull/15), [CLI host routing](https://github.com/shllai/grid/pull/12)
+`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`, `261231-7k8f-host-gmuxd-remove-detach-hide-ids`, SHL-139, SHL-196, [server negotiation](https://github.com/shllai/grid/pull/10), [writer and scheduler ownership](https://github.com/shllai/grid/pull/15), [CLI host routing](https://github.com/shllai/grid/pull/12)
