@@ -173,15 +173,17 @@ func (r mkWorktreeRunner) Run(ctx context.Context, dir string, argv ...string) (
 func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 	t.Run("case_A_crash_after_state_db_commit_before_attach_resumes_single_attempt", func(t *testing.T) {
 		rh := newReconcileGridHarness(t)
-		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", "plan-shl-1")
-		runGit(t, rh.repo.Dir, "worktree", "add", "-b", "plan-shl-1", wtDir, "main")
+		pk := operator.PlanKey{Org: "shllai", Project: "proj-a"}
+		wtName := operator.PlanWorktreeName(pk, "SHL-1")
+		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", wtName)
+		runGit(t, rh.repo.Dir, "worktree", "add", "-b", wtName, wtDir, "main")
 
-		attemptID := operator.AttemptID(rh.wsSlug, "SHL-1")
+		attemptID := operator.AttemptID(pk, "SHL-1")
 		spawner := &countingGridSpawner{
 			inner: GridSpawner{
 				Service:   rh.svc,
 				Workspace: rh.wsSlug,
-				Run:       fakeGridRunner{worktree: wtDir, branch: "plan-shl-1"},
+				Run:       fakeGridRunner{worktree: wtDir, branch: wtName},
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
 				PlanIssue: "SHL-1",
 			},
@@ -189,6 +191,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}
 		env := Env{
 			Server:      rh.wsSlug,
+			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
 			Run:         ExecRunner{},
@@ -252,7 +255,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}
 		stResumed, _ := operator.Load(rh.statePath)
 		ra := stResumed.Attempts[0]
-		if ra.Pane == "" || ra.Spawning != "" || ra.DispatchOpID != "" || ra.Worktree != wtDir || ra.Branch != "plan-shl-1" {
+		if ra.Pane == "" || ra.Spawning != "" || ra.DispatchOpID != "" || ra.Worktree != wtDir || ra.Branch != wtName {
 			t.Fatalf("unexpected resumed Attempt: %+v", ra)
 		}
 		wsDoc, err := rh.store.ReadWorkspace(rh.wsID)
@@ -263,21 +266,24 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 
 	t.Run("case_B_crash_after_wt_create_before_commit_reuses_worktree_for_one_tab", func(t *testing.T) {
 		rh := newReconcileGridHarness(t)
-		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", "plan-shl-2")
-		runGit(t, rh.repo.Dir, "worktree", "add", "-b", "plan-shl-2", wtDir, "main")
+		pk := operator.PlanKey{Org: "shllai", Project: "proj-b"}
+		wtName := operator.PlanWorktreeName(pk, "SHL-2")
+		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", wtName)
+		runGit(t, rh.repo.Dir, "worktree", "add", "-b", wtName, wtDir, "main")
 
-		attemptID := operator.AttemptID(rh.wsSlug, "SHL-2")
+		attemptID := operator.AttemptID(pk, "SHL-2")
 		spawner := &countingGridSpawner{
 			inner: GridSpawner{
 				Service:   rh.svc,
 				Workspace: rh.wsSlug,
-				Run:       fakeGridRunner{worktree: wtDir, branch: "plan-shl-2"},
+				Run:       fakeGridRunner{worktree: wtDir, branch: wtName},
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
 				PlanIssue: "SHL-2",
 			},
 		}
 		env := Env{
 			Server:      rh.wsSlug,
+			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
 			Run:         ExecRunner{},
@@ -302,7 +308,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			a.Spawning = time.Now().UTC().Format(time.RFC3339)
 			a.DispatchOpID = gridstore.NewOpID()
 			a.SpawningWorktree = wtDir
-			a.SpawningBranch = "plan-shl-2"
+			a.SpawningBranch = wtName
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -316,7 +322,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}
 		stAfter, _ := operator.Load(rh.statePath)
 		a := stAfter.Attempts[0]
-		if a.Pane == "" || a.Spawning != "" || a.SpawningWorktree != "" || a.Worktree != wtDir || a.Branch != "plan-shl-2" {
+		if a.Pane == "" || a.Spawning != "" || a.SpawningWorktree != "" || a.Worktree != wtDir || a.Branch != wtName {
 			t.Fatalf("unexpected Attempt after Case B resume: %+v", a)
 		}
 		wsDoc, err := rh.store.ReadWorkspace(rh.wsID)
@@ -327,9 +333,11 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 
 	t.Run("case_C_crash_before_wt_create_clears_spawning_and_launches_one_attempt", func(t *testing.T) {
 		rh := newReconcileGridHarness(t)
-		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", "plan-shl-3")
+		pk := operator.PlanKey{Org: "shllai", Project: "proj-c"}
+		wtName := operator.PlanWorktreeName(pk, "SHL-3")
+		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", wtName)
 
-		attemptID := operator.AttemptID(rh.wsSlug, "SHL-3")
+		attemptID := operator.AttemptID(pk, "SHL-3")
 		if err := os.MkdirAll(wtDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +352,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 					t:        t,
 					repoDir:  rh.repo.Dir,
 					worktree: wtDir,
-					branch:   "plan-shl-3",
+					branch:   wtName,
 				},
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
 				PlanIssue: "SHL-3",
@@ -352,6 +360,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		}
 		env := Env{
 			Server:      rh.wsSlug,
+			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
 			Run:         ExecRunner{},
@@ -394,13 +403,15 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 
 	t.Run("case_D_ambiguous_store_state_preserves_spawning_for_fail_closed_Q3", func(t *testing.T) {
 		rh := newReconcileGridHarness(t)
-		attemptID := operator.AttemptID(rh.wsSlug, "SHL-4")
+		pk := operator.PlanKey{Org: "shllai", Project: "proj-d"}
+		wtName := operator.PlanWorktreeName(pk, "SHL-4")
+		attemptID := operator.AttemptID(pk, "SHL-4")
 
-		// Seed two ambiguous operator tabs matching SHL-4 in state.db.
+		// Seed two ambiguous operator tabs matching this plan's SHL-4 in state.db.
 		for i := 0; i < 2; i++ {
 			if _, err := rh.svc.SpawnOperatorTab(context.Background(), gridstore.OperatorTabSpec{
 				Workspace: rh.wsSlug,
-				Title:     "plan-shl-4",
+				Title:     wtName,
 				PlanIssue: "SHL-4",
 				Cwd:       rh.repo.Dir,
 				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
@@ -412,6 +423,7 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		spawner := &countingGridSpawner{}
 		env := Env{
 			Server:      rh.wsSlug,
+			PlanKey:     pk,
 			StatePath:   rh.statePath,
 			GridService: rh.svc,
 			Run:         ExecRunner{},
@@ -449,6 +461,95 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 		stAfter, _ := operator.Load(rh.statePath)
 		if stAfter.Attempts[0].Spawning == "" {
 			t.Fatal("Case D must preserve Spawning")
+		}
+	})
+
+	t.Run("case_E_restart_reconcile_isolates_identical_issue_keys_across_plans_on_same_workspace", func(t *testing.T) {
+		rh := newReconcileGridHarness(t)
+		planA := operator.PlanKey{Org: "org-a", Project: "aaaa1111aaaa"}
+		planB := operator.PlanKey{Org: "org-b", Project: "bbbb2222bbbb"}
+		wtNameA := operator.PlanWorktreeName(planA, "SHL-1")
+		wtNameB := operator.PlanWorktreeName(planB, "SHL-1")
+		wtDirA := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", wtNameA)
+		wtDirB := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", wtNameB)
+		runGit(t, rh.repo.Dir, "worktree", "add", "-b", wtNameA, wtDirA, "main")
+
+		// Plan A already has a live committed operator tab for SHL-1 on the workspace.
+		tabA, err := rh.svc.SpawnOperatorTab(context.Background(), gridstore.OperatorTabSpec{
+			Workspace: rh.wsSlug,
+			Title:     wtNameA,
+			PlanIssue: "SHL-1",
+			Note:      operator.AttemptID(planA, "SHL-1") + " · spawned",
+			Cwd:       wtDirA,
+			Argv:      []string{"/bin/sh", "-c", "sleep 30"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Plan B on the SAME workspace crashed before wt create for its own SHL-1.
+		attemptB := operator.AttemptID(planB, "SHL-1")
+		spawnerB := &countingGridSpawner{
+			inner: GridSpawner{
+				Service:   rh.svc,
+				Workspace: rh.wsSlug,
+				Run: mkWorktreeRunner{
+					t:        t,
+					repoDir:  rh.repo.Dir,
+					worktree: wtDirB,
+					branch:   wtNameB,
+				},
+				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
+				PlanIssue: "SHL-1",
+			},
+		}
+		envB := Env{
+			Server:      rh.wsSlug,
+			PlanKey:     planB,
+			StatePath:   rh.statePath,
+			GridService: rh.svc,
+			Run:         ExecRunner{},
+			Spawn:       spawnerB,
+			Panes:       gridHarnessPanes{rh: rh},
+			Session:     func(context.Context, string) (string, error) { return "proj", nil },
+		}
+		if _, err := Enqueue(context.Background(), envB, []Entry{{
+			ID:     attemptB,
+			Repo:   rh.repo.Dir,
+			Base:   "main",
+			Task:   "org-b SHL-1",
+			Plain:  true,
+			Paused: true,
+		}}, QueueOptions{}, operator.MergeModeMergeAuto); err != nil {
+			t.Fatal(err)
+		}
+		if err := newEngine(envB).patch(attemptB, func(a *operator.Attempt) {
+			a.Paused = false
+			a.Spawning = time.Now().UTC().Format(time.RFC3339)
+			a.DispatchOpID = gridstore.NewOpID()
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Restart Step for Plan B MUST NOT hijack Plan A's tab; it must spawn its own tab!
+		res, err := Step(context.Background(), envB)
+		if err != nil {
+			t.Fatalf("Plan B restart Step: %v", err)
+		}
+		if spawnerB.calls != 1 || !hasAction(res, ActSpawned, attemptB) {
+			t.Fatalf("expected Plan B to spawn its own tab, calls=%d actions=%+v", spawnerB.calls, res.Actions)
+		}
+		stAfter, err := operator.Load(rh.statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aB := stAfter.Attempts[operator.IndexOfAttempt(stAfter.Attempts, attemptB)]
+		if aB.Pane == "" || aB.Pane == tabA.SurfaceID || aB.Branch != wtNameB {
+			t.Fatalf("Plan B hijacked Plan A or misbound: aB=%+v tabA=%+v", aB, tabA)
+		}
+		wsDoc, err := rh.store.ReadWorkspace(rh.wsID)
+		if err != nil || len(wsDoc.TabOrder) != 2 {
+			t.Fatalf("expected 2 isolated tabs in state.db, got %d (err=%v)", len(wsDoc.TabOrder), err)
 		}
 	})
 }

@@ -509,7 +509,7 @@ func (h *harness) decideFor(id string) (*engine, Decision) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	for _, d := range decide(st, f, h.env.workspace()) {
+	for _, d := range decide(st, f, h.env.workspace(), h.env.PlanKey) {
 		if d.Item == id {
 			return e, d
 		}

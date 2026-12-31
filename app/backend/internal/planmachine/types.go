@@ -4,7 +4,10 @@
 // plan reaches HITL Quiescence or Plan Completion.
 package planmachine
 
-import "grid/internal/linear"
+import (
+	"grid/internal/linear"
+	"grid/internal/operator"
+)
 
 // DefaultMaxWorkers bounds concurrent AI tabs per bound workspace when
 // TickOptions.MaxWorkers is unset.
@@ -77,6 +80,7 @@ type TickOptions struct {
 
 // TickResult is the structured receipt of one `xk plan tick` pass.
 type TickResult struct {
+	PlanKey         operator.PlanKey       `json:"plan_key,omitzero"`
 	ProjectSlug     string                 `json:"project_slug"`
 	ProjectName     string                 `json:"project_name"`
 	Workspace       string                 `json:"workspace,omitempty"`

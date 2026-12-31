@@ -22,6 +22,7 @@ import (
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/serverruntime"
 	"grid/internal/validate"
 )
 
@@ -121,7 +122,7 @@ func remoteHostMatchesOwner(h hosts.Host, owner string) bool {
 	return false
 }
 
-func (s *Server) planLocalActiveAttempts(g *linear.PlanGraph, localWorkspaces []string) []string {
+func (s *Server) planLocalActiveAttempts(accountKey string, g *linear.PlanGraph, localWorkspaces []string) []string {
 	if len(localWorkspaces) == 0 {
 		return nil
 	}
@@ -129,6 +130,7 @@ func (s *Server) planLocalActiveAttempts(g *linear.PlanGraph, localWorkspaces []
 	if err != nil {
 		return nil
 	}
+	planKey, hasPlanKey := serverruntime.ResolvePlanKeyFromContext(accountKey, g.Project.URL, "", g.Project.SlugID)
 	issueKeys := make(map[string]bool, len(g.Issues))
 	for _, iss := range g.Issues {
 		issueKeys[iss.Identifier] = true
@@ -141,12 +143,18 @@ func (s *Server) planLocalActiveAttempts(g *linear.PlanGraph, localWorkspaces []
 		if !slices.Contains(localWorkspaces, att.Workspace) {
 			continue
 		}
+		attPlan := att.PlanKey
 		key := strings.TrimSpace(att.IssueKey)
-		if key == "" {
-			prefix := operator.AttemptID(att.Workspace, "")
-			if strings.HasPrefix(att.ID, prefix) {
-				key = strings.TrimPrefix(att.ID, prefix)
+		if pk, parsedKey, ok := operator.ParseAttemptID(att.ID); ok {
+			if attPlan.IsZero() {
+				attPlan = pk
 			}
+			if key == "" {
+				key = parsedKey
+			}
+		}
+		if hasPlanKey == nil && !attPlan.IsZero() && attPlan != planKey {
+			continue
 		}
 		if key != "" && issueKeys[key] {
 			seen[key] = true
@@ -160,12 +168,12 @@ func (s *Server) planLocalActiveAttempts(g *linear.PlanGraph, localWorkspaces []
 	return out
 }
 
-func (s *Server) planActiveWorkers(g *linear.PlanGraph, board planBoard, localWorkspaces []string) ([]string, []string) {
+func (s *Server) planActiveWorkers(accountKey string, g *linear.PlanGraph, board planBoard, localWorkspaces []string) ([]string, []string) {
 	seen := make(map[string]bool)
 	for _, ci := range board.frontier.Running {
 		seen[ci.Issue.Identifier] = true
 	}
-	localAttempts := s.planLocalActiveAttempts(g, localWorkspaces)
+	localAttempts := s.planLocalActiveAttempts(accountKey, g, localWorkspaces)
 	for _, key := range localAttempts {
 		seen[key] = true
 	}
@@ -177,7 +185,7 @@ func (s *Server) planActiveWorkers(g *linear.PlanGraph, board planBoard, localWo
 	return out, localAttempts
 }
 
-func (s *Server) buildPlanExecutionHostView(g *linear.PlanGraph, board planBoard, localWorkspaces []string) *planExecutionHostView {
+func (s *Server) buildPlanExecutionHostView(accountKey string, g *linear.PlanGraph, board planBoard, localWorkspaces []string) *planExecutionHostView {
 	selfHost, isSelf := s.selfOwnerIdentity()
 	localName := cmp.Or(selfHost, "local")
 	remoteHosts := s.loadRemoteHosts()
@@ -222,7 +230,7 @@ func (s *Server) buildPlanExecutionHostView(g *linear.PlanGraph, board planBoard
 		}
 	}
 
-	activeWorkers, localAttempts := s.planActiveWorkers(g, board, localWorkspaces)
+	activeWorkers, localAttempts := s.planActiveWorkers(accountKey, g, board, localWorkspaces)
 	return &planExecutionHostView{
 		Current:             current,
 		OwnerHost:           owner,
@@ -632,7 +640,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	activeWorkers, _ := s.planActiveWorkers(g, board, localBound)
+	activeWorkers, _ := s.planActiveWorkers(accountKey, g, board, localBound)
 	if prevRemote != nil && (destRemote == nil || prevRemote.Name != destRemote.Name) {
 		activeWorkers = mergeUniqueSorted(activeWorkers, s.bestEffortRemoteActiveAttempts(ctx, *prevRemote, planRef))
 	}
@@ -697,8 +705,10 @@ func (s *Server) switchPlanExecutionHostLocal(
 	}
 	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	woke, muted := s.wakePlanWorkspaces([]string{chosenWS}, planBindWakeReason)
-	for _, wk := range woke {
-		s.kickPlanTick(wk.Workspace, muted[wk.Workspace])
+	if pk, kerr := serverruntime.ResolvePlanKeyFromContext(cmp.Or(bindRes.OrgSlug, accountKey), g.Project.URL, planRef, g.Project.SlugID); kerr == nil {
+		for _, wk := range woke {
+			s.kickPlanTick(wk.Workspace, pk, muted[wk.Workspace])
+		}
 	}
 	if prevRemote != nil {
 		s.bestEffortRefreshRemotePlan(ctx, *prevRemote, planRef)
@@ -712,7 +722,7 @@ func (s *Server) switchPlanExecutionHostLocal(
 		localBound = append(localBound, chosenWS)
 		slices.Sort(localBound)
 	}
-	execView := s.buildPlanExecutionHostView(g, board, localBound)
+	execView := s.buildPlanExecutionHostView(accountKey, g, board, localBound)
 	writeJSON(w, http.StatusOK, planExecutionHostResponse{
 		ProjectSlug:   g.Project.SlugID,
 		OwnerHost:     bindRes.OwnerHost,
@@ -802,7 +812,7 @@ func (s *Server) switchPlanExecutionHostRemote(
 	updatedPolicy := g.Project.Policy
 	updatedPolicy.OwnerHost = newOwner
 	g.Project.Policy = updatedPolicy
-	execView := s.buildPlanExecutionHostView(g, board, localBound)
+	execView := s.buildPlanExecutionHostView(accountKey, g, board, localBound)
 	writeJSON(w, http.StatusOK, planExecutionHostResponse{
 		ProjectSlug:   g.Project.SlugID,
 		OwnerHost:     newOwner,

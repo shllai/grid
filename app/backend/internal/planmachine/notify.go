@@ -6,18 +6,19 @@ import (
 	"net/url"
 
 	"grid/internal/linear"
+	"grid/internal/operator"
 )
 
-func hitlKey(slug, issueKey string) string {
-	return "hitl:" + slug + ":" + issueKey
+func hitlKey(plan operator.PlanKey, issueKey string) string {
+	return "hitl:" + plan.String() + ":" + issueKey
 }
 
-func quiescentKey(slug string) string {
-	return "quiescent:" + slug
+func quiescentKey(plan operator.PlanKey) string {
+	return "quiescent:" + plan.String()
 }
 
-func completeKey(slug string) string {
-	return "plan-complete:" + slug
+func completeKey(plan operator.PlanKey) string {
+	return "plan-complete:" + plan.String()
 }
 
 // queueLink opens the workspace's Clear Queue.
@@ -28,15 +29,14 @@ func queueLink(env Env) string {
 
 // notifyHuman sends at most one push for the pass: the plan completed, or a
 // blocker is new, or the plan came to rest waiting on the human.
-func notifyHuman(ctx context.Context, env Env, g *linear.PlanGraph, res *TickResult, dryRun bool) {
+func notifyHuman(ctx context.Context, env Env, plan operator.PlanKey, g *linear.PlanGraph, res *TickResult, dryRun bool) {
 	frontier := res.Frontier
-	slug := g.Project.SlugID
 	if !dryRun {
-		forgetEnded(env.Dedupe, g, frontier)
+		forgetEnded(env.Dedupe, plan, g, frontier)
 	}
 
 	if frontier.PlanComplete {
-		if !env.Dedupe.Announce(completeKey(slug), dryRun) {
+		if !env.Dedupe.Announce(completeKey(plan), dryRun) {
 			return
 		}
 		res.Actions = append(res.Actions, Action{
@@ -55,11 +55,11 @@ func notifyHuman(ctx context.Context, env Env, g *linear.PlanGraph, res *TickRes
 
 	var newly []linear.ClassifiedIssue
 	for _, ci := range frontier.HumanFrontier {
-		if env.Dedupe.Announce(hitlKey(slug, ci.Issue.Identifier), dryRun) {
+		if env.Dedupe.Announce(hitlKey(plan, ci.Issue.Identifier), dryRun) {
 			newly = append(newly, ci)
 		}
 	}
-	quiesced := frontier.HITLQuiescent && env.Dedupe.Announce(quiescentKey(slug), dryRun)
+	quiesced := frontier.HITLQuiescent && env.Dedupe.Announce(quiescentKey(plan), dryRun)
 	if len(newly) == 0 && !quiesced {
 		return
 	}
@@ -85,18 +85,17 @@ func notifyHuman(ctx context.Context, env Env, g *linear.PlanGraph, res *TickRes
 
 // forgetEnded drops the record of what is no longer true, so a blocker that
 // comes back, or a new quiescent spell, is announced again.
-func forgetEnded(d *NotifyDedupe, g *linear.PlanGraph, frontier linear.FrontierSummary) {
+func forgetEnded(d *NotifyDedupe, plan operator.PlanKey, g *linear.PlanGraph, frontier linear.FrontierSummary) {
 	waiting := make(map[string]bool, len(frontier.HumanFrontier))
 	for _, ci := range frontier.HumanFrontier {
 		waiting[ci.Issue.Identifier] = true
 	}
-	slug := g.Project.SlugID
 	for _, iss := range g.Issues {
 		if !waiting[iss.Identifier] {
-			d.Clear(hitlKey(slug, iss.Identifier))
+			d.Clear(hitlKey(plan, iss.Identifier))
 		}
 	}
 	if !frontier.HITLQuiescent {
-		d.Clear(quiescentKey(slug))
+		d.Clear(quiescentKey(plan))
 	}
 }

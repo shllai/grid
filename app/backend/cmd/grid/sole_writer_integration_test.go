@@ -350,9 +350,11 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 
 	statePath := filepath.Join(tmp, "operator", "state.yaml")
 	spawner := &e2eNoopSpawner{}
-	attemptID := operator.AttemptID("e2e-repo", "SHL-174-E2E")
+	e2ePlanKey := operator.PlanKey{Org: "shllai", Project: "e2e-plan"}
+	attemptID := operator.AttemptID(e2ePlanKey, "SHL-174-E2E")
 	env := autopilot.Env{
 		Server:      "e2e-repo",
+		PlanKey:     e2ePlanKey,
 		StatePath:   statePath,
 		GridService: svc,
 		Spawn:       spawner,
@@ -368,6 +370,8 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 		st.Attempts = append(st.Attempts, operator.Attempt{
 			ID:               attemptID,
 			Workspace:        "e2e-repo",
+			PlanKey:          e2ePlanKey,
+			IssueKey:         "SHL-174-E2E",
 			Repo:             tmp,
 			Base:             "main",
 			BaseSHA:          "0000000000000000000000000000000000000000",

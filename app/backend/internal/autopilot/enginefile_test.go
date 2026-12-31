@@ -2,16 +2,20 @@ package autopilot
 
 import (
 	"testing"
+
+	"grid/internal/operator"
 )
 
 func TestUpstreamResultSnapshotPersistenceAndSnapshotQueue(t *testing.T) {
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "proj1"}
+	h.env.PlanKey = pk
 	foo := newRepo(t, "foo")
 	snaps := map[string]UpstreamResultSnapshot{
 		"SHL-10": {Hash: "abc123456789", Summary: "Use chi router"},
 	}
 	h.queue("", Entry{
-		ID:              "plan:autopilot-test-none:SHL-11",
+		ID:              operator.AttemptID(pk, "SHL-11"),
 		Repo:            foo.Dir,
 		Task:            "build route",
 		Plain:           true,
@@ -19,11 +23,11 @@ func TestUpstreamResultSnapshotPersistenceAndSnapshotQueue(t *testing.T) {
 	})
 	snaps["SHL-10"] = UpstreamResultSnapshot{Hash: "mutated"}
 
-	items, err := SnapshotQueue(h.env.StatePath, "autopilot-test-none")
+	items, err := SnapshotPlanQueue(h.env.StatePath, pk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].IssueKey != "SHL-11" {
+	if len(items) != 1 || items[0].IssueKey != "SHL-11" || items[0].PlanKey != pk {
 		t.Fatalf("items = %+v", items)
 	}
 	got := items[0].UpstreamResults["SHL-10"]

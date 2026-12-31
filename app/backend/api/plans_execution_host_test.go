@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -643,11 +644,15 @@ func (d *fakeHostDaemon) tickBoundWorkspaces(t *testing.T, lin *sharedMultiPlanL
 				d.mu.Lock()
 				defer d.mu.Unlock()
 				for _, e := range entries {
-					key := strings.TrimPrefix(e.ID, operator.AttemptID(wsName, ""))
+					pk, key, ok := operator.ParseAttemptID(e.ID)
+					if !ok {
+						return fmt.Errorf("unexpected attempt id %q", e.ID)
+					}
 					d.dispatches = append(d.dispatches, wsName+":"+key)
 					d.attempts = append(d.attempts, operator.Attempt{
 						ID:        e.ID,
 						Workspace: wsName,
+						PlanKey:   pk,
 						IssueKey:  key,
 						Pane:      "%1",
 					})
@@ -1061,8 +1066,9 @@ func TestPlanExecutionHostFailuresPreserveWorkingBinding(t *testing.T) {
 		hostA := newFakeHostDaemon(t, "mac-mini", lin, []string{"ws-alpha"}, map[string]string{
 			"ws-alpha": twoHostPlanOneSlug,
 		})
+		pkOne := operator.PlanKey{Org: "shllai", Project: twoHostPlanOneSlug}
 		hostA.attempts = []operator.Attempt{
-			{ID: operator.AttemptID("ws-alpha", "SHL-10"), Workspace: "ws-alpha", IssueKey: "SHL-10"},
+			{ID: operator.AttemptID(pkOne, "SHL-10"), Workspace: "ws-alpha", PlanKey: pkOne, IssueKey: "SHL-10"},
 		}
 		hostB := newFakeHostDaemon(t, "aws-01", lin, []string{"ws-remote"}, map[string]string{})
 		hostA.registerRemote(t, "aws-01", hostB.httpSrv.URL)

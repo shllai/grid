@@ -9,12 +9,13 @@ import (
 	"grid/internal/operator"
 )
 
-// AutopilotItemID returns the canonical host-level Attempt id for a workspace
-// and Linear issue identifier (e.g. "host-operator", "SHL-10" ->
-// "plan:host-operator:SHL-10"). A deterministic id lets Autopilot's
-// duplicate-id check act as a crash-safe claim guard across retries.
-func AutopilotItemID(workspace, issueKey string) string {
-	return operator.AttemptID(operator.ServerLabel(workspace), issueKey)
+// AutopilotItemID returns the canonical host-level Attempt id for a qualified
+// PlanKey and Linear issue identifier (e.g. "shllai:960a9fcf1722", "SHL-10" ->
+// "plan:shllai:960a9fcf1722:SHL-10"). A deterministic id lets Autopilot's
+// duplicate-id check act as a crash-safe claim guard across retries while
+// isolating identical issue keys across concurrent plans on one host.
+func AutopilotItemID(plan operator.PlanKey, issueKey string) string {
+	return operator.AttemptID(plan, issueKey)
 }
 
 // IsPlainIssue reports whether iss should be enqueued with `plain: true`
@@ -92,6 +93,11 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 	case linear.KindBuild:
 		fmt.Fprintf(&b, "- Produce **1 scoped PR** referencing `%s` (e.g. include `(%s)` in the PR title and `Closes %s` in the PR body).\n",
 			iss.Identifier, iss.Identifier, iss.Identifier)
+		if ref := linear.ParseProjectRef(g.Project.URL); ref.OrgSlug != "" {
+			if pk, err := operator.NewPlanKey(ref.OrgSlug, g.Project.SlugID); err == nil {
+				fmt.Fprintf(&b, "- Include `Plan: %s` in the PR body so PR reconciliation stays isolated when issue keys repeat across Linear orgs.\n", pk.String())
+			}
+		}
 		if pol.BaseBranch != "" {
 			fmt.Fprintf(&b, "- Target base branch `%s`: open your PR against `%s` (e.g. `gh pr create --base %s`). Fab changes inherit `base_branch` from spawn (`fab status set-base-branch <change> %s`); PRs targeting any other branch will be escalated to Needs You.\n",
 				pol.BaseBranch, pol.BaseBranch, pol.BaseBranch, pol.BaseBranch)

@@ -33,9 +33,8 @@ func (e *engine) observe(ctx context.Context) (*operator.State, *facts, error) {
 }
 
 func (e *engine) observeCompletion(ctx context.Context, st *operator.State, f *facts) {
-	ws := e.workspace()
 	for _, a := range st.Attempts {
-		if a.Workspace != ws || a.IsDone() || a.Pane == "" {
+		if !e.ownsAttempt(a) || a.IsDone() || a.Pane == "" {
 			continue
 		}
 		q := f.queueFor(a.ID)

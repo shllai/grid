@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,11 @@ import (
 
 const statePath = planPath + "/issues/SHL-4/state"
 
+type kickEvent struct {
+	server string
+	plan   operator.PlanKey
+}
+
 // kickRecorder is a tick that notes how many Linear writes existed when it
 // started, and then waits for release.
 type kickRecorder struct {
@@ -20,13 +26,14 @@ type kickRecorder struct {
 	mu      sync.Mutex
 	starts  []int
 	marked  []bool
-	started chan string
+	plans   []operator.PlanKey
+	started chan kickEvent
 	release chan struct{}
 }
 
 func newKickRecorder(t *testing.T, rig *planRig) *kickRecorder {
 	t.Helper()
-	k := &kickRecorder{rig: rig, started: make(chan string, 16), release: make(chan struct{})}
+	k := &kickRecorder{rig: rig, started: make(chan kickEvent, 16), release: make(chan struct{})}
 	rig.srv.plans.cronTicker = func() bool { return true }
 	rig.srv.SetPlanKick(context.Background(), k.tick)
 	t.Cleanup(func() {
@@ -37,29 +44,30 @@ func newKickRecorder(t *testing.T, rig *planRig) *kickRecorder {
 	return k
 }
 
-func (k *kickRecorder) tick(ctx context.Context, server string) {
+func (k *kickRecorder) tick(ctx context.Context, server string, plan operator.PlanKey) {
 	_, writes, _ := k.rig.linear.snapshot()
 	triggers, _ := operator.ReadHostWake(k.rig.wakePath)
 	_, marked := triggers[server]
 	k.mu.Lock()
 	k.starts = append(k.starts, len(writes))
 	k.marked = append(k.marked, marked)
+	k.plans = append(k.plans, plan)
 	k.mu.Unlock()
-	k.started <- server
+	k.started <- kickEvent{server: server, plan: plan}
 	select {
 	case <-k.release:
 	case <-ctx.Done():
 	}
 }
 
-func (k *kickRecorder) waitStart(t *testing.T) string {
+func (k *kickRecorder) waitStart(t *testing.T) kickEvent {
 	t.Helper()
 	select {
-	case server := <-k.started:
-		return server
+	case ev := <-k.started:
+		return ev
 	case <-time.After(2 * time.Second):
 		t.Fatal("no tick started")
-		return ""
+		return kickEvent{}
 	}
 }
 
@@ -76,12 +84,16 @@ func (k *kickRecorder) waitIdle(t *testing.T) []int {
 func TestPlanKickCoalescesAndDoesNotBlockTheResponse(t *testing.T) {
 	rig := newPlanRig(t)
 	k := newKickRecorder(t, rig)
+	wantPlan := operator.PlanKey{Org: "x", Project: planSlug}
 
 	// The tick stays blocked, so every response below proves no wait.
 	if code, out := rig.do(t, http.MethodPost, answerPath, `{"result":"WebGL."}`); code != http.StatusOK {
 		t.Fatalf("answer: %d %v", code, out)
 	}
-	k.waitStart(t)
+	ev := k.waitStart(t)
+	if ev.plan != wantPlan || ev.server != "work" {
+		t.Fatalf("first kick = %+v, want work / %+v", ev, wantPlan)
+	}
 	for _, state := range []string{"Backlog", "Ready", "Needs Input"} {
 		if code, out := rig.do(t, http.MethodPost, statePath, `{"state":"`+state+`"}`); code != http.StatusOK {
 			t.Fatalf("state %s: %d %v", state, code, out)
@@ -125,19 +137,128 @@ func TestPlanKickHonorsTheLoopSwitches(t *testing.T) {
 	}
 }
 
-func TestPlanKickTicksEachBoundWorkspaceAndStops(t *testing.T) {
+func TestPlanKickIsolatesDistinctPlansOnOneHostAndSerializesSamePlan(t *testing.T) {
+	rig := newPlanRig(t)
+	planA := operator.PlanKey{Org: "org-a", Project: "aaaa1111aaaa"}
+	planB := operator.PlanKey{Org: "org-b", Project: "bbbb2222bbbb"}
+
+	startedA := make(chan struct{}, 4)
+	startedB := make(chan struct{}, 4)
+	releaseA := make(chan struct{})
+	releaseB := make(chan struct{})
+
+	var activeA, maxActiveA atomic.Int32
+	var activeBoth, maxActiveBoth atomic.Int32
+	var countA, countB atomic.Int32
+
+	rig.srv.plans.cronTicker = func() bool { return true }
+	rig.srv.SetPlanKick(context.Background(), func(ctx context.Context, _ string, plan operator.PlanKey) {
+		unlock, err := rig.srv.LockPlanTick(ctx, plan)
+		if err != nil {
+			return
+		}
+		defer unlock()
+
+		both := activeBoth.Add(1)
+		for {
+			prev := maxActiveBoth.Load()
+			if both <= prev || maxActiveBoth.CompareAndSwap(prev, both) {
+				break
+			}
+		}
+		defer activeBoth.Add(-1)
+
+		switch plan {
+		case planA:
+			cur := activeA.Add(1)
+			for {
+				prev := maxActiveA.Load()
+				if cur <= prev || maxActiveA.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer activeA.Add(-1)
+			countA.Add(1)
+			startedA <- struct{}{}
+			select {
+			case <-releaseA:
+			case <-ctx.Done():
+			}
+		case planB:
+			countB.Add(1)
+			startedB <- struct{}{}
+			select {
+			case <-releaseB:
+			case <-ctx.Done():
+			}
+		}
+	})
+
+	// Kick planA and planB on the SAME host workspace "work" simultaneously.
+	rig.srv.kickPlanTick("work", planA, false)
+	rig.srv.kickPlanTick("work", planB, false)
+	// Competing kicks for planA must coalesce and serialize behind the first.
+	rig.srv.kickPlanTick("work", planA, false)
+	rig.srv.kickPlanTick("work", planA, false)
+
+	// Both planA and planB must be active simultaneously on the same workspace!
+	select {
+	case <-startedA:
+	case <-time.After(2 * time.Second):
+		t.Fatal("planA tick did not start")
+	}
+	select {
+	case <-startedB:
+	case <-time.After(2 * time.Second):
+		t.Fatal("planB tick blocked on planA on same host workspace")
+	}
+
+	// Competing explicit LockPlanTick for planA must block while planA runs,
+	// while LockPlanTick for a third plan on the same host succeeds immediately.
+	planC := operator.PlanKey{Org: "org-c", Project: "cccc3333cccc"}
+	unlockC, err := rig.srv.LockPlanTick(context.Background(), planC)
+	if err != nil {
+		t.Fatalf("LockPlanTick(planC): %v", err)
+	}
+	unlockC()
+
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer shortCancel()
+	if _, err := rig.srv.LockPlanTick(shortCtx, planA); err == nil {
+		t.Fatal("LockPlanTick(planA) succeeded while planA tick was active")
+	}
+
+	close(releaseB)
+	close(releaseA)
+	rig.srv.plans.kicker.wg.Wait()
+
+	if maxActiveBoth.Load() < 2 {
+		t.Fatalf("max concurrent plans = %d, want >= 2", maxActiveBoth.Load())
+	}
+	if maxActiveA.Load() != 1 {
+		t.Fatalf("max concurrent ticks for planA = %d, want 1 (serialized)", maxActiveA.Load())
+	}
+	if countA.Load() != 2 || countB.Load() != 1 {
+		t.Fatalf("tick counts = (A=%d, B=%d), want (2, 1)", countA.Load(), countB.Load())
+	}
+}
+
+func TestPlanKickSerializesSamePlanAcrossWorkspacesAndStops(t *testing.T) {
 	rig := newPlanRig(t)
 	rig.tmux.bindings["spare"] = planSlug
 	k := newKickRecorder(t, rig)
 
 	rig.do(t, http.MethodPost, statePath, `{"state":"Ready"}`)
-	got := []string{k.waitStart(t), k.waitStart(t)}
-	slices.Sort(got)
-	if !slices.Equal(got, []string{"spare", "work"}) {
-		t.Fatalf("ticked %v", got)
+	// First tick starts immediately; second workspace for the SAME plan is
+	// serialized rather than running concurrently.
+	k.waitStart(t)
+	select {
+	case ev := <-k.started:
+		t.Fatalf("same plan started a second concurrent tick: %+v", ev)
+	case <-time.After(40 * time.Millisecond):
 	}
 
-	// Stopping cancels the blocked ticks and returns once they have.
+	// Stopping cancels the blocked tick and returns once it has exited.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	rig.srv.StopPlanKicks(ctx)
@@ -146,8 +267,8 @@ func TestPlanKickTicksEachBoundWorkspaceAndStops(t *testing.T) {
 	}
 	rig.do(t, http.MethodPost, statePath, `{"state":"Backlog"}`)
 	select {
-	case server := <-k.started:
-		t.Fatalf("a tick started for %s after the stop", server)
+	case ev := <-k.started:
+		t.Fatalf("a tick started for %+v after the stop", ev)
 	case <-time.After(50 * time.Millisecond):
 	}
 }

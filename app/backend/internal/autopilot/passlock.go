@@ -12,13 +12,23 @@ import (
 )
 
 const (
-	passLockPrefix = "pass-"
-	passLockSuffix = ".lock"
+	passLockPrefix     = "pass-"
+	passPlanLockPrefix = "pass-plan."
+	passLockSuffix     = ".lock"
 )
 
-// passLockPath resolves <dir>/pass-<ws>.lock beside state.yaml so distinct
-// workspaces execute passes concurrently without blocking each other.
-func passLockPath(statePath, server string) (string, error) {
+// passLockPath resolves <dir>/pass-plan.<org>_<project>.lock for plan-scoped
+// execution or <dir>/pass-<ws>.lock for non-plan workspace execution beside
+// state.yaml. Because ValidateServerName forbids '.', plan and workspace pass
+// locks are strictly disjoint and concurrent plans on one host never block
+// each other.
+func passLockPath(statePath, server string, plan operator.PlanKey) (string, error) {
+	if !plan.IsZero() {
+		if !plan.Valid() {
+			return "", operatorInvalid("invalid plan key %q:%q", plan.Org, plan.Project)
+		}
+		return filepath.Join(filepath.Dir(statePath), passPlanLockPrefix+plan.FileToken()+passLockSuffix), nil
+	}
 	ws := operator.ServerLabel(server)
 	if msg := validate.ValidateServerName(ws); msg != "" {
 		return "", operatorInvalid("invalid server name %q: %s", ws, msg)
@@ -26,9 +36,9 @@ func passLockPath(statePath, server string) (string, error) {
 	return filepath.Join(filepath.Dir(statePath), passLockPrefix+ws+passLockSuffix), nil
 }
 
-// acquirePassLock takes the workspace's exclusive, non-blocking pass lock.
-func acquirePassLock(statePath, server string) (release func(), busy bool, err error) {
-	path, err := passLockPath(statePath, server)
+// acquirePassLock takes the plan's or workspace's exclusive, non-blocking pass lock.
+func acquirePassLock(statePath, server string, plan operator.PlanKey) (release func(), busy bool, err error) {
+	path, err := passLockPath(statePath, server, plan)
 	if err != nil {
 		return nil, false, err
 	}
@@ -56,7 +66,7 @@ func passLocked(env Env, fn func() (*StepResult, error)) (*StepResult, error) {
 	if env.DryRun {
 		return fn()
 	}
-	release, busy, err := acquirePassLock(env.StatePath, env.Server)
+	release, busy, err := acquirePassLock(env.StatePath, env.Server, env.PlanKey)
 	if err != nil {
 		return newResult(false), err
 	}

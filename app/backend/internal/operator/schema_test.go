@@ -21,22 +21,33 @@ func TestParseWatchKind(t *testing.T) {
 }
 
 func TestAttemptIDAndWorktreeNameFor(t *testing.T) {
-	id := AttemptID("host-operator", "shl-22")
-	if id != "plan:host-operator:SHL-22" {
+	pk := PlanKey{Org: "shllai", Project: "960a9fcf1722"}
+	id := AttemptID(pk, "shl-22")
+	if id != "plan:shllai:960a9fcf1722:SHL-22" {
 		t.Fatalf("AttemptID = %q", id)
 	}
-	ws, key, ok := ParseAttemptID(id)
-	if !ok || ws != "host-operator" || key != "SHL-22" {
-		t.Fatalf("ParseAttemptID = %q, %q, %v", ws, key, ok)
+	gotPK, key, ok := ParseAttemptID(id)
+	if !ok || gotPK != pk || key != "SHL-22" {
+		t.Fatalf("ParseAttemptID = %+v, %q, %v", gotPK, key, ok)
 	}
-	for _, bad := range []string{"plan-shl-22", "plan::SHL-22", "plan:ws:", "plan:bad/ws:SHL-22", "plan:ws:SHL:22"} {
+	for _, bad := range []string{
+		"plan-shl-22",
+		"plan:host-operator:SHL-22", // legacy 3-part workspace-scoped id rejected
+		"plan::proj:SHL-22",
+		"plan:org::SHL-22",
+		"plan:org:proj:",
+		"plan:bad/org:proj:SHL-22",
+		"plan:org:proj:SHL:22",
+		"plan:Org:proj:SHL-22",
+		"plan:org:Proj:SHL-22",
+	} {
 		if _, _, ok := ParseAttemptID(bad); ok {
 			t.Errorf("ParseAttemptID(%q) = true, want false", bad)
 		}
 	}
 
-	if got := WorktreeNameFor(Attempt{ID: id, Workspace: "host-operator", IssueKey: "SHL-22"}); got != "plan-shl-22" {
-		t.Errorf("WorktreeNameFor(plan) = %q, want plan-shl-22", got)
+	if got := WorktreeNameFor(Attempt{ID: id, Workspace: "host-operator", PlanKey: pk, IssueKey: "SHL-22"}); got != "plan-shllai_960a9fcf1722_shl-22" {
+		t.Errorf("WorktreeNameFor(plan) = %q, want plan-shllai_960a9fcf1722_shl-22", got)
 	}
 	if got := WorktreeNameFor(Attempt{ID: "ab12"}); got != "ab12" {
 		t.Errorf("WorktreeNameFor(ab12) = %q, want ab12", got)

@@ -266,18 +266,32 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := planContext(r, planKickTimeout)
 	defer cancel()
 
-	unlock, err := s.LockPlanTick(ctx, doc.Slug)
+	accountKey, ref, client, err := s.resolvePlanClient(ctx, explicitOrg, projectRef)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	planKey, kerr := serverruntime.ResolvePlanKeyFromContext(accountKey, "", projectRef, ref.SlugID)
+	if kerr != nil || accountKey == "" || accountKey == linear.LegacyOAuthAccountSlug || accountKey == linear.LegacyKeyAccountSlug {
+		if proj, perr := client.GetProject(ctx, ref.SlugID); perr == nil {
+			if resolved, rerr := serverruntime.ResolvePlanKeyFromContext(accountKey, proj.URL, projectRef, proj.SlugID); rerr == nil {
+				planKey = resolved
+				kerr = nil
+			}
+		}
+	}
+	if kerr != nil {
+		s.writePlanError(w, planErrorf(http.StatusBadRequest, "resolve plan key: %v", kerr))
+		return
+	}
+
+	unlock, err := s.LockPlanTick(ctx, planKey)
 	if err != nil {
 		s.writePlanError(w, planErrorf(http.StatusConflict, "%v", err))
 		return
 	}
 	defer unlock()
 
-	accountKey, ref, client, err := s.resolvePlanClient(ctx, explicitOrg, projectRef)
-	if err != nil {
-		s.writePlanError(w, err)
-		return
-	}
 	if !body.DryRun {
 		s.invalidatePlanCache(accountKey, ref.SlugID)
 	}
@@ -291,6 +305,7 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 	env, err := serverruntime.BuildGridPlanMachineEnv(ctx, serverruntime.GridPlanEnvOptions{
 		Service:    sv,
 		Workspace:  doc.Slug,
+		PlanKey:    planKey,
 		StatePath:  statePath,
 		DryRun:     body.DryRun,
 		Origin:     s.CanonicalOrigin(),
@@ -402,7 +417,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	woke := s.wakeBoundWorkspaces(ctx, g.Project, "plan-retry:"+iss.Identifier)
+	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, "plan-retry:"+iss.Identifier)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planRetryResponse{
 		Issue:         iss.Identifier,
@@ -482,7 +497,7 @@ func (s *Server) handlePlanResult(w http.ResponseWriter, r *http.Request) {
 	if rawID != "_" {
 		s.invalidatePlanCache(accountKey, rawID)
 		if proj, perr := client.GetProject(ctx, rawID); perr == nil {
-			woke = s.wakeBoundWorkspaces(ctx, proj, "plan-result:"+iss.Identifier)
+			woke = s.wakeBoundWorkspaces(ctx, accountKey, proj, "plan-result:"+iss.Identifier)
 			s.NotifyPlansChanged(proj.SlugID)
 		}
 	} else {

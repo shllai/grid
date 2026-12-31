@@ -30,7 +30,7 @@ func (f *fakeServerBridge) PlanRouter() (*linear.MultiHostCache, error) {
 }
 func (f *fakeServerBridge) PlanCache() *linear.HostCache { return nil }
 func (f *fakeServerBridge) PlanChanged(slug string)      { f.changed = append(f.changed, slug) }
-func (f *fakeServerBridge) SetPlanKick(_ context.Context, _ func(context.Context, string)) {
+func (f *fakeServerBridge) SetPlanKick(_ context.Context, _ func(context.Context, string, operator.PlanKey)) {
 }
 func (f *fakeServerBridge) CanonicalOrigin() string { return f.origin }
 func (f *fakeServerBridge) Notify(_ context.Context, title, body, _ string) {

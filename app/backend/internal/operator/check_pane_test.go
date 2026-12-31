@@ -38,7 +38,8 @@ func TestPendingIdleRecheck_AttemptsAndWatchesWithWorkspaceTimestamp(t *testing.
 		{name: "recycled pane", set: func(a *Attempt, _ *tmux.WindowInfo) { a.PanePID = 123 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := Attempt{ID: AttemptID("ws", "SHL-1"), Workspace: "ws", Pane: "%1", Escalated: map[string]interface{}{}}
+			pk := PlanKey{Org: "shllai", Project: "ws"}
+			a := Attempt{ID: AttemptID(pk, "SHL-1"), Workspace: "ws", PlanKey: pk, Pane: "%1", Escalated: map[string]interface{}{}}
 			win := tmux.WindowInfo{WindowID: "@1", Panes: []tmux.PaneInfo{{
 				PaneID: "%1", PanePID: 456, AgentState: tmux.AgentStateIdle, AgentStateEpoch: idleAt.Unix(),
 			}}}
@@ -58,8 +59,10 @@ func TestPendingIdleRecheck_AttemptsAndWatchesWithWorkspaceTimestamp(t *testing.
 
 func TestCheck_AttemptPaneLifecycleStageAdvanceAndBuiltInCompletion(t *testing.T) {
 	e := newCheckEnv(t)
+	pk := PlanKey{Org: "shllai", Project: checkTestServer}
+	aid := AttemptID(pk, "SHL-22")
 	e.seedAttempts(Attempt{
-		ID: AttemptID(checkTestServer, "SHL-22"), Workspace: checkTestServer, IssueKey: "SHL-22",
+		ID: aid, Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-22",
 		Repo: "/src/app", Pane: "%1", PanePID: 100, Escalated: map[string]interface{}{},
 		AddedAt: checkAdded, UpdatedAt: checkAdded,
 	})
@@ -67,8 +70,8 @@ func TestCheck_AttemptPaneLifecycleStageAdvanceAndBuiltInCompletion(t *testing.T
 	e.panes["%1"] = paneRow{PaneID: "%1", Cwd: "/src/app", Command: "claude", PanePID: 100, Change: "c1", Stage: "apply", AgentState: tmux.AgentStateActive}
 
 	res := e.run()
-	wantKinds(t, "appear", res.Changes, "plan:chk:SHL-22:changed")
-	a := e.attempt("plan:chk:SHL-22")
+	wantKinds(t, "appear", res.Changes, aid+":changed")
+	a := e.attempt(aid)
 	if a.Change != "c1" || a.Stage != "apply" {
 		t.Errorf("attempt = %+v", a)
 	}
@@ -78,18 +81,18 @@ func TestCheck_AttemptPaneLifecycleStageAdvanceAndBuiltInCompletion(t *testing.T
 
 	e.panes["%1"] = paneRow{PaneID: "%1", Cwd: "/src/app", Command: "claude", PanePID: 100, Change: "c1", Stage: "review", AgentState: tmux.AgentStateWaiting}
 	res = e.run()
-	wantKinds(t, "advance+waiting", res.Changes, "plan:chk:SHL-22:stage_advance", "plan:chk:SHL-22:agent_state")
+	wantKinds(t, "advance+waiting", res.Changes, aid+":stage_advance", aid+":agent_state")
 
 	// Review -> apply is review_fail.
 	e.panes["%1"] = paneRow{PaneID: "%1", Cwd: "/src/app", Command: "claude", PanePID: 100, Change: "c1", Stage: "apply", AgentState: tmux.AgentStateActive}
 	res = e.run()
-	wantKinds(t, "rework", res.Changes, "plan:chk:SHL-22:review_fail")
+	wantKinds(t, "rework", res.Changes, aid+":review_fail")
 
 	// Terminus ship done completes built-in.
 	e.panes["%1"] = paneRow{PaneID: "%1", Cwd: "/src/app", Command: "claude", PanePID: 100, Change: "c1", Stage: "ship", DisplayState: "done", AgentState: tmux.AgentStateIdle}
 	res = e.run()
-	wantKinds(t, "done", res.Changes, "plan:chk:SHL-22:stage_advance", "plan:chk:SHL-22:done")
-	if !e.attempt("plan:chk:SHL-22").IsDone() {
+	wantKinds(t, "done", res.Changes, aid+":stage_advance", aid+":done")
+	if !e.attempt(aid).IsDone() {
 		t.Error("expected Attempt.DoneAt set")
 	}
 }
@@ -124,8 +127,10 @@ func TestAgentAliveViaTreatsAWalkErrorAsAlive(t *testing.T) {
 
 func TestCheck_BranchMapUpdatesAfterFabNewBranchSwitchAndPreservesPRURL(t *testing.T) {
 	e := newCheckEnv(t)
+	pk := PlanKey{Org: "shllai", Project: checkTestServer}
+	aid := AttemptID(pk, "SHL-98")
 	e.seedAttempts(Attempt{
-		ID: AttemptID(checkTestServer, "SHL-98"), Workspace: checkTestServer, IssueKey: "SHL-98",
+		ID: aid, Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-98",
 		Repo: "/src/app", Branch: "plan-shl-98", Pane: "%1", PanePID: 100,
 		Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
 	})
@@ -158,7 +163,7 @@ func TestCheck_BranchMapUpdatesAfterFabNewBranchSwitchAndPreservesPRURL(t *testi
 	if bm := st.BranchMap["261227-ccfm-grid"]; bm.Branch != "261227-ccfm-grid" || bm.PRURL != prURL || bm.Workspace != checkTestServer {
 		t.Fatalf("tick 2 attempt BranchMap = %+v", bm)
 	}
-	if a := e.attempt("plan:chk:SHL-98"); a.Branch != "261227-ccfm-grid" {
+	if a := e.attempt(aid); a.Branch != "261227-ccfm-grid" {
 		t.Fatalf("tick 2 Attempt.Branch = %q, want 261227-ccfm-grid", a.Branch)
 	}
 	if bm := st.BranchMap["261227-w98-grid"]; bm.Branch != "261227-ccfm-grid" || bm.PRURL != prURL {
@@ -183,6 +188,7 @@ func TestCheck_AutoMergePRDefersDoneAtOnShipDoneWhilePreservingOtherModes(t *tes
 	trueVal := true
 	falseVal := false
 
+	pk := PlanKey{Org: "shllai", Project: checkTestServer}
 	cases := []struct {
 		name         string
 		attempt      Attempt
@@ -193,7 +199,7 @@ func TestCheck_AutoMergePRDefersDoneAtOnShipDoneWhilePreservingOtherModes(t *tes
 		{
 			name: "deliverable=pr auto_merge=true defers DoneAt on ship done",
 			attempt: Attempt{
-				ID: AttemptID(checkTestServer, "SHL-98"), Workspace: checkTestServer, IssueKey: "SHL-98",
+				ID: AttemptID(pk, "SHL-98"), Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-98",
 				Repo: "/src/app", Pane: "%1", PanePID: 100, Change: "c1", Stage: "hydrate",
 				Deliverable: DeliverablePR, AutoMerge: &trueVal, MergeMode: MergeModeMergeAuto,
 				Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
@@ -203,7 +209,7 @@ func TestCheck_AutoMergePRDefersDoneAtOnShipDoneWhilePreservingOtherModes(t *tes
 		{
 			name: "deliverable=pr auto_merge=false with merge-auto still stamps DoneAt on ship done",
 			attempt: Attempt{
-				ID: AttemptID(checkTestServer, "SHL-99"), Workspace: checkTestServer, IssueKey: "SHL-99",
+				ID: AttemptID(pk, "SHL-99"), Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-99",
 				Repo: "/src/app", Pane: "%1", PanePID: 100, Change: "c1", Stage: "hydrate",
 				Deliverable: DeliverablePR, AutoMerge: &falseVal, MergeMode: MergeModeMergeAuto,
 				Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
@@ -213,7 +219,7 @@ func TestCheck_AutoMergePRDefersDoneAtOnShipDoneWhilePreservingOtherModes(t *tes
 		{
 			name: "deliverable=result auto_merge=true still stamps DoneAt",
 			attempt: Attempt{
-				ID: AttemptID(checkTestServer, "SHL-100"), Workspace: checkTestServer, IssueKey: "SHL-100",
+				ID: AttemptID(pk, "SHL-100"), Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-100",
 				Repo: "/src/app", Pane: "%1", PanePID: 100, Change: "c1", Stage: "hydrate",
 				Deliverable: DeliverableResult, AutoMerge: &trueVal, MergeMode: MergeModeMergeAuto,
 				Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
@@ -223,7 +229,7 @@ func TestCheck_AutoMergePRDefersDoneAtOnShipDoneWhilePreservingOtherModes(t *tes
 		{
 			name: "early stop_stage=hydrate with auto_merge=true still stamps DoneAt at hydrate done",
 			attempt: Attempt{
-				ID: AttemptID(checkTestServer, "SHL-101"), Workspace: checkTestServer, IssueKey: "SHL-101",
+				ID: AttemptID(pk, "SHL-101"), Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-101",
 				Repo: "/src/app", Pane: "%1", PanePID: 100, Change: "c1", Stage: "review",
 				Deliverable: DeliverablePR, AutoMerge: &trueVal, MergeMode: MergeModeMergeAuto, StopStage: "hydrate",
 				Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,

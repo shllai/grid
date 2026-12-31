@@ -120,6 +120,8 @@ func (f *fakeLinear) UpdateProjectStatus(_ context.Context, _ string, statusType
 	return nil
 }
 
+var testPlanKey = operator.PlanKey{Org: "shllai", Project: "abc123def456"}
+
 type fakePRProbe struct {
 	prs      map[string]PRInfo
 	readied  []int
@@ -127,7 +129,7 @@ type fakePRProbe struct {
 	merged   []int
 }
 
-func (p *fakePRProbe) FindIssuePR(_ context.Context, _, _, key string) (PRInfo, error) {
+func (p *fakePRProbe) FindIssuePR(_ context.Context, _ string, _ operator.PlanKey, _, key string) (PRInfo, error) {
 	if pr, ok := p.prs[key]; ok {
 		return pr, nil
 	}
@@ -172,7 +174,7 @@ func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
 			for _, e := range entries {
 				enqueued = append(enqueued, e)
 				paneID := "%10"
-				if e.ID == "plan:plan-ws:SHL-2" {
+				if e.ID == "plan:shllai:abc123def456:SHL-2" {
 					paneID = "%11"
 				}
 				queue = append(queue, autopilot.QueueSnapshotItem{ID: e.ID, Repo: e.Repo, Pane: paneID, Plain: e.Plain})
@@ -196,7 +198,7 @@ func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pass 1: %v", err)
 	}
-	if len(enqueued) != 1 || enqueued[0].ID != "plan:plan-ws:SHL-1" || !enqueued[0].Plain || enqueued[0].DependsOn != nil {
+	if len(enqueued) != 1 || enqueued[0].ID != "plan:shllai:abc123def456:SHL-1" || !enqueued[0].Plain || enqueued[0].DependsOn != nil {
 		t.Fatalf("unexpected Pass 1 enqueue: %+v", enqueued)
 	}
 	if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
@@ -220,7 +222,7 @@ func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
 	if fl.graph.Issues[0].CanonicalState != linear.StateDone {
 		t.Fatalf("expected SHL-1 Done, got %s", fl.graph.Issues[0].CanonicalState)
 	}
-	if len(enqueued) != 2 || enqueued[1].ID != "plan:plan-ws:SHL-2" || enqueued[1].Plain {
+	if len(enqueued) != 2 || enqueued[1].ID != "plan:shllai:abc123def456:SHL-2" || enqueued[1].Plain {
 		t.Fatalf("expected SHL-2 dispatched as fab build (plain=false), got %+v", enqueued)
 	}
 	if !strings.Contains(enqueued[1].Task, "WebGL is 3.4x faster.") {
@@ -279,7 +281,7 @@ func TestTick_CrashRecoveryRepairsWithoutDuplicateSpawn(t *testing.T) {
 		Linear: fl,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
 			// Pretend a previous pass wrote plan:default:SHL-1 before crashing prior to updating Linear!
-			return []autopilot.QueueSnapshotItem{{ID: "plan:default:SHL-1", Repo: "/src/app", Pane: "%5"}}, nil
+			return []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Repo: "/src/app", Pane: "%5"}}, nil
 		},
 		Enqueue: func(_ context.Context, _ []autopilot.Entry, _ string) error {
 			enqueueCalls++
@@ -315,7 +317,7 @@ func TestTick_FailClosedCanceledAndEscalatedWorkerAndClosedPR(t *testing.T) {
 		Linear: fl,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
 			return []autopilot.QueueSnapshotItem{
-				{ID: "plan:default:SHL-3", EscalatedKeys: []string{"respawn-failed"}},
+				{ID: "plan:shllai:abc123def456:SHL-3", EscalatedKeys: []string{"respawn-failed"}},
 			}, nil
 		},
 		PR: &fakePRProbe{prs: map[string]PRInfo{
@@ -357,7 +359,7 @@ func TestTick_StaleEscalationIgnoredWhileWorkerPaneAlive(t *testing.T) {
 		Linear: fl,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
 			return []autopilot.QueueSnapshotItem{
-				{ID: "plan:default:SHL-8", Pane: "%4", EscalatedKeys: []string{"prior-spawn-failed"}},
+				{ID: "plan:shllai:abc123def456:SHL-8", Pane: "%4", EscalatedKeys: []string{"prior-spawn-failed"}},
 			}, nil
 		},
 		LivePanes: func(_ context.Context) (map[string]operator.PaneInfo, error) {
@@ -412,7 +414,7 @@ func TestTick_ReviewCapAndDeliverAutoMergeAndDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Live: %v", err)
 	}
-	if len(enqueued) != 1 || enqueued[0].ID != "plan:default:SHL-3" || !enqueued[0].Plain {
+	if len(enqueued) != 1 || enqueued[0].ID != "plan:shllai:abc123def456:SHL-3" || !enqueued[0].Plain {
 		t.Fatalf("expected only research SHL-3 dispatched plain=true, got %+v", enqueued)
 	}
 	if len(live.WaitingCapacity) != 1 || !strings.Contains(live.WaitingCapacity[0], "SHL-2") {
@@ -450,7 +452,7 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 		_, _ = fl.CreateComment(context.Background(), "i1", "## Result\nUse chi router v5.")
 		initialHash := fl.graph.Issues[0].Result.Hash
 
-		queue := []autopilot.QueueSnapshotItem{{ID: "plan:default:SHL-3", Repo: "/repo", Pane: "%3"}}
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-3", Repo: "/repo", Pane: "%3"}}
 		var enqueued []autopilot.Entry
 		panes := map[string]operator.PaneInfo{
 			"%3": {PaneID: "%3", AgentState: "working"},
@@ -549,8 +551,8 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 			"SHL-3": {Number: 52, URL: "https://github.com/org/repo/pull/52", Title: "Merged", State: PRMerged},
 		}}
 		queue := []autopilot.QueueSnapshotItem{
-			{ID: "plan:default:SHL-2", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash000000", Summary: "Old answer."}}},
-			{ID: "plan:default:SHL-3", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash000000", Summary: "Old answer."}}},
+			{ID: "plan:shllai:abc123def456:SHL-2", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash000000", Summary: "Old answer."}}},
+			{ID: "plan:shllai:abc123def456:SHL-3", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash000000", Summary: "Old answer."}}},
 		}
 		env := Env{
 			Linear: fl,
@@ -589,7 +591,7 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 			Linear: fl,
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
 				return []autopilot.QueueSnapshotItem{
-					{ID: "plan:default:SHL-2", Pane: "%2", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash123456", Summary: "Was here"}}},
+					{ID: "plan:shllai:abc123def456:SHL-2", Pane: "%2", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash123456", Summary: "Was here"}}},
 				}, nil
 			},
 			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
@@ -688,7 +690,7 @@ func TestTick_OrthogonalDispatchFieldsAndNeedsCodeFrom(t *testing.T) {
 			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
 			HasFab:      func(string) bool { return true },
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-				return []autopilot.QueueSnapshotItem{{ID: "plan:default:SHL-1", Branch: "feat-shl-1"}}, nil
+				return []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Branch: "feat-shl-1"}}, nil
 			},
 			PR: &fakePRProbe{prs: map[string]PRInfo{
 				"SHL-1": {Number: 1, State: PROpen, HeadRef: "feat-shl-1"},
@@ -724,8 +726,8 @@ func TestTick_OrthogonalDispatchFieldsAndNeedsCodeFrom(t *testing.T) {
 			HasFab:      func(string) bool { return true },
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
 				return []autopilot.QueueSnapshotItem{
-					{ID: "plan:default:SHL-1", Branch: "feat-shl-1"},
-					{ID: "plan:default:SHL-2", Branch: "feat-shl-2"},
+					{ID: "plan:shllai:abc123def456:SHL-1", Branch: "feat-shl-1"},
+					{ID: "plan:shllai:abc123def456:SHL-2", Branch: "feat-shl-2"},
 				}, nil
 			},
 			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
@@ -770,7 +772,7 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 		if len(res.Frontier.HumanFrontier) != 1 || res.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-40" {
 			t.Fatalf("expected SHL-40 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
 		}
-		if len(fl.comments["i40"]) != 1 || !strings.Contains(fl.comments["i40"][0], "plan:default:SHL-40") {
+		if len(fl.comments["i40"]) != 1 || !strings.Contains(fl.comments["i40"][0], "plan:shllai:abc123def456:SHL-40") {
 			t.Fatalf("comments = %v", fl.comments["i40"])
 		}
 	})
@@ -823,7 +825,7 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 		env := Env{
 			Linear: fl,
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-				return []autopilot.QueueSnapshotItem{{ID: "plan:default:SHL-50", Pane: "%5", Done: true}}, nil
+				return []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-50", Pane: "%5", Done: true}}, nil
 			},
 			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
 				return map[string]operator.PaneInfo{}, nil
@@ -852,7 +854,7 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 		env := Env{
 			Linear: fl,
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-				return []autopilot.QueueSnapshotItem{{ID: "plan:default:SHL-51", Pane: "", Done: false}}, nil
+				return []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-51", Pane: "", Done: false}}, nil
 			},
 			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
 				return map[string]operator.PaneInfo{}, nil
@@ -873,7 +875,7 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 
 type errPRProbe struct{}
 
-func (errPRProbe) FindIssuePR(context.Context, string, string, string) (PRInfo, error) {
+func (errPRProbe) FindIssuePR(context.Context, string, operator.PlanKey, string, string) (PRInfo, error) {
 	return PRInfo{}, errors.New("gh unavailable")
 }
 
@@ -1345,8 +1347,8 @@ func TestTick_BaseBranchDispatchAndPRSafetyGuard(t *testing.T) {
 			HasFab:      func(string) bool { return true },
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
 				return []autopilot.QueueSnapshotItem{
-					{ID: "plan:default:SHL-1", Branch: "feat-shl-1"},
-					{ID: "plan:default:SHL-2", Branch: "feat-shl-2"},
+					{ID: "plan:shllai:abc123def456:SHL-1", Branch: "feat-shl-1"},
+					{ID: "plan:shllai:abc123def456:SHL-2", Branch: "feat-shl-2"},
 				}, nil
 			},
 			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
@@ -1361,13 +1363,13 @@ func TestTick_BaseBranchDispatchAndPRSafetyGuard(t *testing.T) {
 		for _, e := range enqueued {
 			byID[e.ID] = e
 		}
-		if e := byID["plan:default:SHL-3"]; e.Base != "feat/unified-op" || e.StackStrategy != autopilot.StackStrategyStacked {
+		if e := byID["plan:shllai:abc123def456:SHL-3"]; e.Base != "feat/unified-op" || e.StackStrategy != autopilot.StackStrategyStacked {
 			t.Fatalf("root build = %+v, want Base=feat/unified-op StackStrategy=stacked", e)
 		}
-		if e := byID["plan:default:SHL-4"]; e.Base != "" || e.StackStrategy != autopilot.StackStrategyStacked || len(e.NeedsCodeFrom) != 1 {
+		if e := byID["plan:shllai:abc123def456:SHL-4"]; e.Base != "" || e.StackStrategy != autopilot.StackStrategyStacked || len(e.NeedsCodeFrom) != 1 {
 			t.Fatalf("stacked child = %+v, want Base='' StackStrategy=stacked NeedsCodeFrom=[feat-shl-1]", e)
 		}
-		if e := byID["plan:default:SHL-5"]; e.Base != "feat/unified-op" || e.StackStrategy != autopilot.StackStrategyCherryPick || len(e.NeedsCodeFrom) != 2 {
+		if e := byID["plan:shllai:abc123def456:SHL-5"]; e.Base != "feat/unified-op" || e.StackStrategy != autopilot.StackStrategyCherryPick || len(e.NeedsCodeFrom) != 2 {
 			t.Fatalf("diamond child = %+v, want Base=feat/unified-op StackStrategy=cherry-pick", e)
 		}
 	})
@@ -1576,7 +1578,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 					PR:        prp,
 					QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
 						return []autopilot.QueueSnapshotItem{{
-							ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1",
+							ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1",
 							Runner: autopilot.RunnerFab, Stage: "ship", Done: false,
 						}}, nil
 					},
@@ -1624,7 +1626,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 		env := Env{
 			Linear: fl, Workspace: "ws", PR: prp,
 			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-				return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: "ship"}}, nil
+				return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: "ship"}}, nil
 			},
 			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
 				return map[string]operator.PaneInfo{}, nil
@@ -1705,7 +1707,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 				env := Env{
 					Linear: fl, Workspace: "ws", PR: prp,
 					QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-						return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: tc.stage}}, nil
+						return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: tc.stage}}, nil
 					},
 					LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
 						return map[string]operator.PaneInfo{"%1": {PaneID: "%1", Stage: tc.stage, DisplayState: tc.display, AgentState: "working"}}, nil
@@ -1737,7 +1739,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
 				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: nil},
 				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
-				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Stage: "ship"}},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1", Stage: "ship"}},
 				panes:     map[string]operator.PaneInfo{"%1": {PaneID: "%1", Stage: "ship", DisplayState: "done", AgentState: "idle"}},
 				wantState: linear.StateInReview,
 			},
@@ -1774,7 +1776,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
 				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
 				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
-				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab}},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab}},
 				panesErr:  errors.New("tmux unavailable"),
 				wantState: linear.StateInReview,
 			},
@@ -1783,7 +1785,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
 				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
 				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
-				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerPlain}},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1", Runner: autopilot.RunnerPlain}},
 				panes:     map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "working"}},
 				wantState: linear.StateInReview,
 			},
@@ -1792,7 +1794,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
 				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
 				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
-				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: "apply"}},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: "apply"}},
 				panes:     map[string]operator.PaneInfo{},
 				wantState: linear.StateInReview,
 			},
@@ -1936,7 +1938,7 @@ func TestTick_BrieflyIdleResultWorkerDoesNotFalseEscalate(t *testing.T) {
 					for _, e := range entries {
 						enqueued = append(enqueued, e)
 						paneID := "%11"
-						if e.ID == AutopilotItemID("grid-cutover", "SHL-143") {
+						if e.ID == AutopilotItemID(testPlanKey, "SHL-143") {
 							paneID = "%12"
 						}
 						queue = append(queue, autopilot.QueueSnapshotItem{ID: e.ID, Repo: e.Repo, Pane: paneID, Plain: e.Plain})
@@ -2008,7 +2010,7 @@ func TestTick_BrieflyIdleResultWorkerDoesNotFalseEscalate(t *testing.T) {
 			if fl.graph.Issues[0].CanonicalState != linear.StateDone {
 				t.Fatalf("SHL-141 state = %s, want Done", fl.graph.Issues[0].CanonicalState)
 			}
-			if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(enqueued) != 2 || enqueued[1].ID != AutopilotItemID("grid-cutover", "SHL-143") {
+			if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(enqueued) != 2 || enqueued[1].ID != AutopilotItemID(testPlanKey, "SHL-143") {
 				t.Fatalf("SHL-143 not dispatched once: state=%s enqueued=%+v", fl.graph.Issues[1].CanonicalState, enqueued)
 			}
 
@@ -2118,7 +2120,7 @@ func TestTick_DelayedResultClearsStaleMissingResultAlertWithoutTouchingUnrelated
 	)
 
 	queue := []autopilot.QueueSnapshotItem{
-		{ID: AutopilotItemID("grid-cutover", "SHL-141"), Repo: "/src/grid", Pane: "%11", Done: true},
+		{ID: AutopilotItemID(testPlanKey, "SHL-141"), Repo: "/src/grid", Pane: "%11", Done: true},
 	}
 	panes := map[string]operator.PaneInfo{
 		"%11": {PaneID: "%11", WindowID: "@11", AgentState: "active", AgentStateEpoch: tAfter.Unix()},
@@ -2162,7 +2164,7 @@ func TestTick_DelayedResultClearsStaleMissingResultAlertWithoutTouchingUnrelated
 	if fl.graph.Issues[0].CanonicalState != linear.StateDone {
 		t.Fatalf("SHL-141 state = %s, want Done", fl.graph.Issues[0].CanonicalState)
 	}
-	if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(enqueued) != 1 || enqueued[0].ID != AutopilotItemID("grid-cutover", "SHL-143") {
+	if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(enqueued) != 1 || enqueued[0].ID != AutopilotItemID(testPlanKey, "SHL-143") {
 		t.Fatalf("expected only SHL-143 dispatched once, got state=%s enqueued=%+v", fl.graph.Issues[1].CanonicalState, enqueued)
 	}
 
@@ -2239,7 +2241,7 @@ func TestTick_GenuineExitOrSustainedIdleWithoutResultEscalatesOnce(t *testing.T)
 				Workspace: "ws",
 				Now:       func() time.Time { return now },
 				QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-					return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-50"), Pane: "%5", Done: true}}, nil
+					return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-50"), Pane: "%5", Done: true}}, nil
 				},
 				Enqueue: func(context.Context, []autopilot.Entry, string) error {
 					enqueued++
@@ -2296,7 +2298,7 @@ func TestTick_StaleMissingResultAlertFailsSafeWhenLivePanesUnreadable(t *testing
 		Linear:    fl,
 		Workspace: "ws",
 		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-			return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-141"), Pane: "%11", Done: true}}, nil
+			return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-141"), Pane: "%11", Done: true}}, nil
 		},
 		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
 			return nil, errors.New("pane snapshot failed")
@@ -2327,7 +2329,7 @@ func TestTick_AutoReadyDraftPRRespectsLiveActivePlainPaneOverStaleDone(t *testin
 		Workspace: "ws",
 		PR:        prp,
 		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
-			return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-9"), Pane: "%9", Runner: autopilot.RunnerPlain, Done: true}}, nil
+			return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID(testPlanKey, "SHL-9"), Pane: "%9", Runner: autopilot.RunnerPlain, Done: true}}, nil
 		},
 		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
 	}

@@ -10,32 +10,39 @@ import (
 	"sync"
 	"time"
 
+	"grid/internal/operator"
 	"grid/internal/settings"
 )
 
 // planKickTimeout bounds one kicked tick, which may open several worker tabs.
 const planKickTimeout = 5 * time.Minute
 
-// planKicker runs at most one tick per workspace at a time, with at most one
+type planKickEntry struct {
+	server string
+	again  bool
+}
+
+// planKicker runs at most one tick per PlanKey at a time, with at most one
 // more queued behind it: a tick reads the plan when it starts, so one queued
-// tick covers every write made while another runs.
+// tick covers every write made while another runs. Distinct plans on the same
+// host workspace run concurrently without blocking each other.
 type planKicker struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	tick   func(ctx context.Context, server string)
+	tick   func(ctx context.Context, server string, plan operator.PlanKey)
 
 	mu sync.Mutex
-	// queued has an entry per workspace with a running tick; true asks for one
-	// more after it.
-	queued map[string]bool
+	// queued has an entry per PlanKey with a running tick; entry.again asks
+	// for one more after it.
+	queued map[operator.PlanKey]*planKickEntry
 	wg     sync.WaitGroup
 }
 
 // SetPlanKick wires the tick that follows an answer or a state change. Kicked
 // ticks end with ctx or with StopPlanKicks.
-func (s *Server) SetPlanKick(ctx context.Context, tick func(ctx context.Context, server string)) {
+func (s *Server) SetPlanKick(ctx context.Context, tick func(ctx context.Context, server string, plan operator.PlanKey)) {
 	ctx, cancel := context.WithCancel(ctx)
-	s.plans.kicker = &planKicker{ctx: ctx, cancel: cancel, tick: tick, queued: map[string]bool{}}
+	s.plans.kicker = &planKicker{ctx: ctx, cancel: cancel, tick: tick, queued: map[operator.PlanKey]*planKickEntry{}}
 }
 
 // StopPlanKicks cancels the kicked ticks and waits for them until ctx ends.
@@ -59,10 +66,13 @@ func (s *Server) StopPlanKicks(ctx context.Context) {
 	}
 }
 
-// LockPlanTick serializes Plan Machine ticks per workspace across background
+// LockPlanTick serializes Plan Machine ticks per PlanKey across background
 // HostLoop / planKicker passes and explicit POST /api/plans/{id}/tick calls.
-func (s *Server) LockPlanTick(ctx context.Context, workspace string) (func(), error) {
-	v, _ := s.plans.tickGates.LoadOrStore(workspace, make(chan struct{}, 1))
+func (s *Server) LockPlanTick(ctx context.Context, plan operator.PlanKey) (func(), error) {
+	if !plan.Valid() {
+		return nil, fmt.Errorf("invalid plan key %q:%q", plan.Org, plan.Project)
+	}
+	v, _ := s.plans.tickGates.LoadOrStore(plan, make(chan struct{}, 1))
 	gate := v.(chan struct{})
 	select {
 	case gate <- struct{}{}:
@@ -72,13 +82,13 @@ func (s *Server) LockPlanTick(ctx context.Context, workspace string) (func(), er
 	}
 }
 
-// kickPlanTick starts a tick for a woken workspace. A muted loop or a disabled
-// cron ticker means the user stopped the loop, so nothing starts.
-func (s *Server) kickPlanTick(server string, loopMuted bool) {
-	if s.plans.kicker == nil || loopMuted || !s.planCronTicker() {
+// kickPlanTick starts a tick for a woken plan. A muted loop, invalid plan key,
+// or disabled cron ticker means nothing starts.
+func (s *Server) kickPlanTick(server string, plan operator.PlanKey, loopMuted bool) {
+	if s.plans.kicker == nil || loopMuted || !plan.Valid() || !s.planCronTicker() {
 		return
 	}
-	s.plans.kicker.kick(server)
+	s.plans.kicker.kick(server, plan)
 }
 
 func (s *Server) planCronTicker() bool {
@@ -88,41 +98,45 @@ func (s *Server) planCronTicker() bool {
 	return settings.Load().CronTicker
 }
 
-func (k *planKicker) kick(server string) {
+func (k *planKicker) kick(server string, plan operator.PlanKey) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.ctx.Err() != nil {
 		return
 	}
-	if _, running := k.queued[server]; running {
-		k.queued[server] = true
+	if entry, running := k.queued[plan]; running {
+		entry.server = server
+		entry.again = true
 		return
 	}
-	k.queued[server] = false
+	k.queued[plan] = &planKickEntry{server: server}
 	k.wg.Add(1)
-	go k.run(server)
+	go k.run(server, plan)
 }
 
-func (k *planKicker) run(server string) {
+func (k *planKicker) run(server string, plan operator.PlanKey) {
 	defer k.wg.Done()
+	curServer := server
 	for {
 		ctx, cancel := context.WithTimeout(k.ctx, planKickTimeout)
-		k.tick(ctx, server)
+		k.tick(ctx, curServer, plan)
 		cancel()
-		if !k.again(server) {
+		nextServer, ok := k.again(plan)
+		if !ok {
 			return
 		}
+		curServer = nextServer
 	}
 }
 
-// again takes the queued tick of a workspace, or marks it idle.
-func (k *planKicker) again(server string) bool {
+// again takes the queued tick of a plan, or marks it idle.
+func (k *planKicker) again(plan operator.PlanKey) (string, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.queued[server] && k.ctx.Err() == nil {
-		k.queued[server] = false
-		return true
+	if entry, ok := k.queued[plan]; ok && entry.again && k.ctx.Err() == nil {
+		entry.again = false
+		return entry.server, true
 	}
-	delete(k.queued, server)
-	return false
+	delete(k.queued, plan)
+	return "", false
 }

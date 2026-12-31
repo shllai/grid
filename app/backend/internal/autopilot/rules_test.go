@@ -51,7 +51,7 @@ func (x *fx) pane(a *operator.Attempt, alive bool) {
 
 func (x *fx) outcome(id string) Decision {
 	x.t.Helper()
-	ds := decide(x.state(), x.f, "ws")
+	ds := decide(x.state(), x.f, "ws", operator.PlanKey{})
 	var out []Decision
 	for _, d := range ds {
 		if d.Item == id {

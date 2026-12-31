@@ -20,6 +20,7 @@ import (
 	"grid/internal/fabconfig"
 	"grid/internal/gridstore"
 	"grid/internal/linear"
+	"grid/internal/operator"
 	"grid/internal/planmachine"
 	"grid/internal/riff"
 	"grid/internal/serverruntime"
@@ -298,6 +299,7 @@ func TestChannelGridPlanTickDispatchesIntoGmuxdAndStampsCanonicalURL(t *testing.
 	env, err := serverruntime.BuildGridPlanMachineEnv(ctx, serverruntime.GridPlanEnvOptions{
 		Service:   svc,
 		Workspace: "hexokit",
+		PlanKey:   operator.PlanKey{Org: "shllai", Project: "6b716d6d3be3"},
 		StatePath: statePath,
 		Origin:    "https://hk.example.test",
 		Linear:    fl,

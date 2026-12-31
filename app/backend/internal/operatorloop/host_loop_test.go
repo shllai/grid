@@ -76,7 +76,7 @@ func (r *hostLoopRig) baseDeps() HostLoopDeps {
 		CursorPath:        func() (string, error) { return r.cursorPath, nil },
 		CronDir:           func() (string, error) { return r.cronDir, nil },
 		ListWindows:       func(context.Context, string) ([]tmux.WindowInfo, error) { return nil, nil },
-		PlanProject:       func(context.Context, string) (string, error) { return "", nil },
+		ListPlans:         func(context.Context, []string) ([]PlanTarget, error) { return nil, nil },
 		GCStaleWorkspaces: func(string, []string, time.Duration) (operator.GCResult, error) { return operator.GCResult{}, nil },
 		CronTicker:        func() bool { return true },
 		MaxConcurrentRuns: func() int { return 3 },
@@ -124,15 +124,18 @@ func TestHostLoopDeterministicNotBlockedByActiveLLMRunAndGCFailClosed(t *testing
 	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) {
 		return []tmux.RunWindow{{WindowID: "@1", RunID: runA, Workspace: "ws-bound"}}, nil
 	}
-	deps.PlanProject = func(_ context.Context, srv string) (string, error) {
-		if srv == "ws-bound" {
-			return "proj-slug", nil
+	deps.ListPlans = func(_ context.Context, servers []string) ([]PlanTarget, error) {
+		var out []PlanTarget
+		for _, srv := range servers {
+			if srv == "ws-bound" {
+				out = append(out, PlanTarget{Workspace: srv, PlanKey: operator.PlanKey{Org: "shllai", Project: "proj-slug"}})
+			}
 		}
-		return "", nil
+		return out, nil
 	}
-	deps.PlanTick = func(_ context.Context, srv, _ string) (bool, error) {
+	deps.PlanTick = func(_ context.Context, target PlanTarget, _ string) (bool, error) {
 		mu.Lock()
-		planTicks = append(planTicks, srv)
+		planTicks = append(planTicks, target.Workspace)
 		mu.Unlock()
 		return false, nil
 	}
@@ -777,10 +780,12 @@ func TestHostLoopGCPreservesRestorableSnapshotAndDefersStartupPurge(t *testing.T
 	}
 
 	expiredStamp := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	pkHex := operator.PlanKey{Org: "shllai", Project: "a8be2eda5241"}
+	pkDead := operator.PlanKey{Org: "shllai", Project: "dead1111dead"}
 	r.seedState(func(st *operator.State) {
 		st.Attempts = []operator.Attempt{
-			{ID: operator.AttemptID("hexokit", "SHL-97"), Workspace: "hexokit", IssueKey: "SHL-97", Escalated: map[string]interface{}{}},
-			{ID: operator.AttemptID("ws-dead", "SHL-1"), Workspace: "ws-dead", IssueKey: "SHL-1", Escalated: map[string]interface{}{}},
+			{ID: operator.AttemptID(pkHex, "SHL-97"), Workspace: "hexokit", PlanKey: pkHex, IssueKey: "SHL-97", Escalated: map[string]interface{}{}},
+			{ID: operator.AttemptID(pkDead, "SHL-1"), Workspace: "ws-dead", PlanKey: pkDead, IssueKey: "SHL-1", Escalated: map[string]interface{}{}},
 		}
 		// Pre-seed already-expired stamps for both absent workspaces.
 		st.WorkspaceMissingSince["hexokit"] = expiredStamp
@@ -864,37 +869,47 @@ func TestHostLoopPlanBatchProbeGatesQuiescentAndHonorsLocalWake(t *testing.T) {
 		return []string{"ws-active", "ws-hitl", "ws-done"}, nil
 	}
 	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
-	deps.PlanProject = func(_ context.Context, srv string) (string, error) {
-		return map[string]string{
-			"ws-active": "slug-active",
-			"ws-hitl":   "slug-hitl",
-			"ws-done":   "slug-done",
-		}[srv], nil
+	planActive := operator.PlanKey{Org: "shllai", Project: "slug-active"}
+	planHITL := operator.PlanKey{Org: "shllai", Project: "slug-hitl"}
+	planDone := operator.PlanKey{Org: "shllai", Project: "slug-done"}
+	deps.ListPlans = func(_ context.Context, servers []string) ([]PlanTarget, error) {
+		byWS := map[string]operator.PlanKey{
+			"ws-active": planActive,
+			"ws-hitl":   planHITL,
+			"ws-done":   planDone,
+		}
+		var out []PlanTarget
+		for _, srv := range servers {
+			if pk, ok := byWS[srv]; ok {
+				out = append(out, PlanTarget{Workspace: srv, PlanKey: pk})
+			}
+		}
+		return out, nil
 	}
 	deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
 		return operator.HostCheckResult{}, nil
 	}
 
-	var batchCalls [][]string
-	var lastForced map[string]bool
-	deps.PlanBatchProbe = func(_ context.Context, refs []string, forced map[string]bool) map[string]bool {
-		batchCalls = append(batchCalls, append([]string(nil), refs...))
-		lastForced = make(map[string]bool, len(forced))
+	var batchCalls [][]operator.PlanKey
+	var lastForced map[operator.PlanKey]bool
+	deps.PlanBatchProbe = func(_ context.Context, plans []operator.PlanKey, forced map[operator.PlanKey]bool) map[operator.PlanKey]bool {
+		batchCalls = append(batchCalls, append([]operator.PlanKey(nil), plans...))
+		lastForced = make(map[operator.PlanKey]bool, len(forced))
 		for k, v := range forced {
 			lastForced[k] = v
 		}
-		return map[string]bool{
-			"slug-active": true,
-			"slug-hitl":   false,
-			"slug-done":   false,
+		return map[operator.PlanKey]bool{
+			planActive: true,
+			planHITL:   false,
+			planDone:   false,
 		}
 	}
 
 	var tickMu sync.Mutex
 	var ticked []string
-	deps.PlanTick = func(_ context.Context, srv, _ string) (bool, error) {
+	deps.PlanTick = func(_ context.Context, target PlanTarget, _ string) (bool, error) {
 		tickMu.Lock()
-		ticked = append(ticked, srv)
+		ticked = append(ticked, target.Workspace)
 		tickMu.Unlock()
 		return false, nil
 	}
@@ -905,24 +920,112 @@ func TestHostLoopPlanBatchProbeGatesQuiescentAndHonorsLocalWake(t *testing.T) {
 	// and only ws-active ticks while quiescent/completed plans are skipped.
 	hl.Step(context.Background())
 	if len(batchCalls) != 1 || len(batchCalls[0]) != 3 {
-		t.Fatalf("batchCalls = %v, want 1 call with 3 refs", batchCalls)
+		t.Fatalf("batchCalls = %v, want 1 call with 3 plans", batchCalls)
 	}
 	if !reflect.DeepEqual(ticked, []string{"ws-active"}) {
 		t.Fatalf("periodic ticked = %v, want [ws-active]", ticked)
 	}
 
-	// Local wake on ws-hitl: PlanBatchProbe sees forcedRefs["slug-hitl"]=true
+	// Local wake on planHITL: PlanBatchProbe sees forced[planHITL]=true
 	// and HostLoop dispatches PlanTick for ws-hitl immediately!
 	ticked = nil
-	if err := operator.WriteHostWake(r.wakePath, "ws-hitl", "plan-answer:SHL-1", r.now); err != nil {
+	if err := operator.WriteHostWake(r.wakePath, operator.PlanWakeScope(planHITL), "plan-answer:SHL-1", r.now); err != nil {
 		t.Fatal(err)
 	}
 	hl.Step(context.Background())
-	if !lastForced["slug-hitl"] {
-		t.Fatalf("expected slug-hitl forced on local wake, got forced=%v", lastForced)
+	if !lastForced[planHITL] {
+		t.Fatalf("expected planHITL forced on local wake, got forced=%v", lastForced)
 	}
 	sort.Strings(ticked)
 	if !reflect.DeepEqual(ticked, []string{"ws-active", "ws-hitl"}) {
 		t.Fatalf("woken ticked = %v, want [ws-active ws-hitl]", ticked)
+	}
+}
+
+func TestHostLoopTwoPlansOneWorkspaceProgressIndependently_RaceSafe(t *testing.T) {
+	r := newHostLoopRig(t)
+	planA := operator.PlanKey{Org: "org-a", Project: "aaaa1111aaaa"}
+	planB := operator.PlanKey{Org: "org-b", Project: "bbbb2222bbbb"}
+
+	// Seed a non-plan standalone attempt on the SAME host workspace "aws-01".
+	r.seedState(func(st *operator.State) {
+		st.Attempts = []operator.Attempt{
+			{ID: "adhoc-1", Workspace: "aws-01", Repo: "/repo", Escalated: map[string]interface{}{}},
+		}
+	})
+
+	deps := r.baseDeps()
+	deps.ListServers = func(context.Context) ([]string, error) {
+		return []string{"aws-01"}, nil
+	}
+	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+	deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+		return operator.HostCheckResult{}, nil
+	}
+	deps.ListPlans = func(context.Context, []string) ([]PlanTarget, error) {
+		return []PlanTarget{
+			{Workspace: "aws-01", PlanKey: planA},
+			{Workspace: "aws-01", PlanKey: planB},
+		}, nil
+	}
+
+	// Barrier proves planA and planB execute PlanTick CONCURRENTLY on the same workspace!
+	entered := make(chan operator.PlanKey, 4)
+	release := make(chan struct{})
+	var bothEntered sync.Once
+	var enteredCount atomic.Int32
+	var nonPlanStepped atomic.Int32
+
+	deps.PlanTick = func(ctx context.Context, target PlanTarget, _ string) (bool, error) {
+		entered <- target.PlanKey
+		if enteredCount.Add(1) == 2 {
+			bothEntered.Do(func() { close(release) })
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+		return false, nil
+	}
+	deps.AutopilotStep = func(_ context.Context, srv string) (*PassRecord, error) {
+		if srv == "aws-01" {
+			nonPlanStepped.Add(1)
+		}
+		return &PassRecord{Escalations: []string{}}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hl := NewHostLoop(deps)
+	hl.Step(ctx)
+
+	if ctx.Err() != nil {
+		t.Fatalf("two plans on one host workspace failed to progress concurrently (barrier timed out): %v", ctx.Err())
+	}
+	if enteredCount.Load() != 2 {
+		t.Fatalf("PlanTick count = %d, want 2", enteredCount.Load())
+	}
+	if nonPlanStepped.Load() != 1 {
+		t.Fatalf("non-plan AutopilotStep count = %d, want 1", nonPlanStepped.Load())
+	}
+
+	// Plan-scoped wake forces ONLY planB in PlanBatchProbe, leaving planA unforced.
+	var lastForced map[operator.PlanKey]bool
+	deps.PlanTick = func(context.Context, PlanTarget, string) (bool, error) { return false, nil }
+	deps.PlanBatchProbe = func(_ context.Context, _ []operator.PlanKey, forced map[operator.PlanKey]bool) map[operator.PlanKey]bool {
+		lastForced = make(map[operator.PlanKey]bool, len(forced))
+		for k, v := range forced {
+			lastForced[k] = v
+		}
+		return map[operator.PlanKey]bool{}
+	}
+	hl2 := NewHostLoop(deps)
+	if err := operator.WriteHostWake(r.wakePath, operator.PlanWakeScope(planB), "plan-answer:SHL-1", r.now); err != nil {
+		t.Fatal(err)
+	}
+	hl2.Step(context.Background())
+	if !lastForced[planB] || lastForced[planA] {
+		t.Fatalf("plan-scoped wake forced = %v, want only planB", lastForced)
 	}
 }

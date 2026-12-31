@@ -240,9 +240,11 @@ func TestAdd_NoteKindCreatesFirstNote(t *testing.T) {
 func TestAdd_RejectsIDCollidingWithAttemptAndRetiredKinds(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
+	pk := PlanKey{Org: "shllai", Project: "ws"}
+	aid := AttemptID(pk, "SHL-22")
 	if err := Mutate(path, func(st *State) error {
 		st.Attempts = append(st.Attempts, Attempt{
-			ID: AttemptID("ws", "SHL-22"), Workspace: "ws", IssueKey: "SHL-22",
+			ID: aid, Workspace: "ws", PlanKey: pk, IssueKey: "SHL-22",
 			Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
 		})
 		return nil
@@ -250,7 +252,7 @@ func TestAdd_RejectsIDCollidingWithAttemptAndRetiredKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := Add(context.Background(), path, AddSpec{ID: "plan:ws:SHL-22", Kind: WatchKindNote, Text: "dup", TextSet: true})
+	err := Add(context.Background(), path, AddSpec{ID: aid, Kind: WatchKindNote, Text: "dup", TextSet: true})
 	if err == nil || !isInvalid(err) || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("colliding ID err = %v, want *InvalidError", err)
 	}
@@ -365,9 +367,11 @@ func TestUpdate_PaneScopeRecordsPIDWithoutHoldingStateLock(t *testing.T) {
 
 func TestPauseResume_WorksOnBothAttemptsAndWatches(t *testing.T) {
 	path := seededState(t, seedShell)
+	pk := PlanKey{Org: "shllai", Project: "ws"}
+	aid := AttemptID(pk, "SHL-1")
 	if err := Mutate(path, func(st *State) error {
 		st.Attempts = append(st.Attempts, Attempt{
-			ID: AttemptID("ws", "SHL-1"), Workspace: "ws", IssueKey: "SHL-1",
+			ID: aid, Workspace: "ws", PlanKey: pk, IssueKey: "SHL-1",
 			Failures: 2, Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
 		})
 		return nil
@@ -388,7 +392,6 @@ func TestPauseResume_WorksOnBothAttemptsAndWatches(t *testing.T) {
 		t.Error("watch paused = true")
 	}
 
-	aid := "plan:ws:SHL-1"
 	if err := Pause(path, aid); err != nil {
 		t.Fatal(err)
 	}
@@ -442,9 +445,11 @@ func TestObserve_ExtractsDeclaredFieldsAndPausesOnFailures(t *testing.T) {
 func TestList_And_Show_AcrossAttemptsAndWatches(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
+	pk := PlanKey{Org: "shllai", Project: "ws1"}
+	aid := AttemptID(pk, "SHL-22")
 	if err := Mutate(path, func(st *State) error {
 		st.Attempts = append(st.Attempts, Attempt{
-			ID: AttemptID("ws1", "SHL-22"), Workspace: "ws1", IssueKey: "SHL-22",
+			ID: aid, Workspace: "ws1", PlanKey: pk, IssueKey: "SHL-22",
 			Pane: "%7", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
 		})
 		return nil
@@ -463,14 +468,14 @@ func TestList_And_Show_AcrossAttemptsAndWatches(t *testing.T) {
 		t.Fatalf("attempts=%d watches=%d", len(attempts), len(watches))
 	}
 	lines := ListLines(attempts, watches)
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "plan:ws1:SHL-22 · attempt · live") {
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], aid+" · attempt · live") {
 		t.Errorf("lines = %q", lines)
 	}
 
-	if err := AddNote(path, "plan:ws1:SHL-22", ByUser, "hi attempt"); err != nil {
+	if err := AddNote(path, aid, ByUser, "hi attempt"); err != nil {
 		t.Fatal(err)
 	}
-	_, a, w, err := Show(path, "plan:ws1:SHL-22")
+	_, a, w, err := Show(path, aid)
 	if err != nil || a == nil || w != nil || len(a.Notes) != 1 {
 		t.Fatalf("Show attempt = %+v, %+v, %v", a, w, err)
 	}

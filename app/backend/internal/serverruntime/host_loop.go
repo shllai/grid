@@ -20,12 +20,12 @@ func (r *Runtime) BuildHostOperatorLoop(snapStore *snapshot.Store) (*operatorloo
 		return nil, false
 	}
 	deps := operatorloop.HostLoopDeps{
+		ListPlans:      r.ListBoundPlanTargets,
 		PlanBatchProbe: r.BatchProbeBoundPlans,
-		PlanTick:       r.RunBoundWorkspacePlanTick,
+		PlanTick:       r.RunPlanTick,
 		AutopilotStep:  r.RunUnboundWorkspaceAutopilotStep,
 		SweepCronLoop:  cron.SweepOperatorLoopEntries,
 		ListServers:    r.ListGridWorkspaces,
-		PlanProject:    r.GetGridWorkspacePlanProject,
 	}
 	if snapStore != nil {
 		deps.HasRestorableSnapshot = snapStore.HasRestorableSnapshot

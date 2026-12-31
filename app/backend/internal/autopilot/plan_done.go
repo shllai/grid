@@ -31,7 +31,7 @@ func (e *engine) reportCompletedPlans(ctx context.Context) error {
 	groups := make(map[string][]operator.Attempt)
 	var order []string
 	for _, a := range st.Attempts {
-		if a.Workspace != ws || a.Group == "" {
+		if !e.ownsAttempt(a) || a.Group == "" {
 			continue
 		}
 		if _, exists := groups[a.Group]; !exists {

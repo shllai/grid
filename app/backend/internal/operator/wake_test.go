@@ -135,3 +135,30 @@ func TestHostWakeConcurrentWritersRace(t *testing.T) {
 		t.Fatalf("got %d triggers after concurrent writes, want %d: %+v", len(got), workers, got)
 	}
 }
+
+func TestHostWakePlanScopedTriggersCoexistWithWorkspaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host.wake")
+	now := time.Now()
+	planA := PlanKey{Org: "org-a", Project: "aaaa1111aaaa"}
+	planB := PlanKey{Org: "org-b", Project: "bbbb2222bbbb"}
+
+	if err := WriteHostWake(path, "aws-01", "manual", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteHostWake(path, PlanWakeScope(planA), "plan-answer:SHL-1", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteHostWake(path, PlanWakeScope(planB), "plan-tick:org-b:bbbb2222bbbb", now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ConsumeHostWake(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d triggers, want 3: %+v", len(got), got)
+	}
+	if got["aws-01"].Reason != "manual" || got[PlanWakeScope(planA)].Reason != "plan-answer:SHL-1" || got[PlanWakeScope(planB)].Reason != "plan-tick:org-b:bbbb2222bbbb" {
+		t.Fatalf("unexpected triggers: %+v", got)
+	}
+}

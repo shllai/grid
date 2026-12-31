@@ -42,21 +42,27 @@ const (
 	hostLoopEntryID = "host"
 )
 
+// PlanTarget identifies one qualified Linear plan scheduled on a host workspace.
+type PlanTarget struct {
+	Workspace string
+	PlanKey   operator.PlanKey
+}
+
 // HostLoopDeps configures a HostLoop instance. Nil fields select production
 // defaults; tests inject fakes so suites run hermetically without real tmux.
 type HostLoopDeps struct {
-	HostServer        string
-	StatePath         func() (string, error)
-	LogPath           func() (string, error)
-	WakePath          func() (string, error)
-	CursorPath        func() (string, error)
-	CronDir           func() (string, error)
-	ListServers       func(ctx context.Context) ([]string, error)
-	ListRunWindows    func(ctx context.Context, server string) ([]tmux.RunWindow, error)
-	ListWindows       func(ctx context.Context, server string) ([]tmux.WindowInfo, error)
-	PlanProject                  func(ctx context.Context, server string) (string, error)
-	PlanBatchProbe               func(ctx context.Context, projectRefs []string, forcedRefs map[string]bool) map[string]bool
-	PlanTick                     func(ctx context.Context, server, reason string) (bool, error)
+	HostServer                   string
+	StatePath                    func() (string, error)
+	LogPath                      func() (string, error)
+	WakePath                     func() (string, error)
+	CursorPath                   func() (string, error)
+	CronDir                      func() (string, error)
+	ListServers                  func(ctx context.Context) ([]string, error)
+	ListRunWindows               func(ctx context.Context, server string) ([]tmux.RunWindow, error)
+	ListWindows                  func(ctx context.Context, server string) ([]tmux.WindowInfo, error)
+	ListPlans                    func(ctx context.Context, liveWorkspaces []string) ([]PlanTarget, error)
+	PlanBatchProbe               func(ctx context.Context, plans []operator.PlanKey, forced map[operator.PlanKey]bool) map[operator.PlanKey]bool
+	PlanTick                     func(ctx context.Context, target PlanTarget, reason string) (bool, error)
 	AutopilotStep                func(ctx context.Context, server string) (*PassRecord, error)
 	HasRestorableSnapshot        func(workspace string) bool
 	GCStaleWorkspaces            func(path string, live []string, grace time.Duration) (operator.GCResult, error)
@@ -79,8 +85,8 @@ type HostLoopDeps struct {
 // HostLoop drives the decoupled host-level operator loop:
 //  1. Transcribe finished runs from rk-daemon/_rk-operator into operator/loop.log.
 //  2. Enumerate live workspace servers (excluding rk-daemon) and run fail-closed GC.
-//  3. Run deterministic PlanTick (bound) / autopilot.Step (unbound) passes in parallel,
-//     never blocked by in-flight LLM triage runs.
+//  3. Run deterministic PlanTick (per PlanKey) / non-plan autopilot.Step passes in
+//     parallel, never blocked by in-flight LLM triage runs.
 //  4. Drain durable Queued: true overflow triage runs oldest-first as host slots open.
 //  5. Run one host-level CheckHost sweep across non-busy workspaces + host-wide watches,
 //     compute judgment in Go, and launch bounded-parallel triage runs (or queue overflow).
@@ -93,6 +99,7 @@ type HostLoop struct {
 
 	wsMu          sync.Mutex
 	wsLocks       map[string]*sync.Mutex
+	planLocks     map[operator.PlanKey]*sync.Mutex
 	sweptLegacy   map[string]bool
 	pendingWakes  map[string]operator.WakeEntry
 	pendingPasses map[string]*PassRecord
@@ -131,9 +138,6 @@ func NewHostLoop(deps HostLoopDeps) *HostLoop {
 	}
 	if deps.ListWindows == nil {
 		deps.ListWindows = listAllServerWindows
-	}
-	if deps.PlanProject == nil {
-		deps.PlanProject = tmux.GetPlanProject
 	}
 	if deps.GCStaleWorkspacesWithOptions == nil && deps.GCStaleWorkspaces == nil {
 		deps.GCStaleWorkspacesWithOptions = operator.GCStaleWorkspacesWithOptions
@@ -179,6 +183,7 @@ func NewHostLoop(deps HostLoopDeps) *HostLoop {
 		createdAt:     deps.Now().UTC(),
 		wakeCh:        make(chan struct{}, 1),
 		wsLocks:       map[string]*sync.Mutex{},
+		planLocks:     map[operator.PlanKey]*sync.Mutex{},
 		sweptLegacy:   map[string]bool{},
 		pendingWakes:  map[string]operator.WakeEntry{},
 		pendingPasses: map[string]*PassRecord{},
@@ -545,6 +550,17 @@ func (h *HostLoop) workspaceMutex(ws string) *sync.Mutex {
 	return mu
 }
 
+func (h *HostLoop) planMutex(plan operator.PlanKey) *sync.Mutex {
+	h.wsMu.Lock()
+	defer h.wsMu.Unlock()
+	mu := h.planLocks[plan]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		h.planLocks[plan] = mu
+	}
+	return mu
+}
+
 func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, liveWorkspaces []string) map[string]*PassRecord {
 	st, err := operator.Load(statePath)
 	if err != nil {
@@ -553,48 +569,68 @@ func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, 
 	}
 
 	type detJob struct {
-		ws      string
-		bound   bool
-		project string
-		reason  string
+		ws     string
+		bound  bool
+		plan   operator.PlanKey
+		reason string
 	}
 	var jobs []detJob
-	var boundRefs []string
-	boundRefSeen := map[string]bool{}
-	forcedRefs := map[string]bool{}
-	for _, ws := range liveWorkspaces {
-		var project string
-		if h.deps.PlanProject != nil {
-			project, _ = h.deps.PlanProject(ctx, ws)
-		}
-		project = strings.TrimSpace(project)
-		if project != "" {
-			if h.deps.PlanTick != nil {
-				reason := h.pendingWakes[ws].Reason
-				jobs = append(jobs, detJob{ws: ws, bound: true, project: project, reason: reason})
-				if !boundRefSeen[project] {
-					boundRefSeen[project] = true
-					boundRefs = append(boundRefs, project)
+	var boundPlans []operator.PlanKey
+	boundPlanSeen := map[operator.PlanKey]bool{}
+	forcedPlans := map[operator.PlanKey]bool{}
+	consumedPlanWakes := map[string]bool{}
+
+	if h.deps.ListPlans != nil && h.deps.PlanTick != nil {
+		targets, lerr := h.deps.ListPlans(ctx, liveWorkspaces)
+		if lerr != nil {
+			slog.Warn("host loop: listing bound plans failed", "err", lerr)
+		} else {
+			for _, t := range targets {
+				if !t.PlanKey.Valid() || strings.TrimSpace(t.Workspace) == "" {
+					continue
 				}
+				if boundPlanSeen[t.PlanKey] {
+					continue
+				}
+				boundPlanSeen[t.PlanKey] = true
+				boundPlans = append(boundPlans, t.PlanKey)
+
+				planWakeKey := operator.PlanWakeScope(t.PlanKey)
+				reason := ""
+				if pw, ok := h.pendingWakes[planWakeKey]; ok {
+					reason = pw.Reason
+					consumedPlanWakes[planWakeKey] = true
+				} else if ww, ok := h.pendingWakes[t.Workspace]; ok {
+					reason = ww.Reason
+				}
+				jobs = append(jobs, detJob{ws: t.Workspace, bound: true, plan: t.PlanKey, reason: reason})
 				if reason != "" && reason != "clock" {
-					forcedRefs[project] = true
+					forcedPlans[t.PlanKey] = true
 				}
 			}
-			continue
 		}
-		if h.deps.AutopilotStep != nil && needsAutopilotStep(st, ws) {
-			jobs = append(jobs, detJob{ws: ws, bound: false})
+	}
+	for k := range consumedPlanWakes {
+		delete(h.pendingWakes, k)
+	}
+
+	// Non-plan execution stays independent of bound plans on the same workspace.
+	if h.deps.AutopilotStep != nil {
+		for _, ws := range liveWorkspaces {
+			if needsAutopilotStep(st, ws) {
+				jobs = append(jobs, detJob{ws: ws, bound: false})
+			}
 		}
 	}
 	if len(jobs) == 0 {
 		return nil
 	}
 
-	if h.deps.PlanBatchProbe != nil && len(boundRefs) > 0 {
-		shouldTick := h.deps.PlanBatchProbe(ctx, boundRefs, forcedRefs)
+	if h.deps.PlanBatchProbe != nil && len(boundPlans) > 0 {
+		shouldTick := h.deps.PlanBatchProbe(ctx, boundPlans, forcedPlans)
 		filtered := make([]detJob, 0, len(jobs))
 		for _, j := range jobs {
-			if !j.bound || forcedRefs[j.project] || shouldTick[j.project] {
+			if !j.bound || forcedPlans[j.plan] || shouldTick[j.plan] {
 				filtered = append(filtered, j)
 			}
 		}
@@ -616,16 +652,20 @@ func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, 
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			mu := h.workspaceMutex(j.ws)
-			mu.Lock()
-			defer mu.Unlock()
-
 			if j.bound {
-				if _, perr := h.deps.PlanTick(ctx, j.ws, j.reason); perr != nil {
-					slog.Warn("host loop: deterministic plan tick failed", "server", j.ws, "err", perr)
+				mu := h.planMutex(j.plan)
+				mu.Lock()
+				defer mu.Unlock()
+				target := PlanTarget{Workspace: j.ws, PlanKey: j.plan}
+				if _, perr := h.deps.PlanTick(ctx, target, j.reason); perr != nil {
+					slog.Warn("host loop: deterministic plan tick failed", "server", j.ws, "plan", j.plan.String(), "err", perr)
 				}
 				return
 			}
+
+			mu := h.workspaceMutex(j.ws)
+			mu.Lock()
+			defer mu.Unlock()
 			pass, serr := h.deps.AutopilotStep(ctx, j.ws)
 			if serr != nil {
 				slog.Warn("host loop: deterministic autopilot step failed", "server", j.ws, "err", serr)
@@ -646,7 +686,7 @@ func needsAutopilotStep(st *operator.State, ws string) bool {
 		return false
 	}
 	for _, a := range st.Attempts {
-		if a.Workspace != ws {
+		if a.Workspace != ws || !a.PlanKey.IsZero() {
 			continue
 		}
 		if !a.IsDone() {

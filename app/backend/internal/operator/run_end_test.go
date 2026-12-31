@@ -67,20 +67,22 @@ func TestWatchYAMLOrderPlacesWrapperFieldsAfterReported(t *testing.T) {
 
 func TestRecordRunEnd_AnswersInstructionsOnWatchesAndAttempts(t *testing.T) {
 	e := runEndEnv(t, noteWatch("a", userNote(runEndOld)), noteWatch("untouched", userNote(runEndOld)))
+	pk := PlanKey{Org: "shllai", Project: checkTestServer}
+	aid := AttemptID(pk, "SHL-22")
 	e.seedAttempts(Attempt{
-		ID: AttemptID(checkTestServer, "SHL-22"), Workspace: checkTestServer, IssueKey: "SHL-22",
+		ID: aid, Workspace: checkTestServer, PlanKey: pk, IssueKey: "SHL-22",
 		Notes: []Note{userNote(runEndOld)}, Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
 	})
 	if err := RecordRunEnd(e.path, runEndStart, []RunItemResult{
 		{ID: "a", Kinds: []string{"note"}},
-		{ID: "plan:chk:SHL-22", Kinds: []string{"note"}},
+		{ID: aid, Kinds: []string{"note"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.watch("a").AnsweredNoteAt; got != runEndOld {
 		t.Errorf("a.answered_note_at = %q, want %q", got, runEndOld)
 	}
-	if got := e.attempt("plan:chk:SHL-22").AnsweredNoteAt; got != runEndOld {
+	if got := e.attempt(aid).AnsweredNoteAt; got != runEndOld {
 		t.Errorf("attempt.answered_note_at = %q, want %q", got, runEndOld)
 	}
 	if got := e.watch("untouched").AnsweredNoteAt; got != "" {

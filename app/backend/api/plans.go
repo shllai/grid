@@ -27,6 +27,7 @@ import (
 	"grid/internal/planmachine"
 	"grid/internal/prstatus"
 	"grid/internal/riff"
+	"grid/internal/serverruntime"
 	"grid/internal/settings"
 	"grid/internal/tmux"
 	"grid/internal/validate"
@@ -723,6 +724,7 @@ type planBindResponse struct {
 	OwnerHost     string `json:"owner_host,omitempty"`
 	PreviousOwner string `json:"previous_owner,omitempty"`
 	accountKey    string
+	projectURL    string
 }
 
 func (s *Server) selfOwnerIdentity() (string, func(string) bool) {
@@ -807,8 +809,10 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	}
 	s.invalidatePlanCache(res.accountKey, res.SlugID)
 	woke, muted := s.wakePlanWorkspaces([]string{res.Workspace}, planBindWakeReason)
-	for _, wk := range woke {
-		s.kickPlanTick(wk.Workspace, muted[wk.Workspace])
+	if pk, kerr := serverruntime.ResolvePlanKeyFromContext(cmp.Or(res.OrgSlug, res.accountKey), res.projectURL, slug, res.SlugID); kerr == nil {
+		for _, wk := range woke {
+			s.kickPlanTick(wk.Workspace, pk, muted[wk.Workspace])
+		}
 	}
 	s.NotifyPlansChanged(res.SlugID, linear.ExtractProjectSlug(res.Previous))
 	writeJSON(w, http.StatusOK, res)
@@ -935,6 +939,7 @@ func (s *Server) bindPlanLocked(ctx context.Context, accountKey string, client P
 		OwnerHost:     selfHost,
 		PreviousOwner: previousOwner,
 		accountKey:    accountKey,
+		projectURL:    project.URL,
 	}, nil
 }
 
@@ -1047,7 +1052,7 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	woke := s.wakeBoundWorkspaces(ctx, g.Project, planAnswerWakePrefix+key)
+	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, planAnswerWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateDone, Result: record, planWakes: woke})
 }
@@ -1093,19 +1098,21 @@ func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	woke := s.wakeBoundWorkspaces(ctx, g.Project, planRejectWakePrefix+key)
+	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, planRejectWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateCanceled, Result: record, planWakes: woke})
 }
 
-func (s *Server) wakeBoundWorkspaces(ctx context.Context, p linear.Project, reason string) planWakes {
+func (s *Server) wakeBoundWorkspaces(ctx context.Context, accountKey string, p linear.Project, reason string) planWakes {
 	servers, unreadable, err := s.boundWorkspaces(ctx, p)
 	if err != nil {
 		s.logger.Warn("plan wake skipped", "project", p.SlugID, "err", err)
 	}
 	woke, muted := s.wakePlanWorkspaces(servers, reason)
-	for _, w := range woke {
-		s.kickPlanTick(w.Workspace, muted[w.Workspace])
+	if pk, kerr := serverruntime.ResolvePlanKeyFromContext(accountKey, p.URL, "", p.SlugID); kerr == nil {
+		for _, w := range woke {
+			s.kickPlanTick(w.Workspace, pk, muted[w.Workspace])
+		}
 	}
 	return planWakes{Woke: woke, Unreadable: append([]string{}, unreadable...)}
 }
@@ -1232,7 +1239,7 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	woke := s.wakeBoundWorkspaces(ctx, g.Project, planStateWakePrefix+key)
+	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, planStateWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), planWakes: woke})
 }
@@ -1286,7 +1293,7 @@ func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	woke := s.wakeBoundWorkspaces(ctx, proj, planPolicyWakePrefix+proj.SlugID)
+	woke := s.wakeBoundWorkspaces(ctx, accountKey, proj, planPolicyWakePrefix+proj.SlugID)
 	s.NotifyPlansChanged(proj.SlugID)
 	writeJSON(w, http.StatusOK, planPolicyResponse{
 		ProjectSlug: proj.SlugID,

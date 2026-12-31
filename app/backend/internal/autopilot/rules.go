@@ -98,11 +98,11 @@ func waitDeclared(queue QueueStatus) bool {
 	return false
 }
 
-func decide(st *operator.State, f *facts, workspace string) []Decision {
+func decide(st *operator.State, f *facts, workspace string, plan operator.PlanKey) []Decision {
 	c := &ruleCtx{st: st, f: f}
 	var out []Decision
 	for _, a := range st.Attempts {
-		if workspace != "" && a.Workspace != workspace {
+		if !attemptInScope(workspace, plan, a) {
 			continue
 		}
 		c.a = a
@@ -143,6 +143,7 @@ func fingerprint(a operator.Attempt) string {
 	b, err := json.Marshal(struct {
 		ID             string
 		Workspace      string
+		PlanKey        string
 		Repo           string
 		Change         string
 		Task           string
@@ -172,7 +173,7 @@ func fingerprint(a operator.Attempt) string {
 		PRNum          int
 		PRTerminal     string
 	}{
-		a.ID, a.Workspace, a.Repo, a.Change, a.Task, a.Plain, a.Bare,
+		a.ID, a.Workspace, a.PlanKey.String(), a.Repo, a.Change, a.Task, a.Plain, a.Bare,
 		a.Runner, a.Deliverable, a.NeedsCodeFrom, a.StackStrategy, a.AutoMerge,
 		a.MergeMode, a.Base, a.StopStage, a.Group, a.Worktree, a.Branch, a.Pane,
 		a.Spawning, a.Respawned, a.Skipped, a.ReuseWorktree, a.ReuseBranch,

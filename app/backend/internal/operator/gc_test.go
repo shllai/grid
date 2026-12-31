@@ -10,9 +10,11 @@ func seedGCState(t *testing.T) string {
 	t.Helper()
 	path := seededState(t, "")
 	if err := Mutate(path, func(st *State) error {
+		pkOld := PlanKey{Org: "shllai", Project: "ws-old"}
+		pkLive := PlanKey{Org: "shllai", Project: "ws-live"}
 		st.Attempts = []Attempt{
-			{ID: AttemptID("ws-old", "SHL-1"), Workspace: "ws-old", IssueKey: "SHL-1", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T10:00:00Z", UpdatedAt: "2026-12-26T10:00:00Z"},
-			{ID: AttemptID("ws-live", "SHL-2"), Workspace: "ws-live", IssueKey: "SHL-2", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T10:00:00Z", UpdatedAt: "2026-12-26T10:00:00Z"},
+			{ID: AttemptID(pkOld, "SHL-1"), Workspace: "ws-old", PlanKey: pkOld, IssueKey: "SHL-1", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T10:00:00Z", UpdatedAt: "2026-12-26T10:00:00Z"},
+			{ID: AttemptID(pkLive, "SHL-2"), Workspace: "ws-live", PlanKey: pkLive, IssueKey: "SHL-2", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T10:00:00Z", UpdatedAt: "2026-12-26T10:00:00Z"},
 		}
 		st.Watches = []Watch{
 			{ID: "w-old", Workspace: "ws-old", Kind: WatchKindNote, Probe: ProbeSpec{Mode: probeNone}, Scope: map[string]interface{}{}, Last: map[string]interface{}{}, Notes: []Note{{At: "2026-12-26T10:00:00Z", By: ByUser, Text: "x"}}, AddedAt: "2026-12-26T10:00:00Z", UpdatedAt: "2026-12-26T10:00:00Z"},
@@ -223,10 +225,12 @@ func TestGCStaleWorkspacesWithOptions_PreservesOpenPRAttemptAndWatch(t *testing.
 	doneWhen := `state == "MERGED"`
 	if err := Mutate(path, func(st *State) error {
 		autoMerge := true
+		pkHex := PlanKey{Org: "shllai", Project: "hexokit"}
 		st.Attempts = []Attempt{
 			{
-				ID:        AttemptID("hexokit", "SHL-97"),
+				ID:        AttemptID(pkHex, "SHL-97"),
 				Workspace: "hexokit",
+				PlanKey:   pkHex,
 				IssueKey:  "SHL-97",
 				AutoMerge: &autoMerge,
 				PR: &AttemptPR{
