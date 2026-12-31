@@ -1,5 +1,5 @@
 /**
- * Host-scoped React state provider for Grid Pages API v2 (`SHL-205` / `SHL-200`).
+ * Host-scoped React state provider for Grid Pages API v2.
  *
  * Clean-break singleton-Workspace-per-host state (`Host/Workspace -> Page ->
  * internal Pane -> Tab`):
@@ -320,10 +320,8 @@ export interface GridV2WorkspaceContextValue {
 
   /** Tracks `hostKey:tabId` keys whose initial fixture unread hint was cleared by user focus. */
   dismissedUnreadKeys: ReadonlySet<string>;
-  markTabRead: (hostKey: string, tabId: string) => void;
 
   refreshWorkspace: () => Promise<ReconciledWorkspaceV2 | null>;
-  refreshHost: (hostKeyOrId: string) => Promise<ReconciledWorkspaceV2 | null>;
   clearError: () => void;
 
   // Host & cross-host selection (preserves outgoing host layout)
@@ -686,15 +684,6 @@ export function GridV2WorkspaceProvider({
   const refreshWorkspace = useCallback((): Promise<ReconciledWorkspaceV2 | null> => {
     return refreshHostByKey(hostKeyRef.current, connRef.current);
   }, [refreshHostByKey]);
-
-  const refreshHost = useCallback(
-    async (hostKeyOrId: string): Promise<ReconciledWorkspaceV2 | null> => {
-      const target = findRegisteredHost(hostKeyOrId);
-      if (!target) return null;
-      return refreshHostByKey(hostKeyForConnection(target), target);
-    },
-    [findRegisteredHost, refreshHostByKey],
-  );
 
   // Initial load when switching to a host that has not been loaded yet
   // (preserving cached slices and avoiding races with one-action cross-host select).
@@ -1769,9 +1758,7 @@ export function GridV2WorkspaceProvider({
       maximizedTabId: currentSlice.maximizedTabId,
       pendingCloseConfirmation: currentSlice.pendingCloseConfirmation,
       dismissedUnreadKeys,
-      markTabRead,
       refreshWorkspace,
-      refreshHost,
       clearError,
       selectHost,
       selectHostPage,
@@ -1827,9 +1814,7 @@ export function GridV2WorkspaceProvider({
       visibleTabs,
       reconciledTabs,
       dismissedUnreadKeys,
-      markTabRead,
       refreshWorkspace,
-      refreshHost,
       clearError,
       selectHost,
       selectHostPage,

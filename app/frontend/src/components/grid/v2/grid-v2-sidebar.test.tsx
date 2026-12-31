@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,12 +10,20 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
 import { GridV2WorkspaceProvider } from "@/contexts/grid-v2-workspace-context";
-import { GRID_TAB_DRAG_MIME, clearActiveGridTabDrag } from "@/lib/grid-v2-tab-drag";
+import {
+  GRID_TAB_DRAG_MIME,
+  clearActiveGridTabDrag,
+  writeGridTabDragPayload,
+} from "@/lib/grid-v2-tab-drag";
 import {
   resetActiveHostConnectionForTest,
   type HostConnection,
 } from "@/lib/host-connection";
-import { resetUnreadStoreForTests } from "@/lib/tab-unread";
+import {
+  markWindowRead,
+  resetUnreadStoreForTests,
+  syncWindowUnread,
+} from "@/lib/tab-unread";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import { GridV2Sidebar } from "./grid-v2-sidebar";
@@ -395,5 +404,170 @@ describe("GridV2Sidebar", () => {
       const scratchGroup = within(hostASection).getByTestId("grid-v2-page-row-pg_6rv2t8yn4h5c");
       expect(within(scratchGroup).getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toBeInTheDocument();
     });
+  });
+
+  it("gates row mutation controls and drag when rendered standalone outside GridV2WorkspaceProvider", () => {
+    const standaloneData = JSON.parse(
+      JSON.stringify(workspaceFixture.with_origin),
+    ) as ReconciledWorkspaceV2;
+    const onSelectPage = vi.fn();
+
+    render(
+      <GridV2Sidebar
+        workspaceData={standaloneData}
+        onSelectPage={onSelectPage}
+      />,
+    );
+
+    // Read-only navigation works
+    fireEvent.click(screen.getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
+    expect(onSelectPage).toHaveBeenCalledWith("pg_6rv2t8yn4h5c", "tab_9fx2r6m3vw7b");
+
+    // Drag and row mutation controls (+, page menu, Move/Rename/Close) are omitted/disabled
+    expect(screen.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toHaveAttribute(
+      "draggable",
+      "false",
+    );
+    expect(screen.getByTestId("grid-v2-page-row-pg_6rv2t8yn4h5c")).toHaveAttribute(
+      "draggable",
+      "false",
+    );
+    expect(screen.queryByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d")).toBeNull();
+    expect(screen.queryByTestId("grid-v2-page-add-top-left-pg_6rv2t8yn4h5c")).toBeNull();
+    expect(screen.queryByTestId("grid-v2-page-actions-btn-pg_3mx8k4qp9w2d")).toBeNull();
+    expect(screen.queryByTestId(`grid-v2-host-add-page-${HOST_A_ID}`)).toBeNull();
+
+    // Tab row menu only retains read-only Copy actions (no Move/Rename/Close)
+    fireEvent.click(screen.getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d"));
+    expect(screen.getByRole("menuitem", { name: "Copy Tab ID" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Move to Page…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Close" })).toBeNull();
+  });
+
+  it("updates collapsed multi-Tab Page unread rollup live when unread store changes while collapsed", async () => {
+    const cleanServer = new GridV2MockServer({ seedDefaults: false });
+    const a = JSON.parse(JSON.stringify(workspaceFixture.with_origin)) as ReconciledWorkspaceV2;
+    const b = JSON.parse(JSON.stringify(workspaceFixture.without_origin)) as ReconciledWorkspaceV2;
+    a.tabs!["tab_7kf3m9x2qp4d"].terminal!.agent = {
+      state: "active",
+      agent_session: "codex:ses_op",
+    };
+    // Second terminal in Release (not focused, initially active with no unread hint)
+    a.workspace!.tabs["tab_4vn8p2w6ry9z"].kind = "terminal";
+    a.workspace!.tabs["tab_4vn8p2w6ry9z"].title = "Worker";
+    a.tabs!["tab_4vn8p2w6ry9z"] = {
+      ...a.workspace!.tabs["tab_4vn8p2w6ry9z"],
+      kind: "terminal",
+      terminal: {
+        state: "live",
+        cwd: "/home/ubuntu/code/shllai/grid",
+        agent: { state: "active", agent_session: "claude:ses_w", agent_result: "r1" },
+      },
+    };
+    cleanServer.addHost(a, HOST_A.origin);
+    cleanServer.addHost(b, HOST_B.origin);
+    vi.stubGlobal("fetch", cleanServer.createFetchMock());
+
+    render(
+      <GridV2WorkspaceProvider hosts={[HOST_A, HOST_B]}>
+        <GridV2Sidebar />
+      </GridV2WorkspaceProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-row-tab_4vn8p2w6ry9z")).toBeInTheDocument(),
+    );
+
+    // Collapse Release -> initially no unread pip
+    fireEvent.click(screen.getByTestId("grid-v2-page-fold-pg_3mx8k4qp9w2d"));
+    expect(screen.queryByTestId("grid-v2-page-rollup-unread-pg_3mx8k4qp9w2d")).toBeNull();
+
+    // While collapsed, child transitions active -> idle with new result -> rollup unread pip appears
+    act(() => {
+      syncWindowUnread(
+        HOST_A_ID,
+        {
+          windowId: "tab_4vn8p2w6ry9z",
+          index: 1,
+          name: "Worker",
+          worktreePath: "",
+          activity: "idle",
+          isActiveWindow: false,
+          activityTimestamp: 0,
+          agentState: "idle",
+          agentProvider: "claude",
+          panes: [
+            {
+              paneId: "tab_4vn8p2w6ry9z",
+              paneIndex: 0,
+              cwd: "",
+              command: "claude",
+              isActive: true,
+              agentState: "idle",
+              agentProvider: "claude",
+              agentSessionRef: "claude:ses_w",
+              agentResultId: "r2",
+            },
+          ],
+        },
+        false,
+      );
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-page-rollup-unread-pg_3mx8k4qp9w2d")).toBeInTheDocument(),
+    );
+
+    // Marking the child read while still collapsed clears the rollup pip live
+    act(() => {
+      markWindowRead(HOST_A_ID, "tab_4vn8p2w6ry9z");
+    });
+    await waitFor(() =>
+      expect(screen.queryByTestId("grid-v2-page-rollup-unread-pg_3mx8k4qp9w2d")).toBeNull(),
+    );
+  });
+
+  it("refuses cross-host drops onto offline or folded host sections and clears dragNote on external window dragend", async () => {
+    renderSidebar();
+
+    await waitFor(() =>
+      expect(screen.getByTestId(`grid-v2-host-section-${HOST_C_ID}`)).toBeInTheDocument(),
+    );
+
+    // Fold MacBook host section
+    fireEvent.click(screen.getByTestId(`grid-v2-host-fold-${HOST_B_ID}`));
+    expect(screen.queryByTestId("grid-v2-page-row-pg_2bc4df6gh8jk")).toBeNull();
+
+    // Start external drag from aws-01 and hover over offline gpu-02 section -> "Tabs stay on aws-01"
+    const dt = fakeDataTransfer();
+    writeGridTabDragPayload(dt, { host_id: HOST_A_ID, tab_id: "tab_7kf3m9x2qp4d" }, { hostName: "aws-01" });
+    const offlineSection = screen.getByTestId(`grid-v2-host-section-${HOST_C_ID}`);
+    fireEvent.dragOver(offlineSection, { dataTransfer: dt });
+    expect(dt.dropEffect).toBe("none");
+    expect(screen.getByTestId("grid-v2-drag-note")).toHaveTextContent("Tabs stay on aws-01");
+
+    // Hover over folded MacBook section -> still refuses with "Tabs stay on aws-01"
+    const foldedMacSection = screen.getByTestId(`grid-v2-host-section-${HOST_B_ID}`);
+    fireEvent.dragOver(foldedMacSection, { dataTransfer: dt });
+    expect(dt.dropEffect).toBe("none");
+    expect(screen.getByTestId("grid-v2-drag-note")).toHaveTextContent("Tabs stay on aws-01");
+
+    // Cancelled external drag (window dragend without drop) clears dragNote cleanly
+    fireEvent(window, new Event("dragend"));
+    expect(screen.queryByTestId("grid-v2-drag-note")).toBeNull();
+    expect(screen.getByTestId("grid-v2-drag-notice")).toHaveTextContent("Tabs stay on aws-01");
+
+    // Direct drop onto offline host section issues zero move requests and shows refusal notice
+    const moveCountBefore = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+    const dtDrop = fakeDataTransfer();
+    dtDrop.setData(
+      GRID_TAB_DRAG_MIME,
+      JSON.stringify({ host_id: HOST_A_ID, tab_id: "tab_7kf3m9x2qp4d" }),
+    );
+    fireEvent.drop(offlineSection, { dataTransfer: dtDrop });
+    expect(screen.getByTestId("grid-v2-drag-notice")).toHaveTextContent("Tabs stay on aws-01");
+    expect(mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length).toBe(
+      moveCountBefore,
+    );
   });
 });

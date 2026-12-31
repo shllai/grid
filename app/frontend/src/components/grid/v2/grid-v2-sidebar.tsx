@@ -1,5 +1,5 @@
 /**
- * Multi-host Grid Pages sidebar (`SHL-200`).
+ * Multi-host Grid Pages sidebar.
  *
  * Renders:
  * - Collapsible Workspace sections for every registered host (with Local /
@@ -170,63 +170,35 @@ function hostStatusDotClass(entry: GridV2HostEntry): string {
 export interface GridV2SidebarProps {
   /** Standalone single-host snapshot (used by HostOverviewPage & PlanPage). */
   workspaceData?: ReconciledWorkspaceV2 | null;
-  /** Optional explicit multi-host list override for standalone tests. */
-  hosts?: GridV2HostEntry[];
-  activeHostKey?: string | null;
   activePlanId?: string;
   mutating?: boolean;
-  onSelectHost?: (hostKey: string) => void;
-  onSelectPage?: (pageId: string, focusedTabId?: string | null, hostKey?: string) => void;
-  onSelectTab?: (tabId: string, hostKey?: string) => void;
-  onCreatePage?: (hostKey?: string) => void;
-  onCreateTopLeftTab?: (pageId: string, hostKey?: string) => void;
-  onMoveTab?: (
-    sourceHostId: string,
-    tabId: string,
-    targetHostId: string,
-    target: TabMoveTarget,
-  ) => Promise<void> | void;
-  onRenamePage?: (pageId: string, title: string, hostKey?: string) => void;
-  onRenameTab?: (tabId: string, title: string, hostKey?: string) => void;
-  onClosePage?: (pageId: string, hostKey?: string) => void;
-  onCloseTab?: (tabId: string, hostKey?: string) => void;
+  onSelectPage?: (pageId: string, focusedTabId?: string | null) => void;
+  onCreatePage?: () => void;
   onOpenPlan?: (slugId: string) => void;
   onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (hostId: string) => void;
   onOpenHostOverview?: () => void;
-  onOpenSettings?: () => void;
   onDestinationSelected?: () => void;
   onSidebarResizeStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  /** Optional compact top-level className override. */
   className?: string;
 }
 
 export function GridV2Sidebar({
   workspaceData: propWorkspaceData,
-  hosts: propHosts,
-  activeHostKey: propActiveHostKey,
   activePlanId,
   mutating: propMutating,
-  onSelectHost: propOnSelectHost,
   onSelectPage: propOnSelectPage,
-  onSelectTab: propOnSelectTab,
   onCreatePage: propOnCreatePage,
-  onCreateTopLeftTab: propOnCreateTopLeftTab,
-  onMoveTab: propOnMoveTab,
-  onRenamePage: propOnRenamePage,
-  onRenameTab: propOnRenameTab,
-  onClosePage: propOnClosePage,
-  onCloseTab: propOnCloseTab,
   onOpenPlan,
   onOpenPlanQueue,
   onOpenWorkspace,
   onOpenHostOverview,
-  onOpenSettings,
   onDestinationSelected,
   onSidebarResizeStart,
   className = "",
 }: GridV2SidebarProps) {
   const ctx = useOptionalGridV2Workspace();
+  const canMutate = Boolean(ctx);
   const planQueue = usePlanQueue();
   const toast = useOptionalToast();
   const { openSettings } = useSettingsDialog();
@@ -234,7 +206,6 @@ export function GridV2Sidebar({
   // Build single-host fallback entry when rendered outside GridV2WorkspaceProvider
   // (e.g. HostOverviewPage / PlanPage).
   const fallbackHosts = useMemo<GridV2HostEntry[]>(() => {
-    if (propHosts) return propHosts;
     if (!propWorkspaceData && ctx) return ctx.hosts;
     const ws = propWorkspaceData?.workspace ?? null;
     const key = ws?.host_id ?? "default";
@@ -279,10 +250,10 @@ export function GridV2Sidebar({
         reconciledTabs: propWorkspaceData?.tabs ?? {},
       },
     ];
-  }, [propHosts, propWorkspaceData, ctx, propMutating]);
+  }, [propWorkspaceData, ctx, propMutating]);
 
-  const hosts = propHosts ?? ctx?.hosts ?? fallbackHosts;
-  const activeHostKey = propActiveHostKey ?? ctx?.hostKey ?? hosts[0]?.hostKey ?? "";
+  const hosts = ctx?.hosts ?? fallbackHosts;
+  const activeHostKey = ctx?.hostKey ?? hosts[0]?.hostKey ?? "";
   const dismissedUnreadKeys = ctx?.dismissedUnreadKeys ?? new Set<string>();
 
   // Optional PR metadata cross-reference from PlanContext issues
@@ -412,6 +383,26 @@ export function GridV2Sidebar({
     }
   }, []);
 
+  const resetDragState = useCallback(() => {
+    clearActiveGridTabDrag();
+    setActiveDrag(null);
+    setDragNote(null);
+    setDropOverKey(null);
+    if (lastCrossHostRefusalRef.current) {
+      const refusal = lastCrossHostRefusalRef.current;
+      lastCrossHostRefusalRef.current = null;
+      showTimedNotice(refusal);
+    }
+  }, [showTimedNotice]);
+
+  // Clear hover dragNote even when a drag initiated from an external source
+  // (e.g. a pane header grip or pill) is cancelled outside a drop target.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.addEventListener("dragend", resetDragState);
+    return () => window.removeEventListener("dragend", resetDragState);
+  }, [resetDragState]);
+
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current !== null && typeof window !== "undefined") {
@@ -438,7 +429,7 @@ export function GridV2Sidebar({
 
   const handleDragOverTarget = useCallback(
     (e: DragEvent<HTMLElement>, target: GridTabDropTargetSpec): boolean => {
-      if (!hasGridTabDragPayload(e.dataTransfer)) return false;
+      if (!canMutate || !hasGridTabDragPayload(e.dataTransfer)) return false;
       e.preventDefault();
       e.stopPropagation();
 
@@ -488,7 +479,7 @@ export function GridV2Sidebar({
       setDragNote(resolution.message);
       return false;
     },
-    [activeDrag, hostEntryByIdOrKey, hostNamesById],
+    [activeDrag, canMutate, hostEntryByIdOrKey, hostNamesById],
   );
 
   const handleDropTarget = useCallback(
@@ -501,6 +492,8 @@ export function GridV2Sidebar({
       setDragNote(null);
       setDropOverKey(null);
       lastCrossHostRefusalRef.current = null;
+
+      if (!ctx) return;
 
       const targetHost = hostEntryByIdOrKey(target.targetHostId);
       const sourceHost = rawPayload ? hostEntryByIdOrKey(rawPayload.host_id) : undefined;
@@ -520,12 +513,11 @@ export function GridV2Sidebar({
         return;
       }
 
-      if (resolution.kind === "refuse_unavailable" || resolution.kind === "noop_same_page") {
-        showTimedNotice(resolution.message);
-        return;
-      }
-
-      if (resolution.kind === "invalid") {
+      if (
+        resolution.kind === "refuse_unavailable" ||
+        resolution.kind === "noop_same_page" ||
+        resolution.kind === "invalid"
+      ) {
         showTimedNotice(resolution.message);
         return;
       }
@@ -536,37 +528,87 @@ export function GridV2Sidebar({
         expandPage(targetHostKey, target.targetPageId);
       }
 
-      if (propOnMoveTab) {
-        void propOnMoveTab(
-          resolution.payload.host_id,
+      void ctx
+        .moveTabOnHost(
+          sourceHostKey,
           resolution.payload.tab_id,
-          target.targetHostId,
+          targetHostKey,
           resolution.target,
-        );
+          { focus: true },
+        )
+        .then((outcome) => {
+          if (!outcome.ok) {
+            showTimedNotice(outcome.error.message);
+          } else {
+            const destName =
+              outcome.response.workspace.pages[outcome.response.target_page_id]?.title ?? "Page";
+            showTimedNotice(`Moved ${outcome.response.tab.title} to ${destName}`);
+          }
+        });
+    },
+    [ctx, expandPage, hostEntryByIdOrKey, hostNamesById, showTimedNotice, toast],
+  );
+
+  const handleSectionDragOver = useCallback(
+    (e: DragEvent<HTMLElement>, entry: GridV2HostEntry) => {
+      if (!canMutate || !hasGridTabDragPayload(e.dataTransfer)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+
+      const effectiveHostId = entry.hostId ?? entry.hostKey;
+      const preview =
+        activeDrag
+          ? { host_id: activeDrag.hostId, tab_id: activeDrag.tabId }
+          : getActiveGridTabDrag();
+
+      if (preview && preview.host_id !== effectiveHostId) {
+        const sourceHostName =
+          hostNamesById[preview.host_id] ??
+          activeDrag?.hostName ??
+          preview.host_id;
+        const message = `Tabs stay on ${sourceHostName}`;
+        lastCrossHostRefusalRef.current = message;
+        setDragNote(message);
         return;
       }
 
-      if (ctx) {
-        void ctx
-          .moveTabOnHost(
-            sourceHostKey,
-            resolution.payload.tab_id,
-            targetHostKey,
-            resolution.target,
-            { focus: true },
-          )
-          .then((outcome) => {
-            if (!outcome.ok) {
-              showTimedNotice(outcome.error.message);
-            } else {
-              const destName =
-                outcome.response.workspace.pages[outcome.response.target_page_id]?.title ?? "Page";
-              showTimedNotice(`Moved ${outcome.response.tab.title} to ${destName}`);
-            }
-          });
+      if (!entry.available) {
+        setDragNote(`${entry.name} is unavailable`);
+        return;
+      }
+
+      setDragNote(`Drop on another Page in ${entry.name} or on + for a new Page`);
+    },
+    [activeDrag, canMutate, hostNamesById],
+  );
+
+  const handleSectionDrop = useCallback(
+    (e: DragEvent<HTMLElement>, entry: GridV2HostEntry) => {
+      if (!canMutate) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rawPayload = readGridTabDragPayload(e.dataTransfer);
+      clearActiveGridTabDrag();
+      setActiveDrag(null);
+      setDragNote(null);
+      setDropOverKey(null);
+      lastCrossHostRefusalRef.current = null;
+
+      if (!rawPayload) return;
+      const effectiveHostId = entry.hostId ?? entry.hostKey;
+      if (rawPayload.host_id !== effectiveHostId) {
+        const sourceHostName = hostNamesById[rawPayload.host_id] ?? rawPayload.host_id;
+        const message = `Tabs stay on ${sourceHostName}`;
+        showTimedNotice(message);
+        toast?.addToast(message, "error");
+        return;
+      }
+      if (!entry.available) {
+        showTimedNotice(`${entry.name} is unavailable`);
       }
     },
-    [ctx, expandPage, hostEntryByIdOrKey, hostNamesById, propOnMoveTab, showTimedNotice, toast],
+    [canMutate, hostNamesById, showTimedNotice, toast],
   );
 
   // Build per-host Page models
@@ -633,107 +675,82 @@ export function GridV2Sidebar({
           const callbacks: SidebarRowCallbacks = {
             onSelectPage: (pageId) => {
               expandPage(entry.hostKey, pageId);
-              if (propOnSelectPage) {
+              if (ctx) {
+                void ctx.selectHostPage(entry.hostKey, pageId);
+              } else if (propOnSelectPage) {
                 const page = entry.workspace?.pages[pageId];
                 propOnSelectPage(
                   pageId,
                   page?.focused_tab_id ?? models.find((m) => m.pageId === pageId)?.tabs[0]?.tabId ?? null,
-                  entry.hostKey,
                 );
-              } else {
-                void ctx?.selectHostPage(entry.hostKey, pageId);
               }
               onDestinationSelected?.();
             },
             onSelectTab: (tabId) => {
-              if (propOnSelectTab) {
-                propOnSelectTab(tabId, entry.hostKey);
+              if (ctx) {
+                void ctx.selectHostTab(entry.hostKey, tabId);
               } else if (propOnSelectPage) {
                 const tab = entry.workspace?.tabs[tabId];
-                if (tab) propOnSelectPage(tab.page_id, tabId, entry.hostKey);
-              } else {
-                void ctx?.selectHostTab(entry.hostKey, tabId);
+                if (tab) propOnSelectPage(tab.page_id, tabId);
               }
               onDestinationSelected?.();
             },
             onAddTopLeftTab: (pageId) => {
-              if (!entry.available) return;
-              if (propOnCreateTopLeftTab) {
-                propOnCreateTopLeftTab(pageId, entry.hostKey);
-              } else {
-                void ctx?.createTopLeftTabOnHost(entry.hostKey, pageId, newTabSpecDefault, {
-                  focus: false,
-                });
-              }
+              if (!ctx || !entry.available) return;
+              void ctx.createTopLeftTabOnHost(entry.hostKey, pageId, newTabSpecDefault, {
+                focus: false,
+              });
             },
             onRenamePage: (pageId, title) => {
-              if (!entry.available) return;
-              if (propOnRenamePage) propOnRenamePage(pageId, title, entry.hostKey);
-              else void ctx?.renamePageOnHost(entry.hostKey, pageId, title);
+              if (!ctx || !entry.available) return;
+              void ctx.renamePageOnHost(entry.hostKey, pageId, title);
             },
             onRenameTab: (tabId, title) => {
-              if (!entry.available) return;
-              if (propOnRenameTab) propOnRenameTab(tabId, title, entry.hostKey);
-              else void ctx?.renameTabOnHost(entry.hostKey, tabId, title);
+              if (!ctx || !entry.available) return;
+              void ctx.renameTabOnHost(entry.hostKey, tabId, title);
             },
             onMoveTabToPage: (tabId, targetPageId) => {
-              if (!entry.available) return;
+              if (!ctx || !entry.available) return;
               expandPage(entry.hostKey, targetPageId);
               const target: TabMoveTarget = {
                 mode: "page_top_left",
                 target_page_id: targetPageId,
               };
-              if (propOnMoveTab) {
-                void propOnMoveTab(effectiveHostId, tabId, effectiveHostId, target);
-              } else {
-                void ctx?.moveTabOnHost(entry.hostKey, tabId, entry.hostKey, target, {
-                  focus: true,
-                });
-              }
+              void ctx.moveTabOnHost(entry.hostKey, tabId, entry.hostKey, target, {
+                focus: true,
+              });
             },
             onMoveTabToNewPage: (tabId, pageTitle) => {
-              if (!entry.available) return;
+              if (!ctx || !entry.available) return;
               const target: TabMoveTarget = {
                 mode: "new_page",
                 page_title: pageTitle,
               };
-              if (propOnMoveTab) {
-                void propOnMoveTab(effectiveHostId, tabId, effectiveHostId, target);
-              } else {
-                void ctx?.moveTabOnHost(entry.hostKey, tabId, entry.hostKey, target, {
-                  focus: true,
-                });
-              }
+              void ctx.moveTabOnHost(entry.hostKey, tabId, entry.hostKey, target, {
+                focus: true,
+              });
             },
             onCloseTab: (tabId) => {
-              if (!entry.available) return;
-              if (propOnCloseTab) {
-                propOnCloseTab(tabId, entry.hostKey);
-              } else if (ctx) {
-                void ctx.closeTabOnHost(entry.hostKey, tabId).then((outcome) => {
-                  if (
-                    outcome.status === "confirmation_required" &&
-                    entry.hostKey !== ctx.hostKey
-                  ) {
-                    ctx.selectHost(entry.hostKey);
-                  }
-                });
-              }
+              if (!ctx || !entry.available) return;
+              void ctx.closeTabOnHost(entry.hostKey, tabId).then((outcome) => {
+                if (
+                  outcome.status === "confirmation_required" &&
+                  entry.hostKey !== ctx.hostKey
+                ) {
+                  ctx.selectHost(entry.hostKey);
+                }
+              });
             },
             onClosePage: (pageId) => {
-              if (!entry.available) return;
-              if (propOnClosePage) {
-                propOnClosePage(pageId, entry.hostKey);
-              } else if (ctx) {
-                void ctx.closePageOnHost(entry.hostKey, pageId).then((outcome) => {
-                  if (
-                    outcome.status === "confirmation_required" &&
-                    entry.hostKey !== ctx.hostKey
-                  ) {
-                    ctx.selectHost(entry.hostKey);
-                  }
-                });
-              }
+              if (!ctx || !entry.available) return;
+              void ctx.closePageOnHost(entry.hostKey, pageId).then((outcome) => {
+                if (
+                  outcome.status === "confirmation_required" &&
+                  entry.hostKey !== ctx.hostKey
+                ) {
+                  ctx.selectHost(entry.hostKey);
+                }
+              });
             },
             onDragStartTab: (tabId, sourcePageId) => {
               setActiveDrag({
@@ -744,21 +761,13 @@ export function GridV2Sidebar({
               });
               setDragNote(`Drop on another Page in ${entry.name} or on + for a new Page`);
             },
-            onDragEndTab: () => {
-              setActiveDrag(null);
-              setDragNote(null);
-              setDropOverKey(null);
-              if (lastCrossHostRefusalRef.current) {
-                const refusal = lastCrossHostRefusalRef.current;
-                lastCrossHostRefusalRef.current = null;
-                showTimedNotice(refusal);
-              }
-            },
+            onDragEndTab: resetDragState,
             onDragOverTarget: handleDragOverTarget,
             onDropTarget: handleDropTarget,
           };
 
           const statusLabel = formatHostStatusLabel(entry);
+          const canCreateOnHost = canMutate || Boolean(propOnCreatePage);
 
           return (
             <section
@@ -767,6 +776,8 @@ export function GridV2Sidebar({
               data-host-id={entry.hostId ?? ""}
               data-host-key={entry.hostKey}
               data-host-available={String(entry.available)}
+              onDragOver={(e) => handleSectionDragOver(e, entry)}
+              onDrop={(e) => handleSectionDrop(e, entry)}
               className={`space-y-1 pt-1 first:pt-0 border-t first:border-t-0 border-border/50 transition-opacity ${
                 dimNonSource ? "opacity-45" : ""
               }`}
@@ -794,10 +805,7 @@ export function GridV2Sidebar({
                   type="button"
                   data-testid={`grid-v2-host-btn-${entry.hostKey}`}
                   aria-pressed={isActiveHost}
-                  onClick={() => {
-                    if (propOnSelectHost) propOnSelectHost(entry.hostKey);
-                    else ctx?.selectHost(entry.hostKey);
-                  }}
+                  onClick={() => ctx?.selectHost(entry.hostKey)}
                   className="flex items-center gap-1.5 flex-1 min-w-0 text-left py-1 pr-1"
                 >
                   {entry.isLocal ? (
@@ -831,51 +839,53 @@ export function GridV2Sidebar({
                 </button>
 
                 {/* Host + New Page button (also valid drop target for same-host new_page move) */}
-                <button
-                  type="button"
-                  disabled={!entry.available || entry.mutating}
-                  aria-label={`New Page on ${entry.name}`}
-                  title={`New Page on ${entry.name}`}
-                  data-testid={`grid-v2-host-add-page-${entry.hostKey}`}
-                  data-drop-new-page={entry.hostKey}
-                  data-drop-over={String(isNewPageDropOver)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!entry.available) return;
-                    if (propOnCreatePage) {
-                      propOnCreatePage(entry.hostKey);
-                    } else {
-                      void ctx?.createSoloPageOnHost(entry.hostKey, {
-                        kind: "terminal",
-                        title: "New Solo",
-                      });
-                    }
-                  }}
-                  onDragOver={(e) => {
-                    const allowed = handleDragOverTarget(e, newPageDropSpec);
-                    setDropOverKey(allowed ? newPageDropKey : null);
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                      if (dropOverKey === newPageDropKey) setDropOverKey(null);
-                    }
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDropOverKey(null);
-                    const payload = readGridTabDragPayload(e.dataTransfer);
-                    clearActiveGridTabDrag();
-                    handleDropTarget(e, newPageDropSpec, payload);
-                  }}
-                  className={`w-6 h-6 coarse:w-7 coarse:h-7 shrink-0 rounded flex items-center justify-center transition-colors ${
-                    isNewPageDropOver
-                      ? "bg-accent text-bg-primary ring-1 ring-accent"
-                      : "text-text-secondary hover:text-text-primary hover:bg-bg-well disabled:opacity-35 disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <PlusIcon size={12} />
-                </button>
+                {canCreateOnHost && (
+                  <button
+                    type="button"
+                    disabled={!entry.available || entry.mutating}
+                    aria-label={`New Page on ${entry.name}`}
+                    title={`New Page on ${entry.name}`}
+                    data-testid={`grid-v2-host-add-page-${entry.hostKey}`}
+                    data-drop-new-page={entry.hostKey}
+                    data-drop-over={String(isNewPageDropOver)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!entry.available) return;
+                      if (ctx) {
+                        void ctx.createSoloPageOnHost(entry.hostKey, {
+                          kind: "terminal",
+                          title: "New Solo",
+                        });
+                      } else if (propOnCreatePage) {
+                        propOnCreatePage();
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      const allowed = handleDragOverTarget(e, newPageDropSpec);
+                      setDropOverKey(allowed ? newPageDropKey : null);
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        if (dropOverKey === newPageDropKey) setDropOverKey(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDropOverKey(null);
+                      const payload = readGridTabDragPayload(e.dataTransfer);
+                      clearActiveGridTabDrag();
+                      handleDropTarget(e, newPageDropSpec, payload);
+                    }}
+                    className={`w-6 h-6 coarse:w-7 coarse:h-7 shrink-0 rounded flex items-center justify-center transition-colors ${
+                      isNewPageDropOver
+                        ? "bg-accent text-bg-primary ring-1 ring-accent"
+                        : "text-text-secondary hover:text-text-primary hover:bg-bg-well disabled:opacity-35 disabled:cursor-not-allowed"
+                    }`}
+                  >
+                    <PlusIcon size={12} />
+                  </button>
+                )}
               </div>
 
               {/* Host Body */}
@@ -910,7 +920,9 @@ export function GridV2Sidebar({
                             <GridV2TabRow
                               hostKey={entry.hostKey}
                               hostId={effectiveHostId}
+                              hostName={entry.name}
                               hostAvailable={entry.available}
+                              canMutate={canMutate}
                               isActiveHost={isActiveHost}
                               pageModel={pm}
                               item={pm.tabs[0]}
@@ -925,7 +937,9 @@ export function GridV2Sidebar({
                             <GridV2PageGroup
                               hostKey={entry.hostKey}
                               hostId={effectiveHostId}
+                              hostName={entry.name}
                               hostAvailable={entry.available}
+                              canMutate={canMutate}
                               isActiveHost={isActiveHost}
                               pageModel={pm}
                               otherPages={otherPages}
@@ -979,8 +993,7 @@ export function GridV2Sidebar({
           type="button"
           data-testid="grid-v2-nav-settings"
           onClick={() => {
-            if (onOpenSettings) onOpenSettings();
-            else openSettings(SETTINGS_PLACES.general);
+            openSettings(SETTINGS_PLACES.general);
             onDestinationSelected?.();
           }}
           className="w-full flex items-center justify-between gap-2 rounded px-2 py-1 min-h-[26px] coarse:min-h-[36px] text-left text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised transition-colors"

@@ -185,6 +185,30 @@ export function useWindowUnread(server: string | undefined, windowId: string): b
   );
 }
 
+export function useAnyWindowUnread(
+  server: string | undefined,
+  windowIds: readonly string[],
+): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => windowIds.some((id) => isWindowUnread(server, id)),
+    () => false,
+  );
+}
+
+export function syncWindowUnread(
+  server: string | undefined,
+  win: WindowInfo,
+  isSelected: boolean,
+): boolean {
+  const before = isWindowUnread(server, win.windowId);
+  const after = resolveUnreadState(server, win, isSelected);
+  if (before !== after) {
+    notifyListeners();
+  }
+  return after;
+}
+
 /** Reset in-memory and persisted state between unit tests. */
 export function resetUnreadStoreForTests(): void {
   prevAgentState.clear();

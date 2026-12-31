@@ -1,7 +1,6 @@
 /**
  * Shared Tab drag-and-drop payload contract (`application/x-grid-tab+json`)
- * used across the multi-host Page sidebar (`SHL-200`) and Pane headers/pills
- * (`SHL-199`).
+ * used across the multi-host Page sidebar and Pane headers/pills.
  *
  * Invariants:
  * - Payload carries strictly `{ host_id, tab_id }` where `host_id` matches
@@ -72,7 +71,7 @@ export type GridTabDropResolution =
 
 let activeDragDescriptor: GridTabDragDescriptor | null = null;
 
-export function setActiveGridTabDrag(descriptor: GridTabDragDescriptor | null): void {
+function setActiveGridTabDrag(descriptor: GridTabDragDescriptor | null): void {
   if (!descriptor) {
     activeDragDescriptor = null;
     return;

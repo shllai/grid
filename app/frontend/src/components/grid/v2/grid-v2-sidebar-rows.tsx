@@ -23,7 +23,12 @@ import {
   type GridV2SidebarPageModel,
   type GridV2SidebarTabItem,
 } from "@/lib/grid-v2-view-adapters";
-import { resolveUnreadState, useWindowUnread } from "@/lib/tab-unread";
+import {
+  resolveUnreadState,
+  syncWindowUnread,
+  useAnyWindowUnread,
+  useWindowUnread,
+} from "@/lib/tab-unread";
 import type { TabKind } from "@/types/grid-v2";
 
 export function WorkflowIcon({ size = 14, className = "" }: { size?: number; className?: string }) {
@@ -223,7 +228,7 @@ export function useTabUnreadFlag(
 
   useEffect(() => {
     if (item.kind !== "terminal") return;
-    resolveUnreadState(hostKey, item.windowInfo, isCurrentOnActiveHost);
+    syncWindowUnread(hostKey, item.windowInfo, isCurrentOnActiveHost);
   }, [
     hostKey,
     item.kind,
@@ -353,7 +358,9 @@ function RowActionsMenu({
 export interface GridV2TabRowProps {
   hostKey: string;
   hostId: string;
+  hostName: string;
   hostAvailable: boolean;
+  canMutate: boolean;
   isActiveHost: boolean;
   pageModel: GridV2SidebarPageModel;
   item: GridV2SidebarTabItem;
@@ -368,7 +375,9 @@ export interface GridV2TabRowProps {
 export function GridV2TabRow({
   hostKey,
   hostId,
+  hostName,
   hostAvailable,
+  canMutate,
   isActiveHost,
   pageModel,
   item,
@@ -464,7 +473,7 @@ export function GridV2TabRow({
     : `grid-v2-select-tab-${item.tabId}`;
 
   const menuItems = useMemo(() => {
-    if (moveSubmenuOpen) {
+    if (moveSubmenuOpen && canMutate) {
       return [
         {
           key: "back",
@@ -487,22 +496,7 @@ export function GridV2TabRow({
       ];
     }
 
-    return [
-      {
-        key: "move",
-        label: "Move to Page…",
-        disabled: !hostAvailable,
-        onSelect: () => {
-          setMoveSubmenuOpen(true);
-          setMenuOpen(true);
-        },
-      },
-      {
-        key: "rename",
-        label: "Rename",
-        disabled: !hostAvailable,
-        onSelect: () => setEditing(true),
-      },
+    const copyItems = [
       {
         key: "copy-id",
         label: "Copy Tab ID",
@@ -527,6 +521,29 @@ export function GridV2TabRow({
           );
         },
       },
+    ];
+
+    if (!canMutate) {
+      return copyItems;
+    }
+
+    return [
+      {
+        key: "move",
+        label: "Move to Page…",
+        disabled: !hostAvailable,
+        onSelect: () => {
+          setMoveSubmenuOpen(true);
+          setMenuOpen(true);
+        },
+      },
+      {
+        key: "rename",
+        label: "Rename",
+        disabled: !hostAvailable,
+        onSelect: () => setEditing(true),
+      },
+      ...copyItems,
       {
         key: "close",
         label: "Close",
@@ -537,6 +554,7 @@ export function GridV2TabRow({
     ];
   }, [
     callbacks,
+    canMutate,
     hostAvailable,
     item.address,
     item.tabId,
@@ -558,9 +576,9 @@ export function GridV2TabRow({
       data-drop-page-id={pageModel.pageId}
       data-drop-tab-id={item.tabId}
       data-drop-over={String(isDropOver)}
-      draggable={!editing && hostAvailable}
+      draggable={canMutate && !editing && hostAvailable}
       onDragStart={(e) => {
-        if (editing || !hostAvailable) {
+        if (!canMutate || editing || !hostAvailable) {
           e.preventDefault();
           return;
         }
@@ -568,7 +586,7 @@ export function GridV2TabRow({
         writeGridTabDragPayload(
           e.dataTransfer,
           { host_id: hostId, tab_id: item.tabId },
-          { hostName: hostKey },
+          { hostName },
         );
         callbacks.onDragStartTab(item.tabId, pageModel.pageId);
       }}
@@ -681,7 +699,7 @@ export function GridV2TabRow({
               : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-events-auto"
           }`}
         >
-          {isSolo && (
+          {isSolo && canMutate && (
             <button
               type="button"
               disabled={!hostAvailable}
@@ -734,7 +752,9 @@ export function GridV2TabRow({
 export interface GridV2PageGroupProps {
   hostKey: string;
   hostId: string;
+  hostName: string;
   hostAvailable: boolean;
+  canMutate: boolean;
   isActiveHost: boolean;
   pageModel: GridV2SidebarPageModel;
   otherPages: GridV2SidebarPageModel[];
@@ -749,7 +769,9 @@ export interface GridV2PageGroupProps {
 export function GridV2PageGroup({
   hostKey,
   hostId,
+  hostName,
   hostAvailable,
+  canMutate,
   isActiveHost,
   pageModel,
   otherPages,
@@ -760,8 +782,20 @@ export function GridV2PageGroup({
   onDropKeyChange,
   callbacks,
 }: GridV2PageGroupProps) {
-  useWindowUnread(hostKey, "");
+  const childTabIds = useMemo(() => pageModel.tabs.map((t) => t.tabId), [pageModel.tabs]);
+  const storeChildUnread = useAnyWindowUnread(hostKey, childTabIds);
   const [editing, setEditing] = useState(false);
+
+  // Sync terminal child unread transitions into the unread store while collapsed
+  // (child Tab rows are unmounted while collapsed).
+  useEffect(() => {
+    if (expanded) return;
+    for (const t of pageModel.tabs) {
+      if (t.kind !== "terminal") continue;
+      const isCurrent = isActiveHost && t.isFocused;
+      syncWindowUnread(hostKey, t.windowInfo, isCurrent);
+    }
+  }, [expanded, hostKey, isActiveHost, pageModel.tabs]);
   const [draftTitle, setDraftTitle] = useState(pageModel.title);
   const [menuOpen, setMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -817,7 +851,7 @@ export function GridV2PageGroup({
       expanded
         ? null
         : computeCollapsedPageRollup(pageModel.tabs, isTabUnreadForRollup),
-    [expanded, isTabUnreadForRollup, pageModel.tabs],
+    [expanded, isTabUnreadForRollup, pageModel.tabs, storeChildUnread],
   );
 
   const dropSpec: GridTabDropTargetSpec = useMemo(
@@ -960,7 +994,11 @@ export function GridV2PageGroup({
 
         {/* Collapsed-only PR chip + unread pip */}
         {!expanded && rollup && (
-          <div className="flex items-center gap-1 shrink-0 group-hover/row:pr-11 group-has-[.rk-row-actions:focus-within]/row:pr-11">
+          <div
+            className={`flex items-center gap-1 shrink-0 ${
+              canMutate ? "group-hover/row:pr-11 group-has-[.rk-row-actions:focus-within]/row:pr-11" : ""
+            }`}
+          >
             {rollup.prTab && (
               <SidebarPrChip
                 item={rollup.prTab}
@@ -968,7 +1006,9 @@ export function GridV2PageGroup({
               />
             )}
             <span
-              className="w-3.5 h-4 flex items-center justify-center shrink-0 group-hover/row:invisible group-has-[.rk-row-actions:focus-within]/row:invisible"
+              className={`w-3.5 h-4 flex items-center justify-center shrink-0 ${
+                canMutate ? "group-hover/row:invisible group-has-[.rk-row-actions:focus-within]/row:invisible" : ""
+              }`}
               aria-hidden={!rollup.unread}
             >
               {rollup.unread && (
@@ -985,12 +1025,12 @@ export function GridV2PageGroup({
         )}
 
         {/* Expanded state reserves action space cleanly on hover/focus-within */}
-        {expanded && (
+        {expanded && canMutate && (
           <div className="w-3.5 shrink-0 group-hover/row:w-11 group-has-[.rk-row-actions:focus-within]/row:w-11 transition-all" />
         )}
 
         {/* Hover & focus-within Page actions (+ top-left, more menu) */}
-        {!editing && (
+        {canMutate && !editing && (
           <div
             className={`rk-row-actions absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded bg-bg-chrome-raised/95 px-0.5 transition-opacity ${
               menuOpen
@@ -1030,7 +1070,7 @@ export function GridV2PageGroup({
           </div>
         )}
 
-        {menuOpen && (
+        {canMutate && menuOpen && (
           <RowActionsMenu
             items={pageMenuItems}
             menuLabel={`Actions for Page ${pageModel.title}`}
@@ -1050,7 +1090,9 @@ export function GridV2PageGroup({
               key={tabItem.tabId}
               hostKey={hostKey}
               hostId={hostId}
+              hostName={hostName}
               hostAvailable={hostAvailable}
+              canMutate={canMutate}
               isActiveHost={isActiveHost}
               pageModel={pageModel}
               item={tabItem}

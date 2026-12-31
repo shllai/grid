@@ -1,15 +1,8 @@
 /**
- * Isolated Grid Pages API v2 activation entry point (`SHL-205` / `SHL-200`).
+ * Grid Pages API v2 shell entry point.
  *
- * Designed so the final cutover PR (`SHL-206`) can switch Grid.app onto v2 in
- * one deterministic swap and remove old v1 wiring (`grid-client.ts`,
- * `grid-workspace-context.tsx`, `types/grid.ts`, `grid-workspace-page.tsx`).
- *
- * UX boundaries respected:
- * - Multi-host sidebar, status rows, drag-and-drop, and footer -> `SHL-200`
- * - New toolbar, compose strip, and confirmation dialog polish -> `SHL-199`
- * - Canonical `/tab_<12>` routing and browser handoff -> `SHL-187`
- * - Plan-binding client methods -> plan PR (`SHL-203`)
+ * Composes `GridV2WorkspaceProvider`, `<Shell>`, `useSidebarResize()`,
+ * `GridV2Sidebar`, `GridV2Stage`, and `GridV2Footer`.
  */
 
 import { useCallback, useMemo, useState } from "react";
@@ -35,7 +28,7 @@ import { GridV2Sidebar } from "./grid-v2-sidebar";
 import { GridV2Stage } from "./grid-v2-stage";
 
 /**
- * Explicit activation seam recorded for `SHL-206`.
+ * Activation seam metadata for Grid Pages API v2.
  */
 export const GRID_V2_ACTIVATION_POINT = {
   issue: "SHL-205",
@@ -174,7 +167,7 @@ function GridV2InnerShell({
           sidebarResizeHandle={sidebarResizeHandle}
           statusBarChildren={!isMobile ? <GridV2Footer /> : null}
         >
-          {/* Main stage & minimal adapter status header (full toolbar/confirm UX belongs to SHL-199) */}
+          {/* Main stage & status header */}
           <main
             style={{ gridArea: "content" }}
             className={`flex h-full min-h-0 min-w-0 flex-col ${

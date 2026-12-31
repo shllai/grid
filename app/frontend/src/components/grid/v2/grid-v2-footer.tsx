@@ -1,5 +1,5 @@
 /**
- * Compact Grid Pages footer (`SHL-200`).
+ * Compact Grid Pages footer.
  *
  * Displays live host-scoped context:
  *   host · Page / Tab · branch · gridd · terminal count · activity · shortcuts
@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardIcon, GearIcon } from "@/components/sidebar/icons";
+import { GearIcon, HostSectionIcon, KeyboardIcon } from "@/components/sidebar/icons";
 import { statusDotState } from "@/components/pr-status-model";
 import {
   formatHostStatusLabel,
@@ -80,24 +80,6 @@ function GitBranchIcon({ size = 12 }: { size?: number }) {
       <path d="M15 6a9 9 0 0 0-9 9V3" />
       <circle cx="18" cy="6" r="3" />
       <circle cx="6" cy="18" r="3" />
-    </svg>
-  );
-}
-
-function ActivityIcon({ size = 12 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
     </svg>
   );
 }
@@ -370,7 +352,7 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
           onClick={() => setPopover((p) => (p === "activity" ? null : "activity"))}
           className={`inline-flex items-center gap-1 shrink-0 hover:text-text-primary transition-colors py-1 ${activitySummary.toneClass}`}
         >
-          <ActivityIcon size={12} />
+          <HostSectionIcon size={12} />
           <span>{activitySummary.text}</span>
         </button>
 

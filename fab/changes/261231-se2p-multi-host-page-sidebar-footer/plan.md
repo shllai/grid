@@ -150,15 +150,15 @@ Update `docs/specs/surface-layout.md`, `docs/specs/status-pyramid.md`, and `docs
 
 ### Phase 1: Shared Drag Contract & View Adapters
 
-- [x] T001 Create `app/frontend/src/lib/grid-v2-tab-drag.ts` implementing `GRID_TAB_DRAG_MIME` (`application/x-grid-tab+json`), `{ host_id, tab_id }` validation (rejecting `pane_` IDs), `writeGridTabDragPayload`, `readGridTabDragPayload`, `hasGridTabDragPayload`, and in-window `dragover` preview state, plus colocated unit tests in `app/frontend/src/lib/grid-v2-tab-drag.test.ts` <!-- R6 -->
+- [x] T001 Create `app/frontend/src/lib/grid-v2-tab-drag.ts` implementing `GRID_TAB_DRAG_MIME` (`application/x-grid-tab+json`), `{ host_id, tab_id }` validation (rejecting `pane_` IDs), `writeGridTabDragPayload`, `readGridTabDragPayload`, `hasGridTabDragPayload`, and in-window `dragover` preview state, plus colocated unit tests in `app/frontend/src/lib/grid-v2-tab-drag.test.ts` <!-- R6 --> <!-- rework: strip issue-ID comment provenance and keep internal helper module-private -->
 - [x] T002 [P] Extend `app/frontend/src/lib/grid-v2-view-adapters.ts` (and `app/frontend/src/lib/grid-v2-view-adapters.test.ts`) to project PR chip metadata and `gitBranch` from `ReconciledTerminalV2.labels` (plus optional `PlanContext` `plan_issue` PR lookup) into `WindowInfo`, expose `gitBranch` / `execution` / `pr` helpers on `GridV2SidebarTabItem`, and export pure `computeCollapsedPageRollup` enforcing `waiting` > `failed` > `working`, PR promotion, count, and unread aggregation <!-- R3, R4 -->
 
 ### Phase 2: Multi-Host State & Sidebar/Footer Components
 
-- [x] T003 Extend `app/frontend/src/contexts/grid-v2-workspace-context.tsx` (and `app/frontend/src/contexts/grid-v2-workspace-context.test.tsx`) to support `hosts?: HostConnection[]` (with automatic `ShellHostsContext` host list integration when in desktop shell), per-host workspace prefetch & RTT latency / `isLocal` / unavailable classification, one-action `selectHostPage` / `selectHostTab`, strictly host-scoped `createSoloPageOnHost` / `createTopLeftTabOnHost` / `moveTabOnHost` / `renamePageOnHost` / `renameTabOnHost` / `closePageOnHost` / `closeTabOnHost`, and client-side cross-host refusal returning `"Tabs stay on <host>"` with zero network calls <!-- R1, R2, R5, R6 -->
-- [x] T004 Create `app/frontend/src/components/grid/v2/grid-v2-sidebar-rows.tsx` implementing solo flat rows, collapsible multi-Tab Page rows with collapsed-only rollup (hidden when expanded), independent status channels (`StatusDot` CLI glyph + lower-right badge, inline PR chip, Operator headset, host-scoped right-aligned unread pip, `current` vs `lit` states), top-left Page `+`, accessible hover/focus-within row actions (inline rename disabling drag, keyboard `Move to Page` / `New Page`, Copy Tab ID/Link, common shell Close), and `application/x-grid-tab+json` drag sources + drop destinations <!-- R3, R4, R5, R6 -->
-- [x] T005 Upgrade `app/frontend/src/components/grid/v2/grid-v2-sidebar.tsx` to render the full multi-host collapsible Workspace tree (collapse-all toggle, per-host local/latency/unavailable headers, host `+` new Page & drop target, persisted viewer fold/expand state in `localStorage`, live cross-host `"Tabs stay on <host>"` drag refusal note, `PlansSection`, and lower Host overview / Settings links) with colocated unit tests in `app/frontend/src/components/grid/v2/grid-v2-sidebar.test.tsx` covering real drags, synthetic header `application/x-grid-tab+json` drops, cross-host refusal, rollups, and accessible row actions <!-- R1, R2, R3, R4, R5, R6 -->
-- [x] T006 [P] Create `app/frontend/src/components/grid/v2/grid-v2-footer.tsx` and colocated unit tests in `app/frontend/src/components/grid/v2/grid-v2-footer.test.tsx` implementing the compact footer (`host` with host-picker popover, `Page / Tab`, `branch`, `gridd` health without private IDs, terminal count, live activity with jump popover, and keyboard shortcuts modal) with responsive desktop & 375px mobile presentation <!-- R7 -->
+- [x] T003 Extend `app/frontend/src/contexts/grid-v2-workspace-context.tsx` (and `app/frontend/src/contexts/grid-v2-workspace-context.test.tsx`) to support `hosts?: HostConnection[]` (with automatic `ShellHostsContext` host list integration when in desktop shell), per-host workspace prefetch & RTT latency / `isLocal` / unavailable classification, one-action `selectHostPage` / `selectHostTab`, strictly host-scoped `createSoloPageOnHost` / `createTopLeftTabOnHost` / `moveTabOnHost` / `renamePageOnHost` / `renameTabOnHost` / `closePageOnHost` / `closeTabOnHost`, and client-side cross-host refusal returning `"Tabs stay on <host>"` with zero network calls <!-- R1, R2, R5, R6 --> <!-- rework: remove zero-call-sites refreshHost & internal-only markTabRead from context value; strip issue-ID comment provenance -->
+- [x] T004 Create `app/frontend/src/components/grid/v2/grid-v2-sidebar-rows.tsx` implementing solo flat rows, collapsible multi-Tab Page rows with collapsed-only rollup (hidden when expanded), independent status channels (`StatusDot` CLI glyph + lower-right badge, inline PR chip, Operator headset, host-scoped right-aligned unread pip, `current` vs `lit` states), top-left Page `+`, accessible hover/focus-within row actions (inline rename disabling drag, keyboard `Move to Page` / `New Page`, Copy Tab ID/Link, common shell Close), and `application/x-grid-tab+json` drag sources + drop destinations <!-- R3, R4, R5, R6 --> <!-- rework: gate mutation controls/draggable on canMutate when outside GridV2WorkspaceProvider; fix collapsed unread subscription; pass human host name to writeGridTabDragPayload -->
+- [x] T005 Upgrade `app/frontend/src/components/grid/v2/grid-v2-sidebar.tsx` to render the full multi-host collapsible Workspace tree (collapse-all toggle, per-host local/latency/unavailable headers, host `+` new Page & drop target, persisted viewer fold/expand state in `localStorage`, live cross-host `"Tabs stay on <host>"` drag refusal note, `PlansSection`, and lower Host overview / Settings links) with colocated unit tests in `app/frontend/src/components/grid/v2/grid-v2-sidebar.test.tsx` covering real drags, synthetic header `application/x-grid-tab+json` drops, cross-host refusal, rollups, and accessible row actions <!-- R1, R2, R3, R4, R5, R6 --> <!-- rework: remove 11 unused override props/branches; gate standalone HostOverviewPage/PlanPage mounts with canMutate=Boolean(ctx); add section-level cross-host drag handlers for offline/folded/empty hosts; clear dragNote on window dragend; strip issue-ID comment provenance -->
+- [x] T006 [P] Create `app/frontend/src/components/grid/v2/grid-v2-footer.tsx` and colocated unit tests in `app/frontend/src/components/grid/v2/grid-v2-footer.test.tsx` implementing the compact footer (`host` with host-picker popover, `Page / Tab`, `branch`, `gridd` health without private IDs, terminal count, live activity with jump popover, and keyboard shortcuts modal) with responsive desktop & 375px mobile presentation <!-- R7 --> <!-- rework: reuse HostSectionIcon from components/sidebar/icons.tsx instead of duplicating ActivityIcon; strip issue-ID comment provenance -->
 
 ### Phase 3: Shell Integration, Harness Fixtures & Callers
 
@@ -185,46 +185,50 @@ Update `docs/specs/surface-layout.md`, `docs/specs/status-pyramid.md`, and `docs
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Sidebar renders a collapsible Workspace section per registered host with local/latency/unavailable indicator, collapse-all toggle, and host `+` button; unavailable hosts stay identifiable and never redirect actions to another host
-- [ ] A-002 R2: Clicking any Page or Tab under another host switches hosts and focuses that destination in one action while preserving the outgoing host's `selected_page_id`, `focused_tab_id`, `visible_tab_ids`, and layout
-- [ ] A-003 R3: Solo Pages render as flat rows and multi-Tab Pages render as collapsible groups; Tab rows independently render CLI/kind glyph, lower-right execution badge, inline PR chip, Operator headset, host-scoped right-aligned unread pip, and distinct `current` vs `lit` states
-- [ ] A-004 R4: Collapsed multi-Tab Pages roll up highest-priority child (`waiting` > `failed` > `working`), PR chip, Tab count, and unread pip ONLY while collapsed and stop repeating the rollup on the parent row when expanded
-- [ ] A-005 R5: Sidebar Page `+` adds to the deterministic top-left Pane (`placement.mode = "top_left"`); rows expose accessible hover/focus-within actions (rename, keyboard Move to Page, Copy Tab ID/Link, Close) using the common shell close action
-- [ ] A-006 R6: Shared `application/x-grid-tab+json` (`{host_id, tab_id}`) drag contract works for real sidebar drags and synthetic header payloads onto same-host Pages, child rows, and `+` (new Page), preserving Tab ID, live process, and Operator binding
-- [ ] A-007 R7: Compact footer renders and updates live for host (with switcher), Page / Tab, git branch, `gridd` health (zero private IDs), terminal count, activity summary, and keyboard shortcuts on desktop and compact 375px mobile
-- [ ] A-008 R8: `GridV2ShellEntry` uses `<Shell>` + `useSidebarResize()` preserving 160–480 px bounds, 45% viewport cap, occlusion shielding, focusable `role="separator"` keyboard controls, and `absolute` mobile drawer; `HostOverviewPage` and `PlanPage` sidebars continue working cleanly
-- [ ] A-009 R9: `docs/specs/surface-layout.md`, `docs/specs/status-pyramid.md`, and `docs/specs/ui-state.md` are updated and unit, desktop/mobile Playwright E2E, and `just demo` specs pass
+- [x] A-001 R1: Sidebar renders a collapsible Workspace section per registered host with local/latency/unavailable indicator, collapse-all toggle, and host `+` button; unavailable hosts stay identifiable and never redirect actions to another host
+- [x] A-002 R2: Clicking any Page or Tab under another host switches hosts and focuses that destination in one action while preserving the outgoing host's `selected_page_id`, `focused_tab_id`, `visible_tab_ids`, and layout
+- [x] A-003 R3: Solo Pages render as flat rows and multi-Tab Pages render as collapsible groups; Tab rows independently render CLI/kind glyph, lower-right execution badge, inline PR chip, Operator headset, host-scoped right-aligned unread pip, and distinct `current` vs `lit` states
+- [x] A-004 R4: Collapsed multi-Tab Pages roll up highest-priority child (`waiting` > `failed` > `working`), PR chip, Tab count, and unread pip ONLY while collapsed and stop repeating the rollup on the parent row when expanded
+- [x] A-005 R5: Sidebar Page `+` adds to the deterministic top-left Pane (`placement.mode = "top_left"`); rows expose accessible hover/focus-within actions (rename, keyboard Move to Page, Copy Tab ID/Link, Close) using the common shell close action
+- [x] A-006 R6: Shared `application/x-grid-tab+json` (`{host_id, tab_id}`) drag contract works for real sidebar drags and synthetic header payloads onto same-host Pages, child rows, and `+` (new Page), preserving Tab ID, live process, and Operator binding
+- [x] A-007 R7: Compact footer renders and updates live for host (with switcher), Page / Tab, git branch, `gridd` health (zero private IDs), terminal count, activity summary, and keyboard shortcuts on desktop and compact 375px mobile
+- [x] A-008 R8: `GridV2ShellEntry` uses `<Shell>` + `useSidebarResize()` preserving 160–480 px bounds, 45% viewport cap, occlusion shielding, focusable `role="separator"` keyboard controls, and `absolute` mobile drawer; `HostOverviewPage` and `PlanPage` sidebars continue working cleanly
+- [x] A-009 R9: `docs/specs/surface-layout.md`, `docs/specs/status-pyramid.md`, and `docs/specs/ui-state.md` are updated and unit, desktop/mobile Playwright E2E, and `just demo` specs pass
 
 ### Behavioral Correctness
 
-- [ ] A-010 R3: Focusing an unread Tab on the active host clears its unread pip without modifying its execution badge or PR chip; background host selection never clears unread on non-active hosts
-- [ ] A-011 R6: Dragging or dropping a Tab payload across hosts shows `"Tabs stay on <host>"` and issues zero `POST /api/grid/tabs/{tabId}/move` HTTP requests
-- [ ] A-012 R6: Drop handling resolves the source Tab's current Page from live host state (rejecting no-op same-Page drops and stale/invalid IDs) and never exposes internal `pane_<ULID>` IDs in DOM or drag payloads
+- [x] A-010 R3: Focusing an unread Tab on the active host clears its unread pip without modifying its execution badge or PR chip; background host selection never clears unread on non-active hosts
+- [x] A-011 R6: Dragging or dropping a Tab payload across hosts shows `"Tabs stay on <host>"` and issues zero `POST /api/grid/tabs/{tabId}/move` HTTP requests
+- [x] A-012 R6: Drop handling resolves the source Tab's current Page from live host state (rejecting no-op same-Page drops and stale/invalid IDs) and never exposes internal `pane_<ULID>` IDs in DOM or drag payloads
 
 ### Scenario Coverage
 
-- [ ] A-013 R1: Unit and Playwright tests exercise host switching across `aws-01`, `MacBook`, and an offline/unavailable host, confirming layout preservation and non-redirection
-- [ ] A-014 R4: Unit and Playwright tests exercise collapsing and expanding a multi-Tab Page with both `waiting` and `working` children, verifying `waiting` wins while collapsed and rollup disappears when expanded
-- [ ] A-015 R6: Playwright E2E exercises both actual sidebar row drag-and-drop AND synthetic `application/x-grid-tab+json` header payload drops onto an existing Page and onto `+` (new Page), verifying preserved `tab_<12>` ID and Operator headset
-- [ ] A-016 R7: Desktop (1280×800) and mobile (375×812) Playwright tests verify live footer updates and zero horizontal overflow on mobile
+- [x] A-013 R1: Unit and Playwright tests exercise host switching across `aws-01`, `MacBook`, and an offline/unavailable host, confirming layout preservation and non-redirection
+- [x] A-014 R4: Unit and Playwright tests exercise collapsing and expanding a multi-Tab Page with both `waiting` and `working` children, verifying `waiting` wins while collapsed and rollup disappears when expanded
+- [x] A-015 R6: Playwright E2E exercises both actual sidebar row drag-and-drop AND synthetic `application/x-grid-tab+json` header payload drops onto an existing Page and onto `+` (new Page), verifying preserved `tab_<12>` ID and Operator headset
+- [x] A-016 R7: Desktop (1280×800) and mobile (375×812) Playwright tests verify live footer updates and zero horizontal overflow on mobile
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R5: Inline rename disables `draggable` on the row, commits on Enter/blur, and cancels cleanly on Escape without triggering navigation or drag
-- [ ] A-018 R5: Closing an active-work terminal Tab or Page from the sidebar triggers the common shell active-work Cancel/Terminate confirmation (Cancel preserves the live Tab, Terminate closes it)
-- [ ] A-019 R6: Malformed `application/x-grid-tab+json` payloads, `pane_<ULID>` IDs, or drops onto an unavailable host are safely rejected without throwing or mutating state
+- [x] A-017 R5: Inline rename disables `draggable` on the row, commits on Enter/blur, and cancels cleanly on Escape without triggering navigation or drag
+- [x] A-018 R5: Closing an active-work terminal Tab or Page from the sidebar triggers the common shell active-work Cancel/Terminate confirmation (Cancel preserves the live Tab, Terminate closes it)
+- [x] A-019 R6: Malformed `application/x-grid-tab+json` payloads, `pane_<ULID>` IDs, or drops onto an unavailable host are safely rejected without throwing or mutating state
 
 ### Code Quality
 
-- [ ] A-020 Pattern consistency: New code follows existing frontend TypeScript/React conventions (`if` narrowing over `as` casts, colocated `.test.ts(x)`, Tailwind theme tokens with zero hardcoded hex, keyboard-first accessibility)
-- [ ] A-021 No unnecessary duplication: Existing `StatusDot`, `CliIcon`, `pr-status-model.ts`, `tab-unread.ts`, `Shell`, `useSidebarResize`, and `GridV2WorkspaceProvider` primitives are reused directly
-- [ ] A-022 Comment and test hygiene: Every new Playwright `test()` carries JSDoc **Proves:** and **Steps:** intent comments; code comments explain invariants/constraints without narration or change-ID provenance; zero polling `setInterval` loops added
+- [x] A-020 Pattern consistency: New code follows existing frontend TypeScript/React conventions (`if` narrowing over `as` casts, colocated `.test.ts(x)`, Tailwind theme tokens with zero hardcoded hex, keyboard-first accessibility)
+- [x] A-021 No unnecessary duplication: Existing `StatusDot`, `CliIcon`, `pr-status-model.ts`, `tab-unread.ts`, `Shell`, `useSidebarResize`, and `GridV2WorkspaceProvider` primitives are reused directly
+- [x] A-022 Comment and test hygiene: Every new Playwright `test()` carries JSDoc **Proves:** and **Steps:** intent comments; code comments explain invariants/constraints without narration or change-ID provenance; zero polling `setInterval` loops added
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/grid/v2/grid-v2-sidebar.tsx:182` (`GridV2SidebarProps.onSidebarResizeStart`) — pre-existing optional prop with zero callers now that `<Shell>` mounts `sidebarResizeHandle` via `useSidebarResize()`.
 
 ## Assumptions
 
