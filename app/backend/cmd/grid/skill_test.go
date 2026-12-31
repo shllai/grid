@@ -208,7 +208,7 @@ func TestTutorialLayoutValuesParse(t *testing.T) {
 		t.Fatalf("read canonical %s: %v", canonicalPath, err)
 	}
 
-	layoutPattern := regexp.MustCompile(`(?:xk|rk) tab layout '?([a-z(),:-]+)'?`)
+	layoutPattern := regexp.MustCompile(`(?:grid|xk|rk) tab layout '?([a-z(),:-]+)'?`)
 	layouts := layoutPattern.FindAllSubmatch(canonical, -1)
 	if len(layouts) == 0 {
 		t.Fatal("tutorial contains no explicit layout values")
@@ -360,10 +360,10 @@ func TestSkillTooManyArgsFailsFast(t *testing.T) {
 // TestSkillCoreIndexesEveryTopic pins discoverability: the core bundle is what
 // an agent loads every session (and what the MCP server serves as its
 // instructions), so a topic page it never names is a page no agent finds. Every
-// shipped content topic must appear in the core bundle as `xk skill <topic>`.
+// shipped content topic must appear in the core bundle as `grid skill <topic>`.
 func TestSkillCoreIndexesEveryTopic(t *testing.T) {
 	for _, name := range skillTopicNames() {
-		ref := "`xk skill " + name + "`"
+		ref := "`grid skill " + name + "`"
 		if !bytes.Contains(skillBundle, []byte(ref)) {
 			t.Errorf("core bundle never names topic %q (want %s in its Topics index)", name, ref)
 		}
@@ -385,9 +385,9 @@ var skillTopicPlaceholderRe = regexp.MustCompile(`<[A-Za-z][^<>]*>`)
 // `[--mode <mode>]`; the brackets are dropped so the flag is still resolved.
 var skillTopicOptionalRe = regexp.MustCompile(`\[(-[^\]]*)\]`)
 
-// skillTopicCommandRe marks where an xk/rk invocation starts in a fenced shell
-// line: `xk ` or `rk ` at line start or after whitespace, `(` or `$`.
-var skillTopicCommandRe = regexp.MustCompile(`(?:^|[\s($])(?:xk|rk) `)
+// skillTopicCommandRe marks where a grid/xk/rk invocation starts in a fenced shell
+// line: `grid `, `xk `, or `rk ` at line start or after whitespace, `(` or `$`.
+var skillTopicCommandRe = regexp.MustCompile(`(?:^|[\s($])(?:grid|xk|rk) `)
 
 // skillTopicSeparators end an invocation: a comment, pipe, list operator,
 // subshell close, or redirect.
@@ -462,7 +462,7 @@ func skillTopicInvocations(content []byte) []string {
 		line = skillTopicPlaceholderRe.ReplaceAllString(line, "QUOTED")
 		line = skillTopicOptionalRe.ReplaceAllString(line, "$1")
 		for _, loc := range skillTopicCommandRe.FindAllStringIndex(line, -1) {
-			invocation := line[loc[1]-len("rk "):]
+			invocation := strings.TrimLeft(line[loc[0]:], " \t($")
 			for _, sep := range skillTopicSeparators {
 				if i := strings.Index(invocation, sep); i >= 0 {
 					invocation = invocation[:i]
@@ -734,17 +734,17 @@ func TestSkillCanonicalTabURLCoverage(t *testing.T) {
 		{
 			name:    "address",
 			content: skillAddressTopic,
-			wants:   []string{"xk tab url", "xk whoami", "IsSelf", "GRID_MCP_TOOL_CHILD=1", "#web/<n>"},
+			wants:   []string{"grid tab url", "grid whoami", "IsSelf", "GRID_MCP_TOOL_CHILD=1", "#web/<n>"},
 		},
 		{
 			name:    "core",
 			content: skillBundle,
-			wants:   []string{"xk tab url", "[host/]{server}/@N", "IsSelf", "xk skill address"},
+			wants:   []string{"grid tab url", "[host/]{server}/@N", "IsSelf", "grid skill address"},
 		},
 		{
 			name:    "messaging",
 			content: skillMessagingTopic,
-			wants:   []string{"## Paste-a-URL handoff pattern", "xk tab url", "xk mux capture https://", "IsSelf"},
+			wants:   []string{"## Paste-a-URL handoff pattern", "grid tab url", "grid mux capture https://", "IsSelf"},
 		},
 		{
 			name:    "mux",
@@ -764,7 +764,7 @@ func TestSkillCanonicalTabURLCoverage(t *testing.T) {
 		{
 			name:    "display",
 			content: skillDisplayTopic,
-			wants:   []string{"xk tab url", "<canonicalUrl>/{server}/{N}", "[host/]{server}/@N"},
+			wants:   []string{"grid tab url", "<canonicalUrl>/{server}/{N}", "[host/]{server}/@N"},
 		},
 	}
 	for _, tc := range checks {

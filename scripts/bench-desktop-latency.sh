@@ -18,9 +18,4 @@ export PATH="${tmux_bin}:${gmux_bin}:$PATH"
 "$SCRIPT_DIR/compile-desktop.sh" "$REPO_ROOT/app/desktop"
 "$SCRIPT_DIR/stage-desktop-ui.sh" --build
 
-# Ensure backend embed dir has the built frontend for `grid serve`.
-rm -rf "$REPO_ROOT/app/backend/build/frontendembed/frontend"
-cp -r "$REPO_ROOT/app/frontend/dist" "$REPO_ROOT/app/backend/build/frontendembed/frontend"
-touch "$REPO_ROOT/app/backend/build/frontendembed/frontend/.gitkeep"
-
 exec node "$REPO_ROOT/app/desktop/tests/e2e/bundled-ui-latency.mjs"

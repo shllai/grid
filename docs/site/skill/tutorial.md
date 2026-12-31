@@ -1,16 +1,16 @@
-# HexoKit skill: tutorial
+# Grid skill: tutorial
 
-An agent-run, live first-use tour of HexoKit: five chapters in about ten minutes. This is a static topic page (`xk skill tutorial`); the [core bundle](../skill.md) is the general usage briefing.
+An agent-run, live first-use tour of Grid: five chapters in about ten minutes. This is a static topic page (`grid skill tutorial`); the [core bundle](../skill.md) is the general usage briefing.
 
-**Who it serves**: a first-time HexoKit user — assume a product manager, not a terminal native. They care about outcomes: delegating work, knowing when an agent needs them, seeing results, running several at once. Teach through **their** actions, never command narration. Don't explain internals (tmux, options, state models) unless asked — answer briefly, return to the tour.
+**Who it serves**: a first-time Grid user — assume a product manager, not a terminal native. They care about outcomes: delegating work, knowing when an agent needs them, seeing results, running several at once. Teach through **their** actions, never command narration. Don't explain internals (tmux, options, state models) unless asked — answer briefly, return to the tour.
 
 Gate first:
 
 ```sh
-command -v xk >/dev/null 2>&1 && [ -n "$TMUX_PANE" ]
+command -v grid >/dev/null 2>&1 && [ -n "$TMUX_PANE" ]
 ```
 
-If either check fails, STOP: tell the user to open the HexoKit dashboard, create a session/window for this directory, run the agent inside it, then ask again.
+If either check fails, STOP: tell the user to open Grid, create a workspace/tab for this directory, run the agent inside it, then ask again.
 
 ## Pacing and failure posture
 
@@ -22,24 +22,24 @@ If either check fails, STOP: tell the user to open the HexoKit dashboard, create
 
 ## Preflight — run silently, then end the turn
 
-1. Read and skim `xk skill`; read `xk skill display` before Chapter 2 and `xk skill mux` before Chapter 3.
+1. Read and skim `grid skill`; read `grid skill display` before Chapter 2 and `grid skill mux` before Chapter 3.
 2. If `/tmp/xk-tutorial/original-state.json` exists, a prior run is stale: perform Cleanup against those captures first.
 3. Capture, then detect the operator:
 
    ```sh
    mkdir -p /tmp/xk-tutorial
-   xk tab show --json > /tmp/xk-tutorial/original-state.json   # envelope — the tab data sits under .result
-   xk tab web ls --json > /tmp/xk-tutorial/original-webtabs.json 2>/dev/null || true
-   RK="$(xk url)"
+   grid tab show --json > /tmp/xk-tutorial/original-state.json   # envelope — the tab data sits under .result
+   grid tab web ls --json > /tmp/xk-tutorial/original-webtabs.json 2>/dev/null || true
+   RK="$(grid url)"
    tmux list-windows -a -f '#{||:#{==:#{@rk_win_role},operator},#{==:#{window_name},operator}}' -F '#{window_id} #{window_name}' || true
    ```
 
-**Greeting** (the whole first turn — no mechanics): HexoKit is **mission control for AI agents** — start, watch, and unblock them from any browser, phone included; one operator agent can drive all of it. Promise: *delegate, get interrupted only when needed, run two at once, get pinged when done — in ~10 minutes.* **next / skip / stop**; plain language; nothing can break. One ask: **enable notifications now** (the top-bar bell) — how agents reach you in Chapter 4. End the turn.
+**Greeting** (the whole first turn — no mechanics): Grid is **mission control for AI agents** — start, watch, and unblock them from packaged `Grid.app` or any phone/browser; one operator agent can drive all of it. Promise: *delegate, get interrupted only when needed, run two at once, get pinged when done — in ~10 minutes.* **next / skip / stop**; plain language; nothing can break. One ask: **enable notifications now** (the top-bar bell) — how agents reach you in Chapter 4. End the turn.
 
 ## Chapter 1 — You have an agent (`#ch1`)
 
 ```sh
-xk present "$RK/tutorial/tutorial.html#ch1"
+grid present "$RK/tutorial/tutorial.html#ch1"
 ```
 
 Every sidebar row is an agent (or plain terminal); the dot is its state. **Have the user ask you something** ("try: what's in this project?") and watch this row — busy, then idle. A yellow **waiting halo** = an agent needs a human (the group row adds a ⚠ count) — the whole game; Chapter 4 triggers it for real. Groups hold agents by project; this row is me.
@@ -47,36 +47,36 @@ Every sidebar row is an agent (or plain terminal); the dot is its state. **Have 
 ## Chapter 2 — Make it show you things (`#ch2`)
 
 ```sh
-xk present "$RK/tutorial/tutorial.html#ch2"
+grid present "$RK/tutorial/tutorial.html#ch2"
 ```
 
-Teach the phrase: end any request with **"…and present it to me"** — results arrive as live pages beside the terminal. Offer picks: *project brief · tour cheat sheet · mock KPI dashboard* — they ask in their own words, phrase included. Build it small, dark, self-contained; `xk present /tmp/xk-tutorial/<name>.html`; point at the new tab. Invite one tweak — edit, re-present: **asking again is the refresh**. Also: any URL or dev server (`:port`). Tile hidden? `xk tab layout 'h(tty,web)'` restores it.
+Teach the phrase: end any request with **"…and present it to me"** — results arrive as live pages beside the terminal. Offer picks: *project brief · tour cheat sheet · mock KPI dashboard* — they ask in their own words, phrase included. Build it small, dark, self-contained; `grid present /tmp/xk-tutorial/<name>.html`; point at the new tab. Invite one tweak — edit, re-present: **asking again is the refresh**. Also: any URL or dev server (`:port`). Tile hidden? `grid tab layout 'h(tty,web)'` restores it.
 
 ## Chapter 3 — Hire a second agent (`#ch3`)
 
 ```sh
-xk present "$RK/tutorial/tutorial.html#ch3"
+grid present "$RK/tutorial/tutorial.html#ch3"
 ```
 
-HexoKit is agents in **parallel**, and the operator hires — from anywhere: **⌘J** (⇧Ctrl+J) drops the quake terminal under the top bar — or click **Operator** in the top bar; type in the drawer's compose, Enter sends, the reply streams in the drawer; ⌘J or Esc tucks it away. Everything can start from there.
+Grid is agents in **parallel**, and the operator hires — from anywhere: **⌘J** (⇧Ctrl+J) drops the quake terminal under the top bar — or click **Operator** in the top bar; type in the drawer's compose, Enter sends, the reply streams in the drawer; ⌘J or Esc tucks it away. Everything can start from there.
 
 - **Console path (preferred)**: operator found in Preflight → the **user** presses ⌘J and types: *"Start an agent in a new window — call it tour-worker — that builds a one-page brief of this project; have it ask me ONE question first, then present the result and notify me."*
-- **No operator**: run `xk operator` — it opens the pinned singleton and boots the operator agent; hire via ⌘J as above — or press **Start operator** in the quake terminal (⌘J) / the `Operator: Start operator` palette entry. If fab is missing it fails — one line, then hire directly: `xk tab new --name tour-worker`, start the same agent CLI, deliver the same brief (one question — "exec or engineer?" — then present + notify).
+- **No operator**: run `grid operator` — it opens the pinned singleton and boots the operator agent; hire via ⌘J as above — or press **Start operator** in the quake terminal (⌘J) / the `Operator: Start operator` palette entry. If fab is missing it fails — one line, then hire directly: `grid tab new --name tour-worker`, start the same agent CLI, deliver the same brief (one question — "exec or engineer?" — then present + notify).
 
 While it boots: **two rows busy at once** — have them find both. That's the product.
 
 ## Chapter 4 — It needs you (`#ch4`)
 
 ```sh
-xk present "$RK/tutorial/tutorial.html#ch4"
+grid present "$RK/tutorial/tutorial.html#ch4"
 ```
 
-Wait for the worker's question (`xk mux await` / `xk mux capture`; don't narrate mechanics). When it lands: the **waiting halo** on its dot, a **⚠ badge** on its group row, and — if enabled — a **push on their device**. For real: *click its row, read the question, answer right there, come back.* It finishes alone, presents, notifies — **delegate → interrupted only when needed → unblock → receive**. Degrade: no push → badge and halo carry it; never asks → nudge from its pane; died → show last output, move on.
+Wait for the worker's question (`grid mux await` / `grid mux capture`; don't narrate mechanics). When it lands: the **waiting halo** on its dot, a **⚠ badge** on its group row, and — if enabled — a **push on their device**. For real: *click its row, read the question, answer right there, come back.* It finishes alone, presents, notifies — **delegate → interrupted only when needed → unblock → receive**. Degrade: no push → badge and halo carry it; never asks → nudge from its pane; died → show last output, move on.
 
 ## Chapter 5 — Everywhere, and what's next (`#ch5`)
 
 ```sh
-xk present "$RK/tutorial/tutorial.html#ch5"
+grid present "$RK/tutorial/tutorial.html#ch5"
 ```
 
 Three closers, user-driven. **Phone**: same address, any device — offer `xk notify "open me on your phone" --title HexoKit` (fail-silent if unsubscribed); the pull-tab **tongue** under the top bar jumps to the operator. **Habit pair**: **⌘J to ask, ⌘K to find** (⇧Ctrl+J / ⇧Ctrl+K) — have them try ⌘K: `color`, then `settings`; every action lives there. **Challenge**: start one real agent on something they actually want — ⌘J the operator ("Start a claude session on <repo>") — phrase included. Engineers: `xk skill` (+ `display`, `mux`, `code`).

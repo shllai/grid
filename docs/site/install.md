@@ -1,6 +1,6 @@
 # Install & access
 
-How to install Grid, keep it up to date, check your runtime, set up a development environment, and reach the workspace UI over HTTPS.
+How to install Grid, run headless `gridd` under OS supervision, use packaged `Grid.app`, keep components up to date, diagnose issues offline, and reach Grid over Tailscale HTTPS.
 
 ## Install
 
@@ -10,67 +10,59 @@ Install via the [shll toolkit](https://shll.ai) bootstrap:
 curl -fsSL https://shll.ai/install | sh
 ```
 
-This installs the toolkit — including standalone `grid` (`shllai/grid`), its managed `gmux`/`gmuxd` terminal engine (`shllai/gmux`), and sibling tools (`wt`, `fab-kit`, `gig`, …) — directly from GitHub Releases (`grid-{version}-{os}-{arch}.tar.gz` and `gmux-{version}-{os}-{arch}.tar.gz` verified against `checksums.txt`) with zero Homebrew or `sudo` prerequisite. To install only Grid and shll, run `curl -fsSL https://shll.ai/install | sh -s -- grid` instead.
+This installs the toolkit — including standalone `grid` (`shllai/grid`), headless `gridd`, its managed `gmux`/`gmuxd` terminal engine (`shllai/gmux`), and sibling tools (`wt`, `fab-kit`, `gig`, …) — directly from GitHub Releases (`grid-{version}-{os}-{arch}.tar.gz` and `gmux-{version}-{os}-{arch}.tar.gz` verified against `checksums.txt`) with zero Homebrew or `sudo` prerequisite.
+
+You can also install individual `shll` profiles:
+
+```bash
+shll install grid          # CLI + managed gmux/gmuxd (for workstation CLI or remote client use)
+shll install gridd         # headless server + CLI + gmux/gmuxd (for headless Linux/macOS hosts)
+shll install grid-desktop  # packaged Grid.app / grid-desktop only (SHA256-verified)
+shll install grid --all    # full stack: CLI, gridd, gmux/gmuxd, and Grid.app
+```
 
 Install your agent CLI (Claude Code, Codex, …) before Grid, or run `grid agent setup` after installing one — the install wires dashboard hooks only for agent CLIs already on your `PATH`.
 
-From there, a clean install to a working workspace with one agent running is:
+### Clean headless server quickstart
+
+On a server or local development machine:
 
 ```bash
-grid daemon start               # start the Grid daemon on :6133
-open http://localhost:6133      # open Grid in your browser
+grid daemon supervise on --now  # register & start supervised headless gridd (or `grid daemon start`)
 grid riff                       # spawn an agent workspace (--skill /name picks the slash-command)
 ```
 
-The daemon listens on port **6133** by default (isolated from stable HexoKit on `:6123`). To move it durably, set `port: 4000` in `~/.config/grid/config.yaml` and run `grid daemon restart` — `GRID_PORT` still wins when set (precedence: default 6133 < config.yaml < `GRID_PORT`). Re-point any Tailscale Serve mapping or bookmarks after a move.
+`gridd` listens on port **6133** by default (isolated from HexoKit on `:6123`) and runs headless without serving a browser SPA (`GET /` returns `404` JSON `headless_server`). Connect to it with packaged `Grid.app` (`grid desktop install` or `shll install grid-desktop`) or drive it with the `grid` CLI.
 
-Nothing starts the daemon again after a reboot unless you ask for it — see [Start at boot](#start-at-boot).
+To move the port durably, set `port: 4000` in `~/.config/grid/config.yaml` and run `grid daemon supervise restart` (`GRID_PORT` still wins when set; precedence: default 6133 < `config.yaml` < `GRID_PORT`).
 
-On macOS and Linux, the [desktop app](#desktop-app) (`Grid.app` / `grid-desktop`) is an alternative front door: `grid desktop install`, then open the app — its welcome page starts the daemon for you (one **Start & connect** click) and can also connect to Grid on other machines via a URL.
+`shll setup agent` (which delegates to `grid agent setup` and runs automatically at the end of a toolkit install) installs agent-harness hooks into your user-global agent configs — Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Kimi Code, OpenCode, and Antigravity CLI, each wired when its binary is on `PATH` — so terminals running an agent report live **active/waiting/idle** state in Grid. Codex additionally needs its native trust review (`/hooks` inside `codex`). See the [agent hook integrations](agent-hooks.md) page for details.
 
-The last step also needs your agent CLI on `PATH` — see [Prerequisites](#prerequisites) below.
+## OS supervision & service restarts (`gridd`)
 
-`shll setup agent` (which delegates to `grid agent setup`, and runs automatically at the end of a toolkit install) installs agent-harness hooks into your user-global agent configs — Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Kimi Code, OpenCode, and Antigravity CLI, each wired when its binary is on `PATH` — so terminals running an agent report live **active/waiting/idle** state in Grid. It shows the diff and asks before writing; re-running is idempotent, and `grid agent setup --uninstall` removes exactly the Grid-owned entries. Codex additionally needs its native trust review (`/hooks` inside `codex`) before its hooks run. Until the setup has run (and agent sessions are restarted so new sessions pick up the hooks), agent state shows `—`. The same setup places the `/grid-operator` skill — a pointer to `grid skill operator` that `grid operator` types into the operator agent. See the [agent hook integrations](agent-hooks.md) page for the per-harness capability matrix and [Agent state in the README](https://github.com/shllai/grid/blob/main/README.md#agent-state) for how the hooks work.
-
-## tmux version (≥ 3.4)
-
-HexoKit requires **tmux 3.4 or newer**. The version is checked at runtime against whatever `tmux` your `PATH` resolves: `xk daemon start` prints a one-line warning below the floor (and still starts), and `xk doctor` reports the version on its tmux row.
-
-The recommended upgrade path is Homebrew on **both** platforms:
+OS-supervised headless `gridd` is the default server lifecycle on Linux (`systemd --user`) and macOS (`launchd`):
 
 ```bash
-brew upgrade tmux     # macOS
-brew install tmux     # Linux — your distro's tmux is too old on older LTS releases
+grid daemon supervise on --now   # install, enable, and start gridd (`grid daemon start` does this too)
+grid daemon supervise status     # offline-capable status of gridd + all gmuxd workspace engines
+grid daemon supervise restart    # restart gridd cleanly without touching live gmuxd terminals
+grid daemon supervise stop       # intentionally stop gridd (live gmuxd terminals keep running)
+grid daemon supervise logs       # tail recent gridd logs
+grid daemon supervise diagnose   # full offline diagnostics (server loss vs real engine loss)
+grid daemon supervise off --stop # remove OS registration (and optionally stop gridd)
 ```
 
-Two caveats:
+`grid daemon start`, `stop`, `restart`, and `status` default to supervised `gridd` on supported hosts (falling back cleanly in containers without systemd).
 
-- **PATH order matters.** On Linux, `brew shellenv` must put Homebrew's bin **before** `/usr/bin`, or the distro tmux keeps winning and the runtime check keeps warning — it probes the `tmux` your `PATH` actually resolves, which is exactly the binary HexoKit uses.
-- **Upgrades are latent.** An upgraded binary takes effect only at the next `tmux kill-server` — the running tmux server keeps its old binary, and the upgrade itself never kills your sessions.
-
-## Start at boot
-
-By default the daemon runs only when you start it, so after a reboot it stays down until you run `xk daemon start` — and until then your scheduled `xk cron` prompts (reminders, the operator's ticks) don't fire. Autostart hands the start to your OS's per-user service manager:
-
-```bash
-xk daemon autostart on          # Linux: boot; macOS: login only (not boot)
-xk daemon autostart on --now    # register and start it now too (a no-op if it is already running)
-xk daemon autostart status      # registered? enabled? actual boot readiness and last start result
-xk daemon autostart off         # remove the registration; the running daemon and Linux lingering stay on
-```
-
-- **Started once, never supervised.** The OS starts the daemon once and never restarts it. A daemon that crashes stays down until `xk daemon start`, the same as without autostart.
-- **Off by default.** Nothing is registered until you run `autostart on`. Every verb is idempotent and takes `--json`.
-- **Linux** — a systemd user unit, `~/.config/systemd/user/hexokit-daemon.service`, plus lingering for your user. `autostart on` first checks that the daemon will find `tmux`: the one shll installs, or else one that resolves in your login shell under a clean, service-like environment. It fails before installing anything if there is neither. After installing and enabling the unit it tries `loginctl enable-linger <user>` unprivileged, then `sudo loginctl enable-linger <user>` with a password prompt on a TTY or `sudo -n` without one. It verifies `Linger=yes` after each attempt. If lingering cannot be enabled, it disables and removes the unit and exits non-zero with the reason and this manual fix:
-
+- **Live terminals survive `gridd` restarts, stops, and crashes.** Per-workspace `gmuxd` terminal engines run in independent OS units/jobs (`grid-mux-<mux_id>.service` on Linux systemd, detached launchd jobs/process groups on macOS) and sibling tmux services stay isolated. Restarting or stopping `gridd` never interrupts running agents, PTY state, terminal identity, or workspace/plan state.
+- **Linux (`systemd --user`)** — installs `~/.config/systemd/user/gridd.service` with `KillMode=process` and `Restart=on-failure`, verifies `gmuxd` reachability in your login shell, enables the unit, and ensures user lingering (`loginctl enable-linger <user>`, falling back to `sudo loginctl enable-linger <user>` on TTY or `sudo -n`). If lingering cannot be enabled interactively, it rolls back cleanly and prints:
   ```bash
   sudo loginctl enable-linger "$USER"
   ```
-
-  `autostart off` removes the unit but **leaves lingering alone**, because other services may rely on it. A machine without a systemd user manager gets an error naming that requirement.
-- **macOS** — a LaunchAgent, `~/Library/LaunchAgents/ai.shll.hexokit.daemon.plist`, which starts the daemon at **login only (not boot)**. Its output goes to `~/.local/state/hexokit/logs/autostart.log`.
-- **Your login profile is the environment.** The daemon is started through your login shell, and every agent HexoKit spawns later inherits that environment. A login shell reads `~/.zprofile` (zsh) or `~/.bash_profile` / `~/.profile` (bash), **not** `~/.zshrc` or `~/.bashrc`, so keep `PATH`, credentials and any `TMUX_TMPDIR` export in the login profile. For Homebrew on Linux, add `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"` there if the tmux preflight fails.
-- **Where it shows.** `xk daemon autostart status` prints `Autostart: on (boot)` only for actual boot readiness. Other values are `login only (not boot)` on macOS, `off (lingering is off)`, `off (lingering unknown)`, `off (registered but disabled)`, or plain `off`. Hints cover stale registrations and the lingering fix. `xk doctor` has a `daemon autostart` row, and the Host page's HexoKit card shows the same line (read-only) with the enable command after every off-prefixed reason. **Settings → General → Daemon** exposes an interactive **Daemon autostart** toggle on both Linux (boot via systemd + lingering) and macOS (login via LaunchAgent); if a strict Linux host needs an interactive `sudo` password for lingering, the row shows the exact `sudo loginctl enable-linger <user>` command ready to copy. The stopped-local [desktop app](#desktop-app) recover page also offers an explicit **Start at boot** checkbox on Linux. Having both the app and service manager start the daemon still ends with one daemon.
+  `grid daemon supervise off` removes the unit and leaves lingering enabled.
+- **macOS (`launchd`)** — installs `~/Library/LaunchAgents/ai.shll.grid.gridd.plist` with `KeepAlive` on crash, `ThrottleInterval=5`, and `AbandonProcessGroup=true` (starts at **login only**, not boot). Logs write to `~/.local/state/grid/logs/gridd.log`.
+- **Login profile environment.** `gridd` starts through your login shell (`~/.zprofile` or `~/.bash_profile` / `~/.profile`, **not** `~/.zshrc` / `~/.bashrc`), so keep `PATH` and credentials in your login profile.
+- **Offline diagnostics.** When `Grid.app` or CLI cannot reach `gridd`, run `grid daemon supervise status` or `grid daemon supervise diagnose --json` locally — it inspects the OS service manager, port owner, `state.db` (read-only), live `gmuxd` sockets over HMXP, and logs without requiring `gridd` to be running, distinguishing `server_down_engines_alive` from `server_up_engine_lost` or `both_down`.
 
 ## Upgrade
 
@@ -78,97 +70,75 @@ xk daemon autostart off         # remove the registration; the running daemon an
 grid update
 ```
 
-`grid update` delegates to `shll update grid` and restarts the daemon so the new binary takes effect immediately (while detached `gmuxd` workspace terminals keep running). It also runs the desktop and managed code-server update legs when installed.
+`grid update` delegates to `shll update grid` (with SHA256 verification and atomic swap) and runs `grid update --post-swap`, which refreshes any stale `gridd` supervision unit non-interactively and restarts a running `gridd` while leaving live `gmuxd` workspace terminals running. It also updates `Grid.app` and Grid-managed `code-server` when installed.
 
-## Desktop app
+## Desktop app (`Grid.app`)
 
-The optional desktop shell (`Grid.app`, `ai.shll.grid`) wraps Grid in a native window and frees the browser-reserved `⌘` keyboard tier. Install and update it with the CLI (macOS and Linux):
-
-```bash
-grid desktop install    # fetch the latest shllai/grid release and install it
-grid desktop update     # same, but a no-op when already current
-grid desktop status     # installed vs latest version (read-only)
-```
-
-The CLI path is the primary one for a reason. On macOS the DMGs are ad-hoc signed (no notarization), so a browser download is stamped with `com.apple.quarantine` and Gatekeeper blocks the app on every install and update; quarantine comes from the *downloading application* — command-line tools don't apply it — so the CLI produces a quarantine-free install that opens cleanly every time, verifying the download itself (SHA256 against the release digest, plus `codesign --verify --deep --strict`) before installing. Use `--path <dir>` to install somewhere other than `/Applications` (macOS) or `~/.local/state/grid/desktop` (Linux), and `--version <tag>` to pin a specific release.
-
-On Linux the recommended path is the toolkit installer followed by the CLI:
+Packaged `Grid.app` (`grid-app://ui/`) is the default desktop client on macOS, Linux, and Windows, freeing browser-reserved `⌘` chords and connecting one local app to multiple remote or local headless `gridd` hosts. Install and update it via `shll` or the CLI:
 
 ```bash
-curl -fsSL https://shll.ai/install | sh   # installs the toolkit, including grid + gmux
-grid desktop install                      # installs Grid desktop
+shll install grid-desktop # or `grid desktop install`
+grid desktop update       # no-op when already current
+grid desktop status       # installed vs latest version (read-only)
 ```
 
-`grid desktop install` downloads `grid-desktop-<version>-<arch>.AppImage` for your architecture, verifies its release digest (a release without one is refused), extracts it once into `~/.local/state/grid/desktop/<version>/` with an atomically-flipped `current` symlink, and writes a `grid-desktop.desktop` launcher entry, icon, and `~/.local/bin/grid-desktop` symlink. Updates arrive via `grid desktop update` or the app's **Restart to Update** menu item — the running app is quit gracefully, swapped, and relaunched. `grid desktop uninstall` removes the install and its desktop integration (your app settings under `~/.config/Grid` are kept).
-
-Without the CLI on Linux, the fallback is manual: download `grid-desktop-<version>-<arch>.AppImage` for your architecture (`x86_64` or `arm64`) from [GitHub Releases](https://github.com/shllai/grid/releases), `chmod +x` it, and run it — with `./grid-desktop-<version>-<arch>.AppImage --appimage-extract-and-run` when libfuse2 is missing. On macOS without the CLI: download `grid-desktop-<version>-<arch>.dmg`, drag **Grid.app** into Applications, and clear quarantine via System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/Grid.app"`). On Windows: download and run `grid-desktop-<version>-x64.exe` from [GitHub Releases](https://github.com/shllai/grid/releases/latest).
+On macOS the CLI/shll path produces a quarantine-free, SHA256-verified, `codesign --verify --deep --strict` checked install of `/Applications/Grid.app`. On Linux it verifies the release SHA256 digest (`grid-desktop-checksums.txt`), extracts `grid-desktop-<version>-<arch>.AppImage` into `~/.local/state/grid/desktop/<version>/` with an atomic `current` symlink, and writes a `.desktop` entry + `~/.local/bin/grid-desktop`. On Windows, download `grid-desktop-<version>-x64.exe` from [GitHub Releases](https://github.com/shllai/grid/releases/latest).
 
 ### Standalone desktop usage (no local CLI or `gridd` required)
 
 You can run `Grid.app` / `grid-desktop` on a clean Mac or workstation with **only the desktop app installed** (no local `grid` CLI or `gridd`):
 
-- **Packaged UI offline boot**: `Grid.app` ships the React UI locally (`grid-app://ui/`), boots offline when no local daemon is installed, and keeps local server controls optional (`Local server: not installed`).
-- **Direct URLs & SSH tunnels**: connect to remote headless `gridd` VMs either directly (HTTPS / Tailscale URL) or through an app-owned **SSH Tunnel** directly inside the Add Host form. SSH tunnel definitions live only in desktop-local `<userData>/hosts.json` (never in `~/.config/grid/hosts.yaml`), and `Grid.app` closes its local `ssh` forwards on quit while leaving remote `gridd` and `gmuxd` sessions running uninterrupted.
-- **SSH tunnel prerequisites**: OpenSSH client (`ssh`) on `PATH`, non-interactive key-based / `ssh-agent` / `~/.ssh/config` authentication (password prompts are not supported and no passwords or tokens are persisted), and the remote host key already trusted in `~/.ssh/known_hosts` (run `ssh <target>` once in a terminal if prompted).
-- **Standalone updates without the CLI**: when no `grid` CLI is installed, `Grid.app` checks `https://api.github.com/repos/shllai/grid/releases/latest` periodically and surfaces **Download Update (vX.Y.Z available)…** in the App/File menu, opening the release download directly in your browser without invoking `grid`. (When `grid` CLI is installed, **Restart to Update** continues to drive `grid desktop update` automatically.)
-- **Shared host registry & login recovery**: `Grid.app` shares `~/.config/grid/hosts.yaml` (`GRID_CONFIG_DIR`) with `grid hosts` CLI via cross-process locking, while keeping per-window host selection and `GRID_API_TOKEN` bearer auth tokens strictly in memory (`auth_required` recovery prompts on HTTP `401` and never writes credentials to disk).
+- **Packaged UI offline boot**: `Grid.app` ships the React UI locally (`grid-app://ui/`), boots offline with zero local CLI subprocess spawns when no local `grid` is installed, and marks local server controls optional (`not installed (optional)`).
+- **Direct URLs & SSH tunnels**: connect to remote headless `gridd` VMs directly (HTTPS / Tailscale URL) or through an app-owned **SSH Tunnel** directly inside the Add Host form. SSH tunnel definitions live only in desktop-local `<userData>/hosts.json` (never in `~/.config/grid/hosts.yaml`), and `Grid.app` closes its local `ssh` forwards on quit while leaving remote `gridd` and `gmuxd` sessions running uninterrupted.
+- **SSH tunnel prerequisites**: OpenSSH client (`ssh`) on `PATH`, non-interactive key-based / `ssh-agent` / `~/.ssh/config` authentication, and the remote host key already trusted in `~/.ssh/known_hosts`.
+- **Standalone updates without the CLI**: when no `grid` CLI is installed, `Grid.app` checks GitHub Releases periodically and offers **Download Update (vX.Y.Z available)…** in the App/File menu. When `grid` CLI is installed, **Restart to Update** drives `grid desktop update` automatically.
+- **Shared host registry & login recovery**: `Grid.app` shares `~/.config/grid/hosts.yaml` (`GRID_CONFIG_DIR`) with `grid hosts` via cross-process locking, while keeping per-window host selection and `GRID_API_TOKEN` bearer auth tokens strictly in memory.
 
-Inside the app, when a local `grid`/`gridd` install is present, **This Mac** / **This Machine** detects supervised `gridd` (`grid daemon supervise`) or legacy daemon state even when the local HTTP API is down; every daemon action remains an explicit click, and your `gmuxd` terminals survive server restarts and app exits.
+When local `grid`/`gridd` IS installed, **This Mac** / **This Machine** detects supervised `gridd` state offline and **Start** / **Restart** / **Stop** drive `grid daemon supervise` explicitly without disturbing live `gmuxd` terminals.
 
-## code-server (the code lens)
+## Preserved resource endpoints & code-server
 
-The daemon starts a managed **code-server** beside it (its own `rk-code-server` tmux session on the same socket), powering the dashboard's `code` lens and CODE panel surface — a full editor at the window's git root, served same-origin behind the stable `/code/` route.
+Headless `gridd` preserves every server-side resource endpoint and `Grid.app` routes them to the bound host origin:
 
-HexoKit owns the install: on first daemon start with no code-server anywhere, a `code-server-install` window in the `rk-jobs` session downloads the latest digest-verified standalone release into `~/.local/state/hexokit/code-server/bin/` (it keeps the current and previous versions). The manual equivalent is `xk code-server install`; `xk code-server update` upgrades, and `xk update` runs that leg automatically. A code-server you installed yourself on `PATH` is respected and never touched.
+- `/code/*` — `gridd`-managed **code-server** (powered by embedded `grid-code-bridge`, loopback-only on `GRID_PORT+2`, or `GRID_CODE_SERVER_PORT`).
+- `/present/*` — live file/directory previews (`grid present <path>`) with Markdown/Excalidraw viewer support and `?raw=1`.
+- `/files/*`, `/proxy/{port}/*`, `/api/plans/{id}/artifacts/*` — workspace files, local port reverse proxy, and plan artifacts.
+- `/ws/gui/{id}` and `/ws/tunnel` — host GUI RFB relay and web-tile TCP tunnel.
 
-It binds loopback-only on `RK_PORT+2`; set `RK_CODE_SERVER_PORT` only to point HexoKit at an externally managed instance instead. `xk daemon stop` deliberately leaves code-server running; `xk doctor` reports its presence and reachability.
+## Prerequisites & diagnostics
 
-## Prerequisites
-
-`xk riff` requires:
-
-- A running tmux session (`$TMUX` set).
-- [`wt`](https://github.com/shllai/wt) on your `PATH` — included with the [toolkit one-liner](https://shll.ai); after a minimal HexoKit-only install, add it with `shll install wt`.
-- The launcher (default `claude --dangerously-skip-permissions`) available.
-- Optional — the GUI tile (the host's desktop in the dashboard) needs a VNC X server and a window manager: `sudo apt install --no-install-recommends tigervnc-standalone-server icewm` on Debian/Ubuntu; `xk gui status` prints the line for your package manager. Desktops, resolution, and troubleshooting: the [GUI guide](gui.md). See the [GUI guide](gui.md).
+- **Primary terminal engine**: `gmux` / `gmuxd` (`shllai/gmux`, installed automatically with `shll install grid` / `gridd`).
+- **Worktree spawner (`grid riff`)**: [`wt`](https://github.com/shllai/wt), [`gig`](https://github.com/shllai/gig), and your agent CLI on `PATH`.
+- **Optional tmux (≥ 3.4)**: required only for sibling services (`grid-jobs`, `grid-code-server`, `grid-gui`) or legacy tmux import.
+- **Optional GUI tile**: `tigervnc-standalone-server` and `icewm` on Linux (`grid gui status`).
 
 When something breaks, run:
 
 ```bash
-xk doctor
+grid doctor
+grid daemon supervise diagnose
 ```
 
-`xk doctor` checks tmux, `wt`, the launcher binary, port availability, and prints per-dependency status. Run this first when something isn't working.
+`grid doctor` checks `gmuxd`, `state.db`, `gridd supervision`, optional `tmux`, `code-server`, `gig`, agent hooks, and port availability.
 
 ## Development
 
-Run `just doctor` to check development prerequisites (Node 22.22+, pnpm, tmux, just, Go 1.22+, air, direnv), then:
+Run `just doctor` to check development prerequisites (Node 22.22+, pnpm, just, Go 1.24+, air, direnv), then:
 
 ```bash
-just setup             # one-time: frontend deps, Playwright browsers, .env.local, tmux.conf embed staging
-just dev               # watch mode (Go backend + Vite dev server) on this worktree's derived port
-just dev --port 4000   # same, on an explicit port (Vite on 4000, backend on 4001, code-server on 4002)
-just prod              # run from built binary
+just setup             # one-time: frontend/code-bridge deps, Playwright, pinned gmux/tmux, .env.local
+just dev               # watch mode: Go backend (`grid serve` via air) + Vite dev server on derived port
+just dev --port 4000   # explicit port (Vite on 4000, backend on 4001, code-server on 4002)
+just prod              # build and run foreground headless `dist/gridd`
 ```
-
-`just dev` defaults to the worktree's derived e2e port triple, so parallel worktrees never collide; pass `--port` only when you need a specific port. Re-run `just setup` after pulling dependency changes.
 
 ## Tailscale HTTPS
 
-HexoKit binds to `127.0.0.1` by default. Some browser features (e.g., copy to clipboard, and Web Push notifications — see below) require a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts), and accessing HexoKit from other machines on your tailnet does too. Tailscale Serve handles both with zero TLS config.
-
-> **Web Push & secure contexts**: the `xk notify` command pushes OS-level
-> notifications to subscribed browsers (opt in via the `Cmd+K` palette →
-> **Notifications: Enable push**). Web Push requires a secure context — **HTTPS
-> or `localhost`**. Reaching HexoKit on `localhost:6123` directly, or over the
-> Tailscale HTTPS endpoint below, both qualify; plain HTTP to a remote host does
-> not, and the browser will silently refuse to register the service worker.
+`gridd` binds to `127.0.0.1` by default. Enable Tailscale HTTPS (`grid tailscale on` for embedded `tsnet`, or `tailscale serve --bg http://localhost:6133`) so remote `Grid.app` clients, `grid --host`, and Web Push notifications (`grid notify`, requiring HTTPS or `localhost`) can reach the host securely.
 
 ### Prerequisites
 
-Enable HTTPS on your tailnet in the [Tailscale admin console](https://login.tailscale.com/admin/dns) under **DNS > HTTPS Certificates**.
-
-Then let your user manage Tailscale without sudo (one-time — `tailscale serve` needs root or the designated operator):
+Enable HTTPS on your tailnet in the [Tailscale admin console](https://login.tailscale.com/admin/dns) under **DNS > HTTPS Certificates**, then grant operator access:
 
 ```sh
 sudo tailscale set --operator=$USER
@@ -177,78 +147,9 @@ sudo tailscale set --operator=$USER
 ### Quickstart
 
 ```sh
-tailscale serve --bg http://localhost:6123
+tailscale serve --bg http://localhost:6133
 ```
 
-HexoKit is now available at:
+Your host is now reachable at `https://<machine>.<tailnet>.ts.net` (or use `grid tailscale on` for built-in `tsnet`). Check status with `grid whoami` or `tailscale serve status`.
 
-```
-https://<machine>.<tailnet>.ts.net
-```
-
-To check status or stop:
-
-```sh
-tailscale serve status
-tailscale serve off
-```
-
-### Advanced: Custom hostname
-
-Serve HexoKit under a stable hostname like `runner1.<tailnet>.ts.net` instead of the machine name — the URL survives moving HexoKit to another host.
-
-Services need a tagged node — any tag works; `tag:server` is just the one steps 1–2 create. Check whether the node already has one: its row in the [machines console](https://login.tailscale.com/admin/machines) lists its tags, or run:
-
-```sh
-tailscale status --json | jq .Self.Tags
-```
-
-**Already tagged** (for example `tag:dev`): keep that tag, skip steps 1–2, and start at step 3. The operator step under Prerequisites above still applies.
-
-**Untagged:** do these in order:
-
-1. **Define the `tag:server` tag.** In [Access controls](https://login.tailscale.com/admin/acls), Visual editor → **Tags** → add a tag named `server`. Owners can be left empty.
-
-2. **Re-register the node with the tag.** Tags can only be requested via `tailscale up` (there is no `tailscale set --advertise-tags`), and `up` errors unless every non-default pref is re-stated — so `--operator` is repeated here, not newly set:
-
-   ```sh
-   sudo tailscale up --advertise-tags=tag:server --operator=$USER
-   ```
-
-   > **Warning:** Don't run this on a node that already has a tag. `--advertise-tags` replaces the node's tags, so ACL grants that name the old tag stop matching it. And `tailscale up` treats its flags as the complete set of settings: it errors if any setting you don't restate would change, and with `--reset` it silently reverts those settings to their defaults.
-
-3. **Add the HTTPS endpoint.** In the [machines console](https://login.tailscale.com/admin/machines), open the `svc:runner1` service and add `tcp:443`. Skip this and you'll get "required ports are missing" even while the service advertises.
-
-4. **Serve:**
-
-   ```sh
-   tailscale serve --bg --service=svc:runner1 http://localhost:6123
-   ```
-
-5. **Approve the service.** Open the [Services](https://login.tailscale.com/admin/services) page, find the pending `svc:runner1` advertisement under **Service hosts**, and click **Approve**. The service is inactive until you do.
-
-HexoKit is now at `https://runner1.<tailnet>.ts.net`.
-
-> **Note:** On the untagged path, tagging the node in step 2 drops its user-identity association — user-based ACL grants stop applying. Make sure your ACLs grant the tag what it needs.
-
-> **Tip:** If you advertise services often, you can skip the manual approval in step 5. In the [Access controls](https://login.tailscale.com/admin/acls) **JSON editor**, add an `autoApprovers` block as a top-level key (there's no Visual editor control for service approval), then save — leave the existing `grants` block untouched. List the service host's own tag: `tag:server` if you followed steps 1–2, or the node's existing tag (for example `tag:dev`):
->
-> ```jsonc
-> "autoApprovers": {
->   "services": {
->     "svc:runner1": ["tag:server"]
->   }
-> },
-> ```
-
-### Advanced: Public access (Funnel)
-
-To expose HexoKit to the public internet (not just your tailnet):
-
-```sh
-tailscale funnel --bg http://localhost:6123
-```
-
-> **Warning:** Funnel makes your terminal relay publicly accessible. Only use this if you understand the security implications.
-
-> **Warning:** A HexoKit URL is a shell. HexoKit has no login: anyone who can reach the dashboard gets a terminal on the host as the daemon's user, the same as an SSH session. This holds for the Serve endpoint and the `svc:` service on your tailnet too, so every ACL grant that reaches them hands out that shell. Grant them only to devices you trust at least as much as the host, never to a less-trusted device or tag. With Funnel, that set is everyone on the internet.
+> **Security warning:** A Grid URL grants access to workspace terminals on the host as the `gridd` user. Grant tailnet ACLs only to devices you trust at least as much as the host, and avoid exposing an unauthenticated Grid port to the public internet.

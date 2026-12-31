@@ -1,0 +1,16 @@
+# 1. Default daemon & supervise help surface reflects OS-supervised gridd (no opt-in framing).
+grid daemon --help | head -n 25
+grid daemon supervise --help | head -n 25
+
+# 2. Offline supervise status/diagnose on clean empty rig.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid daemon supervise status --json
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid daemon supervise diagnose --json
+
+# 3. Doctor reports gridd supervision as standard lifecycle (with pinned gmuxd on PATH).
+PATH="${DEMO_GMUX_DIR:+$DEMO_GMUX_DIR:}$PATH" GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid doctor --json | python3 -I -c "import json,sys; checks=json.load(sys.stdin)['result']['checks']; print(json.dumps([c for c in checks if c['name'] in ('gmuxd','gridd supervision')], indent=2))"
+
+# 4. Headless gridd zero-workspace startup + live gmuxd terminal + gridd restart survival + offline diagnostics.
+python3 -I "$DEMO_FIXTURES/gridd-supervision-probe.py"
+
+# 5. Canonical skill bundle header and supervision section.
+grid skill | head -n 15

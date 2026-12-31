@@ -1826,3 +1826,150 @@ func TestUpdate_ShllManagedWithoutShll_PrintsGuidanceAndSkips(t *testing.T) {
 	}
 }
 
+type postSwapSuperviseStub struct {
+	fakeSupervisor
+	statusErr  error
+	installErr error
+	restartErr error
+}
+
+func (s *postSwapSuperviseStub) Status(context.Context) (autostart.SuperviseStatus, error) {
+	return s.status, s.statusErr
+}
+
+func (s *postSwapSuperviseStub) Install(_ context.Context, opts autostart.SuperviseInstallOptions) (autostart.SuperviseResult, error) {
+	s.installOpts = append(s.installOpts, opts)
+	return s.result, s.installErr
+}
+
+func (s *postSwapSuperviseStub) Restart(context.Context) error {
+	s.actions = append(s.actions, "restart")
+	return s.restartErr
+}
+
+func TestUpdate_PostSwap_SupervisedGriddRefreshAndRestart(t *testing.T) {
+	setupPostSwapBase := func(t *testing.T) (*int, *bytes.Buffer, *bytes.Buffer) {
+		t.Helper()
+		resetSkipFlag(t)
+		withNoCodeServerLeg(t)
+		withNoDesktopLeg(t)
+		withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/0.2.0/grid", nil)
+		withUpdateDaemonRunning(t, false)
+		stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+
+		origAutostart := autostartBackendFn
+		autostartBackendFn = func() (autostart.Backend, error) { return nil, errors.New("not used") }
+		t.Cleanup(func() { autostartBackendFn = origAutostart })
+
+		var legacyRestarts int
+		var lastPath string
+		withRestartRecorder(t, &legacyRestarts, &lastPath)
+		return &legacyRestarts, new(bytes.Buffer), new(bytes.Buffer)
+	}
+
+	t.Run("stale and running refreshes non-interactively and restarts", func(t *testing.T) {
+		legacyRestarts, stdout, stderr := setupPostSwapBase(t)
+		stub := &postSwapSuperviseStub{
+			fakeSupervisor: fakeSupervisor{
+				status: autostart.SuperviseStatus{
+					Platform: "linux", Manager: "systemd", Name: "gridd.service",
+					Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning, Stale: true,
+				},
+				result: autostart.SuperviseResult{Name: "gridd.service", Changed: true},
+			},
+		}
+		withFakeSupervisor(t, &stub.fakeSupervisor)
+		orig := superviseBackendFn
+		superviseBackendFn = func() (autostart.SupervisorBackend, error) { return stub, nil }
+		t.Cleanup(func() { superviseBackendFn = orig })
+
+		if err := execUpdateTest(t, updateOpts{postSwap: true}, false, stdout, stderr); err != nil {
+			t.Fatalf("update --post-swap: %v", err)
+		}
+		if *legacyRestarts != 0 {
+			t.Errorf("legacy restart called %d times, want 0", *legacyRestarts)
+		}
+		if len(stub.installOpts) != 1 || stub.installOpts[0].Now || !stub.installOpts[0].NonInteractive {
+			t.Errorf("installOpts = %+v, want [{Now:false NonInteractive:true}]", stub.installOpts)
+		}
+		if len(stub.actions) != 1 || stub.actions[0] != "restart" {
+			t.Errorf("actions = %v, want [restart]", stub.actions)
+		}
+		if !strings.Contains(stderr.String(), "Refreshed gridd supervision registration.") || !strings.Contains(stderr.String(), "live gmuxd engines untouched") {
+			t.Errorf("stderr = %q", stderr.String())
+		}
+	})
+
+	t.Run("stale and stopped refreshes without starting stopped gridd", func(t *testing.T) {
+		_, stdout, stderr := setupPostSwapBase(t)
+		stub := &postSwapSuperviseStub{
+			fakeSupervisor: fakeSupervisor{
+				status: autostart.SuperviseStatus{
+					Platform: "linux", Manager: "systemd", Name: "gridd.service",
+					Registered: true, Enabled: true, Active: autostart.SuperviseActiveStopped, Stale: true,
+				},
+			},
+		}
+		orig := superviseBackendFn
+		superviseBackendFn = func() (autostart.SupervisorBackend, error) { return stub, nil }
+		t.Cleanup(func() { superviseBackendFn = orig })
+
+		if err := execUpdateTest(t, updateOpts{postSwap: true}, false, stdout, stderr); err != nil {
+			t.Fatalf("update --post-swap: %v", err)
+		}
+		if len(stub.installOpts) != 1 || stub.installOpts[0].Now || !stub.installOpts[0].NonInteractive {
+			t.Errorf("installOpts = %+v, want [{Now:false NonInteractive:true}]", stub.installOpts)
+		}
+		if len(stub.actions) != 0 {
+			t.Errorf("actions = %v, want none (must not start stopped gridd)", stub.actions)
+		}
+	})
+
+	t.Run("non-interactive refresh error warns non-fatally and still restarts running gridd", func(t *testing.T) {
+		_, stdout, stderr := setupPostSwapBase(t)
+		stub := &postSwapSuperviseStub{
+			fakeSupervisor: fakeSupervisor{
+				status: autostart.SuperviseStatus{
+					Platform: "linux", Manager: "systemd", Name: "gridd.service",
+					Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning, Stale: true,
+				},
+			},
+			installErr: errors.New("linger requires sudo"),
+		}
+		orig := superviseBackendFn
+		superviseBackendFn = func() (autostart.SupervisorBackend, error) { return stub, nil }
+		t.Cleanup(func() { superviseBackendFn = orig })
+
+		if err := execUpdateTest(t, updateOpts{postSwap: true}, false, stdout, stderr); err != nil {
+			t.Fatalf("update --post-swap: %v, want nil", err)
+		}
+		if !strings.Contains(stderr.String(), "warning: could not refresh stale gridd supervision registration") {
+			t.Errorf("stderr = %q, want non-fatal refresh warning", stderr.String())
+		}
+		if len(stub.actions) != 1 || stub.actions[0] != "restart" {
+			t.Errorf("actions = %v, want [restart]", stub.actions)
+		}
+	})
+
+	t.Run("restart error fails post-swap", func(t *testing.T) {
+		_, stdout, stderr := setupPostSwapBase(t)
+		stub := &postSwapSuperviseStub{
+			fakeSupervisor: fakeSupervisor{
+				status: autostart.SuperviseStatus{
+					Platform: "linux", Manager: "systemd", Name: "gridd.service",
+					Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning,
+				},
+			},
+			restartErr: errors.New("systemctl failed"),
+		}
+		orig := superviseBackendFn
+		superviseBackendFn = func() (autostart.SupervisorBackend, error) { return stub, nil }
+		t.Cleanup(func() { superviseBackendFn = orig })
+
+		err := execUpdateTest(t, updateOpts{postSwap: true}, false, stdout, stderr)
+		if err == nil || !strings.Contains(err.Error(), "restarting supervised gridd after upgrade") {
+			t.Fatalf("err = %v, want supervised restart error", err)
+		}
+	})
+}
+

@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 
+	"grid/internal/config"
 	"grid/internal/daemon"
+	"grid/internal/daemon/autostart"
 
 	"github.com/spf13/cobra"
 )
@@ -15,39 +17,19 @@ var daemonRestartFn = daemon.Restart
 func newDaemonRestartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "restart",
-		Short: "Restart the Grid daemon",
-		Long: `Restart the Grid daemon — stop the running daemon (if any) then start
-a new one.
+		Short: "Restart the Grid server",
+		Long: `Restart the Grid server without terminating detached gmuxd workspace
+engines or live agent terminals.
 
-Without --force, behaves like the historical 'xk serve --restart'. If the port
-is held by a non-daemon process at the start step, the underlying port-probe
-refusal surfaces.
+When OS-supervised gridd is registered (and neither --full, --via-launchd, nor
+a legacy tmux daemon is active), restarts supervised gridd through the OS
+service manager (refreshing stale registrations automatically).
 
-With --force, after stopping the daemon the port is probed and any non-daemon
-holder is SIGTERMed BEFORE the new daemon is started. Refuses to --force-kill
-the Grid daemon itself (defensive — should not happen after a successful Stop).
-
-Every start reads a fresh environment from your login shell (<shell> -lc, the
-same way autostart starts the daemon) and applies it to the rk-daemon tmux
-server, so changes to ~/.zprofile (or ~/.bash_profile, config.fish) reach the
-daemon and everything it starts afterwards. Sessions that are already running
-beside the daemon (code-server, the gui desktop) keep their environment until
-they restart; --full restarts them too.
-
-With --full, resets the tmux server itself: the ENTIRE rk-daemon tmux server is
-killed between stop and start — including the sibling sessions (rk-jobs,
-rk-code-server) and the control anchor — so the start births a genuinely fresh
-tmux server (also the way to pick up a new tmux binary or recover a wedged
-server). Refuses to run from a pane inside the rk-daemon server, where the
-kill would take down the invoking pane mid-restart.
-
-The daemon resolves its port from config.yaml ('port:') plus GRID_PORT at start
-time, so editing either and running 'xk daemon restart' moves it.
-
-With --via-launchd (macOS only), the stop, --full and --force steps run in this
-process as usual, and only the start goes through a one-off launchd job, so the
-new daemon, its tmux server and every agent get their own resource coalition
-rather than this process's. See 'xk daemon start --help'.`,
+Otherwise restarts the legacy tmux daemon (stopping any running instance then
+starting a fresh one). With --force, SIGTERMs any non-daemon port holder
+before starting. With --full, kills and recreates the entire legacy tmux
+server (including sibling sessions). With --via-launchd (macOS only), starts
+the legacy tmux daemon through a one-off launchd job.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			force, _ := cmd.Flags().GetBool("force")
 			full, _ := cmd.Flags().GetBool("full")
@@ -56,6 +38,33 @@ rather than this process's. See 'xk daemon start --help'.`,
 			if err != nil {
 				return err
 			}
+			if !full && !viaLaunchd && !daemonIsRunningFn() {
+				if b, supErr := superviseBackendFn(); supErr == nil {
+					if st, stErr := b.Status(cmd.Context()); stErr == nil && st.Registered {
+						if force {
+							cfg := config.Load()
+							if _, recErr := reclaimNonDaemonPortOwner(cmd.Context(), cmd.OutOrStdout(), cfg, "daemon already running on port; refusing to --force-kill self"); recErr != nil {
+								return recErr
+							}
+						}
+						if st.Stale {
+							res, err := b.Install(cmd.Context(), autostart.SuperviseInstallOptions{Now: true, NonInteractive: true})
+							if err != nil {
+								return err
+							}
+							fmt.Fprintf(cmd.OutOrStdout(), "Grid daemon started (%s)\n", res.Name)
+							writeAutostartHints(cmd.OutOrStdout(), res.Hints)
+							return nil
+						}
+						if err := b.Restart(cmd.Context()); err != nil {
+							return err
+						}
+						fmt.Fprintf(cmd.OutOrStdout(), "Grid daemon started (%s)\n", st.Name)
+						return nil
+					}
+				}
+			}
+
 			opts := daemon.RestartOptions{Force: force, Full: full}
 			if viaLaunchd {
 				opts.Start = func() error { return startThroughLaunchd(cmd, cmd.ErrOrStderr()) }

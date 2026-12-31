@@ -19,9 +19,9 @@
 
 ```
 app/
-  backend/     # Go HTTP server (chi router, module grid, cmd/grid)
-  frontend/    # Vite + React SPA (pure-Grid routes, <GridTerminal>)
-  desktop/     # Electron viewer shell (Grid.app / grid-desktop)
+  backend/     # Go HTTP server + CLI (chi router, module grid, cmd/grid + headless cmd/gridd)
+  frontend/    # Vite + React SPA (pure-Grid routes, <GridTerminal>, staged into Grid.app)
+  desktop/     # Electron viewer shell (Grid.app / grid-desktop, packaged UI default)
   code-bridge/ # VS Code extension (grid-code-bridge)
 configs/
   gmux/        # Pinned shllai/gmux (gmux + gmuxd) manifest
@@ -35,12 +35,12 @@ Task runner: `just` (see `justfile`). Frontend, desktop, and code-bridge deps ma
 - **Module & Language**: `module grid`, Go 1.24+
 - **Router**: chi/v5
 - **Terminal Relay**: `/ws/grid/terminals` HMXP v1 binary/JSON multiplex relay to detached `gmuxd` (`shllai/gmux`) daemons (`internal/gmux`), plus `/ws/terminals` for tmux sibling/imported sessions
-- **Workspace Store**: embedded pure-Go SQLite (`internal/gridstore`, `modernc.org/sqlite`, WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db`
+- **Workspace Store**: embedded pure-Go SQLite (`internal/gridstore`, `modernc.org/sqlite`, WAL + `synchronous=FULL`) at `$XDG_STATE_HOME/grid/grid/state.db` (Schema v2 `sole_writer=server`, `server.lock` owned by `gridd`)
 - **State Socket**: `/ws/state` (real-time host/workspace/session/plan state)
 - **Config**: environment variables (`GRID_PORT`, `GRID_HOST`, `GRID_CODE_SERVER_PORT`) loaded via `.env` / `.env.local`; default daemon port `6133`, with a durable `port` key in `~/.config/grid/config.yaml` (the `internal/settings` registry) below `GRID_PORT` in precedence
-- **Structure**: `cmd/grid/` (entrypoint), `api/` (HTTP/WS handlers), `internal/` (`gmux`, `gridstore`, `buildid`, `apphome`, `config`, `fab`, `sessions`, `tmux`, `validate`, `desktop`, `planmachine`, `operator`, …)
+- **Structure**: `cmd/gridd/` (default headless foreground server), `cmd/grid/` (CLI + local/dev `serve`), `api/` (HTTP/WS handlers), `internal/` (`gmux`, `gridstore`, `serverboot`, `serverruntime`, `buildid`, `apphome`, `config`, `fab`, `sessions`, `tmux`, `validate`, `desktop`, `planmachine`, `operator`, …)
 - **Testing**: `just test-backend` / `just test-backend-race`
-- **Build**: `just build` → `dist/grid` (`go build -o ../../dist/grid ./cmd/grid`)
+- **Build**: `just build` → `dist/grid` + `dist/gridd` (no `app/frontend` build or embedded SPA bytes)
 
 ## Frontend — `app/frontend/`
 
@@ -64,7 +64,7 @@ Task runner: `just` (see `justfile`). Frontend, desktop, and code-bridge deps ma
 - Keyboard-first — command palette (`Cmd+K`) is primary discovery mechanism
 - SSE for real-time session state, WebSocket for terminal I/O
 - tmux user options are named `@rk_<scope>_<name>`, scope ∈ `srv` (`set -s`) · `ses` (bare `-t <session>:`) · `win` (`-w`) · `pane` (`-p`) — every key sits in the `@rk_` namespace and carries its scope in its name, and a name is never reused at another scope. Why: tmux format expansion resolves `#{@foo}` by walking pane → window → session → global, so a same-named option at an outer scope leaks into every inner read and the inner-scope clear (`-wu`) removes nothing (the `fabKit` session's legacy `@color slate` colored every window in it, 2026-08-28). Rules: a new key gets the prefixed form from day one and a row in the registry (`docs/memory/hexokit/tmux-sessions.md` § Server-Scoped User Options); a rename or retirement adds a row to the `MigrateLegacyOptions` table (copy old→new, unset old at its scope, unset the legacy name wherever it appears at a wrong scope) instead of relying on new writes; keys written by anything outside the `hexokit` binary (agent hooks from `xk agent setup`, test scripts, fab-kit) are dual-read for a release before the old name is dropped. The legacy → prefixed rollout is `fab/plans/sahil/26-08-28-tmux-option-scope-naming.md`; until it ships, treat un-prefixed keys (`@color`, `@session_color`, `@rk_role`, …) as legacy names, not a pattern to copy
-- Dev workflow: `just dev` (runs Go backend with air live-reload + Vite dev server concurrently)
+- Dev workflow: `just dev` (runs Go backend with air live-reload + Vite dev server concurrently); `just prod` runs headless `dist/gridd`; `just up` starts OS-supervised `gridd` via `grid daemon start`
 
 ## Testing
 

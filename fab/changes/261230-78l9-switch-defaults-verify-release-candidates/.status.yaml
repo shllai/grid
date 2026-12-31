@@ -1,0 +1,59 @@
+id: 78l9
+name: 261230-78l9-switch-defaults-verify-release-candidates
+created: 2026-12-30T20:14:02Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-179
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 9
+    acceptance_count: 23
+    acceptance_completed: 23
+confidence:
+    certain: 5
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 89.3
+        reversibility: 88.6
+        competence: 92.9
+        disambiguation: 89.3
+stage_metrics:
+    intake: {started_at: "2026-12-30T20:14:02Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T20:21:32Z", first_started_at: "2026-12-30T20:14:02Z", active_s: 120}
+    apply: {started_at: "2026-12-30T20:21:32Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T21:40:11Z", first_started_at: "2026-12-30T20:21:32Z", active_s: 4719}
+    review: {started_at: "2026-12-30T21:40:11Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:36:08Z", first_started_at: "2026-12-30T21:40:11Z", active_s: 6957}
+    hydrate: {started_at: "2026-12-30T23:36:08Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:41:47Z", first_started_at: "2026-12-30T23:36:08Z", active_s: 339}
+    ship: {started_at: "2026-12-30T23:41:47Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T23:47:52Z", first_started_at: "2026-12-30T23:41:47Z", active_s: 365}
+prs:
+    - https://github.com/shllai/grid/pull/19
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 2843
+    deleted: 1258
+    net: 1585
+    excluding:
+        added: 1890
+        deleted: 673
+        net: 1217
+    tests:
+        added: 991
+        deleted: 20
+        net: 971
+    computed_at: "2026-12-30T23:47:53Z"
+    computed_at_stage: ship
+summary: Switch defaults to OS-supervised headless gridd and packaged Grid.app, remove mandatory Go SPA embed, publish desktop checksums, and align constitution, CLI skills, and install docs.
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T23:47:53Z

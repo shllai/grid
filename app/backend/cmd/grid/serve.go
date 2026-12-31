@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"grid/api"
-	"grid/build/frontendembed"
 	"grid/internal/config"
 	"grid/internal/daemon"
 	"grid/internal/mcp"
@@ -89,12 +88,14 @@ func managedPollingEnabled() bool {
 func newServeCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
-		Short: "Start the HTTP server with browser UI (transition foreground entrypoint)",
-		Long: fmt.Sprintf(`Start the HTTP server with the embedded browser UI in the foreground.
+		Short: "Start the HTTP server in the foreground (local/dev entrypoint)",
+		Long: fmt.Sprintf(`Start the Grid HTTP server in the foreground.
 
-Transition notice: 'gridd' is the dedicated headless foreground server
-entrypoint. 'grid serve' is retained for the transition release and shares the
-exact same configuration, state directory ($XDG_STATE_HOME/grid/), and API.
+Headless 'gridd' (managed by 'grid daemon supervise') + packaged Grid.app is
+the default production architecture. 'grid serve' serves no embedded browser
+SPA; it serves local filesystem SPA assets from app/frontend/dist when present
+on disk (for local development and E2E harnesses) alongside the full HTTP/WS API
+and resource endpoints (/code/*, /present/*, /proxy/*).
 
 Environment variables:
   GRID_HOST      Host to bind (default "127.0.0.1")
@@ -104,12 +105,11 @@ Port resolution (lowest to highest): default %[1]d < 'port:' in
 ~/.config/grid/config.yaml < GRID_PORT.
 
 Examples:
-  grid serve                              # foreground on 127.0.0.1:%[1]d
+  grid serve                                  # foreground on 127.0.0.1:%[1]d
   GRID_HOST=0.0.0.0 GRID_PORT=8080 grid serve # bind all interfaces, port 8080
-  gridd                                   # headless foreground server (no browser UI)
+  gridd                                       # default headless foreground server
 
-To run Grid as a background daemon, see 'grid daemon start' (and the rest of the
-'grid daemon' subcommand tree).`, portpolicy.DaemonDefault),
+To manage the default OS-supervised gridd daemon, see 'grid daemon supervise'.`, portpolicy.DaemonDefault),
 		RunE: runServe,
 	}
 }
@@ -123,7 +123,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		Version:          version,
 		TelemetryRelease: telemetryRelease == "true",
 		ServerMode:       api.ServerModeTransition,
-		SPAFS:            frontendembed.Frontend,
 		Hooks: serverboot.Hooks{
 			TmuxVersionProbe: tmuxVersionProbe,
 			GHHooksWatch:     ghHooksWatchFn,

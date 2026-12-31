@@ -31,6 +31,7 @@ export type DaemonStatus =
       /** Config-derived local origin from `rk url` (never hardcoded). */
       origin: string;
       mode?: "supervised" | "legacy";
+      supervisorRegistered?: boolean;
       classification?: string;
       summary?: string;
       recoveryHint?: string;
@@ -46,6 +47,7 @@ export type DaemonStatus =
       /** From `GET {origin}/api/sessions`; null when the fetch/parse failed. */
       sessions: number | null;
       mode?: "supervised" | "legacy";
+      supervisorRegistered?: boolean;
       classification?: string;
       summary?: string;
       recoveryHint?: string;
@@ -84,6 +86,7 @@ export interface DaemonMenuModel {
 }
 
 export interface SuperviseStatusReport {
+  supervisorSupported: boolean;
   registered: boolean;
   enabled: boolean;
   active: string;
@@ -406,6 +409,7 @@ export function parseSuperviseStatus(output: string): SuperviseStatusReport | nu
   // Direct SuperviseStatus shape: { registered, enabled, active, ... }
   if (typeof report.registered === "boolean") {
     return {
+      supervisorSupported: true,
       registered: report.registered,
       enabled: report.enabled === true,
       active: typeof report.active === "string" ? report.active : "stopped",
@@ -430,9 +434,29 @@ export function parseSuperviseStatus(output: string): SuperviseStatusReport | nu
     typeof server.supervisor === "object" && server.supervisor !== null
       ? (server.supervisor as Record<string, unknown>)
       : null;
-  if (!sup || typeof sup.registered !== "boolean") return null;
+  const supervisorSupported = server.supervisor_supported === true || sup !== null;
+  if (!sup || typeof sup.registered !== "boolean") {
+    if (server.supervisor_supported === false) {
+      return {
+        supervisorSupported: false,
+        registered: false,
+        enabled: false,
+        active: "stopped",
+        pid: null,
+        stale: false,
+        classification: typeof report.classification === "string" ? report.classification : null,
+        serverRunning: server.running === true,
+        httpHealthy: server.http_healthy === true,
+        host: typeof server.host === "string" ? server.host : null,
+        port: typeof server.port === "number" && Number.isInteger(server.port) ? server.port : null,
+        legacyTmuxRunning: server.legacy_tmux_running === true,
+      };
+    }
+    return null;
+  }
 
   return {
+    supervisorSupported,
     registered: sup.registered,
     enabled: sup.enabled === true,
     active: typeof sup.active === "string" ? sup.active : "stopped",
@@ -451,6 +475,11 @@ export function parseSuperviseStatus(output: string): SuperviseStatusReport | nu
 export function superviseActionArgs(action: DaemonAction): string[] {
   const verb = action === "restart-full" ? "restart" : action;
   return ["daemon", "supervise", verb, "--json"];
+}
+
+/** Argv slice to register and immediately start supervised `gridd`. */
+export function superviseInstallNowArgs(): string[] {
+  return ["daemon", "supervise", "on", "--now", "--json"];
 }
 
 /**

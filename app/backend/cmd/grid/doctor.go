@@ -364,8 +364,9 @@ func runDoctorChecks() doctorReport {
 	// row can never flip the verdict.
 	report.Checks = append(report.Checks, autostartCheck(autostartStatusFn))
 
-	// Opt-in gridd supervision — advisory row (off by default, OK: true;
-	// warns on stale registration, lingering off, crash restarts, or divergence).
+	// Supervised gridd — standard server supervision row (OK: true when
+	// unregistered; warns on stale registration, lingering off, crash restarts,
+	// or server down with live gmuxd engines).
 	report.Checks = append(report.Checks, superviseCheck(superviseStatusFn, gmuxdMuxDirFn))
 
 	// Locale — whether this process and the grid-daemon server's global env pass
@@ -759,7 +760,7 @@ func superviseCheck(status func(context.Context) (autostart.SuperviseStatus, err
 		return check
 	}
 	if !s.Registered {
-		check.Note = "off (opt-in — enable with 'grid daemon supervise on')"
+		check.Note = "not registered — enable and start with 'grid daemon supervise on --now' (or 'grid daemon start')"
 		return check
 	}
 	frags := []string{s.Summary()}

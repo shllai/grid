@@ -47,7 +47,7 @@ dev-frontend:
 
 # ─── Prod & Daemon mode ────────────────────────────────────────────────────
 
-# Build Go binary + frontend for production (embedded assets + ldflags)
+# Build Go binaries (grid + gridd) and embedded assets
 build:
     scripts/build.sh
 
@@ -63,24 +63,24 @@ release bump="patch":
 whats-new-preview:
     scripts/whats-new-preview.sh
 
-# Build and run production binary
+# Build and run headless foreground server (gridd)
 prod:
     just build
-    ./dist/grid
+    ./dist/gridd
 
-# Start Grid daemon in background tmux session
+# Start Grid daemon (supervised gridd on supported hosts)
 up:
     just build
-    ./dist/grid serve -d
+    ./dist/grid daemon start
 
 # Stop Grid daemon
 down:
-    ./dist/grid serve --stop
+    ./dist/grid daemon stop
 
 # Restart Grid daemon
 restart:
     just build
-    ./dist/grid serve --restart
+    ./dist/grid daemon restart
 
 # ─── Desktop shell ───────────────────────────────────────────
 

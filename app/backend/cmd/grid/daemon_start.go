@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -70,33 +71,25 @@ const portInUseSubstring = "already serving on"
 func newDaemonStartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start",
-		Short: "Start the Grid daemon",
-		Long: `Start the Grid daemon — an xk serve instance running in a dedicated
-rk-daemon tmux session.
+		Short: "Start the Grid server",
+		Long: `Start the Grid server.
 
-Without --force, behaves like the historical 'xk serve -d': calls daemon.Start()
-and surfaces the port-probe refusal if another process holds the port.
+On supported hosts (Linux systemd, macOS launchd), 'grid daemon start'
+installs (if not yet registered) and starts OS-supervised headless gridd
+without disturbing detached gmuxd workspace engines.
 
-With --force, on a port-in-use refusal: locates the port owner via lsof/ss and
-SIGTERMs it (with graceful-then-forceful escalation), then retries the start.
-Refuses to --force-kill the Grid daemon itself.
+When OS supervision is unavailable (for example, containers without systemd)
+or a legacy tmux daemon session is already running, falls back to the tmux
+daemon ('grid serve' inside grid-daemon).
 
-The daemon resolves its port from config.yaml ('port:') plus GRID_PORT at start
-time, so editing either and running 'xk daemon restart' moves it.
+With --force, if a non-daemon process holds the configured port, SIGTERMs it
+(with graceful-then-forceful escalation) before starting. Refuses to
+--force-kill the Grid server itself.
 
-Every start reads a fresh environment from your login shell (<shell> -lc) and
-applies it to the rk-daemon tmux server; see 'xk daemon restart --help'.
+With --if-not-running, an already-running server exits 0 instead of failing.
 
-With --via-launchd (macOS only), the daemon is started by a one-off launchd job
-in your gui domain instead of as a child of this process, so the daemon, its
-tmux server and every agent get their own resource coalition and Activity
-Monitor's Energy tab does not charge them to the app that ran this command.
-Waits up to 25 seconds for the job and reports its exit code and log. Cannot be
-combined with --force.
-
-With --if-not-running, an already-running daemon is success (exit 0) rather
-than an error; every other failure still exits non-zero. This is the form an
-OS autostart job runs ('xk daemon autostart').`,
+With --via-launchd (macOS only), starts the legacy tmux daemon via a one-off
+launchd job in your gui domain. Cannot be combined with --force.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			force, _ := cmd.Flags().GetBool("force")
 			ifNotRunning, _ := cmd.Flags().GetBool("if-not-running")
@@ -116,6 +109,43 @@ OS autostart job runs ('xk daemon autostart').`,
 				return startThroughLaunchd(cmd, cmd.OutOrStdout())
 			}
 
+			if daemonIsRunningFn() {
+				if ifNotRunning {
+					fmt.Fprintln(cmd.OutOrStdout(), "Grid daemon already running")
+					return nil
+				}
+			} else if b, supErr := superviseBackendFn(); supErr == nil {
+				if st, stErr := b.Status(cmd.Context()); stErr == nil {
+					if st.Registered && st.Active == autostart.SuperviseActiveRunning {
+						if ifNotRunning {
+							fmt.Fprintln(cmd.OutOrStdout(), "Grid daemon already running")
+							return nil
+						}
+						return daemon.ErrAlreadyRunning
+					}
+					if force {
+						cfg := config.Load()
+						if _, recErr := reclaimNonDaemonPortOwner(cmd.Context(), cmd.OutOrStdout(), cfg, "daemon already running on port; refusing to --force-kill self"); recErr != nil {
+							return recErr
+						}
+					}
+					if st.Registered && !st.Stale {
+						if err := b.Start(cmd.Context()); err != nil {
+							return err
+						}
+						fmt.Fprintf(cmd.OutOrStdout(), "Grid daemon started (%s)\n", st.Name)
+						return nil
+					}
+					res, err := b.Install(cmd.Context(), autostart.SuperviseInstallOptions{Now: true})
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(cmd.OutOrStdout(), "Grid daemon started (%s)\n", res.Name)
+					writeAutostartHints(cmd.OutOrStdout(), res.Hints)
+					return nil
+				}
+			}
+
 			err = daemonStartFn()
 			if ifNotRunning && errors.Is(err, daemon.ErrAlreadyRunning) {
 				fmt.Fprintln(cmd.OutOrStdout(), "Grid daemon already running")
@@ -131,21 +161,17 @@ OS autostart job runs ('xk daemon autostart').`,
 			}
 
 			cfg := config.Load()
-			owner, lookupErr := findPortOwnerFn(cmd.Context(), cfg.Host, cfg.Port)
-			if lookupErr != nil {
-				return fmt.Errorf("port held but owner lookup failed: %w (original: %v)", lookupErr, err)
+			reclaimed, recErr := reclaimNonDaemonPortOwner(cmd.Context(), cmd.OutOrStdout(), cfg, "daemon already running on port; refusing to --force-kill self")
+			if recErr != nil {
+				if strings.Contains(recErr.Error(), "owner lookup failed:") {
+					return fmt.Errorf("%w (original: %v)", recErr, err)
+				}
+				return recErr
 			}
-			if owner == nil {
+			if !reclaimed {
 				// Port appears free now — original Start() error is the source of truth.
 				return err
 			}
-			if ownerIsDaemonFn(owner) {
-				return errors.New("daemon already running on port; refusing to --force-kill self")
-			}
-			if killErr := terminateOwnerFn(cmd.Context(), owner); killErr != nil {
-				return fmt.Errorf("--force kill of PID %d (%s) failed: %w", owner.PID, owner.Command, killErr)
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Killed port owner: PID %d (%s)\n", owner.PID, owner.Command)
 
 			if err := daemonStartFn(); err != nil {
 				return fmt.Errorf("starting daemon after --force port reclaim: %w", err)
@@ -160,6 +186,24 @@ OS autostart job runs ('xk daemon autostart').`,
 	cmd.Flags().Bool(viaLaunchdFlag, false, "Start through a one-off launchd job so the daemon gets its own resource coalition (macOS only)")
 	cmd.MarkFlagsMutuallyExclusive("force", viaLaunchdFlag)
 	return cmd
+}
+
+func reclaimNonDaemonPortOwner(ctx context.Context, out io.Writer, cfg config.Config, selfRefusalMsg string) (bool, error) {
+	owner, lookupErr := findPortOwnerFn(ctx, cfg.Host, cfg.Port)
+	if lookupErr != nil {
+		return false, fmt.Errorf("port held but owner lookup failed: %w", lookupErr)
+	}
+	if owner == nil {
+		return false, nil
+	}
+	if ownerIsDaemonFn(owner) {
+		return false, errors.New(selfRefusalMsg)
+	}
+	if killErr := terminateOwnerFn(ctx, owner); killErr != nil {
+		return false, fmt.Errorf("--force kill of PID %d (%s) failed: %w", owner.PID, owner.Command, killErr)
+	}
+	fmt.Fprintf(out, "Killed port owner: PID %d (%s)\n", owner.PID, owner.Command)
+	return true, nil
 }
 
 // isPortInUseErr reports whether the daemon-package Start() error is the

@@ -23,6 +23,7 @@ import {
   rkTimeoutMessage,
   shllBinDir,
   superviseActionArgs,
+  superviseInstallNowArgs,
 } from "./local-daemon";
 
 const SHLL_BIN = "/Users/me/.local/share/shll/bin";
@@ -376,6 +377,7 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
 
   const st = parseSuperviseStatus(diagnoseOut);
   assert.deepEqual(st, {
+    supervisorSupported: true,
     registered: true,
     enabled: true,
     active: "stopped",
@@ -389,6 +391,49 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
     legacyTmuxRunning: false,
   });
 
+  const unregisteredSupported = parseSuperviseStatus(JSON.stringify({
+    ok: true,
+    result: {
+      classification: "idle",
+      server: {
+        running: false,
+        http_healthy: false,
+        host: "127.0.0.1",
+        port: 6133,
+        legacy_tmux_running: false,
+        supervisor_supported: true,
+        supervisor: {
+          registered: false,
+          enabled: false,
+          active: "stopped",
+          stale: false,
+        },
+      },
+      engines: [],
+    },
+  }));
+  assert.equal(unregisteredSupported?.supervisorSupported, true);
+  assert.equal(unregisteredSupported?.registered, false);
+  assert.equal(unregisteredSupported?.legacyTmuxRunning, false);
+
+  const unsupported = parseSuperviseStatus(JSON.stringify({
+    ok: true,
+    result: {
+      classification: "idle",
+      server: {
+        running: false,
+        http_healthy: false,
+        host: "127.0.0.1",
+        port: 6133,
+        legacy_tmux_running: false,
+        supervisor_supported: false,
+      },
+      engines: [],
+    },
+  }));
+  assert.equal(unsupported?.supervisorSupported, false);
+  assert.equal(unsupported?.registered, false);
+
   const diag = parseSuperviseDiagnose(diagnoseOut);
   assert.equal(diag?.classification, "server_down_engines_alive");
   assert.equal(diag?.enginesTotal, 3);
@@ -398,6 +443,7 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
   assert.deepEqual(superviseActionArgs("start"), ["daemon", "supervise", "start", "--json"]);
   assert.deepEqual(superviseActionArgs("restart-full"), ["daemon", "supervise", "restart", "--json"]);
   assert.deepEqual(superviseActionArgs("stop"), ["daemon", "supervise", "stop", "--json"]);
+  assert.deepEqual(superviseInstallNowArgs(), ["daemon", "supervise", "on", "--now", "--json"]);
 
   const supervisedMenu = daemonMenuModel({
     state: "stopped",

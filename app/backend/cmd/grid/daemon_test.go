@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"grid/internal/daemon"
+	"grid/internal/daemon/autostart"
 	"grid/internal/ports"
 
 	"github.com/spf13/cobra"
@@ -157,4 +158,174 @@ func TestDaemonStart_ForceRefusesSelfKill(t *testing.T) {
 	if !strings.Contains(err.Error(), "refusing to --force-kill self") {
 		t.Errorf("error = %q; want it to contain 'refusing to --force-kill self'", err)
 	}
+}
+
+func TestDaemonDefaultSupervisedLifecycle(t *testing.T) {
+	origLegacy := daemonIsRunningFn
+	origStart := daemonStartFn
+	t.Cleanup(func() {
+		daemonIsRunningFn = origLegacy
+		daemonStartFn = origStart
+	})
+	daemonIsRunningFn = func() bool { return false }
+	daemonStartFn = func() error {
+		t.Fatal("legacy daemonStartFn must not run when OS supervision is available and legacy is down")
+		return nil
+	}
+
+	t.Run("start installs and starts when unregistered", func(t *testing.T) {
+		f := &fakeSupervisor{
+			status: autostart.SuperviseStatus{Platform: "linux", Manager: "systemd", Name: "gridd.service", Registered: false},
+			result: autostart.SuperviseResult{Name: "gridd.service", Path: "/u/gridd.service", Changed: true, Started: true},
+		}
+		withFakeSupervisor(t, f)
+
+		out, err := runSuperviseCLI(t, "daemon", "start")
+		if err != nil {
+			t.Fatalf("daemon start: %v", err)
+		}
+		if len(f.installOpts) != 1 || !f.installOpts[0].Now {
+			t.Fatalf("installOpts = %+v, want Now=true", f.installOpts)
+		}
+		if !strings.Contains(out, "Grid daemon started (gridd.service)") {
+			t.Errorf("output = %q", out)
+		}
+	})
+
+	t.Run("start starts when registered and stopped", func(t *testing.T) {
+		f := &fakeSupervisor{
+			status: autostart.SuperviseStatus{
+				Platform: "linux", Manager: "systemd", Name: "gridd.service",
+				Registered: true, Enabled: true, Active: autostart.SuperviseActiveStopped,
+			},
+		}
+		withFakeSupervisor(t, f)
+
+		out, err := runSuperviseCLI(t, "daemon", "start")
+		if err != nil {
+			t.Fatalf("daemon start: %v", err)
+		}
+		if len(f.actions) != 1 || f.actions[0] != "start" {
+			t.Fatalf("actions = %v, want [start]", f.actions)
+		}
+		if !strings.Contains(out, "Grid daemon started (gridd.service)") {
+			t.Errorf("output = %q", out)
+		}
+	})
+
+	t.Run("start honors --if-not-running when supervised gridd is already running", func(t *testing.T) {
+		f := &fakeSupervisor{
+			status: autostart.SuperviseStatus{
+				Platform: "linux", Manager: "systemd", Name: "gridd.service",
+				Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning, PID: 4242,
+			},
+		}
+		withFakeSupervisor(t, f)
+
+		if _, err := runSuperviseCLI(t, "daemon", "start"); err == nil || !strings.Contains(err.Error(), daemon.ErrAlreadyRunning.Error()) {
+			t.Fatalf("daemon start when running: err=%v, want ErrAlreadyRunning", err)
+		}
+		out, err := runSuperviseCLI(t, "daemon", "start", "--if-not-running")
+		if err != nil {
+			t.Fatalf("daemon start --if-not-running: %v", err)
+		}
+		if !strings.Contains(out, "Grid daemon already running") {
+			t.Errorf("output = %q", out)
+		}
+	})
+
+	t.Run("stop stops supervised gridd without touching live gmuxd engines", func(t *testing.T) {
+		f := &fakeSupervisor{
+			status: autostart.SuperviseStatus{
+				Platform: "linux", Manager: "systemd", Name: "gridd.service",
+				Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning, PID: 4242,
+			},
+		}
+		withFakeSupervisor(t, f)
+
+		out, err := runSuperviseCLI(t, "daemon", "stop")
+		if err != nil {
+			t.Fatalf("daemon stop: %v", err)
+		}
+		if len(f.actions) != 1 || f.actions[0] != "stop" {
+			t.Fatalf("actions = %v, want [stop]", f.actions)
+		}
+		if !strings.Contains(out, "live gmuxd engines untouched") {
+			t.Errorf("output = %q", out)
+		}
+	})
+
+	t.Run("stop reports not running when supervised gridd is stopped", func(t *testing.T) {
+		f := &fakeSupervisor{
+			status: autostart.SuperviseStatus{
+				Platform: "linux", Manager: "systemd", Name: "gridd.service",
+				Registered: true, Enabled: true, Active: autostart.SuperviseActiveStopped,
+			},
+		}
+		withFakeSupervisor(t, f)
+
+		out, err := runSuperviseCLI(t, "daemon", "stop")
+		if err != nil {
+			t.Fatalf("daemon stop: %v", err)
+		}
+		if len(f.actions) != 0 {
+			t.Fatalf("actions = %v, want none", f.actions)
+		}
+		if !strings.Contains(out, "Grid daemon not running") {
+			t.Errorf("output = %q", out)
+		}
+	})
+
+	t.Run("status --json reports supervised gridd and port ownership", func(t *testing.T) {
+		pinFreePort(t)
+		withPortOwnerStub(t, func(context.Context, string, int) (*ports.PortOwner, error) {
+			return &ports.PortOwner{PID: 5511, Command: "gridd", Source: "test"}, nil
+		})
+		f := &fakeSupervisor{
+			status: autostart.SuperviseStatus{
+				Platform: "linux", Manager: "systemd", Name: "gridd.service",
+				Registered: true, Enabled: true, Active: autostart.SuperviseActiveRunning, PID: 5511,
+			},
+		}
+		withFakeSupervisor(t, f)
+
+		out, err := runSuperviseCLI(t, "daemon", "status", "--json")
+		if err != nil {
+			t.Fatalf("daemon status --json: %v", err)
+		}
+		var got statusReport
+		unwrapEnvelopeResult(t, out, &got)
+		if !got.Daemon.Running || got.Daemon.Mode != "supervised" || got.Daemon.Service != "gridd.service" || got.Daemon.PID != 5511 {
+			t.Fatalf("daemon status JSON = %+v", got.Daemon)
+		}
+		if got.Port.State != portStateHeldByDaemon || got.Port.HolderPID != 5511 {
+			t.Fatalf("port status JSON = %+v", got.Port)
+		}
+	})
+
+	t.Run("falls back to legacy when legacy daemon is already running", func(t *testing.T) {
+		daemonIsRunningFn = func() bool { return true }
+		defer func() { daemonIsRunningFn = func() bool { return false } }()
+		legacyCalled := false
+		daemonStartFn = func() error {
+			legacyCalled = true
+			return daemon.ErrAlreadyRunning
+		}
+		f := &fakeSupervisor{}
+		withFakeSupervisor(t, f)
+
+		out, err := runSuperviseCLI(t, "daemon", "start", "--if-not-running")
+		if err != nil {
+			t.Fatalf("daemon start --if-not-running with legacy running: %v", err)
+		}
+		if legacyCalled {
+			t.Error("expected --if-not-running short-circuit before legacy daemonStartFn")
+		}
+		if len(f.installOpts) != 0 || len(f.actions) != 0 {
+			t.Errorf("supervisor should not run when legacy is active: install=%+v actions=%v", f.installOpts, f.actions)
+		}
+		if !strings.Contains(out, "Grid daemon already running") {
+			t.Errorf("output = %q", out)
+		}
+	})
 }
