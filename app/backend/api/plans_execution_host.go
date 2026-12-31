@@ -22,6 +22,7 @@ import (
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 	"grid/internal/serverruntime"
 	"grid/internal/validate"
 )
@@ -55,15 +56,18 @@ type planExecutionHostView struct {
 type planExecutionHostBody struct {
 	Host      string `json:"host"`
 	Workspace string `json:"workspace,omitempty"`
+	OpID      string `json:"op_id,omitempty"`
 }
 
 type planExecutionHostResponse struct {
-	ProjectSlug   string                `json:"project_slug"`
-	OwnerHost     string                `json:"owner_host"`
-	PreviousOwner string                `json:"previous_owner,omitempty"`
-	Workspace     string                `json:"workspace"`
-	Policy        linear.ProjectPolicy  `json:"policy"`
-	ExecutionHost planExecutionHostView `json:"execution_host"`
+	ProjectSlug      string                `json:"project_slug"`
+	OwnerHost        string                `json:"owner_host"`
+	PreviousOwner    string                `json:"previous_owner,omitempty"`
+	Workspace        string                `json:"workspace"`
+	Policy           linear.ProjectPolicy  `json:"policy"`
+	ExecutionHost    planExecutionHostView `json:"execution_host"`
+	OpID             string                `json:"op_id,omitempty"`
+	IdempotentReplay bool                  `json:"idempotent_replay,omitempty"`
 }
 
 func (s *Server) loadRemoteHosts() []hosts.Host {
@@ -123,7 +127,15 @@ func remoteHostMatchesOwner(h hosts.Host, owner string) bool {
 }
 
 func (s *Server) planLocalActiveAttempts(accountKey string, g *linear.PlanGraph, localWorkspaces []string) []string {
-	if len(localWorkspaces) == 0 {
+	wsTargets := localWorkspaces
+	if len(wsTargets) == 0 && s.isGridMultiPlanHost() {
+		if sv := s.getGridService(); sv != nil {
+			if hid, err := sv.HostID(context.Background()); err == nil && hid != "" {
+				wsTargets = []string{hid}
+			}
+		}
+	}
+	if len(wsTargets) == 0 {
 		return nil
 	}
 	attempts, err := s.planOperatorAttempts()
@@ -140,7 +152,7 @@ func (s *Server) planLocalActiveAttempts(accountKey string, g *linear.PlanGraph,
 		if att.IsDone() || att.Skipped || len(att.Escalated) > 0 {
 			continue
 		}
-		if !slices.Contains(localWorkspaces, att.Workspace) {
+		if !slices.Contains(wsTargets, att.Workspace) {
 			continue
 		}
 		attPlan := att.PlanKey
@@ -153,7 +165,12 @@ func (s *Server) planLocalActiveAttempts(accountKey string, g *linear.PlanGraph,
 				key = parsedKey
 			}
 		}
-		if hasPlanKey == nil && !attPlan.IsZero() && attPlan != planKey {
+		// Strictly scope active-attempt check to THIS plan so sibling plans on
+		// the same host Workspace never block handoff.
+		if attPlan.Project != "" && g.Project.SlugID != "" && !strings.EqualFold(attPlan.Project, g.Project.SlugID) {
+			continue
+		}
+		if hasPlanKey == nil && !attPlan.IsZero() && attPlan.Org != "" && planKey.Org != "" && !strings.EqualFold(attPlan.Org, planKey.Org) && attPlan != planKey {
 			continue
 		}
 		if key != "" && issueKeys[key] {
@@ -406,8 +423,8 @@ type peerPlanList struct {
 	Plans      []peerPlanRow `json:"plans"`
 }
 
-func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) ([]string, error) {
-	// Prefer Grid's SQLite workspace list (GET /api/grid/host); fall back to
+func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) ([]string, bool, error) {
+	// Prefer Grid's SQLite workspace list (GET /api/grid/workspace); fall back to
 	// legacy /api/servers only when the peer returns 404 or 503.
 	gridCtx, gridCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
 	var gridWS struct {
@@ -425,7 +442,7 @@ func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) 
 	)
 	gridCancel()
 	if gridErr == nil && gridCode == http.StatusOK && gridWS.Workspace.HostID != "" {
-		return []string{gridWS.Workspace.HostID}, nil
+		return []string{gridWS.Workspace.HostID}, true, nil
 	}
 	if gridErr != nil || (gridCode != http.StatusNotFound && gridCode != http.StatusServiceUnavailable) {
 		msg := ""
@@ -434,7 +451,7 @@ func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) 
 		} else {
 			msg = readPeerErrorMessage(gridRaw, gridCode)
 		}
-		return nil, planErrorf(
+		return nil, false, planErrorf(
 			http.StatusBadGateway,
 			"destination host %q is unavailable: could not list workspaces (%s)",
 			peer.Name, msg,
@@ -459,7 +476,7 @@ func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) 
 		} else {
 			msg = readPeerErrorMessage(srvRaw, srvCode)
 		}
-		return nil, planErrorf(
+		return nil, false, planErrorf(
 			http.StatusBadGateway,
 			"destination host %q is unavailable: could not list workspaces (%s)",
 			peer.Name, msg,
@@ -471,7 +488,39 @@ func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) 
 			out = append(out, name)
 		}
 	}
-	return out, nil
+	return out, false, nil
+}
+
+func (s *Server) bestEffortUnbindRemotePlan(ctx context.Context, peer hosts.Host, planRef string) {
+	uctx, cancel := context.WithTimeout(ctx, planPeerNoticeTimeout)
+	defer cancel()
+	endpoint := peer.URL + "/api/plans/unbind"
+	body := planUnbindBody{PlanKey: planRef, PreserveOwner: true}
+	if _, _, err := s.peerJSONRequest(uctx, http.MethodPost, endpoint, body, planPeerReadMaxBytes, nil); err != nil {
+		s.logger.Debug("execution host: best-effort remote unbind failed", "host", peer.Name, "plan", planRef, "err", err)
+	}
+}
+
+func (s *Server) bestEffortUnbindLocalPlan(ctx context.Context, pb *planbindings.Service, planRef, projectSlug string) {
+	if pb == nil {
+		return
+	}
+	listed, err := pb.List(ctx)
+	if err != nil {
+		return
+	}
+	wantSlug := cmp.Or(linear.ExtractProjectSlug(planRef), projectSlug)
+	for _, b := range listed.Bindings {
+		if b.PlanKey == planRef || (wantSlug != "" && linear.ExtractProjectSlug(b.PlanKey) == wantSlug) {
+			if _, uerr := pb.Unbind(ctx, gridv2.UnbindPlanReq{
+				ExpectedRev: listed.Rev,
+				PlanKey:     b.PlanKey,
+			}); uerr != nil {
+				s.logger.Debug("execution host: best-effort local unbind failed", "plan", b.PlanKey, "err", uerr)
+			}
+			return
+		}
+	}
 }
 
 func (s *Server) bestEffortRefreshRemotePlan(ctx context.Context, peer hosts.Host, planRef string) {
@@ -584,14 +633,26 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
 
+	body.OpID = strings.TrimSpace(body.OpID)
+	exec, replayHandled := s.beginPlanOp(w, r, "plan.execution_host", slug, body.OpID, body)
+	if replayHandled {
+		return
+	}
+	defer exec.cleanupOnPanic()
+
+	failOp := func(err error) {
+		exec.abort(err)
+		s.writePlanError(w, err)
+	}
+
 	accountKey, ref, client, err := s.resolvePlanClient(ctx, explicitOrg, slug)
 	if err != nil {
-		s.writePlanError(w, err)
+		failOp(err)
 		return
 	}
 	proj, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
-		s.writePlanError(w, err)
+		failOp(err)
 		return
 	}
 
@@ -603,13 +664,13 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	// decide on stale cached state.
 	g, err := client.GetProjectGraph(ctx, proj.SlugID)
 	if err != nil {
-		s.writePlanError(w, err)
+		failOp(err)
 		return
 	}
 
 	localBindings, _, err := s.planBindings(ctx)
 	if err != nil {
-		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "%v", err))
+		failOp(planErrorf(http.StatusInternalServerError, "%v", err))
 		return
 	}
 	localBound := planWorkspaces(localBindings, g.Project)
@@ -634,7 +695,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 		activeWorkers = mergeUniqueSorted(activeWorkers, s.bestEffortRemoteActiveAttempts(ctx, *prevRemote, planRef))
 	}
 	if len(activeWorkers) > 0 {
-		s.writePlanError(w, planErrorf(
+		failOp(planErrorf(
 			http.StatusConflict,
 			"active workers (%s) must finish before switching execution host",
 			strings.Join(activeWorkers, ", "),
@@ -643,35 +704,42 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	}
 
 	if targetIsLocal {
-		s.switchPlanExecutionHostLocal(ctx, w, accountKey, client, g, board, localBindings, localBound, localName, targetWS, prevRemote, planRef)
+		s.switchPlanExecutionHostLocal(ctx, w, exec, accountKey, client, g, board, localBindings, localBound, localName, targetWS, prevRemote, planRef)
 		return
 	}
-	s.switchPlanExecutionHostRemote(ctx, w, accountKey, g, board, localBound, orgSlug, planRef, previousOwner, prevRemote, destRemote, targetWS)
+	s.switchPlanExecutionHostRemote(ctx, w, exec, accountKey, g, board, localBound, orgSlug, planRef, previousOwner, prevRemote, destRemote, targetWS)
 }
 
 func (s *Server) switchPlanExecutionHostLocal(
 	ctx context.Context,
 	w http.ResponseWriter,
+	exec *planOpExecution,
 	accountKey string,
 	client PlanLinear,
 	g *linear.PlanGraph,
 	board planBoard,
-	localBindings map[string]string,
+	localBindings map[string][]string,
 	localBound []string,
 	localName string,
 	targetWS string,
 	prevRemote *hosts.Host,
 	planRef string,
 ) {
+	failOp := func(err error) {
+		exec.abort(err)
+		s.writePlanError(w, err)
+	}
 	liveServers, lerr := s.planListServers(ctx)
 	if lerr != nil {
-		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "list workspaces: %v", lerr))
+		failOp(planErrorf(http.StatusInternalServerError, "list workspaces: %v", lerr))
 		return
 	}
-	boundToOther := make(map[string]bool, len(localBindings))
-	for srv, rawRef := range localBindings {
-		if !slices.Contains(localBound, srv) && rawRef != "" {
-			boundToOther[srv] = true
+	boundToOther := make(map[string]bool)
+	if !s.isGridMultiPlanHost() {
+		for srv, refs := range localBindings {
+			if !slices.Contains(localBound, srv) && len(refs) > 0 {
+				boundToOther[srv] = true
+			}
 		}
 	}
 	chosenWS, perr := pickEligibleWorkspace(
@@ -684,12 +752,12 @@ func (s *Server) switchPlanExecutionHostLocal(
 		g.Project.Policy.DefaultRepo,
 	)
 	if perr != nil {
-		s.writePlanError(w, perr)
+		failOp(perr)
 		return
 	}
 	bindRes, berr := s.bindPlanLocked(ctx, accountKey, client, g.Project, chosenWS, true)
 	if berr != nil {
-		s.writePlanError(w, berr)
+		failOp(berr)
 		return
 	}
 	s.invalidatePlanCache(accountKey, g.Project.SlugID)
@@ -700,6 +768,7 @@ func (s *Server) switchPlanExecutionHostLocal(
 		}
 	}
 	if prevRemote != nil {
+		s.bestEffortUnbindRemotePlan(ctx, *prevRemote, planRef)
 		s.bestEffortRefreshRemotePlan(ctx, *prevRemote, planRef)
 	}
 	s.NotifyPlansChanged(g.Project.SlugID, linear.ExtractProjectSlug(bindRes.Previous))
@@ -712,19 +781,26 @@ func (s *Server) switchPlanExecutionHostLocal(
 		slices.Sort(localBound)
 	}
 	execView := s.buildPlanExecutionHostView(accountKey, g, board, localBound)
-	writeJSON(w, http.StatusOK, planExecutionHostResponse{
+	resp := planExecutionHostResponse{
 		ProjectSlug:   g.Project.SlugID,
 		OwnerHost:     bindRes.OwnerHost,
 		PreviousOwner: bindRes.PreviousOwner,
 		Workspace:     chosenWS,
 		Policy:        updatedPolicy,
 		ExecutionHost: *execView,
-	})
+		OpID:          execOpID(exec),
+	}
+	if _, cerr := exec.commit(ctx, resp); cerr != nil {
+		writeGridV2Error(w, cerr)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) switchPlanExecutionHostRemote(
 	ctx context.Context,
 	w http.ResponseWriter,
+	exec *planOpExecution,
 	accountKey string,
 	g *linear.PlanGraph,
 	board planBoard,
@@ -736,9 +812,13 @@ func (s *Server) switchPlanExecutionHostRemote(
 	destRemote *hosts.Host,
 	targetWS string,
 ) {
+	failOp := func(err error) {
+		exec.abort(err)
+		s.writePlanError(w, err)
+	}
 	remoteDetail, remoteLive, remoteBoundOther, probeErr := s.probeRemotePlanExecutionTarget(ctx, *destRemote, planRef, g.Project.SlugID, orgSlug)
 	if probeErr != nil {
-		s.writePlanError(w, probeErr)
+		failOp(probeErr)
 		return
 	}
 
@@ -752,7 +832,7 @@ func (s *Server) switchPlanExecutionHostRemote(
 		g.Project.Policy.DefaultRepo,
 	)
 	if perr != nil {
-		s.writePlanError(w, perr)
+		failOp(perr)
 		return
 	}
 
@@ -768,7 +848,7 @@ func (s *Server) switchPlanExecutionHostRemote(
 	)
 	bindCancel()
 	if bindErr != nil {
-		s.writePlanError(w, planErrorf(
+		failOp(planErrorf(
 			http.StatusBadGateway,
 			"failed to bind plan on destination host %q: %v",
 			destRemote.Name, bindErr,
@@ -783,7 +863,7 @@ func (s *Server) switchPlanExecutionHostRemote(
 		} else if bindCode == http.StatusTooManyRequests {
 			status = http.StatusTooManyRequests
 		}
-		s.writePlanError(w, planErrorf(
+		failOp(planErrorf(
 			status,
 			"destination host %q could not bind plan: %s",
 			destRemote.Name, peerMsg,
@@ -792,7 +872,12 @@ func (s *Server) switchPlanExecutionHostRemote(
 	}
 
 	s.invalidatePlanCache(accountKey, g.Project.SlugID)
+	if s.isGridMultiPlanHost() && len(localBound) > 0 {
+		s.bestEffortUnbindLocalPlan(ctx, s.PlanBindingsService(), planRef, g.Project.SlugID)
+		localBound = nil
+	}
 	if prevRemote != nil && prevRemote.Name != destRemote.Name {
+		s.bestEffortUnbindRemotePlan(ctx, *prevRemote, planRef)
 		s.bestEffortRefreshRemotePlan(ctx, *prevRemote, planRef)
 	}
 	s.NotifyPlansChanged(g.Project.SlugID)
@@ -802,14 +887,27 @@ func (s *Server) switchPlanExecutionHostRemote(
 	updatedPolicy.OwnerHost = newOwner
 	g.Project.Policy = updatedPolicy
 	execView := s.buildPlanExecutionHostView(accountKey, g, board, localBound)
-	writeJSON(w, http.StatusOK, planExecutionHostResponse{
+	resp := planExecutionHostResponse{
 		ProjectSlug:   g.Project.SlugID,
 		OwnerHost:     newOwner,
 		PreviousOwner: cmp.Or(remoteBind.PreviousOwner, previousOwner),
 		Workspace:     cmp.Or(remoteBind.Workspace, chosenWS),
 		Policy:        updatedPolicy,
 		ExecutionHost: *execView,
-	})
+		OpID:          execOpID(exec),
+	}
+	if _, cerr := exec.commit(ctx, resp); cerr != nil {
+		writeGridV2Error(w, cerr)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func execOpID(exec *planOpExecution) string {
+	if exec == nil {
+		return ""
+	}
+	return exec.opID
 }
 
 func (s *Server) probeRemotePlanExecutionTarget(
@@ -886,7 +984,7 @@ func (s *Server) probeRemotePlanExecutionTarget(
 		)
 	}
 
-	remoteLive, listWSErr := s.listRemotePeerWorkspaces(ctx, destRemote)
+	remoteLive, remoteIsMultiPlan, listWSErr := s.listRemotePeerWorkspaces(ctx, destRemote)
 	if listWSErr != nil {
 		return peerPlanDetail{}, nil, nil, listWSErr
 	}
@@ -924,12 +1022,14 @@ func (s *Server) probeRemotePlanExecutionTarget(
 	}
 
 	remoteBoundOther := make(map[string]bool)
-	for _, row := range remotePlans.Plans {
-		if peerRowMatchesPlan(row, projectSlug, orgSlug) {
-			continue
-		}
-		for _, ws := range row.Workspaces {
-			remoteBoundOther[ws] = true
+	if !remoteIsMultiPlan {
+		for _, row := range remotePlans.Plans {
+			if peerRowMatchesPlan(row, projectSlug, orgSlug) {
+				continue
+			}
+			for _, ws := range row.Workspaces {
+				remoteBoundOther[ws] = true
+			}
 		}
 	}
 

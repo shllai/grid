@@ -1,13 +1,18 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"grid/internal/gridpages"
 	"grid/internal/gridv2"
+	"grid/internal/hop"
 	"grid/internal/linear"
 )
 
@@ -291,5 +296,143 @@ func TestPlanSoleWriter_RetryResultProposeAndIssueOps(t *testing.T) {
 	showRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/issues/SHL-3", "")
 	if showRec.Code != http.StatusOK {
 		t.Fatalf("GET issue show = %d: %s", showRec.Code, showRec.Body.String())
+	}
+}
+
+func TestPlanSoleWriter_RetryIdempotencyAndCloneAndRetry(t *testing.T) {
+	rig := newGridPlanRig(t)
+	rig.srv.operatorStatePathFn = func(_ context.Context, _ string) (string, error) {
+		return filepath.Join(t.TempDir(), "state.yaml"), nil
+	}
+	// Make SHL-2 escalated in Linear.
+	rig.linear.mu.Lock()
+	rig.linear.issue("SHL-2").state = linear.StateInProgress
+	rig.linear.issue("SHL-2").comments = []string{linear.EscalatedCommentPrefix + " cannot resolve target repo `payments`."}
+	rig.linear.mu.Unlock()
+
+	// 1. Retry with op_id commits, shows up on GET /api/grid/ops/{opId}, replays idempotently, and detects conflicts.
+	opID, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"hint":"first try","op_id":"`+opID+`"}`)
+	if r1.Code != http.StatusOK {
+		t.Fatalf("first retry with op_id = %d: %s", r1.Code, r1.Body.String())
+	}
+	commentsAfterFirst := len(rig.linear.issue("SHL-2").comments)
+
+	opLookup := doPlanReq(t, rig.router, http.MethodGet, gridv2.OpLookupPath(opID), "")
+	if opLookup.Code != http.StatusOK || !strings.Contains(opLookup.Body.String(), `"committed"`) {
+		t.Fatalf("GET op lookup = %d: %s", opLookup.Code, opLookup.Body.String())
+	}
+
+	r2 := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"hint":"first try","op_id":"`+opID+`"}`)
+	if r2.Code != http.StatusOK {
+		t.Fatalf("replay retry = %d: %s", r2.Code, r2.Body.String())
+	}
+	var replayBody struct {
+		IdempotentReplay bool   `json:"idempotent_replay"`
+		OpID             string `json:"op_id"`
+	}
+	_ = json.Unmarshal(r2.Body.Bytes(), &replayBody)
+	if !replayBody.IdempotentReplay || replayBody.OpID != opID {
+		t.Fatalf("expected idempotent_replay=true, got %+v (%s)", replayBody, r2.Body.String())
+	}
+	if got := len(rig.linear.issue("SHL-2").comments); got != commentsAfterFirst {
+		t.Fatalf("idempotent replay posted duplicate comment: %d -> %d", commentsAfterFirst, got)
+	}
+
+	conflict := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"hint":"different hint","op_id":"`+opID+`"}`)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+		t.Fatalf("expected 409 idempotency_conflict, got %d: %s", conflict.Code, conflict.Body.String())
+	}
+
+	// 2. clone-and-retry fences on owner_host without touching hop or Linear.
+	mh := &mockHopOps{
+		listRes: hop.ListResult{
+			Status: hop.StatusReady,
+			Repos:  []hop.Repo{{Name: "payments", Path: "/code/payments", URL: "git@github.com:org/payments.git", Cloned: false}},
+		},
+		cloneRes: hop.CloneResult{
+			OK:   true,
+			Repo: hop.Repo{Name: "payments", Path: "/code/payments", Cloned: true},
+		},
+	}
+	rig.srv.hop = mh
+
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Goal\nTest.\n\n## Policy\n- authority: build\n- owner_host: remote-box\n"
+	rig.linear.issue("SHL-2").state = linear.StateInProgress
+	rig.linear.mu.Unlock()
+
+	fenced := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments"}`)
+	if fenced.Code != http.StatusConflict || mh.cloneCalled || rig.linear.issue("SHL-2").state != linear.StateInProgress {
+		t.Fatalf("non-owner host clone-and-retry must fail closed 409: code=%d cloneCalled=%v state=%s body=%s", fenced.Code, mh.cloneCalled, rig.linear.issue("SHL-2").state, fenced.Body.String())
+	}
+
+	// Restore local ownership.
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Goal\nTest.\n\n## Policy\n- authority: build\n"
+	rig.linear.mu.Unlock()
+
+	// 3. clone-and-retry returns structured error on auth failure without mutating Linear.
+	mh.cloneErr = errors.New("Permission denied (publickey)")
+	authFail := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments"}`)
+	if authFail.Code != http.StatusUnprocessableEntity || !strings.Contains(authFail.Body.String(), "clone_auth_failed") || rig.linear.issue("SHL-2").state != linear.StateInProgress {
+		t.Fatalf("expected 422 clone_auth_failed without Linear mutation: code=%d state=%s body=%s", authFail.Code, rig.linear.issue("SHL-2").state, authFail.Body.String())
+	}
+
+	// 4. clone-and-retry succeeds for registered repo and replays with same op_id without re-cloning.
+	mh.cloneErr = nil
+	mh.cloneCalled = false
+	cloneOpID, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cr1 := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments","hint":"cloned","op_id":"`+cloneOpID+`"}`)
+	if cr1.Code != http.StatusOK || !mh.cloneCalled || mh.cloneName != "payments" {
+		t.Fatalf("clone-and-retry failed: code=%d called=%v name=%q body=%s", cr1.Code, mh.cloneCalled, mh.cloneName, cr1.Body.String())
+	}
+	if rig.linear.issue("SHL-2").state != linear.StateReady {
+		t.Fatalf("expected SHL-2 Ready, got %s", rig.linear.issue("SHL-2").state)
+	}
+	mh.cloneCalled = false
+	cr2 := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments","hint":"cloned","op_id":"`+cloneOpID+`"}`)
+	if cr2.Code != http.StatusOK || mh.cloneCalled || !strings.Contains(cr2.Body.String(), `"idempotent_replay":true`) {
+		t.Fatalf("expected idempotent replay without re-clone: code=%d called=%v body=%s", cr2.Code, mh.cloneCalled, cr2.Body.String())
+	}
+
+	// 5. clone-and-retry via validated URL works and invalid URL fails 400.
+	badURL := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"url":"file:///etc/passwd"}`)
+	if badURL.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for file:// URL, got %d: %s", badURL.Code, badURL.Body.String())
+	}
+	mh.cloneURLRes = hop.CloneResult{OK: true, Repo: hop.Repo{Name: "payments", Path: "/code/payments", URL: "https://github.com/org/payments.git", Cloned: true}}
+	urlOK := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"url":"https://github.com/org/payments.git","group":"work"}`)
+	if urlOK.Code != http.StatusOK || !mh.cloneURLCalled || mh.cloneURLGroup != "work" {
+		t.Fatalf("clone-and-retry by URL failed: code=%d called=%v group=%q body=%s", urlOK.Code, mh.cloneURLCalled, mh.cloneURLGroup, urlOK.Body.String())
+	}
+
+	// 6. Live worker tab blocks retry and clone-and-retry with 409 attempt_already_running.
+	rig.linear.mu.Lock()
+	rig.linear.issue("SHL-2").state = linear.StateInProgress
+	rig.linear.mu.Unlock()
+	tabRes, err := rig.svc.SpawnOperatorTab(t.Context(), gridpages.OperatorTabSpec{
+		Title:     "shl-2-worker",
+		Cwd:       t.TempDir(),
+		Argv:      []string{"/bin/sh", "-c", "sleep 30"},
+		PlanKey:   "x:" + planSlug,
+		PlanIssue: "SHL-2",
+	})
+	if err != nil {
+		t.Fatalf("SpawnOperatorTab: %v", err)
+	}
+	liveRetry := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{}`)
+	if liveRetry.Code != http.StatusConflict || !strings.Contains(liveRetry.Body.String(), "attempt_already_running") || !strings.Contains(liveRetry.Body.String(), tabRes.TabID) {
+		t.Fatalf("expected 409 attempt_already_running with tab_id=%s, got %d: %s", tabRes.TabID, liveRetry.Code, liveRetry.Body.String())
+	}
+	liveCloneRetry := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments"}`)
+	if liveCloneRetry.Code != http.StatusConflict || !strings.Contains(liveCloneRetry.Body.String(), "attempt_already_running") {
+		t.Fatalf("expected 409 attempt_already_running on clone-and-retry, got %d: %s", liveCloneRetry.Code, liveCloneRetry.Body.String())
 	}
 }

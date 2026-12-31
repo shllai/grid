@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/operator"
 	"grid/internal/riff"
@@ -197,7 +199,9 @@ func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp st
 		}
 		return
 	}
+	wtCreated := false
 	req.WorktreeCreated = func(wtPath, br string) error {
+		wtCreated = true
 		return e.patch(id, func(t *operator.Attempt) {
 			t.SpawningWorktree = wtPath
 			t.SpawningBranch = br
@@ -221,7 +225,7 @@ func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp st
 	case attachErr != nil:
 		e.escalate(id, fmt.Sprintf("window %s opened but recording its binding failed (spawning left set): %v", pane, attachErr))
 	case err != nil && !opened:
-		if clearUnopened {
+		if clearUnopened && !isAmbiguousLaunchError(err, wtCreated, e.env.GridService != nil) {
 			e.clearSpawning(id, respawn)
 		}
 		e.recordFailedWorktree(id, err)
@@ -231,6 +235,59 @@ func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp st
 	default:
 		e.act(action, id, fmt.Sprintf("%s in %s", res.PaneID, req.Session))
 	}
+}
+
+func isAmbiguousLaunchError(err error, wtCreated, hasGridService bool) bool {
+	if err == nil {
+		return false
+	}
+	var wtErr *riff.WtCreateError
+	if errors.As(err, &wtErr) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	if errors.Is(err, gridpages.ErrValidation) ||
+		errors.Is(err, gridpages.ErrNotFound) ||
+		errors.Is(err, gridpages.ErrRevConflict) ||
+		errors.Is(err, gridpages.ErrIdempotencyConflict) {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	for _, pre := range []string{
+		"wt create",
+		"parse wt create receipt",
+		"prepare worktree",
+		"record spawning worktree",
+		"could not determine branch",
+	} {
+		if strings.Contains(lower, pre) {
+			return false
+		}
+	}
+	for _, amb := range []string{
+		"timeout",
+		"timed out",
+		"connection reset",
+		"broken pipe",
+		"eof",
+		"dropped",
+		"ambiguous",
+		"post-commit",
+		"context canceled",
+		"deadline exceeded",
+		"engine unavailable",
+	} {
+		if strings.Contains(lower, amb) {
+			return true
+		}
+	}
+	return hasGridService && wtCreated
 }
 
 const wtInitFailed = 7

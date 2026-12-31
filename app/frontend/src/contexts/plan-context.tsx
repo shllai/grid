@@ -31,6 +31,7 @@ export type PlanQueueState = WorkspacePlan & {
   /** True when >1 Linear account is connected (shows subtle org pills on plans). */
   multiOrg?: boolean;
   detailLoading?: boolean;
+  disconnected?: boolean;
   refreshDetail?: () => Promise<PlanDetail | null>;
   setDetail?: (next: PlanDetail | null) => void;
   previewArtifact?: PlanArtifact | null;
@@ -109,6 +110,7 @@ export function PlanProvider({ children, onOpenRequest }: {
     detail,
     loading: detailLoading,
     error: detailError,
+    disconnected,
     refresh: refreshDetail,
     setDetail,
   } = usePlanDetail(activeSlug, { enabled: planId !== null || isOpen });
@@ -173,6 +175,7 @@ export function PlanProvider({ children, onOpenRequest }: {
       detail,
       detailError,
       detailLoading,
+      disconnected,
       refreshDetail,
       setDetail,
       previewArtifact,
@@ -196,6 +199,7 @@ export function PlanProvider({ children, onOpenRequest }: {
       detail,
       detailError,
       detailLoading,
+      disconnected,
       refreshDetail,
       setDetail,
       previewArtifact,

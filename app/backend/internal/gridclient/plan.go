@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"time"
 
+	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/planmachine"
 )
@@ -104,9 +105,10 @@ type PlanIssueView struct {
 	Related          []string             `json:"related,omitempty"`
 	UnmetBlockers    []string             `json:"unmet_blockers"`
 	CanceledBlockers []string             `json:"canceled_blockers"`
-	Result           *linear.ResultRecord `json:"result"`
-	Tabs             []PlanTabView        `json:"tabs"`
-	PR               *PlanPRView          `json:"pr"`
+	Result           *linear.ResultRecord          `json:"result"`
+	Tabs             []PlanTabView                 `json:"tabs"`
+	PR               *PlanPRView                   `json:"pr"`
+	RepoRecovery     *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
 }
 
 // PlanExecutionHostOption describes an execution host option in GET /api/plans/{id}.
@@ -219,13 +221,55 @@ type PlanStateResponse struct {
 	Unreadable []string   `json:"unreadable"`
 }
 
+// PlanRetryRequest configures POST /api/plans/{id}/issues/{key}/retry.
+type PlanRetryRequest struct {
+	Hint string `json:"hint,omitempty"`
+	OpID string `json:"op_id,omitempty"`
+}
+
 // PlanRetryResponse is the POST /api/plans/{id}/issues/{key}/retry response.
 type PlanRetryResponse struct {
-	Issue         string     `json:"issue"`
-	State         string     `json:"state"`
-	HintCommentID string     `json:"hint_comment_id,omitempty"`
-	Woke          []PlanWake `json:"woke"`
-	Unreadable    []string   `json:"unreadable"`
+	Issue            string     `json:"issue"`
+	State            string     `json:"state"`
+	HintCommentID    string     `json:"hint_comment_id,omitempty"`
+	OpID             string     `json:"op_id,omitempty"`
+	IdempotentReplay bool       `json:"idempotent_replay,omitempty"`
+	Woke             []PlanWake `json:"woke"`
+	Unreadable       []string   `json:"unreadable"`
+}
+
+// PlanCloneAndRetryRequest configures POST /api/plans/{id}/issues/{key}/clone-and-retry.
+type PlanCloneAndRetryRequest struct {
+	Repo  string `json:"repo,omitempty"`
+	URL   string `json:"url,omitempty"`
+	Group string `json:"group,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	OpID  string `json:"op_id,omitempty"`
+}
+
+// PlanCloneAndRetryResponse is the POST /api/plans/{id}/issues/{key}/clone-and-retry response.
+type PlanCloneAndRetryResponse struct {
+	Issue            string     `json:"issue"`
+	State            string     `json:"state"`
+	ClonedRepo       string     `json:"cloned_repo"`
+	ClonedPath       string     `json:"cloned_path,omitempty"`
+	HintCommentID    string     `json:"hint_comment_id,omitempty"`
+	OpID             string     `json:"op_id,omitempty"`
+	IdempotentReplay bool       `json:"idempotent_replay,omitempty"`
+	Woke             []PlanWake `json:"woke"`
+	Unreadable       []string   `json:"unreadable"`
+}
+
+// PlanExecutionHostResponse is the POST /api/plans/{id}/execution-host response.
+type PlanExecutionHostResponse struct {
+	ProjectSlug      string                `json:"project_slug"`
+	OwnerHost        string                `json:"owner_host"`
+	PreviousOwner    string                `json:"previous_owner,omitempty"`
+	Workspace        string                `json:"workspace"`
+	Policy           linear.ProjectPolicy  `json:"policy"`
+	ExecutionHost    PlanExecutionHostView `json:"execution_host"`
+	OpID             string                `json:"op_id,omitempty"`
+	IdempotentReplay bool                  `json:"idempotent_replay,omitempty"`
 }
 
 // PlanResultResponse is the POST /api/plans/{id}/issues/{key}/result response.
@@ -418,8 +462,34 @@ func (c *Client) TickPlan(ctx context.Context, id string, req PlanTickRequest, a
 
 // RetryPlanIssue calls POST /api/plans/{id}/issues/{key}/retry.
 func (c *Client) RetryPlanIssue(ctx context.Context, id, key, hint, account string) (PlanRetryResponse, error) {
+	return c.RetryPlanIssueWithOptions(ctx, id, key, PlanRetryRequest{Hint: hint}, account)
+}
+
+// RetryPlanIssueWithOptions calls POST /api/plans/{id}/issues/{key}/retry with
+// optional op_id idempotent replay and reconciliation.
+func (c *Client) RetryPlanIssueWithOptions(ctx context.Context, id, key string, req PlanRetryRequest, account string) (PlanRetryResponse, error) {
+	if req.OpID == "" {
+		if opID, err := gridv2.NewOpID(); err == nil {
+			req.OpID = opID
+		}
+	}
 	var out PlanRetryResponse
-	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/retry"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"hint": hint}, &out)
+	path := "/api/plans/" + url.PathEscape(id) + "/issues/" + url.PathEscape(key) + "/retry" + planQuerySuffix(account)
+	err := c.doIdempotentPost(ctx, path, req.OpID, DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// CloneAndRetryPlanIssue calls POST /api/plans/{id}/issues/{key}/clone-and-retry
+// with op_id idempotent replay and reconciliation.
+func (c *Client) CloneAndRetryPlanIssue(ctx context.Context, id, key string, req PlanCloneAndRetryRequest, account string) (PlanCloneAndRetryResponse, error) {
+	if req.OpID == "" {
+		if opID, err := gridv2.NewOpID(); err == nil {
+			req.OpID = opID
+		}
+	}
+	var out PlanCloneAndRetryResponse
+	path := "/api/plans/" + url.PathEscape(id) + "/issues/" + url.PathEscape(key) + "/clone-and-retry" + planQuerySuffix(account)
+	err := c.doIdempotentPost(ctx, path, req.OpID, DeadlinePlanTick, req, &out)
 	return out, err
 }
 

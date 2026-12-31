@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   getPlan,
   listPlans,
@@ -7,8 +7,11 @@ import {
   type PlanList,
   type PlanRow,
 } from "@/api/client";
-import { usePlansGen } from "@/contexts/session-context";
+import { SessionContext, usePlansGen } from "@/contexts/session-context";
 import { subscribeLinearAuthChanged } from "@/hooks/use-linear-auth";
+import { useHostConnection } from "@/lib/host-connection";
+
+const FALLBACK_SESSION_CONTEXT = createContext<{ reconnecting?: boolean } | null>(null);
 
 export const NO_LINEAR_KEY_REASON = "No Linear API key is configured";
 
@@ -24,6 +27,7 @@ export type PlanDetailState = {
   detail: PlanDetail | null;
   loading: boolean;
   error: string | null;
+  disconnected: boolean;
   refresh: () => Promise<PlanDetail | null>;
   setDetail: (next: PlanDetail | null) => void;
 };
@@ -52,19 +56,40 @@ export function unknownReason(list: PlanList, row: PlanRow, loadError: string | 
   return row.counts ? null : "The plan could not be read";
 }
 
+export function useIsPlanHostDisconnected(reconnectingOverride?: boolean): boolean {
+  const sessionCtx = useContext(SessionContext ?? FALLBACK_SESSION_CONTEXT);
+  const hostConn = useHostConnection();
+  return (
+    Boolean(reconnectingOverride ?? sessionCtx?.reconnecting) ||
+    hostConn.status === "disconnected" ||
+    hostConn.status === "offline" ||
+    (hostConn.mode === "bundled" && hostConn.status === "connecting")
+  );
+}
+
 /** Plans across all live workspaces (plus unbound Linear projects when
  *  `includeUnbound` is true). Refetches on `/ws/state` `event: plans` and
- *  reconnect (`usePlansGen()`), never on a timer. */
+ *  reconnect (`usePlansGen()` + host reconnect transition), never on a timer. */
 export function usePlanList(
   enabled = true,
   opts?: { includeUnbound?: boolean },
 ): PlanListState {
   const gen = usePlansGen();
+  const disconnected = useIsPlanHostDisconnected();
+  const wasDisconnectedRef = useRef(disconnected);
+  const [reconnectGen, setReconnectGen] = useState(0);
   const [authGen, setAuthGen] = useState(0);
   const includeUnbound = Boolean(opts?.includeUnbound);
   const [loaded, setLoaded] = useState<Loaded>({ list: null, loading: false, error: null });
 
   useEffect(() => subscribeLinearAuthChanged(() => setAuthGen((g) => g + 1)), []);
+
+  useEffect(() => {
+    if (wasDisconnectedRef.current && !disconnected) {
+      setReconnectGen((g) => g + 1);
+    }
+    wasDisconnectedRef.current = disconnected;
+  }, [disconnected]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -80,7 +105,7 @@ export function usePlanList(
     return () => {
       current = false;
     };
-  }, [enabled, includeUnbound, gen, authGen]);
+  }, [enabled, includeUnbound, gen, authGen, reconnectGen]);
 
   return {
     list: loaded.list,
@@ -91,18 +116,29 @@ export function usePlanList(
   };
 }
 
-/** Live detail of one Linear plan (`GET /api/plans/{id}`). Refetches on
- *  `usePlansGen()`, ignores stale responses, and exposes `refresh()` + `setDetail()`. */
+/** Live detail of one Linear plan (`GET /api/plans/{id}`). Preserves the last
+ *  snapshot while disconnected and refetches automatically on `usePlansGen()`
+ *  or host reconnect transitions, ignoring stale responses. */
 export function usePlanDetail(
   slug: string | null,
-  opts?: { enabled?: boolean },
+  opts?: { enabled?: boolean; reconnecting?: boolean },
 ): PlanDetailState {
   const enabled = (opts?.enabled ?? true) && slug !== null;
   const gen = usePlansGen();
+  const disconnected = useIsPlanHostDisconnected(opts?.reconnecting);
+  const wasDisconnectedRef = useRef(disconnected);
+  const [reconnectGen, setReconnectGen] = useState(0);
   const [loaded, setLoaded] = useState<LoadedDetail | null>(null);
   const reqSeqRef = useRef(0);
   const activeSlugRef = useRef<string | null>(slug);
   activeSlugRef.current = slug;
+
+  useEffect(() => {
+    if (wasDisconnectedRef.current && !disconnected) {
+      setReconnectGen((g) => g + 1);
+    }
+    wasDisconnectedRef.current = disconnected;
+  }, [disconnected]);
 
   useEffect(() => {
     if (!enabled || slug === null) {
@@ -135,7 +171,7 @@ export function usePlanDetail(
     return () => {
       current = false;
     };
-  }, [enabled, slug, gen]);
+  }, [enabled, slug, gen, reconnectGen]);
 
   const refresh = useCallback(async (): Promise<PlanDetail | null> => {
     if (!slug) return null;
@@ -179,6 +215,7 @@ export function usePlanDetail(
     detail: shown?.detail ?? null,
     loading: shown?.loading ?? false,
     error: shown?.error ?? null,
+    disconnected,
     refresh,
     setDetail,
   };

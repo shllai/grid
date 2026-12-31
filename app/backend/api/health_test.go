@@ -15,6 +15,7 @@ import (
 	"grid/internal/buildid"
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
+	"grid/internal/hop"
 	"grid/internal/portpolicy"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
@@ -680,4 +681,91 @@ func TestHealthEndpointNegotiationPayload(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHealthEndpointExecutionCapabilities(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	origGmux := probeHealthGmuxFn
+	origTmux := probeHealthTmuxFn
+	origCB := probeHealthCodeBridgeFn
+	origHop := probeHealthHopFn
+	origBin := probeHealthBinaryFn
+	origLinear := probeHealthLinearAuthFn
+	t.Cleanup(func() {
+		probeHealthGmuxFn = origGmux
+		probeHealthTmuxFn = origTmux
+		probeHealthCodeBridgeFn = origCB
+		probeHealthHopFn = origHop
+		probeHealthBinaryFn = origBin
+		probeHealthLinearAuthFn = origLinear
+	})
+
+	probeHealthGmuxFn = func(context.Context) HealthGmuxCapability { return HealthGmuxCapability{} }
+	probeHealthTmuxFn = func(context.Context) HealthTmuxCapability { return HealthTmuxCapability{Optional: true} }
+	probeHealthCodeBridgeFn = func() bool { return false }
+
+	t.Run("injectable probes populate hop git gh wt fab linearAuth", func(t *testing.T) {
+		isolateSettings(t)
+		probeHealthHopFn = func(_ context.Context, _ HopOps) bool { return true }
+		probeHealthBinaryFn = func(_ context.Context, name string) bool {
+			return name == "git" || name == "wt" || name == "fab"
+		}
+		probeHealthLinearAuthFn = func(*Server) bool { return true }
+
+		router := NewTestRouter(logger, nil, nil, "test-host")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var body struct {
+			Capabilities HealthCapabilities `json:"capabilities"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		c := body.Capabilities
+		if !c.Hop || !c.Git || c.GH || !c.WT || !c.Fab || !c.LinearAuth {
+			t.Fatalf("unexpected capabilities: %+v", c)
+		}
+	})
+
+	t.Run("default hop and linear probes reflect server state", func(t *testing.T) {
+		isolateSettings(t)
+		probeHealthHopFn = probeHealthHop
+		probeHealthLinearAuthFn = func(s *Server) bool { return s.planConfigured() }
+		probeHealthBinaryFn = func(context.Context, string) bool { return false }
+
+		_, s := NewTestRouterAndServer(logger, nil, nil, "test-host")
+		s.hop = &mockHopOps{listRes: hop.ListResult{Status: hop.StatusReady, Repos: []hop.Repo{{Name: "grid"}}}}
+		s.SetPlanLinear(func() (PlanLinear, error) { return nil, nil })
+		router := s.buildRouter()
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		var body struct {
+			Capabilities HealthCapabilities `json:"capabilities"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if !body.Capabilities.Hop || !body.Capabilities.LinearAuth {
+			t.Fatalf("expected hop=true and linearAuth=true, got %+v", body.Capabilities)
+		}
+
+		s.hop = &mockHopOps{listRes: hop.ListResult{Status: hop.StatusUnconfigured}}
+		s.SetPlanLinear(nil)
+		rec2 := httptest.NewRecorder()
+		router.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		var body2 struct {
+			Capabilities HealthCapabilities `json:"capabilities"`
+		}
+		if err := json.NewDecoder(rec2.Body).Decode(&body2); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body2.Capabilities.Hop || body2.Capabilities.LinearAuth {
+			t.Fatalf("expected hop=false and linearAuth=false, got %+v", body2.Capabilities)
+		}
+	})
 }

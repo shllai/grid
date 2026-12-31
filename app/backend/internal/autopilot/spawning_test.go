@@ -68,6 +68,21 @@ func TestSpawnFailureBeforeAWindowClearsTheMarkerAndRetries(t *testing.T) {
 	}
 }
 
+func TestAmbiguousLaunchErrorPreservesSpawningAndDispatchOpID(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	h.queue("", Entry{ID: "amb", Repo: foo.Dir, Task: "amb"})
+	h.spawn.failWith = context.DeadlineExceeded
+	res := h.step()
+	a := h.attempt("amb")
+	if a.Spawning == "" || a.DispatchOpID == "" || a.Pane != "" {
+		t.Fatalf("ambiguous launch error must preserve Spawning and DispatchOpID: %+v", a)
+	}
+	if !hasEscalation(res, "deadline exceeded") {
+		t.Fatalf("expected escalation noting deadline exceeded, got %+v", res.Escalations)
+	}
+}
+
 func TestAttachWriteFailureEscalatesNamingThePaneAndNeverRelaunches(t *testing.T) {
 	h := newHarness(t)
 	foo := newRepo(t, "foo")

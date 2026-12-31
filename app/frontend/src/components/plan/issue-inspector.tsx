@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ApiError,
   answerPlanIssue,
   chartPlanIssue,
+  cloneAndRetryPlanIssue,
+  getGridOpStatus,
+  isAmbiguousPlanOpError,
   movePlanIssue,
+  newPlanOpId,
   rejectPlanIssue,
+  retryPlanIssue,
   safeHttpUrl,
   type BlockerCard,
   type BlockerOption,
@@ -40,6 +46,7 @@ const MENU_ITEM =
 export function IssueInspector({
   detail,
   issue,
+  isDisconnected = false,
   onSelectIssue,
   onOpenClearQueue,
   onMutated,
@@ -48,6 +55,7 @@ export function IssueInspector({
 }: {
   detail: PlanDetail;
   issue: PlanIssue;
+  isDisconnected?: boolean;
   onSelectIssue: (key: string) => void;
   onOpenClearQueue: (focusKey?: string) => void;
   onMutated?: () => void;
@@ -75,6 +83,7 @@ export function IssueInspector({
   const card: BlockerCard | undefined = detail.clear_queue.find(
     (c) => c.key === issue.identifier,
   );
+  const repoRecovery = issue.repo_recovery ?? card?.repo_recovery ?? null;
   const canAnswer =
     !isContainer &&
     !isTerminal &&
@@ -84,9 +93,10 @@ export function IssueInspector({
     !isTerminal &&
     (isGate || Boolean(card?.actions.includes("reject")));
   const isEscalated =
-    Boolean(card) &&
-    (card?.actions.includes("retry") ||
-      (card?.type === "stuck_agent" && issue.actor === "ai"));
+    Boolean(repoRecovery) ||
+    (Boolean(card) &&
+      (card?.actions.includes("retry") ||
+        (card?.type === "stuck_agent" && issue.actor === "ai")));
 
   const inlineOptions: BlockerOption[] = useMemo(() => {
     if (card && card.options.length > 0) return card.options;
@@ -117,9 +127,19 @@ export function IssueInspector({
   const [localPreviewArtifact, setLocalPreviewArtifact] = useState<PlanArtifact | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [cloneUrl, setCloneUrl] = useState(() => repoRecovery?.clone_url ?? "");
+  const [cloneGroup, setCloneGroup] = useState("");
+  const [pendingOp, setPendingOp] = useState<{
+    opId: string;
+    signature: string;
+    kind: "retry" | "clone_retry";
+    ambiguous: boolean;
+  } | null>(null);
+  const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
 
   const moreRef = useRef<HTMLDivElement>(null);
   const prevIssueIdRef = useRef(issue.identifier);
+  const prevDisconnectedRef = useRef(isDisconnected);
   useOccludes("transient", moreOpen);
 
   // Reset per-issue transient composer state only when switching to another
@@ -140,9 +160,44 @@ export function IssueInspector({
     setMoreOpen(false);
     setLocalPreviewArtifact(null);
     setActionError(null);
+    setCloneUrl(repoRecovery?.clone_url ?? "");
+    setCloneGroup("");
+    setPendingOp(null);
+    setReconcileNotice(null);
     // Reset only when switching to another issue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [issue.identifier]);
+
+  // Reconcile any pending ambiguous retry / clone-and-retry op_id on reconnect.
+  useEffect(() => {
+    const reconnected = prevDisconnectedRef.current && !isDisconnected;
+    prevDisconnectedRef.current = isDisconnected;
+    if (!reconnected || !pendingOp || !pendingOp.ambiguous) return;
+    let active = true;
+    void getGridOpStatus(pendingOp.opId).then(
+      (res) => {
+        if (!active) return;
+        if (res.status === "committed") {
+          setPendingOp(null);
+          setActionError(null);
+          setReconcileNotice(`Reconciled operation ${pendingOp.opId} (already committed on host).`);
+          onMutated?.();
+        } else if (res.status === "in_flight") {
+          setReconcileNotice(`Operation ${pendingOp.opId} is still in progress on host.`);
+        } else {
+          setReconcileNotice(
+            `Previous request did not commit — retrying will reuse ${pendingOp.opId}.`,
+          );
+        }
+      },
+      () => {
+        // Keep pendingOp intact for manual retry if op lookup fails.
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [isDisconnected, onMutated, pendingOp]);
 
   // Dismiss `⋯ More actions` popover on Escape or outside pointer press.
   useEffect(() => {
@@ -210,6 +265,80 @@ export function IssueInspector({
     } finally {
       setBusy(false);
     }
+  };
+
+  const formatRetryError = (err: unknown): string => {
+    if (err instanceof ApiError) {
+      if (err.missing) {
+        return err.remediation ? `${err.missing} — ${err.remediation}` : err.missing;
+      }
+      return err.message;
+    }
+    return err instanceof Error ? err.message : String(err);
+  };
+
+  const handleIdempotentRetry = () => {
+    if (busy || isDisconnected) return;
+    const sig = `retry:${detail.project.slug_id}:${issue.identifier}`;
+    const opId =
+      pendingOp && pendingOp.signature === sig ? pendingOp.opId : newPlanOpId();
+    setPendingOp({ opId, signature: sig, kind: "retry", ambiguous: false });
+    setReconcileNotice(null);
+    setBusy(true);
+    setActionError(null);
+    void retryPlanIssue(detail.project.slug_id, issue.identifier, { op_id: opId })
+      .then(() => {
+        setPendingOp(null);
+        onMutated?.();
+      })
+      .catch((err: unknown) => {
+        if (isAmbiguousPlanOpError(err)) {
+          setPendingOp({ opId, signature: sig, kind: "retry", ambiguous: true });
+          setActionError(
+            `${formatRetryError(err)} — retrying will reuse operation ID ${opId}.`,
+          );
+        } else {
+          setPendingOp(null);
+          setActionError(formatRetryError(err));
+        }
+      })
+      .finally(() => setBusy(false));
+  };
+
+  const handleCloneAndRetry = () => {
+    if (busy || isDisconnected) return;
+    const trimmedUrl = cloneUrl.trim();
+    const trimmedGroup = cloneGroup.trim();
+    const targetRepo = repoRecovery?.repo ?? issue.repo ?? "";
+    const sig = `clone:${detail.project.slug_id}:${issue.identifier}:${targetRepo}:${trimmedUrl}:${trimmedGroup}`;
+    const opId =
+      pendingOp && pendingOp.signature === sig ? pendingOp.opId : newPlanOpId();
+    setPendingOp({ opId, signature: sig, kind: "clone_retry", ambiguous: false });
+    setReconcileNotice(null);
+    setBusy(true);
+    setActionError(null);
+    void cloneAndRetryPlanIssue(detail.project.slug_id, issue.identifier, {
+      ...(targetRepo ? { repo: targetRepo } : {}),
+      ...(trimmedUrl ? { url: trimmedUrl } : {}),
+      ...(trimmedGroup ? { group: trimmedGroup } : {}),
+      op_id: opId,
+    })
+      .then(() => {
+        setPendingOp(null);
+        onMutated?.();
+      })
+      .catch((err: unknown) => {
+        if (isAmbiguousPlanOpError(err)) {
+          setPendingOp({ opId, signature: sig, kind: "clone_retry", ambiguous: true });
+          setActionError(
+            `${formatRetryError(err)} — retrying will reuse operation ID ${opId}.`,
+          );
+        } else {
+          setPendingOp(null);
+          setActionError(formatRetryError(err));
+        }
+      })
+      .finally(() => setBusy(false));
   };
 
   const handleOpenAnswer = () => {
@@ -480,7 +609,17 @@ export function IssueInspector({
         </p>
       )}
 
-      {/* Escalated / stuck_agent pane tail & retry */}
+      {reconcileNotice && (
+        <p
+          role="status"
+          data-testid="inspector-op-reconcile-notice"
+          className="rounded border border-accent-green/60 bg-accent-green/10 px-2.5 py-1.5 font-mono text-[11px] text-accent-green"
+        >
+          {reconcileNotice}
+        </p>
+      )}
+
+      {/* Escalated / stuck_agent pane tail, missing-repo recovery & retry */}
       {(paneTailTabs.length > 0 || isEscalated) && (
         <div data-testid="inspector-escalated-section" className="flex flex-col gap-2">
           {paneTailTabs.map((t) => (
@@ -490,6 +629,81 @@ export function IssueInspector({
               onFocusTab={handleFocusTab}
             />
           ))}
+          {repoRecovery && (
+            <div
+              data-testid="inspector-repo-recovery"
+              className="flex flex-col gap-2 rounded-md border border-signal-yellow/60 bg-signal-yellow/8 p-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[10.5px]">
+                <strong className="text-signal-yellow">
+                  Missing repo/config ({repoRecovery.reason})
+                </strong>
+                {repoRecovery.host && (
+                  <span className="rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[10px] text-text-secondary">
+                    host: {repoRecovery.host}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-text-primary">{repoRecovery.missing}</p>
+              {repoRecovery.remediation && (
+                <p className="font-mono text-[10.5px] text-text-secondary">
+                  {repoRecovery.remediation}
+                </p>
+              )}
+              {(repoRecovery.needs_url || !repoRecovery.can_clone_by_name) && (
+                <div className="flex flex-col gap-1.5">
+                  <input
+                    type="text"
+                    value={cloneUrl}
+                    onChange={(e) => setCloneUrl(e.target.value)}
+                    disabled={busy || isDisconnected}
+                    data-testid="inspector-clone-url-input"
+                    aria-label="Git repository URL to clone"
+                    placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
+                    className={`w-full rounded border border-border bg-bg-primary px-2 py-1 font-mono text-[11px] text-text-primary ${INPUT_COARSE} ${INPUT_FOCUS}`}
+                  />
+                  <input
+                    type="text"
+                    value={cloneGroup}
+                    onChange={(e) => setCloneGroup(e.target.value)}
+                    disabled={busy || isDisconnected}
+                    data-testid="inspector-clone-group-input"
+                    aria-label="Optional hop group"
+                    placeholder="Optional hop group (e.g. work)"
+                    className={`w-full rounded border border-border bg-bg-primary px-2 py-1 font-mono text-[11px] text-text-primary ${INPUT_COARSE} ${INPUT_FOCUS}`}
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="inspector-clone-retry-btn"
+                  disabled={
+                    busy ||
+                    isDisconnected ||
+                    ((repoRecovery.needs_url || !repoRecovery.can_clone_by_name) &&
+                      cloneUrl.trim() === "")
+                  }
+                  onClick={handleCloneAndRetry}
+                  className={`${BTN} border-accent-green/60 text-accent-green disabled:opacity-45`}
+                >
+                  {busy
+                    ? "Cloning…"
+                    : repoRecovery.repo && repoRecovery.can_clone_by_name && !cloneUrl.trim()
+                      ? `Clone ${repoRecovery.repo} & Retry`
+                      : "Clone & Retry"}
+                </button>
+                {pendingOp?.ambiguous && (
+                  <span
+                    data-testid="inspector-retained-op-id"
+                    className="font-mono text-[10px] text-text-secondary"
+                  >
+                    op_id: {pendingOp.opId}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           {isEscalated && (
             <div className="flex flex-wrap gap-1.5">
               {tab && paneTailTabs.length === 0 && (
@@ -503,13 +717,9 @@ export function IssueInspector({
               )}
               <button
                 type="button"
-                disabled={busy}
-                onClick={() =>
-                  void runMutation(() =>
-                    movePlanIssue(detail.project.slug_id, issue.identifier, "Ready"),
-                  )
-                }
-                className={`${BTN} border-signal-blue/60 text-signal-blue`}
+                disabled={busy || isDisconnected}
+                onClick={handleIdempotentRetry}
+                className={`${BTN} border-signal-blue/60 text-signal-blue disabled:opacity-45`}
               >
                 ↺ Retry → Ready
               </button>

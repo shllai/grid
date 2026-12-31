@@ -125,9 +125,10 @@ type planIssueView struct {
 	Related          []string             `json:"related,omitempty"`
 	UnmetBlockers    []string             `json:"unmet_blockers"`
 	CanceledBlockers []string             `json:"canceled_blockers"`
-	Result           *linear.ResultRecord `json:"result"`
-	Tabs             []planTabView        `json:"tabs"`
-	PR               *planPRView          `json:"pr"`
+	Result           *linear.ResultRecord         `json:"result"`
+	Tabs             []planTabView                `json:"tabs"`
+	PR               *planPRView                  `json:"pr"`
+	RepoRecovery     *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
 }
 
 type planDetail struct {
@@ -784,6 +785,7 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 		CanceledBlockers: append([]string{}, ci.CanceledBlockers...),
 		Result:           iss.Result,
 		Tabs:             []planTabView{},
+		RepoRecovery:     planmachine.ExtractRepoRecovery(iss),
 	}
 }
 

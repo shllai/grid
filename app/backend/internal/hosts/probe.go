@@ -56,6 +56,12 @@ type HealthCapabilities struct {
 	Tunnel         bool `json:"tunnel"`
 	CodeBridge     bool `json:"codeBridge"`
 	APINegotiation bool `json:"apiNegotiation"`
+	Hop            bool `json:"hop"`
+	Git            bool `json:"git"`
+	GH             bool `json:"gh"`
+	WT             bool `json:"wt"`
+	Fab            bool `json:"fab"`
+	LinearAuth     bool `json:"linearAuth"`
 }
 
 // HealthInfo is the subset of GET /api/health consumed by host registration

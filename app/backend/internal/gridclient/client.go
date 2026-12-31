@@ -519,6 +519,12 @@ func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outR
 		dst.IdempotentReplay = true
 	case *RiffResponse:
 		dst.IdempotentReplay = true
+	case *PlanRetryResponse:
+		dst.IdempotentReplay = true
+	case *PlanCloneAndRetryResponse:
+		dst.IdempotentReplay = true
+	case *PlanExecutionHostResponse:
+		dst.IdempotentReplay = true
 	}
 	return nil
 }

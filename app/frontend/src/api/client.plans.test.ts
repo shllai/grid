@@ -6,16 +6,21 @@ import {
   ApiError,
   bindPlan,
   chartPlanIssue,
+  cloneAndRetryPlanIssue,
   completeLinearOAuth,
   fetchDiscoverPlans,
+  getGridOpStatus,
   getLinearAuthStatus,
   getPlan,
+  isAmbiguousPlanOpError,
   linkPlan,
   listPlans,
   movePlanIssue,
+  newPlanOpId,
   refreshPlan,
   rejectPlanIssue,
   removeLinearAccount,
+  retryPlanIssue,
   saveLinearAPIKey,
   startLinearOAuth,
   unlinkPlan,
@@ -316,5 +321,76 @@ describe("plan calls", () => {
       ["111122223333/link", { account: "shllai" }],
       ["111122223333/unlink", {}],
     ]);
+  });
+
+  it("posts retryPlanIssue, cloneAndRetryPlanIssue, and getGridOpStatus with op_id and structured errors", async () => {
+    const seen: [string, unknown][] = [];
+    const opId = newPlanOpId();
+    mswServer.use(
+      http.post("/api/plans/:id/issues/:key/retry", async ({ request, params }) => {
+        seen.push([`${params.id}/${params.key}/retry`, await request.json()]);
+        return HttpResponse.json({
+          issue: params.key,
+          state: "Ready",
+          op_id: opId,
+          woke: [],
+          unreadable: [],
+        });
+      }),
+      http.post("/api/plans/:id/issues/:key/clone-and-retry", async ({ request, params }) => {
+        seen.push([`${params.id}/${params.key}/clone-and-retry`, await request.json()]);
+        return HttpResponse.json({
+          issue: params.key,
+          state: "Ready",
+          cloned_repo: "payments",
+          cloned_path: "/code/payments",
+          op_id: opId,
+          woke: [],
+          unreadable: [],
+        });
+      }),
+      http.get("/api/grid/ops/:opId", ({ params }) =>
+        HttpResponse.json({ op_id: params.opId, status: "committed", rev: 7 }),
+      ),
+    );
+
+    const r1 = await retryPlanIssue("abc", "SHL-9", { hint: "retry", op_id: opId });
+    expect(r1.state).toBe("Ready");
+    expect(r1.op_id).toBe(opId);
+
+    const r2 = await cloneAndRetryPlanIssue("abc", "SHL-9", { repo: "payments", op_id: opId });
+    expect(r2.cloned_repo).toBe("payments");
+
+    const op = await getGridOpStatus(opId);
+    expect(op.status).toBe("committed");
+    expect(seen).toEqual([
+      ["abc/SHL-9/retry", { hint: "retry", op_id: opId }],
+      ["abc/SHL-9/clone-and-retry", { repo: "payments", op_id: opId }],
+    ]);
+
+    mswServer.use(
+      http.post("/api/plans/:id/issues/:key/clone-and-retry", () =>
+        HttpResponse.json(
+          {
+            code: "clone_auth_failed",
+            reason: "clone_auth_failed",
+            missing: "SSH credentials missing on aws-01",
+            remediation: "Add SSH key",
+            error: "SSH credentials missing on aws-01 (Add SSH key)",
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    await expect(cloneAndRetryPlanIssue("abc", "SHL-9", { repo: "payments" })).rejects.toMatchObject({
+      status: 422,
+      code: "clone_auth_failed",
+      reason: "clone_auth_failed",
+      missing: "SSH credentials missing on aws-01",
+      remediation: "Add SSH key",
+    });
+    expect(isAmbiguousPlanOpError(new Error("Failed to fetch"))).toBe(true);
+    expect(isAmbiguousPlanOpError(new ApiError("bad", 422))).toBe(false);
+    expect(isAmbiguousPlanOpError(new ApiError("gateway", 502))).toBe(true);
   });
 });

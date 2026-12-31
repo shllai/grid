@@ -84,6 +84,16 @@ func dropAttempt(ctx context.Context, env Env, id string, checkOnly, allowDone b
 		if err != nil {
 			return e.res, operatorInvalid("cannot tell whether %s is alive: %v", id, err)
 		}
+		if !env.DryRun && env.GridService != nil {
+			if st, serr := e.load(); serr == nil {
+				f := &facts{panes: panes}
+				if e.reconcileSpawning(ctx, st, f) {
+					if refreshedPanes, perr := env.Panes.Snapshot(ctx); perr == nil {
+						panes = refreshedPanes
+					}
+				}
+			}
+		}
 		if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
 			idx := operator.IndexOfAttempt(st.Attempts, id)
 			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) || !attemptInScope("", env.PlanKey, st.Attempts[idx]) {

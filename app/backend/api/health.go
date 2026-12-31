@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"grid/internal/apphome"
@@ -13,6 +14,7 @@ import (
 	"grid/internal/codebridge"
 	"grid/internal/gmux"
 	"grid/internal/gridv2"
+	"grid/internal/hop"
 	"grid/internal/settings"
 	"grid/internal/tmux"
 )
@@ -65,13 +67,42 @@ type HealthCapabilities struct {
 	Tunnel         bool `json:"tunnel"`
 	CodeBridge     bool `json:"codeBridge"`
 	APINegotiation bool `json:"apiNegotiation"`
+	Hop            bool `json:"hop"`
+	Git            bool `json:"git"`
+	GH             bool `json:"gh"`
+	WT             bool `json:"wt"`
+	Fab            bool `json:"fab"`
+	LinearAuth     bool `json:"linearAuth"`
 }
 
 var (
 	probeHealthGmuxFn       = probeHealthGmux
 	probeHealthTmuxFn       = probeHealthTmux
 	probeHealthCodeBridgeFn = codebridge.HasAssets
+	probeHealthHopFn        = probeHealthHop
+	probeHealthBinaryFn     = probeHealthBinary
+	probeHealthLinearAuthFn = func(s *Server) bool { return s.planConfigured() }
 )
+
+func probeHealthHop(ctx context.Context, hopOps HopOps) bool {
+	if hopOps == nil {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	res, err := hopOps.List(probeCtx)
+	return err == nil && res.Status == hop.StatusReady
+}
+
+func probeHealthBinary(ctx context.Context, name string) bool {
+	bin, err := exec.LookPath(name)
+	if err != nil || strings.TrimSpace(bin) == "" {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	return exec.CommandContext(probeCtx, bin, "--version").Run() == nil
+}
 
 func probeHealthGmux(ctx context.Context) HealthGmuxCapability {
 	running := 0
@@ -133,8 +164,29 @@ func probeHealthTmux(ctx context.Context) HealthTmuxCapability {
 // empty — a new /api/config route for these fields would grow surface against
 // Constitution IV.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	gmuxCap := probeHealthGmuxFn(r.Context())
-	tmuxCap := probeHealthTmuxFn(r.Context())
+	ctx := r.Context()
+	var (
+		gmuxCap    HealthGmuxCapability
+		tmuxCap    HealthTmuxCapability
+		hopOK      bool
+		gitOK      bool
+		ghOK       bool
+		wtOK       bool
+		fabOK      bool
+		linearOK   bool
+		probeGroup sync.WaitGroup
+	)
+	probeGroup.Add(8)
+	go func() { defer probeGroup.Done(); gmuxCap = probeHealthGmuxFn(ctx) }()
+	go func() { defer probeGroup.Done(); tmuxCap = probeHealthTmuxFn(ctx) }()
+	go func() { defer probeGroup.Done(); hopOK = probeHealthHopFn(ctx, s.hopOps()) }()
+	go func() { defer probeGroup.Done(); gitOK = probeHealthBinaryFn(ctx, "git") }()
+	go func() { defer probeGroup.Done(); ghOK = probeHealthBinaryFn(ctx, "gh") }()
+	go func() { defer probeGroup.Done(); wtOK = probeHealthBinaryFn(ctx, "wt") }()
+	go func() { defer probeGroup.Done(); fabOK = probeHealthBinaryFn(ctx, "fab") }()
+	go func() { defer probeGroup.Done(); linearOK = probeHealthLinearAuthFn(s) }()
+	probeGroup.Wait()
+
 	stored := settings.Load()
 	canonical := s.canonicalURL()
 	mode := s.ServerMode()
@@ -147,11 +199,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	if sv := s.healthGridService(); sv != nil {
 		gridStoreOK = true
-		if id, err := sv.HostID(r.Context()); err == nil {
+		if id, err := sv.HostID(ctx); err == nil {
 			hostID = id
 		}
 		if st := sv.Store(); st != nil {
-			if meta, err := st.ReadMetaInfo(r.Context()); err == nil && meta.SchemaVersion > 0 {
+			if meta, err := st.ReadMetaInfo(ctx); err == nil && meta.SchemaVersion > 0 {
 				storeInfo = HealthStoreInfo{
 					SchemaVersion: meta.SchemaVersion,
 					SoleWriter:    meta.SoleWriter,
@@ -182,6 +234,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Tunnel:         s.listenPort > 0,
 		CodeBridge:     probeHealthCodeBridgeFn(),
 		APINegotiation: true,
+		Hop:            hopOK,
+		Git:            gitOK,
+		GH:             ghOK,
+		WT:             wtOK,
+		Fab:            fabOK,
+		LinearAuth:     linearOK,
 	}
 
 	body := map[string]any{

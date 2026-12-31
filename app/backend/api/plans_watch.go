@@ -74,7 +74,7 @@ type planWatcher struct {
 	// mu serializes passes: the ticker and the PR change detector both run them.
 	mu         sync.Mutex
 	primed     bool
-	bindings   map[string]string
+	bindings   map[string][]string
 	marks      map[string]planMark
 	batchProbe *planBatchProbe
 }
@@ -115,14 +115,18 @@ func (w *planWatcher) pass(parent context.Context) {
 		return
 	}
 	for _, server := range failed {
-		if ref, ok := w.bindings[server]; ok {
-			bindings[server] = ref
+		if refs, ok := w.bindings[server]; ok {
+			bindings[server] = slices.Clone(refs)
 		}
 	}
 
 	byRef := map[string][]string{}
-	for server, ref := range bindings {
-		byRef[ref] = append(byRef[ref], server)
+	for server, refs := range bindings {
+		for _, ref := range refs {
+			if !slices.Contains(byRef[ref], server) {
+				byRef[ref] = append(byRef[ref], server)
+			}
+		}
 	}
 	refs := slices.Sorted(maps.Keys(byRef))
 	marks := make(map[string]planMark, len(byRef))

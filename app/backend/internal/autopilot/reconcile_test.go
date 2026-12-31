@@ -551,4 +551,97 @@ func TestReconcileSpawningResumesAcrossAllThreeCrashBoundaries(t *testing.T) {
 			t.Fatalf("expected 2 isolated tabs in state.db, got %d (err=%v)", len(wsDoc.Tabs), err)
 		}
 	})
+
+	t.Run("case_F_ambiguous_launch_error_preserves_DispatchOpID_and_reconciles_before_retry", func(t *testing.T) {
+		rh := newReconcileGridHarness(t)
+		pk := operator.PlanKey{Org: "shllai", Project: "proj-f"}
+		wtName := operator.PlanWorktreeName(pk, "SHL-6")
+		wtDir := filepath.Join(filepath.Dir(rh.repo.Dir), "proj.worktrees", wtName)
+		runGit(t, rh.repo.Dir, "worktree", "add", "-b", wtName, wtDir, "main")
+
+		attemptID := operator.AttemptID(pk, "SHL-6")
+		// Simulate SpawnOperatorTab committing in state.db while the outer Spawn
+		// returns context.DeadlineExceeded without calling req.Opened (dropped response).
+		droppedSpawner := &droppedAfterCommitSpawner{
+			inner: GridSpawner{
+				Service:   rh.svc,
+				PlanKey:   pk.String(),
+				Run:       fakeGridRunner{worktree: wtDir, branch: wtName},
+				Argv:      []string{"/bin/sh", "-c", "sleep 30"},
+				PlanIssue: "SHL-6",
+			},
+			err: context.DeadlineExceeded,
+		}
+		env := Env{
+			Server:      rh.hostID,
+			PlanKey:     pk,
+			StatePath:   rh.statePath,
+			GridService: rh.svc,
+			Run:         ExecRunner{},
+			Spawn:       droppedSpawner,
+			Panes:       gridHarnessPanes{rh: rh},
+			Session:     func(context.Context, string) (string, error) { return "proj", nil },
+		}
+
+		if _, err := Enqueue(context.Background(), env, []Entry{{
+			ID:    attemptID,
+			Repo:  rh.repo.Dir,
+			Base:  "main",
+			Task:  "build it",
+			Plain: true,
+		}}, QueueOptions{}, operator.MergeModeMergeAuto); err != nil {
+			t.Fatal(err)
+		}
+
+		// Launch runs inside Enqueue or Step; ensure Spawning + DispatchOpID stayed intact.
+		stAfterDrop, err := operator.Load(rh.statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := stAfterDrop.Attempts[0]
+		if a.Spawning == "" || a.DispatchOpID == "" || a.Pane != "" {
+			t.Fatalf("expected ambiguous error to preserve Spawning+DispatchOpID, got %+v", a)
+		}
+		savedOpID := a.DispatchOpID
+
+		// Before any retry: CheckDead must reconcile the committed op and refuse
+		// to drop a live worker instead of returning StuckError or spawning twice.
+		if chkErr := CheckDead(context.Background(), env, attemptID); chkErr == nil {
+			t.Fatal("expected CheckDead to refuse live reconciled worker")
+		} else {
+			var stuck *StuckError
+			if errors.As(chkErr, &stuck) {
+				t.Fatalf("expected CheckDead to reconcile live Tab rather than StuckError, got %v", chkErr)
+			}
+		}
+
+		stReconciled, _ := operator.Load(rh.statePath)
+		ra := stReconciled.Attempts[0]
+		if ra.Pane == "" || ra.Spawning != "" || ra.DispatchOpID != "" || len(ra.Escalated) != 0 {
+			t.Fatalf("expected reconciled live attempt without escalation, got %+v (savedOpID=%s)", ra, savedOpID)
+		}
+		if droppedSpawner.calls != 1 {
+			t.Fatalf("expected strictly 1 spawn call, got %d", droppedSpawner.calls)
+		}
+		wsDoc, err := rh.store.ReadWorkspace(context.Background())
+		if err != nil || len(wsDoc.Tabs) != 1 {
+			t.Fatalf("expected exactly 1 tab in state.db, got %d (err=%v)", len(wsDoc.Tabs), err)
+		}
+	})
+}
+
+type droppedAfterCommitSpawner struct {
+	inner GridSpawner
+	calls int
+	err   error
+}
+
+func (s *droppedAfterCommitSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
+	s.calls++
+	noOpened := req
+	noOpened.Opened = nil
+	if _, err := s.inner.Spawn(ctx, noOpened); err != nil {
+		return SpawnResult{}, err
+	}
+	return SpawnResult{}, s.err
 }
