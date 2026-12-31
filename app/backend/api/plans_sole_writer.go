@@ -382,12 +382,17 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var hintCommentID string
-	if hint := strings.TrimSpace(body.Hint); hint != "" {
-		cm, cerr := client.CreateComment(ctx, iss.ID, "Retry hint: "+hint)
-		if cerr != nil {
-			s.writePlanError(w, cerr)
-			return
-		}
+	hint := strings.TrimSpace(body.Hint)
+	commentBody := linear.RetryCommentPrefix + "."
+	if hint != "" {
+		commentBody = linear.RetryHintCommentPrefix + " " + hint
+	}
+	cm, cerr := client.CreateComment(ctx, iss.ID, commentBody)
+	if cerr != nil {
+		s.writePlanError(w, cerr)
+		return
+	}
+	if hint != "" {
 		hintCommentID = cm.ID
 	}
 

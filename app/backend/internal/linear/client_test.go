@@ -110,7 +110,14 @@ func TestClient_EnsureTeamSchema_CreatesMissingOnly(t *testing.T) {
 		case strings.Contains(req.Query, "team(id:"):
 			_, _ = w.Write([]byte(`{"data":{"team":{
 				"id":"t1","key":"ENG",
-				"states":{"nodes":[{"id":"s1","name":"Todo","type":"unstarted"}]},
+				"states":{"nodes":[
+					{"id":"s-b","name":"Backlog","type":"backlog"},
+					{"id":"s-t","name":"Todo","type":"unstarted"},
+					{"id":"s-p","name":"In Progress","type":"started"},
+					{"id":"s-d","name":"Done","type":"completed"},
+					{"id":"s-c","name":"Canceled","type":"canceled"},
+					{"id":"s-u","name":"Duplicate","type":"canceled"}
+				]},
 				"labels":{"nodes":[{"id":"g1","name":"kind","isGroup":true},{"id":"l1","name":"build","isGroup":false,"parent":{"id":"g1","name":"kind"}}]}
 			}}}`))
 		case strings.Contains(req.Query, "workflowStateCreate"):
@@ -130,8 +137,8 @@ func TestClient_EnsureTeamSchema_CreatesMissingOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureTeamSchema: %v", err)
 	}
-	if createdStates != 1 || len(res.CreatedStates) != 1 || res.CreatedStates[0] != StateNeedsInput {
-		t.Fatalf("expected 1 created state (Needs Input), got %+v", res)
+	if createdStates != 0 || len(res.CreatedStates) != 0 {
+		t.Fatalf("expected 0 workflowStateCreate calls on default team, got createdStates=%d res=%+v", createdStates, res)
 	}
 	// build already existed; research, prototype, decision, gate created = 4.
 	if createdLabels != 4 || len(res.CreatedLabels) != 4 {
@@ -677,7 +684,14 @@ func TestClient_EnsurePlanSchema_ProvisionsProjectLabel(t *testing.T) {
 		case strings.Contains(req.Query, "team(id:"):
 			_, _ = w.Write([]byte(`{"data":{"team":{
 				"id":"t1","key":"ENG",
-				"states":{"nodes":[{"id":"s1","name":"Needs Input","type":"unstarted"}]},
+				"states":{"nodes":[
+					{"id":"s0","name":"Backlog","type":"backlog"},
+					{"id":"s1","name":"Todo","type":"unstarted"},
+					{"id":"s2","name":"In Progress","type":"started"},
+					{"id":"s3","name":"Done","type":"completed"},
+					{"id":"s4","name":"Canceled","type":"canceled"},
+					{"id":"s5","name":"Duplicate","type":"canceled"}
+				]},
 				"labels":{"nodes":[
 					{"id":"g1","name":"kind","isGroup":true},
 					{"id":"l1","name":"build","parent":{"id":"g1","name":"kind"}},
@@ -717,5 +731,236 @@ func TestClient_EnsurePlanSchema_ProvisionsProjectLabel(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(res2.ExistedLabels, ","), "project:plan") {
 		t.Fatalf("expected project:plan in ExistedLabels, got %+v", res2)
+	}
+}
+
+func TestTeamSchema_FindStateID_DefaultAndTypeFallback(t *testing.T) {
+	fresh := TeamSchema{
+		States: []WorkflowState{
+			{ID: "st-b", Name: "Backlog", Type: "backlog"},
+			{ID: "st-t", Name: "Todo", Type: "unstarted"},
+			{ID: "st-p", Name: "In Progress", Type: "started"},
+			{ID: "st-d", Name: "Done", Type: "completed"},
+			{ID: "st-c", Name: "Canceled", Type: "canceled"},
+			{ID: "st-u", Name: "Duplicate", Type: "canceled"},
+		},
+	}
+	for _, tc := range []struct {
+		query string
+		want  string
+		ok    bool
+	}{
+		{"Backlog", "st-b", true},
+		{"Ready", "st-t", true},
+		{"todo", "st-t", true},
+		{"In Progress", "st-p", true},
+		{"Done", "st-d", true},
+		{"Canceled", "st-c", true},
+		{"Cancelled", "st-c", true},
+		{"In Review", "", false},
+		{"Needs Input", "", false},
+	} {
+		got, ok := fresh.FindStateID(tc.query)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("fresh.FindStateID(%q) = (%q, %v), want (%q, %v)", tc.query, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	// Renamed built-in states fall back by WorkflowState.Type while excluding
+	// specialized states (Needs Input, In Review, Duplicate).
+	custom := TeamSchema{
+		States: []WorkflowState{
+			{ID: "st-ni", Name: "Needs Input", Type: "unstarted"},
+			{ID: "st-q", Name: "Up Next", Type: "unstarted"},
+			{ID: "st-ir", Name: "In Review", Type: "started"},
+			{ID: "st-w", Name: "Working", Type: "started"},
+			{ID: "st-dup", Name: "Duplicate", Type: "canceled"},
+			{ID: "st-wont", Name: "Wontfix", Type: "canceled"},
+			{ID: "st-ship", Name: "Shipped", Type: "completed"},
+		},
+	}
+	for _, tc := range []struct {
+		query string
+		want  string
+		ok    bool
+	}{
+		{"Ready", "st-q", true},
+		{"In Progress", "st-w", true},
+		{"Canceled", "st-wont", true},
+		{"Done", "st-ship", true},
+		{"In Review", "st-ir", true},
+		{"Needs Input", "st-ni", true},
+		{"Backlog", "", false},
+	} {
+		got, ok := custom.FindStateID(tc.query)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("custom.FindStateID(%q) = (%q, %v), want (%q, %v)", tc.query, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	// Never fall back by type into specialized states if the built-in state is missing.
+	onlySpecialized := TeamSchema{
+		States: []WorkflowState{
+			{ID: "st-ni", Name: "Needs Input", Type: "unstarted"},
+			{ID: "st-ir", Name: "In Review", Type: "started"},
+			{ID: "st-dup", Name: "Duplicate", Type: "canceled"},
+		},
+	}
+	for _, query := range []string{"Ready", "In Progress", "Canceled"} {
+		if got, ok := onlySpecialized.FindStateID(query); ok || got != "" {
+			t.Errorf("onlySpecialized.FindStateID(%q) = (%q, %v), want empty/false", query, got, ok)
+		}
+	}
+}
+
+func TestClient_GetProjectGraph_MilestonesAndRelatedRelations(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "bySlug:"):
+			if !strings.Contains(req.Query, "projectMilestones(first: 50)") {
+				t.Fatalf("expected projectMilestones in GetProjectGraph lookup query: %s", req.Query)
+			}
+			_, _ = w.Write([]byte(`{"data":{"bySlug":{"nodes":[{
+				"id":"proj-1","name":"Grid Pages","slugId":"112233445566","state":"started",
+				"url":"https://linear.app/shllai/project/grid-pages-112233445566",
+				"updatedAt":"2026-12-31T10:00:00Z",
+				"teams":{"nodes":[{"id":"team-1","key":"SHL","name":"Shll"}]},
+				"projectMilestones":{"nodes":[
+					{"id":"ms-2","name":"Wave 2","description":"Polish","targetDate":"2027-01-15","sortOrder":2.0},
+					{"id":"ms-1","name":"Wave 1","description":"Foundation","targetDate":"2027-01-05","sortOrder":1.0}
+				]}
+			}]}}}`))
+		case strings.Contains(req.Query, "issues(filter:"):
+			_, _ = w.Write([]byte(`{"data":{"issues":{
+				"nodes":[
+					{
+						"id":"iss-1","identifier":"SHL-1","title":"Schema","url":"https://linear.app/shllai/issue/SHL-1",
+						"updatedAt":"2026-12-31T10:00:00Z",
+						"team":{"id":"team-1","key":"SHL"},
+						"state":{"id":"st-todo","name":"Todo","type":"unstarted"},
+						"projectMilestone":{"id":"ms-1","name":"Wave 1"},
+						"children":{"nodes":[]},
+						"labels":{"nodes":[{"name":"build","parent":{"name":"kind"}}]},
+						"relations":{"nodes":[
+							{"id":"rel-b","type":"blocks","relatedIssue":{"id":"iss-2","identifier":"SHL-2"}},
+							{"id":"rel-r1","type":"related","relatedIssue":{"id":"iss-3","identifier":"SHL-3"}}
+						]},
+						"inverseRelations":{"nodes":[
+							{"id":"rel-r2","type":"related","issue":{"id":"iss-4","identifier":"SHL-4"}},
+							{"id":"rel-r1-dup","type":"related","issue":{"id":"iss-3","identifier":"SHL-3"}}
+						]},
+						"comments":{"nodes":[]}
+					},
+					{
+						"id":"iss-2","identifier":"SHL-2","title":"UI","url":"https://linear.app/shllai/issue/SHL-2",
+						"updatedAt":"2026-12-31T10:01:00Z",
+						"team":{"id":"team-1","key":"SHL"},
+						"state":{"id":"st-todo","name":"Todo","type":"unstarted"},
+						"projectMilestone":{"id":"ms-2","name":"Wave 2"},
+						"children":{"nodes":[]},
+						"labels":{"nodes":[{"name":"build","parent":{"name":"kind"}}]},
+						"relations":{"nodes":[]},
+						"inverseRelations":{"nodes":[{"id":"rel-b","type":"blocks","issue":{"id":"iss-1","identifier":"SHL-1"}}]},
+						"comments":{"nodes":[]}
+					},
+					{
+						"id":"iss-3","identifier":"SHL-3","title":"Context note","url":"https://linear.app/shllai/issue/SHL-3",
+						"updatedAt":"2026-12-31T10:02:00Z",
+						"team":{"id":"team-1","key":"SHL"},
+						"state":{"id":"st-backlog","name":"Backlog","type":"backlog"},
+						"children":{"nodes":[]},
+						"labels":{"nodes":[{"name":"research","parent":{"name":"kind"}}]},
+						"relations":{"nodes":[]},
+						"inverseRelations":{"nodes":[]},
+						"comments":{"nodes":[]}
+					},
+					{
+						"id":"iss-4","identifier":"SHL-4","title":"Old attempt","url":"https://linear.app/shllai/issue/SHL-4",
+						"updatedAt":"2026-12-31T10:03:00Z",
+						"team":{"id":"team-1","key":"SHL"},
+						"state":{"id":"st-canceled","name":"Canceled","type":"canceled"},
+						"children":{"nodes":[]},
+						"labels":{"nodes":[{"name":"research","parent":{"name":"kind"}}]},
+						"relations":{"nodes":[]},
+						"inverseRelations":{"nodes":[]},
+						"comments":{"nodes":[]}
+					}
+				],
+				"pageInfo":{"hasNextPage":false,"endCursor":""}
+			}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	g, err := c.GetProjectGraph(context.Background(), "112233445566")
+	if err != nil {
+		t.Fatalf("GetProjectGraph: %v", err)
+	}
+	if len(g.Milestones) != 2 || g.Milestones[0].ID != "ms-1" || g.Milestones[1].ID != "ms-2" {
+		t.Fatalf("milestones order/fields wrong: %+v", g.Milestones)
+	}
+	if g.Milestones[0].Description != "Foundation" || g.Milestones[0].TargetDate != "2027-01-05" || g.Milestones[0].SortOrder != 1.0 {
+		t.Fatalf("milestone metadata wrong: %+v", g.Milestones[0])
+	}
+	shl1 := g.Issues[0]
+	if shl1.MilestoneID != "ms-1" || shl1.MilestoneName != "Wave 1" {
+		t.Fatalf("SHL-1 milestone = (%q, %q)", shl1.MilestoneID, shl1.MilestoneName)
+	}
+	if strings.Join(shl1.Blocks, ",") != "SHL-2" || len(shl1.BlockedBy) != 0 {
+		t.Fatalf("SHL-1 blocks/blocked_by = %v / %v", shl1.Blocks, shl1.BlockedBy)
+	}
+	if strings.Join(shl1.Related, ",") != "SHL-3,SHL-4" {
+		t.Fatalf("SHL-1 related = %v, want [SHL-3 SHL-4]", shl1.Related)
+	}
+	if len(shl1.RelatedRelationIDs) != 3 {
+		t.Fatalf("expected 3 RelatedRelationIDs recorded, got %+v", shl1.RelatedRelationIDs)
+	}
+
+	// Verify related links to Backlog/Canceled never block SHL-1 or inflate UnlockCount.
+	f := ComputeFrontier(g)
+	if len(f.AIFrontier) != 1 || f.AIFrontier[0].Issue.Identifier != "SHL-1" || f.AIFrontier[0].UnlockCount != 1 {
+		t.Fatalf("expected SHL-1 ready with unlock_count=1, got %+v", f.AIFrontier)
+	}
+}
+
+func TestClient_GetIssue_MilestoneAndRelated(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.Contains(req.Query, "projectMilestone { id name }") {
+			t.Fatalf("GetIssue missing projectMilestone selection: %s", req.Query)
+		}
+		_, _ = w.Write([]byte(`{"data":{"issue":{
+			"id":"iss-1","identifier":"SHL-1","title":"Schema","url":"https://linear.app/shllai/issue/SHL-1",
+			"updatedAt":"2026-12-31T10:00:00Z",
+			"team":{"id":"team-1","key":"SHL"},
+			"state":{"id":"st-todo","name":"Todo","type":"unstarted"},
+			"projectMilestone":{"id":"ms-1","name":"Wave 1"},
+			"children":{"nodes":[]},
+			"labels":{"nodes":[{"name":"build","parent":{"name":"kind"}}]},
+			"relations":{"nodes":[{"id":"r1","type":"related","relatedIssue":{"id":"iss-2","identifier":"SHL-2"}}]},
+			"inverseRelations":{"nodes":[{"id":"r2","type":"Related","issue":{"id":"iss-3","identifier":"SHL-3"}}]},
+			"comments":{"nodes":[]}
+		}}}`))
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	iss, err := c.GetIssue(context.Background(), "SHL-1")
+	if err != nil {
+		t.Fatalf("GetIssue: %v", err)
+	}
+	if iss.MilestoneID != "ms-1" || iss.MilestoneName != "Wave 1" {
+		t.Fatalf("milestone = (%q, %q)", iss.MilestoneID, iss.MilestoneName)
+	}
+	if strings.Join(iss.Related, ",") != "SHL-2,SHL-3" {
+		t.Fatalf("related = %v, want [SHL-2 SHL-3]", iss.Related)
 	}
 }

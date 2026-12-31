@@ -33,8 +33,10 @@ const (
 
 type fakeIssue struct {
 	key, title, kind, state, repo, mode, parentKey string
+	milestoneID, milestoneName                     string
 	children                                       []string
 	blockedBy                                      []string
+	related                                        []string
 	comments                                       []string
 }
 
@@ -56,6 +58,7 @@ type fakeLinearAPI struct {
 	content         string
 	projectState    string
 	labels          []string
+	milestones      []linear.ProjectMilestone
 	workspaceLabels []linear.ProjectLabel
 	issues          []*fakeIssue
 	extraProjects   []fakeExtraProject
@@ -145,11 +148,22 @@ func (f *fakeLinearAPI) project() map[string]any {
 	if state == "" {
 		state = "started"
 	}
+	var msNodes []any
+	for _, ms := range f.milestones {
+		msNodes = append(msNodes, map[string]any{
+			"id":          ms.ID,
+			"name":        ms.Name,
+			"description": ms.Description,
+			"targetDate":  ms.TargetDate,
+			"sortOrder":   ms.SortOrder,
+		})
+	}
 	return map[string]any{
 		"id": "proj-1", "name": "Plan to Plan", "slugId": planSlug, "state": state,
 		"url": "https://linear.app/x/project/p-" + planSlug, "content": f.content,
 		"updatedAt": f.clock, "teams": map[string]any{"nodes": []any{}},
-		"labels": f.projectLabelNodes(f.labels),
+		"labels":            f.projectLabelNodes(f.labels),
+		"projectMilestones": nodes(msNodes...),
 	}
 }
 
@@ -158,13 +172,16 @@ func nodes(items ...any) map[string]any {
 }
 
 func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
-	var comments, inverse []any
+	var comments, relations, inverse []any
 	for i, body := range iss.comments {
 		at := f.clock.Add(time.Duration(i) * time.Millisecond)
 		comments = append(comments, map[string]any{"id": fmt.Sprintf("c-%s-%d", iss.key, i), "body": body, "createdAt": at, "updatedAt": at})
 	}
 	for _, dep := range iss.blockedBy {
 		inverse = append(inverse, map[string]any{"id": "rel-" + dep, "type": "blocks", "issue": map[string]any{"id": "iss-" + dep, "identifier": dep}})
+	}
+	for _, relKey := range iss.related {
+		relations = append(relations, map[string]any{"id": "rel-related-" + relKey, "type": "related", "relatedIssue": map[string]any{"id": "iss-" + relKey, "identifier": relKey}})
 	}
 	labels := []any{map[string]any{"name": iss.kind, "parent": map[string]any{"name": "kind"}}}
 	if iss.repo != "" {
@@ -181,6 +198,10 @@ func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
 	if iss.parentKey != "" {
 		parent = map[string]any{"id": "iss-" + iss.parentKey, "identifier": iss.parentKey}
 	}
+	var milestone any
+	if iss.milestoneID != "" {
+		milestone = map[string]any{"id": iss.milestoneID, "name": iss.milestoneName}
+	}
 	stateType := map[string]string{"Backlog": "backlog", "Done": "completed", "Canceled": "canceled", "In Progress": "started"}[iss.state]
 	if stateType == "" {
 		stateType = "unstarted"
@@ -188,9 +209,10 @@ func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
 	return map[string]any{
 		"id": "iss-" + iss.key, "identifier": iss.key, "title": iss.title, "description": "About " + iss.title,
 		"url": "https://linear.app/x/issue/" + iss.key, "updatedAt": f.clock,
-		"team":     map[string]any{"id": "team-1", "key": "SHL"},
-		"state":    map[string]any{"id": "st-" + iss.state, "name": iss.state, "type": stateType},
-		"parent":   parent, "children": nodes(children...), "labels": nodes(labels...), "relations": nodes(),
+		"team":             map[string]any{"id": "team-1", "key": "SHL"},
+		"state":            map[string]any{"id": "st-" + iss.state, "name": iss.state, "type": stateType},
+		"projectMilestone": milestone,
+		"parent":           parent, "children": nodes(children...), "labels": nodes(labels...), "relations": nodes(relations...),
 		"inverseRelations": nodes(inverse...), "comments": nodes(comments...),
 	}
 }

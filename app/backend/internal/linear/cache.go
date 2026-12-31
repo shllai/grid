@@ -872,6 +872,7 @@ func cloneGraph(g *PlanGraph) *PlanGraph {
 		cp.RateLimitedUntil = &t
 	}
 	cp.Project.Teams = append([]TeamRef(nil), g.Project.Teams...)
+	cp.Milestones = append([]ProjectMilestone(nil), g.Milestones...)
 	cp.Issues = make([]Issue, len(g.Issues))
 	for i, iss := range g.Issues {
 		ic := iss
@@ -879,6 +880,8 @@ func cloneGraph(g *PlanGraph) *PlanGraph {
 		ic.Blocks = append([]string(nil), iss.Blocks...)
 		ic.BlockedBy = append([]string(nil), iss.BlockedBy...)
 		ic.BlockRelationIDs = append([]RelationRef(nil), iss.BlockRelationIDs...)
+		ic.Related = append([]string(nil), iss.Related...)
+		ic.RelatedRelationIDs = append([]RelationRef(nil), iss.RelatedRelationIDs...)
 		ic.Comments = append([]Comment(nil), iss.Comments...)
 		if iss.Result != nil {
 			rc := *iss.Result

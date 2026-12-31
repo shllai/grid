@@ -10,7 +10,7 @@ command -v xk >/dev/null 2>&1 || exit 0
 
 A plan is one **Linear Project** bound to one HexoKit **Workspace** (tmux server) via `@rk_srv_plan_project=<slugId>`. Every active worker or charting tab links back to its issue via `@rk_win_plan_issue=<KEY>`.
 
-- **Linear** owns canonical plan state (`Project.content`, issues, `blocks` edges, workflow states, `kind`/`repo`/`mode` labels, `## Result` comments). External Linear edits always win.
+- **Linear** owns canonical plan state (`Project.content`, Project Milestones, issues, `blocks` & `related` relations, built-in workflow states, `kind`/`repo`/`mode` labels, `## Result` & alert comments). External Linear edits always win.
 - **HexoKit** owns runtime bindings (`@rk_srv_plan_project`, `@rk_win_plan_issue`), the deterministic zero-LLM `xk plan tick` loop, Autopilot attempts (`plan-<key>` with `depends_on: []`), and pushes.
 - **GitHub** owns PR, CI, and merge truth. `xk plan tick` verifies PRs directly from GitHub and never trusts Linear state alone to prove code merged.
 
@@ -45,7 +45,7 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
 
 ## Drafting a new plan
 
-1. Verify Linear auth and provision the team's `Needs Input` state, `kind`/`repo` label groups, and the workspace-scoped `plan` project label:
+1. Verify Linear auth and provision the team's `kind` label group and the workspace-scoped `plan` project label (zero custom workflow states required):
    ```sh
    xk plan auth status --verify --json
    xk plan init --team <TEAM_KEY> --json
@@ -60,10 +60,10 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
 | `decision` | Human | No | Human `## Result` + `## Decisions So Far` bullet + `Done` (or `reject` → `Canceled`) |
 | `gate` | Human | No | Human `Approve` (`## Result` + `Done`) or `Reject` (`## Result` + `Canceled`, fail-closed) |
 
-3. Enforce **`1 build leaf = 1 repo = 1 PR`**:
-   - For multi-PR or multi-repo work, create a **Linear Parent Issue** (`CONTAINER` — never dispatched directly) and wire `kind:build` Sub-Issues under `--parent <PARENT_KEY>`, each targeting one repo (`--repo <hop-name>`, resolved via `hop`, fallback `@rk_srv_operator_root`).
-   - Wire execution order with native `blocks` edges (`xk plan issue block <blocker> <blocked>`). Under `stacked-prs` or `cherry-pick-ladder`, an `In Review` same-repo `build` satisfies downstream same-repo builds; cross-repo and `merge-auto` edges wait for `Done`.
-   - Workflow states: `Backlog` (draft/fog/proposed, never dispatched), `Ready` or `Todo` (authorized), `Needs Input` (HITL blocker), `In Progress` / `In Review` (tick-owned), `Done` (verified evidence only), `Canceled`/`Duplicate` (fail-closed — dependents move to `Needs Input`).
+3. Enforce **`1 build leaf = 1 repo = 1 PR`** and structure cleanly (`Milestone → Parent → Leaf`):
+   - Group waves or tracks with native **Project Milestones** (structural grouping only). For multi-PR or multi-repo work, create a **Linear Parent Issue** (`CONTAINER` — never dispatched directly) and wire `kind:build` Sub-Issues under `--parent <PARENT_KEY>`, each targeting one repo (`--repo <hop-name>`, resolved via `hop`, fallback `@rk_srv_operator_root`).
+   - Wire execution order with directed `blocks` edges (`xk plan issue block <blocker> <blocked>`). Under `stacked-prs` or `cherry-pick-ladder`, an `In Review` (workflow state or derived open PR) same-repo `build` satisfies downstream same-repo builds; cross-repo and `merge-auto` edges wait for `Done`. Use symmetric `related` links only for non-blocking context — `related` never gates dispatch, `unlock_count`, or fail-closed checks.
+   - Workflow states (built-in Linear defaults only): `Backlog` (draft/fog/proposed, never dispatched), `Todo` or `Ready` (authorized), `In Progress` / optional `In Review` (tick-owned; `In Review` is derived from open GitHub PR state if absent on the team), `Done` (verified evidence only), `Canceled`/`Duplicate` (fail-closed — dependents surface in Needs You). **Needs You** (`HITL_ACTIONABLE`) is derived from unblocked human `Todo` issues plus escalation/drift/fail-closed comments (or optional plain `needs-input`/`needs-you` label), with no custom `Needs Input` workflow state.
 4. Seed issues, wire edges, bind the workspace, preview with `--dry-run`, then tick:
    ```sh
    xk plan issue create <project-id> --title "<title>" --kind build --repo <repo> --state Ready --desc "<brief>" --json
@@ -94,7 +94,7 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
      xk plan map update <project-id> --decision <KEY> --gist "<one line>" --json
      xk plan issue state <KEY> Done --json
      ```
-   - **`gate` (approve / reject):** approve with `xk plan answer` (or `result` + `issue state Done`); deny with `xk plan reject <KEY> "<reason>"` — rejecting writes `## Result` and moves the gate to `Canceled` (never `Done`), holding downstream dependents in `Needs Input`.
+   - **`gate` (approve / reject):** approve with `xk plan answer` (or `result` + `issue state Done`); deny with `xk plan reject <KEY> "<reason>"` — rejecting writes `## Result` and moves the gate to `Canceled` (never `Done`), holding downstream dependents in Needs You (fail-closed).
    - **AI-owned (`build`, `research`, `prototype`): NEVER mark `Done`.** An AI issue completes only on its own verified evidence (merged PR for `build`; `## Result` + finished worker for `research`/`prototype`). Charting claims nothing; a `Ready` AI issue with a chart tab is still dispatched by `tick`.
 
 ## Fog graduation & mid-flight adaptation
@@ -108,8 +108,8 @@ xk plan propose <project-id> --title "<title>" --kind build --repo <repo> \
 ```
 
 - `xk plan propose` exposes **no `--state` flag** — proposed issues always land in `Backlog` so agents never self-authorize dispatch. Pre-validated `--parent`, `--blocks`, and `--blocked-by` edges are wired atomically (contradictory edges are rejected before creation).
-- **Upstream drift:** `tick` stores SHA-256 hashes of direct upstream `## Result`s on each dispatched attempt. Editing an upstream `## Result` pauses only the affected dependent in `Needs Input` (`upstream_drift`); unrelated branches keep running.
-- **Retrying dead attempts:** re-ready an escalated, drifted, or closed-PR AI issue with an optional hint comment:
+- **Upstream drift:** `tick` stores SHA-256 hashes of direct upstream `## Result`s on each dispatched attempt. Editing an upstream `## Result` flags only the affected dependent via a drift alert comment (`upstream_drift` in Needs You) without mutating its workflow state; unrelated branches keep running.
+- **Retrying dead attempts:** re-ready an escalated, drifted, or closed-PR AI issue (posting a retry clear comment and moving to `Todo`/`Ready`) with an optional hint:
   ```sh
   xk plan retry <KEY> [--hint "<guidance>"] [--project <project-id>] [-L <workspace>] --json
   ```

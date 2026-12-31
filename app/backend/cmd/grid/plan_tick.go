@@ -19,11 +19,11 @@ func newPlanTickCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "tick [<project-id-or-url>]",
-		Short: "Run one deterministic state-machine pass (reconcile -> promote -> dispatch)",
+		Short: "Run one deterministic state-machine pass (reconcile -> classify -> dispatch)",
 		Long: `Run one pure, zero-LLM Plan Machine state-machine pass over a Linear Project:
-reconcile GitHub PRs and ## Result handoffs, promote unblocked human decisions
-to Needs Input, fail closed on Canceled blockers, and dispatch unblocked AI
-leaves to the host Autopilot engine via the Grid server.
+reconcile GitHub PRs and ## Result handoffs, derive Needs You alerts, fail closed
+on Canceled blockers, and dispatch unblocked AI leaves to the host Autopilot
+engine via the Grid server.
 
 With --dry-run, computes and prints every planned action without mutating
 Linear or spawning any workspace tabs.`,

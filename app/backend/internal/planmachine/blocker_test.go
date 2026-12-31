@@ -100,6 +100,15 @@ func TestClearQueueTypesAndActions(t *testing.T) {
 		{"drift on canceled edge still reports canceled edge", "", planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput, blockedBy("SHL-1"), func(i *linear.Issue) {
 			i.Comments = []linear.Comment{{Body: DriftCommentPrefix + "\n- SHL-1 changed"}}
 		}), BlockerCanceledEdge, []BlockerAction{BlockerCancel, BlockerChart}},
+		{"derived drift on In Progress build (no Needs Input state)", "", planIssue("SHL-2", linear.KindBuild, linear.StateInProgress, func(i *linear.Issue) {
+			i.Comments = []linear.Comment{{Body: DriftCommentPrefix + "\n- SHL-1 changed"}}
+		}), BlockerUpstreamDrift, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}},
+		{"derived escalation on In Progress build (no Needs Input state)", "", planIssue("SHL-2", linear.KindBuild, linear.StateInProgress, func(i *linear.Issue) {
+			i.Comments = []linear.Comment{{Body: "Escalated by Plan Machine: PR closed."}}
+		}), BlockerStuckAgent, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}},
+		{"derived canceled edge on Ready decision (Todo)", "", planIssue("SHL-2", linear.KindDecision, linear.StateReady, blockedBy("SHL-1"), func(i *linear.Issue) {
+			i.Comments = []linear.Comment{{Body: linear.FailClosedCommentPrefix + " blocker SHL-1 canceled"}}
+		}), BlockerCanceledEdge, []BlockerAction{BlockerAnswer, BlockerCancel, BlockerChart}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

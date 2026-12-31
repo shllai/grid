@@ -798,7 +798,7 @@ func newPlanInitCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Ensure the Linear team has Needs Input state and kind label group",
+		Short: "Ensure the Linear team has the kind label group and workspace plan label",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
@@ -843,8 +843,8 @@ func newPlanInitCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(res, nil)
 			}
-			sink.Dataf("team %s initialized: created states=%v existed states=%v created labels=%v\n",
-				res.TeamKey, res.CreatedStates, res.ExistedStates, res.CreatedLabels)
+			sink.Dataf("team %s initialized: created labels=%v existed labels=%v\n",
+				res.TeamKey, res.CreatedLabels, res.ExistedLabels)
 			return nil
 		},
 	}
@@ -1325,11 +1325,14 @@ func frontierFromDetail(d gridclient.PlanDetailResponse) linear.FrontierSummary 
 				Kind:           iv.Kind,
 				Repo:           iv.Repo,
 				Mode:           iv.Mode,
+				MilestoneID:    iv.MilestoneID,
+				MilestoneName:  iv.MilestoneName,
 				ParentKey:      iv.ParentKey,
 				HasSubIssues:   iv.HasSubIssues,
 				CanonicalState: iv.CanonicalState,
 				Blocks:         iv.Blocks,
 				BlockedBy:      iv.BlockedBy,
+				Related:        iv.Related,
 				Result:         iv.Result,
 			},
 			Bucket:           iv.Bucket,

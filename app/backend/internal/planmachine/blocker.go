@@ -138,33 +138,16 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue) Blocker
 	// A retry would only return here while the authority forbids builds.
 	case iss.Kind == linear.KindBuild && policy.Authority == linear.AuthorityExplore:
 		return BlockerScopeException
-	case iss.CanonicalState == linear.StateNeedsInput && linear.ActorForKind(iss.Kind) == linear.ActorAI && hasLatestDriftComment(iss.Comments):
+	case linear.ActorForKind(iss.Kind) == linear.ActorAI && hasLatestDriftComment(iss.Comments):
 		return BlockerUpstreamDrift
 	default:
 		return BlockerStuckAgent
 	}
 }
 
-func latestPlanMachineComment(comments []linear.Comment) *linear.Comment {
-	var latest *linear.Comment
-	for i := range comments {
-		c := &comments[i]
-		body := strings.TrimSpace(c.Body)
-		if !strings.HasPrefix(body, DriftCommentPrefix) &&
-			!strings.HasPrefix(body, "Escalated by Plan Machine:") &&
-			!strings.HasPrefix(body, "Fail-closed by Plan Machine:") {
-			continue
-		}
-		if latest == nil || (!c.UpdatedAt.Before(latest.UpdatedAt) && (!c.UpdatedAt.Equal(latest.UpdatedAt) || !c.CreatedAt.Before(latest.CreatedAt))) {
-			latest = c
-		}
-	}
-	return latest
-}
-
 func hasLatestDriftComment(comments []linear.Comment) bool {
-	latest := latestPlanMachineComment(comments)
-	return latest != nil && strings.HasPrefix(strings.TrimSpace(latest.Body), DriftCommentPrefix)
+	kind, _ := linear.ActiveAlert(comments)
+	return kind == linear.AlertDrift
 }
 
 func blockerActions(t BlockerType, iss linear.Issue) []BlockerAction {

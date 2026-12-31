@@ -110,6 +110,8 @@ type planIssueView struct {
 	Actor            string               `json:"actor"`
 	Repo             string               `json:"repo"`
 	Mode             string               `json:"mode,omitempty"`
+	MilestoneID      string               `json:"milestone_id,omitempty"`
+	MilestoneName    string               `json:"milestone_name,omitempty"`
 	ParentKey        string               `json:"parent_key,omitempty"`
 	HasSubIssues     bool                 `json:"has_sub_issues,omitempty"`
 	CanonicalState   string               `json:"canonical_state"`
@@ -119,6 +121,7 @@ type planIssueView struct {
 	Explanation      linear.Explanation   `json:"explanation"`
 	Blocks           []string             `json:"blocks"`
 	BlockedBy        []string             `json:"blocked_by"`
+	Related          []string             `json:"related,omitempty"`
 	UnmetBlockers    []string             `json:"unmet_blockers"`
 	CanceledBlockers []string             `json:"canceled_blockers"`
 	Result           *linear.ResultRecord `json:"result"`
@@ -127,11 +130,12 @@ type planIssueView struct {
 }
 
 type planDetail struct {
-	Project       planProjectView        `json:"project"`
-	Workspaces    []string               `json:"workspaces"`
-	ExecutionHost *planExecutionHostView `json:"execution_host,omitempty"`
-	Issues        []planIssueView        `json:"issues"`
-	HumanQueue    []string               `json:"human_queue"`
+	Project       planProjectView           `json:"project"`
+	Milestones    []linear.ProjectMilestone `json:"milestones,omitempty"`
+	Workspaces    []string                  `json:"workspaces"`
+	ExecutionHost *planExecutionHostView    `json:"execution_host,omitempty"`
+	Issues        []planIssueView           `json:"issues"`
+	HumanQueue    []string                  `json:"human_queue"`
 	// ClearQueue is HumanQueue as cards, in the same order.
 	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
 	HITLQuiescent    bool                      `json:"hitl_quiescent"`
@@ -150,7 +154,11 @@ type planBoard struct {
 }
 
 func classifyPlan(g *linear.PlanGraph) planBoard {
-	f := linear.ComputeFrontier(g)
+	return classifyPlanWithPRs(g, nil)
+}
+
+func classifyPlanWithPRs(g *linear.PlanGraph, openPRKeys map[string]bool) planBoard {
+	f := linear.ComputeFrontierWithOptions(g, linear.FrontierOptions{OpenPRKeys: openPRKeys})
 	board := planBoard{frontier: f, byKey: map[string]linear.ClassifiedIssue{}}
 	for _, bucket := range [][]linear.ClassifiedIssue{
 		f.HumanFrontier, f.AIFrontier, f.Running, f.InReview, f.Blocked, f.Backlog, f.Containers, f.Done, f.Canceled,
@@ -168,6 +176,29 @@ func classifyPlan(g *linear.PlanGraph) planBoard {
 		board.held++
 	}
 	return board
+}
+
+func isOpenPRState(state string) bool {
+	return strings.EqualFold(strings.TrimSpace(state), "open")
+}
+
+func openPRKeysFromSource(g *linear.PlanGraph, prs planPRSource) map[string]bool {
+	if g == nil || prs == nil {
+		return nil
+	}
+	var openPRKeys map[string]bool
+	for _, iss := range g.Issues {
+		if iss.CanonicalState != linear.StateInProgress || iss.Kind != linear.KindBuild {
+			continue
+		}
+		if st, ok := prs.FindByIssueKey(iss.Identifier); ok && isOpenPRState(st.State) {
+			if openPRKeys == nil {
+				openPRKeys = map[string]bool{}
+			}
+			openPRKeys[iss.Identifier] = true
+		}
+	}
+	return openPRKeys
 }
 
 func (b planBoard) counts() planCounts {
@@ -382,7 +413,7 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 		_, row.Error = planErrorStatus(err)
 		return row
 	}
-	board := classifyPlan(g)
+	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()))
 	row.SlugID = cmp.Or(g.Project.SlugID, slug)
 	row.Name = cmp.Or(g.Project.Name, row.Name)
 	row.URL = cmp.Or(g.Project.URL, row.URL)
@@ -414,7 +445,7 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, b
 		_, row.Error = planErrorStatus(err)
 		return ""
 	}
-	board := classifyPlan(g)
+	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()))
 	row.SlugID = g.Project.SlugID
 	row.OrgSlug, row.OrgName = s.planOrgInfo(accountKey, g.Project.URL)
 	row.Workspaces = planWorkspaces(bindings, g.Project)
@@ -571,11 +602,24 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	if prs != nil {
 		snapshot = prs.Snapshot()
 	}
-	board := classifyPlan(g)
+	prViews := make(map[string]*planPRView, len(g.Issues))
+	var openPRKeys map[string]bool
+	for _, iss := range g.Issues {
+		prView := planIssuePR(iss.Identifier, iss.Kind, tabs[iss.Identifier], prs, snapshot)
+		prViews[iss.Identifier] = prView
+		if iss.CanonicalState == linear.StateInProgress && iss.Kind == linear.KindBuild && prView != nil && isOpenPRState(prView.State) {
+			if openPRKeys == nil {
+				openPRKeys = map[string]bool{}
+			}
+			openPRKeys[iss.Identifier] = true
+		}
+	}
+	board := classifyPlanWithPRs(g, openPRKeys)
 	p := g.Project
 	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
 	detail := planDetail{
 		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
+		Milestones:       append([]linear.ProjectMilestone(nil), g.Milestones...),
 		Workspaces:       workspaces,
 		ExecutionHost:    s.buildPlanExecutionHostView(g, board, workspaces),
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
@@ -597,7 +641,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		for _, tab := range issueTabs {
 			view.Tabs = append(view.Tabs, tab.view)
 		}
-		view.PR = planIssuePR(iss.Identifier, iss.Kind, issueTabs, prs, snapshot)
+		view.PR = prViews[iss.Identifier]
 		detail.Issues = append(detail.Issues, view)
 	}
 	s.populateStuckPaneTails(ctx, &detail, tabs)
@@ -714,6 +758,8 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 		Actor:            iss.Actor,
 		Repo:             iss.Repo,
 		Mode:             iss.Mode,
+		MilestoneID:      iss.MilestoneID,
+		MilestoneName:    iss.MilestoneName,
 		ParentKey:        iss.ParentKey,
 		HasSubIssues:     iss.HasSubIssues,
 		CanonicalState:   iss.CanonicalState,
@@ -723,6 +769,7 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 		Explanation:      ci.Explanation,
 		Blocks:           append([]string{}, iss.Blocks...),
 		BlockedBy:        append([]string{}, iss.BlockedBy...),
+		Related:          append([]string{}, iss.Related...),
 		UnmetBlockers:    append([]string{}, ci.UnmetBlockers...),
 		CanceledBlockers: append([]string{}, ci.CanceledBlockers...),
 		Result:           iss.Result,

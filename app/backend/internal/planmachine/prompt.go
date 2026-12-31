@@ -93,7 +93,7 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 		fmt.Fprintf(&b, "- Produce **1 scoped PR** referencing `%s` (e.g. include `(%s)` in the PR title and `Closes %s` in the PR body).\n",
 			iss.Identifier, iss.Identifier, iss.Identifier)
 		if pol.BaseBranch != "" {
-			fmt.Fprintf(&b, "- Target base branch `%s`: open your PR against `%s` (e.g. `gh pr create --base %s`). Fab changes inherit `base_branch` from spawn (`fab status set-base-branch <change> %s`); PRs targeting any other branch will be escalated to `Needs Input`.\n",
+			fmt.Fprintf(&b, "- Target base branch `%s`: open your PR against `%s` (e.g. `gh pr create --base %s`). Fab changes inherit `base_branch` from spawn (`fab status set-base-branch <change> %s`); PRs targeting any other branch will be escalated to Needs You.\n",
 				pol.BaseBranch, pol.BaseBranch, pol.BaseBranch, pol.BaseBranch)
 		}
 		fmt.Fprintf(&b, "- If this work turns out to require multiple PRs or another repo, do NOT open untracked PRs: propose sub-issues in `Backlog` via `xk plan propose %s --parent %s ...` and escalate.\n",
