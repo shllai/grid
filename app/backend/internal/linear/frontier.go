@@ -249,7 +249,7 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 			continue
 		}
 
-		if isEffectivelyInReview(iss, opts) {
+		if IsEffectivelyInReview(iss, opts.OpenPRKeys) {
 			ci.Bucket = BucketInReview
 			why := "PR open and under review"
 			if iss.CanonicalState != StateInReview {
@@ -358,7 +358,10 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 	return out
 }
 
-func isAttentionFlagged(iss Issue) bool {
+// IsAttentionFlagged reports whether iss is flagged for human attention via
+// legacy Needs Input state, an active Plan Machine alert comment, or an
+// optional plain needs-input/needs-you label.
+func IsAttentionFlagged(iss Issue) bool {
 	if iss.CanonicalState == StateNeedsInput {
 		return true
 	}
@@ -366,14 +369,17 @@ func isAttentionFlagged(iss Issue) bool {
 	return kind != "" || HasNeedsAttentionLabel(iss.Labels)
 }
 
-func isEffectivelyInReview(iss Issue, opts FrontierOptions) bool {
-	if isAttentionFlagged(iss) {
+// IsEffectivelyInReview reports whether iss is in review — either in Linear's
+// In Review state or an unalerted build in In Progress with an open GitHub PR
+// (via iss.HasOpenPR or openPRKeys).
+func IsEffectivelyInReview(iss Issue, openPRKeys map[string]bool) bool {
+	if IsAttentionFlagged(iss) {
 		return false
 	}
 	if iss.CanonicalState == StateInReview {
 		return true
 	}
-	return iss.CanonicalState == StateInProgress && iss.Kind == KindBuild && (iss.HasOpenPR || opts.OpenPRKeys[iss.Identifier])
+	return iss.CanonicalState == StateInProgress && iss.Kind == KindBuild && (iss.HasOpenPR || openPRKeys[iss.Identifier])
 }
 
 func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy, opts FrontierOptions) bool {
@@ -385,7 +391,7 @@ func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy, opts Front
 	if blocker.Kind != KindBuild || dependent.Kind != KindBuild {
 		return false
 	}
-	if !isEffectivelyInReview(blocker, opts) {
+	if !IsEffectivelyInReview(blocker, opts.OpenPRKeys) {
 		return false
 	}
 	bRepo := effectiveRepo(blocker, policy)

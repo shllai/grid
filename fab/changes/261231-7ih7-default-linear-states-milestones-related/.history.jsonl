@@ -8,3 +8,17 @@
 {"action":"end","cli":"pi","duration_s":1499,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"772505e1","rung":"pane","stage":"apply","state":"done","ts":"2026-12-31T06:04:54Z"}
 {"action":"exit","driver":"fab-fff","duration_s":1658,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-31T06:05:12Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-31T06:05:12Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"c9bdd887","rung":"pane","stage":"review","ts":"2026-12-31T06:06:33Z"}
+{"action":"end","cli":"pi","duration_s":526,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"c9bdd887","rung":"pane","stage":"review","state":"done","ts":"2026-12-31T06:15:19Z"}
+{"action":"exit","duration_s":626,"event":"stage-transition","stage":"review","state":"failed","ts":"2026-12-31T06:15:38Z"}
+{"event":"review","result":"failed","ts":"2026-12-31T06:15:38Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-31T06:15:38Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-hydrogen","run":"df68b4a5","rung":"pane","stage":"apply","ts":"2026-12-31T06:16:18Z"}
+{"action":"end","cli":"pi","duration_s":727,"effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-hydrogen","run":"df68b4a5","rung":"pane","stage":"apply","state":"done","ts":"2026-12-31T06:28:25Z"}
+{"action":"exit","driver":"fab-fff","duration_s":784,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-31T06:28:42Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-31T06:28:42Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-neon","run":"ec54cb96","rung":"pane","stage":"review","ts":"2026-12-31T06:29:20Z"}
+{"action":"end","cli":"pi","duration_s":376,"effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-neon","run":"ec54cb96","rung":"pane","stage":"review","state":"done","ts":"2026-12-31T06:35:36Z"}
+{"action":"exit","driver":"fab-fff","duration_s":428,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-31T06:35:50Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-31T06:35:50Z"}
+{"event":"review","result":"passed","ts":"2026-12-31T06:35:50Z"}

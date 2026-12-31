@@ -1315,3 +1315,50 @@ func TestPlanGet_DerivedInReviewMilestonesAndRelated(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanGet_ClearQueueParityUnderDerivedInReview(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Policy\n- **authority:** `explore`\n- **merge_mode:** `stacked-prs`\n- **review_cap:** `3`\n- **default_repo:** `hexokit`\n"
+	shl3 := rig.linear.issue("SHL-3")
+	shl3.blockedBy = []string{"SHL-2"}
+	rig.linear.mu.Unlock()
+
+	prs := prstatus.NewCollector(0)
+	prURL := "https://github.com/x/y/pull/7"
+	prs.Seed(
+		map[string]prstatus.PRStatus{prURL: {Number: 7, URL: prURL, State: "open", Checks: "pass", ReviewDecision: "none"}},
+		[]prstatus.ViewerPR{{Number: 7, URL: prURL, State: "OPEN", HeadRef: "feat/shl-2"}},
+	)
+	rig.srv.plans.prs = prs
+
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("detail status %d: %v", code, detail)
+	}
+	if shl2 := detailIssue(t, detail, "SHL-2"); shl2["bucket"] != "IN_REVIEW" {
+		t.Fatalf("SHL-2 bucket = %v, want IN_REVIEW", shl2["bucket"])
+	}
+	if shl3View := detailIssue(t, detail, "SHL-3"); shl3View["bucket"] != "HITL_ACTIONABLE" {
+		t.Fatalf("SHL-3 bucket = %v, want HITL_ACTIONABLE (scope exception after derived In Review unblocked)", shl3View["bucket"])
+	}
+
+	hqRaw, _ := detail["human_queue"].([]any)
+	cqRaw, _ := detail["clear_queue"].([]any)
+	if len(hqRaw) != len(cqRaw) {
+		t.Fatalf("HumanQueue len %d != ClearQueue len %d (hq=%v cq=%v)", len(hqRaw), len(cqRaw), hqRaw, cqRaw)
+	}
+	var hqKeys, cqKeys []string
+	var shl3CardType string
+	for i := range hqRaw {
+		hqKeys = append(hqKeys, hqRaw[i].(string))
+		card := cqRaw[i].(map[string]any)
+		cqKeys = append(cqKeys, card["key"].(string))
+		if card["key"] == "SHL-3" {
+			shl3CardType, _ = card["type"].(string)
+		}
+	}
+	if !slices.Equal(hqKeys, cqKeys) || shl3CardType != string(planmachine.BlockerScopeException) {
+		t.Fatalf("HumanQueue=%v ClearQueue=%v shl3CardType=%q, want 1:1 parity with SHL-3 scope_exception", hqKeys, cqKeys, shl3CardType)
+	}
+}

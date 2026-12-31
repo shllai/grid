@@ -253,6 +253,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			if strings.TrimSpace(posted.Body) == "" {
 				posted.Body = comment
 			}
+			now := env.now()
+			if posted.CreatedAt.IsZero() {
+				posted.CreatedAt = now
+			}
+			if posted.UpdatedAt.IsZero() {
+				posted.UpdatedAt = posted.CreatedAt
+			}
 		} else {
 			now := env.now()
 			posted = linear.Comment{Body: comment, CreatedAt: now, UpdatedAt: now}
@@ -279,7 +286,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// repair Linear to In Progress without spawning a duplicate tab.
 		// When live panes are known and the spawned pane is gone, fall through
 		// to retry instead of repairing a dead attempt.
-		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && !isIssueAttentionFlagged(*iss) && hasAP && !apItem.Done &&
+		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
 			(paneAlive(apItem, panes) ||
 				(apItem.Pane == "" && len(apItem.EscalatedKeys) == 0) ||
 				(env.LivePanes == nil && len(apItem.EscalatedKeys) == 0)) {
@@ -369,7 +376,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		// Alerted or attention-labeled issues stay in HumanFrontier until retried
 		// or cleared, without re-escalating or auto-merging.
-		if isIssueAttentionFlagged(*iss) {
+		if linear.IsAttentionFlagged(*iss) {
 			continue
 		}
 
@@ -739,7 +746,7 @@ const (
 // retryKindFor classifies a Ready AI issue whose existing Autopilot attempt has
 // no live pane so Tick can reset the stale entry and re-dispatch it.
 func retryKindFor(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) retryKind {
-	if iss.CanonicalState != linear.StateReady || iss.Actor != linear.ActorAI || isIssueAttentionFlagged(iss) || !hasAP {
+	if iss.CanonicalState != linear.StateReady || iss.Actor != linear.ActorAI || linear.IsAttentionFlagged(iss) || !hasAP {
 		return retryNone
 	}
 	if paneAlive(ap, panes) {
@@ -752,24 +759,6 @@ func retryKindFor(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, 
 		return retryDead
 	}
 	return retryNone
-}
-
-func isIssueAttentionFlagged(iss linear.Issue) bool {
-	if iss.CanonicalState == linear.StateNeedsInput {
-		return true
-	}
-	alertKind, _ := linear.ActiveAlert(iss.Comments)
-	return alertKind != "" || linear.HasNeedsAttentionLabel(iss.Labels)
-}
-
-func isIssueEffectivelyInReview(iss linear.Issue) bool {
-	if isIssueAttentionFlagged(iss) {
-		return false
-	}
-	if iss.CanonicalState == linear.StateInReview {
-		return true
-	}
-	return iss.CanonicalState == linear.StateInProgress && iss.Kind == linear.KindBuild && iss.HasOpenPR
 }
 
 type driftDiff struct {
@@ -904,7 +893,7 @@ func resolveNeedsCodeFrom(
 	seen := map[string]bool{}
 	for _, bKey := range iss.BlockedBy {
 		blocker, ok := byKey[bKey]
-		if !ok || blocker.Kind != linear.KindBuild || !isIssueEffectivelyInReview(blocker) {
+		if !ok || blocker.Kind != linear.KindBuild || !linear.IsEffectivelyInReview(blocker, nil) {
 			continue
 		}
 		bRepo := blocker.Repo

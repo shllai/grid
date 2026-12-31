@@ -92,11 +92,20 @@ type UpstreamResult struct {
 // ClearQueue returns one card per human blocker, in the frontier's own rank
 // order.
 func ClearQueue(g *linear.PlanGraph) []BlockerCard {
-	cards := []BlockerCard{}
+	if g == nil {
+		return []BlockerCard{}
+	}
+	return ClearQueueForFrontier(g, linear.ComputeFrontier(g))
+}
+
+// ClearQueueForFrontier builds blocker cards from an already-computed
+// FrontierSummary so callers with derived frontier options (such as open PRs)
+// stay 1:1 with HumanFrontier without recomputing the graph.
+func ClearQueueForFrontier(g *linear.PlanGraph, f linear.FrontierSummary) []BlockerCard {
+	cards := make([]BlockerCard, 0, len(f.HumanFrontier))
 	if g == nil {
 		return cards
 	}
-	f := linear.ComputeFrontier(g)
 	for _, ci := range f.HumanFrontier {
 		cards = append(cards, blockerCard(g, ci))
 	}

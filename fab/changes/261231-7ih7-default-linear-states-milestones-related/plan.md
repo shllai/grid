@@ -109,22 +109,22 @@ Go unit tests and fake-Linear integration tests across `internal/linear`, `inter
 
 - [x] T001 Extend `app/backend/internal/linear/types.go` with `AlertKind` closed-set type + constants (`AlertEscalated`, `AlertDrift`, `AlertFailClosed`), canonical Plan Machine lifecycle comment prefix constants, `ProjectMilestone`, `PlanGraph.Milestones`, and `Issue` fields (`MilestoneID`, `MilestoneName`, `Related`, `RelatedRelationIDs`, `HasOpenPR`) <!-- R1, R2, R3, R6, R7 -->
 - [x] T002 Implement `ParseAlertKind`, `ActiveAlert`, and `HasNeedsAttentionLabel` in `app/backend/internal/linear/parse.go`, and update `EnsureTeamSchema` (retire `Needs Input` creation), `FindStateID` (built-in type fallback excluding specialized states), `lookupProject` (`projectMilestones`), and `rawIssue` / `fetchProjectIssuesPage` / `GetIssue` / `CreateIssue` (`projectMilestone` + symmetric `related` relations) in `app/backend/internal/linear/client.go` <!-- R1, R3, R6, R7 -->
-- [x] T003 Update `app/backend/internal/linear/frontier.go` with `FrontierOptions` / `ComputeFrontierWithOptions`, derived Needs You (`ActiveAlert`, `HasNeedsAttentionLabel`, unblocked human `Todo`, fail-closed `Canceled` blockers, legacy `Needs Input`), derived `In Review` (`isEffectivelyInReview` across classification and `blockerSatisfied`), and strict isolation of `Related` from blocking/`unlock_count` <!-- R2, R3, R7 -->
+- [x] T003 Update `app/backend/internal/linear/frontier.go` with `FrontierOptions` / `ComputeFrontierWithOptions`, derived Needs You (`ActiveAlert`, `HasNeedsAttentionLabel`, unblocked human `Todo`, fail-closed `Canceled` blockers, legacy `Needs Input`), derived `In Review` (`isEffectivelyInReview` across classification and `blockerSatisfied`), and strict isolation of `Related` from blocking/`unlock_count` <!-- R2, R3, R7 --> <!-- rework: export IsAttentionFlagged and IsEffectivelyInReview from internal/linear to eliminate duplicated helpers in planmachine/tick.go -->
 
 ### Phase 2: Plan Machine Tick, Blocker Cards & API Wiring (`internal/planmachine`, `api`, `cmd/grid`)
 
-- [x] T004 Update `app/backend/internal/planmachine/types.go`, `app/backend/internal/planmachine/tick.go`, `app/backend/internal/planmachine/blocker.go`, `app/backend/internal/planmachine/answer.go`, and `app/backend/internal/planmachine/prompt.go`: re-export/reuse shared `linear` comment prefix constants, retire Stage 3 `Needs Input` promotion and all `transitionIssue(..., StateNeedsInput, ...)` calls in favor of idempotent `flagIssueAlert`, set `HasOpenPR` when team lacks `In Review` and use effective `In Review` in `resolveNeedsCodeFrom`, keep `PRMerged` and stale missing-result recovery working on alerted issues, skip repair/retry on alerted/labeled issues, update `blockerType` drift detection via `ActiveAlert`, and refresh `MissingStateError`/prompt text <!-- R2, R3, R4 -->
-- [x] T005 Update `app/backend/api/plans_view.go` (pass `OpenPRKeys` from `prstatus` to `ComputeFrontierWithOptions` without mutating cached `PlanGraph`; expose `milestones`, `milestone_id`, `milestone_name`, and `related`), `app/backend/api/plans_sole_writer.go` (`handlePlanRetry` always posts a retry clear comment before moving to `Ready`/`Todo`), and `app/backend/cmd/grid/plan.go` / `app/backend/cmd/grid/plan_tick.go` CLI help text <!-- R1, R2, R5, R6, R7 -->
+- [x] T004 Update `app/backend/internal/planmachine/types.go`, `app/backend/internal/planmachine/tick.go`, `app/backend/internal/planmachine/blocker.go`, `app/backend/internal/planmachine/answer.go`, and `app/backend/internal/planmachine/prompt.go`: re-export/reuse shared `linear` comment prefix constants, retire Stage 3 `Needs Input` promotion and all `transitionIssue(..., StateNeedsInput, ...)` calls in favor of idempotent `flagIssueAlert`, set `HasOpenPR` when team lacks `In Review` and use effective `In Review` in `resolveNeedsCodeFrom`, keep `PRMerged` and stale missing-result recovery working on alerted issues, skip repair/retry on alerted/labeled issues, update `blockerType` drift detection via `ActiveAlert`, and refresh `MissingStateError`/prompt text <!-- R2, R3, R4 --> <!-- rework: reuse linear.IsAttentionFlagged/IsEffectivelyInReview, default zero timestamps in flagIssueAlert to env.now(), add ClearQueueForFrontier helper -->
+- [x] T005 Update `app/backend/api/plans_view.go` (pass `OpenPRKeys` from `prstatus` to `ComputeFrontierWithOptions` without mutating cached `PlanGraph`; expose `milestones`, `milestone_id`, `milestone_name`, and `related`), `app/backend/api/plans_sole_writer.go` (`handlePlanRetry` always posts a retry clear comment before moving to `Ready`/`Todo`), and `app/backend/cmd/grid/plan.go` / `app/backend/cmd/grid/plan_tick.go` CLI help text <!-- R1, R2, R5, R6, R7 --> <!-- rework: pass board.frontier to ClearQueueForFrontier in plans_view.go and use classifyPlanWithPRs in plans_execution_host.go -->
 
 ### Phase 3: Tests — Unit & Fake-Linear Integration
 
 - [x] T006 [P] Add and update Go unit tests in `app/backend/internal/linear/parse_test.go`, `app/backend/internal/linear/client_test.go`, and `app/backend/internal/linear/frontier_test.go` covering `ParseAlertKind`, `ActiveAlert` chronology + clear comments, `HasNeedsAttentionLabel`, `EnsureTeamSchema` with zero custom states, `FindStateID` default/type-fallback rules, `projectMilestones` sorting, symmetric `related` vs `blocks` parsing, derived Needs You, derived `In Review` + `stacked-prs` satisfaction, and non-blocking `related` classification <!-- R1, R2, R3, R6, R7, R9 -->
-- [x] T007 [P] Add and update Go unit and fake-Linear integration tests in `app/backend/internal/planmachine/tick_test.go`, `app/backend/internal/planmachine/tick_retry_test.go`, `app/backend/internal/planmachine/blocker_test.go`, `app/backend/internal/planmachine/notify_test.go`, `app/backend/api/plans_test.go`, and `app/backend/api/plans_sole_writer_test.go` covering a full fresh default-state Linear team with zero custom states (no `Needs Input`, no `In Review`), idempotent comment escalation, `PRMerged` & delayed-result recovery on alerted issues, `handlePlanRetry` clear comment with and without hint, derived `In Review` via `prstatus`, Milestones + `related` API exposure, and legacy `Needs Input` backward compatibility <!-- R2, R3, R4, R5, R6, R7, R9 -->
+- [x] T007 [P] Add and update Go unit and fake-Linear integration tests in `app/backend/internal/planmachine/tick_test.go`, `app/backend/internal/planmachine/tick_retry_test.go`, `app/backend/internal/planmachine/blocker_test.go`, `app/backend/internal/planmachine/notify_test.go`, `app/backend/api/plans_test.go`, and `app/backend/api/plans_sole_writer_test.go` covering a full fresh default-state Linear team with zero custom states (no `Needs Input`, no `In Review`), idempotent comment escalation, `PRMerged` & delayed-result recovery on alerted issues, `handlePlanRetry` clear comment with and without hint, derived `In Review` via `prstatus`, Milestones + `related` API exposure, and legacy `Needs Input` backward compatibility <!-- R2, R3, R4, R5, R6, R7, R9 --> <!-- rework: add manual-merge PRMerged test on already-alerted PR, ClearQueueForFrontier parity test, and execution-host derived In Review test -->
 
 ### Phase 4: Spec, Skill Docs & Verification
 
 - [x] T008 Update `docs/specs/plan-to-plan/spec-plan-machine.md`, `app/backend/cmd/grid/skill/plan.md`, `docs/site/skill/plan.md` (byte-identical and within `skillTopicLineBudget`), and `app/backend/cmd/grid/skill_test.go` (`TestPlanTopicRules`) for default Linear states, derived Needs You alerts, derived `In Review`, Milestones, and `blocks` vs `related` links <!-- R8 -->
-- [x] T009 Run `just lint` and `just test-backend` (including `-race` on touched packages) and fix any lint, exhaustive-switch, or test issues <!-- R9 -->
+- [x] T009 Run `just lint` and `just test-backend` (including `-race` on touched packages) and fix any lint, exhaustive-switch, or test issues <!-- R9 --> <!-- rework: re-verify after Cycle 1 fixes -->
 
 ## Execution Order
 
@@ -137,46 +137,51 @@ Go unit tests and fake-Linear integration tests across `internal/linear`, `inter
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `EnsureTeamSchema` and `EnsurePlanSchema` provision only `kind` labels (and `project:plan` label) with zero `workflowStateCreate` calls, and `FindStateID` resolves built-in states on fresh default Linear teams while returning `false` for absent optional/legacy states
-- [ ] A-002 R2: Open GitHub PR state derives `BucketInReview` on teams without an `In Review` state across `Tick` (`HasOpenPR`), `ComputeFrontierWithOptions` (`OpenPRKeys`), `Capacity` (`review_cap`), `blockerSatisfied`, and `resolveNeedsCodeFrom`, while teams with `In Review` continue using it automatically
-- [ ] A-003 R3: `ComputeFrontier` derives `BucketHITLActionable` (Needs You) from unblocked human `Todo` issues, fail-closed `Canceled`/`Duplicate` blockers, active Plan Machine alert comments (`ActiveAlert`), optional plain `needs-input`/`needs-you` labels, `authority: explore` builds, and legacy `Needs Input`, clearing alert comments when superseded by retry/dispatch comments
-- [ ] A-004 R4: `Tick` executes end-to-end on a fresh default-state team with zero `Needs Input` state writes, flagging escalations/drift/fail-closed idempotently via comment and preserving `PRMerged` completion, stale missing-result recovery, and `BlockerUpstreamDrift` card typing
-- [ ] A-005 R5: `handlePlanRetry` always posts a retry clear comment (`Retry hint: ...` or `Retry requested.`) before moving to `Todo`/`Ready`, and `api/plans_view.go` derives `In Review` from `prstatus` without mutating cached `PlanGraph`
-- [ ] A-006 R6: `PlanGraph.Milestones` (sorted by `(SortOrder, Name, ID)`), `Issue.MilestoneID`/`MilestoneName`, and `GET /api/plans/{id}` carry native Linear Project Milestones
-- [ ] A-007 R7: `Issue.Related` and `Issue.RelatedRelationIDs` parse symmetric `related` links from both `relations` and `inverseRelations`, exposed on `GET /api/plans/{id}`, strictly separate from `Blocks`/`BlockedBy`
-- [ ] A-008 R8: `docs/specs/plan-to-plan/spec-plan-machine.md`, `app/backend/cmd/grid/skill/plan.md`, and `docs/site/skill/plan.md` are updated, byte-identical, within line budget, and verified by `TestPlanTopicRules`
+- [x] A-001 R1: `EnsureTeamSchema` and `EnsurePlanSchema` provision only `kind` labels (and `project:plan` label) with zero `workflowStateCreate` calls, and `FindStateID` resolves built-in states on fresh default Linear teams while returning `false` for absent optional/legacy states
+- [x] A-002 R2: Open GitHub PR state derives `BucketInReview` on teams without an `In Review` state across `Tick` (`HasOpenPR`), `ComputeFrontierWithOptions` (`OpenPRKeys`), `Capacity` (`review_cap`), `blockerSatisfied`, and `resolveNeedsCodeFrom`, while teams with `In Review` continue using it automatically
+- [x] A-003 R3: `ComputeFrontier` derives `BucketHITLActionable` (Needs You) from unblocked human `Todo` issues, fail-closed `Canceled`/`Duplicate` blockers, active Plan Machine alert comments (`ActiveAlert`), optional plain `needs-input`/`needs-you` labels, `authority: explore` builds, and legacy `Needs Input`, clearing alert comments when superseded by retry/dispatch comments
+- [x] A-004 R4: `Tick` executes end-to-end on a fresh default-state team with zero `Needs Input` state writes, flagging escalations/drift/fail-closed idempotently via comment and preserving `PRMerged` completion, stale missing-result recovery, and `BlockerUpstreamDrift` card typing
+- [x] A-005 R5: `handlePlanRetry` always posts a retry clear comment (`Retry hint: ...` or `Retry requested.`) before moving to `Todo`/`Ready`, and `api/plans_view.go` derives `In Review` from `prstatus` without mutating cached `PlanGraph`
+- [x] A-006 R6: `PlanGraph.Milestones` (sorted by `(SortOrder, Name, ID)`), `Issue.MilestoneID`/`MilestoneName`, and `GET /api/plans/{id}` carry native Linear Project Milestones
+- [x] A-007 R7: `Issue.Related` and `Issue.RelatedRelationIDs` parse symmetric `related` links from both `relations` and `inverseRelations`, exposed on `GET /api/plans/{id}`, strictly separate from `Blocks`/`BlockedBy`
+- [x] A-008 R8: `docs/specs/plan-to-plan/spec-plan-machine.md`, `app/backend/cmd/grid/skill/plan.md`, and `docs/site/skill/plan.md` are updated, byte-identical, within line budget, and verified by `TestPlanTopicRules`
 
 ### Behavioral Correctness
 
-- [ ] A-009 R3: Alerted `In Progress` AI issues route to `HumanFrontier` (not `Running`), so they neither consume `MaxWorkers` capacity nor prevent `HITLQuiescent`
-- [ ] A-010 R7: A `related` link to an incomplete or `Canceled`/`Duplicate` issue never blocks dispatch, never increments `unlock_count`, and never triggers fail-closed `Canceled` escalation
+- [x] A-009 R3: Alerted `In Progress` AI issues route to `HumanFrontier` (not `Running`), so they neither consume `MaxWorkers` capacity nor prevent `HITLQuiescent`
+- [x] A-010 R7: A `related` link to an incomplete or `Canceled`/`Duplicate` issue never blocks dispatch, never increments `unlock_count`, and never triggers fail-closed `Canceled` escalation
 
 ### Removal Verification
 
-- [ ] A-011 R1: `workflowStateCreate` for `Needs Input` is removed from `EnsureTeamSchema` and `Tick` contains zero `UpdateIssueState` transitions targeting `linear.StateNeedsInput`
+- [x] A-011 R1: `workflowStateCreate` for `Needs Input` is removed from `EnsureTeamSchema` and `Tick` contains zero `UpdateIssueState` transitions targeting `linear.StateNeedsInput`
 
 ### Scenario Coverage
 
-- [ ] A-012 R9: Fake-Linear integration test exercises a full multi-pass `Tick` + `handlePlanRetry` + `/api/plans` lifecycle on a fresh default-state Linear team with zero custom states, Milestones, `blocks` vs `related` links, and derived Needs You
+- [x] A-012 R9: Fake-Linear integration test exercises a full multi-pass `Tick` + `handlePlanRetry` + `/api/plans` lifecycle on a fresh default-state Linear team with zero custom states, Milestones, `blocks` vs `related` links, and derived Needs You
 
 ### Edge Cases & Error Handling
 
-- [ ] A-013 R4: Repeat `Tick` passes on an already-escalated or drifted issue post zero duplicate comments; merging a drifted/wrong-base PR on GitHub still transitions the issue to `Done`; delayed `## Result` clears a stale missing-result alert regardless of `Todo`/`In Progress`/`Needs Input` state
-- [ ] A-014 R1: Legacy Linear workspaces that still have issues in a `Needs Input` workflow state continue surfacing them in `HumanFrontier` and `ClearQueue` without regression
+- [x] A-013 R4: Repeat `Tick` passes on an already-escalated or drifted issue post zero duplicate comments; merging a drifted/wrong-base PR on GitHub still transitions the issue to `Done`; delayed `## Result` clears a stale missing-result alert regardless of `Todo`/`In Progress`/`Needs Input` state
+- [x] A-014 R1: Legacy Linear workspaces that still have issues in a `Needs Input` workflow state continue surfacing them in `HumanFrontier` and `ClearQueue` without regression
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code follows surrounding Go naming, error-handling, and test patterns with no comment narration
-- [ ] A-016 No unnecessary duplication: Plan Machine comment prefixes and alert-chronology logic are defined once in `internal/linear` and reused by `internal/planmachine`
-- [ ] A-017 Closed-set enum discipline: `AlertKind` is a named type with constants, `ParseAlertKind`, and exhaustive switches passing `just lint` (`exhaustive` + `exhaustiveguard`)
-- [ ] A-018 Disposable daemon: Derived Needs You and derived `In Review` are computed fresh from Linear + GitHub truth with zero local alert persistence and zero mutation of `HostCache` shared graphs
-- [ ] A-019 Verification green: `just lint` and `just test-backend` pass with zero errors
+- [x] A-015 Pattern consistency: New code follows surrounding Go naming, error-handling, and test patterns with no comment narration
+- [x] A-016 No unnecessary duplication: Plan Machine comment prefixes and alert-chronology logic are defined once in `internal/linear` and reused by `internal/planmachine`
+- [x] A-017 Closed-set enum discipline: `AlertKind` is a named type with constants, `ParseAlertKind`, and exhaustive switches passing `just lint` (`exhaustive` + `exhaustiveguard`)
+- [x] A-018 Disposable daemon: Derived Needs You and derived `In Review` are computed fresh from Linear + GitHub truth with zero local alert persistence and zero mutation of `HostCache` shared graphs
+- [x] A-019 Verification green: `just lint` and `just test-backend` pass with zero errors
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/planmachine/types.go:44` (`ActionPromoteHITL`) — no production code in `Tick` emits `ActionPromoteHITL` after retiring Stage 3 `Needs Input` promotion (only referenced as a render fixture in `app/backend/cmd/grid/plan_tick_test.go:29`).
+- `app/backend/internal/linear/types.go:325-326` (`SchemaInitResult.CreatedStates`, `SchemaInitResult.ExistedStates`) — always empty now that `EnsureTeamSchema` issues zero workflow-state checks or mutations (retained only for JSON backward compatibility).
 
 ## Assumptions
 

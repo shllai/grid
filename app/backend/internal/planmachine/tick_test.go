@@ -2511,3 +2511,55 @@ func TestTick_FreshDefaultStateTeam_ZeroCustomStates(t *testing.T) {
 		t.Fatal("expected HITL notification")
 	}
 }
+
+func TestTick_ManualMergeCompletesAlreadyAlertedBuild(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	fl := newFakeLinear(
+		linear.ProjectPolicy{
+			Authority:   linear.AuthorityDeliver,
+			MergeMode:   linear.MergeModeMergeAuto,
+			ReviewCap:   3,
+			DefaultRepo: "grid",
+			BaseBranch:  "main",
+		},
+		linear.Issue{
+			ID: "i1", Identifier: "SHL-1", Title: "Drifted PR build", Kind: linear.KindBuild, Actor: linear.ActorAI,
+			CanonicalState: linear.StateInProgress,
+			Comments:       []linear.Comment{{ID: "c1", Body: DriftCommentPrefix + "\n- SHL-0 changed", CreatedAt: t0, UpdatedAt: t0}},
+		},
+		linear.Issue{
+			ID: "i2", Identifier: "SHL-2", Title: "Wrong-base PR build", Kind: linear.KindBuild, Actor: linear.ActorAI,
+			CanonicalState: linear.StateInProgress,
+			Comments:       []linear.Comment{{ID: "c2", Body: linear.EscalatedCommentPrefix + " PR #22 targets dev, expected main.", CreatedAt: t0, UpdatedAt: t0}},
+		},
+	)
+	prp := &fakePRProbe{prs: map[string]PRInfo{
+		"SHL-1": {Number: 21, URL: "https://github.com/org/grid/pull/21", Title: "Drifted", State: PROpen, BaseRefName: "main", ChecksGreen: true},
+		"SHL-2": {Number: 22, URL: "https://github.com/org/grid/pull/22", Title: "Wrong base", State: PROpen, BaseRefName: "dev", ChecksGreen: true},
+	}}
+	env := Env{Linear: fl, PR: prp}
+
+	// Pass 1: While PRs remain open, alerted builds stay in HumanFrontier with
+	// zero auto-merge and zero duplicate escalation comments.
+	r1, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 1: %v", err)
+	}
+	if len(prp.merged) != 0 || len(r1.Frontier.HumanFrontier) != 2 || len(fl.comments["i1"]) != 0 || len(fl.comments["i2"]) != 0 {
+		t.Fatalf("Pass 1 unexpected mutation: merged=%v human=%d c1=%v c2=%v", prp.merged, len(r1.Frontier.HumanFrontier), fl.comments["i1"], fl.comments["i2"])
+	}
+
+	// Pass 2: Human manually merges both PRs on GitHub -> Tick completes both to Done.
+	prp.prs["SHL-1"] = PRInfo{Number: 21, URL: "https://github.com/org/grid/pull/21", Title: "Drifted", State: PRMerged}
+	prp.prs["SHL-2"] = PRInfo{Number: 22, URL: "https://github.com/org/grid/pull/22", Title: "Wrong base", State: PRMerged}
+	r2, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 2: %v", err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateDone || fl.graph.Issues[1].CanonicalState != linear.StateDone {
+		t.Fatalf("expected both alerted builds Done after manual PR merge, got %s, %s", fl.graph.Issues[0].CanonicalState, fl.graph.Issues[1].CanonicalState)
+	}
+	if !r2.PlanComplete {
+		t.Fatalf("expected PlanComplete=true after manual merges, got %+v", r2)
+	}
+}

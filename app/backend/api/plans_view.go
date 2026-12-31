@@ -153,10 +153,6 @@ type planBoard struct {
 	held     int
 }
 
-func classifyPlan(g *linear.PlanGraph) planBoard {
-	return classifyPlanWithPRs(g, nil)
-}
-
 func classifyPlanWithPRs(g *linear.PlanGraph, openPRKeys map[string]bool) planBoard {
 	f := linear.ComputeFrontierWithOptions(g, linear.FrontierOptions{OpenPRKeys: openPRKeys})
 	board := planBoard{frontier: f, byKey: map[string]linear.ClassifiedIssue{}}
@@ -624,7 +620,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		ExecutionHost:    s.buildPlanExecutionHostView(g, board, workspaces),
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
 		HumanQueue:       []string{},
-		ClearQueue:       planmachine.ClearQueue(g),
+		ClearQueue:       planmachine.ClearQueueForFrontier(g, board.frontier),
 		HITLQuiescent:    board.frontier.HITLQuiescent,
 		PlanComplete:     board.frontier.PlanComplete,
 		FetchedAt:        g.FetchedAt,
