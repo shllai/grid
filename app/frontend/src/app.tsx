@@ -19,6 +19,7 @@ import {
   newShellWindow,
   onShellNavigate,
   openShellHostPath,
+  openTerminalPlanLink,
   switchShellServer,
 } from "@/lib/shell";
 import { BrowserHostStrip, ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
@@ -72,7 +73,6 @@ import {
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
 import { gridRoutePath, tabRefFragment } from "@/lib/tab-ref";
-import { planRoutePath } from "@/lib/plan-address";
 import {
   TERMINAL_LINK_EVENT,
   classifyTerminalLink,
@@ -258,26 +258,9 @@ function AppLayoutContent() {
       const selfOrigins = [layoutTabLinkCtx.canonicalUrl, layoutTabLinkCtx.windowOrigin];
       const classification = classifyTerminalLink(detail.uri, selfOrigins, layoutShellHosts);
       if (classification.kind === "plan") {
-        if (classification.scope === "self") {
-          void layoutNavigate({
-            to: "/plan/$id",
-            params: { id: classification.planId },
-            search: classification.search,
-            hash: classification.hash || undefined,
-          });
-          return;
-        }
-        if (classification.scope === "remote" && isShell() && classification.hostId) {
-          const path = planRoutePath(
-            classification.planId,
-            classification.search,
-            classification.hash,
-          );
-          if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
-          else void switchShellServer(classification.hostId);
-          return;
-        }
-        window.open(detail.uri, "_blank", "noopener,noreferrer");
+        openTerminalPlanLink(detail.uri, classification, (target) => {
+          void layoutNavigate(target);
+        });
         return;
       }
       if (classification.kind === "tab") {

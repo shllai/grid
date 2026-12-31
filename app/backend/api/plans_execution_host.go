@@ -646,184 +646,101 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	}
 
 	if targetIsLocal {
-		liveServers, lerr := s.planListServers(ctx)
-		if lerr != nil {
-			s.writePlanError(w, planErrorf(http.StatusInternalServerError, "list workspaces: %v", lerr))
-			return
-		}
-		boundToOther := make(map[string]bool, len(localBindings))
-		for srv, rawRef := range localBindings {
-			if !slices.Contains(localBound, srv) && rawRef != "" {
-				boundToOther[srv] = true
-			}
-		}
-		chosenWS, perr := pickEligibleWorkspace(
-			localName,
-			targetWS,
-			liveServers,
-			localBound,
-			boundToOther,
-			nil,
-			g.Project.Policy.DefaultRepo,
-		)
-		if perr != nil {
-			s.writePlanError(w, perr)
-			return
-		}
-		bindRes, berr := s.bindPlanLocked(ctx, accountKey, client, g.Project, chosenWS, true)
-		if berr != nil {
-			s.writePlanError(w, berr)
-			return
-		}
-		s.invalidatePlanCache(accountKey, g.Project.SlugID)
-		woke, muted := s.wakePlanWorkspaces([]string{chosenWS}, planBindWakeReason)
-		for _, wk := range woke {
-			s.kickPlanTick(wk.Workspace, muted[wk.Workspace])
-		}
-		if prevRemote != nil {
-			s.bestEffortRefreshRemotePlan(ctx, *prevRemote, planRef)
-		}
-		s.NotifyPlansChanged(g.Project.SlugID, linear.ExtractProjectSlug(bindRes.Previous))
-
-		updatedPolicy := g.Project.Policy
-		updatedPolicy.OwnerHost = bindRes.OwnerHost
-		g.Project.Policy = updatedPolicy
-		if !slices.Contains(localBound, chosenWS) {
-			localBound = append(localBound, chosenWS)
-			slices.Sort(localBound)
-		}
-		execView := s.buildPlanExecutionHostView(g, board, localBound)
-		writeJSON(w, http.StatusOK, planExecutionHostResponse{
-			ProjectSlug:   g.Project.SlugID,
-			OwnerHost:     bindRes.OwnerHost,
-			PreviousOwner: bindRes.PreviousOwner,
-			Workspace:     chosenWS,
-			Policy:        updatedPolicy,
-			ExecutionHost: *execView,
-		})
+		s.switchPlanExecutionHostLocal(ctx, w, accountKey, client, g, board, localBindings, localBound, localName, targetWS, prevRemote, planRef)
 		return
 	}
+	s.switchPlanExecutionHostRemote(ctx, w, accountKey, g, board, localBound, orgSlug, planRef, previousOwner, prevRemote, destRemote, targetWS)
+}
 
-	// Remote destination: verify availability and preparedness before mutating.
-	probeCtx, probeCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
-	_, _, probeErr := hosts.Probe(probeCtx, s.hostsClient(), destRemote.URL)
-	probeCancel()
+func (s *Server) switchPlanExecutionHostLocal(
+	ctx context.Context,
+	w http.ResponseWriter,
+	accountKey string,
+	client PlanLinear,
+	g *linear.PlanGraph,
+	board planBoard,
+	localBindings map[string]string,
+	localBound []string,
+	localName string,
+	targetWS string,
+	prevRemote *hosts.Host,
+	planRef string,
+) {
+	liveServers, lerr := s.planListServers(ctx)
+	if lerr != nil {
+		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "list workspaces: %v", lerr))
+		return
+	}
+	boundToOther := make(map[string]bool, len(localBindings))
+	for srv, rawRef := range localBindings {
+		if !slices.Contains(localBound, srv) && rawRef != "" {
+			boundToOther[srv] = true
+		}
+	}
+	chosenWS, perr := pickEligibleWorkspace(
+		localName,
+		targetWS,
+		liveServers,
+		localBound,
+		boundToOther,
+		nil,
+		g.Project.Policy.DefaultRepo,
+	)
+	if perr != nil {
+		s.writePlanError(w, perr)
+		return
+	}
+	bindRes, berr := s.bindPlanLocked(ctx, accountKey, client, g.Project, chosenWS, true)
+	if berr != nil {
+		s.writePlanError(w, berr)
+		return
+	}
+	s.invalidatePlanCache(accountKey, g.Project.SlugID)
+	woke, muted := s.wakePlanWorkspaces([]string{chosenWS}, planBindWakeReason)
+	for _, wk := range woke {
+		s.kickPlanTick(wk.Workspace, muted[wk.Workspace])
+	}
+	if prevRemote != nil {
+		s.bestEffortRefreshRemotePlan(ctx, *prevRemote, planRef)
+	}
+	s.NotifyPlansChanged(g.Project.SlugID, linear.ExtractProjectSlug(bindRes.Previous))
+
+	updatedPolicy := g.Project.Policy
+	updatedPolicy.OwnerHost = bindRes.OwnerHost
+	g.Project.Policy = updatedPolicy
+	if !slices.Contains(localBound, chosenWS) {
+		localBound = append(localBound, chosenWS)
+		slices.Sort(localBound)
+	}
+	execView := s.buildPlanExecutionHostView(g, board, localBound)
+	writeJSON(w, http.StatusOK, planExecutionHostResponse{
+		ProjectSlug:   g.Project.SlugID,
+		OwnerHost:     bindRes.OwnerHost,
+		PreviousOwner: bindRes.PreviousOwner,
+		Workspace:     chosenWS,
+		Policy:        updatedPolicy,
+		ExecutionHost: *execView,
+	})
+}
+
+func (s *Server) switchPlanExecutionHostRemote(
+	ctx context.Context,
+	w http.ResponseWriter,
+	accountKey string,
+	g *linear.PlanGraph,
+	board planBoard,
+	localBound []string,
+	orgSlug string,
+	planRef string,
+	previousOwner string,
+	prevRemote *hosts.Host,
+	destRemote *hosts.Host,
+	targetWS string,
+) {
+	remoteDetail, remoteLive, remoteBoundOther, probeErr := s.probeRemotePlanExecutionTarget(ctx, *destRemote, planRef, g.Project.SlugID, orgSlug)
 	if probeErr != nil {
-		s.writePlanError(w, planErrorf(
-			http.StatusBadGateway,
-			"destination host %q is unavailable: %v",
-			destRemote.Name, probeErr,
-		))
+		s.writePlanError(w, probeErr)
 		return
-	}
-
-	planProbeCtx, planProbeCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
-	var remoteDetail peerPlanDetail
-	detailCode, detailRaw, detailErr := s.peerJSONRequest(
-		planProbeCtx,
-		http.MethodGet,
-		destRemote.URL+"/api/plans/"+url.PathEscape(planRef),
-		nil,
-		planPeerReadMaxBytes,
-		&remoteDetail,
-	)
-	planProbeCancel()
-	if detailErr != nil {
-		s.writePlanError(w, planErrorf(
-			http.StatusBadGateway,
-			"destination host %q is unavailable: %v",
-			destRemote.Name, detailErr,
-		))
-		return
-	}
-	if detailCode != http.StatusOK {
-		peerMsg := readPeerErrorMessage(detailRaw, detailCode)
-		switch detailCode {
-		case http.StatusServiceUnavailable:
-			s.writePlanError(w, planErrorf(
-				http.StatusConflict,
-				"destination host %q is not prepared: Linear authentication is not configured on %q",
-				destRemote.Name, destRemote.Name,
-			))
-		case http.StatusNotFound, http.StatusBadRequest:
-			s.writePlanError(w, planErrorf(
-				http.StatusConflict,
-				"destination host %q is not prepared: plan %s is not accessible from Linear on %q (%s)",
-				destRemote.Name, g.Project.SlugID, destRemote.Name, peerMsg,
-			))
-		case http.StatusTooManyRequests:
-			s.writePlanError(w, planErrorf(
-				http.StatusTooManyRequests,
-				"destination host %q is rate-limited by Linear: %s",
-				destRemote.Name, peerMsg,
-			))
-		default:
-			s.writePlanError(w, planErrorf(
-				http.StatusBadGateway,
-				"destination host %q is unavailable: %s",
-				destRemote.Name, peerMsg,
-			))
-		}
-		return
-	}
-
-	if remoteDetail.ExecutionHost != nil && len(remoteDetail.ExecutionHost.LocalActiveAttempts) > 0 {
-		s.writePlanError(w, planErrorf(
-			http.StatusConflict,
-			"active workers (%s) must finish before switching execution host",
-			strings.Join(remoteDetail.ExecutionHost.LocalActiveAttempts, ", "),
-		))
-		return
-	}
-
-	remoteLive, listWSErr := s.listRemotePeerWorkspaces(ctx, *destRemote)
-	if listWSErr != nil {
-		s.writePlanError(w, listWSErr)
-		return
-	}
-
-	listCtx, listCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
-	var remotePlans peerPlanList
-	listCode, listRaw, listErr := s.peerJSONRequest(
-		listCtx,
-		http.MethodGet,
-		destRemote.URL+"/api/plans",
-		nil,
-		planPeerReadMaxBytes,
-		&remotePlans,
-	)
-	listCancel()
-	if listErr != nil || listCode != http.StatusOK {
-		msg := ""
-		if listErr != nil {
-			msg = listErr.Error()
-		} else {
-			msg = readPeerErrorMessage(listRaw, listCode)
-		}
-		s.writePlanError(w, planErrorf(
-			http.StatusBadGateway,
-			"destination host %q is unavailable: could not inspect workspace bindings (%s)",
-			destRemote.Name, msg,
-		))
-		return
-	}
-	if !remotePlans.Configured {
-		s.writePlanError(w, planErrorf(
-			http.StatusConflict,
-			"destination host %q is not prepared: Linear authentication is not configured on %q",
-			destRemote.Name, destRemote.Name,
-		))
-		return
-	}
-
-	remoteBoundOther := make(map[string]bool)
-	for _, row := range remotePlans.Plans {
-		if peerRowMatchesPlan(row, g.Project.SlugID, orgSlug) {
-			continue
-		}
-		for _, ws := range row.Workspaces {
-			remoteBoundOther[ws] = true
-		}
 	}
 
 	chosenWS, perr := pickEligibleWorkspace(
@@ -894,4 +811,128 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 		Policy:        updatedPolicy,
 		ExecutionHost: *execView,
 	})
+}
+
+func (s *Server) probeRemotePlanExecutionTarget(
+	ctx context.Context,
+	destRemote hosts.Host,
+	planRef string,
+	projectSlug string,
+	orgSlug string,
+) (peerPlanDetail, []string, map[string]bool, error) {
+	probeCtx, probeCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
+	_, _, probeErr := hosts.Probe(probeCtx, s.hostsClient(), destRemote.URL)
+	probeCancel()
+	if probeErr != nil {
+		return peerPlanDetail{}, nil, nil, planErrorf(
+			http.StatusBadGateway,
+			"destination host %q is unavailable: %v",
+			destRemote.Name, probeErr,
+		)
+	}
+
+	planProbeCtx, planProbeCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
+	var remoteDetail peerPlanDetail
+	detailCode, detailRaw, detailErr := s.peerJSONRequest(
+		planProbeCtx,
+		http.MethodGet,
+		destRemote.URL+"/api/plans/"+url.PathEscape(planRef),
+		nil,
+		planPeerReadMaxBytes,
+		&remoteDetail,
+	)
+	planProbeCancel()
+	if detailErr != nil {
+		return peerPlanDetail{}, nil, nil, planErrorf(
+			http.StatusBadGateway,
+			"destination host %q is unavailable: %v",
+			destRemote.Name, detailErr,
+		)
+	}
+	if detailCode != http.StatusOK {
+		peerMsg := readPeerErrorMessage(detailRaw, detailCode)
+		switch detailCode {
+		case http.StatusServiceUnavailable:
+			return peerPlanDetail{}, nil, nil, planErrorf(
+				http.StatusConflict,
+				"destination host %q is not prepared: Linear authentication is not configured on %q",
+				destRemote.Name, destRemote.Name,
+			)
+		case http.StatusNotFound, http.StatusBadRequest:
+			return peerPlanDetail{}, nil, nil, planErrorf(
+				http.StatusConflict,
+				"destination host %q is not prepared: plan %s is not accessible from Linear on %q (%s)",
+				destRemote.Name, projectSlug, destRemote.Name, peerMsg,
+			)
+		case http.StatusTooManyRequests:
+			return peerPlanDetail{}, nil, nil, planErrorf(
+				http.StatusTooManyRequests,
+				"destination host %q is rate-limited by Linear: %s",
+				destRemote.Name, peerMsg,
+			)
+		default:
+			return peerPlanDetail{}, nil, nil, planErrorf(
+				http.StatusBadGateway,
+				"destination host %q is unavailable: %s",
+				destRemote.Name, peerMsg,
+			)
+		}
+	}
+
+	if remoteDetail.ExecutionHost != nil && len(remoteDetail.ExecutionHost.LocalActiveAttempts) > 0 {
+		return peerPlanDetail{}, nil, nil, planErrorf(
+			http.StatusConflict,
+			"active workers (%s) must finish before switching execution host",
+			strings.Join(remoteDetail.ExecutionHost.LocalActiveAttempts, ", "),
+		)
+	}
+
+	remoteLive, listWSErr := s.listRemotePeerWorkspaces(ctx, destRemote)
+	if listWSErr != nil {
+		return peerPlanDetail{}, nil, nil, listWSErr
+	}
+
+	listCtx, listCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
+	var remotePlans peerPlanList
+	listCode, listRaw, listErr := s.peerJSONRequest(
+		listCtx,
+		http.MethodGet,
+		destRemote.URL+"/api/plans",
+		nil,
+		planPeerReadMaxBytes,
+		&remotePlans,
+	)
+	listCancel()
+	if listErr != nil || listCode != http.StatusOK {
+		msg := ""
+		if listErr != nil {
+			msg = listErr.Error()
+		} else {
+			msg = readPeerErrorMessage(listRaw, listCode)
+		}
+		return peerPlanDetail{}, nil, nil, planErrorf(
+			http.StatusBadGateway,
+			"destination host %q is unavailable: could not inspect workspace bindings (%s)",
+			destRemote.Name, msg,
+		)
+	}
+	if !remotePlans.Configured {
+		return peerPlanDetail{}, nil, nil, planErrorf(
+			http.StatusConflict,
+			"destination host %q is not prepared: Linear authentication is not configured on %q",
+			destRemote.Name, destRemote.Name,
+		)
+	}
+
+	remoteBoundOther := make(map[string]bool)
+	for _, row := range remotePlans.Plans {
+		if peerRowMatchesPlan(row, projectSlug, orgSlug) {
+			continue
+		}
+		for _, ws := range row.Workspaces {
+			remoteBoundOther[ws] = true
+		}
+	}
+
+	return remoteDetail, remoteLive, remoteBoundOther, nil
 }

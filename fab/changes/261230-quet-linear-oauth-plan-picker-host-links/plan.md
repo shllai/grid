@@ -176,53 +176,58 @@ Backend Go tests (`-race`), Frontend Vitest unit tests, Playwright E2E specs (`l
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `DefaultOAuthClientID` (`d589592c7c30a8d3e8712eee9bd6f70b`), `DefaultOAuthRedirectURI` (`https://shll.ai/oauth/linear/callback/`), `ValidateOAuthRedirectURI`, `ParseOAuthCallbackInput`, and `RunOAuthPKCEManualLogin` exist in `internal/linear` and pass unit tests
-- [ ] A-002 R2: `linear.oauth_redirect_uri` is registered and validated in `internal/settings`, and `GET /api/linear/auth/status` returns `oauth_client_id_configured`, `using_default_oauth_app`, and `oauth_redirect_uri`
-- [ ] A-003 R4: Settings → Hosts → Connections connects with Linear via zero-config OAuth + 2-step `shll.ai` paste panel, collapses custom OAuth settings under `linear-oauth-custom-toggle`, preserves Personal API key / connected accounts / multi-org badges
-- [ ] A-004 R5: `PlanProjectLabel = "plan"`, `ListProjectsByLabel`, label-preserving `AddProjectLabel`/`RemoveProjectLabel`/`EnsureProjectLabel`, `EnsurePlanSchema` `"project:plan"`, and partitioned `HostCache`/`MultiHostCache` labeled caching are implemented and tested
-- [ ] A-005 R6: `GET /api/plans?include_unbound=1` filters unbound plans to `plan`-labeled projects without calling `GetProjectGraph` on unlabeled projects; `GET /api/plans/discover`, `POST /api/plans/{id}/link`, `POST /api/plans/{id}/unlink`, and best-effort bind auto-labeling work end-to-end
-- [ ] A-006 R7: `LinkPlanDialog`, `PlansSection` `+` header button / empty-state link button / unbound flyout `Unlink plan`, and `Cmd+K` `Plan: Link Linear project…` work cleanly inside Grid's sidebar and route shell
-- [ ] A-007 R8: `GET /api/plans/{id}` includes `execution_host` and `POST /api/plans/{id}/execution-host` switches whole-plan host ownership across local and remote Grid (or HexoKit) peers using `/api/grid/host` with `/api/servers` fallback and `X-Grid-Api-Version: 1`
-- [ ] A-008 R9: Desktop `PlanPage`, mobile `MobilePlanView`, and `PlanMapDrawer` expose the **Execution host** selector and live `owner_host`
-- [ ] A-009 R10: `/plan/$id` links classify as `kind: "plan"` with `plan` chip + **Open plan** action and navigate the main app directly from both `<GridTerminal>` (`grid-terminal-surface.tsx`) and `TerminalClient` (`app.tsx`) without opening or altering WebView surfaces
-- [ ] A-010 R11: `grid plan auth login`, `grid plan list [--all]`, `grid plan link`, `grid plan unlink`, Cobra help, `skill/plan.md`, `docs/specs/api.md`, and `docs/specs/plan-to-plan/spec-plan-machine.md` reflect all updated flows and boundaries
+- [x] A-001 R1: `DefaultOAuthClientID` (`d589592c7c30a8d3e8712eee9bd6f70b`), `DefaultOAuthRedirectURI` (`https://shll.ai/oauth/linear/callback/`), `ValidateOAuthRedirectURI`, `ParseOAuthCallbackInput`, and `RunOAuthPKCEManualLogin` exist in `internal/linear` and pass unit tests — verified in `app/backend/internal/linear/oauth.go`, `auth.go`, and `just test-backend-race ./internal/linear/...`
+- [x] A-002 R2: `linear.oauth_redirect_uri` is registered and validated in `internal/settings`, and `GET /api/linear/auth/status` returns `oauth_client_id_configured`, `using_default_oauth_app`, and `oauth_redirect_uri` — verified in `settings.go`, `api/linear_auth.go`, and `-race` tests
+- [x] A-003 R4: Settings → Hosts → Connections connects with Linear via zero-config OAuth + 2-step `shll.ai` paste panel, collapses custom OAuth settings under `linear-oauth-custom-toggle`, preserves Personal API key / connected accounts / multi-org badges — verified in `settings-linear-auth.tsx`, Vitest, and `linear-auth.spec.ts`
+- [x] A-004 R5: `PlanProjectLabel = "plan"`, `ListProjectsByLabel`, label-preserving `AddProjectLabel`/`RemoveProjectLabel`/`EnsureProjectLabel`, `EnsurePlanSchema` `"project:plan"`, and partitioned `HostCache`/`MultiHostCache` labeled caching are implemented and tested — verified in `internal/linear/{types,client,cache,router}.go` and `-race` tests
+- [x] A-005 R6: `GET /api/plans?include_unbound=1` filters unbound plans to `plan`-labeled projects without calling `GetProjectGraph` on unlabeled projects; `GET /api/plans/discover`, `POST /api/plans/{id}/link`, `POST /api/plans/{id}/unlink`, and best-effort bind auto-labeling work end-to-end — verified in `api/{plans,plans_view,router}.go` and `api` `-race` tests
+- [x] A-006 R7: `LinkPlanDialog`, `PlansSection` `+` header button / empty-state link button / unbound flyout `Unlink plan`, and `Cmd+K` `Plan: Link Linear project…` work cleanly inside Grid's sidebar and route shell — verified in Vitest and `plans-link-filter.spec.ts`
+- [x] A-007 R8: `GET /api/plans/{id}` includes `execution_host` and `POST /api/plans/{id}/execution-host` switches whole-plan host ownership across local and remote Grid (or HexoKit) peers using `/api/grid/host` with `/api/servers` fallback and `X-Grid-Api-Version: 1` — verified in `plans_execution_host.go` and `plans_execution_host_test.go`
+- [x] A-008 R9: Desktop `PlanPage`, mobile `MobilePlanView`, and `PlanMapDrawer` expose the **Execution host** selector and live `owner_host` — verified in `plan-page.tsx`, `mobile-plan-view.tsx`, `plan-map-drawer.tsx`, and `plan-page.test.tsx`
+- [x] A-009 R10: `/plan/$id` links classify as `kind: "plan"` with `plan` chip + **Open plan** action and navigate the main app directly from both `<GridTerminal>` (`grid-terminal-surface.tsx`) and `TerminalClient` (`app.tsx`) without opening or altering WebView surfaces — verified in Vitest and `terminal-links.spec.ts`
+- [x] A-010 R11: `grid plan auth login`, `grid plan list [--all]`, `grid plan link`, `grid plan unlink`, Cobra help, `skill/plan.md`, `docs/specs/api.md`, and `docs/specs/plan-to-plan/spec-plan-machine.md` reflect all updated flows and boundaries — verified in `cmd/grid/plan.go`, specs, and `cmd/grid` `-race` tests
 
 ### Behavioral Correctness
 
-- [ ] A-011 R6: Locally bound plans remain visible in `GET /api/plans` and `grid plan list` even if they do not carry the `plan` label in Linear, and selecting a project in `LinkPlanDialog` stays on the current route without navigating to `/plan/$id`
-- [ ] A-012 R8: Execution host selector is scoped strictly to choosing a plan host (`owner_host` + workspace binding) and does not alter local execution runtime owned by `SHL-153`
+- [x] A-011 R6: Locally bound plans remain visible in `GET /api/plans` and `grid plan list` even if they do not carry the `plan` label in Linear, and selecting a project in `LinkPlanDialog` stays on the current route without navigating to `/plan/$id` — verified in `plans_test.go`, `link-plan-dialog.test.tsx`, and `plans-link-filter.spec.ts`
+- [x] A-012 R8: Execution host selector is scoped strictly to choosing a plan host (`owner_host` + workspace binding) and does not alter local execution runtime owned by `SHL-153` — verified via diff (`internal/planmachine/` and `internal/operator/` untouched)
 
 ### Removal Verification
 
-- [ ] A-013 R3: `LINEAR_API_KEY` env var auth symbols (`EnvAPIKey`, `AuthSourceEnv`, `AccountSourceEnv`, `EnvAccountSlug`, `ErrAccountReadOnly`, `env_override`, frontend `"env"` source/UI branches) are completely removed from Linear Plan Machine auth, verified by tests showing `LINEAR_API_KEY` in the environment is ignored while unrelated MCP examples remain intact
+- [x] A-013 R3: `LINEAR_API_KEY` env var auth symbols (`EnvAPIKey`, `AuthSourceEnv`, `AccountSourceEnv`, `EnvAccountSlug`, `ErrAccountReadOnly`, `env_override`, frontend `"env"` source/UI branches) are completely removed from Linear Plan Machine auth, verified by tests showing `LINEAR_API_KEY` in the environment is ignored while unrelated MCP examples remain intact — verified via repo-wide `rg` and backend/frontend tests
 
 ### Scenario Coverage
 
-- [ ] A-014 R12: Backend Go `-race` tests pass for `internal/linear`, `internal/settings`, `api` (including two-host execution host routing and multi-org OAuth/link workflows), and `cmd/grid`
-- [ ] A-015 R12: Frontend `just check` (TypeScript) and Vitest unit tests pass across Linear auth, Link Plan dialog, PlansSection, palette, PlanPage execution host selector, terminal links, `app.tsx`, and `<GridTerminal>` surface
-- [ ] A-016 R12: Playwright E2E specs (`linear-auth.spec.ts`, `plans-link-filter.spec.ts`, `terminal-links.spec.ts`) carry compliant Test Intent Comments and pass on the isolated throwaway rig
+- [x] A-014 R12: Backend Go `-race` tests pass for `internal/linear`, `internal/settings`, `api` (including two-host execution host routing and multi-org OAuth/link workflows), and `cmd/grid` — verified (`just test-backend-race` on all 7 touched packages, exit 0)
+- [x] A-015 R12: Frontend `just check` (TypeScript) and Vitest unit tests pass across Linear auth, Link Plan dialog, PlansSection, palette, PlanPage execution host selector, terminal links, `app.tsx`, and `<GridTerminal>` surface — verified (`just check` 0 errors; 14/14 test files, 271/271 tests passed)
+- [x] A-016 R12: Playwright E2E specs (`linear-auth.spec.ts`, `plans-link-filter.spec.ts`, `terminal-links.spec.ts`) carry compliant Test Intent Comments and pass on the isolated throwaway rig — verified (`just test-e2e`, 8/8 passed; all tests carry file headers + `Proves:`/`Steps:` JSDoc)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R8: `POST /api/plans/{id}/execution-host` refuses with `409 Conflict` when workers/attempts are active or a destination host is unprepared (unconfigured Linear, inaccessible plan, no free user workspace, or workspace bound to another plan), returns `502` on unreachable peers, and rolls back `owner_host` if binding fails mid-flight
-- [ ] A-018 R1: `ValidateOAuthRedirectURI` rejects non-loopback `http://`, userinfo, query/fragment, control chars, and >512-byte URIs; `ParseOAuthCallbackInput` rejects mismatched `state` or `?error=` callbacks without leaking secrets
-- [ ] A-019 R5: `AddProjectLabel` and `RemoveProjectLabel` preserve all unrelated project labels on Linear projects and handle rate limits (`429` with `Retry-After`) gracefully
+- [x] A-017 R8: `POST /api/plans/{id}/execution-host` refuses with `409 Conflict` when workers/attempts are active or a destination host is unprepared (unconfigured Linear, inaccessible plan, no free user workspace, or workspace bound to another plan), returns `502` on unreachable peers, and rolls back `owner_host` if binding fails mid-flight — verified in `plans_execution_host.go`, `plans.go`, and `plans_execution_host_test.go`
+- [x] A-018 R1: `ValidateOAuthRedirectURI` rejects non-loopback `http://`, userinfo, query/fragment, control chars, and >512-byte URIs; `ParseOAuthCallbackInput` rejects mismatched `state` or `?error=` callbacks without leaking secrets — verified in `oauth.go`, `oauth_test.go`, and `linear_auth_test.go`
+- [x] A-019 R5: `AddProjectLabel` and `RemoveProjectLabel` preserve all unrelated project labels on Linear projects and handle rate limits (`429` with `Retry-After`) gracefully — verified in `client.go`, `cache.go`, and `-race` tests
 
 ### Code Quality
 
-- [ ] A-020 Pattern consistency: New Go and TypeScript code follows repository conventions, closed-set typed enums (`exhaustive` lint clean), uniform `GET`/`POST` HTTP routes (Constitution IX), and strict type narrowing (no unsafe `as` casts)
-- [ ] A-021 No unnecessary duplication: Existing Linear cache/router, plan lock/bind helpers, settings registry, and terminal link utilities are reused without redundant implementations
-- [ ] A-022 Lint & build hygiene: `just lint` (`golangci-lint`) reports 0 issues, `just check` passes with 0 TS errors, and `just build` succeeds cleanly
+- [x] A-020 Pattern consistency: New Go and TypeScript code follows repository conventions, closed-set typed enums (`exhaustive` lint clean), uniform `GET`/`POST` HTTP routes (Constitution IX), and strict type narrowing (no unsafe `as` casts) — verified via diff inspection and `just lint`
+- [x] A-021 No unnecessary duplication: Existing Linear cache/router, plan lock/bind helpers, settings registry, and terminal link utilities are reused without redundant implementations — verified after rework (`terminalLinkChipClass`/`terminalLinkPrimaryLabel` shared in `terminal-links.ts`, `openTerminalPlanLink` shared in `shell.ts`, `linear.IsLoopbackRedirectURI` used in `cmd/grid/plan.go`, and `handlePlanExecutionHost` factored into local/remote/probe helpers)
+- [x] A-022 Lint & build hygiene: `just lint` (`golangci-lint`) reports 0 issues, `just check` passes with 0 TS errors, and `just build` succeeds cleanly — verified (`just lint` 0 issues, `just check` 0 errors, `just build` succeeded)
 
 ### Security
 
-- [ ] A-023 R1: OAuth `code_verifier`, access tokens, refresh tokens, and Personal API keys are never logged, exposed in HTTP responses, or persisted outside `0600` state-home files; all subprocess calls use `exec.CommandContext` with timeouts and no shell strings
+- [x] A-023 R1: OAuth `code_verifier`, access tokens, refresh tokens, and Personal API keys are never logged, exposed in HTTP responses, or persisted outside `0600` state-home files; all subprocess calls use `exec.CommandContext` with timeouts and no shell strings — verified in `oauth.go`, `accounts.go`, `linear_auth.go`, and diff scan
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/linear/accounts.go:109,154` (`AccountEntry.Metadata` `removable bool` parameter and `AccountMetadata.Removable`) and `app/frontend/src/components/settings-linear-auth.tsx:236-243` (`!account.removable` "Read-only" branch) — every remaining account source (`accounts`, `legacy_oauth`, `legacy_key`) passes `removable: true` after removal of the `LINEAR_API_KEY` env override.
+- `app/backend/internal/linear/router.go:46,985` (`RouterClient.EnsureTeamSchema` and `RoutedAccountClient.EnsureTeamSchema`) — `cmd/grid/plan.go` now calls `EnsurePlanSchema`, leaving no remaining call sites for `EnsureTeamSchema` through `RouterClient`.
 
 ## Assumptions
 

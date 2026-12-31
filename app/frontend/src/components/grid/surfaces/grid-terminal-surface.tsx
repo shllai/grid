@@ -27,13 +27,7 @@ import {
   type StreamPriority,
 } from "@/lib/gmux/types";
 import { findMatches } from "@/lib/keybindings";
-import { planRoutePath } from "@/lib/plan-address";
-import {
-  canOpenShellHostPath,
-  isShell,
-  openShellHostPath,
-  switchShellServer,
-} from "@/lib/shell";
+import { openTerminalPlanLink } from "@/lib/shell";
 import { tabRefFragment } from "@/lib/tab-ref";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import {
@@ -368,31 +362,9 @@ export function GridTerminalSurface({
 
       const classification = classifyTerminalLink(detail.uri, selfOrigins, shellHosts);
       if (classification.kind === "plan") {
-        if (classification.scope === "self") {
-          try {
-            void navigate({
-              to: "/plan/$id",
-              params: { id: classification.planId },
-              search: classification.search,
-              hash: classification.hash || undefined,
-            });
-            return;
-          } catch {
-            window.open(detail.uri, "_blank", "noopener,noreferrer");
-            return;
-          }
-        }
-        if (classification.scope === "remote" && isShell() && classification.hostId) {
-          const path = planRoutePath(
-            classification.planId,
-            classification.search,
-            classification.hash,
-          );
-          if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
-          else void switchShellServer(classification.hostId);
-          return;
-        }
-        window.open(detail.uri, "_blank", "noopener,noreferrer");
+        openTerminalPlanLink(detail.uri, classification, (target) => {
+          void navigate(target);
+        });
         return;
       }
 

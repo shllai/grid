@@ -581,6 +581,38 @@ export function dispatchTerminalLink(detail: TerminalLinkOpenDetail): void {
   window.open(resolveHostHttpUrl(detail.uri), "_blank", "noopener,noreferrer");
 }
 
+/** Tailscale / accent border+text classes for a terminal link classification chip. */
+export function terminalLinkChipClass(kind: TerminalLinkClassification["kind"]): string {
+  switch (kind) {
+    case "tab":
+    case "plan":
+    case "app-route":
+    case "file":
+      return "border-accent-green/50 text-accent-green";
+    case "proxy":
+      return "border-accent-amber/50 text-accent-amber";
+    case "external":
+      return "border-accent/50 text-accent";
+  }
+}
+
+/** Primary action button label for a classified terminal link. */
+export function terminalLinkPrimaryLabel(kind: TerminalLinkClassification["kind"]): string {
+  switch (kind) {
+    case "file":
+      return "Open in Code";
+    case "tab":
+      return "Jump to tab";
+    case "plan":
+      return "Open plan";
+    case "app-route":
+      return "Open in app";
+    case "proxy":
+    case "external":
+      return "Web tile";
+  }
+}
+
 /** Extract a concise display hostname for notices and toasts. */
 export function terminalLinkHostLabel(uri: string): string {
   try {

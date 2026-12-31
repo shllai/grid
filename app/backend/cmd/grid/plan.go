@@ -180,7 +180,8 @@ func resolveLinearOAuthRedirectURI(flagVal string, port int) (redirectURI string
 	if verr != nil {
 		return "", false, verr
 	}
-	return u.String(), u.Scheme == "http", nil
+	normalized := u.String()
+	return normalized, linear.IsLoopbackRedirectURI(normalized), nil
 }
 
 func resolvePlanWorkspaceWithClient(ctx context.Context, client *gridclient.Client, serverFlag, workspaceFlag, accountFlag string, preferBound bool) (string, error) {
