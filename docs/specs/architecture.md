@@ -21,7 +21,7 @@ A developer opens Grid.app on a Mac, starts a worker on a Linux VM and closes th
 | [Grid Client–Server Architecture](https://linear.app/shllai/project/grid-client-server-architecture-70174c527c42) | [Server, clients, installation and engine lifetimes](client-server.md) · [API and recovery](api.md) | [Default switch](https://github.com/shllai/grid/pull/19) delivered the headless service and packaged desktop. That baseline still had multiple Workspaces per host and engines per Workspace. |
 | [Grid Pages](https://linear.app/shllai/project/grid-pages-960a9fcf1722) | [Workspace and Tab identity](grid-pages/index.md) · [Layout](surface-layout.md) · [Viewer state](ui-state.md) · [Plan execution](plan-to-plan/spec-plan-machine.md) | The target below supersedes those cardinalities and the old routing model. Individual issue links track delivery. [SHL-195](https://linear.app/shllai/issue/SHL-195) is the end-to-end qualification step. |
 
-These are decisions about product behavior. For the interfaces available in a particular build, use its CLI help, `grid skill plan` and [implementation notes](../memory/hexokit/index.md).
+These are decisions about product behavior. For the interfaces available in a particular build, use its CLI help, `grid skill plan` and [implementation notes](../memory/grid/index.md).
 
 ## Why a clean cutover?
 

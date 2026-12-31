@@ -1,6 +1,6 @@
 # Grid specifications
 
-Start with [Grid architecture](architecture.md) for the ownership model and the boundary between the delivered client–server split and the Grid Pages target. These records explain why a design was chosen. Follow the linked Linear issues for implementation status and [memory](../memory/hexokit/index.md) for implementation history.
+Start with [Grid architecture](architecture.md) for the ownership model and the boundary between the delivered client–server split and the Grid Pages target. These records explain why a design was chosen. Follow the linked Linear issues for implementation status and [memory](../memory/grid/index.md) for implementation history.
 
 ## Decisions by concept
 
