@@ -238,3 +238,168 @@ func TestHostLoop_HeadlessTriageAndRestartOrphanCleanup(t *testing.T) {
 	}
 	_ = tmux.WindowInfo{}
 }
+
+func TestHeadlessChoreRunner_ShutdownCancelsInFlight(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "operator", "state.yaml")
+	fixStarted := make(chan struct{})
+	triageStarted := make(chan struct{})
+	fixCanceled := make(chan struct{})
+	triageCanceled := make(chan struct{})
+
+	runner := NewHeadlessChoreRunner(HeadlessChoreRunnerOptions{
+		StatePathFn: func() (string, error) { return statePath, nil },
+		MaxConcurrentRuns: func() int {
+			return 4
+		},
+		FixTabNameTimeout: 30 * time.Second,
+		TriageTimeout:     30 * time.Second,
+		ResolvePresetFn:   func(context.Context, string, string, string) (string, error) { return "fast", nil },
+		ExecStreamFn: func(ctx context.Context, _ riff.StreamOptions) (*riff.StreamResult, error) {
+			close(fixStarted)
+			<-ctx.Done()
+			close(fixCanceled)
+			return nil, ctx.Err()
+		},
+		ExecTriageFn: func(ctx context.Context, _ ExecOptions) (ExecResult, error) {
+			close(triageStarted)
+			<-ctx.Done()
+			close(triageCanceled)
+			return ExecResult{}, ctx.Err()
+		},
+	})
+
+	fixErrCh := make(chan error, 1)
+	go func() {
+		_, err := runner.RunFixTabName(context.Background(), FixTabNameRequest{
+			Scope:        "host_y8m4k2qx7n3p",
+			TabID:        "tab_7kf3m9x2qp4d",
+			CurrentTitle: "Shell",
+		})
+		fixErrCh <- err
+	}()
+
+	if err := runner.LaunchTriage(context.Background(), statePath, "host_y8m4k2qx7n3p", "", Record{
+		ID:     "2026-01-01T00-00-00Z-c001",
+		Server: "host_y8m4k2qx7n3p",
+		Entry:  "headless-triage",
+	}); err != nil {
+		t.Fatalf("LaunchTriage: %v", err)
+	}
+
+	<-fixStarted
+	<-triageStarted
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		runner.Shutdown()
+		close(shutdownDone)
+	}()
+
+	select {
+	case <-fixCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fix-tab-name chore was not cancelled by Shutdown()")
+	}
+	select {
+	case <-triageCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("triage chore was not cancelled by Shutdown()")
+	}
+	select {
+	case <-shutdownDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Shutdown() did not return after in-flight chores exited")
+	}
+
+	if err := <-fixErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunFixTabName err = %v, want context.Canceled", err)
+	}
+	// Post-shutdown launches are rejected cleanly without spawning new work.
+	if _, err := runner.RunFixTabName(context.Background(), FixTabNameRequest{
+		TabID: "tab_7kf3m9x2qp4d",
+	}); !errors.Is(err, ErrHeadlessChoreBusy) {
+		t.Fatalf("post-shutdown RunFixTabName err = %v, want ErrHeadlessChoreBusy", err)
+	}
+}
+
+func TestHeadlessChoreRunner_ShutdownConcurrentRaceStress(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "operator", "state.yaml")
+	const iterations = 25
+
+	for iter := range iterations {
+		var seq atomic.Int64
+		runner := NewHeadlessChoreRunner(HeadlessChoreRunnerOptions{
+			StatePathFn:       func() (string, error) { return statePath, nil },
+			MaxConcurrentRuns: func() int { return 8 },
+			FixTabNameTimeout: 5 * time.Second,
+			TriageTimeout:     5 * time.Second,
+			NewRunID: func(now time.Time) (string, error) {
+				id := seq.Add(1)
+				return fmt.Sprintf("%s-s%03d-%03d", now.Format(runIDTimeLayout), iter, id), nil
+			},
+			ResolvePresetFn: func(_ context.Context, _ string, _ string, preset string) (string, error) {
+				if preset == "fail-resolve" {
+					return "", errors.New("resolve failed")
+				}
+				return "fast", nil
+			},
+			ExecStreamFn: func(ctx context.Context, _ riff.StreamOptions) (*riff.StreamResult, error) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(2 * time.Millisecond):
+					return &riff.StreamResult{Text: "renamed-tab", ExitCode: 0}, nil
+				}
+			},
+			ExecTriageFn: func(ctx context.Context, _ ExecOptions) (ExecResult, error) {
+				select {
+				case <-ctx.Done():
+					return ExecResult{}, ctx.Err()
+				case <-time.After(2 * time.Millisecond):
+					return ExecResult{ExitCode: 0, Outcome: "ok"}, nil
+				}
+			},
+		})
+
+		var callers sync.WaitGroup
+		start := make(chan struct{})
+		for g := range 6 {
+			callers.Add(1)
+			go func(idx int) {
+				defer callers.Done()
+				<-start
+				switch idx % 2 {
+				case 0:
+					_, _ = runner.RunFixTabName(context.Background(), FixTabNameRequest{
+						Scope:        "host_y8m4k2qx7n3p",
+						TabID:        "tab_7kf3m9x2qp4d",
+						CurrentTitle: "Shell",
+					})
+				default:
+					runID := fmt.Sprintf("2026-01-01T00-00-00Z-t%02d-%02d", iter, idx)
+					_ = runner.LaunchTriage(context.Background(), statePath, "host_y8m4k2qx7n3p", "", Record{
+						ID:     runID,
+						Server: "host_y8m4k2qx7n3p",
+						Entry:  "headless-triage",
+					})
+				}
+			}(g)
+		}
+
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			<-start
+			runner.Shutdown()
+		}()
+
+		close(start)
+		callers.Wait()
+
+		if live := runner.LiveRuns(); len(live) != 0 {
+			t.Fatalf("iter %d: expected 0 live runs after Shutdown(), got %+v", iter, live)
+		}
+	}
+}
+
+

@@ -86,6 +86,15 @@ func TestEnumRoundTrips(t *testing.T) {
 			t.Fatalf("ParseOpLookupStatus(%q) = (%q, %v)", o, got, err)
 		}
 	}
+	for _, r := range []OperatorRole{OperatorRolePlan, OperatorRoleHost} {
+		got, err := ParseOperatorRole(r.String())
+		if err != nil || got != r {
+			t.Fatalf("ParseOperatorRole(%q) = (%q, %v)", r, got, err)
+		}
+	}
+	if _, err := ParseOperatorRole("admin"); !errors.Is(err, ErrInvalidEnum) {
+		t.Fatalf("expected ErrInvalidEnum for unknown operator role, got %v", err)
+	}
 }
 
 func TestPathBuilders(t *testing.T) {

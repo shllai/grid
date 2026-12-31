@@ -52,10 +52,6 @@ func (r *Runtime) ListGridTerminalWindows(ctx context.Context, _ string) ([]tmux
 		if wp.Dead {
 			continue
 		}
-		state := tmux.AgentStateUnknown
-		if parsed, ok := parseAgentStateString(wp.AgentState); ok {
-			state = parsed
-		}
 		out = append(out, tmux.WindowInfo{
 			WindowID: tabID,
 			Panes: []tmux.PaneInfo{{
@@ -63,25 +59,12 @@ func (r *Runtime) ListGridTerminalWindows(ctx context.Context, _ string) ([]tmux
 				Cwd:             wp.Cwd,
 				Command:         wp.Command,
 				PanePID:         wp.PID,
-				AgentState:      state,
+				AgentState:      tmux.ParseAgentState(wp.AgentState),
 				AgentStateEpoch: wp.StateAt,
 			}},
 		})
 	}
 	return out, nil
-}
-
-func parseAgentStateString(raw string) (tmux.AgentState, bool) {
-	switch raw {
-	case "active":
-		return tmux.AgentStateActive, true
-	case "waiting":
-		return tmux.AgentStateWaiting, true
-	case "idle":
-		return tmux.AgentStateIdle, true
-	default:
-		return tmux.AgentStateUnknown, false
-	}
 }
 
 // ListGridWorkspaces returns the singleton host Workspace ID (host_<12>) from

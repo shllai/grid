@@ -70,16 +70,7 @@ func agentStateFromReconciledTab(rt gridv2.ReconciledTab) tmux.AgentState {
 	if rt.Terminal.Agent == nil {
 		return tmux.AgentStateUnknown
 	}
-	switch rt.Terminal.Agent.State {
-	case "active":
-		return tmux.AgentStateActive
-	case "waiting":
-		return tmux.AgentStateWaiting
-	case "idle":
-		return tmux.AgentStateIdle
-	default:
-		return tmux.AgentStateUnknown
-	}
+	return tmux.ParseAgentState(rt.Terminal.Agent.State)
 }
 
 // decideGrid advances transition tracking for Grid Pages terminal Tabs on one

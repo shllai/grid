@@ -16,7 +16,6 @@ export type PendingOperatorTakeover =
       fromTabTitle: string;
       toTabId: string;
       toTabTitle: string;
-      boundPlansCount?: number;
     };
 
 export interface GridV2OperatorHandoffDialogProps {
@@ -42,12 +41,13 @@ export function GridV2OperatorHandoffDialog({
   const [handoffNote, setHandoffNote] = useState("");
   const [deliverHandoff, setDeliverHandoff] = useState(true);
 
+  const takeoverPlanKey = takeover?.role === "plan" ? takeover.planKey : "";
   useEffect(() => {
     if (takeover) {
       setHandoffNote("");
       setDeliverHandoff(true);
     }
-  }, [takeover?.role, takeover?.fromTabId, takeover?.toTabId]);
+  }, [takeover?.role, takeoverPlanKey, takeover?.fromTabId, takeover?.toTabId]);
 
   if (!takeover) return null;
 

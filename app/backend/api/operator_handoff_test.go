@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -578,3 +579,84 @@ func TestWorkspaceOperator_ConcurrentTakeoverHTTP_Race(t *testing.T) {
 		t.Fatalf("wins=%d conflicts=%d, want 1 and %d", wins.Load(), conflicts.Load(), racers-1)
 	}
 }
+
+func TestServer_ShutdownHeadlessChoresCancelsInFlight(t *testing.T) {
+	srvObj, sv, st, _, statePath := newOperatorHandoffTestRig(t)
+	ctx := context.Background()
+
+	ws0, _ := st.ReadWorkspace(ctx)
+	created, err := st.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: ws0.Rev,
+		Title:       "Work",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Shell"},
+	}, gridpages.TerminalBinding{TerminalID: 801, LastIncarnation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	runner := operatorloop.NewHeadlessChoreRunner(operatorloop.HeadlessChoreRunnerOptions{
+		StatePathFn:       func() (string, error) { return statePath, nil },
+		FixTabNameTimeout: 30 * time.Second,
+		ResolvePresetFn:   func(context.Context, string, string, string) (string, error) { return "fast", nil },
+		ExecStreamFn: func(runCtx context.Context, _ riff.StreamOptions) (*riff.StreamResult, error) {
+			close(started)
+			<-runCtx.Done()
+			close(cancelled)
+			return nil, runCtx.Err()
+		},
+	})
+	srvObj.SetHeadlessChoreRunner(runner)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srvObj.runGridFixTabName(context.Background(), sv, created.Workspace.HostID, gridv2.ReconciledTab{
+			Tab: created.Tab,
+			Terminal: &gridv2.ReconciledTerminal{
+				State: gridv2.TerminalLive,
+			},
+		})
+	}()
+
+	<-started
+	done := make(chan struct{})
+	go func() {
+		srvObj.ShutdownHeadlessChores()
+		close(done)
+	}()
+
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ShutdownHeadlessChores did not cancel in-flight fix-tab-name chore")
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ShutdownHeadlessChores did not return")
+	}
+	if err := <-errCh; err == nil {
+		t.Fatal("expected cancellation error from runGridFixTabName")
+	}
+}
+
+func TestReadLastNLines_BoundedTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "transcript.log")
+	var b strings.Builder
+	// Exceed 64 KiB so readLastNLines exercises its bounded EOF seek path.
+	for i := 1; i <= 2500; i++ {
+		b.WriteString("line-padding-0123456789abcdefghijklmnopqrstuvwxyz-")
+		b.WriteByte(byte('0' + (i % 10)))
+		b.WriteByte('\n')
+	}
+	b.WriteString("penultimate-line\nlast-line\n")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := readLastNLines(path, 2)
+	if got != "penultimate-line\nlast-line" {
+		t.Fatalf("readLastNLines = %q, want %q", got, "penultimate-line\\nlast-line")
+	}
+}
+

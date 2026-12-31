@@ -156,6 +156,7 @@ type TerminalBinding struct {
 	Kind            gridv2.TabKind
 	TerminalID      uint64
 	LastIncarnation uint64
+	BindingCleanup  *gridv2.TabBindingCleanupResult
 }
 
 // storedTabSpec is the JSON blob persisted in tabs.spec_json. It contains only

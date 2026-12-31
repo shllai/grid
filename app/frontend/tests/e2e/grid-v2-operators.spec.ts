@@ -199,14 +199,15 @@ test.describe("Grid Pages v2 Role-Based Operators — Mobile (375x812)", () => {
 
   /**
    * Proves: On mobile viewports, Operator roles are assignable from the Tab
-   * Toolbar Overflow menu and role-aware badges render cleanly inside the
-   * mobile sidebar drawer without horizontal page overflow.
+   * Toolbar Overflow menu and combined role-aware badges (`Host + Plan OP`)
+   * render cleanly inside the mobile sidebar drawer without horizontal page overflow.
    * Steps:
-   * 1. Load `/__grid-v2` at 375x812 and switch to Scratch (`tab_9fx2r6m3vw7b`) via the mobile sidebar drawer.
-   * 2. Open Tab Toolbar Overflow (`…`) and click `Assign as Host Operator`.
-   * 3. Reopen the mobile sidebar drawer, verify `Host OP` badge on `tab_9fx2r6m3vw7b`, and confirm `scrollWidth <= innerWidth`.
+   * 1. Load `/__grid-v2` at 375x812 with `tab_7kf3m9x2qp4d` focused (already Plan Operator).
+   * 2. Open Tab Toolbar Overflow (`…`) on `tab_7kf3m9x2qp4d` and click `Assign as Host Operator`.
+   * 3. Verify the Tab Toolbar badge transitions to `data-operator-role="both"` (`Host + Plan OP`).
+   * 4. Open the mobile sidebar drawer (`Toggle navigation`), verify `data-operator-role="both"` on `tab_7kf3m9x2qp4d`, and confirm `scrollWidth <= innerWidth`.
    */
-  test("assigns Host Operator via Overflow menu and renders Host OP badge cleanly on mobile", async ({
+  test("assigns Host Operator via Overflow menu and renders Host + Plan OP badge cleanly on mobile", async ({
     page,
   }) => {
     await installGridV2RouteMock(page);

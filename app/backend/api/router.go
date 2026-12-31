@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -340,6 +341,7 @@ type Server struct {
 	riffGridSpawnFn func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
 
 	// Ephemeral one-shot headless chore runner inside gridd (fix-tab-name + triage).
+	lifecycleCtx    context.Context
 	headlessChoreMu sync.Mutex
 	headlessChore   *operatorloop.HeadlessChoreRunner
 
@@ -497,14 +499,32 @@ func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
 func (s *Server) SetHeadlessChoreRunner(r *operatorloop.HeadlessChoreRunner) {
 	s.headlessChoreMu.Lock()
 	s.headlessChore = r
+	parent := s.lifecycleCtx
 	s.headlessChoreMu.Unlock()
+	if r != nil && parent != nil {
+		r.SetParentContext(parent)
+	}
+}
+
+// ShutdownHeadlessChores cancels all active in-flight ephemeral headless chores
+// owned by this Server and waits for them to exit cleanly.
+func (s *Server) ShutdownHeadlessChores() {
+	if s == nil {
+		return
+	}
+	s.headlessChoreMu.Lock()
+	r := s.headlessChore
+	s.headlessChoreMu.Unlock()
+	if r != nil {
+		r.Shutdown()
+	}
 }
 
 func (s *Server) headlessChoreRunner() *operatorloop.HeadlessChoreRunner {
 	s.headlessChoreMu.Lock()
 	defer s.headlessChoreMu.Unlock()
 	if s.headlessChore == nil {
-		s.headlessChore = operatorloop.NewHeadlessChoreRunner(operatorloop.HeadlessChoreRunnerOptions{
+		r := operatorloop.NewHeadlessChoreRunner(operatorloop.HeadlessChoreRunnerOptions{
 			StatePathFn: func() (string, error) {
 				if p := s.operatorStatePathForHandoff(); p != "" {
 					return p, nil
@@ -512,6 +532,10 @@ func (s *Server) headlessChoreRunner() *operatorloop.HeadlessChoreRunner {
 				return operator.HostStatePath()
 			},
 		})
+		if s.lifecycleCtx != nil {
+			r.SetParentContext(s.lifecycleCtx)
+		}
+		s.headlessChore = r
 	}
 	return s.headlessChore
 }
@@ -584,15 +608,40 @@ func (s *Server) autoNameDeliver() func(ctx context.Context, subjectServer, oper
 	}
 }
 
+const maxTranscriptTailBytes int64 = 64 * 1024
+
 func readLastNLines(path string, n int) string {
 	if path == "" || n <= 0 {
 		return ""
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	size := info.Size()
+	seeked := false
+	if size > maxTranscriptTailBytes {
+		if _, serr := f.Seek(size-maxTranscriptTailBytes, io.SeekStart); serr == nil {
+			seeked = true
+		}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxTranscriptTailBytes))
+	if err != nil {
+		return ""
+	}
+	text := string(raw)
+	if seeked {
+		if idx := strings.IndexByte(text, '\n'); idx >= 0 {
+			text = text[idx+1:]
+		}
+	}
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
@@ -825,8 +874,9 @@ func NewRouterAndServerWithOptions(ctx context.Context, logger *slog.Logger, cfg
 	registry := &attachRegistry{byPID: map[int]sessions.AttachMeta{}}
 	startupSettings := settings.Load()
 	s := &Server{
-		logger:          logger,
-		sessions:        &prodSessionFetcher{resolver: registry.Lookup},
+		logger:              logger,
+		lifecycleCtx:        ctx,
+		sessions:            &prodSessionFetcher{resolver: registry.Lookup},
 		tmux:            &prodTmuxOps{},
 		riff:            prodRiffEngine{},
 		hop:             hop.NewClient(),

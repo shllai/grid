@@ -355,7 +355,6 @@ function GridV2InnerShell({
           fromTabTitle: workspace.tabs[currentOpId].title,
           toTabId: tabId,
           toTabTitle: targetTab.title,
-          boundPlansCount: workspace.plan_bindings.length,
         });
         return;
       }

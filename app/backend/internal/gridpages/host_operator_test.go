@@ -312,3 +312,111 @@ func TestSchemaV3_AdditiveHostOperatorColumnBackfill(t *testing.T) {
 		t.Fatalf("SetHostOperator after backfill = (%+v, %v)", setResp, err)
 	}
 }
+
+type perTabCleanerStub struct {
+	planOpTabID string
+}
+
+func (c *perTabCleanerStub) CleanupTabBindingsTx(_ context.Context, _ gridv2.SQLTx, tabID string) (gridv2.TabBindingCleanupResult, error) {
+	if tabID == c.planOpTabID {
+		return gridv2.TabBindingCleanupResult{
+			ClearedOperatorPlanKeys: []string{"plan-alpha"},
+			DeletedIssueLinks:       1,
+		}, nil
+	}
+	return gridv2.TabBindingCleanupResult{}, nil
+}
+
+func TestClosePage_PerTabBindingCleanupHookAndRevConflictDetail(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	cleaner := &perTabCleanerStub{}
+	st := gridpages.NewIntegratedStore(dir, gridpages.StoreOptions{
+		DefaultName:    "per-tab-close",
+		BindingCleaner: cleaner,
+	})
+	defer func() { _ = st.Close() }()
+
+	ws0, err := st.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := st.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: ws0.Rev,
+		Title:       "Multi",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Host OP"},
+	}, gridpages.TerminalBinding{TerminalID: 901, LastIncarnation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostOpTabID := p1.Tab.ID
+
+	tPlan, err := st.CreateTab(ctx, gridv2.CreateTabReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Plan OP"},
+	}, gridpages.TerminalBinding{TerminalID: 902, LastIncarnation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planOpTabID := tPlan.Tab.ID
+	cleaner.planOpTabID = planOpTabID
+
+	tPlain, err := st.CreateTab(ctx, gridv2.CreateTabReq{
+		ExpectedRev: tPlan.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Worker"},
+	}, gridpages.TerminalBinding{TerminalID: 903, LastIncarnation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainTabID := tPlain.Tab.ID
+
+	setRes, err := st.SetHostOperator(ctx, gridv2.SetHostOperatorReq{
+		ExpectedRev:   tPlain.Workspace.Rev,
+		OperatorTabID: hostOpTabID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify expected_operator_tab_id mismatch carries a descriptive RevConflictError Detail.
+	wrongExp := plainTabID
+	_, err = st.SetHostOperator(ctx, gridv2.SetHostOperatorReq{
+		ExpectedRev:           setRes.Workspace.Rev,
+		OperatorTabID:         plainTabID,
+		ExpectedOperatorTabID: &wrongExp,
+	})
+	var revErr *gridpages.RevConflictError
+	if !errors.As(err, &revErr) || revErr.Detail == "" {
+		t.Fatalf("expected RevConflictError with Detail, got (%v, %+v)", err, revErr)
+	}
+
+	gotByTab := make(map[string]gridv2.TabBindingCleanupResult)
+	svc := gridpages.NewService(st, nil, gridpages.ServiceOptions{
+		TabCloseHook: func(_ context.Context, closedTabID string, cleanup gridv2.TabBindingCleanupResult) {
+			gotByTab[closedTabID] = cleanup
+		},
+	})
+	closeRes, err := svc.ClosePage(ctx, p1.Page.ID, gridv2.ClosePageReq{
+		ExpectedRev: setRes.Workspace.Rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !closeRes.BindingCleanup.ClearedHostOperator || len(closeRes.BindingCleanup.ClearedOperatorPlanKeys) != 1 {
+		t.Fatalf("expected page-level aggregate cleanup, got %+v", closeRes.BindingCleanup)
+	}
+
+	if got := gotByTab[hostOpTabID]; !got.ClearedHostOperator || len(got.ClearedOperatorPlanKeys) != 0 || got.DeletedIssueLinks != 0 {
+		t.Fatalf("hostOpTab cleanup = %+v, want only ClearedHostOperator=true", got)
+	}
+	if got := gotByTab[planOpTabID]; got.ClearedHostOperator || len(got.ClearedOperatorPlanKeys) != 1 || got.ClearedOperatorPlanKeys[0] != "plan-alpha" || got.DeletedIssueLinks != 1 {
+		t.Fatalf("planOpTab cleanup = %+v, want only plan-alpha + 1 link", got)
+	}
+	if got := gotByTab[plainTabID]; got.ClearedHostOperator || len(got.ClearedOperatorPlanKeys) != 0 || got.DeletedIssueLinks != 0 {
+		t.Fatalf("plainTab cleanup = %+v, want empty per-tab cleanup", got)
+	}
+}
+

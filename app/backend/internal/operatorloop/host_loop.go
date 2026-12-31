@@ -235,7 +235,7 @@ func (h *HostLoop) Start(ctx context.Context) {
 func (h *HostLoop) Wait() {
 	<-h.doneCh
 	if h.deps.HeadlessRunner != nil {
-		h.deps.HeadlessRunner.Wait()
+		h.deps.HeadlessRunner.Shutdown()
 	}
 }
 

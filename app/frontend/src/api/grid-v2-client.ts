@@ -460,13 +460,6 @@ export async function setGridV2HostOperator(
   );
 }
 
-export function clearGridV2HostOperator(
-  req: Omit<SetHostOperatorReqV2, "operator_tab_id">,
-  conn?: HostConnection,
-): Promise<SetHostOperatorRespV2> {
-  return setGridV2HostOperator({ ...req, operator_tab_id: "" }, conn);
-}
-
 export async function resolveGridV2Target(
   target: string,
   conn?: HostConnection,

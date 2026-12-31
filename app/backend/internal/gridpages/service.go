@@ -557,7 +557,11 @@ func (sv *Service) ClosePage(ctx context.Context, pageID string, req gridv2.Clos
 				RemoveAgentState(sv.agentStateDir, b.TerminalID)
 			}
 			if b.Kind == gridv2.TabTerminal {
-				sv.fireTabCloseHook(ctx, b.TabID, resp.BindingCleanup)
+				var perTabCleanup gridv2.TabBindingCleanupResult
+				if b.BindingCleanup != nil {
+					perTabCleanup = *b.BindingCleanup
+				}
+				sv.fireTabCloseHook(ctx, b.TabID, perTabCleanup)
 			}
 		}
 	}

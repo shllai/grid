@@ -390,6 +390,7 @@ func (s *Store) SetHostOperator(ctx context.Context, req gridv2.SetHostOperatorR
 			return &RevConflictError{
 				ExpectedRev: req.ExpectedRev,
 				CurrentRev:  doc.Rev,
+				Detail:      fmt.Sprintf("host operator_tab_id conflict: expected %q, current is %q", *req.ExpectedOperatorTabID, doc.HostOperatorTabID),
 			}
 		}
 
@@ -1846,9 +1847,11 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 
 		for _, tabID := range tabIDs {
 			tab := doc.Tabs[tabID]
+			tabClearedHostOp := false
 			if doc.HostOperatorTabID == tabID {
 				doc.HostOperatorTabID = ""
 				clearedHostOp = true
+				tabClearedHostOp = true
 			}
 			var tid, inc int64
 			if err := tx.QueryRowContext(ctx,
@@ -1865,7 +1868,6 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 				tb.TerminalID = uint64(tid)
 				tb.LastIncarnation = uint64(inc)
 			}
-			bindingsToClose = append(bindingsToClose, tb)
 
 			cRes, cerr := s.bindingCleaner().CleanupTabBindingsTx(ctx, tx, tabID)
 			if cerr != nil {
@@ -1875,6 +1877,14 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 				clearedKeySet[pk] = struct{}{}
 			}
 			totalDeletedLinks += cRes.DeletedIssueLinks
+
+			perTabCleanup := gridv2.TabBindingCleanupResult{
+				ClearedHostOperator:     tabClearedHostOp,
+				ClearedOperatorPlanKeys: append([]string(nil), cRes.ClearedOperatorPlanKeys...),
+				DeletedIssueLinks:       cRes.DeletedIssueLinks,
+			}
+			tb.BindingCleanup = &perTabCleanup
+			bindingsToClose = append(bindingsToClose, tb)
 		}
 
 		for _, tabID := range tabIDs {

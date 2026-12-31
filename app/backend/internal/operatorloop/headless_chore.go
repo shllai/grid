@@ -120,10 +120,11 @@ type activeHeadlessRun struct {
 type HeadlessChoreRunner struct {
 	opts HeadlessChoreRunnerOptions
 
-	mu        sync.Mutex
-	parentCtx context.Context
-	active    map[string]activeHeadlessRun
-	wg        sync.WaitGroup
+	mu           sync.Mutex
+	parentCtx    context.Context
+	shuttingDown bool
+	active       map[string]activeHeadlessRun
+	wg           sync.WaitGroup
 }
 
 // NewHeadlessChoreRunner constructs an in-process ephemeral headless chore runner.
@@ -190,6 +191,7 @@ func (r *HeadlessChoreRunner) Shutdown() {
 		return
 	}
 	r.mu.Lock()
+	r.shuttingDown = true
 	for _, entry := range r.active {
 		if entry.cancel != nil {
 			entry.cancel()
@@ -301,12 +303,16 @@ func (r *HeadlessChoreRunner) effectiveMaxConcurrent() int {
 func (r *HeadlessChoreRunner) reserveRun(runID, scope string, kind HeadlessChoreKind, cancel context.CancelFunc) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.shuttingDown {
+		return false
+	}
 	if len(r.active) >= r.effectiveMaxConcurrent() {
 		return false
 	}
 	if _, exists := r.active[runID]; exists {
 		return false
 	}
+	r.wg.Add(1)
 	r.active[runID] = activeHeadlessRun{scope: scope, kind: kind, cancel: cancel}
 	return true
 }
@@ -314,12 +320,18 @@ func (r *HeadlessChoreRunner) reserveRun(runID, scope string, kind HeadlessChore
 func (r *HeadlessChoreRunner) releaseRun(runID string) {
 	r.mu.Lock()
 	entry, ok := r.active[runID]
-	delete(r.active, runID)
+	if ok {
+		delete(r.active, runID)
+	}
 	onDone := r.opts.OnRunFinished
 	r.mu.Unlock()
-	if ok && onDone != nil {
+	if !ok {
+		return
+	}
+	if onDone != nil {
 		onDone(entry.scope, runID, entry.kind)
 	}
+	r.wg.Done()
 }
 
 // RunFixTabName executes an ephemeral one-shot headless chore inside gridd to
@@ -508,11 +520,9 @@ func (r *HeadlessChoreRunner) LaunchTriage(ctx context.Context, statePath, scope
 		return fmt.Errorf("resolve headless triage launcher: %w", perr)
 	}
 
-	r.wg.Add(1)
 	go func() {
-		defer r.wg.Done()
-		defer cancel()
 		defer r.releaseRun(rec.ID)
+		defer cancel()
 
 		execOpts := ExecOptions{
 			Server: scope,

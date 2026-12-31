@@ -563,14 +563,6 @@ func (c *Client) SetHostOperator(ctx context.Context, req gridv2.SetHostOperator
 	return out, err
 }
 
-func (c *Client) ClearHostOperator(ctx context.Context, expectedRev int64, opID string) (gridv2.SetHostOperatorResp, error) {
-	return c.SetHostOperator(ctx, gridv2.SetHostOperatorReq{
-		ExpectedRev:   expectedRev,
-		OpID:          opID,
-		OperatorTabID: "",
-	})
-}
-
 func (c *Client) Resolve(ctx context.Context, target string) (gridv2.ResolvedTab, error) {
 	q := url.Values{}
 	if strings.TrimSpace(target) != "" {

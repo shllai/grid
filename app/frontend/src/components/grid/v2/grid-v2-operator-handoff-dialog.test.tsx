@@ -58,7 +58,6 @@ describe("GridV2OperatorHandoffDialog", () => {
           fromTabTitle: "Operator",
           toTabId: "tab_9fx2r6m3vw7b",
           toTabTitle: "Scratch",
-          boundPlansCount: 2,
         }}
         onCancel={vi.fn()}
         onConfirm={onConfirm}
