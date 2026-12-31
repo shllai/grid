@@ -1,0 +1,324 @@
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  GridV2WorkspaceProvider,
+  useGridV2Workspace,
+  type GridV2WorkspaceContextValue,
+} from "./grid-v2-workspace-context";
+import {
+  resetActiveHostConnectionForTest,
+  type HostConnection,
+} from "@/lib/host-connection";
+import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
+import { topLeftPane } from "@/types/grid-v2";
+
+function makeConn(hostId: string, origin: string, canonicalUrl?: string): HostConnection {
+  return {
+    hostId,
+    durableHostId: hostId,
+    name: hostId,
+    origin,
+    wsOrigin: origin.replace(/^http/, "ws"),
+    canonicalUrl: canonicalUrl ?? null,
+    mode: "bundled",
+    negotiatedApiVersion: 2,
+    health: null,
+    status: "connected",
+    error: null,
+    errorCode: null,
+  };
+}
+
+const HOST_A = makeConn(
+  "host_y8m4k2qx7n3p",
+  "https://hk-aws-01.bat-ordinal.ts.net",
+  "https://hk-aws-01.bat-ordinal.ts.net",
+);
+const HOST_B = makeConn("host_9p3n7xq2k4m8", "http://127.0.0.1:6133");
+
+function renderProvider(initialConn: HostConnection) {
+  let latest!: GridV2WorkspaceContextValue;
+  function Probe() {
+    latest = useGridV2Workspace();
+    return null;
+  }
+  const utils = render(
+    <GridV2WorkspaceProvider connection={initialConn}>
+      <Probe />
+    </GridV2WorkspaceProvider>,
+  );
+  return {
+    get ctx() {
+      return latest;
+    },
+    switchHost(nextConn: HostConnection) {
+      utils.rerender(
+        <GridV2WorkspaceProvider connection={nextConn}>
+          <Probe />
+        </GridV2WorkspaceProvider>,
+      );
+    },
+    unmount: utils.unmount,
+  };
+}
+
+describe("GridV2WorkspaceProvider", () => {
+  let mockServer: GridV2MockServer;
+
+  beforeEach(() => {
+    resetActiveHostConnectionForTest();
+    mockServer = new GridV2MockServer();
+    vi.stubGlobal("fetch", mockServer.createFetchMock());
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    delete window.gridShell;
+    resetActiveHostConnectionForTest();
+  });
+
+  it("isolates Page/Tab selection across hosts, preserves state on switch, and refuses cross-host moves", async () => {
+    const bridgeSetState = vi.fn().mockResolvedValue({ ok: true });
+    const bridgeSetTabAddress = vi.fn().mockResolvedValue({ ok: true });
+    window.gridShell = {
+      version: "4.1.0",
+      platform: "linux",
+      gridV2: { setState: bridgeSetState, setTabAddress: bridgeSetTabAddress },
+    };
+
+    const h = renderProvider(HOST_A);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_y8m4k2qx7n3p"));
+
+    // Select a different Page on Host A
+    await act(async () => {
+      expect(await h.ctx.selectPage("pg_6rv2t8yn4h5c")).toBe(true);
+    });
+    expect(h.ctx.selection.selected_page_id).toBe("pg_6rv2t8yn4h5c");
+    expect(h.ctx.selection.focused_tab_id).toBe("tab_9fx2r6m3vw7b");
+
+    // Server-formatted address on Host A (has registered HTTPS FQDN origin)
+    const addrA = h.ctx.getTabAddress("tab_9fx2r6m3vw7b");
+    expect(addrA?.canCopyLink).toBe(true);
+    expect(addrA?.displayAddress).toBe(
+      "https://hk-aws-01.bat-ordinal.ts.net/tab_9fx2r6m3vw7b",
+    );
+
+    // Switch to Host B (no registered origin -> ID-only fallback)
+    h.switchHost(HOST_B);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_9p3n7xq2k4m8"));
+    expect(h.ctx.selection.selected_page_id).toBe("pg_2bc4df6gh8jk");
+    expect(h.ctx.selection.focused_tab_id).toBe("tab_7kf3m9x2qp4d");
+
+    const addrB = h.ctx.getTabAddress("tab_7kf3m9x2qp4d");
+    expect(addrB?.canCopyLink).toBe(false);
+    expect(addrB?.displayAddress).toBe("tab_7kf3m9x2qp4d");
+
+    // Cross-host move from Host B -> Host A is refused without mutating either host
+    const moveRes = await act(async () =>
+      h.ctx.moveTab(
+        "tab_7kf3m9x2qp4d",
+        { mode: "page_top_left", target_page_id: "pg_3mx8k4qp9w2d" },
+        { targetHostId: "host_y8m4k2qx7n3p" },
+      ),
+    );
+    expect(moveRes.ok).toBe(false);
+    if (!moveRes.ok) {
+      expect(moveRes.error.kind).toBe("host_boundary");
+      expect(moveRes.error.code).toBe("cross_host_move_forbidden");
+    }
+
+    // Switch back to Host A -> Host A's selected Page (`pg_6rv2t8yn4h5c`) was preserved!
+    h.switchHost(HOST_A);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_y8m4k2qx7n3p"));
+    expect(h.ctx.selection.selected_page_id).toBe("pg_6rv2t8yn4h5c");
+    expect(h.ctx.selection.focused_tab_id).toBe("tab_9fx2r6m3vw7b");
+
+    // Desktop bridge sync never received any pane_ IDs
+    for (const call of bridgeSetState.mock.calls) {
+      expect(JSON.stringify(call)).not.toContain("pane_");
+    }
+  });
+
+  it("supports solo and top-left creation (top-left ignores focused Pane), live split focus, and same-host moves", async () => {
+    const h = renderProvider(HOST_A);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_y8m4k2qx7n3p"));
+
+    // Focus the right pane (`tab_8cj5t3b7hm2e`) while both split tabs remain visible
+    await act(async () => {
+      expect(await h.ctx.selectTab("tab_8cj5t3b7hm2e")).toBe(true);
+    });
+    expect(h.ctx.selection.focused_tab_id).toBe("tab_8cj5t3b7hm2e");
+    expect(h.ctx.selection.visible_tab_ids).toEqual(["tab_7kf3m9x2qp4d", "tab_8cj5t3b7hm2e"]);
+
+    // Top-left creation MUST land in the top-left pane even though the right pane is focused!
+    const tlTab = await act(async () =>
+      h.ctx.createTopLeftTab(
+        "pg_3mx8k4qp9w2d",
+        { kind: "terminal", title: "Agent Worker" },
+        { focus: false },
+      ),
+    );
+    expect(tlTab).not.toBeNull();
+    const releasePage = h.ctx.workspace!.pages["pg_3mx8k4qp9w2d"];
+    expect(topLeftPane(releasePage.layout)?.tab_ids).toContain(tlTab!.id);
+    // Focus remained on the right pane because focus: false
+    expect(h.ctx.selection.focused_tab_id).toBe("tab_8cj5t3b7hm2e");
+
+    // Live split from `tab_7kf3m9x2qp4d` adds a 3rd visible split Pane simultaneously
+    const splitTab = await act(async () =>
+      h.ctx.splitTab("tab_7kf3m9x2qp4d", "v", { kind: "terminal", title: "Logs" }, { focus: true }),
+    );
+    expect(splitTab).not.toBeNull();
+    expect(h.ctx.selection.visible_tab_ids).toContain("tab_7kf3m9x2qp4d");
+    expect(h.ctx.selection.visible_tab_ids).toContain("tab_8cj5t3b7hm2e");
+    expect(h.ctx.selection.visible_tab_ids).toContain(splitTab!.id);
+    expect(h.ctx.selection.focused_tab_id).toBe(splitTab!.id);
+
+    // Solo creation creates a brand-new solo Page and selects it
+    const soloTab = await act(async () =>
+      h.ctx.createSoloTab(
+        { kind: "webview", title: "Docs", webview: { url: "https://grid.example.org/docs" } },
+        { pageTitle: "Docs", focus: true },
+      ),
+    );
+    expect(soloTab).not.toBeNull();
+    expect(h.ctx.selection.selected_page_id).toBe(soloTab!.page_id);
+    expect(h.ctx.selection.visible_tab_ids).toEqual([soloTab!.id]);
+
+    // Move the solo Tab onto Scratch (`pg_6rv2t8yn4h5c`), removing the now-empty source Page
+    const moveRes = await act(async () =>
+      h.ctx.moveTab(soloTab!.id, {
+        mode: "page_top_left",
+        target_page_id: "pg_6rv2t8yn4h5c",
+      }),
+    );
+    expect(moveRes.ok).toBe(true);
+    if (moveRes.ok) {
+      expect(moveRes.response.source_page_removed).toBe(true);
+      expect(moveRes.response.target_page_id).toBe("pg_6rv2t8yn4h5c");
+    }
+    expect(h.ctx.workspace!.pages[soloTab!.page_id]).toBeUndefined();
+  });
+
+  it("enforces safe close with active-work confirmation, binding cleanup, and plan-tab preservation", async () => {
+    const h = renderProvider(HOST_A);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_y8m4k2qx7n3p"));
+
+    // 1. Closing a Plan Tab removes only the view without confirmation and keeps the plan binding intact
+    const closePlan = await act(async () => h.ctx.closeTab("tab_8cj5t3b7hm2e"));
+    expect(closePlan.status).toBe("closed");
+    expect(h.ctx.workspace!.tabs["tab_8cj5t3b7hm2e"]).toBeUndefined();
+    expect(
+      h.ctx.workspace!.plan_bindings.find((b) => b.plan_key === "shllai:960a9fcf1722")
+        ?.operator_tab_id,
+    ).toBe("tab_7kf3m9x2qp4d");
+
+    // 2. Closing an active-work terminal (`tab_7kf3m9x2qp4d`) requires confirmation
+    const firstAttempt = await act(async () => h.ctx.closeTab("tab_7kf3m9x2qp4d"));
+    expect(firstAttempt.status).toBe("confirmation_required");
+    expect(h.ctx.pendingCloseConfirmation?.kind).toBe("tab");
+    expect(h.ctx.workspace!.tabs["tab_7kf3m9x2qp4d"]).toBeDefined();
+
+    // Cancel preserves the terminal
+    act(() => h.ctx.cancelPendingClose());
+    expect(h.ctx.pendingCloseConfirmation).toBeNull();
+    expect(h.ctx.workspace!.tabs["tab_7kf3m9x2qp4d"]).toBeDefined();
+
+    // Trigger confirmation again and confirm -> closes, clears operator binding, retires ID
+    await act(async () => {
+      await h.ctx.closeTab("tab_7kf3m9x2qp4d");
+    });
+    const confirmed = await act(async () => h.ctx.confirmPendingClose());
+    expect(confirmed?.status).toBe("closed");
+    if (confirmed?.status === "closed" && "bindingCleanup" in confirmed) {
+      expect(confirmed.bindingCleanup.cleared_operator_plan_keys).toEqual([
+        "shllai:960a9fcf1722",
+      ]);
+      expect(confirmed.bindingCleanup.deleted_issue_links).toBe(1);
+    }
+    expect(h.ctx.workspace!.tabs["tab_7kf3m9x2qp4d"]).toBeUndefined();
+    expect(
+      h.ctx.workspace!.plan_bindings.find((b) => b.plan_key === "shllai:960a9fcf1722")
+        ?.operator_tab_id,
+    ).toBeUndefined();
+
+    // Attempting to select the retired Tab ID reports `retired_tab` without substituting another Tab
+    const selectRetired = await act(async () => h.ctx.selectTab("tab_7kf3m9x2qp4d"));
+    expect(selectRetired).toBe(false);
+    expect(h.ctx.error?.kind).toBe("retired_tab");
+    expect(h.ctx.error?.retired).toBe(true);
+  });
+
+  it("handles rev_conflict resync, store_corrupt, incompatible_api_version, and server-side active-work 409", async () => {
+    const h = renderProvider(HOST_A);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_y8m4k2qx7n3p"));
+
+    // 1. Simulate external rev bump -> rev_conflict refreshes without replaying mutation
+    const bumpedRev = mockServer.bumpExternalRev("host_y8m4k2qx7n3p");
+    const renameRes = await act(async () => h.ctx.renamePage("pg_3mx8k4qp9w2d", "Stale Rename"));
+    expect(renameRes).toBe(false);
+    expect(h.ctx.error?.kind).toBe("rev_conflict");
+    expect(h.ctx.lastSyncNotice).toContain(`rev ${bumpedRev}`);
+    // Workspace was synced to the new rev and the stale rename was NOT replayed
+    expect(h.ctx.workspace!.rev).toBe(bumpedRev);
+    expect(h.ctx.workspace!.pages["pg_3mx8k4qp9w2d"].title).toBe("Release");
+
+    // 2. Server-side 409 active_work_confirmation_required (when local snapshot didn't know yet)
+    mockServer.setTabActiveWork("host_y8m4k2qx7n3p", "tab_9fx2r6m3vw7b", true);
+    const closeScratch = await act(async () => h.ctx.closePage("pg_6rv2t8yn4h5c"));
+    expect(closeScratch.status).toBe("confirmation_required");
+    expect(h.ctx.pendingCloseConfirmation?.kind).toBe("page");
+    act(() => h.ctx.cancelPendingClose());
+
+    // 3. Incompatible API version (426)
+    mockServer.setHostFault("host_y8m4k2qx7n3p", {
+      status: 426,
+      body: {
+        code: "incompatible_api_version",
+        error: "incompatible client API version 1 (server supports 2..2)",
+        client_api_version: 1,
+      },
+      once: true,
+    });
+    await act(async () => {
+      await h.ctx.refreshWorkspace();
+    });
+    expect(h.ctx.error?.kind).toBe("incompatible_version");
+
+    // 4. Store corrupt (500)
+    mockServer.setHostFault("host_y8m4k2qx7n3p", {
+      status: 500,
+      body: {
+        code: "store_corrupt",
+        error: "corrupt store state",
+        path: "/var/lib/grid/state.db",
+      },
+      once: true,
+    });
+    await act(async () => {
+      await h.ctx.refreshWorkspace();
+    });
+    expect(h.ctx.error?.kind).toBe("store_corrupt");
+    expect(h.ctx.error?.path).toBe("/var/lib/grid/state.db");
+  });
+
+  it("ignores stale slow in-flight host fetches so an older Host A response cannot overwrite newer Host A state", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockServer.createFetchMock({
+        delayByHostMs: { host_y8m4k2qx7n3p: 40, host_9p3n7xq2k4m8: 0 },
+      }),
+    );
+
+    const h = renderProvider(HOST_A);
+    // Immediately switch to Host B before Host A's slow fetch resolves
+    h.switchHost(HOST_B);
+    await waitFor(() => expect(h.ctx.workspace?.host_id).toBe("host_9p3n7xq2k4m8"));
+
+    // Wait past Host A's 40ms delay -> Host B remains cleanly active with zero leakage
+    await new Promise((r) => setTimeout(r, 80));
+    expect(h.ctx.workspace?.host_id).toBe("host_9p3n7xq2k4m8");
+    expect(h.ctx.selection.selected_page_id).toBe("pg_2bc4df6gh8jk");
+  });
+});

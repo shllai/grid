@@ -1,14 +1,23 @@
 # Shared layout and viewer preferences
 
-[Page model](grid-pages/index.md) · [Layout](surface-layout.md) · [SHL-183](https://linear.app/shllai/issue/SHL-183) · [SHL-188](https://linear.app/shllai/issue/SHL-188)
+[Page model](grid-pages/index.md) · [API v2 contract](grid-pages/api-v2.md) · [Layout](surface-layout.md) · [SHL-183](https://linear.app/shllai/issue/SHL-183) · [SHL-188](https://linear.app/shllai/issue/SHL-188) · [SHL-205](https://linear.app/shllai/issue/SHL-205)
 
 | State | Owner | Reason |
 |---|---|---|
-| Stable host identity, Pages, split layout, ordered Tabs, plan and Operator bindings | The selected host's `gridd` in `state.db` | A move survives restart and clients resolve the same Tab. A tmux option or browser storage cannot be the common authority. |
+| Stable host identity (`host_<12>`), Pages (`pg_<12>`), split layout, ordered Tabs (`tab_<12>`), selection (`selected_page_id`, `focused_tab_id`, `visible_tab_ids`), plan and Operator bindings | The selected host's `gridd` in `state.db` | A move survives restart and clients resolve the same Tab. A tmux option or browser storage cannot be the common authority. |
 | Direct host registry and CLI default | Local `hosts.yaml` shared by the clients | Host configuration must work offline. Desktop window navigation never rewrites the CLI default. |
 | Sidebar width and visibility, terminal font size and other viewer preferences | Electron `<userData>/prefs.json` or browser `localStorage` | Two screens of different sizes can use the same layout comfortably. |
-| Active host, history, drafts, unread state and connections | Viewer, scoped by host and relevant view | A switch cannot leak input, connection state or navigation between hosts. |
-| Plan pan, zoom and filters | Per Plan Tab | Two views of the same project can inspect different parts of the graph independently. |
+| Active host, per-host cached selection slices, per-viewer maximize (`maximizedTabId`), pending close confirmations, history, drafts, unread state and connections | Viewer, strictly scoped by host | Switching hosts preserves each host's Page and Tab state and prevents input, errors, in-flight responses or guest views from leaking between hosts. |
+| Plan pan, zoom and filters | Per Plan Tab (`Tab.plan.viewport`) | Two views of the same project can inspect different parts of the graph independently. |
+
+## Host-scoped Page and Tab state
+
+- **Per-host isolation**: Frontend state (`GridV2WorkspaceProvider`) and the desktop bridge (`DesktopHostV2Registry`) keep independent per-host slices keyed by host scope. Switching hosts preserves the outgoing host's `selected_page_id`, `focused_tab_id`, `visible_tab_ids`, and error/confirmation state, and ignores stale in-flight responses from earlier fetches. Cross-host moves fail closed with `cross_host_move_forbidden` (`422`) without mutating either host.
+- **Internal Pane boundary**: Leaf Pane identifiers (`pane_<ULID>`) exist strictly inside `Page.layout` trees. Public client operations, layout drop targets, view adapters, DOM attributes, and desktop IPC address only `host_<12>`, `pg_<12>`, `tab_<12>`, and split child-index `path`s.
+- **Visible vs. focused Tabs in live splits**: Every visible writable terminal Tab on the selected Page subscribes at `high` stream priority so side-by-side splits resize and stream concurrently; visible read-only terminals use `normal`; hidden Tabs use `paused`. Only `focused_tab_id` receives keyboard, IME, and active-cursor treatment.
+- **Placement determinism**: `solo` creation opens a new solo Page; `top_left` creation targets the deterministic `children[0]` leaf Pane on `page_id` regardless of which Pane is focused; `focused` targets the Page's focused Pane (falling back to top-left); `tab_pane` targets the Pane containing `anchor_tab_id`.
+- **Safe close & CAS reconciliation**: Explicit Tab/Page close with active terminal work (`active_work: true` or server `409 active_work_confirmation_required`) enters a host-scoped pending confirmation state until cancelled or confirmed with `confirm_active_work: true`. Closing a `plan` Tab removes only that view while keeping host plan bindings intact. Mutations serialize per host with CAS `expected_rev` and `op_id`; `rev_conflict` resyncs the authoritative workspace without blindly replaying destructive writes.
+- **Server-formatted Tab addresses**: Clients display the server-returned `canonical_url` (`https://<fqdn>[:port]/tab_<12>`) when present and fall back to the bare `tab_<12>` ID (disabling Copy Link with an explanation) when a host has no registered HTTPS FQDN origin.
 
 ## Sidebar resizing
 
