@@ -1100,10 +1100,14 @@ func (s *Server) buildRouter() chi.Router {
 	r.Get("/api/plans", s.handlePlanList)
 	r.Get("/api/plans/discover", s.handlePlanDiscover)
 	r.Get("/api/plans/issues/{key}", s.handlePlanIssueShow)
+	r.Post("/api/plans/projects/create", s.handlePlanProjectCreate)
 	r.Post("/api/plans/unbind", s.handlePlanUnbind)
 	r.Post("/api/plans/tick", s.handlePlanTick)
 	r.Get("/api/plans/{id}", s.handlePlanGet)
 	r.Get("/api/plans/{id}/artifacts/*", s.handlePlanArtifact)
+	r.Get("/api/plans/{id}/milestones", s.handlePlanMilestonesList)
+	r.Post("/api/plans/{id}/milestones/create", s.handlePlanMilestoneCreate)
+	r.Post("/api/plans/{id}/milestones/assign", s.handlePlanMilestoneAssign)
 	r.Post("/api/plans/{id}/bind", s.handlePlanBind)
 	r.Post("/api/plans/{id}/execution-host", s.handlePlanExecutionHost)
 	r.Post("/api/plans/{id}/link", s.handlePlanLink)
@@ -1123,6 +1127,10 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/plans/{id}/issues/{key}/comment", s.handlePlanIssueComment)
 	r.Post("/api/plans/{id}/issues/{key}/block", s.handlePlanIssueBlock)
 	r.Post("/api/plans/{id}/issues/{key}/unblock", s.handlePlanIssueUnblock)
+	r.Post("/api/plans/{id}/issues/{key}/duplicate", s.handlePlanIssueDuplicate)
+	r.Post("/api/plans/{id}/issues/{key}/supersede", s.handlePlanIssueSupersede)
+	r.Post("/api/plans/{id}/issues/{key}/relate", s.handlePlanIssueRelate)
+	r.Post("/api/plans/{id}/issues/{key}/unrelate", s.handlePlanIssueUnrelate)
 
 	// Linear multi-account authentication & OAuth 2.0 PKCE (uniform GET/POST,
 	// write-only secrets). See api/linear_auth.go.

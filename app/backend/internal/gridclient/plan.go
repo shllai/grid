@@ -483,3 +483,195 @@ func (c *Client) UpdatePlanMap(ctx context.Context, id, decisionKey, gist, accou
 	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/map"+planQuerySuffix(account), DeadlinePlanWrite, map[string]string{"decision": decisionKey, "gist": gist}, &out)
 	return out, err
 }
+
+// PlanProjectCreateRequest configures POST /api/plans/projects/create.
+type PlanProjectCreateRequest struct {
+	Name        string `json:"name"`
+	Team        string `json:"team,omitempty"`
+	Description string `json:"description,omitempty"`
+	Content     string `json:"content,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Authority   string `json:"authority,omitempty"`
+	MergeMode   string `json:"merge_mode,omitempty"`
+	ReviewCap   *int   `json:"review_cap,omitempty"`
+	DefaultRepo string `json:"default_repo,omitempty"`
+	BaseBranch  string `json:"base_branch,omitempty"`
+	NoLink      bool   `json:"no_link,omitempty"`
+	Account     string `json:"account,omitempty"`
+	DryRun      bool   `json:"dry_run,omitempty"`
+}
+
+// PlanProjectCreateResponse is the POST /api/plans/projects/create payload.
+type PlanProjectCreateResponse struct {
+	DryRun         bool                 `json:"dry_run"`
+	Target         linear.TargetContext `json:"target"`
+	Project        *linear.Project      `json:"project,omitempty"`
+	Linked         bool                 `json:"linked"`
+	PlannedActions []string             `json:"planned_actions,omitempty"`
+	Warnings       []string             `json:"warnings,omitempty"`
+}
+
+// PlanMilestonesListResponse is the GET /api/plans/{id}/milestones payload.
+type PlanMilestonesListResponse struct {
+	Target      linear.TargetContext      `json:"target"`
+	ProjectSlug string                    `json:"project_slug"`
+	ProjectName string                    `json:"project_name"`
+	Milestones  []linear.ProjectMilestone `json:"milestones"`
+}
+
+// PlanMilestoneCreateRequest configures POST /api/plans/{id}/milestones/create.
+type PlanMilestoneCreateRequest struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	TargetDate  string   `json:"target_date,omitempty"`
+	SortOrder   *float64 `json:"sort_order,omitempty"`
+	Account     string   `json:"account,omitempty"`
+	DryRun      bool     `json:"dry_run,omitempty"`
+}
+
+// PlanMilestoneCreateResponse is the POST /api/plans/{id}/milestones/create payload.
+type PlanMilestoneCreateResponse struct {
+	DryRun         bool                    `json:"dry_run"`
+	Target         linear.TargetContext    `json:"target"`
+	Created        bool                    `json:"created"`
+	Milestone      linear.ProjectMilestone `json:"milestone"`
+	PlannedActions []string                `json:"planned_actions,omitempty"`
+}
+
+// PlanMilestoneAssignRequest configures POST /api/plans/{id}/milestones/assign.
+type PlanMilestoneAssignRequest struct {
+	Issues    []string `json:"issues"`
+	Milestone string   `json:"milestone,omitempty"`
+	Clear     bool     `json:"clear,omitempty"`
+	Account   string   `json:"account,omitempty"`
+	DryRun    bool     `json:"dry_run,omitempty"`
+}
+
+// PlanMilestoneAssignResponse is the POST /api/plans/{id}/milestones/assign payload.
+type PlanMilestoneAssignResponse struct {
+	DryRun         bool                     `json:"dry_run"`
+	Target         linear.TargetContext     `json:"target"`
+	Milestone      *linear.ProjectMilestone `json:"milestone,omitempty"`
+	Cleared        bool                     `json:"cleared,omitempty"`
+	Updated        []string                 `json:"updated"`
+	Skipped        []string                 `json:"skipped"`
+	Changed        bool                     `json:"changed"`
+	PlannedActions []string                 `json:"planned_actions,omitempty"`
+}
+
+// PlanIssueConsolidateRequest configures POST /api/plans/{id}/issues/{key}/duplicate or /supersede.
+type PlanIssueConsolidateRequest struct {
+	Target          string `json:"target"`
+	Reason          string `json:"reason,omitempty"`
+	NoPreserveLinks bool   `json:"no_preserve_links,omitempty"`
+	Account         string `json:"account,omitempty"`
+	DryRun          bool   `json:"dry_run,omitempty"`
+}
+
+// PlanIssueConsolidateResponse is the POST /api/plans/{id}/issues/{key}/duplicate or /supersede payload.
+type PlanIssueConsolidateResponse struct {
+	DryRun          bool                 `json:"dry_run"`
+	Mode            string               `json:"mode"`
+	Target          linear.TargetContext `json:"target"`
+	Source          string               `json:"source"`
+	Canonical       string               `json:"canonical"`
+	State           string               `json:"state"`
+	RelationID      string               `json:"relation_id,omitempty"`
+	TargetCommentID string               `json:"target_comment_id,omitempty"`
+	SourceCommentID string               `json:"source_comment_id,omitempty"`
+	PreservedLinks  []string             `json:"preserved_links,omitempty"`
+	Warnings        []string             `json:"warnings,omitempty"`
+	Changed         bool                 `json:"changed"`
+	PlannedActions  []string             `json:"planned_actions,omitempty"`
+}
+
+// PlanIssueRelateRequest configures POST /api/plans/{id}/issues/{key}/relate or /unrelate.
+type PlanIssueRelateRequest struct {
+	Target  string `json:"target"`
+	Account string `json:"account,omitempty"`
+	DryRun  bool   `json:"dry_run,omitempty"`
+}
+
+// PlanIssueRelateResponse is the POST /api/plans/{id}/issues/{key}/relate or /unrelate payload.
+type PlanIssueRelateResponse struct {
+	DryRun         bool                 `json:"dry_run"`
+	Target         linear.TargetContext `json:"target"`
+	Issue          string               `json:"issue"`
+	RelatedIssue   string               `json:"related_issue"`
+	RelationID     string               `json:"relation_id,omitempty"`
+	RemovedIDs     []string             `json:"removed_ids,omitempty"`
+	Removed        bool                 `json:"removed,omitempty"`
+	Changed        bool                 `json:"changed"`
+	PlannedActions []string             `json:"planned_actions,omitempty"`
+}
+
+// CreatePlanProject calls POST /api/plans/projects/create.
+func (c *Client) CreatePlanProject(ctx context.Context, req PlanProjectCreateRequest, account string) (PlanProjectCreateResponse, error) {
+	var out PlanProjectCreateResponse
+	err := c.doPost(ctx, "/api/plans/projects/create"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// ListPlanMilestones calls GET /api/plans/{id}/milestones.
+func (c *Client) ListPlanMilestones(ctx context.Context, id, account string) (PlanMilestonesListResponse, error) {
+	var out PlanMilestonesListResponse
+	err := c.doGet(ctx, "/api/plans/"+url.PathEscape(id)+"/milestones"+planQuerySuffix(account), DeadlinePlanRead, &out)
+	return out, err
+}
+
+// CreatePlanMilestone calls POST /api/plans/{id}/milestones/create.
+func (c *Client) CreatePlanMilestone(ctx context.Context, id string, req PlanMilestoneCreateRequest, account string) (PlanMilestoneCreateResponse, error) {
+	var out PlanMilestoneCreateResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/milestones/create"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// AssignPlanMilestone calls POST /api/plans/{id}/milestones/assign.
+func (c *Client) AssignPlanMilestone(ctx context.Context, id string, req PlanMilestoneAssignRequest, account string) (PlanMilestoneAssignResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanMilestoneAssignResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/milestones/assign"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// DuplicatePlanIssue calls POST /api/plans/{id}/issues/{key}/duplicate.
+func (c *Client) DuplicatePlanIssue(ctx context.Context, id, key string, req PlanIssueConsolidateRequest, account string) (PlanIssueConsolidateResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanIssueConsolidateResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/duplicate"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// SupersedePlanIssue calls POST /api/plans/{id}/issues/{key}/supersede.
+func (c *Client) SupersedePlanIssue(ctx context.Context, id, key string, req PlanIssueConsolidateRequest, account string) (PlanIssueConsolidateResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanIssueConsolidateResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/supersede"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// RelatePlanIssues calls POST /api/plans/{id}/issues/{key}/relate.
+func (c *Client) RelatePlanIssues(ctx context.Context, id, key string, req PlanIssueRelateRequest, account string) (PlanIssueRelateResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanIssueRelateResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/relate"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// UnrelatePlanIssues calls POST /api/plans/{id}/issues/{key}/unrelate.
+func (c *Client) UnrelatePlanIssues(ctx context.Context, id, key string, req PlanIssueRelateRequest, account string) (PlanIssueRelateResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanIssueRelateResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/unrelate"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}

@@ -64,16 +64,21 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
    - Group waves or tracks with native **Project Milestones** (structural grouping only). For multi-PR or multi-repo work, create a **Linear Parent Issue** (`CONTAINER` — never dispatched directly) and wire `kind:build` Sub-Issues under `--parent <PARENT_KEY>`, each targeting one repo (`--repo <hop-name>`, resolved via `hop`, fallback `@rk_srv_operator_root`).
    - Wire execution order with directed `blocks` edges (`xk plan issue block <blocker> <blocked>`). Under `stacked-prs` or `cherry-pick-ladder`, an `In Review` (workflow state or derived open PR) same-repo `build` satisfies downstream same-repo builds; cross-repo and `merge-auto` edges wait for `Done`. Use symmetric `related` links only for non-blocking context — `related` never gates dispatch, `unlock_count`, or fail-closed checks.
    - Workflow states (built-in Linear defaults only): `Backlog` (draft/fog/proposed, never dispatched), `Todo` or `Ready` (authorized), `In Progress` / optional `In Review` (tick-owned; `In Review` is derived from open GitHub PR state if absent on the team), `Done` (verified evidence only), `Canceled`/`Duplicate` (fail-closed — dependents surface in Needs You). **Needs You** (`HITL_ACTIONABLE`) is derived from unblocked human `Todo` issues plus escalation/drift/fail-closed comments (or optional plain `needs-input`/`needs-you` label), with no custom `Needs Input` workflow state.
-4. Seed issues, wire edges, bind the workspace, preview with `--dry-run`, then tick:
+4. Seed projects/milestones/issues, wire edges, bind the workspace, preview with `--dry-run`, then tick:
    ```sh
+   grid plan project create --name "<name>" --team <TEAM_KEY> --authority build --dry-run --json
+   grid plan milestone create <project-id> --name "Wave 1" --target-date <YYYY-MM-DD> --json
    xk plan issue create <project-id> --title "<title>" --kind build --repo <repo> --state Ready --desc "<brief>" --json
-   xk plan issue create <project-id> --title "<sub-task>" --kind build --repo <repo> --parent <PARENT_KEY> --state Ready --json
+   grid plan milestone assign <KEY> --milestone "Wave 1" --json
    xk plan issue block <BLOCKER_KEY> <BLOCKED_KEY> --json
+   grid plan issue relate <KEY_A> <KEY_B> --json     # symmetric non-blocking context link
    xk plan link <project-id> --json                 # optional if drafting unbound; `bind` auto-applies `plan`
    xk plan bind <project-id> -L <workspace> --json
    xk plan show <project-id> -L <workspace> --json
    xk plan tick <project-id> -L <workspace> --dry-run --json
    ```
+   - All pure-Linear planning verbs (`project create`, `milestone list|create|assign`, `issue duplicate|supersede|relate|unrelate`) support `--dry-run` and `--json`, print `target: account=... · team=... · project=...` before mutating in human mode, and stay strictly separate from dispatch (never triggering `tick` or workspace wakes).
+   - Backlog consolidation uses `grid plan issue duplicate <source-key> <canonical-key>` (`duplicate` relation + `Duplicate`/`Canceled` fallback) or `grid plan issue supersede <old-key> <replacement-key>` (`related` relation + `Canceled`). Both preserve source links and extracted URLs in an idempotent comment on the target without auto-rewiring `blocks` edges.
 
 ## Operating inside Chart in Tab
 
@@ -125,6 +130,10 @@ xk plan auth login [--client-id <id>] [--redirect-uri <url>] [--no-browser] --js
 xk plan auth set - --json                     # reads key from stdin → linear-accounts.json / linear-key (0600)
 xk plan auth clear --json
 xk plan init [--team <TEAM_KEY>] --json
+grid plan project create --name <name> [--team <KEY>] [--status <state>] [--authority <explore|build|deliver>] [--no-link] [--dry-run] --json
+grid plan milestone list [<project-id>] [-L <workspace>] --json
+grid plan milestone create [<project-id>] --name <name> [--target-date <YYYY-MM-DD>] [--dry-run] --json
+grid plan milestone assign <KEY> --milestone <name-or-id> [--dry-run] --json
 xk plan list [--all] [--account <org>] --json
 xk plan link <project-id> [--account <org>] --json
 xk plan unlink <project-id> [--account <org>] --json
@@ -154,6 +163,10 @@ xk plan issue state <KEY> <state> --json
 xk plan issue comment <KEY> "<text>" --json
 xk plan issue block <BLOCKER_KEY> <BLOCKED_KEY> --json
 xk plan issue unblock <BLOCKER_KEY> <BLOCKED_KEY> --json
+grid plan issue duplicate <SOURCE_KEY> <CANONICAL_KEY> [--reason <text>] [--no-preserve-links] [--dry-run] --json
+grid plan issue supersede <OLD_KEY> <REPLACEMENT_KEY> [--reason <text>] [--no-preserve-links] [--dry-run] --json
+grid plan issue relate <KEY_A> <KEY_B> [--dry-run] --json
+grid plan issue unrelate <KEY_A> <KEY_B> [--dry-run] --json
 xk plan map update <project-id> --decision <KEY> --gist "<one line>" [-L <workspace>] --json
 ```
 

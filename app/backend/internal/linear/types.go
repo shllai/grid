@@ -252,6 +252,37 @@ type RelationRef struct {
 	TargetKey string `json:"target_key"`
 }
 
+// TargetContext identifies the resolved Linear account, team, and project for
+// a planning operation (printed prior to mutations in human mode and embedded
+// in --json receipts).
+type TargetContext struct {
+	Account     string `json:"account,omitempty"`
+	OrgName     string `json:"org_name,omitempty"`
+	TeamKey     string `json:"team_key,omitempty"`
+	TeamName    string `json:"team_name,omitempty"`
+	ProjectSlug string `json:"project_slug,omitempty"`
+	ProjectName string `json:"project_name,omitempty"`
+}
+
+// CreateProjectInput carries fields for creating a new Linear Project.
+type CreateProjectInput struct {
+	Name        string
+	TeamIDs     []string
+	Description string
+	Content     string
+	StatusID    string
+	LabelIDs    []string
+}
+
+// CreateProjectMilestoneInput carries fields for creating a native Linear Project Milestone.
+type CreateProjectMilestoneInput struct {
+	ProjectID   string
+	Name        string
+	Description string
+	TargetDate  string
+	SortOrder   *float64
+}
+
 // ProjectMilestone is one native Linear Project Milestone grouping issues in a plan.
 type ProjectMilestone struct {
 	ID          string  `json:"id"`
@@ -263,36 +294,41 @@ type ProjectMilestone struct {
 
 // Issue is one piece in a Linear Project plan graph.
 type Issue struct {
-	ID                 string        `json:"id"`
-	Identifier         string        `json:"identifier"`
-	Title              string        `json:"title"`
-	Description        string        `json:"description,omitempty"`
-	URL                string        `json:"url"`
-	TeamID             string        `json:"team_id,omitempty"`
-	TeamKey            string        `json:"team_key,omitempty"`
-	StateID            string        `json:"state_id,omitempty"`
-	StateName          string        `json:"state_name"`
-	StateType          string        `json:"state_type"`
-	CanonicalState     string        `json:"canonical_state"`
-	Kind               string        `json:"kind,omitempty"`
-	Actor              string        `json:"actor,omitempty"`
-	Repo               string        `json:"repo,omitempty"`
-	Mode               string        `json:"mode,omitempty"`
-	Labels             []string      `json:"labels,omitempty"`
-	MilestoneID        string        `json:"milestone_id,omitempty"`
-	MilestoneName      string        `json:"milestone_name,omitempty"`
-	ParentID           string        `json:"parent_id,omitempty"`
-	ParentKey          string        `json:"parent_key,omitempty"`
-	HasSubIssues       bool          `json:"has_sub_issues,omitempty"`
-	HasOpenPR          bool          `json:"has_open_pr,omitempty"`
-	Blocks             []string      `json:"blocks,omitempty"`
-	BlockedBy          []string      `json:"blocked_by,omitempty"`
-	BlockRelationIDs   []RelationRef `json:"block_relations,omitempty"`
-	Related            []string      `json:"related,omitempty"`
-	RelatedRelationIDs []RelationRef `json:"related_relations,omitempty"`
-	Result             *ResultRecord `json:"result,omitempty"`
-	Comments           []Comment     `json:"comments,omitempty"`
-	UpdatedAt          time.Time     `json:"updated_at"`
+	ID                   string        `json:"id"`
+	Identifier           string        `json:"identifier"`
+	Title                string        `json:"title"`
+	Description          string        `json:"description,omitempty"`
+	URL                  string        `json:"url"`
+	TeamID               string        `json:"team_id,omitempty"`
+	TeamKey              string        `json:"team_key,omitempty"`
+	TeamName             string        `json:"team_name,omitempty"`
+	ProjectID            string        `json:"project_id,omitempty"`
+	ProjectSlug          string        `json:"project_slug,omitempty"`
+	ProjectName          string        `json:"project_name,omitempty"`
+	StateID              string        `json:"state_id,omitempty"`
+	StateName            string        `json:"state_name"`
+	StateType            string        `json:"state_type"`
+	CanonicalState       string        `json:"canonical_state"`
+	Kind                 string        `json:"kind,omitempty"`
+	Actor                string        `json:"actor,omitempty"`
+	Repo                 string        `json:"repo,omitempty"`
+	Mode                 string        `json:"mode,omitempty"`
+	Labels               []string      `json:"labels,omitempty"`
+	MilestoneID          string        `json:"milestone_id,omitempty"`
+	MilestoneName        string        `json:"milestone_name,omitempty"`
+	ParentID             string        `json:"parent_id,omitempty"`
+	ParentKey            string        `json:"parent_key,omitempty"`
+	HasSubIssues         bool          `json:"has_sub_issues,omitempty"`
+	HasOpenPR            bool          `json:"has_open_pr,omitempty"`
+	Blocks               []string      `json:"blocks,omitempty"`
+	BlockedBy            []string      `json:"blocked_by,omitempty"`
+	BlockRelationIDs     []RelationRef `json:"block_relations,omitempty"`
+	Related              []string      `json:"related,omitempty"`
+	RelatedRelationIDs   []RelationRef `json:"related_relations,omitempty"`
+	DuplicateRelationIDs []RelationRef `json:"duplicate_relations,omitempty"`
+	Result               *ResultRecord `json:"result,omitempty"`
+	Comments             []Comment     `json:"comments,omitempty"`
+	UpdatedAt            time.Time     `json:"updated_at"`
 }
 
 // PlanGraph is the complete in-memory snapshot of one Linear Project.

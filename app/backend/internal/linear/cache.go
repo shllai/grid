@@ -882,6 +882,7 @@ func cloneGraph(g *PlanGraph) *PlanGraph {
 		ic.BlockRelationIDs = append([]RelationRef(nil), iss.BlockRelationIDs...)
 		ic.Related = append([]string(nil), iss.Related...)
 		ic.RelatedRelationIDs = append([]RelationRef(nil), iss.RelatedRelationIDs...)
+		ic.DuplicateRelationIDs = append([]RelationRef(nil), iss.DuplicateRelationIDs...)
 		ic.Comments = append([]Comment(nil), iss.Comments...)
 		if iss.Result != nil {
 			rc := *iss.Result

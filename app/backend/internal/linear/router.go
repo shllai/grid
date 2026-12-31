@@ -40,7 +40,16 @@ type RouterClient interface {
 	ListTeams(ctx context.Context) ([]TeamRef, error)
 	Viewer(ctx context.Context) (Viewer, error)
 	CreateIssue(ctx context.Context, in CreateIssueInput) (Issue, error)
+	CreateProject(ctx context.Context, in CreateProjectInput) (Project, error)
+	ResolveProjectStatusID(ctx context.Context, statusType ProjectStatusType) (string, error)
+	ListProjectLabels(ctx context.Context) ([]ProjectLabel, error)
+	EnsureProjectLabel(ctx context.Context, name, color string) (ProjectLabel, bool, error)
+	ListProjectMilestones(ctx context.Context, projectIDOrSlug string) (Project, []ProjectMilestone, error)
+	CreateProjectMilestone(ctx context.Context, in CreateProjectMilestoneInput) (ProjectMilestone, error)
+	UpdateIssueMilestone(ctx context.Context, issueID string, milestoneID *string) (Issue, error)
 	CreateBlockRelation(ctx context.Context, issueID, relatedIssueID string) (string, error)
+	CreateRelatedRelation(ctx context.Context, issueID, relatedIssueID string) (string, error)
+	CreateDuplicateRelation(ctx context.Context, issueID, relatedIssueID string) (string, error)
 	DeleteRelation(ctx context.Context, relationID string) error
 	UpdateProjectContent(ctx context.Context, projectID, content string) error
 	EnsureTeamSchema(ctx context.Context, teamID string) (SchemaInitResult, error)
@@ -970,8 +979,54 @@ func (c *RoutedAccountClient) CreateIssue(ctx context.Context, in CreateIssueInp
 	return c.raw.CreateIssue(ctx, in)
 }
 
+func (c *RoutedAccountClient) CreateProject(ctx context.Context, in CreateProjectInput) (Project, error) {
+	proj, err := c.raw.CreateProject(ctx, in)
+	if err == nil {
+		c.router.IndexProject(c.accountKey, proj.SlugID, proj.ID)
+		c.router.IndexTeams(c.accountKey, proj.Teams)
+	}
+	return proj, err
+}
+
+func (c *RoutedAccountClient) ResolveProjectStatusID(ctx context.Context, statusType ProjectStatusType) (string, error) {
+	return c.raw.ResolveProjectStatusID(ctx, statusType)
+}
+
+func (c *RoutedAccountClient) ListProjectLabels(ctx context.Context) ([]ProjectLabel, error) {
+	return c.raw.ListProjectLabels(ctx)
+}
+
+func (c *RoutedAccountClient) EnsureProjectLabel(ctx context.Context, name, color string) (ProjectLabel, bool, error) {
+	return c.raw.EnsureProjectLabel(ctx, name, color)
+}
+
+func (c *RoutedAccountClient) ListProjectMilestones(ctx context.Context, projectIDOrSlug string) (Project, []ProjectMilestone, error) {
+	proj, milestones, err := c.raw.ListProjectMilestones(ctx, projectIDOrSlug)
+	if err == nil {
+		c.router.IndexProject(c.accountKey, proj.SlugID, proj.ID)
+		c.router.IndexTeams(c.accountKey, proj.Teams)
+	}
+	return proj, milestones, err
+}
+
+func (c *RoutedAccountClient) CreateProjectMilestone(ctx context.Context, in CreateProjectMilestoneInput) (ProjectMilestone, error) {
+	return c.raw.CreateProjectMilestone(ctx, in)
+}
+
+func (c *RoutedAccountClient) UpdateIssueMilestone(ctx context.Context, issueID string, milestoneID *string) (Issue, error) {
+	return c.raw.UpdateIssueMilestone(ctx, issueID, milestoneID)
+}
+
 func (c *RoutedAccountClient) CreateBlockRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
 	return c.raw.CreateBlockRelation(ctx, issueID, relatedIssueID)
+}
+
+func (c *RoutedAccountClient) CreateRelatedRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
+	return c.raw.CreateRelatedRelation(ctx, issueID, relatedIssueID)
+}
+
+func (c *RoutedAccountClient) CreateDuplicateRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
+	return c.raw.CreateDuplicateRelation(ctx, issueID, relatedIssueID)
 }
 
 func (c *RoutedAccountClient) DeleteRelation(ctx context.Context, relationID string) error {

@@ -1,0 +1,24 @@
+# Composable grid plan CLI verbs (project create, milestone, duplicate/supersede, relate) against fake Linear.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s linear "python3 -I '$DEMO_FIXTURES/plan-composable-verbs-linear.py' $DEMO_LINEAR_PORT"
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$DEMO_LINEAR_PORT/" && break; sleep 0.1; done
+printf 'demo-key-not-a-real-one' | grid plan auth set - --verify >/dev/null
+
+# 1. Project creation: --dry-run target preview, then live create with --json.
+grid plan project create --name "Grid Q1" --status planned --authority build --merge-mode merge-auto --dry-run
+grid plan project create --name "Grid Q1" --status planned --authority build --merge-mode merge-auto --json
+
+# 2. Native Project Milestones: create, list, and assign to multiple issues.
+grid plan milestone create 573761b6c268 --name "Wave 1" --target-date 2027-01-15
+grid plan milestone list 573761b6c268
+grid plan milestone assign DEMO-1 DEMO-2 --milestone "Wave 1"
+
+# 3. Consolidation preserving source links & URLs (duplicate + supersede).
+grid plan issue duplicate DEMO-2 DEMO-1 --reason "Merged into unified planning verbs"
+grid plan issue supersede DEMO-4 DEMO-1 --reason "Replaced by composable verbs"
+
+# 4. Non-blocking related links, issue show verification, and symmetric unrelate.
+grid plan issue relate DEMO-1 DEMO-3
+grid plan issue show DEMO-1
+grid plan issue unrelate DEMO-3 DEMO-1 --json
+
+tmux -L "$DEMO_TMUX_SERVER" kill-server >/dev/null 2>&1 || true
