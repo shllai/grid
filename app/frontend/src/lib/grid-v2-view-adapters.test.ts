@@ -6,6 +6,7 @@ import {
   adaptGridV2SettingsView,
   adaptGridV2TerminalView,
   adaptGridV2WebviewView,
+  computeCollapsedPageRollup,
   gridV2PageToSidebarModel,
   gridV2TabAddressView,
   gridV2TabToWindowInfo,
@@ -130,5 +131,104 @@ describe("grid-v2-view-adapters", () => {
     );
     expect(winInfo.windowId).toBe("tab_7kf3m9x2qp4d");
     expect(winInfo.panes?.[0]?.paneId).toBe("tab_7kf3m9x2qp4d");
+  });
+
+  it("projects PR metadata and gitBranch from labels and planIssueLookup, and computes collapsed rollup precedence", () => {
+    const doc = JSON.parse(JSON.stringify(withOrigin.workspace!)) as NonNullable<
+      ReconciledWorkspaceV2["workspace"]
+    >;
+    const tabs = JSON.parse(JSON.stringify(withOrigin.tabs!)) as NonNullable<
+      ReconciledWorkspaceV2["tabs"]
+    >;
+
+    // Tab 1: Operator (codex working, git_branch)
+    tabs["tab_7kf3m9x2qp4d"].terminal!.agent = {
+      state: "active",
+      agent_session: "codex:ses_1",
+    };
+    tabs["tab_7kf3m9x2qp4d"].terminal!.labels = {
+      git_branch: "main",
+    };
+
+    // Tab 2: make Scratch tab part of Release or test a multi-tab page with waiting + failed + working + PR
+    // Put tab_9fx2r6m3vw7b into Release pane 1 for this unit test
+    doc.tabs["tab_9fx2r6m3vw7b"].page_id = "pg_3mx8k4qp9w2d";
+    doc.tabs["tab_9fx2r6m3vw7b"].plan_issue = "SHL-190";
+    if (doc.pages["pg_3mx8k4qp9w2d"].layout?.type === "split") {
+      const leftPane = doc.pages["pg_3mx8k4qp9w2d"].layout.children[0];
+      if (leftPane.type === "pane") {
+        leftPane.tab_ids.push("tab_9fx2r6m3vw7b");
+      }
+    }
+    tabs["tab_9fx2r6m3vw7b"].terminal!.agent = {
+      state: "waiting",
+      agent_session: "pi:ses_2",
+    };
+    tabs["tab_9fx2r6m3vw7b"].terminal!.labels = {
+      git_branch: "feat/shl-190",
+      pr_number: "23",
+      pr_url: "https://github.com/shllai/grid/pull/23",
+      pr_state: "open",
+      pr_checks: "pass",
+      unread: "true",
+    };
+
+    const model = gridV2PageToSidebarModel(
+      doc.pages["pg_3mx8k4qp9w2d"],
+      doc,
+      tabs,
+      withOrigin.selection,
+      {
+        "SHL-190": { prReview: "approved" },
+      },
+    );
+
+    const opItem = model.tabs.find((t) => t.tabId === "tab_7kf3m9x2qp4d")!;
+    const piItem = model.tabs.find((t) => t.tabId === "tab_9fx2r6m3vw7b")!;
+    expect(opItem.execution).toBe("working");
+    expect(opItem.gitBranch).toBe("main");
+    expect(opItem.hasPr).toBe(false);
+
+    expect(piItem.execution).toBe("waiting");
+    expect(piItem.gitBranch).toBe("feat/shl-190");
+    expect(piItem.hasPr).toBe(true);
+    expect(piItem.windowInfo.prNumber).toBe(23);
+    expect(piItem.windowInfo.prReview).toBe("approved");
+    expect(piItem.initialUnreadHint).toBe(true);
+
+    // Rollup precedence: waiting > failed > working
+    const rollup = computeCollapsedPageRollup(model.tabs, (id) => id === "tab_9fx2r6m3vw7b");
+    expect(rollup.statusTab?.tabId).toBe("tab_9fx2r6m3vw7b");
+    expect(rollup.statusTab?.execution).toBe("waiting");
+    expect(rollup.prTab?.tabId).toBe("tab_9fx2r6m3vw7b");
+    expect(rollup.tabCount).toBe(5);
+    expect(rollup.unread).toBe(true);
+
+    // If waiting tab becomes failed and op is working -> failed wins over working
+    tabs["tab_9fx2r6m3vw7b"].terminal!.agent = {
+      state: "failed",
+      agent_session: "pi:ses_2",
+    };
+    const modelFailed = gridV2PageToSidebarModel(
+      doc.pages["pg_3mx8k4qp9w2d"],
+      doc,
+      tabs,
+      withOrigin.selection,
+    );
+    const rollupFailed = computeCollapsedPageRollup(modelFailed.tabs, () => false);
+    expect(rollupFailed.statusTab?.execution).toBe("failed");
+    expect(rollupFailed.unread).toBe(false);
+
+    // When all are idle/non-terminal -> statusTab is null
+    tabs["tab_7kf3m9x2qp4d"].terminal!.agent = { state: "idle", agent_session: "codex:ses_1" };
+    tabs["tab_9fx2r6m3vw7b"].terminal!.agent = { state: "idle", agent_session: "pi:ses_2" };
+    const modelIdle = gridV2PageToSidebarModel(
+      doc.pages["pg_3mx8k4qp9w2d"],
+      doc,
+      tabs,
+      withOrigin.selection,
+    );
+    const rollupIdle = computeCollapsedPageRollup(modelIdle.tabs, () => false);
+    expect(rollupIdle.statusTab).toBeNull();
   });
 });

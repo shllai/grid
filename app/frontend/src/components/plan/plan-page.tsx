@@ -621,6 +621,7 @@ function PlanPageContent({ planId }: { planId: string }) {
       onOpenWorkspace={(hostId) =>
         void navigate({ to: "/workspace/$workspace", params: { workspace: hostId } })
       }
+      onOpenHostOverview={() => void navigate({ to: "/" })}
     />
   );
 

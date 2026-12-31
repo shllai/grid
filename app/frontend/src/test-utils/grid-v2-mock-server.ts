@@ -313,6 +313,163 @@ function buildTabAndReconciled(
   return { tab, reconciled };
 }
 
+function enrichHarnessHostA(snapshot: ReconciledWorkspaceV2): void {
+  const doc = snapshot.workspace;
+  if (!doc) return;
+  const tabs = (snapshot.tabs ??= {});
+  const origin = doc.canonical_origin ?? "https://hk-aws-01.bat-ordinal.ts.net";
+  const now = "2026-12-31T12:00:00Z";
+
+  // Enrich Operator (Codex working on main)
+  const opRec = tabs["tab_7kf3m9x2qp4d"];
+  if (opRec?.terminal) {
+    opRec.terminal.agent = { state: "active", agent_session: "codex:ses_op" };
+    opRec.terminal.labels = { git_branch: "main" };
+  }
+  const scratchRec = tabs["tab_9fx2r6m3vw7b"];
+  if (scratchRec?.terminal) {
+    scratchRec.terminal.labels = { git_branch: "feat/scratch" };
+  }
+
+  // Add multi-Tab Page "Plan engine" with Claude working + PR #24 draft, and Pi waiting + PR #23 + unread
+  const pageId = "pg_4kn9p2xr7m5q";
+  const claudeTabId = "tab_2bc8df4gh6jk";
+  const piTabId = "tab_6gh3jk9mn2pq";
+  const paneLeftId = "pane_01JXYZ00000000000000000004";
+  const paneRightId = "pane_01JXYZ00000000000000000005";
+
+  doc.pages[pageId] = {
+    id: pageId,
+    title: "Plan engine",
+    focused_pane_id: paneLeftId,
+    focused_tab_id: claudeTabId,
+    layout: {
+      type: "split",
+      dir: "h",
+      weights: [0.5, 0.5],
+      children: [
+        { type: "pane", id: paneLeftId, active_tab_id: claudeTabId, tab_ids: [claudeTabId] },
+        { type: "pane", id: paneRightId, active_tab_id: piTabId, tab_ids: [piTabId] },
+      ],
+    },
+    created_at: now,
+    updated_at: now,
+  };
+  doc.page_order.splice(1, 0, pageId);
+
+  doc.tabs[claudeTabId] = {
+    id: claudeTabId,
+    page_id: pageId,
+    kind: "terminal",
+    title: "SHL-186",
+    canonical_url: `${origin}/${claudeTabId}`,
+    terminal: { spawn: { cwd: "/home/ubuntu/code/shllai/grid" } },
+    plan_key: "shllai:960a9fcf1722",
+    plan_issue: "SHL-186",
+    created_at: now,
+    updated_at: now,
+  };
+  doc.tabs[piTabId] = {
+    id: piTabId,
+    page_id: pageId,
+    kind: "terminal",
+    title: "SHL-190",
+    canonical_url: `${origin}/${piTabId}`,
+    terminal: { spawn: { cwd: "/home/ubuntu/code/shllai/grid" } },
+    plan_key: "shllai:960a9fcf1722",
+    plan_issue: "SHL-190",
+    created_at: now,
+    updated_at: now,
+  };
+
+  tabs[claudeTabId] = {
+    ...doc.tabs[claudeTabId],
+    terminal: {
+      state: "live",
+      cols: 120,
+      rows: 36,
+      cwd: "/home/ubuntu/code/shllai/grid",
+      shell_pid: 41301,
+      active_work: true,
+      agent: { state: "active", agent_session: "claude:ses_186" },
+      labels: {
+        git_branch: "feat/shl-186",
+        pr_number: "24",
+        pr_url: "https://github.com/shllai/grid/pull/24",
+        pr_state: "open",
+        pr_draft: "true",
+      },
+    },
+  };
+  tabs[piTabId] = {
+    ...doc.tabs[piTabId],
+    terminal: {
+      state: "live",
+      cols: 120,
+      rows: 36,
+      cwd: "/home/ubuntu/code/shllai/grid",
+      shell_pid: 41302,
+      active_work: true,
+      agent: { state: "waiting", agent_session: "pi:ses_190" },
+      labels: {
+        git_branch: "feat/shl-190",
+        pr_number: "23",
+        pr_url: "https://github.com/shllai/grid/pull/23",
+        pr_state: "open",
+        pr_checks: "pass",
+        unread: "true",
+      },
+    },
+  };
+}
+
+function enrichHarnessHostB(snapshot: ReconciledWorkspaceV2): void {
+  const doc = snapshot.workspace;
+  if (!doc) return;
+  const tabs = (snapshot.tabs ??= {});
+  const now = "2026-12-31T12:00:00Z";
+
+  const pageId = "pg_8st5vw2yz4ab";
+  const tabId = "tab_3mn7pq5rs9tv";
+  const paneId = "pane_01JXYZ00000000000000000006";
+
+  doc.pages[pageId] = {
+    id: pageId,
+    title: "Desktop links",
+    focused_pane_id: paneId,
+    focused_tab_id: tabId,
+    layout: { type: "pane", id: paneId, active_tab_id: tabId, tab_ids: [tabId] },
+    created_at: now,
+    updated_at: now,
+  };
+  doc.page_order.push(pageId);
+  doc.tabs[tabId] = {
+    id: tabId,
+    page_id: pageId,
+    kind: "terminal",
+    title: "Desktop links",
+    terminal: { spawn: { cwd: "/Users/dev/grid" } },
+    created_at: now,
+    updated_at: now,
+  };
+  tabs[tabId] = {
+    ...doc.tabs[tabId],
+    terminal: {
+      state: "live",
+      cols: 120,
+      rows: 36,
+      cwd: "/Users/dev/grid",
+      agent: { state: "idle", agent_session: "codex:ses_mac" },
+      labels: {
+        git_branch: "main",
+        pr_number: "14",
+        pr_url: "https://github.com/shllai/grid/pull/14",
+        pr_state: "merged",
+      },
+    },
+  };
+}
+
 export class GridV2MockServer {
   private readonly hosts = new Map<string, MockV2HostState>();
   private readonly originToHostId = new Map<string, string>();
@@ -324,16 +481,16 @@ export class GridV2MockServer {
     body?: unknown;
   }> = [];
 
-  constructor(opts?: { seedDefaults?: boolean }) {
+  constructor(opts?: { seedDefaults?: boolean; richHarness?: boolean }) {
     if (opts?.seedDefaults !== false) {
-      this.addHost(
-        deepClone(workspaceFixture.with_origin as ReconciledWorkspaceV2),
-        "https://hk-aws-01.bat-ordinal.ts.net",
-      );
-      this.addHost(
-        deepClone(workspaceFixture.without_origin as ReconciledWorkspaceV2),
-        "http://127.0.0.1:6133",
-      );
+      const hostA = deepClone(workspaceFixture.with_origin as ReconciledWorkspaceV2);
+      const hostB = deepClone(workspaceFixture.without_origin as ReconciledWorkspaceV2);
+      if (opts?.richHarness) {
+        enrichHarnessHostA(hostA);
+        enrichHarnessHostB(hostB);
+      }
+      this.addHost(hostA, "https://hk-aws-01.bat-ordinal.ts.net");
+      this.addHost(hostB, "http://127.0.0.1:6133");
     }
   }
 
@@ -809,6 +966,10 @@ export class GridV2MockServer {
           page.focused_tab_id = tab.id;
         }
         doc.selected_page_id = page.id;
+        const recLabels = state.snapshot.tabs?.[tab.id]?.terminal?.labels;
+        if (recLabels && "unread" in recLabels) {
+          delete recLabels.unread;
+        }
       } else if (req.page_id !== undefined) {
         if (!isValidPageId(req.page_id)) {
           return this.error(400, { code: "invalid_request", error: `invalid page_id "${req.page_id}"` });
@@ -818,6 +979,11 @@ export class GridV2MockServer {
         }
         doc.selected_page_id = req.page_id;
         reconcilePageFocus(doc.pages[req.page_id]);
+        const focusedId = doc.pages[req.page_id].focused_tab_id;
+        const recLabels = focusedId ? state.snapshot.tabs?.[focusedId]?.terminal?.labels : undefined;
+        if (recLabels && "unread" in recLabels) {
+          delete recLabels.unread;
+        }
       } else {
         return this.error(400, { code: "invalid_request", error: "select requires page_id or tab_id" });
       }

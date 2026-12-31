@@ -1,5 +1,5 @@
 /**
- * Host-scoped React state provider for Grid Pages API v2 (`SHL-205`).
+ * Host-scoped React state provider for Grid Pages API v2 (`SHL-205` / `SHL-200`).
  *
  * Clean-break singleton-Workspace-per-host state (`Host/Workspace -> Page ->
  * internal Pane -> Tab`):
@@ -7,13 +7,14 @@
  *   switching hosts preserves each host's selected Page, focused Tab, visible
  *   Tabs, and pending confirmations without cross-host leakage or stale
  *   in-flight overwrites.
+ * - Prefetches `ReconciledWorkspaceV2` for all registered hosts (`hosts` prop
+ *   or Electron `ShellHostsContext`) and tracks RTT latency, local loopback
+ *   status, and explicit unavailable host diagnostics without ever redirecting
+ *   actions to another host.
  * - Serializes mutations per host so rapid actions never self-conflict on CAS
  *   `expected_rev`.
  * - Exposes only public IDs (`host_<12>`, `pg_<12>`, `tab_<12>`); internal
  *   `pane_<ULID>` IDs never cross the context API boundary.
- * - Provides solo, top-left, focused, and anchor-pane creation, live splits,
- *   same-host moves with cross-host refusal, safe close with active-work
- *   confirmation, and server-formatted Tab addresses with bare-ID fallback.
  */
 
 import {
@@ -46,6 +47,7 @@ import {
   updateGridV2Tab,
   updateGridV2Workspace,
 } from "@/api/grid-v2-client";
+import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { useOptionalToast } from "@/components/toast";
 import {
   applyOptimisticSelectTabV2,
@@ -58,10 +60,14 @@ import {
 } from "@/lib/grid-v2-view-adapters";
 import {
   hostKeyForConnection,
+  toWsOrigin,
   useHostConnection,
   type HostConnection,
+  type HostConnectionStatus,
 } from "@/lib/host-connection";
+import { isShell, switchShellHostEntry } from "@/lib/shell";
 import { reportShellGridV2State, reportShellGridV2TabAddress } from "@/lib/shell-grid-v2";
+import { markWindowRead } from "@/lib/tab-unread";
 import {
   deriveWorkspaceSelection,
   type DaemonHealthV2,
@@ -156,10 +162,31 @@ export type MoveTabOutcome =
   | { ok: true; response: MoveTabRespV2 }
   | { ok: false; error: GridV2StateError };
 
+export interface GridV2HostEntry {
+  hostKey: string;
+  hostId: string | null;
+  name: string;
+  connection: HostConnection;
+  status: HostConnectionStatus;
+  available: boolean;
+  isLocal: boolean;
+  latencyMs: number | null;
+  loading: boolean;
+  mutating: boolean;
+  error: GridV2StateError | null;
+  engine: DaemonHealthV2 | null;
+  workspaceData: ReconciledWorkspaceV2 | null;
+  workspace: WorkspaceDocV2 | null;
+  selection: WorkspaceSelection;
+  pages: PageV2[];
+  reconciledTabs: Record<string, ReconciledTabV2>;
+}
+
 interface HostWorkspaceSlice {
   workspaceData: ReconciledWorkspaceV2 | null;
   loading: boolean;
   mutatingCount: number;
+  latencyMs: number | null;
   error: GridV2StateError | null;
   lastSyncNotice: string | null;
   maximizedTabId: string | null;
@@ -171,6 +198,7 @@ function emptySlice(): HostWorkspaceSlice {
     workspaceData: null,
     loading: true,
     mutatingCount: 0,
+    latencyMs: null,
     error: null,
     lastSyncNotice: null,
     maximizedTabId: null,
@@ -179,6 +207,48 @@ function emptySlice(): HostWorkspaceSlice {
 }
 
 const EMPTY_SELECTION: WorkspaceSelection = { visible_tab_ids: [] };
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function isLoopbackHostConnection(conn: HostConnection): boolean {
+  if (conn.sshTunnel) return false;
+  const rawOrigin = conn.origin?.trim() || "";
+  if (!rawOrigin) {
+    if (typeof window !== "undefined" && window.location) {
+      return LOOPBACK_HOSTS.has(window.location.hostname.toLowerCase());
+    }
+    return false;
+  }
+  try {
+    const u = new URL(rawOrigin);
+    return LOOPBACK_HOSTS.has(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function formatHostStatusLabel(entry: Pick<GridV2HostEntry, "status" | "isLocal" | "latencyMs" | "available">): string {
+  if (!entry.available) {
+    switch (entry.status) {
+      case "offline":
+        return "Offline";
+      case "disconnected":
+        return "Disconnected";
+      case "connecting":
+        return "Connecting…";
+      case "auth_required":
+        return "Auth required";
+      case "cert_error":
+        return "Cert error";
+      case "version_incompatible":
+        return "Incompatible";
+      default:
+        return "Unavailable";
+    }
+  }
+  if (entry.isLocal) return "Local";
+  if (entry.latencyMs !== null) return `${entry.latencyMs} ms`;
+  return "Connected";
+}
 
 function classifyV2Error(err: unknown): GridV2StateError {
   if (err instanceof GridV2ClientError) {
@@ -210,11 +280,26 @@ function classifyV2Error(err: unknown): GridV2StateError {
   };
 }
 
+function isConnReadyForFetch(conn: HostConnection): boolean {
+  if (conn.mode === "bundled") {
+    return conn.status === "connected" && Boolean(conn.origin);
+  }
+  return (
+    conn.status !== "offline" &&
+    conn.status !== "disconnected" &&
+    conn.status !== "auth_required" &&
+    conn.status !== "cert_error" &&
+    conn.status !== "version_incompatible"
+  );
+}
+
 export interface GridV2WorkspaceContextValue {
   /** Active host scope key (isolated per host). */
   hostKey: string;
   /** Durable server `host_<12>` identity when loaded. */
   hostId: string | null;
+  /** All registered hosts with prefetched slices, latency, and status. */
+  hosts: GridV2HostEntry[];
   workspaceData: ReconciledWorkspaceV2 | null;
   workspace: WorkspaceDocV2 | null;
   engine: DaemonHealthV2 | null;
@@ -233,15 +318,30 @@ export interface GridV2WorkspaceContextValue {
   maximizedTabId: string | null;
   pendingCloseConfirmation: PendingCloseConfirmation | null;
 
+  /** Tracks `hostKey:tabId` keys whose initial fixture unread hint was cleared by user focus. */
+  dismissedUnreadKeys: ReadonlySet<string>;
+  markTabRead: (hostKey: string, tabId: string) => void;
+
   refreshWorkspace: () => Promise<ReconciledWorkspaceV2 | null>;
+  refreshHost: (hostKeyOrId: string) => Promise<ReconciledWorkspaceV2 | null>;
   clearError: () => void;
 
-  // Selection
+  // Host & cross-host selection (preserves outgoing host layout)
+  selectHost: (hostKeyOrId: string) => boolean;
+  selectHostPage: (hostKeyOrId: string, pageId: string) => Promise<boolean>;
+  selectHostTab: (hostKeyOrId: string, tabId: string) => Promise<boolean>;
+
+  // Active-host selection
   selectPage: (pageId: string) => Promise<boolean>;
   selectTab: (tabId: string) => Promise<boolean>;
 
-  // Creation (solo, top-left, focused, anchor-pane)
+  // Creation (solo, top-left, focused, anchor-pane — active host & host-targeted)
   createSoloPage: (
+    tab: NewTabSpec,
+    opts?: { title?: string; select?: boolean },
+  ) => Promise<{ page: PageV2; tab: TabV2 } | null>;
+  createSoloPageOnHost: (
+    hostKeyOrId: string,
     tab: NewTabSpec,
     opts?: { title?: string; select?: boolean },
   ) => Promise<{ page: PageV2; tab: TabV2 } | null>;
@@ -250,6 +350,12 @@ export interface GridV2WorkspaceContextValue {
     opts?: { pageTitle?: string; focus?: boolean },
   ) => Promise<TabV2 | null>;
   createTopLeftTab: (
+    pageId: string,
+    tab: NewTabSpec,
+    opts?: { index?: number; focus?: boolean },
+  ) => Promise<TabV2 | null>;
+  createTopLeftTabOnHost: (
+    hostKeyOrId: string,
     pageId: string,
     tab: NewTabSpec,
     opts?: { index?: number; focus?: boolean },
@@ -277,9 +383,18 @@ export interface GridV2WorkspaceContextValue {
     target: TabMoveTarget,
     opts?: { targetHostId?: string; focus?: boolean },
   ) => Promise<MoveTabOutcome>;
+  moveTabOnHost: (
+    sourceHostIdOrKey: string,
+    tabId: string,
+    targetHostIdOrKey: string,
+    target: TabMoveTarget,
+    opts?: { focus?: boolean },
+  ) => Promise<MoveTabOutcome>;
   setSplitWeights: (pageId: string, path: number[], weights: number[]) => Promise<boolean>;
   reorderPages: (pageOrder: string[]) => Promise<boolean>;
   renamePage: (pageId: string, title: string) => Promise<boolean>;
+  renamePageOnHost: (hostKeyOrId: string, pageId: string, title: string) => Promise<boolean>;
+  renameTabOnHost: (hostKeyOrId: string, tabId: string, title: string) => Promise<boolean>;
   updateTab: (
     tabId: string,
     patch: Omit<UpdateTabReqV2, "expected_rev" | "op_id">,
@@ -291,7 +406,17 @@ export interface GridV2WorkspaceContextValue {
 
   // Safe Close (explicit close only, active-work confirmation)
   closeTab: (tabId: string, opts?: { confirmActiveWork?: boolean }) => Promise<SafeCloseTabOutcome>;
+  closeTabOnHost: (
+    hostKeyOrId: string,
+    tabId: string,
+    opts?: { confirmActiveWork?: boolean },
+  ) => Promise<SafeCloseTabOutcome>;
   closePage: (
+    pageId: string,
+    opts?: { confirmActiveWork?: boolean },
+  ) => Promise<SafeClosePageOutcome>;
+  closePageOnHost: (
+    hostKeyOrId: string,
     pageId: string,
     opts?: { confirmActiveWork?: boolean },
   ) => Promise<SafeClosePageOutcome>;
@@ -314,27 +439,125 @@ export interface GridV2WorkspaceProviderProps {
    * isolated tests. Defaults to the global active `useHostConnection()`.
    */
   connection?: HostConnection;
+  /**
+   * Optional multi-host connection list. When omitted inside the Electron
+   * desktop shell, synthesized from `ShellHostsContext` when available.
+   */
+  hosts?: HostConnection[];
+  /** Optional external callback invoked when switching active host. */
+  onSelectHost?: (hostKey: string) => void;
   children: ReactNode;
 }
 
 export function GridV2WorkspaceProvider({
   connection: connectionOverride,
+  hosts: hostsProp,
+  onSelectHost,
   children,
 }: GridV2WorkspaceProviderProps) {
   const toast = useOptionalToast();
   const activeConn = useHostConnection();
-  const conn = connectionOverride ?? activeConn;
+  const shellHosts = useOptionalShellHosts();
+  const inShell = isShell();
+
+  const shellConnections = useMemo<HostConnection[]>(() => {
+    if (!inShell || !shellHosts?.servers || shellHosts.servers.length === 0) return [];
+    const activeKey = hostKeyForConnection(activeConn);
+    return shellHosts.servers.map((srv) => {
+      const origin = srv.url.replace(/\/+$/, "");
+      const base: HostConnection = {
+        hostId: srv.id,
+        durableHostId: srv.id,
+        name: srv.name,
+        origin,
+        wsOrigin: toWsOrigin(origin),
+        canonicalUrl: srv.canonicalUrl ?? null,
+        sshTunnel: srv.sshTunnel ?? null,
+        tunnelStatus: srv.tunnelStatus ?? null,
+        mode: "bundled",
+        negotiatedApiVersion: 2,
+        health: null,
+        status: srv.url ? "connected" : "offline",
+        error: null,
+        errorCode: null,
+      };
+      if (hostKeyForConnection(base) === activeKey || srv.current || srv.active) {
+        return {
+          ...base,
+          ...activeConn,
+          hostId: activeConn.hostId ?? srv.id,
+          name: activeConn.name ?? srv.name,
+        };
+      }
+      return base;
+    });
+  }, [inShell, shellHosts?.servers, activeConn]);
+
+  const baseHosts = useMemo<HostConnection[]>(() => {
+    if (hostsProp && hostsProp.length > 0) return hostsProp;
+    if (shellConnections.length > 0) return shellConnections;
+    return [connectionOverride ?? activeConn];
+  }, [hostsProp, shellConnections, connectionOverride, activeConn]);
+
+  const [internalHostKey, setInternalHostKey] = useState<string>(() =>
+    hostKeyForConnection(connectionOverride ?? baseHosts[0] ?? activeConn),
+  );
+
+  // Sync internal host key if baseHosts shifts and current key disappears.
+  useEffect(() => {
+    if (connectionOverride) return;
+    if (baseHosts.some((h) => hostKeyForConnection(h) === internalHostKey)) return;
+    if (baseHosts[0]) {
+      setInternalHostKey(hostKeyForConnection(baseHosts[0]));
+    }
+  }, [baseHosts, connectionOverride, internalHostKey]);
+
+  const conn = useMemo<HostConnection>(() => {
+    if (connectionOverride) return connectionOverride;
+    if (hostsProp && hostsProp.length > 0) {
+      return (
+        hostsProp.find((h) => hostKeyForConnection(h) === internalHostKey) ?? hostsProp[0]
+      );
+    }
+    return activeConn;
+  }, [connectionOverride, hostsProp, internalHostKey, activeConn]);
+
+  const registeredHosts = useMemo<HostConnection[]>(() => {
+    const list = [...baseHosts];
+    const activeKey = hostKeyForConnection(conn);
+    if (!list.some((h) => hostKeyForConnection(h) === activeKey)) {
+      list.unshift(conn);
+    }
+    return list;
+  }, [baseHosts, conn]);
+
   const hostKey = hostKeyForConnection(conn);
-  const hostReady = conn.mode !== "bundled" || conn.status === "connected";
+  const hostReady = isConnReadyForFetch(conn);
 
   const [slices, setSlices] = useState<Record<string, HostWorkspaceSlice>>({});
   const slicesRef = useRef<Record<string, HostWorkspaceSlice>>({});
   slicesRef.current = slices;
 
+  const [dismissedUnreadKeys, setDismissedUnreadKeys] = useState<Set<string>>(() => new Set());
+  const markTabRead = useCallback((targetHostKey: string, tabId: string) => {
+    markWindowRead(targetHostKey, tabId);
+    const composite = `${targetHostKey}:${tabId}`;
+    setDismissedUnreadKeys((prev) => {
+      if (prev.has(composite)) return prev;
+      const next = new Set(prev);
+      next.add(composite);
+      return next;
+    });
+  }, []);
+
   const connRef = useRef(conn);
   connRef.current = conn;
   const hostKeyRef = useRef(hostKey);
   hostKeyRef.current = hostKey;
+  const registeredHostsRef = useRef(registeredHosts);
+  registeredHostsRef.current = registeredHosts;
+  const onSelectHostRef = useRef(onSelectHost);
+  onSelectHostRef.current = onSelectHost;
 
   // Per-host serialized mutation queues & fetch generation counters.
   const queuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
@@ -342,16 +565,28 @@ export function GridV2WorkspaceProvider({
 
   const updateHostSlice = useCallback(
     (key: string, updater: (prev: HostWorkspaceSlice) => HostWorkspaceSlice) => {
-      setSlices((prevMap) => {
-        const prevSlice = prevMap[key] ?? emptySlice();
-        const nextSlice = updater(prevSlice);
-        const nextMap = { ...prevMap, [key]: nextSlice };
-        slicesRef.current = nextMap;
-        return nextMap;
-      });
+      const prevMap = slicesRef.current;
+      const prevSlice = prevMap[key] ?? emptySlice();
+      const nextSlice = updater(prevSlice);
+      const nextMap = { ...prevMap, [key]: nextSlice };
+      slicesRef.current = nextMap;
+      setSlices(nextMap);
     },
     [],
   );
+
+  const findRegisteredHost = useCallback((hostKeyOrId: string): HostConnection | null => {
+    const trimmed = hostKeyOrId.trim();
+    if (!trimmed) return null;
+    for (const h of registeredHostsRef.current) {
+      const k = hostKeyForConnection(h);
+      const wsHostId = slicesRef.current[k]?.workspaceData?.workspace?.host_id;
+      if (k === trimmed || h.hostId === trimmed || h.durableHostId === trimmed || wsHostId === trimmed) {
+        return h;
+      }
+    }
+    return null;
+  }, []);
 
   const enqueueHostTask = useCallback(
     <T,>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -376,9 +611,9 @@ export function GridV2WorkspaceProvider({
     async (
       key: string,
       targetConn: HostConnection,
+      opts?: { skipIfMutating?: boolean },
     ): Promise<ReconciledWorkspaceV2 | null> => {
-      const targetReady = targetConn.mode !== "bundled" || targetConn.status === "connected";
-      if (!targetReady) {
+      if (!isConnReadyForFetch(targetConn)) {
         updateHostSlice(key, (s) => ({ ...s, loading: false }));
         return null;
       }
@@ -391,8 +626,11 @@ export function GridV2WorkspaceProvider({
         loading: s.workspaceData === null,
       }));
 
+      const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
       try {
         const next = await fetchGridV2Workspace(targetConn);
+        const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+        const latencyMs = Math.max(1, Math.round(finishedAt - startedAt));
         // Ignore stale in-flight response if a newer fetch for this host started.
         if (fetchGenRef.current.get(key) !== gen) {
           return slicesRef.current[key]?.workspaceData ?? null;
@@ -402,19 +640,32 @@ export function GridV2WorkspaceProvider({
             ? { ...next, selection: deriveWorkspaceSelection(next.workspace) }
             : next;
 
-        updateHostSlice(key, (s) => ({
-          ...s,
-          workspaceData: normalized,
-          loading: false,
-          error:
-            normalized.store_state === "corrupt"
-              ? {
-                  kind: "store_corrupt",
-                  code: "store_corrupt",
-                  message: normalized.error || "Grid store is corrupt",
-                }
-              : null,
-        }));
+        updateHostSlice(key, (s) => {
+          if (opts?.skipIfMutating) {
+            const cachedRev = s.workspaceData?.workspace?.rev ?? -1;
+            const fetchedRev = normalized.workspace?.rev ?? -1;
+            if (
+              s.mutatingCount > 0 ||
+              (cachedRev >= 0 && fetchedRev >= 0 && fetchedRev < cachedRev)
+            ) {
+              return { ...s, loading: false, latencyMs };
+            }
+          }
+          return {
+            ...s,
+            workspaceData: normalized,
+            loading: false,
+            latencyMs,
+            error:
+              normalized.store_state === "corrupt"
+                ? {
+                    kind: "store_corrupt",
+                    code: "store_corrupt",
+                    message: normalized.error || "Grid store is corrupt",
+                  }
+                : null,
+          };
+        });
         return normalized;
       } catch (err) {
         if (fetchGenRef.current.get(key) !== gen) {
@@ -436,14 +687,48 @@ export function GridV2WorkspaceProvider({
     return refreshHostByKey(hostKeyRef.current, connRef.current);
   }, [refreshHostByKey]);
 
-  // Initial load & host switch refresh (preserving other hosts' cached slices).
+  const refreshHost = useCallback(
+    async (hostKeyOrId: string): Promise<ReconciledWorkspaceV2 | null> => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target) return null;
+      return refreshHostByKey(hostKeyForConnection(target), target);
+    },
+    [findRegisteredHost, refreshHostByKey],
+  );
+
+  // Initial load when switching to a host that has not been loaded yet
+  // (preserving cached slices and avoiding races with one-action cross-host select).
   useEffect(() => {
     if (!hostReady) {
       updateHostSlice(hostKey, (s) => ({ ...s, loading: false }));
       return;
     }
-    void refreshHostByKey(hostKey, conn);
+    const existing = slicesRef.current[hostKey];
+    if (existing?.workspaceData || existing?.mutatingCount) {
+      return;
+    }
+    void refreshHostByKey(hostKey, conn, { skipIfMutating: true });
   }, [hostKey, hostReady, conn.origin, conn.hostId, conn.status, refreshHostByKey, updateHostSlice]);
+
+  // Prefetch all non-active registered hosts so the multi-host sidebar displays
+  // their Pages and Tabs immediately.
+  const prefetchSignature = registeredHosts
+    .map((h) => `${hostKeyForConnection(h)}:${h.origin}:${h.status}`)
+    .join("|");
+  useEffect(() => {
+    for (const h of registeredHosts) {
+      const k = hostKeyForConnection(h);
+      if (k === hostKey) continue;
+      if (!isConnReadyForFetch(h)) {
+        updateHostSlice(k, (s) => ({ ...s, loading: false }));
+        continue;
+      }
+      if (slicesRef.current[k]?.workspaceData === undefined) {
+        void refreshHostByKey(k, h, { skipIfMutating: true });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefetchSignature]);
 
   const currentSlice = slices[hostKey] ?? emptySlice();
   const workspaceData = currentSlice.workspaceData;
@@ -483,6 +768,54 @@ export function GridV2WorkspaceProvider({
     () => workspaceData?.tabs ?? {},
     [workspaceData?.tabs],
   );
+
+  // Build normalized host entries for multi-host sidebar and footer.
+  const hostEntries = useMemo<GridV2HostEntry[]>(() => {
+    return registeredHosts.map((hConn) => {
+      const k = hostKeyForConnection(hConn);
+      const sl = slices[k] ?? emptySlice();
+      const wsData = sl.workspaceData;
+      const ws = wsData?.workspace ?? null;
+      const sel =
+        wsData?.selection ?? (ws ? deriveWorkspaceSelection(ws) : EMPTY_SELECTION);
+      const hostPages = ws
+        ? ws.page_order.map((id) => ws.pages[id]).filter((p): p is PageV2 => Boolean(p))
+        : [];
+      const isLocal = isLoopbackHostConnection(hConn);
+
+      let status: HostConnectionStatus = hConn.status;
+      if (status === "connected" && sl.error && !wsData) {
+        status =
+          sl.error.kind === "incompatible_version"
+            ? "version_incompatible"
+            : "disconnected";
+      }
+      const available =
+        status === "connected" &&
+        sl.error?.kind !== "incompatible_version" &&
+        sl.error?.kind !== "store_corrupt";
+
+      return {
+        hostKey: k,
+        hostId: ws?.host_id ?? hConn.durableHostId ?? hConn.hostId,
+        name: ws?.name ?? hConn.name ?? hConn.hostId ?? k,
+        connection: hConn,
+        status,
+        available,
+        isLocal,
+        latencyMs: isLocal ? null : sl.latencyMs,
+        loading: sl.loading,
+        mutating: sl.mutatingCount > 0,
+        error: sl.error,
+        engine: wsData?.engine ?? null,
+        workspaceData: wsData,
+        workspace: ws,
+        selection: sel,
+        pages: hostPages,
+        reconciledTabs: wsData?.tabs ?? {},
+      };
+    });
+  }, [registeredHosts, slices]);
 
   // Sync host-scoped Page/Tab selection and focused Tab address to desktop bridge.
   useEffect(() => {
@@ -561,11 +894,13 @@ export function GridV2WorkspaceProvider({
     [updateHostSlice],
   );
 
-  const runHostMutation = useCallback(
+  const runMutationForHost = useCallback(
     async <T,>(
+      key: string,
+      targetConn: HostConnection,
       fn: (
         doc: WorkspaceDocV2,
-        targetConn: HostConnection,
+        c: HostConnection,
       ) => Promise<{
         workspace: WorkspaceDocV2;
         selection: WorkspaceSelection;
@@ -573,10 +908,22 @@ export function GridV2WorkspaceProvider({
         reconcile?: boolean;
       }>,
     ): Promise<{ ok: true; value: T } | { ok: false; error: GridV2StateError }> => {
-      const key = hostKeyRef.current;
-      const targetConn = connRef.current;
+      if (!isConnReadyForFetch(targetConn)) {
+        const err: GridV2StateError = {
+          kind: "request_error",
+          message: `${targetConn.name ?? key} is unavailable (${targetConn.status})`,
+          hostId: targetConn.durableHostId ?? targetConn.hostId ?? undefined,
+        };
+        updateHostSlice(key, (s) => ({ ...s, error: err }));
+        return { ok: false, error: err };
+      }
+
       return enqueueHostTask(key, async () => {
-        const doc = slicesRef.current[key]?.workspaceData?.workspace;
+        let doc = slicesRef.current[key]?.workspaceData?.workspace;
+        if (!doc) {
+          const fetched = await refreshHostByKey(key, targetConn);
+          doc = fetched?.workspace;
+        }
         if (!doc) {
           return {
             ok: false as const,
@@ -596,43 +943,80 @@ export function GridV2WorkspaceProvider({
         }
       });
     },
-    [commitDocUpdate, enqueueHostTask, handleMutationError, refreshHostByKey],
+    [commitDocUpdate, enqueueHostTask, handleMutationError, refreshHostByKey, updateHostSlice],
   );
 
-  // --- Selection ---
+  const runHostMutation = useCallback(
+    async <T,>(
+      fn: (
+        doc: WorkspaceDocV2,
+        targetConn: HostConnection,
+      ) => Promise<{
+        workspace: WorkspaceDocV2;
+        selection: WorkspaceSelection;
+        value: T;
+        reconcile?: boolean;
+      }>,
+    ) => runMutationForHost(hostKeyRef.current, connRef.current, fn),
+    [runMutationForHost],
+  );
 
-  const selectPage = useCallback(
-    async (pageId: string): Promise<boolean> => {
-      const key = hostKeyRef.current;
+  // --- Host Switching & Cross-Host Navigation ---
+
+  const selectHost = useCallback(
+    (hostKeyOrId: string): boolean => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target) return false;
+      const targetKey = hostKeyForConnection(target);
+      setInternalHostKey(targetKey);
+      if (onSelectHostRef.current) {
+        onSelectHostRef.current(targetKey);
+      } else if (inShell && target.hostId && shellHosts?.servers?.some((s) => s.id === target.hostId)) {
+        void switchShellHostEntry(target.hostId);
+      }
+      return true;
+    },
+    [findRegisteredHost, inShell, shellHosts?.servers],
+  );
+
+  const selectPageOnKey = useCallback(
+    async (key: string, targetConn: HostConnection, pageId: string): Promise<boolean> => {
+      if (!isConnReadyForFetch(targetConn)) return false;
+      let resolvedFocusedTabId: string | undefined;
       updateHostSlice(key, (s) => {
         const doc = s.workspaceData?.workspace;
         if (!doc || !doc.pages[pageId]) return s;
         const nextDoc: WorkspaceDocV2 = { ...doc, selected_page_id: pageId };
+        const nextSel = deriveWorkspaceSelection(nextDoc);
+        resolvedFocusedTabId = nextSel.focused_tab_id;
         return {
           ...s,
           maximizedTabId: null,
           workspaceData: {
             ...s.workspaceData!,
             workspace: nextDoc,
-            selection: deriveWorkspaceSelection(nextDoc),
+            selection: nextSel,
           },
         };
       });
-      const res = await runHostMutation(async (doc, c) => {
-        const out = await selectGridV2Workspace(
-          { expected_rev: doc.rev, page_id: pageId },
-          c,
-        );
+      if (resolvedFocusedTabId) {
+        markTabRead(key, resolvedFocusedTabId);
+      }
+      const res = await runMutationForHost(key, targetConn, async (doc, c) => {
+        const out = await selectGridV2Workspace({ expected_rev: doc.rev, page_id: pageId }, c);
         return { workspace: out.workspace, selection: out.selection, value: true };
       });
+      if (res.ok && slicesRef.current[key]?.workspaceData?.selection.focused_tab_id) {
+        markTabRead(key, slicesRef.current[key]!.workspaceData!.selection.focused_tab_id!);
+      }
       return res.ok;
     },
-    [runHostMutation, updateHostSlice],
+    [markTabRead, runMutationForHost, updateHostSlice],
   );
 
-  const selectTab = useCallback(
-    async (tabId: string): Promise<boolean> => {
-      const key = hostKeyRef.current;
+  const selectTabOnKey = useCallback(
+    async (key: string, targetConn: HostConnection, tabId: string): Promise<boolean> => {
+      if (!isConnReadyForFetch(targetConn)) return false;
       updateHostSlice(key, (s) => {
         const doc = s.workspaceData?.workspace;
         const tab = doc?.tabs[tabId];
@@ -658,26 +1042,66 @@ export function GridV2WorkspaceProvider({
           },
         };
       });
-      const res = await runHostMutation(async (doc, c) => {
-        const out = await selectGridV2Workspace(
-          { expected_rev: doc.rev, tab_id: tabId },
-          c,
-        );
+      markTabRead(key, tabId);
+      const res = await runMutationForHost(key, targetConn, async (doc, c) => {
+        const out = await selectGridV2Workspace({ expected_rev: doc.rev, tab_id: tabId }, c);
         return { workspace: out.workspace, selection: out.selection, value: true };
       });
       return res.ok;
     },
-    [runHostMutation, updateHostSlice],
+    [markTabRead, runMutationForHost, updateHostSlice],
+  );
+
+  const selectHostPage = useCallback(
+    async (hostKeyOrId: string, pageId: string): Promise<boolean> => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) return false;
+      const targetKey = hostKeyForConnection(target);
+      if (targetKey !== hostKeyRef.current) {
+        selectHost(targetKey);
+      }
+      return selectPageOnKey(targetKey, target, pageId);
+    },
+    [findRegisteredHost, selectHost, selectPageOnKey],
+  );
+
+  const selectHostTab = useCallback(
+    async (hostKeyOrId: string, tabId: string): Promise<boolean> => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) return false;
+      const targetKey = hostKeyForConnection(target);
+      if (targetKey !== hostKeyRef.current) {
+        selectHost(targetKey);
+      }
+      return selectTabOnKey(targetKey, target, tabId);
+    },
+    [findRegisteredHost, selectHost, selectTabOnKey],
+  );
+
+  const selectPage = useCallback(
+    async (pageId: string): Promise<boolean> =>
+      selectPageOnKey(hostKeyRef.current, connRef.current, pageId),
+    [selectPageOnKey],
+  );
+
+  const selectTab = useCallback(
+    async (tabId: string): Promise<boolean> =>
+      selectTabOnKey(hostKeyRef.current, connRef.current, tabId),
+    [selectTabOnKey],
   );
 
   // --- Creation ---
 
-  const createSoloPage = useCallback(
+  const createSoloPageOnHost = useCallback(
     async (
+      hostKeyOrId: string,
       tab: NewTabSpec,
       opts?: { title?: string; select?: boolean },
     ): Promise<{ page: PageV2; tab: TabV2 } | null> => {
-      const res = await runHostMutation(async (doc, c) => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) return null;
+      const targetKey = hostKeyForConnection(target);
+      const res = await runMutationForHost(targetKey, target, async (doc, c) => {
         const out = await createGridV2Page(
           {
             expected_rev: doc.rev,
@@ -694,9 +1118,22 @@ export function GridV2WorkspaceProvider({
           reconcile: true,
         };
       });
-      return res.ok ? res.value : null;
+      if (!res.ok) return null;
+      if (opts?.select !== false && targetKey !== hostKeyRef.current) {
+        selectHost(targetKey);
+      }
+      return res.value;
     },
-    [runHostMutation],
+    [findRegisteredHost, runMutationForHost, selectHost],
+  );
+
+  const createSoloPage = useCallback(
+    async (
+      tab: NewTabSpec,
+      opts?: { title?: string; select?: boolean },
+    ): Promise<{ page: PageV2; tab: TabV2 } | null> =>
+      createSoloPageOnHost(hostKeyRef.current, tab, opts),
+    [createSoloPageOnHost],
   );
 
   const createSoloTab = useCallback(
@@ -718,13 +1155,17 @@ export function GridV2WorkspaceProvider({
     [runHostMutation],
   );
 
-  const createTopLeftTab = useCallback(
+  const createTopLeftTabOnHost = useCallback(
     async (
+      hostKeyOrId: string,
       pageId: string,
       tab: NewTabSpec,
       opts?: { index?: number; focus?: boolean },
     ): Promise<TabV2 | null> => {
-      const res = await runHostMutation(async (doc, c) => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) return null;
+      const targetKey = hostKeyForConnection(target);
+      const res = await runMutationForHost(targetKey, target, async (doc, c) => {
         const out = await createGridV2TopLeftTab(doc.rev, pageId, tab, opts, c);
         return {
           workspace: out.workspace,
@@ -735,7 +1176,17 @@ export function GridV2WorkspaceProvider({
       });
       return res.ok ? res.value : null;
     },
-    [runHostMutation],
+    [findRegisteredHost, runMutationForHost],
+  );
+
+  const createTopLeftTab = useCallback(
+    async (
+      pageId: string,
+      tab: NewTabSpec,
+      opts?: { index?: number; focus?: boolean },
+    ): Promise<TabV2 | null> =>
+      createTopLeftTabOnHost(hostKeyRef.current, pageId, tab, opts),
+    [createTopLeftTabOnHost],
   );
 
   const createFocusedTab = useCallback(
@@ -812,36 +1263,60 @@ export function GridV2WorkspaceProvider({
     [runHostMutation],
   );
 
-  const moveTab = useCallback(
+  const moveTabOnHost = useCallback(
     async (
+      sourceHostIdOrKey: string,
       tabId: string,
+      targetHostIdOrKey: string,
       target: TabMoveTarget,
-      opts?: { targetHostId?: string; focus?: boolean },
+      opts?: { focus?: boolean },
     ): Promise<MoveTabOutcome> => {
-      const key = hostKeyRef.current;
-      const curDoc = slicesRef.current[key]?.workspaceData?.workspace;
-      if (opts?.targetHostId && curDoc && opts.targetHostId !== curDoc.host_id) {
-        const hostName = curDoc.name || curDoc.host_id;
+      const sourceConn = findRegisteredHost(sourceHostIdOrKey);
+      const sourceKey = sourceConn ? hostKeyForConnection(sourceConn) : sourceHostIdOrKey;
+      const sourceSlice = slicesRef.current[sourceKey];
+      const sourceDoc = sourceSlice?.workspaceData?.workspace;
+      const resolvedSourceId =
+        sourceDoc?.host_id ?? sourceConn?.durableHostId ?? sourceConn?.hostId ?? sourceHostIdOrKey;
+      const sourceHostName =
+        sourceDoc?.name ?? sourceConn?.name ?? resolvedSourceId;
+
+      const targetConn = findRegisteredHost(targetHostIdOrKey);
+      const targetKey = targetConn ? hostKeyForConnection(targetConn) : targetHostIdOrKey;
+      const targetDoc = slicesRef.current[targetKey]?.workspaceData?.workspace;
+      const resolvedTargetId =
+        targetDoc?.host_id ?? targetConn?.durableHostId ?? targetConn?.hostId ?? targetHostIdOrKey;
+
+      if (resolvedSourceId !== resolvedTargetId || sourceKey !== targetKey) {
         const boundaryError: GridV2StateError = {
           kind: "host_boundary",
           code: "cross_host_move_forbidden",
           status: 422,
-          message: `Tabs stay on ${hostName}: cannot move ${tabId} to ${opts.targetHostId}`,
-          hostId: curDoc.host_id,
-          targetHostId: opts.targetHostId,
+          message: `Tabs stay on ${sourceHostName}`,
+          hostId: resolvedSourceId,
+          targetHostId: resolvedTargetId,
           tabId,
         };
-        updateHostSlice(key, (s) => ({ ...s, error: boundaryError }));
+        updateHostSlice(sourceKey, (s) => ({ ...s, error: boundaryError }));
         toast?.addToast(boundaryError.message, "error");
         return { ok: false, error: boundaryError };
       }
 
-      const res = await runHostMutation(async (doc, c) => {
+      if (!sourceConn || !isConnReadyForFetch(sourceConn)) {
+        const unavailableErr: GridV2StateError = {
+          kind: "request_error",
+          message: `${sourceHostName} is unavailable`,
+          hostId: resolvedSourceId,
+          tabId,
+        };
+        return { ok: false, error: unavailableErr };
+      }
+
+      const res = await runMutationForHost(sourceKey, sourceConn, async (doc, c) => {
         const out = await moveGridV2Tab(
           tabId,
           {
             expected_rev: doc.rev,
-            ...(opts?.targetHostId ? { target_host_id: opts.targetHostId } : {}),
+            target_host_id: doc.host_id,
             target,
             ...(opts?.focus !== undefined ? { focus: opts.focus } : {}),
           },
@@ -855,9 +1330,32 @@ export function GridV2WorkspaceProvider({
         };
       });
       if (!res.ok) return { ok: false, error: res.error };
+      if (opts?.focus !== false && sourceKey !== hostKeyRef.current) {
+        selectHost(sourceKey);
+      }
       return { ok: true, response: res.value };
     },
-    [runHostMutation, toast, updateHostSlice],
+    [findRegisteredHost, runMutationForHost, selectHost, toast, updateHostSlice],
+  );
+
+  const moveTab = useCallback(
+    async (
+      tabId: string,
+      target: TabMoveTarget,
+      opts?: { targetHostId?: string; focus?: boolean },
+    ): Promise<MoveTabOutcome> => {
+      const sourceKey = hostKeyRef.current;
+      const sourceDoc = slicesRef.current[sourceKey]?.workspaceData?.workspace;
+      const sourceHostId = sourceDoc?.host_id ?? connRef.current.hostId ?? sourceKey;
+      return moveTabOnHost(
+        sourceHostId,
+        tabId,
+        opts?.targetHostId ?? sourceHostId,
+        target,
+        { focus: opts?.focus },
+      );
+    },
+    [moveTabOnHost],
   );
 
   const setSplitWeights = useCallback(
@@ -909,15 +1407,38 @@ export function GridV2WorkspaceProvider({
     [runHostMutation],
   );
 
-  const renamePage = useCallback(
-    async (pageId: string, title: string): Promise<boolean> => {
-      const res = await runHostMutation(async (doc, c) => {
+  const renamePageOnHost = useCallback(
+    async (hostKeyOrId: string, pageId: string, title: string): Promise<boolean> => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) return false;
+      const targetKey = hostKeyForConnection(target);
+      const res = await runMutationForHost(targetKey, target, async (doc, c) => {
         const out = await updateGridV2Page(pageId, { expected_rev: doc.rev, title }, c);
         return { workspace: out.workspace, selection: out.selection, value: true };
       });
       return res.ok;
     },
-    [runHostMutation],
+    [findRegisteredHost, runMutationForHost],
+  );
+
+  const renamePage = useCallback(
+    async (pageId: string, title: string): Promise<boolean> =>
+      renamePageOnHost(hostKeyRef.current, pageId, title),
+    [renamePageOnHost],
+  );
+
+  const renameTabOnHost = useCallback(
+    async (hostKeyOrId: string, tabId: string, title: string): Promise<boolean> => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) return false;
+      const targetKey = hostKeyForConnection(target);
+      const res = await runMutationForHost(targetKey, target, async (doc, c) => {
+        const out = await updateGridV2Tab(tabId, { expected_rev: doc.rev, title }, c);
+        return { workspace: out.workspace, selection: out.selection, value: true };
+      });
+      return res.ok;
+    },
+    [findRegisteredHost, runMutationForHost],
   );
 
   const updateTab = useCallback(
@@ -972,13 +1493,23 @@ export function GridV2WorkspaceProvider({
 
   // --- Safe Close (no detach; active-work confirmation) ---
 
-  const closeTab = useCallback(
+  const closeTabOnHost = useCallback(
     async (
+      hostKeyOrId: string,
       tabId: string,
       opts?: { confirmActiveWork?: boolean },
     ): Promise<SafeCloseTabOutcome> => {
-      const key = hostKeyRef.current;
-      const targetConn = connRef.current;
+      const targetConn = findRegisteredHost(hostKeyOrId);
+      if (!targetConn || !isConnReadyForFetch(targetConn)) {
+        return {
+          status: "error",
+          error: {
+            kind: "request_error",
+            message: `${targetConn?.name ?? hostKeyOrId} is unavailable`,
+          },
+        };
+      }
+      const key = hostKeyForConnection(targetConn);
       return enqueueHostTask(key, async () => {
         const slice = slicesRef.current[key];
         const doc = slice?.workspaceData?.workspace;
@@ -1041,16 +1572,42 @@ export function GridV2WorkspaceProvider({
         }
       });
     },
-    [commitDocUpdate, enqueueHostTask, handleMutationError, refreshHostByKey, updateHostSlice],
+    [
+      commitDocUpdate,
+      enqueueHostTask,
+      findRegisteredHost,
+      handleMutationError,
+      refreshHostByKey,
+      updateHostSlice,
+    ],
   );
 
-  const closePage = useCallback(
+  const closeTab = useCallback(
     async (
+      tabId: string,
+      opts?: { confirmActiveWork?: boolean },
+    ): Promise<SafeCloseTabOutcome> =>
+      closeTabOnHost(hostKeyRef.current, tabId, opts),
+    [closeTabOnHost],
+  );
+
+  const closePageOnHost = useCallback(
+    async (
+      hostKeyOrId: string,
       pageId: string,
       opts?: { confirmActiveWork?: boolean },
     ): Promise<SafeClosePageOutcome> => {
-      const key = hostKeyRef.current;
-      const targetConn = connRef.current;
+      const targetConn = findRegisteredHost(hostKeyOrId);
+      if (!targetConn || !isConnReadyForFetch(targetConn)) {
+        return {
+          status: "error",
+          error: {
+            kind: "request_error",
+            message: `${targetConn?.name ?? hostKeyOrId} is unavailable`,
+          },
+        };
+      }
+      const key = hostKeyForConnection(targetConn);
       return enqueueHostTask(key, async () => {
         const slice = slicesRef.current[key];
         const doc = slice?.workspaceData?.workspace;
@@ -1120,7 +1677,23 @@ export function GridV2WorkspaceProvider({
         }
       });
     },
-    [commitDocUpdate, enqueueHostTask, handleMutationError, refreshHostByKey, updateHostSlice],
+    [
+      commitDocUpdate,
+      enqueueHostTask,
+      findRegisteredHost,
+      handleMutationError,
+      refreshHostByKey,
+      updateHostSlice,
+    ],
+  );
+
+  const closePage = useCallback(
+    async (
+      pageId: string,
+      opts?: { confirmActiveWork?: boolean },
+    ): Promise<SafeClosePageOutcome> =>
+      closePageOnHost(hostKeyRef.current, pageId, opts),
+    [closePageOnHost],
   );
 
   const confirmPendingClose = useCallback(async () => {
@@ -1178,7 +1751,8 @@ export function GridV2WorkspaceProvider({
   const value = useMemo<GridV2WorkspaceContextValue>(
     () => ({
       hostKey,
-      hostId: workspace?.host_id ?? null,
+      hostId: workspace?.host_id ?? conn.durableHostId ?? conn.hostId ?? null,
+      hosts: hostEntries,
       workspaceData,
       workspace,
       engine: workspaceData?.engine ?? null,
@@ -1194,25 +1768,38 @@ export function GridV2WorkspaceProvider({
       reconciledTabs,
       maximizedTabId: currentSlice.maximizedTabId,
       pendingCloseConfirmation: currentSlice.pendingCloseConfirmation,
+      dismissedUnreadKeys,
+      markTabRead,
       refreshWorkspace,
+      refreshHost,
       clearError,
+      selectHost,
+      selectHostPage,
+      selectHostTab,
       selectPage,
       selectTab,
       createSoloPage,
+      createSoloPageOnHost,
       createSoloTab,
       createTopLeftTab,
+      createTopLeftTabOnHost,
       createFocusedTab,
       createTabInAnchorPane,
       splitTab,
       moveTab,
+      moveTabOnHost,
       setSplitWeights,
       reorderPages,
       renamePage,
+      renamePageOnHost,
+      renameTabOnHost,
       updateTab,
       updateWorkspace,
       respawnTab,
       closeTab,
+      closeTabOnHost,
       closePage,
+      closePageOnHost,
       confirmPendingClose,
       cancelPendingClose,
       setMaximizedTabId,
@@ -1221,6 +1808,10 @@ export function GridV2WorkspaceProvider({
     }),
     [
       hostKey,
+      workspace?.host_id,
+      conn.durableHostId,
+      conn.hostId,
+      hostEntries,
       workspaceData,
       workspace,
       currentSlice.loading,
@@ -1235,25 +1826,38 @@ export function GridV2WorkspaceProvider({
       focusedTab,
       visibleTabs,
       reconciledTabs,
+      dismissedUnreadKeys,
+      markTabRead,
       refreshWorkspace,
+      refreshHost,
       clearError,
+      selectHost,
+      selectHostPage,
+      selectHostTab,
       selectPage,
       selectTab,
       createSoloPage,
+      createSoloPageOnHost,
       createSoloTab,
       createTopLeftTab,
+      createTopLeftTabOnHost,
       createFocusedTab,
       createTabInAnchorPane,
       splitTab,
       moveTab,
+      moveTabOnHost,
       setSplitWeights,
       reorderPages,
       renamePage,
+      renamePageOnHost,
+      renameTabOnHost,
       updateTab,
       updateWorkspace,
       respawnTab,
       closeTab,
+      closeTabOnHost,
       closePage,
+      closePageOnHost,
       confirmPendingClose,
       cancelPendingClose,
       setMaximizedTabId,

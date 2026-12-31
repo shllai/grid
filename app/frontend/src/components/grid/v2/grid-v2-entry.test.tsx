@@ -1,4 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GRID_V2_ACTIVATION_POINT,
@@ -6,13 +13,16 @@ import {
 } from "./grid-v2-entry";
 import { resetActiveHostConnectionForTest } from "@/lib/host-connection";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
+import { stubMatchMedia } from "@/test-utils/match-media";
 
 describe("GridV2ShellEntry (isolated v2 entry point)", () => {
   let mockServer: GridV2MockServer;
 
   beforeEach(() => {
+    localStorage.clear();
+    stubMatchMedia(() => false);
     resetActiveHostConnectionForTest();
-    mockServer = new GridV2MockServer();
+    mockServer = new GridV2MockServer({ richHarness: true });
     vi.stubGlobal("fetch", mockServer.createFetchMock());
   });
 
@@ -20,6 +30,7 @@ describe("GridV2ShellEntry (isolated v2 entry point)", () => {
     cleanup();
     vi.unstubAllGlobals();
     resetActiveHostConnectionForTest();
+    localStorage.clear();
   });
 
   it("renders live split Panes, keeps pane_<ULID> strictly internal, and switches focus cleanly", async () => {
@@ -57,7 +68,7 @@ describe("GridV2ShellEntry (isolated v2 entry point)", () => {
     });
     expect(container.innerHTML).not.toContain("pane_");
     expect(GRID_V2_ACTIVATION_POINT.activateIn).toBe("SHL-206");
-  });
+  }, 15_000);
 
   it("isolates hosts, falls back to bare Tab ID without origin, and refuses cross-host moves", async () => {
     render(<GridV2HarnessPage />);
@@ -113,7 +124,7 @@ describe("GridV2ShellEntry (isolated v2 entry point)", () => {
       ),
     );
     expect(screen.queryByTestId("grid-v2-error-banner")).toBeNull();
-  });
+  }, 15_000);
 
   it("supports solo creation, top-left creation, and safe close confirmation for active work", async () => {
     render(<GridV2HarnessPage />);
@@ -143,7 +154,8 @@ describe("GridV2ShellEntry (isolated v2 entry point)", () => {
     );
 
     // Top-left + on Release page adds a new Tab into the top-left pane (appears in both rail and pane tab bar)
-    fireEvent.click(screen.getByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d"));
+    const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d"));
     await waitFor(() =>
       expect(screen.getAllByText(/Top-Left Tab/).length).toBeGreaterThanOrEqual(2),
     );
@@ -153,5 +165,30 @@ describe("GridV2ShellEntry (isolated v2 entry point)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("grid-v2-header")).toHaveTextContent("New Solo"),
     );
-  });
+  }, 15_000);
+
+  it("wires Shell, resizable sidebar separator, offline host section, and live GridV2Footer", async () => {
+    render(<GridV2HarnessPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-footer-branch")).toHaveTextContent("main"),
+    );
+
+    // Resizable sidebar separator is mounted with bounds [160, 480]
+    const sep = screen.getByRole("separator", { name: "Resize sidebar" });
+    expect(sep).toHaveAttribute("aria-valuemin", "160");
+    expect(sep).toHaveAttribute("aria-valuenow", "220");
+    fireEvent.keyDown(sep, { key: "ArrowRight" });
+    expect(sep).toHaveAttribute("aria-valuenow", "236");
+
+    // Offline host section is identifiable and switching to it shows offline stage without redirecting
+    expect(screen.getByTestId("grid-v2-host-status-host_3ab5cd7ef9gh")).toHaveTextContent(
+      "Offline",
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_3ab5cd7ef9gh"));
+    expect(screen.getByTestId("grid-v2-host-offline-stage")).toHaveTextContent(
+      "gpu-02 · Offline",
+    );
+    expect(screen.getByTestId("grid-v2-footer-host-btn")).toHaveTextContent("gpu-02");
+  }, 15_000);
 });

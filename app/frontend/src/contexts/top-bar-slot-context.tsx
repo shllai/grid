@@ -109,3 +109,13 @@ export function useRegisterTopBarSlot(slot: NonNullable<TopBarSlot>): void {
     return () => setSlot(null);
   }, [setSlot, slot]);
 }
+
+export function useOptionalRegisterTopBarSlot(slot: NonNullable<TopBarSlot>): void {
+  const ctx = useContext(TopBarSlotContext);
+  const setSlot = ctx?.setSlot;
+  useEffect(() => {
+    if (!setSlot) return;
+    setSlot(slot);
+    return () => setSlot(null);
+  }, [setSlot, slot]);
+}

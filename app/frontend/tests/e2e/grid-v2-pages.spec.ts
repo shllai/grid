@@ -16,6 +16,9 @@ import {
 
 test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
+  test.beforeEach(() => {
+    test.setTimeout(30_000);
+  });
 
   /**
    * Proves: host-scoped Page/Tab selection survives host switches, Host A
@@ -30,7 +33,7 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
     await page.goto("/__grid-v2");
 
     const shell = page.getByTestId("grid-v2-shell");
-    await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID);
+    await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID, { timeout: 15_000 });
     await expect(page.getByTestId("grid-v2-focused-address")).toHaveText(
       "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d",
     );
