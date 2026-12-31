@@ -991,6 +991,7 @@ func validateTabKindPayload(
 		if web != nil || plan != nil || settings != nil {
 			return fmt.Errorf("%w: terminal tab must not set webview, plan, or settings spec", ErrValidation)
 		}
+		return nil
 	case TabWebview:
 		if term != nil || plan != nil || settings != nil {
 			return fmt.Errorf("%w: webview tab must not set terminal, plan, or settings spec", ErrValidation)
@@ -1002,6 +1003,7 @@ func validateTabKindPayload(
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("%w: webview url %q must be a valid http(s) URL", ErrValidation, web.URL)
 		}
+		return nil
 	case TabPlan:
 		if term != nil || web != nil || settings != nil {
 			return fmt.Errorf("%w: plan tab must not set terminal, webview, or settings spec", ErrValidation)
@@ -1022,14 +1024,14 @@ func validateTabKindPayload(
 				return fmt.Errorf("%w: plan viewport zoom must be finite and non-negative", ErrValidation)
 			}
 		}
+		return nil
 	case TabSettings:
 		if term != nil || web != nil || plan != nil {
 			return fmt.Errorf("%w: settings tab must not set terminal, webview, or plan spec", ErrValidation)
 		}
-	default:
-		return fmt.Errorf("%w: unknown tab kind %q", ErrInvalidEnum, kind)
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: unknown tab kind %q", ErrInvalidEnum, kind)
 }
 
 // ValidateTab validates a durable Tab record, including its IDs, kind payload,
