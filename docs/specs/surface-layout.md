@@ -4,9 +4,11 @@
 
 ## One sidebar for all hosts
 
-A separate host switcher makes the user pick a Workspace before seeing the desired Tab. Instead show a collapsible section per host with its local, latency or availability indicator and **+** for a new Page. Select a row to navigate in one action. Keep offline hosts identifiable.
+A separate host switcher makes the user pick a Workspace before seeing the desired Tab. Instead show a collapsible Workspace section per registered host (with a top-level collapse-all / expand-all toggle), showing its local/remote icon, `Local` (loopback) or measured RTT `<N> ms` indicator, or explicit unavailable state (`Offline`, `Disconnected`, `Auth required`, `Cert error`, `Incompatible`), and **+** for a new solo Page on that host. Select any Page or Tab row to navigate and switch hosts in one action while preserving the outgoing host's layout and selection. Keep unavailable hosts identifiable with disabled **+** and never redirect an action to a different host.
 
-A solo Page renders as one flat row. Multiple Tabs make a collapsible group. Keep the [status channels](status-pyramid.md) independent and reserve room for rename and close when hovered or keyboard-focused. The footer shows the host, Page / Tab, branch, service state, terminal count, running activity and shortcuts.
+A solo Page renders as one flat Tab row. Multiple Tabs make a collapsible group with indented child rows when expanded. Keep the [status channels](status-pyramid.md) independent (`current` vs `lit`, CLI/kind glyph, lower-right execution badge, inline linked PR chip, Operator headset, right-aligned host-scoped unread pip) and reserve room on hover and keyboard focus for accessible row actions (top-left **+**, inline rename with drag disabled while editing, keyboard `Move to Page` / `New Page`, `Copy Tab ID` / `Copy Link`, and common shell `Close`).
+
+The footer (`GridV2Footer`) displays live host-scoped context: active **host** (with host-picker popover), **Page / Tab**, focused terminal **branch**, **gridd** health (zero private engine or terminal IDs), **terminal count**, **activity** summary (with jump popover), and keyboard **shortcuts** modal. Desktop renders the footer as full-width attached frame chrome below the stage; mobile (`< 640px`) renders a compact single-row footer (`host · Page / Tab · activity`) with zero horizontal overflow.
 
 ## Who owns the title and drag handle?
 
@@ -17,7 +19,7 @@ A solo Page renders as one flat row. Multiple Tabs make a collapsible group. Kee
 
 The shell always owns [Copy Tab ID and Copy Link](grid-pages/index.md#one-canonical-address), split right or below, maximize, overflow and close. Kinds contribute only their controls, such as terminal usage, Find and Export, a URL field or plan controls. A separate inner terminal utility bar wastes rows. A single crowded tab strip would starve the URL and Plan controls of space. The number of Tabs in **each Pane** determines the header automatically.
 
-- Drag a sidebar Tab, a pill or the solo toolbar grip onto a Page or **+** on the same host. Preserve the live Tab and focus its destination. Refuse a cross-host drop with a hint such as “Tabs stay on aws-01”.
+- Drag a sidebar Tab, a Pane Tab Bar pill, or the solo toolbar grip using `application/x-grid-tab+json` (`{ host_id, tab_id }`) onto another Page row, child Tab row, or **+** on the same host. Drop handling resolves the source Tab's current Page from live host state, preserves the `tab_<12>` ID, live process, and Operator binding, and focuses the destination. Refuse any cross-host dragover or drop with `"Tabs stay on <host>"` and zero move requests.
 - `⌘T` and Pane **+** use the focused Pane, falling back to top-left. Page-row **+**, CLI additions, agents and plan spawns use top-left so an unrelated focus change cannot redirect them.
 - [Compose](compose.md) docks once per Page. Clicking a sibling Plan or webview keeps the strip mounted while a terminal remains visible. This avoids a height jump and an unnecessary PTY resize.
 

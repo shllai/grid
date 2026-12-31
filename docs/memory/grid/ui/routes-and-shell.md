@@ -13,13 +13,17 @@ description: "TanStack route vocabulary, shell composition, host-scoped HTTP and
 | Spoken name | Path | Component |
 |---|---|---|
 | Host | `/` | `HostOverviewPage` |
-| Grid | `/workspace`, `/workspace/$workspace`, `/workspace/$workspace/$tab` | `GridWorkspacePage` |
+| Grid | `/workspace`, `/workspace/$workspace`, `/workspace/$workspace/$tab` | `GridV2ShellEntry` |
 | Plan | `/plan/$id` | `PlanPage` |
 | Not Found | unmatched path | `NotFoundPage` inside the layout below the persistent top bar |
 
-The `/grid` variants redirect with history replacement and preserve the query and fragment. The splat catches unmatched server/window paths. `/__controls` and `/__grid-terminal` exist only in development builds. `useTopBarMode` resolves the deepest active page. The Not Found case uses host mode without leaking unmatched parameters.
+The `/grid` variants redirect with history replacement and preserve the query and fragment. The splat catches unmatched server/window paths. `/__controls`, `/__grid-terminal`, and `/__grid-v2` (`GridV2HarnessPage`) exist only in development builds. `useTopBarMode` resolves the deepest active page. The Not Found case uses host mode without leaking unmatched parameters. `useOptionalRegisterTopBarSlot` in `top-bar-slot-context.tsx` registers the TopBar slot when `TopBarSlotProvider` is present and degrades to a no-op outside it.
 
 `Shell` owns the desktop stage, including the sidebar, content and bottom bar. The full-width status bar sits outside the inset stage. The sidebar has a separate mobile presentation. See [sidebar dimensions](/grid/ui/sidebar.md), [workspace state](/grid/ui/workspace.md) and [Plan views](/grid/ui/plans.md).
+
+### Grid Pages footer
+
+`GridV2Footer` (`app/frontend/src/components/grid/v2/grid-v2-footer.tsx`) renders live host-scoped status across seven segments: active host (status dot + host-switcher popover), `Page / Tab` titles with kind icons, focused terminal git branch (when present), `gridd` health (zero private engine or terminal IDs), active host terminal Tab count, live activity summary (`<N> waiting`, `<N> running`, or `Local`/`Idle` with a jump popover), and a keyboard shortcuts modal trigger. On desktop (`>= 640px`), `GridV2Footer` mounts in `<Shell statusBarChildren>` as full-width attached frame chrome; on mobile (`< 640px`), a compact single-row footer (`host · Page / Tab · activity`) renders at the bottom of the content column with zero horizontal overflow.
 
 ## Host binding
 

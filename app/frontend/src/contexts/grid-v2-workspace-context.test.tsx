@@ -2,6 +2,8 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GridV2WorkspaceProvider,
+  formatHostStatusLabel,
+  isLoopbackHostConnection,
   useGridV2Workspace,
   type GridV2WorkspaceContextValue,
 } from "./grid-v2-workspace-context";
@@ -12,20 +14,26 @@ import {
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import { topLeftPane } from "@/types/grid-v2";
 
-function makeConn(hostId: string, origin: string, canonicalUrl?: string): HostConnection {
+function makeConn(
+  hostId: string,
+  origin: string,
+  canonicalUrl?: string,
+  status: HostConnection["status"] = "connected",
+  name?: string,
+): HostConnection {
   return {
     hostId,
     durableHostId: hostId,
-    name: hostId,
+    name: name ?? hostId,
     origin,
-    wsOrigin: origin.replace(/^http/, "ws"),
+    wsOrigin: origin ? origin.replace(/^http/, "ws") : "",
     canonicalUrl: canonicalUrl ?? null,
     mode: "bundled",
-    negotiatedApiVersion: 2,
+    negotiatedApiVersion: status === "connected" ? 2 : null,
     health: null,
-    status: "connected",
-    error: null,
-    errorCode: null,
+    status,
+    error: status === "offline" ? "Host offline" : null,
+    errorCode: status === "offline" ? "host_offline" : null,
   };
 }
 
@@ -33,8 +41,11 @@ const HOST_A = makeConn(
   "host_y8m4k2qx7n3p",
   "https://hk-aws-01.bat-ordinal.ts.net",
   "https://hk-aws-01.bat-ordinal.ts.net",
+  "connected",
+  "aws-01",
 );
-const HOST_B = makeConn("host_9p3n7xq2k4m8", "http://127.0.0.1:6133");
+const HOST_B = makeConn("host_9p3n7xq2k4m8", "http://127.0.0.1:6133", undefined, "connected", "MacBook");
+const HOST_OFFLINE = makeConn("host_3ab5cd7ef9gh", "https://gpu-02.example.org", undefined, "offline", "gpu-02");
 
 function renderProvider(initialConn: HostConnection) {
   let latest!: GridV2WorkspaceContextValue;
@@ -320,5 +331,90 @@ describe("GridV2WorkspaceProvider", () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(h.ctx.workspace?.host_id).toBe("host_9p3n7xq2k4m8");
     expect(h.ctx.selection.selected_page_id).toBe("pg_2bc4df6gh8jk");
+  });
+
+  it("prefetches multi-host slices, classifies Local vs latency vs Offline, and executes one-action cross-host navigation without redirecting unavailable hosts", async () => {
+    let latest!: GridV2WorkspaceContextValue;
+    function Probe() {
+      latest = useGridV2Workspace();
+      return null;
+    }
+
+    render(
+      <GridV2WorkspaceProvider hosts={[HOST_A, HOST_B, HOST_OFFLINE]}>
+        <Probe />
+      </GridV2WorkspaceProvider>,
+    );
+
+    await waitFor(() => {
+      const entryA = latest.hosts.find((e) => e.hostKey === HOST_A.hostId);
+      const entryB = latest.hosts.find((e) => e.hostKey === HOST_B.hostId);
+      return Boolean(entryA?.workspace && entryB?.workspace);
+    });
+
+    const entryA = latest.hosts.find((e) => e.hostKey === HOST_A.hostId)!;
+    const entryB = latest.hosts.find((e) => e.hostKey === HOST_B.hostId)!;
+    const entryC = latest.hosts.find((e) => e.hostKey === HOST_OFFLINE.hostId)!;
+
+    expect(entryA.available).toBe(true);
+    expect(entryA.isLocal).toBe(false);
+    expect(entryA.latencyMs).toBeGreaterThanOrEqual(1);
+    expect(formatHostStatusLabel(entryA)).toMatch(/^\d+ ms$/);
+
+    expect(entryB.available).toBe(true);
+    expect(entryB.isLocal).toBe(true);
+    expect(entryB.latencyMs).toBeNull();
+    expect(formatHostStatusLabel(entryB)).toBe("Local");
+    expect(isLoopbackHostConnection({ ...HOST_B, sshTunnel: { target: "mac", remotePort: 6133 } })).toBe(false);
+
+    expect(entryC.available).toBe(false);
+    expect(entryC.status).toBe("offline");
+    expect(formatHostStatusLabel(entryC)).toBe("Offline");
+
+    // Select Scratch on aws-01
+    await act(async () => {
+      expect(await latest.selectPage("pg_6rv2t8yn4h5c")).toBe(true);
+    });
+    expect(latest.selection.selected_page_id).toBe("pg_6rv2t8yn4h5c");
+
+    // Unavailable host operations fail closed and never mutate or redirect to aws-01
+    const prevLogLen = mockServer.requestLog.length;
+    await act(async () => {
+      expect(
+        await latest.createSoloPageOnHost(HOST_OFFLINE.hostId!, { kind: "terminal", title: "Nope" }),
+      ).toBeNull();
+      expect(await latest.selectHostPage(HOST_OFFLINE.hostId!, "pg_6rv2t8yn4h5c")).toBe(false);
+    });
+    expect(mockServer.requestLog.length).toBe(prevLogLen);
+    expect(latest.hostId).toBe(HOST_A.hostId);
+
+    // One-action cross-host navigation to MacBook's Tab
+    await act(async () => {
+      expect(await latest.selectHostTab(HOST_B.hostId!, "tab_7kf3m9x2qp4d")).toBe(true);
+    });
+    expect(latest.hostId).toBe(HOST_B.hostId);
+    expect(latest.selection.focused_tab_id).toBe("tab_7kf3m9x2qp4d");
+
+    // Switching back to aws-01 preserves Scratch Page selection
+    act(() => {
+      expect(latest.selectHost(HOST_A.hostId!)).toBe(true);
+    });
+    expect(latest.hostId).toBe(HOST_A.hostId);
+    expect(latest.selection.selected_page_id).toBe("pg_6rv2t8yn4h5c");
+
+    // Cross-host moveOnHost refuses client-side with zero move HTTP calls
+    const moveCountBefore = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+    const crossRes = await act(async () =>
+      latest.moveTabOnHost(HOST_A.hostId!, "tab_9fx2r6m3vw7b", HOST_B.hostId!, {
+        mode: "new_page",
+      }),
+    );
+    expect(crossRes.ok).toBe(false);
+    if (!crossRes.ok) {
+      expect(crossRes.error.code).toBe("cross_host_move_forbidden");
+      expect(crossRes.error.message).toBe("Tabs stay on aws-01");
+    }
+    const moveCountAfter = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+    expect(moveCountAfter).toBe(moveCountBefore);
   });
 });

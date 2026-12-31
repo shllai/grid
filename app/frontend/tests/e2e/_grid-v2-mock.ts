@@ -10,6 +10,7 @@ import { GridV2MockServer } from "../../src/test-utils/grid-v2-mock-server";
 
 export const V2_HOST_A_ID = "host_y8m4k2qx7n3p";
 export const V2_HOST_B_ID = "host_9p3n7xq2k4m8";
+export const V2_HOST_C_OFFLINE_ID = "host_3ab5cd7ef9gh";
 export const V2_HOST_A_ORIGIN = "https://hk-aws-01.bat-ordinal.ts.net";
 export const V2_HOST_B_ORIGIN = "http://127.0.0.1:6133";
 
@@ -21,8 +22,11 @@ function corsHeaders(reqOrigin: string | undefined): Record<string, string> {
   };
 }
 
-export async function installGridV2RouteMock(page: Page): Promise<GridV2MockServer> {
-  const server = new GridV2MockServer();
+export async function installGridV2RouteMock(
+  page: Page,
+  opts?: { richHarness?: boolean },
+): Promise<GridV2MockServer> {
+  const server = new GridV2MockServer({ richHarness: opts?.richHarness ?? true });
 
   const handleRoute = async (route: Route) => {
     const req = route.request();

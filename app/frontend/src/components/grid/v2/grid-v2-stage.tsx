@@ -7,6 +7,10 @@ import {
   tabKindMeta,
 } from "@/lib/grid-v2-layout";
 import {
+  clearActiveGridTabDrag,
+  writeGridTabDragPayload,
+} from "@/lib/grid-v2-tab-drag";
+import {
   findPaneByTab,
   type LayoutNodeV2,
   type LayoutPaneNode,
@@ -191,8 +195,18 @@ export function GridV2Stage({
                     type="button"
                     data-testid={`grid-v2-pane-pill-${tid}`}
                     aria-pressed={active}
+                    draggable={true}
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      writeGridTabDragPayload(
+                        e.dataTransfer,
+                        { host_id: workspace.host_id, tab_id: tid },
+                        { hostName: workspace.name ?? workspace.host_id },
+                      );
+                    }}
+                    onDragEnd={() => clearActiveGridTabDrag()}
                     onClick={() => onSelectTab(tid)}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-mono truncate ${
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-mono truncate cursor-grab ${
                       active
                         ? "bg-accent/20 text-text-primary border border-accent/60"
                         : "text-text-secondary hover:bg-bg-hover border border-transparent"
@@ -204,7 +218,21 @@ export function GridV2Stage({
                 );
               })
             ) : activeTab ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-mono truncate">
+              <span
+                data-testid={`grid-v2-pane-solo-title-${activeTab.id}`}
+                draggable={true}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  writeGridTabDragPayload(
+                    e.dataTransfer,
+                    { host_id: workspace.host_id, tab_id: activeTab.id },
+                    { hostName: workspace.name ?? workspace.host_id },
+                  );
+                }}
+                onDragEnd={() => clearActiveGridTabDrag()}
+                title={`Drag ${activeTab.title} to another Page`}
+                className="inline-flex items-center gap-1.5 text-xs font-mono truncate cursor-grab"
+              >
                 <span className="text-text-muted">{tabKindMeta(activeTab.kind).glyph}</span>
                 <span className="font-medium truncate">{activeTab.title}</span>
               </span>
