@@ -17,6 +17,7 @@ Mutating planning verbs accept `--dry-run` for target and action previews and `-
 ## Project and milestone operations
 
 - `grid plan project create` validates name, description, content and policy inputs. Only one of description and content can consume stdin. Creation attaches the `plan` project label unless `--no-link` is set.
+- `grid plan bindings {list,bind,unbind,operator}` targets the API v2 host plan-binding routes (`GET /api/grid/plan-bindings`, `POST /api/grid/plan-bindings/{bind,unbind,operator}`) with qualified `<org>:<project>` plan keys, optional opaque `--operator` / `--tab` (`tab_<12>`) or `--clear`, CAS `--expected-rev`, and `--op-id`.
 - `grid plan milestone list` returns native milestones in sort order, then name and ID. Creation resolves an existing case-insensitive name to avoid duplicate milestones. `grid plan milestone assign <issue-key>...` takes either `--milestone <name-or-id>` or `--clear`. Keeping the milestone out of positional arguments makes issue-shaped names unambiguous.
 - `grid plan propose` creates a Backlog item and can record a parent and native dependency edges. A parent with children becomes a container. Explicit workflow state and dependency checks determine readiness.
 

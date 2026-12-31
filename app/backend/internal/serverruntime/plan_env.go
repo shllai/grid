@@ -13,8 +13,10 @@ import (
 	"grid/internal/fabconfig"
 	"grid/internal/fabstatus"
 	"grid/internal/gridstore"
+	"grid/internal/gridv2"
 	"grid/internal/hop"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 	"grid/internal/planmachine"
 	"grid/internal/riff"
 	"grid/internal/settings"
@@ -26,9 +28,10 @@ import (
 
 // GridPlanEnvOptions configures BuildGridPlanMachineEnv using a singleton *gridstore.Service.
 type GridPlanEnvOptions struct {
-	Service     *gridstore.Service
-	Workspace   string
-	PlanKey     operator.PlanKey
+	Service      *gridstore.Service
+	PlanBindings *planbindings.Service
+	Workspace    string
+	PlanKey      operator.PlanKey
 	StatePath   string
 	DryRun      bool
 	Origin      string
@@ -110,7 +113,12 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 		ResolveRepo: func(rCtx context.Context, repoLabel, defaultRepo string) (string, error) {
 			return planmachine.ResolveRepoRoot(rCtx, planmachine.RepoSources{
 				ListRepos: hop.NewClient().List,
-				OperatorRoot: func(_ context.Context, ws string) (string, error) {
+				OperatorRoot: func(oCtx context.Context, ws string) (string, error) {
+					if opts.PlanBindings != nil {
+						if root, rerr := ResolvePlanOperatorRoot(oCtx, opts.PlanBindings, opts.PlanKey); rerr == nil && root != "" {
+							return root, nil
+						}
+					}
 					return svc.Store().GetOperatorRoot(ws)
 				},
 			}, wsSlug, repoLabel, defaultRepo)
@@ -138,7 +146,10 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 		LivePanes: func(pCtx context.Context) (map[string]operator.PaneInfo, error) {
 			return GridSnapshotPanes(pCtx, svc, wsSlug)
 		},
-		PlanTabs: func(_ context.Context) ([]tmux.PlanIssueWindow, error) {
+		PlanTabs: func(tCtx context.Context) ([]tmux.PlanIssueWindow, error) {
+			if opts.PlanBindings != nil {
+				return ListPlanIssueWindowsFromBindings(tCtx, opts.PlanBindings, wsSlug, opts.PlanKey)
+			}
 			tabs, err := svc.Store().ListPlanIssueTabs(wsSlug)
 			if err != nil {
 				return nil, err
@@ -157,10 +168,19 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 			}
 			return out, nil
 		},
-		StampTab: func(_ context.Context, surfaceOrTabID, issueKey string) error {
+		StampTab: func(sCtx context.Context, surfaceOrTabID, issueKey string) error {
+			if opts.PlanBindings != nil && gridv2.ValidateTabID(surfaceOrTabID) == nil {
+				return StampPlanIssueTabWithCAS(sCtx, opts.PlanBindings, opts.PlanKey, surfaceOrTabID, issueKey, "worker")
+			}
 			return svc.Store().SetTabPlanIssue(wsSlug, surfaceOrTabID, issueKey)
 		},
 		TabURL: func(_ context.Context, surfaceID string) string {
+			if gridv2.ValidateTabID(surfaceID) == nil {
+				if addr, err := gridv2.FormatTabAddress(opts.Origin, surfaceID); err == nil {
+					return addr.Display()
+				}
+				return surfaceID
+			}
 			wsID, err := svc.Store().ResolveWorkspaceID(wsSlug)
 			if err != nil {
 				return ""

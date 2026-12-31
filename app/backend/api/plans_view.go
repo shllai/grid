@@ -223,14 +223,18 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
-	bindings, _, err := s.planBindings(ctx)
+	byRef, _, err := s.planBindingsByRef(ctx)
 	if err != nil {
 		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "%v", err))
 		return
 	}
-	byRef := map[string][]string{}
-	for server, ref := range bindings {
-		byRef[ref] = append(byRef[ref], server)
+	bindings := map[string]string{}
+	if s.plans.v2Bindings == nil {
+		for ref, servers := range byRef {
+			for _, srv := range servers {
+				bindings[srv] = ref
+			}
+		}
 	}
 	configured := s.planConfigured()
 	out := planList{Configured: configured, Plans: []planRow{}}
@@ -497,7 +501,7 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
 
-	bindings, _, err := s.planBindings(ctx)
+	byRef, _, err := s.planBindingsByRef(ctx)
 	if err != nil {
 		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "%v", err))
 		return
@@ -527,7 +531,7 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 			!strings.Contains(strings.ToLower(p.OrgSlug), query) {
 			continue
 		}
-		bound := planWorkspacesForSummary(bindings, p)
+		bound := planWorkspacesForSummaryByRef(byRef, p)
 		rows = append(rows, planDiscoverRow{
 			SlugID:          slug,
 			Name:            cmp.Or(p.Name, slug),
@@ -546,16 +550,20 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func planWorkspacesForSummary(bindings map[string]string, p linear.ProjectSummary) []string {
+func planWorkspacesForSummaryByRef(byRef map[string][]string, p linear.ProjectSummary) []string {
 	var out []string
 	pOrg := cmp.Or(p.OrgSlug, linear.ParseProjectRef(p.URL).OrgSlug)
-	for server, raw := range bindings {
+	for raw, targets := range byRef {
 		parsed := linear.ParseProjectRef(raw)
 		if parsed.OrgSlug != "" && pOrg != "" && parsed.OrgSlug != pOrg {
 			continue
 		}
 		if parsed.SlugID == p.SlugID || (p.ID != "" && parsed.SlugID == p.ID) {
-			out = append(out, server)
+			for _, t := range targets {
+				if !slices.Contains(out, t) {
+					out = append(out, t)
+				}
+			}
 		}
 	}
 	slices.Sort(out)

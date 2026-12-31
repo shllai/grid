@@ -327,6 +327,7 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanUnlinkCmd())
 	cmd.AddCommand(newPlanBindCmd())
 	cmd.AddCommand(newPlanUnbindCmd())
+	cmd.AddCommand(newPlanBindingsCmd())
 	cmd.AddCommand(newPlanShowCmd())
 	cmd.AddCommand(newPlanFrontierCmd())
 	cmd.AddCommand(newPlanTickCmd())
