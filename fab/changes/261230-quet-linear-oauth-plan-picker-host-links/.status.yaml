@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-31T00:34:48Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T00:47:18Z", first_started_at: "2026-12-30T22:41:07Z", active_s: 6658}
     review: {started_at: "2026-12-31T00:47:18Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T00:49:15Z", first_started_at: "2026-12-31T00:19:35Z", active_s: 1030}
     hydrate: {started_at: "2026-12-31T00:49:15Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T00:52:42Z", first_started_at: "2026-12-31T00:49:15Z", active_s: 207}
-    ship: {started_at: "2026-12-31T00:52:42Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T00:52:42Z"}
-prs: []
+    ship: {started_at: "2026-12-31T00:52:42Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T01:07:31Z", first_started_at: "2026-12-31T00:52:42Z", active_s: 889}
+prs:
+    - https://github.com/shllai/grid/pull/22
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 9423
-    deleted: 809
-    net: 8614
+    added: 9493
+    deleted: 837
+    net: 8656
     excluding:
         added: 8798
         deleted: 775
@@ -50,9 +51,9 @@ true_impact:
         added: 3823
         deleted: 181
         net: 3642
-    computed_at: "2026-12-31T00:52:43Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-31T01:07:31Z"
+    computed_at_stage: ship
 summary: Public PKCE Linear OAuth defaults & shll.ai copy-paste callback, removal of LINEAR_API_KEY env auth, plan label filtering & LinkPlanDialog picker, whole-plan execution host selector, and /plan/$id terminal link navigation
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-31T00:52:43Z
+last_updated: 2026-12-31T01:07:31Z
