@@ -1,13 +1,11 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"grid/internal/gridclient"
 	"grid/internal/linear"
@@ -109,7 +107,7 @@ func runPlanMilestoneList(cmd *cobra.Command, argRef, serverFlag, workspaceFlag,
 		milestones = []linear.ProjectMilestone{}
 	}
 	return gridclient.PlanMilestonesListResponse{
-		Target:      directProjectTargetContext(ctx, lClient, accountKey, proj),
+		Target:      linear.ProjectTargetContext(ctx, lClient, directTargetAccountInfo(accountKey), proj),
 		ProjectSlug: proj.SlugID,
 		ProjectName: proj.Name,
 		Milestones:  milestones,
@@ -183,15 +181,9 @@ func newPlanMilestoneCreateCmd() *cobra.Command {
 }
 
 func runPlanMilestoneCreate(cmd *cobra.Command, sink outputSink, argRef string, f *planMilestoneCreateFlags) (gridclient.PlanMilestoneCreateResponse, bool, error) {
-	name := strings.TrimSpace(f.name)
-	if name == "" {
-		return gridclient.PlanMilestoneCreateResponse{}, false, usageError(errors.New("--name is required"))
-	}
-	td := strings.TrimSpace(f.targetDate)
-	if td != "" {
-		if _, err := time.Parse("2006-01-02", td); err != nil {
-			return gridclient.PlanMilestoneCreateResponse{}, false, usageError(fmt.Errorf("invalid --target-date %q (expected YYYY-MM-DD)", td))
-		}
+	name, td, err := linear.ValidateMilestoneCreateInputs(f.name, f.targetDate)
+	if err != nil {
+		return gridclient.PlanMilestoneCreateResponse{}, false, wrapPlanningDirectErr(err)
 	}
 	acct, err := validateAccountFlag(f.account)
 	if err != nil {
@@ -240,57 +232,27 @@ func runPlanMilestoneCreateDirect(ctx context.Context, sink outputSink, asJSON b
 	if err != nil {
 		return gridclient.PlanMilestoneCreateResponse{}, wrapPlanningDirectErr(err)
 	}
-	proj, existing, err := lClient.ListProjectMilestones(ctx, ref.SlugID)
-	if err != nil {
-		return gridclient.PlanMilestoneCreateResponse{}, err
-	}
-	target := directProjectTargetContext(ctx, lClient, accountKey, proj)
-	printTargetContext(sink, asJSON, target)
-
-	for _, m := range existing {
-		if strings.EqualFold(strings.TrimSpace(m.Name), req.Name) {
-			return gridclient.PlanMilestoneCreateResponse{
-				DryRun:    req.DryRun,
-				Target:    target,
-				Created:   false,
-				Milestone: m,
-			}, nil
-		}
-	}
-
-	if req.DryRun {
-		preview := linear.ProjectMilestone{
-			Name:        req.Name,
-			Description: strings.TrimSpace(req.Description),
-			TargetDate:  req.TargetDate,
-		}
-		if req.SortOrder != nil {
-			preview.SortOrder = *req.SortOrder
-		}
-		return gridclient.PlanMilestoneCreateResponse{
-			DryRun:         true,
-			Target:         target,
-			Created:        true,
-			Milestone:      preview,
-			PlannedActions: []string{fmt.Sprintf("create milestone %q on project %s (%s)", req.Name, proj.Name, proj.SlugID)},
-		}, nil
-	}
-
-	ms, err := lClient.CreateProjectMilestone(ctx, linear.CreateProjectMilestoneInput{
-		ProjectID:   proj.ID,
+	res, err := linear.PlanMilestoneCreate(ctx, lClient, linear.MilestoneCreateWorkflowInput{
+		ProjectRef:  ref.SlugID,
 		Name:        req.Name,
 		Description: req.Description,
 		TargetDate:  req.TargetDate,
 		SortOrder:   req.SortOrder,
+		DryRun:      req.DryRun,
+		Account:     directTargetAccountInfo(accountKey),
+		OnTarget: func(t linear.TargetContext) {
+			printTargetContext(sink, asJSON, t)
+		},
 	})
 	if err != nil {
-		return gridclient.PlanMilestoneCreateResponse{}, err
+		return gridclient.PlanMilestoneCreateResponse{}, wrapPlanningDirectErr(err)
 	}
 	return gridclient.PlanMilestoneCreateResponse{
-		DryRun:    false,
-		Target:    target,
-		Created:   true,
-		Milestone: ms,
+		DryRun:         res.DryRun,
+		Target:         res.Target,
+		Created:        res.Created,
+		Milestone:      res.Milestone,
+		PlannedActions: res.PlannedActions,
 	}, nil
 }
 
@@ -404,22 +366,7 @@ func runPlanMilestoneAssign(cmd *cobra.Command, sink outputSink, args []string, 
 	hasWorkspaceFlag := strings.TrimSpace(f.server) != "" || strings.TrimSpace(f.workspace) != ""
 	ctx := cmdContext(cmd)
 
-	var (
-		client  *gridclient.Client
-		slug    string
-		initErr error
-	)
-	if strings.TrimSpace(f.project) != "" {
-		parsed := linear.ParseProjectRef(f.project)
-		slug = linear.FormatBindingRef(parsed.OrgSlug, parsed.SlugID)
-		client, initErr = resolveGridClient(cmd)
-	} else if hasWorkspaceFlag {
-		client, slug, _, initErr = resolvePlanTargetWithClient(cmd, "", f.server, f.workspace, acct, true)
-	} else {
-		slug = "_"
-		client, initErr = resolveGridClient(cmd)
-	}
-
+	client, slug, initErr := resolveAssignTarget(cmd, f.project, f.server, f.workspace, acct, hasWorkspaceFlag)
 	if initErr == nil {
 		res, lerr := client.AssignPlanMilestone(ctx, slug, req, acct)
 		if lerr == nil {
@@ -436,145 +383,63 @@ func runPlanMilestoneAssign(cmd *cobra.Command, sink outputSink, args []string, 
 	return res, true, err
 }
 
+func resolveAssignTarget(cmd *cobra.Command, project, server, workspace, acct string, hasWorkspaceFlag bool) (*gridclient.Client, string, error) {
+	if strings.TrimSpace(project) != "" {
+		parsed := linear.ParseProjectRef(project)
+		c, err := resolveGridClient(cmd)
+		return c, linear.FormatBindingRef(parsed.OrgSlug, parsed.SlugID), err
+	}
+	if hasWorkspaceFlag {
+		c, slug, _, err := resolvePlanTargetWithClient(cmd, "", server, workspace, acct, true)
+		return c, slug, err
+	}
+	c, err := resolveGridClient(cmd)
+	return c, "_", err
+}
+
 func runPlanMilestoneAssignDirect(ctx context.Context, sink outputSink, asJSON bool, projectArg string, req gridclient.PlanMilestoneAssignRequest) (gridclient.PlanMilestoneAssignResponse, error) {
 	var (
 		accountKey string
 		lClient    linear.RouterClient
+		projectRef string
 		err        error
 	)
 	if strings.TrimSpace(projectArg) != "" {
-		accountKey, _, lClient, err = planClientForProject(ctx, req.Account, projectArg)
+		var ref linear.ProjectRef
+		accountKey, ref, lClient, err = planClientForProject(ctx, req.Account, projectArg)
+		projectRef = ref.SlugID
 	} else {
 		accountKey, lClient, err = directClientForIssue(ctx, req.Account, req.Issues[0])
+		projectRef = "_"
 	}
 	if err != nil {
 		return gridclient.PlanMilestoneAssignResponse{}, wrapPlanningDirectErr(err)
 	}
 
-	issues := make([]linear.Issue, 0, len(req.Issues))
-	for _, k := range req.Issues {
-		iss, gerr := lClient.GetIssue(ctx, k)
-		if gerr != nil {
-			return gridclient.PlanMilestoneAssignResponse{}, gerr
-		}
-		issues = append(issues, iss)
-	}
-
-	projectRef := strings.TrimSpace(projectArg)
-	if projectRef == "" {
-		inferred, ierr := inferSharedProjectRef(issues)
-		if ierr != nil {
-			return gridclient.PlanMilestoneAssignResponse{}, ierr
-		}
-		projectRef = inferred
-	}
-
-	proj, milestones, err := lClient.ListProjectMilestones(ctx, projectRef)
+	res, err := linear.PlanMilestoneAssign(ctx, lClient, linear.MilestoneAssignWorkflowInput{
+		ProjectRef: projectRef,
+		Issues:     req.Issues,
+		Milestone:  req.Milestone,
+		Clear:      req.Clear,
+		DryRun:     req.DryRun,
+		Account:    directTargetAccountInfo(accountKey),
+		OnTarget: func(t linear.TargetContext) {
+			printTargetContext(sink, asJSON, t)
+		},
+	})
 	if err != nil {
-		return gridclient.PlanMilestoneAssignResponse{}, err
+		return gridclient.PlanMilestoneAssignResponse{}, wrapPlanningDirectErr(err)
 	}
-	if strings.TrimSpace(projectArg) != "" {
-		for _, iss := range issues {
-			if (iss.ProjectID == "" && iss.ProjectSlug == "") || (iss.ProjectID != proj.ID && iss.ProjectSlug != proj.SlugID) {
-				return gridclient.PlanMilestoneAssignResponse{}, fmt.Errorf("issue %s is not in project %s", iss.Identifier, proj.SlugID)
-			}
-		}
-	}
-
-	var resolvedMS *linear.ProjectMilestone
-	if !req.Clear {
-		for i := range milestones {
-			if milestones[i].ID == req.Milestone || strings.EqualFold(milestones[i].Name, req.Milestone) {
-				cp := milestones[i]
-				resolvedMS = &cp
-				break
-			}
-		}
-		if resolvedMS == nil {
-			return gridclient.PlanMilestoneAssignResponse{}, fmt.Errorf("milestone %q not found on project %s", req.Milestone, proj.SlugID)
-		}
-	}
-
-	target := directProjectTargetContext(ctx, lClient, accountKey, proj)
-	if target.TeamKey == "" && len(issues) > 0 {
-		target.TeamKey = issues[0].TeamKey
-		target.TeamName = issues[0].TeamName
-	}
-	printTargetContext(sink, asJSON, target)
-
-	updated := []string{}
-	skipped := []string{}
-	var toMutate []linear.Issue
-	var planned []string
-	for _, iss := range issues {
-		if req.Clear {
-			if iss.MilestoneID == "" {
-				skipped = append(skipped, iss.Identifier)
-				continue
-			}
-			toMutate = append(toMutate, iss)
-			updated = append(updated, iss.Identifier)
-			planned = append(planned, fmt.Sprintf("clear milestone from %s", iss.Identifier))
-			continue
-		}
-		if iss.MilestoneID == resolvedMS.ID {
-			skipped = append(skipped, iss.Identifier)
-			continue
-		}
-		toMutate = append(toMutate, iss)
-		updated = append(updated, iss.Identifier)
-		planned = append(planned, fmt.Sprintf("assign %s -> milestone %s (%s)", iss.Identifier, resolvedMS.Name, resolvedMS.ID))
-	}
-
-	if req.DryRun {
-		return gridclient.PlanMilestoneAssignResponse{
-			DryRun:         true,
-			Target:         target,
-			Milestone:      resolvedMS,
-			Cleared:        req.Clear,
-			Updated:        updated,
-			Skipped:        skipped,
-			Changed:        len(toMutate) > 0,
-			PlannedActions: planned,
-		}, nil
-	}
-
-	var msIDPtr *string
-	if resolvedMS != nil {
-		msIDPtr = &resolvedMS.ID
-	}
-	for _, iss := range toMutate {
-		if _, uerr := lClient.UpdateIssueMilestone(ctx, iss.ID, msIDPtr); uerr != nil {
-			return gridclient.PlanMilestoneAssignResponse{}, uerr
-		}
-	}
-
 	return gridclient.PlanMilestoneAssignResponse{
-		DryRun:    false,
-		Target:    target,
-		Milestone: resolvedMS,
-		Cleared:   req.Clear,
-		Updated:   updated,
-		Skipped:   skipped,
-		Changed:   len(toMutate) > 0,
+		DryRun:         res.DryRun,
+		Target:         res.Target,
+		Milestone:      res.Milestone,
+		Cleared:        res.Cleared,
+		Updated:        res.Updated,
+		Skipped:        res.Skipped,
+		Changed:        res.Changed,
+		PlannedActions: res.PlannedActions,
 	}, nil
-}
-
-func inferSharedProjectRef(issues []linear.Issue) (string, error) {
-	var inferredRef, inferredLabel string
-	for _, iss := range issues {
-		ref := cmp.Or(iss.ProjectSlug, iss.ProjectID)
-		if ref == "" {
-			return "", fmt.Errorf("issue %s has no Linear project; pass --project", iss.Identifier)
-		}
-		if inferredRef == "" {
-			inferredRef = ref
-			inferredLabel = cmp.Or(iss.ProjectSlug, iss.ProjectName, iss.ProjectID)
-		} else if iss.ProjectSlug != inferredRef && iss.ProjectID != inferredRef && ref != inferredRef {
-			return "", fmt.Errorf("issues span multiple Linear projects (%s and %s); pass --project", inferredLabel, cmp.Or(iss.ProjectSlug, iss.ProjectName, iss.ProjectID))
-		}
-	}
-	return inferredRef, nil
 }
 
 func renderPlanMilestoneAssign(sink outputSink, res gridclient.PlanMilestoneAssignResponse) {

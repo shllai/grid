@@ -97,8 +97,18 @@ func TestFormatTargetLine(t *testing.T) {
 }
 
 func TestConsolidationCommentFormattingAndIdempotency(t *testing.T) {
+	if m, err := ParseConsolidationMode(" Duplicate "); err != nil || m != ConsolidationModeDuplicate {
+		t.Fatalf("ParseConsolidationMode(Duplicate) = (%q, %v)", m, err)
+	}
+	if m, err := ParseConsolidationMode("SUPERSEDE"); err != nil || m != ConsolidationModeSupersede {
+		t.Fatalf("ParseConsolidationMode(SUPERSEDE) = (%q, %v)", m, err)
+	}
+	if _, err := ParseConsolidationMode("bogus"); err == nil {
+		t.Fatal("expected error for invalid consolidation mode")
+	}
+
 	dupTarget := FormatConsolidationTargetComment(
-		"duplicate",
+		ConsolidationModeDuplicate,
 		"SHL-2",
 		"https://linear.app/shllai/issue/SHL-2",
 		"Duplicate work",
@@ -122,23 +132,23 @@ func TestConsolidationCommentFormattingAndIdempotency(t *testing.T) {
 		}
 	}
 
-	supTarget := FormatConsolidationTargetComment("supersede", "SHL-3", "", "Old design", "", nil, nil, nil, nil)
+	supTarget := FormatConsolidationTargetComment(ConsolidationModeSupersede, "SHL-3", "", "Old design", "", nil, nil, nil, nil)
 	if supTarget != "Superseded SHL-3: Old design" {
 		t.Errorf("supTarget = %q", supTarget)
 	}
 
-	dupSource := FormatConsolidationSourceComment("duplicate", "SHL-1", "https://linear.app/shllai/issue/SHL-1", "Canonical", "Merged")
+	dupSource := FormatConsolidationSourceComment(ConsolidationModeDuplicate, "SHL-1", "https://linear.app/shllai/issue/SHL-1", "Canonical", "Merged")
 	if !strings.Contains(dupSource, "Duplicate of [SHL-1](https://linear.app/shllai/issue/SHL-1): Canonical\n- Reason: Merged") {
 		t.Errorf("dupSource = %q", dupSource)
 	}
 
-	supSource := FormatConsolidationSourceComment("supersede", "SHL-4", "https://linear.app/shllai/issue/SHL-4", "Replacement", "")
+	supSource := FormatConsolidationSourceComment(ConsolidationModeSupersede, "SHL-4", "https://linear.app/shllai/issue/SHL-4", "Replacement", "")
 	if supSource != "Superseded by [SHL-4](https://linear.app/shllai/issue/SHL-4): Replacement" {
 		t.Errorf("supSource = %q", supSource)
 	}
 
 	comments := []Comment{{ID: "c1", Body: "  " + dupTarget}}
-	prefix := ConsolidationTargetHeadingPrefix("duplicate", "SHL-2", "https://linear.app/shllai/issue/SHL-2")
+	prefix := ConsolidationTargetHeadingPrefix(ConsolidationModeDuplicate, "SHL-2", "https://linear.app/shllai/issue/SHL-2")
 	if cm, ok := HasCommentPrefix(comments, prefix); !ok || cm.ID != "c1" {
 		t.Fatalf("HasCommentPrefix(%q) = (%+v, %v), want c1/true", prefix, cm, ok)
 	}

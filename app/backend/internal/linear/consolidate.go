@@ -7,6 +7,26 @@ import (
 	"strings"
 )
 
+// ConsolidationMode is the closed set of issue consolidation modes.
+type ConsolidationMode string
+
+const (
+	ConsolidationModeDuplicate ConsolidationMode = "duplicate"
+	ConsolidationModeSupersede ConsolidationMode = "supersede"
+)
+
+// ParseConsolidationMode validates and normalizes a ConsolidationMode value.
+func ParseConsolidationMode(raw string) (ConsolidationMode, error) {
+	switch ConsolidationMode(strings.ToLower(strings.TrimSpace(raw))) {
+	case ConsolidationModeDuplicate:
+		return ConsolidationModeDuplicate, nil
+	case ConsolidationModeSupersede:
+		return ConsolidationModeSupersede, nil
+	default:
+		return "", fmt.Errorf("invalid consolidation mode %q (valid: duplicate, supersede)", raw)
+	}
+}
+
 var extractURLRe = regexp.MustCompile(`https?://[^\s<>\]"'\x60]+`)
 
 // ExtractURLs extracts deduplicated http:// and https:// URLs in first-seen
@@ -146,13 +166,32 @@ func formatIssueRef(key, rawURL, title string) string {
 	return ref
 }
 
+func consolidationTargetVerb(mode ConsolidationMode) string {
+	//exhaustive:enforce
+	switch mode {
+	case ConsolidationModeDuplicate:
+		return "Consolidated duplicate"
+	case ConsolidationModeSupersede:
+		return "Superseded"
+	}
+	return "Consolidated duplicate"
+}
+
+func consolidationSourceVerb(mode ConsolidationMode) string {
+	//exhaustive:enforce
+	switch mode {
+	case ConsolidationModeDuplicate:
+		return "Duplicate of"
+	case ConsolidationModeSupersede:
+		return "Superseded by"
+	}
+	return "Duplicate of"
+}
+
 // ConsolidationTargetHeadingPrefix returns the stable heading prefix used for
 // idempotency detection on the canonical/replacement issue.
-func ConsolidationTargetHeadingPrefix(mode, sourceKey, sourceURL string) string {
-	verb := "Consolidated duplicate"
-	if strings.EqualFold(strings.TrimSpace(mode), "supersede") {
-		verb = "Superseded"
-	}
+func ConsolidationTargetHeadingPrefix(mode ConsolidationMode, sourceKey, sourceURL string) string {
+	verb := consolidationTargetVerb(mode)
 	k := strings.TrimSpace(sourceKey)
 	u := strings.TrimSpace(sourceURL)
 	if u != "" {
@@ -163,11 +202,8 @@ func ConsolidationTargetHeadingPrefix(mode, sourceKey, sourceURL string) string 
 
 // ConsolidationSourceHeadingPrefix returns the stable heading prefix used for
 // idempotency detection on the source/old issue.
-func ConsolidationSourceHeadingPrefix(mode, targetKey, targetURL string) string {
-	verb := "Duplicate of"
-	if strings.EqualFold(strings.TrimSpace(mode), "supersede") {
-		verb = "Superseded by"
-	}
+func ConsolidationSourceHeadingPrefix(mode ConsolidationMode, targetKey, targetURL string) string {
+	verb := consolidationSourceVerb(mode)
 	k := strings.TrimSpace(targetKey)
 	u := strings.TrimSpace(targetURL)
 	if u != "" {
@@ -178,11 +214,8 @@ func ConsolidationSourceHeadingPrefix(mode, targetKey, targetURL string) string 
 
 // FormatConsolidationTargetComment formats the link-preserving consolidation
 // comment posted on the canonical (duplicate) or replacement (supersede) issue.
-func FormatConsolidationTargetComment(mode, sourceKey, sourceURL, sourceTitle, reason string, preservedLinks []string, blocks, blockedBy, related []string) string {
-	verb := "Consolidated duplicate"
-	if strings.EqualFold(strings.TrimSpace(mode), "supersede") {
-		verb = "Superseded"
-	}
+func FormatConsolidationTargetComment(mode ConsolidationMode, sourceKey, sourceURL, sourceTitle, reason string, preservedLinks []string, blocks, blockedBy, related []string) string {
+	verb := consolidationTargetVerb(mode)
 	var b strings.Builder
 	b.WriteString(verb)
 	b.WriteByte(' ')
@@ -214,11 +247,8 @@ func FormatConsolidationTargetComment(mode, sourceKey, sourceURL, sourceTitle, r
 
 // FormatConsolidationSourceComment formats the audit comment posted on the
 // duplicate or superseded source issue.
-func FormatConsolidationSourceComment(mode, targetKey, targetURL, targetTitle, reason string) string {
-	verb := "Duplicate of"
-	if strings.EqualFold(strings.TrimSpace(mode), "supersede") {
-		verb = "Superseded by"
-	}
+func FormatConsolidationSourceComment(mode ConsolidationMode, targetKey, targetURL, targetTitle, reason string) string {
+	verb := consolidationSourceVerb(mode)
 	var b strings.Builder
 	b.WriteString(verb)
 	b.WriteByte(' ')

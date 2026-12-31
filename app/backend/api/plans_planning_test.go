@@ -1,18 +1,76 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 
 	"grid/internal/linear"
 )
+
+func dialGridPlanSocket(t *testing.T, rig *gridPlanRig) *planSocket {
+	t.Helper()
+	rig.srv.initSSEHub()
+	srv := httptest.NewServer(rig.router)
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/state", nil)
+	if err != nil {
+		t.Fatalf("dial /ws/state: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	for _, msg := range []clientMsg{{Op: opHello, Conn: "plans-planning-ws"}, {Op: opPing}} {
+		if err := conn.WriteJSON(msg); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		var m map[string]json.RawMessage
+		if err := conn.ReadJSON(&m); err != nil {
+			t.Fatalf("read pong: %v", err)
+		}
+		if rawStr(m, "op") == "pong" {
+			break
+		}
+	}
+	conn.SetReadDeadline(time.Time{})
+	sock := &planSocket{t: t, rig: &planRig{srv: rig.srv}, events: make(chan plansFrame, 32)}
+	go func() {
+		for {
+			var m map[string]json.RawMessage
+			if err := conn.ReadJSON(&m); err != nil {
+				return
+			}
+			var frame plansFrame
+			if rawStr(m, "type") == "plans" && json.Unmarshal(m["data"], &frame) == nil {
+				sock.events <- frame
+			}
+		}
+	}()
+	return sock
+}
+
+func assertNoHostWakeFile(t *testing.T, srv *Server) {
+	t.Helper()
+	wakePath, err := srv.hostWakePath()
+	if err != nil {
+		t.Fatalf("hostWakePath: %v", err)
+	}
+	if _, serr := os.Stat(wakePath); !os.IsNotExist(serr) {
+		t.Fatalf("unexpected operator/host.wake file written at %s (stat err=%v)", wakePath, serr)
+	}
+}
 
 type fakePlanningState struct {
 	mu           sync.Mutex
@@ -540,6 +598,7 @@ func TestPlansPlanning_ProjectCreateAndValidation(t *testing.T) {
 	rig.srv.SetPlanLinear(func() (PlanLinear, error) {
 		return linear.NewClient(planKey, linear.WithEndpoint(gql.URL))
 	})
+	sock := dialGridPlanSocket(t, rig)
 
 	// 1. Validation failures return 400 with zero mutations.
 	for _, tc := range []struct {
@@ -589,8 +648,9 @@ func TestPlansPlanning_ProjectCreateAndValidation(t *testing.T) {
 	if len(fake.mutations) != 0 {
 		t.Fatalf("dry-run performed mutations: %v", fake.mutations)
 	}
+	sock.expectSilence()
 
-	// 3. Live create merges policy, attaches `plan` label, and triggers zero wake/state.db writes.
+	// 3. Live create merges policy, attaches `plan` label, emits event: plans, and triggers zero wake/state.db writes.
 	live := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/projects/create",
 		`{"name":"Grid Q1","description":"Core roadmap","status":"planned","authority":"deliver","merge_mode":"merge-auto","review_cap":5,"default_repo":"grid"}`)
 	if live.Code != http.StatusOK {
@@ -613,11 +673,9 @@ func TestPlansPlanning_ProjectCreateAndValidation(t *testing.T) {
 		t.Fatalf("target incomplete: %+v", liveResp.Target)
 	}
 
-	// Verify zero operator/host.wake side effect and zero workspace binding changes.
-	wakePath := filepath.Join(t.TempDir(), "host.wake")
-	if _, err := os.Stat(wakePath); !os.IsNotExist(err) {
-		t.Fatal("unexpected wake file")
-	}
+	// Verify event: plans broadcast, zero real operator/host.wake side effect, and zero workspace binding changes.
+	sock.expect("newproj111222")
+	assertNoHostWakeFile(t, rig.srv)
 	if bound, _ := rig.store.GetPlanProject(rig.wsSlug); bound != "" {
 		t.Fatalf("project create unexpectedly bound workspace %q to %q", rig.wsSlug, bound)
 	}
@@ -635,6 +693,7 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	rig.srv.SetPlanLinear(func() (PlanLinear, error) {
 		return linear.NewClient(planKey, linear.WithEndpoint(gql.URL))
 	})
+	sock := dialGridPlanSocket(t, rig)
 
 	// 1. Milestone create (bad date -> 400; dry-run -> 0 mutations; live -> created: true; repeat -> created: false).
 	badDate := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/milestones/create",
@@ -648,12 +707,14 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if dryMS.Code != http.StatusOK || len(fake.mutations) != 0 {
 		t.Fatalf("dry milestone create = %d, mutations=%v", dryMS.Code, fake.mutations)
 	}
+	sock.expectSilence()
 
 	createMS := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/milestones/create",
 		`{"name":"Wave 1","target_date":"2027-01-15","sort_order":1}`)
 	if createMS.Code != http.StatusOK {
 		t.Fatalf("create milestone = %d: %s", createMS.Code, createMS.Body.String())
 	}
+	sock.expect(planSlug)
 	var msCreateResp struct {
 		Created   bool                    `json:"created"`
 		Milestone linear.ProjectMilestone `json:"milestone"`
@@ -673,6 +734,7 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if msCreateResp2.Created {
 		t.Fatalf("repeat milestone create should be idempotent (created=false)")
 	}
+	sock.expectSilence()
 
 	// Milestone list is sorted by SortOrder (Wave 1=1 before Wave 2=2).
 	listMS := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug+"/milestones", "")
@@ -704,6 +766,7 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if assignLive.Code != http.StatusOK {
 		t.Fatalf("assignLive = %d: %s", assignLive.Code, assignLive.Body.String())
 	}
+	sock.expect(planSlug)
 	var assignResp struct {
 		Updated []string `json:"updated"`
 		Skipped []string `json:"skipped"`
@@ -725,9 +788,11 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if assignResp2.Changed || len(assignResp2.Skipped) != 2 {
 		t.Fatalf("repeat assign should skip both: %+v", assignResp2)
 	}
+	sock.expectSilence()
 
 	clearLive := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/_/milestones/assign",
 		`{"issues":["SHL-1"],"clear":true}`)
+	sock.expect(planSlug)
 	var assignResp3 struct {
 		Updated []string `json:"updated"`
 		Skipped []string `json:"skipped"`
@@ -738,16 +803,18 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 		t.Fatalf("clearLive = %+v", assignResp3)
 	}
 
-	// 3. Relate & reversed unrelate (blocks edges untouched).
+	// 3. Relate & reversed unrelate (blocks edges untouched; never broadcasts "_").
 	mutsBefore := len(fake.mutations)
 	dryRel := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/_/issues/SHL-1/relate", `{"target":"SHL-3","dry_run":true}`)
 	if dryRel.Code != http.StatusOK || len(fake.mutations) != mutsBefore {
 		t.Fatalf("dry relate mutated Linear: %d %v", dryRel.Code, fake.mutations)
 	}
+	sock.expectSilence()
 	liveRel := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/_/issues/SHL-1/relate", `{"target":"SHL-3"}`)
 	if liveRel.Code != http.StatusOK {
 		t.Fatalf("live relate = %d: %s", liveRel.Code, liveRel.Body.String())
 	}
+	sock.expect(planSlug)
 	var relResp struct {
 		Changed bool `json:"changed"`
 		Removed bool `json:"removed"`
@@ -765,8 +832,10 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if relResp2.Changed {
 		t.Fatalf("expected changed=false on repeat relate")
 	}
+	sock.expectSilence()
 	// Unrelate from opposite direction SHL-3 -> SHL-1.
 	liveUnrel := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/_/issues/SHL-3/unrelate", `{"target":"SHL-1"}`)
+	sock.expect(planSlug)
 	var unrelResp struct {
 		Changed bool `json:"changed"`
 		Removed bool `json:"removed"`
@@ -796,6 +865,7 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if dupLive.Code != http.StatusOK {
 		t.Fatalf("dupLive = %d: %s", dupLive.Code, dupLive.Body.String())
 	}
+	sock.expect(planSlug)
 	var dupResp struct {
 		State          string   `json:"state"`
 		PreservedLinks []string `json:"preserved_links"`
@@ -826,6 +896,20 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if dupResp2.Changed || len(fake.mutations) != mutsBeforeDupRetry {
 		t.Fatalf("duplicate retry mutated Linear: changed=%v muts=%v", dupResp2.Changed, fake.mutations[mutsBeforeDupRetry:])
 	}
+	sock.expectSilence()
+
+	// Explicit {id} rejects an unassigned issue consistently with milestone assign.
+	fake.mu.Lock()
+	fake.issues["SHL-9"] = &fakePlanningIssue{
+		ID: "iss-9", Identifier: "SHL-9", Title: "Unassigned", URL: "https://linear.app/shllai/issue/SHL-9",
+		ProjectID: "", TeamID: "team-1", TeamKey: "SHL", TeamName: "Shll",
+		StateID: "st-todo", StateName: "Todo", StateType: "unstarted",
+	}
+	fake.mu.Unlock()
+	unassignedDup := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-9/duplicate", `{"target":"SHL-1"}`)
+	if unassignedDup.Code != http.StatusBadRequest {
+		t.Fatalf("unassigned issue under explicit project = %d, want 400: %s", unassignedDup.Code, unassignedDup.Body.String())
+	}
 
 	// 5. Supersede on SHL-4 -> SHL-1.
 	supLive := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/_/issues/SHL-4/supersede",
@@ -833,6 +917,7 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 	if supLive.Code != http.StatusOK {
 		t.Fatalf("supLive = %d: %s", supLive.Code, supLive.Body.String())
 	}
+	sock.expect(planSlug)
 	var supResp struct {
 		Mode           string   `json:"mode"`
 		State          string   `json:"state"`
@@ -866,7 +951,8 @@ func TestPlansPlanning_MilestonesAndRelationsAndConsolidation(t *testing.T) {
 		t.Fatalf("expected Duplicate state when team defines it, got %q", dupNativeResp.State)
 	}
 
-	// Verify zero workflowStateCreate and zero blocks rewiring.
+	// Verify zero workflowStateCreate, zero blocks rewiring, and zero real operator/host.wake side effect.
+	assertNoHostWakeFile(t, rig.srv)
 	if slices.Contains(fake.mutations, "workflowStateCreate") {
 		t.Fatal("unexpected workflowStateCreate mutation")
 	}

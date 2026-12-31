@@ -570,19 +570,19 @@ type PlanIssueConsolidateRequest struct {
 
 // PlanIssueConsolidateResponse is the POST /api/plans/{id}/issues/{key}/duplicate or /supersede payload.
 type PlanIssueConsolidateResponse struct {
-	DryRun          bool                 `json:"dry_run"`
-	Mode            string               `json:"mode"`
-	Target          linear.TargetContext `json:"target"`
-	Source          string               `json:"source"`
-	Canonical       string               `json:"canonical"`
-	State           string               `json:"state"`
-	RelationID      string               `json:"relation_id,omitempty"`
-	TargetCommentID string               `json:"target_comment_id,omitempty"`
-	SourceCommentID string               `json:"source_comment_id,omitempty"`
-	PreservedLinks  []string             `json:"preserved_links,omitempty"`
-	Warnings        []string             `json:"warnings,omitempty"`
-	Changed         bool                 `json:"changed"`
-	PlannedActions  []string             `json:"planned_actions,omitempty"`
+	DryRun          bool                     `json:"dry_run"`
+	Mode            linear.ConsolidationMode `json:"mode"`
+	Target          linear.TargetContext     `json:"target"`
+	Source          string                   `json:"source"`
+	Canonical       string                   `json:"canonical"`
+	State           string                   `json:"state"`
+	RelationID      string                   `json:"relation_id,omitempty"`
+	TargetCommentID string                   `json:"target_comment_id,omitempty"`
+	SourceCommentID string                   `json:"source_comment_id,omitempty"`
+	PreservedLinks  []string                 `json:"preserved_links,omitempty"`
+	Warnings        []string                 `json:"warnings,omitempty"`
+	Changed         bool                     `json:"changed"`
+	PlannedActions  []string                 `json:"planned_actions,omitempty"`
 }
 
 // PlanIssueRelateRequest configures POST /api/plans/{id}/issues/{key}/relate or /unrelate.
@@ -636,24 +636,39 @@ func (c *Client) AssignPlanMilestone(ctx context.Context, id string, req PlanMil
 	return out, err
 }
 
-// DuplicatePlanIssue calls POST /api/plans/{id}/issues/{key}/duplicate.
-func (c *Client) DuplicatePlanIssue(ctx context.Context, id, key string, req PlanIssueConsolidateRequest, account string) (PlanIssueConsolidateResponse, error) {
+// ConsolidatePlanIssue calls POST /api/plans/{id}/issues/{key}/duplicate or /supersede.
+func (c *Client) ConsolidatePlanIssue(ctx context.Context, id, key string, mode linear.ConsolidationMode, req PlanIssueConsolidateRequest, account string) (PlanIssueConsolidateResponse, error) {
 	if id == "" {
 		id = "_"
 	}
+	var action string
+	//exhaustive:enforce
+	switch mode {
+	case linear.ConsolidationModeDuplicate:
+		action = "duplicate"
+	case linear.ConsolidationModeSupersede:
+		action = "supersede"
+	}
+	if action == "" {
+		return PlanIssueConsolidateResponse{}, &ClientError{
+			Kind:    ErrKindUsage,
+			Target:  c.target,
+			Message: "invalid consolidation mode",
+		}
+	}
 	var out PlanIssueConsolidateResponse
-	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/duplicate"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/"+action+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
 	return out, err
+}
+
+// DuplicatePlanIssue calls POST /api/plans/{id}/issues/{key}/duplicate.
+func (c *Client) DuplicatePlanIssue(ctx context.Context, id, key string, req PlanIssueConsolidateRequest, account string) (PlanIssueConsolidateResponse, error) {
+	return c.ConsolidatePlanIssue(ctx, id, key, linear.ConsolidationModeDuplicate, req, account)
 }
 
 // SupersedePlanIssue calls POST /api/plans/{id}/issues/{key}/supersede.
 func (c *Client) SupersedePlanIssue(ctx context.Context, id, key string, req PlanIssueConsolidateRequest, account string) (PlanIssueConsolidateResponse, error) {
-	if id == "" {
-		id = "_"
-	}
-	var out PlanIssueConsolidateResponse
-	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/supersede"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
-	return out, err
+	return c.ConsolidatePlanIssue(ctx, id, key, linear.ConsolidationModeSupersede, req, account)
 }
 
 // RelatePlanIssues calls POST /api/plans/{id}/issues/{key}/relate.

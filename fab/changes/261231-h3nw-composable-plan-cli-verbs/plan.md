@@ -134,19 +134,19 @@ Every new mutating verb (`project create`, `milestone create`, `milestone assign
 ### Phase 1: Linear Client & Consolidation Primitives
 
 - [x] T001 Extend `app/backend/internal/linear/types.go`, `app/backend/internal/linear/client.go`, and `app/backend/internal/linear/router.go` with `TargetContext`, `Issue` target/duplicate fields (`TeamName`, `ProjectID`, `ProjectSlug`, `ProjectName`, `DuplicateRelationIDs`), `CreateProject`, `ResolveProjectStatusID`, `ListProjectMilestones`, `CreateProjectMilestone`, `UpdateIssueMilestone`, `CreateRelatedRelation`, `CreateDuplicateRelation` (sharing `createIssueRelation` with `CreateBlockRelation`), and `RouterClient`/`RoutedAccountClient` forwarding <!-- R1 -->
-- [x] T002 [P] Create `app/backend/internal/linear/consolidate.go` with `ExtractURLs`, `FormatTargetLine`, `FormatConsolidationTargetComment`, `FormatConsolidationSourceComment`, and `HasCommentPrefix` plus unit tests in `app/backend/internal/linear/consolidate_test.go` and GraphQL tests in `app/backend/internal/linear/client_test.go` <!-- R1, R2 -->
+- [x] T002 [P] Create `app/backend/internal/linear/consolidate.go` with `ExtractURLs`, `FormatTargetLine`, `FormatConsolidationTargetComment`, `FormatConsolidationSourceComment`, and `HasCommentPrefix` plus unit tests in `app/backend/internal/linear/consolidate_test.go` and GraphQL tests in `app/backend/internal/linear/client_test.go` <!-- R1, R2 --> <!-- rework: add closed-set ConsolidationMode + ParseConsolidationMode with //exhaustive:enforce switches (A-018) and extract shared pure-Linear planning workflows into internal/linear/planning.go to eliminate server/CLI duplication and God functions (A-016, A-017) -->
 
 ### Phase 2: Server HTTP API & `internal/gridclient`
 
-- [x] T003 Create `app/backend/api/plans_planning.go` and register the 8 new routes in `app/backend/api/router.go` (`POST /api/plans/projects/create`, `GET /api/plans/{id}/milestones`, `POST /api/plans/{id}/milestones/create`, `POST /api/plans/{id}/milestones/assign`, `POST /api/plans/{id}/issues/{key}/duplicate`, `POST /api/plans/{id}/issues/{key}/supersede`, `POST /api/plans/{id}/issues/{key}/relate`, `POST /api/plans/{id}/issues/{key}/unrelate`) with `dry_run`, cache invalidation + `event: plans`, and zero dispatch/wake/`state.db` side effects <!-- R3 -->
-- [x] T004 Add typed request/response structs and client methods for all 8 planning routes in `app/backend/internal/gridclient/plan.go` <!-- R3 -->
+- [x] T003 Create `app/backend/api/plans_planning.go` and register the 8 new routes in `app/backend/api/router.go` (`POST /api/plans/projects/create`, `GET /api/plans/{id}/milestones`, `POST /api/plans/{id}/milestones/create`, `POST /api/plans/{id}/milestones/assign`, `POST /api/plans/{id}/issues/{key}/duplicate`, `POST /api/plans/{id}/issues/{key}/supersede`, `POST /api/plans/{id}/issues/{key}/relate`, `POST /api/plans/{id}/issues/{key}/unrelate`) with `dry_run`, cache invalidation + `event: plans`, and zero dispatch/wake/`state.db` side effects <!-- R3 --> <!-- rework: thin wrappers delegating to shared internal/linear/planning.go workflows (A-016, A-017), use linear.ConsolidationMode (A-018), skip slug == "_" in invalidatePlanRefs, enforce explicit project check for unassigned issues in consolidate -->
+- [x] T004 Add typed request/response structs and client methods for all 8 planning routes in `app/backend/internal/gridclient/plan.go` <!-- R3 --> <!-- rework: use typed linear.ConsolidationMode in consolidation request/response structs (A-018) -->
 
 ### Phase 3: Composable CLI Verbs & Tests
 
-- [x] T005 Create `app/backend/cmd/grid/plan_project.go` implementing shared target-printing & daemon-first/direct-fallback helpers and `grid plan project create` (`--name`, `--team`, `--desc`, `--content`, `--status`, policy flags, `--no-link`, `--account`, `--dry-run`, `--json`) and wire into `newPlanCmd()` in `app/backend/cmd/grid/plan.go` <!-- R4, R5 -->
-- [x] T006 [P] Create `app/backend/cmd/grid/plan_milestone.go` implementing `grid plan milestone list|create|assign` with daemon-first/direct-fallback routing, target printing, `--dry-run`, `--json`, and wire into `newPlanCmd()` in `app/backend/cmd/grid/plan.go` <!-- R4, R6 -->
-- [x] T007 [P] Create `app/backend/cmd/grid/plan_issue_planning.go` implementing `grid plan issue duplicate|supersede|relate|unrelate` with daemon-first/direct-fallback routing, target printing, source-link preservation, `--dry-run`, `--json`, wire into `newPlanIssueCmd()` in `app/backend/cmd/grid/plan.go`, and show `Milestone` and `Related` in `newPlanIssueShowCmd()` <!-- R4, R7, R8 -->
-- [x] T008 Add comprehensive HTTP tests in `app/backend/api/plans_planning_test.go` and CLI tests in `app/backend/cmd/grid/plan_planning_verbs_test.go` covering every verb, `--dry-run`, `--json`, pre-mutation target printing, source-link preservation, default-team `Duplicate`→`Canceled` fallback, symmetric `relate`/`unrelate`, daemon-first vs direct fallback, `--host`/MCP fail-closed, and zero dispatch/wake calls <!-- R3, R4, R5, R6, R7, R8 -->
+- [x] T005 Create `app/backend/cmd/grid/plan_project.go` implementing shared target-printing & daemon-first/direct-fallback helpers and `grid plan project create` (`--name`, `--team`, `--desc`, `--content`, `--status`, policy flags, `--no-link`, `--account`, `--dry-run`, `--json`) and wire into `newPlanCmd()` in `app/backend/cmd/grid/plan.go` <!-- R4, R5 --> <!-- rework: delegate direct fallback to shared internal/linear/planning.go with onTarget callback and unified error classification (A-016, A-017), unify single-account resolution with planClientForAccount with sorted Orgs -->
+- [x] T006 [P] Create `app/backend/cmd/grid/plan_milestone.go` implementing `grid plan milestone list|create|assign` with daemon-first/direct-fallback routing, target printing, `--dry-run`, `--json`, and wire into `newPlanCmd()` in `app/backend/cmd/grid/plan.go` <!-- R4, R6 --> <!-- rework: delegate direct fallback to shared internal/linear/planning.go with onTarget callback (A-016, A-017) -->
+- [x] T007 [P] Create `app/backend/cmd/grid/plan_issue_planning.go` implementing `grid plan issue duplicate|supersede|relate|unrelate` with daemon-first/direct-fallback routing, target printing, source-link preservation, `--dry-run`, `--json`, wire into `newPlanIssueCmd()` in `app/backend/cmd/grid/plan.go`, and show `Milestone` and `Related` in `newPlanIssueShowCmd()` <!-- R4, R7, R8 --> <!-- rework: delegate direct fallback to shared internal/linear/planning.go with linear.ConsolidationMode and onTarget callback (A-016, A-017, A-018) -->
+- [x] T008 Add comprehensive HTTP tests in `app/backend/api/plans_planning_test.go` and CLI tests in `app/backend/cmd/grid/plan_planning_verbs_test.go` covering every verb, `--dry-run`, `--json`, pre-mutation target printing, source-link preservation, default-team `Duplicate`→`Canceled` fallback, symmetric `relate`/`unrelate`, daemon-first vs direct fallback, `--host`/MCP fail-closed, and zero dispatch/wake calls <!-- R3, R4, R5, R6, R7, R8 --> <!-- rework: verify real hostWakePathFn() path and event: plans broadcast on live vs dry-run calls, plus exit-code parity between daemon and direct fallback -->
 
 ### Phase 4: Spec, Skill Sync & CLI Demo Evidence
 
@@ -165,42 +165,46 @@ Every new mutating verb (`project create`, `milestone create`, `milestone assign
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/linear.Client` and `RouterClient` implement `CreateProject`, `ResolveProjectStatusID`, `ListProjectMilestones`, `CreateProjectMilestone`, `UpdateIssueMilestone`, `CreateRelatedRelation`, and `CreateDuplicateRelation`, and `Issue` carries additive `TeamName`, `ProjectID`, `ProjectSlug`, `ProjectName`, and `DuplicateRelationIDs`
-- [ ] A-002 R2: `internal/linear/consolidate.go` extracts deduplicated `http(s)` URLs without trailing punctuation and formats idempotent consolidation/audit comments shared by server and direct CLI fallback
-- [ ] A-003 R3: All 8 `/api/plans/*` routes are registered (`POST` for all mutations, `GET` for milestone listing) with matching `internal/gridclient` methods, `dry_run` support, cache invalidation + `event: plans` on live changes, and zero dispatch/wake/`state.db` mutations
-- [ ] A-004 R4: Every mutating verb supports `--dry-run`, `--json`, and `--account`, prints `target: account=... · team=... · project=...` to stderr before mutating in human mode, emits a clean JSON envelope with `result.target` and empty stderr under `--json`, and routes daemon-first with local direct Linear fallback (fail-closed under `--host` and MCP tool child)
-- [ ] A-005 R5: `grid plan project create` validates inputs, resolves account and team, merges policy flags into `content`, attaches the `plan` label by default (`--no-link` opts out), and creates (or previews) the Linear Project without binding or dispatching
-- [ ] A-006 R6: `grid plan milestone list`, `create`, and `assign` work for single and batched issues, validate `YYYY-MM-DD` target dates and mutually exclusive `--milestone`/`--clear`, and are idempotent on repeat runs
-- [ ] A-007 R7: `grid plan issue duplicate` and `supersede` preserve source issue links and extracted URLs/relations on the canonical/replacement issue, wire `duplicate` vs `related` relations respectively, fall back cleanly from `Duplicate` to `Canceled` on default Linear teams, warn if source blocks other issues, and are retry-safe/idempotent
-- [ ] A-008 R8: `grid plan issue relate` and `unrelate` manage symmetric non-blocking `related` relations idempotently from either direction without affecting `blocks`, and `grid plan issue show` prints `Milestone` and `Related` when present
-- [ ] A-009 R9: `docs/specs/plan-to-plan/spec-plan-machine.md` and byte-identical `docs/site/skill/plan.md` / `app/backend/cmd/grid/skill/plan.md` (≤ 250 lines) document all new verbs and pass `TestSkillTopicsMatchCanonical`, `TestSkillTopicsWithinLineBudget`, `TestSkillTopicCommandsResolve`, and `TestPlanTopicRules`
+- [x] A-001 R1: `internal/linear.Client` and `RouterClient` implement `CreateProject`, `ResolveProjectStatusID`, `ListProjectMilestones`, `CreateProjectMilestone`, `UpdateIssueMilestone`, `CreateRelatedRelation`, and `CreateDuplicateRelation`, and `Issue` carries additive `TeamName`, `ProjectID`, `ProjectSlug`, `ProjectName`, and `DuplicateRelationIDs`
+- [x] A-002 R2: `internal/linear/consolidate.go` extracts deduplicated `http(s)` URLs without trailing punctuation and formats idempotent consolidation/audit comments shared by server and direct CLI fallback
+- [x] A-003 R3: All 8 `/api/plans/*` routes are registered (`POST` for all mutations, `GET` for milestone listing) with matching `internal/gridclient` methods, `dry_run` support, cache invalidation + `event: plans` on live changes, and zero dispatch/wake/`state.db` mutations
+- [x] A-004 R4: Every mutating verb supports `--dry-run`, `--json`, and `--account`, prints `target: account=... · team=... · project=...` to stderr before mutating in human mode, emits a clean JSON envelope with `result.target` and empty stderr under `--json`, and routes daemon-first with local direct Linear fallback (fail-closed under `--host` and MCP tool child)
+- [x] A-005 R5: `grid plan project create` validates inputs, resolves account and team, merges policy flags into `content`, attaches the `plan` label by default (`--no-link` opts out), and creates (or previews) the Linear Project without binding or dispatching
+- [x] A-006 R6: `grid plan milestone list`, `create`, and `assign` work for single and batched issues, validate `YYYY-MM-DD` target dates and mutually exclusive `--milestone`/`--clear`, and are idempotent on repeat runs
+- [x] A-007 R7: `grid plan issue duplicate` and `supersede` preserve source issue links and extracted URLs/relations on the canonical/replacement issue, wire `duplicate` vs `related` relations respectively, fall back cleanly from `Duplicate` to `Canceled` on default Linear teams, warn if source blocks other issues, and are retry-safe/idempotent
+- [x] A-008 R8: `grid plan issue relate` and `unrelate` manage symmetric non-blocking `related` relations idempotently from either direction without affecting `blocks`, and `grid plan issue show` prints `Milestone` and `Related` when present
+- [x] A-009 R9: `docs/specs/plan-to-plan/spec-plan-machine.md` and byte-identical `docs/site/skill/plan.md` / `app/backend/cmd/grid/skill/plan.md` (≤ 250 lines) document all new verbs and pass `TestSkillTopicsMatchCanonical`, `TestSkillTopicsWithinLineBudget`, `TestSkillTopicCommandsResolve`, and `TestPlanTopicRules`
 
 ### Behavioral Correctness
 
-- [ ] A-010 R3: Planning mutations never call `wakeBoundWorkspaces`, `Tick`, or `HostLoop`, never write `operator/host.wake` or `state.db`, and leave `blocks`/`BlockedBy` isolation from `related` intact
-- [ ] A-011 R4: `--dry-run` executes zero Linear GraphQL mutations across all 7 mutating verbs on both daemon and direct Linear paths
+- [x] A-010 R3: Planning mutations never call `wakeBoundWorkspaces`, `Tick`, or `HostLoop`, never write `operator/host.wake` or `state.db`, and leave `blocks`/`BlockedBy` isolation from `related` intact
+- [x] A-011 R4: `--dry-run` executes zero Linear GraphQL mutations across all 7 mutating verbs on both daemon and direct Linear paths
 
 ### Scenario Coverage
 
-- [ ] A-012 R9: `just test-backend-race` and `just lint` pass with zero errors/warnings across `internal/linear`, `api`, `internal/gridclient`, and `cmd/grid`
-- [ ] A-013 R9: `just demo plan-composable-verbs --before main` produces clean Before/After CLI transcripts exercising project creation, milestone create/list/assign, duplicate consolidation preserving source links, supersede, and relate/unrelate
+- [x] A-012 R9: `just test-backend-race` and `just lint` pass with zero errors/warnings across `internal/linear`, `api`, `internal/gridclient`, and `cmd/grid`
+- [x] A-013 R9: `just demo plan-composable-verbs --before main` produces clean Before/After CLI transcripts exercising project creation, milestone create/list/assign, duplicate consolidation preserving source links, supersede, and relate/unrelate
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R4, R5, R6, R7, R8: Usage errors (missing `--name`, invalid `--target-date`, both/neither `--milestone` and `--clear`, self-duplicate/self-supersede/self-relate, ambiguous multi-team/multi-account without `--team`/`--account`, both `--desc -` and `--content -`) fail fast with exit code `2` before any Linear mutation
-- [ ] A-015 R6, R7: Cross-project `milestone assign` without matching project fails closed before mutating any issue; default Linear teams lacking a `Duplicate` workflow state cleanly fall back to `Canceled` without issuing `workflowStateCreate`
+- [x] A-014 R4, R5, R6, R7, R8: Usage errors (missing `--name`, invalid `--target-date`, both/neither `--milestone` and `--clear`, self-duplicate/self-supersede/self-relate, ambiguous multi-team/multi-account without `--team`/`--account`, both `--desc -` and `--content -`) fail fast with exit code `2` before any Linear mutation
+- [x] A-015 R6, R7: Cross-project `milestone assign` without matching project fails closed before mutating any issue; default Linear teams lacking a `Duplicate` workflow state cleanly fall back to `Canceled` without issuing `workflowStateCreate`
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New Go code follows `cmd/grid/plan*.go`, `api/plans*.go`, and `internal/linear/` naming, error-wrapping, `outputSink`, and lock conventions with focused files and functions (no God functions >50 lines without clear reason)
-- [ ] A-017 No unnecessary duplication: Shared `createIssueRelation`, `ResolveProjectStatusID`, `lookupProject`, `consolidate.go` formatting, and `canFallbackPlanDirect` helpers are reused across server and CLI without copy-pasting
-- [ ] A-018 Closed sets and exhaustive switches: Any enum/closed-set type uses named types with `Parse*` and satisfies `just lint` (`exhaustive`) and `internal/exhaustiveguard`
+- [x] A-016 Pattern consistency: New Go code follows `cmd/grid/plan*.go`, `api/plans*.go`, and `internal/linear/` naming, error-wrapping, `outputSink`, and lock conventions with focused files and functions (no God functions >50 lines without clear reason)
+- [x] A-017 No unnecessary duplication: Shared `createIssueRelation`, `ResolveProjectStatusID`, `lookupProject`, `consolidate.go` formatting, and `canFallbackPlanDirect` helpers are reused across server and CLI without copy-pasting
+- [x] A-018 Closed sets and exhaustive switches: Any enum/closed-set type uses named types with `Parse*` and satisfies `just lint` (`exhaustive`) and `internal/exhaustiveguard`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 

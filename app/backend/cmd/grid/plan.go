@@ -100,34 +100,47 @@ func validateAccountFlag(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
+func resolveSinglePlanAccountClient(accountFlag string) (string, linear.RouterClient, error) {
 	acct, err := validateAccountFlag(accountFlag)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	store, err := planAccountStore()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
+	router := linear.NewMultiHostCache(
+		store,
+		linear.WithRouterClientOptions(linear.WithEndpoint(planEndpoint)),
+	)
 	if acct != "" {
-		return store.ClientFor(acct, linear.WithEndpoint(planEndpoint))
+		c, cerr := router.ClientForAccount(acct)
+		return acct, c, cerr
 	}
 	accounts, err := store.ResolveAccounts()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	switch len(accounts) {
 	case 0:
-		return nil, linear.ErrNoAPIKey
+		return "", nil, linear.ErrNoAPIKey
 	case 1:
-		return accounts[0].NewClient(linear.WithEndpoint(planEndpoint))
+		key := accounts[0].Metadata.OrgSlug
+		c, cerr := router.ClientForAccount(key)
+		return key, c, cerr
 	default:
 		orgs := make([]string, 0, len(accounts))
 		for _, a := range accounts {
 			orgs = append(orgs, a.Metadata.OrgSlug)
 		}
-		return nil, &linear.AmbiguousAccountError{Target: "account", Orgs: orgs}
+		sort.Strings(orgs)
+		return "", nil, &linear.AmbiguousAccountError{Target: "account", Orgs: orgs}
 	}
+}
+
+func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
+	_, c, err := resolveSinglePlanAccountClient(accountFlag)
+	return c, err
 }
 
 func planAccountRouter() (*linear.MultiHostCache, error) {

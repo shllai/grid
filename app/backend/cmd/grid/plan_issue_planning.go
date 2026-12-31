@@ -1,34 +1,34 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 
 	"grid/internal/gridclient"
 	"grid/internal/linear"
-	"grid/internal/planmachine"
 
 	"github.com/spf13/cobra"
 )
 
 func newPlanIssueDuplicateCmd() *cobra.Command {
-	return newPlanIssueConsolidateCmd("duplicate")
+	return newPlanIssueConsolidateCmd(linear.ConsolidationModeDuplicate)
 }
 
 func newPlanIssueSupersedeCmd() *cobra.Command {
-	return newPlanIssueConsolidateCmd("supersede")
+	return newPlanIssueConsolidateCmd(linear.ConsolidationModeSupersede)
 }
 
-func newPlanIssueConsolidateCmd(mode string) *cobra.Command {
+func newPlanIssueConsolidateCmd(mode linear.ConsolidationMode) *cobra.Command {
 	var reasonFlag, accountFlag string
 	var noPreserveLinks, dryRun, asJSON bool
 
 	use := "duplicate <source-key> <canonical-key>"
 	short := "Mark source issue as duplicate of canonical issue, preserving source links"
-	if mode == "supersede" {
+	//exhaustive:enforce
+	switch mode {
+	case linear.ConsolidationModeDuplicate:
+		// Default usage and description above.
+	case linear.ConsolidationModeSupersede:
 		use = "supersede <old-key> <replacement-key>"
 		short = "Supersede old issue with replacement issue, preserving source links"
 	}
@@ -64,7 +64,8 @@ func newPlanIssueConsolidateCmd(mode string) *cobra.Command {
 func runPlanIssueConsolidate(
 	cmd *cobra.Command,
 	sink outputSink,
-	mode, rawSource, rawTarget, reasonFlag, accountFlag string,
+	mode linear.ConsolidationMode,
+	rawSource, rawTarget, reasonFlag, accountFlag string,
 	noPreserveLinks, dryRun, asJSON bool,
 ) (gridclient.PlanIssueConsolidateResponse, bool, error) {
 	sourceKey, err := planIssueKey(rawSource)
@@ -98,15 +99,7 @@ func runPlanIssueConsolidate(
 	ctx := cmdContext(cmd)
 	client, cerr := resolveGridClient(cmd)
 	if cerr == nil {
-		var (
-			res  gridclient.PlanIssueConsolidateResponse
-			lerr error
-		)
-		if mode == "duplicate" {
-			res, lerr = client.DuplicatePlanIssue(ctx, "_", sourceKey, req, acct)
-		} else {
-			res, lerr = client.SupersedePlanIssue(ctx, "_", sourceKey, req, acct)
-		}
+		res, lerr := client.ConsolidatePlanIssue(ctx, "_", sourceKey, mode, req, acct)
 		if lerr == nil {
 			return res, false, nil
 		}
@@ -125,195 +118,44 @@ func runPlanIssueConsolidateDirect(
 	ctx context.Context,
 	sink outputSink,
 	asJSON bool,
-	mode, sourceKey string,
+	mode linear.ConsolidationMode,
+	sourceKey string,
 	req gridclient.PlanIssueConsolidateRequest,
 ) (gridclient.PlanIssueConsolidateResponse, error) {
 	accountKey, lClient, err := directClientForIssue(ctx, req.Account, sourceKey)
 	if err != nil {
 		return gridclient.PlanIssueConsolidateResponse{}, err
 	}
-	sourceIss, err := lClient.GetIssue(ctx, sourceKey)
-	if err != nil {
-		return gridclient.PlanIssueConsolidateResponse{}, err
-	}
-	targetIss, err := lClient.GetIssue(ctx, req.Target)
-	if err != nil {
-		return gridclient.PlanIssueConsolidateResponse{}, err
-	}
-
-	schema, err := lClient.GetTeamSchema(ctx, sourceIss.TeamID)
-	if err != nil {
-		return gridclient.PlanIssueConsolidateResponse{}, err
-	}
-	desiredState, desiredStateID, err := resolveConsolidateTargetState(schema, sourceIss.TeamKey, mode)
-	if err != nil {
-		return gridclient.PlanIssueConsolidateResponse{}, err
-	}
-
-	var warnings []string
-	if len(sourceIss.Blocks) > 0 {
-		warnings = append(warnings, fmt.Sprintf("%s currently blocks %s; blocks edges were preserved in comments and NOT rewired automatically",
-			sourceIss.Identifier, strings.Join(sourceIss.Blocks, ", ")))
-	}
-
-	var preservedLinks []string
-	if !req.NoPreserveLinks {
-		preservedLinks = linear.PreservedConsolidationURLs(sourceIss, targetIss)
-	}
-
-	needTargetComment := !req.NoPreserveLinks && !hasConsolidateComment(targetIss.Comments, linear.ConsolidationTargetHeadingPrefix(mode, sourceIss.Identifier, sourceIss.URL), linear.ConsolidationTargetHeadingPrefix(mode, sourceIss.Identifier, ""))
-	existingRelID := findConsolidateRelationID(mode, sourceIss, targetIss)
-	needRelation := existingRelID == ""
-	needSourceComment := !hasConsolidateComment(sourceIss.Comments, linear.ConsolidationSourceHeadingPrefix(mode, targetIss.Identifier, targetIss.URL), linear.ConsolidationSourceHeadingPrefix(mode, targetIss.Identifier, ""))
-	needStateMove := sourceIss.StateID != desiredStateID && sourceIss.CanonicalState != desiredState
-
-	targetCtx := directIssueTargetContext(ctx, lClient, accountKey, sourceIss)
-	printTargetContext(sink, asJSON, targetCtx)
-
-	planned := buildConsolidatePlan(mode, sourceIss, targetIss, desiredState, preservedLinks, needTargetComment, needRelation, needSourceComment, needStateMove)
-	if req.DryRun {
-		return gridclient.PlanIssueConsolidateResponse{
-			DryRun:         true,
-			Mode:           mode,
-			Target:         targetCtx,
-			Source:         sourceIss.Identifier,
-			Canonical:      targetIss.Identifier,
-			State:          desiredState,
-			PreservedLinks: preservedLinks,
-			Warnings:       warnings,
-			Changed:        len(planned) > 0,
-			PlannedActions: planned,
-		}, nil
-	}
-
-	changed := false
-	var targetCommentID, sourceCommentID string
-	relID := existingRelID
-	if relID == "existing" {
-		relID = ""
-	}
-
-	if needTargetComment {
-		cmBody := linear.FormatConsolidationTargetComment(
-			mode, sourceIss.Identifier, sourceIss.URL, sourceIss.Title, req.Reason,
-			preservedLinks, sourceIss.Blocks, sourceIss.BlockedBy, sourceIss.Related,
-		)
-		cm, cerr := lClient.CreateComment(ctx, targetIss.ID, cmBody)
-		if cerr != nil {
-			return gridclient.PlanIssueConsolidateResponse{}, cerr
-		}
-		targetCommentID = cm.ID
-		changed = true
-	}
-	if needRelation {
-		var rerr error
-		if mode == "duplicate" {
-			relID, rerr = lClient.CreateDuplicateRelation(ctx, sourceIss.ID, targetIss.ID)
-		} else {
-			relID, rerr = lClient.CreateRelatedRelation(ctx, sourceIss.ID, targetIss.ID)
-		}
-		if rerr != nil {
-			return gridclient.PlanIssueConsolidateResponse{}, rerr
-		}
-		changed = true
-	}
-	if needSourceComment {
-		cmBody := linear.FormatConsolidationSourceComment(mode, targetIss.Identifier, targetIss.URL, targetIss.Title, req.Reason)
-		cm, cerr := lClient.CreateComment(ctx, sourceIss.ID, cmBody)
-		if cerr != nil {
-			return gridclient.PlanIssueConsolidateResponse{}, cerr
-		}
-		sourceCommentID = cm.ID
-		changed = true
-	}
-	if needStateMove {
-		if _, serr := lClient.UpdateIssueState(ctx, sourceIss.ID, desiredStateID); serr != nil {
-			return gridclient.PlanIssueConsolidateResponse{}, serr
-		}
-		changed = true
-	}
-
-	return gridclient.PlanIssueConsolidateResponse{
-		DryRun:          false,
+	res, err := linear.PlanIssueConsolidate(ctx, lClient, linear.IssueConsolidateWorkflowInput{
 		Mode:            mode,
-		Target:          targetCtx,
-		Source:          sourceIss.Identifier,
-		Canonical:       targetIss.Identifier,
-		State:           desiredState,
-		RelationID:      relID,
-		TargetCommentID: targetCommentID,
-		SourceCommentID: sourceCommentID,
-		PreservedLinks:  preservedLinks,
-		Warnings:        warnings,
-		Changed:         changed,
+		SourceKey:       sourceKey,
+		TargetKey:       req.Target,
+		Reason:          req.Reason,
+		NoPreserveLinks: req.NoPreserveLinks,
+		DryRun:          req.DryRun,
+		Account:         directTargetAccountInfo(accountKey),
+		OnTarget: func(t linear.TargetContext) {
+			printTargetContext(sink, asJSON, t)
+		},
+	})
+	if err != nil {
+		return gridclient.PlanIssueConsolidateResponse{}, wrapPlanningDirectErr(err)
+	}
+	return gridclient.PlanIssueConsolidateResponse{
+		DryRun:          res.DryRun,
+		Mode:            res.Mode,
+		Target:          res.Target,
+		Source:          res.Source,
+		Canonical:       res.Canonical,
+		State:           res.State,
+		RelationID:      res.RelationID,
+		TargetCommentID: res.TargetCommentID,
+		SourceCommentID: res.SourceCommentID,
+		PreservedLinks:  res.PreservedLinks,
+		Warnings:        res.Warnings,
+		Changed:         res.Changed,
+		PlannedActions:  res.PlannedActions,
 	}, nil
-}
-
-func resolveConsolidateTargetState(schema linear.TeamSchema, teamKey, mode string) (string, string, error) {
-	if mode == "duplicate" {
-		if id, ok := schema.FindStateID(linear.StateDuplicate); ok {
-			return linear.StateDuplicate, id, nil
-		}
-	}
-	if id, ok := schema.FindStateID(linear.StateCanceled); ok {
-		return linear.StateCanceled, id, nil
-	}
-	return "", "", &planmachine.MissingStateError{TeamKey: cmp.Or(schema.TeamKey, teamKey), State: linear.StateCanceled}
-}
-
-func hasConsolidateComment(comments []linear.Comment, prefixURL, prefixBare string) bool {
-	if _, ok := linear.HasCommentPrefix(comments, prefixURL); ok {
-		return true
-	}
-	_, ok := linear.HasCommentPrefix(comments, prefixBare)
-	return ok
-}
-
-func findConsolidateRelationID(mode string, src, dst linear.Issue) string {
-	if mode == "duplicate" {
-		for _, rel := range src.DuplicateRelationIDs {
-			if rel.TargetID == dst.ID || strings.EqualFold(rel.TargetKey, dst.Identifier) {
-				return rel.ID
-			}
-		}
-		return ""
-	}
-	for _, rel := range src.RelatedRelationIDs {
-		if rel.TargetID == dst.ID || strings.EqualFold(rel.TargetKey, dst.Identifier) {
-			return rel.ID
-		}
-	}
-	if slices.Contains(src.Related, dst.Identifier) {
-		return "existing"
-	}
-	return ""
-}
-
-func buildConsolidatePlan(
-	mode string,
-	src, dst linear.Issue,
-	desiredState string,
-	preservedLinks []string,
-	needTargetComment, needRelation, needSourceComment, needStateMove bool,
-) []string {
-	var planned []string
-	if needTargetComment {
-		planned = append(planned, fmt.Sprintf("post link-preserving consolidation comment on %s (%d preserved link(s))", dst.Identifier, len(preservedLinks)))
-	}
-	if needRelation {
-		relName := "duplicate"
-		if mode == "supersede" {
-			relName = "related"
-		}
-		planned = append(planned, fmt.Sprintf("create %s relation %s -> %s", relName, src.Identifier, dst.Identifier))
-	}
-	if needSourceComment {
-		planned = append(planned, fmt.Sprintf("post audit comment on %s", src.Identifier))
-	}
-	if needStateMove {
-		planned = append(planned, fmt.Sprintf("transition %s from %s to %s", src.Identifier, cmp.Or(src.StateName, src.CanonicalState), desiredState))
-	}
-	return planned
 }
 
 func renderPlanIssueConsolidate(sink outputSink, res gridclient.PlanIssueConsolidateResponse) {
@@ -327,11 +169,13 @@ func renderPlanIssueConsolidate(sink outputSink, res gridclient.PlanIssueConsoli
 		}
 		return
 	}
-	if res.Mode == "supersede" {
+	//exhaustive:enforce
+	switch res.Mode {
+	case linear.ConsolidationModeDuplicate:
+		sink.Dataf("marked %s as duplicate of %s (state=%s, preserved_links=%d)\n", res.Source, res.Canonical, res.State, len(res.PreservedLinks))
+	case linear.ConsolidationModeSupersede:
 		sink.Dataf("superseded %s with %s (state=%s, preserved_links=%d)\n", res.Source, res.Canonical, res.State, len(res.PreservedLinks))
-		return
 	}
-	sink.Dataf("marked %s as duplicate of %s (state=%s, preserved_links=%d)\n", res.Source, res.Canonical, res.State, len(res.PreservedLinks))
 }
 
 // --- grid plan issue relate / unrelate ---
@@ -447,111 +291,29 @@ func runPlanIssueRelateDirect(
 	if err != nil {
 		return gridclient.PlanIssueRelateResponse{}, err
 	}
-	issA, err := lClient.GetIssue(ctx, keyA)
+	res, err := linear.PlanIssueRelateEdge(ctx, lClient, linear.IssueRelateWorkflowInput{
+		Add:       add,
+		IssueKey:  keyA,
+		TargetKey: req.Target,
+		DryRun:    req.DryRun,
+		Account:   directTargetAccountInfo(accountKey),
+		OnTarget: func(t linear.TargetContext) {
+			printTargetContext(sink, asJSON, t)
+		},
+	})
 	if err != nil {
-		return gridclient.PlanIssueRelateResponse{}, err
-	}
-	issB, err := lClient.GetIssue(ctx, req.Target)
-	if err != nil {
-		return gridclient.PlanIssueRelateResponse{}, err
-	}
-
-	targetCtx := directIssueTargetContext(ctx, lClient, accountKey, issA)
-	printTargetContext(sink, asJSON, targetCtx)
-
-	if add {
-		var existingID string
-		for _, rel := range issA.RelatedRelationIDs {
-			if rel.TargetID == issB.ID || strings.EqualFold(rel.TargetKey, issB.Identifier) {
-				existingID = rel.ID
-				break
-			}
-		}
-		if existingID != "" || slices.Contains(issA.Related, issB.Identifier) || slices.Contains(issB.Related, issA.Identifier) {
-			return gridclient.PlanIssueRelateResponse{
-				DryRun:       req.DryRun,
-				Target:       targetCtx,
-				Issue:        issA.Identifier,
-				RelatedIssue: issB.Identifier,
-				RelationID:   existingID,
-				Changed:      false,
-			}, nil
-		}
-		if req.DryRun {
-			return gridclient.PlanIssueRelateResponse{
-				DryRun:         true,
-				Target:         targetCtx,
-				Issue:          issA.Identifier,
-				RelatedIssue:   issB.Identifier,
-				Changed:        true,
-				PlannedActions: []string{fmt.Sprintf("create related link %s <-> %s", issA.Identifier, issB.Identifier)},
-			}, nil
-		}
-		relID, rerr := lClient.CreateRelatedRelation(ctx, issA.ID, issB.ID)
-		if rerr != nil {
-			return gridclient.PlanIssueRelateResponse{}, rerr
-		}
-		return gridclient.PlanIssueRelateResponse{
-			DryRun:       false,
-			Target:       targetCtx,
-			Issue:        issA.Identifier,
-			RelatedIssue: issB.Identifier,
-			RelationID:   relID,
-			Changed:      true,
-		}, nil
-	}
-
-	seen := map[string]bool{}
-	var relIDs []string
-	collect := func(refs []linear.RelationRef, other linear.Issue) {
-		for _, rel := range refs {
-			if rel.ID == "" || seen[rel.ID] {
-				continue
-			}
-			if rel.TargetID == other.ID || strings.EqualFold(rel.TargetKey, other.Identifier) {
-				seen[rel.ID] = true
-				relIDs = append(relIDs, rel.ID)
-			}
-		}
-	}
-	collect(issA.RelatedRelationIDs, issB)
-	collect(issB.RelatedRelationIDs, issA)
-
-	if len(relIDs) == 0 {
-		return gridclient.PlanIssueRelateResponse{
-			DryRun:       req.DryRun,
-			Target:       targetCtx,
-			Issue:        issA.Identifier,
-			RelatedIssue: issB.Identifier,
-			Removed:      false,
-			Changed:      false,
-		}, nil
-	}
-	if req.DryRun {
-		return gridclient.PlanIssueRelateResponse{
-			DryRun:         true,
-			Target:         targetCtx,
-			Issue:          issA.Identifier,
-			RelatedIssue:   issB.Identifier,
-			RemovedIDs:     relIDs,
-			Removed:        true,
-			Changed:        true,
-			PlannedActions: []string{fmt.Sprintf("delete related link(s) %s <-> %s (%s)", issA.Identifier, issB.Identifier, strings.Join(relIDs, ", "))},
-		}, nil
-	}
-	for _, id := range relIDs {
-		if derr := lClient.DeleteRelation(ctx, id); derr != nil {
-			return gridclient.PlanIssueRelateResponse{}, derr
-		}
+		return gridclient.PlanIssueRelateResponse{}, wrapPlanningDirectErr(err)
 	}
 	return gridclient.PlanIssueRelateResponse{
-		DryRun:       false,
-		Target:       targetCtx,
-		Issue:        issA.Identifier,
-		RelatedIssue: issB.Identifier,
-		RemovedIDs:   relIDs,
-		Removed:      true,
-		Changed:      true,
+		DryRun:         res.DryRun,
+		Target:         res.Target,
+		Issue:          res.Issue,
+		RelatedIssue:   res.RelatedIssue,
+		RelationID:     res.RelationID,
+		RemovedIDs:     res.RemovedIDs,
+		Removed:        res.Removed,
+		Changed:        res.Changed,
+		PlannedActions: res.PlannedActions,
 	}, nil
 }
 

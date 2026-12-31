@@ -437,8 +437,28 @@ func TestPlanPlanningVerbs_DaemonFirstAndDirectFallback(t *testing.T) {
 		t.Fatalf("missing target in JSON: %+v", res)
 	}
 
+	// Daemon exit-code parity checks (before closing daemon): unknown team -> exit 2, unknown milestone -> exit 1.
+	_, _, err = runPlanCLISplit(t, "", "project", "create", "--name", "Nope", "--team", "NOPE")
+	if err == nil || exitCode(err) != exitUsage {
+		t.Fatalf("daemon unknown team exit=%d, want 2 (err=%v)", exitCode(err), err)
+	}
+	_, _, err = runPlanCLISplit(t, "", "milestone", "assign", "SHL-1", "--milestone", "NoSuchMS")
+	if err == nil || exitCode(err) != 1 {
+		t.Fatalf("daemon unknown milestone exit=%d, want 1 (err=%v)", exitCode(err), err)
+	}
+
 	// 4. Stop local daemon -> verify direct Linear fallback works for all remaining verbs!
 	activePlanRig.apiTS.Close()
+
+	// Direct fallback exit-code parity checks: unknown team -> exit 2, unknown milestone -> exit 1.
+	_, _, err = runPlanCLISplit(t, "", "project", "create", "--name", "Nope", "--team", "NOPE")
+	if err == nil || exitCode(err) != exitUsage {
+		t.Fatalf("direct unknown team exit=%d, want 2 (err=%v)", exitCode(err), err)
+	}
+	_, _, err = runPlanCLISplit(t, "", "milestone", "assign", "SHL-1", "--milestone", "NoSuchMS")
+	if err == nil || exitCode(err) != 1 {
+		t.Fatalf("direct unknown milestone exit=%d, want 1 (err=%v)", exitCode(err), err)
+	}
 
 	// Milestone create (human + target on stderr) & list (--json).
 	out, errOut, err = runPlanCLISplit(t, "", "milestone", "create", "960a9fcf1722", "--name", "Wave 1", "--target-date", "2027-01-15")
@@ -546,5 +566,21 @@ func TestPlanPlanningVerbs_DaemonFirstAndDirectFallback(t *testing.T) {
 	}
 	if len(fake.mutations) != mutCount {
 		t.Fatalf("fail-closed or dry-run paths mutated Linear: %v", fake.mutations[mutCount:])
+	}
+
+	// Multi-account ambiguity without --account fails closed with exit 2 and sorted org list.
+	store, err := planAccountStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertAccount(linear.AccountEntry{
+		OrgID: "org-acme", OrgSlug: "acme", OrgName: "Acme",
+		AuthKind: linear.AccountAuthKindAPIKey, APIKey: "lin_api_acme_123456",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runPlanCLISplit(t, "", "project", "create", "--name", "Ambig")
+	if err == nil || exitCode(err) != exitUsage || !strings.Contains(err.Error(), "acme, shllai") {
+		t.Fatalf("multi-account ambiguity err=%v exit=%d, want exit 2 with sorted orgs", err, exitCode(err))
 	}
 }
