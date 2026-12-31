@@ -15,9 +15,9 @@
 
 import { useSyncExternalStore } from "react";
 
-export const GRID_CLIENT_API_CURRENT = 1;
-export const GRID_CLIENT_API_MIN = 1;
-export const GRID_CLIENT_API_MAX = 1;
+export const GRID_CLIENT_API_CURRENT = 2;
+export const GRID_CLIENT_API_MIN = 2;
+export const GRID_CLIENT_API_MAX = 2;
 export const GRID_API_VERSION_HEADER = "X-Grid-Api-Version";
 export const OFFLINE_HOST_SENTINEL = "__offline__";
 

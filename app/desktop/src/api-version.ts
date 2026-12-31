@@ -3,9 +3,9 @@
  * failure classification helpers, aligned with `app/backend/api/version_guard.go`.
  */
 
-export const GRID_CLIENT_API_CURRENT = 1;
-export const GRID_CLIENT_API_MIN = 1;
-export const GRID_CLIENT_API_MAX = 1;
+export const GRID_CLIENT_API_CURRENT = 2;
+export const GRID_CLIENT_API_MIN = 2;
+export const GRID_CLIENT_API_MAX = 2;
 export const GRID_API_VERSION_HEADER = "X-Grid-Api-Version";
 
 export interface HealthApiVersion {

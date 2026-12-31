@@ -108,6 +108,16 @@ import {
   type HealthApiVersion,
 } from "./api-version";
 import {
+  DESKTOP_GRID_V2_ACTIVATION_POINT,
+  emptyDesktopHostV2Registry,
+  getDesktopHostV2State,
+  parseV2HostStateReport,
+  parseV2TabAddressPayload,
+  upsertDesktopHostV2State,
+  validateV2MoveBridgeRequest,
+  type DesktopHostV2Registry,
+} from "./grid-v2-bridge";
+import {
   augmentPath,
   daemonActionArgs,
   DaemonAction,
@@ -4966,6 +4976,99 @@ function registerIpcHandlers(): void {
     restartToUpdate();
     return { ok: true };
   });
+
+  let gridV2Registry: DesktopHostV2Registry = emptyDesktopHostV2Registry();
+
+  ipcMain.handle(
+    DESKTOP_GRID_V2_ACTIVATION_POINT.channels.reportState,
+    (event, payload: unknown): IpcResult => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      const hostId = payloadFieldHostId(payload);
+      const resolved = resolveSenderHostView(event, hostId);
+      if (!resolved.ok) {
+        if (!bundledUiEnabled && findViewByWebContentsId(views, event.sender.id) === null) {
+          return { ok: true };
+        }
+        return { ok: false, error: resolved.error };
+      }
+      const parsed = parseV2HostStateReport(resolved.entry.hostId, payload);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      gridV2Registry = upsertDesktopHostV2State(
+        gridV2Registry,
+        resolved.entry.windowId,
+        resolved.entry.hostId,
+        parsed.value.report,
+      );
+      return { ok: true };
+    },
+  );
+
+  ipcMain.handle(
+    DESKTOP_GRID_V2_ACTIVATION_POINT.channels.getState,
+    (event, payload: unknown) => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      const hostId = payloadFieldHostId(payload);
+      const resolved = resolveSenderHostView(event, hostId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const entry = getDesktopHostV2State(
+        gridV2Registry,
+        resolved.entry.windowId,
+        resolved.entry.hostId,
+      );
+      return { ok: true, state: entry };
+    },
+  );
+
+  ipcMain.handle(
+    DESKTOP_GRID_V2_ACTIVATION_POINT.channels.reportTabAddress,
+    (event, payload: unknown) => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      const hostId = payloadFieldHostId(payload);
+      const resolved = resolveSenderHostView(event, hostId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const state = getDesktopHostV2State(
+        gridV2Registry,
+        resolved.entry.windowId,
+        resolved.entry.hostId,
+      );
+      const parsed = parseV2TabAddressPayload(payload, state?.canonicalOrigin ?? null);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      return { ok: true, address: parsed.value };
+    },
+  );
+
+  ipcMain.handle(
+    DESKTOP_GRID_V2_ACTIVATION_POINT.channels.validateMove,
+    (event, payload: unknown) => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      const hostId = payloadFieldHostId(payload);
+      const resolved = resolveSenderHostView(event, hostId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const state = getDesktopHostV2State(
+        gridV2Registry,
+        resolved.entry.windowId,
+        resolved.entry.hostId,
+      );
+      if (!state?.durableHostId) {
+        return { ok: false, error: "host durable identity not registered" };
+      }
+      const parsed = validateV2MoveBridgeRequest(state.durableHostId, payload);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      return { ok: true, move: parsed.value };
+    },
+  );
 
   // accent:* — the SPA's raw instance-accent report, gated exactly like
   // `badge:*` (registered host origins + welcome). The payload is the

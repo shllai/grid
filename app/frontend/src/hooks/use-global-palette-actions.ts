@@ -24,8 +24,8 @@ import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { buildStatusBarToggleAction } from "@/lib/palette/view";
 import { useToast } from "@/components/toast";
 import { DAEMON_SERVER, deleteCron, getCron, getHopRepos, getSettingsEntries, muteCron, postSettings, restartOpenAIMCP, type CronEntry, type HopReposResponse } from "@/api/client";
-import { fetchGridHost } from "@/api/grid-client";
-import type { ReconciledHostWorkspace } from "@/types/grid";
+import { fetchGridV2Workspace } from "@/api/grid-v2-client";
+import type { PageV2 } from "@/types/grid-v2";
 import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
 import type { PaletteAction } from "@/components/command-palette";
 import { HELP_URL } from "@/components/global-chrome";
@@ -115,7 +115,8 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const { openNewSheet } = useNewSheet();
   const { byAction: bindingByAction, host: bindingHost } = useKeybindings();
   const [hopData, setHopData] = useState<HopReposResponse>({ status: "missing", repos: [] });
-  const [gridWorkspaces, setGridWorkspaces] = useState<ReconciledHostWorkspace[]>([]);
+  const [gridHostId, setGridHostId] = useState<string>("");
+  const [gridPages, setGridPages] = useState<PageV2[]>([]);
 
   useEffect(() => {
     if (typeof getHopRepos !== "function") return;
@@ -131,12 +132,17 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   }, [paletteOpen]);
 
   useEffect(() => {
-    if (typeof fetchGridHost !== "function") return;
+    if (typeof fetchGridV2Workspace !== "function") return;
     let cancelled = false;
-    void fetchGridHost()
+    void fetchGridV2Workspace()
       .then((res) => {
-        if (!cancelled && Array.isArray(res?.workspaces)) {
-          setGridWorkspaces(res.workspaces);
+        const ws = res?.workspace;
+        if (!cancelled && ws) {
+          setGridHostId(ws.host_id);
+          const ordered = ws.page_order
+            .map((id) => ws.pages[id])
+            .filter((p): p is PageV2 => Boolean(p));
+          setGridPages(ordered);
         }
       })
       .catch(() => {});
@@ -912,15 +918,18 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   );
   const workspaceHeaderActions: PaletteAction[] = useMemo(
     () =>
-      gridWorkspaces.map((ws) => ({
-        id: `switch-workspace-${ws.slug}`,
-        label: `Workspace: Switch to ${ws.name}`,
+      gridPages.map((pg) => ({
+        id: `switch-page-${pg.id}`,
+        label: `Page: Switch to ${pg.title || pg.id}`,
         onSelect: () => {
-          void navigate({ to: "/workspace/$workspace", params: { workspace: ws.slug } });
+          void navigate({
+            to: "/workspace/$workspace",
+            params: { workspace: gridHostId || pg.id },
+          });
           if (isMobile) setSidebarOpen(false);
         },
       })),
-    [gridWorkspaces, isMobile, navigate, setSidebarOpen],
+    [gridPages, gridHostId, isMobile, navigate, setSidebarOpen],
   );
 
   // `Workspace: Create` is global, not route-scoped: the Host page and the
@@ -955,7 +964,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const hopActions: PaletteAction[] = useMemo(() => {
     if (hopData.status === "missing") return [];
     const actions: PaletteAction[] = [];
-    const existingWorkspaceSlugs = gridWorkspaces.map((w) => w.slug);
+    const existingWorkspaceSlugs = gridPages.map((p) => p.title);
 
     if (hopData.status === "ready") {
       actions.push({
@@ -998,7 +1007,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     });
 
     return actions;
-  }, [hopData, gridWorkspaces, createWorkspace, cloneHopWorkspace]);
+  }, [hopData, gridPages, createWorkspace, cloneHopWorkspace]);
 
   const planQueue = usePlanQueue();
   const planBound =

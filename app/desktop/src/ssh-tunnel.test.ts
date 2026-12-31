@@ -144,7 +144,7 @@ test("SshTunnelManager connects, tracks unexpected disconnect, tests connection,
         JSON.stringify({
           status: "ok",
           version: "0.2.0",
-          api: { current: 1, min: 1, max: 1 },
+          api: { current: 2, min: 2, max: 2 },
           host: { hostname: "vm-box", os: "linux", instanceName: "vm-box" },
         }),
         { status: 200, headers: { "content-type": "application/json" } },

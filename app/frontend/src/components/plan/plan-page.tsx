@@ -13,16 +13,11 @@ import {
   type PlanMergeMode,
 } from "@/api/client";
 import {
-  createGridWorkspace,
-  deleteGridWorkspace,
-  fetchGridHost,
-  fetchGridWorkspace,
-  updateGridWorkspace,
-} from "@/api/grid-client";
+  createGridV2Page,
+  fetchGridV2Workspace,
+} from "@/api/grid-v2-client";
 import { controlClass } from "@/components/control";
-import { GridSidebar } from "@/components/grid/grid-sidebar";
-import { GridStatusBar } from "@/components/grid/grid-status-bar";
-import { slugifyWorkspaceName } from "@/components/grid/grid-empty-states";
+import { GridV2Sidebar } from "@/components/grid/v2/grid-v2-sidebar";
 import { LogoSpinner } from "@/components/logo-spinner";
 import { OperatorStateGlyph } from "@/components/operator-state-glyph";
 import { Shell } from "@/components/shell/shell";
@@ -38,9 +33,8 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { usePlanDetail } from "@/hooks/use-plan";
 import { useLinearAuthStatus } from "@/hooks/use-linear-auth";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
-import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
-import type { ReconciledHost } from "@/types/grid";
+import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import { setComposeText } from "@/lib/compose-draft-store";
 import { buildPlanPageActions } from "@/lib/palette/plan";
 import { isValidPlanId } from "@/lib/plan-address";
@@ -117,8 +111,6 @@ export function PlanPage() {
   return <PlanPageContent key={params.id} planId={params.id} />;
 }
 
-const noop = () => {};
-
 function PlanPageContent({ planId }: { planId: string }) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -127,15 +119,15 @@ function PlanPageContent({ planId }: { planId: string }) {
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
   const { openSettings } = useSettingsDialog();
   const { servers, sessionsByServer, isConnectedByServer } = useSessionContext();
-  const [gridHost, setGridHost] = useState<ReconciledHost | null>(null);
+  const [gridWorkspace, setGridWorkspace] = useState<ReconciledWorkspaceV2 | null>(null);
   const [sidebarMutating, setSidebarMutating] = useState(false);
 
   const loadGridHost = useCallback(async () => {
     try {
-      const next = await fetchGridHost();
-      setGridHost(next);
+      const next = await fetchGridV2Workspace();
+      setGridWorkspace(next);
     } catch {
-      // Keep existing host snapshot when offline.
+      // Keep existing workspace snapshot when offline.
     }
   }, []);
 
@@ -567,97 +559,68 @@ function PlanPageContent({ planId }: { planId: string }) {
     [detail?.issues],
   );
 
-  // GridSidebar integration (matches HostOverviewPage & GridWorkspacePage)
-  const handleSidebarSelectWorkspace = useCallback(
-    (slugOrId: string) => {
-      void navigate({
-        to: "/workspace/$workspace",
-        params: { workspace: slugOrId },
-      });
-      if (isMobile) dismissSidebar();
-    },
-    [navigate, isMobile, dismissSidebar],
-  );
-
-  const handleSidebarCreateWorkspace = useCallback(
-    async (slug: string, name: string) => {
-      if (sidebarMutating) return;
-      setSidebarMutating(true);
-      try {
-        const current = gridHost ?? (await fetchGridHost());
-        const normalizedSlug = slugifyWorkspaceName(slug || name);
-        const created = await createGridWorkspace({
-          expected_rev: current.host.rev,
-          slug: normalizedSlug,
-          name: name.trim() || normalizedSlug,
+  // GridV2Sidebar integration
+  const handleSidebarSelectPage = useCallback(
+    (pageId: string, focusedTabId?: string | null) => {
+      const hostId = gridWorkspace?.workspace?.host_id || pageId;
+      if (focusedTabId) {
+        void navigate({
+          to: "/workspace/$workspace/$tab",
+          params: { workspace: hostId, tab: focusedTabId },
         });
-        await loadGridHost();
+      } else {
         void navigate({
           to: "/workspace/$workspace",
-          params: { workspace: created.workspace.slug },
+          params: { workspace: hostId },
         });
-        if (isMobile) dismissSidebar();
-      } catch (err) {
-        addToast(err instanceof Error ? err.message : "Failed to create workspace", "error");
-      } finally {
-        setSidebarMutating(false);
       }
+      if (isMobile) dismissSidebar();
     },
-    [sidebarMutating, gridHost, loadGridHost, navigate, isMobile, dismissSidebar, addToast],
+    [gridWorkspace?.workspace?.host_id, navigate, isMobile, dismissSidebar],
   );
 
-  const handleSidebarRenameWorkspace = useCallback(
-    async (wsId: string, name: string) => {
-      try {
-        const reconciled = await fetchGridWorkspace(wsId);
-        if (!reconciled.workspace) return;
-        await updateGridWorkspace(wsId, {
-          expected_rev: reconciled.workspace.rev,
-          name,
-        });
-        await loadGridHost();
-      } catch (err) {
-        addToast(err instanceof Error ? err.message : "Failed to rename workspace", "error");
-      }
-    },
-    [loadGridHost, addToast],
-  );
+  const handleSidebarCreatePage = useCallback(async () => {
+    if (sidebarMutating) return;
+    setSidebarMutating(true);
+    try {
+      const current = gridWorkspace ?? (await fetchGridV2Workspace());
+      const rev = current.workspace?.rev ?? 1;
+      const created = await createGridV2Page({
+        expected_rev: rev,
+        title: "Terminal",
+        tab: { kind: "terminal", title: "Terminal", terminal: {} },
+      });
+      await loadGridHost();
+      void navigate({
+        to: "/workspace/$workspace/$tab",
+        params: { workspace: created.workspace.host_id, tab: created.tab.id },
+      });
+      if (isMobile) dismissSidebar();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "Failed to create Page", "error");
+    } finally {
+      setSidebarMutating(false);
+    }
+  }, [sidebarMutating, gridWorkspace, loadGridHost, navigate, isMobile, dismissSidebar, addToast]);
 
-  const handleSidebarDeleteWorkspace = useCallback(
-    async (wsId: string) => {
-      try {
-        const current = gridHost ?? (await fetchGridHost());
-        await deleteGridWorkspace(wsId, { expected_rev: current.host.rev });
-        await loadGridHost();
-      } catch (err) {
-        addToast(err instanceof Error ? err.message : "Failed to delete workspace", "error");
-      }
-    },
-    [gridHost, loadGridHost, addToast],
-  );
-
-  const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
   const { isDragging: sidebarResizing, sidebarResizeHandle } =
     useSidebarResize();
 
   const sidebarElement = (
-    <GridSidebar
-      hostData={gridHost}
-      workspaceData={null}
-      activeTabId={null}
-      hoveredDropTabId={null}
+    <GridV2Sidebar
+      workspaceData={gridWorkspace}
+      activePlanId={planId}
       mutating={sidebarMutating}
-      onSelectWorkspace={handleSidebarSelectWorkspace}
-      onCreateWorkspace={(slug, name) => void handleSidebarCreateWorkspace(slug, name)}
-      onRenameWorkspace={(wsId, name) => void handleSidebarRenameWorkspace(wsId, name)}
-      onDeleteWorkspace={(wsId) => void handleSidebarDeleteWorkspace(wsId)}
-      onSelectTab={noop}
-      onCreateTab={noop}
-      onReorderTabs={noop}
-      onRenameTab={noop}
-      onRequestCloseTab={noop}
-      closedEntries={[]}
-      onReopenClosed={noop}
+      onSelectPage={handleSidebarSelectPage}
+      onCreatePage={() => void handleSidebarCreatePage()}
+      onOpenPlan={(slugId) => void navigate({ to: "/plan/$id", params: { id: slugId } })}
+      onOpenPlanQueue={(slugId) => {
+        void navigate({ to: "/plan/$id", params: { id: slugId } });
+        planQueue?.openQueue?.();
+      }}
+      onOpenWorkspace={(hostId) =>
+        void navigate({ to: "/workspace/$workspace", params: { workspace: hostId } })
+      }
     />
   );
 
@@ -674,17 +637,7 @@ function PlanPageContent({ planId }: { planId: string }) {
         sidebarChildren={sidebarElement}
         sidebarResizing={sidebarResizing}
         sidebarResizeHandle={sidebarResizeHandle}
-        statusBarChildren={
-          !isMobile ? (
-            <GridStatusBar
-              workspace={null}
-              onOpenShortcuts={() => openSettings(SETTINGS_PLACES.shortcuts)}
-              expanded={statusBarExpanded}
-              onToggleExpanded={setStatusBarExpanded}
-              sidebarOpen={sidebarOpen}
-            />
-          ) : null
-        }
+        statusBarChildren={null}
       >
         <main
           style={{ gridArea: "content" }}

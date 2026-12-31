@@ -63,7 +63,7 @@ import { subscribeWorkspaceLauncher, type WorkspaceBootMode } from "@/lib/worksp
 import { isModalOpen } from "@/lib/overlay-presence";
 import { CommandPalette, type PaletteAction } from "@/components/command-palette";
 import { getHosts, DAEMON_SERVER } from "@/api/client";
-import { fetchGridHost, resolveGridTarget } from "@/api/grid-client";
+import { fetchGridV2Workspace, resolveGridV2Target } from "@/api/grid-v2-client";
 import { resolveHostHttpUrl, useHostConnection } from "@/lib/host-connection";
 import { parseGridCanonicalRef } from "@/lib/grid-chords";
 import {
@@ -82,7 +82,7 @@ import { type SpaRouteFirstSegment } from "@/lib/web-url";
 import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts";
 import { useShellNotifications } from "@/hooks/use-shell-notifications";
 import type { ProjectSession } from "@/types";
-import type { ReconciledHost } from "@/types/grid";
+import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 
 const SettingsDialog = lazy(() => import("@/components/settings-dialog").then((m) => ({ default: m.SettingsDialog })));
 const QuakeTerminal = lazy(() => import("@/components/quake-terminal").then((m) => ({ default: m.QuakeTerminal })));
@@ -360,14 +360,14 @@ function AppLayoutContent() {
 
   const hostConn = useHostConnection();
   const bundledBlocked = hostConn.mode === "bundled" && hostConn.status !== "connected";
-  const [gridHost, setGridHost] = useState<ReconciledHost | null>(null);
+  const [gridWorkspace, setGridWorkspace] = useState<ReconciledWorkspaceV2 | null>(null);
   const refreshGridHost = useCallback(() => {
     if (hostConn.mode === "bundled" && hostConn.status !== "connected") {
-      setGridHost(null);
+      setGridWorkspace(null);
       return;
     }
-    void fetchGridHost()
-      .then((res) => setGridHost(res))
+    void fetchGridV2Workspace()
+      .then((res) => setGridWorkspace(res))
       .catch(() => {});
   }, [hostConn.mode, hostConn.status]);
 
@@ -399,25 +399,28 @@ function AppLayoutContent() {
     });
   }, [refreshGridHost]);
 
-  const gridWorkspaceSlugs = useMemo(
-    () => (gridHost?.workspaces ?? []).map((ws) => ws.slug),
-    [gridHost],
-  );
+  const gridWorkspaceSlugs = useMemo(() => {
+    const ws = gridWorkspace?.workspace;
+    if (!ws) return [];
+    return ws.page_order
+      .map((id) => ws.pages[id]?.title || id)
+      .filter(Boolean);
+  }, [gridWorkspace]);
   const gridSessionsRecord = useMemo(() => {
     const rec: Record<string, ProjectSession[] | undefined> = {};
-    for (const ws of gridHost?.workspaces ?? []) {
-      const sessionPath = ws.default_cwd || ws.path;
-      rec[ws.slug] = sessionPath
-        ? [{ name: ws.name, sessionPath, windows: [] }]
+    const ws = gridWorkspace?.workspace;
+    if (ws) {
+      const sessionPath = ws.default_cwd || ws.operator_root;
+      rec[ws.host_id] = sessionPath
+        ? [{ name: ws.name || ws.host_id, sessionPath, windows: [] }]
         : [];
     }
     return rec;
-  }, [gridHost]);
+  }, [gridWorkspace]);
   const layoutActiveWorkspace = workspaceParam ?? "";
   const layoutCurrentPath = useMemo(() => {
-    if (!layoutActiveWorkspace) return undefined;
-    return gridHost?.workspaces.find((ws) => ws.slug === layoutActiveWorkspace)?.default_cwd;
-  }, [gridHost, layoutActiveWorkspace]);
+    return gridWorkspace?.workspace?.default_cwd || undefined;
+  }, [gridWorkspace]);
 
   const handleLauncherCreateWorkspace = useCallback(
     (name: string, path: string | undefined, bootMode: WorkspaceBootMode) => {
@@ -713,19 +716,14 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
               });
               return;
             }
-            void resolveGridTarget({
-              workspace: gridRef.workspace,
-              tab: gridRef.tab,
-              fragment: gridRef.fragment,
-            })
+            void resolveGridV2Target(gridRef.tab)
               .then((resolved) => {
                 void navigate({
                   to: "/workspace/$workspace/$tab",
                   params: {
-                    workspace: resolved.workspace_slug,
+                    workspace: resolved.host_id,
                     tab: resolved.tab_id,
                   },
-                  hash: resolved.surface_id || gridRef.fragment || undefined,
                 });
               })
               .catch(() => {
@@ -735,7 +733,6 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
                     workspace: gridRef.workspace,
                     tab: gridRef.tab!,
                   },
-                  hash: gridRef.fragment || undefined,
                 });
               });
           },
@@ -754,20 +751,15 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
         sessionsByServer,
         inShell: isShell(),
         remoteHosts,
-        onNavigateLocal: (targetServer, windowId, fragment) => {
-          void resolveGridTarget({
-            workspace: targetServer,
-            tab: windowId,
-            fragment,
-          })
+        onNavigateLocal: (targetServer, windowId) => {
+          void resolveGridV2Target(windowId)
             .then((resolved) => {
               void navigate({
                 to: "/workspace/$workspace/$tab",
                 params: {
-                  workspace: resolved.workspace_slug,
+                  workspace: resolved.host_id,
                   tab: resolved.tab_id,
                 },
-                hash: resolved.surface_id || fragment || undefined,
               });
             })
             .catch(() => {

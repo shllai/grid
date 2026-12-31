@@ -15,8 +15,8 @@ import {
   type PlanCounts,
   type PlanRow,
 } from "@/api/client";
-import { fetchGridHost } from "@/api/grid-client";
-import { useOptionalGridWorkspace } from "@/contexts/grid-workspace-context";
+import { fetchGridV2Workspace } from "@/api/grid-v2-client";
+import { useOptionalGridV2Workspace } from "@/contexts/grid-v2-workspace-context";
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useOptionalToast } from "@/components/toast";
@@ -532,7 +532,7 @@ export function PlansSection({
   onSidebarResizeStart,
 }: PlansSectionProps) {
   const planQueue = usePlanQueue();
-  const gridWorkspace = useOptionalGridWorkspace();
+  const gridWorkspace = useOptionalGridV2Workspace();
   const newSheet = useOptionalNewSheet();
   const toast = useOptionalToast();
 
@@ -555,15 +555,13 @@ export function PlansSection({
 
   const hasUnboundPlan = plans.some((p) => p.workspaces.length === 0);
   useEffect(() => {
-    if (!hasUnboundPlan || gridWorkspace?.hostData) return;
+    if (!hasUnboundPlan || gridWorkspace?.workspace) return;
     let cancelled = false;
-    fetchGridHost()
-      .then((host) => {
+    fetchGridV2Workspace()
+      .then((rec) => {
         if (cancelled) return;
-        const list = (host?.workspaces ?? [])
-          .filter((ws) => !ws.protected && ws.slug !== DAEMON_SERVER && ws.slug !== "_operator")
-          .map((ws) => ({ name: ws.slug }));
-        setFetchedGridWorkspaces(list);
+        const hid = rec?.workspace?.host_id;
+        setFetchedGridWorkspaces(hid ? [{ name: hid }] : []);
       })
       .catch(() => {
         // Ignore transient fetch failures; the bind popover still offers + Create workspace.
@@ -571,7 +569,7 @@ export function PlansSection({
     return () => {
       cancelled = true;
     };
-  }, [hasUnboundPlan, gridWorkspace?.hostData]);
+  }, [hasUnboundPlan, gridWorkspace?.workspace]);
 
   const totalNeedsYou = plansConfigured
     ? plans.reduce((sum, p) => sum + (!p.error && p.counts ? p.counts.needs_you : 0), 0)
@@ -580,19 +578,18 @@ export function PlansSection({
   const liveWorkspaces = useMemo(() => {
     const seen = new Set<string>();
     const out: { name: string }[] = [];
-    const add = (slug: string) => {
-      if (!slug || slug === DAEMON_SERVER || slug === "_operator" || seen.has(slug)) return;
-      seen.add(slug);
-      out.push({ name: slug });
+    const add = (id: string) => {
+      if (!id || id === DAEMON_SERVER || id === "_operator" || seen.has(id)) return;
+      seen.add(id);
+      out.push({ name: id });
     };
-    for (const ws of gridWorkspace?.hostData?.workspaces ?? []) {
-      if (!ws.protected) add(ws.slug);
-    }
-    if (!gridWorkspace?.hostData) {
+    if (gridWorkspace?.workspace?.host_id) {
+      add(gridWorkspace.workspace.host_id);
+    } else {
       for (const ws of fetchedGridWorkspaces) add(ws.name);
     }
     return out;
-  }, [gridWorkspace?.hostData, fetchedGridWorkspaces]);
+  }, [gridWorkspace?.workspace?.host_id, fetchedGridWorkspaces]);
 
   const handleBindExisting = useCallback(
     async (plan: PlanRow, workspace: string) => {

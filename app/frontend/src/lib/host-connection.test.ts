@@ -34,13 +34,13 @@ afterEach(() => {
 function bundledConn(overrides: Partial<HostConnection> = {}): HostConnection {
   return {
     hostId: "h1",
-    durableHostId: "host_01JXYZ",
+    durableHostId: "host_y8m4k2qx7n3p",
     name: "host-a",
     origin: "http://127.0.0.1:21001",
     wsOrigin: "ws://127.0.0.1:21001",
     canonicalUrl: null,
     mode: "bundled",
-    negotiatedApiVersion: 1,
+    negotiatedApiVersion: 2,
     health: { status: "ok" },
     status: "connected",
     error: null,
@@ -70,12 +70,13 @@ describe("host-connection", () => {
     expect(hostStorageKey("grid-server", hostB)).toBe("grid:host:h2:grid-server");
   });
 
-  it("negotiates API versions and handles legacy transition servers", () => {
-    expect(checkServerApiCompatibility({ current: 1, min: 1, max: 1 })).toEqual({
+  it("negotiates API v2 and rejects legacy v1 and mismatched servers", () => {
+    expect(checkServerApiCompatibility({ current: 2, min: 2, max: 2 })).toEqual({
       ok: true,
-      negotiated: 1,
+      negotiated: 2,
     });
-    expect(checkServerApiCompatibility(undefined)).toEqual({ ok: true, negotiated: 1 });
+    expect(checkServerApiCompatibility(undefined).ok).toBe(false);
+    expect(checkServerApiCompatibility({ current: 1, min: 1, max: 1 }).ok).toBe(false);
     expect(checkServerApiCompatibility({ current: 99, min: 99, max: 99 }).ok).toBe(false);
   });
 
@@ -164,14 +165,14 @@ describe("host-connection", () => {
     globalThis.fetch = fetchMock;
 
     const res = await hostFetch(
-      "/api/grid/workspaces",
-      { method: "POST", body: JSON.stringify({ slug: "s", name: "S", expected_rev: 0 }) },
+      "/api/grid/pages",
+      { method: "POST", body: JSON.stringify({ title: "S", expected_rev: 1 }) },
       conn,
     );
     expect(res.status).toBe(426);
 
     const sentHeaders = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers);
-    expect(sentHeaders.get(GRID_API_VERSION_HEADER)).toBe("1");
+    expect(sentHeaders.get(GRID_API_VERSION_HEADER)).toBe("2");
     expect(getActiveHostConnection().status).toBe("version_incompatible");
     expect(getActiveHostConnection().errorCode).toBe("incompatible_api_version");
   });
@@ -180,7 +181,7 @@ describe("host-connection", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/api/health")) {
-        return new Response(JSON.stringify({ status: "ok", api: { current: 1, min: 1, max: 1 } }), {
+        return new Response(JSON.stringify({ status: "ok", api: { current: 2, min: 2, max: 2 } }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });

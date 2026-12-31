@@ -67,9 +67,9 @@ vi.mock("@/api/client", async (importOriginal) => ({
   bindPlan: mocks.bindPlan,
 }));
 
-vi.mock("@/api/grid-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/grid-client")>()),
-  fetchGridHost: mocks.fetchGridHost,
+vi.mock("@/api/grid-v2-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/grid-v2-client")>()),
+  fetchGridV2Workspace: mocks.fetchGridHost,
 }));
 
 vi.mock("@/hooks/use-is-mobile", () => ({
@@ -1173,15 +1173,24 @@ describe("PlanPage", () => {
     );
     unmount();
 
-    // Unbound plan with zero tmux servers populates Bind workspace picker from Grid host workspaces (filtering protected).
+    // Unbound plan with zero tmux servers populates Bind workspace picker from Grid v2 host workspace.
     mocks.servers = [];
     mocks.fetchGridHost.mockResolvedValue({
       store_state: "ok",
-      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
-      workspaces: [
-        { id: "ws_1", slug: "ws.grid", name: "Grid WS", store_state: "ok", tab_count: 1, mux_running: true },
-        { id: "ws_2", slug: "operator-sys", name: "Operator", store_state: "ok", tab_count: 1, mux_running: true, protected: true },
-      ],
+      workspace: {
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
+        rev: 1,
+        updated_at: "",
+        name: "Grid WS",
+        page_order: [],
+        pages: {},
+        tabs: {},
+        plan_bindings: [],
+      },
+      selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
     });
     const unbound = { ...sampleDetail("merge-auto"), workspaces: [] };
     mocks.getPlan.mockResolvedValue(unbound);
@@ -1192,9 +1201,8 @@ describe("PlanPage", () => {
     await waitFor(() => expect(mocks.fetchGridHost).toHaveBeenCalled());
     fireEvent.click(screen.getByTestId("plan-operator-bind-workspace"));
     const menu = screen.getByTestId("plan-operator-bind-menu");
-    expect(within(menu).queryByRole("button", { name: "operator-sys" })).toBeNull();
-    fireEvent.click(within(menu).getByRole("button", { name: "ws.grid" }));
-    await waitFor(() => expect(mocks.bindPlan).toHaveBeenCalledWith("573761b6c268", "ws.grid"));
+    fireEvent.click(within(menu).getByRole("button", { name: "host_y8m4k2qx7n3p" }));
+    await waitFor(() => expect(mocks.bindPlan).toHaveBeenCalledWith("573761b6c268", "host_y8m4k2qx7n3p"));
   });
 
   it("renders a single Preview Artifact button in IssueInspector when upstream and issue repeat the same file via /present/ and repo path", async () => {

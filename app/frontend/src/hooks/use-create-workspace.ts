@@ -1,12 +1,7 @@
 import { useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { bindPlan } from "@/api/client";
-import {
-  createGridTab,
-  createGridWorkspace,
-  fetchGridHost,
-} from "@/api/grid-client";
-import { slugifyWorkspaceName } from "@/components/grid/grid-empty-states";
+import { createGridV2Page, fetchGridV2Workspace } from "@/api/grid-v2-client";
 import { useOptionalToast } from "@/components/toast";
 import type { WorkspaceBootMode } from "@/lib/workspace-launcher";
 
@@ -27,10 +22,10 @@ function shellSingleQuote(value: string): string {
 }
 
 /**
- * Pure Grid create-workspace lifecycle shared by NewSheet, ⌘N
- * WorkspaceLauncherOverlay, HostOverviewPage, and palette Hop actions.
- * Creates a Grid workspace in `state.db`, adds an initial terminal tab, and
- * navigates directly to `/workspace/$workspace/$tab`.
+ * Grid Pages v2 launcher shared by NewSheet, ⌘N WorkspaceLauncherOverlay,
+ * HostOverviewPage, and palette Hop actions. Creates a new solo Page (`pg_<12>`)
+ * with an initial terminal Tab (`tab_<12>`) on the singleton host Workspace and
+ * navigates to `/workspace/$workspace/$tab`.
  */
 export function useCreateWorkspace(): (
   name: string,
@@ -48,62 +43,56 @@ export function useCreateWorkspace(): (
       bootMode: WorkspaceBootMode = "shell",
       opts?: CreateWorkspaceOptions,
     ) => {
-      const displayName = name.trim() || "Workspace";
-      const slug = slugifyWorkspaceName(displayName);
+      const displayName = name.trim() || "Page";
 
       void (async () => {
-        const hostData = await fetchGridHost();
-        const created = await createGridWorkspace({
-          expected_rev: hostData.host.rev,
-          slug,
-          name: displayName,
-          ...(cwd ? { default_cwd: cwd } : {}),
-          ...(opts?.bindPlanSlug ? { plan_project: opts.bindPlanSlug } : {}),
+        const wsRec = await fetchGridV2Workspace();
+        const rev = wsRec.workspace?.rev ?? 1;
+        const tabTitle = bootMode === "agent" ? "Agent" : "Terminal";
+        const argv =
+          bootMode === "agent"
+            ? ["sh", "-lc", 'grid riff || exec "${SHELL:-sh}"']
+            : undefined;
+
+        const created = await createGridV2Page({
+          expected_rev: rev,
+          title: displayName,
+          tab: {
+            kind: "terminal",
+            title: tabTitle,
+            terminal: {
+              spawn: {
+                ...(cwd ? { cwd } : {}),
+                ...(argv ? { argv } : {}),
+              },
+            },
+          },
         });
 
         if (opts?.bindPlanSlug) {
-          void bindPlan(opts.bindPlanSlug, created.workspace.slug)
+          void bindPlan(opts.bindPlanSlug, created.workspace.host_id)
             .then((res) => {
-              toast?.addToast(`Bound ${res.name || res.slug_id} to ${created.workspace.slug}`, "info");
+              toast?.addToast(`Bound ${res.name || res.slug_id} to ${created.workspace.host_id}`, "info");
             })
             .catch((err: unknown) => {
               toast?.addToast(
                 err instanceof Error && err.message
                   ? err.message
-                  : "Created workspace, failed to bind plan",
+                  : "Created Page, failed to bind plan",
                 "error",
               );
             });
         }
 
-        const tabTitle = bootMode === "agent" ? "Agent" : "Terminal";
-        const argv =
-          bootMode === "agent"
-            ? ["sh", "-lc", 'xk riff || exec "${SHELL:-sh}"']
-            : undefined;
-
-        const tabRes = await createGridTab(created.workspace.id, {
-          expected_rev: created.workspace.rev,
-          title: tabTitle,
-          surface: {
-            kind: "terminal",
-            title: tabTitle,
-            terminal: {
-              ...(cwd ? { cwd } : {}),
-              ...(argv ? { argv } : {}),
-            },
-          },
-        });
-
         void navigate({
           to: "/workspace/$workspace/$tab",
-          params: { workspace: created.workspace.slug, tab: tabRes.tab.id },
+          params: { workspace: created.workspace.host_id, tab: created.tab.id },
         });
       })().catch((err: unknown) => {
         toast?.addToast(
           err instanceof Error && err.message
             ? err.message
-            : "Failed to create workspace",
+            : "Failed to create Page",
           "error",
         );
       });
@@ -113,9 +102,8 @@ export function useCreateWorkspace(): (
 }
 
 /**
- * Grid clone workspace launcher: creates a Grid workspace whose initial
- * terminal surface runs `hop clone` visibly in `<GridTerminal>` and navigates to
- * `/workspace/$workspace/$tab`.
+ * Grid Pages v2 clone launcher: creates a solo Page whose initial terminal Tab
+ * runs `hop clone` visibly and navigates to `/workspace/$workspace/$tab`.
  */
 export function useCloneHopWorkspace(): (req: CloneHopWorkspaceRequest) => void {
   const toast = useOptionalToast();
@@ -123,8 +111,7 @@ export function useCloneHopWorkspace(): (req: CloneHopWorkspaceRequest) => void 
 
   return useCallback(
     (req: CloneHopWorkspaceRequest) => {
-      const displayName = req.server.trim() || req.name?.trim() || "Workspace";
-      const slug = slugifyWorkspaceName(displayName);
+      const displayName = req.server.trim() || req.name?.trim() || "Clone";
       const target = req.name?.trim() || req.url?.trim() || "";
       const groupFlag =
         req.url && req.group?.trim()
@@ -139,32 +126,30 @@ export function useCloneHopWorkspace(): (req: CloneHopWorkspaceRequest) => void 
       const tabTitle = req.name?.trim() || "Clone";
 
       void (async () => {
-        const hostData = await fetchGridHost();
-        const created = await createGridWorkspace({
-          expected_rev: hostData.host.rev,
-          slug,
-          name: displayName,
-        });
-        const tabRes = await createGridTab(created.workspace.id, {
-          expected_rev: created.workspace.rev,
-          title: tabTitle,
-          surface: {
+        const wsRec = await fetchGridV2Workspace();
+        const rev = wsRec.workspace?.rev ?? 1;
+        const created = await createGridV2Page({
+          expected_rev: rev,
+          title: displayName,
+          tab: {
             kind: "terminal",
             title: tabTitle,
             terminal: {
-              ...(argv ? { argv } : {}),
+              spawn: {
+                ...(argv ? { argv } : {}),
+              },
             },
           },
         });
         void navigate({
           to: "/workspace/$workspace/$tab",
-          params: { workspace: created.workspace.slug, tab: tabRes.tab.id },
+          params: { workspace: created.workspace.host_id, tab: created.tab.id },
         });
       })().catch((err: unknown) => {
         toast?.addToast(
           err instanceof Error && err.message
             ? err.message
-            : "Failed to start clone workspace",
+            : "Failed to start clone Page",
           "error",
         );
       });

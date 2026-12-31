@@ -5,12 +5,12 @@ import { StandaloneSessionContextProvider, type OpenURLNotice } from "@/contexts
 import type { TopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useAgentLinkNotice } from "./use-agent-link-notice";
 
-const { navigate, resolveGridTarget } = vi.hoisted(() => ({
+const { navigate, resolveGridV2Target } = vi.hoisted(() => ({
   navigate: vi.fn(),
-  resolveGridTarget: vi.fn(),
+  resolveGridV2Target: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
-vi.mock("@/api/grid-client", () => ({ resolveGridTarget }));
+vi.mock("@/api/grid-v2-client", () => ({ resolveGridV2Target }));
 
 const link: OpenURLNotice = {
   server: "work",
@@ -45,12 +45,12 @@ function mount(currentWindow: string, slot?: TopBarSlot) {
 
 beforeEach(() => {
   navigate.mockClear();
-  resolveGridTarget.mockReset().mockResolvedValue({
-    workspace_id: "ws_1",
-    workspace_slug: "work",
-    tab_id: "tab_12",
-    surface_id: "sfc_web",
-    canonical_path: "/workspace/work/tab_12#sfc_web",
+  resolveGridV2Target.mockReset().mockResolvedValue({
+    host_id: "host_y8m4k2qx7n3p",
+    page_id: "pg_3mx8k4qp9w2d",
+    tab_id: "tab_7kf3m9x2qp4d",
+    kind: "terminal",
+    title: "Agent",
   });
 });
 
@@ -64,8 +64,7 @@ describe("agent link notice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Link: Show last agent link" }));
     const destination = {
       to: "/workspace/$workspace/$tab",
-      params: { workspace: "work", tab: "tab_12" },
-      hash: "sfc_web",
+      params: { workspace: "host_y8m4k2qx7n3p", tab: "tab_7kf3m9x2qp4d" },
     };
     await waitFor(() => expect(navigate.mock.calls).toEqual([[destination], [destination]]));
     view.unmount();
@@ -73,7 +72,7 @@ describe("agent link notice", () => {
   });
 
   it("falls back to /workspace/$workspace when Grid target resolution fails", async () => {
-    resolveGridTarget.mockRejectedValueOnce(new Error("not found"));
+    resolveGridV2Target.mockRejectedValueOnce(new Error("not found"));
     const view = mount("@8");
     view.emit(link);
     fireEvent.click(screen.getByRole("button", { name: /^Show$/ }));

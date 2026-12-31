@@ -50,48 +50,64 @@ vi.mock("@/api/client", async (importActual) => ({
   scanHopRepos: vi.fn().mockResolvedValue({ status: "ready", repos: [] }),
   cloneHopRepo: vi.fn(),
 }));
-vi.mock("@/api/grid-client", async (importActual) => ({
-  ...(await importActual<typeof import("@/api/grid-client")>()),
-  fetchGridHost: vi.fn().mockResolvedValue({
+vi.mock("@/api/grid-v2-client", async (importActual) => ({
+  ...(await importActual<typeof import("@/api/grid-v2-client")>()),
+  fetchGridV2Workspace: vi.fn().mockResolvedValue({
     store_state: "ok",
-    host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
-    workspaces: [],
-  }),
-  createGridWorkspace: vi.fn().mockResolvedValue({
-    host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_1"], workspaces: {} },
     workspace: {
-      schema_version: 1,
+      schema_version: 3,
+      host_id: "host_y8m4k2qx7n3p",
       rev: 1,
       updated_at: "",
-      id: "ws_1",
-      slug: "hexokit-2",
-      name: "hexokit-2",
-      tab_order: [],
+      name: "dev-host",
+      page_order: [],
+      pages: {},
       tabs: {},
-      surfaces: {},
-      resources: {},
+      plan_bindings: [],
     },
-    idempotent_replay: false,
+    selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+    tabs: {},
+    engine: { reachable: true, status: "running" },
   }),
-  createGridTab: vi.fn().mockResolvedValue({
+  createGridV2Page: vi.fn().mockImplementation(async (req: { title?: string }) => ({
     workspace: {
-      schema_version: 1,
+      schema_version: 3,
+      host_id: "host_y8m4k2qx7n3p",
       rev: 2,
       updated_at: "",
-      id: "ws_1",
-      slug: "hexokit-2",
-      name: "hexokit-2",
-      tab_order: ["tab_1"],
+      name: "dev-host",
+      page_order: ["pg_3mx8k4qp9w2d"],
+      pages: {},
       tabs: {},
-      surfaces: {},
-      resources: {},
+      plan_bindings: [],
     },
-    tab: { id: "tab_1", title: "Terminal", layout: null },
+    page: {
+      id: "pg_3mx8k4qp9w2d",
+      title: req.title ?? "Page",
+      focused_pane_id: "pane_01",
+      focused_tab_id: "tab_7kf3m9x2qp4d",
+      layout: { type: "pane", id: "pane_01", active_tab_id: "tab_7kf3m9x2qp4d", tab_ids: ["tab_7kf3m9x2qp4d"] },
+      created_at: "",
+      updated_at: "",
+    },
+    tab: {
+      id: "tab_7kf3m9x2qp4d",
+      page_id: "pg_3mx8k4qp9w2d",
+      kind: "terminal",
+      title: "Terminal",
+      created_at: "",
+      updated_at: "",
+    },
+    selection: {
+      selected_page_id: "pg_3mx8k4qp9w2d",
+      focused_tab_id: "tab_7kf3m9x2qp4d",
+      visible_tab_ids: ["tab_7kf3m9x2qp4d"],
+    },
     idempotent_replay: false,
-  }),
-  resolveGridTarget: vi.fn().mockRejectedValue(new Error("not found")),
+  })),
+  resolveGridV2Target: vi.fn().mockRejectedValue(new Error("not found")),
 }));
-import { fetchGridHost, createGridWorkspace, createGridTab } from "@/api/grid-client";
+import { fetchGridV2Workspace, createGridV2Page } from "@/api/grid-v2-client";
 import { getCron, muteCron, deleteCron, startOperator, postSettings, restartOpenAIMCP, getGigPresets, getHopRepos, scanHopRepos } from "@/api/client";
 import { subscribeWorkspaceLauncher } from "@/lib/workspace-launcher";
 import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
@@ -1035,60 +1051,94 @@ describe("useGlobalPaletteActions — operator page entries", () => {
 
 });
 
-describe("useGlobalPaletteActions — Grid workspace switch entries", () => {
+describe("useGlobalPaletteActions — Grid Pages switch entries", () => {
   beforeEach(() => {
     mockNavigate.mockClear();
-    vi.mocked(fetchGridHost).mockResolvedValue({
+    vi.mocked(fetchGridV2Workspace).mockResolvedValue({
       store_state: "ok",
-      host: {
-        schema_version: 1,
+      workspace: {
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
         rev: 2,
         updated_at: "",
-        workspace_order: ["ws_1", "ws_2"],
-        workspaces: {},
+        name: "dev-host",
+        page_order: ["pg_3mx8k4qp9w2d", "pg_4nx9m5rq8x3e"],
+        pages: {
+          pg_3mx8k4qp9w2d: {
+            id: "pg_3mx8k4qp9w2d",
+            title: "Alpha",
+            focused_pane_id: "pane_01",
+            focused_tab_id: "tab_7kf3m9x2qp4d",
+            layout: { type: "pane", id: "pane_01", active_tab_id: "tab_7kf3m9x2qp4d", tab_ids: ["tab_7kf3m9x2qp4d"] },
+            created_at: "",
+            updated_at: "",
+          },
+          pg_4nx9m5rq8x3e: {
+            id: "pg_4nx9m5rq8x3e",
+            title: "Beta",
+            focused_pane_id: "pane_02",
+            focused_tab_id: "tab_8mg4n8y3rq5e",
+            layout: { type: "pane", id: "pane_02", active_tab_id: "tab_8mg4n8y3rq5e", tab_ids: ["tab_8mg4n8y3rq5e"] },
+            created_at: "",
+            updated_at: "",
+          },
+        },
+        tabs: {},
+        plan_bindings: [],
       },
-      workspaces: [
-        { id: "ws_1", slug: "alpha", name: "Alpha", store_state: "ok", tab_count: 1, mux_running: true },
-        { id: "ws_2", slug: "beta", name: "Beta", store_state: "ok", tab_count: 2, mux_running: false },
-      ],
+      selection: { selected_page_id: "pg_3mx8k4qp9w2d", focused_tab_id: "tab_7kf3m9x2qp4d", visible_tab_ids: ["tab_7kf3m9x2qp4d"] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
     });
   });
 
   afterEach(() => {
     cleanup();
     localStorage.clear();
-    vi.mocked(fetchGridHost).mockResolvedValue({
+    vi.mocked(fetchGridV2Workspace).mockResolvedValue({
       store_state: "ok",
-      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
-      workspaces: [],
+      workspace: {
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
+        rev: 1,
+        updated_at: "",
+        name: "dev-host",
+        page_order: [],
+        pages: {},
+        tabs: {},
+        plan_bindings: [],
+      },
+      selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
     });
   });
 
-  it("lists Workspace: Switch to <name> for every Grid workspace and navigates to /workspace/$workspace", async () => {
-    mockMatches = [{ params: { workspace: "alpha" } }];
+  it("lists Page: Switch to <title> for every Grid Page and navigates to /workspace/$workspace", async () => {
+    mockMatches = [{ params: { workspace: "host_y8m4k2qx7n3p" } }];
     renderHook();
 
-    await waitFor(() => expect(ids()).toContain("switch-workspace-beta"));
-    const beta = captured.find((a) => a.id === "switch-workspace-beta");
-    expect(beta?.label).toBe("Workspace: Switch to Beta");
+    await waitFor(() => expect(ids()).toContain("switch-page-pg_4nx9m5rq8x3e"));
+    const beta = captured.find((a) => a.id === "switch-page-pg_4nx9m5rq8x3e");
+    expect(beta?.label).toBe("Page: Switch to Beta");
     act(() => beta?.onSelect());
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "beta" },
+      params: { workspace: "host_y8m4k2qx7n3p" },
     });
   });
 
-  it("closes the mobile drawer when switching workspaces", async () => {
+  it("closes the mobile drawer when switching Pages", async () => {
     stubMatchMedia((q) => q.includes("max-width") || q.includes("pointer: coarse"));
     localStorage.setItem("grid-sidebar-open", "true");
-    mockMatches = [{ params: { workspace: "alpha" } }];
+    mockMatches = [{ params: { workspace: "host_y8m4k2qx7n3p" } }];
     renderHook();
 
-    await waitFor(() => expect(ids()).toContain("switch-workspace-beta"));
-    act(() => captured.find((a) => a.id === "switch-workspace-beta")?.onSelect());
+    await waitFor(() => expect(ids()).toContain("switch-page-pg_4nx9m5rq8x3e"));
+    act(() => captured.find((a) => a.id === "switch-page-pg_4nx9m5rq8x3e")?.onSelect());
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/workspace/$workspace",
-      params: { workspace: "beta" },
+      params: { workspace: "host_y8m4k2qx7n3p" },
     });
     expect(localStorage.getItem("grid-sidebar-open")).toBe("false");
     stubMatchMedia(() => false);
@@ -1288,12 +1338,32 @@ describe("useGlobalPaletteActions — Workspace launcher & hop actions", () => {
       ],
     };
     vi.mocked(getHopRepos).mockResolvedValue(readyPayload);
-    vi.mocked(fetchGridHost).mockResolvedValue({
+    vi.mocked(fetchGridV2Workspace).mockResolvedValue({
       store_state: "ok",
-      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_existing"], workspaces: {} },
-      workspaces: [
-        { id: "ws_existing", slug: "hexokit", name: "hexokit", store_state: "ok", tab_count: 1, mux_running: false },
-      ],
+      workspace: {
+        schema_version: 3,
+        host_id: "host_y8m4k2qx7n3p",
+        rev: 1,
+        updated_at: "",
+        name: "dev-host",
+        page_order: ["pg_3mx8k4qp9w2d"],
+        pages: {
+          pg_3mx8k4qp9w2d: {
+            id: "pg_3mx8k4qp9w2d",
+            title: "hexokit",
+            focused_pane_id: "pane_01",
+            focused_tab_id: "tab_7kf3m9x2qp4d",
+            layout: { type: "pane", id: "pane_01", active_tab_id: "tab_7kf3m9x2qp4d", tab_ids: ["tab_7kf3m9x2qp4d"] },
+            created_at: "",
+            updated_at: "",
+          },
+        },
+        tabs: {},
+        plan_bindings: [],
+      },
+      selection: { selected_page_id: "pg_3mx8k4qp9w2d", focused_tab_id: "tab_7kf3m9x2qp4d", visible_tab_ids: ["tab_7kf3m9x2qp4d"] },
+      tabs: {},
+      engine: { reachable: true, status: "running" },
     });
 
     const opened: unknown[] = [];
@@ -1309,28 +1379,32 @@ describe("useGlobalPaletteActions — Workspace launcher & hop actions", () => {
 
       act(() => rows[0].onSelect());
       await waitFor(() =>
-        expect(createGridWorkspace).toHaveBeenCalledWith({
+        expect(createGridV2Page).toHaveBeenCalledWith({
           expected_rev: 1,
-          slug: "hexokit-2",
-          name: "hexokit-2",
-          default_cwd: "/home/u/code/hexokit",
+          title: "hexokit-2",
+          tab: {
+            kind: "terminal",
+            title: "Terminal",
+            terminal: { spawn: { cwd: "/home/u/code/hexokit" } },
+          },
         }),
       );
 
       act(() => rows[1].onSelect());
       await waitFor(() =>
-        expect(createGridTab).toHaveBeenCalledWith(
-          "ws_1",
-          expect.objectContaining({
+        expect(createGridV2Page).toHaveBeenCalledWith({
+          expected_rev: 1,
+          title: "planner",
+          tab: {
+            kind: "terminal",
             title: "planner",
-            surface: expect.objectContaining({
-              kind: "terminal",
-              terminal: {
+            terminal: {
+              spawn: {
                 argv: ["sh", "-lc", "hop clone 'planner'; exec \"${SHELL:-sh}\""],
               },
-            }),
-          }),
-        ),
+            },
+          },
+        }),
       );
 
       act(() => captured.find((a) => a.id === "hop-scan-repos")!.onSelect());

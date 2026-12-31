@@ -374,6 +374,16 @@ contextBridge.exposeInMainWorld("gridShell", {
     check: (): Promise<unknown> => ipcRenderer.invoke("updates:check"),
     trigger: (): Promise<unknown> => ipcRenderer.invoke("updates:trigger"),
   },
+  gridV2: {
+    setState: (payload: unknown): Promise<unknown> =>
+      ipcRenderer.invoke("grid-v2:state:set", payload),
+    getState: (hostId?: string): Promise<unknown> =>
+      ipcRenderer.invoke("grid-v2:state:get", hostId !== undefined ? { hostId } : {}),
+    setTabAddress: (payload: unknown): Promise<unknown> =>
+      ipcRenderer.invoke("grid-v2:tab-address:set", payload),
+    validateMove: (payload: unknown): Promise<unknown> =>
+      ipcRenderer.invoke("grid-v2:tab:validate-move", payload),
+  },
   __welcome: {
     testHost: (url: string): Promise<unknown> =>
       ipcRenderer.invoke("welcome:test-host", url),
