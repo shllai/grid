@@ -8,11 +8,14 @@ import type { LinearAccountMetadata, LinearAuthStatus } from "../../src/api/clie
 import { mockPlanDag, PLAN_ID, PLAN_SERVER } from "./_plan-dag-mock";
 
 export const ACME_PLAN_ID = "a1b2c3d4e5f6";
+export const DEFAULT_OAUTH_CLIENT_ID = "d589592c7c30a8d3e8712eee9bd6f70b";
+export const DEFAULT_OAUTH_REDIRECT_URI = "https://shll.ai/oauth/linear/callback/";
 export { PLAN_ID, PLAN_SERVER };
 
 export type LinearAuthStub = {
   accounts: LinearAccountMetadata[];
   oauthClientID: string;
+  oauthRedirectURI: string;
   oauthStartCalls: Array<Record<string, unknown>>;
   oauthCompleteCalls: Array<Record<string, unknown>>;
   apiKeyCalls: Array<Record<string, unknown>>;
@@ -69,12 +72,14 @@ export async function mockLinearAuth(
   options?: {
     initialAccounts?: LinearAccountMetadata[];
     oauthClientID?: string;
+    oauthRedirectURI?: string;
     oauthClientIDConfigured?: boolean;
   },
 ): Promise<LinearAuthStub> {
   const stub: LinearAuthStub = {
     accounts: options?.initialAccounts ? options.initialAccounts.map((a) => ({ ...a })) : [],
     oauthClientID: options?.oauthClientID ?? "",
+    oauthRedirectURI: options?.oauthRedirectURI ?? "",
     oauthStartCalls: [],
     oauthCompleteCalls: [],
     apiKeyCalls: [],
@@ -119,23 +124,34 @@ export async function mockLinearAuth(
     ],
   });
 
-  const buildStatus = (): LinearAuthStatus => ({
-    configured: stub.accounts.length > 0,
-    env_override: stub.accounts.some((a) => a.source === "env"),
-    oauth_client_id_configured: Boolean(stub.oauthClientID || options?.oauthClientIDConfigured),
-    accounts: stub.accounts,
-  });
+  const buildStatus = (): LinearAuthStatus => {
+    const clientIDConfigured =
+      options?.oauthClientIDConfigured === false ? Boolean(stub.oauthClientID) : true;
+    return {
+      configured: stub.accounts.length > 0,
+      oauth_client_id_configured: clientIDConfigured,
+      using_default_oauth_app: options?.oauthClientIDConfigured !== false && !stub.oauthClientID,
+      oauth_redirect_uri: stub.oauthRedirectURI || DEFAULT_OAUTH_REDIRECT_URI,
+      accounts: stub.accounts,
+    };
+  };
 
-  // Intercept /api/settings writes to linear.oauth_client_id so rig files stay untouched.
+  // Intercept /api/settings writes to linear.oauth_* so rig files stay untouched.
   await page.route("**/api/settings", async (route) => {
     const req = route.request();
     if (req.method() === "POST") {
       const body = JSON.parse(req.postData() || "{}") as Record<string, unknown>;
       stub.settingsWrites.push(body);
       const values = (body.values as Record<string, unknown> | undefined) ?? body;
-      if ("linear.oauth_client_id" in values) {
-        const val = values["linear.oauth_client_id"];
-        stub.oauthClientID = typeof val === "string" ? val : "";
+      if ("linear.oauth_client_id" in values || "linear.oauth_redirect_uri" in values) {
+        if ("linear.oauth_client_id" in values) {
+          const val = values["linear.oauth_client_id"];
+          stub.oauthClientID = typeof val === "string" ? val : "";
+        }
+        if ("linear.oauth_redirect_uri" in values) {
+          const val = values["linear.oauth_redirect_uri"];
+          stub.oauthRedirectURI = typeof val === "string" ? val : "";
+        }
         await route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -226,8 +242,10 @@ export async function mockLinearAuth(
     const body = JSON.parse(route.request().postData() || "{}") as Record<string, unknown>;
     stub.oauthStartCalls.push(body);
     const clientID =
-      (typeof body.client_id === "string" && body.client_id.trim()) || stub.oauthClientID;
-    if (!clientID && !options?.oauthClientIDConfigured) {
+      (typeof body.client_id === "string" && body.client_id.trim()) ||
+      stub.oauthClientID ||
+      (options?.oauthClientIDConfigured === false ? "" : DEFAULT_OAUTH_CLIENT_ID);
+    if (!clientID) {
       await route.fulfill({
         status: 400,
         contentType: "application/json",
@@ -238,9 +256,11 @@ export async function mockLinearAuth(
       return;
     }
     const state = `st_e2e_${stub.oauthStartCalls.length}`;
-    const origin = new URL(route.request().url()).origin;
-    const redirectURI = `${origin}/api/linear/auth/oauth/callback`;
-    const authorizeURL = `https://linear.app/oauth/authorize?client_id=${encodeURIComponent(clientID || "lin_configured")}&redirect_uri=${encodeURIComponent(redirectURI)}&state=${state}&response_type=code`;
+    const redirectURI =
+      (typeof body.redirect_uri === "string" && body.redirect_uri.trim()) ||
+      stub.oauthRedirectURI ||
+      DEFAULT_OAUTH_REDIRECT_URI;
+    const authorizeURL = `https://linear.app/oauth/authorize?client_id=${encodeURIComponent(clientID)}&redirect_uri=${encodeURIComponent(redirectURI)}&state=${state}&response_type=code`;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -256,6 +276,14 @@ export async function mockLinearAuth(
   await page.route("**/api/linear/auth/oauth/complete", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}") as Record<string, unknown>;
     stub.oauthCompleteCalls.push(body);
+    if (body.callback_url && typeof body.callback_url === "string" && body.callback_url.includes("error=")) {
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "linear OAuth authorization failed: access_denied" }),
+      });
+      return;
+    }
     const shll = sampleShllAccount();
     stub.accounts = [shll, ...stub.accounts.filter((a) => a.org_slug !== shll.org_slug)];
     await route.fulfill({
@@ -303,7 +331,7 @@ export async function mockLinearAuth(
       await route.fulfill({
         status: 409,
         contentType: "application/json",
-        body: JSON.stringify({ error: "linear account is read-only (configured via LINEAR_API_KEY env)" }),
+        body: JSON.stringify({ error: "linear account is read-only" }),
       });
       return;
     }

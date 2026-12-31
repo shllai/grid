@@ -30,6 +30,7 @@ function makeRegistry(
 ): LinearAuthRegistry & { commits: [string, unknown][] } {
   const values: Record<string, unknown> = {
     "linear.oauth_client_id": "",
+    "linear.oauth_redirect_uri": "",
     ...initial,
   };
   const commits: [string, unknown][] = [];
@@ -47,8 +48,9 @@ function makeRegistry(
 function makeStatus(overrides: Partial<LinearAuthStatus> = {}): LinearAuthStatus {
   return {
     configured: false,
-    env_override: false,
-    oauth_client_id_configured: false,
+    oauth_client_id_configured: true,
+    using_default_oauth_app: true,
+    oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
     accounts: [],
     ...overrides,
   };
@@ -81,13 +83,12 @@ describe("LinearAuthSettingsCard", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders connected accounts with org name/slug, email, auth badges (OAuth / API key / env), OAuth expiry, and rate-limit headroom", async () => {
+  it("renders connected accounts with org name/slug, email, auth badges (OAuth / API key), OAuth expiry, and rate-limit headroom", async () => {
     const futureExpiry = new Date(Date.now() + 6 * 3_600_000).toISOString();
     const futureReset = new Date(Date.now() + 25 * 60_000).toISOString();
     apiMocks.getLinearAuthStatus.mockResolvedValue(
       makeStatus({
         configured: true,
-        env_override: true,
         oauth_client_id_configured: true,
         accounts: [
           makeAccount({
@@ -120,14 +121,6 @@ describe("LinearAuthSettingsCard", () => {
               reset_at: futureReset,
             },
           }),
-          makeAccount({
-            org_slug: "env",
-            org_name: "",
-            viewer_email: "",
-            auth_kind: "api_key",
-            source: "env",
-            removable: false,
-          }),
         ],
       }),
     );
@@ -135,7 +128,7 @@ describe("LinearAuthSettingsCard", () => {
     render(<LinearAuthSettingsCard registry={makeRegistry()} />);
 
     expect(await screen.findByTestId("linear-account-row-shllai")).toBeInTheDocument();
-    expect(screen.getByTestId("linear-auth-count")).toHaveTextContent("3 connected");
+    expect(screen.getByTestId("linear-auth-count")).toHaveTextContent("2 connected");
 
     const shllRow = screen.getByTestId("linear-account-row-shllai");
     expect(shllRow).toHaveTextContent("shll.ai");
@@ -152,19 +145,14 @@ describe("LinearAuthSettingsCard", () => {
     const acmeRow = screen.getByTestId("linear-account-row-acme");
     expect(within(acmeRow).getByTestId("linear-account-auth-badge-acme")).toHaveTextContent("API key");
     expect(within(acmeRow).getByTestId("linear-account-ratelimit-acme")).toHaveTextContent("120 / 1,500");
-
-    const envRow = screen.getByTestId("linear-account-row-env");
-    expect(within(envRow).getByTestId("linear-account-auth-badge-env")).toHaveTextContent("env");
-    expect(within(envRow).getByTestId("linear-account-readonly-env")).toHaveTextContent("LINEAR_API_KEY");
-    expect(within(envRow).queryByTestId("linear-account-disconnect-env")).not.toBeInTheDocument();
   });
 
-  it("shows inline Client ID guidance when unset, initiates OAuth connect, and completes via paste-callback fallback", async () => {
-    const registry = makeRegistry({ "linear.oauth_client_id": "" });
+  it("starts OAuth immediately with zero setup, auto-focuses the shll.ai paste-callback box, supports cancel & completion, and exposes collapsed Custom OAuth app overrides", async () => {
+    const registry = makeRegistry();
     apiMocks.startLinearOAuth.mockResolvedValue({
-      authorize_url: "https://linear.app/oauth/authorize?client_id=lin_client_123&state=st_abc",
+      authorize_url: "https://linear.app/oauth/authorize?client_id=d589592c7c30a8d3e8712eee9bd6f70b&state=st_abc",
       state: "st_abc",
-      redirect_uri: "http://127.0.0.1:6123/api/linear/auth/oauth/callback",
+      redirect_uri: "https://shll.ai/oauth/linear/callback/",
       expires_at: new Date(Date.now() + 600_000).toISOString(),
     });
     apiMocks.completeLinearOAuth.mockResolvedValue(
@@ -174,41 +162,42 @@ describe("LinearAuthSettingsCard", () => {
     render(<LinearAuthSettingsCard registry={registry} />);
     await screen.findByTestId("linear-accounts-empty");
 
-    // Guidance + inline Client ID field appear because oauth_client_id_configured is false.
-    expect(screen.getByTestId("linear-oauth-client-id-guidance")).toBeInTheDocument();
-    const clientInput = screen.getByTestId("linear-oauth-client-id-input");
-    fireEvent.change(clientInput, { target: { value: "lin_client_123" } });
+    // Custom OAuth app overrides start collapsed so default connect is zero-config.
+    expect(screen.queryByTestId("linear-oauth-custom-panel")).not.toBeInTheDocument();
 
+    // Clicking Connect works immediately without entering any Client ID.
     fireEvent.click(screen.getByTestId("linear-oauth-connect-btn"));
 
-    await waitFor(() =>
-      expect(apiMocks.startLinearOAuth).toHaveBeenCalledWith({
-        client_id: "lin_client_123",
-        popup: true,
-      }),
-    );
-    expect(registry.commits).toContainEqual(["linear.oauth_client_id", "lin_client_123"]);
+    await waitFor(() => expect(apiMocks.startLinearOAuth).toHaveBeenCalledWith({}));
     expect(openSpy).toHaveBeenCalledWith(
-      "https://linear.app/oauth/authorize?client_id=lin_client_123&state=st_abc",
-      "grid-linear-oauth",
-      expect.stringContaining("popup"),
+      "https://linear.app/oauth/authorize?client_id=d589592c7c30a8d3e8712eee9bd6f70b&state=st_abc",
+      "_blank",
+      "noopener,noreferrer",
     );
 
-    // Pending panel with direct link + paste-callback fallback appears.
+    // Pending 2-step panel renders and auto-focuses the callback paste input.
     const pending = await screen.findByTestId("linear-oauth-pending");
     expect(within(pending).getByTestId("linear-oauth-authorize-link")).toHaveAttribute(
       "href",
-      "https://linear.app/oauth/authorize?client_id=lin_client_123&state=st_abc",
+      "https://linear.app/oauth/authorize?client_id=d589592c7c30a8d3e8712eee9bd6f70b&state=st_abc",
     );
-
     const callbackInput = screen.getByTestId("linear-oauth-callback-input");
-    fireEvent.change(callbackInput, {
-      target: { value: "http://127.0.0.1:6123/api/linear/auth/oauth/callback?code=code_99&state=st_abc" },
+    expect(document.activeElement).toBe(callbackInput);
+
+    // Cancellation dismisses pending panel cleanly.
+    fireEvent.click(screen.getByTestId("linear-oauth-cancel-btn"));
+    expect(screen.queryByTestId("linear-oauth-pending")).not.toBeInTheDocument();
+
+    // Restart and complete via shll.ai pasted callback URL.
+    fireEvent.click(screen.getByTestId("linear-oauth-connect-btn"));
+    await screen.findByTestId("linear-oauth-pending");
+
+    fireEvent.change(screen.getByTestId("linear-oauth-callback-input"), {
+      target: { value: "https://shll.ai/oauth/linear/callback/?code=code_99&state=st_abc" },
     });
     apiMocks.getLinearAuthStatus.mockResolvedValueOnce(
       makeStatus({
         configured: true,
-        oauth_client_id_configured: true,
         accounts: [makeAccount({ org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth" })],
       }),
     );
@@ -216,12 +205,63 @@ describe("LinearAuthSettingsCard", () => {
 
     await waitFor(() =>
       expect(apiMocks.completeLinearOAuth).toHaveBeenCalledWith({
-        callback_url: "http://127.0.0.1:6123/api/linear/auth/oauth/callback?code=code_99&state=st_abc",
+        callback_url: "https://shll.ai/oauth/linear/callback/?code=code_99&state=st_abc",
         state: "st_abc",
       }),
     );
     await waitFor(() => expect(screen.queryByTestId("linear-oauth-pending")).not.toBeInTheDocument());
     expect(await screen.findByTestId("linear-account-row-shllai")).toBeInTheDocument();
+    expect(screen.getByTestId("linear-auth-notice")).toHaveTextContent("Connected shll.ai via OAuth.");
+
+    // Expand Custom OAuth app to save org-private client_id and redirect_uri overrides.
+    fireEvent.click(screen.getByTestId("linear-oauth-custom-toggle"));
+    expect(screen.getByTestId("linear-oauth-custom-panel")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("linear-oauth-client-id-input"), {
+      target: { value: "lin_private_client" },
+    });
+    fireEvent.change(screen.getByTestId("linear-oauth-redirect-uri-input"), {
+      target: { value: "https://auth.corp.example/linear/cb" },
+    });
+    apiMocks.getLinearAuthStatus.mockResolvedValueOnce(
+      makeStatus({
+        configured: true,
+        using_default_oauth_app: false,
+        oauth_redirect_uri: "https://auth.corp.example/linear/cb",
+        accounts: [makeAccount({ org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth" })],
+      }),
+    );
+    fireEvent.click(screen.getByTestId("linear-oauth-custom-save"));
+
+    await waitFor(() => {
+      expect(registry.commits).toContainEqual(["linear.oauth_client_id", "lin_private_client"]);
+      expect(registry.commits).toContainEqual(["linear.oauth_redirect_uri", "https://auth.corp.example/linear/cb"]);
+    });
+    expect(await screen.findByTestId("linear-custom-oauth-badge")).toHaveTextContent("Custom app");
+
+    // Clear Custom OAuth app overrides back to null -> resets to built-in Grid app.
+    fireEvent.click(screen.getByTestId("linear-oauth-custom-toggle"));
+    fireEvent.change(screen.getByTestId("linear-oauth-client-id-input"), { target: { value: "" } });
+    fireEvent.change(screen.getByTestId("linear-oauth-redirect-uri-input"), { target: { value: "" } });
+    apiMocks.getLinearAuthStatus.mockResolvedValueOnce(
+      makeStatus({
+        configured: true,
+        using_default_oauth_app: true,
+        oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
+        accounts: [makeAccount({ org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth" })],
+      }),
+    );
+    fireEvent.click(screen.getByTestId("linear-oauth-custom-save"));
+
+    await waitFor(() => {
+      expect(registry.commits).toContainEqual(["linear.oauth_client_id", null]);
+      expect(registry.commits).toContainEqual(["linear.oauth_redirect_uri", null]);
+    });
+    expect(screen.getByTestId("linear-auth-notice")).toHaveTextContent(
+      "Reset Linear OAuth to built-in Grid app.",
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("linear-custom-oauth-badge")).not.toBeInTheDocument(),
+    );
   });
 
   it("completes OAuth automatically when the popup posts a same-origin completion message", async () => {

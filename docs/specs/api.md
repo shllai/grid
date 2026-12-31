@@ -955,12 +955,25 @@ omit `Origin`.
 
 ### Plans
 
-The Plan Machine's HTTP surface. Each request joins Linear (the plan), tmux
-(`@rk_srv_plan_project` bindings and `@rk_win_plan_issue` tabs) and the cached
-PR status; the daemon stores nothing of its own. Linear reads go through one
-in-memory cache shared by every workspace and viewer. The Linear key is read on
-each use (`LINEAR_API_KEY`, else the file `xk plan auth set` writes), so a key
-set after startup needs no restart. It never appears in a response or log.
+The Plan Machine's HTTP surface. Each request joins Linear (the plan), workspace
+plan bindings (`state.db` `plan_project` in Grid or `@rk_srv_plan_project` in
+tmux) and cached PR status; the daemon stores no local plan database. Linear
+reads go through one in-memory partitioned cache shared by every workspace and
+viewer. Linear credentials (OAuth 2.0 PKCE tokens or Personal API keys) are
+read on each use from `$XDG_STATE_HOME/grid/linear-accounts.json` (`0600`, or
+legacy `linear-oauth.json` / `linear-key` written by Settings or
+`grid plan auth`), so credentials added or removed after startup need no
+restart. `LINEAR_API_KEY` is not read from the environment. Secrets never appear
+in any response or log.
+
+#### Linear Auth (`/api/linear/auth/*`)
+
+- `GET /api/linear/auth/status`: returns `{configured, oauth_client_id_configured, using_default_oauth_app, oauth_redirect_uri, accounts}` without exposing tokens. By default Grid uses the shared public PKCE OAuth app (`d589592c7c30a8d3e8712eee9bd6f70b`) and universal copy-paste callback (`https://shll.ai/oauth/linear/callback/`), overridable via `linear.oauth_client_id` / `linear.oauth_redirect_uri` or `LINEAR_OAUTH_CLIENT_ID` / `LINEAR_OAUTH_REDIRECT_URI`.
+- `POST /api/linear/auth/key`: validates and stores a Personal API key (`{api_key}`) after verifying `Viewer`, keying by `org_slug` in `linear-accounts.json` (`0600`).
+- `POST /api/linear/auth/oauth/start`: begins a PKCE (`S256`) flow (`{client_id?, redirect_uri?, scope?, popup?}`) and returns `{authorize_url, state, redirect_uri, expires_at}`.
+- `POST /api/linear/auth/oauth/complete`: finishes a copy-paste OAuth flow (`{state, code}` or `{state?, callback_url}`), validates CSRF `state`, exchanges PKCE, and upserts the org account.
+- `GET /api/linear/auth/oauth/callback`: handles browser redirects for custom loopback/HTTPS OAuth apps.
+- `POST /api/linear/auth/remove`: removes `{org_slug}` (`404` when absent) and drops its cache/governor partition.
 
 **Common rules**
 
@@ -986,31 +999,54 @@ set after startup needs no restart. It never appears in a response or log.
 
 #### `GET /api/plans`
 
-The plans bound to at least one live workspace. Unbound Linear projects are not
-listed.
+The plans bound to at least one live workspace. With `?include_unbound=1` (or
+`true`), also appends active unbound Linear projects carrying the workspace-scoped
+`plan` project label (without hydrating unlabeled projects). Locally bound plans
+are always included even if unlabeled. Optional `?account=<org>` filters to one
+connected Linear organization.
 
 ```json
 {"configured": true, "plans": [{
-  "slug_id": "573761b6c268", "name": "Plan to Plan", "url": "https://linear.app/...",
-  "workspaces": ["hexokit"],
+  "slug_id": "573761b6c268", "org_slug": "shllai", "org_name": "shll.ai",
+  "name": "Plan to Plan", "url": "https://linear.app/...",
+  "workspaces": ["grid"],
   "counts": {"needs_you": 1, "ai_ready": 0, "running": 1, "in_review": 0,
              "waiting_capacity": 0, "blocked": 1, "backlog": 5, "done": 5},
   "hitl_quiescent": false, "plan_complete": false, "fetched_at": "2026-12-25T17:43:07Z"
 }]}
 ```
 
-Without a key the response is `200` with `configured: false`, and each row
-carries only `slug_id` and `workspaces`. A plan that fails to load carries
+Without credentials the response is `200` with `configured: false`, and each
+row carries only `slug_id` and `workspaces`. A plan that fails to load carries
 `error` on its own row. `500` when the workspaces cannot be listed.
+
+#### `GET /api/plans/discover`
+
+Lightweight cached discovery across connected orgs (optional `?account=<org>&q=<query>`)
+with **zero** `GetProjectGraph` calls. Excludes terminal (`completed`/`canceled`)
+projects, joins live workspace bindings, and returns
+`{"configured": true, "projects": [{"slug_id", "name", "state", "url", "org_slug?", "org_name?", "updated_at", "linked", "bound_workspaces?"}]}`.
+
+#### `POST /api/plans/{id}/link` and `POST /api/plans/{id}/unlink`
+
+Attach or remove the workspace-scoped `plan` Linear Project Label on `{id}`
+(preserving all other labels on the project), invalidate the project cache, and
+broadcast `event: plans`. Optional `?account=<org>` or body `{"account": "<org>"}`.
+Returns `{"slug_id", "name", "org_slug?", "org_name?", "label": "plan", "linked", "changed"}`.
 
 #### `GET /api/plans/{id}`
 
 ```json
 {
-  "project": {"slug_id": "...", "name": "...", "url": "...", "content": "...",
+  "project": {"slug_id": "...", "org_slug": "...", "org_name": "...", "name": "...", "url": "...", "content": "...",
               "policy": {"authority": "build", "merge_mode": "cherry-pick-ladder",
-                         "review_cap": 3, "default_repo": "hexokit"}},
+                         "review_cap": 3, "default_repo": "hexokit", "owner_host": "mac-mini"}},
   "workspaces": ["hexokit"],
+  "execution_host": {
+    "current": "mac-mini", "owner_host": "mac-mini", "local_host": "mac-mini",
+    "is_local": true, "active_workers": [], "local_active_attempts": [],
+    "hosts": [{"name": "mac-mini", "canonical_url": "...", "is_local": true, "configured": true}]
+  },
   "issues": [{
     "identifier": "SHL-8", "title": "...", "url": "...", "description": "...",
     "kind": "build", "actor": "ai", "repo": "hexokit",
@@ -1074,10 +1110,24 @@ carries only `slug_id` and `workspaces`. A plan that fails to load carries
 
 #### `POST /api/plans/{id}/bind`
 
-Body `{"server": "<workspace>"}`. Stores the canonical slugId on the workspace,
-overwriting any earlier binding, and wakes it. `200`:
-`{"workspace", "slug_id", "name", "previous"}`. `403` for `rk-daemon`; `404` for
-a workspace that is not running (none is created).
+Body `{"server": "<workspace>", "takeover": false}`. Stores the canonical
+slugId on the workspace, stamps `owner_host` in Linear `## Policy` (refusing
+`409` if owned by another host unless `takeover: true`), best-effort attaches the
+`plan` project label, and wakes the workspace. `200`:
+`{"workspace", "slug_id", "org_slug?", "name", "previous", "owner_host?", "previous_owner?"}`.
+`403` for protected/daemon workspaces; `404` for an unknown workspace (none is created).
+
+#### `POST /api/plans/{id}/execution-host`
+
+Body `{"host": "<host-name>", "workspace"?: "<workspace>"}`. Switches whole-plan
+host ownership (`owner_host` + workspace binding) between the local host and any
+configured remote peer under the per-project content lock. Refuses with `409`
+when any workers/attempts are active or a destination host lacks Linear auth,
+plan access, or a free non-protected workspace (`502` when unreachable). Probes
+remote peer workspaces via `GET <peer>/api/grid/host` first (extracting
+non-protected `workspaces[].slug`), falling back to `GET <peer>/api/servers` on
+`404`/`503`, and sends `X-Grid-Api-Version: 1` on mutating peer `POST` calls.
+Scoped to choosing a plan host (`SHL-153` owns local execution on Grid).
 
 #### `POST /api/plans/{id}/refresh`
 
@@ -1271,9 +1321,19 @@ unreadable.
 | `POST` `GET` `DELETE` | `/mcp` | `mcp.go` | MCP streamable-HTTP transport (Constitution IX exception, see § MCP) |
 | `POST` | `/api/openai-mcp/key` | `openaimcp.go` | ChatGPT connector runtime key: `{"key":"sk-…"}` writes the `0600` key file, `{"key":""}` clears it; answers `{ok, keySet}`, never the key ([`openai-mcp.md`](openai-mcp.md) § Settings) |
 | `POST` | `/api/openai-mcp/restart` | `openaimcp.go` | Kill and re-ensure the connector's tunnel-client; `409` while `openai_mcp.enabled` is off |
-| `GET` | `/api/plans` | `plans_view.go` | Plans bound to a live workspace, with bucket counts (§ Plans) |
-| `GET` | `/api/plans/{id}` | `plans_view.go` | Joined plan detail: issues, buckets, tabs, PRs |
-| `POST` | `/api/plans/{id}/bind` | `plans.go` | Bind a workspace to the plan (`{server}`) |
+| `GET` | `/api/linear/auth/status` | `linear_auth.go` | Linear OAuth/API key connection status & connected org accounts |
+| `POST` | `/api/linear/auth/key` | `linear_auth.go` | Store a verified Personal API key (`{api_key}`) |
+| `POST` | `/api/linear/auth/oauth/start` | `linear_auth.go` | Start Linear PKCE OAuth login (default `shll.ai` copy-paste callback) |
+| `POST` | `/api/linear/auth/oauth/complete` | `linear_auth.go` | Complete Linear PKCE OAuth login (`{state, code}` or `{callback_url}`) |
+| `GET` | `/api/linear/auth/oauth/callback` | `linear_auth.go` | Browser OAuth callback for custom loopback/HTTPS apps |
+| `POST` | `/api/linear/auth/remove` | `linear_auth.go` | Remove a connected Linear org account (`{org_slug}`) |
+| `GET` | `/api/plans` | `plans_view.go` | Bound plans, plus `plan`-labeled unbound plans with `?include_unbound=1` (§ Plans) |
+| `GET` | `/api/plans/discover` | `plans_view.go` | Lightweight cached active Linear projects across connected orgs |
+| `GET` | `/api/plans/{id}` | `plans_view.go` | Joined plan detail: issues, buckets, execution_host, tabs, PRs |
+| `POST` | `/api/plans/{id}/bind` | `plans.go` | Bind a workspace to the plan (`{server, takeover?}`) |
+| `POST` | `/api/plans/{id}/execution-host` | `plans_execution_host.go` | Switch whole-plan execution host (`{host, workspace?}`) |
+| `POST` | `/api/plans/{id}/link` | `plans.go` | Attach the `plan` project label to a Linear project |
+| `POST` | `/api/plans/{id}/unlink` | `plans.go` | Remove the `plan` project label from a Linear project |
 | `POST` | `/api/plans/{id}/refresh` | `plans.go` | Bypass the plan cache and refresh PR status |
 | `POST` | `/api/plans/{id}/issues/{key}/answer` | `plans.go` | Record a decision or gate answer (`{result, gist?}`) |
 | `POST` | `/api/plans/{id}/issues/{key}/state` | `plans.go` | Move an issue to a permitted state (`{state}`) |

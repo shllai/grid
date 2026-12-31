@@ -5,6 +5,7 @@ import {
   movePlanIssue,
   type PlanBucket,
   type PlanDetail,
+  type PlanExecutionHostOption,
   type PlanIssue,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
@@ -43,6 +44,11 @@ export function MobilePlanView({
   currentMergeMode,
   savingPolicy,
   onChangeMergeMode,
+  executionHostOptions,
+  currentExecutionHost,
+  activeWorkers,
+  savingExecutionHost,
+  onChangeExecutionHost,
   onSelectIssue,
   onOpenClearQueue,
   onMutated,
@@ -68,6 +74,11 @@ export function MobilePlanView({
   currentMergeMode: string;
   savingPolicy: boolean;
   onChangeMergeMode: (next: string) => void;
+  executionHostOptions: readonly PlanExecutionHostOption[];
+  currentExecutionHost: string;
+  activeWorkers: readonly string[];
+  savingExecutionHost: boolean;
+  onChangeExecutionHost: (next: string) => void;
   onSelectIssue: (key: string) => void;
   onOpenClearQueue: (focusKey?: string) => void;
   onMutated: () => void;
@@ -220,6 +231,48 @@ export function MobilePlanView({
             Needs You ({needsYouCount})
           </button>
         </div>
+
+        {executionHostOptions.length > 0 && (
+          <label className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[10.5px] text-text-secondary">
+            <span>Execution host</span>
+            <select
+              aria-label="Execution host"
+              data-testid="mobile-plan-execution-host-select"
+              value={currentExecutionHost}
+              disabled={savingExecutionHost || activeWorkers.length > 0}
+              aria-describedby={
+                activeWorkers.length > 0 ? "mobile-plan-execution-host-active-note" : undefined
+              }
+              title={
+                activeWorkers.length > 0
+                  ? `Active ${activeWorkers.length === 1 ? "worker" : "workers"} (${activeWorkers.join(", ")}) must finish before switching`
+                  : "Choose which Grid host owns this plan"
+              }
+              onChange={(e) => onChangeExecutionHost(e.target.value)}
+              className="min-h-[28px] coarse:min-h-[36px] max-w-[168px] rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none focus:border-accent-green disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {executionHostOptions.map((opt) => (
+                <option key={opt.name} value={opt.name}>
+                  {opt.is_local
+                    ? `${opt.name} (local)`
+                    : opt.configured
+                      ? opt.name
+                      : `${opt.name} (unconfigured)`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {activeWorkers.length > 0 && (
+          <span
+            id="mobile-plan-execution-host-active-note"
+            data-testid="mobile-plan-execution-host-active-note"
+            className="font-mono text-[10px] text-signal-yellow"
+          >
+            Active {activeWorkers.length === 1 ? "worker" : "workers"} ({activeWorkers.join(", ")}) must finish before switching
+          </span>
+        )}
 
         {showOrgBadge && (orgSlug || detail.project.org_slug) && (
           <span

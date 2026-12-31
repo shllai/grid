@@ -397,6 +397,93 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout)", () => {
 
     expect(await screen.findByRole("button", { name: "Copy" })).toBeInTheDocument();
   });
+
+  it("navigates same-origin and Desktop Shell remote-host plan URLs cleanly (preserving search & hash) and preserves Back navigation", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const openPath = vi.fn().mockResolvedValue({ ok: true });
+    const list = vi.fn().mockResolvedValue({
+      ok: true,
+      hosts: [
+        {
+          id: "host-local",
+          name: "alpha",
+          url: window.location.origin,
+          canonicalUrl: "https://hk-alpha.example.test",
+          current: true,
+          active: true,
+        },
+        {
+          id: "host-remote",
+          name: "beta",
+          url: "https://hk-beta.example.test",
+          canonicalUrl: "https://hk-beta.example.test",
+          current: false,
+          active: false,
+        },
+      ],
+    });
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      hosts: {
+        list,
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+        openPath,
+      },
+    };
+
+    const { router } = TerminalLinkHarness({ initialEntry: "/workspace/alpha" });
+    await waitFor(() => screen.getByTestId("workspace-stub"));
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => {});
+
+    const historyIndexBefore = router.history.location.state.__TSR_index;
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://hk-alpha.example.test/plan/70174c527c42?plan=queue#SHL-181",
+        mode: "internal",
+        server: "",
+        windowId: "",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("plan-stub")).toBeTruthy();
+      expect(router.state.location.pathname).toBe("/plan/70174c527c42");
+      expect(router.state.location.search).toEqual({ plan: "queue" });
+      expect(router.state.location.hash).toBe("SHL-181");
+    });
+    expect(router.history.location.state.__TSR_index).toBe((historyIndexBefore ?? 0) + 1);
+    expect(openPath).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Back returns to /workspace/alpha cleanly.
+    act(() => {
+      router.history.back();
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/workspace/alpha");
+      expect(screen.getByTestId("workspace-stub")).toBeTruthy();
+    });
+
+    // Remote Desktop Shell host plan URL routes via openShellHostPath preserving deep link.
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://hk-beta.example.test/plan/70174c527c42?plan=queue#SHL-181",
+        mode: "internal",
+        server: "",
+        windowId: "",
+      });
+    });
+    await waitFor(() => {
+      expect(openPath).toHaveBeenCalledWith("host-remote", "/plan/70174c527c42?plan=queue#SHL-181");
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe("AppLayout WorkspaceLauncherOverlay wiring", () => {

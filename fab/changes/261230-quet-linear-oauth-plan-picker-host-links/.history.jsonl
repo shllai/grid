@@ -1,0 +1,22 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-30T22:34:22Z"}
+{"args":"SHL-184 — Port HexoKit Linear OAuth, plan label picker, host selector \u0026 link fixes","cmd":"fab-new","event":"command","ts":"2026-12-30T22:34:22Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-30T22:36:13Z"}
+{"action":"exit","duration_s":111,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-30T22:36:13Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-30T22:40:40Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-30T22:41:07Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"ceb163f5","rung":"pane","stage":"apply","ts":"2026-12-30T22:43:32Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-30T22:46:05Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-30T22:51:08Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-30T22:52:54Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-30T22:57:07Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-30T23:05:45Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-30T23:20:31Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-30T23:23:51Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-30T23:26:58Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-30T23:29:42Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-30T23:31:31Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-30T23:36:07Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-31T00:19:02Z"}
+{"action":"end","cli":"pi","duration_s":5738,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"ceb163f5","rung":"pane","stage":"apply","state":"done","ts":"2026-12-31T00:19:10Z"}
+{"action":"exit","driver":"fab-fff","duration_s":5908,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-31T00:19:35Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-31T00:19:35Z"}

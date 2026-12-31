@@ -33,6 +33,7 @@ func (e *AmbiguousAccountError) Unwrap() error { return ErrAmbiguousAccount }
 // *Client satisfies this interface directly.
 type RouterClient interface {
 	GraphFetcher
+	LabeledProjectFetcher
 	BatchRevisionFetcher
 	WriteClient
 	GetProject(ctx context.Context, idOrSlug string) (Project, error)
@@ -43,6 +44,9 @@ type RouterClient interface {
 	DeleteRelation(ctx context.Context, relationID string) error
 	UpdateProjectContent(ctx context.Context, projectID, content string) error
 	EnsureTeamSchema(ctx context.Context, teamID string) (SchemaInitResult, error)
+	EnsurePlanSchema(ctx context.Context, teamID string) (SchemaInitResult, error)
+	AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (Project, bool, error)
+	RemoveProjectLabel(ctx context.Context, projectIDOrSlug, labelName string) (Project, bool, error)
 }
 
 // AccountClientFactory builds a RouterClient for one connected account bound
@@ -102,7 +106,7 @@ type MultiHostCache struct {
 	cacheOpts       []CacheOption
 	clientOpts      []ClientOption
 	clientFactory   AccountClientFactory
-	resolveAccounts func() ([]ResolvedAccount, bool, error)
+	resolveAccounts func() ([]ResolvedAccount, error)
 
 	mu          sync.Mutex
 	partitions  map[string]*accountPartition
@@ -146,7 +150,7 @@ func (m *MultiHostCache) activeAccounts() ([]ResolvedAccount, error) {
 	if m.resolveAccounts == nil {
 		return nil, ErrNoAPIKey
 	}
-	accounts, _, err := m.resolveAccounts()
+	accounts, err := m.resolveAccounts()
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +395,25 @@ func (m *MultiHostCache) IndexGraph(accountKey string, g *PlanGraph) {
 // ProjectSummary, updates the slugId -> org_slug index, and degrades
 // gracefully if individual accounts fail.
 func (m *MultiHostCache) ListProjectsAll(ctx context.Context) (ListProjectsAllResult, error) {
+	return m.listProjectsAllWith(ctx, func(p *accountPartition, c context.Context) ([]ProjectSummary, error) {
+		return p.cache.ListProjects(c)
+	})
+}
+
+// ListProjectsByLabelAll fans out cached ListProjectsByLabel calls concurrently
+// across all connected accounts, stamps org_slug / org_name, updates the
+// slugId -> org_slug index, and degrades gracefully per account.
+func (m *MultiHostCache) ListProjectsByLabelAll(ctx context.Context, label string) (ListProjectsAllResult, error) {
+	trimmed := strings.TrimSpace(label)
+	if trimmed == "" {
+		return ListProjectsAllResult{}, errors.New("project label is required")
+	}
+	return m.listProjectsAllWith(ctx, func(p *accountPartition, c context.Context) ([]ProjectSummary, error) {
+		return p.cache.ListProjectsByLabel(c, trimmed)
+	})
+}
+
+func (m *MultiHostCache) listProjectsAllWith(ctx context.Context, fetch func(*accountPartition, context.Context) ([]ProjectSummary, error)) (ListProjectsAllResult, error) {
 	accounts, err := m.activeAccounts()
 	if err != nil {
 		return ListProjectsAllResult{}, err
@@ -412,7 +435,7 @@ func (m *MultiHostCache) ListProjectsAll(ctx context.Context) (ListProjectsAllRe
 				results[idx] = accResult{accountKey: a.Metadata.OrgSlug, err: perr}
 				return
 			}
-			projs, lerr := p.cache.ListProjects(ctx)
+			projs, lerr := fetch(p, ctx)
 			if lerr != nil {
 				results[idx] = accResult{accountKey: a.Metadata.OrgSlug, err: lerr}
 				return
@@ -782,15 +805,15 @@ func (m *MultiHostCache) probeUnindexedTeams(ctx context.Context, accounts []Res
 }
 
 // BindingTargetForAccount formats `<org_slug>:<slug_id>` for persistent
-// workspace bindings when accountKey is a persisted org account (leaving legacy
-// env/legacy-* accounts as bare `<slug_id>`).
+// workspace bindings when accountKey is a persisted org account (leaving
+// legacy-* accounts as bare `<slug_id>`).
 func (m *MultiHostCache) BindingTargetForAccount(accountKey, slugID string) string {
 	slug := ExtractProjectSlug(slugID)
 	if slug == "" {
 		return ""
 	}
 	key := strings.ToLower(strings.TrimSpace(accountKey))
-	if key == "" || key == EnvAccountSlug || key == LegacyOAuthAccountSlug || key == LegacyKeyAccountSlug {
+	if key == "" || key == LegacyOAuthAccountSlug || key == LegacyKeyAccountSlug {
 		return slug
 	}
 	return FormatBindingRef(key, slug)
@@ -837,6 +860,17 @@ func (f *partitionFetcher) ListProjects(ctx context.Context) ([]ProjectSummary, 
 	return projs, nil
 }
 
+func (f *partitionFetcher) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
+	projs, err := f.raw.ListProjectsByLabel(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range projs {
+		f.router.IndexProject(f.accountKey, p.SlugID, p.ID)
+	}
+	return projs, nil
+}
+
 func (f *partitionFetcher) GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error) {
 	g, err := f.raw.GetProjectGraph(ctx, idOrSlug)
 	if err != nil {
@@ -869,6 +903,10 @@ type RoutedAccountClient struct {
 
 func (c *RoutedAccountClient) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	return c.cache.ListProjects(ctx)
+}
+
+func (c *RoutedAccountClient) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
+	return c.cache.ListProjectsByLabel(ctx, label)
 }
 
 func (c *RoutedAccountClient) GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error) {
@@ -946,4 +984,24 @@ func (c *RoutedAccountClient) UpdateProjectContent(ctx context.Context, projectI
 
 func (c *RoutedAccountClient) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaInitResult, error) {
 	return c.raw.EnsureTeamSchema(ctx, teamID)
+}
+
+func (c *RoutedAccountClient) EnsurePlanSchema(ctx context.Context, teamID string) (SchemaInitResult, error) {
+	return c.raw.EnsurePlanSchema(ctx, teamID)
+}
+
+func (c *RoutedAccountClient) AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (Project, bool, error) {
+	proj, changed, err := c.raw.AddProjectLabel(ctx, projectIDOrSlug, labelName, color)
+	if err == nil {
+		c.router.IndexProject(c.accountKey, proj.SlugID, proj.ID)
+	}
+	return proj, changed, err
+}
+
+func (c *RoutedAccountClient) RemoveProjectLabel(ctx context.Context, projectIDOrSlug, labelName string) (Project, bool, error) {
+	proj, changed, err := c.raw.RemoveProjectLabel(ctx, projectIDOrSlug, labelName)
+	if err == nil {
+		c.router.IndexProject(c.accountKey, proj.SlugID, proj.ID)
+	}
+	return proj, changed, err
 }

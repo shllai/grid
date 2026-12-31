@@ -1,0 +1,12 @@
+# Toggling the `plan` project label with `grid plan link` and `grid plan unlink` against fake Linear.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s linear "python3 -I '$DEMO_FIXTURES/plan-label-link-linear.py' $DEMO_LINEAR_PORT"
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$DEMO_LINEAR_PORT/" && break; sleep 0.1; done
+printf 'demo-key-not-a-real-one' | grid plan auth set - >/dev/null
+
+# Link an unlabeled Linear project (idempotent on repeat) and then unlink it.
+grid plan link bbbb2222bbbb --json
+grid plan link bbbb2222bbbb --json
+grid plan unlink bbbb2222bbbb --json
+grid plan unlink bbbb2222bbbb --json
+
+tmux -L "$DEMO_TMUX_SERVER" kill-server >/dev/null 2>&1 || true

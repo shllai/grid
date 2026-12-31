@@ -1,4 +1,4 @@
-// Package linear implements HexoKit's Linear GraphQL client, credential
+// Package linear implements Grid's Linear GraphQL client, credential
 // resolution (Personal API Key and OAuth 2.0 PKCE Bearer tokens), rate-limit
 // governance, complexity-safe project graph fetching, in-memory host caching,
 // and deterministic Plan Machine frontier classification.
@@ -22,17 +22,16 @@ import (
 )
 
 const (
-	// EnvAPIKey is the Personal API Key environment variable.
-	EnvAPIKey = "LINEAR_API_KEY"
 	// EnvOAuthClientID overrides the configured Linear OAuth 2.0 client_id.
 	EnvOAuthClientID = "LINEAR_OAUTH_CLIENT_ID"
+	// EnvOAuthRedirectURI overrides the configured Linear OAuth 2.0 redirect_uri.
+	EnvOAuthRedirectURI = "LINEAR_OAUTH_REDIRECT_URI"
 )
 
 // AuthSource names where a resolved Linear credential came from.
 type AuthSource string
 
 const (
-	AuthSourceEnv   AuthSource = "env"
 	AuthSourceOAuth AuthSource = "oauth"
 	AuthSourceFile  AuthSource = "file"
 	AuthSourceNone  AuthSource = "none"
@@ -41,8 +40,6 @@ const (
 // ParseAuthSource validates a closed-set AuthSource value.
 func ParseAuthSource(raw string) (AuthSource, error) {
 	switch AuthSource(strings.ToLower(strings.TrimSpace(raw))) {
-	case AuthSourceEnv:
-		return AuthSourceEnv, nil
 	case AuthSourceOAuth:
 		return AuthSourceOAuth, nil
 	case AuthSourceFile:
@@ -50,7 +47,7 @@ func ParseAuthSource(raw string) (AuthSource, error) {
 	case AuthSourceNone:
 		return AuthSourceNone, nil
 	default:
-		return "", fmt.Errorf("invalid linear auth source %q (valid: env, oauth, file, none)", raw)
+		return "", fmt.Errorf("invalid linear auth source %q (valid: oauth, file, none)", raw)
 	}
 }
 
@@ -143,28 +140,24 @@ type AuthStatus struct {
 	Expired         bool       `json:"expired,omitempty"`
 }
 
-// ErrNoAPIKey indicates neither LINEAR_API_KEY, OAuth credentials, nor the
-// state-home fallback key file is configured.
-var ErrNoAPIKey = errors.New("linear credentials not configured (set LINEAR_API_KEY, run `xk plan auth login`, or run `xk plan auth set`)")
+// ErrNoAPIKey indicates neither OAuth credentials nor a stored Personal API
+// key is configured.
+var ErrNoAPIKey = errors.New("linear credentials not configured (run `grid plan auth login` or `grid plan auth set -`)")
 
 // DefaultKeyPath resolves the state-home fallback key path
-// ($XDG_STATE_HOME/hexokit/linear-key).
+// ($XDG_STATE_HOME/grid/linear-key).
 func DefaultKeyPath() (string, error) {
 	return apphome.LinearKeyPath()
 }
 
 // DefaultOAuthPath resolves the state-home OAuth credentials path
-// ($XDG_STATE_HOME/hexokit/linear-oauth.json).
+// ($XDG_STATE_HOME/grid/linear-oauth.json).
 func DefaultOAuthPath() (string, error) {
 	return apphome.LinearOAuthPath()
 }
 
-// ResolveKey resolves a Linear Personal API key: LINEAR_API_KEY wins when
-// non-empty, otherwise falls back to reading keyPath (when non-empty).
+// ResolveKey resolves a Linear Personal API key from keyPath (when non-empty).
 func ResolveKey(keyPath string) (string, AuthSource, error) {
-	if v := strings.TrimSpace(os.Getenv(EnvAPIKey)); v != "" {
-		return v, AuthSourceEnv, nil
-	}
 	if keyPath == "" {
 		return "", AuthSourceNone, ErrNoAPIKey
 	}
@@ -182,12 +175,9 @@ func ResolveKey(keyPath string) (string, AuthSource, error) {
 }
 
 // ResolveCredential resolves Linear credentials with precedence:
-// LINEAR_API_KEY env > OAuth credentials file > fallback API key file >
-// linear-accounts.json (sorted first account).
+// OAuth credentials file > fallback API key file > linear-accounts.json
+// (sorted first account).
 func ResolveCredential(keyPath, oauthPath string) (Credential, error) {
-	if v := strings.TrimSpace(os.Getenv(EnvAPIKey)); v != "" {
-		return Credential{Token: v, Kind: AuthKindAPIKey, Source: AuthSourceEnv}, nil
-	}
 	if oauthPath != "" {
 		creds, err := ReadOAuthCredentials(oauthPath)
 		if err == nil {
@@ -214,7 +204,7 @@ func ResolveCredential(keyPath, oauthPath string) (Credential, error) {
 		}
 	}
 	if accountsPath := siblingAccountsPath(keyPath, oauthPath); accountsPath != "" {
-		if resolved, _, err := NewAccountStore(accountsPath).ResolveAccounts(); err == nil && len(resolved) > 0 {
+		if resolved, err := NewAccountStore(accountsPath).ResolveAccounts(); err == nil && len(resolved) > 0 {
 			acc := resolved[0]
 			if acc.entry.AuthKind == AccountAuthKindOAuth && acc.entry.OAuth != nil {
 				cp := *acc.entry.OAuth
@@ -269,8 +259,8 @@ func CheckAuth(keyPath string) AuthStatus {
 	return st
 }
 
-// CheckAuthAll returns credential status across env, OAuth, and key file
-// without exposing any secret.
+// CheckAuthAll returns credential status across OAuth, key file, and accounts
+// store without exposing any secret.
 func CheckAuthAll(keyPath, oauthPath string) AuthStatus {
 	return checkAuthAllAt(keyPath, oauthPath, time.Now())
 }

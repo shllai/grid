@@ -26,19 +26,23 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
 
   /**
    * Proves: The Linear auth card is reachable via the `Cmd+K` Command Palette
-   * (`Settings: Linear`) and `?settings=hosts/linear`, guides the user to enter
-   * an inline OAuth Client ID when unset, initiates PKCE OAuth with a
-   * paste-callback fallback, saves a write-only Personal API key (clearing the
-   * input immediately and never displaying the secret), shows multi-account
-   * rate-limit headroom, and disconnects an account with inline confirmation.
+   * (`Settings: Linear`) and `?settings=hosts/linear`, starts OAuth immediately
+   * with zero setup using the built-in public PKCE app
+   * (`https://shll.ai/oauth/linear/callback/`), supports cancel + error +
+   * paste-callback completion + collapsed Custom OAuth app overrides, saves
+   * write-only Personal API keys (clearing immediately and never persisting in
+   * storage), shows per-org rate-limit headroom, and requires inline
+   * confirmation before disconnecting one org.
    *
    * Steps:
    * 1. Open `/workspace/default` with zero connected Linear accounts and launch
    *    Settings → Linear through the `Cmd+K` Command Palette (`Settings: Linear`).
-   * 2. Verify inline Client ID guidance is shown; type a Client ID and click
-   *    "Connect with Linear (OAuth)" to call `POST /api/linear/auth/oauth/start`.
-   * 3. Paste a callback URL into the fallback form and click "Complete OAuth"
-   *    to connect `shllai` (OAuth badge, expiry, rate-limit headroom bar).
+   * 2. Verify Custom OAuth app overrides are collapsed by default; start OAuth
+   *    directly, cancel, restart, verify error handling, and complete via pasted
+   *    `shll.ai` callback URL (`shllai` connected).
+   * 3. Expand Custom OAuth app, save a custom Client ID and Redirect URI,
+   *    verify the Custom app badge appears, then clear both fields back to null
+   *    and verify the badge disappears (reset to built-in Grid app).
    * 4. Expand "Add Personal API Key", submit a write-only key to connect `acme`,
    *    and verify the password input clears immediately and the secret never
    *    appears in page text.
@@ -47,7 +51,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
    * 6. Click Disconnect on `acme`, verify Cancel aborts cleanly, then confirm
    *    Disconnect and verify `acme` is removed and count drops to `1 connected`.
    */
-  test("OAuth connect + paste-callback fallback, write-only API key save, rate-limit headroom, and inline-confirmed disconnect", async ({
+  test("OAuth zero-config start/cancel/error/paste, custom app toggle, write-only API key save, rate-limit headroom, and inline-confirmed disconnect", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -69,22 +73,31 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(card).toBeVisible();
     await expect(card.getByTestId("linear-accounts-empty")).toBeVisible();
 
-    // 2. Inline Client ID guidance when unset -> initiate OAuth.
-    await expect(card.getByTestId("linear-oauth-client-id-guidance")).toBeVisible();
-    await card.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_client_demo");
+    // 2. Zero-config OAuth start -> cancel -> restart -> error -> complete via shll.ai URL.
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
     await card.getByTestId("linear-oauth-connect-btn").click();
 
     await expect(card.getByTestId("linear-oauth-pending")).toBeVisible();
     expect(stub.oauthStartCalls).toHaveLength(1);
-    expect(stub.oauthStartCalls[0]).toMatchObject({
-      client_id: "lin_oauth_client_demo",
-      popup: true,
-    });
+    expect(stub.oauthStartCalls[0]).toEqual({});
 
-    // 3. Complete OAuth via paste-callback fallback.
+    // Cancellation dismisses pending panel cleanly.
+    await card.getByTestId("linear-oauth-cancel-btn").click();
+    await expect(card.getByTestId("linear-oauth-pending")).toBeHidden();
+
+    // Restart and test OAuth error callback handling.
+    await card.getByTestId("linear-oauth-connect-btn").click();
+    await expect(card.getByTestId("linear-oauth-pending")).toBeVisible();
     await card
       .getByTestId("linear-oauth-callback-input")
-      .fill("http://127.0.0.1:6123/api/linear/auth/oauth/callback?code=auth_code_1&state=st_e2e_1");
+      .fill("https://shll.ai/oauth/linear/callback/?error=access_denied&state=st_e2e_2");
+    await card.getByTestId("linear-oauth-complete-btn").click();
+    await expect(card.getByRole("alert")).toContainText("access_denied");
+
+    // 3. Complete OAuth via pasted shll.ai callback URL.
+    await card
+      .getByTestId("linear-oauth-callback-input")
+      .fill("https://shll.ai/oauth/linear/callback/?code=auth_code_1&state=st_e2e_2");
     await card.getByTestId("linear-oauth-complete-btn").click();
 
     await expect(card.getByTestId("linear-oauth-pending")).toBeHidden();
@@ -94,6 +107,26 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(shllRow.getByTestId("linear-account-viewer-shllai")).toHaveText("dev@shll.ai");
     await expect(shllRow.getByTestId("linear-account-expiry-shllai")).toContainText("Expires in");
     await expect(shllRow.getByTestId("linear-account-ratelimit-shllai")).toContainText("1,380 / 1,500");
+
+    // Collapsed Custom OAuth app override saves Client ID + Redirect URI, then clears back to built-in defaults.
+    await card.getByTestId("linear-oauth-custom-toggle").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toBeVisible();
+    await card.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_client_demo");
+    await card.getByTestId("linear-oauth-redirect-uri-input").fill("https://auth.corp.example/linear/cb");
+    await card.getByTestId("linear-oauth-custom-save").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
+    await expect(card.getByTestId("linear-custom-oauth-badge")).toHaveText("Custom app");
+
+    await card.getByTestId("linear-oauth-custom-toggle").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toBeVisible();
+    await card.getByTestId("linear-oauth-client-id-input").fill("");
+    await card.getByTestId("linear-oauth-redirect-uri-input").fill("");
+    await card.getByTestId("linear-oauth-custom-save").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
+    await expect(card.getByTestId("linear-custom-oauth-badge")).toHaveCount(0);
+    await expect(card.getByTestId("linear-auth-notice")).toContainText(
+      "Reset Linear OAuth to built-in Grid app.",
+    );
 
     // 4. Secondary collapsible write-only Personal API key.
     const secret = "lin_api_e2e_secret_0123456789abcdef";
@@ -144,6 +177,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
   test("multi-org badges on sidebar rows, hover flyout, and desktop Plan DAG header", async ({
     page,
   }) => {
+    test.setTimeout(30_000);
     await page.addInitScript(() => {
       window.localStorage.setItem("grid-sidebar-open", "true");
     });

@@ -8,6 +8,7 @@ import { useOptionalChromeState } from "@/contexts/chrome-context";
 import { useOptionalGridWorkspace } from "@/contexts/grid-workspace-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import {
   getGridTerminalMux,
@@ -26,6 +27,13 @@ import {
   type StreamPriority,
 } from "@/lib/gmux/types";
 import { findMatches } from "@/lib/keybindings";
+import { planRoutePath } from "@/lib/plan-address";
+import {
+  canOpenShellHostPath,
+  isShell,
+  openShellHostPath,
+  switchShellServer,
+} from "@/lib/shell";
 import { tabRefFragment } from "@/lib/tab-ref";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import {
@@ -208,6 +216,7 @@ export function GridTerminalSurface({
   const isMobile = useIsMobile();
   const { bindings, host: bindingHost } = useKeybindings();
   const tabLinkCtx = useTabLinkContext();
+  const shellHosts = useShellTerminalLinkHosts();
   const gridWorkspace = useOptionalGridWorkspace();
   const navigate = useNavigate();
 
@@ -357,7 +366,36 @@ export function GridTerminalSurface({
         return;
       }
 
-      const classification = classifyTerminalLink(detail.uri, selfOrigins);
+      const classification = classifyTerminalLink(detail.uri, selfOrigins, shellHosts);
+      if (classification.kind === "plan") {
+        if (classification.scope === "self") {
+          try {
+            void navigate({
+              to: "/plan/$id",
+              params: { id: classification.planId },
+              search: classification.search,
+              hash: classification.hash || undefined,
+            });
+            return;
+          } catch {
+            window.open(detail.uri, "_blank", "noopener,noreferrer");
+            return;
+          }
+        }
+        if (classification.scope === "remote" && isShell() && classification.hostId) {
+          const path = planRoutePath(
+            classification.planId,
+            classification.search,
+            classification.hash,
+          );
+          if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
+          else void switchShellServer(classification.hostId);
+          return;
+        }
+        window.open(detail.uri, "_blank", "noopener,noreferrer");
+        return;
+      }
+
       if (classification.kind === "tab") {
         const frag = tabRefFragment(classification);
         if (classification.scope === "self") {
@@ -419,7 +457,7 @@ export function GridTerminalSurface({
 
     document.addEventListener(TERMINAL_LINK_EVENT, onTerminalLink);
     return () => document.removeEventListener(TERMINAL_LINK_EVENT, onTerminalLink);
-  }, [activeFocused, gridWorkspace, navigate, onOpenWebviewLink, selfOrigins]);
+  }, [activeFocused, gridWorkspace, navigate, onOpenWebviewLink, selfOrigins, shellHosts]);
 
   const terminalAdapter = useMemo<ComposeTerminalAdapter | null>(() => {
     if (!term) return null;

@@ -416,7 +416,7 @@ func runDoctorChecks() doctorReport {
 	// hop never fails doctor.
 	report.Checks = append(report.Checks, hopDoctorCheck())
 
-	// linear — optional Plan Machine backend (LINEAR_API_KEY or state-home key).
+	// linear — optional Plan Machine backend (OAuth or state-home API key).
 	// Always OK-shaped: absence never fails doctor.
 	report.Checks = append(report.Checks, linearDoctorCheck())
 
@@ -503,7 +503,7 @@ func linearDoctorCheck() doctorCheck {
 	}
 	store, err := planAccountStore()
 	if err == nil {
-		accounts, envOverride, lerr := store.ListAccounts()
+		accounts, lerr := store.ListAccounts()
 		if lerr == nil && len(accounts) > 0 {
 			var orgAccounts []linear.AccountMetadata
 			for _, a := range accounts {
@@ -516,9 +516,6 @@ func linearDoctorCheck() doctorCheck {
 				for _, a := range orgAccounts {
 					parts = append(parts, fmt.Sprintf("%s (%s)", a.OrgSlug, a.AuthKind))
 				}
-				if envOverride {
-					parts = append(parts, "env override")
-				}
 				check.Note = fmt.Sprintf("configured (%d account(s): %s)", len(orgAccounts), strings.Join(parts, ", "))
 				return check
 			}
@@ -526,7 +523,7 @@ func linearDoctorCheck() doctorCheck {
 	}
 	st := linear.CheckAuthAll(keyPath, oauthPath)
 	if !st.Configured {
-		check.Note = "not configured (optional — export LINEAR_API_KEY, run `grid plan auth login`, or run `grid plan auth set -`)"
+		check.Note = "not configured (optional — run `grid plan auth login` or `grid plan auth set -`)"
 		return check
 	}
 	//exhaustive:enforce
@@ -539,8 +536,6 @@ func linearDoctorCheck() doctorCheck {
 		}
 	case linear.AuthSourceFile:
 		check.Note = fmt.Sprintf("configured via file (%s)", st.KeyPath)
-	case linear.AuthSourceEnv:
-		check.Note = fmt.Sprintf("configured via %s (%s)", st.Source, linear.EnvAPIKey)
 	case linear.AuthSourceNone:
 		// Already handled by !st.Configured above.
 	}

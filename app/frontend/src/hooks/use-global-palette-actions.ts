@@ -1008,6 +1008,8 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const closeQueue = planQueue?.closeQueue;
   const refreshDetail = planQueue?.refreshDetail;
   const allPlans = planQueue?.plans ?? planQueue?.boundPlans ?? [];
+  const plansConfigured = planQueue?.plansConfigured ?? false;
+  const openLinkPlanDialog = planQueue?.openLinkPlanDialog;
   const planDetail = planQueue?.detail;
   const planRow = planQueue?.row;
   const planServer = planQueue?.server ?? null;
@@ -1073,9 +1075,15 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
             onPreviewArtifact,
           })
         : [];
-    const globalNav = buildPlanGlobalActions(allPlans, (slug) => {
-      void navigate({ to: "/plan/$id", params: { id: slug } });
-    });
+    const globalNav = buildPlanGlobalActions(
+      allPlans,
+      (slug) => {
+        void navigate({ to: "/plan/$id", params: { id: slug } });
+      },
+      plansConfigured && openLinkPlanDialog
+        ? { onLinkPlan: openLinkPlanDialog }
+        : undefined,
+    );
     return [...activeActions, ...globalNav];
   }, [
     planBound,
@@ -1092,6 +1100,8 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     setPreviewArtifact,
     refreshDetail,
     allPlans,
+    plansConfigured,
+    openLinkPlanDialog,
     navigate,
     save,
     skip,

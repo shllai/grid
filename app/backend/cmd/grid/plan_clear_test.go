@@ -172,9 +172,11 @@ func (f *clearLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // and other-ws bound to clearSlug.
 func clearRig(t *testing.T) (fake *clearLinear, cronDir string) {
 	t.Helper()
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	fake = newClearLinear()
-	setupPlanTestSeams(t, fake.ServeHTTP)
+	keyPath, _ := setupPlanTestSeams(t, fake.ServeHTTP)
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 	seedGridWorkspace(t, activePlanRig.store, "other-ws")
 	if err := activePlanRig.store.SetPlanProject("work-ws", clearSlug); err != nil {
 		t.Fatal(err)
