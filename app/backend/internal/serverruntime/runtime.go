@@ -16,6 +16,7 @@ import (
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 	"grid/internal/planmachine"
 	"grid/internal/selfpath"
 	"grid/internal/settings"
@@ -43,6 +44,7 @@ type Options struct {
 	HostWakePathFn   func() (string, error)
 	MergeModeSetting func() string
 	AccountStoreFn   func() (*linear.AccountStore, error)
+	PlanBindings     *planbindings.Service
 }
 
 // Runtime coordinates the server's singleton schedulers and Plan Machine /
@@ -53,6 +55,7 @@ type Runtime struct {
 	mu               sync.Mutex
 	server           ServerBridge
 	gridSvc          *gridstore.Service
+	planBindings     *planbindings.Service
 	planNotifyDedupe *planmachine.NotifyDedupe
 	planTickGates    sync.Map
 	respawnHooks     *cronRespawnHooks

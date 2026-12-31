@@ -24,6 +24,7 @@ import (
 	"grid/internal/hosts"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/planbindings"
 	"grid/internal/planmachine"
 	"grid/internal/prstatus"
 	"grid/internal/riff"
@@ -90,6 +91,10 @@ type planDeps struct {
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
 	workspaceTimeout time.Duration
+
+	// v2Bindings, when configured (schema v3 / Grid Pages), backs multi-plan
+	// host bindings and replaces the singleton workspace plan reference.
+	v2Bindings *planbindings.Service
 
 	// kicker is nil until SetPlanKick: without it a write only leaves markers.
 	kicker     *planKicker
@@ -446,15 +451,31 @@ func planWorkspaces(bindings map[string]string, p linear.Project) []string {
 	return out
 }
 
-// boundWorkspaces lists the workspaces bound to the project and those whose
-// binding could not be read, which may be bound to it too. Both are sorted.
+// boundWorkspaces lists the workspaces (or host ID in schema v3) bound to the
+// project and those whose binding could not be read. Both are sorted.
 func (s *Server) boundWorkspaces(ctx context.Context, p linear.Project) (bound, unreadable []string, err error) {
-	bindings, failed, err := s.planBindings(ctx)
+	byRef, failed, err := s.planBindingsByRef(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	slices.Sort(failed)
-	return planWorkspaces(bindings, p), failed, nil
+	pOrg := linear.ParseProjectRef(p.URL).OrgSlug
+	out := []string{}
+	for raw, targets := range byRef {
+		parsed := linear.ParseProjectRef(raw)
+		if parsed.OrgSlug != "" && pOrg != "" && parsed.OrgSlug != pOrg {
+			continue
+		}
+		if parsed.SlugID == p.SlugID || (p.ID != "" && parsed.SlugID == p.ID) {
+			for _, t := range targets {
+				if !slices.Contains(out, t) {
+					out = append(out, t)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, failed, nil
 }
 
 // planError is a failure with a chosen status. Any other error reaching

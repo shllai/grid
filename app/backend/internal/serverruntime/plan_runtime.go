@@ -38,9 +38,14 @@ func ResolvePlanKeyFromContext(accountKey, projectURL, rawRef, slugID string) (o
 	return operator.NewPlanKey(org, project)
 }
 
-// ListBoundPlanTargets enumerates currently bound plans across liveWorkspaces
-// and resolves each into a qualified operator.PlanKey from current plan context.
+// ListBoundPlanTargets enumerates currently bound plans. When schema v3
+// plan_bindings is attached via AttachPlanBindings / Options.PlanBindings, all
+// bound plans on the host Workspace (with or without Operator Tabs) are
+// enumerated directly, replacing the legacy singleton workspace plan reference.
 func (r *Runtime) ListBoundPlanTargets(ctx context.Context, liveWorkspaces []string) ([]operatorloop.PlanTarget, error) {
+	if pb := r.currentPlanBindings(); pb != nil {
+		return ListPlanTargetsFromBindings(ctx, pb)
+	}
 	_, svc := r.currentServer()
 	if svc == nil {
 		return nil, errors.New("serverruntime: gridstore.Service unavailable")
@@ -241,15 +246,16 @@ func (r *Runtime) RunPlanTick(ctx context.Context, target operatorloop.PlanTarge
 		origin = srv.CanonicalOrigin()
 	}
 	env, err := BuildGridPlanMachineEnv(ctx, GridPlanEnvOptions{
-		Service:   svc,
-		Workspace: server,
-		PlanKey:   plan,
-		StatePath: statePath,
-		Origin:    origin,
-		Linear:    linearClient,
-		MergeMode: r.opts.MergeModeSetting(),
-		Notify:    r.notify,
-		Dedupe:    r.planNotifyDedupe,
+		Service:      svc,
+		PlanBindings: r.currentPlanBindings(),
+		Workspace:    server,
+		PlanKey:      plan,
+		StatePath:    statePath,
+		Origin:       origin,
+		Linear:       linearClient,
+		MergeMode:    r.opts.MergeModeSetting(),
+		Notify:       r.notify,
+		Dedupe:       r.planNotifyDedupe,
 		Wake: func(_ context.Context, reason string) {
 			r.wakePlanLoop(plan, reason)
 		},
