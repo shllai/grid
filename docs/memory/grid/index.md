@@ -17,7 +17,7 @@ description: "Grid host, daemon, CLI, configuration, API, SQLite store and gmux 
 | [daemon-autostart](daemon-autostart.md) | Local grid daemon commands, Linux user units, macOS LaunchAgents, post-swap restart and offline diagnosis. |
 | [daemon-lifecycle](daemon-lifecycle.md) | Foreground gridd and development grid serve, startup and shutdown, server locks, shared scheduler and optional sibling services. |
 | [gmux-relay](gmux-relay.md) | Wire bounds and framing, stream ownership, socket resolution, multiplexing, restart survival and pinned engine tests. |
-| [grid-store](grid-store.md) | Store layout, schema v2, exclusive writer lock, host identity, transactions, operation replay, undo and recovery. |
+| [grid-store](grid-store.md) | Store layout, schema v2 & isolated v3 store, exclusive writer lock, host identity, ID retirement, transactions, replay and recovery. |
 | [hosts](hosts.md) | Direct hosts.yaml entries, desktop and CLI locking, target precedence, negotiation and retry boundaries. |
 | [layout-snapshots](layout-snapshots.md) | tmux layout snapshots, boot recovery cohorts, explicit agent resume and the boundary with live gmux recovery. |
 | [terminal-lifetime](terminal-lifetime.md) | Lazy engine startup, independent process lifetimes, agent telemetry, resource reconciliation and cleanup. |

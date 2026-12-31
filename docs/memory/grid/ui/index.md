@@ -17,7 +17,7 @@ description: "Grid.app and React views, terminal rendering, controls, navigation
 | [routes-and-shell](routes-and-shell.md) | TanStack route vocabulary, shell composition, host-scoped HTTP and WebSocket routing, API negotiation and offline recovery. |
 | [settings](settings.md) | Settings destinations and scopes, host and desktop preference persistence, offline edits and Linear account controls. |
 | [shortcuts](shortcuts.md) | Platform-specific Grid chord resolution, GUI capture, dialog and editor focus, command palette integration and terminal input dispatch. |
-| [sidebar](sidebar.md) | GridSidebar workspace and Tab rows, unread state, resize persistence, keyboard access, embedded-view shielding and Plans panel. |
+| [sidebar](sidebar.md) | Multi-host Page sidebar, status rows, collapsed Page rollups, Tab drag-and-drop moves, unread state, resize persistence and Plans panel. |
 | [terminal-input](terminal-input.md) | Grid terminal interaction, owner and observer sizing, trusted hyperlinks and clipboard, composition, search, export and scrollback. |
 | [visual-design](visual-design.md) | Theme palette projection, reusable control sizing, pressed-state composition, signal colors and visual checks. |
-| [workspace](workspace.md) | GridWorkspaceContext mutation queue, route and focus reconciliation, split geometry, close choices and mixed-surface lifecycle. |
+| [workspace](workspace.md) | GridV2WorkspaceProvider multi-host slices and CAS mutation queue, split geometry, close confirmation and mixed-surface lifecycle. |

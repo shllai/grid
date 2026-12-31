@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-31T17:36:52Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T17:44:22Z", first_started_at: "2026-12-31T17:36:52Z", active_s: 159}
     apply: {started_at: "2026-12-31T18:59:38Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T19:07:47Z", first_started_at: "2026-12-31T17:44:22Z", active_s: 4337}
     review: {started_at: "2026-12-31T19:07:47Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T19:16:07Z", first_started_at: "2026-12-31T18:48:30Z", active_s: 1168}
-    hydrate: {started_at: "2026-12-31T19:16:07Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T19:16:07Z"}
+    hydrate: {started_at: "2026-12-31T19:16:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T19:18:19Z", first_started_at: "2026-12-31T19:16:07Z", active_s: 132}
+    ship: {started_at: "2026-12-31T19:18:19Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T19:18:19Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 6393
-    deleted: 598
-    net: 5795
+    added: 6637
+    deleted: 606
+    net: 6031
     excluding:
-        added: 5838
-        deleted: 593
-        net: 5245
+        added: 6058
+        deleted: 601
+        net: 5457
     tests:
         added: 684
         deleted: 1
         net: 683
-    computed_at: "2026-12-31T19:07:48Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-31T19:18:20Z"
+    computed_at_stage: hydrate
+summary: Add multi-host Page sidebar, status rows, collapsed rollups, application/x-grid-tab+json Tab moves, and compact footer
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-31T19:16:07Z
+last_updated: 2026-12-31T19:18:20Z
