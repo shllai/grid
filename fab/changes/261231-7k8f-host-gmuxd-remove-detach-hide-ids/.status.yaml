@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,13 +34,14 @@ stage_metrics:
     apply: {started_at: "2026-12-31T10:19:41Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T11:00:50Z", first_started_at: "2026-12-31T07:55:33Z", active_s: 8997}
     review: {started_at: "2026-12-31T11:00:50Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T11:08:04Z", first_started_at: "2026-12-31T09:44:21Z", active_s: 2554}
     hydrate: {started_at: "2026-12-31T11:08:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T11:13:24Z", first_started_at: "2026-12-31T11:08:04Z", active_s: 320}
-    ship: {started_at: "2026-12-31T11:13:24Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T11:13:24Z"}
-prs: []
+    ship: {started_at: "2026-12-31T11:13:24Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T11:23:33Z", first_started_at: "2026-12-31T11:13:24Z", active_s: 609}
+prs:
+    - https://github.com/shllai/grid/pull/29
 base_branch: main
 true_impact:
-    added: 3736
-    deleted: 4392
-    net: -656
+    added: 3836
+    deleted: 4466
+    net: -630
     excluding:
         added: 3188
         deleted: 4392
@@ -49,9 +50,9 @@ true_impact:
         added: 1315
         deleted: 1273
         net: 42
-    computed_at: "2026-12-31T11:13:25Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-31T11:23:33Z"
+    computed_at_stage: ship
 summary: Single lazy host gmuxd, strictly private engine/terminal IDs, and terminate-only close semantics
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-31T11:13:25Z
+last_updated: 2026-12-31T11:23:33Z
