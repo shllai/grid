@@ -19,7 +19,6 @@ import {
 } from "@/lib/grid-layout";
 import type {
   LayoutStackNode,
-  ReconciledResource,
   ReconciledSurface,
   Resource,
   SplitDir,
@@ -54,17 +53,13 @@ const SURFACE_KINDS: SurfaceKind[] = ["terminal", "webview", "vscode", "gui"];
 
 export function GridAddSurfaceMenuItems({
   stackId,
-  detachedResources = [],
   getKindTestId,
   onAddSurface,
-  onAttachResource,
   onCloseMenu,
 }: {
   stackId: string;
-  detachedResources?: ReconciledResource[];
   getKindTestId?: (kind: SurfaceKind) => string;
   onAddSurface: (stackId: string, kind: SurfaceKind) => void;
-  onAttachResource: (stackId: string, resourceId: string) => void;
   onCloseMenu: () => void;
 }) {
   return (
@@ -90,34 +85,6 @@ export function GridAddSurfaceMenuItems({
           </Control>
         );
       })}
-
-      {detachedResources.length > 0 && (
-        <>
-          <div className="my-1 border-t border-border" />
-          <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-            Attach Detached
-          </div>
-          {detachedResources.map((res) => (
-            <Control
-              key={res.id}
-              variant="menu-row"
-              type="button"
-              onClick={() => {
-                onCloseMenu();
-                onAttachResource(stackId, res.id);
-              }}
-            >
-              <span className="text-accent">
-                <SendHomeGlyph />
-              </span>
-              <span className="truncate">
-                {res.kind} (
-                {res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
-              </span>
-            </Control>
-          ))}
-        </>
-      )}
     </>
   );
 }
@@ -128,7 +95,6 @@ export function GridSurfaceActionsMenuItems({
   leadingContent,
   onMoveSurfaceToTab,
   onCopySurfaceLink,
-  onDetachSurface,
   onRequestTerminateSurface,
   onCloseMenu,
 }: {
@@ -137,7 +103,6 @@ export function GridSurfaceActionsMenuItems({
   leadingContent?: ReactNode;
   onMoveSurfaceToTab: (surfaceId: string, targetTabId: string) => void;
   onCopySurfaceLink: (surfaceId: string) => void;
-  onDetachSurface: (surfaceId: string) => void;
   onRequestTerminateSurface: (surfaceId: string) => void;
   onCloseMenu: () => void;
 }) {
@@ -187,17 +152,6 @@ export function GridSurfaceActionsMenuItems({
         type="button"
         onClick={() => {
           onCloseMenu();
-          onDetachSurface(surfaceId);
-        }}
-      >
-        <SendHomeGlyph />
-        <span>Detach View (keep running)</span>
-      </Control>
-      <Control
-        variant="menu-row"
-        type="button"
-        onClick={() => {
-          onCloseMenu();
           onRequestTerminateSurface(surfaceId);
         }}
         className="text-red-400 hover:text-red-300"
@@ -224,7 +178,6 @@ export interface GridStackProps {
   surfaces: Record<string, Surface>;
   resources: Record<string, Resource>;
   reconciledSurfaces?: Record<string, ReconciledSurface>;
-  detachedResources?: ReconciledResource[];
   defaultCwd?: string;
   isFocused: boolean;
   isMaximized: boolean;
@@ -237,7 +190,6 @@ export interface GridStackProps {
   onSelectSurface: (surfaceId: string) => void;
   onReorderStack: (stackId: string, surfaceIds: string[]) => void;
   onAddSurface: (stackId: string, kind: SurfaceKind) => void;
-  onAttachResource: (stackId: string, resourceId: string) => void;
   onSplitOutSurface: (
     surfaceId: string,
     stackId: string,
@@ -246,7 +198,6 @@ export interface GridStackProps {
   ) => void;
   onMoveSurfaceToTab: (surfaceId: string, targetTabId: string) => void;
   onSmartCloseSurface: (surfaceId: string) => void;
-  onDetachSurface: (surfaceId: string) => void;
   onRequestTerminateSurface: (surfaceId: string) => void;
   onToggleMaximize: (stackId: string) => void;
   onCopySurfaceLink: (surfaceId: string) => void;
@@ -278,16 +229,12 @@ function liveDotColor(
 
 function surfaceTooltip(
   surface: Surface,
-  resource?: Resource,
+  _resource?: Resource,
   reconciled?: ReconciledSurface,
 ): string {
   const parts = [surface.id, surface.resource_id];
   if (surface.kind === "terminal") {
-    const tid = reconciled?.terminal?.terminal_id ?? resource?.terminal?.terminal_id;
-    const inc = reconciled?.terminal?.incarnation ?? resource?.terminal?.last_incarnation;
     const st = reconciled?.terminal?.state ?? "loading";
-    if (tid) parts.push(`term #${tid}`);
-    if (inc) parts.push(`inc #${inc}`);
     parts.push(st);
   } else if (reconciled?.state) {
     parts.push(reconciled.state);
@@ -302,7 +249,6 @@ export function GridStack({
   surfaces,
   resources,
   reconciledSurfaces,
-  detachedResources = [],
   defaultCwd,
   isFocused,
   isMaximized,
@@ -315,11 +261,9 @@ export function GridStack({
   onSelectSurface,
   onReorderStack,
   onAddSurface,
-  onAttachResource,
   onSplitOutSurface,
   onMoveSurfaceToTab,
   onSmartCloseSurface,
-  onDetachSurface,
   onRequestTerminateSurface,
   onToggleMaximize,
   onCopySurfaceLink,
@@ -591,10 +535,8 @@ export function GridStack({
             >
               <GridAddSurfaceMenuItems
                 stackId={stack.id}
-                detachedResources={detachedResources}
                 getKindTestId={(kind) => `grid-add-surface-${kind}-${stack.id}`}
                 onAddSurface={onAddSurface}
-                onAttachResource={onAttachResource}
                 onCloseMenu={() => setAddMenuOpen(false)}
               />
             </div>
@@ -610,7 +552,6 @@ export function GridStack({
                 otherTabs={otherTabs}
                 onMoveSurfaceToTab={onMoveSurfaceToTab}
                 onCopySurfaceLink={onCopySurfaceLink}
-                onDetachSurface={onDetachSurface}
                 onRequestTerminateSurface={onRequestTerminateSurface}
                 onCloseMenu={() => setOverflowOpen(false)}
                 leadingContent={
@@ -700,7 +641,6 @@ export function GridStack({
             onFocusRequest={() => onFocusStack(stack.id)}
             onRespawn={onRespawnResource}
             onRetry={onRetryReconcile}
-            onDetach={onDetachSurface}
             onCloseView={onSmartCloseSurface}
             onTerminate={onRequestTerminateSurface}
             onUpdateWebviewUrl={onUpdateWebviewUrl}

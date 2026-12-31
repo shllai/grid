@@ -44,7 +44,7 @@ import {
   surfaceKindMeta,
 } from "@/lib/grid-layout";
 import { hasReclaimableMatch, shouldSuppressChord } from "@/lib/keybindings";
-import type { ReconciledResource, SplitDir, Surface, SurfaceKind, Tab } from "@/types/grid";
+import type { SplitDir, Surface, SurfaceKind, Tab } from "@/types/grid";
 import { GridCloseDialog, type GridCloseTarget } from "./grid-close-dialog";
 import {
   GridCorruptBanner,
@@ -70,28 +70,22 @@ function GridSoloPaneActions({
   tabs,
   stackId,
   surface,
-  detachedResources,
   onAddSurface,
   onSplitSurface,
-  onAttachResource,
   onMoveSurfaceToTab,
   onCopySurfaceLink,
   onSmartCloseSurface,
-  onDetachSurface,
   onRequestTerminateSurface,
 }: {
   activeTab: Tab;
   tabs: Tab[];
   stackId: string;
   surface: Surface;
-  detachedResources: ReconciledResource[];
   onAddSurface: (stackId: string, kind: SurfaceKind) => void;
   onSplitSurface: (stackId: string, dir: SplitDir, after: boolean) => void;
-  onAttachResource: (stackId: string, resourceId: string) => void;
   onMoveSurfaceToTab: (surfaceId: string, targetTabId: string) => void;
   onCopySurfaceLink: (surfaceId: string) => void;
   onSmartCloseSurface: (surfaceId: string) => void;
-  onDetachSurface: (surfaceId: string) => void;
   onRequestTerminateSurface: (surfaceId: string) => void;
 }) {
   const [addOpen, setAddOpen] = useState(false);
@@ -245,10 +239,8 @@ function GridSoloPaneActions({
           >
             <GridAddSurfaceMenuItems
               stackId={stackId}
-              detachedResources={detachedResources}
               getKindTestId={(kind) => `grid-solo-add-${kind}`}
               onAddSurface={onAddSurface}
-              onAttachResource={onAttachResource}
               onCloseMenu={() => setAddOpen(false)}
             />
           </div>
@@ -264,7 +256,6 @@ function GridSoloPaneActions({
               otherTabs={otherTabs}
               onMoveSurfaceToTab={onMoveSurfaceToTab}
               onCopySurfaceLink={onCopySurfaceLink}
-              onDetachSurface={onDetachSurface}
               onRequestTerminateSurface={onRequestTerminateSurface}
               onCloseMenu={() => setMoreOpen(false)}
               leadingContent={
@@ -433,7 +424,6 @@ function GridWorkspacePageInner({
     reorderStack,
     setSplitWeights,
     respawnResource,
-    attachResource,
     reopenClosed,
     setMaximizedStackId,
     toggleMaximizeStack,
@@ -550,14 +540,10 @@ function GridWorkspacePageInner({
   const handleSmartCloseSurface = useCallback(
     (surfaceId: string) => {
       if (!workspace) return;
-      const sfc = workspace.surfaces[surfaceId];
-      if (!sfc) return;
-      const rec = workspaceData?.surfaces?.[surfaceId];
-      const isLiveTerminal =
-        sfc.kind === "terminal" && rec?.terminal?.state === "live";
-      void closeSurface(surfaceId, isLiveTerminal ? "detach" : "terminate");
+      if (!workspace.surfaces[surfaceId]) return;
+      void closeSurface(surfaceId);
     },
-    [closeSurface, workspace, workspaceData?.surfaces],
+    [closeSurface, workspace],
   );
 
   const handleRequestTerminateSurface = useCallback(
@@ -589,7 +575,7 @@ function GridWorkspacePageInner({
         setCloseTarget({ kind: "tab", tab, liveTerminalCount });
         return;
       }
-      void closeTab(tab.id, "terminate");
+      void closeTab(tab.id);
     },
     [closeTab, workspace, workspaceData?.surfaces],
   );
@@ -628,9 +614,7 @@ function GridWorkspacePageInner({
     [workspace],
   );
 
-  const daemonHealth = workspace && workspaceData?.daemons
-    ? workspaceData.daemons[workspace.mux_id]
-    : undefined;
+  const daemonHealth = workspaceData?.engine;
 
   // Listen for inline Row 2 / mobile tab renames from TopBar.
   useEffect(() => {
@@ -665,25 +649,18 @@ function GridWorkspacePageInner({
         tabs={tabsList}
         stackId={focusedStack.id}
         surface={focusedSurface}
-        detachedResources={workspaceData?.detached_resources ?? []}
         onAddSurface={(stackId, kind) => void handleAddSurfaceToStack(stackId, kind)}
         onSplitSurface={(stackId, dir, after) => void handleSplitNewTerminal(stackId, dir, after)}
-        onAttachResource={(stackId, resId) =>
-          void attachResource(resId, { tab_id: activeTab.id, target_stack_id: stackId })
-        }
         onMoveSurfaceToTab={(sfcId, tid) =>
           void moveSurface({ surface_id: sfcId, target_tab_id: tid })
         }
         onCopySurfaceLink={handleCopySurfaceLink}
         onSmartCloseSurface={handleSmartCloseSurface}
-        onDetachSurface={(sfcId) => void closeSurface(sfcId, "detach")}
         onRequestTerminateSurface={handleRequestTerminateSurface}
       />
     );
   }, [
     activeTab,
-    attachResource,
-    closeSurface,
     focusedStack,
     focusedSurface,
     handleAddSurfaceToStack,
@@ -695,7 +672,6 @@ function GridWorkspacePageInner({
     isSoloSurface,
     moveSurface,
     tabsList,
-    workspaceData?.detached_resources,
   ]);
 
   const topBarSlot = useMemo(
@@ -1036,13 +1012,8 @@ function GridWorkspacePageInner({
           },
         },
         {
-          id: "grid:close-tab-detach",
-          label: "Grid: Close Tab (Detach)",
-          onSelect: () => void closeTab(activeTab.id, "detach"),
-        },
-        {
           id: "grid:terminate-tab",
-          label: "Grid: Terminate Tab",
+          label: "Grid: Close Tab",
           onSelect: () => handleRequestCloseTab(activeTab, true),
         },
         {
@@ -1304,8 +1275,8 @@ function GridWorkspacePageInner({
 
         actions.push(
           {
-            id: "grid:close-view-detach",
-            label: "Grid: Close View (Detach Surface)",
+            id: "grid:close-surface",
+            label: "Grid: Close Surface",
             shortcut: "Alt+W",
             onSelect: () => handleSmartCloseSurface(focusedSurface.id),
           },
@@ -1341,49 +1312,6 @@ function GridWorkspacePageInner({
       }
     }
 
-    if (workspace && activeTab && (workspaceData?.detached_resources?.length ?? 0) > 0) {
-      actions.push({
-        id: "grid:attach-detached",
-        label: "Grid: Attach Detached Resource…",
-        subList: {
-          placeholder: "Attach detached resource into current tab",
-          rows: (workspaceData?.detached_resources ?? []).map((res) => ({
-            id: `grid:attach:${res.id}`,
-            label: `${surfaceKindMeta(res.kind).label} ${res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id}`,
-            onSelect: () =>
-              void attachResource(res.id, {
-                tab_id: activeTab.id,
-                target_stack_id: focusedStack?.id,
-              }),
-          })),
-        },
-        onSelect: () => {},
-      });
-    }
-
-    if (workspace && activeTab && (workspaceData?.unattached_terminals?.length ?? 0) > 0) {
-      actions.push({
-        id: "grid:adopt-unattached",
-        label: "Grid: Adopt Unattached Terminal…",
-        subList: {
-          placeholder: "Adopt unattached PTY into current tab",
-          rows: (workspaceData?.unattached_terminals ?? []).map((ut) => ({
-            id: `grid:adopt:${ut.mux_id}:${ut.terminal_id}`,
-            label: `PTY #${ut.terminal_id} (inc #${ut.incarnation})`,
-            onSelect: () =>
-              void attachResource("adopt", {
-                tab_id: activeTab.id,
-                target_stack_id: focusedStack?.id,
-                mux_id: ut.mux_id,
-                terminal_id: ut.terminal_id,
-                incarnation: ut.incarnation,
-              }),
-          })),
-        },
-        onSelect: () => {},
-      });
-    }
-
     if (workspace && closedEntries.length > 0) {
       actions.push({
         id: "grid:reopen-closed",
@@ -1407,9 +1335,7 @@ function GridWorkspacePageInner({
   }, [
     activeTab,
     addSurface,
-    attachResource,
     closedEntries,
-    closeTab,
     focusedStack,
     focusedSurface,
     handleAddSurfaceToStack,
@@ -1435,8 +1361,6 @@ function GridWorkspacePageInner({
     toggleGuiCapture,
     toggleMaximizeStack,
     workspace,
-    workspaceData?.detached_resources,
-    workspaceData?.unattached_terminals,
   ]);
   useRegisterPaletteActions(paletteActions);
 
@@ -1516,16 +1440,12 @@ function GridWorkspacePageInner({
     mainContent = activeTab ? (
       <GridEmptyTab
         tab={activeTab}
-        detachedResources={workspaceData?.detached_resources}
         busy={mutating}
         onAddSurface={(kind) =>
           void addSurface({
             tab_id: activeTab.id,
             surface: defaultSurfaceSpec(kind, workspace.default_cwd),
           })
-        }
-        onAttachResource={(resId) =>
-          void attachResource(resId, { tab_id: activeTab.id })
         }
       />
     ) : null;
@@ -1547,7 +1467,6 @@ function GridWorkspacePageInner({
           surfaces={workspace.surfaces}
           resources={workspace.resources}
           reconciledSurfaces={workspaceData?.surfaces}
-          detachedResources={workspaceData?.detached_resources}
           defaultCwd={workspace.default_cwd}
           isFocused={true}
           isMaximized={false}
@@ -1562,15 +1481,11 @@ function GridWorkspacePageInner({
           onSelectSurface={(sfcId) => selectSurface(activeTab.id, sfcId)}
           onReorderStack={(stackId, ids) => reorderStack(activeTab.id, stackId, ids)}
           onAddSurface={(stackId, kind) => void handleAddSurfaceToStack(stackId, kind)}
-          onAttachResource={(stackId, resId) =>
-            void attachResource(resId, { tab_id: activeTab.id, target_stack_id: stackId })
-          }
           onSplitOutSurface={() => {}}
           onMoveSurfaceToTab={(sfcId, tid) =>
             void moveSurface({ surface_id: sfcId, target_tab_id: tid })
           }
           onSmartCloseSurface={handleSmartCloseSurface}
-          onDetachSurface={(sfcId) => void closeSurface(sfcId, "detach")}
           onRequestTerminateSurface={handleRequestTerminateSurface}
           onToggleMaximize={() => {}}
           onCopySurfaceLink={handleCopySurfaceLink}
@@ -1595,7 +1510,6 @@ function GridWorkspacePageInner({
           surfaces={workspace.surfaces}
           resources={workspace.resources}
           reconciledSurfaces={workspaceData?.surfaces}
-          detachedResources={workspaceData?.detached_resources}
           defaultCwd={workspace.default_cwd}
           isFocused={true}
           isMaximized={false}
@@ -1608,15 +1522,11 @@ function GridWorkspacePageInner({
           onSelectSurface={(sfcId) => selectSurface(activeTab.id, sfcId)}
           onReorderStack={(stackId, ids) => reorderStack(activeTab.id, stackId, ids)}
           onAddSurface={(stackId, kind) => void handleAddSurfaceToStack(stackId, kind)}
-          onAttachResource={(stackId, resId) =>
-            void attachResource(resId, { tab_id: activeTab.id, target_stack_id: stackId })
-          }
           onSplitOutSurface={() => {}}
           onMoveSurfaceToTab={(sfcId, tid) =>
             void moveSurface({ surface_id: sfcId, target_tab_id: tid })
           }
           onSmartCloseSurface={handleSmartCloseSurface}
-          onDetachSurface={(sfcId) => void closeSurface(sfcId, "detach")}
           onRequestTerminateSurface={handleRequestTerminateSurface}
           onToggleMaximize={() => {}}
           onCopySurfaceLink={handleCopySurfaceLink}
@@ -1637,7 +1547,6 @@ function GridWorkspacePageInner({
         surfaces={workspace.surfaces}
         resources={workspace.resources}
         reconciledSurfaces={workspaceData?.surfaces}
-        detachedResources={workspaceData?.detached_resources}
         defaultCwd={workspace.default_cwd}
         focusedStackId={effectiveFocusedStackId}
         maximizedStackId={maximizedStackId}
@@ -1649,12 +1558,8 @@ function GridWorkspacePageInner({
         onReorderStack={(stackId, ids) => reorderStack(activeTab.id, stackId, ids)}
         onCommitSplitWeights={(path, weights) => setSplitWeights(activeTab.id, path, weights)}
         onAddSurface={(stackId, kind) => void handleAddSurfaceToStack(stackId, kind)}
-        onAttachResource={(stackId, resId) =>
-          void attachResource(resId, { tab_id: activeTab.id, target_stack_id: stackId })
-        }
         onMoveSurface={(opts) => void moveSurface(opts)}
         onSmartCloseSurface={handleSmartCloseSurface}
-        onDetachSurface={(sfcId) => void closeSurface(sfcId, "detach")}
         onRequestTerminateSurface={handleRequestTerminateSurface}
         onToggleMaximize={(stackId) => toggleMaximizeStack(stackId)}
         onCopySurfaceLink={handleCopySurfaceLink}
@@ -1695,35 +1600,6 @@ function GridWorkspacePageInner({
       onReorderTabs={(order) => void reorderTabs(order)}
       onRenameTab={(tabId, title) => void updateTab(tabId, { title })}
       onRequestCloseTab={handleRequestCloseTab}
-      onAttachDetached={(resId) => {
-        if (!activeTab) return;
-        void attachResource(resId, {
-          tab_id: activeTab.id,
-          target_stack_id: focusedStack?.id,
-        });
-      }}
-      onAdoptUnattached={(muxId, terminalId, incarnation) => {
-        if (!activeTab) return;
-        void attachResource("adopt", {
-          tab_id: activeTab.id,
-          target_stack_id: focusedStack?.id,
-          mux_id: muxId,
-          terminal_id: terminalId,
-          incarnation,
-        });
-      }}
-      onTerminateDetached={async (resId) => {
-        const targetTabId = activeTab?.id ?? workspace?.tab_order[0];
-        if (!targetTabId) return;
-        await attachResource(resId, { tab_id: targetTabId });
-        const latestWs = workspaceData?.workspace;
-        const attached = Object.values(latestWs?.surfaces ?? {}).find(
-          (s) => s.resource_id === resId,
-        );
-        if (attached) {
-          await closeSurface(attached.id, "terminate");
-        }
-      }}
       closedEntries={closedEntries}
       onReopenClosed={(closedId) => void reopenClosed(closedId, activeTab?.id)}
     />
@@ -1791,24 +1667,14 @@ function GridWorkspacePageInner({
         target={closeTarget}
         busy={mutating}
         onClose={() => setCloseTarget(null)}
-        onDetach={() => {
-          const target = closeTarget;
-          setCloseTarget(null);
-          if (!target) return;
-          if (target.kind === "surface") {
-            void closeSurface(target.surface.id, "detach");
-          } else {
-            void closeTab(target.tab.id, "detach");
-          }
-        }}
         onTerminate={() => {
           const target = closeTarget;
           setCloseTarget(null);
           if (!target) return;
           if (target.kind === "surface") {
-            void closeSurface(target.surface.id, "terminate");
+            void closeSurface(target.surface.id);
           } else {
-            void closeTab(target.tab.id, "terminate");
+            void closeTab(target.tab.id);
           }
         }}
       />

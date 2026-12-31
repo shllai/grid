@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"grid/internal/gridclient"
+	"grid/internal/gridstore"
 	"grid/internal/linear"
 	"grid/internal/mcp"
 	"grid/internal/settings"
@@ -223,9 +225,15 @@ func resolvePlanWorkspaceWithClient(ctx context.Context, client *gridclient.Clie
 	}
 
 	if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-		for _, ws := range host.Workspaces {
-			if ws.MuxID == sock {
-				return ws.Slug, nil
+		if termStr := strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")); termStr != "" {
+			if tid, perr := strconv.ParseUint(termStr, 10, 64); perr == nil && tid > 0 {
+				if store, serr := gridstore.OpenDefaultReadOnlyStore(); serr == nil {
+					wsDoc, _, _, found, rerr := store.ResolveTerminalOwner(tid)
+					_ = store.Close()
+					if rerr == nil && found {
+						return wsDoc.Slug, nil
+					}
+				}
 			}
 		}
 	}

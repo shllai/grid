@@ -259,7 +259,7 @@ func readHostStateTx(ctx context.Context, tx *sql.Tx, dbPath string) (HostDoc, b
 	}
 
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, slug, name, mux_id FROM workspaces ORDER BY id`,
+		`SELECT id, slug, name FROM workspaces ORDER BY id`,
 	)
 	if err != nil {
 		return HostDoc{}, false, err
@@ -269,7 +269,7 @@ func readHostStateTx(ctx context.Context, tx *sql.Tx, dbPath string) (HostDoc, b
 	workspaces := make(map[string]WorkspaceSummary)
 	for rows.Next() {
 		var sum WorkspaceSummary
-		if err := rows.Scan(&sum.ID, &sum.Slug, &sum.Name, &sum.MuxID); err != nil {
+		if err := rows.Scan(&sum.ID, &sum.Slug, &sum.Name); err != nil {
 			return HostDoc{}, false, err
 		}
 		workspaces[sum.ID] = sum
@@ -380,18 +380,9 @@ func readWorkspaceTx(ctx context.Context, tx *sql.Tx, dbPath, wsID string) (Work
 		}
 		return WorkspaceDoc{}, err
 	}
-	var doc WorkspaceDoc
-	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+	doc, err := unmarshalStoredWorkspaceDoc([]byte(raw))
+	if err != nil {
 		return WorkspaceDoc{}, &CorruptError{Path: dbPath, Err: err}
-	}
-	if doc.TabOrder == nil {
-		doc.TabOrder = []string{}
-	}
-	if doc.Tabs == nil {
-		doc.Tabs = map[string]Tab{}
-	}
-	if doc.Surfaces == nil {
-		doc.Surfaces = map[string]Surface{}
 	}
 	if doc.Resources == nil {
 		doc.Resources = map[string]Resource{}
@@ -405,11 +396,10 @@ func readWorkspaceTx(ctx context.Context, tx *sql.Tx, dbPath, wsID string) (Work
 func updateWorkspaceRowTx(ctx context.Context, tx *sql.Tx, doc WorkspaceDoc, expectedRev int64, docBytes []byte) error {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE workspaces
-		 SET slug = ?, name = ?, mux_id = ?, schema_version = ?, rev = ?, updated_at = ?, plan_project_slug = ?, doc_json = ?
+		 SET slug = ?, name = ?, mux_id = '', schema_version = ?, rev = ?, updated_at = ?, plan_project_slug = ?, doc_json = ?
 		 WHERE id = ? AND rev = ?`,
 		doc.Slug,
 		doc.Name,
-		doc.MuxID,
 		doc.SchemaVersion,
 		doc.Rev,
 		doc.UpdatedAt.UTC().Format(time.RFC3339Nano),
@@ -613,7 +603,7 @@ func (s *Store) MutateHost(
 
 // MutateWorkspace executes an atomic single-transaction CAS mutation on wsID
 // with idempotency checking before CAS. Metadata changes affecting host
-// (Slug, Name, MuxID) must use MutateWorkspaceWithHost.
+// (Slug, Name) must use MutateWorkspaceWithHost.
 func (s *Store) MutateWorkspace(
 	wsID string,
 	expectedRev int64,
@@ -722,7 +712,7 @@ func (s *Store) mutateWorkspace(
 			return err
 		}
 
-		summaryChanged := next.Slug != current.Slug || next.Name != current.Name || next.MuxID != current.MuxID
+		summaryChanged := next.Slug != current.Slug || next.Name != current.Name
 		if summaryChanged && !withHost {
 			return fmt.Errorf("%w: workspace summary change requires MutateWorkspaceWithHost", ErrValidation)
 		}
@@ -747,10 +737,9 @@ func (s *Store) mutateWorkspace(
 			if _, ok := host.Workspaces[next.ID]; ok {
 				nextHost := cloneHost(host)
 				nextHost.Workspaces[next.ID] = WorkspaceSummary{
-					ID:    next.ID,
-					Slug:  next.Slug,
-					Name:  next.Name,
-					MuxID: next.MuxID,
+					ID:   next.ID,
+					Slug: next.Slug,
+					Name: next.Name,
 				}
 				nextHost.Rev = host.Rev + 1
 				nextHost.UpdatedAt = next.UpdatedAt
@@ -763,7 +752,7 @@ func (s *Store) mutateWorkspace(
 			}
 		}
 
-		docBytes, err := json.Marshal(next)
+		docBytes, err := marshalStoredWorkspaceDoc(next)
 		if err != nil {
 			return fmt.Errorf("marshal workspace %s: %w", wsID, err)
 		}
@@ -832,9 +821,9 @@ func (s *Store) MutateTwoWorkspaces(
 	}
 
 	type twoWorkspaceReplay struct {
-		Src    WorkspaceDoc    `json:"src"`
-		Dst    WorkspaceDoc    `json:"dst"`
-		Result json.RawMessage `json:"result,omitempty"`
+		Src    storedWorkspaceDoc `json:"src"`
+		Dst    storedWorkspaceDoc `json:"dst"`
+		Result json.RawMessage    `json:"result,omitempty"`
 	}
 
 	var (
@@ -851,8 +840,8 @@ func (s *Store) MutateTwoWorkspaces(
 			if uerr := json.Unmarshal(prevBytes, &decoded); uerr != nil || decoded.Src.ID == "" || decoded.Dst.ID == "" {
 				return &CorruptError{Path: s.DBPath(), Err: fmt.Errorf("corrupt two-workspace idempotency entry for %s", op.OpID)}
 			}
-			outSrc = decoded.Src
-			outDst = decoded.Dst
+			outSrc = fromStoredWorkspaceDoc(decoded.Src)
+			outDst = fromStoredWorkspaceDoc(decoded.Dst)
 			outBytes = decoded.Result
 			outReplay = true
 			return nil
@@ -908,8 +897,8 @@ func (s *Store) MutateTwoWorkspaces(
 		dstNext.Rev = dstCur.Rev + 1
 		dstNext.UpdatedAt = now
 
-		if srcNext.Slug != srcCur.Slug || srcNext.Name != srcCur.Name || srcNext.MuxID != srcCur.MuxID ||
-			dstNext.Slug != dstCur.Slug || dstNext.Name != dstCur.Name || dstNext.MuxID != dstCur.MuxID {
+		if srcNext.Slug != srcCur.Slug || srcNext.Name != srcCur.Name ||
+			dstNext.Slug != dstCur.Slug || dstNext.Name != dstCur.Name {
 			return fmt.Errorf("%w: MutateTwoWorkspaces cannot change workspace summary fields", ErrValidation)
 		}
 		if err := ValidateWorkspace(srcNext); err != nil {
@@ -919,11 +908,11 @@ func (s *Store) MutateTwoWorkspaces(
 			return err
 		}
 
-		srcBytes, err := json.Marshal(srcNext)
+		srcBytes, err := marshalStoredWorkspaceDoc(srcNext)
 		if err != nil {
 			return fmt.Errorf("marshal workspace %s: %w", srcID, err)
 		}
-		dstBytes, err := json.Marshal(dstNext)
+		dstBytes, err := marshalStoredWorkspaceDoc(dstNext)
 		if err != nil {
 			return fmt.Errorf("marshal workspace %s: %w", dstID, err)
 		}
@@ -937,8 +926,8 @@ func (s *Store) MutateTwoWorkspaces(
 
 		if op.OpID != "" {
 			storedResult, merr := json.Marshal(twoWorkspaceReplay{
-				Src:    srcNext,
-				Dst:    dstNext,
+				Src:    toStoredWorkspaceDoc(srcNext),
+				Dst:    toStoredWorkspaceDoc(dstNext),
 				Result: resBytes,
 			})
 			if merr != nil {
@@ -975,9 +964,6 @@ func (s *Store) CreateWorkspace(
 	if doc.ID == "" {
 		doc.ID = NewWorkspaceID()
 	}
-	if doc.MuxID == "" {
-		doc.MuxID = doc.ID
-	}
 	if doc.TabOrder == nil {
 		doc.TabOrder = []string{}
 	}
@@ -1004,8 +990,8 @@ func (s *Store) CreateWorkspace(
 	}
 
 	type createResult struct {
-		Host      HostDoc      `json:"host"`
-		Workspace WorkspaceDoc `json:"workspace"`
+		Host      HostDoc            `json:"host"`
+		Workspace storedWorkspaceDoc `json:"workspace"`
 	}
 
 	var (
@@ -1020,7 +1006,7 @@ func (s *Store) CreateWorkspace(
 			var decoded createResult
 			if uerr := json.Unmarshal(prevBytes, &decoded); uerr == nil && decoded.Workspace.ID != "" {
 				outHost = decoded.Host
-				outWS = decoded.Workspace
+				outWS = fromStoredWorkspaceDoc(decoded.Workspace)
 				outReplay = true
 				return nil
 			}
@@ -1044,17 +1030,16 @@ func (s *Store) CreateWorkspace(
 			}
 		}
 
-		wsBytes, err := json.Marshal(doc)
+		wsBytes, err := marshalStoredWorkspaceDoc(doc)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, plan_project_slug, doc_json)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)`,
 			doc.ID,
 			doc.Slug,
 			doc.Name,
-			doc.MuxID,
 			doc.SchemaVersion,
 			doc.Rev,
 			doc.UpdatedAt.UTC().Format(time.RFC3339Nano),
@@ -1073,10 +1058,9 @@ func (s *Store) CreateWorkspace(
 		nextHost := cloneHost(host)
 		nextHost.WorkspaceOrder = append(nextHost.WorkspaceOrder, doc.ID)
 		nextHost.Workspaces[doc.ID] = WorkspaceSummary{
-			ID:    doc.ID,
-			Slug:  doc.Slug,
-			Name:  doc.Name,
-			MuxID: doc.MuxID,
+			ID:   doc.ID,
+			Slug: doc.Slug,
+			Name: doc.Name,
 		}
 		nextHost.SchemaVersion = SchemaVersion1
 		nextHost.Rev = host.Rev + 1
@@ -1089,7 +1073,7 @@ func (s *Store) CreateWorkspace(
 		}
 
 		if op.OpID != "" {
-			resBytes, merr := json.Marshal(createResult{Host: nextHost, Workspace: doc})
+			resBytes, merr := json.Marshal(createResult{Host: nextHost, Workspace: toStoredWorkspaceDoc(doc)})
 			if merr != nil {
 				return merr
 			}
@@ -1229,9 +1213,8 @@ func cloneHost(in HostDoc) HostDoc {
 }
 
 func cloneWorkspace(in WorkspaceDoc) WorkspaceDoc {
-	raw, _ := json.Marshal(in)
-	var out WorkspaceDoc
-	_ = json.Unmarshal(raw, &out)
+	raw, _ := marshalStoredWorkspaceDoc(in)
+	out, _ := unmarshalStoredWorkspaceDoc(raw)
 	if out.TabOrder == nil {
 		out.TabOrder = []string{}
 	}

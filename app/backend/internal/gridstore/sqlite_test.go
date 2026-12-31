@@ -186,7 +186,6 @@ func TestSQLiteMultiTableACIDAtomicityAndRollback(t *testing.T) {
 	wsA, replay, err := svc.CloseTab(ctx, wsA.ID, tabA.ID, CloseReq{
 		ExpectedRev: wsA.Rev,
 		OpID:        "close-tab-acid",
-		Mode:        string(CloseTerminate),
 	})
 	if err != nil || replay || len(wsA.TabOrder) != 0 {
 		t.Fatalf("CloseTab failed: replay=%v tabs=%v err=%v", replay, wsA.TabOrder, err)
@@ -201,7 +200,6 @@ func TestSQLiteMultiTableACIDAtomicityAndRollback(t *testing.T) {
 	wsACloseReplay, replay2, err := svc.CloseTab(ctx, wsA.ID, tabA.ID, CloseReq{
 		ExpectedRev: wsA.Rev - 1,
 		OpID:        "close-tab-acid",
-		Mode:        string(CloseTerminate),
 	})
 	if err != nil || !replay2 || wsACloseReplay.Rev != wsA.Rev {
 		t.Fatalf("CloseTab replay failed: replay=%v rev=%d err=%v", replay2, wsACloseReplay.Rev, err)
@@ -505,7 +503,6 @@ func TestSQLiteLegacyPlainJSONAutoImport(t *testing.T) {
 		ID:            ws1ID,
 		Slug:          "legacy-one",
 		Name:          "Legacy One",
-		MuxID:         ws1ID,
 		TabOrder:      []string{tabID},
 		Tabs: map[string]Tab{
 			tabID: {
@@ -538,8 +535,8 @@ func TestSQLiteLegacyPlainJSONAutoImport(t *testing.T) {
 		UpdatedAt:      time.Now().UTC(),
 		WorkspaceOrder: []string{ws2ID, ws1ID},
 		Workspaces: map[string]WorkspaceSummary{
-			ws1ID: {ID: ws1ID, Slug: ws1.Slug, Name: ws1.Name, MuxID: ws1.MuxID},
-			ws2ID: {ID: ws2ID, Slug: ws2.Slug, Name: ws2.Name, MuxID: ws2.MuxID},
+			ws1ID: {ID: ws1ID, Slug: ws1.Slug, Name: ws1.Name},
+			ws2ID: {ID: ws2ID, Slug: ws2.Slug, Name: ws2.Name},
 		},
 	}
 
@@ -850,7 +847,6 @@ func TestSQLiteSchemaV1ToV2UpgradeAndV1WriterRefusal(t *testing.T) {
 		ID:            wsID,
 		Slug:          "alpha-ws",
 		Name:          "Alpha",
-		MuxID:         wsID,
 		PlanProject:   "my-org:proj-123",
 		TabOrder:      []string{tabID},
 		Tabs: map[string]Tab{
@@ -880,7 +876,6 @@ func TestSQLiteSchemaV1ToV2UpgradeAndV1WriterRefusal(t *testing.T) {
 				ID:   resID,
 				Kind: SurfaceTerminal,
 				Terminal: &TerminalResource{
-					MuxID:           wsID,
 					TerminalID:      7,
 					LastIncarnation: 2,
 				},
@@ -1001,7 +996,7 @@ func TestOpenReadOnlyStore(t *testing.T) {
 	ws.Resources[resID] = Resource{
 		ID:       resID,
 		Kind:     SurfaceTerminal,
-		Terminal: &TerminalResource{MuxID: wsID, TerminalID: 42, LastIncarnation: 1},
+		Terminal: &TerminalResource{TerminalID: 42, LastIncarnation: 1},
 	}
 	hostCreated, _, _, err := writer.CreateWorkspace(ws, 0, OpSpec{})
 	if err != nil {
@@ -1027,7 +1022,7 @@ func TestOpenReadOnlyStore(t *testing.T) {
 	if err != nil || roWS.ID != wsID {
 		t.Fatalf("ro ReadWorkspace = (%+v, %v)", roWS, err)
 	}
-	_, resolvedTab, resolvedSfc, foundOwner, err := ro.ResolveTerminalOwner(wsID, 42)
+	_, resolvedTab, resolvedSfc, foundOwner, err := ro.ResolveTerminalOwner(42)
 	if err != nil || !foundOwner || resolvedSfc == nil || resolvedSfc.ID != sfcID || resolvedTab == nil || resolvedTab.ID != tabID {
 		t.Fatalf("ro ResolveTerminalOwner = (tab=%+v, sfc=%+v, found=%v, err=%v)", resolvedTab, resolvedSfc, foundOwner, err)
 	}

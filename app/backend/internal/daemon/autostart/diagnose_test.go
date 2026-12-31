@@ -2,6 +2,7 @@ package autostart
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -150,7 +151,7 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DiagnoseHost: %v", err)
 		}
-		if rep.Classification != DiagIdle || rep.StoreState != "uninitialized" || len(rep.Engines) != 0 {
+		if rep.Classification != DiagIdle || rep.StoreState != "uninitialized" || rep.Engine.Status != gridstore.EngineNotStarted {
 			t.Fatalf("unexpected idle report: %+v", rep)
 		}
 		if _, err := os.Stat(filepath.Join(tmp, "grid", "state.db")); !os.IsNotExist(err) {
@@ -158,7 +159,7 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		}
 	})
 
-	t.Run("server_down_engines_alive reports live engine and child PIDs", func(t *testing.T) {
+	t.Run("server_down_engines_alive reports live engine and public terminal entity IDs", func(t *testing.T) {
 		tmp, err := os.MkdirTemp("", "diag-alive-*")
 		if err != nil {
 			t.Fatal(err)
@@ -168,26 +169,52 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		muxDir := filepath.Join(tmp, "mux")
 
 		st := gridstore.NewStore(gridDir)
-		_, ws, _, err := st.CreateWorkspace(gridstore.WorkspaceDoc{
+		tabID := gridstore.NewTabID()
+		stkID := gridstore.NewStackID()
+		sfcID := gridstore.NewSurfaceID()
+		resID := gridstore.NewResourceID()
+		_, _, _, err = st.CreateWorkspace(gridstore.WorkspaceDoc{
 			SchemaVersion: gridstore.SchemaVersion1,
 			Slug:          "alpha",
 			Name:          "Alpha",
-			MuxID:         "ws_alpha",
+			TabOrder:      []string{tabID},
+			Tabs: map[string]gridstore.Tab{
+				tabID: {
+					ID:             tabID,
+					Title:          "t",
+					FocusedStackID: stkID,
+					Layout: &gridstore.LayoutNode{
+						Type:            gridstore.LayoutStack,
+						ID:              stkID,
+						ActiveSurfaceID: sfcID,
+						SurfaceIDs:      []string{sfcID},
+					},
+				},
+			},
+			Surfaces: map[string]gridstore.Surface{
+				sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
+			},
+			Resources: map[string]gridstore.Resource{
+				resID: {
+					ID:       resID,
+					Kind:     gridstore.SurfaceTerminal,
+					Terminal: &gridstore.TerminalResource{TerminalID: 7, LastIncarnation: 3},
+				},
+			},
 		}, 0, gridstore.OpSpec{OpID: "op1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = st.Close()
 
-		muxStateDir := filepath.Join(muxDir, ws.MuxID)
-		if err := os.MkdirAll(muxStateDir, 0o755); err != nil {
+		if err := os.MkdirAll(muxDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		// Write pid + meta sidecar for our own PID (alive).
-		if err := os.WriteFile(filepath.Join(muxStateDir, "gmuxd.pid"), []byte("1\n"), 0o600); err != nil {
+		// Write pid + meta sidecar directly under <state>/mux/ for our own PID (alive).
+		if err := os.WriteFile(filepath.Join(muxDir, "gmuxd.pid"), []byte("1\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(muxStateDir, "gmuxd.meta.json"), []byte(`{"pid":1,"mux_id":"ws_alpha","spawn_mode":"systemd","unit":"grid-mux-ws_alpha.service"}`), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(muxDir, "gmuxd.meta.json"), []byte(`{"pid":1,"spawn_mode":"systemd","unit":"grid-mux.service"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
@@ -200,7 +227,7 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 			Rows:  24,
 			State: gmux.TerminalState{Kind: gmux.TerminalStateRunning},
 		}
-		startDiagMockHMXP(t, filepath.Join(muxStateDir, "gmux.sock"),
+		startDiagMockHMXP(t, filepath.Join(muxDir, "gmux.sock"),
 			[]gmux.TerminalInfo{info},
 			map[uint64]gmux.TerminalDetails{
 				7: {
@@ -237,12 +264,19 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		if rep.Server.LogTail != "server stopped cleanly\n" {
 			t.Errorf("log tail = %q", rep.Server.LogTail)
 		}
-		if len(rep.Engines) != 1 || rep.Engines[0].Status != gridstore.EngineRunning || len(rep.Engines[0].Terminals) != 1 {
-			t.Fatalf("engines = %+v", rep.Engines)
+		if rep.Engine.Status != gridstore.EngineRunning || len(rep.Engine.Terminals) != 1 {
+			t.Fatalf("engine = %+v", rep.Engine)
 		}
-		term := rep.Engines[0].Terminals[0]
-		if term.TerminalID != 7 || term.Incarnation != 3 || term.ShellPID == nil || *term.ShellPID != 1001 || term.ForegroundPID == nil || *term.ForegroundPID != 2002 {
+		term := rep.Engine.Terminals[0]
+		if term.WorkspaceSlug != "alpha" || term.TabID != tabID || term.SurfaceID != sfcID ||
+			term.ShellPID == nil || *term.ShellPID != 1001 || term.ForegroundPID == nil || *term.ForegroundPID != 2002 {
 			t.Fatalf("terminal = %+v", term)
+		}
+		rawRep, _ := json.Marshal(rep)
+		for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
+			if strings.Contains(string(rawRep), forbidden) {
+				t.Fatalf("DiagnoseReport JSON leaked %q: %s", forbidden, string(rawRep))
+			}
 		}
 		if !strings.Contains(rep.RecoveryHint, "grid daemon supervise start") {
 			t.Errorf("recovery hint = %q", rep.RecoveryHint)
@@ -252,14 +286,13 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 	t.Run("server_up_engine_lost detects dead engine while server is healthy", func(t *testing.T) {
 		tmp := t.TempDir()
 		muxDir := filepath.Join(tmp, "mux")
-		deadDir := filepath.Join(muxDir, "ws_dead")
-		if err := os.MkdirAll(deadDir, 0o755); err != nil {
+		if err := os.MkdirAll(muxDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(deadDir, "gmuxd.pid"), []byte("99999999\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(muxDir, "gmuxd.pid"), []byte("99999999\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(deadDir, "gmuxd.meta.json"), []byte("{corrupt-json"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(muxDir, "gmuxd.meta.json"), []byte("{corrupt-json"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
@@ -283,19 +316,18 @@ func TestDiagnoseHost_OfflineClassifications(t *testing.T) {
 		if rep.Classification != DiagServerUpEngineLost {
 			t.Fatalf("classification = %s, want server_up_engine_lost", rep.Classification)
 		}
-		if len(rep.Engines) != 1 || rep.Engines[0].Status != gridstore.EngineLost {
-			t.Fatalf("engines = %+v, want 1 engine_lost", rep.Engines)
+		if rep.Engine.Status != gridstore.EngineLost {
+			t.Fatalf("engine = %+v, want engine_lost", rep.Engine)
 		}
 	})
 
 	t.Run("both_down when server stopped and engine lost", func(t *testing.T) {
 		tmp := t.TempDir()
 		muxDir := filepath.Join(tmp, "mux")
-		deadDir := filepath.Join(muxDir, "ws_lost")
-		if err := os.MkdirAll(deadDir, 0o755); err != nil {
+		if err := os.MkdirAll(muxDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(deadDir, "gmuxd.pid"), []byte("99999999\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(muxDir, "gmuxd.pid"), []byte("99999999\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 

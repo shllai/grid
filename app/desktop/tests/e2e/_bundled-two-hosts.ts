@@ -215,23 +215,26 @@ export class IsolatedGridDaemon {
 
     await this.stop();
 
-    // Terminate any remaining detached gmuxd processes spawned inside this host's state dir.
+    // Terminate any remaining detached gmuxd process spawned inside this host's state dir.
     const muxRoot = join(this.stateDir, "grid", "mux");
+    const tryKillPidFile = (pidFile: string) => {
+      try {
+        const pid = Number(readFileSync(pidFile, "utf8").trim());
+        if (Number.isInteger(pid) && pid > 1) {
+          try {
+            process.kill(pid, "SIGTERM");
+          } catch {
+            // already exited
+          }
+        }
+      } catch {
+        // ignore missing pid file
+      }
+    };
+    tryKillPidFile(join(muxRoot, "gmuxd.pid"));
     try {
       for (const entry of readdirSync(muxRoot)) {
-        const pidFile = join(muxRoot, entry, "gmuxd.pid");
-        try {
-          const pid = Number(readFileSync(pidFile, "utf8").trim());
-          if (Number.isInteger(pid) && pid > 1) {
-            try {
-              process.kill(pid, "SIGTERM");
-            } catch {
-              // already exited
-            }
-          }
-        } catch {
-          // ignore missing pid file
-        }
+        tryKillPidFile(join(muxRoot, entry, "gmuxd.pid"));
       }
     } catch {
       // ignore missing mux dir
@@ -246,7 +249,7 @@ export async function createGridWorkspaceViaApi(
   slug: string,
   name: string,
   cwd: string,
-): Promise<{ workspaceId: string; tabId: string; surfaceId: string; muxId: string; rev: number }> {
+): Promise<{ workspaceId: string; tabId: string; surfaceId: string; rev: number }> {
   const hostRes = await fetch(`${origin}/api/grid/host`);
   if (!hostRes.ok) throw new Error(`GET /api/grid/host failed: ${hostRes.status}`);
   const hostDoc = (await hostRes.json()) as { rev: number };
@@ -271,7 +274,6 @@ export async function createGridWorkspaceViaApi(
     workspace: {
       id: string;
       rev: number;
-      mux_id: string;
     };
   };
 
@@ -301,7 +303,6 @@ export async function createGridWorkspaceViaApi(
     workspace: {
       id: string;
       rev: number;
-      mux_id: string;
       tab_order: string[];
       tabs: Record<string, { layout: { active_surface_id: string } }>;
     };
@@ -313,7 +314,6 @@ export async function createGridWorkspaceViaApi(
     workspaceId: tabBody.workspace.id,
     tabId,
     surfaceId,
-    muxId: tabBody.workspace.mux_id,
     rev: tabBody.workspace.rev,
   };
 }
@@ -886,7 +886,6 @@ export async function startLegacyCompatibleServer(): Promise<{
                 id: "ws_legacy",
                 slug: "legacy-ws",
                 name: "Legacy Workspace",
-                mux_id: "mux_legacy",
                 default_cwd: "/tmp",
                 tab_order: [],
                 tabs: {},
@@ -898,7 +897,6 @@ export async function startLegacyCompatibleServer(): Promise<{
               id: "ws_legacy",
               slug: "legacy-ws",
               name: "Legacy Workspace",
-              mux_id: "mux_legacy",
               store_state: "ok",
               tab_count: 0,
               mux_running: false,

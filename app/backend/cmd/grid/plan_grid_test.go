@@ -64,7 +64,6 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 		ID:            protID,
 		Slug:          "operator-sys",
 		Name:          "Operator",
-		MuxID:         protID,
 		Protected:     true,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},
@@ -251,13 +250,12 @@ func TestChannelGridPlanTickDispatchesIntoGmuxdAndStampsCanonicalURL(t *testing.
 	_ = os.MkdirAll(filepath.Join(wtDir, "fab"), 0o755)
 
 	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	if _, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		OperatorRoot:  repoRoot,
 		Ephemeral:     true,
 		TabOrder:      []string{},
@@ -371,13 +369,12 @@ func TestGridPlanSpawnerRollsBackNewWorktreeOnPostCreateFailure(t *testing.T) {
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
 
 	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	if _, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		Ephemeral:     true,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},

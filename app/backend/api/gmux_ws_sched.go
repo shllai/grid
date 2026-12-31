@@ -64,20 +64,30 @@ type visualQueueItem struct {
 	payload    []byte
 }
 
-func encodeGridBinaryFrame(streamID uint32, kind byte, hmxpPayload []byte) []byte {
+func encodeGridBinaryFrame(streamID uint32, kind byte, clientGen uint64, hmxpPayload []byte) []byte {
 	out := make([]byte, 5+len(hmxpPayload))
 	binary.BigEndian.PutUint32(out[0:4], streamID)
 	out[4] = kind
 	copy(out[5:], hmxpPayload)
+	// Scrub the 16-byte HMXP v1 TerminalRef prefix (terminal_id=0, incarnation=stream-local generation)
+	// so private gmuxd identifiers never cross the WebSocket.
+	if len(hmxpPayload) >= 16 {
+		clear(out[5:13])
+		binary.LittleEndian.PutUint64(out[13:21], clientGen)
+	}
 	return out
 }
 
-func encodeScrollbackBinaryFrame(streamID uint32, reqID uint32, hmxpPayload []byte) []byte {
+func encodeScrollbackBinaryFrame(streamID uint32, reqID uint32, clientGen uint64, hmxpPayload []byte) []byte {
 	out := make([]byte, 9+len(hmxpPayload))
 	binary.BigEndian.PutUint32(out[0:4], streamID)
 	out[4] = gridBinKindScrollback
 	binary.BigEndian.PutUint32(out[5:9], reqID)
 	copy(out[9:], hmxpPayload)
+	if len(hmxpPayload) >= 16 {
+		clear(out[9:17])
+		binary.LittleEndian.PutUint64(out[17:25], clientGen)
+	}
 	return out
 }
 

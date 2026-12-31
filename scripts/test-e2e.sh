@@ -214,7 +214,7 @@ reap_gmuxd_under() {
   local mux_base pidfile pid i
   for mux_base in "$state_home/grid/mux" "$state_home/hexokit/mux"; do
     [ -d "$mux_base" ] || continue
-    for pidfile in "$mux_base"/*/gmuxd.pid; do
+    for pidfile in "$mux_base/gmuxd.pid" "$mux_base"/*/gmuxd.pid; do
       [ -f "$pidfile" ] || continue
       pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
       case "$pid" in

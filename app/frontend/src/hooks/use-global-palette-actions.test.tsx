@@ -66,7 +66,6 @@ vi.mock("@/api/grid-client", async (importActual) => ({
       id: "ws_1",
       slug: "hexokit-2",
       name: "hexokit-2",
-      mux_id: "ws_1",
       tab_order: [],
       tabs: {},
       surfaces: {},
@@ -82,7 +81,6 @@ vi.mock("@/api/grid-client", async (importActual) => ({
       id: "ws_1",
       slug: "hexokit-2",
       name: "hexokit-2",
-      mux_id: "ws_1",
       tab_order: ["tab_1"],
       tabs: {},
       surfaces: {},
@@ -1050,8 +1048,8 @@ describe("useGlobalPaletteActions — Grid workspace switch entries", () => {
         workspaces: {},
       },
       workspaces: [
-        { id: "ws_1", slug: "alpha", name: "Alpha", mux_id: "ws_1", store_state: "ok", tab_count: 1, mux_running: true },
-        { id: "ws_2", slug: "beta", name: "Beta", mux_id: "ws_2", store_state: "ok", tab_count: 2, mux_running: false },
+        { id: "ws_1", slug: "alpha", name: "Alpha", store_state: "ok", tab_count: 1, mux_running: true },
+        { id: "ws_2", slug: "beta", name: "Beta", store_state: "ok", tab_count: 2, mux_running: false },
       ],
     });
   });
@@ -1294,7 +1292,7 @@ describe("useGlobalPaletteActions — Workspace launcher & hop actions", () => {
       store_state: "ok",
       host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_existing"], workspaces: {} },
       workspaces: [
-        { id: "ws_existing", slug: "hexokit", name: "hexokit", mux_id: "ws_existing", store_state: "ok", tab_count: 1, mux_running: false },
+        { id: "ws_existing", slug: "hexokit", name: "hexokit", store_state: "ok", tab_count: 1, mux_running: false },
       ],
     });
 

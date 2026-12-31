@@ -93,9 +93,9 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := wsEnv.Result.Workspace
-	t.Cleanup(func() { remoteMux.StopForTest(ws.ID) })
-	if !strings.HasPrefix(ws.ID, gridstore.PrefixWorkspace) || ws.MuxID != ws.ID {
-		t.Fatalf("unexpected workspace IDs: id=%q mux=%q", ws.ID, ws.MuxID)
+	t.Cleanup(func() { remoteMux.StopForTest() })
+	if !strings.HasPrefix(ws.ID, gridstore.PrefixWorkspace) {
+		t.Fatalf("unexpected workspace ID: id=%q", ws.ID)
 	}
 
 	// Verify consistent host_* ID via /api/health.
@@ -150,7 +150,7 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 	}
 
 	// Undo history: close tab -> closed list -> reopen -> tab restored.
-	if _, _, err := runRootArgs(t, "grid", "tab", "close", "prod-ws", tab.ID, "--mode", "terminate", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "grid", "tab", "close", "prod-ws", tab.ID, "--json"); err != nil {
 		t.Fatalf("tab close: %v", err)
 	}
 	closedOut, _, err := runRootArgs(t, "grid", "closed", "list", "prod-ws", "--json")
@@ -323,7 +323,7 @@ func TestHostAPI_OwnershipStaleTargetOneWorkerRiffSendNeverReplayAndMCPIsolation
 	t.Cleanup(func() { tmux.OriginalTMUX = origTMUX })
 
 	ts, srv, svc, muxMgr, _ := startTestGridAPIServer(t)
-	_, wsDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
+	_, _, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "proof-ws",
 		Name:        "Proof",
@@ -332,7 +332,7 @@ func TestHostAPI_OwnershipStaleTargetOneWorkerRiffSendNeverReplayAndMCPIsolation
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsDoc.ID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	repo := initTestGitRepo(t)
 	wtPath := t.TempDir()
@@ -359,23 +359,20 @@ func TestHostAPI_OwnershipStaleTargetOneWorkerRiffSendNeverReplayAndMCPIsolation
 	}
 	_ = json.Unmarshal([]byte(riffOut), &riffEnv)
 	sfcID := riffEnv.Result.SurfaceIDs[0]
-	termID := riffEnv.Result.TerminalIDs[0]
 
-	// 2. Ownership reporting via GmuxViewers() + stale incarnation rejection.
+	// 2. Ownership reporting via GmuxViewers() + stale target rejection on external respawn.
 	srv.GmuxViewers().Upsert(api.GmuxViewer{
-		ClientID:    "desktop-owner-9",
-		MuxID:       wsDoc.ID,
-		TerminalID:  termID,
-		Incarnation: 1,
-		IsOwner:     true,
-		Priority:    gmux.PriorityHigh,
+		ClientID: "desktop-owner-9",
+		TargetID: sfcID,
+		IsOwner:  true,
+		Priority: gmux.PriorityHigh,
 	})
 	resOut, _, err := runRootArgs(t, "grid", "resolve", "proof-ws/"+riffEnv.Result.TabID+"#"+sfcID, "--host", ts.URL, "--json")
 	if err != nil || !strings.Contains(resOut, "desktop-owner-9") {
 		t.Fatalf("resolve ownership = %q, err=%v", resOut, err)
 	}
-	if _, _, err := runRootArgs(t, "mux", "send", sfcID, "echo STALE", "--expected-incarnation", "99", "--host", ts.URL); err == nil {
-		t.Fatal("expected stale incarnation error on mux send")
+	if _, _, err := runRootArgs(t, "mux", "send", "1", "echo NUMERIC", "--host", ts.URL); err == nil {
+		t.Fatal("expected numeric target error on mux send")
 	}
 
 	// 3. Terminal send NEVER replays on ambiguous timeout.

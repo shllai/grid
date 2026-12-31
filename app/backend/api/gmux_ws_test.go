@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,78 +21,137 @@ import (
 	"github.com/gorilla/websocket"
 
 	"grid/internal/gmux"
+	"grid/internal/gridstore"
 )
 
 type gridTestRig struct {
-	baseDir  string
-	resolver gmux.BaseDirResolver
-	daemons  map[string]string // muxID -> sockPath
+	gridDir  string
+	muxDir   string
+	agentDir string
+	resolver gmux.BaseDirSocketResolver
+	store    *gridstore.Store
+	muxMgr   *gridstore.MuxManager
+	svc      *gridstore.Service
 }
 
 func newGridTestRig(t *testing.T) *gridTestRig {
 	t.Helper()
-	baseDir, err := os.MkdirTemp("", "hmx-ws-*")
+	muxDir, err := os.MkdirTemp("", "hmx-ws-*")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(baseDir) })
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
+	gridDir := t.TempDir()
+	agentDir := t.TempDir()
+	store := gridstore.NewStore(gridDir)
+	t.Cleanup(func() { _ = store.Close() })
+	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	t.Cleanup(func() { muxMgr.StopForTest() })
+	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: agentDir})
 	return &gridTestRig{
-		baseDir:  baseDir,
-		resolver: gmux.BaseDirResolver{BaseDir: baseDir},
-		daemons:  make(map[string]string),
+		gridDir:  gridDir,
+		muxDir:   muxDir,
+		agentDir: agentDir,
+		resolver: gmux.BaseDirSocketResolver{BaseDir: muxDir},
+		store:    store,
+		muxMgr:   muxMgr,
+		svc:      svc,
 	}
 }
 
-func (rig *gridTestRig) startDaemon(t *testing.T, muxID string) *gmux.Client {
+func (rig *gridTestRig) newServer(t *testing.T) (http.Handler, *Server) {
 	t.Helper()
-	bin, err := exec.LookPath("gmuxd")
-	if err != nil {
-		t.Fatalf("gmuxd not found on PATH: %v", err)
-	}
-	stateDir := filepath.Join(rig.baseDir, muxID)
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	cmd := exec.CommandContext(ctx, bin, "--state-dir", stateDir, "--shards", "2", "--no-manifest")
-	if err := cmd.Start(); err != nil {
-		cancel()
-		t.Fatalf("start gmuxd %s: %v", muxID, err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		done <- cmd.Wait()
-	}()
-	t.Cleanup(func() {
-		cancel()
-		_ = cmd.Process.Kill()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-		}
+	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
+	srv.SetGmuxResolver(rig.resolver)
+	svc := gridstore.NewService(rig.store, rig.muxMgr, gridstore.ServiceOptions{
+		AgentStateDir: rig.agentDir,
+		Viewers:       viewerLookupAdapter{reg: srv.GmuxViewers()},
 	})
+	srv.SetGridService(svc)
+	return router, srv
+}
 
-	sockPath := filepath.Join(stateDir, "gmux.sock")
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(sockPath); err == nil {
-			dctx, dcancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			c, derr := gmux.Dial(dctx, sockPath, gmux.DialOptions{Capabilities: gmux.CapAllV1})
-			dcancel()
-			if derr == nil {
-				rig.daemons[muxID] = sockPath
-				t.Cleanup(func() { _ = c.Close() })
-				return c
-			}
-		}
-		select {
-		case werr := <-done:
-			t.Fatalf("gmuxd %s exited prematurely: %v", muxID, werr)
-		case <-time.After(20 * time.Millisecond):
-		}
+func (rig *gridTestRig) requireGmuxd(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd not on PATH (run via just test-backend)")
 	}
-	t.Fatalf("timed out waiting for %s", sockPath)
-	return nil
+}
+
+func (rig *gridTestRig) createWorkspace(t *testing.T, slug string) gridstore.WorkspaceDoc {
+	t.Helper()
+	host, err := rig.store.ReadHost()
+	if err != nil {
+		t.Fatalf("ReadHost: %v", err)
+	}
+	_, ws, _, err := rig.svc.CreateWorkspace(t.Context(), gridstore.CreateWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Slug:        slug,
+		Name:        slug,
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorkspace %s: %v", slug, err)
+	}
+	return ws
+}
+
+type spawnedWSTerm struct {
+	wsID        string
+	tabID       string
+	sfcID       string
+	resID       string
+	terminalID  uint64
+	incarnation uint64
+}
+
+func (rig *gridTestRig) createTerminal(t *testing.T, wsID string, cols, rows uint16, argv ...string) spawnedWSTerm {
+	t.Helper()
+	rig.requireGmuxd(t)
+	ws, err := rig.store.ReadWorkspace(wsID)
+	if err != nil {
+		t.Fatalf("ReadWorkspace: %v", err)
+	}
+	if len(argv) == 0 {
+		argv = []string{"/bin/sh"}
+	}
+	ws, tab, _, err := rig.svc.CreateTab(t.Context(), wsID, gridstore.CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "term",
+		Surface: &gridstore.SurfaceSpec{
+			Kind: gridstore.SurfaceTerminal,
+			Terminal: &gridstore.TerminalSpawnSpec{
+				Cwd:  t.TempDir(),
+				Argv: argv,
+				Cols: cols,
+				Rows: rows,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateTab: %v", err)
+	}
+	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
+	resID := ws.Surfaces[sfcID].ResourceID
+	tr := ws.Resources[resID].Terminal
+	return spawnedWSTerm{
+		wsID:        ws.ID,
+		tabID:       tab.ID,
+		sfcID:       sfcID,
+		resID:       resID,
+		terminalID:  tr.TerminalID,
+		incarnation: tr.LastIncarnation,
+	}
+}
+
+func (rig *gridTestRig) dialExisting(t *testing.T) *gmux.Client {
+	t.Helper()
+	c, err := rig.muxMgr.DialExisting(t.Context())
+	if err != nil {
+		t.Fatalf("DialExisting: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
 }
 
 type wsMsg struct {
@@ -213,12 +271,18 @@ func decodeGridText(t *testing.T, payload []byte, kind byte) (uint16, uint16, []
 	}
 	switch m := msg.(type) {
 	case gmux.GridSnapshotMsg:
+		if m.Ref.TerminalID != 0 || m.Ref.Incarnation == 0 {
+			t.Fatalf("expected scrubbed TerminalRef (terminal_id=0, stream-local gen>0), got %+v", m.Ref)
+		}
 		lines := make([]string, len(m.RowsData))
 		for i, r := range m.RowsData {
 			lines[i] = testRowString(r)
 		}
 		return m.Cols, m.Rows, lines
 	case gmux.GridUpdateMsg:
+		if m.Ref.TerminalID != 0 || m.Ref.Incarnation == 0 {
+			t.Fatalf("expected scrubbed TerminalRef (terminal_id=0, stream-local gen>0), got %+v", m.Ref)
+		}
 		lines := make([]string, len(m.DirtyRows))
 		for i, dr := range m.DirtyRows {
 			lines[i] = testRowString(dr.Row)
@@ -272,10 +336,29 @@ func hasJSONField(m wsMsg, key, want string) bool {
 	return got == want
 }
 
+func assertNoWSLeakage(t *testing.T, msgs []wsMsg) {
+	t.Helper()
+	for _, m := range msgs {
+		if m.isBinary {
+			if len(m.binPayload) >= 16 {
+				tid := binary.LittleEndian.Uint64(m.binPayload[0:8])
+				if tid != 0 {
+					t.Fatalf("binary frame leaked non-zero terminal_id=%d", tid)
+				}
+			}
+			continue
+		}
+		for _, forbidden := range []string{"mux_id", "muxId", "terminal_id", "terminalId", "last_incarnation", "incarnation"} {
+			if strings.Contains(m.text, forbidden) {
+				t.Fatalf("WS text frame leaked %q: %s", forbidden, m.text)
+			}
+		}
+	}
+}
+
 func TestGridWS_OriginPolicy(t *testing.T) {
 	rig := newGridTestRig(t)
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
@@ -307,29 +390,16 @@ func TestGridWS_OriginPolicy(t *testing.T) {
 	})
 }
 
-func TestGridWS_CrossStreamIsolationAndInvalidMuxID(t *testing.T) {
+func TestGridWS_CrossStreamIsolationAndInvalidTarget(t *testing.T) {
 	rig := newGridTestRig(t)
-	cA := rig.startDaemon(t, "mux_a")
-	cB := rig.startDaemon(t, "mux_b")
+	wsA := rig.createWorkspace(t, "ws-a")
+	wsB := rig.createWorkspace(t, "ws-b")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	t1 := rig.createTerminal(t, wsA.ID, 80, 24)
+	t2 := rig.createTerminal(t, wsA.ID, 80, 24)
+	t3 := rig.createTerminal(t, wsB.ID, 80, 24)
 
-	t1, err := cA.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal T1: %v", err)
-	}
-	t2, err := cA.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal T2: %v", err)
-	}
-	t3, err := cB.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal T3: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
@@ -338,20 +408,22 @@ func TestGridWS_CrossStreamIsolationAndInvalidMuxID(t *testing.T) {
 		t.Fatalf("dialGridWS: %v", err)
 	}
 
-	// Invalid muxId emits stream-level error and leaves socket alive.
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 99, "muxId": "../evil", "terminalId": 1})
-	gc.waitFor(t, 2*time.Second, "error on invalid muxId", func(msgs []wsMsg) bool {
+	// Invalid / legacy / numeric targets emit stream-level error and leave socket alive.
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 98, "muxId": "ws_legacy", "terminalId": 1})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 99, "target": "1"})
+	gc.waitFor(t, 2*time.Second, "errors on legacy/numeric target", func(msgs []wsMsg) bool {
+		cnt := 0
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "error") && hasJSONField(m, "code", "InvalidArgument") {
-				return true
+				cnt++
 			}
 		}
-		return false
+		return cnt >= 2
 	})
 
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_a", "terminalId": t1.Ref.TerminalID})
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "muxId": "mux_a", "terminalId": t2.Ref.TerminalID})
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 3, "muxId": "mux_b", "terminalId": t3.Ref.TerminalID})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": t1.sfcID})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "target": t2.sfcID})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 3, "target": t3.tabID})
 	gc.sendJSON(t, map[string]any{"op": "focus", "id": 1})
 
 	gc.waitFor(t, 3*time.Second, "all 3 initial snapshots", func(msgs []wsMsg) bool {
@@ -364,13 +436,14 @@ func TestGridWS_CrossStreamIsolationAndInvalidMuxID(t *testing.T) {
 		return seen[1] && seen[2] && seen[3]
 	})
 
-	gc.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "incarnation": t1.Ref.Incarnation, "text": "echo STREAM_ONE_TOKEN\n"})
-	gc.sendJSON(t, map[string]any{"op": "inputText", "id": 3, "incarnation": t3.Ref.Incarnation, "text": "echo STREAM_THREE_TOKEN\n"})
+	gc.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "text": "echo STREAM_ONE_TOKEN\n"})
+	gc.sendJSON(t, map[string]any{"op": "inputText", "id": 3, "text": "echo STREAM_THREE_TOKEN\n"})
 
 	msgs := gc.waitFor(t, 3*time.Second, "isolated stream outputs", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 1, "STREAM_ONE_TOKEN", t) &&
 			gridMessagesContain(msgs, 3, "STREAM_THREE_TOKEN", t)
 	})
+	assertNoWSLeakage(t, msgs)
 
 	if gridMessagesContain(msgs, 1, "STREAM_THREE_TOKEN", t) {
 		t.Fatalf("cross-stream bleed: stream 1 received STREAM_THREE_TOKEN")
@@ -382,22 +455,11 @@ func TestGridWS_CrossStreamIsolationAndInvalidMuxID(t *testing.T) {
 
 func TestGridWS_FocusedStreamResponsiveUnderSiblingFlood(t *testing.T) {
 	rig := newGridTestRig(t)
-	c := rig.startDaemon(t, "mux_flood")
+	ws := rig.createWorkspace(t, "ws-flood")
+	focusTerm := rig.createTerminal(t, ws.ID, 80, 24)
+	floodTerm := rig.createTerminal(t, ws.ID, 80, 24)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	focusTerm, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal focusTerm: %v", err)
-	}
-	floodTerm, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal floodTerm: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
@@ -406,8 +468,8 @@ func TestGridWS_FocusedStreamResponsiveUnderSiblingFlood(t *testing.T) {
 		t.Fatalf("dialGridWS: %v", err)
 	}
 
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_flood", "terminalId": focusTerm.Ref.TerminalID, "priority": "high"})
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "muxId": "mux_flood", "terminalId": floodTerm.Ref.TerminalID, "priority": "high"})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": focusTerm.sfcID, "priority": "high"})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "target": floodTerm.sfcID, "priority": "high"})
 	gc.sendJSON(t, map[string]any{"op": "focus", "id": 1})
 
 	gc.waitFor(t, 3*time.Second, "both snapshots", func(msgs []wsMsg) bool {
@@ -427,24 +489,20 @@ func TestGridWS_FocusedStreamResponsiveUnderSiblingFlood(t *testing.T) {
 
 	// Start a continuous high-rate sibling flood on stream 2.
 	gc.sendJSON(t, map[string]any{
-		"op":          "inputText",
-		"id":          2,
-		"incarnation": floodTerm.Ref.Incarnation,
-		"text":        "i=1; while [ $i -le 1500 ]; do printf 'SIBLING_FLOOD_%04d_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\n' \"$i\"; i=$((i+1)); done; echo FLOOD_END\n",
+		"op":   "inputText",
+		"id":   2,
+		"text": "i=1; while [ $i -le 1500 ]; do printf 'SIBLING_FLOOD_%04d_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\n' \"$i\"; i=$((i+1)); done; echo FLOOD_END\n",
 	})
 
-	// Wait until stream 2 is actively streaming flood updates.
 	gc.waitFor(t, 3*time.Second, "active sibling flood updates", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 2, "SIBLING_FLOOD_", t)
 	})
 
-	// Send an interactive command on focused stream 1 during the flood and assert bounded echo latency.
 	start := time.Now()
 	gc.sendJSON(t, map[string]any{
-		"op":          "inputText",
-		"id":          1,
-		"incarnation": focusTerm.Ref.Incarnation,
-		"text":        "echo FOCUSED_UNDER_FLOOD_OK\n",
+		"op":   "inputText",
+		"id":   1,
+		"text": "echo FOCUSED_UNDER_FLOOD_OK\n",
 	})
 	gc.waitFor(t, 1500*time.Millisecond, "focused stream echo during sibling flood", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 1, "FOCUSED_UNDER_FLOOD_OK", t)
@@ -453,7 +511,6 @@ func TestGridWS_FocusedStreamResponsiveUnderSiblingFlood(t *testing.T) {
 		t.Fatalf("focused stream echo took too long under flood: %v", elapsed)
 	}
 
-	// Sibling continues streaming cleanly to completion.
 	gc.waitFor(t, 5*time.Second, "sibling flood completion", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 2, "FLOOD_END", t)
 	})
@@ -473,20 +530,18 @@ func TestGridWS_SchedulerFocusPriorityAndCoalesce(t *testing.T) {
 		streams:         make(map[uint32]*gridStream),
 		focusedStreamID: 1,
 	}
-	dummyEntry := &muxClientEntry{muxID: "mux_a"}
-	st1 := &gridStream{id: 1, muxID: "mux_a", muxEntry: dummyEntry, terminalID: 1, incarnation: 1}
-	st2 := &gridStream{id: 2, muxID: "mux_a", muxEntry: dummyEntry, terminalID: 2, incarnation: 1}
+	dummyEntry := &muxClientEntry{}
+	st1 := &gridStream{id: 1, targetID: "sfc_1", muxEntry: dummyEntry, terminalID: 1, incarnation: 1, clientGen: 1}
+	st2 := &gridStream{id: 2, targetID: "sfc_2", muxEntry: dummyEntry, terminalID: 2, incarnation: 1, clientGen: 1}
 	hc.streams[1] = st1
 	hc.streams[2] = st2
 	hc.streamOrder = []uint32{2, 1}
 
-	// Enqueue updates on stream 2 (background) and stream 1 (focused), plus a control frame.
-	hc.enqueueVisual(st2, true, 0, 1, encodeGridBinaryFrame(2, gridBinKindSnapshot, make([]byte, 95)))
-	hc.enqueueVisual(st2, false, 1, 2, encodeGridBinaryFrame(2, gridBinKindUpdate, make([]byte, 95)))
-	hc.enqueueVisual(st1, true, 0, 1, encodeGridBinaryFrame(1, gridBinKindSnapshot, make([]byte, 95)))
+	hc.enqueueVisual(st2, true, 0, 1, encodeGridBinaryFrame(2, gridBinKindSnapshot, 1, make([]byte, 95)))
+	hc.enqueueVisual(st2, false, 1, 2, encodeGridBinaryFrame(2, gridBinKindUpdate, 1, make([]byte, 95)))
+	hc.enqueueVisual(st1, true, 0, 1, encodeGridBinaryFrame(1, gridBinKindSnapshot, 1, make([]byte, 95)))
 	hc.enqueueControl(gridOutFrame{isText: true, payload: []byte(`{"op":"pong"}`)})
 
-	// Expected drain order: control > focused stream 1 > background stream 2.
 	f1, ok := hc.nextOutFrame()
 	if !ok || !f1.isText {
 		t.Fatalf("expected control frame first, got (%+v, %v)", f1, ok)
@@ -504,10 +559,9 @@ func TestGridWS_SchedulerFocusPriorityAndCoalesce(t *testing.T) {
 		t.Fatalf("expected remaining stream 2 update fourth, got (%+v, %v)", f4, ok)
 	}
 
-	// Verify bounded visual queue overflow coalesces updates and marks needsResync.
-	hc.enqueueVisual(st1, true, 0, 10, encodeGridBinaryFrame(1, gridBinKindSnapshot, make([]byte, 100)))
+	hc.enqueueVisual(st1, true, 0, 10, encodeGridBinaryFrame(1, gridBinKindSnapshot, 1, make([]byte, 100)))
 	for seq := uint64(11); seq <= 15; seq++ {
-		hc.enqueueVisual(st1, false, seq-1, seq, encodeGridBinaryFrame(1, gridBinKindUpdate, make([]byte, 100)))
+		hc.enqueueVisual(st1, false, seq-1, seq, encodeGridBinaryFrame(1, gridBinKindUpdate, 1, make([]byte, 100)))
 	}
 	hc.schedMu.Lock()
 	if len(st1.visualQueue) > hc.schedCfg.VisualQueueDepth {
@@ -524,8 +578,7 @@ func TestGridWS_SchedulerFocusPriorityAndCoalesce(t *testing.T) {
 	}
 	hc.schedMu.Unlock()
 
-	// Fresh snapshot clears needsResync and supersedes queued items.
-	hc.enqueueVisual(st1, true, 0, 20, encodeGridBinaryFrame(1, gridBinKindSnapshot, make([]byte, 100)))
+	hc.enqueueVisual(st1, true, 0, 20, encodeGridBinaryFrame(1, gridBinKindSnapshot, 1, make([]byte, 100)))
 	hc.schedMu.Lock()
 	if st1.needsResync || len(st1.visualQueue) != 1 {
 		hc.schedMu.Unlock()
@@ -536,18 +589,10 @@ func TestGridWS_SchedulerFocusPriorityAndCoalesce(t *testing.T) {
 
 func TestGridWS_ReconnectAndResync(t *testing.T) {
 	rig := newGridTestRig(t)
-	c := rig.startDaemon(t, "mux_r")
+	ws := rig.createWorkspace(t, "ws-reconnect")
+	term := rig.createTerminal(t, ws.ID, 80, 24)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	term, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
@@ -555,17 +600,15 @@ func TestGridWS_ReconnectAndResync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dialGridWS 1: %v", err)
 	}
-	gc1.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_r", "terminalId": term.Ref.TerminalID})
+	gc1.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID})
 	gc1.waitFor(t, 2*time.Second, "initial snapshot", func(msgs []wsMsg) bool {
 		return len(msgs) >= 2
 	})
 
-	// Emit text and a one-shot BEL event.
 	gc1.sendJSON(t, map[string]any{
-		"op":          "inputText",
-		"id":          1,
-		"incarnation": term.Ref.Incarnation,
-		"text":        "printf 'RECONNECT_PERSIST\\007\\n'\n",
+		"op":   "inputText",
+		"id":   1,
+		"text": "printf 'RECONNECT_PERSIST\\007\\n'\n",
 	})
 	gc1.waitFor(t, 3*time.Second, "bell event and grid text", func(msgs []wsMsg) bool {
 		var gotBell bool
@@ -578,22 +621,21 @@ func TestGridWS_ReconnectAndResync(t *testing.T) {
 	})
 	gc1.close()
 
-	// Reconnect fresh WS -> fresh snapshot contains RECONNECT_PERSIST and ZERO replayed bells.
 	gc2, _, err := dialGridWS(t, ts.URL, nil)
 	if err != nil {
 		t.Fatalf("dialGridWS 2: %v", err)
 	}
-	gc2.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_r", "terminalId": term.Ref.TerminalID})
+	gc2.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID})
 	msgs2 := gc2.waitFor(t, 3*time.Second, "reconnect snapshot", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 1, "RECONNECT_PERSIST", t)
 	})
+	assertNoWSLeakage(t, msgs2)
 	for _, m := range msgs2 {
 		if hasJSONField(m, "op", "terminalEvent") && strings.Contains(m.text, `"bell"`) {
 			t.Fatalf("reconnect replayed prior one-shot bell event: %s", m.text)
 		}
 	}
 
-	// Explicit resync triggers a second snapshot without replaying bell.
 	snapCountBefore := 0
 	for _, m := range msgs2 {
 		if m.isBinary && m.binKind == gridBinKindSnapshot {
@@ -619,18 +661,11 @@ func TestGridWS_ReconnectAndResync(t *testing.T) {
 
 func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 	rig := newGridTestRig(t)
-	c := rig.startDaemon(t, "mux_o")
+	ws := rig.createWorkspace(t, "ws-owner")
+	term := rig.createTerminal(t, ws.ID, 80, 24, "/bin/sh", "-c", "cat")
+	c := rig.dialExisting(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	term, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh", "-c", "cat"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, srv := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
@@ -643,7 +678,7 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 		t.Fatalf("dialGridWS B: %v", err)
 	}
 
-	gcA.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_o", "terminalId": term.Ref.TerminalID, "priority": "high"})
+	gcA.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID, "priority": "high"})
 	gcA.waitFor(t, 2*time.Second, "A subscribed as owner", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "subscribed") && strings.Contains(m.text, `"isOwner":true`) {
@@ -653,7 +688,7 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 		return false
 	})
 
-	gcB.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_o", "terminalId": term.Ref.TerminalID, "priority": "high"})
+	gcB.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID, "priority": "high"})
 	gcB.waitFor(t, 2*time.Second, "B subscribed as observer", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "subscribed") && strings.Contains(m.text, `"isOwner":false`) {
@@ -663,15 +698,15 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 		return false
 	})
 
-	// Verify viewer accounting reflects 1 owner + 1 observer.
-	viewers := srv.GmuxViewers().ViewersFor("mux_o", term.Ref.TerminalID)
+	// Verify viewer accounting reflects 1 owner + 1 observer keyed by public sfcID.
+	viewers := srv.GmuxViewers().ViewersFor(term.sfcID)
 	if len(viewers) != 2 {
 		t.Fatalf("expected 2 viewers, got %d", len(viewers))
 	}
 
 	// Observer B input & resize rejected with ReadOnly, socket stays open.
-	gcB.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "incarnation": term.Ref.Incarnation, "text": "BLOCKED_OBSERVER\n"})
-	gcB.sendJSON(t, map[string]any{"op": "resize", "id": 1, "incarnation": term.Ref.Incarnation, "cols": 90, "rows": 25})
+	gcB.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "text": "BLOCKED_OBSERVER\n"})
+	gcB.sendJSON(t, map[string]any{"op": "resize", "id": 1, "cols": 90, "rows": 25})
 	gcB.waitFor(t, 2*time.Second, "ReadOnly errors for observer B", func(msgs []wsMsg) bool {
 		roCount := 0
 		for _, m := range msgs {
@@ -683,7 +718,7 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 	})
 
 	// Owner A resizes -> both A and B receive atomic 105x32 snapshot.
-	gcA.sendJSON(t, map[string]any{"op": "resize", "id": 1, "incarnation": term.Ref.Incarnation, "cols": 105, "rows": 32})
+	gcA.sendJSON(t, map[string]any{"op": "resize", "id": 1, "cols": 105, "rows": 32})
 	checkResize := func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if m.isBinary && m.binKind == gridBinKindSnapshot {
@@ -708,7 +743,7 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 		}
 		return false
 	})
-	gcB.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "muxId": "mux_o", "terminalId": term.Ref.TerminalID, "priority": "high", "takeOwnership": true})
+	gcB.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "target": term.sfcID, "priority": "high", "takeOwnership": true})
 	gcB.waitFor(t, 2*time.Second, "B took ownership", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "subscribed") && strings.Contains(m.text, `"id":2`) && strings.Contains(m.text, `"isOwner":true`) {
@@ -726,17 +761,16 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 		return false
 	})
 
-	// Respawn terminal externally -> stale incarnation rejected with IncarnationMismatch.
-	respawned, err := c.RespawnTerminal(ctx, gmux.TerminalRespawnMsg{
-		Ref:  term.Ref,
+	// Respawn terminal externally -> server-side pinned incarnation triggers IncarnationMismatch without leaking numeric IDs.
+	if _, err := c.RespawnTerminal(t.Context(), gmux.TerminalRespawnMsg{
+		Ref:  gmux.TerminalRef{TerminalID: term.terminalID, Incarnation: term.incarnation},
 		Argv: []string{"/bin/sh", "-c", "cat"},
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("RespawnTerminal: %v", err)
 	}
-	gcB.sendJSON(t, map[string]any{"op": "inputText", "id": 2, "incarnation": term.Ref.Incarnation, "text": "STALE_AFTER_RESPAWN\n"})
-	gcB.sendJSON(t, map[string]any{"op": "resize", "id": 2, "incarnation": term.Ref.Incarnation, "cols": 80, "rows": 24})
-	gcB.waitFor(t, 2*time.Second, "IncarnationMismatch errors", func(msgs []wsMsg) bool {
+	gcB.sendJSON(t, map[string]any{"op": "inputText", "id": 2, "text": "STALE_AFTER_RESPAWN\n"})
+	gcB.sendJSON(t, map[string]any{"op": "resize", "id": 2, "cols": 80, "rows": 24})
+	msgsB := gcB.waitFor(t, 2*time.Second, "IncarnationMismatch errors", func(msgs []wsMsg) bool {
 		cnt := 0
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "error") && hasJSONField(m, "code", "IncarnationMismatch") {
@@ -745,12 +779,8 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 		}
 		return cnt >= 2
 	})
+	assertNoWSLeakage(t, msgsB)
 
-	// Verify new incarnation has received zero stale bytes.
-	_ = respawned
-	gcB.mu.Lock()
-	msgsB := append([]wsMsg(nil), gcB.msgs...)
-	gcB.mu.Unlock()
 	if gridMessagesContain(msgsB, 2, "STALE_AFTER_RESPAWN", t) {
 		t.Fatalf("stale input leaked into respawned incarnation")
 	}
@@ -758,18 +788,10 @@ func TestGridWS_OwnerObserverTakeoverResizeAndStaleIncarnation(t *testing.T) {
 
 func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 	rig := newGridTestRig(t)
-	c := rig.startDaemon(t, "mux_sb")
+	ws := rig.createWorkspace(t, "ws-sb")
+	term := rig.createTerminal(t, ws.ID, 80, 10)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	term, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 10, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, _ := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
@@ -777,7 +799,7 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dialGridWS: %v", err)
 	}
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 5, "muxId": "mux_sb", "terminalId": term.Ref.TerminalID})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 5, "target": term.sfcID})
 	gc.waitFor(t, 2*time.Second, "subscribed + snapshot", func(msgs []wsMsg) bool {
 		var sub, snap bool
 		for _, m := range msgs {
@@ -793,7 +815,7 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 
 	script := `i=1; while [ "$i" -le 35 ]; do printf "WS_SB_%02d\r\n" "$i"; i=$((i+1)); done; ` +
 		`printf '\007\033]9;4;1;80\007\033]52;c;dGVzdA==\007'` + "\n"
-	gc.sendJSON(t, map[string]any{"op": "inputText", "id": 5, "incarnation": term.Ref.Incarnation, "text": script})
+	gc.sendJSON(t, map[string]any{"op": "inputText", "id": 5, "text": script})
 
 	msgs := gc.waitFor(t, 4*time.Second, "ordered events and scrollback output", func(msgs []wsMsg) bool {
 		var bell, prog, clip bool
@@ -812,6 +834,7 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 		}
 		return bell && prog && clip && gridMessagesContain(msgs, 5, "WS_SB_35", t)
 	})
+	assertNoWSLeakage(t, msgs)
 
 	// Verify strictly monotonic eventSeq.
 	var prevSeq uint64
@@ -830,12 +853,11 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 
 	// ScrollbackGet with reqId correlation across offsetFromBottom, beforeLineId, and fromLineId.
 	gc.sendJSON(t, map[string]any{
-		"op":          "scrollbackGet",
-		"id":          5,
-		"reqId":       77,
-		"incarnation": term.Ref.Incarnation,
-		"anchor":      map[string]any{"kind": "offsetFromBottom", "offset": 0},
-		"limit":       10,
+		"op":     "scrollbackGet",
+		"id":     5,
+		"reqId":  77,
+		"anchor": map[string]any{"kind": "offsetFromBottom", "offset": 0},
+		"limit":  10,
 	})
 	sbMsgs := gc.waitFor(t, 2*time.Second, "SCROLLBACK_PAGE reqId 77", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
@@ -845,6 +867,8 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 		}
 		return false
 	})
+	assertNoWSLeakage(t, sbMsgs)
+
 	var page1 gmux.ScrollbackPageMsg
 	for _, m := range sbMsgs {
 		if m.isBinary && m.binKind == gridBinKindScrollback && m.binReqID == 77 {
@@ -853,6 +877,9 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 				t.Fatalf("DecodeMessage(ScrollbackPage): %v", err)
 			}
 			page1 = decoded.(gmux.ScrollbackPageMsg)
+			if page1.Ref.TerminalID != 0 {
+				t.Fatalf("scrollback TerminalRef leaked terminal_id=%d", page1.Ref.TerminalID)
+			}
 			if len(page1.Rows) == 0 {
 				t.Fatalf("expected non-empty scrollback rows")
 			}
@@ -860,12 +887,11 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 	}
 
 	gc.sendJSON(t, map[string]any{
-		"op":          "scrollbackGet",
-		"id":          5,
-		"reqId":       78,
-		"incarnation": term.Ref.Incarnation,
-		"anchor":      map[string]any{"kind": "beforeLineId", "lineId": page1.FirstLineID},
-		"limit":       10,
+		"op":     "scrollbackGet",
+		"id":     5,
+		"reqId":  78,
+		"anchor": map[string]any{"kind": "beforeLineId", "lineId": page1.FirstLineID},
+		"limit":  10,
 	})
 	sbOlderMsgs := gc.waitFor(t, 2*time.Second, "SCROLLBACK_PAGE reqId 78 (beforeLineId)", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
@@ -890,12 +916,11 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 	}
 
 	gc.sendJSON(t, map[string]any{
-		"op":          "scrollbackGet",
-		"id":          5,
-		"reqId":       79,
-		"incarnation": term.Ref.Incarnation,
-		"anchor":      map[string]any{"kind": "fromLineId", "lineId": pageOlder.FirstLineID},
-		"limit":       5,
+		"op":     "scrollbackGet",
+		"id":     5,
+		"reqId":  79,
+		"anchor": map[string]any{"kind": "fromLineId", "lineId": pageOlder.FirstLineID},
+		"limit":  5,
 	})
 	sbFromMsgs := gc.waitFor(t, 2*time.Second, "SCROLLBACK_PAGE reqId 79 (fromLineId)", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
@@ -920,11 +945,10 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 
 	// ScrollbackGet validation failure preserves caller reqId in JSON error frame.
 	gc.sendJSON(t, map[string]any{
-		"op":     "scrollbackGet",
-		"id":     5,
-		"reqId":  80,
-		"anchor": map[string]any{"kind": "offsetFromBottom", "offset": 0},
-		"limit":  10,
+		"op":    "scrollbackGet",
+		"id":    5,
+		"reqId": 80,
+		"limit": 10,
 	})
 	gc.waitFor(t, 2*time.Second, "scrollbackGet validation error preserves reqId 80", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
@@ -937,17 +961,15 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 
 	// Verify inputRaw & inputPaste base64 paths work without error.
 	gc.sendJSON(t, map[string]any{
-		"op":          "inputPaste",
-		"id":          5,
-		"incarnation": term.Ref.Incarnation,
-		"data":        base64.StdEncoding.EncodeToString([]byte("PASTED")),
-		"encoding":    "base64",
+		"op":       "inputPaste",
+		"id":       5,
+		"data":     base64.StdEncoding.EncodeToString([]byte("PASTED")),
+		"encoding": "base64",
 	})
 	gc.sendJSON(t, map[string]any{
-		"op":          "inputRaw",
-		"id":          5,
-		"incarnation": term.Ref.Incarnation,
-		"dataBase64":  base64.StdEncoding.EncodeToString([]byte("echo RAW_OK\n")),
+		"op":         "inputRaw",
+		"id":         5,
+		"dataBase64": base64.StdEncoding.EncodeToString([]byte("echo RAW_OK\n")),
 	})
 	gc.waitFor(t, 2*time.Second, "RAW_OK output", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 5, "RAW_OK", t)
@@ -956,27 +978,11 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 
 func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 	rig := newGridTestRig(t)
-	c := rig.startDaemon(t, "mux_slow")
+	ws := rig.createWorkspace(t, "ws-slow")
+	floodTerm := rig.createTerminal(t, ws.ID, 200, 80, "/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_`+strings.Repeat("A", 180)+`\n" "$i"; i=$((i+1)); done`)
+	healthyTerm := rig.createTerminal(t, ws.ID, 80, 24)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	// Large grid (200x80) so full-screen redraws rapidly saturate the stalled client's socket buffer.
-	floodTerm, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{
-		Cols: 200,
-		Rows: 80,
-		Argv: []string{"/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n" "$i"; i=$((i+1)); done`},
-	})
-	if err != nil {
-		t.Fatalf("CreateTerminal floodTerm: %v", err)
-	}
-	healthyTerm, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal healthyTerm: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, srv := rig.newServer(t)
 	srv.SetGmuxSchedConfig(GmuxSchedConfig{
 		ControlQueueDepth: 32,
 		VisualQueueDepth:  4,
@@ -986,13 +992,12 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	// Healthy client subscribes to both floodTerm and healthyTerm.
 	healthy, _, err := dialGridWS(t, ts.URL, nil)
 	if err != nil {
 		t.Fatalf("dial healthy: %v", err)
 	}
-	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_slow", "terminalId": floodTerm.Ref.TerminalID})
-	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "muxId": "mux_slow", "terminalId": healthyTerm.Ref.TerminalID})
+	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": floodTerm.sfcID})
+	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "target": healthyTerm.sfcID})
 	healthy.sendJSON(t, map[string]any{"op": "focus", "id": 2})
 	healthy.waitFor(t, 2*time.Second, "healthy subscribed to both streams", func(msgs []wsMsg) bool {
 		var s1, s2 bool
@@ -1009,7 +1014,6 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 		return s1 && s2
 	})
 
-	// Stalled client connects with a tiny pre-connect SO_RCVBUF and NEVER reads after subscribing.
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/grid/terminals"
 	hdr := http.Header{"Origin": []string{ts.URL}}
 	stalledDialer := websocket.Dialer{
@@ -1026,42 +1030,37 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 		t.Fatalf("dial stalled: %v", err)
 	}
 	defer stalledConn.Close()
-	subReq, _ := json.Marshal(map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_slow", "terminalId": floodTerm.Ref.TerminalID, "readOnly": true})
+	subReq, _ := json.Marshal(map[string]any{"op": "subscribe", "id": 1, "target": floodTerm.sfcID, "priority": "high", "readOnly": true})
 	if err := stalledConn.WriteMessage(websocket.TextMessage, subReq); err != nil {
 		t.Fatalf("stalled write: %v", err)
 	}
 
-	// Wait until registry sees both viewers on floodTerm.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(srv.GmuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)) == 2 {
+		if len(srv.GmuxViewers().ViewersFor(floodTerm.sfcID)) == 2 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if got := len(srv.GmuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)); got != 2 {
+	if got := len(srv.GmuxViewers().ViewersFor(floodTerm.sfcID)); got != 2 {
 		t.Fatalf("expected 2 viewers, got %d", got)
 	}
 
-	// While floodTerm continuously floods, the server's backpressure / WriteWait must drop the stalled viewer
-	// cleanly without waiting for stalledConn.Close().
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(srv.GmuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)) == 1 {
+		if len(srv.GmuxViewers().ViewersFor(floodTerm.sfcID)) == 1 {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if got := len(srv.GmuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)); got != 1 {
+	if got := len(srv.GmuxViewers().ViewersFor(floodTerm.sfcID)); got != 1 {
 		t.Fatalf("expected server to drop stalled viewer leaving 1 healthy viewer, got %d", got)
 	}
 
-	// Healthy sibling remains completely unblocked and responsive.
 	healthy.sendJSON(t, map[string]any{
-		"op":          "inputText",
-		"id":          2,
-		"incarnation": healthyTerm.Ref.Incarnation,
-		"text":        "echo HEALTHY_DONE\n",
+		"op":   "inputText",
+		"id":   2,
+		"text": "echo HEALTHY_DONE\n",
 	})
 	healthy.waitFor(t, 2*time.Second, "healthy sibling receives HEALTHY_DONE", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 2, "HEALTHY_DONE", t)
@@ -1071,39 +1070,32 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 
 func TestGridWS_GoDaemonRestartSurvival(t *testing.T) {
 	rig := newGridTestRig(t)
-	daemonClient := rig.startDaemon(t, "mux_survive")
+	ws := rig.createWorkspace(t, "ws-survive")
+	term := rig.createTerminal(t, ws.ID, 80, 24)
+	daemonClient := rig.dialExisting(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	term, err := daemonClient.CreateTerminal(ctx, gmux.TerminalCreateMsg{
-		Cols: 80,
-		Rows: 24,
-		Argv: []string{"/bin/sh"},
-	})
-	if err != nil {
-		t.Fatalf("CreateTerminal: %v", err)
-	}
-	detailsBefore, err := daemonClient.DescribeTerminal(ctx, term.Ref.TerminalID, nil)
+	detailsBefore, err := daemonClient.DescribeTerminal(ctx, term.terminalID, nil)
 	if err != nil || detailsBefore.ShellPID == nil {
 		t.Fatalf("DescribeTerminal before: (%+v, %v)", detailsBefore, err)
 	}
 	shellPID := *detailsBefore.ShellPID
 
 	// Go Server #1.
-	router1, srv1 := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv1.SetGmuxResolver(rig.resolver)
+	router1, _ := rig.newServer(t)
 	ts1 := httptest.NewServer(router1)
 
 	gc1, _, err := dialGridWS(t, ts1.URL, nil)
 	if err != nil {
 		t.Fatalf("dial Server 1: %v", err)
 	}
-	gc1.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_survive", "terminalId": term.Ref.TerminalID})
+	gc1.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID})
 	gc1.waitFor(t, 2*time.Second, "Server 1 snapshot", func(msgs []wsMsg) bool {
 		return len(msgs) >= 2
 	})
-	gc1.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "incarnation": term.Ref.Incarnation, "text": "echo BEFORE_GO_RESTART\n"})
+	gc1.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "text": "echo BEFORE_GO_RESTART\n"})
 	gc1.waitFor(t, 2*time.Second, "BEFORE_GO_RESTART output", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 1, "BEFORE_GO_RESTART", t)
 	})
@@ -1113,14 +1105,14 @@ func TestGridWS_GoDaemonRestartSurvival(t *testing.T) {
 	ts1.Close()
 
 	// Verify gmuxd terminal stayed alive with exact same TerminalRef and shell PID.
-	detailsMid, err := daemonClient.DescribeTerminal(ctx, term.Ref.TerminalID, nil)
-	if err != nil || detailsMid.Info.Ref != term.Ref || detailsMid.ShellPID == nil || *detailsMid.ShellPID != shellPID {
+	detailsMid, err := daemonClient.DescribeTerminal(ctx, term.terminalID, nil)
+	if err != nil || detailsMid.Info.Ref.TerminalID != term.terminalID || detailsMid.Info.Ref.Incarnation != term.incarnation ||
+		detailsMid.ShellPID == nil || *detailsMid.ShellPID != shellPID {
 		t.Fatalf("terminal did not survive Go Server #1 shutdown: %+v (err=%v, want pid=%d)", detailsMid, err, shellPID)
 	}
 
-	// Start brand-new Go Server #2 pointing at the same SocketResolver.
-	router2, srv2 := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv2.SetGmuxResolver(rig.resolver)
+	// Start brand-new Go Server #2 pointing at the same state.db + host gmuxd.
+	router2, srv2 := rig.newServer(t)
 	ts2 := httptest.NewServer(router2)
 	defer ts2.Close()
 
@@ -1129,49 +1121,39 @@ func TestGridWS_GoDaemonRestartSurvival(t *testing.T) {
 		t.Fatalf("dial Server 2: %v", err)
 	}
 	gc2.sendJSON(t, map[string]any{
-		"op":          "subscribe",
-		"id":          10,
-		"muxId":       "mux_survive",
-		"terminalId":  term.Ref.TerminalID,
-		"incarnation": term.Ref.Incarnation,
+		"op":     "subscribe",
+		"id":     10,
+		"target": term.sfcID,
 	})
 	gc2.waitFor(t, 3*time.Second, "Server 2 snapshot with BEFORE_GO_RESTART", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 10, "BEFORE_GO_RESTART", t)
 	})
-	gc2.sendJSON(t, map[string]any{"op": "inputText", "id": 10, "incarnation": term.Ref.Incarnation, "text": "echo AFTER_GO_RESTART\n"})
-	gc2.waitFor(t, 3*time.Second, "AFTER_GO_RESTART output", func(msgs []wsMsg) bool {
+	gc2.sendJSON(t, map[string]any{"op": "inputText", "id": 10, "text": "echo AFTER_GO_RESTART\n"})
+	msgs2 := gc2.waitFor(t, 3*time.Second, "AFTER_GO_RESTART output", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 10, "AFTER_GO_RESTART", t)
 	})
+	assertNoWSLeakage(t, msgs2)
 
-	viewers2 := srv2.GmuxViewers().ViewersFor("mux_survive", term.Ref.TerminalID)
-	if len(viewers2) != 1 || !viewers2[0].IsOwner || viewers2[0].Incarnation != term.Ref.Incarnation {
+	viewers2 := srv2.GmuxViewers().ViewersFor(term.sfcID)
+	if len(viewers2) != 1 || !viewers2[0].IsOwner || viewers2[0].TargetID != term.sfcID {
 		t.Fatalf("Server 2 viewer accounting mismatch: %+v", viewers2)
 	}
 }
 
 func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 	rig := newGridTestRig(t)
-	c := rig.startDaemon(t, "mux_extra")
+	ws := rig.createWorkspace(t, "ws-extra")
+	term := rig.createTerminal(t, ws.ID, 80, 24)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	term, err := c.CreateTerminal(ctx, gmux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
-	if err != nil {
-		t.Fatalf("CreateTerminal: %v", err)
-	}
-
-	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	srv.SetGmuxResolver(rig.resolver)
+	router, srv := rig.newServer(t)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	// Explicit readOnly: true subscription fails closed locally on input/resize.
 	gcRO, _, err := dialGridWS(t, ts.URL, nil)
 	if err != nil {
 		t.Fatalf("dial gcRO: %v", err)
 	}
-	gcRO.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_extra", "terminalId": term.Ref.TerminalID, "readOnly": true})
+	gcRO.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID, "readOnly": true})
 	gcRO.waitFor(t, 2*time.Second, "ro subscribed", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "subscribed") && strings.Contains(m.text, `"isOwner":false`) {
@@ -1180,8 +1162,8 @@ func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 		}
 		return false
 	})
-	gcRO.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "incarnation": term.Ref.Incarnation, "text": "nope\n"})
-	gcRO.sendJSON(t, map[string]any{"op": "resize", "id": 1, "incarnation": term.Ref.Incarnation, "cols": 90, "rows": 30})
+	gcRO.sendJSON(t, map[string]any{"op": "inputText", "id": 1, "text": "nope\n"})
+	gcRO.sendJSON(t, map[string]any{"op": "resize", "id": 1, "cols": 90, "rows": 30})
 	gcRO.waitFor(t, 2*time.Second, "ReadOnly errors on explicit readOnly sub", func(msgs []wsMsg) bool {
 		cnt := 0
 		for _, m := range msgs {
@@ -1193,12 +1175,11 @@ func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 	})
 	gcRO.close()
 
-	// Interactive owner exercises setPriority, inputKey, inputMouse, inputFocus, and stateChanged on exit.
 	gc, _, err := dialGridWS(t, ts.URL, nil)
 	if err != nil {
 		t.Fatalf("dial gc: %v", err)
 	}
-	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_extra", "terminalId": term.Ref.TerminalID, "priority": "high"})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "target": term.sfcID, "priority": "high"})
 	gc.waitFor(t, 2*time.Second, "owner subscribed", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "subscribed") && strings.Contains(m.text, `"isOwner":true`) {
@@ -1211,17 +1192,16 @@ func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 	gc.sendJSON(t, map[string]any{"op": "setPriority", "id": 1, "priority": "normal", "maxFps": 30})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		vs := srv.GmuxViewers().ViewersFor("mux_extra", term.Ref.TerminalID)
+		vs := srv.GmuxViewers().ViewersFor(term.sfcID)
 		if len(vs) == 1 && vs[0].Priority == gmux.PriorityNormal {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if vs := srv.GmuxViewers().ViewersFor("mux_extra", term.Ref.TerminalID); len(vs) != 1 || vs[0].Priority != gmux.PriorityNormal {
+	if vs := srv.GmuxViewers().ViewersFor(term.sfcID); len(vs) != 1 || vs[0].Priority != gmux.PriorityNormal {
 		t.Fatalf("expected viewer priority updated to normal, got %+v", vs)
 	}
 
-	// Restore high priority to reacquire interactive ownership before sending inputs.
 	gc.sendJSON(t, map[string]any{"op": "setPriority", "id": 1, "priority": "high", "maxFps": 60})
 	gc.waitFor(t, 2*time.Second, "ownership restored via setPriority high", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
@@ -1232,15 +1212,15 @@ func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 		return false
 	})
 
-	gc.sendJSON(t, map[string]any{"op": "inputMouse", "id": 1, "incarnation": term.Ref.Incarnation, "kind": "press", "button": "left", "col": 1, "row": 1, "modifiers": 0})
-	gc.sendJSON(t, map[string]any{"op": "inputFocus", "id": 1, "incarnation": term.Ref.Incarnation, "focused": true})
-	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "incarnation": term.Ref.Incarnation, "key": "e", "modifiers": 0, "kind": "press"})
-	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "incarnation": term.Ref.Incarnation, "key": "x", "modifiers": 0, "kind": "press"})
-	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "incarnation": term.Ref.Incarnation, "key": "i", "modifiers": 0, "kind": "press"})
-	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "incarnation": term.Ref.Incarnation, "key": "t", "modifiers": 0, "kind": "press"})
-	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "incarnation": term.Ref.Incarnation, "key": "Enter", "modifiers": 0, "kind": "press"})
+	gc.sendJSON(t, map[string]any{"op": "inputMouse", "id": 1, "kind": "press", "button": "left", "col": 1, "row": 1, "modifiers": 0})
+	gc.sendJSON(t, map[string]any{"op": "inputFocus", "id": 1, "focused": true})
+	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "key": "e", "modifiers": 0, "kind": "press"})
+	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "key": "x", "modifiers": 0, "kind": "press"})
+	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "key": "i", "modifiers": 0, "kind": "press"})
+	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "key": "t", "modifiers": 0, "kind": "press"})
+	gc.sendJSON(t, map[string]any{"op": "inputKey", "id": 1, "key": "Enter", "modifiers": 0, "kind": "press"})
 
-	gc.waitFor(t, 3*time.Second, "stateChanged exited after shell exit", func(msgs []wsMsg) bool {
+	msgs := gc.waitFor(t, 3*time.Second, "stateChanged exited after shell exit", func(msgs []wsMsg) bool {
 		for _, m := range msgs {
 			if hasJSONField(m, "op", "stateChanged") && hasJSONField(m, "state", "exited") {
 				return true
@@ -1248,8 +1228,8 @@ func TestGridWS_ReadOnlySetPriorityInputsAndControlSaturation(t *testing.T) {
 		}
 		return false
 	})
+	assertNoWSLeakage(t, msgs)
 
-	// Control-queue saturation triggers slowClose cleanly.
 	hc := &gridWSConn{
 		clientID: "sat-test",
 		schedCfg: GmuxSchedConfig{ControlQueueDepth: 2, VisualQueueDepth: 4, ConnByteCap: 1024, WriteWait: time.Second},

@@ -4,66 +4,38 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
-	"strings"
 
 	"grid/internal/apphome"
 )
 
-// ErrInvalidMuxID indicates a mux_id failed strict allowlist validation.
-var ErrInvalidMuxID = errors.New("gmux: invalid mux_id")
-
-var muxIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
-// ValidateMuxID enforces the strict allowlist ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$
-// and rejects path traversal ("..") or path separators before any filesystem
-// or socket operation (Constitution §I).
-func ValidateMuxID(id string) error {
-	if id == "" || len(id) > 64 {
-		return fmt.Errorf("%w: length %d outside 1..=64", ErrInvalidMuxID, len(id))
-	}
-	if strings.Contains(id, "..") || strings.ContainsAny(id, "/\\\x00") {
-		return fmt.Errorf("%w: forbidden path sequence in %q", ErrInvalidMuxID, id)
-	}
-	if !muxIDPattern.MatchString(id) {
-		return fmt.Errorf("%w: %q does not match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", ErrInvalidMuxID, id)
-	}
-	return nil
-}
-
-// SocketResolver maps a validated mux_id to its gmuxd Unix socket path.
+// SocketResolver resolves the host gmuxd Unix socket path.
 type SocketResolver interface {
-	SocketPath(muxID string) (string, error)
+	SocketPath() (string, error)
 }
 
-// StateDirResolver resolves mux_id sockets under <apphome.StateDir()>/mux/<mux_id>/gmux.sock.
-type StateDirResolver struct{}
+// HostSocketResolver resolves the single host gmuxd socket at
+// <apphome.StateDir()>/mux/gmux.sock.
+type HostSocketResolver struct{}
 
-// SocketPath validates muxID and returns <apphome.StateDir()>/mux/<mux_id>/gmux.sock.
-func (StateDirResolver) SocketPath(muxID string) (string, error) {
-	if err := ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
+// SocketPath returns <apphome.StateDir()>/mux/gmux.sock.
+func (HostSocketResolver) SocketPath() (string, error) {
 	stateDir, err := apphome.StateDir()
 	if err != nil {
 		return "", fmt.Errorf("gmux: resolve state dir: %w", err)
 	}
-	return filepath.Join(stateDir, "mux", muxID, "gmux.sock"), nil
+	return filepath.Join(stateDir, "mux", "gmux.sock"), nil
 }
 
-// BaseDirResolver resolves mux_id sockets under <BaseDir>/<mux_id>/gmux.sock
+// BaseDirSocketResolver resolves the host gmuxd socket under <BaseDir>/gmux.sock
 // (used by isolated tests).
-type BaseDirResolver struct {
+type BaseDirSocketResolver struct {
 	BaseDir string
 }
 
-// SocketPath validates muxID and returns <BaseDir>/<mux_id>/gmux.sock.
-func (r BaseDirResolver) SocketPath(muxID string) (string, error) {
-	if err := ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
+// SocketPath returns <BaseDir>/gmux.sock.
+func (r BaseDirSocketResolver) SocketPath() (string, error) {
 	if r.BaseDir == "" {
-		return "", errors.New("gmux: BaseDirResolver requires non-empty BaseDir")
+		return "", errors.New("gmux: BaseDirSocketResolver requires non-empty BaseDir")
 	}
-	return filepath.Join(r.BaseDir, muxID, "gmux.sock"), nil
+	return filepath.Join(r.BaseDir, "gmux.sock"), nil
 }

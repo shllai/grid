@@ -598,7 +598,6 @@ func TestGigPresetsRenameAndDeleteSweepsGridWorkspaces(t *testing.T) {
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		AgentPreset:   "night",
 		TabOrder:      []string{tabID},
 		Tabs: map[string]gridstore.Tab{

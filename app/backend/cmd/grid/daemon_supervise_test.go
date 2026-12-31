@@ -179,25 +179,24 @@ func TestDaemonSuperviseStatusAndDiagnose_JSONAndText(t *testing.T) {
 				LogPath: "/state/logs/gridd.log",
 				LogTail: "clean shutdown\n",
 			},
-			Engines: []autostart.DiagnoseEngineReport{{
-				MuxID:         "ws_01J",
-				WorkspaceSlug: "alpha",
+			Engine: autostart.DiagnoseEngineReport{
 				Status:        gridstore.EngineRunning,
 				Reachable:     true,
 				PID:           999,
 				SpawnMode:     gridstore.MuxSpawnSystemd,
-				Unit:          "grid-mux-ws_01J.service",
+				Unit:          "grid-mux.service",
 				SocketPresent: true,
 				Terminals: []autostart.DiagnoseTerminalReport{{
-					TerminalID:     1,
-					Incarnation:    2,
+					WorkspaceSlug:  "alpha",
+					TabID:          "tab_01J",
+					SurfaceID:      "sfc_01J",
 					State:          gridstore.TerminalLive,
 					ShellPID:       &shPID,
 					ForegroundPID:  &fgPID,
 					ForegroundComm: &fgComm,
 					Cwd:            "/tmp/alpha",
 				}},
-			}},
+			},
 			Siblings: []autostart.SiblingStatus{{Name: "grid-jobs", Present: true}},
 		}, nil
 	}
@@ -208,7 +207,7 @@ func TestDaemonSuperviseStatusAndDiagnose_JSONAndText(t *testing.T) {
 	}
 	var got autostart.DiagnoseReport
 	unwrapEnvelopeResult(t, out, &got)
-	if got.Classification != autostart.DiagServerDownEnginesAlive || len(got.Engines) != 1 || got.Engines[0].PID != 999 {
+	if got.Classification != autostart.DiagServerDownEnginesAlive || got.Engine.PID != 999 {
 		t.Fatalf("diagnose JSON = %+v", got)
 	}
 
@@ -218,8 +217,8 @@ func TestDaemonSuperviseStatusAndDiagnose_JSONAndText(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Classification: server_down_engines_alive",
-		"ws_01J (ws=alpha): status=running pid=999",
-		"terminal 1#2: state=live shell_pid=222 fg_pid=333",
+		"Engine:         status=running pid=999",
+		"terminal sfc_01J (ws=alpha tab=tab_01J): state=live shell_pid=222 fg_pid=333",
 		"grid-jobs: running",
 		"clean shutdown",
 	} {

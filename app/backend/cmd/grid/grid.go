@@ -190,9 +190,9 @@ func newGridWorkspaceListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tSLUG\tNAME\tTABS\tREV\tMUX")
+			fmt.Fprintln(w, "ID\tSLUG\tNAME\tTABS\tREV")
 			for _, ws := range res.Workspaces {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", ws.ID, ws.Slug, ws.Name, ws.TabCount, ws.Rev, ws.MuxID)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\n", ws.ID, ws.Slug, ws.Name, ws.TabCount, ws.Rev)
 			}
 			return w.Flush()
 		},
@@ -553,21 +553,16 @@ func newGridTabUpdateCmd() *cobra.Command {
 }
 
 func newGridTabCloseCmd() *cobra.Command {
-	var mode, opID string
+	var opID string
 	var expectedRev int64
 	var asJSON bool
 
 	cmd := &cobra.Command{
-		Use:   "close <workspace> <tab> [--mode <terminate|detach>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Close or detach a tab (recording terminate in closed undo history)",
+		Use:   "close <workspace> <tab> [--expected-rev <N>] [--op-id <id>] [--json]",
+		Short: "Close a tab and terminate its terminal sessions (recording closed undo history)",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			if mode != "" {
-				if _, err := gridstore.ParseCloseMode(mode); err != nil {
-					return wrapGridClientErr(sink, asJSON, usageError(err))
-				}
-			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -579,7 +574,6 @@ func newGridTabCloseCmd() *cobra.Command {
 			resp, err := client.CloseTab(cmdContext(cmd), args[0], args[1], gridstore.CloseReq{
 				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
-				Mode:        mode,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -591,7 +585,6 @@ func newGridTabCloseCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&mode, "mode", "terminate", "Close mode (terminate|detach)")
 	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
@@ -833,21 +826,16 @@ func newGridSurfaceUpdateCmd() *cobra.Command {
 }
 
 func newGridSurfaceCloseCmd() *cobra.Command {
-	var mode, opID string
+	var opID string
 	var expectedRev int64
 	var asJSON bool
 
 	cmd := &cobra.Command{
-		Use:   "close <workspace> <surface> [--mode <terminate|detach>] [--expected-rev <N>] [--op-id <id>] [--json]",
-		Short: "Close or detach a surface",
+		Use:   "close <workspace> <surface> [--expected-rev <N>] [--op-id <id>] [--json]",
+		Short: "Close a surface and terminate its terminal session",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			if mode != "" {
-				if _, err := gridstore.ParseCloseMode(mode); err != nil {
-					return wrapGridClientErr(sink, asJSON, usageError(err))
-				}
-			}
 			client, err := resolveGridClient(cmd)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -859,7 +847,6 @@ func newGridSurfaceCloseCmd() *cobra.Command {
 			resp, err := client.CloseSurface(cmdContext(cmd), args[0], args[1], gridstore.CloseReq{
 				ExpectedRev: rev,
 				OpID:        opIDOrNew(opID),
-				Mode:        mode,
 			})
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -871,7 +858,6 @@ func newGridSurfaceCloseCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&mode, "mode", "terminate", "Close mode (terminate|detach)")
 	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected workspace revision")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
@@ -1063,11 +1049,10 @@ func newGridClosedReopenCmd() *cobra.Command {
 
 func newGridResolveCmd() *cobra.Command {
 	var ws, tab, frag string
-	var expectedIncarnation uint64
 	var asJSON bool
 
 	cmd := &cobra.Command{
-		Use:   "resolve [<ref>] [--workspace <ws> --tab <tab> [--fragment <frag>]] [--expected-incarnation <N>] [--json]",
+		Use:   "resolve [<ref>] [--workspace <ws> --tab <tab> [--fragment <frag>]] [--json]",
 		Short: "Resolve a canonical or legacy Grid tab/surface address",
 		Args:  usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1083,7 +1068,7 @@ func newGridResolveCmd() *cobra.Command {
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			res, err := client.Resolve(cmdContext(cmd), ref, ws, tab, frag, expectedIncarnation)
+			res, err := client.Resolve(cmdContext(cmd), ref, ws, tab, frag)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
@@ -1097,7 +1082,6 @@ func newGridResolveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ws, "workspace", "", "Workspace ID or slug")
 	cmd.Flags().StringVar(&tab, "tab", "", "Tab ID or legacy @N")
 	cmd.Flags().StringVar(&frag, "fragment", "", "Optional surface fragment")
-	cmd.Flags().Uint64Var(&expectedIncarnation, "expected-incarnation", 0, "Expected terminal incarnation")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }

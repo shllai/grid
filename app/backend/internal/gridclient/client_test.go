@@ -272,8 +272,8 @@ func TestClient_IdempotentPostReconciliation_BareHostWorkspaceAndTwoWorkspaceRec
 		Rev:            7,
 		WorkspaceOrder: []string{wsID, wsID2},
 		Workspaces: map[string]gridstore.WorkspaceSummary{
-			wsID:  {ID: wsID, Slug: "alpha", Name: "Alpha", MuxID: wsID},
-			wsID2: {ID: wsID2, Slug: "beta", Name: "Beta", MuxID: wsID2},
+			wsID:  {ID: wsID, Slug: "alpha", Name: "Alpha"},
+			wsID2: {ID: wsID2, Slug: "beta", Name: "Beta"},
 		},
 	}
 	bareWS := gridstore.WorkspaceDoc{
@@ -282,7 +282,6 @@ func TestClient_IdempotentPostReconciliation_BareHostWorkspaceAndTwoWorkspaceRec
 		ID:            wsID,
 		Slug:          "alpha",
 		Name:          "Alpha Updated",
-		MuxID:         wsID,
 		TabOrder:      []string{tabID},
 		Tabs: map[string]gridstore.Tab{
 			tabID: {
@@ -308,7 +307,6 @@ func TestClient_IdempotentPostReconciliation_BareHostWorkspaceAndTwoWorkspaceRec
 			ID:            wsID2,
 			Slug:          "beta",
 			Name:          "Beta",
-			MuxID:         wsID2,
 		},
 	}
 

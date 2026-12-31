@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -20,6 +19,7 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 
 	ts, _, svc, muxMgr, stateDir := startTestGridAPIServer(t)
 	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	_, wsDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: 0,
@@ -31,7 +31,6 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	wsID := wsDoc.ID
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -65,42 +64,50 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// grid mux panes --mux <wsID>
-	panesOut, _, err := runRootArgs(t, "mux", "panes", "--mux", wsID, "--json")
-	if err != nil || !strings.Contains(panesOut, fmt.Sprintf(`"%d"`, termID)) {
+	// grid mux panes --json: returns public entity IDs and zero mux_id/terminal_id/incarnation.
+	panesOut, _, err := runRootArgs(t, "mux", "panes", "--json")
+	if err != nil || !strings.Contains(panesOut, sfcID) || !strings.Contains(panesOut, `"hexokit"`) {
 		t.Fatalf("mux panes = %q, err=%v", panesOut, err)
 	}
-
-	// Stale expected-incarnation fails closed cleanly before mutation.
-	_, _, staleErr := runRootArgs(t, "mux", "send", sfcID, "echo SHOULD_NOT_RUN", "--expected-incarnation", "999")
-	if staleErr == nil || !strings.Contains(staleErr.Error(), "incarnation") {
-		t.Fatalf("expected stale incarnation error, got %v", staleErr)
+	for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
+		if strings.Contains(panesOut, forbidden) {
+			t.Fatalf("mux panes leaked %q: %s", forbidden, panesOut)
+		}
 	}
 
-	// grid mux send <sfc_id> "echo GRID_MUX_HELLO"
-	sendOut, _, err := runRootArgs(t, "mux", "send", sfcID, "echo GRID_MUX_HELLO")
-	if err != nil || !strings.HasPrefix(sendOut, "delivered ") {
+	// Numeric targets are rejected cleanly.
+	if _, _, numErr := runRootArgs(t, "mux", "send", "1", "echo SHOULD_NOT_RUN"); numErr == nil {
+		t.Fatal("expected numeric target to be rejected")
+	}
+
+	// grid mux send <sfc_id> "echo GRID_MUX_HELLO" --json
+	sendOut, _, err := runRootArgs(t, "mux", "send", sfcID, "echo GRID_MUX_HELLO", "--json")
+	if err != nil || !strings.Contains(sendOut, `"delivered"`) {
 		t.Fatalf("mux send = %q, err=%v", sendOut, err)
 	}
+	for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
+		if strings.Contains(sendOut, forbidden) {
+			t.Fatalf("mux send leaked %q: %s", forbidden, sendOut)
+		}
+	}
 
-	// Capture scrollback via grid mux capture
+	// Capture scrollback via grid mux capture (text header + raw)
 	deadline := time.Now().Add(3 * time.Second)
 	captured := ""
 	for time.Now().Before(deadline) {
-		capOut, _, cerr := runRootArgs(t, "mux", "capture", sfcID, "--raw")
+		capOut, _, cerr := runRootArgs(t, "mux", "capture", sfcID)
 		if cerr == nil && strings.Contains(capOut, "GRID_MUX_HELLO") {
 			captured = capOut
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !strings.Contains(captured, "GRID_MUX_HELLO") {
-		t.Fatalf("mux capture did not observe GRID_MUX_HELLO; got %q", captured)
+	if !strings.Contains(captured, "GRID_MUX_HELLO") || !strings.Contains(captured, "--- terminal "+sfcID+" ---") {
+		t.Fatalf("mux capture did not observe GRID_MUX_HELLO / public header; got %q", captured)
 	}
 
 	// grid mux await with agent-state sidecar
 	if err := gridstore.WriteAgentState(stateDir, gridstore.AgentStateSidecar{
-		MuxID:      wsID,
 		TerminalID: termID,
 		State:      "idle",
 		StateAt:    time.Now().Unix(),
@@ -127,8 +134,8 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 		t.Fatalf("mux kill = %q, err=%v", killOut, err)
 	}
 
-	// Verify terminal is closed on gmuxd.
-	c, err := muxMgr.DialExisting(ctx, wsID)
+	// Verify terminal is closed on host gmuxd.
+	c, err := muxMgr.DialExisting(ctx)
 	if err == nil {
 		defer c.Close()
 		list, _ := c.ListTerminals(ctx)

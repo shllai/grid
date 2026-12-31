@@ -23,9 +23,7 @@ const (
 // ViewerSummary is an ephemeral view subscription summary injected from api.GmuxViewerRegistry.
 type ViewerSummary struct {
 	ClientID     string    `json:"client_id"`
-	MuxID        string    `json:"mux_id"`
-	TerminalID   uint64    `json:"terminal_id"`
-	Incarnation  uint64    `json:"incarnation"`
+	TargetID     string    `json:"target_id"`
 	IsOwner      bool      `json:"is_owner"`
 	Priority     string    `json:"priority"`
 	Device       string    `json:"device,omitempty"`
@@ -34,9 +32,9 @@ type ViewerSummary struct {
 	LastActiveAt time.Time `json:"last_active_at"`
 }
 
-// ViewerLookup provides active viewer summaries for (mux_id, terminal_id).
+// ViewerLookup provides active viewer summaries for a public entity targetID (sfc_<ULID>).
 type ViewerLookup interface {
-	ViewersFor(muxID string, terminalID uint64) []ViewerSummary
+	ViewersFor(targetID string) []ViewerSummary
 }
 
 // ServiceProbes provides optional host availability probes for non-terminal surfaces.
@@ -45,10 +43,9 @@ type ServiceProbes struct {
 	GUIAvailable        func(ctx context.Context) bool
 }
 
-// DaemonHealth reports a workspace's gmuxd engine state during read-only
+// DaemonHealth reports the host gmuxd engine state during read-only
 // reconciliation without spawning gmuxd.
 type DaemonHealth struct {
-	MuxID         string             `json:"mux_id"`
 	Reachable     bool               `json:"reachable"`
 	Status        DaemonEngineStatus `json:"status,omitempty"`
 	PID           int                `json:"pid,omitempty"`
@@ -73,7 +70,6 @@ type ReconciledHostWorkspace struct {
 	ID         string      `json:"id"`
 	Slug       string      `json:"slug"`
 	Name       string      `json:"name"`
-	MuxID      string      `json:"mux_id"`
 	DefaultCwd string      `json:"default_cwd,omitempty"`
 	Ephemeral  bool        `json:"ephemeral,omitempty"`
 	Protected  bool        `json:"protected,omitempty"`
@@ -85,11 +81,9 @@ type ReconciledHostWorkspace struct {
 	MuxRunning bool        `json:"mux_running"`
 }
 
-// ReconciledTerminal carries the joined durable + live gmuxd + agent-sidecar state.
+// ReconciledTerminal carries the joined durable + live gmuxd + agent-sidecar state
+// without exposing private engine or terminal identifiers.
 type ReconciledTerminal struct {
-	MuxID           string             `json:"mux_id"`
-	TerminalID      uint64             `json:"terminal_id"`
-	Incarnation     uint64             `json:"incarnation"`
 	State           TerminalLiveState  `json:"state"`
 	Cols            uint16             `json:"cols,omitempty"`
 	Rows            uint16             `json:"rows,omitempty"`
@@ -110,6 +104,13 @@ type ReconciledTerminal struct {
 	ManifestArgv    []string           `json:"manifest_argv,omitempty"`
 }
 
+// ProbedTerminal pairs an internal gmuxd terminal_id with its public ReconciledTerminal
+// for offline host diagnostics (never serialized directly to HTTP responses).
+type ProbedTerminal struct {
+	TerminalID uint64
+	Terminal   ReconciledTerminal
+}
+
 // ReconciledSurface carries reconciled runtime state for one Surface.
 type ReconciledSurface struct {
 	Surface
@@ -118,28 +119,20 @@ type ReconciledSurface struct {
 	Terminal *ReconciledTerminal `json:"terminal,omitempty"`
 }
 
-// ReconciledResource describes a detached resource (0 referencing surfaces).
-type ReconciledResource struct {
-	Resource
-	Terminal     *ReconciledTerminal `json:"terminal,omitempty"`
-	SurfaceState SurfaceLiveState    `json:"surface_state,omitempty"`
-}
-
-// ReconciledWorkspace joins WorkspaceDoc with live gmuxd, manifest.json, viewers, and agent sidecars.
+// ReconciledWorkspace joins WorkspaceDoc with live host gmuxd, manifest.json,
+// viewers, and agent sidecars.
 type ReconciledWorkspace struct {
-	StoreState          StoreHealth                  `json:"store_state"`
-	Error               string                       `json:"error,omitempty"`
-	Path                string                       `json:"path,omitempty"`
-	Workspace           *WorkspaceDoc                `json:"workspace,omitempty"`
-	Surfaces            map[string]ReconciledSurface `json:"surfaces,omitempty"`
-	UnattachedTerminals []ReconciledTerminal         `json:"unattached_terminals,omitempty"`
-	DetachedResources   []ReconciledResource         `json:"detached_resources,omitempty"`
-	Daemons             map[string]DaemonHealth      `json:"daemons,omitempty"`
+	StoreState StoreHealth                  `json:"store_state"`
+	Error      string                       `json:"error,omitempty"`
+	Path       string                       `json:"path,omitempty"`
+	Workspace  *WorkspaceDoc                `json:"workspace,omitempty"`
+	Surfaces   map[string]ReconciledSurface `json:"surfaces,omitempty"`
+	Engine     *DaemonHealth                `json:"engine,omitempty"`
 }
 
 // gmuxManifest mirrors gmuxd's read-only manifest.json schema.
 type gmuxManifest struct {
-	SchemaVersion int                    `json:"schema_version"`
+	SchemaVersion int                 `json:"schema_version"`
 	Terminals     []gmuxManifestEntry `json:"terminals"`
 }
 
@@ -161,7 +154,7 @@ type muxSnapshot struct {
 	agents    map[uint64]AgentStateSidecar
 }
 
-// ReconcileHost reads host.json and each workspace's disk metadata without ever spawning gmuxd.
+// ReconcileHost reads host state and each workspace's disk metadata without ever spawning gmuxd.
 func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 	host, err := sv.store.ReadHost()
 	if err != nil {
@@ -176,6 +169,7 @@ func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 		return ReconciledHost{}, err
 	}
 
+	muxRunning := sv.isMuxReachable(ctx)
 	out := ReconciledHost{
 		StoreState: StoreOK,
 		Host:       host,
@@ -187,9 +181,8 @@ func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 			ID:         summary.ID,
 			Slug:       summary.Slug,
 			Name:       summary.Name,
-			MuxID:      summary.MuxID,
 			StoreState: StoreOK,
-			MuxRunning: sv.isMuxReachable(ctx, summary.MuxID),
+			MuxRunning: muxRunning,
 		}
 		wsDoc, rerr := sv.store.ReadWorkspace(wsID)
 		if rerr != nil {
@@ -214,13 +207,13 @@ func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 	return out, nil
 }
 
-func (sv *Service) isMuxReachable(ctx context.Context, muxID string) bool {
-	if sv.mux == nil || !sv.mux.IsSocketPresent(muxID) {
+func (sv *Service) isMuxReachable(ctx context.Context) bool {
+	if sv.mux == nil || !sv.mux.IsSocketPresent() {
 		return false
 	}
 	dctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	c, err := sv.mux.DialExisting(dctx, muxID)
+	c, err := sv.mux.DialExisting(dctx)
 	if err != nil {
 		return false
 	}
@@ -229,8 +222,8 @@ func (sv *Service) isMuxReachable(ctx context.Context, muxID string) bool {
 	return err == nil
 }
 
-// ReconcileWorkspace reads <ws_id>.json fresh from disk and joins it with
-// existing gmuxd terminals (never spawning gmuxd), manifest.json, viewer
+// ReconcileWorkspace reads wsIDOrSlug fresh from state.db and joins it with
+// existing host gmuxd terminals (never spawning gmuxd), manifest.json, viewer
 // registry, and agent-state sidecars.
 func (sv *Service) ReconcileWorkspace(ctx context.Context, wsIDOrSlug string) (ReconciledWorkspace, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
@@ -250,132 +243,46 @@ func (sv *Service) ReconcileWorkspace(ctx context.Context, wsIDOrSlug string) (R
 		return ReconciledWorkspace{}, err
 	}
 
-	muxIDs, expectedByResources := collectReferencedMuxIDs(doc, sv.mux)
-	snapshots := make(map[string]muxSnapshot, len(muxIDs))
-	daemons := make(map[string]DaemonHealth, len(muxIDs))
-	for _, muxID := range muxIDs {
-		snap := sv.probeMuxWithExpectation(ctx, muxID, expectedByResources[muxID])
-		snapshots[muxID] = snap
-		daemons[muxID] = snap.health
+	expectActive := hasTerminalResource(doc)
+	var snap muxSnapshot
+	var engine *DaemonHealth
+	if expectActive || hasHostMuxDiskState(sv.mux) {
+		snap = sv.probeHostMux(ctx, expectActive)
+		h := snap.health
+		engine = &h
 	}
-
-	// Track which resources are bound to a surface vs detached, and which mux
-	// terminals are referenced by any workspace resource.
-	boundResources := make(map[string]struct{}, len(doc.Surfaces))
-	for _, sfc := range doc.Surfaces {
-		boundResources[sfc.ResourceID] = struct{}{}
-	}
-	referencedMuxTerms := make(map[string]map[uint64]struct{})
 
 	surfaces := make(map[string]ReconciledSurface, len(doc.Surfaces))
 	for id, sfc := range doc.Surfaces {
 		res := doc.Resources[sfc.ResourceID]
-		if res.Kind == SurfaceTerminal && res.Terminal != nil {
-			if referencedMuxTerms[res.Terminal.MuxID] == nil {
-				referencedMuxTerms[res.Terminal.MuxID] = make(map[uint64]struct{})
-			}
-			referencedMuxTerms[res.Terminal.MuxID][res.Terminal.TerminalID] = struct{}{}
-		}
-		surfaces[id] = sv.reconcileSurface(ctx, sfc, res, snapshots)
-	}
-
-	// Detached resources (0 referencing surfaces).
-	var detached []ReconciledResource
-	resIDs := make([]string, 0, len(doc.Resources))
-	for id := range doc.Resources {
-		resIDs = append(resIDs, id)
-	}
-	sort.Strings(resIDs)
-	for _, id := range resIDs {
-		if _, bound := boundResources[id]; bound {
-			continue
-		}
-		res := doc.Resources[id]
-		rr := ReconciledResource{Resource: res}
-		//exhaustive:enforce
-		switch res.Kind {
-		case SurfaceTerminal:
-			if res.Terminal != nil {
-				if referencedMuxTerms[res.Terminal.MuxID] == nil {
-					referencedMuxTerms[res.Terminal.MuxID] = make(map[uint64]struct{})
-				}
-				referencedMuxTerms[res.Terminal.MuxID][res.Terminal.TerminalID] = struct{}{}
-				term := sv.reconcileTerminal(res.Terminal, snapshots[res.Terminal.MuxID])
-				rr.Terminal = &term
-			}
-		case SurfaceWebview, SurfaceVSCode, SurfaceGUI:
-			st, _ := sv.reconcileNonTerminal(ctx, res)
-			rr.SurfaceState = st
-		}
-		detached = append(detached, rr)
-	}
-
-	// Unattached terminals present on reachable gmuxd daemons.
-	var unattached []ReconciledTerminal
-	for _, muxID := range muxIDs {
-		snap := snapshots[muxID]
-		if !snap.health.Reachable {
-			continue
-		}
-		tids := make([]uint64, 0, len(snap.terminals))
-		for tid := range snap.terminals {
-			tids = append(tids, tid)
-		}
-		sort.Slice(tids, func(i, j int) bool { return tids[i] < tids[j] })
-		for _, tid := range tids {
-			if referencedMuxTerms[muxID] != nil {
-				if _, ok := referencedMuxTerms[muxID][tid]; ok {
-					continue
-				}
-			}
-			rt := sv.buildLiveTerminal(muxID, snap.terminals[tid], snap)
-			rt.State = TerminalUnattached
-			unattached = append(unattached, rt)
-		}
+		surfaces[id] = sv.reconcileSurface(ctx, sfc, res, snap)
 	}
 
 	return ReconciledWorkspace{
-		StoreState:          StoreOK,
-		Workspace:           &doc,
-		Surfaces:            surfaces,
-		UnattachedTerminals: unattached,
-		DetachedResources:   detached,
-		Daemons:             daemons,
+		StoreState: StoreOK,
+		Workspace:  &doc,
+		Surfaces:   surfaces,
+		Engine:     engine,
 	}, nil
 }
 
-func collectReferencedMuxIDs(doc WorkspaceDoc, mux *MuxManager) ([]string, map[string]bool) {
-	seen := make(map[string]struct{})
-	expected := make(map[string]bool)
-	var out []string
-	add := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
+func hasTerminalResource(doc WorkspaceDoc) bool {
 	for _, res := range doc.Resources {
 		if res.Kind == SurfaceTerminal && res.Terminal != nil {
-			add(res.Terminal.MuxID)
-			expected[res.Terminal.MuxID] = true
+			return true
 		}
 	}
-	if mux != nil && doc.MuxID != "" && hasMuxDiskState(mux, doc.MuxID) {
-		add(doc.MuxID)
-	}
-	sort.Strings(out)
-	return out, expected
+	return false
 }
 
-func hasMuxDiskState(mux *MuxManager, muxID string) bool {
-	if mux.IsSocketPresent(muxID) {
+func hasHostMuxDiskState(mux *MuxManager) bool {
+	if mux == nil {
+		return false
+	}
+	if mux.IsSocketPresent() {
 		return true
 	}
-	stateDir, err := mux.StateDir(muxID)
+	stateDir, err := mux.StateDir()
 	if err != nil {
 		return false
 	}
@@ -387,12 +294,12 @@ func hasMuxDiskState(mux *MuxManager, muxID string) bool {
 	return false
 }
 
-// ProbeMux inspects a single mux_id read-only (never spawning gmuxd) and
-// returns its structured DaemonHealth alongside any live/restorable/exited
+// ProbeHostMux inspects the single host gmuxd read-only (never spawning gmuxd)
+// and returns its structured DaemonHealth alongside any live/restorable/exited
 // terminals reported by HMXP.
-func ProbeMux(ctx context.Context, mux *MuxManager, muxID string, expectActive bool, agentStateDir string) (DaemonHealth, []ReconciledTerminal) {
+func ProbeHostMux(ctx context.Context, mux *MuxManager, expectActive bool, agentStateDir string) (DaemonHealth, []ProbedTerminal) {
 	sv := &Service{mux: mux, agentStateDir: agentStateDir}
-	snap := sv.probeMuxWithExpectation(ctx, muxID, expectActive)
+	snap := sv.probeHostMux(ctx, expectActive)
 	if !snap.health.Reachable {
 		return snap.health, nil
 	}
@@ -401,20 +308,23 @@ func ProbeMux(ctx context.Context, mux *MuxManager, muxID string, expectActive b
 		tids = append(tids, tid)
 	}
 	sort.Slice(tids, func(i, j int) bool { return tids[i] < tids[j] })
-	terms := make([]ReconciledTerminal, 0, len(tids))
+	terms := make([]ProbedTerminal, 0, len(tids))
 	for _, tid := range tids {
-		terms = append(terms, sv.buildLiveTerminal(muxID, snap.terminals[tid], snap))
+		terms = append(terms, ProbedTerminal{
+			TerminalID: tid,
+			Terminal:   sv.buildLiveTerminal("", snap.terminals[tid], snap),
+		})
 	}
 	return snap.health, terms
 }
 
-func (sv *Service) probeMuxWithExpectation(ctx context.Context, muxID string, expectActive bool) muxSnapshot {
+func (sv *Service) probeHostMux(ctx context.Context, expectActive bool) muxSnapshot {
 	snap := muxSnapshot{
-		health:    DaemonHealth{MuxID: muxID},
+		health:    DaemonHealth{},
 		terminals: make(map[uint64]gmux.TerminalInfo),
 		details:   make(map[uint64]gmux.TerminalDetails),
-		manifest:  sv.readManifest(muxID),
-		agents:    ReadAllAgentStates(sv.agentStateDir, muxID),
+		manifest:  sv.readManifest(),
+		agents:    ReadAllAgentStates(sv.agentStateDir),
 	}
 	if sv.mux == nil {
 		snap.health.Status = EngineUnreachable
@@ -422,7 +332,7 @@ func (sv *Service) probeMuxWithExpectation(ctx context.Context, muxID string, ex
 		return snap
 	}
 
-	if stateDir, err := sv.mux.StateDir(muxID); err == nil {
+	if stateDir, err := sv.mux.StateDir(); err == nil {
 		if _, serr := os.Stat(filepath.Join(stateDir, "gmux.sock")); serr == nil {
 			snap.health.SocketPresent = true
 		}
@@ -444,7 +354,7 @@ func (sv *Service) probeMuxWithExpectation(ctx context.Context, muxID string, ex
 
 	dialCtx, cancel := context.WithTimeout(ctx, reconcileDialTimeout)
 	defer cancel()
-	client, err := sv.mux.DialExisting(dialCtx, muxID)
+	client, err := sv.mux.DialExisting(dialCtx)
 	if err != nil {
 		snap.health.Error = err.Error()
 		snap.health.Status = classifyOfflineEngine(snap.health, err, expectActive)
@@ -496,12 +406,12 @@ func classifyOfflineEngine(h DaemonHealth, dialErr error, expectActive bool) Dae
 	return EngineNotStarted
 }
 
-func (sv *Service) readManifest(muxID string) map[uint64]gmuxManifestEntry {
+func (sv *Service) readManifest() map[uint64]gmuxManifestEntry {
 	out := make(map[uint64]gmuxManifestEntry)
 	if sv.mux == nil {
 		return out
 	}
-	stateDir, err := sv.mux.StateDir(muxID)
+	stateDir, err := sv.mux.StateDir()
 	if err != nil {
 		return out
 	}
@@ -523,7 +433,7 @@ func (sv *Service) reconcileSurface(
 	ctx context.Context,
 	sfc Surface,
 	res Resource,
-	snapshots map[string]muxSnapshot,
+	snap muxSnapshot,
 ) ReconciledSurface {
 	out := ReconciledSurface{Surface: sfc}
 	//exhaustive:enforce
@@ -534,7 +444,7 @@ func (sv *Service) reconcileSurface(
 			out.Reason = "missing terminal resource payload"
 			return out
 		}
-		term := sv.reconcileTerminal(res.Terminal, snapshots[res.Terminal.MuxID])
+		term := sv.reconcileTerminal(sfc.ID, res.Terminal, snap)
 		out.Terminal = &term
 	case SurfaceWebview, SurfaceVSCode, SurfaceGUI:
 		st, reason := sv.reconcileNonTerminal(ctx, res)
@@ -581,13 +491,10 @@ func (sv *Service) reconcileNonTerminal(ctx context.Context, res Resource) (Surf
 	return SurfaceUnreachable, "unknown surface kind"
 }
 
-func (sv *Service) reconcileTerminal(tr *TerminalResource, snap muxSnapshot) ReconciledTerminal {
+func (sv *Service) reconcileTerminal(surfaceID string, tr *TerminalResource, snap muxSnapshot) ReconciledTerminal {
 	if !snap.health.Reachable {
 		rt := ReconciledTerminal{
-			MuxID:       tr.MuxID,
-			TerminalID:  tr.TerminalID,
-			Incarnation: tr.LastIncarnation,
-			State:       TerminalDaemonUnavailable,
+			State: TerminalDaemonUnavailable,
 		}
 		if tr.Spawn != nil {
 			rt.Cols = tr.Spawn.Cols
@@ -604,16 +511,13 @@ func (sv *Service) reconcileTerminal(tr *TerminalResource, snap muxSnapshot) Rec
 			if len(rt.Argv) == 0 {
 				rt.Argv = append([]string(nil), mf.Argv...)
 			}
-			if mf.Incarnation > rt.Incarnation {
-				rt.Incarnation = mf.Incarnation
-			}
 		}
 		if sc, ok := snap.agents[tr.TerminalID]; ok {
 			scCopy := sc
 			rt.Agent = &scCopy
 		}
-		if sv.viewers != nil {
-			rt.Viewers = sv.viewers.ViewersFor(tr.MuxID, tr.TerminalID)
+		if sv.viewers != nil && surfaceID != "" {
+			rt.Viewers = sv.viewers.ViewersFor(surfaceID)
 		}
 		return rt
 	}
@@ -621,10 +525,7 @@ func (sv *Service) reconcileTerminal(tr *TerminalResource, snap muxSnapshot) Rec
 	info, found := snap.terminals[tr.TerminalID]
 	if !found {
 		rt := ReconciledTerminal{
-			MuxID:       tr.MuxID,
-			TerminalID:  tr.TerminalID,
-			Incarnation: tr.LastIncarnation,
-			State:       TerminalMissing,
+			State: TerminalMissing,
 		}
 		if tr.Spawn != nil {
 			rt.Cols = tr.Spawn.Cols
@@ -636,16 +537,16 @@ func (sv *Service) reconcileTerminal(tr *TerminalResource, snap muxSnapshot) Rec
 			scCopy := sc
 			rt.Agent = &scCopy
 		}
-		if sv.viewers != nil {
-			rt.Viewers = sv.viewers.ViewersFor(tr.MuxID, tr.TerminalID)
+		if sv.viewers != nil && surfaceID != "" {
+			rt.Viewers = sv.viewers.ViewersFor(surfaceID)
 		}
 		return rt
 	}
 
-	return sv.buildLiveTerminal(tr.MuxID, info, snap)
+	return sv.buildLiveTerminal(surfaceID, info, snap)
 }
 
-func (sv *Service) buildLiveTerminal(muxID string, info gmux.TerminalInfo, snap muxSnapshot) ReconciledTerminal {
+func (sv *Service) buildLiveTerminal(surfaceID string, info gmux.TerminalInfo, snap muxSnapshot) ReconciledTerminal {
 	var state TerminalLiveState
 	//exhaustive:enforce
 	switch info.State.Kind {
@@ -658,15 +559,12 @@ func (sv *Service) buildLiveTerminal(muxID string, info gmux.TerminalInfo, snap 
 	}
 
 	rt := ReconciledTerminal{
-		MuxID:       muxID,
-		TerminalID:  info.Ref.TerminalID,
-		Incarnation: info.Ref.Incarnation,
-		State:       state,
-		Cols:        info.Cols,
-		Rows:        info.Rows,
-		Title:       info.Title,
-		ExitCode:    info.State.ExitCode,
-		Signal:      info.State.Signal,
+		State:    state,
+		Cols:     info.Cols,
+		Rows:     info.Rows,
+		Title:    info.Title,
+		ExitCode: info.State.ExitCode,
+		Signal:   info.State.Signal,
 	}
 	if det, ok := snap.details[info.Ref.TerminalID]; ok {
 		rt.Cwd = det.Cwd
@@ -692,8 +590,8 @@ func (sv *Service) buildLiveTerminal(muxID string, info gmux.TerminalInfo, snap 
 		scCopy := sc
 		rt.Agent = &scCopy
 	}
-	if sv.viewers != nil {
-		rt.Viewers = sv.viewers.ViewersFor(muxID, info.Ref.TerminalID)
+	if sv.viewers != nil && surfaceID != "" {
+		rt.Viewers = sv.viewers.ViewersFor(surfaceID)
 	}
 	return rt
 }

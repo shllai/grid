@@ -22,7 +22,6 @@ func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		AgentPreset:   "ws-preset",
 		TabOrder:      []string{tabID},
 		Tabs: map[string]gridstore.Tab{
@@ -47,7 +46,6 @@ func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
 				ID:   resID,
 				Kind: gridstore.SurfaceTerminal,
 				Terminal: &gridstore.TerminalResource{
-					MuxID:           wsID,
 					TerminalID:      1001,
 					LastIncarnation: 1,
 				},
@@ -61,7 +59,7 @@ func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
 	origEnv := gigCtxGmuxEnvFn
 	origStore := gigCtxGridStoreFn
 	gigCtxGmuxEnvFn = func() (string, string) {
-		return "1001", "/tmp/state/mux/" + wsID + "/gmux.sock"
+		return "1001", "/tmp/state/mux/gmux.sock"
 	}
 	gigCtxGridStoreFn = func() (*gridstore.Store, error) { return store, nil }
 	t.Cleanup(func() {

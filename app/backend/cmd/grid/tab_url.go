@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"grid/internal/gridstore"
-	"grid/internal/gmux"
 	"grid/internal/tabaddr"
 	"grid/internal/tmux"
 	"grid/internal/validate"
@@ -269,9 +267,8 @@ func localTabURLOrigin(self localHostIdentity, fallbackHost string) (origin, hos
 }
 
 func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolverCache, termStr, sock string) error {
-	muxID := filepath.Base(filepath.Dir(sock))
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return fmt.Errorf("invalid GMUX_SOCKET mux_id: %w", err)
+	if strings.TrimSpace(sock) == "" {
+		return errors.New("GMUX_SOCKET is empty")
 	}
 	termID, err := strconv.ParseUint(termStr, 10, 64)
 	if err != nil || termID == 0 {
@@ -284,12 +281,12 @@ func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolve
 	if store.IsReadOnly() {
 		defer func() { _ = store.Close() }()
 	}
-	wsDoc, tabPtr, sfcPtr, found, err := store.ResolveTerminalOwner(muxID, termID)
+	wsDoc, tabPtr, sfcPtr, found, err := store.ResolveTerminalOwner(termID)
 	if err != nil {
 		return err
 	}
 	if !found || tabPtr == nil {
-		return fmt.Errorf("grid terminal %s/%d is not placed in any tab", muxID, termID)
+		return fmt.Errorf("grid terminal is not placed in any tab")
 	}
 
 	self := cache.get(tabContext(cmd))

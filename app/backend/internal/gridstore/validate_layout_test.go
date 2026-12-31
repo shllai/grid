@@ -14,7 +14,6 @@ func newTestWorkspace(wsID string) WorkspaceDoc {
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		TabOrder:      []string{},
 		Tabs:          map[string]Tab{},
 		Surfaces:      map[string]Surface{},
@@ -30,7 +29,7 @@ func TestValidateHostAndEmptyWorkspace(t *testing.T) {
 		UpdatedAt:      time.Now().UTC(),
 		WorkspaceOrder: []string{wsID},
 		Workspaces: map[string]WorkspaceSummary{
-			wsID: {ID: wsID, Slug: "hexokit", Name: "HexoKit", MuxID: wsID},
+			wsID: {ID: wsID, Slug: "hexokit", Name: "HexoKit"},
 		},
 	}
 	if err := ValidateHost(host); err != nil {
@@ -76,15 +75,15 @@ func TestValidateHostAndEmptyWorkspace(t *testing.T) {
 		t.Fatalf("ValidateWorkspace zero-terminal tab: %v", err)
 	}
 
-	// Unattached terminal resource (0 referencing surfaces, post-CloseDetach) is permitted.
+	// Unattached terminal resource (0 referencing surfaces) MUST be rejected under strict 1:1 bijection.
 	unattachedRes := NewResourceID()
 	doc.Resources[unattachedRes] = Resource{
 		ID:       unattachedRes,
 		Kind:     SurfaceTerminal,
-		Terminal: &TerminalResource{MuxID: wsID, TerminalID: 99, LastIncarnation: 1},
+		Terminal: &TerminalResource{TerminalID: 99, LastIncarnation: 1},
 	}
-	if err := ValidateWorkspace(doc); err != nil {
-		t.Fatalf("ValidateWorkspace unattached resource: %v", err)
+	if err := ValidateWorkspace(doc); err == nil {
+		t.Fatal("expected ValidateWorkspace to reject unattached resource")
 	}
 }
 

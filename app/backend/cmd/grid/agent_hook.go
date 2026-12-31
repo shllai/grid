@@ -18,7 +18,6 @@ import (
 	"grid/internal/codexstate"
 	"grid/internal/gigfacts"
 	"grid/internal/gridstore"
-	"grid/internal/gmux"
 	"grid/internal/ports"
 	"grid/internal/proctree"
 	"grid/internal/tmux"
@@ -557,8 +556,7 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 }
 
 func applyGridAgentHookOps(termStr, incStr, sockPath, agent, sessionID string, moment agentHookMoment, token string, writeState, bootStamp, cancelled bool, pid int, in hookInput) {
-	muxID := filepath.Base(filepath.Dir(sockPath))
-	if err := gmux.ValidateMuxID(muxID); err != nil {
+	if strings.TrimSpace(sockPath) == "" {
 		return
 	}
 	terminalID, err := strconv.ParseUint(termStr, 10, 64)
@@ -573,7 +571,7 @@ func applyGridAgentHookOps(termStr, incStr, sockPath, agent, sessionID string, m
 	cancelSource := tmux.CancellationSourceFor(agent)
 	now := hookNowFn()
 
-	_ = gridstore.UpdateAgentState(agentHookStateDirFn(), muxID, terminalID, func(sc *gridstore.AgentStateSidecar) {
+	_ = gridstore.UpdateAgentState(agentHookStateDirFn(), terminalID, func(sc *gridstore.AgentStateSidecar) {
 		if inc > 0 {
 			sc.Incarnation = inc
 		}

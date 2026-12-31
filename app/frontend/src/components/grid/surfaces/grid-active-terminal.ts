@@ -2,8 +2,6 @@ import type { KeyEventKind } from "@/lib/gmux/types";
 
 export interface ActiveGridTerminalEntry {
   surfaceId: string;
-  muxId: string;
-  terminalId: number;
   title: string;
   canWrite: () => boolean;
   sendText: (text: string) => boolean;

@@ -58,7 +58,6 @@ func TestRuntimeUsesSingletonGridService(t *testing.T) {
 		ID:            wsID,
 		Slug:          "alpha-ws",
 		Name:          "Alpha",
-		MuxID:         wsID,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},
 		Surfaces:      map[string]gridstore.Surface{},
@@ -143,7 +142,7 @@ func TestGridSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, gridstore.CreateTabReq{
 		ExpectedRev: ws.Rev,
@@ -165,7 +164,6 @@ func TestGridSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
 	termID := ws.Resources[ws.Surfaces[sfcID].ResourceID].Terminal.TerminalID
 	epoch := time.Now().Add(-2 * time.Minute).Unix()
 	if err := gridstore.WriteAgentState(agentDir, gridstore.AgentStateSidecar{
-		MuxID:      ws.MuxID,
 		TerminalID: termID,
 		State:      "idle",
 		StateAt:    epoch,

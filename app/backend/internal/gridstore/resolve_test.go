@@ -41,7 +41,6 @@ func TestResolveTargetAndTerminalOwner(t *testing.T) {
 		ID:   resTerm,
 		Kind: SurfaceTerminal,
 		Terminal: &TerminalResource{
-			MuxID:           wsID,
 			TerminalID:      1001,
 			LastIncarnation: 1,
 			LegacyPaneID:    "%7",
@@ -95,7 +94,7 @@ func TestResolveTargetAndTerminalOwner(t *testing.T) {
 	}
 
 	// ResolveTerminalOwner
-	gotDoc, gotTab, gotSfc, found, err := store.ResolveTerminalOwner(wsID, 1001)
+	gotDoc, gotTab, gotSfc, found, err := store.ResolveTerminalOwner(1001)
 	if err != nil || !found || gotDoc.ID != wsID || gotTab == nil || gotTab.ID != tabID || gotSfc == nil || gotSfc.ID != sfcTerm {
 		t.Fatalf("ResolveTerminalOwner = (ws=%s tab=%v sfc=%v found=%v err=%v)", gotDoc.ID, gotTab, gotSfc, found, err)
 	}

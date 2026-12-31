@@ -28,7 +28,7 @@ vi.mock("@tanstack/react-router", () => ({
 const streamMocks = vi.hoisted(() => ({
   isOwner: true,
   readOnly: false,
-  incarnation: 2,
+  subscribed: true,
   inputKey: vi.fn(() => true),
   inputPaste: vi.fn(() => true),
   inputText: vi.fn(() => true),
@@ -46,7 +46,7 @@ beforeEach(() => {
   hydrateComposeSentHistory();
   streamMocks.isOwner = true;
   streamMocks.readOnly = false;
-  streamMocks.incarnation = 2;
+  streamMocks.subscribed = true;
   streamMocks.inputKey.mockClear().mockReturnValue(true);
   streamMocks.inputPaste.mockClear().mockReturnValue(true);
   streamMocks.inputText.mockClear().mockReturnValue(true);
@@ -68,9 +68,7 @@ afterEach(() => {
 vi.mock("@/components/grid-terminal/grid-terminal", () => ({
   GridTerminal: ({
     mux,
-    muxId,
-    terminalId,
-    incarnation,
+    target,
     readOnly,
     priority,
     focused,
@@ -79,9 +77,7 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
     testId,
   }: {
     mux?: GridTerminalMux;
-    muxId: string;
-    terminalId: number;
-    incarnation?: number;
+    target: string;
     readOnly?: boolean;
     priority?: string;
     focused?: boolean;
@@ -91,16 +87,14 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
   }) => {
     useEffect(() => {
       if (!mux) return;
-      const sub = mux.subscribe({ muxId, terminalId, incarnation }, {});
+      const sub = mux.subscribe({ target }, {});
       return () => sub.unsubscribe();
-    }, [mux, muxId, terminalId, incarnation]);
+    }, [mux, target]);
 
     return (
       <div
         data-testid={testId ?? "mock-grid-terminal"}
-        data-mux-id={muxId}
-        data-terminal-id={String(terminalId)}
-        data-incarnation={String(incarnation ?? 0)}
+        data-target={target}
         data-read-only={String(Boolean(readOnly))}
         data-priority={priority ?? ""}
         data-focused={String(Boolean(focused))}
@@ -125,10 +119,9 @@ vi.mock("@/lib/gmux/grid-mux", async (importOriginal) => {
   const fakeMux = new actual.GridTerminalMux();
   fakeMux.subscribe = (opts) => ({
     id: 1,
-    muxId: opts.muxId,
-    terminalId: opts.terminalId,
-    get incarnation() {
-      return streamMocks.incarnation;
+    target: opts.target,
+    get subscribed() {
+      return streamMocks.subscribed;
     },
     get readOnly() {
       return streamMocks.readOnly;
@@ -151,9 +144,8 @@ vi.mock("@/lib/gmux/grid-mux", async (importOriginal) => {
     scrollbackGet: async () => ({
       opcode: Opcode.ScrollbackPage,
       ref: {
-        muxId: opts.muxId,
-        terminalId: BigInt(opts.terminalId),
-        incarnation: BigInt(opts.incarnation ?? 0),
+        terminalId: 0n,
+        incarnation: 1n,
       },
       totalLines: 0,
       offsetFromBottom: 0,
@@ -312,7 +304,6 @@ function renderSurface(
       onFocusRequest={noop}
       onRespawn={noop}
       onRetry={noop}
-      onDetach={noop}
       onCloseView={noop}
       onTerminate={noop}
       onUpdateWebviewUrl={noop}
@@ -328,14 +319,14 @@ describe("GridSurfaceView", () => {
     const res: Resource = {
       id: "res_t",
       kind: "terminal",
-      terminal: { mux_id: "ws_1", terminal_id: 7, last_incarnation: 2, spawn: { cwd: "/tmp" } },
+      terminal: { spawn: { cwd: "/tmp" } },
     };
 
     const { rerender } = renderSurface(sfc, res, {
       ...sfc,
-      terminal: { mux_id: "ws_1", terminal_id: 7, incarnation: 2, state: "live" },
+      terminal: { state: "live" },
     });
-    expect(screen.getByTestId("grid-terminal-sfc_t")).toHaveAttribute("data-terminal-id", "7");
+    expect(screen.getByTestId("grid-terminal-sfc_t")).toHaveAttribute("data-target", "sfc_t");
 
     const onRespawn = vi.fn();
     rerender(
@@ -345,9 +336,6 @@ describe("GridSurfaceView", () => {
         reconciled={{
           ...sfc,
           terminal: {
-            mux_id: "ws_1",
-            terminal_id: 7,
-            incarnation: 2,
             state: "restorable",
             manifest_cwd: "/work/repo",
             manifest_argv: ["/bin/zsh"],
@@ -359,7 +347,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={onRespawn}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -377,7 +364,7 @@ describe("GridSurfaceView", () => {
         resource={res}
         reconciled={{
           ...sfc,
-          terminal: { mux_id: "ws_1", terminal_id: 7, incarnation: 2, state: "daemon_unavailable" },
+          terminal: { state: "daemon_unavailable" },
         }}
         activeInStack={true}
         focused={true}
@@ -385,7 +372,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={onRespawn}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -404,11 +390,11 @@ describe("GridSurfaceView", () => {
     const res: Resource = {
       id: "res_p",
       kind: "terminal",
-      terminal: { mux_id: "ws_1", terminal_id: 9, last_incarnation: 1 },
+      terminal: {},
     };
     const reconciled: ReconciledSurface = {
       ...sfc,
-      terminal: { mux_id: "ws_1", terminal_id: 9, incarnation: 1, state: "live" },
+      terminal: { state: "live" },
     };
 
     const { rerender } = renderSurface(sfc, res, reconciled, {
@@ -430,7 +416,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -451,7 +436,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -472,7 +456,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
       />,
@@ -513,7 +496,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={onUpdateWebviewUrl}
@@ -581,7 +563,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={onUpdateWebviewUrl}
@@ -613,7 +594,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -639,7 +619,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -655,10 +634,10 @@ describe("GridSurfaceView", () => {
   it("wires docked ComposeStrip (submit, insert, enter, and read-only draft retention) + active terminal registry", async () => {
     localStorage.setItem("grid-compose-strip", "true");
     const sfc: Surface = { id: "sfc_cmp", kind: "terminal", resource_id: "res_cmp", title: "Agent Shell" };
-    const res: Resource = { id: "res_cmp", kind: "terminal", terminal: { mux_id: "ws_1", terminal_id: 11, last_incarnation: 2 } };
+    const res: Resource = { id: "res_cmp", kind: "terminal", terminal: {} };
     const rec: ReconciledSurface = {
       ...sfc,
-      terminal: { mux_id: "ws_1", terminal_id: 11, incarnation: 2, state: "live" },
+      terminal: { state: "live" },
     };
 
     const { unmount } = render(
@@ -675,7 +654,6 @@ describe("GridSurfaceView", () => {
               onFocusRequest={noop}
               onRespawn={noop}
               onRetry={noop}
-              onDetach={noop}
               onCloseView={noop}
               onTerminate={noop}
               onUpdateWebviewUrl={noop}
@@ -726,17 +704,12 @@ describe("GridSurfaceView", () => {
 
   it("opens terminal FindBar via TtyOverflowMenu and TERMINAL_FIND_OPEN_EVENT, and projects TtyUsagePopover telemetry", () => {
     const sfc: Surface = { id: "sfc_tty", kind: "terminal", resource_id: "res_tty", title: "Claude" };
-    const res: Resource = { id: "res_tty", kind: "terminal", terminal: { mux_id: "ws_1", terminal_id: 5, last_incarnation: 1 } };
+    const res: Resource = { id: "res_tty", kind: "terminal", terminal: {} };
     const rec: ReconciledSurface = {
       ...sfc,
       terminal: {
-        mux_id: "ws_1",
-        terminal_id: 5,
-        incarnation: 1,
         state: "live",
         agent: {
-          mux_id: "ws_1",
-          terminal_id: 5,
           state: "active",
           agent_session: "claude:sess-1",
           context_usage: "86000|200000|68.4|1765516060|1234|claude:sess-1|claude-opus-4-6|400|high",
@@ -769,10 +742,10 @@ describe("GridSurfaceView", () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     const onOpenWebviewLink = vi.fn();
     const sfc: Surface = { id: "sfc_lnk", kind: "terminal", resource_id: "res_lnk", title: "Links" };
-    const res: Resource = { id: "res_lnk", kind: "terminal", terminal: { mux_id: "ws_1", terminal_id: 3, last_incarnation: 1 } };
+    const res: Resource = { id: "res_lnk", kind: "terminal", terminal: {} };
     const rec: ReconciledSurface = {
       ...sfc,
-      terminal: { mux_id: "ws_1", terminal_id: 3, incarnation: 1, state: "live" },
+      terminal: { state: "live" },
     };
 
     render(
@@ -786,7 +759,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
       />,
@@ -890,7 +862,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -916,7 +887,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={noop}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}
@@ -971,7 +941,6 @@ describe("GridSurfaceView", () => {
         onFocusRequest={noop}
         onRespawn={noop}
         onRetry={onRetry}
-        onDetach={noop}
         onCloseView={noop}
         onTerminate={noop}
         onUpdateWebviewUrl={noop}

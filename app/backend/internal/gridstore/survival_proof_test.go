@@ -288,25 +288,34 @@ func maxMarkerSeq(text string) int {
 
 type capturedIdentity struct {
 	gmuxdPID    int
-	muxID       string
 	terminalID  uint64
 	incarnation uint64
 	shellPID    uint32
 	fgPID       uint32
 }
 
-func waitForLiveTerminal(t *testing.T, baseURL, wsID string) (capturedIdentity, gridstore.ReconciledWorkspace) {
+func waitForLiveTerminal(t *testing.T, baseURL, gridDir, wsID string) (capturedIdentity, gridstore.ReconciledWorkspace) {
 	t.Helper()
 	var lastRec gridstore.ReconciledWorkspace
 	deadline := time.Now().Add(10 * time.Second)
+	ro := gridstore.OpenReadOnlyStore(gridDir)
+	defer func() { _ = ro.Close() }()
 	for time.Now().Before(deadline) {
 		var rec gridstore.ReconciledWorkspace
 		httpGetJSON(t, baseURL+"/api/grid/workspaces/"+wsID, &rec)
 		lastRec = rec
-		for _, sfc := range rec.Surfaces {
-			if sfc.Kind == gridstore.SurfaceTerminal && sfc.Terminal != nil {
+		wsDoc, _ := ro.ReadWorkspace(wsID)
+		for sfcID, sfc := range rec.Surfaces {
+			if sfc.Kind == gridstore.SurfaceTerminal && sfc.Terminal != nil && rec.Engine != nil {
 				term := sfc.Terminal
-				dh := rec.Daemons[term.MuxID]
+				dh := rec.Engine
+				var tid, inc uint64
+				if s, ok := wsDoc.Surfaces[sfcID]; ok {
+					if r, rok := wsDoc.Resources[s.ResourceID]; rok && r.Terminal != nil {
+						tid = r.Terminal.TerminalID
+						inc = r.Terminal.LastIncarnation
+					}
+				}
 				if term.State == gridstore.TerminalLive &&
 					dh.Reachable &&
 					dh.PID > 0 &&
@@ -315,9 +324,8 @@ func waitForLiveTerminal(t *testing.T, baseURL, wsID string) (capturedIdentity, 
 					*term.ForegroundPID != *term.ShellPID {
 					return capturedIdentity{
 						gmuxdPID:    dh.PID,
-						muxID:       term.MuxID,
-						terminalID:  term.TerminalID,
-						incarnation: term.Incarnation,
+						terminalID:  tid,
+						incarnation: inc,
 						shellPID:    *term.ShellPID,
 						fgPID:       *term.ForegroundPID,
 					}, rec
@@ -392,7 +400,7 @@ func TestSurvival_EngineAndChildSurviveStopCrashRestartReconnect(t *testing.T) {
 		"name":         "Survival WS",
 	}, &wsResp)
 	ws := wsResp.Workspace
-	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	// Launch terminal with continuous incrementing marker emitter + constant foreground sleep child.
 	// Using `/bin/sh -i -c` enables POSIX job control on the gmuxd PTY so `sleep 90`
@@ -410,11 +418,12 @@ func TestSurvival_EngineAndChildSurviveStopCrashRestartReconnect(t *testing.T) {
 		},
 	}, nil)
 
-	id0, _ := waitForLiveTerminal(t, env.baseURL(), ws.ID)
-	t.Logf("initial live terminal: mux_id=%s gmuxd_pid=%d terminal_id=%d incarnation=%d shell_pid=%d foreground_pid=%d",
-		id0.muxID, id0.gmuxdPID, id0.terminalID, id0.incarnation, id0.shellPID, id0.fgPID)
+	gridDir := filepath.Join(env.stateHome, "grid", "grid")
+	id0, _ := waitForLiveTerminal(t, env.baseURL(), gridDir, ws.ID)
+	t.Logf("initial live terminal: gmuxd_pid=%d terminal_id=%d incarnation=%d shell_pid=%d foreground_pid=%d",
+		id0.gmuxdPID, id0.terminalID, id0.incarnation, id0.shellPID, id0.fgPID)
 
-	svc := gridstore.NewService(gridstore.NewStore(filepath.Join(env.stateHome, "grid", "grid")), muxMgr, gridstore.ServiceOptions{})
+	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -423,7 +432,7 @@ func TestSurvival_EngineAndChildSurviveStopCrashRestartReconnect(t *testing.T) {
 	var seq0 int
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		tail, _ := svc.CaptureTerminalTail(ctx, id0.muxID, id0.terminalID, 200)
+		tail, _ := svc.CaptureTerminalTail(ctx, id0.terminalID, 200)
 		if strings.Contains(tail, "MARKER_START") {
 			if seq0 = maxMarkerSeq(tail); seq0 > 0 {
 				break
@@ -441,7 +450,7 @@ func TestSurvival_EngineAndChildSurviveStopCrashRestartReconnect(t *testing.T) {
 
 	repStop, err := autostart.DiagnoseHost(ctx, autostart.DiagnoseOptions{
 		GOOS:              runtime.GOOS,
-		GridDir:           filepath.Join(env.stateHome, "grid", "grid"),
+		GridDir:           gridDir,
 		MuxDir:            muxDir,
 		AgentStateDir:     filepath.Join(env.stateHome, "grid", "agent-state"),
 		LogsDir:           filepath.Join(env.stateHome, "grid", "logs"),
@@ -456,21 +465,21 @@ func TestSurvival_EngineAndChildSurviveStopCrashRestartReconnect(t *testing.T) {
 	if repStop.Classification != autostart.DiagServerDownEnginesAlive {
 		t.Fatalf("after stop classification = %s, want server_down_engines_alive (%s)", repStop.Classification, repStop.Summary)
 	}
-	if len(repStop.Engines) != 1 || len(repStop.Engines[0].Terminals) != 1 {
-		t.Fatalf("after stop engines = %+v", repStop.Engines)
+	if len(repStop.Engine.Terminals) != 1 {
+		t.Fatalf("after stop engine = %+v", repStop.Engine)
 	}
-	dt := repStop.Engines[0].Terminals[0]
-	if repStop.Engines[0].PID != id0.gmuxdPID || dt.TerminalID != id0.terminalID || dt.Incarnation != id0.incarnation ||
+	dt := repStop.Engine.Terminals[0]
+	if repStop.Engine.PID != id0.gmuxdPID || dt.WorkspaceSlug != "surv-ws" || !strings.HasPrefix(dt.SurfaceID, gridstore.PrefixSurface) ||
 		dt.ShellPID == nil || *dt.ShellPID != id0.shellPID || dt.ForegroundPID == nil || *dt.ForegroundPID != id0.fgPID {
-		t.Fatalf("offline terminal identity drifted during intentional stop: got engine=%+v term=%+v want=%+v", repStop.Engines[0], dt, id0)
+		t.Fatalf("offline terminal identity drifted during intentional stop: got engine=%+v term=%+v want=%+v", repStop.Engine, dt, id0)
 	}
 
 	// 3. Restart gridd #2 and reconnect.
 	rg2 := startGriddSubprocess(t, bin, env)
-	id2, _ := waitForLiveTerminal(t, env.baseURL(), ws.ID)
+	id2, _ := waitForLiveTerminal(t, env.baseURL(), gridDir, ws.ID)
 	assertIdentityEqual(t, "after intentional stop + restart", id0, id2)
 
-	tail2, err := svc.CaptureTerminalTail(ctx, id0.muxID, id0.terminalID, 200)
+	tail2, err := svc.CaptureTerminalTail(ctx, id0.terminalID, 200)
 	if err != nil {
 		t.Fatalf("CaptureTerminalTail after restart: %v", err)
 	}
@@ -503,10 +512,10 @@ func TestSurvival_EngineAndChildSurviveStopCrashRestartReconnect(t *testing.T) {
 
 	// 5. Restart gridd #3 and verify reconnect + output continuity.
 	rg3 := startGriddSubprocess(t, bin, env)
-	id3, _ := waitForLiveTerminal(t, env.baseURL(), ws.ID)
+	id3, _ := waitForLiveTerminal(t, env.baseURL(), gridDir, ws.ID)
 	assertIdentityEqual(t, "after SIGKILL crash + restart", id0, id3)
 
-	tail3, err := svc.CaptureTerminalTail(ctx, id0.muxID, id0.terminalID, 200)
+	tail3, err := svc.CaptureTerminalTail(ctx, id0.terminalID, 200)
 	if err != nil {
 		t.Fatalf("CaptureTerminalTail after crash restart: %v", err)
 	}
@@ -628,8 +637,8 @@ func TestSurvival_LinuxSystemdCgroupProof_SetsidDiesVsMuxSpawnSystemdLives(t *te
 	}
 	t.Logf("Part A proven: setsid-only gmuxd pid=%d died on KillMode=control-group stop of %s", setsidPID, cgParentUnit)
 
-	// Part B: Prove MuxSpawnSystemd launches gmuxd into its own independent
-	// transient unit (grid-mux-<mux_id>.service) that survives gridd's unit
+	// Part B: Prove MuxSpawnSystemd launches host gmuxd into its own independent
+	// transient unit (grid-mux.service) that survives gridd's unit
 	// stop and SIGKILL crash with unchanged PIDs and output continuity.
 	bin := buildGriddTestBinary(t)
 	env := newIsolatedEnv(t, true)
@@ -672,12 +681,9 @@ func TestSurvival_LinuxSystemdCgroupProof_SetsidDiesVsMuxSpawnSystemdLives(t *te
 		"name":         "Systemd Survival",
 	}, &wsResp)
 	ws := wsResp.Workspace
-	muxUnit, err := gridstore.SystemdMuxUnitName(ws.MuxID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	muxUnit := gridstore.SystemdHostMuxUnitName()
 	t.Cleanup(func() {
-		_ = muxMgr.Stop(ws.MuxID)
+		_ = muxMgr.Stop()
 		stopTransientSystemdUnit(muxUnit)
 	})
 
@@ -694,9 +700,10 @@ func TestSurvival_LinuxSystemdCgroupProof_SetsidDiesVsMuxSpawnSystemdLives(t *te
 		},
 	}, nil)
 
-	id0, rec0 := waitForLiveTerminal(t, env.baseURL(), ws.ID)
-	dh0 := rec0.Daemons[id0.muxID]
-	if dh0.SpawnMode != gridstore.MuxSpawnSystemd || dh0.Unit != muxUnit {
+	gridDir := filepath.Join(env.stateHome, "grid", "grid")
+	id0, rec0 := waitForLiveTerminal(t, env.baseURL(), gridDir, ws.ID)
+	dh0 := rec0.Engine
+	if dh0 == nil || dh0.SpawnMode != gridstore.MuxSpawnSystemd || dh0.Unit != muxUnit {
 		t.Fatalf("expected systemd mux unit %s, got daemon health %+v", muxUnit, dh0)
 	}
 	if cgBytes, rerr := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", id0.gmuxdPID)); rerr == nil {
@@ -712,7 +719,7 @@ func TestSurvival_LinuxSystemdCgroupProof_SetsidDiesVsMuxSpawnSystemdLives(t *te
 
 	// Start griddUnit2 -> reconnect, verify unchanged PIDs & identities, then SIGKILL griddUnit2!
 	startGriddUnit(griddUnit2)
-	id2, _ := waitForLiveTerminal(t, env.baseURL(), ws.ID)
+	id2, _ := waitForLiveTerminal(t, env.baseURL(), gridDir, ws.ID)
 	assertIdentityEqual(t, "after griddUnit2 reconnect", id0, id2)
 
 	// SIGKILL griddUnit2 via systemctl kill -s SIGKILL.
@@ -721,9 +728,9 @@ func TestSurvival_LinuxSystemdCgroupProof_SetsidDiesVsMuxSpawnSystemdLives(t *te
 	time.Sleep(350 * time.Millisecond)
 	assertIdentityEqual(t, "after griddUnit2 SIGKILL", id0, id0)
 
-	svc := gridstore.NewService(gridstore.NewStore(filepath.Join(env.stateHome, "grid", "grid")), muxMgr, gridstore.ServiceOptions{})
+	svc := gridstore.NewService(gridstore.NewStore(gridDir), muxMgr, gridstore.ServiceOptions{})
 	t.Cleanup(func() { _ = svc.Close() })
-	tail, err := svc.CaptureTerminalTail(ctx, id0.muxID, id0.terminalID, 200)
+	tail, err := svc.CaptureTerminalTail(ctx, id0.terminalID, 200)
 	if err != nil {
 		t.Fatalf("CaptureTerminalTail: %v", err)
 	}
@@ -753,7 +760,7 @@ func TestSurvival_OfflineDiagnostics_ServerLossVsEngineLoss(t *testing.T) {
 		"name":         "Diag Proof",
 	}, &wsResp)
 	ws := wsResp.Workspace
-	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	httpPostJSON(t, env.baseURL()+"/api/grid/workspaces/"+ws.ID+"/tabs", map[string]any{
 		"expected_rev": ws.Rev,
@@ -763,7 +770,7 @@ func TestSurvival_OfflineDiagnostics_ServerLossVsEngineLoss(t *testing.T) {
 			"terminal": map[string]any{"cwd": env.root, "argv": []string{"/bin/sh", "-i", "-c", "sleep 60"}},
 		},
 	}, nil)
-	id0, _ := waitForLiveTerminal(t, env.baseURL(), ws.ID)
+	id0, _ := waitForLiveTerminal(t, env.baseURL(), filepath.Join(env.stateHome, "grid", "grid"), ws.ID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -805,8 +812,8 @@ func TestSurvival_OfflineDiagnostics_ServerLossVsEngineLoss(t *testing.T) {
 	if rep3.Classification != autostart.DiagServerUpEngineLost {
 		t.Fatalf("rep3 = %s, want server_up_engine_lost", rep3.Classification)
 	}
-	if len(rep3.Engines) != 1 || rep3.Engines[0].Status != gridstore.EngineLost {
-		t.Fatalf("rep3.Engines = %+v, want engine_lost", rep3.Engines)
+	if rep3.Engine.Status != gridstore.EngineLost {
+		t.Fatalf("rep3.Engine = %+v, want engine_lost", rep3.Engine)
 	}
 
 	// 4. Both down -> both_down.

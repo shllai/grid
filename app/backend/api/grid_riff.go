@@ -401,7 +401,6 @@ func (s *Server) handleGridRiff(w http.ResponseWriter, r *http.Request) {
 				if docNow, rerr := sv.Store().ReadWorkspace(prev.WorkspaceID); rerr == nil {
 					_, _, _ = sv.CloseTab(rbCtx, prev.WorkspaceID, prev.TabID, gridstore.CloseReq{
 						ExpectedRev: docNow.Rev,
-						Mode:        string(gridstore.CloseTerminate),
 					})
 				}
 			}

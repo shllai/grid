@@ -317,14 +317,8 @@ func writeSuperviseStatusText(out io.Writer, rep autostart.DiagnoseReport) {
 		fmt.Fprintf(out, "Supervision: unavailable (%s)\n", rep.Server.SupervisorError)
 	}
 	fmt.Fprintf(out, "Verdict:     %s — %s\n", rep.Classification, rep.Summary)
-	fmt.Fprintf(out, "Engines:     %d total\n", len(rep.Engines))
-	for _, e := range rep.Engines {
-		wsLabel := e.MuxID
-		if e.WorkspaceSlug != "" {
-			wsLabel = fmt.Sprintf("%s (%s)", e.WorkspaceSlug, e.MuxID)
-		}
-		fmt.Fprintf(out, "  - %s: %s (pid=%d, mode=%s, terminals=%d)\n", wsLabel, e.Status, e.PID, e.SpawnMode, len(e.Terminals))
-	}
+	fmt.Fprintf(out, "Engine:      %s (pid=%d, mode=%s, terminals=%d)\n",
+		rep.Engine.Status, rep.Engine.PID, rep.Engine.SpawnMode, len(rep.Engine.Terminals))
 	if rep.RecoveryHint != "" {
 		fmt.Fprintf(out, "Hint: %s\n", rep.RecoveryHint)
 	}
@@ -359,28 +353,38 @@ func writeSuperviseDiagnoseText(out io.Writer, rep autostart.DiagnoseReport) {
 		fmt.Fprintf(out, "Supervisor:     %s [%s %s pid=%d restarts=%d]\n", s.Summary(), s.Manager, s.Name, s.PID, s.RestartCount)
 	}
 
-	fmt.Fprintf(out, "Engines (%d):\n", len(rep.Engines))
-	for _, e := range rep.Engines {
-		fmt.Fprintf(out, "  %s (ws=%s): status=%s pid=%d mode=%s unit=%s sock=%v\n",
-			e.MuxID, e.WorkspaceSlug, e.Status, e.PID, e.SpawnMode, e.Unit, e.SocketPresent)
-		if e.Error != "" {
-			fmt.Fprintf(out, "    error: %s\n", e.Error)
+	e := rep.Engine
+	fmt.Fprintf(out, "Engine:         status=%s pid=%d mode=%s unit=%s sock=%v\n",
+		e.Status, e.PID, e.SpawnMode, e.Unit, e.SocketPresent)
+	if e.Error != "" {
+		fmt.Fprintf(out, "  error: %s\n", e.Error)
+	}
+	for _, t := range e.Terminals {
+		var sp, fp uint32
+		if t.ShellPID != nil {
+			sp = *t.ShellPID
 		}
-		for _, t := range e.Terminals {
-			var sp, fp uint32
-			if t.ShellPID != nil {
-				sp = *t.ShellPID
-			}
-			if t.ForegroundPID != nil {
-				fp = *t.ForegroundPID
-			}
-			comm := ""
-			if t.ForegroundComm != nil {
-				comm = *t.ForegroundComm
-			}
-			fmt.Fprintf(out, "    terminal %d#%d: state=%s shell_pid=%d fg_pid=%d fg_comm=%q cwd=%s\n",
-				t.TerminalID, t.Incarnation, t.State, sp, fp, comm, t.Cwd)
+		if t.ForegroundPID != nil {
+			fp = *t.ForegroundPID
 		}
+		comm := ""
+		if t.ForegroundComm != nil {
+			comm = *t.ForegroundComm
+		}
+		target := t.SurfaceID
+		if target == "" {
+			target = "(unowned)"
+		}
+		wsLabel := t.WorkspaceSlug
+		if wsLabel == "" {
+			wsLabel = "-"
+		}
+		tabLabel := t.TabID
+		if tabLabel == "" {
+			tabLabel = "-"
+		}
+		fmt.Fprintf(out, "  terminal %s (ws=%s tab=%s): state=%s shell_pid=%d fg_pid=%d fg_comm=%q cwd=%s\n",
+			target, wsLabel, tabLabel, t.State, sp, fp, comm, t.Cwd)
 	}
 
 	if len(rep.Siblings) > 0 {

@@ -50,7 +50,6 @@ function makeGridWorkspace(slug: string, protectedWs = false): ReconciledHostWor
     id: `ws-${slug}`,
     slug,
     name: slug,
-    mux_id: slug,
     protected: protectedWs,
     store_state: "ok",
     tab_count: 1,

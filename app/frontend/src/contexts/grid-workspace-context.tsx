@@ -11,7 +11,6 @@ import {
 import {
   GridApiError,
   addGridSurface,
-  attachGridResource,
   closeGridSurface,
   closeGridTab,
   createGridTab,
@@ -29,7 +28,6 @@ import {
   updateGridTab,
   updateGridWorkspace,
   type AddSurfaceRequest,
-  type AttachResourceRequest,
   type CreateTabRequest,
   type CreateWorkspaceRequest,
   type MoveSurfaceRequest,
@@ -46,7 +44,6 @@ import {
   resolveFocusedStackId,
 } from "@/lib/grid-layout";
 import type {
-  CloseMode,
   ClosedEntry,
   LayoutNode,
   ReconciledHost,
@@ -96,7 +93,7 @@ export interface GridWorkspaceContextValue {
   ) => Promise<Tab | null>;
   reorderTabs: (tabOrder: string[]) => Promise<boolean>;
   updateTab: (tabId: string, patch: Omit<UpdateTabRequest, "expected_rev">) => Promise<boolean>;
-  closeTab: (tabId: string, mode: CloseMode) => Promise<boolean>;
+  closeTab: (tabId: string) => Promise<boolean>;
 
   addSurface: (req: Omit<AddSurfaceRequest, "expected_rev">) => Promise<boolean>;
   moveSurface: (req: Omit<MoveSurfaceRequest, "expected_rev">) => Promise<boolean>;
@@ -104,7 +101,7 @@ export interface GridWorkspaceContextValue {
     surfaceId: string,
     patch: Omit<UpdateSurfaceRequest, "expected_rev">,
   ) => Promise<boolean>;
-  closeSurface: (surfaceId: string, mode: CloseMode) => Promise<boolean>;
+  closeSurface: (surfaceId: string) => Promise<boolean>;
 
   focusStack: (tabId: string, stackId: string) => void;
   selectSurface: (tabId: string, surfaceId: string) => void;
@@ -112,10 +109,6 @@ export interface GridWorkspaceContextValue {
   setSplitWeights: (tabId: string, path: number[], weights: number[]) => void;
 
   respawnResource: (resId: string) => Promise<boolean>;
-  attachResource: (
-    resId: string,
-    req: Omit<AttachResourceRequest, "expected_rev">,
-  ) => Promise<boolean>;
   reopenClosed: (closedId: string, targetTabId?: string) => Promise<boolean>;
 
   setMaximizedStackId: (stackId: string | null) => void;
@@ -665,11 +658,10 @@ export function GridWorkspaceProvider({
   );
 
   const closeTab = useCallback(
-    async (tabId: string, mode: CloseMode): Promise<boolean> => {
+    async (tabId: string): Promise<boolean> => {
       const res = await enqueueWorkspaceMutation(async (wsDoc) => {
         const out = await closeGridTab(wsDoc.id, tabId, {
           expected_rev: wsDoc.rev,
-          mode,
         });
         return { doc: out.workspace, reconcile: true };
       });
@@ -732,56 +724,19 @@ export function GridWorkspaceProvider({
     [enqueueWorkspaceMutation],
   );
 
-  const attachResource = useCallback(
-    async (
-      resId: string,
-      req: Omit<AttachResourceRequest, "expected_rev">,
-    ): Promise<boolean> => {
-      const res = await enqueueWorkspaceMutation(async (wsDoc) => {
-        const out = await attachGridResource(wsDoc.id, resId, {
-          ...req,
-          expected_rev: wsDoc.rev,
-        });
-        return { doc: out.workspace, reconcile: true };
-      });
-      return res.ok;
-    },
-    [enqueueWorkspaceMutation],
-  );
-
   const closeSurface = useCallback(
-    async (surfaceId: string, mode: CloseMode): Promise<boolean> => {
-      const currentWs = workspaceRef.current?.workspace;
-      const closingSurface = currentWs?.surfaces[surfaceId];
-      const targetTabId =
-        activeTab?.id ?? currentWs?.tab_order[0] ?? undefined;
-
+    async (surfaceId: string): Promise<boolean> => {
       const res = await enqueueWorkspaceMutation(async (wsDoc) => {
         const out = await closeGridSurface(wsDoc.id, surfaceId, {
           expected_rev: wsDoc.rev,
-          mode,
         });
         return { doc: out.workspace, reconcile: true };
       });
       if (!res.ok) return false;
-      if (mode === "detach" && closingSurface) {
-        const label = closingSurface.title || closingSurface.kind;
-        toast?.addToast(
-          `Detached ${label} — still running in Detached Resources`,
-          "info",
-          targetTabId
-            ? {
-                label: "Undo / Attach",
-                onSelect: () => {
-                  void attachResource(closingSurface.resource_id, { tab_id: targetTabId });
-                },
-              }
-            : undefined,
-        );
-      }
+      await refreshHost();
       return true;
     },
-    [activeTab?.id, attachResource, enqueueWorkspaceMutation, toast],
+    [enqueueWorkspaceMutation, refreshHost],
   );
 
   const focusStack = useCallback(
@@ -991,7 +946,6 @@ export function GridWorkspaceProvider({
       reorderStack,
       setSplitWeights,
       respawnResource,
-      attachResource,
       reopenClosed,
       setMaximizedStackId,
       toggleMaximizeStack,
@@ -1031,7 +985,6 @@ export function GridWorkspaceProvider({
       reorderStack,
       setSplitWeights,
       respawnResource,
-      attachResource,
       reopenClosed,
       toggleMaximizeStack,
       toggleGuiCapture,

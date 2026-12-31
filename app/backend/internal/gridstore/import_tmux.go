@@ -53,7 +53,6 @@ func ImportTmuxSnapshot(store *Store, snap *snapshot.Snapshot, opts ImportTmuxOp
 		ID:            wsID,
 		Slug:          rawSlug,
 		Name:          name,
-		MuxID:         wsID,
 		AgentPreset:   snap.ServerAgentPreset,
 		TagStyles:     map[string]TagStyle{},
 		TabOrder:      []string{},
@@ -154,7 +153,6 @@ func ImportTmuxSnapshot(store *Store, snap *snapshot.Snapshot, opts ImportTmuxOp
 					ID:   resID,
 					Kind: SurfaceTerminal,
 					Terminal: &TerminalResource{
-						MuxID:           wsID,
 						TerminalID:      tid,
 						LastIncarnation: 0,
 						LegacyPaneID:    pane.ID,

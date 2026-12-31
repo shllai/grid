@@ -14,7 +14,7 @@ const (
 	SoleWriterServer = "server"
 )
 
-// HostDoc is the durable host index stored at <state>/grid/host.json.
+// HostDoc is the durable host index stored in state.db.
 type HostDoc struct {
 	SchemaVersion  int                         `json:"schema_version"`
 	Rev            int64                       `json:"rev"`
@@ -25,14 +25,12 @@ type HostDoc struct {
 
 // WorkspaceSummary is the host-level index entry for one workspace.
 type WorkspaceSummary struct {
-	ID    string `json:"id"`
-	Slug  string `json:"slug"`
-	Name  string `json:"name"`
-	MuxID string `json:"mux_id"`
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
-// WorkspaceDoc is the durable single-file workspace store at
-// <state>/grid/workspaces/<ws_id>.json.
+// WorkspaceDoc is the durable workspace store document in state.db.
 type WorkspaceDoc struct {
 	SchemaVersion int                 `json:"schema_version"`
 	Rev           int64               `json:"rev"`
@@ -40,7 +38,6 @@ type WorkspaceDoc struct {
 	ID            string              `json:"id"`
 	Slug          string              `json:"slug"`
 	Name          string              `json:"name"`
-	MuxID         string              `json:"mux_id"`
 	DefaultCwd    string              `json:"default_cwd,omitempty"`
 	AgentPreset   string              `json:"agent_preset,omitempty"`
 	OperatorRoot  string              `json:"operator_root,omitempty"`
@@ -130,11 +127,12 @@ type TerminalSpawnSpec struct {
 	Rows uint16            `json:"rows,omitempty"`
 }
 
-// TerminalResource binds a Surface to a gmuxd terminal instance.
+// TerminalResource binds a Surface to a private host gmuxd terminal instance.
+// TerminalID and LastIncarnation are kept strictly private inside gridd and
+// state.db and omitted from all public JSON responses.
 type TerminalResource struct {
-	MuxID           string             `json:"mux_id"`
-	TerminalID      uint64             `json:"terminal_id"`
-	LastIncarnation uint64             `json:"last_incarnation"`
+	TerminalID      uint64             `json:"-"`
+	LastIncarnation uint64             `json:"-"`
 	Spawn           *TerminalSpawnSpec `json:"spawn,omitempty"`
 	LegacyPaneID    string             `json:"legacy_pane_id,omitempty"`
 }

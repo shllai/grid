@@ -92,10 +92,9 @@ func loadLegacyDir(dir string) (*legacySnapshot, error) {
 			snap.Workspaces = append(snap.Workspaces, doc)
 			importedIDs = append(importedIDs, id)
 			summaries[id] = WorkspaceSummary{
-				ID:    doc.ID,
-				Slug:  doc.Slug,
-				Name:  doc.Name,
-				MuxID: doc.MuxID,
+				ID:   doc.ID,
+				Slug: doc.Slug,
+				Name: doc.Name,
 			}
 			if doc.UpdatedAt.After(latest) {
 				latest = doc.UpdatedAt
@@ -199,18 +198,9 @@ func readLegacyWorkspaceFile(expectedID, path string) (WorkspaceDoc, error) {
 	if err != nil {
 		return WorkspaceDoc{}, &CorruptError{Path: path, Err: err}
 	}
-	var doc WorkspaceDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
+	doc, err := unmarshalStoredWorkspaceDoc(data)
+	if err != nil {
 		return WorkspaceDoc{}, &CorruptError{Path: path, Err: err}
-	}
-	if doc.TabOrder == nil {
-		doc.TabOrder = []string{}
-	}
-	if doc.Tabs == nil {
-		doc.Tabs = map[string]Tab{}
-	}
-	if doc.Surfaces == nil {
-		doc.Surfaces = map[string]Surface{}
 	}
 	if doc.Resources == nil {
 		doc.Resources = map[string]Resource{}
@@ -296,8 +286,8 @@ func readLegacyClosedDir(dir, wsID string) []ClosedEntry {
 		if rerr != nil {
 			continue
 		}
-		var rec ClosedEntry
-		if uerr := json.Unmarshal(data, &rec); uerr != nil {
+		rec, uerr := unmarshalStoredClosedEntry(data)
+		if uerr != nil {
 			continue
 		}
 		if _, kerr := ParseClosedKind(string(rec.Kind)); kerr != nil {
@@ -357,7 +347,7 @@ func importLegacyIntoDB(ctx context.Context, db *sql.DB, snap *legacySnapshot) e
 	}
 
 	for _, ws := range snap.Workspaces {
-		docBytes, merr := json.Marshal(ws)
+		docBytes, merr := marshalStoredWorkspaceDoc(ws)
 		if merr != nil {
 			return merr
 		}
@@ -367,11 +357,10 @@ func importLegacyIntoDB(ctx context.Context, db *sql.DB, snap *legacySnapshot) e
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, plan_project_slug, doc_json)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)`,
 			ws.ID,
 			ws.Slug,
 			ws.Name,
-			ws.MuxID,
 			ws.SchemaVersion,
 			ws.Rev,
 			updatedAt.Format(time.RFC3339Nano),
@@ -399,7 +388,7 @@ func importLegacyIntoDB(ctx context.Context, db *sql.DB, snap *legacySnapshot) e
 	}
 	for wsID, entries := range snap.Closed {
 		for _, entry := range entries {
-			entryBytes, merr := json.Marshal(entry)
+			entryBytes, merr := marshalStoredClosedEntry(entry)
 			if merr != nil {
 				return merr
 			}

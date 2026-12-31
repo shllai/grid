@@ -1179,8 +1179,8 @@ describe("PlanPage", () => {
       store_state: "ok",
       host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
       workspaces: [
-        { id: "ws_1", slug: "ws.grid", name: "Grid WS", mux_id: "ws_1", store_state: "ok", tab_count: 1, mux_running: true },
-        { id: "ws_2", slug: "operator-sys", name: "Operator", mux_id: "ws_2", store_state: "ok", tab_count: 1, mux_running: true, protected: true },
+        { id: "ws_1", slug: "ws.grid", name: "Grid WS", store_state: "ok", tab_count: 1, mux_running: true },
+        { id: "ws_2", slug: "operator-sys", name: "Operator", store_state: "ok", tab_count: 1, mux_running: true, protected: true },
       ],
     });
     const unbound = { ...sampleDetail("merge-auto"), workspaces: [] };

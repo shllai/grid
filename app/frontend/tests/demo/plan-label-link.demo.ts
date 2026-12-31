@@ -138,7 +138,6 @@ test("label-filtered PLANS sidebar, LinkPlanDialog picker, and flyout Unlink pla
             id: `ws_${SERVER}`,
             slug: SERVER,
             name: SERVER,
-            mux_id: `ws_${SERVER}`,
             store_state: "ok",
             tab_count: 1,
             mux_running: false,
@@ -161,7 +160,6 @@ test("label-filtered PLANS sidebar, LinkPlanDialog picker, and flyout Unlink pla
           id: `ws_${SERVER}`,
           slug: SERVER,
           name: SERVER,
-          mux_id: `ws_${SERVER}`,
           tab_order: ["tab_1"],
           tabs: {
             tab_1: {
@@ -186,7 +184,7 @@ test("label-filtered PLANS sidebar, LinkPlanDialog picker, and flyout Unlink pla
         surfaces: {
           sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
         },
-        daemons: { [`ws_${SERVER}`]: { mux_id: `ws_${SERVER}`, reachable: false } },
+        engine: { reachable: false, status: "stopped" },
       },
     }),
   );

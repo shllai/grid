@@ -105,31 +105,30 @@ def main() -> int:
         term_info = None
         for _ in range(50):
             rec = get_json(f"{base}/api/grid/workspaces/{ws['id']}")
-            for sfc in rec.get("surfaces", {}).values():
+            eng = rec.get("engine") or {}
+            for sfc_id, sfc in rec.get("surfaces", {}).items():
                 t = sfc.get("terminal")
-                if t and t.get("state") == "live" and t.get("shell_pid") and t.get("foreground_pid"):
-                    dh = rec["daemons"][t["mux_id"]]
-                    gmuxd_pid = dh["pid"]
-                    term_info = (t["mux_id"], t["terminal_id"], t["incarnation"], t["shell_pid"], t["foreground_pid"])
+                if t and t.get("state") == "live" and t.get("shell_pid") and t.get("foreground_pid") and eng.get("pid"):
+                    gmuxd_pid = eng["pid"]
+                    term_info = (sfc_id, t["shell_pid"], t["foreground_pid"])
                     break
             if term_info:
                 break
             time.sleep(0.1)
         assert term_info is not None and gmuxd_pid, "terminal never became live"
-        print("initial_live =", json.dumps({"gmuxd_pid": gmuxd_pid, "mux_id": term_info[0], "terminal_id": term_info[1], "incarnation": term_info[2], "shell_pid": term_info[3], "foreground_pid": term_info[4]}))
+        print("initial_live =", json.dumps({"gmuxd_pid": gmuxd_pid, "surface_id": term_info[0], "shell_pid": term_info[1], "foreground_pid": term_info[2]}))
 
         # 3. Stop gridd (server loss only) and diagnose offline.
         stop_proc(gridd_proc, signal.SIGTERM)
         gridd_proc = None
         diag_stop = run_diagnose(port)
-        eng_stop = diag_stop["engines"][0]
+        eng_stop = diag_stop["engine"]
         t_stop = eng_stop["terminals"][0]
         same_pids = (
             eng_stop["pid"] == gmuxd_pid
-            and t_stop["terminal_id"] == term_info[1]
-            and t_stop["incarnation"] == term_info[2]
-            and t_stop["shell_pid"] == term_info[3]
-            and t_stop["foreground_pid"] == term_info[4]
+            and t_stop["surface_id"] == term_info[0]
+            and t_stop["shell_pid"] == term_info[1]
+            and t_stop["foreground_pid"] == term_info[2]
         )
         print("after_server_stop.classification =", diag_stop["classification"], "unchanged_pids =", same_pids)
 
@@ -137,7 +136,7 @@ def main() -> int:
         gridd_proc = start_gridd(port, log_path, gmux_bin)
         wait_health(base)
         diag_re = run_diagnose(port)
-        print("after_server_restart.classification =", diag_re["classification"], "gmuxd_pid =", diag_re["engines"][0]["pid"])
+        print("after_server_restart.classification =", diag_re["classification"], "gmuxd_pid =", diag_re["engine"]["pid"])
 
         # 5. SIGKILL gmuxd (real engine loss) while gridd is running -> server_up_engine_lost.
         os.kill(gmuxd_pid, signal.SIGKILL)
@@ -148,7 +147,7 @@ def main() -> int:
             except ProcessLookupError:
                 break
         diag_lost = run_diagnose(port)
-        print("after_engine_kill.classification =", diag_lost["classification"], "engine_status =", diag_lost["engines"][0]["status"])
+        print("after_engine_kill.classification =", diag_lost["classification"], "engine_status =", diag_lost["engine"]["status"])
         gmuxd_pid = None
         return 0
     finally:

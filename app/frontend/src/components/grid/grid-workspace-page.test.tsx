@@ -76,20 +76,17 @@ vi.mock("@/components/toast", () => ({
 
 vi.mock("@/components/grid-terminal/grid-terminal", () => ({
   GridTerminal: ({
-    muxId,
-    terminalId,
+    target,
     testId,
   }: {
-    muxId: string;
-    terminalId: number;
+    target: string;
     testId?: string;
   }) => (
     <div
       data-testid={testId ?? "mock-grid-terminal"}
-      data-mux-id={muxId}
-      data-terminal-id={String(terminalId)}
+      data-target={target}
     >
-      Mock GridTerminal #{terminalId}
+      Mock GridTerminal {target}
     </div>
   ),
 }));
@@ -136,7 +133,6 @@ function makeRichWorkspace(rev = 5): WorkspaceDoc {
     id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
     slug: "alpha",
     name: "Alpha",
-    mux_id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
     tab_order: ["tab_1", "tab_2"],
     tabs: {
       tab_1: {
@@ -186,9 +182,6 @@ function makeRichWorkspace(rev = 5): WorkspaceDoc {
         id: "res_term",
         kind: "terminal",
         terminal: {
-          mux_id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
-          terminal_id: 1,
-          last_incarnation: 1,
           spawn: { cwd: "/work" },
         },
       },
@@ -224,7 +217,6 @@ function makeRichHost(tabCount = 2, muxRunning = true): ReconciledHost {
           id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
           slug: "alpha",
           name: "Alpha",
-          mux_id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
         },
       },
     },
@@ -233,7 +225,6 @@ function makeRichHost(tabCount = 2, muxRunning = true): ReconciledHost {
         id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
         slug: "alpha",
         name: "Alpha",
-        mux_id: "ws_01JAAAAAAAAAAAAAAAAAAAAAAA",
         store_state: "ok",
         rev: 5,
         tab_count: tabCount,
@@ -251,9 +242,6 @@ function makeRichReconciled(ws: WorkspaceDoc): ReconciledWorkspace {
       sfc_term: {
         ...ws.surfaces.sfc_term,
         terminal: {
-          mux_id: ws.mux_id,
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
         },
       },
@@ -261,29 +249,7 @@ function makeRichReconciled(ws: WorkspaceDoc): ReconciledWorkspace {
       sfc_gui: { ...ws.surfaces.sfc_gui, state: "ready" },
       sfc_code: { ...ws.surfaces.sfc_code, state: "ready" },
     },
-    detached_resources: [
-      {
-        id: "res_detached",
-        kind: "terminal",
-        terminal: {
-          mux_id: ws.mux_id,
-          terminal_id: 9,
-          incarnation: 1,
-          state: "live",
-        },
-      },
-    ],
-    unattached_terminals: [
-      {
-        mux_id: ws.mux_id,
-        terminal_id: 10,
-        incarnation: 1,
-        state: "unattached",
-      },
-    ],
-    daemons: {
-      [ws.mux_id]: { mux_id: ws.mux_id, reachable: true },
-    },
+    engine: { reachable: true, status: "running" },
   };
 }
 
@@ -313,9 +279,9 @@ afterEach(() => {
 });
 
 describe("GridWorkspacePage", () => {
-  it("handles Smart Close detach vs Shift+Click terminate and registers all Command Palette actions", async () => {
+  it("handles direct explicit terminate on close and Shift+Click confirmation, and registers all Command Palette actions", async () => {
     const ws = makeRichWorkspace();
-    const closeCalls: Array<{ url: string; mode: string }> = [];
+    const closeCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
 
     globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
@@ -326,8 +292,8 @@ describe("GridWorkspacePage", () => {
         return jsonResp(200, { entries: sampleClosed });
       }
       if (url.includes("/surfaces/") && url.endsWith("/close") && init?.method === "POST") {
-        const body = JSON.parse(String(init.body)) as { mode: string };
-        closeCalls.push({ url, mode: body.mode });
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        closeCalls.push({ url, body });
         return jsonResp(200, { workspace: { ...ws, rev: ws.rev + 1 }, idempotent_replay: false });
       }
       return jsonResp(200, { workspace: ws, idempotent_replay: false });
@@ -339,7 +305,7 @@ describe("GridWorkspacePage", () => {
       expect(screen.getByTestId("grid-terminal-sfc_term")).toBeInTheDocument();
     });
 
-    // Verify Constitution §V Command Palette completeness
+    // Verify Constitution §V Command Palette completeness (without detach/attach)
     const ids = new Set(mocks.registeredPaletteActions.map((a) => a.id));
     for (const requiredId of [
       "grid:new-workspace",
@@ -355,7 +321,6 @@ describe("GridWorkspacePage", () => {
       "grid:rename-tab",
       "grid:move-tab-up",
       "grid:move-tab-down",
-      "grid:close-tab-detach",
       "grid:terminate-tab",
       "grid:add-surface",
       "grid:split-surface",
@@ -369,36 +334,41 @@ describe("GridWorkspacePage", () => {
       "grid:move-surface-split",
       "grid:toggle-maximize",
       "grid:equalize-splits",
-      "grid:close-view-detach",
+      "grid:close-surface",
       "grid:terminate-surface",
       "grid:respawn-terminal",
-      "grid:attach-detached",
-      "grid:adopt-unattached",
       "grid:reopen-closed",
       "grid:copy-surface-link",
       "grid:show-shortcuts",
     ]) {
       expect(ids.has(requiredId), `Missing palette action ${requiredId}`).toBe(true);
     }
+    for (const removedId of [
+      "grid:close-tab-detach",
+      "grid:close-view-detach",
+      "grid:attach-detached",
+      "grid:adopt-unattached",
+    ]) {
+      expect(ids.has(removedId), `Unexpected legacy palette action ${removedId}`).toBe(false);
+    }
 
-    // 1. Default click on live terminal close button -> mode: "detach"
+    // 1. Default click on close button terminates directly with no mode field
     fireEvent.click(screen.getByTestId("grid-stack-close-stk_1"));
     await waitFor(() => {
       expect(closeCalls).toHaveLength(1);
     });
-    expect(closeCalls[0]).toEqual({
-      url: `/api/grid/workspaces/${ws.id}/surfaces/sfc_term/close`,
-      mode: "detach",
-    });
+    expect(closeCalls[0].url).toBe(`/api/grid/workspaces/${ws.id}/surfaces/sfc_term/close`);
+    expect(closeCalls[0].body).not.toHaveProperty("mode");
 
-    // 2. Shift+Click -> opens GridCloseDialog -> clicking Terminate sends mode: "terminate"
+    // 2. Shift+Click -> opens GridCloseDialog (no Detach button) -> clicking Terminate closes
     fireEvent.click(screen.getByTestId("grid-stack-close-stk_1"), { shiftKey: true });
     expect(screen.getByTestId("grid-close-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-close-dialog-detach")).toBeNull();
     fireEvent.click(screen.getByTestId("grid-close-dialog-terminate"));
     await waitFor(() => {
       expect(closeCalls).toHaveLength(2);
     });
-    expect(closeCalls[1].mode).toBe("terminate");
+    expect(closeCalls[1].body).not.toHaveProperty("mode");
   });
 
   it("handles keyboard chords, ephemeral maximize/Escape, and GUI Keyboard Capture release", async () => {

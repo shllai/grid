@@ -25,14 +25,13 @@ const (
 type PlanIssueTab struct {
 	WorkspaceID   string `json:"workspace_id"`
 	WorkspaceSlug string `json:"workspace_slug"`
-	MuxID         string `json:"mux_id"`
 	TabID         string `json:"tab_id"`
 	TabTitle      string `json:"tab_title"`
 	SurfaceID     string `json:"surface_id"`
 	ResourceID    string `json:"resource_id,omitempty"`
 	IssueKey      string `json:"issue_key"`
 	Cwd           string `json:"cwd,omitempty"`
-	TerminalID    uint64 `json:"terminal_id,omitempty"`
+	TerminalID    uint64 `json:"-"`
 }
 
 // WorkspacePane summarizes a Grid terminal surface for Plan Machine and Autopilot snapshots.
@@ -40,8 +39,6 @@ type WorkspacePane struct {
 	SurfaceID  string
 	TabID      string
 	ResourceID string
-	MuxID      string
-	TerminalID uint64
 	Cwd        string
 	Command    string
 	AgentState string
@@ -302,7 +299,6 @@ func (s *Store) ListPlanIssueTabs(wsIDOrSlug string) ([]PlanIssueTab, error) {
 		item := PlanIssueTab{
 			WorkspaceID:   doc.ID,
 			WorkspaceSlug: doc.Slug,
-			MuxID:         doc.MuxID,
 			TabID:         tab.ID,
 			TabTitle:      tab.Title,
 			SurfaceID:     sfcID,
@@ -313,9 +309,6 @@ func (s *Store) ListPlanIssueTabs(wsIDOrSlug string) ([]PlanIssueTab, error) {
 			item.ResourceID = sfc.ResourceID
 			if res, rok := doc.Resources[sfc.ResourceID]; rok && res.Kind == SurfaceTerminal && res.Terminal != nil {
 				item.TerminalID = res.Terminal.TerminalID
-				if res.Terminal.MuxID != "" {
-					item.MuxID = res.Terminal.MuxID
-				}
 				if res.Terminal.Spawn != nil && res.Terminal.Spawn.Cwd != "" {
 					item.Cwd = res.Terminal.Spawn.Cwd
 				}
@@ -475,8 +468,6 @@ func (sv *Service) SnapshotWorkspacePanes(ctx context.Context, wsIDOrSlug string
 				SurfaceID:  sfcID,
 				TabID:      tabID,
 				ResourceID: rs.ResourceID,
-				MuxID:      rt.MuxID,
-				TerminalID: rt.TerminalID,
 				Cwd:        cwd,
 				Command:    cmd,
 				AgentState: agentState,
@@ -518,12 +509,9 @@ func (sv *Service) SnapshotHostPaneCwds(ctx context.Context) ([]string, error) {
 }
 
 // CaptureTerminalTail captures up to lines trailing plain-text lines from a
-// gmuxd terminal via initial screen snapshot + scrollback. Degrades
+// host gmuxd terminal via initial screen snapshot + scrollback. Degrades
 // gracefully (returns "", nil) when gmuxd is offline or the terminal is gone.
-func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, terminalID uint64, lines int) (string, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
+func (sv *Service) CaptureTerminalTail(ctx context.Context, terminalID uint64, lines int) (string, error) {
 	if terminalID == 0 {
 		return "", fmt.Errorf("%w: terminal_id must be non-zero", ErrValidation)
 	}
@@ -536,7 +524,7 @@ func (sv *Service) CaptureTerminalTail(ctx context.Context, muxID string, termin
 	if sv == nil || sv.mux == nil {
 		return "", nil
 	}
-	sockPath, err := sv.mux.SocketPath(muxID)
+	sockPath, err := sv.mux.SocketPath()
 	if err != nil {
 		return "", err
 	}

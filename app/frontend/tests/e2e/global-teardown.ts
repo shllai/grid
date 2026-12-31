@@ -3,8 +3,34 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 export function reapGmuxdDir(stateHome: string) {
+  const tryReapPidFile = (pidPath: string) => {
+    let pid = 0;
+    try {
+      pid = Number.parseInt(readFileSync(pidPath, "utf8").trim(), 10);
+    } catch {
+      return;
+    }
+    if (!Number.isInteger(pid) || pid <= 0) return;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      // May not be a process group leader.
+    }
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Best-effort.
+    }
+  };
+
   for (const appDir of ["grid", "hexokit"]) {
     const muxDir = join(stateHome, appDir, "mux");
+    tryReapPidFile(join(muxDir, "gmuxd.pid"));
     let entries: string[];
     try {
       entries = readdirSync(muxDir);
@@ -12,29 +38,7 @@ export function reapGmuxdDir(stateHome: string) {
       continue;
     }
     for (const name of entries) {
-      const pidPath = join(muxDir, name, "gmuxd.pid");
-      let pid = 0;
-      try {
-        pid = Number.parseInt(readFileSync(pidPath, "utf8").trim(), 10);
-      } catch {
-        continue;
-      }
-      if (!Number.isInteger(pid) || pid <= 0) continue;
-      try {
-        process.kill(pid, 0);
-      } catch {
-        continue;
-      }
-      try {
-        process.kill(-pid, "SIGTERM");
-      } catch {
-        // May not be a process group leader.
-      }
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch {
-        // Best-effort.
-      }
+      tryReapPidFile(join(muxDir, name, "gmuxd.pid"));
     }
   }
 }

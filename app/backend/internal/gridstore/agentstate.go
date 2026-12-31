@@ -12,13 +12,28 @@ import (
 
 	"grid/internal/apphome"
 	"grid/internal/fsatomic"
-	"grid/internal/gmux"
 )
 
 // AgentStateSidecar holds Constitution X ephemeral agent-hook telemetry for a
-// single gmuxd terminal at $XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json.
+// single gmuxd terminal at $XDG_STATE_HOME/grid/agent-state/<terminal_id>.json.
+// TerminalID and Incarnation are omitted from public API JSON serialization.
 type AgentStateSidecar struct {
-	MuxID        string `json:"mux_id"`
+	TerminalID   uint64 `json:"-"`
+	Incarnation  uint64 `json:"-"`
+	PID          int    `json:"pid,omitempty"`
+	State        string `json:"state,omitempty"`
+	StateAt      int64  `json:"state_at,omitempty"`
+	AgentSession string `json:"agent_session,omitempty"`
+	AgentResult  string `json:"agent_result,omitempty"`
+	AgentTurn    string `json:"agent_turn,omitempty"`
+	ContextUsage string `json:"context_usage,omitempty"`
+	StepStart    string `json:"step_start,omitempty"`
+	UpdatedAt    int64  `json:"updated_at,omitempty"`
+}
+
+// agentStateSidecarDisk persists private terminal_id/incarnation in the
+// local sidecar file while keeping AgentStateSidecar's public JSON free of them.
+type agentStateSidecarDisk struct {
 	TerminalID   uint64 `json:"terminal_id"`
 	Incarnation  uint64 `json:"incarnation,omitempty"`
 	PID          int    `json:"pid,omitempty"`
@@ -32,6 +47,38 @@ type AgentStateSidecar struct {
 	UpdatedAt    int64  `json:"updated_at,omitempty"`
 }
 
+func (sc AgentStateSidecar) toDisk() agentStateSidecarDisk {
+	return agentStateSidecarDisk{
+		TerminalID:   sc.TerminalID,
+		Incarnation:  sc.Incarnation,
+		PID:          sc.PID,
+		State:        sc.State,
+		StateAt:      sc.StateAt,
+		AgentSession: sc.AgentSession,
+		AgentResult:  sc.AgentResult,
+		AgentTurn:    sc.AgentTurn,
+		ContextUsage: sc.ContextUsage,
+		StepStart:    sc.StepStart,
+		UpdatedAt:    sc.UpdatedAt,
+	}
+}
+
+func (d agentStateSidecarDisk) toPublic() AgentStateSidecar {
+	return AgentStateSidecar{
+		TerminalID:   d.TerminalID,
+		Incarnation:  d.Incarnation,
+		PID:          d.PID,
+		State:        d.State,
+		StateAt:      d.StateAt,
+		AgentSession: d.AgentSession,
+		AgentResult:  d.AgentResult,
+		AgentTurn:    d.AgentTurn,
+		ContextUsage: d.ContextUsage,
+		StepStart:    d.StepStart,
+		UpdatedAt:    d.UpdatedAt,
+	}
+}
+
 func resolveAgentStateBase(baseDir string) (string, error) {
 	if baseDir != "" {
 		return baseDir, nil
@@ -39,11 +86,9 @@ func resolveAgentStateBase(baseDir string) (string, error) {
 	return apphome.AgentStateDir()
 }
 
-// AgentStatePath validates muxID and terminalID and returns the sidecar path.
-func AgentStatePath(baseDir, muxID string, terminalID uint64) (string, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
+// AgentStatePath validates terminalID and returns the sidecar path
+// (<baseDir>/<terminal_id>.json).
+func AgentStatePath(baseDir string, terminalID uint64) (string, error) {
 	if terminalID == 0 {
 		return "", fmt.Errorf("%w: terminal_id must be non-zero", ErrValidation)
 	}
@@ -51,13 +96,13 @@ func AgentStatePath(baseDir, muxID string, terminalID uint64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, muxID, strconv.FormatUint(terminalID, 10)+".json"), nil
+	return filepath.Join(root, strconv.FormatUint(terminalID, 10)+".json"), nil
 }
 
 // ReadAgentState reads one sidecar, returning (nil, nil) when missing or corrupt
 // (ephemeral telemetry degrades silently per Constitution §X).
-func ReadAgentState(baseDir, muxID string, terminalID uint64) (*AgentStateSidecar, error) {
-	path, err := AgentStatePath(baseDir, muxID, terminalID)
+func ReadAgentState(baseDir string, terminalID uint64) (*AgentStateSidecar, error) {
+	path, err := AgentStatePath(baseDir, terminalID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,25 +113,25 @@ func ReadAgentState(baseDir, muxID string, terminalID uint64) (*AgentStateSideca
 		}
 		return nil, err
 	}
-	var sc AgentStateSidecar
-	if err := json.Unmarshal(data, &sc); err != nil {
+	var disk agentStateSidecarDisk
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return nil, nil
+	}
+	sc := disk.toPublic()
+	if sc.TerminalID == 0 {
+		sc.TerminalID = terminalID
 	}
 	return &sc, nil
 }
 
-// ReadAllAgentStates returns all readable sidecars for muxID keyed by terminal_id.
-func ReadAllAgentStates(baseDir, muxID string) map[uint64]AgentStateSidecar {
+// ReadAllAgentStates returns all readable sidecars keyed by terminal_id.
+func ReadAllAgentStates(baseDir string) map[uint64]AgentStateSidecar {
 	out := make(map[uint64]AgentStateSidecar)
-	if gmux.ValidateMuxID(muxID) != nil {
-		return out
-	}
 	root, err := resolveAgentStateBase(baseDir)
 	if err != nil {
 		return out
 	}
-	dir := filepath.Join(root, muxID)
-	entries, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return out
 	}
@@ -99,19 +144,17 @@ func ReadAllAgentStates(baseDir, muxID string) map[uint64]AgentStateSidecar {
 		if err != nil || tid == 0 {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := os.ReadFile(filepath.Join(root, e.Name()))
 		if err != nil {
 			continue
 		}
-		var sc AgentStateSidecar
-		if err := json.Unmarshal(data, &sc); err != nil {
+		var disk agentStateSidecarDisk
+		if err := json.Unmarshal(data, &disk); err != nil {
 			continue
 		}
+		sc := disk.toPublic()
 		if sc.TerminalID == 0 {
 			sc.TerminalID = tid
-		}
-		if sc.MuxID == "" {
-			sc.MuxID = muxID
 		}
 		out[tid] = sc
 	}
@@ -120,7 +163,7 @@ func ReadAllAgentStates(baseDir, muxID string) map[uint64]AgentStateSidecar {
 
 // WriteAgentState atomically writes an AgentStateSidecar.
 func WriteAgentState(baseDir string, sc AgentStateSidecar) error {
-	path, err := AgentStatePath(baseDir, sc.MuxID, sc.TerminalID)
+	path, err := AgentStatePath(baseDir, sc.TerminalID)
 	if err != nil {
 		return err
 	}
@@ -130,7 +173,7 @@ func WriteAgentState(baseDir string, sc AgentStateSidecar) error {
 	if sc.UpdatedAt == 0 {
 		sc.UpdatedAt = time.Now().Unix()
 	}
-	data, err := json.MarshalIndent(sc, "", "  ")
+	data, err := json.MarshalIndent(sc.toDisk(), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -138,8 +181,8 @@ func WriteAgentState(baseDir string, sc AgentStateSidecar) error {
 }
 
 // UpdateAgentState performs a locked read-modify-write on a sidecar file.
-func UpdateAgentState(baseDir, muxID string, terminalID uint64, fn func(*AgentStateSidecar)) error {
-	path, err := AgentStatePath(baseDir, muxID, terminalID)
+func UpdateAgentState(baseDir string, terminalID uint64, fn func(*AgentStateSidecar)) error {
+	path, err := AgentStatePath(baseDir, terminalID)
 	if err != nil {
 		return err
 	}
@@ -152,7 +195,7 @@ func UpdateAgentState(baseDir, muxID string, terminalID uint64, fn func(*AgentSt
 	}
 	defer unlock()
 
-	cur, err := ReadAgentState(baseDir, muxID, terminalID)
+	cur, err := ReadAgentState(baseDir, terminalID)
 	if err != nil {
 		return err
 	}
@@ -160,11 +203,10 @@ func UpdateAgentState(baseDir, muxID string, terminalID uint64, fn func(*AgentSt
 	if cur != nil {
 		next = *cur
 	}
-	next.MuxID = muxID
 	next.TerminalID = terminalID
 	fn(&next)
 	next.UpdatedAt = time.Now().Unix()
-	data, err := json.MarshalIndent(next, "", "  ")
+	data, err := json.MarshalIndent(next.toDisk(), "", "  ")
 	if err != nil {
 		return err
 	}

@@ -181,7 +181,7 @@ func (e *engine) resumeCommittedTab(
 			if _, _, _, rerr := svc.RespawnResource(ctx, wsID, sfc.ResourceID, gridstore.RespawnResourceReq{}); rerr != nil {
 				return false
 			}
-		case gridstore.TerminalExited, gridstore.TerminalMissing, gridstore.TerminalDaemonUnavailable, gridstore.TerminalUnattached:
+		case gridstore.TerminalExited, gridstore.TerminalMissing, gridstore.TerminalDaemonUnavailable:
 			return false
 		}
 	}

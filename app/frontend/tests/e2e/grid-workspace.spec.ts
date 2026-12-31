@@ -276,19 +276,19 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
 
   /**
    * Proves: Moving a live Terminal surface from Tab A to Tab B via the
-   * promoted Row 2 solo actions menu preserves the exact `terminal_id`,
-   * `incarnation`, and live shell `$$` PID with zero PTY restart.
+   * promoted Row 2 solo actions menu preserves the live shell `$$` PID and
+   * shell state with zero PTY restart.
    *
    * Steps:
    * 1. Seed a workspace with Tab A (live solo Terminal) and Tab B (Webview).
    * 2. Echo `BEFORE_PID=$$` and set a shell variable `MARKER=alive42` in Tab A's
-   *    terminal, recording `data-terminal-id` and `data-incarnation`.
+   *    terminal.
    * 3. Open the promoted Row 2 `Surface actions` menu (`grid-solo-more`) and
    *    select `Tab B` under `Move to Tab`.
-   * 4. Switch to Tab B, assert identical `terminal_id` and `incarnation`, and
+   * 4. Switch to Tab B, assert the moved surface preserves `data-target`, and
    *    echo `$MARKER:$$` to prove the exact same shell process survived.
    */
-  test("atomic cross-tab move preserves live terminal_id, incarnation, and shell PID", async ({
+  test("atomic cross-tab move preserves live shell PID and surface target", async ({
     page,
     request,
   }) => {
@@ -308,13 +308,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
     await page.goto(`/workspace/${ws.slug}/${tabA.tabId}`);
     const term = page.getByTestId(`grid-terminal-${tabA.surfaceId}`);
     await expect(term).toHaveAttribute("data-is-owner", "true");
-
-    const origTermId = await page
-      .getByTestId(`grid-terminal-surface-${tabA.surfaceId}`)
-      .getAttribute("data-terminal-id");
-    const origInc = await page
-      .getByTestId(`grid-terminal-surface-${tabA.surfaceId}`)
-      .getAttribute("data-incarnation");
+    await expect(term).toHaveAttribute("data-target", tabA.surfaceId);
 
     await term.click();
     await page.keyboard.type("MARKER=alive42; echo BEFORE_PID=$$");
@@ -334,10 +328,10 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
     // Navigate to Tab B and confirm terminal survived without restart
     await page.getByTestId(`grid-sidebar-tab-${tabB.tabId}`).click();
     const movedWrapper = page.getByTestId(`grid-terminal-surface-${tabA.surfaceId}`);
-    await expect(movedWrapper).toHaveAttribute("data-terminal-id", origTermId!);
-    await expect(movedWrapper).toHaveAttribute("data-incarnation", origInc!);
+    await expect(movedWrapper).toHaveAttribute("data-surface-id", tabA.surfaceId);
 
     const movedTerm = page.getByTestId(`grid-terminal-${tabA.surfaceId}`);
+    await expect(movedTerm).toHaveAttribute("data-target", tabA.surfaceId);
     await expect(movedTerm).toHaveAttribute("data-is-owner", "true");
     await movedTerm.click();
     await page.keyboard.type("echo AFTER=$MARKER:$$");
@@ -348,20 +342,21 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
   });
 
   /**
-   * Proves: Smart Close detaches a live terminal into Detached Resources
-   * keeping its shell alive across re-attach, while explicit Shift+Click
-   * terminate removes it after confirmation and closed entries can be reopened.
+   * Proves: Closing a live terminal explicitly terminates only that terminal
+   * while preserving sibling terminals, Shift+Click opens confirmation without
+   * any Detach option, and Recently Closed + Reopen spawn a fresh live PTY.
    *
    * Steps:
-   * 1. Seed a workspace with a live Terminal and a Webview in Tab 1.
-   * 2. Set a shell marker `DETACH_OK=yes` in the Terminal, then click `×`
-   *    (Smart Close) to detach it into the sidebar Detached Resources tray.
-   * 3. Click `Attach` in the Detached Resources tray and verify the live shell
-   *    still prints `DETACH_OK=yes`.
-   * 4. Shift+Click `×` to open the Terminate confirmation dialog, confirm
-   *    Terminate, and verify Recently Closed records the surface and Reopen works.
+   * 1. Seed a workspace with two live Terminals in Tab 1 and verify sibling
+   *    state (`KEEP_OK=yes`).
+   * 2. Click `×` on the first terminal stack -> closes without creating a
+   *    detached tray while the sibling terminal stays live with `KEEP_OK=yes`.
+   * 3. Shift+Click `×` on the sibling stack -> opens `GridCloseDialog` without
+   *    a Detach button -> click `Terminate`.
+   * 4. Verify Recently Closed records the surface and clicking `Reopen` spawns
+   *    a fresh live terminal.
    */
-  test("Smart Close detaches live terminal cleanly and Terminate + Reopen Closed work", async ({
+  test("explicit close terminates only target terminal and Reopen Closed spawns fresh PTY", async ({
     page,
     request,
   }) => {
@@ -369,68 +364,65 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
     const ws = await seedWorkspace(request, "close-ws", "Close WS");
     const tab1 = await seedTab(request, ws.id, ws.rev, "Main", {
       kind: "terminal",
-      title: "Detachable",
+      title: "CloseTarget",
       terminal: { cwd: "/tmp" },
     });
-    const sWeb = await addSurfaceApi(request, ws.id, tab1.rev, tab1.tabId, {
+    const sSibling = await addSurfaceApi(request, ws.id, tab1.rev, tab1.tabId, {
       target_stack_id: tab1.stackId,
       split_dir: "h",
       split_after: true,
-      surface: { kind: "webview", title: "KeepOpen", webview: { url: "/present/@0/keep.html" } },
+      surface: { kind: "terminal", title: "KeepSibling", terminal: { cwd: "/tmp" } },
     });
-    void sWeb;
 
     await page.goto(`/workspace/${ws.slug}/${tab1.tabId}`);
-    const term = page.getByTestId(`grid-terminal-${tab1.surfaceId}`);
-    // Click the unfocused split to focus its stack (promoting stream priority normal -> high).
-    await term.click();
-    await expect(term).toHaveAttribute("data-is-owner", "true");
-    await page.keyboard.type("DETACH_OK=yes");
-    await page.keyboard.press("Enter");
-    await expect(term.getByTestId("grid-accessible-layer")).toContainText("DETACH_OK=yes");
+    const term1 = page.getByTestId(`grid-terminal-${tab1.surfaceId}`);
+    const term2 = page.getByTestId(`grid-terminal-${sSibling.surfaceId}`);
+    await expect(term1).toHaveAttribute("data-is-owner", "true");
+    await expect(term2).toHaveAttribute("data-is-owner", "true");
 
-    // Smart Close live terminal -> detaches into Detached Resources tray
+    await term2.click();
+    await page.keyboard.type("KEEP_OK=yes");
+    await page.keyboard.press("Enter");
+    await expect(term2.getByTestId("grid-accessible-layer")).toContainText("KEEP_OK=yes");
+
+    // Direct close on stack 1 terminates only terminal 1; no detached tray exists
     await page.getByTestId(`grid-stack-close-${tab1.stackId}`).click();
-    const detachedTray = page.getByTestId("grid-detached-tray");
-    await expect(detachedTray).toBeVisible();
+    await expect(page.getByTestId("grid-detached-tray")).toHaveCount(0);
+    await expect(page.getByTestId(`grid-terminal-${tab1.surfaceId}`)).toHaveCount(0);
 
-    // Re-attach from tray -> shell variable survives
-    await detachedTray.locator("[data-testid^='grid-attach-btn-']").first().click();
-    const reattachedTerm = page.locator("[data-testid^='grid-terminal-sfc_']").first();
-    await expect(reattachedTerm).toHaveAttribute("data-is-owner", "true");
-    await reattachedTerm.click();
-    await page.keyboard.type("echo CHECK=$DETACH_OK");
+    // Sibling terminal remains live with shell state intact
+    await term2.click();
+    await page.keyboard.type("echo CHECK=$KEEP_OK");
     await page.keyboard.press("Enter");
-    await expect(reattachedTerm.getByTestId("grid-accessible-layer")).toContainText(
-      "CHECK=yes",
-    );
+    await expect(term2.getByTestId("grid-accessible-layer")).toContainText("CHECK=yes");
 
-    // Explicit Shift+Click Terminate -> confirm dialog -> Recently Closed -> Reopen
-    const currentStack = page.locator("[data-grid-stack-id]").first();
-    const stackId = await currentStack.getAttribute("data-grid-stack-id");
-    await page.getByTestId(`grid-stack-close-${stackId}`).click({ modifiers: ["Shift"] });
+    // Shift+Click Terminate on remaining solo terminal -> confirm dialog (no Detach button) -> Recently Closed -> Reopen
+    await page.getByTestId("grid-solo-close").click({ modifiers: ["Shift"] });
     await expect(page.getByTestId("grid-close-dialog")).toBeVisible();
+    await expect(page.getByTestId("grid-close-dialog-detach")).toHaveCount(0);
     await page.getByTestId("grid-close-dialog-terminate").click();
 
     const closedTray = page.getByTestId("grid-closed-tray");
     await expect(closedTray).toBeVisible();
     await closedTray.locator("[data-testid^='grid-reopen-btn-']").first().click();
-    await expect(page.locator("[data-testid^='grid-terminal-sfc_']")).toBeVisible();
+    const reopened = page.locator("[data-testid^='grid-terminal-sfc_']").first();
+    await expect(reopened).toBeVisible();
+    await expect(reopened).toHaveAttribute("data-is-owner", "true");
   });
 
   /**
-   * Proves: Empty workspaces and webview-only tabs start zero `gmuxd`
-   * daemons (`mux_running: false`), and an exited terminal renders an honest
-   * overlay whose Respawn action increments incarnation and restores live I/O.
+   * Proves: Creating an empty workspace and a webview-only tab never starts
+   * `gmuxd` (preserves prior `mux_running` state), and an exited terminal
+   * renders an honest overlay whose Respawn action restores live I/O.
    *
    * Steps:
-   * 1. Create an empty workspace via `/workspace` Empty Host onboarding and verify
-   *    the Empty Workspace state reports `gmuxd: stopped (lazy)`.
+   * 1. Create an empty workspace via `/workspace` Empty Host onboarding and
+   *    record `mux_running` before creating any terminal.
    * 2. Click `+ Webview` to create a webview-only tab and assert `/api/grid/host`
-   *    still reports `mux_running: false`.
-   * 3. Add a terminal via API that prints `BYE_TERM` and exits (`exit 0`),
-   *    reload/reconcile to observe the `exited` overlay, click `Respawn Process`,
-   *    and verify incarnation advances cleanly to a live terminal.
+   *    keeps `mux_running` unchanged (never starts `gmuxd` for non-terminals).
+   * 3. Add a terminal via API that exits (`exit 0`), reload/reconcile to observe
+   *    the `exited` overlay, click `Respawn Process`, and verify live terminal I/O
+   *    returns cleanly.
    */
   test("empty workspace, webview-only 0-PTY tab, and exited terminal respawn recovery", async ({
     page,
@@ -444,12 +436,11 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
     await page.getByTestId("grid-empty-host-submit").click();
 
     await expect(page.getByTestId("grid-empty-workspace")).toBeVisible();
-    await expect(page.getByTestId("grid-mux-status-badge")).toHaveAttribute(
-      "data-mux-running",
-      "false",
-    );
+    const muxBadge = page.getByTestId("grid-mux-status-badge");
+    await expect(muxBadge).toBeVisible();
+    const initialMuxRunning = await muxBadge.getAttribute("data-mux-running");
 
-    // Create webview-only tab -> mux_running remains false
+    // Create webview-only tab -> mux_running remains unchanged (never starts gmuxd)
     await page.getByTestId("grid-empty-ws-new-webview").click();
     await expect(page.locator("[data-testid^='grid-webview-surface-']")).toBeVisible();
     const hostCheck = await request.get("/api/grid/host");
@@ -457,7 +448,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
       workspaces: Array<{ id: string; slug: string; mux_running: boolean; rev: number }>;
     };
     const zeroWs = hostJson.workspaces.find((w) => w.slug === "zero-mux")!;
-    expect(zeroWs.mux_running).toBe(false);
+    expect(String(zeroWs.mux_running)).toBe(initialMuxRunning);
 
     // Seed an interactive terminal tab, exit its shell naturally, then respawn
     const wsRes = await request.get(`/api/grid/workspaces/${zeroWs.id}`);
@@ -493,9 +484,14 @@ test.describe("Grid Mixed-Surface Workspace UI (real gmuxd)", () => {
     await expect(overlay).toHaveAttribute("data-state", "exited");
     await page.getByTestId("grid-overlay-respawn-btn").click();
 
-    await expect(page.getByTestId(`grid-terminal-surface-${exitedTab.surfaceId}`)).toHaveAttribute(
-      "data-incarnation",
-      "2",
+    await expect(page.getByTestId("grid-surface-overlay")).toHaveCount(0);
+    const respawnedTerm = page.getByTestId(`grid-terminal-${exitedTab.surfaceId}`);
+    await expect(respawnedTerm).toHaveAttribute("data-is-owner", "true");
+    await respawnedTerm.click();
+    await page.keyboard.type("echo RESPAWN_LIVE_OK");
+    await page.keyboard.press("Enter");
+    await expect(respawnedTerm.getByTestId("grid-accessible-layer")).toContainText(
+      "RESPAWN_LIVE_OK",
     );
   });
 

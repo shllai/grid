@@ -139,13 +139,13 @@ func GridDir() (string, error) {
 	return stateLeaf("grid")
 }
 
-// MuxDir is the per-workspace gmuxd state root, <state>/mux/<mux_id>.
+// MuxDir is the single host gmuxd state root, <state>/mux.
 func MuxDir() (string, error) {
 	return stateLeaf("mux")
 }
 
 // AgentStateDir holds ephemeral agent-hook telemetry sidecars keyed by
-// <state>/agent-state/<mux_id>/<terminal_id>.json.
+// <state>/agent-state/<terminal_id>.json.
 func AgentStateDir() (string, error) {
 	return stateLeaf("agent-state")
 }

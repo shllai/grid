@@ -209,7 +209,6 @@ export async function mockPlan(
             id: `ws_${SERVER}`,
             slug: SERVER,
             name: SERVER,
-            mux_id: `ws_${SERVER}`,
             store_state: "ok",
             tab_count: 2,
             mux_running: false,
@@ -232,7 +231,6 @@ export async function mockPlan(
           id: `ws_${SERVER}`,
           slug: SERVER,
           name: SERVER,
-          mux_id: `ws_${SERVER}`,
           tab_order: ["tab_home", "tab_chart"],
           tabs: {
             tab_home: {
@@ -274,7 +272,7 @@ export async function mockPlan(
           sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
           sfc_2: { id: "sfc_2", kind: "webview", resource_id: "res_2", state: "ready" },
         },
-        daemons: { [`ws_${SERVER}`]: { mux_id: `ws_${SERVER}`, reachable: false } },
+        engine: { reachable: false, status: "stopped" },
       },
     }),
   );

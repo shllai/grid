@@ -63,7 +63,7 @@ func setupCmdGridRiffFixture(t *testing.T) (*httptest.Server, *gridstore.Store, 
 		t.Fatal(err)
 	}
 	wsPrimary := wsPrimaryDoc.ID
-	t.Cleanup(func() { muxMgr.StopForTest(wsPrimary) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	_, wsDottedDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: 1,
@@ -75,7 +75,6 @@ func setupCmdGridRiffFixture(t *testing.T) (*httptest.Server, *gridstore.Store, 
 		t.Fatal(err)
 	}
 	wsDotted := wsDottedDoc.ID
-	t.Cleanup(func() { muxMgr.StopForTest(wsDotted) })
 
 	_, _, _, err = svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: 2,
@@ -144,8 +143,52 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 		t.Fatalf("expected canonical URL in text output, got %q", stdout.String())
 	}
 
-	// 3. GMUX_SOCKET selects matching workspace when --workspace/-L is omitted.
-	t.Setenv("GMUX_SOCKET", wsDotted)
+	// 3. GMUX_SOCKET + GMUX_TERMINAL_ID resolves owning workspace via state.db when --workspace/-L is omitted.
+	// Seed a terminal surface in wsDotted inside XDG_STATE_HOME's state.db.
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	roSeed := gridstore.NewStore(filepath.Join(stateHome, "grid", "grid"))
+	t.Cleanup(func() { _ = roSeed.Close() })
+	dotTabID := gridstore.NewTabID()
+	dotStkID := gridstore.NewStackID()
+	dotSfcID := gridstore.NewSurfaceID()
+	dotResID := gridstore.NewResourceID()
+	if _, _, _, err := roSeed.CreateWorkspace(gridstore.WorkspaceDoc{
+		SchemaVersion: gridstore.SchemaVersion1,
+		ID:            wsDotted,
+		Slug:          "ws.dotted",
+		Name:          "Dotted",
+		TabOrder:      []string{dotTabID},
+		Tabs: map[string]gridstore.Tab{
+			dotTabID: {
+				ID:             dotTabID,
+				Title:          "dot",
+				FocusedStackID: dotStkID,
+				Layout: &gridstore.LayoutNode{
+					Type:            gridstore.LayoutStack,
+					ID:              dotStkID,
+					ActiveSurfaceID: dotSfcID,
+					SurfaceIDs:      []string{dotSfcID},
+				},
+			},
+		},
+		Surfaces: map[string]gridstore.Surface{
+			dotSfcID: {ID: dotSfcID, Kind: gridstore.SurfaceTerminal, ResourceID: dotResID},
+		},
+		Resources: map[string]gridstore.Resource{
+			dotResID: {
+				ID:       dotResID,
+				Kind:     gridstore.SurfaceTerminal,
+				Terminal: &gridstore.TerminalResource{TerminalID: 77, LastIncarnation: 1},
+			},
+		},
+	}, 0, gridstore.OpSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = roSeed.Close()
+
+	t.Setenv("GMUX_SOCKET", filepath.Join(stateHome, "grid", "mux", "gmux.sock"))
+	t.Setenv("GMUX_TERMINAL_ID", "77")
 	stdout.Reset()
 	stderr.Reset()
 	root3 := newRootCmd()
@@ -153,7 +196,7 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 	root3.SetErr(&stderr)
 	root3.SetArgs([]string{"riff", "--cmd", "sleep 30", "--repo", repo, "--json"})
 	if err := root3.Execute(); err != nil {
-		t.Fatalf("grid riff with GMUX_SOCKET failed: %v", err)
+		t.Fatalf("grid riff with GMUX_SOCKET+GMUX_TERMINAL_ID failed: %v", err)
 	}
 	var env3 struct {
 		Result riff.GridResult `json:"result"`
@@ -162,28 +205,7 @@ func TestChannelGridRiffDefaultsWithoutTMUXAndEmitsCanonicalURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	if env3.Result.WorkspaceID != wsDotted {
-		t.Fatalf("expected GMUX_SOCKET to select wsDotted (%s), got %s", wsDotted, env3.Result.WorkspaceID)
-	}
-
-	// 3b. Full GMUX_SOCKET path (.../mux/<mux_id>/gmux.sock) extracts <mux_id> cleanly.
-	t.Setenv("GMUX_SOCKET", filepath.Join(t.TempDir(), "mux", wsDotted, "gmux.sock"))
-	stdout.Reset()
-	stderr.Reset()
-	root3b := newRootCmd()
-	root3b.SetOut(&stdout)
-	root3b.SetErr(&stderr)
-	root3b.SetArgs([]string{"riff", "--cmd", "sleep 30", "--repo", repo, "--json"})
-	if err := root3b.Execute(); err != nil {
-		t.Fatalf("grid riff with full GMUX_SOCKET path failed: %v", err)
-	}
-	var env3b struct {
-		Result riff.GridResult `json:"result"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &env3b); err != nil {
-		t.Fatal(err)
-	}
-	if env3b.Result.WorkspaceID != wsDotted {
-		t.Fatalf("expected full GMUX_SOCKET path to select wsDotted (%s), got %s", wsDotted, env3b.Result.WorkspaceID)
+		t.Fatalf("expected GMUX_SOCKET+GMUX_TERMINAL_ID to select wsDotted (%s), got %s", wsDotted, env3.Result.WorkspaceID)
 	}
 
 	// 4. Remote --host from non-git local cwd with remote --repo succeeds.
@@ -242,7 +264,7 @@ func TestChannelGridRiff_TimeoutReconciliationProducesOneWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsDoc.ID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	repo := initTestGitRepo(t)
 	wtPath := t.TempDir()

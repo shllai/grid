@@ -78,7 +78,7 @@ func TestSpawnOperatorTabBridge(t *testing.T) {
 	if _, _, _, err := store.CreateWorkspace(doc, 0, OpSpec{}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

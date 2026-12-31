@@ -159,8 +159,10 @@ test("reapGmuxdDir and test-e2e reap_gmuxd_under reap detached gmuxd.pid under b
   const stateHome = mkdtempSync(join(tmpdir(), "gmuxd-reap-"));
   t.after(() => rmSync(stateHome, { recursive: true, force: true }));
 
-  const spawnDetached = (muxSubdir) => {
-    const dir = join(stateHome, muxSubdir, "mux", "mux_ws_1");
+  const spawnDetached = (muxSubdir, nested = false) => {
+    const dir = nested
+      ? join(stateHome, muxSubdir, "mux", "mux_ws_1")
+      : join(stateHome, muxSubdir, "mux");
     mkdirSync(dir, { recursive: true });
     // Reparent via a short-lived subshell (mirroring a Setsid daemon) so the
     // exited process is reaped by init rather than sitting as an unawaited zombie.
@@ -183,17 +185,20 @@ test("reapGmuxdDir and test-e2e reap_gmuxd_under reap detached gmuxd.pid under b
     return pid;
   };
 
-  // 1. global-teardown.ts reapGmuxdDir handles both grid/mux and hexokit/mux
-  const gridPid = spawnDetached("grid");
-  const hexokitPid = spawnDetached("hexokit");
+  // 1. global-teardown.ts reapGmuxdDir handles flat grid/mux/gmuxd.pid, flat hexokit/mux/gmuxd.pid, and nested legacy pidfiles
+  const gridPid = spawnDetached("grid", false);
+  const hexokitPid = spawnDetached("hexokit", false);
+  const legacyPid = spawnDetached("grid", true);
   reapGmuxdDir(stateHome);
   await delay(100);
   assert.throws(() => process.kill(gridPid, 0), { code: "ESRCH" });
   assert.throws(() => process.kill(hexokitPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(legacyPid, 0), { code: "ESRCH" });
 
-  // 2. scripts/test-e2e.sh reap_gmuxd_under handles both grid/mux and hexokit/mux
-  const shGridPid = spawnDetached("grid");
-  const shHexokitPid = spawnDetached("hexokit");
+  // 2. scripts/test-e2e.sh reap_gmuxd_under handles flat grid/mux/gmuxd.pid, hexokit/mux/gmuxd.pid, and nested legacy pidfiles
+  const shGridPid = spawnDetached("grid", false);
+  const shHexokitPid = spawnDetached("hexokit", false);
+  const shLegacyPid = spawnDetached("hexokit", true);
   const extract = spawnSync(
     "bash",
     [
@@ -208,6 +213,7 @@ test("reapGmuxdDir and test-e2e reap_gmuxd_under reap detached gmuxd.pid under b
   await delay(50);
   assert.throws(() => process.kill(shGridPid, 0), { code: "ESRCH" });
   assert.throws(() => process.kill(shHexokitPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(shLegacyPid, 0), { code: "ESRCH" });
 });
 
 test("e2e-shard covers every spec file exactly once with zero empty shards for N=5,6,7", () => {

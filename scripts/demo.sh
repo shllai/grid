@@ -592,7 +592,7 @@ cleanup_cli_rigs() {
   for rig in "$cli_scratch"/{before,after}; do
     for mux_base in "$rig/home/.local/state/grid/mux" "$rig/home/.local/state/hexokit/mux"; do
       [[ -d "$mux_base" ]] || continue
-      for pidfile in "$mux_base"/*/gmuxd.pid; do
+      for pidfile in "$mux_base/gmuxd.pid" "$mux_base"/*/gmuxd.pid; do
         [[ -f "$pidfile" ]] || continue
         pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
         case "$pid" in ""|*[!0-9]*) continue ;; esac

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -712,10 +713,16 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 	}
 	if explicitWS == "" && client.Target().Source == gridclient.TargetSourceLocal {
 		if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-			if strings.Contains(sock, "/") {
-				explicitWS = filepath.Base(filepath.Dir(sock))
-			} else {
-				explicitWS = sock
+			if termStr := strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")); termStr != "" {
+				if tid, perr := strconv.ParseUint(termStr, 10, 64); perr == nil && tid > 0 {
+					if store, serr := gridstore.OpenDefaultReadOnlyStore(); serr == nil {
+						wsDoc, _, _, found, rerr := store.ResolveTerminalOwner(tid)
+						_ = store.Close()
+						if rerr == nil && found {
+							explicitWS = wsDoc.Slug
+						}
+					}
+				}
 			}
 		}
 	}
@@ -752,7 +759,7 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		return sink.Envelope(results, nil)
 	}
 	for _, r := range results {
-		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.WorkspaceSlug, r.TabID, len(r.TerminalIDs), r.WorktreePath, r.URL)
+		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.WorkspaceSlug, r.TabID, len(r.SurfaceIDs), r.WorktreePath, r.URL)
 	}
 	return nil
 }

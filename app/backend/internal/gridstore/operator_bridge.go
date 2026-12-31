@@ -24,16 +24,13 @@ type OperatorTabSpec struct {
 	Rows              uint16
 }
 
-// OperatorTabResult reports the created Grid workspace/tab/surface/terminal IDs.
+// OperatorTabResult reports the created public Grid workspace/tab/surface/resource IDs.
 type OperatorTabResult struct {
 	WorkspaceID   string `json:"workspace_id"`
 	WorkspaceSlug string `json:"workspace_slug"`
-	MuxID         string `json:"mux_id"`
 	TabID         string `json:"tab_id"`
 	SurfaceID     string `json:"surface_id"`
 	ResourceID    string `json:"resource_id"`
-	TerminalID    uint64 `json:"terminal_id"`
-	Incarnation   uint64 `json:"incarnation"`
 }
 
 // SpawnOperatorTab spawns an operator attempt terminal directly into a Grid
@@ -108,17 +105,12 @@ func (sv *Service) SpawnOperatorTab(ctx context.Context, spec OperatorTabSpec) (
 	}
 
 	var sfcID, resID string
-	var termID, inc uint64
 	if tab.Layout != nil {
 		surfaces := DFSSurfaces(tab.Layout)
 		if len(surfaces) > 0 {
 			sfcID = surfaces[0]
 			if sfc, ok := updated.Surfaces[sfcID]; ok {
 				resID = sfc.ResourceID
-				if res, rok := updated.Resources[resID]; rok && res.Terminal != nil {
-					termID = res.Terminal.TerminalID
-					inc = res.Terminal.LastIncarnation
-				}
 			}
 		}
 	}
@@ -126,11 +118,8 @@ func (sv *Service) SpawnOperatorTab(ctx context.Context, spec OperatorTabSpec) (
 	return OperatorTabResult{
 		WorkspaceID:   updated.ID,
 		WorkspaceSlug: updated.Slug,
-		MuxID:         updated.MuxID,
 		TabID:         tab.ID,
 		SurfaceID:     sfcID,
 		ResourceID:    resID,
-		TerminalID:    termID,
-		Incarnation:   inc,
 	}, nil
 }

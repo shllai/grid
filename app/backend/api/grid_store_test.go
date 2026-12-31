@@ -85,7 +85,7 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 	}
 	wsID := createWSResp.Workspace.ID
 	t.Cleanup(func() {
-		muxMgr.StopForTest(wsID)
+		muxMgr.StopForTest()
 		_ = svc
 	})
 
@@ -210,10 +210,9 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 		t.Fatalf("resolve CanonicalPath = %q, want %q", resolved.CanonicalPath, wantCanonPath)
 	}
 
-	// Close terminal with mode=terminate -> appears in GET /closed -> reopen
+	// Close terminal -> appears in GET /closed -> reopen
 	recClose := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+termSfcID+"/close", map[string]any{
 		"expected_rev": 4,
-		"mode":         "terminate",
 	})
 	if recClose.Code != http.StatusOK {
 		t.Fatalf("close surface = %d: %s", recClose.Code, recClose.Body.String())

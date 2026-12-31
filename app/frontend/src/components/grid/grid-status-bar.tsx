@@ -99,8 +99,8 @@ export function GridStatusBar({
     : !daemonHealth
       ? "stopped (lazy)"
       : daemonHealth.reachable
-        ? `live (${daemonHealth.mux_id})`
-        : `unavailable (${daemonHealth.mux_id})`;
+        ? "live"
+        : "unavailable";
 
   const diagDotClass = !workspace
     ? "bg-text-secondary"
@@ -215,9 +215,7 @@ export function GridStatusBar({
             {focusedSurface.kind === "terminal" && term ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-text-secondary">Terminal</span>
-                <span className="truncate text-text-primary">
-                  term #{term.terminal_id} · inc #{term.incarnation} ({term.state})
-                </span>
+                <span className="truncate text-text-primary">{term.state}</span>
               </div>
             ) : focusedReconciled?.state ? (
               <div className="flex items-center justify-between gap-2">

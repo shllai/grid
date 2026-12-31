@@ -47,7 +47,7 @@ func TestGridSpawnerPreservesGroupAndPlanDone(t *testing.T) {
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
 
 	wsID := gridstore.NewWorkspaceID()
-	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		Rev:           1,
@@ -55,7 +55,6 @@ func TestGridSpawnerPreservesGroupAndPlanDone(t *testing.T) {
 		ID:            wsID,
 		Slug:          "hexokit",
 		Name:          "HexoKit",
-		MuxID:         wsID,
 		Ephemeral:     true,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},

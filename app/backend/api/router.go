@@ -938,7 +938,7 @@ func (s *Server) getGmuxResolver() gmux.SocketResolver {
 	if s.gmuxResolver != nil {
 		return s.gmuxResolver
 	}
-	return gmux.StateDirResolver{}
+	return gmux.HostSocketResolver{}
 }
 
 // GmuxViewers returns the Server's ephemeral GmuxViewerRegistry.
@@ -1287,7 +1287,6 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/grid/workspaces/{wsId}/surfaces/{surfaceId}/close", s.handleGridSurfaceClose)
 	r.Post("/api/grid/workspaces/{wsId}/layout", s.handleGridLayout)
 	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/respawn", s.handleGridResourceRespawn)
-	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/attach", s.handleGridResourceAttach)
 	r.Get("/api/grid/workspaces/{wsId}/closed", s.handleGridClosedList)
 	r.Post("/api/grid/workspaces/{wsId}/closed/{closedId}/reopen", s.handleGridClosedReopen)
 	r.Get("/api/grid/terminals", s.handleGridTerminalsList)

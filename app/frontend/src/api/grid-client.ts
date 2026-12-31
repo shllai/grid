@@ -4,7 +4,6 @@ import {
   type HostConnection,
 } from "@/lib/host-connection";
 import type {
-  CloseMode,
   ClosedEntry,
   GuiResource,
   HostDoc,
@@ -210,7 +209,6 @@ export interface UpdateTabRequest {
 export interface CloseRequest {
   expected_rev: number;
   op_id?: string;
-  mode?: CloseMode;
 }
 
 export interface AddSurfaceRequest {
@@ -264,21 +262,6 @@ export interface RespawnResourceRequest {
   op_id?: string;
   cwd?: string;
   argv?: string[];
-}
-
-export interface AttachResourceRequest {
-  expected_rev: number;
-  op_id?: string;
-  tab_id: string;
-  target_stack_id?: string;
-  index?: number;
-  split_dir?: SplitDir;
-  split_after?: boolean;
-  split_ratio?: number;
-  title?: string;
-  mux_id?: string;
-  terminal_id?: number;
-  incarnation?: number;
 }
 
 export interface ReopenClosedRequest {
@@ -467,21 +450,6 @@ export function respawnGridResource(
 }> {
   return gridPost(
     `/api/grid/workspaces/${encodeURIComponent(wsIdOrSlug)}/resources/${encodeURIComponent(resId)}/respawn`,
-    req,
-  );
-}
-
-export function attachGridResource(
-  wsIdOrSlug: string,
-  resId: string,
-  req: AttachResourceRequest,
-): Promise<{
-  workspace: WorkspaceDoc;
-  surface: Surface;
-  idempotent_replay: boolean;
-}> {
-  return gridPost(
-    `/api/grid/workspaces/${encodeURIComponent(wsIdOrSlug)}/resources/${encodeURIComponent(resId)}/attach`,
     req,
   );
 }

@@ -8,7 +8,7 @@ const SHORTCUT_ROWS: Array<{ keys: string; description: string }> = [
   { keys: "Alt+↑ / Alt+↓", description: "Switch previous / next tab" },
   { keys: "Alt+M", description: "Maximize / restore focused stack" },
   { keys: "Escape", description: "Restore maximized stack" },
-  { keys: "Alt+W", description: "Smart close (detach live terminal / close view)" },
+  { keys: "Alt+W", description: "Close focused surface" },
   { keys: "Shift+Alt+W", description: "Terminate focused surface (with confirmation)" },
   { keys: "Alt+N", description: "Create new tab" },
   { keys: "Alt+B", description: "Toggle Grid sidebar" },

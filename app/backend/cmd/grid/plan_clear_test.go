@@ -5,13 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"grid/internal/gridstore"
 	"grid/internal/linear"
 	"grid/internal/operator"
 )
@@ -186,7 +186,33 @@ func clearRig(t *testing.T) (fake *clearLinear, cronDir string) {
 	}
 	if wsID, err := activePlanRig.store.ResolveWorkspaceID("work-ws"); err == nil {
 		if doc, err := activePlanRig.store.ReadWorkspace(wsID); err == nil {
-			t.Setenv("GMUX_SOCKET", doc.MuxID)
+			tabID := gridstore.NewTabID()
+			stkID := gridstore.NewStackID()
+			sfcID := gridstore.NewSurfaceID()
+			resID := gridstore.NewResourceID()
+			_, _, _, _ = activePlanRig.store.MutateWorkspace(wsID, doc.Rev, gridstore.OpSpec{}, func(d *gridstore.WorkspaceDoc) ([]byte, error) {
+				d.TabOrder = []string{tabID}
+				d.Tabs[tabID] = gridstore.Tab{
+					ID:             tabID,
+					Title:          "work",
+					FocusedStackID: stkID,
+					Layout: &gridstore.LayoutNode{
+						Type:            gridstore.LayoutStack,
+						ID:              stkID,
+						ActiveSurfaceID: sfcID,
+						SurfaceIDs:      []string{sfcID},
+					},
+				}
+				d.Surfaces[sfcID] = gridstore.Surface{ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID}
+				d.Resources[resID] = gridstore.Resource{
+					ID:       resID,
+					Kind:     gridstore.SurfaceTerminal,
+					Terminal: &gridstore.TerminalResource{TerminalID: 5001, LastIncarnation: 1},
+				}
+				return nil, nil
+			})
+			t.Setenv("GMUX_SOCKET", filepath.Join(activePlanRig.stateDir, "grid", "mux", "gmux.sock"))
+			t.Setenv("GMUX_TERMINAL_ID", "5001")
 		}
 	}
 	return fake, filepath.Join(activePlanRig.stateDir, "grid", "operator")
@@ -203,10 +229,6 @@ func useDaemon(t *testing.T, handler http.HandlerFunc) {
 		return
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		workMux := os.Getenv("GMUX_SOCKET")
-		if workMux == "" {
-			workMux = "ws_01TESTWORK"
-		}
 		switch {
 		case r.URL.Path == "/api/health":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -218,8 +240,8 @@ func useDaemon(t *testing.T, handler http.HandlerFunc) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"store_state": "ok",
 				"workspaces": []map[string]any{
-					{"id": "ws_01TESTWORK", "slug": "work-ws", "mux_id": workMux},
-					{"id": "ws_01TESTOTHR", "slug": "other-ws", "mux_id": "ws_01TESTOTHR"},
+					{"id": "ws_01TESTWORK", "slug": "work-ws"},
+					{"id": "ws_01TESTOTHR", "slug": "other-ws"},
 				},
 			})
 		case r.URL.Path == "/api/plans" && r.Method == http.MethodGet:

@@ -47,9 +47,6 @@ export interface GridSidebarProps {
   onReorderTabs: (tabOrder: string[]) => void;
   onRenameTab: (tabId: string, title: string) => void;
   onRequestCloseTab: (tab: Tab, forceConfirm: boolean) => void;
-  onAttachDetached: (resId: string) => void;
-  onAdoptUnattached: (muxId: string, terminalId: number, incarnation: number) => void;
-  onTerminateDetached: (resId: string) => void;
   closedEntries: ClosedEntry[];
   onReopenClosed: (closedId: string) => void;
 }
@@ -438,9 +435,6 @@ export function GridSidebar({
   onReorderTabs,
   onRenameTab,
   onRequestCloseTab,
-  onAttachDetached,
-  onAdoptUnattached,
-  onTerminateDetached,
   closedEntries,
   onReopenClosed,
 }: GridSidebarProps) {
@@ -540,9 +534,6 @@ export function GridSidebar({
     tabEditSettledRef.current = true;
     setEditingTabId(null);
   };
-
-  const detachedResources = workspaceData?.detached_resources ?? [];
-  const unattachedTerminals = workspaceData?.unattached_terminals ?? [];
 
   return (
     <GridSidebarLauncherProvider
@@ -739,84 +730,6 @@ export function GridSidebar({
                     />
                   );
                 })}
-              </div>
-            )}
-
-            {/* Detached Resources & Unattached Terminals tray */}
-            {(detachedResources.length > 0 || unattachedTerminals.length > 0) && (
-              <div
-                data-testid="grid-detached-tray"
-                className="space-y-1.5 px-2 py-2 border-t border-border"
-              >
-                <div className="text-[10px] uppercase tracking-wider text-text-muted">
-                  Detached & Unattached ({detachedResources.length + unattachedTerminals.length})
-                </div>
-
-                {detachedResources.map((res) => {
-                  const meta = surfaceKindMeta(res.kind);
-                  const term = res.terminal;
-                  const label = term
-                    ? `${meta.label} #${term.terminal_id} (${term.state})`
-                    : `${meta.label} (${res.id})`;
-                  return (
-                    <div
-                      key={res.id}
-                      data-testid={`grid-detached-item-${res.id}`}
-                      className="rounded border border-border bg-bg-card p-1.5 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-1 text-[11px]">
-                        <span className="truncate text-text-primary">{label}</span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Control
-                          variant="wide"
-                          type="button"
-                          disabled={mutating}
-                          data-testid={`grid-attach-btn-${res.id}`}
-                          onClick={() => onAttachDetached(res.id)}
-                          className="px-2 py-0.5 text-[10px] min-h-[22px] coarse:min-h-[34px] border-accent/60 text-accent"
-                        >
-                          Attach
-                        </Control>
-                        <Control
-                          variant="confirm"
-                          danger
-                          type="button"
-                          disabled={mutating}
-                          data-testid={`grid-detached-terminate-btn-${res.id}`}
-                          onClick={() => onTerminateDetached(res.id)}
-                          className="px-2 py-0.5 text-[10px] min-h-[22px] coarse:min-h-[34px]"
-                        >
-                          Terminate
-                        </Control>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {unattachedTerminals.map((ut) => (
-                  <div
-                    key={`${ut.mux_id}:${ut.terminal_id}`}
-                    data-testid={`grid-unattached-item-${ut.terminal_id}`}
-                    className="rounded border border-border bg-bg-card p-1.5 flex items-center justify-between gap-1.5"
-                  >
-                    <span className="truncate text-[11px] text-text-secondary">
-                      PTY #{ut.terminal_id} · inc #{ut.incarnation}
-                    </span>
-                    <Control
-                      variant="wide"
-                      type="button"
-                      disabled={mutating}
-                      data-testid={`grid-adopt-btn-${ut.terminal_id}`}
-                      onClick={() =>
-                        onAdoptUnattached(ut.mux_id, ut.terminal_id, ut.incarnation)
-                      }
-                      className="px-2 py-0.5 text-[10px] min-h-[22px] coarse:min-h-[34px] border-accent/60 text-accent shrink-0"
-                    >
-                      Adopt
-                    </Control>
-                  </div>
-                ))}
               </div>
             )}
 

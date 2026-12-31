@@ -123,7 +123,6 @@ const (
 	TerminalRestorable        TerminalLiveState = "restorable"
 	TerminalMissing           TerminalLiveState = "missing"
 	TerminalDaemonUnavailable TerminalLiveState = "daemon_unavailable"
-	TerminalUnattached        TerminalLiveState = "unattached"
 )
 
 // String returns the canonical wire string.
@@ -140,8 +139,6 @@ func (s TerminalLiveState) String() string {
 		return "missing"
 	case TerminalDaemonUnavailable:
 		return "daemon_unavailable"
-	case TerminalUnattached:
-		return "unattached"
 	}
 	return string(s)
 }
@@ -159,8 +156,6 @@ func ParseTerminalLiveState(s string) (TerminalLiveState, error) {
 		return TerminalMissing, nil
 	case string(TerminalDaemonUnavailable):
 		return TerminalDaemonUnavailable, nil
-	case string(TerminalUnattached):
-		return TerminalUnattached, nil
 	default:
 		return "", fmt.Errorf("%w: unknown terminal live state %q", ErrInvalidEnum, s)
 	}
@@ -215,38 +210,6 @@ func ParseSurfaceLiveState(s string) (SurfaceLiveState, error) {
 		return SurfaceGUIUnavailable, nil
 	default:
 		return "", fmt.Errorf("%w: unknown surface live state %q", ErrInvalidEnum, s)
-	}
-}
-
-// CloseMode selects view-detach vs resource-terminate semantics.
-type CloseMode string
-
-const (
-	CloseDetach    CloseMode = "detach"
-	CloseTerminate CloseMode = "terminate"
-)
-
-// String returns the canonical wire string.
-func (m CloseMode) String() string {
-	//exhaustive:enforce
-	switch m {
-	case CloseDetach:
-		return "detach"
-	case CloseTerminate:
-		return "terminate"
-	}
-	return string(m)
-}
-
-// ParseCloseMode parses a canonical CloseMode string.
-func ParseCloseMode(s string) (CloseMode, error) {
-	switch s {
-	case string(CloseDetach):
-		return CloseDetach, nil
-	case string(CloseTerminate):
-		return CloseTerminate, nil
-	default:
-		return "", fmt.Errorf("%w: unknown close mode %q", ErrInvalidEnum, s)
 	}
 }
 
@@ -359,7 +322,7 @@ func ParseClosedKind(s string) (ClosedKind, error) {
 // MuxSpawnModeEnv overrides MuxManager's default spawn mode when set.
 const MuxSpawnModeEnv = "GRID_MUX_SPAWN_MODE"
 
-// MuxSpawnMode selects how MuxManager launches per-workspace gmuxd engines.
+// MuxSpawnMode selects how MuxManager launches the host gmuxd engine.
 type MuxSpawnMode string
 
 const (
@@ -401,7 +364,7 @@ func ParseMuxSpawnMode(s string) (MuxSpawnMode, error) {
 	}
 }
 
-// DaemonEngineStatus classifies a per-workspace gmuxd engine's health during
+// DaemonEngineStatus classifies the host gmuxd engine's health during
 // read-only reconciliation and offline diagnostics.
 type DaemonEngineStatus string
 

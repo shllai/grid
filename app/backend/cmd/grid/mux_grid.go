@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"grid/internal/gmux"
 	"grid/internal/gridclient"
 	"grid/internal/gridstore"
 	"grid/internal/hosts"
@@ -24,28 +22,10 @@ var (
 	muxGridEnvFn = func() (termID, sock string) {
 		return strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("GMUX_SOCKET"))
 	}
+	muxGridStoreFn = gridstore.OpenDefaultReadOnlyStore
 )
 
-func muxMuxFlagValue(cmd *cobra.Command) string {
-	if cmd == nil {
-		return ""
-	}
-	v, _ := cmd.Flags().GetString("mux")
-	return strings.TrimSpace(v)
-}
-
-func muxExpectedIncarnationValue(cmd *cobra.Command) uint64 {
-	if cmd == nil {
-		return 0
-	}
-	v, _ := cmd.Flags().GetUint64("expected-incarnation")
-	return v
-}
-
 func isGridMuxInvocation(cmd *cobra.Command, targets ...string) bool {
-	if muxMuxFlagValue(cmd) != "" {
-		return true
-	}
 	if sf := cmd.Flags().Lookup("server"); sf != nil && sf.Changed {
 		return false
 	}
@@ -75,48 +55,39 @@ func isGridMuxInvocation(cmd *cobra.Command, targets ...string) bool {
 	return false
 }
 
-type muxGridTargetSpec struct {
-	target string
-	muxID  string
-	termID uint64
-}
-
-func parseMuxGridTarget(cmd *cobra.Command, target string) (muxGridTargetSpec, error) {
-	muxID := muxMuxFlagValue(cmd)
-	envTerm, envSock := muxGridEnvFn()
-
-	if muxID != "" {
-		if err := gmux.ValidateMuxID(muxID); err != nil {
-			return muxGridTargetSpec{}, usageError(err)
-		}
-	} else if envSock != "" {
-		derived := filepath.Base(filepath.Dir(envSock))
-		if err := gmux.ValidateMuxID(derived); err != nil {
-			return muxGridTargetSpec{}, usageError(err)
-		}
-		muxID = derived
-	}
-
+func resolveMuxGridTarget(target string) (string, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
-		if envTerm == "" || muxID == "" {
-			return muxGridTargetSpec{}, usageError(errors.New("target terminal is required (pass terminal id, sfc_.../tab_.../res_..., or run inside Gmux)"))
+		envTerm, envSock := muxGridEnvFn()
+		if envTerm == "" || envSock == "" {
+			return "", usageError(errors.New("target terminal is required (pass sfc_.../tab_.../res_..., or run inside a Grid terminal)"))
 		}
 		tid, err := strconv.ParseUint(envTerm, 10, 64)
 		if err != nil || tid == 0 {
-			return muxGridTargetSpec{}, usageError(fmt.Errorf("invalid GMUX_TERMINAL_ID %q", envTerm))
+			return "", usageError(fmt.Errorf("invalid GMUX_TERMINAL_ID %q", envTerm))
 		}
-		return muxGridTargetSpec{muxID: muxID, termID: tid}, nil
+		store, err := muxGridStoreFn()
+		if err != nil {
+			return "", err
+		}
+		if store.IsReadOnly() {
+			defer func() { _ = store.Close() }()
+		}
+		_, _, sfcPtr, found, err := store.ResolveTerminalOwner(tid)
+		if err != nil {
+			return "", err
+		}
+		if !found || sfcPtr == nil {
+			return "", errors.New("current Grid terminal is not bound to a surface")
+		}
+		return sfcPtr.ID, nil
 	}
 
-	if tid, err := strconv.ParseUint(trimmed, 10, 64); err == nil && tid > 0 {
-		if muxID == "" {
-			return muxGridTargetSpec{}, usageError(errors.New("--mux <mux_id> or GMUX_SOCKET is required for numeric terminal ID"))
-		}
-		return muxGridTargetSpec{muxID: muxID, termID: tid}, nil
+	if _, err := strconv.ParseUint(trimmed, 10, 64); err == nil {
+		return "", usageError(errors.New("numeric terminal targets are not supported; pass a public Grid entity ID (sfc_..., res_..., or tab_...)"))
 	}
 
-	return muxGridTargetSpec{target: trimmed, muxID: muxID}, nil
+	return trimmed, nil
 }
 
 func runMuxGridSend(cmd *cobra.Command, args []string, opts muxSendOpts) error {
@@ -160,11 +131,10 @@ func runMuxGridSend(cmd *cobra.Command, args []string, opts muxSendOpts) error {
 		}
 	}
 
-	spec, err := parseMuxGridTarget(cmd, args[0])
+	target, err := resolveMuxGridTarget(args[0])
 	if err != nil {
 		return fail(err)
 	}
-	expInc := muxExpectedIncarnationValue(cmd)
 
 	if opts.await != "" {
 		untilStr := opts.await
@@ -183,16 +153,13 @@ func runMuxGridSend(cmd *cobra.Command, args []string, opts muxSendOpts) error {
 
 	ctx := cmdContext(cmd)
 	sendResp, err := client.SendTerminal(ctx, gridclient.SendRequest{
-		Target:              spec.target,
-		MuxID:               spec.muxID,
-		TerminalID:          spec.termID,
-		ExpectedIncarnation: expInc,
-		Text:                text,
-		Keys:                opts.keys,
-		Raw:                 opts.raw,
-		NoEnter:             opts.noEnter,
-		Answer:              opts.answer,
-		Force:               opts.force,
+		Target:  target,
+		Text:    text,
+		Keys:    opts.keys,
+		Raw:     opts.raw,
+		NoEnter: opts.noEnter,
+		Answer:  opts.answer,
+		Force:   opts.force,
 	})
 	if err != nil {
 		return fail(err)
@@ -207,12 +174,9 @@ func runMuxGridSend(cmd *cobra.Command, args []string, opts muxSendOpts) error {
 			untilStr = "idle,waiting"
 		}
 		aResp, aerr := client.AwaitTerminal(ctx, gridclient.AwaitRequest{
-			Target:              spec.target,
-			MuxID:               sendResp.MuxID,
-			TerminalID:          sendResp.TerminalID,
-			ExpectedIncarnation: sendResp.Incarnation,
-			Until:               untilStr,
-			Timeout:             opts.timeout,
+			Target:  targetLabel,
+			Until:   untilStr,
+			Timeout: opts.timeout,
 		})
 		if aerr != nil {
 			return fail(aerr)
@@ -227,7 +191,7 @@ func runMuxGridSend(cmd *cobra.Command, args []string, opts muxSendOpts) error {
 		sink.JSONResult(sendReceipt{
 			Report: report,
 			Target: targetLabel,
-			Server: sendResp.MuxID,
+			Server: sendResp.WorkspaceSlug,
 			Enter:  sendResp.Enter,
 			Await:  awaitRec,
 		})
@@ -242,7 +206,7 @@ func runMuxGridCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) e
 	if opts.lines < 1 {
 		return wrapGridClientErr(sink, opts.asJSON, usageError(fmt.Errorf("--lines must be >= 1")))
 	}
-	spec, err := parseMuxGridTarget(cmd, target)
+	resolvedTarget, err := resolveMuxGridTarget(target)
 	if err != nil {
 		return wrapGridClientErr(sink, opts.asJSON, err)
 	}
@@ -252,12 +216,9 @@ func runMuxGridCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) e
 	}
 
 	resp, err := client.CaptureTerminal(cmdContext(cmd), gridclient.CaptureRequest{
-		Target:              spec.target,
-		MuxID:               spec.muxID,
-		TerminalID:          spec.termID,
-		ExpectedIncarnation: muxExpectedIncarnationValue(cmd),
-		Lines:               opts.lines,
-		Classify:            opts.classify,
+		Target:   resolvedTarget,
+		Lines:    opts.lines,
+		Classify: opts.classify,
 	})
 	if err != nil {
 		return wrapGridClientErr(sink, opts.asJSON, err)
@@ -294,7 +255,7 @@ func runMuxGridCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) e
 		}, nil)
 	}
 
-	sink.Dataf("--- terminal %s (mux %s) ---\n", resp.Pane, resp.MuxID)
+	sink.Dataf("--- terminal %s ---\n", resp.Target)
 	var meta []string
 	if resp.CWD != "" {
 		meta = append(meta, "cwd: "+resp.CWD)
@@ -321,7 +282,7 @@ func runMuxGridCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) e
 
 func runMuxGridKill(cmd *cobra.Command, target string, opts muxKillOpts) error {
 	sink := newSink(cmd)
-	spec, err := parseMuxGridTarget(cmd, target)
+	resolvedTarget, err := resolveMuxGridTarget(target)
 	if err != nil {
 		return wrapGridClientErr(sink, opts.asJSON, err)
 	}
@@ -331,11 +292,8 @@ func runMuxGridKill(cmd *cobra.Command, target string, opts muxKillOpts) error {
 	}
 
 	resp, err := client.KillTerminal(cmdContext(cmd), gridclient.KillRequest{
-		Target:              spec.target,
-		MuxID:               spec.muxID,
-		TerminalID:          spec.termID,
-		ExpectedIncarnation: muxExpectedIncarnationValue(cmd),
-		Force:               opts.force,
+		Target: resolvedTarget,
+		Force:  opts.force,
 	})
 	if err != nil {
 		return wrapGridClientErr(sink, opts.asJSON, err)
@@ -360,7 +318,7 @@ func runMuxGridAwait(cmd *cobra.Command, args []string, opts muxAwaitOpts) error
 	if opts.timeout < 0 {
 		return fail(usageError(errors.New("--timeout must be >= 0")))
 	}
-	spec, err := parseMuxGridTarget(cmd, args[0])
+	resolvedTarget, err := resolveMuxGridTarget(args[0])
 	if err != nil {
 		return fail(err)
 	}
@@ -370,14 +328,11 @@ func runMuxGridAwait(cmd *cobra.Command, args []string, opts muxAwaitOpts) error
 	}
 
 	resp, err := client.AwaitTerminal(cmdContext(cmd), gridclient.AwaitRequest{
-		Target:              spec.target,
-		MuxID:               spec.muxID,
-		TerminalID:          spec.termID,
-		ExpectedIncarnation: muxExpectedIncarnationValue(cmd),
-		Until:               opts.until,
-		AfterActive:         opts.afterActive,
-		File:                opts.file,
-		Timeout:             opts.timeout,
+		Target:      resolvedTarget,
+		Until:       opts.until,
+		AfterActive: opts.afterActive,
+		File:        opts.file,
+		Timeout:     opts.timeout,
 	})
 	if err != nil {
 		return fail(err)
@@ -392,40 +347,44 @@ func runMuxGridAwait(cmd *cobra.Command, args []string, opts muxAwaitOpts) error
 	return nil
 }
 
+type gridPanesRow struct {
+	WorkspaceID        string  `json:"workspace_id,omitempty"`
+	WorkspaceSlug      string  `json:"workspace_slug,omitempty"`
+	TabID              string  `json:"tab_id,omitempty"`
+	SurfaceID          string  `json:"surface_id,omitempty"`
+	ResourceID         string  `json:"resource_id,omitempty"`
+	Target             string  `json:"target,omitempty"`
+	State              string  `json:"state"`
+	Title              string  `json:"title,omitempty"`
+	Command            string  `json:"command"`
+	CWD                string  `json:"cwd"`
+	AgentState         *string `json:"agent_state"`
+	AgentStateDuration *string `json:"agent_state_duration"`
+}
+
 func runMuxGridPanes(cmd *cobra.Command, asJSON bool) error {
 	sink := newSink(cmd)
-	muxID := muxMuxFlagValue(cmd)
-	if muxID != "" {
-		if err := gmux.ValidateMuxID(muxID); err != nil {
-			return wrapGridClientErr(sink, asJSON, usageError(err))
-		}
-	} else {
-		_, envSock := muxGridEnvFn()
-		if envSock != "" {
-			muxID = filepath.Base(filepath.Dir(envSock))
-			if err := gmux.ValidateMuxID(muxID); err != nil {
-				return wrapGridClientErr(sink, asJSON, usageError(err))
-			}
-		}
-	}
-
 	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return wrapGridClientErr(sink, asJSON, err)
 	}
 
-	terms, err := client.ListTerminals(cmdContext(cmd), muxID, "")
+	terms, err := client.ListTerminals(cmdContext(cmd), "")
 	if err != nil {
 		return wrapGridClientErr(sink, asJSON, err)
 	}
 
-	rows := make([]muxPanesRow, 0, len(terms))
+	rows := make([]gridPanesRow, 0, len(terms))
 	for _, tm := range terms {
-		rows = append(rows, muxPanesRow{
-			Session:            tm.MuxID,
-			WindowID:           tm.State.String(),
-			WindowName:         tm.Title,
-			Pane:               strconv.FormatUint(tm.TerminalID, 10),
+		rows = append(rows, gridPanesRow{
+			WorkspaceID:        tm.WorkspaceID,
+			WorkspaceSlug:      tm.WorkspaceSlug,
+			TabID:              tm.TabID,
+			SurfaceID:          tm.SurfaceID,
+			ResourceID:         tm.ResourceID,
+			Target:             tm.Target,
+			State:              tm.State.String(),
+			Title:              tm.Title,
 			Command:            tm.Command,
 			CWD:                tm.Cwd,
 			AgentState:         tm.AgentState,
@@ -438,7 +397,7 @@ func runMuxGridPanes(cmd *cobra.Command, asJSON bool) error {
 	}
 
 	w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
-	fmt.Fprintln(w, "MUX\tTERMINAL\tSTATE\tAGENT\tCOMMAND\tCWD")
+	fmt.Fprintln(w, "WORKSPACE\tTAB\tSURFACE\tSTATE\tAGENT\tCOMMAND\tCWD")
 	for _, r := range rows {
 		agent := "-"
 		if r.AgentState != nil {
@@ -447,7 +406,7 @@ func runMuxGridPanes(cmd *cobra.Command, asJSON bool) error {
 				agent += " (" + *r.AgentStateDuration + ")"
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Session, r.Pane, r.WindowID, agent, r.Command, r.CWD)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.WorkspaceSlug, r.TabID, r.SurfaceID, r.State, agent, r.Command, r.CWD)
 	}
 	return w.Flush()
 }

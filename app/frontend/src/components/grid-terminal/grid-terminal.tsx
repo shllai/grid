@@ -149,9 +149,7 @@ function readReducedMotion(): boolean {
 }
 
 export interface GridTerminalProps {
-  muxId: string;
-  terminalId: number;
-  incarnation?: number;
+  target: string;
   readOnly?: boolean;
   takeOwnership?: boolean;
   allowTakeover?: boolean;
@@ -177,9 +175,7 @@ export interface GridTerminalProps {
 }
 
 export function GridTerminal({
-  muxId,
-  terminalId,
-  incarnation,
+  target,
   readOnly = false,
   takeOwnership = false,
   allowTakeover = true,
@@ -341,7 +337,7 @@ export function GridTerminal({
   // Reset takeover override if readOnly prop explicitly flips
   useEffect(() => {
     setTakeoverNonce(0);
-  }, [readOnly, muxId, terminalId]);
+  }, [readOnly, target]);
 
   const requestPaneRender = useCallback(() => {
     engineRef.current?.requestRender(paneId);
@@ -609,9 +605,7 @@ export function GridTerminal({
     const { priority: initialPriority, maxFps: initialMaxFps } = priorityRef.current;
     const handle = mux.subscribe(
       {
-        muxId,
-        terminalId,
-        incarnation,
+        target,
         priority: initialPriority,
         maxFps: initialMaxFps,
         readOnly: effectiveReadOnly,
@@ -663,8 +657,6 @@ export function GridTerminal({
         },
         onTerminalEvent: (ev) => {
           const applied = state.applyTerminalEvent(
-            BigInt(ev.terminalId),
-            BigInt(ev.incarnation),
             BigInt(ev.eventSeq),
             ev.event,
           );
@@ -736,9 +728,7 @@ export function GridTerminal({
     };
   }, [
     mux,
-    muxId,
-    terminalId,
-    incarnation,
+    target,
     effectiveReadOnly,
     takeOwnership,
     takeoverNonce,
@@ -784,7 +774,7 @@ export function GridTerminal({
     const vp = viewportRef.current;
     const engine = engineRef.current;
     if (!handle || !vp || !engine) return;
-    if (!interactiveOwner || handle.incarnation <= 0) return;
+    if (!interactiveOwner || !handle.subscribed) return;
 
     const rect = vp.getBoundingClientRect();
     const width = rect.width || vp.clientWidth;
@@ -807,13 +797,13 @@ export function GridTerminal({
       prev.rows === rows &&
       prev.cw === cw &&
       prev.ch === ch &&
-      prev.inc === handle.incarnation
+      prev.inc === (subscribed ? 1 : 0)
     ) {
       return;
     }
-    lastResizeSentRef.current = { cols, rows, cw, ch, inc: handle.incarnation };
+    lastResizeSentRef.current = { cols, rows, cw, ch, inc: subscribed ? 1 : 0 };
     handle.resize(cols, rows, cw, ch);
-  }, [interactiveOwner]);
+  }, [interactiveOwner, subscribed]);
 
   useEffect(() => {
     if (!interactiveOwner) return;
@@ -976,9 +966,9 @@ export function GridTerminal({
           // Use cached rows on failure
         }
       }
-      exportGridTranscript(sbRows, frame.rowsData, format, muxId, frame.title || `term-${terminalId}`);
+      exportGridTranscript(sbRows, frame.rowsData, format, target, frame.title || target);
     },
-    [muxId, terminalId, scrollbackFetcher],
+    [target, scrollbackFetcher],
   );
 
   // Focus & Blur handlers
@@ -1387,8 +1377,7 @@ export function GridTerminal({
     <div
       ref={containerRef}
       data-testid={testId}
-      data-mux-id={muxId}
-      data-terminal-id={terminalId}
+      data-target={target}
       data-is-owner={interactiveOwner ? "true" : "false"}
       data-term-state={termState}
       className={`relative flex flex-col w-full h-full overflow-hidden bg-bg-inset ${className}`}
@@ -1530,7 +1519,7 @@ export function GridTerminal({
         <textarea
           ref={textareaRef}
           data-testid="grid-ime-input"
-          aria-label={`Terminal ${terminalId} input`}
+          aria-label={`Terminal ${target} input`}
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
@@ -1681,7 +1670,7 @@ export function GridTerminal({
           ref={accessibleLayerRef}
           getSnapshot={getAccessibleSnapshot}
           statusMessage={statusMessage}
-          label={`Terminal ${terminalId}`}
+          label={`Terminal ${target}`}
         />
       </div>
     </div>

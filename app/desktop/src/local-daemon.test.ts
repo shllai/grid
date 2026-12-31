@@ -367,11 +367,7 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
           stale: false,
         },
       },
-      engines: [
-        { mux_id: "mux_1", status: "running" },
-        { mux_id: "mux_2", status: "running" },
-        { mux_id: "mux_3", status: "stopped" },
-      ],
+      engine: { status: "running", reachable: true },
     },
   });
 
@@ -409,7 +405,7 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
           stale: false,
         },
       },
-      engines: [],
+      engine: { status: "stopped", reachable: false },
     },
   }));
   assert.equal(unregisteredSupported?.supervisorSupported, true);
@@ -428,7 +424,7 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
         legacy_tmux_running: false,
         supervisor_supported: false,
       },
-      engines: [],
+      engine: { status: "stopped", reachable: false },
     },
   }));
   assert.equal(unsupported?.supervisorSupported, false);
@@ -436,8 +432,8 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
 
   const diag = parseSuperviseDiagnose(diagnoseOut);
   assert.equal(diag?.classification, "server_down_engines_alive");
-  assert.equal(diag?.enginesTotal, 3);
-  assert.equal(diag?.enginesRunning, 2);
+  assert.equal(diag?.enginesTotal, 1);
+  assert.equal(diag?.enginesRunning, 1);
   assert.equal(diag?.supervisorRegistered, true);
 
   assert.deepEqual(superviseActionArgs("start"), ["daemon", "supervise", "start", "--json"]);

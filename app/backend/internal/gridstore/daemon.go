@@ -36,29 +36,29 @@ const (
 	muxOSPreflightTimeout     = 3 * time.Second
 	muxMetaFilename           = "gmuxd.meta.json"
 	muxPIDFilename            = "gmuxd.pid"
+	muxStartLockFilename      = "gmuxd.start.lock"
 	muxManagedMarker          = "Managed by gridstore MuxManager"
 )
 
 var muxStrippedEnv = map[string]bool{
-	"INVOCATION_ID":          true,
-	"JOURNAL_STREAM":         true,
-	"MANAGERPID":             true,
-	"SYSTEMD_EXEC_PID":       true,
-	"MEMORY_PRESSURE_WATCH":  true,
-	"MEMORY_PRESSURE_WRITE":  true,
-	"XPC_SERVICE_NAME":       true,
-	"XPC_FLAGS":              true,
-	"OSLogRateLimit":         true,
-	"TMUX":                   true,
-	"TMUX_PANE":              true,
-	"SHLVL":                  true,
-	"_":                      true,
+	"INVOCATION_ID":         true,
+	"JOURNAL_STREAM":        true,
+	"MANAGERPID":            true,
+	"SYSTEMD_EXEC_PID":      true,
+	"MEMORY_PRESSURE_WATCH": true,
+	"MEMORY_PRESSURE_WRITE": true,
+	"XPC_SERVICE_NAME":      true,
+	"XPC_FLAGS":             true,
+	"OSLogRateLimit":        true,
+	"TMUX":                  true,
+	"TMUX_PANE":             true,
+	"SHLVL":                 true,
+	"_":                     true,
 }
 
 // MuxMeta is the durable sidecar written atomically beside gmuxd.pid.
 type MuxMeta struct {
 	PID       int          `json:"pid"`
-	MuxID     string       `json:"mux_id"`
 	SpawnMode MuxSpawnMode `json:"spawn_mode"`
 	Unit      string       `json:"unit,omitempty"`
 	BinPath   string       `json:"bin_path,omitempty"`
@@ -154,7 +154,7 @@ func muxStartDirect(bin string, argv []string, logPath string) (int, error) {
 	return pid, nil
 }
 
-// MuxManager supervises lazy per-workspace gmuxd instances addressed by mux_id.
+// MuxManager supervises the single lazy host gmuxd instance under <state>/mux/.
 // Empty workspaces and non-terminal tabs never start gmuxd; running gmuxd
 // processes are isolated from gridd's supervision lifecycle via independent
 // systemd user units (Linux), independent state-home launchd jobs (macOS), or
@@ -173,7 +173,7 @@ type MuxManager struct {
 // MuxSpawnAuto (honoring GRID_MUX_SPAWN_MODE when set).
 func NewDefaultMuxManager() *MuxManager {
 	return &MuxManager{
-		resolver:     gmux.StateDirResolver{},
+		resolver:     gmux.HostSocketResolver{},
 		dialOpts:     gmux.DialOptions{Capabilities: gmux.CapAllV1, ClientName: "hexokit-gridstore"},
 		startTimeout: defaultDaemonStartTimeout,
 		spawnMode:    MuxSpawnAuto,
@@ -185,7 +185,7 @@ func NewDefaultMuxManager() *MuxManager {
 // Defaults to MuxSpawnDirect unless overridden via SetSpawnMode or GRID_MUX_SPAWN_MODE.
 func NewMuxManager(muxDir, binPath string) *MuxManager {
 	return &MuxManager{
-		resolver:     gmux.BaseDirResolver{BaseDir: muxDir},
+		resolver:     gmux.BaseDirSocketResolver{BaseDir: muxDir},
 		muxDir:       muxDir,
 		binPath:      binPath,
 		dialOpts:     gmux.DialOptions{Capabilities: gmux.CapAllV1, ClientName: "hexokit-gridstore"},
@@ -200,46 +200,30 @@ func (m *MuxManager) SetSpawnMode(mode MuxSpawnMode) {
 	m.spawnMode = mode
 }
 
-// SystemdMuxUnitName returns the deterministic transient systemd unit name for
-// a validated mux_id (e.g. grid-mux-ws_01J....service).
-func SystemdMuxUnitName(muxID string) (string, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
-	return buildid.Current().SystemdMuxUnitPrefix + muxID + ".service", nil
+// SystemdHostMuxUnitName returns the deterministic transient systemd unit name
+// for the host gmuxd engine (grid-mux.service).
+func SystemdHostMuxUnitName() string {
+	return buildid.Current().SystemdMuxUnit
 }
 
-// LaunchdMuxLabel returns the deterministic launchd job label for a validated
-// mux_id (e.g. ai.shll.grid.mux.ws_01J...).
-func LaunchdMuxLabel(muxID string) (string, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
-	return buildid.Current().LaunchdMuxLabelPrefix + muxID, nil
+// LaunchdHostMuxLabel returns the deterministic launchd job label for the
+// host gmuxd engine (ai.shll.grid.mux).
+func LaunchdHostMuxLabel() string {
+	return buildid.Current().LaunchdMuxLabel
 }
 
-// SocketPath validates muxID and returns its gmux.sock path.
-func (m *MuxManager) SocketPath(muxID string) (string, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
-	return m.resolver.SocketPath(muxID)
+// SocketPath returns the host gmuxd Unix socket path (<state>/mux/gmux.sock).
+func (m *MuxManager) SocketPath() (string, error) {
+	return m.resolver.SocketPath()
 }
 
-// StateDir returns <muxDir>/<mux_id> after validating muxID.
-func (m *MuxManager) StateDir(muxID string) (string, error) {
-	sockPath, err := m.SocketPath(muxID)
+// StateDir returns the host gmuxd state directory (<state>/mux).
+func (m *MuxManager) StateDir() (string, error) {
+	sockPath, err := m.SocketPath()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Dir(sockPath), nil
-}
-
-func (m *MuxManager) resolvedMuxDir() (string, error) {
-	if m.muxDir != "" {
-		return m.muxDir, nil
-	}
-	return m.sys.defaultMux()
 }
 
 func (m *MuxManager) resolvedStateRoot() (string, error) {
@@ -249,21 +233,18 @@ func (m *MuxManager) resolvedStateRoot() (string, error) {
 	return m.sys.stateDir()
 }
 
-// StartLockPath returns <muxDir>/<mux_id>.start.lock after validating muxID.
-func (m *MuxManager) StartLockPath(muxID string) (string, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return "", err
-	}
-	dir, err := m.resolvedMuxDir()
+// StartLockPath returns <muxDir>/gmuxd.start.lock.
+func (m *MuxManager) StartLockPath() (string, error) {
+	dir, err := m.StateDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, muxID+".start.lock"), nil
+	return filepath.Join(dir, muxStartLockFilename), nil
 }
 
-// IsSocketPresent reports whether gmux.sock exists for muxID without dialing or spawning.
-func (m *MuxManager) IsSocketPresent(muxID string) bool {
-	sockPath, err := m.SocketPath(muxID)
+// IsSocketPresent reports whether gmux.sock exists without dialing or spawning.
+func (m *MuxManager) IsSocketPresent() bool {
+	sockPath, err := m.SocketPath()
 	if err != nil {
 		return false
 	}
@@ -271,9 +252,9 @@ func (m *MuxManager) IsSocketPresent(muxID string) bool {
 	return err == nil
 }
 
-// DialExisting connects to an already-running gmuxd socket without ever spawning one.
-func (m *MuxManager) DialExisting(ctx context.Context, muxID string) (*gmux.Client, error) {
-	sockPath, err := m.SocketPath(muxID)
+// DialExisting connects to an already-running host gmuxd socket without ever spawning one.
+func (m *MuxManager) DialExisting(ctx context.Context) (*gmux.Client, error) {
+	sockPath, err := m.SocketPath()
 	if err != nil {
 		return nil, err
 	}
@@ -289,26 +270,22 @@ func (m *MuxManager) DialExisting(ctx context.Context, muxID string) (*gmux.Clie
 	return gmux.Dial(dialCtx, sockPath, m.dialOpts)
 }
 
-// EnsureRunning returns an active HMXP client for muxID, lazily spawning a
-// gmuxd (--state-dir <dir> --shards 2 [--no-manifest]) using the resolved
+// EnsureRunning returns an active HMXP client for the single host gmuxd,
+// lazily spawning `gmuxd --state-dir <muxDir> --shards 2` using the resolved
 // MuxSpawnMode if not running.
-func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral bool) (*gmux.Client, error) {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return nil, err
-	}
-
-	if c, err := m.tryDialPing(ctx, muxID); err == nil {
+func (m *MuxManager) EnsureRunning(ctx context.Context) (*gmux.Client, error) {
+	if c, err := m.tryDialPing(ctx); err == nil {
 		return c, nil
 	}
 
-	muxRoot, err := m.resolvedMuxDir()
+	stateDir, err := m.StateDir()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(muxRoot, dirMode); err != nil {
-		return nil, fmt.Errorf("gridstore: mkdir mux root: %w", err)
+	if err := os.MkdirAll(stateDir, dirMode); err != nil {
+		return nil, fmt.Errorf("gridstore: mkdir mux state: %w", err)
 	}
-	lockPath, err := m.StartLockPath(muxID)
+	lockPath, err := m.StartLockPath()
 	if err != nil {
 		return nil, err
 	}
@@ -319,16 +296,8 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	defer unlock()
 
 	// Double-check after acquiring lock in case another caller just spawned gmuxd.
-	if c, err := m.tryDialPing(ctx, muxID); err == nil {
+	if c, err := m.tryDialPing(ctx); err == nil {
 		return c, nil
-	}
-
-	stateDir, err := m.StateDir(muxID)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(stateDir, dirMode); err != nil {
-		return nil, fmt.Errorf("gridstore: mkdir mux state %s: %w", muxID, err)
 	}
 
 	bin, err := m.resolveBinary()
@@ -348,9 +317,6 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	}
 
 	argv := []string{"--state-dir", stateDir, "--shards", "2"}
-	if ephemeral {
-		argv = append(argv, "--no-manifest")
-	}
 
 	var unit string
 	var pid int
@@ -359,24 +325,23 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	//exhaustive:enforce
 	switch mode {
 	case MuxSpawnSystemd:
-		unit, err = m.spawnSystemd(ctx, muxID, stateDir, bin, argv)
+		unit, err = m.spawnSystemd(ctx, stateDir, bin, argv)
 		if err != nil {
 			return nil, err
 		}
 	case MuxSpawnLaunchd:
-		unit, err = m.spawnLaunchd(ctx, muxID, stateDir, bin, argv)
+		unit, err = m.spawnLaunchd(ctx, stateDir, bin, argv)
 		if err != nil {
 			return nil, err
 		}
 	case MuxSpawnDirect:
 		pid, err = m.sys.startDirect(bin, argv, filepath.Join(stateDir, "gmuxd.log"))
 		if err != nil {
-			return nil, fmt.Errorf("gridstore: start gmuxd for %s: %w", muxID, err)
+			return nil, fmt.Errorf("gridstore: start gmuxd: %w", err)
 		}
 		launched = true
 		writeMuxPIDAndMeta(stateDir, MuxMeta{
 			PID:       pid,
-			MuxID:     muxID,
 			SpawnMode: MuxSpawnDirect,
 			BinPath:   bin,
 			StartedAt: m.sys.now().UTC().Format(time.RFC3339),
@@ -386,7 +351,7 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 		return nil, fmt.Errorf("gridstore: internal error resolving auto spawn mode")
 	}
 
-	c, err := m.waitForPing(ctx, muxID)
+	c, err := m.waitForPing(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +368,6 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 		}
 		writeMuxPIDAndMeta(stateDir, MuxMeta{
 			PID:       pid,
-			MuxID:     muxID,
 			SpawnMode: mode,
 			Unit:      unit,
 			BinPath:   bin,
@@ -413,7 +377,7 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	return c, nil
 }
 
-func (m *MuxManager) waitForPing(ctx context.Context, muxID string) (*gmux.Client, error) {
+func (m *MuxManager) waitForPing(ctx context.Context) (*gmux.Client, error) {
 	waitTimeout := m.startTimeout
 	if waitTimeout <= 0 {
 		waitTimeout = defaultDaemonStartTimeout
@@ -425,7 +389,7 @@ func (m *MuxManager) waitForPing(ctx context.Context, muxID string) (*gmux.Clien
 
 	var lastErr error
 	for {
-		c, err := m.tryDialPing(ctx, muxID)
+		c, err := m.tryDialPing(ctx)
 		if err == nil {
 			return c, nil
 		}
@@ -442,7 +406,7 @@ func (m *MuxManager) waitForPing(ctx context.Context, muxID string) (*gmux.Clien
 	if lastErr == nil {
 		lastErr = errors.New("socket did not become ready")
 	}
-	return nil, fmt.Errorf("gridstore: timed out waiting for gmuxd %s: %w", muxID, lastErr)
+	return nil, fmt.Errorf("gridstore: timed out waiting for gmuxd: %w", lastErr)
 }
 
 func (m *MuxManager) resolveEffectiveMode(ctx context.Context) (MuxSpawnMode, error) {
@@ -568,10 +532,10 @@ func (m *MuxManager) launchdMuxPlistPath(label string) (string, error) {
 	return filepath.Join(stateRoot, "launchd", "mux", label+".plist"), nil
 }
 
-func (m *MuxManager) spawnSystemd(ctx context.Context, muxID, stateDir, bin string, argv []string) (string, error) {
-	unit, err := SystemdMuxUnitName(muxID)
-	if err != nil {
-		return "", err
+func (m *MuxManager) spawnSystemd(ctx context.Context, stateDir, bin string, argv []string) (string, error) {
+	unit := SystemdHostMuxUnitName()
+	if unit == "" {
+		return "", errors.New("gridstore: empty systemd mux unit name")
 	}
 	logPath := filepath.Join(stateDir, "gmuxd.log")
 	if err := validateSafeMuxPath("gmuxd log path", logPath); err != nil {
@@ -585,7 +549,7 @@ func (m *MuxManager) spawnSystemd(ctx context.Context, muxID, stateDir, bin stri
 		"--user",
 		"--no-block",
 		"--unit=" + unit,
-		"--description=Grid terminal engine (" + muxID + ")",
+		"--description=Grid terminal engine",
 		"--property=KillMode=process",
 		"--property=CollectMode=inactive-or-failed",
 		"--property=StandardOutput=append:" + logPath,
@@ -619,10 +583,10 @@ func (m *MuxManager) querySystemdMainPID(ctx context.Context, unit string) int {
 	return pid
 }
 
-func (m *MuxManager) spawnLaunchd(ctx context.Context, muxID, stateDir, bin string, argv []string) (string, error) {
-	label, err := LaunchdMuxLabel(muxID)
-	if err != nil {
-		return "", err
+func (m *MuxManager) spawnLaunchd(ctx context.Context, stateDir, bin string, argv []string) (string, error) {
+	label := LaunchdHostMuxLabel()
+	if label == "" {
+		return "", errors.New("gridstore: empty launchd mux label")
 	}
 	plistPath, err := m.launchdMuxPlistPath(label)
 	if err != nil {
@@ -804,10 +768,10 @@ func ReadMuxMeta(stateDir string) (MuxMeta, error) {
 	return meta, nil
 }
 
-func (m *MuxManager) tryDialPing(ctx context.Context, muxID string) (*gmux.Client, error) {
+func (m *MuxManager) tryDialPing(ctx context.Context) (*gmux.Client, error) {
 	pingCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	c, err := m.DialExisting(pingCtx, muxID)
+	c, err := m.DialExisting(pingCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -829,15 +793,12 @@ func (m *MuxManager) resolveBinary() (string, error) {
 	return bin, nil
 }
 
-// Stop terminates the gmuxd engine for muxID according to its recorded spawn
-// mode (stopping its transient systemd unit or launchd job before falling back
-// to PID signaling), and removes gmuxd.pid, gmuxd.meta.json, and gmux.sock
+// Stop terminates the host gmuxd engine according to its recorded spawn mode
+// (stopping its transient systemd unit or launchd job before falling back to
+// PID signaling), and removes gmuxd.pid, gmuxd.meta.json, and gmux.sock
 // best-effort.
-func (m *MuxManager) Stop(muxID string) error {
-	if err := gmux.ValidateMuxID(muxID); err != nil {
-		return err
-	}
-	stateDir, err := m.StateDir(muxID)
+func (m *MuxManager) Stop() error {
+	stateDir, err := m.StateDir()
 	if err != nil {
 		return err
 	}
@@ -851,12 +812,12 @@ func (m *MuxManager) Stop(muxID string) error {
 		//exhaustive:enforce
 		switch meta.SpawnMode {
 		case MuxSpawnSystemd:
-			if expected, uerr := SystemdMuxUnitName(muxID); uerr == nil && meta.Unit == expected {
+			if expected := SystemdHostMuxUnitName(); expected != "" && meta.Unit == expected {
 				_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "systemctl", "--user", "stop", expected)
 				_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "systemctl", "--user", "reset-failed", expected)
 			}
 		case MuxSpawnLaunchd:
-			if expected, lerr := LaunchdMuxLabel(muxID); lerr == nil && meta.Unit == expected {
+			if expected := LaunchdHostMuxLabel(); expected != "" && meta.Unit == expected {
 				_, _, _ = m.sys.run(stopCtx, muxOSCtlTimeout, "launchctl", "bootout", m.launchdDomain()+"/"+expected)
 				if plistPath, perr := m.launchdMuxPlistPath(expected); perr == nil {
 					_ = os.Remove(plistPath)
@@ -879,7 +840,7 @@ func (m *MuxManager) Stop(muxID string) error {
 			_ = os.Remove(sockPath)
 			return nil
 		}
-		return fmt.Errorf("gridstore: read gmuxd.pid for %s: %w", muxID, pidErr)
+		return fmt.Errorf("gridstore: read gmuxd.pid: %w", pidErr)
 	}
 
 	if pid > 0 && isMuxProcessAlive(pid) {
@@ -919,8 +880,8 @@ func isMuxProcessAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// StopForTest terminates the detached gmuxd recorded in gmuxd.pid for
-// muxID (used by test t.Cleanup hooks so no gmuxd processes outlive tests).
-func (m *MuxManager) StopForTest(muxID string) {
-	_ = m.Stop(muxID)
+// StopForTest terminates the detached host gmuxd recorded in gmuxd.pid
+// (used by test t.Cleanup hooks so no gmuxd processes outlive tests).
+func (m *MuxManager) StopForTest() {
+	_ = m.Stop()
 }

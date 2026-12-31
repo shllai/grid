@@ -376,7 +376,7 @@ if (args[0] === "daemon" && args[1] === "supervise") {
           legacy_tmux_running: false,
           supervisor: { registered: true, enabled: true, active: up ? "running" : "stopped", pid: 0, stale: false }
         },
-        engines: [{ mux_id: "mux_1", status: "running" }]
+        engine: { status: "running", reachable: true }
       }
     }));
     process.exit(0);

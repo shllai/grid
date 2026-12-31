@@ -23,7 +23,6 @@ function makeWorkspace(overrides: Partial<WorkspaceDoc> = {}): WorkspaceDoc {
     id: "ws_1",
     slug: "alpha",
     name: "Alpha",
-    mux_id: "ws_1",
     default_cwd: "/work/alpha",
     tab_order: ["tab_1"],
     tabs: {},
@@ -108,8 +107,8 @@ describe("grid-sidebar-adapter", () => {
         s_2: { id: "s_2", kind: "terminal", resource_id: "r_2" },
       },
       resources: {
-        r_1: { id: "r_1", kind: "terminal", terminal: { mux_id: "ws_1", terminal_id: 1, last_incarnation: 1 } },
-        r_2: { id: "r_2", kind: "terminal", terminal: { mux_id: "ws_1", terminal_id: 2, last_incarnation: 1 } },
+        r_1: { id: "r_1", kind: "terminal", terminal: {} },
+        r_2: { id: "r_2", kind: "terminal", terminal: {} },
       },
     });
 
@@ -120,12 +119,9 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "exited",
           exit_code: 1,
-          agent: { mux_id: "ws_1", terminal_id: 1, state: "failed", agent_session: "codex:c1" },
+          agent: { state: "failed", agent_session: "codex:c1" },
         },
       },
       s_2: {
@@ -133,13 +129,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_2",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 2,
-          incarnation: 1,
           state: "live",
           agent: {
-            mux_id: "ws_1",
-            terminal_id: 2,
             state: "waiting",
             agent_session: "claude:s2",
             agent_result: "res-2",
@@ -158,9 +149,6 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "exited",
           exit_code: 2,
         },
@@ -170,11 +158,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_2",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 2,
-          incarnation: 1,
           state: "live",
-          agent: { mux_id: "ws_1", terminal_id: 2, state: "active", agent_session: "pi:p1" },
+          agent: { state: "active", agent_session: "pi:p1" },
         },
       },
     };
@@ -188,11 +173,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
-          agent: { mux_id: "ws_1", terminal_id: 1, agent_session: "codex:c1" },
+          agent: { agent_session: "codex:c1" },
         },
       },
       s_2: {
@@ -200,11 +182,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_2",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 2,
-          incarnation: 1,
           state: "live",
-          agent: { mux_id: "ws_1", terminal_id: 2, state: "active", agent_session: "claude:s2" },
+          agent: { state: "active", agent_session: "claude:s2" },
         },
       },
     };
@@ -219,11 +198,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
-          agent: { mux_id: "ws_1", terminal_id: 1, agent_session: "gemini:g1" },
+          agent: { agent_session: "gemini:g1" },
         },
       },
       s_2: {
@@ -231,11 +207,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_2",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 2,
-          incarnation: 1,
           state: "live",
-          agent: { mux_id: "ws_1", terminal_id: 2, state: "idle", agent_session: "claude:s2" },
+          agent: { state: "idle", agent_session: "claude:s2" },
         },
       },
     };
@@ -249,11 +222,8 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
-          agent: { mux_id: "ws_1", terminal_id: 1, state: "idle", agent_session: "claude:s1" },
+          agent: { state: "idle", agent_session: "claude:s1" },
         },
       },
       s_2: {
@@ -261,9 +231,6 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_2",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 2,
-          incarnation: 1,
           state: "live",
           foreground_comm: "zsh",
         },
@@ -291,9 +258,6 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
           foreground_comm: "zsh",
           shell_pid: 100,
@@ -312,9 +276,6 @@ describe("grid-sidebar-adapter", () => {
         kind: "terminal",
         resource_id: "r_1",
         terminal: {
-          mux_id: "ws_1",
-          terminal_id: 1,
-          incarnation: 1,
           state: "live",
           foreground_comm: "cargo",
           shell_pid: 100,
@@ -338,7 +299,7 @@ describe("grid-sidebar-adapter", () => {
         updated_at: "2026-12-29T00:00:00Z",
         workspace_order: ["ws_1"],
         workspaces: {
-          ws_1: { id: "ws_1", slug: "alpha", name: "Alpha", mux_id: "ws_1" },
+          ws_1: { id: "ws_1", slug: "alpha", name: "Alpha" },
         },
       },
       workspaces: [
@@ -346,7 +307,6 @@ describe("grid-sidebar-adapter", () => {
           id: "ws_1",
           slug: "alpha",
           name: "Alpha",
-          mux_id: "ws_1",
           store_state: "ok",
           tab_count: 1,
           mux_running: true,

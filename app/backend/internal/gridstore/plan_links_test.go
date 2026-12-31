@@ -52,7 +52,6 @@ func TestSQLiteV1UpgradeBackfillsPlanColumnsAndLinks(t *testing.T) {
 		ID:            wsID,
 		Slug:          "v1-ws",
 		Name:          "V1 Workspace",
-		MuxID:         wsID,
 		DefaultCwd:    "/tmp/v1-default",
 		PlanProject:   "6b716d6d3be3",
 		TabOrder:      []string{tabID},
@@ -78,14 +77,13 @@ func TestSQLiteV1UpgradeBackfillsPlanColumnsAndLinks(t *testing.T) {
 				ID:   resID,
 				Kind: SurfaceTerminal,
 				Terminal: &TerminalResource{
-					MuxID:      wsID,
 					TerminalID: 42,
 					Spawn:      &TerminalSpawnSpec{Cwd: "/tmp/wt-128"},
 				},
 			},
 		},
 	}
-	docBytes, _ := json.Marshal(wsDoc)
+	docBytes, _ := marshalStoredWorkspaceDoc(wsDoc)
 	orderBytes, _ := json.Marshal([]string{wsID})
 	if _, err := rawDB.Exec(
 		`INSERT INTO host (id, schema_version, rev, updated_at, workspace_order_json) VALUES (1, 1, 1, ?, ?)`,
@@ -95,8 +93,8 @@ func TestSQLiteV1UpgradeBackfillsPlanColumnsAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := rawDB.Exec(
-		`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, doc_json) VALUES (?, ?, ?, ?, 1, 2, ?, ?)`,
-		wsID, wsDoc.Slug, wsDoc.Name, wsDoc.MuxID, now.Format(time.RFC3339Nano), string(docBytes),
+		`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, doc_json) VALUES (?, ?, ?, '', 1, 2, ?, ?)`,
+		wsID, wsDoc.Slug, wsDoc.Name, now.Format(time.RFC3339Nano), string(docBytes),
 	); err != nil {
 		_ = rawDB.Close()
 		t.Fatal(err)
@@ -347,10 +345,10 @@ func TestServicePlanSnapshotsAndCaptureTailWithGmuxd(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = host
-	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+	t.Cleanup(func() { muxMgr.StopForTest() })
 
 	// Offline daemon tail capture degrades gracefully to ("", nil).
-	tailOffline, err := svc.CaptureTerminalTail(ctx, ws.MuxID, 1, 20)
+	tailOffline, err := svc.CaptureTerminalTail(ctx, 1, 20)
 	if err != nil || tailOffline != "" {
 		t.Fatalf("offline CaptureTerminalTail = (%q, %v), want (\"\", nil)", tailOffline, err)
 	}
@@ -377,7 +375,6 @@ func TestServicePlanSnapshotsAndCaptureTailWithGmuxd(t *testing.T) {
 	termID := ws.Resources[ws.Surfaces[sfcID].ResourceID].Terminal.TerminalID
 
 	if err := WriteAgentState(agentDir, AgentStateSidecar{
-		MuxID:      ws.MuxID,
 		TerminalID: termID,
 		State:      "waiting",
 		StateAt:    time.Now().Unix(),
@@ -394,7 +391,7 @@ func TestServicePlanSnapshotsAndCaptureTailWithGmuxd(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing surface %s in SnapshotWorkspacePanes: %+v", sfcID, panes)
 	}
-	if p.Dead || p.AgentState != "waiting" || p.PID != 4242 || p.TerminalID != termID {
+	if p.Dead || p.AgentState != "waiting" || p.PID != 4242 || p.SurfaceID != sfcID {
 		t.Fatalf("unexpected WorkspacePane snapshot: %+v", p)
 	}
 
@@ -410,7 +407,7 @@ func TestServicePlanSnapshotsAndCaptureTailWithGmuxd(t *testing.T) {
 	var tail string
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		tail, err = svc.CaptureTerminalTail(ctx, ws.MuxID, termID, 20)
+		tail, err = svc.CaptureTerminalTail(ctx, termID, 20)
 		if err == nil && strings.Contains(tail, "TAIL_MARKER_2") {
 			break
 		}

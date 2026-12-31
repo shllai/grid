@@ -53,7 +53,6 @@ func seedGridWorkspace(t *testing.T, st *gridstore.Store, slug string) {
 		ID:            wsID,
 		Slug:          slug,
 		Name:          slug,
-		MuxID:         wsID,
 		TabOrder:      []string{},
 		Tabs:          map[string]gridstore.Tab{},
 		Surfaces:      map[string]gridstore.Surface{},

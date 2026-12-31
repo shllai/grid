@@ -120,7 +120,6 @@ func (s GridSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, 
 			}
 			_, _, cerr := s.Service.CloseTab(ctx, tabRes.WorkspaceID, tabRes.TabID, gridstore.CloseReq{
 				ExpectedRev: wsDoc.Rev,
-				Mode:        string(gridstore.CloseTerminate),
 			})
 			return cerr
 		}

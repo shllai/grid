@@ -14,10 +14,10 @@ type Profile struct {
 	LaunchdLabel          string
 	LaunchdStartLabel     string
 	LaunchdServerLabel    string
-	LaunchdMuxLabelPrefix string
+	LaunchdMuxLabel       string
 	SystemdUnitName       string
 	SystemdServerUnitName string
-	SystemdMuxUnitPrefix  string
+	SystemdMuxUnit        string
 	TailnetHostnamePrefix string
 	TailnetFallbackHost   string
 	DesktopProductName    string
@@ -40,10 +40,10 @@ var gridProfile = Profile{
 	LaunchdLabel:          "ai.shll.grid.daemon",
 	LaunchdStartLabel:     "ai.shll.grid.daemon-start",
 	LaunchdServerLabel:    "ai.shll.grid.gridd",
-	LaunchdMuxLabelPrefix: "ai.shll.grid.mux.",
+	LaunchdMuxLabel:       "ai.shll.grid.mux",
 	SystemdUnitName:       "grid-daemon.service",
 	SystemdServerUnitName: "gridd.service",
-	SystemdMuxUnitPrefix:  "grid-mux-",
+	SystemdMuxUnit:        "grid-mux.service",
 	TailnetHostnamePrefix: "grid-",
 	TailnetFallbackHost:   "grid-host",
 	DesktopProductName:    "Grid",

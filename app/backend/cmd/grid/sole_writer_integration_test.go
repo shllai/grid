@@ -222,7 +222,6 @@ func TestSoleWriterE2E_OlderWritersBlocked(t *testing.T) {
 		ID:            wsID,
 		Slug:          "ro-blocked",
 		Name:          "ro-blocked",
-		MuxID:         wsID,
 	}, 0, gridstore.OpSpec{}); !errors.Is(err, gridstore.ErrReadOnlyStore) {
 		t.Fatalf("read-only mutation err = %v, want ErrReadOnlyStore", err)
 	}
@@ -307,7 +306,6 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 		ID:            wsID,
 		Slug:          "e2e-repo",
 		Name:          "e2e-repo",
-		MuxID:         wsID,
 		TabOrder:      []string{tabID},
 		Tabs: map[string]gridstore.Tab{
 			tabID: {
@@ -329,7 +327,7 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 			resID: {
 				ID:       resID,
 				Kind:     gridstore.SurfaceTerminal,
-				Terminal: &gridstore.TerminalResource{MuxID: wsID, TerminalID: 42, LastIncarnation: 1},
+				Terminal: &gridstore.TerminalResource{TerminalID: 42, LastIncarnation: 1},
 			},
 		},
 	}, 0, gridstore.OpSpec{})
@@ -339,12 +337,9 @@ func TestSoleWriterE2E_RestartDuringDispatchSingleAttempt(t *testing.T) {
 	resJSON, err := json.Marshal(gridstore.OperatorTabResult{
 		WorkspaceID:   wsID,
 		WorkspaceSlug: "e2e-repo",
-		MuxID:         wsID,
 		TabID:         tabID,
 		SurfaceID:     sfcID,
 		ResourceID:    resID,
-		TerminalID:    42,
-		Incarnation:   1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +492,6 @@ func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.
 		ID:            wsID,
 		Slug:          "plan-ws",
 		Name:          "plan-ws",
-		MuxID:         wsID,
 	}, 0, gridstore.OpSpec{}); err != nil {
 		t.Fatal(err)
 	}

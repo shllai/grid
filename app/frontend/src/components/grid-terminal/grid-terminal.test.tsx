@@ -79,9 +79,8 @@ class FakeGridMux {
       inputs,
       handle: {
         id: this.subscriptions.length + 1,
-        muxId: opts.muxId,
-        terminalId: opts.terminalId,
-        incarnation: 5,
+        target: opts.target,
+        subscribed: true,
         readOnly: Boolean(opts.readOnly),
         isOwner: !opts.readOnly,
         setCallbacks: (next: GridStreamCallbacks) => {
@@ -141,8 +140,7 @@ describe("<GridTerminal>", () => {
     render(
       <ThemeProvider>
         <GridTerminal
-          muxId="default"
-          terminalId={1}
+          target="sfc_1"
           readOnly={true}
           mux={fakeMux as unknown as GridTerminalMux}
         />
@@ -156,9 +154,7 @@ describe("<GridTerminal>", () => {
       sub1.callbacks.onSubscribed?.({
         op: "subscribed",
         id: sub1.handle.id,
-        muxId: "default",
-        terminalId: 1,
-        incarnation: 5,
+        target: "sfc_1",
         priority: "normal",
         effectiveMaxFps: 30,
         isOwner: false,
@@ -188,9 +184,7 @@ describe("<GridTerminal>", () => {
       sub2.callbacks.onSubscribed?.({
         op: "subscribed",
         id: sub2.handle.id,
-        muxId: "default",
-        terminalId: 1,
-        incarnation: 5,
+        target: "sfc_1",
         priority: "high",
         effectiveMaxFps: 60,
         isOwner: true,
@@ -220,8 +214,7 @@ describe("<GridTerminal>", () => {
     render(
       <ThemeProvider>
         <GridTerminal
-          muxId="default"
-          terminalId={1}
+          target="sfc_1"
           findOpen={true}
           onBell={onBell}
           mux={fakeMux as unknown as GridTerminalMux}
@@ -234,9 +227,7 @@ describe("<GridTerminal>", () => {
       sub.callbacks.onSubscribed?.({
         op: "subscribed",
         id: sub.handle.id,
-        muxId: "default",
-        terminalId: 1,
-        incarnation: 5,
+        target: "sfc_1",
         priority: "high",
         effectiveMaxFps: 60,
         isOwner: true,
@@ -246,16 +237,12 @@ describe("<GridTerminal>", () => {
       sub.callbacks.onTerminalEvent?.({
         op: "terminalEvent",
         id: sub.handle.id,
-        terminalId: 1,
-        incarnation: 5,
         eventSeq: 1,
         event: { type: "bell" },
       });
       sub.callbacks.onTerminalEvent?.({
         op: "terminalEvent",
         id: sub.handle.id,
-        terminalId: 1,
-        incarnation: 5,
         eventSeq: 1,
         event: { type: "bell" },
       });
@@ -263,8 +250,6 @@ describe("<GridTerminal>", () => {
       sub.callbacks.onTerminalEvent?.({
         op: "terminalEvent",
         id: sub.handle.id,
-        terminalId: 1,
-        incarnation: 5,
         eventSeq: 2,
         event: { type: "progress", state: "normal", percent: 65 },
       });
@@ -272,8 +257,6 @@ describe("<GridTerminal>", () => {
       sub.callbacks.onTerminalEvent?.({
         op: "terminalEvent",
         id: sub.handle.id,
-        terminalId: 1,
-        incarnation: 5,
         eventSeq: 3,
         event: { type: "hyperlinkDefine", hyperlinkId: 77, uri: "javascript:alert(1)" },
       });
@@ -281,8 +264,6 @@ describe("<GridTerminal>", () => {
       sub.callbacks.onTerminalEvent?.({
         op: "terminalEvent",
         id: sub.handle.id,
-        terminalId: 1,
-        incarnation: 5,
         eventSeq: 4,
         event: {
           type: "clipboardSet",
@@ -343,8 +324,7 @@ describe("<GridTerminal>", () => {
       <ThemeProvider>
         <Profiler id="grid-term" onRender={onRender}>
           <GridTerminal
-            muxId="default"
-            terminalId={1}
+            target="sfc_1"
             priority="high"
             focused={true}
             mux={fakeMux as unknown as GridTerminalMux}
@@ -358,9 +338,7 @@ describe("<GridTerminal>", () => {
       sub.callbacks.onSubscribed?.({
         op: "subscribed",
         id: sub.handle.id,
-        muxId: "default",
-        terminalId: 1,
-        incarnation: 5,
+        target: "sfc_1",
         priority: "high",
         effectiveMaxFps: 60,
         isOwner: true,
@@ -414,8 +392,7 @@ describe("<GridTerminal>", () => {
     const { rerender } = render(
       <ThemeProvider>
         <GridTerminal
-          muxId="default"
-          terminalId={1}
+          target="sfc_1"
           priority="normal"
           focused={false}
           mux={fakeMux as unknown as GridTerminalMux}
@@ -430,8 +407,7 @@ describe("<GridTerminal>", () => {
     rerender(
       <ThemeProvider>
         <GridTerminal
-          muxId="default"
-          terminalId={1}
+          target="sfc_1"
           priority="high"
           focused={true}
           mux={fakeMux as unknown as GridTerminalMux}
@@ -453,8 +429,7 @@ describe("<GridTerminal>", () => {
     const { rerender } = render(
       <ThemeProvider>
         <GridTerminal
-          muxId="default"
-          terminalId={1}
+          target="sfc_1"
           fontSize={11}
           readOnly={true}
           mux={fakeMux as unknown as GridTerminalMux}
@@ -476,9 +451,7 @@ describe("<GridTerminal>", () => {
       subObs.callbacks.onSubscribed?.({
         op: "subscribed",
         id: subObs.handle.id,
-        muxId: "default",
-        terminalId: 1,
-        incarnation: 5,
+        target: "sfc_1",
         priority: "normal",
         effectiveMaxFps: 30,
         isOwner: false,
@@ -540,8 +513,7 @@ describe("<GridTerminal>", () => {
     rerender(
       <ThemeProvider>
         <GridTerminal
-          muxId="default"
-          terminalId={1}
+          target="sfc_1"
           fontSize={11}
           readOnly={false}
           mux={fakeMux as unknown as GridTerminalMux}
@@ -553,9 +525,7 @@ describe("<GridTerminal>", () => {
       subOwner.callbacks.onSubscribed?.({
         op: "subscribed",
         id: subOwner.handle.id,
-        muxId: "default",
-        terminalId: 1,
-        incarnation: 5,
+        target: "sfc_1",
         priority: "high",
         effectiveMaxFps: 60,
         isOwner: true,

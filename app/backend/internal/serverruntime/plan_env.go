@@ -496,7 +496,6 @@ func (s GridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 			if wsDoc, rerr := s.Service.Store().ReadWorkspace(res.WorkspaceID); rerr == nil {
 				_, _, cerr := s.Service.CloseTab(context.Background(), res.WorkspaceID, res.TabID, gridstore.CloseReq{
 					ExpectedRev: wsDoc.Rev,
-					Mode:        string(gridstore.CloseTerminate),
 				})
 				if cerr != nil {
 					cleanupNewWorktree()

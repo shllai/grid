@@ -185,30 +185,28 @@ describe("GridTerminalState", () => {
     state.dispose();
   });
 
-  it("deduplicates ordered terminalEvents by monotonic eventSeq per incarnation", () => {
+  it("deduplicates ordered terminalEvents by monotonic eventSeq per stream generation", () => {
     const state = new GridTerminalState();
-    state.applySnapshot(makeSnapshot({ terminalId: 5n, incarnation: 2n, frameSeq: 1n }));
+    state.applySnapshot(makeSnapshot({ terminalId: 0n, incarnation: 1n, frameSeq: 1n }));
 
-    expect(state.applyTerminalEvent(5n, 2n, 1n, { type: "bell" })).toBe(true);
-    expect(state.applyTerminalEvent(5n, 2n, 1n, { type: "bell" })).toBe(false);
-    expect(state.applyTerminalEvent(5n, 2n, 2n, { type: "hyperlinkDefine", hyperlinkId: 10, uri: "https://example.com" })).toBe(true);
-    expect(state.applyTerminalEvent(5n, 2n, 2n, { type: "hyperlinkDefine", hyperlinkId: 10, uri: "https://evil.com" })).toBe(false);
+    expect(state.applyTerminalEvent(1n, { type: "bell" })).toBe(true);
+    expect(state.applyTerminalEvent(1n, { type: "bell" })).toBe(false);
+    expect(state.applyTerminalEvent(2n, { type: "hyperlinkDefine", hyperlinkId: 10, uri: "https://example.com" })).toBe(true);
+    expect(state.applyTerminalEvent(2n, { type: "hyperlinkDefine", hyperlinkId: 10, uri: "https://evil.com" })).toBe(false);
     expect(state.getHyperlink(10)?.uri).toBe("https://example.com");
 
-    // Stale incarnation ignored
-    expect(state.applyTerminalEvent(5n, 1n, 99n, { type: "bell" })).toBe(false);
-
-    // Advancing incarnation resets eventSeq & hyperlink table
-    expect(state.applyTerminalEvent(5n, 3n, 1n, { type: "bell" })).toBe(true);
+    // Advancing generation snapshot resets eventSeq & hyperlink table
+    state.applySnapshot(makeSnapshot({ terminalId: 0n, incarnation: 2n, frameSeq: 1n }));
+    expect(state.applyTerminalEvent(1n, { type: "bell" })).toBe(true);
     expect(state.getHyperlink(10)).toBeUndefined();
   });
 
   it("evicts oldest hyperlink entries beyond MAX_HYPERLINK_ENTRIES", () => {
     const state = new GridTerminalState();
-    state.applySnapshot(makeSnapshot({ terminalId: 1n, incarnation: 1n, frameSeq: 1n }));
+    state.applySnapshot(makeSnapshot({ terminalId: 0n, incarnation: 1n, frameSeq: 1n }));
 
     for (let i = 1; i <= MAX_HYPERLINK_ENTRIES + 5; i++) {
-      state.applyTerminalEvent(1n, 1n, BigInt(i), {
+      state.applyTerminalEvent(BigInt(i), {
         type: "hyperlinkDefine",
         hyperlinkId: i,
         uri: `https://example.com/${i}`,

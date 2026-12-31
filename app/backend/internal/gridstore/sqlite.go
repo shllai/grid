@@ -3,7 +3,6 @@ package gridstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -398,8 +397,8 @@ func backfillPlanColumns(ctx context.Context, db *sql.DB) error {
 	_ = rows.Close()
 
 	for _, r := range all {
-		var doc WorkspaceDoc
-		if err := json.Unmarshal([]byte(r.raw), &doc); err != nil {
+		doc, err := unmarshalStoredWorkspaceDoc([]byte(r.raw))
+		if err != nil {
 			continue
 		}
 		if doc.ID == "" {

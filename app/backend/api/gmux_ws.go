@@ -26,14 +26,12 @@ type gridControlIn struct {
 	ID uint32 `json:"id"`
 
 	// subscribe fields
-	MuxID         string  `json:"muxId"`
-	TerminalID    uint64  `json:"terminalId"`
-	Incarnation   *uint64 `json:"incarnation"`
-	Priority      string  `json:"priority"`
-	MaxFPS        uint16  `json:"maxFps"`
-	ReadOnly      bool    `json:"readOnly"`
-	TakeOwnership bool    `json:"takeOwnership"`
-	IncludeEvents *bool   `json:"includeEvents"`
+	Target        string `json:"target"`
+	Priority      string `json:"priority"`
+	MaxFPS        uint16 `json:"maxFps"`
+	ReadOnly      bool   `json:"readOnly"`
+	TakeOwnership bool   `json:"takeOwnership"`
+	IncludeEvents *bool  `json:"includeEvents"`
 
 	// resync
 	LastSeenSeq uint64 `json:"lastSeenSeq"`
@@ -68,9 +66,9 @@ type gridControlIn struct {
 	CellHeightPx uint16 `json:"cellHeightPx"`
 
 	// scrollbackGet
-	ReqID  uint32               `json:"reqId"`
-	Anchor *scrollbackAnchorIn  `json:"anchor"`
-	Limit  uint16               `json:"limit"`
+	ReqID  uint32              `json:"reqId"`
+	Anchor *scrollbackAnchorIn `json:"anchor"`
+	Limit  uint16              `json:"limit"`
 
 	// ping
 	Ts int64 `json:"ts"`
@@ -85,9 +83,7 @@ type scrollbackAnchorIn struct {
 type subscribedOut struct {
 	Op              string `json:"op"`
 	ID              uint32 `json:"id"`
-	MuxID           string `json:"muxId"`
-	TerminalID      uint64 `json:"terminalId"`
-	Incarnation     uint64 `json:"incarnation"`
+	Target          string `json:"target"`
 	Priority        string `json:"priority"`
 	EffectiveMaxFPS uint16 `json:"effectiveMaxFps"`
 	IsOwner         bool   `json:"isOwner"`
@@ -109,22 +105,18 @@ type gridErrorOut struct {
 }
 
 type stateChangedOut struct {
-	Op          string  `json:"op"`
-	ID          uint32  `json:"id"`
-	TerminalID  uint64  `json:"terminalId"`
-	Incarnation uint64  `json:"incarnation"`
-	State       string  `json:"state"`
-	ExitCode    *int32  `json:"exitCode"`
-	Signal      *uint32 `json:"signal"`
+	Op       string  `json:"op"`
+	ID       uint32  `json:"id"`
+	State    string  `json:"state"`
+	ExitCode *int32  `json:"exitCode"`
+	Signal   *uint32 `json:"signal"`
 }
 
 type terminalEventOut struct {
-	Op          string            `json:"op"`
-	ID          uint32            `json:"id"`
-	TerminalID  uint64            `json:"terminalId"`
-	Incarnation uint64            `json:"incarnation"`
-	EventSeq    uint64            `json:"eventSeq"`
-	Event       terminalEventBody `json:"event"`
+	Op       string            `json:"op"`
+	ID       uint32            `json:"id"`
+	EventSeq uint64            `json:"eventSeq"`
+	Event    terminalEventBody `json:"event"`
 }
 
 type terminalEventBody struct {
@@ -156,17 +148,17 @@ type deferredVisualMsg struct {
 }
 
 type muxClientEntry struct {
-	muxID  string
 	client *gmux.Client
 	byTerm map[uint64]*gridStream
 }
 
 type gridStream struct {
 	id          uint32
-	muxID       string
+	targetID    string // canonical public surface ID (sfc_<ULID>)
 	muxEntry    *muxClientEntry
-	terminalID  uint64
-	incarnation uint64
+	terminalID  uint64 // private server-side gmuxd terminal ID
+	incarnation uint64 // private server-side gmuxd incarnation pinned on Subscribe
+	clientGen   uint64 // monotonic generation written into scrubbed binary TerminalRef
 	readOnly    bool
 
 	// Protected by hc.schedMu:
@@ -197,8 +189,8 @@ type gridWSConn struct {
 	slowClose  atomic.Bool
 
 	// Lock ordering: clientsMu -> schedMu (never acquire clientsMu while holding schedMu).
-	clientsMu  sync.Mutex
-	muxClients map[string]*muxClientEntry
+	clientsMu sync.Mutex
+	muxClient *muxClientEntry
 
 	schedMu           sync.Mutex
 	closed            bool
@@ -211,7 +203,7 @@ type gridWSConn struct {
 }
 
 // handleGridTerminalsWS upgrades an authenticated same-origin WebSocket to
-// /ws/grid/terminals and multiplexes live gmuxd terminal subscriptions.
+// /ws/grid/terminals and multiplexes live host gmuxd terminal subscriptions.
 func (s *Server) handleGridTerminalsWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -222,16 +214,15 @@ func (s *Server) handleGridTerminalsWS(w http.ResponseWriter, r *http.Request) {
 
 	clientID := fmt.Sprintf("gws-%d", nextGridClientSeq.Add(1))
 	hc := &gridWSConn{
-		s:          s,
-		conn:       conn,
-		clientID:   clientID,
-		peer:       s.resolvePeerName(r),
-		device:     deviceClass(r.UserAgent()),
-		schedCfg:   s.gmuxSchedCfg.resolved(),
-		wake:       make(chan struct{}, 1),
-		done:       make(chan struct{}),
-		muxClients: make(map[string]*muxClientEntry),
-		streams:    make(map[uint32]*gridStream),
+		s:        s,
+		conn:     conn,
+		clientID: clientID,
+		peer:     s.resolvePeerName(r),
+		device:   deviceClass(r.UserAgent()),
+		schedCfg: s.gmuxSchedCfg.resolved(),
+		wake:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
+		streams:  make(map[uint32]*gridStream),
 	}
 	hc.writeFrame = hc.defaultWriteFrame
 
@@ -314,9 +305,33 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), "stream id must be non-zero")
 		return
 	}
-	if err := gmux.ValidateMuxID(ctl.MuxID); err != nil {
-		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), err.Error())
+	if ctl.Target == "" {
+		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), "target is required")
 		return
+	}
+
+	sv := hc.s.getGridService()
+	if sv == nil {
+		hc.emitError(ctl.ID, 0, gmux.ErrorInternal.String(), "grid store unavailable")
+		return
+	}
+	gt, err := resolveServerTerminalTarget(sv, ctl.Target)
+	if err != nil {
+		var te *terminalTargetError
+		if errors.As(err, &te) {
+			code := gmux.ErrorInvalidArgument.String()
+			if te.status == http.StatusNotFound || te.status == http.StatusConflict {
+				code = gmux.ErrorTerminalNotFound.String()
+			}
+			hc.emitError(ctl.ID, 0, code, te.msg)
+			return
+		}
+		hc.emitError(ctl.ID, 0, gmux.ErrorInternal.String(), err.Error())
+		return
+	}
+	targetID := gt.sfcID
+	if targetID == "" {
+		targetID = gt.resID
 	}
 
 	var prio gmux.Priority
@@ -367,41 +382,40 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 	ctx, cancel := context.WithTimeout(context.Background(), gmuxRPCTimeout)
 	defer cancel()
 
-	entry, err := hc.getOrDialMuxClient(ctx, ctl.MuxID)
+	entry, err := hc.getOrDialMuxClient(ctx)
 	if err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 		return
 	}
 
 	st := &gridStream{
-		id:         ctl.ID,
-		muxID:      ctl.MuxID,
-		muxEntry:   entry,
-		terminalID: ctl.TerminalID,
-		readOnly:   ctl.ReadOnly,
-		pendingSub: true,
-	}
-	if ctl.Incarnation != nil {
-		st.incarnation = *ctl.Incarnation
+		id:          ctl.ID,
+		targetID:    targetID,
+		muxEntry:    entry,
+		terminalID:  gt.termID,
+		incarnation: gt.storedIncarnation,
+		clientGen:   1,
+		readOnly:    ctl.ReadOnly,
+		pendingSub:  true,
 	}
 
 	// Register placeholder under clientsMu -> schedMu before sending SUBSCRIBE
 	// so any initial GRID_SNAPSHOT or event is buffered until `subscribed` is queued.
 	hc.clientsMu.Lock()
-	if hc.muxClients[ctl.MuxID] != entry {
+	if hc.muxClient != entry {
 		hc.clientsMu.Unlock()
 		hc.emitError(ctl.ID, 0, gmux.ErrorInternal.String(), "mux connection closed during subscribe")
 		return
 	}
-	if _, dup := entry.byTerm[ctl.TerminalID]; dup {
+	if _, dup := entry.byTerm[gt.termID]; dup {
 		hc.clientsMu.Unlock()
-		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), fmt.Sprintf("already subscribed to terminal %d on %s", ctl.TerminalID, ctl.MuxID))
+		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), fmt.Sprintf("already subscribed to target %s", targetID))
 		return
 	}
-	entry.byTerm[ctl.TerminalID] = st
+	entry.byTerm[gt.termID] = st
 	hc.schedMu.Lock()
 	if hc.closed {
-		delete(entry.byTerm, ctl.TerminalID)
+		delete(entry.byTerm, gt.termID)
 		hc.schedMu.Unlock()
 		hc.clientsMu.Unlock()
 		return
@@ -411,9 +425,14 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 	hc.schedMu.Unlock()
 	hc.clientsMu.Unlock()
 
+	var expInc *uint64
+	if gt.storedIncarnation > 0 {
+		incVal := gt.storedIncarnation
+		expInc = &incVal
+	}
 	resp, err := entry.client.Subscribe(ctx, gmux.SubscribeMsg{
-		TerminalID:  ctl.TerminalID,
-		Incarnation: ctl.Incarnation,
+		TerminalID:  gt.termID,
+		Incarnation: expInc,
 		Priority:    prio,
 		MaxFPS:      ctl.MaxFPS,
 		Flags:       flags,
@@ -428,9 +447,7 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 	subPayload, _ := json.Marshal(subscribedOut{
 		Op:              "subscribed",
 		ID:              ctl.ID,
-		MuxID:           ctl.MuxID,
-		TerminalID:      resp.Ref.TerminalID,
-		Incarnation:     resp.Ref.Incarnation,
+		Target:          targetID,
 		Priority:        resp.Priority.String(),
 		EffectiveMaxFPS: resp.EffectiveMaxFPS,
 		IsOwner:         isOwner,
@@ -472,9 +489,7 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 	now := time.Now()
 	hc.s.GmuxViewers().Upsert(GmuxViewer{
 		ClientID:     hc.clientID,
-		MuxID:        ctl.MuxID,
-		TerminalID:   resp.Ref.TerminalID,
-		Incarnation:  resp.Ref.Incarnation,
+		TargetID:     targetID,
 		IsOwner:      isOwner,
 		Priority:     resp.Priority,
 		Device:       hc.device,
@@ -487,10 +502,10 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 func (hc *gridWSConn) removeStreamOnFailedSubscribe(entry *muxClientEntry, st *gridStream) {
 	var closeClient *gmux.Client
 	hc.clientsMu.Lock()
-	if hc.muxClients[st.muxID] == entry {
+	if hc.muxClient == entry {
 		delete(entry.byTerm, st.terminalID)
 		if len(entry.byTerm) == 0 {
-			delete(hc.muxClients, st.muxID)
+			hc.muxClient = nil
 			closeClient = entry.client
 		}
 	}
@@ -508,22 +523,22 @@ func (hc *gridWSConn) removeStreamOnFailedSubscribe(entry *muxClientEntry, st *g
 	}
 }
 
-func (hc *gridWSConn) getOrDialMuxClient(ctx context.Context, muxID string) (*muxClientEntry, error) {
+func (hc *gridWSConn) getOrDialMuxClient(ctx context.Context) (*muxClientEntry, error) {
 	hc.clientsMu.Lock()
-	if entry, ok := hc.muxClients[muxID]; ok {
+	if hc.muxClient != nil {
+		entry := hc.muxClient
 		hc.clientsMu.Unlock()
 		return entry, nil
 	}
 	hc.clientsMu.Unlock()
 
-	sockPath, err := hc.s.getGmuxResolver().SocketPath(muxID)
+	sockPath, err := hc.s.getGmuxResolver().SocketPath()
 	if err != nil {
 		return nil, err
 	}
 
 	var entry *muxClientEntry
 	entry = &muxClientEntry{
-		muxID:  muxID,
 		byTerm: make(map[uint64]*gridStream),
 	}
 
@@ -560,12 +575,13 @@ func (hc *gridWSConn) getOrDialMuxClient(ctx context.Context, muxID string) (*mu
 		_ = client.Close()
 		return nil, gmux.ErrClientClosed
 	}
-	if existing, ok := hc.muxClients[muxID]; ok {
+	if hc.muxClient != nil {
+		existing := hc.muxClient
 		hc.clientsMu.Unlock()
 		_ = client.Close()
 		return existing, nil
 	}
-	hc.muxClients[muxID] = entry
+	hc.muxClient = entry
 	hc.clientsMu.Unlock()
 	return entry, nil
 }
@@ -583,12 +599,10 @@ func (hc *gridWSConn) onMuxGridSnapshot(entry *muxClientEntry, msg gmux.GridSnap
 		return
 	}
 	hc.schedMu.Lock()
-	if msg.Ref.Incarnation > st.incarnation {
-		st.incarnation = msg.Ref.Incarnation
-	}
+	gen := st.clientGen
 	hc.schedMu.Unlock()
 
-	bin := encodeGridBinaryFrame(st.id, gridBinKindSnapshot, rawPayload)
+	bin := encodeGridBinaryFrame(st.id, gridBinKindSnapshot, gen, rawPayload)
 	hc.enqueueVisual(st, true, 0, msg.FrameSeq, bin)
 }
 
@@ -597,7 +611,11 @@ func (hc *gridWSConn) onMuxGridUpdate(entry *muxClientEntry, msg gmux.GridUpdate
 	if st == nil {
 		return
 	}
-	bin := encodeGridBinaryFrame(st.id, gridBinKindUpdate, rawPayload)
+	hc.schedMu.Lock()
+	gen := st.clientGen
+	hc.schedMu.Unlock()
+
+	bin := encodeGridBinaryFrame(st.id, gridBinKindUpdate, gen, rawPayload)
 	hc.enqueueVisual(st, false, msg.BaseSeq, msg.FrameSeq, bin)
 }
 
@@ -607,16 +625,14 @@ func (hc *gridWSConn) onMuxTerminalEvent(entry *muxClientEntry, msg gmux.Termina
 		return
 	}
 	if msg.Event.Kind == gmux.TerminalEventOwnershipChanged {
-		hc.s.GmuxViewers().UpdateOwner(hc.clientID, entry.muxID, msg.Ref.TerminalID, msg.Event.IsOwner)
+		hc.s.GmuxViewers().UpdateOwner(hc.clientID, st.targetID, msg.Event.IsOwner)
 	}
 
 	payload, _ := json.Marshal(terminalEventOut{
-		Op:          "terminalEvent",
-		ID:          st.id,
-		TerminalID:  msg.Ref.TerminalID,
-		Incarnation: msg.Ref.Incarnation,
-		EventSeq:    msg.EventSeq,
-		Event:       buildTerminalEventBody(msg.Event),
+		Op:       "terminalEvent",
+		ID:       st.id,
+		EventSeq: msg.EventSeq,
+		Event:    buildTerminalEventBody(msg.Event),
 	})
 
 	hc.schedMu.Lock()
@@ -639,22 +655,17 @@ func (hc *gridWSConn) onMuxStateChanged(entry *muxClientEntry, msg gmux.Terminal
 		return
 	}
 	payload, _ := json.Marshal(stateChangedOut{
-		Op:          "stateChanged",
-		ID:          st.id,
-		TerminalID:  msg.Ref.TerminalID,
-		Incarnation: msg.Ref.Incarnation,
-		State:       msg.State.Kind.String(),
-		ExitCode:    msg.State.ExitCode,
-		Signal:      msg.State.Signal,
+		Op:       "stateChanged",
+		ID:       st.id,
+		State:    msg.State.Kind.String(),
+		ExitCode: msg.State.ExitCode,
+		Signal:   msg.State.Signal,
 	})
 
 	hc.schedMu.Lock()
 	if hc.closed || hc.slowClose.Load() || st.closed {
 		hc.schedMu.Unlock()
 		return
-	}
-	if msg.Ref.Incarnation > st.incarnation {
-		st.incarnation = msg.Ref.Incarnation
 	}
 	if st.pendingSub {
 		st.deferredControl = append(st.deferredControl, payload)
@@ -667,11 +678,11 @@ func (hc *gridWSConn) onMuxStateChanged(entry *muxClientEntry, msg gmux.Terminal
 
 func (hc *gridWSConn) onMuxDisconnect(entry *muxClientEntry, _ error) {
 	hc.clientsMu.Lock()
-	if hc.muxClients[entry.muxID] != entry {
+	if hc.muxClient != entry {
 		hc.clientsMu.Unlock()
 		return
 	}
-	delete(hc.muxClients, entry.muxID)
+	hc.muxClient = nil
 	removed := make([]*gridStream, 0, len(entry.byTerm))
 	for _, st := range entry.byTerm {
 		removed = append(removed, st)
@@ -692,7 +703,7 @@ func (hc *gridWSConn) onMuxDisconnect(entry *muxClientEntry, _ error) {
 	hc.clientsMu.Unlock()
 
 	for _, st := range removed {
-		hc.s.GmuxViewers().Remove(hc.clientID, entry.muxID, st.terminalID)
+		hc.s.GmuxViewers().Remove(hc.clientID, st.targetID)
 		hc.emitUnsubscribed(st.id, closeAttachFailed, "mux disconnected")
 	}
 }
@@ -715,16 +726,16 @@ func (hc *gridWSConn) handleUnsubscribe(id uint32) {
 
 	var closeClient *gmux.Client
 	hc.clientsMu.Lock()
-	if hc.muxClients[st.muxID] == st.muxEntry {
+	if hc.muxClient == st.muxEntry {
 		delete(st.muxEntry.byTerm, st.terminalID)
 		if len(st.muxEntry.byTerm) == 0 {
-			delete(hc.muxClients, st.muxID)
+			hc.muxClient = nil
 			closeClient = st.muxEntry.client
 		}
 	}
 	hc.clientsMu.Unlock()
 
-	hc.s.GmuxViewers().Remove(hc.clientID, st.muxID, st.terminalID)
+	hc.s.GmuxViewers().Remove(hc.clientID, st.targetID)
 
 	if closeClient != nil {
 		_ = closeClient.Close()
@@ -738,7 +749,7 @@ func (hc *gridWSConn) handleUnsubscribe(id uint32) {
 }
 
 func (hc *gridWSConn) handleResync(ctl gridControlIn) {
-	_, termID, inc, client, ok := hc.snapshotActiveStream(ctl.ID)
+	_, termID, inc, _, client, ok := hc.snapshotActiveStream(ctl.ID)
 	if !ok {
 		hc.emitError(ctl.ID, 0, gmux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return
@@ -757,7 +768,7 @@ func (hc *gridWSConn) handleSetPriority(ctl gridControlIn) {
 		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), err.Error())
 		return
 	}
-	muxID, termID, _, client, ok := hc.snapshotActiveStream(ctl.ID)
+	targetID, termID, _, _, client, ok := hc.snapshotActiveStream(ctl.ID)
 	if !ok {
 		hc.emitError(ctl.ID, 0, gmux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return
@@ -768,7 +779,7 @@ func (hc *gridWSConn) handleSetPriority(ctl gridControlIn) {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 		return
 	}
-	hc.s.GmuxViewers().UpdatePriority(hc.clientID, muxID, termID, prio)
+	hc.s.GmuxViewers().UpdatePriority(hc.clientID, targetID, prio)
 }
 
 func (hc *gridWSConn) handleFocus(id uint32) {
@@ -782,37 +793,30 @@ func (hc *gridWSConn) handleFocus(id uint32) {
 	hc.signalWake()
 }
 
-func (hc *gridWSConn) validateStreamOp(id uint32, reqID uint32, incarnation *uint64, requireWrite bool) (*gmux.Client, gmux.TerminalRef, bool) {
+func (hc *gridWSConn) validateStreamOp(id uint32, reqID uint32, requireWrite bool) (*gmux.Client, gmux.TerminalRef, uint64, bool) {
 	hc.schedMu.Lock()
 	st := hc.streams[id]
 	if st == nil || st.closed || st.pendingSub || st.muxEntry == nil || st.muxEntry.client == nil {
 		hc.schedMu.Unlock()
 		hc.emitError(id, reqID, gmux.ErrorTerminalNotFound.String(), "stream not subscribed")
-		return nil, gmux.TerminalRef{}, false
+		return nil, gmux.TerminalRef{}, 0, false
 	}
 	knownInc := st.incarnation
+	gen := st.clientGen
 	readOnly := st.readOnly
 	termID := st.terminalID
 	client := st.muxEntry.client
 	hc.schedMu.Unlock()
 
-	if incarnation == nil || *incarnation == 0 {
-		hc.emitError(id, reqID, gmux.ErrorInvalidArgument.String(), "incarnation is required")
-		return nil, gmux.TerminalRef{}, false
-	}
-	if knownInc > 0 && *incarnation < knownInc {
-		hc.emitError(id, reqID, gmux.ErrorIncarnationMismatch.String(), fmt.Sprintf("stale incarnation %d (current %d)", *incarnation, knownInc))
-		return nil, gmux.TerminalRef{}, false
-	}
 	if requireWrite && readOnly {
 		hc.emitError(id, reqID, gmux.ErrorReadOnly.String(), "subscription is read-only")
-		return nil, gmux.TerminalRef{}, false
+		return nil, gmux.TerminalRef{}, 0, false
 	}
-	return client, gmux.TerminalRef{TerminalID: termID, Incarnation: *incarnation}, true
+	return client, gmux.TerminalRef{TerminalID: termID, Incarnation: knownInc}, gen, true
 }
 
 func (hc *gridWSConn) handleInputText(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -824,7 +828,7 @@ func (hc *gridWSConn) handleInputText(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleInputKey(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -855,7 +859,7 @@ func (hc *gridWSConn) handleInputKey(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleInputPaste(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -882,7 +886,7 @@ func (hc *gridWSConn) handleInputPaste(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleInputRaw(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -899,7 +903,7 @@ func (hc *gridWSConn) handleInputRaw(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleInputMouse(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -926,7 +930,7 @@ func (hc *gridWSConn) handleInputMouse(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleInputFocus(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -938,7 +942,7 @@ func (hc *gridWSConn) handleInputFocus(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleResize(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
+	client, ref, _, ok := hc.validateStreamOp(ctl.ID, 0, true)
 	if !ok {
 		return
 	}
@@ -954,7 +958,7 @@ func (hc *gridWSConn) handleResize(ctl gridControlIn) {
 }
 
 func (hc *gridWSConn) handleScrollbackGet(ctl gridControlIn) {
-	client, ref, ok := hc.validateStreamOp(ctl.ID, ctl.ReqID, ctl.Incarnation, false)
+	client, ref, gen, ok := hc.validateStreamOp(ctl.ID, ctl.ReqID, false)
 	if !ok {
 		return
 	}
@@ -989,23 +993,24 @@ func (hc *gridWSConn) handleScrollbackGet(ctl gridControlIn) {
 			hc.emitWireOrInternalError(streamID, reqID, err)
 			return
 		}
-		bin := encodeScrollbackBinaryFrame(streamID, reqID, rawPayload)
+		bin := encodeScrollbackBinaryFrame(streamID, reqID, gen, rawPayload)
 		hc.enqueueControl(gridOutFrame{isText: false, payload: bin})
 	}()
 }
 
-func (hc *gridWSConn) snapshotActiveStream(id uint32) (muxID string, termID uint64, inc uint64, client *gmux.Client, ok bool) {
+func (hc *gridWSConn) snapshotActiveStream(id uint32) (targetID string, termID uint64, inc uint64, clientGen uint64, client *gmux.Client, ok bool) {
 	hc.schedMu.Lock()
 	st := hc.streams[id]
 	if st != nil && !st.closed && !st.pendingSub && st.muxEntry != nil && st.muxEntry.client != nil {
-		muxID = st.muxID
+		targetID = st.targetID
 		termID = st.terminalID
 		inc = st.incarnation
+		clientGen = st.clientGen
 		client = st.muxEntry.client
 		ok = true
 	}
 	hc.schedMu.Unlock()
-	return muxID, termID, inc, client, ok
+	return targetID, termID, inc, clientGen, client, ok
 }
 
 func (hc *gridWSConn) removeStreamOrderLocked(id uint32) {
@@ -1035,15 +1040,12 @@ func (hc *gridWSConn) teardown() {
 	hc.schedMu.Unlock()
 
 	hc.clientsMu.Lock()
-	entries := make([]*muxClientEntry, 0, len(hc.muxClients))
-	for k, e := range hc.muxClients {
-		entries = append(entries, e)
-		delete(hc.muxClients, k)
-	}
+	entry := hc.muxClient
+	hc.muxClient = nil
 	hc.clientsMu.Unlock()
 
-	for _, e := range entries {
-		_ = e.client.Close()
+	if entry != nil && entry.client != nil {
+		_ = entry.client.Close()
 	}
 	hc.s.GmuxViewers().RemoveClient(hc.clientID)
 	hc.signalWake()
@@ -1073,10 +1075,21 @@ func (hc *gridWSConn) emitError(id uint32, reqID uint32, code, message string) {
 func (hc *gridWSConn) emitWireOrInternalError(id uint32, reqID uint32, err error) {
 	var we *gmux.WireError
 	if errors.As(err, &we) {
-		hc.emitError(id, reqID, we.Code.String(), we.Message)
+		msg := we.Message
+		switch we.Code {
+		case gmux.ErrorIncarnationMismatch:
+			msg = "terminal session restarted; resubscribe required"
+		case gmux.ErrorTerminalNotFound:
+			msg = "terminal not found"
+		case gmux.ErrorTerminalExited:
+			msg = "terminal has exited"
+		default:
+			// Preserve wire error message for protocol/argument errors.
+		}
+		hc.emitError(id, reqID, we.Code.String(), msg)
 		return
 	}
-	if errors.Is(err, gmux.ErrInvalidMuxID) || errors.Is(err, gmux.ErrInvalidValue) || errors.Is(err, gmux.ErrLimitExceeded) {
+	if errors.Is(err, gmux.ErrInvalidValue) || errors.Is(err, gmux.ErrLimitExceeded) {
 		hc.emitError(id, reqID, gmux.ErrorInvalidArgument.String(), err.Error())
 		return
 	}

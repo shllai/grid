@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +19,6 @@ import (
 	"grid/internal/apphome"
 	"grid/internal/buildid"
 	"grid/internal/config"
-	"grid/internal/gmux"
 	"grid/internal/gridstore"
 	"grid/internal/gui"
 	"grid/internal/ports"
@@ -123,10 +121,12 @@ type DiagnoseServerReport struct {
 	LogTail             string           `json:"log_tail,omitempty"`
 }
 
-// DiagnoseTerminalReport summarizes one live/restorable terminal inside an engine.
+// DiagnoseTerminalReport summarizes one live/restorable terminal inside the host
+// gmuxd engine using public Grid entity identifiers only.
 type DiagnoseTerminalReport struct {
-	TerminalID     uint64                      `json:"terminal_id"`
-	Incarnation    uint64                      `json:"incarnation"`
+	WorkspaceSlug  string                      `json:"workspace_slug,omitempty"`
+	TabID          string                      `json:"tab_id,omitempty"`
+	SurfaceID      string                      `json:"surface_id,omitempty"`
 	State          gridstore.TerminalLiveState `json:"state"`
 	ShellPID       *uint32                     `json:"shell_pid,omitempty"`
 	ForegroundPID  *uint32                     `json:"foreground_pid,omitempty"`
@@ -134,12 +134,8 @@ type DiagnoseTerminalReport struct {
 	Cwd            string                      `json:"cwd,omitempty"`
 }
 
-// DiagnoseEngineReport summarizes one per-workspace gmuxd engine probed offline.
+// DiagnoseEngineReport summarizes the single host gmuxd engine probed offline.
 type DiagnoseEngineReport struct {
-	MuxID         string                       `json:"mux_id"`
-	WorkspaceID   string                       `json:"workspace_id,omitempty"`
-	WorkspaceSlug string                       `json:"workspace_slug,omitempty"`
-	WorkspaceName string                       `json:"workspace_name,omitempty"`
 	Status        gridstore.DaemonEngineStatus `json:"status"`
 	Reachable     bool                         `json:"reachable"`
 	PID           int                          `json:"pid,omitempty"`
@@ -160,18 +156,18 @@ type DiagnoseReport struct {
 	StoreError     string                   `json:"store_error,omitempty"`
 	HostID         string                   `json:"host_id,omitempty"`
 	Server         DiagnoseServerReport     `json:"server"`
-	Engines        []DiagnoseEngineReport   `json:"engines"`
+	Engine         DiagnoseEngineReport     `json:"engine"`
 	Siblings       []SiblingStatus          `json:"siblings,omitempty"`
 }
 
-type wsMetadata struct {
-	id   string
-	slug string
-	name string
+type diagTerminalOwner struct {
+	workspaceSlug string
+	tabID         string
+	surfaceID     string
 }
 
 // DiagnoseHost inspects supervisor state, port ownership, state.db (read-only),
-// mux/* sockets via direct HMXP, sibling tmux sessions, and bounded gridd logs
+// the host mux socket via direct HMXP, sibling tmux sessions, and bounded gridd logs
 // completely offline without requiring gridd to be running.
 func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, error) {
 	cfg := config.Load()
@@ -221,7 +217,6 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 			Host: opts.Host,
 			Port: opts.Port,
 		},
-		Engines: []DiagnoseEngineReport{},
 	}
 
 	// 1. Server probes (OS supervisor + legacy tmux daemon + port owner + HTTP health).
@@ -269,45 +264,38 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	}
 
 	// 2. Read-only state.db inspection (never creates state.db if absent).
-	wsByMux, expectedMux, hostID, storeState, storeErr := inspectStoreReadOnly(opts.GridDir)
+	expectedActive, owners, hostID, storeState, storeErr := inspectStoreReadOnly(opts.GridDir)
 	report.HostID = hostID
 	report.StoreState = storeState
 	report.StoreError = storeErr
 
-	// 3. Scan mux/* and probe every referenced or on-disk engine over HMXP.
-	muxIDs := collectDiagnoseMuxIDs(opts.MuxDir, wsByMux, expectedMux)
+	// 3. Probe the single host gmuxd engine over HMXP (read-only, never spawning).
 	muxMgr := gridstore.NewMuxManager(opts.MuxDir, "")
-	for _, muxID := range muxIDs {
-		health, terms := gridstore.ProbeMux(ctx, muxMgr, muxID, expectedMux[muxID], opts.AgentStateDir)
-		eng := DiagnoseEngineReport{
-			MuxID:         muxID,
-			Status:        health.Status,
-			Reachable:     health.Reachable,
-			PID:           health.PID,
-			PIDAlive:      health.PIDAlive,
-			SocketPresent: health.SocketPresent,
-			SpawnMode:     health.SpawnMode,
-			Unit:          health.Unit,
-			Error:         health.Error,
-		}
-		if ws, ok := wsByMux[muxID]; ok {
-			eng.WorkspaceID = ws.id
-			eng.WorkspaceSlug = ws.slug
-			eng.WorkspaceName = ws.name
-		}
-		for _, t := range terms {
-			eng.Terminals = append(eng.Terminals, DiagnoseTerminalReport{
-				TerminalID:     t.TerminalID,
-				Incarnation:    t.Incarnation,
-				State:          t.State,
-				ShellPID:       t.ShellPID,
-				ForegroundPID:  t.ForegroundPID,
-				ForegroundComm: t.ForegroundComm,
-				Cwd:            t.Cwd,
-			})
-		}
-		report.Engines = append(report.Engines, eng)
+	health, terms := gridstore.ProbeHostMux(ctx, muxMgr, expectedActive, opts.AgentStateDir)
+	eng := DiagnoseEngineReport{
+		Status:        health.Status,
+		Reachable:     health.Reachable,
+		PID:           health.PID,
+		PIDAlive:      health.PIDAlive,
+		SocketPresent: health.SocketPresent,
+		SpawnMode:     health.SpawnMode,
+		Unit:          health.Unit,
+		Error:         health.Error,
 	}
+	for _, pt := range terms {
+		owner := owners[pt.TerminalID]
+		eng.Terminals = append(eng.Terminals, DiagnoseTerminalReport{
+			WorkspaceSlug:  owner.workspaceSlug,
+			TabID:          owner.tabID,
+			SurfaceID:      owner.surfaceID,
+			State:          pt.Terminal.State,
+			ShellPID:       pt.Terminal.ShellPID,
+			ForegroundPID:  pt.Terminal.ForegroundPID,
+			ForegroundComm: pt.Terminal.ForegroundComm,
+			Cwd:            pt.Terminal.Cwd,
+		})
+	}
+	report.Engine = eng
 
 	// 4. Optional tmux sibling summary.
 	report.Siblings = opts.ProbeSiblings(ctx)
@@ -327,29 +315,28 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	}
 
 	// 6. Verdict classification & recovery guidance.
-	report.Classification, report.Summary, report.RecoveryHint = classifyDiagnosis(report.Server, report.Engines)
+	report.Classification, report.Summary, report.RecoveryHint = classifyDiagnosis(report.Server, report.Engine)
 	return report, nil
 }
 
-func inspectStoreReadOnly(gridDir string) (wsByMux map[string]wsMetadata, expectedMux map[string]bool, hostID string, storeState string, storeErr string) {
-	wsByMux = map[string]wsMetadata{}
-	expectedMux = map[string]bool{}
+func inspectStoreReadOnly(gridDir string) (expectedActive bool, owners map[uint64]diagTerminalOwner, hostID string, storeState string, storeErr string) {
+	owners = make(map[uint64]diagTerminalOwner)
 	if gridDir == "" {
-		return wsByMux, expectedMux, "", "uninitialized", ""
+		return false, owners, "", "uninitialized", ""
 	}
 	dbPath := filepath.Join(gridDir, "state.db")
 	info, err := os.Stat(dbPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return wsByMux, expectedMux, "", "uninitialized", ""
+			return false, owners, "", "uninitialized", ""
 		}
-		return wsByMux, expectedMux, "", "error", err.Error()
+		return false, owners, "", "error", err.Error()
 	}
 	if info.IsDir() {
-		return wsByMux, expectedMux, "", "corrupt", "state.db is a directory"
+		return false, owners, "", "corrupt", "state.db is a directory"
 	}
 
-	store := gridstore.NewStore(gridDir)
+	store := gridstore.OpenReadOnlyStore(gridDir)
 	defer func() { _ = store.Close() }()
 
 	if hid, herr := store.HostID(); herr == nil {
@@ -359,78 +346,54 @@ func inspectStoreReadOnly(gridDir string) (wsByMux map[string]wsMetadata, expect
 	if err != nil {
 		var ce *gridstore.CorruptError
 		if errors.As(err, &ce) {
-			return wsByMux, expectedMux, hostID, "corrupt", ce.Error()
+			return false, owners, hostID, "corrupt", ce.Error()
 		}
-		return wsByMux, expectedMux, hostID, "error", err.Error()
+		return false, owners, hostID, "error", err.Error()
 	}
 	for _, wsID := range hostDoc.WorkspaceOrder {
-		summary := hostDoc.Workspaces[wsID]
-		meta := wsMetadata{id: summary.ID, slug: summary.Slug, name: summary.Name}
-		if summary.MuxID != "" {
-			wsByMux[summary.MuxID] = meta
-		}
 		doc, rerr := store.ReadWorkspace(wsID)
 		if rerr != nil {
 			continue
 		}
-		for _, res := range doc.Resources {
-			if res.Kind == gridstore.SurfaceTerminal && res.Terminal != nil && res.Terminal.MuxID != "" {
-				expectedMux[res.Terminal.MuxID] = true
-				if _, ok := wsByMux[res.Terminal.MuxID]; !ok {
-					wsByMux[res.Terminal.MuxID] = meta
+		resToSfc := make(map[string]string, len(doc.Surfaces))
+		for sfcID, sfc := range doc.Surfaces {
+			resToSfc[sfc.ResourceID] = sfcID
+		}
+		sfcToTab := make(map[string]string, len(doc.Surfaces))
+		for _, tabID := range doc.TabOrder {
+			tab := doc.Tabs[tabID]
+			for _, sfcID := range gridstore.DFSSurfaces(tab.Layout) {
+				sfcToTab[sfcID] = tabID
+			}
+		}
+		for resID, res := range doc.Resources {
+			if res.Kind == gridstore.SurfaceTerminal && res.Terminal != nil {
+				expectedActive = true
+				sfcID := resToSfc[resID]
+				owners[res.Terminal.TerminalID] = diagTerminalOwner{
+					workspaceSlug: doc.Slug,
+					tabID:         sfcToTab[sfcID],
+					surfaceID:     sfcID,
 				}
 			}
 		}
 	}
-	return wsByMux, expectedMux, hostID, "ok", ""
+	return expectedActive, owners, hostID, "ok", ""
 }
 
-func collectDiagnoseMuxIDs(muxDir string, wsByMux map[string]wsMetadata, expectedMux map[string]bool) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(id string) {
-		if id == "" || seen[id] || gmux.ValidateMuxID(id) != nil {
-			return
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	for id := range wsByMux {
-		add(id)
-	}
-	for id := range expectedMux {
-		add(id)
-	}
-	if muxDir != "" {
-		if entries, err := os.ReadDir(muxDir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() {
-					add(e.Name())
-				}
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func classifyDiagnosis(srv DiagnoseServerReport, engines []DiagnoseEngineReport) (DiagnosticClassification, string, string) {
-	var runningCount, lostCount, liveTermCount int
-	var lostMux []string
-	for _, e := range engines {
-		//exhaustive:enforce
-		switch e.Status {
-		case gridstore.EngineRunning:
-			runningCount++
-			liveTermCount += len(e.Terminals)
-		case gridstore.EngineLost:
-			lostCount++
-			lostMux = append(lostMux, e.MuxID)
-		case gridstore.EngineUnreachable:
-			// Transient timeout / unreachable while PID is alive — not confirmed lost.
-		case gridstore.EngineNotStarted:
-			// Cleanly idle / not yet spawned.
-		}
+func classifyDiagnosis(srv DiagnoseServerReport, eng DiagnoseEngineReport) (DiagnosticClassification, string, string) {
+	var engineRunning, engineLost bool
+	liveTermCount := len(eng.Terminals)
+	//exhaustive:enforce
+	switch eng.Status {
+	case gridstore.EngineRunning:
+		engineRunning = true
+	case gridstore.EngineLost:
+		engineLost = true
+	case gridstore.EngineUnreachable:
+		// Transient timeout / unreachable while PID is alive — not confirmed lost.
+	case gridstore.EngineNotStarted:
+		// Cleanly idle / not yet spawned.
 	}
 
 	bin := buildid.Current().BinaryName
@@ -440,28 +403,32 @@ func classifyDiagnosis(srv DiagnoseServerReport, engines []DiagnoseEngineReport)
 	}
 
 	if srv.Running {
-		if lostCount > 0 {
+		if engineLost {
 			return DiagServerUpEngineLost,
-				fmt.Sprintf("real engine loss: server is up, but %d gmuxd engine(s) died (%s)", lostCount, strings.Join(lostMux, ", ")),
+				"real engine loss: server is up, but the host gmuxd engine died",
 				"reconcile/respawn affected terminals from the workspace or inspect gmuxd.log"
+		}
+		runningCount := 0
+		if engineRunning {
+			runningCount = 1
 		}
 		return DiagHealthy,
 			fmt.Sprintf("healthy: server running; %d active engine(s), %d terminal(s)", runningCount, liveTermCount),
 			""
 	}
 
-	if lostCount > 0 {
+	if engineLost {
 		return DiagBothDown,
-			fmt.Sprintf("server down and %d engine(s) lost (%s); %d engine(s) still running", lostCount, strings.Join(lostMux, ", "), runningCount),
+			"server down and host gmuxd engine lost",
 			"restart the server with `" + recoverServerCmd + "` and respawn lost terminals"
 	}
-	if runningCount > 0 {
+	if engineRunning {
 		return DiagServerDownEnginesAlive,
-			fmt.Sprintf("server loss only: Grid server is down, while %d gmuxd engine(s) and %d terminal(s) remain alive", runningCount, liveTermCount),
+			fmt.Sprintf("server loss only: Grid server is down, while host gmuxd engine and %d terminal(s) remain alive", liveTermCount),
 			"live terminals are unaffected — reconnect by running `" + recoverServerCmd + "`"
 	}
 	return DiagIdle,
-		"idle: Grid server is stopped and no workspace engines are running",
+		"idle: Grid server is stopped and host gmuxd engine is not running",
 		"start the server with `" + recoverServerCmd + "`"
 }
 

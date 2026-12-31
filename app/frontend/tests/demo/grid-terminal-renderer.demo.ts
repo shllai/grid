@@ -1,36 +1,33 @@
 /**
  * Demo: `<GridTerminal>` shared GPU/glyph-atlas browser renderer wired directly
- * to an isolated `gmuxd` daemon via `/ws/grid/terminals` — showcasing
+ * to the single host `gmuxd` engine via `/ws/grid/terminals` — showcasing
  * truecolor ANSI, wide CJK, color emoji, OSC 9;4 progress, OSC 52 clipboard
  * consent, theme switching, FindBar highlights, and multi-pane streaming on
  * both desktop and mobile viewports (`just demo grid-terminal-renderer`).
  *
  * Shared setup:
- * - `beforeAll` starts an isolated `gmuxd` daemon under the rig's
- *   `$XDG_STATE_HOME/hexokit/mux/<muxId>` and spawns two scripted terminals.
- * - `afterAll` cleanly terminates the isolated `gmuxd`.
+ * - `beforeEach` creates a disposable Grid workspace on the rig's live `gridd`
+ *   which lazily starts the single host `gmuxd` under `$XDG_STATE_HOME/grid/mux`.
+ * - `afterEach` cleans up the workspace and scripted files.
  */
 import { beat, expect, test } from "./_demo";
-import { startIsolatedGmux, type IsolatedGmux } from "../e2e/_gmux";
+import { createHarnessTerminalRig, type HarnessTerminalRig } from "../e2e/_gmux";
 
-const MUX_ID = `demo-grid-${process.pid}`;
-let mux: IsolatedGmux;
+let rig: HarnessTerminalRig;
 
-test.beforeAll(async () => {
-  mux = await startIsolatedGmux(MUX_ID);
+test.beforeEach(async ({ request }) => {
+  rig = await createHarnessTerminalRig(request, "demo-term");
 });
 
-test.afterAll(async () => {
-  await mux?.stop();
+test.afterEach(async () => {
+  await rig?.cleanup();
 });
 
 test("grid browser terminal renderer wired to live gmuxd", async ({ page }) => {
-  const s1 = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-  const s2 = await mux.createScriptedTerminal({ cols: 80, rows: 24 });
-  const t1 = String(s1.info.ref.terminalId);
-  const t2 = String(s2.info.ref.terminalId);
+  const s1 = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
+  const s2 = await rig.createScriptedTerminal({ cols: 80, rows: 24 });
 
-  const params = new URLSearchParams({ muxId: MUX_ID, t: `${t1},${t2}` });
+  const params = new URLSearchParams({ t: `${s1.target},${s2.target}` });
   await page.goto(`/__grid-terminal?${params.toString()}`);
 
   const term0 = page.getByTestId("grid-terminal-0");

@@ -714,7 +714,6 @@ export async function mockPlanDag(
           id: `ws_${s}`,
           slug: s,
           name: s,
-          mux_id: `ws_${s}`,
           store_state: "ok",
           tab_count: 1,
           mux_running: false,
@@ -739,7 +738,6 @@ export async function mockPlanDag(
           id: wsId,
           slug,
           name: slug,
-          mux_id: wsId,
           tab_order: ["tab_1"],
           tabs: {
             tab_1: {
@@ -764,7 +762,7 @@ export async function mockPlanDag(
         surfaces: {
           sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
         },
-        daemons: { [wsId]: { mux_id: wsId, reachable: false } },
+        engine: { reachable: false, status: "stopped" },
       },
     });
   });
