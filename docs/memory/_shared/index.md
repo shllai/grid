@@ -12,4 +12,4 @@
 
 | File | Description |
 |------|-------------|
-| [removed-domains](removed-domains.md) | Removal ledger: tombstone rows relocated from generated domain indexes when a memory file retires — each row preserves the retired file's scope, cited to the removing change. |
+| [removed-domains](removed-domains.md) | Historical memory references and the retirement record for the inherited documentation tree. |

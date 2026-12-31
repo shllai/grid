@@ -8,7 +8,7 @@
 > [`cli-layering.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/cli-layering.md) (rk owns the substrate verbs),
 > [`agent-messaging.md`](agent-messaging.md) (the single injection engine),
 > [`api.md`](api.md) (the route table). Shipped state, once it exists, lives in
-> `docs/memory/hexokit/`.
+> `docs/memory/grid/`.
 
 **What this is.** A chat client with no shell on the box — the Claude desktop app
 first, any MCP client on the tailnet later — sees and steers the HexoKit estate

@@ -1,31 +1,24 @@
 ---
 type: memory
-description: "Removal ledger: tombstone rows relocated from generated domain indexes when a memory file retires — each row preserves the retired file's scope, cited to the removing change."
+description: "Historical memory references and the retirement record for the inherited documentation tree."
 ---
-# Removed Memory Files
+# Retired memory
 
-Tombstone rows relocated from domain indexes when a memory file is retired (FKF §3.3's sanctioned removal-record exception). Indexes are regenerated from folder contents; this ledger is where a retired file's index-row scope survives.
+The [original memory tree](https://github.com/shllai/grid/tree/3d47d45677378137edab2e57da772cbe15148810/docs/memory/hexokit/) preserves the full implementation history, design discussions, generated logs and seed records from the earlier application. The [prior removal ledger](https://github.com/shllai/grid/blob/3d47d45677378137edab2e57da772cbe15148810/docs/memory/_shared/removed-domains.md) records the older topic retirements, including chat, cron activity, remote hosts and boards.
 
-From `hexokit/ui/index.md` (removed by 260904-39bp-remove-chat-lens):
+| Earlier area | Grid implementation |
+|---|---|
+| Workspace, session and window layout | [Workspace documents](/grid/workspaces.md), [terminal ownership](/grid/terminal-lifetime.md) and [optional tmux services](/grid/platform/tmux-sessions.md) |
+| Browser launch and navigation | [Server boot](/grid/daemon-lifecycle.md) and [Grid.app routes](/grid/ui/routes-and-shell.md) |
+| Operator, dispatch and planning | [Automation](/grid/automation/index.md) |
+| Packaging and integration | [Platform](/grid/platform/index.md) |
 
-| [chat-view](chat-view.md) | The ?view=chat lens frontend: TS mirror of the rk-owned chat schema, pure derivation helpers (dedup/turn-group/tool-pair/pending), the useChatSubscription hook (one guarded compose for mount + reconnect), the read-only ChatView renderer (react-markdown + remark-gfm), the ChatSendForm input wired by AppShell, lens-machinery view state, center heading, connection dot = stream health, WaitingBadge deep-link, and the shared Enter-policy classifier. |
+The inherited dashboard, role boards, Quake drawer, earlier distribution channels and development diaries are historical references. Use [Grid memory](/grid/index.md) for shipped behavior and the [spec index](../../specs/index.md) for design intent.
 
-From `run-kit/index.md` (removed by 260904-owue-chat-lens-residual-renames):
+## Retired domain entry
 
-| [chat](chat.md) | Renamed to [agent-send](/hexokit/agent-send.md) — the file's scope (the shared pane-typed injection engine behind POST /api/windows/{id}/send and the operator-request routes) lives there under its post-rename identifiers; the internal/transcript provider registry it also covered is since removed entirely — gig's chat client (`gigfacts.ChatPath`/`ChatLocator`) owns transcript resolution now (261207-0upn-chats-launch-from-gig). |
+Original index row preserved for history. The snapshot above contains the referenced index.
 
-From `hexokit/ui/index.md` (removed by 260911-hcon-cron-surface-consolidation):
-
-| [cron-activity](cron-activity.md) | The cron Activity feed — a timeline merging upcoming fires with recent deliveries around a now-divider (muted/orphaned dimmed, never omitted), mounted on the mobile operator route's ?tab=activity segment and as the desktop console drawer's Activity segment via the ConsoleSegments strip; the pinned operator-staleness banner, the entry detail sheet (mute/pin/delete, Deliver row, optimistic toggles, inline variant), the describeSchedule/describeDeliver helpers, and useCronData on the SSE cadence. | (superseded by [cron-console-tabs](/hexokit/ui/cron-console-tabs.md))
-
-From `hexokit/ui/index.md` (removed by 260912-nynf-quake-terminal-rename):
-
-| Quake terminal pre-rename file | Renamed to [quake-terminal](/hexokit/ui/quake-terminal.md) — the file's scope (the operator chat surface: the rk:quake-terminal event seam with segment-carrying opens, the operator-route no-op toast gate's non-terminal bypass, the ⌘J two-state machine, the Operator Terminal|Operator Tasks|Cron List|Cron Log segment strip, mobile ?from= context + draft seeding, the quake launcher + shared compose lanes, file paste, availability) lives there under its post-rename vocabulary. |
-
-From `run-kit/index.md` (removed by 261214-v4qs-retire-ssh-tunnels-hosts-bootstrap):
-
-| [remote-hosts](remote-hosts.md) | SSH-only remote hosts (`rk remote` CLI, `~/.config/rk/remotes.yaml` v1 store, 3100–3199 tunnel ports, `rk-remotes` tmux session, `HostEntry.remote`, SSH tunnel heal). SSH onboarding was retired in favor of `xk hosts link` / `hosts add` in [hosts](/hexokit/hosts.md). |
-
-From `hexokit/ui/index.md` (removed by 261228-6u8t-retire-legacy-boards):
-
-| [boards](boards.md) | Link-based pinned boards across workspaces. Covers layout, pin terminal panes, workspace colors, focus, Kill confirmation, autofit, reordering, the mobile carousel, sidebar and palette entries, and pinning. |
+```text
+| [hexokit](hexokit/index.md) | Grid (originated from HexoKit) — standalone workspace and agent orchestration app backed by gmux |
+```

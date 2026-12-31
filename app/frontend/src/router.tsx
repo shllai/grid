@@ -169,7 +169,7 @@ const notFoundSplatRoute = createRoute({
   component: NotFoundPage,
 });
 
-// Canonical page names (spoken/doc vocabulary — see docs/memory/hexokit/ui/routes-and-shell.md):
+// Canonical page names (spoken/doc vocabulary — see docs/memory/grid/ui/routes-and-shell.md):
 //   /                           → Host         (HostOverviewPage — pure Grid-native host home)
 //   /workspace                  → Grid         (GridWorkspacePage — mixed-surface Grid home)
 //   /workspace/$workspace       → Grid         (GridWorkspacePage — single Grid workspace)

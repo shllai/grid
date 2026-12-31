@@ -1,0 +1,83 @@
+---
+type: memory
+description: "Store layout, schema v2, exclusive writer lock, host identity, transactions, operation replay, undo and recovery."
+---
+# SQLite workspace store
+
+**Domain**: grid
+
+`app/backend/internal/gridstore` implements Grid's durable embedded SQLite store (`state.db`, Constitution §II narrow carve-out) — the workspace authority for Grid workspaces, ordered tabs, split/stack layout trees, typed surfaces, Plan Machine bindings/issue links, and backing resources under `$XDG_STATE_HOME/grid/grid/`, joined at read time with live `shllai/gmux` (`gmuxd`) instances, read-only `manifest.json` fallback, ephemeral `/ws/grid/terminals` viewer registrations, and sharded Constitution §X agent-state sidecars.
+
+## On-Disk Layout
+
+```text
+$XDG_STATE_HOME/grid/
+├── grid/
+│   ├── server.lock                    # exclusive non-blocking OS flock + JSON owner metadata (0600)
+│   ├── state.db                       # single embedded SQLite DB (0600 inside 0700 dir; WAL + FULL)
+│   ├── state.db-wal                   # bounded SQLite write-ahead log
+│   └── state.db-shm                   # SQLite WAL shared-memory index
+├── mux/
+│   └── <mux_id>/                      # per-workspace gmuxd state dir (gmux.sock, manifest.json, gmuxd.pid, gmuxd.meta.json)
+└── agent-state/
+    └── <mux_id>/<terminal_id>.json    # Constitution X ephemeral agent-hook telemetry sidecars (plain JSON)
+```
+
+Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `AgentStateDir()`).
+
+## Embedded SQLite Engine & Schema
+
+- **Opening the store.** `NewStore` opens lazily using `modernc.org/sqlite` through `database/sql`. `OpenReadOnlyStore` and `OpenDefaultReadOnlyStore` serve inspection and offline recovery. They use `mode=ro`, avoid bootstrap and reject writes. The writable store creates the schema and persists the host ID once.
+- **Connection PRAGMAs & locking**: The first two settings apply to all opens. Read-only opens set `mode=ro`. Writable opens also configure WAL, synchronous mode, checkpointing and transaction mode.
+  - `_busy_timeout=5000` (`PRAGMA busy_timeout=5000`)
+  - `_journal_mode=WAL` (`PRAGMA journal_mode=WAL`)
+  - `_synchronous=FULL` (`PRAGMA synchronous=FULL`)
+  - `_foreign_keys=ON` (`PRAGMA foreign_keys=ON`)
+  - `_pragma=wal_autocheckpoint(1000)` (`PRAGMA wal_autocheckpoint=1000`)
+  - `_txlock=immediate` (`BEGIN IMMEDIATE` for write transactions; `ReadOnly` transactions use deferred WAL read snapshots)
+- **Bounded WAL checkpointing & hot-path isolation**: In addition to `wal_autocheckpoint=1000`, `Store` runs `PRAGMA wal_checkpoint(PASSIVE)` every `64` committed writes and `PRAGMA wal_checkpoint(TRUNCATE)` on `Close()`. Both `internal/gmux` and the `/ws/grid/terminals` relay path (`api/gmux_*`) are 100% free of `gridstore`, `database/sql`, and `sqlite` imports or calls.
+- **Relational schema (`state.db`)**:
+  - `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — stores `schema_version` (`2`), `sole_writer` (`server`), durable `host_id` (`host_<ULID>`, inserted once with `INSERT OR IGNORE` and exposed via `Store.HostID()` / `Service.HostID()`), and `legacy_imported` marker.
+  - `host (id INTEGER PRIMARY KEY CHECK (id = 1), schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL DEFAULT 0 CHECK (rev >= 0), updated_at TEXT NOT NULL, workspace_order_json TEXT NOT NULL)` — singleton host ordering and revision.
+  - `workspaces (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, mux_id TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL CHECK (rev >= 0), updated_at TEXT NOT NULL, plan_project_slug TEXT NOT NULL DEFAULT '', doc_json TEXT NOT NULL)` — indexed workspace columns (including partial index `idx_workspaces_plan_project` on `plan_project_slug WHERE plan_project_slug != ''`) with full `WorkspaceDoc` JSON.
+  - `plan_issue_links (workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, tab_id TEXT NOT NULL, surface_id TEXT NOT NULL DEFAULT '', plan_issue_key TEXT NOT NULL, PRIMARY KEY (workspace_id, tab_id, surface_id))` — indexed on `(workspace_id, plan_issue_key)` (`idx_plan_issue_links_ws_key`), storing tab-level (`surface_id = ''`) and surface-level (`surface_id = sfc_<ulid>`) issue links synchronized atomically inside the same `BEGIN IMMEDIATE` transaction as `doc_json` across `CreateWorkspace`, `updateWorkspaceRowTx`, `MutateTwoWorkspaces`, and `importLegacyIntoDB`. `bootstrapSchema` inspects `PRAGMA table_info(workspaces)` and `sqlite_master` to idempotently add `plan_project_slug` and backfill both `plan_project_slug` and `plan_issue_links` from existing `doc_json` rows on pre-existing v1 `state.db` files before creating `idx_workspaces_plan_project`.
+  - `idempotency (seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE, op_id TEXT NOT NULL, digest TEXT NOT NULL, rev INTEGER NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (scope, op_id), CHECK ((scope = 'host' AND workspace_id IS NULL) OR (scope = workspace_id)))` — indexed on `(scope, seq DESC)`.
+  - `closed (workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, id TEXT NOT NULL, closed_at_ns INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('tab', 'surface')), entry_json TEXT NOT NULL, PRIMARY KEY (workspace_id, id))` — indexed on `(workspace_id, closed_at_ns DESC)`.
+
+## Exclusive Server Writer Lock, Schema v2, and Migration Preflight
+
+- **Exclusive Writer Lock (`lock.go`)**: `AcquireWriterLock(gridDir, WriterLockOwner) (*WriterLock, error)` takes a non-blocking exclusive OS flock (`filelock.TryExclusive` on `<gridDir>/server.lock`, mode `0600`) and atomically writes `WriterLockOwner` JSON (`lock_version: 1`, `pid`, `host_id`, `server_mode`, `version`, `bind_addr`, `started_at`) while holding the lock. On contention (`filelock.ErrBusy`), it reads the active owner metadata and returns `*WriterLockError{Path, Owner, Err: ErrWriterLockHeld}`. `UpdateOwner` refreshes owner metadata in place (e.g. `host_id` and actual `bind_addr`), `Release` clears owner metadata while still holding `LOCK_EX` before unlocking/closing without unlinking the inode, and `ProbeWriterLock(gridDir)` inspects `<gridDir>/server.lock` read-only via `probeLockFile` without creating directories or mutating state.
+- **Migration Preflight (`preflight.go`)**: `EvaluateWriterPreflight(ctx, WriterPreflightOptions) WriterPreflightReport` performs a side-effect-free inspection of `state.db` (via `OpenReadOnlyStore` + `ReadMetaInfo`), `server.lock` (`ProbeWriterLock`), local `GET /api/health` (`capabilities.soleWriter`), `cron/*.yaml` (scanning for deprecated `run: operator-loop` entries), and external `operator`/`cron` lock files held while `server.lock` is unheld. Closed-set types with `Parse*` and `//exhaustive:enforce`:
+  - `WriterPreflightStatus` (`ParseWriterPreflightStatus`): `clean` | `upgrade_ready` | `obsolete_writers_detected` | `incompatible_schema`.
+  - `ObsoleteWriterKind` (`ParseObsoleteWriterKind`): `obsolete_server` | `schema_v1_unmigrated` | `legacy_cron_operator_loop` | `foreign_state_lock` | `stale_lock_owner`.
+  - `WriterPreflightReport` carries `{Status, SchemaVersion, SupportedSchemaVersion, SoleWriterActive, LockOwner, Findings: []ObsoleteWriterFinding{Kind, Target, Detail, Remedy}}` and backs `grid doctor [--json]` `"sole-writer preflight"`.
+
+## Single-Transaction ACID Store, CAS, Idempotency & Undo Ring
+
+- **Fresh reads & parameterized queries**: Every `ReadHost`, `ReadWorkspace`, `ListWorkspaceIDs`, `ResolveWorkspaceID`, `ListClosed`, `LoadClosed`, `CheckOpReplay`, and `LookupOp` reads `state.db` directly via parameterized `?` queries with zero authoritative in-memory document cache so external writers (`grid` CLI or concurrent `Store` instances) win immediately (Constitution §II). `LookupOp(opID, scope)` resolves optional `scope` (`"host"`, `ws_id`/slug, or `""` to return the newest matching entry across scopes) and returns `(IdempotencyEntry, bool, error)`; `RecordOp(scope, op, rev, resultJSON)` persists a committed idempotency entry inside `withImmediateTx` (idempotent on matching digest, `*IdempotencyConflictError` on mismatch).
+- **Atomic mutation pipeline (`store.go`, `idempotency.go`, `closed.go`)**:
+  1. Open a `BEGIN IMMEDIATE` transaction (`busy_timeout=5000`).
+  2. If `op_id != ""`, query `idempotency` for `(scope, op_id)` **before** CAS: matching SHA-256 request digest replays the stored `result_json` (`IdempotentReplay: true`); mismatched digest returns `*IdempotencyConflictError`.
+  3. Verify `expected_rev == current.rev`, else return `*RevConflictError{ExpectedRev, CurrentRev, CurrentHost|CurrentWorkspace}`.
+  4. Apply mutation, validate invariants (`ValidateHost` / `ValidateWorkspace`), increment `rev`, stamp UTC `updated_at`, and update tables with SQL-level CAS (`WHERE ... AND rev = ?`, verifying `RowsAffected() == 1`). Storage `UNIQUE(slug)` violations map to `ErrDuplicateSlug`.
+  5. Insert into `idempotency` and prune that scope to the newest `IdempotencyRingCap = 128` rows by `seq`.
+  6. Commit the SQLite transaction (any error triggers `Rollback()`).
+- **Coordinated & multi-table transactions**:
+  - `CreateWorkspace` and `DeleteWorkspace` update `workspaces`, `host`, and host `idempotency` in one transaction (`DeleteWorkspace` cascades workspace-scoped `idempotency` and `closed` rows via `ON DELETE CASCADE`).
+  - `MutateWorkspaceWithHost` updates `workspaces`, enforces host-wide `UNIQUE(slug)`, and bumps `host` in one transaction.
+  - `MutateWorkspaceWithClosed` commits `workspaces`, `idempotency`, and `closed` insert+prune (`ClosedRingCap = 10` per workspace, newest-first with nanosecond collision bumping) or `closed` deletion in one transaction.
+  - `MutateTwoWorkspaces` atomically updates two `workspaces` rows (checking both `expected_rev` guards and validating both documents) and `idempotency` in one transaction.
+- **Corrupt DB protection & WAL recovery**: Corrupt `state.db` files (`SQLITE_NOTADB`, `SQLITE_CORRUPT`, `SQLITE_FORMAT`) or malformed `doc_json`/`workspace_order_json`/invariants return `*CorruptError{Path: s.DBPath(), Err: err}` and never unlink, truncate, or overwrite `state.db`. Partial/truncated trailing uncommitted frames in `state.db-wal` recover cleanly to the last committed transaction on open.
+- **First-open legacy JSON auto-import (`import_legacy.go`)**: When `<dir>/state.db` is absent, `ensureOpen()` checks `<dir>` for legacy `host.json`, `workspaces/*.json`, `idempotency/*.json`, and `closed/<ws_id>/*.json`. Authoritative legacy files (`host.json` and `workspaces/*.json`) are parsed and validated in memory first; corrupt authoritative JSON aborts with `*CorruptError` before creating `state.db`. When `workspaces/*.json` exist without `host.json`, `HostDoc` is synthesized from the sorted workspaces. Valid records are inserted into `state.db` in one transaction while leaving legacy files, `snapshots/`, and live `tmux` untouched; once `state.db` exists, subsequent opens read `state.db` exclusively.
+
+## Why retries work
+
+Receipt lookup happens before the revision check. A caller that lost the reply to a successful write still has its initial revision. Checking that revision first would report a conflict for the caller’s own completed operation. Reusing a key for a different payload instead returns a digest mismatch.
+
+A writer lock protects a running instance. The schema guard also protects a stopped installation from a writer that only understands the earlier store. `meta.schema_version` is 2 while the host and workspace JSON documents still use version 1. Verify these independently when diagnosing a rejected open.
+
+See [workspace layout](/grid/workspaces.md) for document invariants and [terminal lifetime](/grid/terminal-lifetime.md) for process reconciliation.
+
+## Implementation references
+
+`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`, SHL-139, [server negotiation](https://github.com/shllai/grid/pull/10), [writer and scheduler ownership](https://github.com/shllai/grid/pull/15), [CLI host routing](https://github.com/shllai/grid/pull/12)
