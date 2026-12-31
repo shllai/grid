@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-31T18:59:38Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T19:07:47Z", first_started_at: "2026-12-31T17:44:22Z", active_s: 4337}
     review: {started_at: "2026-12-31T19:07:47Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T19:16:07Z", first_started_at: "2026-12-31T18:48:30Z", active_s: 1168}
     hydrate: {started_at: "2026-12-31T19:16:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T19:18:19Z", first_started_at: "2026-12-31T19:16:07Z", active_s: 132}
-    ship: {started_at: "2026-12-31T19:18:19Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T19:18:19Z"}
-prs: []
+    ship: {started_at: "2026-12-31T19:18:19Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T19:28:18Z", first_started_at: "2026-12-31T19:18:19Z", active_s: 599}
+prs:
+    - https://github.com/shllai/grid/pull/39
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 6637
-    deleted: 606
-    net: 6031
+    added: 6707
+    deleted: 623
+    net: 6084
     excluding:
         added: 6058
         deleted: 601
@@ -50,9 +51,9 @@ true_impact:
         added: 684
         deleted: 1
         net: 683
-    computed_at: "2026-12-31T19:18:20Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-31T19:28:19Z"
+    computed_at_stage: ship
 summary: Add multi-host Page sidebar, status rows, collapsed rollups, application/x-grid-tab+json Tab moves, and compact footer
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-31T19:18:20Z
+last_updated: 2026-12-31T19:28:19Z
