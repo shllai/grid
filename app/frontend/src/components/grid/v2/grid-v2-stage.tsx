@@ -69,6 +69,7 @@ export interface GridV2StageProps {
   onUpdatePlanMode?: (tabId: string, mode: "dag" | "list") => void;
   findOpenTabId?: string | null;
   onFindOpenChange?: (tabId: string, open: boolean) => void;
+  onExportTab?: (tabId: string, format: "txt" | "md") => void;
   onRegisterExportHandle?: (
     tabId: string,
     handle: GridTerminalExportHandle | null,
@@ -194,6 +195,7 @@ export function GridV2Stage({
   onUpdatePlanMode,
   findOpenTabId,
   onFindOpenChange,
+  onExportTab,
   onRegisterExportHandle,
 }: GridV2StageProps) {
   const toast = useOptionalToast();
@@ -471,9 +473,7 @@ export function GridV2Stage({
             onMoveTabToPage={handleMoveTabToPage}
             onMoveTabToNewPage={handleMoveTabToNewPage}
             onFindTab={handleFindTab}
-            onExportTab={(tid, fmt) => {
-              exportTriggerRef.current(tid, fmt);
-            }}
+            onExportTab={onExportTab}
             onRespawnTab={onRespawnTab}
             onUpdateWebviewUrl={onUpdateWebviewUrl}
             onUpdateSettingsSection={onUpdateSettingsSection}
@@ -496,7 +496,7 @@ export function GridV2Stage({
               liveViews={liveViews}
               findOpen={findOpenTabId === activeTab.id}
               onFindOpenChange={onFindOpenChange}
-              onRegisterExportHandle={handleLocalExportRegister}
+              onRegisterExportHandle={onRegisterExportHandle}
               onFocusTab={onSelectTab}
               onRespawnTab={onRespawnTab}
             />
@@ -506,30 +506,6 @@ export function GridV2Stage({
         </div>
       </div>
     );
-  };
-
-  const localExportHandlesRef = useRef<Map<string, GridTerminalExportHandle>>(new Map());
-  const exportTriggerRef = useRef<(tabId: string, format: "txt" | "md") => void>(() => {});
-
-  const handleLocalExportRegister = useCallback(
-    (tabId: string, handle: GridTerminalExportHandle | null) => {
-      if (handle) localExportHandlesRef.current.set(tabId, handle);
-      else localExportHandlesRef.current.delete(tabId);
-      onRegisterExportHandle?.(tabId, handle);
-    },
-    [onRegisterExportHandle],
-  );
-
-  exportTriggerRef.current = (tabId: string, format: "txt" | "md") => {
-    const handle = localExportHandlesRef.current.get(tabId);
-    if (handle) {
-      void handle.exportTranscript(format);
-    } else {
-      toast?.addToast(
-        `Export (${format}) requires a live mounted terminal`,
-        "info",
-      );
-    }
   };
 
   const renderNode = (node: LayoutNodeV2, path: number[]): React.ReactNode => {

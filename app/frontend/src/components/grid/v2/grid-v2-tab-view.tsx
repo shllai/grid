@@ -71,8 +71,21 @@ export function GridV2TabView({
   const address = gridV2TabAddressView(tab);
   const hostConn = useHostConnection();
   const hostKey = hostKeyForConnection(hostConn);
+  const terminalWsUrl = resolveHostWsUrl("/ws/grid/terminals", hostConn);
   const [localFindOpen, setLocalFindOpen] = useState(false);
   const effectiveFindOpen = findOpenProp ?? localFindOpen;
+
+  const onFocusTabRef = useRef(onFocusTab);
+  onFocusTabRef.current = onFocusTab;
+  const isAlreadyFocused = selection.focused_tab_id === tab.id;
+  const isAlreadyFocusedRef = useRef(isAlreadyFocused);
+  isAlreadyFocusedRef.current = isAlreadyFocused;
+
+  const requestFocusIfNeeded = useCallback(() => {
+    if (!isAlreadyFocusedRef.current) {
+      onFocusTabRef.current(tab.id);
+    }
+  }, [tab.id]);
 
   const setFindOpen = useCallback(
     (open: boolean) => {
@@ -107,17 +120,14 @@ export function GridV2TabView({
 
   const captureBundle = useMemo(() => {
     if (tab.kind !== "terminal" || !liveViews) return null;
-    const baseMux = getGridTerminalMux(
-      hostKey,
-      resolveHostWsUrl("/ws/grid/terminals", hostConn),
-    );
+    const baseMux = getGridTerminalMux(hostKey, terminalWsUrl);
     return createGridV2TerminalCaptureMux(baseMux, {
       hostKey,
       tabId: tab.id,
       readOnly,
-      focusTerminal: () => onFocusTab(tab.id),
+      focusTerminal: () => onFocusTabRef.current(tab.id),
     });
-  }, [tab.kind, tab.id, liveViews, hostKey, hostConn, readOnly, onFocusTab]);
+  }, [tab.kind, tab.id, liveViews, hostKey, terminalWsUrl, readOnly]);
 
   useEffect(() => {
     return () => {
@@ -147,7 +157,7 @@ export function GridV2TabView({
         data-tab-address={address.displayAddress}
         data-can-copy-link={String(address.canCopyLink)}
         data-find-open={String(effectiveFindOpen)}
-        onMouseDown={() => onFocusTab(tab.id)}
+        onMouseDown={requestFocusIfNeeded}
         className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary font-mono text-xs select-none"
       >
         {liveViews && view.liveState === "live" && captureBundle ? (
@@ -164,7 +174,7 @@ export function GridV2TabView({
               findOpen={effectiveFindOpen}
               onFindOpenChange={setFindOpen}
               onExportHandle={handleExportHandle}
-              onFocusRequest={() => onFocusTab(tab.id)}
+              onFocusRequest={requestFocusIfNeeded}
             />
           </div>
         ) : (
@@ -241,7 +251,7 @@ export function GridV2TabView({
         data-guest-identity={view.desktopGuestIdentity}
         data-tab-address={address.displayAddress}
         data-can-copy-link={String(address.canCopyLink)}
-        onMouseDown={() => onFocusTab(tab.id)}
+        onMouseDown={requestFocusIfNeeded}
         className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary font-mono text-xs"
       >
         {view.isEmptyUrl ? (
@@ -303,7 +313,7 @@ export function GridV2TabView({
         data-tab-focused={String(view.focused)}
         data-tab-address={address.displayAddress}
         data-can-copy-link={String(address.canCopyLink)}
-        onMouseDown={() => onFocusTab(tab.id)}
+        onMouseDown={requestFocusIfNeeded}
         className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary p-3 font-mono text-xs overflow-y-auto"
       >
         <div className="space-y-1.5 text-text-secondary">
@@ -331,7 +341,7 @@ export function GridV2TabView({
       data-tab-focused={String(view.focused)}
       data-tab-address={address.displayAddress}
       data-can-copy-link={String(address.canCopyLink)}
-      onMouseDown={() => onFocusTab(tab.id)}
+      onMouseDown={requestFocusIfNeeded}
       className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary p-3 font-mono text-xs overflow-y-auto"
     >
       <div className="space-y-1.5 text-text-secondary">

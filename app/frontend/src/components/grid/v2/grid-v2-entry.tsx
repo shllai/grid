@@ -30,12 +30,16 @@ import { useOptionalRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
-import { copyToClipboard } from "@/lib/clipboard";
 import { matchGridChord } from "@/lib/grid-chords";
 import {
   getAdjacentTabInPane,
   getAdjacentVisibleTabId,
 } from "@/lib/grid-v2-layout";
+import {
+  copyGridV2TabId,
+  copyGridV2TabLink,
+  triggerGridV2TabExport,
+} from "@/lib/grid-v2-tab-actions";
 import type { HostConnection } from "@/lib/host-connection";
 import {
   chordHintFor,
@@ -246,13 +250,7 @@ function GridV2InnerShell({
 
   const handleExportTab = useCallback(
     (tabId: string, format: "txt" | "md") => {
-      const handle = exportHandlesRef.current.get(tabId);
-      if (handle) {
-        void handle.exportTranscript(format);
-        toast?.addToast(`Exporting terminal transcript (.${format})`, "info");
-        return;
-      }
-      toast?.addToast(`Export (.${format}) requested for ${tabId}`, "info");
+      triggerGridV2TabExport(exportHandlesRef.current, tabId, format, toast);
     },
     [toast],
   );
@@ -547,14 +545,7 @@ function GridV2InnerShell({
           id: "grid-v2-copy-tab-id",
           label: "Copy Tab ID",
           description: focusedTab.id,
-          onSelect: () => {
-            void copyToClipboard(focusedTab.id).then((ok) => {
-              toast?.addToast(
-                ok ? `Copied ${focusedTab.id}` : `Failed to copy ${focusedTab.id}`,
-                ok ? "success" : "error",
-              );
-            });
-          },
+          onSelect: () => copyGridV2TabId(focusedTab.id, toast),
         },
         {
           id: "grid-v2-copy-link",
@@ -563,23 +554,7 @@ function GridV2InnerShell({
             ? focusedAddress.canonicalUrl
             : focusedAddress?.linkUnavailableReason,
           disabled: !focusedAddress?.canCopyLink,
-          onSelect: () => {
-            if (!focusedAddress?.canCopyLink || !focusedAddress.canonicalUrl) {
-              toast?.addToast(
-                focusedAddress?.linkUnavailableReason ??
-                  "Copy Link requires a registered HTTPS FQDN origin.",
-                "info",
-              );
-              return;
-            }
-            const url = focusedAddress.canonicalUrl;
-            void copyToClipboard(url).then((ok) => {
-              toast?.addToast(
-                ok ? `Copied ${url}` : `Failed to copy ${url}`,
-                ok ? "success" : "error",
-              );
-            });
-          },
+          onSelect: () => copyGridV2TabLink(focusedAddress, toast),
         },
       );
 
@@ -769,6 +744,7 @@ function GridV2InnerShell({
                   findOpenTabId={findOpenTabId}
                   onFindOpenChange={handleFindOpenChange}
                   onRegisterExportHandle={handleRegisterExportHandle}
+                  onExportTab={handleExportTab}
                   onSelectTab={handleSelectTab}
                   onSplitTab={handleSplitTab}
                   onCloseTab={handleCloseTab}

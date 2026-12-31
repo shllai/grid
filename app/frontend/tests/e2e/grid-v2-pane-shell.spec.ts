@@ -7,7 +7,9 @@
  * `GridV2MockServer` seeded from `configs/fixtures/grid-v2/workspace.json`.
  * Desktop tests run at 1280x800; mobile tests run at 375x812 with touch.
  * Clipboard writes are captured via a per-page `navigator.clipboard.writeText`
- * stub in tests that verify copied values.
+ * stub in tests that verify copied values. A `beforeAll` visit warms the Vite
+ * lazy route bundle so per-test 10s budgets measure interactions rather than
+ * cold compilation.
  */
 
 import { expect, test } from "@playwright/test";
@@ -19,6 +21,15 @@ import {
 
 test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
+
+  test.beforeAll(async ({ browser }, testInfo) => {
+    testInfo.setTimeout(30_000);
+    const page = await browser.newPage();
+    await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+    await page.getByTestId("grid-v2-shell").waitFor({ state: "visible" });
+    await page.close();
+  });
 
   /**
    * Proves: Pane headers adapt automatically to `pane.tab_ids.length` — solo

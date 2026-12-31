@@ -1,0 +1,128 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
+import type { GridTerminalMux } from "@/lib/gmux/grid-mux";
+import type { HostConnection } from "@/lib/host-connection";
+import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
+import { GridV2TabView } from "./grid-v2-tab-view";
+
+const capturedMuxes: GridTerminalMux[] = [];
+const capturedFocusRequests: Array<(() => void) | undefined> = [];
+let muxChangeSubscriptions = 0;
+
+vi.mock("@/components/grid-terminal/grid-terminal", async () => {
+  const { useEffect } = await import("react");
+  return {
+    GridTerminal: ({
+      mux,
+      target,
+      onFocusRequest,
+    }: {
+      mux: GridTerminalMux;
+      target: string;
+      onFocusRequest?: () => void;
+    }) => {
+      capturedMuxes.push(mux);
+      capturedFocusRequests.push(onFocusRequest);
+      useEffect(() => {
+        muxChangeSubscriptions += 1;
+      }, [mux]);
+      return <div data-testid={`mock-grid-terminal-${target}`} />;
+    },
+  };
+});
+
+let currentConn: HostConnection;
+vi.mock("@/lib/host-connection", async (orig) => {
+  const actual = await orig<typeof import("@/lib/host-connection")>();
+  return {
+    ...actual,
+    useHostConnection: () => currentConn,
+  };
+});
+
+const withOrigin = workspaceFixture.with_origin as ReconciledWorkspaceV2;
+
+function makeConn(): HostConnection {
+  return {
+    hostId: "host_y8m4k2qx7n3p",
+    durableHostId: "host_y8m4k2qx7n3p",
+    name: "aws-01",
+    origin: "https://hk-aws-01.bat-ordinal.ts.net",
+    wsOrigin: "wss://hk-aws-01.bat-ordinal.ts.net",
+    canonicalUrl: "https://hk-aws-01.bat-ordinal.ts.net",
+    mode: "bundled",
+    negotiatedApiVersion: 2,
+    health: null,
+    status: "connected",
+    error: null,
+    errorCode: null,
+  };
+}
+
+describe("GridV2TabView live terminal stability", () => {
+  beforeEach(() => {
+    capturedMuxes.length = 0;
+    capturedFocusRequests.length = 0;
+    muxChangeSubscriptions = 0;
+    currentConn = makeConn();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("preserves mux identity across new onFocusTab/hostConn object references and skips redundant onFocusTab when already focused", () => {
+    const doc = withOrigin.workspace!;
+    const tab = doc.tabs["tab_7kf3m9x2qp4d"];
+    const rec = withOrigin.tabs!["tab_7kf3m9x2qp4d"];
+
+    const onFocusA = vi.fn();
+    const { rerender } = render(
+      <GridV2TabView
+        tab={tab}
+        reconciled={rec}
+        workspace={doc}
+        selection={withOrigin.selection}
+        liveViews
+        onFocusTab={onFocusA}
+      />,
+    );
+
+    expect(muxChangeSubscriptions).toBe(1);
+    const firstMux = capturedMuxes[0];
+    expect(firstMux).toBeDefined();
+
+    // Clicking an already-focused terminal must NOT invoke onFocusTab
+    const viewEl = screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d");
+    fireEvent.mouseDown(viewEl);
+    capturedFocusRequests[0]?.();
+    expect(onFocusA).not.toHaveBeenCalled();
+
+    // Re-render with fresh onFocusTab and fresh HostConnection object references (same hostKey/wsUrl)
+    currentConn = makeConn();
+    const onFocusB = vi.fn();
+    rerender(
+      <GridV2TabView
+        tab={tab}
+        reconciled={rec}
+        workspace={doc}
+        selection={{
+          ...withOrigin.selection,
+          focused_tab_id: "tab_8cj5t3b7hm2e",
+        }}
+        liveViews
+        onFocusTab={onFocusB}
+      />,
+    );
+
+    // Mux identity remained identical -> GridTerminal never unsubscribed/resubscribed!
+    expect(capturedMuxes[1]).toBe(firstMux);
+    expect(muxChangeSubscriptions).toBe(1);
+
+    // Now that the terminal is unfocused, mouseDown calls the latest onFocusB ref
+    fireEvent.mouseDown(viewEl);
+    expect(onFocusB).toHaveBeenCalledWith("tab_7kf3m9x2qp4d");
+    expect(onFocusA).not.toHaveBeenCalled();
+  });
+});

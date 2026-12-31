@@ -185,48 +185,56 @@ Before sending any input (`submit`, `insert`, or `enter`) from the Page-level `C
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Solo Pane (`pane.tab_ids.length === 1`) hides the Pane Tab Bar and shows a draggable grip (`⋮⋮`), glyph, title, Operator badge (when bound), kind controls, and shell common actions on one Tab Toolbar row
-- [ ] A-002 R1: Multi-Tab Pane (`pane.tab_ids.length >= 2`) shows draggable titled pills with inline `×` and trailing Pane `+` above a same-height Tab Toolbar that never repeats the active Tab's title (showing terminal `cwd`, full-width Plan bar, Webview URL, or Settings sections)
-- [ ] A-003 R2: Terminal usage (`<TtyUsagePopover>` with JSON and pipe `context_usage` parsing), Find, and Export (`.txt`/`.md`) project into the Tab Toolbar and work directly without a separate `grid-terminal-utility-bar` or inner duplicate Tab headers
-- [ ] A-004 R3: Shell owns Copy Tab ID, Copy Link, Split Right, Split Below, Maximize/Restore, Overflow (`…`), and Close (`×`) on every Tab Toolbar, with Copy Tab ID copying bare `tab_<12>` and Copy Link copying only validated server-formatted `https://<fqdn>[:port]/tab_<12>` (never local alias, short host, `grid://`, or extra prefix)
-- [ ] A-005 R4: Both the solo toolbar grip and multi-Tab Pane pills emit `application/x-grid-tab+json` with `{ host_id, tab_id }`, and drops resolve the current Page from live state and validate `host_id` before moving
-- [ ] A-006 R5: `⌘T` and Pane `+` target the focused Pane (falling back to top-left), and v2 Tab Toolbar actions are registered in the Command Palette (`Cmd+K`)
-- [ ] A-007 R6: Every UI close entry point (toolbar `×`, pill `×`, Overflow `Close Tab`, `⌘W`, Command Palette, sidebar close) shares `<GridV2CloseConfirmDialog>` for active-work terminals, identifying the session and offering `Cancel` or `Terminate` only
-- [ ] A-008 R7: Exactly one Page-level `ComposeStrip` mounts below `GridV2Stage` with a visible-terminal target picker defaulting to the last focused visible terminal, stays mounted at stable height when a Plan/Webview/Settings Pane gains focus, hides only when 0 terminals are visible, and scopes drafts per host and target
-- [ ] A-009 R8: Pre-send revalidation rejects sends to moved, hidden, closed, exited, or other-host targets without transmitting bytes, preserves the draft, and surfaces an error toast
+- [x] A-001 R1: Solo Pane (`pane.tab_ids.length === 1`) hides the Pane Tab Bar and shows a draggable grip (`⋮⋮`), glyph, title, Operator badge (when bound), kind controls, and shell common actions on one Tab Toolbar row
+- [x] A-002 R1: Multi-Tab Pane (`pane.tab_ids.length >= 2`) shows draggable titled pills with inline `×` and trailing Pane `+` above a same-height Tab Toolbar that never repeats the active Tab's title (showing terminal `cwd`, full-width Plan bar, Webview URL, or Settings sections)
+- [x] A-003 R2: Terminal usage (`<TtyUsagePopover>` with JSON and pipe `context_usage` parsing), Find, and Export (`.txt`/`.md`) project into the Tab Toolbar and work directly without a separate `grid-terminal-utility-bar` or inner duplicate Tab headers
+- [x] A-004 R3: Shell owns Copy Tab ID, Copy Link, Split Right, Split Below, Maximize/Restore, Overflow (`…`), and Close (`×`) on every Tab Toolbar, with Copy Tab ID copying bare `tab_<12>` and Copy Link copying only validated server-formatted `https://<fqdn>[:port]/tab_<12>` (never local alias, short host, `grid://`, or extra prefix)
+- [x] A-005 R4: Both the solo toolbar grip and multi-Tab Pane pills emit `application/x-grid-tab+json` with `{ host_id, tab_id }`, and drops resolve the current Page from live state and validate `host_id` before moving
+- [x] A-006 R5: `⌘T` and Pane `+` target the focused Pane (falling back to top-left), and v2 Tab Toolbar actions are registered in the Command Palette (`Cmd+K`)
+- [x] A-007 R6: Every UI close entry point (toolbar `×`, pill `×`, Overflow `Close Tab`, `⌘W`, Command Palette, sidebar close) shares `<GridV2CloseConfirmDialog>` for active-work terminals, identifying the session and offering `Cancel` or `Terminate` only
+- [x] A-008 R7: Exactly one Page-level `ComposeStrip` mounts below `GridV2Stage` with a visible-terminal target picker defaulting to the last focused visible terminal, stays mounted at stable height when a Plan/Webview/Settings Pane gains focus, hides only when 0 terminals are visible, and scopes drafts per host and target
+- [x] A-009 R8: Pre-send revalidation rejects sends to moved, hidden, closed, exited, or other-host targets without transmitting bytes, preserves the draft, and surfaces an error toast
 
 ### Behavioral Correctness
 
-- [ ] A-010 R3: Copy Tab ID and Copy Link return identical `tab_<12>` and `https://<fqdn>[:port]/tab_<12>` values before and after a same-host Page move
-- [ ] A-011 R3: On a host without a registered HTTPS FQDN origin, Copy Tab ID works while Copy Link is disabled/unavailable and explains why (`NO_CANONICAL_ORIGIN_REASON`)
-- [ ] A-012 R1: Zero internal `pane_<ULID>` IDs appear anywhere in the DOM, drag payloads, or public callbacks, and no demo-only "Tabs per pane" switch or `SHL-192` role-assignment control is added
+- [x] A-010 R3: Copy Tab ID and Copy Link return identical `tab_<12>` and `https://<fqdn>[:port]/tab_<12>` values before and after a same-host Page move
+- [x] A-011 R3: On a host without a registered HTTPS FQDN origin, Copy Tab ID works while Copy Link is disabled/unavailable and explains why (`NO_CANONICAL_ORIGIN_REASON`)
+- [x] A-012 R1: Zero internal `pane_<ULID>` IDs appear anywhere in the DOM, drag payloads, or public callbacks, and no demo-only "Tabs per pane" switch or `SHL-192` role-assignment control is added
 
 ### Removal Verification
 
-- [ ] A-013 R2: Duplicated inner Tab headers in `grid-v2-tab-view.tsx`, placeholder inline close banner in `grid-v2-entry.tsx`, and any `grid-terminal-utility-bar` are absent from the v2 shell
+- [x] A-013 R2: Duplicated inner Tab headers in `grid-v2-tab-view.tsx`, placeholder inline close banner in `grid-v2-entry.tsx`, and any `grid-terminal-utility-bar` are absent from the v2 shell
 
 ### Scenario Coverage
 
-- [ ] A-014 R9: Vitest unit tests cover solo/multi-Tab headers, kind projection (usage/Find/Export), Copy Tab ID/Link (with/without origin & post-move), both drag sources & cross-host refusal, `⌘T`/Pane `+`, unified Cancel/Terminate close, and ComposeStrip target picker + pre-send revalidation
-- [ ] A-015 R9: Desktop (1280×800) and mobile (375×812) Playwright E2E tests pass (including JSDoc `Proves:`/`Steps:` intent comments), `just demo grid-v2-pane-shell` succeeds on both viewports, and `docs/specs/surface-layout.md` + `docs/specs/compose.md` are updated
+- [x] A-014 R9: Vitest unit tests cover solo/multi-Tab headers, kind projection (usage/Find/Export), Copy Tab ID/Link (with/without origin & post-move), both drag sources & cross-host refusal, `⌘T`/Pane `+`, unified Cancel/Terminate close, and ComposeStrip target picker + pre-send revalidation
+- [x] A-015 R9: Desktop (1280×800) and mobile (375×812) Playwright E2E tests pass (including JSDoc `Proves:`/`Steps:` intent comments), `just demo grid-v2-pane-shell` succeeds on both viewports, and `docs/specs/surface-layout.md` + `docs/specs/compose.md` are updated
 
 ### Edge Cases & Error Handling
 
-- [ ] A-016 R4: Cross-host drop with `application/x-grid-tab+json` is refused without mutating state, and dragging a pill's `×` close button does not initiate a drag
-- [ ] A-017 R7: Closing or moving the currently targeted terminal in `ComposeStrip` falls back to another visible terminal or hides the strip when none remain, without crashing or sending to a stale target
-- [ ] A-018 R6: Canceling active-work close leaves the terminal live and untouched; closing a Plan Tab removes only the view without prompting or clearing the binding
+- [x] A-016 R4: Cross-host drop with `application/x-grid-tab+json` is refused without mutating state, and dragging a pill's `×` close button does not initiate a drag
+- [x] A-017 R7: Closing or moving the currently targeted terminal in `ComposeStrip` falls back to another visible terminal or hides the strip when none remain, without crashing or sending to a stale target
+- [x] A-018 R6: Canceling active-work close leaves the terminal live and untouched; closing a Plan Tab removes only the view without prompting or clearing the binding
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New v2 components reuse existing primitives (`Dialog`, `TtyUsagePopover`, `FindBar`, `ComposeStrip`, `pinDragImage`, `copyToClipboard`, `useOccludes`, `TileDragContext`) and follow TypeScript type-narrowing conventions (no unnecessary `as` casts)
-- [ ] A-020 No unnecessary duplication: Shared drag payload logic lives in one pure module (`grid-v2-tab-drag.ts`) and Tab address validation delegates exclusively to `gridV2TabAddressView` / `parseCanonicalTabUrl`
-- [ ] A-021 Frontend typecheck and tests pass cleanly via `just test-frontend` and targeted `just test-e2e` without modifying production code to accommodate test fixtures
+- [x] A-019 Pattern consistency: New v2 components reuse existing primitives (`Dialog`, `TtyUsagePopover`, `FindBar`, `ComposeStrip`, `pinDragImage`, `copyToClipboard`, `useOccludes`, `TileDragContext`) and follow TypeScript type-narrowing conventions (no unnecessary `as` casts)
+- [x] A-020 No unnecessary duplication: Shared drag payload logic lives in one pure module (`grid-v2-tab-drag.ts`) and Tab address validation delegates exclusively to `gridV2TabAddressView` / `parseCanonicalTabUrl`
+- [x] A-021 Frontend typecheck and tests pass cleanly via `just test-frontend` and targeted `just test-e2e` without modifying production code to accommodate test fixtures
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/minimal-terminal.tsx:311` (`TtyOverflowMenu`) — now unused in production after terminal Find and Export projected directly into `GridV2TabToolbar` and the terminal-only utility bar was retired (referenced only by unit tests in `minimal-terminal.test.tsx` and `menu-occludes.test.tsx`).
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/grid/v2/grid-v2-tab-toolbar.tsx:100-750` — Split the ~650-line `GridV2TabToolbar` function into focused local subcomponents (Overflow menu popover, Rename dialog) per `fab/project/code-quality.md`.
 
 ## Assumptions
 

@@ -27,9 +27,9 @@ import {
 } from "@/components/top-bar-icons";
 import { FolderGlyph } from "@/components/tty-header-telemetry";
 import { useOccludes } from "@/hooks/use-occludes";
-import { copyToClipboard } from "@/lib/clipboard";
 import { pinDragImage } from "@/lib/drag-image";
 import { tabKindMeta } from "@/lib/grid-v2-layout";
+import { copyGridV2TabId, copyGridV2TabLink } from "@/lib/grid-v2-tab-actions";
 import { writeGridV2TabDragData } from "@/lib/grid-v2-tab-drag";
 import {
   adaptGridV2PlanView,
@@ -205,28 +205,9 @@ export function GridV2TabToolbar({
     .map((pid) => workspace.pages[pid])
     .filter((p): p is NonNullable<typeof p> => Boolean(p) && p.id !== tab.page_id);
 
-  const handleCopyTabId = () => {
-    void copyToClipboard(tab.id).then((ok) => {
-      toast?.addToast(
-        ok ? `Copied Tab ID: ${tab.id}` : `Tab ID: ${tab.id}`,
-        "info",
-      );
-    });
-  };
+  const handleCopyTabId = () => copyGridV2TabId(tab.id, toast);
 
-  const handleCopyLink = () => {
-    if (!address.canCopyLink || !address.canonicalUrl) {
-      toast?.addToast(
-        address.linkUnavailableReason ?? "Canonical HTTPS origin unavailable",
-        "info",
-      );
-      return;
-    }
-    const url = address.canonicalUrl;
-    void copyToClipboard(url).then((ok) => {
-      toast?.addToast(ok ? `Copied link: ${url}` : `Tab link: ${url}`, "info");
-    });
-  };
+  const handleCopyLink = () => copyGridV2TabLink(address, toast);
 
   const handleMaximizeClick = () => {
     if (!isMaximized && paneCount < 2) {

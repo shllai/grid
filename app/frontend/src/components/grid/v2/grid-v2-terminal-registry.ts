@@ -89,7 +89,6 @@ export function createGridV2TerminalCaptureMux(
       if (prop === "subscribe") {
         return (subOpts: SubscribeStreamOpts, callbacks: GridStreamCallbacks = {}) => {
           let activeHandle: GridStreamHandle | null = null;
-          let streamIsOwner = false;
           let streamSubscribed = false;
 
           const syncRegistration = () => {
@@ -134,31 +133,21 @@ export function createGridV2TerminalCaptureMux(
             ...callbacks,
             onSubscribed: (msg) => {
               streamSubscribed = true;
-              streamIsOwner = msg.isOwner;
               syncRegistration();
               callbacks.onSubscribed?.(msg);
             },
             onUnsubscribed: (msg) => {
               streamSubscribed = false;
-              streamIsOwner = false;
               clearEntry();
               callbacks.onUnsubscribed?.(msg);
-            },
-            onTerminalEvent: (ev) => {
-              if (ev.event.type === "ownershipChanged") {
-                streamIsOwner = ev.event.isOwner;
-                syncRegistration();
-              }
-              callbacks.onTerminalEvent?.(ev);
             },
           };
 
           const handle = target.subscribe(subOpts, wrappedCallbacks);
           activeHandle = handle;
           // If already marked subscribed synchronously in tests, register immediately.
-          if (handle.subscribed && !streamSubscribed && !streamIsOwner) {
+          if (handle.subscribed && !streamSubscribed) {
             streamSubscribed = handle.subscribed;
-            streamIsOwner = handle.isOwner;
             syncRegistration();
           }
 

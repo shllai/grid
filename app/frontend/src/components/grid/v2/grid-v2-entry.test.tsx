@@ -51,7 +51,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     localStorage.clear();
   });
 
-  it("renders adaptive multi-Tab headers, zero inner utility bars, keeps pane_<ULID> internal, and mounts one Page-level ComposeStrip", async () => {
+  it("renders adaptive multi-Tab headers, zero inner utility bars, zero pane_<ULID> leakage, and one Page-level ComposeStrip", async () => {
     const { container } = render(<GridV2HarnessPage />);
 
     await waitFor(() =>
@@ -73,7 +73,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(GRID_V2_ACTIVATION_POINT.activateIn).toBe("SHL-206");
   });
 
-  it("keeps live terminal at high priority and ComposeStrip mounted across Plan focus and live vertical split", async () => {
+  it("preserves terminal high stream priority and Page ComposeStrip on sibling Plan focus, and supports vertical split", async () => {
     const { container } = render(<GridV2HarnessPage />);
     await waitFor(() =>
       expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
@@ -96,7 +96,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(container.innerHTML).not.toContain("pane_");
   });
 
-  it("supports Copy Tab ID & Copy Link across same-host moves, unavailable origin on MacBook, and refuses cross-host drops", async () => {
+  it("copies canonical Tab Link and bare Tab ID identically before and after a same-host Page move", async () => {
     render(<GridV2HarnessPage />);
     await waitFor(() =>
       expect(screen.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeEnabled(),
@@ -128,6 +128,22 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     fireEvent.click(screen.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d"));
     fireEvent.click(await screen.findByTestId("grid-v2-menu-copy-id-tab_7kf3m9x2qp4d"));
     expect(copyToClipboardMock).toHaveBeenLastCalledWith("tab_7kf3m9x2qp4d");
+  });
+
+  it("disables Copy Link on a no-origin host, refuses cross-host drops, and preserves per-host Page selection", async () => {
+    render(<GridV2HarnessPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_6rv2t8yn4h5c",
+      ),
+    );
 
     fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_9p3n7xq2k4m8"));
     await waitFor(() =>
@@ -148,9 +164,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
             : "",
       },
     });
-    expect(
-      await screen.findByText(/Tabs stay on MacBook/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Tabs stay on MacBook/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_y8m4k2qx7n3p"));
     await waitFor(() =>
@@ -162,7 +176,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(screen.queryByTestId("grid-v2-error-banner")).toBeNull();
   });
 
-  it("registers Command Palette actions and targets focused Pane on ⌘T", async () => {
+  it("registers v2 Tab Toolbar and Pane actions in Command Palette and targets focused Pane on ⌘T", async () => {
     window.gridShell = { version: "4.1.0", platform: "linux" };
     let registeredActions: PaletteAction[] = [];
     function PaletteProbe() {
@@ -212,14 +226,53 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
       expect(focused).toBeTruthy();
       expect(focused).not.toBe("tab_8cj5t3b7hm2e");
-      const rightSlot = screen.getByTestId(`grid-v2-pane-slot-${focused}`);
-      expect(rightSlot).toHaveAttribute("data-pane-tab-count", "3");
+      expect(screen.getByTestId(`grid-v2-pane-slot-${focused}`)).toHaveAttribute(
+        "data-pane-tab-count",
+        "3",
+      );
+      expect(screen.getByTestId("grid-v2-pane-pill-tab_8cj5t3b7hm2e")).toBeInTheDocument();
     });
   });
 
-  it("opens the same Cancel/Terminate modal from toolbar ×, pill ×, Overflow Close Tab, and ⌘W", async () => {
+  it("cycles Pages with window-next/prev and stacked Pane Tabs with grid-next/prev-surface", async () => {
     window.gridShell = { version: "4.1.0", platform: "linux" };
     render(<GridV2HarnessPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_3mx8k4qp9w2d",
+      ),
+    );
+
+    fireEvent.keyDown(window, { code: "BracketRight", key: "}", ctrlKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-focused-tab-id",
+        "tab_4vn8p2w6ry9z",
+      ),
+    );
+
+    fireEvent.keyDown(window, { code: "ArrowDown", key: "ArrowDown", ctrlKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_6rv2t8yn4h5c",
+      ),
+    );
+
+    fireEvent.keyDown(window, { code: "ArrowUp", key: "ArrowUp", ctrlKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_3mx8k4qp9w2d",
+      ),
+    );
+  });
+
+  it("routes toolbar ×, pill ×, and sidebar row Close through unified Cancel modal", async () => {
+    render(<GridV2HarnessPage />);
+
     await waitFor(() =>
       expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
     );
@@ -232,6 +285,21 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     fireEvent.click(screen.getByTestId("grid-v2-pane-pill-close-tab_7kf3m9x2qp4d"));
     expect(await screen.findByTestId("grid-v2-close-confirm")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("grid-v2-close-cancel"));
+
+    fireEvent.click(screen.getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Close" }));
+    expect(await screen.findByTestId("grid-v2-close-confirm")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("grid-v2-close-cancel"));
+    expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+  });
+
+  it("routes overflow Close Tab and ⌘W through unified Cancel/Terminate modal", async () => {
+    window.gridShell = { version: "4.1.0", platform: "linux" };
+    render(<GridV2HarnessPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
 
     fireEvent.click(screen.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d"));
     fireEvent.click(await screen.findByTestId("grid-v2-menu-close-tab_7kf3m9x2qp4d"));
@@ -246,7 +314,23 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     );
   });
 
-  it("wires Shell, resizable sidebar separator, solo Page creation, offline host section, and live GridV2Footer", async () => {
+  it("creates a solo Page with solo Tab Toolbar via host + in the sidebar", async () => {
+    render(<GridV2HarnessPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-host-add-page-host_y8m4k2qx7n3p")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByTestId("grid-v2-host-add-page-host_y8m4k2qx7n3p"));
+    await waitFor(() => {
+      const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
+      expect(focused).toBeTruthy();
+      expect(screen.getByTestId(`grid-v2-toolbar-title-${focused}`)).toHaveTextContent(
+        "New Solo",
+      );
+    });
+  });
+
+  it("wires Shell, resizable sidebar separator, offline host section, and live GridV2Footer", async () => {
     render(<GridV2HarnessPage />);
 
     await waitFor(() =>
@@ -258,16 +342,6 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(sep).toHaveAttribute("aria-valuenow", "220");
     fireEvent.keyDown(sep, { key: "ArrowRight" });
     expect(sep).toHaveAttribute("aria-valuenow", "236");
-
-    const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
-    fireEvent.click(within(hostASection).getByTestId("grid-v2-host-add-page-host_y8m4k2qx7n3p"));
-    await waitFor(() => {
-      const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
-      expect(focused).toBeTruthy();
-      expect(screen.getByTestId(`grid-v2-toolbar-title-${focused}`)).toHaveTextContent(
-        "New Solo",
-      );
-    });
 
     expect(screen.getByTestId("grid-v2-host-status-host_3ab5cd7ef9gh")).toHaveTextContent(
       "Offline",
