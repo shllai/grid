@@ -480,21 +480,33 @@ func (c *Client) EnsureProjectLabel(ctx context.Context, name, color string) (Pr
 	return *data.ProjectLabelCreate.ProjectLabel, true, nil
 }
 
-type rawProjectWithLabels struct {
+type rawProjectMilestone struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	TargetDate  string  `json:"targetDate"`
+	SortOrder   float64 `json:"sortOrder"`
+}
+
+type rawProjectWithExtras struct {
 	rawProject
 	Labels struct {
 		Nodes []ProjectLabel `json:"nodes"`
 	} `json:"labels"`
+	ProjectMilestones struct {
+		Nodes []rawProjectMilestone `json:"nodes"`
+	} `json:"projectMilestones"`
 }
 
 func (c *Client) getProjectWithLabels(ctx context.Context, idOrSlug string) (Project, []ProjectLabel, error) {
-	return c.lookupProject(ctx, idOrSlug, true)
+	p, labels, _, err := c.lookupProject(ctx, idOrSlug, true, false)
+	return p, labels, err
 }
 
-func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels bool) (Project, []ProjectLabel, error) {
+func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels, withMilestones bool) (Project, []ProjectLabel, []ProjectMilestone, error) {
 	ref := ExtractProjectSlug(idOrSlug)
 	if ref == "" {
-		return Project{}, nil, errors.New("project id or slug is required")
+		return Project{}, nil, nil, errors.New("project id or slug is required")
 	}
 
 	fields := `id name slugId state status { id name type } description content url updatedAt
@@ -502,10 +514,13 @@ func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels 
 	if withLabels {
 		fields += "\n\t\t\t\tlabels(first: 50) { nodes { id name } }"
 	}
+	if withMilestones {
+		fields += "\n\t\t\t\tprojectMilestones(first: 50) { nodes { id name description targetDate sortOrder } }"
+	}
 
 	var data struct {
 		BySlug struct {
-			Nodes []rawProjectWithLabels `json:"nodes"`
+			Nodes []rawProjectWithExtras `json:"nodes"`
 		} `json:"bySlug"`
 	}
 	q := fmt.Sprintf(`query($ref: String!) {
@@ -516,16 +531,16 @@ func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels 
 		}
 	}`, fields)
 	if err := c.do(ctx, q, map[string]any{"ref": ref}, &data); err != nil {
-		return Project{}, nil, err
+		return Project{}, nil, nil, err
 	}
 	if len(data.BySlug.Nodes) > 0 {
 		n := data.BySlug.Nodes[0]
-		return n.toProject(), n.Labels.Nodes, nil
+		return n.toProject(), n.Labels.Nodes, normalizeProjectMilestones(n.ProjectMilestones.Nodes), nil
 	}
 
 	// Fallback: direct UUID lookup when ref is a project ID.
 	var byID struct {
-		Project *rawProjectWithLabels `json:"project"`
+		Project *rawProjectWithExtras `json:"project"`
 	}
 	qID := fmt.Sprintf(`query($id: String!) {
 		project(id: $id) {
@@ -536,14 +551,47 @@ func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels 
 		// Linear reports an unknown id as a GraphQL error naming it not found;
 		// anything else is a failure to ask.
 		if strings.Contains(strings.ToLower(err.Error()), "not found") {
-			return Project{}, nil, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
+			return Project{}, nil, nil, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
 		}
-		return Project{}, nil, fmt.Errorf("look up project %q: %w", idOrSlug, err)
+		return Project{}, nil, nil, fmt.Errorf("look up project %q: %w", idOrSlug, err)
 	}
 	if byID.Project == nil || byID.Project.ID == "" {
-		return Project{}, nil, fmt.Errorf("project %q: %w", idOrSlug, ErrProjectNotFound)
+		return Project{}, nil, nil, fmt.Errorf("project %q: %w", idOrSlug, ErrProjectNotFound)
 	}
-	return byID.Project.toProject(), byID.Project.Labels.Nodes, nil
+	return byID.Project.toProject(), byID.Project.Labels.Nodes, normalizeProjectMilestones(byID.Project.ProjectMilestones.Nodes), nil
+}
+
+func normalizeProjectMilestones(raw []rawProjectMilestone) []ProjectMilestone {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]ProjectMilestone, 0, len(raw))
+	for _, m := range raw {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		out = append(out, ProjectMilestone{
+			ID:          id,
+			Name:        strings.TrimSpace(m.Name),
+			Description: strings.TrimSpace(m.Description),
+			TargetDate:  strings.TrimSpace(m.TargetDate),
+			SortOrder:   m.SortOrder,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SortOrder != out[j].SortOrder {
+			return out[i].SortOrder < out[j].SortOrder
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 // AddProjectLabel attaches labelName to projectIDOrSlug while preserving all
@@ -644,7 +692,7 @@ func (c *Client) updateProjectLabelIDs(ctx context.Context, projectID string, la
 
 // GetProject resolves a Linear Project by slugId, UUID, or Linear project URL.
 func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, error) {
-	p, _, err := c.lookupProject(ctx, idOrSlug, false)
+	p, _, _, err := c.lookupProject(ctx, idOrSlug, false, false)
 	return p, err
 }
 
@@ -885,11 +933,11 @@ func (c *Client) GetTeamSchema(ctx context.Context, teamID string) (TeamSchema, 
 	}, nil
 }
 
-// GetProjectGraph fetches the full Linear Project + paginated top-level issues
-// (never nesting issues under projects, staying well below Linear's 10,000
-// query complexity limit).
+// GetProjectGraph fetches the full Linear Project, native milestones, and
+// paginated top-level issues (never nesting issues under projects, staying well
+// below Linear's 10,000 query complexity limit).
 func (c *Client) GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error) {
-	proj, err := c.GetProject(ctx, idOrSlug)
+	proj, _, milestones, err := c.lookupProject(ctx, idOrSlug, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -914,9 +962,10 @@ func (c *Client) GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGra
 	})
 
 	return &PlanGraph{
-		Project:   proj,
-		Issues:    all,
-		FetchedAt: time.Now().UTC(),
+		Project:    proj,
+		Milestones: milestones,
+		Issues:     all,
+		FetchedAt:  time.Now().UTC(),
 	}, nil
 }
 
@@ -936,6 +985,10 @@ type rawIssue struct {
 		Name string `json:"name"`
 		Type string `json:"type"`
 	} `json:"state"`
+	ProjectMilestone *struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"projectMilestone"`
 	Parent *struct {
 		ID         string `json:"id"`
 		Identifier string `json:"identifier"`
@@ -1006,6 +1059,10 @@ func (r rawIssue) toIssue() Issue {
 		iss.StateType = r.State.Type
 		iss.CanonicalState = CanonicalState(r.State.Name, r.State.Type)
 	}
+	if r.ProjectMilestone != nil {
+		iss.MilestoneID = r.ProjectMilestone.ID
+		iss.MilestoneName = r.ProjectMilestone.Name
+	}
 	if r.Parent != nil {
 		iss.ParentID = r.Parent.ID
 		iss.ParentKey = r.Parent.Identifier
@@ -1030,9 +1087,14 @@ func (r rawIssue) toIssue() Issue {
 	iss.Actor = ActorForKind(iss.Kind)
 
 	blocksSeen := make(map[string]bool)
+	relatedSeen := make(map[string]bool)
 	for _, rel := range r.Relations.Nodes {
-		if rel.Type == "blocks" && rel.RelatedIssue != nil {
-			key := rel.RelatedIssue.Identifier
+		if rel.RelatedIssue == nil {
+			continue
+		}
+		key := rel.RelatedIssue.Identifier
+		switch strings.ToLower(strings.TrimSpace(rel.Type)) {
+		case "blocks":
 			if !blocksSeen[key] {
 				blocksSeen[key] = true
 				iss.Blocks = append(iss.Blocks, key)
@@ -1043,20 +1105,47 @@ func (r rawIssue) toIssue() Issue {
 				TargetID:  rel.RelatedIssue.ID,
 				TargetKey: key,
 			})
+		case "related":
+			if !relatedSeen[key] {
+				relatedSeen[key] = true
+				iss.Related = append(iss.Related, key)
+			}
+			iss.RelatedRelationIDs = append(iss.RelatedRelationIDs, RelationRef{
+				ID:        rel.ID,
+				Type:      rel.Type,
+				TargetID:  rel.RelatedIssue.ID,
+				TargetKey: key,
+			})
 		}
 	}
 	blockedBySeen := make(map[string]bool)
 	for _, rel := range r.InverseRelations.Nodes {
-		if rel.Type == "blocks" && rel.Issue != nil {
-			key := rel.Issue.Identifier
+		if rel.Issue == nil {
+			continue
+		}
+		key := rel.Issue.Identifier
+		switch strings.ToLower(strings.TrimSpace(rel.Type)) {
+		case "blocks":
 			if !blockedBySeen[key] {
 				blockedBySeen[key] = true
 				iss.BlockedBy = append(iss.BlockedBy, key)
 			}
+		case "related":
+			if !relatedSeen[key] {
+				relatedSeen[key] = true
+				iss.Related = append(iss.Related, key)
+			}
+			iss.RelatedRelationIDs = append(iss.RelatedRelationIDs, RelationRef{
+				ID:        rel.ID,
+				Type:      rel.Type,
+				TargetID:  rel.Issue.ID,
+				TargetKey: key,
+			})
 		}
 	}
 	sort.Strings(iss.Blocks)
 	sort.Strings(iss.BlockedBy)
+	sort.Strings(iss.Related)
 
 	for _, cm := range r.Comments.Nodes {
 		c := Comment{
@@ -1090,6 +1179,7 @@ func (c *Client) fetchProjectIssuesPage(ctx context.Context, projectID string, a
 				id identifier title description url updatedAt
 				team { id key }
 				state { id name type }
+				projectMilestone { id name }
 				parent { id identifier }
 				children(first: 1) { nodes { id } }
 				labels(first: 10) { nodes { name parent { name } } }
@@ -1131,6 +1221,7 @@ func (c *Client) GetIssue(ctx context.Context, keyOrID string) (Issue, error) {
 			id identifier title description url updatedAt
 			team { id key }
 			state { id name type }
+			projectMilestone { id name }
 			parent { id identifier }
 			children(first: 1) { nodes { id } }
 			labels(first: 10) { nodes { name parent { name } } }
@@ -1183,6 +1274,7 @@ func (c *Client) CreateIssue(ctx context.Context, in CreateIssueInput) (Issue, e
 				id identifier title description url updatedAt
 				team { id key }
 				state { id name type }
+				projectMilestone { id name }
 				parent { id identifier }
 				labels(first: 10) { nodes { name parent { name } } }
 			}
@@ -1460,8 +1552,9 @@ func (c *Client) UpdateProjectStatus(ctx context.Context, projectID string, stat
 }
 
 // EnsureTeamSchema verifies and creates the minimal Plan Machine schema on a
-// Linear team: the amber `Needs Input` workflow state plus the `kind` label
-// group (`build`, `research`, `prototype`, `decision`, `gate`).
+// Linear team: the `kind` label group (`build`, `research`, `prototype`,
+// `decision`, `gate`). Plan Machine uses Linear's built-in workflow states
+// directly and issues zero workflowStateCreate mutations.
 func (c *Client) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaInitResult, error) {
 	schema, err := c.GetTeamSchema(ctx, teamID)
 	if err != nil {
@@ -1472,39 +1565,7 @@ func (c *Client) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaIni
 		TeamKey: schema.TeamKey,
 	}
 
-	// 1. Ensure `Needs Input` (unstarted, amber).
-	hasNeedsInput := false
-	for _, st := range schema.States {
-		if strings.EqualFold(strings.TrimSpace(st.Name), StateNeedsInput) {
-			hasNeedsInput = true
-			break
-		}
-	}
-	if hasNeedsInput {
-		res.ExistedStates = append(res.ExistedStates, StateNeedsInput)
-	} else {
-		var out struct {
-			WorkflowStateCreate struct {
-				Success bool `json:"success"`
-			} `json:"workflowStateCreate"`
-		}
-		const q = `mutation($input: WorkflowStateCreateInput!) {
-			workflowStateCreate(input: $input) { success }
-		}`
-		if err := c.do(ctx, q, map[string]any{
-			"input": map[string]any{
-				"teamId": teamID,
-				"name":   StateNeedsInput,
-				"type":   "unstarted",
-				"color":  "#f59e0b",
-			},
-		}, &out); err != nil {
-			return res, fmt.Errorf("create Needs Input state: %w", err)
-		}
-		res.CreatedStates = append(res.CreatedStates, StateNeedsInput)
-	}
-
-	// 2. Ensure `kind` label group and its 5 child labels.
+	// Ensure `kind` label group and its 5 child labels.
 	var kindGroupID string
 	existingKinds := make(map[string]bool)
 	for _, l := range schema.Labels {
@@ -1602,17 +1663,23 @@ func (c *Client) EnsurePlanSchema(ctx context.Context, teamID string) (SchemaIni
 	return res, nil
 }
 
-// FindStateID resolves a state name (case-insensitive, mapping `Ready` <-> `Todo`)
-// against a TeamSchema.
+// FindStateID resolves a state name case-insensitively with transparent
+// `Ready` <-> `Todo` and `Canceled` <-> `Cancelled` aliases, then falls back
+// to Linear WorkflowState.Type for built-in canonical states while excluding
+// specialized states (`Needs Input`, `In Review`, `Duplicate`). Optional/legacy
+// states (`In Review`, `Needs Input`, `Duplicate`) never fall back by type.
 func (s TeamSchema) FindStateID(name string) (string, bool) {
 	want := strings.ToLower(strings.TrimSpace(name))
+	if want == "" {
+		return "", false
+	}
 	for _, st := range s.States {
 		if strings.EqualFold(strings.TrimSpace(st.Name), want) {
 			return st.ID, true
 		}
 	}
-	// Alias Ready <-> Todo transparently so any Linear team works out of the box.
-	if want == "ready" || want == "todo" {
+	switch want {
+	case "ready", "todo":
 		alt := "todo"
 		if want == "todo" {
 			alt = "ready"
@@ -1622,6 +1689,47 @@ func (s TeamSchema) FindStateID(name string) (string, bool) {
 				return st.ID, true
 			}
 		}
+	case "canceled", "cancelled":
+		alt := "cancelled"
+		if want == "cancelled" {
+			alt = "canceled"
+		}
+		for _, st := range s.States {
+			if strings.EqualFold(strings.TrimSpace(st.Name), alt) {
+				return st.ID, true
+			}
+		}
+	}
+
+	var wantType string
+	var excluded []string
+	switch want {
+	case "backlog":
+		wantType = "backlog"
+	case "ready", "todo":
+		wantType = "unstarted"
+		excluded = []string{"needs input", "needs-input"}
+	case "in progress":
+		wantType = "started"
+		excluded = []string{"in review", "in-review"}
+	case "done":
+		wantType = "completed"
+	case "canceled", "cancelled":
+		wantType = "canceled"
+		excluded = []string{"duplicate"}
+	default:
+		return "", false
+	}
+
+	for _, st := range s.States {
+		if !strings.EqualFold(strings.TrimSpace(st.Type), wantType) {
+			continue
+		}
+		stName := strings.ToLower(strings.TrimSpace(st.Name))
+		if slices.Contains(excluded, stName) {
+			continue
+		}
+		return st.ID, true
 	}
 	return "", false
 }

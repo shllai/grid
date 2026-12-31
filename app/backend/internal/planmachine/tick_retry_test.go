@@ -251,10 +251,10 @@ func TestTickReturnsAStuckRetryToTheHuman(t *testing.T) {
 	}
 
 	iss := fl.graph.Issues[0]
-	if iss.CanonicalState != linear.StateNeedsInput || len(last.Frontier.HumanFrontier) != 1 {
+	if iss.CanonicalState != linear.StateReady || len(last.Frontier.HumanFrontier) != 1 {
 		t.Fatalf("state = %s, human frontier = %d", iss.CanonicalState, len(last.Frontier.HumanFrontier))
 	}
-	if fl.stateCalls != 1 || len(fl.comments[iss.ID]) != 1 || len(entries) != 0 {
+	if fl.stateCalls != 0 || len(fl.comments[iss.ID]) != 1 || len(entries) != 0 {
 		t.Fatalf("state writes = %d comments = %q entries = %d", fl.stateCalls, fl.comments[iss.ID], len(entries))
 	}
 	for _, want := range []string{"`p2p`", "xk operator autopilot rm plan:p2p:SHL-1 -L p2p", "wt delete plan-shl-1", "rename the branch", "on origin too"} {
@@ -266,6 +266,7 @@ func TestTickReturnsAStuckRetryToTheHuman(t *testing.T) {
 	if _, err := autopilot.Remove(ctx, apEnv, "plan:p2p:SHL-1"); err != nil {
 		t.Fatalf("the advised command failed: %v", err)
 	}
+	_, _ = fl.CreateComment(ctx, iss.ID, linear.RetryCommentPrefix+".")
 	fl.graph.Issues[0].StateName, fl.graph.Issues[0].CanonicalState = linear.StateReady, linear.StateReady
 	tick()
 	if len(entries) != 1 {
@@ -386,7 +387,7 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 		}
 	})
 
-	t.Run("finished attempt StuckError returns issue to Needs Input without claiming", func(t *testing.T) {
+	t.Run("finished attempt StuckError flags issue for Needs You without claiming", func(t *testing.T) {
 		ctx := context.Background()
 		statePath := filepath.Join(t.TempDir(), "state.yaml")
 		done := "2026-12-26T00:00:00Z"
@@ -420,11 +421,15 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 			return autopilot.RemoveRetryable(ctx, apEnv, id)
 		}
 
-		if _, err := Tick(ctx, env, "abc123def456", TickOptions{}); err != nil {
+		res, err := Tick(ctx, env, "abc123def456", TickOptions{})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput || fl.stateCalls != 1 || len(entries) != 0 {
+		if fl.graph.Issues[0].CanonicalState != linear.StateReady || fl.stateCalls != 0 || len(entries) != 0 {
 			t.Fatalf("state=%s writes=%d entries=%d", fl.graph.Issues[0].CanonicalState, fl.stateCalls, len(entries))
+		}
+		if len(res.Frontier.HumanFrontier) != 1 || len(fl.comments["id-SHL-1"]) != 1 {
+			t.Fatalf("expected HumanFrontier alert comment, got human=%d comments=%v", len(res.Frontier.HumanFrontier), fl.comments["id-SHL-1"])
 		}
 	})
 

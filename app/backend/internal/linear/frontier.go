@@ -59,8 +59,20 @@ type FrontierSummary struct {
 	PlanComplete   bool              `json:"plan_complete"`
 }
 
+// FrontierOptions supplies ephemeral external signals (such as open GitHub PR
+// keys) to ComputeFrontierWithOptions without mutating the PlanGraph.
+type FrontierOptions struct {
+	OpenPRKeys map[string]bool
+}
+
 // ComputeFrontier runs Plan Machine's pure deterministic classification over g.
 func ComputeFrontier(g *PlanGraph) FrontierSummary {
+	return ComputeFrontierWithOptions(g, FrontierOptions{})
+}
+
+// ComputeFrontierWithOptions runs Plan Machine's pure deterministic
+// classification over g using optional ephemeral signals in opts.
+func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSummary {
 	out := FrontierSummary{
 		HumanFrontier: []ClassifiedIssue{},
 		AIFrontier:    []ClassifiedIssue{},
@@ -136,8 +148,7 @@ func ComputeFrontier(g *PlanGraph) FrontierSummary {
 			continue
 		}
 
-		switch iss.CanonicalState {
-		case StateBacklog:
+		if iss.CanonicalState == StateBacklog {
 			ci.Bucket = BucketBacklog
 			ci.Explanation = Explanation{
 				Why:       "in Backlog (not scheduled)",
@@ -145,33 +156,9 @@ func ComputeFrontier(g *PlanGraph) FrontierSummary {
 			}
 			out.Backlog = append(out.Backlog, ci)
 			continue
-		case StateInProgress:
-			ci.Bucket = BucketAIRunning
-			next := "worker records ## Result and finishes"
-			if iss.Kind == KindBuild {
-				next = "worker opens PR and passes CI / merges"
-			}
-			ci.Explanation = Explanation{
-				Why:       "In Progress — AI worker active",
-				NextToRun: next,
-			}
-			out.Running = append(out.Running, ci)
-			continue
-		case StateInReview:
-			ci.Bucket = BucketInReview
-			next := "human reviews and merges PR"
-			if policy.Authority == AuthorityDeliver {
-				next = "required CI checks pass for auto-merge"
-			}
-			ci.Explanation = Explanation{
-				Why:       "PR open and under review",
-				NextToRun: next,
-			}
-			out.InReview = append(out.InReview, ci)
-			continue
 		}
 
-		// Evaluate blockers for Ready / Needs Input issues.
+		// Evaluate blockers for all open non-Backlog leaves.
 		var unmet []string
 		var canceled []string
 		for _, bKey := range iss.BlockedBy {
@@ -185,7 +172,7 @@ func ComputeFrontier(g *PlanGraph) FrontierSummary {
 				canceled = append(canceled, bKey)
 				continue
 			}
-			if !blockerSatisfied(blocker, iss, policy) {
+			if !blockerSatisfied(blocker, iss, policy, opts) {
 				unmet = append(unmet, bKey)
 			}
 		}
@@ -205,22 +192,92 @@ func ComputeFrontier(g *PlanGraph) FrontierSummary {
 			continue
 		}
 
-		// Explicit Needs Input always surfaces in Human Frontier.
-		if iss.CanonicalState == StateNeedsInput {
+		// Derived Needs You: active alert comment, optional plain attention label,
+		// or legacy Needs Input workflow state.
+		alertKind, _ := ActiveAlert(iss.Comments)
+		hasAttnLabel := HasNeedsAttentionLabel(iss.Labels)
+		if iss.CanonicalState == StateNeedsInput || alertKind != "" || hasAttnLabel {
 			ci.Bucket = BucketHITLActionable
 			if len(unmet) > 0 {
 				ci.UnmetBlockers = unmet
 			}
-			ci.Reason = "needs human input"
-			next := "human resolves blocker and moves to Ready (retry) or Canceled"
-			if iss.Kind == KindDecision || iss.Kind == KindGate {
-				next = "human answers (xk plan answer) or rejects (xk plan reject)"
-			}
-			ci.Explanation = Explanation{
-				Why:       "needs human input",
-				NextToRun: next,
+			switch {
+			case alertKind != "":
+				//exhaustive:enforce
+				switch alertKind {
+				case AlertDrift:
+					ci.Reason = "upstream ## Result drifted"
+					ci.Explanation = Explanation{
+						Why:       "upstream ## Result drifted since dispatch",
+						NextToRun: "human reviews drift and retries (grid plan retry) or cancels",
+					}
+				case AlertFailClosed:
+					ci.Reason = "fail-closed: blocker canceled"
+					ci.Explanation = Explanation{
+						Why:       "fail-closed by Plan Machine",
+						NextToRun: "remove canceled dependency edge or cancel this issue",
+					}
+				case AlertEscalated:
+					ci.Reason = "escalated by Plan Machine"
+					ci.Explanation = Explanation{
+						Why:       "escalated by Plan Machine — needs human input",
+						NextToRun: "human resolves escalation and retries (grid plan retry) or cancels",
+					}
+				}
+			case hasAttnLabel:
+				ci.Reason = "needs human attention (labeled)"
+				next := "human clears attention label or moves to Ready / Canceled"
+				if iss.Kind == KindDecision || iss.Kind == KindGate {
+					next = "human answers (grid plan answer) or rejects (grid plan reject)"
+				}
+				ci.Explanation = Explanation{
+					Why:       ci.Reason,
+					NextToRun: next,
+				}
+			default:
+				ci.Reason = "needs human input"
+				next := "human resolves blocker and moves to Ready (retry) or Canceled"
+				if iss.Kind == KindDecision || iss.Kind == KindGate {
+					next = "human answers (xk plan answer) or rejects (xk plan reject)"
+				}
+				ci.Explanation = Explanation{
+					Why:       "needs human input",
+					NextToRun: next,
+				}
 			}
 			out.HumanFrontier = append(out.HumanFrontier, ci)
+			continue
+		}
+
+		if IsEffectivelyInReview(iss, opts.OpenPRKeys) {
+			ci.Bucket = BucketInReview
+			why := "PR open and under review"
+			if iss.CanonicalState != StateInReview {
+				why = "PR open and under review (derived from GitHub PR)"
+			}
+			next := "human reviews and merges PR"
+			if policy.Authority == AuthorityDeliver {
+				next = "required CI checks pass for auto-merge"
+			}
+			ci.Explanation = Explanation{
+				Why:       why,
+				NextToRun: next,
+			}
+			out.InReview = append(out.InReview, ci)
+			continue
+		}
+
+		if iss.CanonicalState == StateInProgress {
+			ci.Bucket = BucketAIRunning
+			next := "worker records ## Result and finishes"
+			if iss.Kind == KindBuild {
+				next = "worker opens PR and passes CI / merges"
+			}
+			ci.Explanation = Explanation{
+				Why:       "In Progress — AI worker active",
+				NextToRun: next,
+			}
+			out.Running = append(out.Running, ci)
 			continue
 		}
 
@@ -301,7 +358,31 @@ func ComputeFrontier(g *PlanGraph) FrontierSummary {
 	return out
 }
 
-func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy) bool {
+// IsAttentionFlagged reports whether iss is flagged for human attention via
+// legacy Needs Input state, an active Plan Machine alert comment, or an
+// optional plain needs-input/needs-you label.
+func IsAttentionFlagged(iss Issue) bool {
+	if iss.CanonicalState == StateNeedsInput {
+		return true
+	}
+	kind, _ := ActiveAlert(iss.Comments)
+	return kind != "" || HasNeedsAttentionLabel(iss.Labels)
+}
+
+// IsEffectivelyInReview reports whether iss is in review — either in Linear's
+// In Review state or an unalerted build in In Progress with an open GitHub PR
+// (via iss.HasOpenPR or openPRKeys).
+func IsEffectivelyInReview(iss Issue, openPRKeys map[string]bool) bool {
+	if IsAttentionFlagged(iss) {
+		return false
+	}
+	if iss.CanonicalState == StateInReview {
+		return true
+	}
+	return iss.CanonicalState == StateInProgress && iss.Kind == KindBuild && (iss.HasOpenPR || openPRKeys[iss.Identifier])
+}
+
+func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy, opts FrontierOptions) bool {
 	if blocker.CanonicalState == StateDone {
 		return true
 	}
@@ -310,7 +391,7 @@ func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy) bool {
 	if blocker.Kind != KindBuild || dependent.Kind != KindBuild {
 		return false
 	}
-	if blocker.CanonicalState != StateInReview {
+	if !IsEffectivelyInReview(blocker, opts.OpenPRKeys) {
 		return false
 	}
 	bRepo := effectiveRepo(blocker, policy)

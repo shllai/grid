@@ -14,7 +14,7 @@ This specification is built around seven non-negotiable invariants:
 
 1. **One canonical place for plan state:** A single **Linear Project** holds the entire plan graph, current status, decisions, and handoff results. HexoKit stores **no** duplicate local plan database.
 2. **Workspace is the HexoKit binding unit:** One designated HexoKit **Workspace** (tmux server) executes one Linear Project via `@rk_srv_plan_project=<slugId>`. Every spawned agent or charting tab links back to its piece via `@rk_win_plan_issue=<KEY>`.
-3. **Plan pieces are Linear Issues:** Each unit of work or human decision/gate is a Linear Issue, wired with native Linear `blocks` / `is blocked by` relations.
+3. **Plan pieces are Linear Issues:** Each unit of work or human decision/gate is a Linear Issue, wired with native Linear `blocks` / `is blocked by` execution edges, optional symmetric `related` context links (strictly non-blocking), and optional native Linear Project Milestones (`Milestone → Parent → Leaf` structural grouping).
 4. **Deterministic state-machine passes:** One pass (`xk plan tick`) evaluates the full graph with **zero LLM calls** and partitions every open issue cleanly into **what AI is free to execute now** vs. **what is blocked on the human**.
 5. **Event-driven loop until HITL quiescence:** Any AI task completing (or PR/check changing) triggers the next state-machine pass automatically — chaining through every unblocked AI wave until only human blockers (HITLs) remain, or the plan completes.
 6. **Batch human clearing:** The human can step away for hours, return to one unified **Human Frontier / Clear Queue** ranked by downstream unlock impact, and sweep through individual blockers rapidly one card at a time — each cleared block immediately waking the loop to launch newly unlocked AI work. *(Batch clearing is fast sequential judgment, never blanket rubber-stamping.)*
@@ -36,7 +36,7 @@ Each fact has exactly **one** authoritative owner. Killing or restarting `xk ser
 
 | Domain | Canonical Owner | Owns | Never Owns |
 |---|---|---|---|
-| **Plan State & Knowledge** | **Linear Project** | Project goal & policy (`Project.content`), Issues, `blocks` edges, Workflow States, `kind`/`repo`/`mode` labels, `## Result` comments, human edits from web/mobile | Tmux pane IDs, ephemeral agent ticks, local worktree paths |
+| **Plan State & Knowledge** | **Linear Project** | Project goal & policy (`Project.content`), Project Milestones, Issues, `blocks` & `related` relations, Workflow States, `kind`/`repo`/`mode` labels, `## Result` & alert comments, human edits from web/mobile | Tmux pane IDs, ephemeral agent ticks, local worktree paths |
 | **Execution & Runtime Join** | **HexoKit Workspace** (`xk serve` + `tmux` + `operator` + `autopilot` + `hop`) | `@rk_srv_plan_project` workspace binding, `@rk_win_plan_issue` tab bindings, deterministic `xk plan tick` pass, in-memory Linear cache, worktrees, agent spawning/respawn, notifications | Authoritative plan graph (external Linear edits always win) |
 | **Code & Integration Evidence** | **GitHub** | Branches, PRs, CI check status, review approvals, actual merges | Cross-repo plan DAG |
 
@@ -96,31 +96,34 @@ Every executable plan piece carries one label from Linear's mutually-exclusive `
 1. **Works with or without `fab-kit`:** `fab-kit` is purely an execution strategy inside a `build` tab, never the plan's completion engine. `xk plan tick` never reads `.fab-status.yaml` or checks `fab` stages. In repos without `fab/`, Autopilot natively spawns a plain coding agent that commits, pushes, and opens a PR; `research` and `prototype` always run with `plain: true` even inside `fab/` repos so they don't incur PR/intake ceremony.
 2. **1 executable `build` leaf = 1 repo = 1 PR (Multi-PR via Linear Sub-Issues):** A deterministic state machine cannot tell whether a single issue with "1 to N PRs" is finished without an LLM guessing. Therefore:
    - **Known up front:** Large or multi-repo features are modeled as a **Linear Parent Issue** (container, not directly dispatched) with **`kind:build` Sub-Issues** — each leaf = 1 repo = 1 PR, wired with `blocks` edges. When all sub-issues reach `Done`, the parent completes.
-   - **Discovered mid-flight:** If a `build` agent realizes an issue requires multiple PRs or another repo, it calls `xk plan propose` to create sub-issues in `Backlog` (with `blocks` edges) and escalates to `Needs Input` for human approval rather than spawning untracked PRs.
+   - **Discovered mid-flight:** If a `build` agent realizes an issue requires multiple PRs or another repo, it calls `xk plan propose` to create sub-issues in `Backlog` (with `blocks` edges) and escalates (derived Needs You comment) for human approval rather than spawning untracked PRs.
    - *(Optional single-repo exception: HexoKit's `xk skill change` integration-branch flow coordinates multiple workers internally into **one** integration PR, which still maps cleanly to 1 `build` leaf.)*
 3. **At most 1 active tab per issue (0 tabs for routine human clears):**
    - `decision` and `gate` issues need **0 tabs** when their options are already known (either authored during plan creation or prepared by an upstream `research`/`prototype` issue's `## Result`). They get **1 on-demand tab** only if the human clicks **Chart in Tab** (`xk plan chart <KEY>`) to explore options interactively with an agent.
    - Running AI issues (`build`/`research`/`prototype`) hold **1 active workspace tab** (`@rk_win_plan_issue=<KEY>`).
 
-Additional optional mutually-exclusive label groups (from `spec-gemini.md`):
+Additional optional structure & label groups:
+- **Native Project Milestones (`Milestone → Parent → Leaf`):** Linear Project Milestones group issues structurally into waves or tracks (`PlanGraph.Milestones`, `Issue.MilestoneID` / `MilestoneName`). Milestones are grouping only — they carry no worker assignment or completion rule.
+- **`blocks` vs `related` relations:** Directed `blocks` / `is blocked by` relations gate execution order and feed `unlock_count` and fail-closed `Canceled` checks. Symmetric `related` relations (`Issue.Related`) carry non-blocking context and NEVER block execution, NEVER increment `unlock_count`, and NEVER trigger fail-closed `Canceled` escalations.
 - **`repo:<name>`** — resolved to a local git root via `internal/hop` (zero duplicate path config; falls back to workspace `@rk_srv_operator_root`).
 - **`mode:<override>`** — optional per-issue override of project `merge_mode` (`merge-auto` | `stacked-prs` | `cherry-pick-ladder` | `plain`).
 
-### 3.4 Stored Workflow States (Linear Defaults + Minimal Delta)
+### 3.4 Stored Workflow States (Built-In Linear Defaults Only)
 
-Out of the box, every Linear team ships with **6 default states**: `Backlog` (`backlog`), `Todo` (`unstarted`), `In Progress` (`started`), `Done` (`completed`), `Canceled` (`canceled`), and `Duplicate` (`canceled`).
+Out of the box, every Linear team ships with **6 built-in states**: `Backlog` (`backlog`), `Todo` (`unstarted`), `In Progress` (`started`), `Done` (`completed`), `Canceled` (`canceled`), and `Duplicate` (`canceled`).
 
-Plan Machine uses **Linear's built-in states directly** and adds **only 1 custom state** (`Needs Input`, auto-provisioned by `xk plan init`, with a `needs-input` label fallback on unmodified teams) plus **1 optional state** (`In Review`, standard with Linear's GitHub integration):
+Plan Machine works out of the box with **Linear's built-in workflow states only** — zero custom workflow states are required or created by `grid plan init` (`Needs Input` provisioning is retired). If a team includes Linear's optional `In Review` state (standard with Linear's GitHub integration), Plan Machine maps it automatically; otherwise it derives `In Review` from open GitHub PR state. Legacy issues already in a custom `Needs Input` state remain readable in `HITL_ACTIONABLE` for backwards compatibility:
 
 | Linear State | Linear `type` | Out of the Box? | Meaning in Plan Machine |
 |---|---|---|---|
 | **`Backlog`** | `backlog` | Default | Draft, fog, paused, or AI-proposed (`xk plan propose`). Never dispatched by AI. |
-| **`Todo`** *(or renamed **`Ready`**)* | `unstarted` | Default | Authorized to run as soon as all `blocks` prerequisites are satisfied. (`Todo` works natively — no rename required.) |
-| **`Needs Input`** | `unstarted` *(amber)* | **+1 custom state** | **Explicit HITL Blocker** — unblocked `decision`/`gate`, escalated AI piece, dangling canceled blocker, authority exception, or upstream drift. Immediately visible in Linear web/mobile. |
-| **`In Progress`** | `started` | Default | Claimed and actively running in a workspace tab (`@rk_win_plan_issue`). |
-| **`In Review`** | `started` | Optional *(GitHub sync)* | AI produced its PR; awaiting CI checks or human review/merge *(visibility only — `tick` verifies GitHub directly)*. |
+| **`Todo`** *(or **`Ready`**)* | `unstarted` | Default | Authorized to run as soon as all `blocks` prerequisites are satisfied. Unblocked `decision`/`gate` issues in `Todo` surface directly in **Needs You**. |
+| **`In Progress`** | `started` | Default | Claimed and actively running in a workspace tab (`@rk_win_plan_issue`). When a team lacks `In Review` and an open PR exists, Grid derives `IN_REVIEW` without mutating Linear state. |
+| **`In Review`** | `started` | Optional *(GitHub sync)* | AI produced its PR; awaiting CI checks or human review/merge *(mapped automatically if present; else derived from open GitHub PR state)*. |
 | **`Done`** | `completed` | Default | **Completed** — set only after `kind`-specific evidence is verified. Satisfies downstream `blocks` relations. |
 | **`Canceled` / `Duplicate`** | `canceled` | Default | Dropped / superseded. **Fail-closed:** never satisfies downstream `blocks` relations. |
+
+*(Optional attention labels `needs-input` / `needs-you` on non-terminal, non-`Backlog` issues also surface the issue in derived **Needs You**.)*
 
 ---
 
@@ -134,7 +137,8 @@ Readiness and human-attention are **derived fresh on every pass**, never manuall
 |---|---|---|
 | **`AI_READY`** | AI-owned (`build`/`research`/`prototype`), state = `Ready`, all blockers satisfied per `merge_mode`, permitted by `authority`, under `review_cap` & worker slots | **Dispatched immediately** by `xk plan tick` |
 | **`AI_RUNNING`** | State = `In Progress` (live tab/attempt) or `In Review` with CI active / auto-merge pending | Monitored; completion triggers next `tick` |
-| **`HITL_ACTIONABLE`** | Any of: (a) unblocked `decision`/`gate`, (b) escalated AI issue in `Needs Input`, (c) `Canceled`-blocker dependent, (d) upstream `## Result` drift, (e) `In Review` PR needing human review/merge | Surfaced in **Human Clear Queue**, ranked by downstream unlock count |
+| **`IN_REVIEW`** | `In Review` state (if present on team) or unalerted `build` in `In Progress` with an open GitHub PR | Awaits CI / human review; counts toward `review_cap` and satisfies same-repo stacked `build` edges |
+| **`HITL_ACTIONABLE`** *(Needs You)* | Any of: (a) unblocked `decision`/`gate` in `Todo`/`Ready`, (b) `Canceled`-blocker dependent, (c) AI issue carrying an active Plan Machine alert comment (`Escalated by Plan Machine:`, `Upstream ## Result drift detected by Plan Machine:`, or `Fail-closed by Plan Machine:`), (d) optional plain `needs-input`/`needs-you` label (or legacy `Needs Input` state), (e) `build` under `authority: explore` | Surfaced in **Human Clear Queue**, ranked by downstream unlock count; alerted `In Progress` issues do not consume worker slots |
 | **`WAITING_CAPACITY`** | Logically `AI_READY`, but paused by `review_cap` (e.g., ≥3 unreviewed PRs) or worker concurrency limit | Held automatically; if `review_cap` is the sole bottleneck, called out at top of Human Inbox |
 | **`BLOCKED`** | `Ready` or `Backlog`, waiting on unfinished upstream issues | Waits; labeled by root blocker (`blocked by AI` vs `blocked by Human`) |
 
@@ -145,8 +149,8 @@ Readiness and human-attention are **derived fresh on every pass**, never manuall
 | `decision`, `gate`, `research`, `prototype` | **`Done`** (with `## Result` recorded) |
 | Cross-repo `build` | **`Done`** (PR merged on GitHub) |
 | Same-repo `build` under `merge-auto` | **`Done`** (PR merged on GitHub) |
-| Same-repo `build` under `stacked-prs` or `cherry-pick-ladder` | **`In Review`** (PR open + CI green) or **`Done`** |
-| Any **`Canceled`** blocker | **Never.** Dependent is moved to `Needs Input` (fail-closed) with a comment explaining the canceled edge. |
+| Same-repo `build` under `stacked-prs` or `cherry-pick-ladder` | **`In Review`** (workflow state or derived from open GitHub PR) or **`Done`** |
+| Any **`Canceled`** blocker | **Never.** Dependent is flagged fail-closed via comment (`HITL_ACTIONABLE`) explaining the canceled edge. (`related` edges never trigger this check.) |
 
 ### 4.3 One Deterministic Pass: `xk plan tick`
 
@@ -155,30 +159,28 @@ Readiness and human-attention are **derived fresh on every pass**, never manuall
 1. **Snapshot:** Read the Linear Project + issues + `blocks` edges (top-level `issues(filter: {project: ...})` query to stay well under Linear's 10,000 complexity cap), the workspace's Autopilot engine state, live tmux tabs (`@rk_win_plan_issue`), and GitHub PR/CI status for active `build` issues.
 2. **Reconcile & Verify Evidence:**
    - `build` PR merged on GitHub → ensure `## Result` exists (fallback: PR title + URL + missing-summary note) → mark `Done`.
-   - `build` PR open → ensure `In Review`; if `authority == deliver` and `auto_merge == true` and required checks are green → merge PR.
-   - `build` PR closed without merge → move to `Needs Input` with 1-line diagnosis.
+   - `build` PR open → transition to `In Review` if the team defines it, else leave in `In Progress` and derive `IN_REVIEW` from GitHub PR state; if `authority == deliver` and `auto_merge == true` and required checks are green → merge PR. *(Even on already-alerted builds, `PRMerged` still auto-completes to `Done`.)*
+   - `build` PR closed without merge → flag idempotently via `Escalated by Plan Machine:` comment (`HITL_ACTIONABLE`) with 1-line diagnosis.
    - `research` / `prototype` with a verified `## Result` comment and finished worker (`idle`/`stopped`/`exited`/gone with no active sibling pane) → mark `Done` immediately (see § 4.3.1).
-   - `research` / `prototype` worker genuinely finished without `## Result` (pane exited, explicitly `stopped`/`exited`, or continuously `idle` ≥ `IdleFloor` with no active sibling) → escalate once to `Needs Input` (`MissingResultCommentPrefix`). A live active pane or brief `idle` sample never escalates, even when `done_at` was recorded earlier.
-   - **Stale missing-result alert recovery:** A `Needs Input` `research` / `prototype` issue whose latest Plan Machine status comment is a missing-result escalation (with no canceled blocker and no upstream drift) automatically transitions to `Done` once a delayed `## Result` comment is present and the worker finishes — unblocking eligible dependents once without re-running the worker and without clearing unrelated human blockers.
-   - AI worker failed after Autopilot's 1 allowed respawn with no live worker pane → move to `Needs Input` with diagnosis and recommended recovery action.
-   - **Crash-recovery claim repair:** Any `Ready` AI issue that already has a live/unfinished `plan-<key>` entry in `<ws>.autopilot.yaml` → repair Linear to `In Progress` without re-enqueueing.
-   - **Orphan `In Progress` safeguard:** Any AI issue `In Progress` in Linear with **no** `plan-<key>` entry in `<ws>.autopilot.yaml`, **no** live `@rk_win_plan_issue` tab, and **no** open PR → escalate to `Needs Input` with an explicit diagnosis so it never hangs silently.
-   - Any `Ready` / `In Progress` issue whose blocker is `Canceled` (including a rejected `gate`) → move to `Needs Input` (fail-closed).
-   - Any started issue whose upstream `## Result` SHA-256 hash changed since dispatch → flag in `Needs Input` with old vs. new summary (Human chooses: `Continue` / `Restart` / `Cancel`).
-3. **Promote Unblocked HITLs:**
-   - Any `decision` or `gate` in `Ready` (or auto-promoted from `Backlog`) whose blockers are all `Done` → transition to `Needs Input`.
-4. **Classify, Explain & Rank:**
-   - Partition all open issues into the computed buckets (`AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `HITL_ACTIONABLE`, `WAITING_CAPACITY`, `BLOCKED`, `CONTAINER`, `BACKLOG`, `DONE`, `CANCELED`).
+   - `research` / `prototype` worker genuinely finished without `## Result` (pane exited, explicitly `stopped`/`exited`, or continuously `idle` ≥ `IdleFloor` with no active sibling) → flag **once** via comment (`MissingResultCommentPrefix`, `HITL_ACTIONABLE`). A live active pane or brief `idle` sample never escalates, even when `done_at` was recorded earlier.
+   - **Stale missing-result alert recovery:** A `Ready`/`In Progress` (or legacy `Needs Input`) `research` / `prototype` issue whose latest Plan Machine lifecycle comment is a missing-result escalation (with no canceled blocker and no upstream drift) automatically transitions to `Done` once a delayed `## Result` comment is present and the worker finishes — unblocking eligible dependents once without re-running the worker and without clearing unrelated human blockers.
+   - AI worker failed after Autopilot's 1 allowed respawn with no live worker pane → flag idempotently via `Escalated by Plan Machine:` comment with diagnosis and recommended recovery action.
+   - **Crash-recovery claim repair:** Any unalerted `Ready` AI issue that already has a live/unfinished `plan-<key>` entry in `<ws>.autopilot.yaml` → repair Linear to `In Progress` without re-enqueueing.
+   - **Orphan `In Progress` safeguard:** Any unalerted AI issue `In Progress` in Linear with **no** `plan-<key>` entry in `<ws>.autopilot.yaml`, **no** live `@rk_win_plan_issue` tab, and **no** open PR → flag idempotently via `Escalated by Plan Machine:` comment so it never hangs silently.
+   - Any open non-`Backlog` issue whose blocker is `Canceled` (including a rejected `gate`) → flag idempotently via `Fail-closed by Plan Machine:` comment (`HITL_ACTIONABLE`).
+   - Any started issue whose upstream `## Result` SHA-256 hash changed since dispatch → flag idempotently via `DriftCommentPrefix` comment with old vs. new summary (`HITL_ACTIONABLE`, `upstream_drift` — cleared via `grid plan retry`).
+3. **Classify, Explain & Rank:**
+   - Partition all open issues into the computed buckets (`AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `HITL_ACTIONABLE`, `WAITING_CAPACITY`, `BLOCKED`, `CONTAINER`, `BACKLOG`, `DONE`, `CANCELED`). Unblocked `decision` / `gate` issues in `Todo`/`Ready` land directly in `HITL_ACTIONABLE` (Needs You) with zero workflow state mutation.
    - Attach a structured **`explanation`** (`why`: why it is running or not running; `next_to_run`: the concrete event or action that allows it to run next) to every issue (Principle #7).
-   - Compute `unlock_count` (total transitive downstream issues unblocked) for every `AI_READY` and `HITL_ACTIONABLE` issue. Sort highest-impact first.
-5. **Dispatch Ready AI Work (Crash-Safe Autopilot-First Order):**
+   - Compute `unlock_count` (total transitive downstream `blocks` issues unblocked) for every `AI_READY` and `HITL_ACTIONABLE` issue. Sort highest-impact first.
+4. **Dispatch Ready AI Work (Crash-Safe Autopilot-First Order):**
    - While worker slots are free and (`kind != build` or `open_unreviewed_prs < review_cap`):
      - Pop highest-impact `AI_READY` issue (skip if `plan-<key>` already exists).
      - Re-read Linear issue state to confirm it is still `Ready`.
      - Assemble the **Context Packet** (§ 6) and build an orthogonal Autopilot entry (§ 7.3) with `id: "plan-<key>"`, `depends_on: []`, `runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge`, `group`, and `upstream_result_hashes`.
      - **Persist locally FIRST:** Atomically write `plan-<key>` into `<ws>.autopilot.yaml` via Autopilot under its single-writer pass lock (`ErrQueueBusy` aborts cleanly without touching Linear).
-     - **Mirror to Linear SECOND:** Transition Linear issue to `In Progress`, stamp `@rk_win_plan_issue=<KEY>`, and post the canonical tab URL comment. *(If the process dies between local persist and Linear write, the next tick sees `plan-<key>` in `.autopilot.yaml` and runs `ActionRepairClaim` with zero duplicate spawns.)*
-6. **Notify & Quiesce:**
+     - **Mirror to Linear SECOND:** Transition Linear issue to `In Progress`, stamp `@rk_win_plan_issue=<KEY>`, and post the canonical tab URL comment (`Dispatched in ...`). *(If the process dies between local persist and Linear write, the next tick sees `plan-<key>` in `.autopilot.yaml` and runs `ActionRepairClaim` with zero duplicate spawns.)*
+5. **Notify & Quiesce:**
    - For each *newly* surfaced `HITL_ACTIONABLE` item, send one deduped `xk notify` (*"Needs you (3): SHL-14 blocks 4 tasks — …"*).
    - **Quiescence check:**
      - If `AI_RUNNING == 0` and `AI_READY == 0` and `HITL_ACTIONABLE > 0` → workspace rests in **HITL Quiescent** state (zero wasted tokens, zero polling spam).
@@ -191,8 +193,8 @@ Interactive agent CLIs (`claude`, `codex`, `pi`, …) regularly emit brief `idle
 | Concept | Signal | Scheduler Rule |
 |---|---|---|
 | **Live Activity** | Live pane in `active`, `working`, `waiting`, or unknown (`""`) state; an active sibling pane in the same window/tab (`WindowID`); or transient `idle` (missing `AgentStateEpoch` or idle duration `< IdleFloor`, `3m`) | Worker is still in flight. Autopilot MUST NOT stamp `done_at`. `Tick` treats live activity as authoritative over any stale recorded `done_at` — preventing false or repeat missing-result escalations and blocking premature draft-PR auto-ready on live plain panes. Unreadable pane snapshots fail safe (never complete, never escalate). |
-| **Attempt Completion** | (a) Pane exited/gone (`!alive`), (b) explicit `stopped` / `exited` state, or (c) sustained `idle` (`AgentStateEpoch > 0`, elapsed `>= IdleFloor` = `3m`, and no active sibling pane in the same window/tab) | Autopilot stamps durable, monotone `done_at`. When `## Result` is absent, `Tick` escalates **once** to `Needs Input` with `MissingResultCommentPrefix`. When a verified `## Result` comment is already present on Linear, `Tick` fast-paths to `Done` as soon as the live pane is `idle`/`stopped`/`exited`/gone with no active sibling (zero `3m` wait). |
-| **Stale Missing-Result Alert** | A `Needs Input` AI `research` / `prototype` issue whose latest Plan Machine status comment begins with `MissingResultCommentPrefix` (reusing the same status-comment ordering as drift detection), with no `Canceled`/`Duplicate` blocker, no upstream `## Result` drift, and a `## Result` comment not predating the escalation | Once the worker finishes (not actively running, no active sibling), `Tick` automatically reconciles the issue from `Needs Input` → `Done` and dispatches eligible dependents **exactly once** without retrying or repeating the worker/release. Unrelated `Needs Input` items — human `decision`/`gate` blockers, drift pauses, canceled-edge blockers, other escalations, and manual `Needs Input` holds — are never cleared. |
+| **Attempt Completion** | (a) Pane exited/gone (`!alive`), (b) explicit `stopped` / `exited` state, or (c) sustained `idle` (`AgentStateEpoch > 0`, elapsed `>= IdleFloor` = `3m`, and no active sibling pane in the same window/tab) | Autopilot stamps durable, monotone `done_at`. When `## Result` is absent, `Tick` flags the issue **once** via comment with `MissingResultCommentPrefix` (deriving `HITL_ACTIONABLE` without changing workflow state). When a verified `## Result` comment is already present on Linear, `Tick` fast-paths to `Done` as soon as the live pane is `idle`/`stopped`/`exited`/gone with no active sibling (zero `3m` wait). |
+| **Stale Missing-Result Alert** | A `Ready`/`In Progress` (or legacy `Needs Input`) AI `research` / `prototype` issue whose latest active lifecycle comment begins with `MissingResultCommentPrefix`, with no `Canceled`/`Duplicate` blocker, no upstream `## Result` drift, and a `## Result` comment not predating the escalation | Once the worker finishes (not actively running, no active sibling), `Tick` automatically reconciles the issue to `Done` and dispatches eligible dependents **exactly once** without retrying or repeating the worker/release. Unrelated `HITL_ACTIONABLE` items — human `decision`/`gate` blockers, drift pauses, canceled-edge blockers, other escalations, and labeled/manual holds — are never cleared. |
 
 ### 4.4 The Continuous Loop (What Wakes `xk plan tick`)
 
@@ -225,13 +227,13 @@ Every item in the Human Clear Queue arrives pre-assembled with:
    | Kind | Human Action | Persistence in Linear (Write Order) | Effect on Downstream |
    |---|---|---|---|
    | **`decision`** *(Information)* | **Answer** | (1) Canonical `## Result` comment *(chosen option + rationale + invariants, SHA-256 hashed)* → (2) 1-line pointer under `## Decisions So Far` in `Project.content` → (3) Issue state → `Done` | Releases downstream work to implement the chosen answer (injecting full `## Result` into prompt) |
-   | **`decision`** *(Information)* | **Drop** | `## Result` comment → Issue state → `Canceled` | Fail-closed: dependents pause in `Needs Input` |
+   | **`decision`** *(Information)* | **Drop** | `## Result` comment → Issue state → `Canceled` | Fail-closed: dependents pause in **Needs You** (`ActionFailClosed` comment) |
    | **`gate`** *(Authorization)* | **Approve** | `## Result` comment *(grant scope & bounds)* → Issue state → `Done` | Releases dependent work (injecting grant bounds into prompt) |
-   | **`gate`** *(Authorization)* | **Reject / Deny** | `## Result` comment *(denial reason)* → Issue state → **`Canceled`** *(never `Done`!)* | **Fail-closed:** dependent work is held in `Needs Input` for replanning or cancellation |
-   | **Either** | **Skip** | No writes | Leaves item in `Needs Input`; advances to next card |
+   | **`gate`** *(Authorization)* | **Reject / Deny** | `## Result` comment *(denial reason)* → Issue state → **`Canceled`** *(never `Done`!)* | **Fail-closed:** dependent work is held in **Needs You** (`ActionFailClosed` comment) for replanning or cancellation |
+   | **Either** | **Skip** | No writes | Leaves item in **Needs You**; advances to next card |
 
-   - **Write crash safety:** Because `## Result` (and `Project.content` for decisions) is written *before* the state transition to `Done`/`Canceled`, a crash mid-write leaves the issue open in `Needs Input` and retrying is idempotent with no duplicate comment. `POST …/answer` accepts `decision` and `gate` only (`409` on AI-owned issues); `POST …/state` cannot manually force `Done`, `In Progress`, or `In Review`.
-   - **PR Review / Stuck Agent / Exception:** Merge/request changes on GitHub, retry escalated item (`xk plan retry <KEY>`), or cancel.
+   - **Write crash safety:** Because `## Result` (and `Project.content` for decisions) is written *before* the state transition to `Done`/`Canceled`, a crash mid-write leaves the issue open in **Needs You** and retrying is idempotent with no duplicate comment. `POST …/answer` accepts `decision` and `gate` only (`409` on AI-owned issues); `POST …/state` cannot manually force `Done`, `In Progress`, or `In Review`.
+   - **PR Review / Stuck Agent / Exception:** Merge/request changes on GitHub, retry escalated item (`grid plan retry <KEY>` posts `Retry hint: ...` or `Retry requested.` to clear active alert comments and moves to `Todo`/`Ready`), or cancel.
    - **Need to talk it out? (`Chart in Tab`):** Spawns/focuses a workspace tab stamped `@rk_win_plan_issue=<KEY>` preloaded with the Project Map + upstream results + `xk skill plan`. The agent explores options and drafts the `## Result` for human confirmation (never auto-closing an issue).
 
 ### 5.2 Where Options Come From & CLI ↔ HexoKit UI Mapping
@@ -276,8 +278,8 @@ When `xk plan tick` dispatches a downstream AI issue, its prompt contains — in
 ### 6.2 Safe Mid-Flight Changes
 
 - **Agents propose, humans authorize:** `xk plan propose` creates new issues in **`Backlog`** only. They never auto-dispatch until the human promotes them to `Ready`.
-- **Changed upstream answers never silently corrupt running work:** `tick` stores a hash of each direct upstream `## Result` on the autopilot attempt record. If a human edits an upstream `## Result` after a dependent started, `tick` flags that dependent in `Needs Input` (showing old vs. new result) while leaving unrelated parallel branches untouched.
-- **Scope-limited replanning:** If a `research` or `build` step invalidates an assumption, only its downstream subgraph pauses (`Needs Input` / `Backlog`); independent branches keep moving.
+- **Changed upstream answers never silently corrupt running work:** `tick` stores a hash of each direct upstream `## Result` on the autopilot attempt record. If a human edits an upstream `## Result` after a dependent started, `tick` flags that dependent via a drift alert comment (`HITL_ACTIONABLE` / `upstream_drift`, showing old vs. new result) while leaving unrelated parallel branches untouched.
+- **Scope-limited replanning:** If a `research` or `build` step invalidates an assumption, only its downstream subgraph pauses (`HITL_ACTIONABLE` / `Backlog`); independent branches keep moving.
 
 ---
 
@@ -299,7 +301,7 @@ All verbs support `--json` (`{"ok":true,"result":...}`):
 | Command | Purpose |
 |---|---|
 | `grid plan auth [status\|login\|set\|clear]` | Manage multi-org Linear OAuth (`shll.ai` copy-paste default) or Personal API keys without exposing secrets |
-| `grid plan init [--team <KEY>]` | Verify or provision the `Needs Input` state, `kind`/`repo` label groups, and `plan` project label |
+| `grid plan init [--team <KEY>]` | Verify or provision the `kind` label group and workspace `plan` project label (zero custom workflow states) |
 | `grid plan list [--all]` / `link` / `unlink` | List bound + `plan`-labeled projects (`--all` for all projects) and toggle the `plan` project label |
 | `grid plan bind <project-id> [-L <ws>]` / `unbind` | Bind or unbind a workspace (`owner_host` + workspace plan binding, best-effort `plan` label) |
 | `xk plan show [<project-id>]` | Print Goal, Policy, and grouped state-machine view (`AI Ready`, `Running`, `Needs You`, `Blocked`, `Done`) |
@@ -355,5 +357,5 @@ Every key passed from Plan Machine to Autopilot (`autopilot.Entry`) controls **o
 |---|---|---|
 | **Phase 1 — The State Machine** | `internal/linear` client + auth + host cache, `@rk_srv_plan_project` / `@rk_win_plan_issue`, `xk plan bind\|show\|tick`, Autopilot bridge (`depends_on: []`), `## Result` handoff, event wakes on worker/PR completion | A 5-issue AI plan (`research` → `build` → `build`) chains end-to-end across multiple passes without human intervention and survives a mid-run daemon restart with zero duplicate spawns. |
 | **Phase 2 — Batch Human Clearing** | `xk plan inbox\|clear\|answer\|chart`, deduped `xk notify`, Workspace **"Needs You"** drawer (desktop + mobile) with streaming background `tick` | Run a mixed AI + Human plan until **HITL Quiescence**. Return, clear 3 blockers in <5 minutes from the Clear Queue, and observe the next AI wave auto-dispatch immediately. |
-| **Phase 3 — Guardrails & Adaptation** | `authority` presets (`explore`/`build`/`deliver`), `review_cap` backpressure, `xk plan propose` (`Backlog`), upstream `## Result` drift detection, `xk skill plan` charting skill | Edit an upstream decision after a dependent started → only that dependent pauses in `Needs Input` while parallel work continues; unreviewed PRs pause dispatch cleanly at cap. |
+| **Phase 3 — Guardrails & Adaptation** | `authority` presets (`explore`/`build`/`deliver`), `review_cap` backpressure, `xk plan propose` (`Backlog`), upstream `## Result` drift detection, `xk skill plan` charting skill | Edit an upstream decision after a dependent started → only that dependent is flagged in Needs You while parallel work continues; unreviewed PRs pause dispatch cleanly at cap. |
 | **Phase 4 — Visual Graph & Fleet Scale** | Dedicated `/plan/$id` live topological DAG route (building on `drafts/design-mock.html` + Constitution IV amendment) and `xk conductor` Linear plan orchestration | Added only once Phases 1–3 prove the core loop on real multi-week plans. |

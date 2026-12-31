@@ -105,3 +105,24 @@ func TestNotifyGridQueueLink(t *testing.T) {
 		t.Fatalf("queue link = %+v, want /workspace/p2p?plan=queue", got)
 	}
 }
+
+func TestNotifyDerivedNeedsYouWithoutNeedsInputState(t *testing.T) {
+	fl, _, tick := notifyRig(
+		planIssue("SHL-1", linear.KindDecision, linear.StateReady),
+		planIssue("SHL-2", linear.KindResearch, linear.StateInProgress),
+	)
+	// SHL-1 is already unblocked in Ready (Todo): notifies once without Needs Input transition.
+	first := tick(t, false)
+	if len(first) != 1 || fl.stateCalls != 0 {
+		t.Fatalf("first=%+v stateCalls=%d, want 1 notify and 0 state calls", first, fl.stateCalls)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateReady {
+		t.Fatalf("SHL-1 state = %s, want Ready", fl.graph.Issues[0].CanonicalState)
+	}
+	// SHL-2 finishes -> enters quiescence and notifies once.
+	setState(fl, "SHL-2", linear.StateDone)
+	rest := tick(t, false)
+	if len(rest) != 1 || !strings.Contains(rest[0].body, "HITL Quiescent") {
+		t.Fatalf("quiescence = %+v", rest)
+	}
+}

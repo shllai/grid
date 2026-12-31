@@ -3,6 +3,7 @@ package linear
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestComputeFrontier_FullClassificationAndRanking(t *testing.T) {
@@ -175,5 +176,160 @@ func TestComputeFrontier_EveryBucketHasExplanation(t *testing.T) {
 	}
 	if !strings.Contains(seen["SHL-12"].Explanation.Why, "canceled") {
 		t.Errorf("fail-closed Why = %q", seen["SHL-12"].Explanation.Why)
+	}
+}
+
+func TestComputeFrontier_DerivedNeedsYou_FreshDefaultTeam(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+
+	g := &PlanGraph{
+		Project: Project{Policy: DefaultPolicy()},
+		Issues: []Issue{
+			// Unblocked human decision in Todo -> directly HITL_ACTIONABLE.
+			{Identifier: "SHL-1", CanonicalState: StateReady, Kind: KindDecision, Actor: ActorHuman, Blocks: []string{"SHL-2"}},
+			// Blocked human gate in Todo -> BLOCKED until SHL-1 finishes.
+			{Identifier: "SHL-2", CanonicalState: StateReady, Kind: KindGate, Actor: ActorHuman, BlockedBy: []string{"SHL-1"}},
+			// AI build in In Progress with active Escalated comment -> HITL_ACTIONABLE (not Running).
+			{
+				Identifier: "SHL-3", CanonicalState: StateInProgress, Kind: KindBuild, Actor: ActorAI,
+				Comments: []Comment{{ID: "c1", Body: EscalatedCommentPrefix + " PR #9 closed.", CreatedAt: t0, UpdatedAt: t0}},
+			},
+			// AI research in In Progress with active Drift comment -> HITL_ACTIONABLE.
+			{
+				Identifier: "SHL-4", CanonicalState: StateInProgress, Kind: KindResearch, Actor: ActorAI,
+				Comments: []Comment{{ID: "c2", Body: DriftCommentPrefix + "\n- SHL-0 changed", CreatedAt: t0, UpdatedAt: t0}},
+			},
+			// AI build in Todo with Fail-closed comment cleared by Retry requested -> AI_READY.
+			{
+				Identifier: "SHL-5", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI,
+				Comments: []Comment{
+					{ID: "c3", Body: FailClosedCommentPrefix + " old", CreatedAt: t0, UpdatedAt: t0},
+					{ID: "c4", Body: RetryCommentPrefix + ".", CreatedAt: t1, UpdatedAt: t1},
+				},
+			},
+			// AI research in Todo with optional plain needs-you label -> HITL_ACTIONABLE.
+			{
+				Identifier: "SHL-6", CanonicalState: StateReady, Kind: KindResearch, Actor: ActorAI,
+				Labels: []string{"needs-you"},
+			},
+			// Backlog issue with needs-input label stays in Backlog.
+			{
+				Identifier: "SHL-7", CanonicalState: StateBacklog, Kind: KindResearch, Actor: ActorAI,
+				Labels: []string{"needs-input"},
+			},
+		},
+	}
+
+	f := ComputeFrontier(g)
+	if len(f.Running) != 0 {
+		t.Fatalf("alerted In Progress issues must not occupy Running, got %+v", f.Running)
+	}
+	if len(f.AIFrontier) != 1 || f.AIFrontier[0].Issue.Identifier != "SHL-5" {
+		t.Fatalf("expected only cleared SHL-5 in AIFrontier, got %+v", f.AIFrontier)
+	}
+	if len(f.Blocked) != 1 || f.Blocked[0].Issue.Identifier != "SHL-2" {
+		t.Fatalf("expected blocked gate SHL-2 in Blocked, got %+v", f.Blocked)
+	}
+	if len(f.Backlog) != 1 || f.Backlog[0].Issue.Identifier != "SHL-7" {
+		t.Fatalf("expected Backlog precedence for SHL-7, got %+v", f.Backlog)
+	}
+	gotHuman := map[string]ClassifiedIssue{}
+	for _, ci := range f.HumanFrontier {
+		gotHuman[ci.Issue.Identifier] = ci
+	}
+	for _, key := range []string{"SHL-1", "SHL-3", "SHL-4", "SHL-6"} {
+		if _, ok := gotHuman[key]; !ok {
+			t.Errorf("missing %s in HumanFrontier (got %+v)", key, gotHuman)
+		}
+	}
+	if len(gotHuman) != 4 {
+		t.Fatalf("expected 4 items in HumanFrontier, got %d", len(gotHuman))
+	}
+
+	// Clearing SHL-5 to Done (leaving only HumanFrontier) flips HITLQuiescent=true.
+	g.Issues[4].CanonicalState = StateDone
+	fQ := ComputeFrontier(g)
+	if !fQ.HITLQuiescent {
+		t.Fatalf("expected HITLQuiescent=true when only HumanFrontier remains, got %+v", fQ)
+	}
+}
+
+func TestComputeFrontierWithOptions_DerivedInReviewAndStackedPRs(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	baseGraph := func() *PlanGraph {
+		return &PlanGraph{
+			Project: Project{Policy: ProjectPolicy{
+				Authority:   AuthorityBuild,
+				MergeMode:   MergeModeStackedPRs,
+				ReviewCap:   2,
+				DefaultRepo: "grid",
+			}},
+			Issues: []Issue{
+				// Build in In Progress (team has no In Review state).
+				{Identifier: "SHL-1", CanonicalState: StateInProgress, Kind: KindBuild, Actor: ActorAI, Repo: "grid", Blocks: []string{"SHL-2", "SHL-3"}},
+				// Same-repo stacked child.
+				{Identifier: "SHL-2", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, Repo: "grid", BlockedBy: []string{"SHL-1"}},
+				// Cross-repo child must still wait for Done.
+				{Identifier: "SHL-3", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, Repo: "other", BlockedBy: []string{"SHL-1"}},
+			},
+		}
+	}
+
+	// Via FrontierOptions.OpenPRKeys (without mutating PlanGraph).
+	g := baseGraph()
+	fOpt := ComputeFrontierWithOptions(g, FrontierOptions{OpenPRKeys: map[string]bool{"SHL-1": true}})
+	if len(fOpt.InReview) != 1 || fOpt.InReview[0].Issue.Identifier != "SHL-1" {
+		t.Fatalf("expected SHL-1 derived InReview via OpenPRKeys, got %+v", fOpt.InReview)
+	}
+	if !strings.Contains(fOpt.InReview[0].Explanation.Why, "derived from GitHub PR") {
+		t.Errorf("expected derived Explanation, got %+v", fOpt.InReview[0].Explanation)
+	}
+	if len(fOpt.AIFrontier) != 1 || fOpt.AIFrontier[0].Issue.Identifier != "SHL-2" {
+		t.Fatalf("expected same-repo SHL-2 unblocked via derived InReview, got %+v", fOpt.AIFrontier)
+	}
+	if len(fOpt.Blocked) != 1 || fOpt.Blocked[0].Issue.Identifier != "SHL-3" {
+		t.Fatalf("expected cross-repo SHL-3 still blocked, got %+v", fOpt.Blocked)
+	}
+	if g.Issues[0].HasOpenPR {
+		t.Fatal("ComputeFrontierWithOptions must not mutate PlanGraph")
+	}
+
+	// Via Issue.HasOpenPR (Tick path).
+	gTick := baseGraph()
+	gTick.Issues[0].HasOpenPR = true
+	fTick := ComputeFrontier(gTick)
+	if len(fTick.InReview) != 1 || len(fTick.AIFrontier) != 1 || fTick.AIFrontier[0].Issue.Identifier != "SHL-2" {
+		t.Fatalf("expected HasOpenPR to derive InReview and unblock SHL-2, got InReview=%+v AI=%+v", fTick.InReview, fTick.AIFrontier)
+	}
+
+	// Alerted build with open PR routes to HumanFrontier and does NOT satisfy stacked downstream build.
+	gAlerted := baseGraph()
+	gAlerted.Issues[0].HasOpenPR = true
+	gAlerted.Issues[0].Comments = []Comment{{ID: "c1", Body: DriftCommentPrefix + " upstream changed", CreatedAt: t0, UpdatedAt: t0}}
+	fAlerted := ComputeFrontier(gAlerted)
+	if len(fAlerted.HumanFrontier) != 1 || fAlerted.HumanFrontier[0].Issue.Identifier != "SHL-1" {
+		t.Fatalf("expected alerted SHL-1 in HumanFrontier, got %+v", fAlerted.HumanFrontier)
+	}
+	if len(fAlerted.InReview) != 0 || len(fAlerted.AIFrontier) != 0 || len(fAlerted.Blocked) != 2 {
+		t.Fatalf("alerted SHL-1 must not be InReview or unblock SHL-2: InReview=%d AI=%d Blocked=%d", len(fAlerted.InReview), len(fAlerted.AIFrontier), len(fAlerted.Blocked))
+	}
+}
+
+func TestComputeFrontier_RelatedLinksStrictlyIsolated(t *testing.T) {
+	g := &PlanGraph{
+		Project: Project{Policy: DefaultPolicy()},
+		Issues: []Issue{
+			{Identifier: "SHL-1", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, Related: []string{"SHL-2", "SHL-3"}},
+			{Identifier: "SHL-2", CanonicalState: StateBacklog, Kind: KindResearch, Actor: ActorAI, Related: []string{"SHL-1"}},
+			{Identifier: "SHL-3", CanonicalState: StateCanceled, Kind: KindResearch, Actor: ActorAI, Related: []string{"SHL-1"}},
+		},
+	}
+	f := ComputeFrontier(g)
+	if len(f.AIFrontier) != 1 || f.AIFrontier[0].Issue.Identifier != "SHL-1" || f.AIFrontier[0].UnlockCount != 0 {
+		t.Fatalf("related links must never block, fail-close, or count as unlocks: got AI=%+v Human=%+v", f.AIFrontier, f.HumanFrontier)
+	}
+	if len(f.HumanFrontier) != 0 {
+		t.Fatalf("canceled related issue must not trigger fail-closed HumanFrontier, got %+v", f.HumanFrontier)
 	}
 }

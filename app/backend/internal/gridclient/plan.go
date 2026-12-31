@@ -90,6 +90,8 @@ type PlanIssueView struct {
 	Actor            string               `json:"actor"`
 	Repo             string               `json:"repo"`
 	Mode             string               `json:"mode,omitempty"`
+	MilestoneID      string               `json:"milestone_id,omitempty"`
+	MilestoneName    string               `json:"milestone_name,omitempty"`
 	ParentKey        string               `json:"parent_key,omitempty"`
 	HasSubIssues     bool                 `json:"has_sub_issues,omitempty"`
 	CanonicalState   string               `json:"canonical_state"`
@@ -99,6 +101,7 @@ type PlanIssueView struct {
 	Explanation      linear.Explanation   `json:"explanation"`
 	Blocks           []string             `json:"blocks"`
 	BlockedBy        []string             `json:"blocked_by"`
+	Related          []string             `json:"related,omitempty"`
 	UnmetBlockers    []string             `json:"unmet_blockers"`
 	CanceledBlockers []string             `json:"canceled_blockers"`
 	Result           *linear.ResultRecord `json:"result"`
@@ -159,6 +162,7 @@ type PlanLinkResponse struct {
 // PlanDetailResponse is the GET /api/plans/{id} payload.
 type PlanDetailResponse struct {
 	Project          PlanProjectView           `json:"project"`
+	Milestones       []linear.ProjectMilestone `json:"milestones,omitempty"`
 	Workspaces       []string                  `json:"workspaces"`
 	ExecutionHost    *PlanExecutionHostView    `json:"execution_host,omitempty"`
 	Issues           []PlanIssueView           `json:"issues"`

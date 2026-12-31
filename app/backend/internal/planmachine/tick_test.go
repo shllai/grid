@@ -3,6 +3,7 @@ package planmachine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,7 +240,7 @@ func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
 		t.Fatalf("expected SHL-2 In Review, got %s", fl.graph.Issues[1].CanonicalState)
 	}
 
-	// Simulate PR #42 merging on GitHub -> Pass 4 marks SHL-2 Done (with fallback ## Result), promotes SHL-3 to Needs Input, notifies ONCE, and enters HITL Quiescence!
+	// Simulate PR #42 merging on GitHub -> Pass 4 marks SHL-2 Done (with fallback ## Result), surfaces SHL-3 in HumanFrontier (staying in Ready/Todo), notifies ONCE, and enters HITL Quiescence!
 	prProbe.prs["SHL-2"] = PRInfo{Number: 42, URL: "https://github.com/org/repo/pull/42", Title: "Build viewport (SHL-2)", State: PRMerged}
 	r4, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
 	if err != nil {
@@ -248,11 +249,11 @@ func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
 	if fl.graph.Issues[1].CanonicalState != linear.StateDone || fl.graph.Issues[1].Result == nil {
 		t.Fatalf("expected SHL-2 Done with fallback ## Result, got state=%s result=%v", fl.graph.Issues[1].CanonicalState, fl.graph.Issues[1].Result)
 	}
-	if fl.graph.Issues[2].CanonicalState != linear.StateNeedsInput {
-		t.Fatalf("expected SHL-3 auto-promoted to Needs Input, got %s", fl.graph.Issues[2].CanonicalState)
+	if fl.graph.Issues[2].CanonicalState != linear.StateReady {
+		t.Fatalf("expected SHL-3 to stay in Ready/Todo without Needs Input write, got %s", fl.graph.Issues[2].CanonicalState)
 	}
-	if !r4.HITLQuiescent {
-		t.Fatalf("expected HITLQuiescent=true after all AI finished and SHL-3 Needs Input")
+	if !r4.HITLQuiescent || len(r4.Frontier.HumanFrontier) != 1 || r4.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-3" {
+		t.Fatalf("expected HITLQuiescent=true with SHL-3 in HumanFrontier, got %+v", r4)
 	}
 	if len(notifications) != 1 {
 		t.Fatalf("expected 1 HITL notification, got %d (%v)", len(notifications), notifications)
@@ -326,16 +327,23 @@ func TestTick_FailClosedCanceledAndEscalatedWorkerAndClosedPR(t *testing.T) {
 		},
 	}
 
-	_, err := Tick(context.Background(), env, "abc", TickOptions{})
+	res, err := Tick(context.Background(), env, "abc", TickOptions{})
 	if err != nil {
 		t.Fatalf("Tick: %v", err)
 	}
 	if enqueueCalls != 0 {
 		t.Fatalf("fail-closed must never dispatch canceled-edge dependent")
 	}
+	if fl.stateCalls != 0 {
+		t.Fatalf("expected 0 state writes for comment-flagged escalations, got %d", fl.stateCalls)
+	}
+	if len(res.Frontier.HumanFrontier) != 3 {
+		t.Fatalf("expected SHL-2, SHL-3, SHL-4 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
+	}
 	for _, idx := range []int{1, 2, 3} {
-		if fl.graph.Issues[idx].CanonicalState != linear.StateNeedsInput {
-			t.Errorf("expected %s -> Needs Input, got %s", fl.graph.Issues[idx].Identifier, fl.graph.Issues[idx].CanonicalState)
+		iss := fl.graph.Issues[idx]
+		if kind, _ := linear.ActiveAlert(iss.Comments); kind == "" {
+			t.Errorf("expected %s to carry an active alert comment, got comments=%v", iss.Identifier, iss.Comments)
 		}
 	}
 }
@@ -499,8 +507,14 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("drift Tick: %v", err)
 		}
-		if fl.graph.Issues[2].CanonicalState != linear.StateNeedsInput {
-			t.Fatalf("SHL-2 state = %s, want Needs Input", fl.graph.Issues[2].CanonicalState)
+		if fl.graph.Issues[2].CanonicalState != linear.StateInProgress {
+			t.Fatalf("SHL-2 state = %s, want In Progress unchanged", fl.graph.Issues[2].CanonicalState)
+		}
+		if kind, _ := linear.ActiveAlert(fl.graph.Issues[2].Comments); kind != linear.AlertDrift {
+			t.Fatalf("SHL-2 active alert = %q, want drift", kind)
+		}
+		if len(resDrift.Frontier.HumanFrontier) != 1 || resDrift.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-2" {
+			t.Fatalf("expected SHL-2 in HumanFrontier, got %+v", resDrift.Frontier.HumanFrontier)
 		}
 		if fl.graph.Issues[3].CanonicalState != linear.StateInProgress {
 			t.Fatalf("parallel SHL-3 state = %s, want In Progress untouched", fl.graph.Issues[3].CanonicalState)
@@ -553,13 +567,18 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 		if len(prp.merged) != 0 {
 			t.Fatalf("drifted open PR #51 must NOT be auto-merged, got merged=%v", prp.merged)
 		}
-		if fl.graph.Issues[1].CanonicalState != linear.StateNeedsInput {
-			t.Fatalf("SHL-2 state = %s, want Needs Input", fl.graph.Issues[1].CanonicalState)
+		if fl.graph.Issues[1].CanonicalState != linear.StateInReview {
+			t.Fatalf("SHL-2 state = %s, want In Review unchanged", fl.graph.Issues[1].CanonicalState)
+		}
+		if kind, _ := linear.ActiveAlert(fl.graph.Issues[1].Comments); kind != linear.AlertDrift {
+			t.Fatalf("SHL-2 active alert = %q, want drift", kind)
+		}
+		if len(res.Frontier.HumanFrontier) != 1 || res.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-2" {
+			t.Fatalf("expected drifted SHL-2 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
 		}
 		if fl.graph.Issues[2].CanonicalState != linear.StateDone {
 			t.Fatalf("already-merged SHL-3 state = %s, want Done", fl.graph.Issues[2].CanonicalState)
 		}
-		_ = res
 	})
 
 	t.Run("deleting recorded upstream result triggers drift", func(t *testing.T) {
@@ -577,11 +596,18 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 				return map[string]operator.PaneInfo{"%2": {PaneID: "%2", AgentState: "working"}}, nil
 			},
 		}
-		if _, err := Tick(context.Background(), env, "abc123def456", TickOptions{}); err != nil {
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
 			t.Fatalf("Tick: %v", err)
 		}
-		if fl.graph.Issues[1].CanonicalState != linear.StateNeedsInput {
-			t.Fatalf("SHL-2 state = %s, want Needs Input on deleted upstream result", fl.graph.Issues[1].CanonicalState)
+		if fl.graph.Issues[1].CanonicalState != linear.StateInProgress {
+			t.Fatalf("SHL-2 state = %s, want In Progress unchanged", fl.graph.Issues[1].CanonicalState)
+		}
+		if kind, _ := linear.ActiveAlert(fl.graph.Issues[1].Comments); kind != linear.AlertDrift {
+			t.Fatalf("SHL-2 active alert = %q, want drift", kind)
+		}
+		if len(res.Frontier.HumanFrontier) != 1 {
+			t.Fatalf("expected SHL-2 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
 		}
 		if !strings.Contains(fl.comments["i2"][0], "(removed)") {
 			t.Fatalf("expected (removed) in drift note, got %q", fl.comments["i2"][0])
@@ -735,11 +761,14 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
-			t.Fatalf("state = %s, want Needs Input", fl.graph.Issues[0].CanonicalState)
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+			t.Fatalf("state = %s, want In Progress unchanged", fl.graph.Issues[0].CanonicalState)
 		}
 		if len(res.Actions) == 0 || res.Actions[0].Kind != ActionEscalate {
 			t.Fatalf("actions = %+v", res.Actions)
+		}
+		if len(res.Frontier.HumanFrontier) != 1 || res.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-40" {
+			t.Fatalf("expected SHL-40 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
 		}
 		if len(fl.comments["i40"]) != 1 || !strings.Contains(fl.comments["i40"][0], "plan:default:SHL-40") {
 			t.Fatalf("comments = %v", fl.comments["i40"])
@@ -786,7 +815,7 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 		}
 	})
 
-	t.Run("research worker finishing without ## Result escalates to Needs Input", func(t *testing.T) {
+	t.Run("research worker finishing without ## Result flags alert comment", func(t *testing.T) {
 		fl := newFakeLinear(
 			linear.DefaultPolicy(),
 			linear.Issue{ID: "i50", Identifier: "SHL-50", Title: "Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
@@ -800,11 +829,15 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 				return map[string]operator.PaneInfo{}, nil
 			},
 		}
-		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		res, err := Tick(context.Background(), env, "abc", TickOptions{})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
-			t.Fatalf("state = %s, want Needs Input", fl.graph.Issues[0].CanonicalState)
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || fl.stateCalls != 0 {
+			t.Fatalf("state = %s stateCalls = %d, want In Progress and 0 state calls", fl.graph.Issues[0].CanonicalState, fl.stateCalls)
+		}
+		if len(res.Frontier.HumanFrontier) != 1 || res.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-50" {
+			t.Fatalf("expected SHL-50 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
 		}
 		if len(fl.comments["i50"]) != 1 || !strings.Contains(fl.comments["i50"][0], "## Result") {
 			t.Fatalf("comments = %v", fl.comments["i50"])
@@ -911,6 +944,7 @@ func TestTick_OwnerHostFencing(t *testing.T) {
 			Linear:    fl,
 			Workspace: "work",
 			SelfHost:  "mac-mini",
+			Dedupe:    NewNotifyDedupe(),
 		}
 		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
 		if err != nil {
@@ -919,8 +953,8 @@ func TestTick_OwnerHostFencing(t *testing.T) {
 		if res.Skipped {
 			t.Fatalf("expected self-owned plan not to skip: %s", res.SkipReason)
 		}
-		if !res.Changed || fl.stateCalls != 1 {
-			t.Fatalf("expected self-owned plan to promote HITL: changed=%v stateCalls=%d", res.Changed, fl.stateCalls)
+		if !res.HITLQuiescent || len(res.Actions) == 0 || res.Actions[0].Kind != ActionNotifyHITL {
+			t.Fatalf("expected self-owned plan to run full tick and notify HITL: actions=%+v", res.Actions)
 		}
 	})
 
@@ -934,13 +968,14 @@ func TestTick_OwnerHostFencing(t *testing.T) {
 			Workspace:  "work",
 			SelfHost:   "mac-mini",
 			IsSelfHost: func(string) bool { return false },
+			Dedupe:     NewNotifyDedupe(),
 		}
 		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
 		if err != nil {
 			t.Fatalf("Tick returned error: %v", err)
 		}
-		if res.Skipped || !res.Changed {
-			t.Fatalf("expected unowned plan to tick normally: skipped=%v changed=%v", res.Skipped, res.Changed)
+		if res.Skipped || !res.HITLQuiescent || len(res.Actions) == 0 {
+			t.Fatalf("expected unowned plan to tick normally: skipped=%v actions=%+v", res.Skipped, res.Actions)
 		}
 	})
 }
@@ -1337,7 +1372,7 @@ func TestTick_BaseBranchDispatchAndPRSafetyGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("wrong-base open PR blocks auto-merge and escalates to Needs Input", func(t *testing.T) {
+	t.Run("wrong-base open PR blocks auto-merge and flags alert comment", func(t *testing.T) {
 		fl := newFakeLinear(
 			linear.ProjectPolicy{
 				Authority:  linear.AuthorityDeliver,
@@ -1365,8 +1400,11 @@ func TestTick_BaseBranchDispatchAndPRSafetyGuard(t *testing.T) {
 		if len(prp.merged) != 0 {
 			t.Fatalf("wrong-base PR was auto-merged: %v", prp.merged)
 		}
-		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
-			t.Fatalf("state = %s, want Needs Input", fl.graph.Issues[0].CanonicalState)
+		if fl.graph.Issues[0].CanonicalState != linear.StateInReview || fl.stateCalls != 0 {
+			t.Fatalf("state = %s stateCalls = %d, want In Review and 0 stateCalls", fl.graph.Issues[0].CanonicalState, fl.stateCalls)
+		}
+		if len(res.Frontier.HumanFrontier) != 1 || res.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-10" {
+			t.Fatalf("expected SHL-10 in HumanFrontier, got %+v", res.Frontier.HumanFrontier)
 		}
 		if len(res.Actions) == 0 || res.Actions[0].Kind != ActionEscalate || !strings.Contains(res.Actions[0].Detail, "PR #88 targets main, expected base_branch feat/unified-op") {
 			t.Fatalf("actions = %+v, want leading ActionEscalate naming actual vs expected base", res.Actions)
@@ -1708,7 +1746,7 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
 				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
 				pr:        PRInfo{Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553", State: PROpen, BaseRefName: "main", IsDraft: true, ChecksGreen: true},
-				wantState: linear.StateNeedsInput,
+				wantState: linear.StateInReview,
 			},
 			{
 				name:      "empty BaseRefName with policy base_branch fails closed",
@@ -2152,27 +2190,27 @@ func TestTick_GenuineExitOrSustainedIdleWithoutResultEscalatesOnce(t *testing.T)
 		name      string
 		panes     map[string]operator.PaneInfo
 		panesErr  error
-		wantState string
+		wantAlert bool
 	}{
 		{
 			name:      "pane genuinely exited escalates once",
 			panes:     map[string]operator.PaneInfo{},
-			wantState: linear.StateNeedsInput,
+			wantAlert: true,
 		},
 		{
 			name:      "explicit stopped escalates once",
 			panes:     map[string]operator.PaneInfo{"%5": {PaneID: "%5", AgentState: "stopped"}},
-			wantState: linear.StateNeedsInput,
+			wantAlert: true,
 		},
 		{
 			name:      "explicit exited escalates once",
 			panes:     map[string]operator.PaneInfo{"%5": {PaneID: "%5", AgentState: "exited"}},
-			wantState: linear.StateNeedsInput,
+			wantAlert: true,
 		},
 		{
 			name:      "sustained idle >= IdleFloor escalates once",
 			panes:     map[string]operator.PaneInfo{"%5": {PaneID: "%5", WindowID: "@5", AgentState: "idle", AgentStateEpoch: now.Add(-operator.IdleFloor).Unix()}},
-			wantState: linear.StateNeedsInput,
+			wantAlert: true,
 		},
 		{
 			name: "sustained idle with active sibling does not escalate",
@@ -2180,12 +2218,12 @@ func TestTick_GenuineExitOrSustainedIdleWithoutResultEscalatesOnce(t *testing.T)
 				"%5": {PaneID: "%5", WindowID: "@5", AgentState: "idle", AgentStateEpoch: now.Add(-10 * time.Minute).Unix()},
 				"%6": {PaneID: "%6", WindowID: "@5", AgentState: "active"},
 			},
-			wantState: linear.StateInProgress,
+			wantAlert: false,
 		},
 		{
 			name:      "unreadable live panes fails safe without escalating",
 			panesErr:  errors.New("gmuxd unavailable"),
-			wantState: linear.StateInProgress,
+			wantAlert: false,
 		},
 	}
 
@@ -2215,18 +2253,22 @@ func TestTick_GenuineExitOrSustainedIdleWithoutResultEscalatesOnce(t *testing.T)
 				},
 			}
 
-			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			r1, err := Tick(context.Background(), env, "abc", TickOptions{})
+			if err != nil {
 				t.Fatalf("Pass 1: %v", err)
 			}
-			if fl.graph.Issues[0].CanonicalState != tc.wantState {
-				t.Fatalf("Pass 1 state = %s, want %s", fl.graph.Issues[0].CanonicalState, tc.wantState)
+			if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || fl.stateCalls != 0 {
+				t.Fatalf("Pass 1 state = %s stateCalls = %d, want In Progress and 0 stateCalls", fl.graph.Issues[0].CanonicalState, fl.stateCalls)
+			}
+			if gotAlert := len(r1.Frontier.HumanFrontier) == 1; gotAlert != tc.wantAlert {
+				t.Fatalf("Pass 1 HumanFrontier alert=%v, want %v (%+v)", gotAlert, tc.wantAlert, r1.Frontier.HumanFrontier)
 			}
 			// Second tick must not post a duplicate escalation comment or enqueue a retry.
 			if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
 				t.Fatalf("Pass 2: %v", err)
 			}
 			wantComments := 0
-			if tc.wantState == linear.StateNeedsInput {
+			if tc.wantAlert {
 				wantComments = 1
 			}
 			if len(fl.comments["i50"]) != wantComments || enqueued != 0 {
@@ -2303,5 +2345,221 @@ func TestTick_AutoReadyDraftPRRespectsLiveActivePlainPaneOverStaleDone(t *testin
 	}
 	if len(prp.readied) != 1 || len(prp.merged) != 1 || fl.graph.Issues[0].CanonicalState != linear.StateDone {
 		t.Fatalf("expected auto-ready + merge once idle: readied=%v merged=%v state=%s", prp.readied, prp.merged, fl.graph.Issues[0].CanonicalState)
+	}
+}
+
+func TestTick_FreshDefaultStateTeam_ZeroCustomStates(t *testing.T) {
+	// Fresh Linear workspace: strictly the 6 default Linear states (zero
+	// Needs Input, zero In Review).
+	fl := newFakeLinear(
+		linear.ProjectPolicy{
+			Authority:   linear.AuthorityBuild,
+			MergeMode:   linear.MergeModeStackedPRs,
+			ReviewCap:   2,
+			DefaultRepo: "grid",
+		},
+		linear.Issue{
+			ID: "i1", Identifier: "SHL-1", Title: "Base build", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "grid",
+			CanonicalState: linear.StateReady, MilestoneID: "ms-1", MilestoneName: "Wave 1",
+			Blocks: []string{"SHL-2"}, Related: []string{"SHL-99"},
+		},
+		linear.Issue{
+			ID: "i2", Identifier: "SHL-2", Title: "Stacked build", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "grid",
+			CanonicalState: linear.StateReady, MilestoneID: "ms-1", MilestoneName: "Wave 1",
+			BlockedBy: []string{"SHL-1"}, Blocks: []string{"SHL-3"},
+		},
+		linear.Issue{
+			ID: "i3", Identifier: "SHL-3", Title: "Choose UI layout", Kind: linear.KindDecision, Actor: linear.ActorHuman,
+			CanonicalState: linear.StateReady, MilestoneID: "ms-2", MilestoneName: "Wave 2",
+			BlockedBy: []string{"SHL-2"},
+		},
+		linear.Issue{
+			ID: "i4", Identifier: "SHL-4", Title: "Investigate cache", Kind: linear.KindResearch, Actor: linear.ActorAI, Repo: "grid",
+			CanonicalState: linear.StateReady, Blocks: []string{"SHL-5"},
+		},
+		linear.Issue{
+			ID: "i5", Identifier: "SHL-5", Title: "Implement cache", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "grid",
+			CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-4"},
+		},
+		linear.Issue{
+			ID: "i99", Identifier: "SHL-99", Title: "Canceled unrelated context", Kind: linear.KindResearch, Actor: linear.ActorAI,
+			CanonicalState: linear.StateCanceled, Related: []string{"SHL-1"},
+		},
+	)
+	fl.schema = linear.TeamSchema{
+		TeamID:  "team-1",
+		TeamKey: "SHL",
+		States: []linear.WorkflowState{
+			{ID: "st-backlog", Name: "Backlog", Type: "backlog"},
+			{ID: "st-todo", Name: "Todo", Type: "unstarted"},
+			{ID: "st-prog", Name: "In Progress", Type: "started"},
+			{ID: "st-done", Name: "Done", Type: "completed"},
+			{ID: "st-cancel", Name: "Canceled", Type: "canceled"},
+			{ID: "st-dup", Name: "Duplicate", Type: "canceled"},
+		},
+	}
+	fl.graph.Milestones = []linear.ProjectMilestone{{ID: "ms-1", Name: "Wave 1", SortOrder: 1}, {ID: "ms-2", Name: "Wave 2", SortOrder: 2}}
+
+	prProbe := &fakePRProbe{prs: map[string]PRInfo{}}
+	var queue []autopilot.QueueSnapshotItem
+	var enqueued []autopilot.Entry
+	panes := map[string]operator.PaneInfo{}
+	var notifications []string
+
+	env := Env{
+		Linear:      fl,
+		Workspace:   "ws",
+		ResolveRepo: func(context.Context, string, string) (string, error) { return "/src/grid", nil },
+		HasFab:      func(string) bool { return true },
+		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return append([]autopilot.QueueSnapshotItem(nil), queue...), nil
+		},
+		Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+			for _, e := range entries {
+				enqueued = append(enqueued, e)
+				pane := fmt.Sprintf("%%%d", len(enqueued))
+				branch := ""
+				if strings.HasSuffix(e.ID, "SHL-1") {
+					branch = "feat/shl-1"
+				}
+				queue = append(queue, autopilot.QueueSnapshotItem{ID: e.ID, Repo: e.Repo, Pane: pane, Branch: branch})
+				panes[pane] = operator.PaneInfo{PaneID: pane, AgentState: "active"}
+			}
+			return nil
+		},
+		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
+		PR:        prProbe,
+		Dedupe:    NewNotifyDedupe(),
+		Notify:    func(_ context.Context, title, body, _ string) { notifications = append(notifications, title+": "+body) },
+	}
+
+	// Pass 1: Dispatches SHL-1 and SHL-4 (related canceled SHL-99 does NOT fail-close SHL-1).
+	r1, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 1: %v", err)
+	}
+	if len(r1.Warnings) != 0 || len(enqueued) != 2 {
+		t.Fatalf("Pass 1 warnings=%v enqueued=%d, want 0 warnings and 2 dispatches", r1.Warnings, len(enqueued))
+	}
+
+	// Pass 2: SHL-1 opens PR -> derived In Review unblocks stacked SHL-2 with needs_code_from=[feat/shl-1]
+	// while keeping SHL-1 in In Progress (0 missing-state warnings).
+	// Meanwhile SHL-4 exits without ## Result -> flagged via comment idempotently.
+	prProbe.prs["SHL-1"] = PRInfo{Number: 10, URL: "https://github.com/org/grid/pull/10", State: PROpen, HeadRef: "feat/shl-1"}
+	delete(panes, "%2") // SHL-4 worker exited without ## Result
+	queue[1].Done = true
+	r2, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 2: %v", err)
+	}
+	if len(r2.Warnings) != 0 {
+		t.Fatalf("Pass 2 warnings = %v, want zero missing-state warnings", r2.Warnings)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || len(r2.Frontier.InReview) != 1 || r2.Frontier.InReview[0].Issue.Identifier != "SHL-1" {
+		t.Fatalf("expected SHL-1 in In Progress with derived InReview, got state=%s inReview=%+v", fl.graph.Issues[0].CanonicalState, r2.Frontier.InReview)
+	}
+	if len(enqueued) != 3 || !strings.HasSuffix(enqueued[2].ID, "SHL-2") || len(enqueued[2].NeedsCodeFrom) != 1 || enqueued[2].NeedsCodeFrom[0] != "feat/shl-1" {
+		t.Fatalf("expected SHL-2 stacked dispatch from derived In Review, got enqueued=%+v", enqueued)
+	}
+	if fl.graph.Issues[3].CanonicalState != linear.StateInProgress || len(fl.comments["i4"]) != 1 {
+		t.Fatalf("expected SHL-4 flagged in In Progress with 1 comment, got state=%s comments=%v", fl.graph.Issues[3].CanonicalState, fl.comments["i4"])
+	}
+
+	// Repeat pass posts zero duplicate comments on SHL-4.
+	r2b, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 2b: %v", err)
+	}
+	if len(fl.comments["i4"]) != 1 || r2b.Changed {
+		t.Fatalf("expected idempotent no-op on repeat tick, got comments=%v changed=%v", fl.comments["i4"], r2b.Changed)
+	}
+
+	// Pass 3: Delayed ## Result arrives on SHL-4 -> recovers from In Progress -> Done and dispatches SHL-5!
+	// Also SHL-1 and SHL-2 merge -> Done; SHL-3 (decision in Todo) enters HumanFrontier without Needs Input write.
+	_, _ = fl.CreateComment(context.Background(), "i4", "## Result\nCache findings.")
+	prProbe.prs["SHL-1"] = PRInfo{Number: 10, URL: "https://github.com/org/grid/pull/10", State: PRMerged}
+	prProbe.prs["SHL-2"] = PRInfo{Number: 11, URL: "https://github.com/org/grid/pull/11", State: PRMerged}
+	r3, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 3: %v", err)
+	}
+	if fl.graph.Issues[3].CanonicalState != linear.StateDone || fl.graph.Issues[0].CanonicalState != linear.StateDone || fl.graph.Issues[1].CanonicalState != linear.StateDone {
+		t.Fatalf("expected SHL-1, SHL-2, SHL-4 Done, got %s %s %s", fl.graph.Issues[0].CanonicalState, fl.graph.Issues[1].CanonicalState, fl.graph.Issues[3].CanonicalState)
+	}
+	if fl.graph.Issues[2].CanonicalState != linear.StateReady {
+		t.Fatalf("SHL-3 decision must stay in Todo/Ready, got %s", fl.graph.Issues[2].CanonicalState)
+	}
+	if len(enqueued) != 4 || !strings.HasSuffix(enqueued[3].ID, "SHL-5") {
+		t.Fatalf("expected SHL-5 dispatched after SHL-4 recovered, got enqueued=%+v", enqueued)
+	}
+	if len(r3.Frontier.HumanFrontier) != 1 || r3.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-3" {
+		t.Fatalf("expected SHL-3 in HumanFrontier, got %+v", r3.Frontier.HumanFrontier)
+	}
+
+	// Pass 4: SHL-5 PR closes -> flagged in In Progress; human clears SHL-3 -> Done;
+	// HITLQuiescent=true with SHL-5 in HumanFrontier.
+	prProbe.prs["SHL-5"] = PRInfo{Number: 12, URL: "https://github.com/org/grid/pull/12", State: PRClosed}
+	fl.graph.Issues[2].CanonicalState = linear.StateDone
+	r4, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 4: %v", err)
+	}
+	if !r4.HITLQuiescent || len(r4.Frontier.HumanFrontier) != 1 || r4.Frontier.HumanFrontier[0].Issue.Identifier != "SHL-5" {
+		t.Fatalf("expected HITLQuiescent with SHL-5 alerted, got %+v", r4)
+	}
+	if len(notifications) == 0 {
+		t.Fatal("expected HITL notification")
+	}
+}
+
+func TestTick_ManualMergeCompletesAlreadyAlertedBuild(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	fl := newFakeLinear(
+		linear.ProjectPolicy{
+			Authority:   linear.AuthorityDeliver,
+			MergeMode:   linear.MergeModeMergeAuto,
+			ReviewCap:   3,
+			DefaultRepo: "grid",
+			BaseBranch:  "main",
+		},
+		linear.Issue{
+			ID: "i1", Identifier: "SHL-1", Title: "Drifted PR build", Kind: linear.KindBuild, Actor: linear.ActorAI,
+			CanonicalState: linear.StateInProgress,
+			Comments:       []linear.Comment{{ID: "c1", Body: DriftCommentPrefix + "\n- SHL-0 changed", CreatedAt: t0, UpdatedAt: t0}},
+		},
+		linear.Issue{
+			ID: "i2", Identifier: "SHL-2", Title: "Wrong-base PR build", Kind: linear.KindBuild, Actor: linear.ActorAI,
+			CanonicalState: linear.StateInProgress,
+			Comments:       []linear.Comment{{ID: "c2", Body: linear.EscalatedCommentPrefix + " PR #22 targets dev, expected main.", CreatedAt: t0, UpdatedAt: t0}},
+		},
+	)
+	prp := &fakePRProbe{prs: map[string]PRInfo{
+		"SHL-1": {Number: 21, URL: "https://github.com/org/grid/pull/21", Title: "Drifted", State: PROpen, BaseRefName: "main", ChecksGreen: true},
+		"SHL-2": {Number: 22, URL: "https://github.com/org/grid/pull/22", Title: "Wrong base", State: PROpen, BaseRefName: "dev", ChecksGreen: true},
+	}}
+	env := Env{Linear: fl, PR: prp}
+
+	// Pass 1: While PRs remain open, alerted builds stay in HumanFrontier with
+	// zero auto-merge and zero duplicate escalation comments.
+	r1, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 1: %v", err)
+	}
+	if len(prp.merged) != 0 || len(r1.Frontier.HumanFrontier) != 2 || len(fl.comments["i1"]) != 0 || len(fl.comments["i2"]) != 0 {
+		t.Fatalf("Pass 1 unexpected mutation: merged=%v human=%d c1=%v c2=%v", prp.merged, len(r1.Frontier.HumanFrontier), fl.comments["i1"], fl.comments["i2"])
+	}
+
+	// Pass 2: Human manually merges both PRs on GitHub -> Tick completes both to Done.
+	prp.prs["SHL-1"] = PRInfo{Number: 21, URL: "https://github.com/org/grid/pull/21", Title: "Drifted", State: PRMerged}
+	prp.prs["SHL-2"] = PRInfo{Number: 22, URL: "https://github.com/org/grid/pull/22", Title: "Wrong base", State: PRMerged}
+	r2, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 2: %v", err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateDone || fl.graph.Issues[1].CanonicalState != linear.StateDone {
+		t.Fatalf("expected both alerted builds Done after manual PR merge, got %s, %s", fl.graph.Issues[0].CanonicalState, fl.graph.Issues[1].CanonicalState)
+	}
+	if !r2.PlanComplete {
+		t.Fatalf("expected PlanComplete=true after manual merges, got %+v", r2)
 	}
 }

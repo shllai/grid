@@ -93,7 +93,7 @@ func TestPlanGet(t *testing.T) {
 		t.Errorf("workspaces = %s", got)
 	}
 	build := detailIssue(t, detail, "SHL-2")
-	if build["bucket"] != "AI_RUNNING" || build["description"] != "About Build viewport" {
+	if build["bucket"] != "IN_REVIEW" || build["description"] != "About Build viewport" {
 		t.Errorf("SHL-2 = %v", build)
 	}
 	wantTab := `[{"agent_state":"active","name":"viewport","server":"work","session":"main","window_id":"@3"}]`
@@ -1254,5 +1254,111 @@ func TestPlanBind_BestEffortAutoLabel(t *testing.T) {
 	}
 	if !strings.Contains(rig2.logs.String(), "plan bind auto-label failed") {
 		t.Errorf("expected warning in logs on auto-label failure, got %s", rig2.logs.String())
+	}
+}
+
+func TestPlanGet_DerivedInReviewMilestonesAndRelated(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.mu.Lock()
+	rig.linear.milestones = []linear.ProjectMilestone{
+		{ID: "ms-2", Name: "Wave 2", SortOrder: 2.0},
+		{ID: "ms-1", Name: "Wave 1", SortOrder: 1.0},
+	}
+	rig.linear.issue("SHL-2").milestoneID = "ms-1"
+	rig.linear.issue("SHL-2").milestoneName = "Wave 1"
+	rig.linear.issue("SHL-2").related = []string{"SHL-5"}
+	rig.linear.mu.Unlock()
+
+	prs := prstatus.NewCollector(0)
+	prURL := "https://github.com/x/y/pull/7"
+	prs.Seed(
+		map[string]prstatus.PRStatus{prURL: {Number: 7, URL: prURL, State: "open", Checks: "pass", ReviewDecision: "none"}},
+		[]prstatus.ViewerPR{{Number: 7, URL: prURL, State: "OPEN", HeadRef: "feat/shl-2"}},
+	)
+	rig.srv.plans.prs = prs
+
+	// GET /api/plans derives in_review count via prstatus without mutating cached PlanGraph.
+	code, list := rig.do(t, http.MethodGet, "/api/plans", "")
+	if code != http.StatusOK {
+		t.Fatalf("list status %d: %v", code, list)
+	}
+	counts := list["plans"].([]any)[0].(map[string]any)["counts"].(map[string]any)
+	if counts["in_review"] != 1.0 || counts["running"] != 0.0 {
+		t.Fatalf("list counts = %v, want in_review=1 running=0", counts)
+	}
+
+	// GET /api/plans/{id} exposes milestones (sorted), milestone_id/name, related, and derived IN_REVIEW.
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("detail status %d: %v", code, detail)
+	}
+	milestones, ok := detail["milestones"].([]any)
+	if !ok || len(milestones) != 2 || milestones[0].(map[string]any)["id"] != "ms-1" {
+		t.Fatalf("milestones = %v", detail["milestones"])
+	}
+	shl2 := detailIssue(t, detail, "SHL-2")
+	if shl2["bucket"] != "IN_REVIEW" || shl2["milestone_id"] != "ms-1" || shl2["milestone_name"] != "Wave 1" {
+		t.Fatalf("SHL-2 = %v", shl2)
+	}
+	if got := asJSON(t, shl2["related"]); got != `["SHL-5"]` {
+		t.Fatalf("SHL-2 related = %s", got)
+	}
+
+	// Cached PlanGraph must remain untouched (HasOpenPR == false).
+	cached, err := rig.srv.planCache().GetGraph(context.Background(), planSlug)
+	if err != nil {
+		t.Fatalf("GetGraph: %v", err)
+	}
+	for _, iss := range cached.Issues {
+		if iss.HasOpenPR {
+			t.Fatalf("cached PlanGraph issue %s mutated with HasOpenPR=true", iss.Identifier)
+		}
+	}
+}
+
+func TestPlanGet_ClearQueueParityUnderDerivedInReview(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Policy\n- **authority:** `explore`\n- **merge_mode:** `stacked-prs`\n- **review_cap:** `3`\n- **default_repo:** `hexokit`\n"
+	shl3 := rig.linear.issue("SHL-3")
+	shl3.blockedBy = []string{"SHL-2"}
+	rig.linear.mu.Unlock()
+
+	prs := prstatus.NewCollector(0)
+	prURL := "https://github.com/x/y/pull/7"
+	prs.Seed(
+		map[string]prstatus.PRStatus{prURL: {Number: 7, URL: prURL, State: "open", Checks: "pass", ReviewDecision: "none"}},
+		[]prstatus.ViewerPR{{Number: 7, URL: prURL, State: "OPEN", HeadRef: "feat/shl-2"}},
+	)
+	rig.srv.plans.prs = prs
+
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("detail status %d: %v", code, detail)
+	}
+	if shl2 := detailIssue(t, detail, "SHL-2"); shl2["bucket"] != "IN_REVIEW" {
+		t.Fatalf("SHL-2 bucket = %v, want IN_REVIEW", shl2["bucket"])
+	}
+	if shl3View := detailIssue(t, detail, "SHL-3"); shl3View["bucket"] != "HITL_ACTIONABLE" {
+		t.Fatalf("SHL-3 bucket = %v, want HITL_ACTIONABLE (scope exception after derived In Review unblocked)", shl3View["bucket"])
+	}
+
+	hqRaw, _ := detail["human_queue"].([]any)
+	cqRaw, _ := detail["clear_queue"].([]any)
+	if len(hqRaw) != len(cqRaw) {
+		t.Fatalf("HumanQueue len %d != ClearQueue len %d (hq=%v cq=%v)", len(hqRaw), len(cqRaw), hqRaw, cqRaw)
+	}
+	var hqKeys, cqKeys []string
+	var shl3CardType string
+	for i := range hqRaw {
+		hqKeys = append(hqKeys, hqRaw[i].(string))
+		card := cqRaw[i].(map[string]any)
+		cqKeys = append(cqKeys, card["key"].(string))
+		if card["key"] == "SHL-3" {
+			shl3CardType, _ = card["type"].(string)
+		}
+	}
+	if !slices.Equal(hqKeys, cqKeys) || shl3CardType != string(planmachine.BlockerScopeException) {
+		t.Fatalf("HumanQueue=%v ClearQueue=%v shl3CardType=%q, want 1:1 parity with SHL-3 scope_exception", hqKeys, cqKeys, shl3CardType)
 	}
 }

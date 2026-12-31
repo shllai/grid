@@ -92,11 +92,20 @@ type UpstreamResult struct {
 // ClearQueue returns one card per human blocker, in the frontier's own rank
 // order.
 func ClearQueue(g *linear.PlanGraph) []BlockerCard {
-	cards := []BlockerCard{}
+	if g == nil {
+		return []BlockerCard{}
+	}
+	return ClearQueueForFrontier(g, linear.ComputeFrontier(g))
+}
+
+// ClearQueueForFrontier builds blocker cards from an already-computed
+// FrontierSummary so callers with derived frontier options (such as open PRs)
+// stay 1:1 with HumanFrontier without recomputing the graph.
+func ClearQueueForFrontier(g *linear.PlanGraph, f linear.FrontierSummary) []BlockerCard {
+	cards := make([]BlockerCard, 0, len(f.HumanFrontier))
 	if g == nil {
 		return cards
 	}
-	f := linear.ComputeFrontier(g)
 	for _, ci := range f.HumanFrontier {
 		cards = append(cards, blockerCard(g, ci))
 	}
@@ -138,33 +147,16 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue) Blocker
 	// A retry would only return here while the authority forbids builds.
 	case iss.Kind == linear.KindBuild && policy.Authority == linear.AuthorityExplore:
 		return BlockerScopeException
-	case iss.CanonicalState == linear.StateNeedsInput && linear.ActorForKind(iss.Kind) == linear.ActorAI && hasLatestDriftComment(iss.Comments):
+	case linear.ActorForKind(iss.Kind) == linear.ActorAI && hasLatestDriftComment(iss.Comments):
 		return BlockerUpstreamDrift
 	default:
 		return BlockerStuckAgent
 	}
 }
 
-func latestPlanMachineComment(comments []linear.Comment) *linear.Comment {
-	var latest *linear.Comment
-	for i := range comments {
-		c := &comments[i]
-		body := strings.TrimSpace(c.Body)
-		if !strings.HasPrefix(body, DriftCommentPrefix) &&
-			!strings.HasPrefix(body, "Escalated by Plan Machine:") &&
-			!strings.HasPrefix(body, "Fail-closed by Plan Machine:") {
-			continue
-		}
-		if latest == nil || (!c.UpdatedAt.Before(latest.UpdatedAt) && (!c.UpdatedAt.Equal(latest.UpdatedAt) || !c.CreatedAt.Before(latest.CreatedAt))) {
-			latest = c
-		}
-	}
-	return latest
-}
-
 func hasLatestDriftComment(comments []linear.Comment) bool {
-	latest := latestPlanMachineComment(comments)
-	return latest != nil && strings.HasPrefix(strings.TrimSpace(latest.Body), DriftCommentPrefix)
+	kind, _ := linear.ActiveAlert(comments)
+	return kind == linear.AlertDrift
 }
 
 func blockerActions(t BlockerType, iss linear.Issue) []BlockerAction {

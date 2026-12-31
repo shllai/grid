@@ -68,6 +68,29 @@ const (
 	StateDuplicate  = "Duplicate"
 )
 
+// AlertKind is the closed-set Plan Machine derived Needs You alert category
+// detected from an issue's Plan Machine lifecycle comments.
+type AlertKind string
+
+const (
+	AlertEscalated  AlertKind = "escalated"
+	AlertDrift      AlertKind = "drift"
+	AlertFailClosed AlertKind = "fail_closed"
+)
+
+// Canonical Plan Machine lifecycle comment prefixes shared between
+// internal/linear (alert derivation) and internal/planmachine (tick & cards).
+const (
+	DriftCommentPrefix         = "Upstream ## Result drift detected by Plan Machine:"
+	EscalatedCommentPrefix     = "Escalated by Plan Machine:"
+	MissingResultCommentPrefix = "Escalated by Plan Machine: worker finished without posting a ## Result comment."
+	FailClosedCommentPrefix    = "Fail-closed by Plan Machine:"
+
+	RetryCommentPrefix      = "Retry requested"
+	RetryHintCommentPrefix  = "Retry hint:"
+	DispatchedCommentPrefix = "Dispatched in "
+)
+
 // Actors owning an issue kind.
 const (
 	ActorAI    = "ai"
@@ -229,43 +252,58 @@ type RelationRef struct {
 	TargetKey string `json:"target_key"`
 }
 
+// ProjectMilestone is one native Linear Project Milestone grouping issues in a plan.
+type ProjectMilestone struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description,omitempty"`
+	TargetDate  string  `json:"target_date,omitempty"`
+	SortOrder   float64 `json:"sort_order,omitempty"`
+}
+
 // Issue is one piece in a Linear Project plan graph.
 type Issue struct {
-	ID               string        `json:"id"`
-	Identifier       string        `json:"identifier"`
-	Title            string        `json:"title"`
-	Description      string        `json:"description,omitempty"`
-	URL              string        `json:"url"`
-	TeamID           string        `json:"team_id,omitempty"`
-	TeamKey          string        `json:"team_key,omitempty"`
-	StateID          string        `json:"state_id,omitempty"`
-	StateName        string        `json:"state_name"`
-	StateType        string        `json:"state_type"`
-	CanonicalState   string        `json:"canonical_state"`
-	Kind             string        `json:"kind,omitempty"`
-	Actor            string        `json:"actor,omitempty"`
-	Repo             string        `json:"repo,omitempty"`
-	Mode             string        `json:"mode,omitempty"`
-	Labels           []string      `json:"labels,omitempty"`
-	ParentID         string        `json:"parent_id,omitempty"`
-	ParentKey        string        `json:"parent_key,omitempty"`
-	HasSubIssues     bool          `json:"has_sub_issues,omitempty"`
-	Blocks           []string      `json:"blocks,omitempty"`
-	BlockedBy        []string      `json:"blocked_by,omitempty"`
-	BlockRelationIDs []RelationRef `json:"block_relations,omitempty"`
-	Result           *ResultRecord `json:"result,omitempty"`
-	Comments         []Comment     `json:"comments,omitempty"`
-	UpdatedAt        time.Time     `json:"updated_at"`
+	ID                 string        `json:"id"`
+	Identifier         string        `json:"identifier"`
+	Title              string        `json:"title"`
+	Description        string        `json:"description,omitempty"`
+	URL                string        `json:"url"`
+	TeamID             string        `json:"team_id,omitempty"`
+	TeamKey            string        `json:"team_key,omitempty"`
+	StateID            string        `json:"state_id,omitempty"`
+	StateName          string        `json:"state_name"`
+	StateType          string        `json:"state_type"`
+	CanonicalState     string        `json:"canonical_state"`
+	Kind               string        `json:"kind,omitempty"`
+	Actor              string        `json:"actor,omitempty"`
+	Repo               string        `json:"repo,omitempty"`
+	Mode               string        `json:"mode,omitempty"`
+	Labels             []string      `json:"labels,omitempty"`
+	MilestoneID        string        `json:"milestone_id,omitempty"`
+	MilestoneName      string        `json:"milestone_name,omitempty"`
+	ParentID           string        `json:"parent_id,omitempty"`
+	ParentKey          string        `json:"parent_key,omitempty"`
+	HasSubIssues       bool          `json:"has_sub_issues,omitempty"`
+	HasOpenPR          bool          `json:"has_open_pr,omitempty"`
+	Blocks             []string      `json:"blocks,omitempty"`
+	BlockedBy          []string      `json:"blocked_by,omitempty"`
+	BlockRelationIDs   []RelationRef `json:"block_relations,omitempty"`
+	Related            []string      `json:"related,omitempty"`
+	RelatedRelationIDs []RelationRef `json:"related_relations,omitempty"`
+	Result             *ResultRecord `json:"result,omitempty"`
+	Comments           []Comment     `json:"comments,omitempty"`
+	UpdatedAt          time.Time     `json:"updated_at"`
 }
 
 // PlanGraph is the complete in-memory snapshot of one Linear Project.
 type PlanGraph struct {
-	Project          Project    `json:"project"`
-	Issues           []Issue    `json:"issues"`
-	FetchedAt        time.Time  `json:"fetched_at"`
-	Stale            bool       `json:"stale,omitempty"`
-	StaleReason      string     `json:"stale_reason,omitempty"`
-	RateLimitedUntil *time.Time `json:"rate_limited_until,omitempty"`
+	Project          Project            `json:"project"`
+	Milestones       []ProjectMilestone `json:"milestones,omitempty"`
+	Issues           []Issue            `json:"issues"`
+	FetchedAt        time.Time          `json:"fetched_at"`
+	Stale            bool               `json:"stale,omitempty"`
+	StaleReason      string             `json:"stale_reason,omitempty"`
+	RateLimitedUntil *time.Time         `json:"rate_limited_until,omitempty"`
 }
 
 // CreateIssueInput carries fields for creating a new Linear issue in a project.

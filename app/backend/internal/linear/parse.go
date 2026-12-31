@@ -331,6 +331,95 @@ func CanonicalState(stateName, stateType string) string {
 	return strings.TrimSpace(stateName)
 }
 
+// ParseAlertKind validates and normalizes a Plan Machine alert kind.
+func ParseAlertKind(raw string) (AlertKind, error) {
+	switch AlertKind(strings.ToLower(strings.TrimSpace(raw))) {
+	case AlertEscalated:
+		return AlertEscalated, nil
+	case AlertDrift:
+		return AlertDrift, nil
+	case AlertFailClosed:
+		return AlertFailClosed, nil
+	default:
+		return "", fmt.Errorf("invalid alert kind %q (valid: escalated, drift, fail_closed)", raw)
+	}
+}
+
+// ActiveAlert scans comments chronologically (UpdatedAt, tie-break CreatedAt,
+// tie-break slice index for equal or zero timestamps) across Plan Machine alert
+// and clear/resolution lifecycle prefixes. It returns the active AlertKind and
+// matching comment iff the latest lifecycle comment is an alert prefix.
+func ActiveAlert(comments []Comment) (AlertKind, *Comment) {
+	var (
+		bestIdx   = -1
+		bestKind  AlertKind
+		bestAlert bool
+	)
+	for i := range comments {
+		kind, isAlert, isClear := classifyLifecycleComment(comments[i].Body)
+		if !isAlert && !isClear {
+			continue
+		}
+		if bestIdx == -1 || commentLaterOrEqual(comments[i], comments[bestIdx]) {
+			bestIdx = i
+			bestKind = kind
+			bestAlert = isAlert
+		}
+	}
+	if bestIdx == -1 || !bestAlert {
+		return "", nil
+	}
+	return bestKind, &comments[bestIdx]
+}
+
+func classifyLifecycleComment(body string) (kind AlertKind, isAlert, isClear bool) {
+	trimmed := strings.TrimSpace(body)
+	switch {
+	case strings.HasPrefix(trimmed, DriftCommentPrefix):
+		return AlertDrift, true, false
+	case strings.HasPrefix(trimmed, EscalatedCommentPrefix):
+		return AlertEscalated, true, false
+	case strings.HasPrefix(trimmed, FailClosedCommentPrefix):
+		return AlertFailClosed, true, false
+	case strings.HasPrefix(trimmed, RetryCommentPrefix),
+		strings.HasPrefix(trimmed, RetryHintCommentPrefix),
+		strings.HasPrefix(trimmed, DispatchedCommentPrefix):
+		return "", false, true
+	default:
+		return "", false, false
+	}
+}
+
+func commentLaterOrEqual(a, b Comment) bool {
+	au := a.UpdatedAt
+	if au.IsZero() {
+		au = a.CreatedAt
+	}
+	bu := b.UpdatedAt
+	if bu.IsZero() {
+		bu = b.CreatedAt
+	}
+	if !au.Equal(bu) {
+		return au.After(bu)
+	}
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.After(b.CreatedAt)
+	}
+	return true
+}
+
+// HasNeedsAttentionLabel reports whether labels contains an optional plain
+// (ungrouped) `needs-input` or `needs-you` label (case-insensitive, trimmed).
+func HasNeedsAttentionLabel(labels []string) bool {
+	for _, raw := range labels {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if norm == "needs-input" || norm == "needs-you" {
+			return true
+		}
+	}
+	return false
+}
+
 // ActorForKind returns the single owner ("ai" or "human") for a Plan Machine
 // issue kind, or "" for an unknown/unset kind.
 func ActorForKind(kind string) string {

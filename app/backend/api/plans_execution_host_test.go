@@ -1099,3 +1099,51 @@ func TestPlanExecutionHostFailuresPreserveWorkingBinding(t *testing.T) {
 		}
 	})
 }
+
+func TestPlanExecutionHost_AllowsSwitchWhenBuildIsDerivedInReview(t *testing.T) {
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	lin := newSharedMultiPlanLinear()
+	// Default linear states only (no In Review workflow state) with SHL-10 In Progress.
+	lin.mu.Lock()
+	lin.schema.States = []linear.WorkflowState{
+		{ID: "st-backlog", Name: linear.StateBacklog, Type: "backlog"},
+		{ID: "st-ready", Name: linear.StateReady, Type: "unstarted"},
+		{ID: "st-in-progress", Name: linear.StateInProgress, Type: "started"},
+		{ID: "st-done", Name: linear.StateDone, Type: "completed"},
+		{ID: "st-canceled", Name: linear.StateCanceled, Type: "canceled"},
+	}
+	lin.byKey["SHL-10"].StateID = "st-in-progress"
+	lin.byKey["SHL-10"].StateName = linear.StateInProgress
+	lin.byKey["SHL-10"].CanonicalState = linear.StateInProgress
+	lin.mu.Unlock()
+
+	hostA := newFakeHostDaemon(t, "mac-mini", lin, []string{"ws-alpha"}, map[string]string{
+		"ws-alpha": twoHostPlanOneSlug,
+	})
+	hostB := newFakeHostDaemon(t, "aws-01", lin, []string{"ws-remote-alpha"}, map[string]string{})
+	hostA.registerRemote(t, "aws-01", hostB.httpSrv.URL)
+	hostB.registerRemote(t, "mac-mini", hostA.httpSrv.URL)
+
+	prs := prstatus.NewCollector(0)
+	prURL := "https://github.com/shllai/grid/pull/10"
+	prs.Seed(
+		map[string]prstatus.PRStatus{prURL: {Number: 10, URL: prURL, State: "open", Checks: "pass", ReviewDecision: "none"}},
+		[]prstatus.ViewerPR{{Number: 10, URL: prURL, State: "OPEN", HeadRef: "feat/shl-10"}},
+	)
+	hostA.srv.plans.prs = prs
+	hostB.srv.plans.prs = prs
+
+	code, detail := hostA.doJSON(t, http.MethodGet, "/api/plans/"+twoHostPlanOneSlug, "")
+	if code != http.StatusOK {
+		t.Fatalf("GET plan1: %d %v", code, detail)
+	}
+	eh := detail["execution_host"].(map[string]any)
+	if got := asJSON(t, eh["active_workers"]); got != "[]" {
+		t.Fatalf("active_workers = %s, want [] for derived IN_REVIEW build", got)
+	}
+
+	code, switchOut := hostA.doJSON(t, http.MethodPost, "/api/plans/"+twoHostPlanOneSlug+"/execution-host", `{"host":"aws-01"}`)
+	if code != http.StatusOK {
+		t.Fatalf("expected execution-host switch 200 when build is derived In Review, got %d %v", code, switchOut)
+	}
+}

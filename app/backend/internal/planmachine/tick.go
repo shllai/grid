@@ -91,10 +91,9 @@ func (e Env) now() time.Time {
 //  1. SNAPSHOT   — read Linear graph, Autopilot queue, live panes
 //  2. RECONCILE  — verify GitHub PRs & ## Result comments, repair crashes,
 //     catch escalations & fail-closed Canceled blockers
-//  3. PROMOTE    — move unblocked Human decision/gate issues to Needs Input
-//  4. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
-//  5. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
-//  6. QUIESCE    — deduped HITL and quiescence notify, plan-complete signal,
+//  3. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
+//  4. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
+//  5. QUIESCE    — deduped HITL and quiescence notify, plan-complete signal,
 //     wake if chained
 func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (TickResult, error) {
 	if env.Linear == nil {
@@ -227,6 +226,50 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		return true
 	}
 
+	// Helper to flag an issue as Needs You via a structured Plan Machine alert
+	// comment without mutating its built-in Linear workflow state. Idempotent:
+	// skips when the issue already carries an active alert or legacy Needs Input.
+	flagIssueAlert := func(idx int, comment string, kind ActionKind, detail, prURL, tabURL string) bool {
+		iss := &g.Issues[idx]
+		if alertKind, _ := linear.ActiveAlert(iss.Comments); alertKind != "" || iss.CanonicalState == linear.StateNeedsInput {
+			return false
+		}
+		act := Action{
+			Kind:     kind,
+			IssueKey: iss.Identifier,
+			Detail:   detail,
+			Applied:  !opts.DryRun,
+			PRURL:    prURL,
+			TabURL:   tabURL,
+		}
+		var posted linear.Comment
+		if !opts.DryRun {
+			cm, cErr := env.Linear.CreateComment(ctx, iss.ID, comment)
+			if cErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s comment: %v", iss.Identifier, cErr))
+				return false
+			}
+			posted = cm
+			if strings.TrimSpace(posted.Body) == "" {
+				posted.Body = comment
+			}
+			now := env.now()
+			if posted.CreatedAt.IsZero() {
+				posted.CreatedAt = now
+			}
+			if posted.UpdatedAt.IsZero() {
+				posted.UpdatedAt = posted.CreatedAt
+			}
+		} else {
+			now := env.now()
+			posted = linear.Comment{Body: comment, CreatedAt: now, UpdatedAt: now}
+		}
+		iss.Comments = append(iss.Comments, posted)
+		res.Actions = append(res.Actions, act)
+		res.Changed = true
+		return true
+	}
+
 	// ── 2. RECONCILE & VERIFY EVIDENCE ───────────────────────────────────────
 	// retries holds the issues whose dead attempt dispatch is to replace.
 	retries := map[string]retryKind{}
@@ -243,7 +286,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// repair Linear to In Progress without spawning a duplicate tab.
 		// When live panes are known and the spawned pane is gone, fall through
 		// to retry instead of repairing a dead attempt.
-		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done &&
+		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
 			(paneAlive(apItem, panes) ||
 				(apItem.Pane == "" && len(apItem.EscalatedKeys) == 0) ||
 				(env.LivePanes == nil && len(apItem.EscalatedKeys) == 0)) {
@@ -272,7 +315,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// ## Result is posted and the worker finishes — strictly scoped to
 		// AI research/prototype issues escalated for missing ## Result so
 		// unrelated human decisions, gates, drift pauses, and canceled edges
-		// remain untouched in Needs Input.
+		// remain untouched in Needs You.
 		if isStaleMissingResultAlert(g, *iss, apItem, hasAP) {
 			if workerFinishedWithResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil) {
 				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment (cleared stale missing-result alert)", "", "")
@@ -331,13 +374,19 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 		}
 
+		// Alerted or attention-labeled issues stay in HumanFrontier until retried
+		// or cleared, without re-escalating or auto-merging.
+		if linear.IsAttentionFlagged(*iss) {
+			continue
+		}
+
 		// Detect direct upstream ## Result drift BEFORE auto-merging an open PR
 		// or marking research/prototype Done, pausing only this dependent.
 		if hasAP && len(apItem.UpstreamResults) > 0 {
 			if drifts := detectUpstreamDrift(g, apItem.UpstreamResults); len(drifts) > 0 {
 				note := formatDriftComment(iss.Identifier, drifts)
 				detail := formatDriftDetail(drifts)
-				transitionIssue(i, linear.StateNeedsInput, note, ActionDriftPause, detail, pr.URL, "")
+				flagIssueAlert(i, note, ActionDriftPause, detail, pr.URL, "")
 				continue
 			}
 		}
@@ -361,7 +410,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 						pr.Number, pr.URL, pr.BaseRefName, policy.BaseBranch,
 					)
 					detail := fmt.Sprintf("PR #%d targets %s, expected base_branch %s", pr.Number, pr.BaseRefName, policy.BaseBranch)
-					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, detail, pr.URL, "")
+					flagIssueAlert(i, note, ActionEscalate, detail, pr.URL, "")
 					continue
 				}
 				shouldReady := canAutoReadyDraftPR(policy, effMode, pr, *iss, apItem, hasAP, panes, panesKnown, env.LivePanes != nil)
@@ -405,13 +454,15 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				if iss.CanonicalState != linear.StateInReview {
 					if _, hasInReview := schema.FindStateID(linear.StateInReview); hasInReview {
 						transitionIssue(i, linear.StateInReview, "", ActionMarkInReview, fmt.Sprintf("PR #%d open on GitHub", pr.Number), pr.URL, "")
+					} else {
+						iss.HasOpenPR = true
 					}
 				}
 				continue
 
 			case PRClosed:
 				note := fmt.Sprintf("Escalated by Plan Machine: PR #%d (%s) closed without merging.", pr.Number, pr.URL)
-				transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, fmt.Sprintf("PR #%d closed unmerged", pr.Number), pr.URL, "")
+				flagIssueAlert(i, note, ActionEscalate, fmt.Sprintf("PR #%d closed unmerged", pr.Number), pr.URL, "")
 				continue
 
 			case PRNone, PRMerged:
@@ -427,7 +478,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 			if iss.Result == nil && workerFinishedWithoutResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil, env.now()) {
 				note := MissingResultCommentPrefix + " Post ## Result or move to Ready to retry."
-				transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "worker finished without ## Result", "", "")
+				flagIssueAlert(i, note, ActionEscalate, "worker finished without ## Result", "", "")
 				continue
 			}
 		}
@@ -439,19 +490,19 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		if hasAP && len(apItem.EscalatedKeys) > 0 && !paneAlive(apItem, panes) {
 			reason := strings.Join(apItem.EscalatedKeys, "; ")
 			note := fmt.Sprintf("Escalated by Plan Machine: worker failed/escalated (%s).", reason)
-			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "autopilot escalated: "+reason, "", "")
+			flagIssueAlert(i, note, ActionEscalate, "autopilot escalated: "+reason, "", "")
 			continue
 		}
 
 		// Orphan In Progress safeguard: an AI issue stuck in In Progress with no
 		// autopilot item, no live @rk_win_plan_issue tab, and no open/merged PR
-		// (verified with all required probes healthy) is escalated to Needs Input.
+		// (verified with all required probes healthy) is flagged for Needs You.
 		if iss.Actor == linear.ActorAI && iss.CanonicalState == linear.StateInProgress &&
 			queueSnapshotKnown && !hasAP &&
 			tabsKnown && len(tabsByKey[iss.Identifier]) == 0 &&
 			(iss.Kind != linear.KindBuild || (prCheckKnown && prState == PRNone)) {
 			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(env.Workspace, iss.Identifier))
-			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "orphaned In Progress (no autopilot item, tab, or PR)", "", "")
+			flagIssueAlert(i, note, ActionEscalate, "orphaned In Progress (no autopilot item, tab, or PR)", "", "")
 			continue
 		}
 	}
@@ -463,23 +514,14 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		idxByKey[g.Issues[i].Identifier] = i
 	}
 	for _, ci := range initialFrontier.HumanFrontier {
-		if len(ci.CanceledBlockers) > 0 && ci.Issue.CanonicalState != linear.StateNeedsInput {
+		if len(ci.CanceledBlockers) > 0 {
 			idx := idxByKey[ci.Issue.Identifier]
 			note := fmt.Sprintf("Fail-closed by Plan Machine: blocker %s was Canceled. Remove the dependency edge or cancel this issue.", strings.Join(ci.CanceledBlockers, ", "))
-			transitionIssue(idx, linear.StateNeedsInput, note, ActionFailClosed, ci.Reason, "", "")
+			flagIssueAlert(idx, note, ActionFailClosed, ci.Reason, "", "")
 		}
 	}
 
-	// ── 3. PROMOTE UNBLOCKED HITLs ───────────────────────────────────────────
-	midFrontier := linear.ComputeFrontier(g)
-	for _, ci := range midFrontier.HumanFrontier {
-		if ci.Issue.Actor == linear.ActorHuman && ci.Issue.CanonicalState == linear.StateReady {
-			idx := idxByKey[ci.Issue.Identifier]
-			transitionIssue(idx, linear.StateNeedsInput, "", ActionPromoteHITL, fmt.Sprintf("unblocked %s (unlocks %d)", ci.Issue.Kind, ci.UnlockCount), "", "")
-		}
-	}
-
-	// ── 4 & 5. CLASSIFY, RANK & DISPATCH AI_READY WORK ───────────────────────
+	// ── 3 & 4. CLASSIFY, RANK & DISPATCH AI_READY WORK ───────────────────────
 	preDispatch := linear.ComputeFrontier(g)
 	capacity := NewCapacity(preDispatch, opts.MaxWorkers)
 
@@ -504,7 +546,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			if rErr != nil || strings.TrimSpace(r) == "" {
 				idx := idxByKey[iss.Identifier]
 				msg := fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
-				transitionIssue(idx, linear.StateNeedsInput, msg, ActionEscalate, "unresolvable repo: "+iss.Repo, "", "")
+				flagIssueAlert(idx, msg, ActionEscalate, "unresolvable repo: "+iss.Repo, "", "")
 				continue
 			}
 			repoPath = r
@@ -602,7 +644,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			var stuck *autopilot.StuckError
 			if errors.As(err, &stuck) {
 				note := fmt.Sprintf("Escalated by Plan Machine: the retry cannot start in workspace `%s`. %s. Then retry.", env.Workspace, stuck)
-				transitionIssue(idx, linear.StateNeedsInput, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
+				flagIssueAlert(idx, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
 				continue
 			}
 			if err != nil {
@@ -704,7 +746,7 @@ const (
 // retryKindFor classifies a Ready AI issue whose existing Autopilot attempt has
 // no live pane so Tick can reset the stale entry and re-dispatch it.
 func retryKindFor(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) retryKind {
-	if iss.CanonicalState != linear.StateReady || iss.Actor != linear.ActorAI || !hasAP {
+	if iss.CanonicalState != linear.StateReady || iss.Actor != linear.ActorAI || linear.IsAttentionFlagged(iss) || !hasAP {
 		return retryNone
 	}
 	if paneAlive(ap, panes) {
@@ -851,7 +893,7 @@ func resolveNeedsCodeFrom(
 	seen := map[string]bool{}
 	for _, bKey := range iss.BlockedBy {
 		blocker, ok := byKey[bKey]
-		if !ok || blocker.Kind != linear.KindBuild || blocker.CanonicalState != linear.StateInReview {
+		if !ok || blocker.Kind != linear.KindBuild || !linear.IsEffectivelyInReview(blocker, nil) {
 			continue
 		}
 		bRepo := blocker.Repo
@@ -1032,11 +1074,14 @@ func hasCanceledBlocker(g *linear.PlanGraph, iss linear.Issue) bool {
 	return false
 }
 
-// isStaleMissingResultAlert reports whether a Needs Input research/prototype
-// issue was escalated solely for a missing ## Result and now carries a valid
-// delayed ## Result with no canceled blocker and no upstream drift.
+// isStaleMissingResultAlert reports whether a Ready, In Progress, or legacy
+// Needs Input research/prototype issue was escalated solely for a missing
+// ## Result and now carries a valid delayed ## Result with no canceled blocker
+// and no upstream drift.
 func isStaleMissingResultAlert(g *linear.PlanGraph, iss linear.Issue, apItem autopilot.QueueSnapshotItem, hasAP bool) bool {
-	if iss.CanonicalState != linear.StateNeedsInput {
+	switch iss.CanonicalState {
+	case linear.StateReady, linear.StateInProgress, linear.StateNeedsInput:
+	default:
 		return false
 	}
 	if iss.Kind != linear.KindResearch && iss.Kind != linear.KindPrototype {
@@ -1051,11 +1096,15 @@ func isStaleMissingResultAlert(g *linear.PlanGraph, iss linear.Issue, apItem aut
 	if hasAP && len(apItem.UpstreamResults) > 0 && len(detectUpstreamDrift(g, apItem.UpstreamResults)) > 0 {
 		return false
 	}
-	latest := latestPlanMachineComment(iss.Comments)
-	if latest == nil || !strings.HasPrefix(strings.TrimSpace(latest.Body), MissingResultCommentPrefix) {
+	alertKind, latest := linear.ActiveAlert(iss.Comments)
+	if alertKind != linear.AlertEscalated || latest == nil || !strings.HasPrefix(strings.TrimSpace(latest.Body), MissingResultCommentPrefix) {
 		return false
 	}
-	if !iss.Result.UpdatedAt.IsZero() && !latest.CreatedAt.IsZero() && iss.Result.UpdatedAt.Before(latest.CreatedAt) {
+	alertTS := latest.CreatedAt
+	if alertTS.IsZero() {
+		alertTS = latest.UpdatedAt
+	}
+	if !iss.Result.UpdatedAt.IsZero() && !alertTS.IsZero() && iss.Result.UpdatedAt.Before(alertTS) {
 		return false
 	}
 	return true

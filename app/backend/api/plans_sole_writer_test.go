@@ -208,8 +208,38 @@ func TestPlanSoleWriter_RetryResultProposeAndIssueOps(t *testing.T) {
 	if aiRetry.Code != http.StatusOK {
 		t.Fatalf("AI retry = %d: %s", aiRetry.Code, aiRetry.Body.String())
 	}
+	var retryResp struct {
+		Issue         string `json:"issue"`
+		State         string `json:"state"`
+		HintCommentID string `json:"hint_comment_id"`
+	}
+	_ = json.Unmarshal(aiRetry.Body.Bytes(), &retryResp)
+	if retryResp.HintCommentID == "" {
+		t.Fatalf("expected non-empty hint_comment_id when hint supplied, got %+v", retryResp)
+	}
 	if iss := rig.linear.issue("SHL-2"); iss.state != linear.StateReady || len(iss.comments) == 0 || !strings.Contains(iss.comments[0], "Retry hint: rebase first") {
 		t.Fatalf("SHL-2 after retry = %+v", iss)
+	}
+
+	// Retry without hint still posts "Retry requested." to clear active alerts, leaving HintCommentID empty.
+	rig.linear.mu.Lock()
+	rig.linear.issue("SHL-2").comments = append(rig.linear.issue("SHL-2").comments, linear.EscalatedCommentPrefix+" PR closed.")
+	rig.linear.mu.Unlock()
+	noHintRetry := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{}`)
+	if noHintRetry.Code != http.StatusOK {
+		t.Fatalf("AI retry without hint = %d: %s", noHintRetry.Code, noHintRetry.Body.String())
+	}
+	var noHintResp struct {
+		Issue         string `json:"issue"`
+		State         string `json:"state"`
+		HintCommentID string `json:"hint_comment_id"`
+	}
+	_ = json.Unmarshal(noHintRetry.Body.Bytes(), &noHintResp)
+	if noHintResp.HintCommentID != "" {
+		t.Fatalf("expected empty hint_comment_id without hint, got %+v", noHintResp)
+	}
+	if iss := rig.linear.issue("SHL-2"); iss.state != linear.StateReady || len(iss.comments) < 3 || iss.comments[len(iss.comments)-1] != "Retry requested." {
+		t.Fatalf("SHL-2 after no-hint retry = %+v", iss)
 	}
 
 	// Result posts ## Result comment.

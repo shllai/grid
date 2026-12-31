@@ -438,3 +438,101 @@ func TestParseProjectStatusType(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAlertKind(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want AlertKind
+	}{
+		{"escalated", AlertEscalated},
+		{" DRIFT ", AlertDrift},
+		{"Fail_Closed", AlertFailClosed},
+	} {
+		got, err := ParseAlertKind(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseAlertKind(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "unknown", "needs-input"} {
+		if got, err := ParseAlertKind(bad); err == nil {
+			t.Errorf("ParseAlertKind(%q) = %q, want error", bad, got)
+		}
+	}
+}
+
+func TestActiveAlert(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(1 * time.Minute)
+	t2 := t0.Add(2 * time.Minute)
+	t3 := t0.Add(3 * time.Minute)
+
+	if kind, cm := ActiveAlert(nil); kind != "" || cm != nil {
+		t.Fatalf("empty comments -> (%q, %v), want empty", kind, cm)
+	}
+	if kind, cm := ActiveAlert([]Comment{{Body: "## Result\nAll good.", UpdatedAt: t0}}); kind != "" || cm != nil {
+		t.Fatalf("non-lifecycle comment -> (%q, %v), want empty", kind, cm)
+	}
+
+	// Drift supersedes earlier escalation; newer ## Result does not clear alert.
+	comments := []Comment{
+		{ID: "c1", Body: EscalatedCommentPrefix + " PR closed.", CreatedAt: t0, UpdatedAt: t0},
+		{ID: "c2", Body: DriftCommentPrefix + "\n- SHL-1 changed", CreatedAt: t1, UpdatedAt: t1},
+		{ID: "c3", Body: "## Result\nDelayed note", CreatedAt: t2, UpdatedAt: t2},
+	}
+	kind, cm := ActiveAlert(comments)
+	if kind != AlertDrift || cm == nil || cm.ID != "c2" {
+		t.Fatalf("got (%q, %+v), want AlertDrift c2", kind, cm)
+	}
+
+	// Clear prefixes supersede earlier alert comments.
+	for _, clearBody := range []string{
+		RetryCommentPrefix + ".",
+		RetryHintCommentPrefix + " Rebase onto main",
+		DispatchedCommentPrefix + "Grid workspace `ws`: https://example/ws/1",
+	} {
+		cleared := append(append([]Comment(nil), comments...), Comment{
+			ID: "c4", Body: clearBody, CreatedAt: t3, UpdatedAt: t3,
+		})
+		if k, c := ActiveAlert(cleared); k != "" || c != nil {
+			t.Errorf("clear %q failed to clear alert: got (%q, %+v)", clearBody, k, c)
+		}
+	}
+
+	// Re-alert after clear activates again.
+	realerted := append(comments,
+		Comment{ID: "c4", Body: RetryCommentPrefix + ".", CreatedAt: t2, UpdatedAt: t2},
+		Comment{ID: "c5", Body: FailClosedCommentPrefix + " blocker SHL-9 canceled", CreatedAt: t3, UpdatedAt: t3},
+	)
+	if k, c := ActiveAlert(realerted); k != AlertFailClosed || c == nil || c.ID != "c5" {
+		t.Fatalf("re-alert got (%q, %+v), want AlertFailClosed c5", k, c)
+	}
+
+	// Tie-breaking: UpdatedAt equal -> CreatedAt wins; both zero -> later slice index wins.
+	tieCreated := []Comment{
+		{ID: "a", Body: EscalatedCommentPrefix + " old", CreatedAt: t0, UpdatedAt: t2},
+		{ID: "b", Body: DriftCommentPrefix + " newer created", CreatedAt: t1, UpdatedAt: t2},
+	}
+	if k, c := ActiveAlert(tieCreated); k != AlertDrift || c == nil || c.ID != "b" {
+		t.Fatalf("CreatedAt tie-break got (%q, %+v), want AlertDrift b", k, c)
+	}
+
+	zeroTimestamps := []Comment{
+		{ID: "a", Body: EscalatedCommentPrefix + " first"},
+		{ID: "b", Body: RetryCommentPrefix + "."},
+	}
+	if k, c := ActiveAlert(zeroTimestamps); k != "" || c != nil {
+		t.Fatalf("zero-timestamp slice order got (%q, %+v), want cleared", k, c)
+	}
+}
+
+func TestHasNeedsAttentionLabel(t *testing.T) {
+	if !HasNeedsAttentionLabel([]string{"needs-input"}) {
+		t.Error("expected needs-input to match")
+	}
+	if !HasNeedsAttentionLabel([]string{"  Needs-You  "}) {
+		t.Error("expected trimmed case-insensitive Needs-You to match")
+	}
+	if HasNeedsAttentionLabel([]string{"kind:build", "group:needs-input", "bug"}) {
+		t.Error("grouped or unrelated labels must not match")
+	}
+}

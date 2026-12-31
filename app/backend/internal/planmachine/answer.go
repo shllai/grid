@@ -40,7 +40,7 @@ type MissingStateError struct {
 }
 
 func (e *MissingStateError) Error() string {
-	return fmt.Sprintf("team %s has no %q state; run `xk plan init`", e.TeamKey, e.State)
+	return fmt.Sprintf("team %s has no matching workflow state for %q", e.TeamKey, e.State)
 }
 
 // IssueMover is the Linear surface that moves an issue between workflow states.
