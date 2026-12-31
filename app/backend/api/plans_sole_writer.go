@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -572,6 +573,10 @@ func classifyCloneAndRetryError(err error, repoName, hostLabel string) (status i
 	if hostLabel == "" {
 		hostLabel = "owner host"
 	}
+	safeErr := ""
+	if err != nil {
+		safeErr = planmachine.RedactRepoCredentials(err.Error())
+	}
 	switch {
 	case errors.Is(err, hop.ErrHopMissing):
 		return http.StatusUnprocessableEntity, &planmachine.RepoResolutionError{
@@ -597,20 +602,20 @@ func classifyCloneAndRetryError(err error, repoName, hostLabel string) (status i
 			Reason:      planmachine.RepoMissingCloneAuthFailed,
 			RepoName:    repoName,
 			Host:        hostLabel,
-			Missing:     fmt.Sprintf("git SSH/HTTPS credentials failed cloning %q on %s: %v", repoName, hostLabel, err),
+			Missing:     fmt.Sprintf("git SSH/HTTPS credentials failed cloning %q on %s: %s", repoName, hostLabel, safeErr),
 			CanClone:    true,
 			Remediation: fmt.Sprintf("Configure SSH keys or git credentials on %s, then retry.", hostLabel),
-			Cause:       err,
+			Cause:       errors.New(safeErr),
 		}
 	default:
 		return http.StatusUnprocessableEntity, &planmachine.RepoResolutionError{
 			Reason:      planmachine.RepoMissingCloneFailed,
 			RepoName:    repoName,
 			Host:        hostLabel,
-			Missing:     fmt.Sprintf("hop clone %s failed on %s: %v", repoName, hostLabel, err),
+			Missing:     fmt.Sprintf("hop clone %s failed on %s: %s", repoName, hostLabel, safeErr),
 			CanClone:    true,
 			Remediation: fmt.Sprintf("Verify the git URL, network, and hop configuration on %s, then retry.", hostLabel),
-			Cause:       err,
+			Cause:       errors.New(safeErr),
 		}
 	}
 }
@@ -804,7 +809,7 @@ func (s *Server) handlePlanCloneAndRetry(w http.ResponseWriter, r *http.Request)
 		}
 		alreadyOnDisk := matched.Cloned
 		if !alreadyOnDisk && matched.Path != "" {
-			if info, serr := os.Stat(matched.Path); serr == nil && info.IsDir() {
+			if _, serr := os.Stat(filepath.Join(matched.Path, ".git")); serr == nil {
 				alreadyOnDisk = true
 			}
 		}
@@ -815,7 +820,7 @@ func (s *Server) handlePlanCloneAndRetry(w http.ResponseWriter, r *http.Request)
 			res, cerr := hopClient.Clone(ctx, matched.Name)
 			if cerr != nil {
 				status, recErr := classifyCloneAndRetryError(cerr, matched.Name, hostLabel)
-				recErr.CloneURL = matched.URL
+				recErr.CloneURL = planmachine.RedactRepoCredentials(matched.URL)
 				exec.abort(recErr)
 				writeStructuredRepoError(w, status, recErr)
 				return

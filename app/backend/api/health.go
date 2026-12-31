@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -85,23 +87,41 @@ var (
 )
 
 func probeHealthHop(ctx context.Context, hopOps HopOps) bool {
-	if hopOps == nil {
+	if hopOps != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+		defer cancel()
+		res, err := hopOps.List(probeCtx)
+		return err == nil && res.Status == hop.StatusReady
+	}
+	if _, err := exec.LookPath("hop"); err != nil {
 		return false
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
-	defer cancel()
-	res, err := hopOps.List(probeCtx)
-	return err == nil && res.Status == hop.StatusReady
+	return hasHopConfigFile()
 }
 
-func probeHealthBinary(ctx context.Context, name string) bool {
-	bin, err := exec.LookPath(name)
-	if err != nil || strings.TrimSpace(bin) == "" {
-		return false
+func hasHopConfigFile() bool {
+	if explicit := strings.TrimSpace(os.Getenv("HOP_CONFIG")); explicit != "" {
+		info, err := os.Stat(explicit)
+		return err == nil && !info.IsDir() && info.Size() > 0
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
-	defer cancel()
-	return exec.CommandContext(probeCtx, bin, "--version").Run() == nil
+	var candidates []string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		candidates = append(candidates, filepath.Join(xdg, "hop", "hop.yaml"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".config", "hop", "hop.yaml"))
+	}
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func probeHealthBinary(_ context.Context, name string) bool {
+	bin, err := exec.LookPath(name)
+	return err == nil && strings.TrimSpace(bin) != ""
 }
 
 func probeHealthGmux(ctx context.Context) HealthGmuxCapability {
@@ -179,7 +199,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	probeGroup.Add(8)
 	go func() { defer probeGroup.Done(); gmuxCap = probeHealthGmuxFn(ctx) }()
 	go func() { defer probeGroup.Done(); tmuxCap = probeHealthTmuxFn(ctx) }()
-	go func() { defer probeGroup.Done(); hopOK = probeHealthHopFn(ctx, s.hopOps()) }()
+	go func() { defer probeGroup.Done(); hopOK = probeHealthHopFn(ctx, s.hop) }()
 	go func() { defer probeGroup.Done(); gitOK = probeHealthBinaryFn(ctx, "git") }()
 	go func() { defer probeGroup.Done(); ghOK = probeHealthBinaryFn(ctx, "gh") }()
 	go func() { defer probeGroup.Done(); wtOK = probeHealthBinaryFn(ctx, "wt") }()

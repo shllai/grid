@@ -3,9 +3,12 @@ package planmachine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"grid/internal/hop"
@@ -42,9 +45,8 @@ func ParseRepoMissingReason(raw string) (RepoMissingReason, error) {
 		RepoMissingCloneFailed,
 		RepoMissingNoRepoConfigured:
 		return norm, nil
-	default:
-		return "", fmt.Errorf("unknown repo missing reason %q", raw)
 	}
+	return "", fmt.Errorf("unknown repo missing reason %q", raw)
 }
 
 // RepoResolutionError describes why a target repository could not be resolved
@@ -201,6 +203,33 @@ func (s RepoSources) statFn() func(string) (os.FileInfo, error) {
 	return os.Stat
 }
 
+var (
+	httpUserinfoPattern = regexp.MustCompile(`(?i)\b(https?://)([^/\s@]+)@`)
+	sshPassPattern      = regexp.MustCompile(`(?i)\b(ssh://)([^/\s:@]+:[^/\s@]+)@`)
+)
+
+// RedactRepoCredentials strips embedded URL userinfo credentials
+// (https://user:token@host, http://token@host, ssh://user:pass@host) from URLs
+// and error strings so secrets never leak into Linear comments or HTTP errors.
+func RedactRepoCredentials(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") && !strings.ContainsAny(raw, " \t\r\n") {
+		if u, err := url.Parse(raw); err == nil && u.User != nil {
+			scheme := strings.ToLower(u.Scheme)
+			_, hasPass := u.User.Password()
+			if scheme == "http" || scheme == "https" || hasPass {
+				u.User = url.User("redacted")
+				return u.String()
+			}
+		}
+	}
+	out := httpUserinfoPattern.ReplaceAllString(raw, "${1}redacted@")
+	out = sshPassPattern.ReplaceAllString(out, "${1}redacted@")
+	return out
+}
+
 // IsCloneAuthError reports whether err indicates missing SSH/HTTPS git
 // credentials rather than a generic network/remote failure.
 func IsCloneAuthError(err error) bool {
@@ -309,6 +338,7 @@ func ResolveRepoRoot(ctx context.Context, src RepoSources, server, repoLabel, de
 						return r.Path, nil
 					}
 					if src.CloneRepo != nil {
+						safeURL := RedactRepoCredentials(r.URL)
 						if src.DryRun {
 							return "", &RepoResolutionError{
 								Reason:      RepoMissingNotCloned,
@@ -316,7 +346,7 @@ func ResolveRepoRoot(ctx context.Context, src RepoSources, server, repoLabel, de
 								Host:        hostLabel,
 								Missing:     fmt.Sprintf("repo %q is registered in hop on %s but not cloned locally", r.Name, hostLabel),
 								CanClone:    true,
-								CloneURL:    r.URL,
+								CloneURL:    safeURL,
 								Remediation: fmt.Sprintf("Run `hop clone %s` on %s or use Clone & Retry.", r.Name, hostLabel),
 							}
 						}
@@ -328,28 +358,30 @@ func ResolveRepoRoot(ctx context.Context, src RepoSources, server, repoLabel, de
 							if r.Path != "" {
 								return r.Path, nil
 							}
+							cerr = errors.New("hop clone returned empty repository path")
 						}
+						safeErr := RedactRepoCredentials(cerr.Error())
 						if IsCloneAuthError(cerr) {
 							return "", &RepoResolutionError{
 								Reason:      RepoMissingCloneAuthFailed,
 								RepoName:    r.Name,
 								Host:        hostLabel,
-								Missing:     fmt.Sprintf("git SSH/HTTPS credentials failed cloning %q on %s: %v", r.Name, hostLabel, cerr),
+								Missing:     fmt.Sprintf("git SSH/HTTPS credentials failed cloning %q on %s: %s", r.Name, hostLabel, safeErr),
 								CanClone:    true,
-								CloneURL:    r.URL,
+								CloneURL:    safeURL,
 								Remediation: fmt.Sprintf("Configure git SSH keys or HTTPS credentials on %s, then run Clone & Retry.", hostLabel),
-								Cause:       cerr,
+								Cause:       errors.New(safeErr),
 							}
 						}
 						return "", &RepoResolutionError{
 							Reason:      RepoMissingCloneFailed,
 							RepoName:    r.Name,
 							Host:        hostLabel,
-							Missing:     fmt.Sprintf("hop clone %s failed on %s: %v", r.Name, hostLabel, cerr),
+							Missing:     fmt.Sprintf("hop clone %s failed on %s: %s", r.Name, hostLabel, safeErr),
 							CanClone:    true,
-							CloneURL:    r.URL,
+							CloneURL:    safeURL,
 							Remediation: fmt.Sprintf("Check the remote URL and network access on %s, then run Clone & Retry.", hostLabel),
-							Cause:       cerr,
+							Cause:       errors.New(safeErr),
 						}
 					}
 					if r.Path != "" {
@@ -363,7 +395,7 @@ func ResolveRepoRoot(ctx context.Context, src RepoSources, server, repoLabel, de
 						Host:        hostLabel,
 						Missing:     fmt.Sprintf("repo %q is registered in hop on %s but not cloned locally", r.Name, hostLabel),
 						CanClone:    true,
-						CloneURL:    r.URL,
+						CloneURL:    RedactRepoCredentials(r.URL),
 						Remediation: fmt.Sprintf("Clone %q on %s via `hop clone %s` or Clone & Retry.", r.Name, hostLabel, r.Name),
 					}
 				}

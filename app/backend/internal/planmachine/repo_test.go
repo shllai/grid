@@ -3,6 +3,7 @@ package planmachine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"grid/internal/hop"
@@ -186,4 +187,66 @@ func TestRepoMissingReasonParserAndRecoveryComment(t *testing.T) {
 	if len(cards) != 1 || cards[0].RepoRecovery == nil || cards[0].RepoRecovery.Reason != RepoMissingCloneAuthFailed {
 		t.Fatalf("expected BlockerCard.RepoRecovery populated, got %+v", cards)
 	}
+}
+
+func TestResolveRepoRoot_RedactsCredentialsAndGuardsEmptyClonePath(t *testing.T) {
+	t.Run("redacts URL userinfo in CloneURL and error diagnostics", func(t *testing.T) {
+		secretToken := "ghp_super_secret_token_12345"
+		secretPass := "s3cr3tpass"
+		_, err := ResolveRepoRoot(context.Background(), RepoSources{
+			Host: "aws-01",
+			ListRepos: func(context.Context) (hop.ListResult, error) {
+				return hop.ListResult{
+					Status: hop.StatusReady,
+					Repos: []hop.Repo{
+						{
+							Name:   "private-repo",
+							Path:   "",
+							URL:    "https://x-access-token:" + secretToken + "@github.com/org/private-repo.git",
+							Cloned: false,
+						},
+					},
+				}, nil
+			},
+			CloneRepo: func(context.Context, string) (hop.CloneResult, error) {
+				return hop.CloneResult{}, errors.New("fatal: Authentication failed for 'https://alice:" + secretPass + "@github.com/org/private-repo.git/'")
+			},
+		}, "ws", "private-repo", "")
+		var re *RepoResolutionError
+		if !errors.As(err, &re) {
+			t.Fatalf("expected *RepoResolutionError, got %v", err)
+		}
+		if strings.Contains(re.Missing, secretPass) || strings.Contains(re.CloneURL, secretToken) || strings.Contains(re.Error(), secretPass) {
+			t.Fatalf("credential leaked in RepoResolutionError: %+v", re)
+		}
+		comment := FormatRepoRecoveryComment(re)
+		if strings.Contains(comment, secretPass) || strings.Contains(comment, secretToken) {
+			t.Fatalf("credential leaked in formatted comment:\n%s", comment)
+		}
+		if RedactRepoCredentials("ssh://bob:secret@host/repo.git") != "ssh://redacted@host/repo.git" {
+			t.Fatalf("unexpected ssh redaction: %q", RedactRepoCredentials("ssh://bob:secret@host/repo.git"))
+		}
+		if RedactRepoCredentials("ssh://git@github.com/org/repo.git") != "ssh://git@github.com/org/repo.git" {
+			t.Fatalf("ssh git@ without password should be preserved")
+		}
+	})
+
+	t.Run("empty clone path with nil error returns RepoMissingCloneFailed without <nil>", func(t *testing.T) {
+		_, err := ResolveRepoRoot(context.Background(), RepoSources{
+			Host: "aws-01",
+			ListRepos: func(context.Context) (hop.ListResult, error) {
+				return hop.ListResult{
+					Status: hop.StatusReady,
+					Repos:  []hop.Repo{{Name: "payments", Path: "", Cloned: false}},
+				}, nil
+			},
+			CloneRepo: func(context.Context, string) (hop.CloneResult, error) {
+				return hop.CloneResult{OK: true}, nil
+			},
+		}, "ws", "payments", "")
+		var re *RepoResolutionError
+		if !errors.As(err, &re) || re.Reason != RepoMissingCloneFailed || strings.Contains(re.Missing, "<nil>") {
+			t.Fatalf("expected clean RepoMissingCloneFailed without <nil>, got %+v", err)
+		}
+	})
 }

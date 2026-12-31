@@ -8,6 +8,7 @@ import (
 
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
+	"grid/internal/planmachine"
 )
 
 type planOpFlight struct {
@@ -32,7 +33,7 @@ type planOpExecution struct {
 
 // beginPlanOp enforces op_id validation, singleflight in-flight deduplication,
 // and durable state.db idempotency replay checks for mutating /api/plans/*
-// routes that accept an optional op_id. When opID == "", it returns (nil, true).
+// routes that accept an optional op_id. When opID == "", it returns (nil, false).
 // When replayHandled is true, a replay or error response has already been
 // written to w and the caller must return immediately.
 func (s *Server) beginPlanOp(
@@ -64,7 +65,7 @@ func (s *Server) beginPlanOp(
 		return nil, true
 	}
 
-	flightKey := opName + "\x00" + digestScope + "\x00" + opID
+	flightKey := opID
 	s.plans.opFlightsMu.Lock()
 	if s.plans.opFlights == nil {
 		s.plans.opFlights = make(map[string]*planOpFlight)
@@ -82,6 +83,11 @@ func (s *Server) beginPlanOp(
 			return nil, true
 		}
 		if existing.err != nil {
+			var repoErr *planmachine.RepoResolutionError
+			if errors.As(existing.err, &repoErr) {
+				writeStructuredRepoError(w, http.StatusUnprocessableEntity, repoErr)
+				return nil, true
+			}
 			s.writePlanError(w, existing.err)
 			return nil, true
 		}

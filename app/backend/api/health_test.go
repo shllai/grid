@@ -768,4 +768,46 @@ func TestHealthEndpointExecutionCapabilities(t *testing.T) {
 			t.Fatalf("expected hop=false and linearAuth=false, got %+v", body2.Capabilities)
 		}
 	})
+
+	t.Run("default fast LookPath + config stat avoids spawning hop or fab subprocesses", func(t *testing.T) {
+		isolateSettings(t)
+		probeHealthHopFn = probeHealthHop
+		probeHealthBinaryFn = probeHealthBinary
+		probeHealthLinearAuthFn = func(s *Server) bool { return s.planConfigured() }
+
+		binDir := t.TempDir()
+		invokedMarker := filepath.Join(t.TempDir(), "invoked")
+		for _, tool := range []string{"hop", "fab", "git", "wt"} {
+			script := filepath.Join(binDir, tool)
+			body := "#!/bin/sh\necho invoked >> " + invokedMarker + "\nexit 0\n"
+			if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hopCfg := filepath.Join(t.TempDir(), "hop.yaml")
+		if err := os.WriteFile(hopCfg, []byte("repos: []\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir)
+		t.Setenv("HOP_CONFIG", hopCfg)
+
+		router := NewTestRouter(logger, nil, nil, "test-host")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var body struct {
+			Capabilities HealthCapabilities `json:"capabilities"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if !body.Capabilities.Hop || !body.Capabilities.Git || body.Capabilities.GH || !body.Capabilities.WT || !body.Capabilities.Fab {
+			t.Fatalf("unexpected LookPath/config capabilities: %+v", body.Capabilities)
+		}
+		if _, err := os.Stat(invokedMarker); !os.IsNotExist(err) {
+			t.Fatalf("GET /api/health must not execute stub hop/fab binaries on hot path")
+		}
+	})
 }

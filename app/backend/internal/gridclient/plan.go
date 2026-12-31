@@ -260,18 +260,6 @@ type PlanCloneAndRetryResponse struct {
 	Unreadable       []string   `json:"unreadable"`
 }
 
-// PlanExecutionHostResponse is the POST /api/plans/{id}/execution-host response.
-type PlanExecutionHostResponse struct {
-	ProjectSlug      string                `json:"project_slug"`
-	OwnerHost        string                `json:"owner_host"`
-	PreviousOwner    string                `json:"previous_owner,omitempty"`
-	Workspace        string                `json:"workspace"`
-	Policy           linear.ProjectPolicy  `json:"policy"`
-	ExecutionHost    PlanExecutionHostView `json:"execution_host"`
-	OpID             string                `json:"op_id,omitempty"`
-	IdempotentReplay bool                  `json:"idempotent_replay,omitempty"`
-}
-
 // PlanResultResponse is the POST /api/plans/{id}/issues/{key}/result response.
 type PlanResultResponse struct {
 	Issue      string     `json:"issue"`

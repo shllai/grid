@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"grid/internal/gridpages"
@@ -375,12 +377,40 @@ func TestPlanSoleWriter_RetryIdempotencyAndCloneAndRetry(t *testing.T) {
 	rig.linear.content = "## Goal\nTest.\n\n## Policy\n- authority: build\n"
 	rig.linear.mu.Unlock()
 
-	// 3. clone-and-retry returns structured error on auth failure without mutating Linear.
-	mh.cloneErr = errors.New("Permission denied (publickey)")
+	// 3. clone-and-retry returns structured error on auth failure without mutating Linear,
+	//    and redacts embedded URL credentials.
+	secretCred := "ghp_super_secret_token_999"
+	mh.cloneErr = errors.New("Authentication failed for 'https://alice:" + secretCred + "@github.com/org/payments.git'")
 	authFail := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments"}`)
 	if authFail.Code != http.StatusUnprocessableEntity || !strings.Contains(authFail.Body.String(), "clone_auth_failed") || rig.linear.issue("SHL-2").state != linear.StateInProgress {
 		t.Fatalf("expected 422 clone_auth_failed without Linear mutation: code=%d state=%s body=%s", authFail.Code, rig.linear.issue("SHL-2").state, authFail.Body.String())
 	}
+	if strings.Contains(authFail.Body.String(), secretCred) {
+		t.Fatalf("credential leaked in clone-and-retry HTTP error body: %s", authFail.Body.String())
+	}
+
+	// 3b. Empty directory without .git is NOT treated as alreadyOnDisk (still invokes hop clone).
+	emptyNonGitDir := t.TempDir()
+	mh.listRes.Repos[0].Path = emptyNonGitDir
+	mh.cloneErr = errors.New("simulated clone failure")
+	mh.cloneCalled = false
+	nonGitResp := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments"}`)
+	if nonGitResp.Code != http.StatusUnprocessableEntity || !mh.cloneCalled {
+		t.Fatalf("expected empty non-git dir to invoke hop clone: code=%d cloneCalled=%v body=%s", nonGitResp.Code, mh.cloneCalled, nonGitResp.Body.String())
+	}
+	// Directory containing .git skips hop clone.
+	if err := os.MkdirAll(filepath.Join(emptyNonGitDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mh.cloneCalled = false
+	gitDirResp := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments"}`)
+	if gitDirResp.Code != http.StatusOK || mh.cloneCalled {
+		t.Fatalf("expected .git dir to satisfy alreadyOnDisk without clone: code=%d cloneCalled=%v body=%s", gitDirResp.Code, mh.cloneCalled, gitDirResp.Body.String())
+	}
+	mh.listRes.Repos[0].Path = "/code/payments"
+	rig.linear.mu.Lock()
+	rig.linear.issue("SHL-2").state = linear.StateInProgress
+	rig.linear.mu.Unlock()
 
 	// 4. clone-and-retry succeeds for registered repo and replays with same op_id without re-cloning.
 	mh.cloneErr = nil
@@ -435,4 +465,77 @@ func TestPlanSoleWriter_RetryIdempotencyAndCloneAndRetry(t *testing.T) {
 	if liveCloneRetry.Code != http.StatusConflict || !strings.Contains(liveCloneRetry.Body.String(), "attempt_already_running") {
 		t.Fatalf("expected 409 attempt_already_running on clone-and-retry, got %d: %s", liveCloneRetry.Code, liveCloneRetry.Body.String())
 	}
+}
+
+func TestPlanSoleWriter_InFlightCrossScopeConflictAndFollower422(t *testing.T) {
+	rig := newGridPlanRig(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	rig.srv.hop = &blockingCloneHopOps{
+		listRes: hop.ListResult{
+			Status: hop.StatusReady,
+			Repos:  []hop.Repo{{Name: "payments", Path: "/code/payments", Cloned: false}},
+		},
+		started: started,
+		release: release,
+		cloneErr: errors.New("Permission denied (publickey)"),
+	}
+
+	opID, err := gridv2.NewOpID()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		wg          sync.WaitGroup
+		leaderRec   *httptest.ResponseRecorder
+		followerRec *httptest.ResponseRecorder
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		leaderRec = doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments","op_id":"`+opID+`"}`)
+	}()
+	<-started
+
+	// Concurrent cross-scope op_id collision on /retry must immediately return 409 idempotency_conflict.
+	crossScope := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"hint":"other","op_id":"`+opID+`"}`)
+	if crossScope.Code != http.StatusConflict || !strings.Contains(crossScope.Body.String(), "idempotency_conflict") {
+		t.Fatalf("expected 409 idempotency_conflict on cross-scope collision, got %d: %s", crossScope.Code, crossScope.Body.String())
+	}
+
+	// Concurrent same-scope follower waits for leader and receives 422 clone_auth_failed (not 500).
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		followerRec = doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/clone-and-retry", `{"repo":"payments","op_id":"`+opID+`"}`)
+	}()
+	close(release)
+	wg.Wait()
+
+	if leaderRec.Code != http.StatusUnprocessableEntity || !strings.Contains(leaderRec.Body.String(), "clone_auth_failed") {
+		t.Fatalf("leader got %d: %s", leaderRec.Code, leaderRec.Body.String())
+	}
+	if followerRec.Code != http.StatusUnprocessableEntity || !strings.Contains(followerRec.Body.String(), "clone_auth_failed") {
+		t.Fatalf("follower got %d: %s", followerRec.Code, followerRec.Body.String())
+	}
+}
+
+type blockingCloneHopOps struct {
+	mockHopOps
+	listRes  hop.ListResult
+	started  chan struct{}
+	release  chan struct{}
+	once     sync.Once
+	cloneErr error
+}
+
+func (b *blockingCloneHopOps) List(context.Context) (hop.ListResult, error) {
+	return b.listRes, nil
+}
+
+func (b *blockingCloneHopOps) Clone(context.Context, string) (hop.CloneResult, error) {
+	b.once.Do(func() { close(b.started) })
+	<-b.release
+	return hop.CloneResult{}, b.cloneErr
 }
