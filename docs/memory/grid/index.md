@@ -11,8 +11,8 @@ description: "Grid host, daemon, CLI, configuration, API, SQLite store and gmux 
 
 | File | Description |
 |------|-------------|
-| [api-and-sockets](api-and-sockets.md) | Route ownership, API negotiation and authentication, server modes, host mutations, operation receipts, state and terminal streams. |
-| [cli](cli.md) | Cobra command construction, Grid host API vs MCP dispatch, non-replayable operations and CLI skill sources. |
+| [api-and-sockets](api-and-sockets.md) | Route ownership, API negotiation and authentication, headless tab handoff, server modes, host mutations, operation receipts, state and terminal streams. |
+| [cli](cli.md) | Cobra command construction, Grid host API vs MCP dispatch, canonical Tab URL resolution, non-replayable operations and CLI skill sources. |
 | [configuration](configuration.md) | Config and state roots, settings writes and locking, listener configuration, environment overrides and test isolation. |
 | [daemon-autostart](daemon-autostart.md) | Local grid daemon commands, Linux user units, macOS LaunchAgents, post-swap restart and offline diagnosis. |
 | [daemon-lifecycle](daemon-lifecycle.md) | Foreground gridd and development grid serve, startup and shutdown, server locks, shared scheduler and optional sibling services. |

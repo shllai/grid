@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "Route ownership, API negotiation and authentication, server modes, host mutations, operation receipts, state and terminal streams."
+description: "Route ownership, API negotiation and authentication, headless tab handoff, server modes, host mutations, operation receipts, state and terminal streams."
 ---
 # HTTP and WebSocket boundaries
 
 **Domain**: grid
 
-The registration list is in `app/backend/api/router.go`. `RouterOptions` selects the server mode before the router is built. `gridd` uses `headless` and answers missing UI routes with a JSON 404 (`headless_server`). The development `grid serve` entrypoint uses `transition` with optional filesystem assets. Both expose the same host services. See [server boot](/grid/daemon-lifecycle.md).
+The registration list is in `app/backend/api/router.go`. `RouterOptions` selects the server mode before the router is built. `gridd` uses `headless`, serving a minimal browser-to-desktop launch HTML page on exact canonical Tab paths (`GET /tab_<12>`) and answering other missing UI routes with a JSON 404 (`headless_server`). The development `grid serve` entrypoint uses `transition` with optional filesystem assets and serves the React SPA on `/tab_<12>`. Both expose the same host services. See [server boot](/grid/daemon-lifecycle.md).
 
 ## Request checks
 
@@ -32,6 +32,14 @@ The registration list is in `app/backend/api/router.go`. `RouterOptions` selects
 - On role takeover, `api/operator_handoff.go` demotes the prior Tab without killing it, builds a compact `OperatorHandoffSummary` (`PreviousOperatorTabID`, `HandoffSummary`), and delivers it best-effort only when the target terminal Tab is idle/ready (`delivered: false` when busy without blocking the SQLite commit).
 - `POST /api/operator/start` (`api/operator_start.go`) resolves or spawns a visible Grid terminal Tab and binds `workspace.host_operator_tab_id`, without creating `_rk-operator` tmux windows. `autoNameTracker` (`api/auto_name.go`) dispatches `fix-tab-name` through `Server.headlessChoreRunner()` (`Server.ShutdownHeadlessChores` cancels active runs during `serverboot.shutdownCleanup`) and renames Tabs via `UpdateTab`.
 
+### Headless Tab Handoff (`GET /tab_<12>`)
+
+In `headless` mode (`ServerModeHeadless`), `app/backend/api/spa.go` delegates exact `GET /tab_<12>` requests to `handleTabHandoff` (`app/backend/api/tab_handoff.go`) before returning the `404 headless_server` fallback (261231-zt4b-https-tab-links-handoff-cleanup):
+
+- **Strict path and query guard**: Matches only when `gridv2.IsCanonicalTabPath(r.URL.Path)` holds (`^/tab_[0-9a-hjkmnp-tv-z]{12}$`) with matching `RawPath` and an empty query string (`r.URL.RawQuery == ""` and no `?` in `RequestURI`). Query parameters (such as `?redirect=` or `?url=`) return HTTP `400 invalid_request`; invalid Tab paths, `/_grid/tab_<12>`, and extra path segments return `404 headless_server`. Unrelated host routes remain untouched.
+- **Trusted-origin launch URL**: Resolves the canonical origin exclusively from `Server.CanonicalOrigin()` or `gridpages.Store` `WorkspaceDoc.CanonicalOrigin` validated via `gridv2.ValidateHTTPSFQDNOrigin` — never from `Host`, `X-Forwarded-Host`, `Referer`, or query parameters. Fails closed (`404` HTML) when no valid registered HTTPS FQDN origin is configured.
+- **Non-destructive launch HTML & security headers**: Renders self-contained HTML without an SPA bundle, Apple Universal Links / AASA files, or public link relay dependencies. Displays the canonical HTTPS URL, an **Open in Grid** action (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`), and a **Download Grid** action (`https://github.com/shllai/grid/releases/latest`), with a nonce-scoped auto-launch trigger that keeps both actions visibly clickable if launch is blocked or Grid.app is missing. Sets `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a strict nonce-scoped `Content-Security-Policy` (`default-src 'none'`). Requires no `GRID_API_TOKEN` on browser GET and exposes zero private Tab, engine, or terminal metadata.
+
 ### Grid Terminals Relay (`/ws/grid/terminals`)
 
 `GET /ws/grid/terminals` (`api/gmux_ws.go`, `api/gmux_ws_sched.go`, `api/gmux_viewers.go`) is an authenticated, multiplexed WebSocket relay connecting browser tabs to `shllai/gmux` (`gmuxd`) Unix domain sockets via `internal/gmux`, while keeping the existing tmux `/ws/terminals` endpoint untouched (261227-v7e7-gmux-go-relay-hmxp). Full wire/client architecture lives in [gmux-relay](/grid/gmux-relay.md).
@@ -44,3 +52,11 @@ The registration list is in `app/backend/api/router.go`. `RouterOptions` selects
 - **Server-side incarnation & ownership enforcement**: `gridWSConn` resolves `target` via `gridstore` to private `(terminalID, incarnation)` and holds it on `gridStream`. Explicit `readOnly: true` subscriptions fail closed immediately (`ReadOnly`); otherwise `gmux.TerminalRef{TerminalID, Incarnation}` is forwarded internally to `gmuxd` so external respawns reject stale streams with `IncarnationMismatch` (without leaking numeric IDs) while `gmuxd` enforces single interactive ownership, owner-only resize, and `takeOwnership: true` handoffs.
 - **Single-writer priority scheduler & slow-client bounds**: One writer goroutine (`writeWait = 10s`) drains: (1) bounded control & ordered-event queue (`256` frames — never drops one-shot events; closes the stalled socket on saturation), (2) focused stream's visual queue (`focus` op), and (3) fair round-robin across remaining streams' visual queues (`8` frames/stream, `8 MiB`/connection byte cap). On visual overflow or `base_seq` gap, superseded `GRID_UPDATE`s are dropped, `needsResync` is set, and a coalesced `RESYNC` (`GRID_SNAPSHOT`) runs once headroom returns (re-arming on transient RPC failure).
 - **Viewer accounting (`GmuxViewerRegistry`)**: Ephemeral in-memory registry on `Server` (`Server.GmuxViewers()`) indexing active `/ws/grid/terminals` viewers per `(clientID, targetID)` (public `sfc_<ULID>`) with `IsOwner` and `Priority` kept in sync across `subscribe`, `unsubscribe`, `OwnershipChanged`, `setPriority`, and disconnect cleanup — zero `muxId`/`terminalId`/`incarnation` fields.
+
+## Design Decisions
+
+### Trusted-Origin-Only `grid://open` Handoff HTML in Headless `gridd`
+**Decision**: Mount `handleTabHandoff` in `app/backend/api/tab_handoff.go` on headless `gridd` (`ServerModeHeadless`) for exact `GET /tab_<12>` paths, building `grid://open?url=<percent-encoded-canonical-HTTPS-URL>` solely from the server's validated `CanonicalOrigin` and the validated `tab_<12>` segment, rejecting any query parameters (`400`), failing closed when no registered HTTPS origin exists, omitting private Tab metadata, and keeping both **Open in Grid** and **Download Grid** visible if auto-launch is blocked or declined.
+**Why**: Browser navigations do not carry `GRID_API_TOKEN` headers, untrusted `Host` / `X-Forwarded-Host` / query params could forge open-redirect payloads, and keeping private Tab metadata out of unauthenticated HTML preserves normal Electron authentication and authorization.
+**Rejected**: Serving the full SPA from `gridd` (couples UI deploys to every VM), building `grid://open` from `r.Host` (host-header redirect injection), or issuing a `302 Location: grid://...` redirect (strands users without Grid.app or with blocked protocol prompts on a blank error page with no Download Grid link).
+*Introduced by*: 261231-zt4b-https-tab-links-handoff-cleanup
