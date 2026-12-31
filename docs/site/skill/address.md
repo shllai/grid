@@ -2,7 +2,26 @@
 
 Depth for one job: **addressing hosts, workspaces, tabs, panes, surfaces, and web tabs** across packaged `Grid.app`, browsers, CLI, and MCP. This is a static topic page (`grid skill address`); the [core bundle](../skill.md) covers when to reach for Grid at all. Everything here is byte-identical on every invocation.
 
-## The addressing ladder
+## Grid Pages v2 canonical addressing (primary)
+
+Grid Pages v2 uses a single public Tab identity across Grid.app, CLI, MCP, plans, and shared links:
+
+- **Host ID**: `host_<12>` (durable per-host Workspace identity; lowercase Crockford Base32)
+- **Page ID**: `pg_<12>` (a split layout Page inside one host Workspace)
+- **Tab ID**: `tab_<12>` (the sole public unit for views, terminals, plan bindings, CLI, and MCP)
+- **Canonical HTTPS Tab URL**: `https://<fqdn>[:port]/tab_<12>` (single path segment, lowercase FQDN, default `:443` omitted; omitted when a host has no registered HTTPS origin — use bare `tab_<12>` locally)
+- **Retired prefixes rejected**: `ws_`, `stk_`, `sfc_`, `res_`, and internal `pane_<ULID>` are never accepted as public addresses.
+
+```sh
+grid grid workspace show --json                                  # host_id, pages, tabs, plan_bindings
+grid grid page create --title "Release" --kind terminal --json   # creates a solo Page + Tab
+grid grid tab create --page pg_<12> --kind terminal --json       # lands in the Page's top-left Pane by default
+grid grid tab move tab_<12> --mode page_top_left --page pg_<12> --json
+grid grid tab close tab_<12> --json                              # closes Tab + cleans up plan bindings atomically
+grid grid resolve https://host.example.ts.net/tab_<12> --json    # resolves bare tab_<12> or canonical URL
+```
+
+## Legacy tmux addressing ladder (optional tmux targets)
 
 Canonical HTTPS URLs are the primary cross-host identity (`path = tab`, `#fragment = target inside the tab`):
 
