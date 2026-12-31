@@ -15,7 +15,7 @@ This installs the toolkit — including standalone `grid` (`shllai/grid`), headl
 You can also install individual `shll` profiles:
 
 ```bash
-shll install grid          # CLI + managed gmux/gmuxd (for workstation CLI or remote client use)
+shll install grid          # standalone CLI client only
 shll install gridd         # headless server + CLI + gmux/gmuxd (for headless Linux/macOS hosts)
 shll install grid-desktop  # packaged Grid.app / grid-desktop only (SHA256-verified)
 shll install grid --all    # full stack: CLI, gridd, gmux/gmuxd, and Grid.app
@@ -107,7 +107,7 @@ Headless `gridd` preserves every server-side resource endpoint and `Grid.app` ro
 
 ## Prerequisites & diagnostics
 
-- **Primary terminal engine**: `gmux` / `gmuxd` (`shllai/gmux`, installed automatically with `shll install grid` / `gridd`).
+- **Primary terminal engine**: `gmux` / `gmuxd` (`shllai/gmux`, installed on work hosts with `shll install gridd` or `shll install grid --all`).
 - **Worktree spawner (`grid riff`)**: [`wt`](https://github.com/shllai/wt), [`gig`](https://github.com/shllai/gig), and your agent CLI on `PATH`.
 - **Optional tmux (≥ 3.4)**: required only for sibling services (`grid-jobs`, `grid-code-server`, `grid-gui`) or legacy tmux import.
 - **Optional GUI tile**: `tigervnc-standalone-server` and `icewm` on Linux (`grid gui status`).

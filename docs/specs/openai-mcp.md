@@ -1,4 +1,6 @@
-# OpenAI MCP: The Daemon's Tools in ChatGPT
+# OpenAI MCP connector
+
+> **Shared design reference.** Keep the outbound connector design and security boundaries. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 > One switch in Settings puts the daemon's MCP tools in front of ChatGPT (and any
 > other OpenAI product bound to the same tunnel) through OpenAI's Secure MCP Tunnel.
@@ -13,7 +15,7 @@
 > Companions: [`mcp.md`](mcp.md) (the server and its tool table; § Transports
 > carries the exposure exception this page introduces), [`api.md`](api.md) § MCP
 > (the `/mcp` route), [`gui.md`](gui.md) (the on/off switch pattern this page
-> copies), [`right-panel.md`](right-panel.md) (code-server, the managed-download
+> copies), [`right-panel.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/right-panel.md) (code-server, the managed-download
 > pattern this page copies). External: OpenAI's guide
 > <https://developers.openai.com/api/docs/guides/secure-mcp-tunnels> and
 > <https://github.com/openai/tunnel-client>.

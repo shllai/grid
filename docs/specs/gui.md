@@ -1,4 +1,6 @@
-# GUI Surface — The Host's Desktop as a Fourth Tile
+# GUI streaming
+
+> **Shared design reference.** Keep the desktop supervision and streaming design. The original tile placement predates Pages. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 > The `gui` surface renders the host's graphical desktop as a fourth surface
 > kind beside `tty` / `code` / `web` — a human watches and drives it from any
@@ -16,7 +18,7 @@
 > (protocol matrix, OS split, rationale, alternatives). Execution plan:
 > [`fab/plans/sahil/26-09-09-gui-surface.md`](../../fab/plans/sahil/26-09-09-gui-surface.md)
 > — its decision log D1–D10 is binding and is what this page carries.
-> Companions: [`window-views.md`](window-views.md) (the View Registry row,
+> Companions: [`window-views.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/window-views.md) (the View Registry row,
 > R3/R6), [`surface-layout.md`](surface-layout.md) (the tile),
 > [`ui-state.md`](ui-state.md) (the `@N/gui` address).
 >

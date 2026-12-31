@@ -1,7 +1,9 @@
-# Code Bridge — run VS Code commands in the `code` lens from the shell
+# Editor bridge
+
+> **Shared design reference.** The command protocol and editor integration remain relevant. Grid packages the bridge as `grid-code-bridge`. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 > Design record for `xk code exec` and the `rk-code-bridge` code-server extension. Baseline: HexoKit
-> v3.18.1, code-server 4.112. Companion to [`right-panel.md`](right-panel.md) § The `code` lens, which
+> v3.18.1, code-server 4.112. Companion to [`right-panel.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/right-panel.md) § The `code` lens, which
 > owns the code-server topology (`/code/` route, `RK_PORT+2`, the per-window folder latch); this spec
 > adds the one thing that lens lacks — a channel *into* the extension host.
 

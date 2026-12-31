@@ -1,4 +1,6 @@
-# Cron — rk-Owned Clock Substrate
+# Cron scheduling
+
+> **Shared design reference.** Keep the scheduling and backoff rules. In Grid the host service owns cron. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 > A server-scoped scheduling substrate hosted by the HexoKit daemon: durable cron
 > entries in one intent file per tmux server, fired into agents resolved at
