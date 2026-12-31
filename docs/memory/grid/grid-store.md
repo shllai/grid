@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Store layout, schema v2, exclusive writer lock, host identity, transactions, operation replay, undo and recovery."
+description: "Store layout, schema v2 & isolated v3 store, exclusive writer lock, host identity, ID retirement, transactions, replay and recovery."
 ---
 # SQLite workspace store
 
@@ -91,6 +91,20 @@ See [workspace layout](/grid/workspaces.md) for document invariants and [termina
 **Rejected**: Ad-hoc field stripping in individual handlers (error-prone as new endpoints serialize `WorkspaceDoc`) or keeping `terminalId`/`incarnation` on `/ws/grid/terminals` control frames (leaks engine slots to clients).
 *Introduced by*: 261231-7k8f-host-gmuxd-remove-detach-hide-ids
 
+## Isolated Schema v3 Store (`internal/gridpages`)
+
+`app/backend/internal/gridpages` implements the clean-break Grid Pages schema v3 SQLite store (`meta.schema_version = 3`, one durable singleton Workspace per host, Pages, ordered split Pane trees, Tabs, public ID registry/retirement, and host-scoped idempotency receipts) alongside isolated API v2 HTTP handlers in `app/backend/api/grid_v2.go` and `app/backend/api/grid_v2_terminals.go` (pending global startup and router activation).
+
+- **Fail-closed schema v3 guard (`sqlite.go`)**: Opening an existing `state.db` probes `meta.schema_version` read-only (`mode=ro`) before opening writable. Any stored version other than `3` (or missing `meta`) returns `*IncompatibleSchemaError` (`426 incompatible_schema_version`) without altering `state.db` bytes; corrupt files return `*CorruptError` (`500 store_corrupt`) without unlinking or truncating. Fresh stores initialize inside one `BEGIN IMMEDIATE` transaction (WAL + `synchronous=FULL` + `foreign_keys=ON` + `busy_timeout=5000`, `wal_checkpoint(PASSIVE)` every 64 writes, `TRUNCATE` on `Close()`).
+- **Schema v3 tables (`schema.go`)**:
+  - `meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — `schema_version = '3'`, `sole_writer = 'server'`, and durable `host_id` (`host_<12>` allocated once via `gridv2.AllocateID`).
+  - `id_registry (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('host', 'page', 'tab')), state TEXT NOT NULL CHECK (state IN ('active', 'retired')), created_at TEXT NOT NULL, retired_at TEXT NOT NULL DEFAULT '')` — enforces host-wide uniqueness across both active and durably retired public IDs via `ReserveIDTx` (mapping unique constraint failures to `gridv2.ErrIDCollision` for `gridv2.AllocateID` collision retries up to `DefaultMaxIDReservationAttempts`, returning `500 id_reservation_exhausted` on exhaustion) and `RetireIDTx` (keeping closed Page/Tab IDs permanently unavailable and returning `404 not_found` with `retired: true`).
+  - `workspace (id INTEGER PRIMARY KEY CHECK (id = 1), host_id TEXT NOT NULL UNIQUE REFERENCES id_registry(id), schema_version INTEGER NOT NULL DEFAULT 3 CHECK (schema_version = 3), rev INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1), updated_at TEXT NOT NULL, name TEXT, canonical_origin TEXT, default_cwd TEXT, agent_preset TEXT, operator_root TEXT, selected_page_id TEXT, page_order_json TEXT)` — singleton host Workspace (`rev` starts at `1`).
+  - `pages (id TEXT PRIMARY KEY REFERENCES id_registry(id), title, focused_pane_id, focused_tab_id, layout_json, created_at, updated_at)` — stores each Page's split/pane `gridv2.LayoutNode` tree with strictly internal `pane_<ULID>` leaves.
+  - `tabs (id TEXT PRIMARY KEY REFERENCES id_registry(id), page_id TEXT NOT NULL REFERENCES pages(id), kind CHECK (kind IN ('terminal', 'webview', 'plan', 'settings')), title, spec_json, terminal_id, last_incarnation, created_at, updated_at)` — private engine columns `terminal_id` (unique partial index `WHERE terminal_id != 0` enforcing 1:1 terminal-to-Tab) and `last_incarnation` stay strictly off wire JSON.
+  - `idempotency (seq INTEGER PRIMARY KEY AUTOINCREMENT, op_id TEXT NOT NULL UNIQUE, digest, rev, result_json, created_at)` — bounded ring (`IdempotencyRingCap = 256`), checked **before** CAS so retries after `rev` advances replay with `idempotent_replay: true` (`200 OK`) and mismatched digests fail with `409 idempotency_conflict`.
+- **Published transaction boundaries**: `StoreOptions.SchemaInitializers` runs external module DDL (plan tables) inside the same fresh schema v3 init transaction; `StoreOptions.BindingCleaner` (`gridv2.TabBindingCleaner.CleanupTabBindingsTx`) runs inside `CloseTab` and `ClosePage` SQLite transactions before deleting and retiring closed Tabs so any cleaner failure rolls back the entire close atomically; `StoreOptions.PlanBindingsReader` populates `WorkspaceDoc.PlanBindings` within the same read/mutation transaction.
+
 ## Implementation references
 
-`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`, `261231-7k8f-host-gmuxd-remove-detach-hide-ids`, SHL-139, SHL-196, [server negotiation](https://github.com/shllai/grid/pull/10), [writer and scheduler ownership](https://github.com/shllai/grid/pull/15), [CLI host routing](https://github.com/shllai/grid/pull/12)
+`261227-ccfm-grid-workspace-store-legacy-bridge`, `261229-c46h-grid-plan-machine-riff-operator`, `261231-7k8f-host-gmuxd-remove-detach-hide-ids`, SHL-139, SHL-196, SHL-204, [server negotiation](https://github.com/shllai/grid/pull/10), [writer and scheduler ownership](https://github.com/shllai/grid/pull/15), [CLI host routing](https://github.com/shllai/grid/pull/12)

@@ -6,7 +6,7 @@ description: "Workspace, tab, surface, resource and layout invariants, compatibi
 
 **Domain**: grid
 
-The stored model in `app/backend/internal/gridstore` uses multiple workspace documents per host. The [Grid Pages design](../../specs/grid-pages/index.md) describes a separate target. Check `types.go`, `validate.go` and `api/router.go` before choosing which identifiers to use in a client.
+The active runtime store in `app/backend/internal/gridstore` uses schema v2 (multiple workspaces per host). The clean-break [Grid Pages design](../../specs/grid-pages/index.md) (`Workspace -> Page -> Pane -> Tab`) is implemented in isolated schema v3 modules under `app/backend/internal/gridpages` (singleton host Workspace, `pg_<12>` Pages, internal `pane_<ULID>` split trees, `tab_<12>` Tabs with solo/top-left/focused/tab-pane placement, same-host moves, canonical HTTPS FQDN `canonical_url` formatting and resolution, and transactional `TabBindingCleaner` close hooks) and `app/backend/api/grid_v2.go` / `grid_v2_terminals.go` ahead of global router cutover. Check `types.go`, `validate.go`, `internal/gridv2`, and `api/router.go` before choosing which identifiers to use in a client.
 
 ## Schema v2, Prefixed ULIDs, and Closed-Set Enums
 
