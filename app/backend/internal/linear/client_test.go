@@ -964,3 +964,172 @@ func TestClient_GetIssue_MilestoneAndRelated(t *testing.T) {
 		t.Fatalf("related = %v, want [SHL-2 SHL-3]", iss.Related)
 	}
 }
+
+func TestClient_PlanningPrimitives_ProjectsMilestonesAndRelations(t *testing.T) {
+	var seenRelationTypes []string
+	var milestoneUpdates []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "projectStatuses("):
+			_, _ = w.Write([]byte(`{"data":{"projectStatuses":{"nodes":[
+				{"id":"ps-planned","name":"Planned","type":"planned"},
+				{"id":"ps-started","name":"In Progress","type":"started"}
+			]}}}`))
+		case strings.Contains(req.Query, "projectCreate("):
+			inp := req.Variables["input"].(map[string]any)
+			if inp["name"] != "Grid Q1" || inp["statusId"] != "ps-planned" {
+				t.Fatalf("unexpected projectCreate input: %+v", inp)
+			}
+			_, _ = w.Write([]byte(`{"data":{"projectCreate":{"success":true,"project":{
+				"id":"proj-new","name":"Grid Q1","slugId":"aa11bb22cc33","state":"planned",
+				"status":{"id":"ps-planned","name":"Planned","type":"planned"},
+				"description":"Short desc",
+				"content":"## Policy\n- **authority:** ` + "`deliver`" + `\n",
+				"url":"https://linear.app/shllai/project/grid-q1-aa11bb22cc33",
+				"updatedAt":"2026-12-31T10:00:00Z",
+				"teams":{"nodes":[{"id":"team-1","key":"SHL","name":"Shll"}]},
+				"labels":{"nodes":[{"id":"pl-plan","name":"plan","color":"#22c55e"}]}
+			}}}}`))
+		case strings.Contains(req.Query, "bySlug:"):
+			_, _ = w.Write([]byte(`{"data":{"bySlug":{"nodes":[{
+				"id":"proj-new","name":"Grid Q1","slugId":"aa11bb22cc33","state":"planned",
+				"url":"https://linear.app/shllai/project/grid-q1-aa11bb22cc33",
+				"updatedAt":"2026-12-31T10:00:00Z",
+				"teams":{"nodes":[{"id":"team-1","key":"SHL","name":"Shll"}]},
+				"projectMilestones":{"nodes":[
+					{"id":"ms-2","name":"Wave 2","sortOrder":2},
+					{"id":"ms-1","name":"Wave 1","description":"Core","targetDate":"2027-01-15","sortOrder":1}
+				]}
+			}]}}}`))
+		case strings.Contains(req.Query, "projectMilestoneCreate("):
+			inp := req.Variables["input"].(map[string]any)
+			if inp["projectId"] != "proj-new" || inp["name"] != "Wave 1" || inp["targetDate"] != "2027-01-15" {
+				t.Fatalf("unexpected projectMilestoneCreate input: %+v", inp)
+			}
+			_, _ = w.Write([]byte(`{"data":{"projectMilestoneCreate":{"success":true,"projectMilestone":{
+				"id":"ms-1","name":"Wave 1","description":"Core","targetDate":"2027-01-15","sortOrder":1
+			}}}}`))
+		case strings.Contains(req.Query, "issueUpdate("):
+			inp := req.Variables["input"].(map[string]any)
+			milestoneUpdates = append(milestoneUpdates, inp["projectMilestoneId"])
+			var msBlock string
+			if inp["projectMilestoneId"] != nil {
+				msBlock = `"projectMilestone":{"id":"ms-1","name":"Wave 1"},`
+			}
+			_, _ = w.Write([]byte(`{"data":{"issueUpdate":{"success":true,"issue":{
+				"id":"iss-1","identifier":"SHL-1","title":"Build","url":"https://linear.app/shllai/issue/SHL-1",
+				"updatedAt":"2026-12-31T10:00:00Z",
+				"team":{"id":"team-1","key":"SHL","name":"Shll"},
+				"project":{"id":"proj-new","slugId":"aa11bb22cc33","name":"Grid Q1"},
+				` + msBlock + `
+				"state":{"id":"st-todo","name":"Todo","type":"unstarted"},
+				"labels":{"nodes":[{"name":"build","parent":{"name":"kind"}}]}
+			}}}}`))
+		case strings.Contains(req.Query, "issueRelationCreate("):
+			inp := req.Variables["input"].(map[string]any)
+			relType, _ := inp["type"].(string)
+			seenRelationTypes = append(seenRelationTypes, relType)
+			_, _ = w.Write([]byte(`{"data":{"issueRelationCreate":{"success":true,"issueRelation":{"id":"rel-` + relType + `"}}}}`))
+		case strings.Contains(req.Query, "issue(id:"):
+			_, _ = w.Write([]byte(`{"data":{"issue":{
+				"id":"iss-2","identifier":"SHL-2","title":"Dup","url":"https://linear.app/shllai/issue/SHL-2",
+				"updatedAt":"2026-12-31T10:00:00Z",
+				"team":{"id":"team-1","key":"SHL","name":"Shll"},
+				"project":{"id":"proj-new","slugId":"aa11bb22cc33","name":"Grid Q1"},
+				"state":{"id":"st-canceled","name":"Canceled","type":"canceled"},
+				"children":{"nodes":[]},
+				"labels":{"nodes":[{"name":"build","parent":{"name":"kind"}}]},
+				"relations":{"nodes":[
+					{"id":"rel-dup","type":"duplicate","relatedIssue":{"id":"iss-1","identifier":"SHL-1"}},
+					{"id":"rel-blk","type":"blocks","relatedIssue":{"id":"iss-3","identifier":"SHL-3"}},
+					{"id":"rel-rel","type":"related","relatedIssue":{"id":"iss-4","identifier":"SHL-4"}}
+				]},
+				"inverseRelations":{"nodes":[]},
+				"comments":{"nodes":[]}
+			}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	ctx := context.Background()
+
+	statusID, err := c.ResolveProjectStatusID(ctx, ProjectStatusPlanned)
+	if err != nil || statusID != "ps-planned" {
+		t.Fatalf("ResolveProjectStatusID = (%q, %v)", statusID, err)
+	}
+	proj, err := c.CreateProject(ctx, CreateProjectInput{
+		Name:        "Grid Q1",
+		TeamIDs:     []string{"team-1"},
+		Description: "Short desc",
+		Content:     "## Policy\n- **authority:** `deliver`\n",
+		StatusID:    statusID,
+		LabelIDs:    []string{"pl-plan"},
+	})
+	if err != nil || proj.SlugID != "aa11bb22cc33" || proj.Policy.Authority != AuthorityDeliver {
+		t.Fatalf("CreateProject = (%+v, %v)", proj, err)
+	}
+
+	gotProj, milestones, err := c.ListProjectMilestones(ctx, "aa11bb22cc33")
+	if err != nil || gotProj.ID != "proj-new" || len(milestones) != 2 || milestones[0].ID != "ms-1" {
+		t.Fatalf("ListProjectMilestones = (%+v, %+v, %v)", gotProj, milestones, err)
+	}
+
+	order := 1.0
+	ms, err := c.CreateProjectMilestone(ctx, CreateProjectMilestoneInput{
+		ProjectID:   "proj-new",
+		Name:        "Wave 1",
+		Description: "Core",
+		TargetDate:  "2027-01-15",
+		SortOrder:   &order,
+	})
+	if err != nil || ms.ID != "ms-1" || ms.TargetDate != "2027-01-15" {
+		t.Fatalf("CreateProjectMilestone = (%+v, %v)", ms, err)
+	}
+
+	msID := "ms-1"
+	assigned, err := c.UpdateIssueMilestone(ctx, "iss-1", &msID)
+	if err != nil || assigned.MilestoneID != "ms-1" || assigned.TeamName != "Shll" || assigned.ProjectSlug != "aa11bb22cc33" || assigned.ProjectName != "Grid Q1" {
+		t.Fatalf("UpdateIssueMilestone(assign) = (%+v, %v)", assigned, err)
+	}
+	cleared, err := c.UpdateIssueMilestone(ctx, "iss-1", nil)
+	if err != nil || cleared.MilestoneID != "" {
+		t.Fatalf("UpdateIssueMilestone(clear) = (%+v, %v)", cleared, err)
+	}
+	if len(milestoneUpdates) != 2 || milestoneUpdates[0] != "ms-1" || milestoneUpdates[1] != nil {
+		t.Fatalf("milestoneUpdates = %+v, want [ms-1 <nil>]", milestoneUpdates)
+	}
+
+	relID, err := c.CreateRelatedRelation(ctx, "iss-1", "iss-2")
+	if err != nil || relID != "rel-related" {
+		t.Fatalf("CreateRelatedRelation = (%q, %v)", relID, err)
+	}
+	dupID, err := c.CreateDuplicateRelation(ctx, "iss-2", "iss-1")
+	if err != nil || dupID != "rel-duplicate" {
+		t.Fatalf("CreateDuplicateRelation = (%q, %v)", dupID, err)
+	}
+	if strings.Join(seenRelationTypes, ",") != "related,duplicate" {
+		t.Fatalf("seenRelationTypes = %v", seenRelationTypes)
+	}
+
+	iss, err := c.GetIssue(ctx, "SHL-2")
+	if err != nil {
+		t.Fatalf("GetIssue: %v", err)
+	}
+	if iss.TeamName != "Shll" || iss.ProjectSlug != "aa11bb22cc33" || iss.ProjectName != "Grid Q1" {
+		t.Fatalf("issue target context fields = %+v", iss)
+	}
+	if len(iss.DuplicateRelationIDs) != 1 || iss.DuplicateRelationIDs[0].TargetKey != "SHL-1" {
+		t.Fatalf("DuplicateRelationIDs = %+v", iss.DuplicateRelationIDs)
+	}
+	if strings.Join(iss.Blocks, ",") != "SHL-3" || strings.Join(iss.Related, ",") != "SHL-4" {
+		t.Fatalf("blocks/related isolation broken: blocks=%v related=%v", iss.Blocks, iss.Related)
+	}
+}

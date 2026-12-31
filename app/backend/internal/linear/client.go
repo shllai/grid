@@ -977,9 +977,15 @@ type rawIssue struct {
 	URL         string    `json:"url"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Team        *struct {
-		ID  string `json:"id"`
-		Key string `json:"key"`
+		ID   string `json:"id"`
+		Key  string `json:"key"`
+		Name string `json:"name"`
 	} `json:"team"`
+	Project *struct {
+		ID     string `json:"id"`
+		SlugID string `json:"slugId"`
+		Name   string `json:"name"`
+	} `json:"project"`
 	State *struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -1052,6 +1058,12 @@ func (r rawIssue) toIssue() Issue {
 	if r.Team != nil {
 		iss.TeamID = r.Team.ID
 		iss.TeamKey = r.Team.Key
+		iss.TeamName = r.Team.Name
+	}
+	if r.Project != nil {
+		iss.ProjectID = r.Project.ID
+		iss.ProjectSlug = r.Project.SlugID
+		iss.ProjectName = r.Project.Name
 	}
 	if r.State != nil {
 		iss.StateID = r.State.ID
@@ -1111,6 +1123,13 @@ func (r rawIssue) toIssue() Issue {
 				iss.Related = append(iss.Related, key)
 			}
 			iss.RelatedRelationIDs = append(iss.RelatedRelationIDs, RelationRef{
+				ID:        rel.ID,
+				Type:      rel.Type,
+				TargetID:  rel.RelatedIssue.ID,
+				TargetKey: key,
+			})
+		case "duplicate":
+			iss.DuplicateRelationIDs = append(iss.DuplicateRelationIDs, RelationRef{
 				ID:        rel.ID,
 				Type:      rel.Type,
 				TargetID:  rel.RelatedIssue.ID,
@@ -1177,7 +1196,8 @@ func (c *Client) fetchProjectIssuesPage(ctx context.Context, projectID string, a
 		issues(filter: { project: { id: { eq: $pid } } }, first: $first, after: $after) {
 			nodes {
 				id identifier title description url updatedAt
-				team { id key }
+				team { id key name }
+				project { id slugId name }
 				state { id name type }
 				projectMilestone { id name }
 				parent { id identifier }
@@ -1219,7 +1239,8 @@ func (c *Client) GetIssue(ctx context.Context, keyOrID string) (Issue, error) {
 	const q = `query($id: String!) {
 		issue(id: $id) {
 			id identifier title description url updatedAt
-			team { id key }
+			team { id key name }
+			project { id slugId name }
 			state { id name type }
 			projectMilestone { id name }
 			parent { id identifier }
@@ -1272,7 +1293,8 @@ func (c *Client) CreateIssue(ctx context.Context, in CreateIssueInput) (Issue, e
 			success
 			issue {
 				id identifier title description url updatedAt
-				team { id key }
+				team { id key name }
+				project { id slugId name }
 				state { id name type }
 				projectMilestone { id name }
 				parent { id identifier }
@@ -1302,8 +1324,10 @@ func (c *Client) UpdateIssueState(ctx context.Context, issueID, stateID string) 
 			success
 			issue {
 				id identifier title url updatedAt
-				team { id key }
+				team { id key name }
+				project { id slugId name }
 				state { id name type }
+				projectMilestone { id name }
 			}
 		}
 	}`
@@ -1354,8 +1378,161 @@ func (c *Client) CreateComment(ctx context.Context, issueID, body string) (Comme
 	}, nil
 }
 
-// CreateBlockRelation creates a directed `issueID blocks relatedIssueID` edge.
-func (c *Client) CreateBlockRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
+// CreateProject creates a new Linear Project and returns the hydrated Project.
+func (c *Client) CreateProject(ctx context.Context, in CreateProjectInput) (Project, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return Project{}, errors.New("project name is required")
+	}
+	if len(in.TeamIDs) == 0 {
+		return Project{}, errors.New("at least one team id is required")
+	}
+	input := map[string]any{
+		"name":    name,
+		"teamIds": in.TeamIDs,
+	}
+	if desc := strings.TrimSpace(in.Description); desc != "" {
+		input["description"] = desc
+	}
+	if in.Content != "" {
+		input["content"] = in.Content
+	}
+	if st := strings.TrimSpace(in.StatusID); st != "" {
+		input["statusId"] = st
+	}
+	if len(in.LabelIDs) > 0 {
+		input["labelIds"] = in.LabelIDs
+	}
+
+	var data struct {
+		ProjectCreate struct {
+			Success bool                  `json:"success"`
+			Project *rawProjectWithExtras `json:"project"`
+		} `json:"projectCreate"`
+	}
+	const q = `mutation($input: ProjectCreateInput!) {
+		projectCreate(input: $input) {
+			success
+			project {
+				id name slugId state status { id name type } description content url updatedAt
+				teams(first: 5) { nodes { id key name } }
+				labels(first: 20) { nodes { id name color } }
+			}
+		}
+	}`
+	if err := c.do(ctx, q, map[string]any{"input": input}, &data); err != nil {
+		return Project{}, err
+	}
+	if !data.ProjectCreate.Success || data.ProjectCreate.Project == nil || strings.TrimSpace(data.ProjectCreate.Project.ID) == "" {
+		return Project{}, errors.New("linear projectCreate returned success=false")
+	}
+	return data.ProjectCreate.Project.toProject(), nil
+}
+
+// ListProjectMilestones resolves a Linear Project and returns its sorted native
+// Project Milestones.
+func (c *Client) ListProjectMilestones(ctx context.Context, projectIDOrSlug string) (Project, []ProjectMilestone, error) {
+	proj, _, milestones, err := c.lookupProject(ctx, projectIDOrSlug, false, true)
+	return proj, milestones, err
+}
+
+// CreateProjectMilestone creates a native Linear Project Milestone on in.ProjectID.
+func (c *Client) CreateProjectMilestone(ctx context.Context, in CreateProjectMilestoneInput) (ProjectMilestone, error) {
+	projectID := strings.TrimSpace(in.ProjectID)
+	name := strings.TrimSpace(in.Name)
+	if projectID == "" {
+		return ProjectMilestone{}, errors.New("project id is required")
+	}
+	if name == "" {
+		return ProjectMilestone{}, errors.New("milestone name is required")
+	}
+	input := map[string]any{
+		"projectId": projectID,
+		"name":      name,
+	}
+	if desc := strings.TrimSpace(in.Description); desc != "" {
+		input["description"] = desc
+	}
+	if td := strings.TrimSpace(in.TargetDate); td != "" {
+		input["targetDate"] = td
+	}
+	if in.SortOrder != nil {
+		input["sortOrder"] = *in.SortOrder
+	}
+
+	var data struct {
+		ProjectMilestoneCreate struct {
+			Success          bool                 `json:"success"`
+			ProjectMilestone *rawProjectMilestone `json:"projectMilestone"`
+		} `json:"projectMilestoneCreate"`
+	}
+	const q = `mutation($input: ProjectMilestoneCreateInput!) {
+		projectMilestoneCreate(input: $input) {
+			success
+			projectMilestone { id name description targetDate sortOrder }
+		}
+	}`
+	if err := c.do(ctx, q, map[string]any{"input": input}, &data); err != nil {
+		return ProjectMilestone{}, err
+	}
+	if !data.ProjectMilestoneCreate.Success || data.ProjectMilestoneCreate.ProjectMilestone == nil || strings.TrimSpace(data.ProjectMilestoneCreate.ProjectMilestone.ID) == "" {
+		return ProjectMilestone{}, errors.New("linear projectMilestoneCreate returned success=false")
+	}
+	m := data.ProjectMilestoneCreate.ProjectMilestone
+	return ProjectMilestone{
+		ID:          strings.TrimSpace(m.ID),
+		Name:        strings.TrimSpace(m.Name),
+		Description: strings.TrimSpace(m.Description),
+		TargetDate:  strings.TrimSpace(m.TargetDate),
+		SortOrder:   m.SortOrder,
+	}, nil
+}
+
+// UpdateIssueMilestone assigns or clears an issue's native Project Milestone.
+// When milestoneID is nil or points to an empty string, projectMilestoneId is
+// cleared (JSON null).
+func (c *Client) UpdateIssueMilestone(ctx context.Context, issueID string, milestoneID *string) (Issue, error) {
+	id := strings.TrimSpace(issueID)
+	if id == "" {
+		return Issue{}, errors.New("issue id is required")
+	}
+	var msVal any
+	if milestoneID != nil && strings.TrimSpace(*milestoneID) != "" {
+		msVal = strings.TrimSpace(*milestoneID)
+	}
+	var data struct {
+		IssueUpdate struct {
+			Success bool      `json:"success"`
+			Issue   *rawIssue `json:"issue"`
+		} `json:"issueUpdate"`
+	}
+	const q = `mutation($id: String!, $input: IssueUpdateInput!) {
+		issueUpdate(id: $id, input: $input) {
+			success
+			issue {
+				id identifier title description url updatedAt
+				team { id key name }
+				project { id slugId name }
+				state { id name type }
+				projectMilestone { id name }
+				parent { id identifier }
+				labels(first: 10) { nodes { name parent { name } } }
+			}
+		}
+	}`
+	if err := c.do(ctx, q, map[string]any{
+		"id":    id,
+		"input": map[string]any{"projectMilestoneId": msVal},
+	}, &data); err != nil {
+		return Issue{}, err
+	}
+	if !data.IssueUpdate.Success || data.IssueUpdate.Issue == nil {
+		return Issue{}, errors.New("linear issueUpdate returned success=false")
+	}
+	return data.IssueUpdate.Issue.toIssue(), nil
+}
+
+func (c *Client) createIssueRelation(ctx context.Context, issueID, relatedIssueID, relType string) (string, error) {
 	var data struct {
 		IssueRelationCreate struct {
 			Success       bool `json:"success"`
@@ -1374,7 +1551,7 @@ func (c *Client) CreateBlockRelation(ctx context.Context, issueID, relatedIssueI
 		"input": map[string]any{
 			"issueId":        issueID,
 			"relatedIssueId": relatedIssueID,
-			"type":           "blocks",
+			"type":           relType,
 		},
 	}, &data); err != nil {
 		return "", err
@@ -1386,6 +1563,21 @@ func (c *Client) CreateBlockRelation(ctx context.Context, issueID, relatedIssueI
 		return data.IssueRelationCreate.IssueRelation.ID, nil
 	}
 	return "", nil
+}
+
+// CreateBlockRelation creates a directed `issueID blocks relatedIssueID` edge.
+func (c *Client) CreateBlockRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
+	return c.createIssueRelation(ctx, issueID, relatedIssueID, "blocks")
+}
+
+// CreateRelatedRelation creates a symmetric non-blocking `related` link between issueID and relatedIssueID.
+func (c *Client) CreateRelatedRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
+	return c.createIssueRelation(ctx, issueID, relatedIssueID, "related")
+}
+
+// CreateDuplicateRelation marks issueID as a duplicate of relatedIssueID.
+func (c *Client) CreateDuplicateRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {
+	return c.createIssueRelation(ctx, issueID, relatedIssueID, "duplicate")
 }
 
 // DeleteRelation removes a Linear issue relation by its relation ID.
@@ -1497,21 +1689,17 @@ func canonicalProjectStatusName(t ProjectStatusType) string {
 	return ""
 }
 
-// UpdateProjectStatus transitions projectID to the workspace's project status
+// ResolveProjectStatusID resolves the workspace's Linear project status ID
 // matching statusType, preferring the canonical default status name when
 // multiple statuses share a type.
-func (c *Client) UpdateProjectStatus(ctx context.Context, projectID string, statusType ProjectStatusType) error {
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return errors.New("project id is required")
-	}
+func (c *Client) ResolveProjectStatusID(ctx context.Context, statusType ProjectStatusType) (string, error) {
 	normType, err := ParseProjectStatusType(string(statusType))
 	if err != nil {
-		return err
+		return "", err
 	}
 	statuses, err := c.ListProjectStatuses(ctx)
 	if err != nil {
-		return fmt.Errorf("fetch linear projectStatuses: %w", err)
+		return "", fmt.Errorf("fetch linear projectStatuses: %w", err)
 	}
 	wantName := canonicalProjectStatusName(normType)
 	var statusID string
@@ -1528,7 +1716,22 @@ func (c *Client) UpdateProjectStatus(ctx context.Context, projectID string, stat
 		}
 	}
 	if statusID == "" {
-		return fmt.Errorf("linear workspace has no project status of type %q", normType)
+		return "", fmt.Errorf("linear workspace has no project status of type %q", normType)
+	}
+	return statusID, nil
+}
+
+// UpdateProjectStatus transitions projectID to the workspace's project status
+// matching statusType, preferring the canonical default status name when
+// multiple statuses share a type.
+func (c *Client) UpdateProjectStatus(ctx context.Context, projectID string, statusType ProjectStatusType) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project id is required")
+	}
+	statusID, err := c.ResolveProjectStatusID(ctx, statusType)
+	if err != nil {
+		return err
 	}
 
 	var data struct {

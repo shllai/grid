@@ -100,34 +100,47 @@ func validateAccountFlag(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
+func resolveSinglePlanAccountClient(accountFlag string) (string, linear.RouterClient, error) {
 	acct, err := validateAccountFlag(accountFlag)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	store, err := planAccountStore()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
+	router := linear.NewMultiHostCache(
+		store,
+		linear.WithRouterClientOptions(linear.WithEndpoint(planEndpoint)),
+	)
 	if acct != "" {
-		return store.ClientFor(acct, linear.WithEndpoint(planEndpoint))
+		c, cerr := router.ClientForAccount(acct)
+		return acct, c, cerr
 	}
 	accounts, err := store.ResolveAccounts()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	switch len(accounts) {
 	case 0:
-		return nil, linear.ErrNoAPIKey
+		return "", nil, linear.ErrNoAPIKey
 	case 1:
-		return accounts[0].NewClient(linear.WithEndpoint(planEndpoint))
+		key := accounts[0].Metadata.OrgSlug
+		c, cerr := router.ClientForAccount(key)
+		return key, c, cerr
 	default:
 		orgs := make([]string, 0, len(accounts))
 		for _, a := range accounts {
 			orgs = append(orgs, a.Metadata.OrgSlug)
 		}
-		return nil, &linear.AmbiguousAccountError{Target: "account", Orgs: orgs}
+		sort.Strings(orgs)
+		return "", nil, &linear.AmbiguousAccountError{Target: "account", Orgs: orgs}
 	}
+}
+
+func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
+	_, c, err := resolveSinglePlanAccountClient(accountFlag)
+	return c, err
 }
 
 func planAccountRouter() (*linear.MultiHostCache, error) {
@@ -311,6 +324,8 @@ func newPlanCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newPlanAuthCmd())
 	cmd.AddCommand(newPlanInitCmd())
+	cmd.AddCommand(newPlanProjectCmd())
+	cmd.AddCommand(newPlanMilestoneCmd())
 	cmd.AddCommand(newPlanListCmd())
 	cmd.AddCommand(newPlanLinkCmd())
 	cmd.AddCommand(newPlanUnlinkCmd())
@@ -1572,7 +1587,7 @@ func newPlanResultCmd() *cobra.Command {
 func newPlanIssueCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "issue",
-		Short: "Inspect and mutate individual plan issues and blocks edges",
+		Short: "Inspect and mutate individual plan issues and relations",
 	}
 	cmd.AddCommand(newPlanIssueShowCmd())
 	cmd.AddCommand(newPlanIssueCreateCmd())
@@ -1580,7 +1595,40 @@ func newPlanIssueCmd() *cobra.Command {
 	cmd.AddCommand(newPlanIssueCommentCmd())
 	cmd.AddCommand(newPlanIssueBlockCmd())
 	cmd.AddCommand(newPlanIssueUnblockCmd())
+	cmd.AddCommand(newPlanIssueDuplicateCmd())
+	cmd.AddCommand(newPlanIssueSupersedeCmd())
+	cmd.AddCommand(newPlanIssueRelateCmd())
+	cmd.AddCommand(newPlanIssueUnrelateCmd())
 	return cmd
+}
+
+func getPlanIssueDaemonFirst(cmd *cobra.Command, key, accountFlag string) (linear.Issue, error) {
+	acct, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return linear.Issue{}, err
+	}
+	normKey, err := planIssueKey(key)
+	if err != nil {
+		return linear.Issue{}, err
+	}
+	ctx := cmdContext(cmd)
+	client, cerr := resolveGridClient(cmd)
+	if cerr == nil {
+		iss, lerr := client.GetPlanIssue(ctx, normKey, acct)
+		if lerr == nil {
+			return iss, nil
+		}
+		if !canFallbackPlanLinkDirect(cmd, lerr) {
+			return linear.Issue{}, lerr
+		}
+	} else if !canFallbackPlanLinkDirect(cmd, cerr) {
+		return linear.Issue{}, cerr
+	}
+	_, lClient, err := directClientForIssue(ctx, acct, normKey)
+	if err != nil {
+		return linear.Issue{}, err
+	}
+	return lClient.GetIssue(ctx, normKey)
 }
 
 func newPlanIssueShowCmd() *cobra.Command {
@@ -1592,11 +1640,7 @@ func newPlanIssueShowCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			iss, err := client.GetPlanIssue(cmd.Context(), args[0], accountFlag)
+			iss, err := getPlanIssueDaemonFirst(cmd, args[0], accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1605,6 +1649,9 @@ func newPlanIssueShowCmd() *cobra.Command {
 			}
 			sink.Dataf("%s [%s] (%s · %s) — %s\n", iss.Identifier, iss.StateName, optionalColumn(iss.Kind), optionalColumn(iss.Repo), iss.Title)
 			sink.Dataf("URL: %s\n", iss.URL)
+			if iss.MilestoneName != "" {
+				sink.Dataf("Milestone: %s\n", iss.MilestoneName)
+			}
 			if iss.ParentKey != "" {
 				sink.Dataf("Parent: %s\n", iss.ParentKey)
 			}
@@ -1613,6 +1660,9 @@ func newPlanIssueShowCmd() *cobra.Command {
 			}
 			if len(iss.Blocks) > 0 {
 				sink.Dataf("Blocks: %s\n", strings.Join(iss.Blocks, ", "))
+			}
+			if len(iss.Related) > 0 {
+				sink.Dataf("Related: %s\n", strings.Join(iss.Related, ", "))
 			}
 			if iss.Result != nil {
 				sink.Dataf("\n%s\n", iss.Result.Body)
