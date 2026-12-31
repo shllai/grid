@@ -8,9 +8,9 @@ description: "Server tick, frontier classification, Linear default states, PR an
 
 ## Runtime and ownership
 
-Linear owns project policy, issues, results and dependency edges. `internal/serverruntime/plan_runtime.go` looks up the workspace's bound project in the singleton Grid store, serializes ticks by workspace and resolves the [account client](/grid/automation/linear-accounts.md). `owner_host` fences execution. The host loop runs independently of a Plan view. Human answers and policy changes can wake the loop and kick a bound workspace tick.
+Linear owns project policy, issues, results and dependency edges. `internal/serverruntime/plan_runtime.go` resolves bound plans into qualified `operator.PlanKey` (`<org>:<project>`) values, serializes ticks per `PlanKey` across `HostLoop`, background `planKicker` kicks, and `POST /api/plans/{id}/tick` via `LockPlanTick`, and resolves the [account client](/grid/automation/linear-accounts.md). `owner_host` fences execution. Distinct plans on the same host progress concurrently while competing ticks for one plan serialize. The host loop runs independently of a Plan view. Human answers and policy changes can wake the loop and kick the plan's tick.
 
-`internal/planmachine/tick.go` snapshots the graph, [Autopilot](/grid/automation/autopilot.md) queue and live panes. It reconciles evidence, classifies the frontier, dispatches eligible leaves and deduplicates notifications for human work, quiescence and completion. A quiet plan can still have blocked or deferred work.
+`internal/planmachine/tick.go` snapshots the graph, plan-scoped [Autopilot](/grid/automation/autopilot.md) queue (`autopilot.SnapshotPlanQueue`), and live panes. Plan worktrees and branches use `operator.PlanWorktreeName` (`plan-<org>_<project>_<lower(key)>`, compacted deterministically with `__<digest>_` above 128 bytes). `GHPRProbe.FindIssuePR` checks the recorded branch, canonical plan branch, and plan-qualified title search (`Plan: <org>:<project>` or Linear URL) so identical issue keys across Linear organizations never share workers or PRs. It reconciles evidence, classifies the frontier, dispatches eligible leaves and deduplicates notifications per `PlanKey` for human work, quiescence and completion. A quiet plan can still have blocked or deferred work.
 
 ## Derived state
 
