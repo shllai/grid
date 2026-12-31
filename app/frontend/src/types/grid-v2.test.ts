@@ -170,6 +170,8 @@ describe("Grid Pages API v2 shared contract fixtures", () => {
     expect(operationsFixture.bind_plan.path).toBe(GRID_V2_PATHS.planBindingsBind);
     expect(operationsFixture.unbind_plan.path).toBe(GRID_V2_PATHS.planBindingsUnbind);
     expect(operationsFixture.set_plan_operator.path).toBe(GRID_V2_PATHS.planBindingsOperator);
+    expect(operationsFixture.set_host_operator.path).toBe(GRID_V2_PATHS.workspaceOperator);
+    expect(operationsFixture.clear_host_operator.path).toBe(GRID_V2_PATHS.workspaceOperator);
 
     const seen = new Set<string>();
     for (const tc of errorsFixture.cases) {

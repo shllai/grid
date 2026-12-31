@@ -54,18 +54,19 @@ var schemaV3DDL = []string{
 	`CREATE INDEX IF NOT EXISTS idx_id_registry_kind_state
 		ON id_registry(kind, state);`,
 	`CREATE TABLE IF NOT EXISTS workspace (
-		id               INTEGER PRIMARY KEY CHECK (id = 1),
-		host_id          TEXT    NOT NULL UNIQUE REFERENCES id_registry(id),
-		schema_version   INTEGER NOT NULL DEFAULT 3 CHECK (schema_version = 3),
-		rev              INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
-		updated_at       TEXT    NOT NULL,
-		name             TEXT    NOT NULL DEFAULT '',
-		canonical_origin TEXT    NOT NULL DEFAULT '',
-		default_cwd      TEXT    NOT NULL DEFAULT '',
-		agent_preset     TEXT    NOT NULL DEFAULT '',
-		operator_root    TEXT    NOT NULL DEFAULT '',
-		selected_page_id TEXT    NOT NULL DEFAULT '',
-		page_order_json  TEXT    NOT NULL DEFAULT '[]'
+		id                   INTEGER PRIMARY KEY CHECK (id = 1),
+		host_id              TEXT    NOT NULL UNIQUE REFERENCES id_registry(id),
+		schema_version       INTEGER NOT NULL DEFAULT 3 CHECK (schema_version = 3),
+		rev                  INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
+		updated_at           TEXT    NOT NULL,
+		name                 TEXT    NOT NULL DEFAULT '',
+		canonical_origin     TEXT    NOT NULL DEFAULT '',
+		default_cwd          TEXT    NOT NULL DEFAULT '',
+		agent_preset         TEXT    NOT NULL DEFAULT '',
+		operator_root        TEXT    NOT NULL DEFAULT '',
+		host_operator_tab_id TEXT    NOT NULL DEFAULT '',
+		selected_page_id     TEXT    NOT NULL DEFAULT '',
+		page_order_json      TEXT    NOT NULL DEFAULT '[]'
 	);`,
 	`CREATE TABLE IF NOT EXISTS pages (
 		id              TEXT PRIMARY KEY REFERENCES id_registry(id),
@@ -152,8 +153,10 @@ type StoreOptions struct {
 // never appear in public API v2 wire JSON.
 type TerminalBinding struct {
 	TabID           string
+	Kind            gridv2.TabKind
 	TerminalID      uint64
 	LastIncarnation uint64
+	BindingCleanup  *gridv2.TabBindingCleanupResult
 }
 
 // storedTabSpec is the JSON blob persisted in tabs.spec_json. It contains only

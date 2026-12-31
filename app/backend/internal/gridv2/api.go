@@ -15,11 +15,12 @@ const (
 	PathHealth = "/api/health"
 
 	// Singleton host Workspace & resolution
-	PathWorkspace       = "/api/grid/workspace"
-	PathWorkspaceUpdate = "/api/grid/workspace/update"
-	PathWorkspaceSelect = "/api/grid/workspace/select"
-	PathResolve         = "/api/grid/resolve"
-	PathOpLookup        = "/api/grid/ops/{opId}"
+	PathWorkspace         = "/api/grid/workspace"
+	PathWorkspaceUpdate   = "/api/grid/workspace/update"
+	PathWorkspaceSelect   = "/api/grid/workspace/select"
+	PathWorkspaceOperator = "/api/grid/workspace/operator"
+	PathResolve           = "/api/grid/resolve"
+	PathOpLookup          = "/api/grid/ops/{opId}"
 
 	// Pages (pg_<12>)
 	PathPages             = "/api/grid/pages"
@@ -464,23 +465,79 @@ type UnbindPlanReq struct {
 	PlanKey     string `json:"plan_key"`
 }
 
+// OperatorHandoffAttempt summarizes one active attempt included in an
+// OperatorHandoffSummary during Plan or Host Operator takeover.
+type OperatorHandoffAttempt struct {
+	IssueKey string `json:"issue_key,omitempty"`
+	PlanKey  string `json:"plan_key,omitempty"`
+	TabID    string `json:"tab_id,omitempty"`
+	Stage    string `json:"stage,omitempty"`
+	PRNumber int    `json:"pr_number,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+// OperatorHandoffSummary is the compact structured handoff snapshot returned on
+// atomic Plan Operator or Host Operator takeover.
+type OperatorHandoffSummary struct {
+	Role           OperatorRole             `json:"role"`
+	PlanKey        string                   `json:"plan_key,omitempty"`
+	FromTabID      string                   `json:"from_tab_id,omitempty"`
+	FromTabTitle   string                   `json:"from_tab_title,omitempty"`
+	ToTabID        string                   `json:"to_tab_id,omitempty"`
+	ToTabTitle     string                   `json:"to_tab_title,omitempty"`
+	BoundPlans     []string                 `json:"bound_plans,omitempty"`
+	ActiveAttempts []OperatorHandoffAttempt `json:"active_attempts,omitempty"`
+	OpenClaims     int                      `json:"open_claims,omitempty"`
+	NeedsYouCount  int                      `json:"needs_you_count,omitempty"`
+	NeedsYouKeys   []string                 `json:"needs_you_keys,omitempty"`
+	Note           string                   `json:"note,omitempty"`
+	Text           string                   `json:"text"`
+	Delivered      bool                     `json:"delivered"`
+}
+
+// SetHostOperatorReq assigns or clears (operator_tab_id == "") the optional
+// Host Operator terminal Tab on this host Workspace.
+type SetHostOperatorReq struct {
+	ExpectedRev           int64   `json:"expected_rev"`
+	OpID                  string  `json:"op_id,omitempty"`
+	OperatorTabID         string  `json:"operator_tab_id"`
+	ExpectedOperatorTabID *string `json:"expected_operator_tab_id,omitempty"`
+	TargetHostID          string  `json:"target_host_id,omitempty"`
+	HandoffNote           string  `json:"handoff_note,omitempty"`
+	DeliverHandoff        bool    `json:"deliver_handoff,omitempty"`
+}
+
+// SetHostOperatorResp is returned by POST /api/grid/workspace/operator.
+type SetHostOperatorResp struct {
+	Workspace             WorkspaceDoc            `json:"workspace"`
+	Selection             WorkspaceSelection      `json:"selection"`
+	PreviousOperatorTabID string                  `json:"previous_operator_tab_id,omitempty"`
+	HandoffSummary        *OperatorHandoffSummary `json:"handoff_summary,omitempty"`
+	IdempotentReplay      bool                    `json:"idempotent_replay"`
+}
+
 // SetPlanOperatorReq assigns or clears (operator_tab_id == "") the Operator Tab
 // for an existing plan binding on this host.
 type SetPlanOperatorReq struct {
-	ExpectedRev   int64  `json:"expected_rev"`
-	OpID          string `json:"op_id,omitempty"`
-	PlanKey       string `json:"plan_key"`
-	OperatorTabID string `json:"operator_tab_id"`
-	TargetHostID  string `json:"target_host_id,omitempty"`
+	ExpectedRev           int64   `json:"expected_rev"`
+	OpID                  string  `json:"op_id,omitempty"`
+	PlanKey               string  `json:"plan_key"`
+	OperatorTabID         string  `json:"operator_tab_id"`
+	ExpectedOperatorTabID *string `json:"expected_operator_tab_id,omitempty"`
+	TargetHostID          string  `json:"target_host_id,omitempty"`
+	HandoffNote           string  `json:"handoff_note,omitempty"`
+	DeliverHandoff        bool    `json:"deliver_handoff,omitempty"`
 }
 
 // PlanBindingMutationResp is returned by bind and operator-assignment mutations.
 type PlanBindingMutationResp struct {
-	HostID           string        `json:"host_id"`
-	Rev              int64         `json:"rev"`
-	Binding          PlanBinding   `json:"binding"`
-	Bindings         []PlanBinding `json:"bindings"`
-	IdempotentReplay bool          `json:"idempotent_replay"`
+	HostID                string                  `json:"host_id"`
+	Rev                   int64                   `json:"rev"`
+	Binding               PlanBinding             `json:"binding"`
+	Bindings              []PlanBinding           `json:"bindings"`
+	PreviousOperatorTabID string                  `json:"previous_operator_tab_id,omitempty"`
+	HandoffSummary        *OperatorHandoffSummary `json:"handoff_summary,omitempty"`
+	IdempotentReplay      bool                    `json:"idempotent_replay"`
 }
 
 // UnbindPlanResp is returned by POST /api/grid/plan-bindings/unbind.

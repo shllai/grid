@@ -69,6 +69,8 @@ type HostLoopDeps struct {
 	GCStaleWorkspacesWithOptions func(path string, live []string, opts operator.GCStaleOptions) (operator.GCResult, error)
 	CheckHost                    func(ctx context.Context, path string, servers []string, opts operator.CheckOptions) (operator.HostCheckResult, error)
 	LaunchWindow                 func(ctx context.Context, hostServer, workspace, name, cwd, shellCmd, runID string) (tmux.WindowBirth, error)
+	HeadlessRunner               *HeadlessChoreRunner
+	LaunchHeadlessTriage         func(ctx context.Context, statePath, scope, dir string, rec Record) error
 	CronTicker                   func() bool
 	MaxConcurrentRuns            func() int
 	SweepCronLoop                func(dir, slug string) ([]string, error)
@@ -133,24 +135,6 @@ func NewHostLoop(deps HostLoopDeps) *HostLoop {
 	if deps.ListServers == nil {
 		deps.ListServers = tmux.ListServers
 	}
-	if deps.ListRunWindows == nil {
-		deps.ListRunWindows = tmux.ListOperatorRunWindows
-	}
-	if deps.ListWindows == nil {
-		deps.ListWindows = listAllServerWindows
-	}
-	if deps.GCStaleWorkspacesWithOptions == nil && deps.GCStaleWorkspaces == nil {
-		deps.GCStaleWorkspacesWithOptions = operator.GCStaleWorkspacesWithOptions
-	}
-	if deps.StartupGCGrace == 0 {
-		deps.StartupGCGrace = DefaultStartupGCGrace
-	}
-	if deps.CheckHost == nil {
-		deps.CheckHost = operator.CheckHost
-	}
-	if deps.LaunchWindow == nil {
-		deps.LaunchWindow = launchHostWindowFn
-	}
 	if deps.CronTicker == nil {
 		deps.CronTicker = func() bool { return settings.Load().CronTicker }
 	}
@@ -165,6 +149,35 @@ func NewHostLoop(deps HostLoopDeps) *HostLoop {
 	}
 	if deps.NewRunID == nil {
 		deps.NewRunID = NewRunID
+	}
+	if deps.LaunchWindow == nil && deps.LaunchHeadlessTriage == nil {
+		if deps.HeadlessRunner == nil {
+			deps.HeadlessRunner = NewHeadlessChoreRunner(HeadlessChoreRunnerOptions{
+				StatePathFn:       deps.StatePath,
+				MaxConcurrentRuns: deps.MaxConcurrentRuns,
+				Now:               deps.Now,
+				NewRunID:          deps.NewRunID,
+			})
+		}
+		deps.LaunchHeadlessTriage = deps.HeadlessRunner.LaunchTriage
+		if deps.ListRunWindows == nil {
+			deps.ListRunWindows = deps.HeadlessRunner.ListRunWindows
+		}
+	}
+	if deps.ListRunWindows == nil {
+		deps.ListRunWindows = tmux.ListOperatorRunWindows
+	}
+	if deps.ListWindows == nil {
+		deps.ListWindows = listAllServerWindows
+	}
+	if deps.GCStaleWorkspacesWithOptions == nil && deps.GCStaleWorkspaces == nil {
+		deps.GCStaleWorkspacesWithOptions = operator.GCStaleWorkspacesWithOptions
+	}
+	if deps.StartupGCGrace == 0 {
+		deps.StartupGCGrace = DefaultStartupGCGrace
+	}
+	if deps.CheckHost == nil {
+		deps.CheckHost = operator.CheckHost
 	}
 	if deps.DeterministicInterval <= 0 {
 		deps.DeterministicInterval = DefaultDeterministicInterval
@@ -205,6 +218,15 @@ func (h *HostLoop) NotifyWake() {
 // Start launches the HostLoop background goroutine until ctx is cancelled.
 func (h *HostLoop) Start(ctx context.Context) {
 	h.startOnce.Do(func() {
+		if h.deps.HeadlessRunner != nil {
+			h.deps.HeadlessRunner.SetParentContext(ctx)
+			h.deps.HeadlessRunner.SetOnRunFinished(func(_, _ string, _ HeadlessChoreKind) {
+				h.NotifyWake()
+			})
+			if statePath, err := h.deps.StatePath(); err == nil {
+				h.deps.HeadlessRunner.ReconcileOrphanedRuns(statePath)
+			}
+		}
 		go h.run(ctx)
 	})
 }
@@ -212,6 +234,9 @@ func (h *HostLoop) Start(ctx context.Context) {
 // Wait blocks until the background goroutine started by Start has exited.
 func (h *HostLoop) Wait() {
 	<-h.doneCh
+	if h.deps.HeadlessRunner != nil {
+		h.deps.HeadlessRunner.Shutdown()
+	}
 }
 
 func (h *HostLoop) run(ctx context.Context) {
@@ -816,10 +841,16 @@ func (h *HostLoop) drainQueuedRuns(
 			slog.Warn("host loop: clearing queued flag failed", "scope", scope, "run", rec.ID, "err", err)
 			continue
 		}
-		if err := openHostRunWindow(ctx, h.deps.HostServer, scope, dir, rec, true, nil, h.deps.LaunchWindow); err != nil {
-			markLost(recPath, rec, "launch: "+firstLine(err.Error()))
-			NoteFailure(statePath, rec.Changed, "launch: "+firstLine(err.Error()))
-			slog.Warn("host loop: launching queued run failed", "scope", scope, "run", rec.ID, "err", err)
+		var launchErr error
+		if h.deps.LaunchHeadlessTriage != nil {
+			launchErr = h.deps.LaunchHeadlessTriage(ctx, statePath, scope, dir, rec)
+		} else {
+			launchErr = openHostRunWindow(ctx, h.deps.HostServer, scope, dir, rec, true, nil, h.deps.LaunchWindow)
+		}
+		if launchErr != nil {
+			markLost(recPath, rec, "launch: "+firstLine(launchErr.Error()))
+			NoteFailure(statePath, rec.Changed, "launch: "+firstLine(launchErr.Error()))
+			slog.Warn("host loop: launching queued run failed", "scope", scope, "run", rec.ID, "err", launchErr)
 			continue
 		}
 		activeScopes[scope] = rec.ID
@@ -1229,10 +1260,16 @@ func (h *HostLoop) dispatchTriageRuns(
 			continue
 		}
 		_ = WriteCheckRecord(dir, item.fireID, newCheckRecord(FormatTime(now), item.reason, item.checkRes, item.fireID))
-		if err := openHostRunWindow(ctx, h.deps.HostServer, item.scope, dir, rec, true, nil, h.deps.LaunchWindow); err != nil {
-			markLost(recPath, rec, "launch: "+firstLine(err.Error()))
-			NoteFailure(statePath, rec.Changed, "launch: "+firstLine(err.Error()))
-			slog.Warn("host loop: launching triage run failed", "scope", item.scope, "run", item.fireID, "err", err)
+		var launchErr error
+		if h.deps.LaunchHeadlessTriage != nil {
+			launchErr = h.deps.LaunchHeadlessTriage(ctx, statePath, item.scope, dir, rec)
+		} else {
+			launchErr = openHostRunWindow(ctx, h.deps.HostServer, item.scope, dir, rec, true, nil, h.deps.LaunchWindow)
+		}
+		if launchErr != nil {
+			markLost(recPath, rec, "launch: "+firstLine(launchErr.Error()))
+			NoteFailure(statePath, rec.Changed, "launch: "+firstLine(launchErr.Error()))
+			slog.Warn("host loop: launching triage run failed", "scope", item.scope, "run", item.fireID, "err", launchErr)
 			continue
 		}
 		activeScopes[item.scope] = item.fireID

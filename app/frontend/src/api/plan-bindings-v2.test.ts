@@ -149,10 +149,16 @@ describe("plan-bindings-v2 client", () => {
       op_id: "op_set_explicit",
       plan_key: "shllai:960a9fcf1722",
       operator_tab_id: "tab_9fx2r6m3vw7b",
+      expected_operator_tab_id: "tab_7kf3m9x2qp4d",
+      handoff_note: "Handing off plan",
+      deliver_handoff: true,
       target_host_id: "host_y8m4k2qx7n3p",
     });
     expect(assigned.rev).toBe(9);
     expect(calls[1].body.op_id).toBe("op_set_explicit");
+    expect(calls[1].body.expected_operator_tab_id).toBe("tab_7kf3m9x2qp4d");
+    expect(calls[1].body.handoff_note).toBe("Handing off plan");
+    expect(calls[1].body.deliver_handoff).toBe(true);
 
     const cleared = await clearPlanOperatorV2({
       expected_rev: 9,

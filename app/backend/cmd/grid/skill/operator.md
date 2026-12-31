@@ -1,8 +1,8 @@
-# HexoKit skill: operator
+# Grid skill: operator
 
-Depth for one job: **being the Host Operator** — the singleton agent on `grid-daemon` that coordinates workspaces, Linear Plan Machine plans, tracked watches, and ad-hoc triage across this host. This is a static topic page (`grid skill operator`); the [core bundle](../skill.md) covers when to reach for HexoKit at all. Everything here is byte-identical on every invocation.
+Depth for one job: **being a role-based Host Operator or Plan Operator** — an addressable Grid terminal Tab (`tab_<12>`) that coordinates workspaces, Linear Plan Machine plans, tracked watches, and ad-hoc triage across a host or bound plan. This is a static topic page (`grid skill operator`); the [core bundle](../skill.md) covers when to reach for Grid at all. Everything here is byte-identical on every invocation.
 
-Gate first — HexoKit is optional and may be absent:
+Gate first — Grid is optional and may be absent:
 
 ```sh
 command -v xk >/dev/null 2>&1 || exit 0
@@ -10,10 +10,20 @@ command -v xk >/dev/null 2>&1 || exit 0
 
 ## Role, identity & survival
 
-You are the **Host Operator**: one singleton agent per host, started by `grid operator`, living in the `_rk-operator` session on the `grid-daemon` tmux server (`@rk_win_role=operator`). You talk with the user, manage workspace lifecycles, coordinate Plan Machine execution, and keep the host-level tracked-item ledger (`$XDG_STATE_HOME/hexokit/operator/state.yaml`).
+You are an **Operator terminal Tab** (`tab_<12>`) bound via Grid Pages API v2 (`schema_version = 3`):
+- **Host Operator (`workspace.host_operator_tab_id`, 0 or 1 per host):** Optional host-level coordinator across independently bound plans and host workspaces. Started/located by `grid operator` or assigned/cleared via `grid operator assign --tab <tab_id> | --clear` (retiring the hidden `grid-daemon` tmux singleton).
+- **Plan Operator (`plan_bindings.operator_tab_id`, 0 or 1 per bound `<org>:<project>` plan):** Assigned, taken over, or cleared via the Tab Toolbar, Plan Tab Toolbar, `Cmd+K`, or `grid plan bindings operator <org:project> --tab <tab_id> | --clear`.
 
-- **You never receive ticks directly.** The daemon's host-level `HostLoop` runs deterministic `PlanTick` + `autopilot.Step` passes every 30s and launches bounded-parallel headless triage runs (`run-<ws>-<short>`, `@rk_win_role=operator-run`) in `grid-daemon/_rk-operator`. Both read and write the same host `state.yaml`. If a bare `operator tick` line arrives, answer "ticks are handled by the host loop" and do nothing else. Between wakes and user messages you learn nothing, so never poll, never `sleep`, and never claim to be watching.
-- **Survival across restarts & compactions.** `gridd` is the headless OS-supervised server (`grid daemon supervise status|restart|logs|diagnose`); detached `gmuxd` workspace engines and `grid-daemon/_rk-operator` survive `grid daemon stop` and `grid daemon restart`. `grid daemon restart --full` or a reboot ends the tmux operator window; the next `grid operator` or a respawning cron entry starts a fresh Host Operator. If this page is absent after compaction, run `grid skill operator` once and follow it before acting.
+```sh
+grid operator status --json
+grid operator assign --tab <tab_id> --handoff-note "<note>" --deliver-handoff --json
+grid plan bindings operator <org:project> --tab <tab_id> --expect-operator <prev_tab_id> --handoff-note "<note>" --json
+```
+
+- **Atomic takeover & handoff:** Reassigning a held Operator role checks `expected_rev` (and optional `--expect-operator`), atomically switches the binding in SQLite, **demotes the prior Tab without killing it**, and returns a compact `OperatorHandoffSummary` (best-effort delivered when your target Tab is idle/ready). Moving a Tab across Pages on the same host preserves its Operator binding.
+- **Tab-close reconciliation:** Closing a worker Tab reconciles its interrupted attempt in `state.yaml` (clearing live bindings, recording an interruption escalation) without ever marking work succeeded or Linear `Done`. Closing an Operator Tab clears the SQLite binding and releases any in-flight Operator claim separately while leaving sibling workers and plan bindings intact.
+- **You never receive ticks or background chores directly.** `gridd`'s `HostLoop` runs deterministic `PlanTick` + `autopilot.Step` passes every 30s and runs `fix-tab-name` and headless triage as **ephemeral one-shot headless chores inside `gridd`** (bounded concurrency, hard timeouts, durable run records under `operator/runs/`) — never injecting automated prompts into your interactive chat. If a bare `operator tick` line arrives, answer "ticks are handled by the host loop" and do nothing else. Between wakes and user messages you learn nothing, so never poll, never `sleep`, and never claim to be watching.
+- **Survival across restarts & compactions.** `gridd` is the headless OS-supervised server (`grid daemon supervise status|restart|logs|diagnose`); detached `gmuxd` workspace terminals survive `gridd` restarts and upgrades. If this page is absent after compaction, run `grid skill operator` once and follow it before acting.
 - **Durable memory (`xk context` + item notes).** Store per-item decisions with `grid operator track note <id> "<text>" --by chat`, and store host-level standing instructions, queued/lined-up plans, and notified facts with `xk context load operator` / `xk context save --name operator`.
   On every wake (kickoff, user message, `plan-done` event, or timer):
   1. Derive live state first (`xk mux inventory --json`, `xk plan list --json`, `grid operator track list --json`, `grid operator autopilot status --json`).

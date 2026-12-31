@@ -17,6 +17,7 @@ export const GRID_V2_PUBLIC_ID_BODY_LEN = 12;
 
 export type PublicIdKind = "host" | "page" | "tab";
 export type TabKind = "terminal" | "webview" | "plan" | "settings";
+export type OperatorRoleV2 = "plan" | "host";
 export type SplitDir = "h" | "v";
 export type SplitSide = "before" | "after";
 export type TabPlacementMode = "solo" | "top_left" | "focused" | "tab_pane";
@@ -93,6 +94,7 @@ export const GRID_V2_PATHS = {
   workspace: "/api/grid/workspace",
   workspaceUpdate: "/api/grid/workspace/update",
   workspaceSelect: "/api/grid/workspace/select",
+  workspaceOperator: "/api/grid/workspace/operator",
   resolve: "/api/grid/resolve",
   opLookup: (opId: string) => `/api/grid/ops/${encodeURIComponent(opId)}`,
   pages: "/api/grid/pages",

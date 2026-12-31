@@ -255,7 +255,7 @@ func TestTableOperatorRequestRow(t *testing.T) {
 		t.Errorf("literals = %v, want [--json]", literals)
 	}
 
-	for _, want := range []string{"fix-tab-name", "annotate-tab", "user-message", "queued", "--list"} {
+	for _, want := range []string{"fix-tab-name", "annotate-tab", "user-message", "--list"} {
 		if !strings.Contains(row.Description, want) {
 			t.Errorf("description missing %q: %q", want, row.Description)
 		}
@@ -281,8 +281,11 @@ func TestTableOperatorRow(t *testing.T) {
 	if serverArgFound == nil || serverArgFound.Flag != "-L" || serverArgFound.Required {
 		t.Errorf("operator server arg = %+v, want optional -L flag", serverArgFound)
 	}
-	if !strings.Contains(row.Description, "rk-daemon/_rk-operator") {
-		t.Errorf("operator description missing rk-daemon/_rk-operator: %q", row.Description)
+	if !strings.Contains(row.Description, "host_operator_tab_id") {
+		t.Errorf("operator description missing host_operator_tab_id: %q", row.Description)
+	}
+	if strings.Contains(row.Description, "_rk-operator") {
+		t.Errorf("operator description still references _rk-operator: %q", row.Description)
 	}
 }
 

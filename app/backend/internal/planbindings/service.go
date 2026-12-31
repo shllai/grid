@@ -34,6 +34,12 @@ type TabOwnershipChecker interface {
 	CheckTabOwnershipTx(ctx context.Context, tx gridv2.SQLTx, tabID string) (TabOwnership, error)
 }
 
+// TabKindChecker optionally reports the TabKind of an owned Tab inside tx so
+// Operator assignment can reject non-terminal Tabs with 400 invalid_request.
+type TabKindChecker interface {
+	CheckTabKindTx(ctx context.Context, tx gridv2.SQLTx, tabID string) (gridv2.TabKind, error)
+}
+
 // WorkspaceCoordinator is the narrow bridge between SHL-203's plan bindings
 // service and SHL-204's schema v3 core host Workspace store.
 //
@@ -205,7 +211,7 @@ func (s *Service) Bind(ctx context.Context, req gridv2.BindPlanReq) (gridv2.Plan
 
 	raw, replay, err := s.coord.MutateTx(ctx, req.ExpectedRev, req.OpID, digest, func(ctx context.Context, tx gridv2.SQLTx, hostID string, nextRev int64) ([]byte, error) {
 		if req.OperatorTabID != "" {
-			if err := s.verifyOwnedTabTx(ctx, tx, hostID, req.OperatorTabID); err != nil {
+			if err := s.verifyOperatorTabTx(ctx, tx, hostID, req.OperatorTabID); err != nil {
 				return nil, err
 			}
 		}
@@ -287,8 +293,8 @@ func (s *Service) Unbind(ctx context.Context, req gridv2.UnbindPlanReq) (gridv2.
 	return resp, nil
 }
 
-// SetOperator assigns an opaque Tab ID on this host as Operator Tab for a bound
-// plan_key, or clears the Operator Tab when req.OperatorTabID == "".
+// SetOperator assigns an opaque terminal Tab ID on this host as Operator Tab
+// for a bound plan_key, or clears the Operator Tab when req.OperatorTabID == "".
 func (s *Service) SetOperator(ctx context.Context, req gridv2.SetPlanOperatorReq) (gridv2.PlanBindingMutationResp, error) {
 	if s == nil || s.coord == nil {
 		return gridv2.PlanBindingMutationResp{}, errors.New("planbindings: service not configured")
@@ -305,6 +311,11 @@ func (s *Service) SetOperator(ctx context.Context, req gridv2.SetPlanOperatorReq
 			return gridv2.PlanBindingMutationResp{}, fmt.Errorf("%w: invalid operator_tab_id: %v", ErrValidation, err)
 		}
 	}
+	if req.ExpectedOperatorTabID != nil && *req.ExpectedOperatorTabID != "" {
+		if err := gridv2.ValidateTabID(*req.ExpectedOperatorTabID); err != nil {
+			return gridv2.PlanBindingMutationResp{}, fmt.Errorf("%w: invalid expected_operator_tab_id: %v", ErrValidation, err)
+		}
+	}
 	if req.TargetHostID != "" {
 		if err := gridv2.ValidateHostID(req.TargetHostID); err != nil {
 			return gridv2.PlanBindingMutationResp{}, fmt.Errorf("%w: invalid target_host_id: %v", ErrValidation, err)
@@ -312,15 +323,21 @@ func (s *Service) SetOperator(ctx context.Context, req gridv2.SetPlanOperatorReq
 	}
 
 	digest := computeDigest(struct {
-		Op            string `json:"op"`
-		PlanKey       string `json:"plan_key"`
-		OperatorTabID string `json:"operator_tab_id"`
-		TargetHostID  string `json:"target_host_id"`
+		Op                    string  `json:"op"`
+		PlanKey               string  `json:"plan_key"`
+		OperatorTabID         string  `json:"operator_tab_id"`
+		ExpectedOperatorTabID *string `json:"expected_operator_tab_id,omitempty"`
+		TargetHostID          string  `json:"target_host_id"`
+		HandoffNote           string  `json:"handoff_note,omitempty"`
+		DeliverHandoff        bool    `json:"deliver_handoff,omitempty"`
 	}{
-		Op:            "set_operator",
-		PlanKey:       pk.String(),
-		OperatorTabID: req.OperatorTabID,
-		TargetHostID:  req.TargetHostID,
+		Op:                    "set_operator",
+		PlanKey:               pk.String(),
+		OperatorTabID:         req.OperatorTabID,
+		ExpectedOperatorTabID: req.ExpectedOperatorTabID,
+		TargetHostID:          req.TargetHostID,
+		HandoffNote:           req.HandoffNote,
+		DeliverHandoff:        req.DeliverHandoff,
 	})
 
 	raw, replay, err := s.coord.MutateTx(ctx, req.ExpectedRev, req.OpID, digest, func(ctx context.Context, tx gridv2.SQLTx, hostID string, nextRev int64) ([]byte, error) {
@@ -332,11 +349,11 @@ func (s *Service) SetOperator(ctx context.Context, req gridv2.SetPlanOperatorReq
 			}
 		}
 		if req.OperatorTabID != "" {
-			if err := s.verifyOwnedTabTx(ctx, tx, hostID, req.OperatorTabID); err != nil {
+			if err := s.verifyOperatorTabTx(ctx, tx, hostID, req.OperatorTabID); err != nil {
 				return nil, err
 			}
 		}
-		binding, err := SetOperatorTx(ctx, tx, s.now(), pk.String(), req.OperatorTabID)
+		binding, prevOp, err := SetOperatorTakeoverTx(ctx, tx, s.now(), pk.String(), req.OperatorTabID, req.ExpectedOperatorTabID, nextRev-1)
 		if err != nil {
 			return nil, err
 		}
@@ -345,11 +362,12 @@ func (s *Service) SetOperator(ctx context.Context, req gridv2.SetPlanOperatorReq
 			return nil, err
 		}
 		resp := gridv2.PlanBindingMutationResp{
-			HostID:           hostID,
-			Rev:              nextRev,
-			Binding:          binding,
-			Bindings:         bindings,
-			IdempotentReplay: false,
+			HostID:                hostID,
+			Rev:                   nextRev,
+			Binding:               binding,
+			Bindings:              bindings,
+			PreviousOperatorTabID: prevOp,
+			IdempotentReplay:      false,
 		}
 		return json.Marshal(resp)
 	})
@@ -473,6 +491,22 @@ func (s *Service) UnlinkIssueTab(ctx context.Context, expectedRev int64, opID, p
 		return false, 0, false, &StoreCorruptError{Err: fmt.Errorf("decode unlink_issue_tab receipt: %w", err)}
 	}
 	return rec.Deleted, rec.Rev, replay, nil
+}
+
+func (s *Service) verifyOperatorTabTx(ctx context.Context, tx gridv2.SQLTx, hostID, tabID string) error {
+	if err := s.verifyOwnedTabTx(ctx, tx, hostID, tabID); err != nil {
+		return err
+	}
+	if kc, ok := s.coord.(TabKindChecker); ok {
+		kind, err := kc.CheckTabKindTx(ctx, tx, tabID)
+		if err != nil {
+			return err
+		}
+		if kind != gridv2.TabTerminal {
+			return fmt.Errorf("%w: operator tab %s must be kind terminal, got %s", ErrValidation, tabID, kind)
+		}
+	}
+	return nil
 }
 
 func (s *Service) verifyOwnedTabTx(ctx context.Context, tx gridv2.SQLTx, hostID, tabID string) error {

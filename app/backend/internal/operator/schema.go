@@ -351,11 +351,15 @@ type Attempt struct {
 	Worktree        string                            `yaml:"worktree,omitempty" json:"worktree,omitempty"`
 	Branch          string                            `yaml:"branch,omitempty" json:"branch,omitempty"`
 	BaseSHA         string                            `yaml:"base_sha,omitempty" json:"base_sha,omitempty"`
+	TabID           string                            `yaml:"tab_id,omitempty" json:"tab_id,omitempty"`
+	OperatorTabID   string                            `yaml:"operator_tab_id,omitempty" json:"operator_tab_id,omitempty"`
 	Pane            string                            `yaml:"pane,omitempty" json:"pane,omitempty"`
 	PanePID         int                               `yaml:"pane_pid,omitempty" json:"pane_pid,omitempty"`
 	Session         string                            `yaml:"session,omitempty" json:"session,omitempty"`
 	Stage           string                            `yaml:"stage,omitempty" json:"stage,omitempty"`
 	Agent           string                            `yaml:"agent,omitempty" json:"agent,omitempty"`
+	Interrupted     bool                              `yaml:"interrupted,omitempty" json:"interrupted,omitempty"`
+	InterruptedAt   string                            `yaml:"interrupted_at,omitempty" json:"interrupted_at,omitempty"`
 	DoneAt          *string                           `yaml:"done_at" json:"done_at"`
 	Paused          bool                              `yaml:"paused,omitempty" json:"paused,omitempty"`
 	Escalated       map[string]interface{}            `yaml:"escalated" json:"escalated"`

@@ -501,6 +501,9 @@ func (e *engine) attach(ctx context.Context, a operator.Attempt, repo string, re
 		}
 		cur := &st.Attempts[idx]
 		cur.Pane = res.PaneID
+		if gridv2.ValidateTabID(res.PaneID) == nil {
+			cur.TabID = res.PaneID
+		}
 		cur.PanePID = panePID
 		cur.Session = session
 		cur.Worktree = res.WorktreePath

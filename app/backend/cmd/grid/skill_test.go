@@ -631,14 +631,20 @@ func TestSkillConductorDeprecatedRedirect(t *testing.T) {
 	}
 }
 
-// TestOperatorHostSkillRules pins the unified Host Operator skill contracts:
-// singleton on grid-daemon/_rk-operator, context memory, workspace lifecycle,
-// Plan Machine coordination, ad-hoc triage, and zero Conductor-era drift.
+// TestOperatorHostSkillRules pins the unified role-based Operator skill contracts:
+// role-based tab_<12> Host & Plan Operators, atomic takeover, headless chores,
+// context memory, workspace lifecycle, Plan Machine coordination, ad-hoc triage,
+// and zero Conductor-era or _rk-operator singleton drift.
 func TestOperatorHostSkillRules(t *testing.T) {
 	topic := string(skillTopics["operator"])
 	for _, want := range []string{
-		"grid-daemon",
-		"_rk-operator",
+		"tab_<12>",
+		"host_operator_tab_id",
+		"operator_tab_id",
+		"grid operator assign",
+		"grid operator status",
+		"grid plan bindings operator",
+		"ephemeral one-shot headless chores",
 		"xk context load operator",
 		"xk context save --name operator",
 		"xk mux new <workspace>",
@@ -664,7 +670,7 @@ func TestOperatorHostSkillRules(t *testing.T) {
 			t.Errorf("operator topic missing %q", want)
 		}
 	}
-	for _, banned := range []string{"conductor-plan", "depends_on", "_rk-conductor", "xk conductor", "git worktree"} {
+	for _, banned := range []string{"_rk-operator", "conductor-plan", "depends_on", "_rk-conductor", "xk conductor", "git worktree"} {
 		if strings.Contains(topic, banned) {
 			t.Errorf("operator topic carries retired/banned %q", banned)
 		}

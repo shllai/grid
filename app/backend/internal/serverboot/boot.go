@@ -419,10 +419,13 @@ func Run(parentCtx context.Context, opts Options) error {
 		}
 	}
 
+	loopCtx, cancelLoop := context.WithCancel(ctx)
+	var hostLoop *operatorloop.HostLoop
 	if opts.Hooks.BuildHostOperatorLoop != nil {
-		if hostLoop, ok := opts.Hooks.BuildHostOperatorLoop(snapStore); ok {
+		if hl, ok := opts.Hooks.BuildHostOperatorLoop(snapStore); ok {
+			hostLoop = hl
 			apiServer.SetHostWakeNotify(hostLoop.NotifyWake)
-			hostLoop.Start(ctx)
+			hostLoop.Start(loopCtx)
 		}
 	}
 	if allowBackgroundActuation {
@@ -431,7 +434,7 @@ func Run(parentCtx context.Context, opts Options) error {
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, nil, apiServer, chatStatsWorker)
+		shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, nil, apiServer, chatStatsWorker, cancelLoop, hostLoop)
 		releaseOwnership()
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
@@ -477,7 +480,7 @@ func Run(parentCtx context.Context, opts Options) error {
 		}
 	}
 
-	shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, server, apiServer, chatStatsWorker)
+	shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, server, apiServer, chatStatsWorker, cancelLoop, hostLoop)
 	releaseOwnership()
 	return runErr
 }
@@ -490,6 +493,8 @@ func shutdownCleanup(
 	server *http.Server,
 	apiServer *api.Server,
 	chatStatsWorker *daemon.ChatStatsWorker,
+	cancelLoop context.CancelFunc,
+	hostLoop *operatorloop.HostLoop,
 ) {
 	if supervisorErr == nil && supervisor != nil {
 		supCtx, supCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -512,7 +517,14 @@ func shutdownCleanup(
 			slog.Error("shutdown error", "err", err)
 		}
 	}
+	if cancelLoop != nil {
+		cancelLoop()
+	}
+	if hostLoop != nil {
+		hostLoop.Wait()
+	}
 	if apiServer != nil {
+		apiServer.ShutdownHeadlessChores()
 		apiServer.StopPlanKicks(shutdownCtx)
 		if err := apiServer.CloseGridService(); err != nil {
 			slog.Warn("gridpages shutdown error", "err", err)

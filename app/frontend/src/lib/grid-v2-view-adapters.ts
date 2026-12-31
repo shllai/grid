@@ -565,6 +565,8 @@ export interface GridV2SidebarTabItem {
   isFocused: boolean;
   activeWork: boolean;
   isOperator: boolean;
+  isHostOperator: boolean;
+  operatorPlanKeys: string[];
   paneTabCount: number;
   windowInfo: WindowInfo;
   gitBranch?: string;
@@ -696,6 +698,10 @@ export function gridV2PageToSidebarModel(
     const dotState = statusDotState(windowInfo);
     const hasPr = tab.kind === "terminal" && prOwnsGlyph(windowInfo);
     const gitBranch = windowInfo.panes?.[0]?.gitBranch;
+    const isHostOperator = workspace.host_operator_tab_id === tabId;
+    const tabPlanKeys = workspace.plan_bindings
+      .filter((b) => b.operator_tab_id === tabId)
+      .map((b) => b.plan_key);
 
     tabs.push({
       tabId,
@@ -707,7 +713,9 @@ export function gridV2PageToSidebarModel(
       isVisible,
       isFocused,
       activeWork,
-      isOperator: operatorTabIds.has(tabId) || tab.role === "operator",
+      isOperator: isHostOperator || operatorTabIds.has(tabId),
+      isHostOperator,
+      operatorPlanKeys: tabPlanKeys,
       paneTabCount: paneTabCountForTab(page, tabId),
       windowInfo,
       ...(gitBranch ? { gitBranch } : {}),

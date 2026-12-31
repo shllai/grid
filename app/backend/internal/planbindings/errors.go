@@ -85,9 +85,13 @@ func (e *ForeignTabError) Unwrap() error { return ErrForeignTab }
 type RevConflictError struct {
 	ExpectedRev int64
 	CurrentRev  int64
+	Detail      string
 }
 
 func (e *RevConflictError) Error() string {
+	if e.Detail != "" {
+		return e.Detail
+	}
 	return fmt.Sprintf("workspace revision conflict: expected %d, current is %d", e.ExpectedRev, e.CurrentRev)
 }
 

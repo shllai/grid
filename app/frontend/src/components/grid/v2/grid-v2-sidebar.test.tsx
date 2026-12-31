@@ -570,4 +570,43 @@ describe("GridV2Sidebar", () => {
       moveCountBefore,
     );
   });
+
+  it("displays distinct Host OP and Plan OP badges and updates live on takeover", async () => {
+    renderSidebar();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d")).toHaveAttribute(
+      "data-operator-role",
+      "plan",
+    );
+    expect(screen.getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d")).toHaveTextContent(
+      "Plan OP",
+    );
+
+    // Assign tab_9fx2r6m3vw7b as Host Operator via mockServer and refresh
+    const snap = mockServer.getHostState(HOST_A_ID)!.snapshot;
+    const res = mockServer.handleRequest(
+      HOST_A_ID,
+      "POST",
+      "/api/grid/workspace/operator",
+      new Headers({ "X-Grid-Api-Version": "2" }),
+      { expected_rev: snap.workspace!.rev, operator_tab_id: "tab_9fx2r6m3vw7b" },
+    );
+    expect(res.status).toBe(200);
+
+    // Re-render / wait for host operator badge on Scratch row after refresh
+    cleanup();
+    renderSidebar();
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-operator-badge-tab_9fx2r6m3vw7b")).toHaveAttribute(
+        "data-operator-role",
+        "host",
+      ),
+    );
+    expect(screen.getByTestId("grid-v2-operator-badge-tab_9fx2r6m3vw7b")).toHaveTextContent(
+      "Host OP",
+    );
+  });
 });

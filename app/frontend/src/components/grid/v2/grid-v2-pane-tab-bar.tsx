@@ -46,9 +46,72 @@ const TAB_KIND_CHOICES: ReadonlyArray<{ kind: TabKind; label: string }> = [
   { kind: "settings", label: "Settings" },
 ];
 
+export interface OperatorBadgeMeta {
+  isOperator: boolean;
+  isHostOperator: boolean;
+  operatorPlanKeys: string[];
+  roleKind: "none" | "plan" | "host" | "both";
+  shortLabel: string;
+  label: string;
+}
+
+export function getOperatorBadgeMeta(
+  tab: TabV2,
+  workspace: WorkspaceDocV2,
+): OperatorBadgeMeta {
+  const isHostOperator = workspace.host_operator_tab_id === tab.id;
+  const operatorPlanKeys = workspace.plan_bindings
+    .filter((b) => b.operator_tab_id === tab.id)
+    .map((b) => b.plan_key);
+  const isPlanOperator = operatorPlanKeys.length > 0;
+  const isOperator = isHostOperator || isPlanOperator;
+
+  if (isHostOperator && isPlanOperator) {
+    const planSuffix =
+      operatorPlanKeys.length > 0 ? ` (${operatorPlanKeys.join(", ")})` : "";
+    return {
+      isOperator: true,
+      isHostOperator: true,
+      operatorPlanKeys,
+      roleKind: "both",
+      shortLabel: "Host + Plan OP",
+      label: `Host Operator · Plan Operator${planSuffix}`,
+    };
+  }
+  if (isHostOperator) {
+    return {
+      isOperator: true,
+      isHostOperator: true,
+      operatorPlanKeys,
+      roleKind: "host",
+      shortLabel: "Host OP",
+      label: "Host Operator",
+    };
+  }
+  if (isPlanOperator) {
+    const planSuffix =
+      operatorPlanKeys.length > 0 ? ` (${operatorPlanKeys.join(", ")})` : "";
+    return {
+      isOperator: true,
+      isHostOperator: false,
+      operatorPlanKeys,
+      roleKind: "plan",
+      shortLabel: "Plan OP",
+      label: `Plan Operator${planSuffix}`,
+    };
+  }
+  return {
+    isOperator: false,
+    isHostOperator: false,
+    operatorPlanKeys: [],
+    roleKind: "none",
+    shortLabel: "",
+    label: "",
+  };
+}
+
 export function isOperatorTab(tab: TabV2, workspace: WorkspaceDocV2): boolean {
-  if (tab.role === "operator") return true;
-  return workspace.plan_bindings.some((b) => b.operator_tab_id === tab.id);
+  return getOperatorBadgeMeta(tab, workspace).isOperator;
 }
 
 /**
@@ -98,7 +161,8 @@ export function GridV2PaneTabBar({
         if (!t) return null;
         const rec = reconciledTabs[tid];
         const active = tid === pane.active_tab_id;
-        const operator = isOperatorTab(t, workspace);
+        const opMeta = getOperatorBadgeMeta(t, workspace);
+        const operator = opMeta.isOperator;
         const hasUnreadOrWaiting = Boolean(
           t.kind === "terminal" &&
             (rec?.terminal?.agent?.state === "waiting" || rec?.terminal?.active_work),
@@ -159,9 +223,14 @@ export function GridV2PaneTabBar({
             {operator && (
               <span
                 data-testid={`grid-v2-pane-pill-operator-${t.id}`}
-                title="Plan Operator"
-                aria-label="Plan Operator"
-                className="inline-flex items-center text-accent shrink-0"
+                data-operator-role={opMeta.roleKind}
+                title={opMeta.label}
+                aria-label={opMeta.label}
+                className={`inline-flex items-center shrink-0 ${
+                  opMeta.roleKind === "host"
+                    ? "text-accent-green"
+                    : "text-accent"
+                }`}
               >
                 <HeadsetIcon />
               </span>

@@ -28,6 +28,11 @@ type GridV2HandlerOptions struct {
 	// ServiceFn optionally resolves *gridpages.Service dynamically per request
 	// (used by api.Server when SetGridService is called after router construction).
 	ServiceFn func() *gridpages.Service
+	// StatePathFn optionally resolves operator/state.yaml for handoff summary construction.
+	StatePathFn func() string
+	// OnWorkspaceChanged optionally notifies SSE/state listeners after a
+	// non-replay Host Operator mutation commits.
+	OnWorkspaceChanged func()
 }
 
 // GridV2Handler serves the Grid Pages API v2 layout, Workspace, Page,
@@ -83,6 +88,7 @@ func (h *GridV2Handler) RegisterDataRoutes(r chi.Router) {
 	r.Get(gridv2.PathWorkspace, h.handleGetWorkspace)
 	r.Post(gridv2.PathWorkspaceUpdate, h.handleUpdateWorkspace)
 	r.Post(gridv2.PathWorkspaceSelect, h.handleSelect)
+	r.Post(gridv2.PathWorkspaceOperator, h.handleSetHostOperator)
 	r.Get(gridv2.PathResolve, h.handleResolve)
 	r.Get(gridv2.PathOpLookup, h.handleLookupOp)
 
@@ -278,6 +284,44 @@ func (h *GridV2Handler) handleSelect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
+	}
+	writeGridV2JSON(w, http.StatusOK, resp)
+}
+
+// POST /api/grid/workspace/operator
+func (h *GridV2Handler) handleSetHostOperator(w http.ResponseWriter, r *http.Request) {
+	sv, ok := h.requireService(w)
+	if !ok {
+		return
+	}
+	var req gridv2.SetHostOperatorReq
+	if !decodeGridV2Body(w, r, &req) {
+		return
+	}
+	resp, err := sv.SetHostOperator(r.Context(), req)
+	if err != nil {
+		writeGridV2Error(w, err)
+		return
+	}
+	if !resp.IdempotentReplay {
+		if req.OperatorTabID != "" {
+			var statePath string
+			if h.opts.StatePathFn != nil {
+				statePath = h.opts.StatePathFn()
+			}
+			wsCopy := resp.Workspace
+			resp.HandoffSummary = buildAndDeliverOperatorHandoff(r.Context(), sv, statePath, operatorHandoffOpts{
+				Role:                  gridv2.OperatorRoleHost,
+				PreviousOperatorTabID: resp.PreviousOperatorTabID,
+				OperatorTabID:         req.OperatorTabID,
+				Note:                  req.HandoffNote,
+				Deliver:               req.DeliverHandoff,
+				Workspace:             &wsCopy,
+			})
+		}
+		if h.opts.OnWorkspaceChanged != nil {
+			h.opts.OnWorkspaceChanged()
+		}
 	}
 	writeGridV2JSON(w, http.StatusOK, resp)
 }

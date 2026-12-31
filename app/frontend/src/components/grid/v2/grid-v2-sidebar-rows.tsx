@@ -658,12 +658,42 @@ export function GridV2TabRow({
           </span>
           {item.isOperator && (
             <span
-              title="Plan Operator"
-              aria-label="Plan Operator"
+              title={
+                item.isHostOperator && item.operatorPlanKeys.length > 0
+                  ? `Host Operator · Plan Operator (${item.operatorPlanKeys.join(", ")})`
+                  : item.isHostOperator
+                    ? "Host Operator"
+                    : item.operatorPlanKeys.length > 0
+                      ? `Plan Operator (${item.operatorPlanKeys.join(", ")})`
+                      : "Plan Operator"
+              }
+              aria-label={
+                item.isHostOperator && item.operatorPlanKeys.length > 0
+                  ? "Host + Plan Operator"
+                  : item.isHostOperator
+                    ? "Host Operator"
+                    : "Plan Operator"
+              }
               data-testid={`grid-v2-operator-badge-${item.tabId}`}
-              className="shrink-0 text-signal-purple"
+              data-operator-role={
+                item.isHostOperator && item.operatorPlanKeys.length > 0
+                  ? "both"
+                  : item.isHostOperator
+                    ? "host"
+                    : "plan"
+              }
+              className={`inline-flex items-center gap-0.5 shrink-0 text-[9px] font-medium ${
+                item.isHostOperator ? "text-accent-green" : "text-signal-purple"
+              }`}
             >
               <HeadsetIcon size={12} />
+              <span>
+                {item.isHostOperator && item.operatorPlanKeys.length > 0
+                  ? "Host+Plan"
+                  : item.isHostOperator
+                    ? "Host OP"
+                    : "Plan OP"}
+              </span>
             </span>
           )}
         </button>

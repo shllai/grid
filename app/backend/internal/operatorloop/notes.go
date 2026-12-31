@@ -41,7 +41,7 @@ func noteCleanRun(ctx context.Context, opts ExecOptions, rec Record, logPath str
 	if len(rec.Judgment) == 0 {
 		return
 	}
-	statePath, err := statePathFn(ctx, opts.Server)
+	statePath, err := resolveExecStatePath(ctx, opts)
 	if err != nil {
 		slog.Warn("operator loop: no state path for run-end update", "server", opts.Server, "err", err)
 		return

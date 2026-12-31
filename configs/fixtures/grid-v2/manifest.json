@@ -22,6 +22,7 @@
     { "method": "GET", "path": "/api/grid/workspace", "success_status": 200 },
     { "method": "POST", "path": "/api/grid/workspace/update", "cas": true, "idempotent": true, "success_status": 200 },
     { "method": "POST", "path": "/api/grid/workspace/select", "cas": true, "idempotent": true, "success_status": 200 },
+    { "method": "POST", "path": "/api/grid/workspace/operator", "cas": true, "idempotent": true, "success_status": 200 },
     { "method": "GET", "path": "/api/grid/resolve", "success_status": 200 },
     { "method": "GET", "path": "/api/grid/ops/{opId}", "success_status": 200 },
     { "method": "POST", "path": "/api/grid/pages", "cas": true, "idempotent": true, "success_status": 200 },

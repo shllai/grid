@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -38,6 +39,7 @@ import (
 	"grid/internal/mcp"
 	"grid/internal/metrics"
 	"grid/internal/openaimcp"
+	"grid/internal/operator"
 	"grid/internal/operatorloop"
 	"grid/internal/planbindings"
 	"grid/internal/ports"
@@ -338,6 +340,11 @@ type Server struct {
 	riffFlights     map[string]*gridRiffFlight
 	riffGridSpawnFn func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
 
+	// Ephemeral one-shot headless chore runner inside gridd (fix-tab-name + triage).
+	lifecycleCtx    context.Context
+	headlessChoreMu sync.Mutex
+	headlessChore   *operatorloop.HeadlessChoreRunner
+
 	// Runtime mode (transition browser UI vs headless gridd) and optional embedded SPA FS.
 	serverMode  ServerMode
 	spaFS       fs.FS
@@ -390,7 +397,8 @@ func (s *Server) initSSEHub() {
 		s.sseHub.codeServerPort = s.codeServerPort
 		s.sseHub.canonicalURLFn = s.CanonicalOrigin
 		s.sseHub.getOperatorQueue().deliver = s.operatorQueueDeliver()
-		s.sseHub.setAutoName(s.autoNameEnabled, s.autoNameDeliver())
+		s.sseHub.gridAutoNameFn = s.gridAutoNameStep
+		s.sseHub.setAutoNameWithGrid(s.autoNameEnabled, s.autoNameDeliver(), s.autoNameGridDeliver())
 		s.sseHub.setPRNudge(s.prNudgeAllowed && s.prNudgeEnabled, s.deliverPRNudge)
 		s.sseHubRef.Store(s.sseHub)
 	})
@@ -487,40 +495,157 @@ func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
 	}
 }
 
-// autoNameDeliver builds the auto-name delivery closure: the shared
-// operator-request delivery core (fact derivation, busy gate, pane resolution,
-// injection — the same path the HTTP endpoint takes), always with the
-// fix-tab-name template. Resolves the Host Operator on rk-daemon first,
-// falling back only to a verified local RoleOperator on subjectServer (never
-// reusing rk-daemon's WindowInfo against subjectServer).
-func (s *Server) autoNameDeliver() func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
-	return func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
-		resolvedServer := operatorServer
-		resolvedOp := operator
-		hostServer := daemon.ActiveServerSocket()
-		if subjectServer != hostServer {
-			if hostSess, err := s.sessions.FetchSessions(ctx, hostServer); err == nil {
-				if hostOp := findOperatorWindow(hostSess); hostOp != nil {
-					return s.deliverOperatorRequest(ctx, subjectServer, hostServer, subject, hostOp, operatorTemplates["fix-tab-name"], "")
-				}
-			}
-			// Host Operator on daemon server is absent or unreachable. Never reuse
-			// daemon server's WindowInfo against subjectServer; verify a local
-			// RoleOperator on subjectServer before falling back.
-			if resolvedServer == hostServer {
-				subjSess, err := s.sessions.FetchSessions(ctx, subjectServer)
-				if err != nil {
-					return &operatorReject{http.StatusNotFound, "no operator on this server"}
-				}
-				resolvedOp = findOperatorWindow(subjSess)
-				resolvedServer = subjectServer
-			}
-		}
-		if resolvedOp == nil {
-			return &operatorReject{http.StatusNotFound, "no operator on this server"}
-		}
-		return s.deliverOperatorRequest(ctx, subjectServer, resolvedServer, subject, resolvedOp, operatorTemplates["fix-tab-name"], "")
+// SetHeadlessChoreRunner overrides the ephemeral one-shot headless chore runner (primarily for tests).
+func (s *Server) SetHeadlessChoreRunner(r *operatorloop.HeadlessChoreRunner) {
+	s.headlessChoreMu.Lock()
+	s.headlessChore = r
+	parent := s.lifecycleCtx
+	s.headlessChoreMu.Unlock()
+	if r != nil && parent != nil {
+		r.SetParentContext(parent)
 	}
+}
+
+// ShutdownHeadlessChores cancels all active in-flight ephemeral headless chores
+// owned by this Server and waits for them to exit cleanly.
+func (s *Server) ShutdownHeadlessChores() {
+	if s == nil {
+		return
+	}
+	s.headlessChoreMu.Lock()
+	r := s.headlessChore
+	s.headlessChoreMu.Unlock()
+	if r != nil {
+		r.Shutdown()
+	}
+}
+
+func (s *Server) headlessChoreRunner() *operatorloop.HeadlessChoreRunner {
+	s.headlessChoreMu.Lock()
+	defer s.headlessChoreMu.Unlock()
+	if s.headlessChore == nil {
+		r := operatorloop.NewHeadlessChoreRunner(operatorloop.HeadlessChoreRunnerOptions{
+			StatePathFn: func() (string, error) {
+				if p := s.operatorStatePathForHandoff(); p != "" {
+					return p, nil
+				}
+				return operator.HostStatePath()
+			},
+		})
+		if s.lifecycleCtx != nil {
+			r.SetParentContext(s.lifecycleCtx)
+		}
+		s.headlessChore = r
+	}
+	return s.headlessChore
+}
+
+func (s *Server) gridAutoNameStep(ctx context.Context) {
+	sv := s.getGridService()
+	if sv == nil || sv.Store() == nil {
+		return
+	}
+	h := s.sseHubRef.Load()
+	if h == nil {
+		return
+	}
+	autoName := h.getAutoName()
+	if autoName == nil {
+		return
+	}
+	rec, err := sv.ReconcileWorkspace(ctx)
+	if err != nil || rec.StoreState != gridv2.StoreOK {
+		return
+	}
+	autoName.advanceGrid(rec)
+}
+
+func (s *Server) autoNameGridDeliver() func(ctx context.Context, hostID string, tab gridv2.ReconciledTab) error {
+	return func(ctx context.Context, hostID string, tab gridv2.ReconciledTab) error {
+		sv := s.getGridService()
+		if sv == nil {
+			return nil
+		}
+		return s.runGridFixTabName(ctx, sv, hostID, tab)
+	}
+}
+
+// autoNameDeliver builds the auto-name delivery closure using an ephemeral
+// one-shot headless chore inside gridd (never injecting into an interactive
+// Operator window).
+func (s *Server) autoNameDeliver() func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
+	return func(ctx context.Context, subjectServer, _ string, subject, _ *tmux.WindowInfo) error {
+		if subject == nil {
+			return nil
+		}
+		var transcriptTail, scrollbackTail string
+		if subject.AgentSessionRef != "" && s.locatesChats(subject.AgentProvider) {
+			if path, err := s.resolveTranscriptPath(ctx, subject.AgentProvider, subject.AgentSessionRef); err == nil {
+				transcriptTail = readLastNLines(path, 30)
+			}
+		}
+		if transcriptTail == "" {
+			if paneID := sessions.ResolveAgentContextPane(subject.Panes); paneID != "" && s.tmux != nil {
+				if capRes, cerr := s.tmux.CapturePane(ctx, paneID, 30, subjectServer); cerr == nil {
+					scrollbackTail = capRes.Text
+				}
+			}
+		}
+		res, err := s.headlessChoreRunner().RunFixTabName(ctx, operatorloop.FixTabNameRequest{
+			Scope:          subjectServer,
+			TabID:          subject.WindowID,
+			CurrentTitle:   subject.Name,
+			Cwd:            subject.WorktreePath,
+			FabChange:      subject.FabChange,
+			FabStage:       subject.FabStage,
+			TranscriptTail: transcriptTail,
+			ScrollbackTail: scrollbackTail,
+		})
+		if err != nil || res.Unchanged || res.Title == "" {
+			return err
+		}
+		return tmux.RenameWindow(subject.WindowID, res.Title, subjectServer)
+	}
+}
+
+const maxTranscriptTailBytes int64 = 64 * 1024
+
+func readLastNLines(path string, n int) string {
+	if path == "" || n <= 0 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	size := info.Size()
+	seeked := false
+	if size > maxTranscriptTailBytes {
+		if _, serr := f.Seek(size-maxTranscriptTailBytes, io.SeekStart); serr == nil {
+			seeked = true
+		}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxTranscriptTailBytes))
+	if err != nil {
+		return ""
+	}
+	text := string(raw)
+	if seeked {
+		if idx := strings.IndexByte(text, '\n'); idx >= 0 {
+			text = text[idx+1:]
+		}
+	}
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // serverFromRequest extracts and validates the server query parameter from the
@@ -749,8 +874,9 @@ func NewRouterAndServerWithOptions(ctx context.Context, logger *slog.Logger, cfg
 	registry := &attachRegistry{byPID: map[int]sessions.AttachMeta{}}
 	startupSettings := settings.Load()
 	s := &Server{
-		logger:          logger,
-		sessions:        &prodSessionFetcher{resolver: registry.Lookup},
+		logger:              logger,
+		lifecycleCtx:        ctx,
+		sessions:            &prodSessionFetcher{resolver: registry.Lookup},
 		tmux:            &prodTmuxOps{},
 		riff:            prodRiffEngine{},
 		hop:             hop.NewClient(),
@@ -935,10 +1061,28 @@ func (s *Server) SetGridService(sv *gridpages.Service) {
 	s.gridService = sv
 	s.gridServiceMu.Unlock()
 	if sv != nil && sv.Store() != nil {
+		sv.SetTabCloseHook(s.handleGridTabClosed)
 		s.SetPlanBindings(planbindings.NewService(gridpages.NewPlanBindingsCoordinator(sv.Store())))
 	} else {
 		s.SetPlanBindings(nil)
 	}
+}
+
+func (s *Server) handleGridTabClosed(_ context.Context, closedTabID string, cleanup gridv2.TabBindingCleanupResult) {
+	statePath := s.operatorStatePathForHandoff()
+	if statePath != "" {
+		if _, err := operator.ReconcileTabClose(statePath, closedTabID, operator.ReconcileTabCloseOptions{
+			ClearedHostOperator:     cleanup.ClearedHostOperator,
+			ClearedOperatorPlanKeys: cleanup.ClearedOperatorPlanKeys,
+		}); err != nil && s.logger != nil {
+			s.logger.Warn("tab close reconciliation failed", "tab_id", closedTabID, "err", err)
+		}
+	}
+	if len(cleanup.ClearedOperatorPlanKeys) > 0 {
+		s.NotifyPlansChanged(cleanup.ClearedOperatorPlanKeys...)
+	}
+	s.wakeAllSSE()
+	s.notifyHostWake()
 }
 
 // GridService returns the server's singleton *gridpages.Service.
@@ -1349,8 +1493,13 @@ func (s *Server) buildRouter() chi.Router {
 
 	// Grid Pages API v2 routes (Workspace, Pages, Tabs, Terminals, Resolve, Ops, Plan Bindings, Riff).
 	v2Handler := NewGridV2Handler(nil, GridV2HandlerOptions{
-		ServerMode: s.ServerMode().String(),
-		ServiceFn:  s.getGridService,
+		ServerMode:  s.ServerMode().String(),
+		ServiceFn:   s.getGridService,
+		StatePathFn: s.operatorStatePathForHandoff,
+		OnWorkspaceChanged: func() {
+			s.wakeAllSSE()
+			s.notifyHostWake()
+		},
 	})
 	v2Handler.RegisterDataRoutes(r)
 	s.RegisterPlanBindingsV2Routes(r)

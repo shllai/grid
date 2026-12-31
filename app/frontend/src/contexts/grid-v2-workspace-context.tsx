@@ -41,12 +41,14 @@ import {
   reorderGridV2Pages,
   respawnGridV2Tab,
   selectGridV2Workspace,
+  setGridV2HostOperator,
   setGridV2SplitWeights,
   splitGridV2Tab,
   updateGridV2Page,
   updateGridV2Tab,
   updateGridV2Workspace,
 } from "@/api/grid-v2-client";
+import { PlanBindingsApiError, setPlanOperatorV2 } from "@/api/plan-bindings-v2";
 import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { useOptionalToast } from "@/components/toast";
 import {
@@ -75,8 +77,10 @@ import {
   type MoveTabRespV2,
   type NewTabSpec,
   type PageV2,
+  type PlanBindingMutationRespV2,
   type ReconciledTabV2,
   type ReconciledWorkspaceV2,
+  type SetHostOperatorRespV2,
   type SplitDir,
   type SplitSide,
   type TabBindingCleanupResult,
@@ -121,6 +125,7 @@ export type PendingCloseConfirmation =
       cwd?: string;
       command?: string;
       isOperator: boolean;
+      isHostOperator?: boolean;
       operatorPlanKeys: string[];
       reason: string;
     }
@@ -137,9 +142,32 @@ export type PendingCloseConfirmation =
         cwd?: string;
         command?: string;
         isOperator: boolean;
+        isHostOperator?: boolean;
+        operatorPlanKeys?: string[];
       }>;
       reason: string;
     };
+
+export interface TabOperatorRoles {
+  isHostOperator: boolean;
+  operatorPlanKeys: string[];
+  isOperator: boolean;
+}
+
+export function deriveTabOperatorRoles(
+  doc: WorkspaceDocV2 | null | undefined,
+  tabId: string,
+): TabOperatorRoles {
+  if (!doc || !tabId) {
+    return { isHostOperator: false, operatorPlanKeys: [], isOperator: false };
+  }
+  const isHostOperator = doc.host_operator_tab_id === tabId;
+  const operatorPlanKeys = doc.plan_bindings
+    .filter((b) => b.operator_tab_id === tabId)
+    .map((b) => b.plan_key);
+  const isOperator = isHostOperator || operatorPlanKeys.length > 0;
+  return { isHostOperator, operatorPlanKeys, isOperator };
+}
 
 export interface GridV2LiveSnapshot {
   hostKey: string;
@@ -275,22 +303,24 @@ export function formatHostStatusLabel(entry: Pick<GridV2HostEntry, "status" | "i
 }
 
 function classifyV2Error(err: unknown): GridV2StateError {
-  if (err instanceof GridV2ClientError) {
+  if (err instanceof GridV2ClientError || err instanceof PlanBindingsApiError) {
     let kind: GridV2ErrorKind = "request_error";
-    if (err.isRevConflict()) kind = "rev_conflict";
-    else if (err.isVersionIncompatible()) kind = "incompatible_version";
-    else if (err.isStoreCorrupt()) kind = "store_corrupt";
-    else if (err.isCrossHostMoveForbidden() || err.code === "foreign_tab") kind = "host_boundary";
-    else if (err.isRetiredTab()) kind = "retired_tab";
+    if (err.code === "rev_conflict") kind = "rev_conflict";
+    else if (err.code === "incompatible_api_version" || err.code === "incompatible_schema_version") {
+      kind = "incompatible_version";
+    } else if (err.code === "store_corrupt") kind = "store_corrupt";
+    else if (err.code === "cross_host_move_forbidden" || err.code === "foreign_tab") {
+      kind = "host_boundary";
+    } else if (err.code === "not_found" && err.retired) kind = "retired_tab";
     else if (err.code === "engine_unavailable") kind = "engine_unavailable";
     else if (err.code === "idempotency_conflict") kind = "idempotency_conflict";
 
     return {
       kind,
-      code: err.code,
+      code: err.code ?? "unknown_error",
       status: err.status,
       message: err.message,
-      path: err.path,
+      path: err instanceof GridV2ClientError ? err.path : undefined,
       currentRev: err.currentRev,
       tabId: err.tabId,
       hostId: err.hostId,
@@ -425,6 +455,28 @@ export interface GridV2WorkspaceContextValue {
     patch: Omit<UpdateWorkspaceReqV2, "expected_rev" | "op_id">,
   ) => Promise<boolean>;
   respawnTab: (tabId: string, opts?: { cols?: number; rows?: number }) => Promise<boolean>;
+
+  // Role-based Plan & Host Operator assignment, atomic takeover & role lookup
+  getTabOperatorRoles: (tabId: string) => TabOperatorRoles;
+  setHostOperator: (
+    tabId: string,
+    opts?: {
+      expectedOperatorTabId?: string;
+      handoffNote?: string;
+      deliverHandoff?: boolean;
+      hostKeyOrId?: string;
+    },
+  ) => Promise<SetHostOperatorRespV2 | null>;
+  setPlanOperator: (
+    planKey: string,
+    tabId: string,
+    opts?: {
+      expectedOperatorTabId?: string;
+      handoffNote?: string;
+      deliverHandoff?: boolean;
+      hostKeyOrId?: string;
+    },
+  ) => Promise<PlanBindingMutationRespV2 | null>;
 
   // Safe Close (explicit close only, active-work confirmation)
   closeTab: (tabId: string, opts?: { confirmActiveWork?: boolean }) => Promise<SafeCloseTabOutcome>;
@@ -1507,6 +1559,120 @@ export function GridV2WorkspaceProvider({
     [runHostMutation],
   );
 
+  const getTabOperatorRoles = useCallback(
+    (tabId: string): TabOperatorRoles => deriveTabOperatorRoles(workspace, tabId),
+    [workspace],
+  );
+
+  const setHostOperator = useCallback(
+    async (
+      tabId: string,
+      opts?: {
+        expectedOperatorTabId?: string;
+        handoffNote?: string;
+        deliverHandoff?: boolean;
+        hostKeyOrId?: string;
+      },
+    ): Promise<SetHostOperatorRespV2 | null> => {
+      const target = opts?.hostKeyOrId
+        ? findRegisteredHost(opts.hostKeyOrId)
+        : connRef.current;
+      if (!target || !isConnReadyForFetch(target)) return null;
+      const key = hostKeyForConnection(target);
+      const res = await runMutationForHost(key, target, async (doc, c) => {
+        const out = await setGridV2HostOperator(
+          {
+            expected_rev: doc.rev,
+            operator_tab_id: tabId,
+            ...(opts?.expectedOperatorTabId !== undefined
+              ? { expected_operator_tab_id: opts.expectedOperatorTabId }
+              : {}),
+            ...(opts?.handoffNote ? { handoff_note: opts.handoffNote } : {}),
+            ...(opts?.deliverHandoff !== undefined
+              ? { deliver_handoff: opts.deliverHandoff }
+              : {}),
+          },
+          c,
+        );
+        return { workspace: out.workspace, selection: out.selection, value: out };
+      });
+      if (!res.ok) return null;
+      const out = res.value;
+      if (out.handoff_summary) {
+        const statusMsg = out.handoff_summary.delivered
+          ? "Host Operator handoff delivered"
+          : "Host Operator promoted (summary ready to copy)";
+        toast?.addToast(statusMsg, "info");
+      } else if (tabId === "") {
+        toast?.addToast("Cleared Host Operator role", "info");
+      } else {
+        toast?.addToast("Assigned Host Operator", "info");
+      }
+      return out;
+    },
+    [findRegisteredHost, runMutationForHost, toast],
+  );
+
+  const setPlanOperator = useCallback(
+    async (
+      planKey: string,
+      tabId: string,
+      opts?: {
+        expectedOperatorTabId?: string;
+        handoffNote?: string;
+        deliverHandoff?: boolean;
+        hostKeyOrId?: string;
+      },
+    ): Promise<PlanBindingMutationRespV2 | null> => {
+      const target = opts?.hostKeyOrId
+        ? findRegisteredHost(opts.hostKeyOrId)
+        : connRef.current;
+      if (!target || !isConnReadyForFetch(target)) return null;
+      const key = hostKeyForConnection(target);
+      const res = await runMutationForHost(key, target, async (doc, c) => {
+        const out = await setPlanOperatorV2(
+          {
+            expected_rev: doc.rev,
+            plan_key: planKey,
+            operator_tab_id: tabId,
+            ...(opts?.expectedOperatorTabId !== undefined
+              ? { expected_operator_tab_id: opts.expectedOperatorTabId }
+              : {}),
+            ...(opts?.handoffNote ? { handoff_note: opts.handoffNote } : {}),
+            ...(opts?.deliverHandoff !== undefined
+              ? { deliver_handoff: opts.deliverHandoff }
+              : {}),
+          },
+          c,
+        );
+        const nextDoc: WorkspaceDocV2 = {
+          ...doc,
+          rev: out.rev,
+          plan_bindings: out.bindings,
+        };
+        return {
+          workspace: nextDoc,
+          selection: deriveWorkspaceSelection(nextDoc),
+          value: out,
+        };
+      });
+      if (!res.ok) return null;
+      const out = res.value;
+      if (out.handoff_summary) {
+        const statusMsg = out.handoff_summary.delivered
+          ? `Plan Operator (${planKey}) handoff delivered`
+          : `Plan Operator (${planKey}) promoted (summary ready to copy)`;
+        toast?.addToast(statusMsg, "info");
+      } else if (tabId === "") {
+        toast?.addToast(`Cleared Plan Operator for ${planKey}`, "info");
+      } else {
+        toast?.addToast(`Assigned Plan Operator for ${planKey}`, "info");
+      }
+      return out;
+    },
+    [findRegisteredHost, runMutationForHost, toast],
+  );
+
   // --- Safe Close (no detach; active-work confirmation) ---
 
   const closeTabOnHost = useCallback(
@@ -1539,10 +1705,10 @@ export function GridV2WorkspaceProvider({
         const rec = slice?.workspaceData?.tabs?.[tabId];
         const confirmActiveWork = Boolean(opts?.confirmActiveWork);
         const hostName = doc.name || targetConn.name || doc.host_id;
-        const operatorPlanKeys = doc.plan_bindings
-          .filter((b) => b.operator_tab_id === tabId)
-          .map((b) => b.plan_key);
-        const isOperator = operatorPlanKeys.length > 0 || tab?.role === "operator";
+        const roles = deriveTabOperatorRoles(doc, tabId);
+        const operatorPlanKeys = roles.operatorPlanKeys;
+        const isOperator = roles.isOperator;
+        const isHostOperator = roles.isHostOperator;
         const cwd = rec?.terminal?.cwd ?? tab?.terminal?.spawn?.cwd;
         const command =
           rec?.terminal?.foreground_comm ??
@@ -1559,6 +1725,7 @@ export function GridV2WorkspaceProvider({
             ...(cwd ? { cwd } : {}),
             ...(command ? { command } : {}),
             isOperator,
+            isHostOperator,
             operatorPlanKeys,
             reason: `Terminal "${tab.title}" has active work. Confirm to terminate.`,
           };
@@ -1599,6 +1766,7 @@ export function GridV2WorkspaceProvider({
               ...(cwd ? { cwd } : {}),
               ...(command ? { command } : {}),
               isOperator,
+              isHostOperator,
               operatorPlanKeys,
               reason: err.message,
             };
@@ -1661,9 +1829,7 @@ export function GridV2WorkspaceProvider({
         const buildActiveTabMeta = (id: string) => {
           const t = doc.tabs[id];
           const r = slice?.workspaceData?.tabs?.[id];
-          const isOperator =
-            doc.plan_bindings.some((b) => b.operator_tab_id === id) ||
-            t?.role === "operator";
+          const roles = deriveTabOperatorRoles(doc, id);
           const cwd = r?.terminal?.cwd ?? t?.terminal?.spawn?.cwd;
           const command =
             r?.terminal?.foreground_comm ??
@@ -1674,7 +1840,9 @@ export function GridV2WorkspaceProvider({
             title: t?.title ?? id,
             ...(cwd ? { cwd } : {}),
             ...(command ? { command } : {}),
-            isOperator,
+            isOperator: roles.isOperator,
+            isHostOperator: roles.isHostOperator,
+            operatorPlanKeys: roles.operatorPlanKeys,
           };
         };
 
@@ -1878,6 +2046,9 @@ export function GridV2WorkspaceProvider({
       updateTab,
       updateWorkspace,
       respawnTab,
+      getTabOperatorRoles,
+      setHostOperator,
+      setPlanOperator,
       closeTab,
       closeTabOnHost,
       closePage,
@@ -1935,6 +2106,9 @@ export function GridV2WorkspaceProvider({
       updateTab,
       updateWorkspace,
       respawnTab,
+      getTabOperatorRoles,
+      setHostOperator,
+      setPlanOperator,
       closeTab,
       closeTabOnHost,
       closePage,

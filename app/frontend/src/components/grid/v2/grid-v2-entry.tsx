@@ -51,6 +51,10 @@ import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import type { NewTabSpec, SplitDir, TabKind, TabMoveTarget } from "@/types/grid-v2";
 import { GridV2CloseConfirmDialog } from "./grid-v2-close-confirm-dialog";
 import { GridV2Footer } from "./grid-v2-footer";
+import {
+  GridV2OperatorHandoffDialog,
+  type PendingOperatorTakeover,
+} from "./grid-v2-operator-handoff-dialog";
 import { GridV2PageCompose } from "./grid-v2-page-compose";
 import { GridV2Sidebar } from "./grid-v2-sidebar";
 import { GridV2Stage } from "./grid-v2-stage";
@@ -163,6 +167,8 @@ function GridV2InnerShell({
   const { bindings, host: keybindingHost } = useKeybindings();
 
   const [findOpenTabId, setFindOpenTabId] = useState<string | null>(null);
+  const [pendingTakeover, setPendingTakeover] =
+    useState<PendingOperatorTakeover | null>(null);
   const exportHandlesRef = useRef<Map<string, GridTerminalExportHandle>>(new Map());
 
   const handleFindOpenChange = useCallback((tabId: string, open: boolean) => {
@@ -335,11 +341,106 @@ function GridV2InnerShell({
     [ctx.updateTab, workspace?.tabs],
   );
 
+  const handleAssignHostOperator = useCallback(
+    (tabId: string) => {
+      if (!workspace) return;
+      const targetTab = workspace.tabs[tabId];
+      if (!targetTab || targetTab.kind !== "terminal") return;
+      const currentOpId = workspace.host_operator_tab_id ?? "";
+      if (currentOpId === tabId) return;
+      if (currentOpId && workspace.tabs[currentOpId]) {
+        setPendingTakeover({
+          role: "host",
+          fromTabId: currentOpId,
+          fromTabTitle: workspace.tabs[currentOpId].title,
+          toTabId: tabId,
+          toTabTitle: targetTab.title,
+        });
+        return;
+      }
+      void ctx.setHostOperator(tabId, {
+        expectedOperatorTabId: currentOpId,
+        deliverHandoff: false,
+      });
+    },
+    [ctx, workspace],
+  );
+
+  const handleClearHostOperator = useCallback(() => {
+    void ctx.setHostOperator("");
+  }, [ctx]);
+
+  const handleAssignPlanOperator = useCallback(
+    (planKey: string, tabId: string) => {
+      if (!workspace) return;
+      const targetTab = workspace.tabs[tabId];
+      if (!targetTab || targetTab.kind !== "terminal") return;
+      const binding = workspace.plan_bindings.find((b) => b.plan_key === planKey);
+      if (!binding) return;
+      const currentOpId = binding.operator_tab_id ?? "";
+      if (currentOpId === tabId) return;
+      if (currentOpId && workspace.tabs[currentOpId]) {
+        setPendingTakeover({
+          role: "plan",
+          planKey,
+          fromTabId: currentOpId,
+          fromTabTitle: workspace.tabs[currentOpId].title,
+          toTabId: tabId,
+          toTabTitle: targetTab.title,
+        });
+        return;
+      }
+      void ctx.setPlanOperator(planKey, tabId, {
+        expectedOperatorTabId: currentOpId,
+        deliverHandoff: false,
+      });
+    },
+    [ctx, workspace],
+  );
+
+  const handleClearPlanOperator = useCallback(
+    (planKey: string) => {
+      void ctx.setPlanOperator(planKey, "");
+    },
+    [ctx],
+  );
+
+  const handleConfirmTakeover = useCallback(
+    async ({
+      handoffNote,
+      deliverHandoff,
+    }: {
+      handoffNote: string;
+      deliverHandoff: boolean;
+    }) => {
+      if (!pendingTakeover) return;
+      const current = pendingTakeover;
+      setPendingTakeover(null);
+      if (current.role === "host") {
+        await ctx.setHostOperator(current.toTabId, {
+          expectedOperatorTabId: current.fromTabId,
+          handoffNote,
+          deliverHandoff,
+        });
+        return;
+      }
+      await ctx.setPlanOperator(current.planKey, current.toTabId, {
+        expectedOperatorTabId: current.fromTabId,
+        handoffNote,
+        deliverHandoff,
+      });
+    },
+    [ctx, pendingTakeover],
+  );
+
   // Capture-phase Grid keyboard shortcuts (Constitution V & docs/memory/grid/ui/shortcuts.md).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const dialogOpen = isModalOpen() || pendingCloseConfirmation !== null;
+      const dialogOpen =
+        isModalOpen() ||
+        pendingCloseConfirmation !== null ||
+        pendingTakeover !== null;
       if (dialogOpen) return;
 
       const suppressPlainKey = shouldSuppressChord(e.target);
@@ -475,6 +576,7 @@ function GridV2InnerShell({
     maximizedTabId,
     pages,
     pendingCloseConfirmation,
+    pendingTakeover,
     selectedPage,
     selection.focused_tab_id,
     setSidebarOpen,
@@ -507,6 +609,46 @@ function GridV2InnerShell({
     ];
 
     if (focusedTab) {
+      if (focusedTab.kind === "terminal" && workspace) {
+        const isHostOp = workspace.host_operator_tab_id === focusedTab.id;
+        actions.push(
+          isHostOp
+            ? {
+                id: "grid-v2-operator-clear-host",
+                label: "Operator: Clear Host Operator Role",
+                description: focusedTab.title,
+                onSelect: handleClearHostOperator,
+              }
+            : {
+                id: "grid-v2-operator-assign-host",
+                label: "Operator: Assign Focused Tab as Host Operator",
+                description: workspace.host_operator_tab_id
+                  ? `${focusedTab.title} (takeover)`
+                  : focusedTab.title,
+                onSelect: () => handleAssignHostOperator(focusedTab.id),
+              },
+        );
+        for (const b of workspace.plan_bindings) {
+          if (b.operator_tab_id === focusedTab.id) {
+            actions.push({
+              id: `grid-v2-operator-clear-plan-${b.plan_key}`,
+              label: `Operator: Clear Plan Operator (${b.plan_key})`,
+              description: focusedTab.title,
+              onSelect: () => handleClearPlanOperator(b.plan_key),
+            });
+          } else {
+            actions.push({
+              id: `grid-v2-operator-assign-plan-${b.plan_key}`,
+              label: `Operator: Assign Focused Tab as Plan Operator (${b.plan_key})`,
+              description: b.operator_tab_id
+                ? `${focusedTab.title} (takeover)`
+                : focusedTab.title,
+              onSelect: () => handleAssignPlanOperator(b.plan_key, focusedTab.id),
+            });
+          }
+        }
+      }
+
       actions.push(
         {
           id: "grid-v2-split-right",
@@ -636,12 +778,26 @@ function GridV2InnerShell({
       );
     }
 
+    if (workspace?.host_operator_tab_id) {
+      const hostOpId = workspace.host_operator_tab_id;
+      actions.push({
+        id: "grid-v2-operator-focus-host",
+        label: "Operator: Focus Host Operator",
+        description: workspace.tabs[hostOpId]?.title ?? hostOpId,
+        onSelect: () => void ctx.selectTab(hostOpId),
+      });
+    }
+
     return actions;
   }, [
     bindings,
     ctx,
     focusedAddress,
     focusedTab,
+    handleAssignHostOperator,
+    handleAssignPlanOperator,
+    handleClearHostOperator,
+    handleClearPlanOperator,
     handleCreateTabInFocusedOrTopLeft,
     handleExportTab,
     keybindingHost.platform,
@@ -649,6 +805,7 @@ function GridV2InnerShell({
     selectedPage?.layout,
     selection.focused_tab_id,
     toast,
+    workspace,
   ]);
   useRegisterOptionalPaletteActions(paletteActions);
 
@@ -756,6 +913,10 @@ function GridV2InnerShell({
                   onUpdateWebviewUrl={handleUpdateWebviewUrl}
                   onUpdateSettingsSection={handleUpdateSettingsSection}
                   onUpdatePlanMode={handleUpdatePlanMode}
+                  onAssignHostOperator={handleAssignHostOperator}
+                  onClearHostOperator={handleClearHostOperator}
+                  onAssignPlanOperator={handleAssignPlanOperator}
+                  onClearPlanOperator={handleClearPlanOperator}
                 />
               ) : (
                 <div
@@ -785,6 +946,13 @@ function GridV2InnerShell({
         mutating={mutating}
         onCancel={ctx.cancelPendingClose}
         onConfirm={() => void ctx.confirmPendingClose()}
+      />
+
+      <GridV2OperatorHandoffDialog
+        takeover={pendingTakeover}
+        mutating={mutating}
+        onCancel={() => setPendingTakeover(null)}
+        onConfirm={(opts) => void handleConfirmTakeover(opts)}
       />
     </div>
   );

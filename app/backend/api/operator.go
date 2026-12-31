@@ -9,10 +9,16 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"grid/internal/daemon"
+	"grid/internal/fabstatus"
 	"grid/internal/gigfacts"
 	"grid/internal/gigsettings"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/inject"
+	"grid/internal/operatorloop"
 	"grid/internal/sessions"
 	"grid/internal/tmux"
 	"grid/internal/validate"
@@ -1063,6 +1069,12 @@ func (s *Server) writeTranscriptError(w http.ResponseWriter, err error) {
 // There is no response channel or persisted mailbox — the operator acts through
 // its shell and the outcome surfaces on the normal derive tick.
 func (s *Server) handleOperatorRequest(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(chi.URLParam(r, "windowId"))
+	if gridv2.ValidateTabID(rawID) == nil {
+		s.handleGridTabOperatorRequest(w, r, rawID)
+		return
+	}
+
 	windowID, ok := parseWindowID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "Invalid window ID")
@@ -1154,6 +1166,123 @@ func (s *Server) handleOperatorRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGridTabOperatorRequest(w http.ResponseWriter, r *http.Request, tabID string) {
+	var body operatorRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body")
+		return
+	}
+	tmpl, ok := operatorTemplates[body.Template]
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown operator template %q", body.Template))
+		return
+	}
+	if tmpl.serverScoped {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("operator template %q is server-scoped; use POST /api/operator-request", body.Template))
+		return
+	}
+	if msg, ok := validateOperatorText(tmpl, body.Template, body.Text); !ok {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if body.Template != "fix-tab-name" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("operator template %q is not supported as a headless tab chore; use the Operator Tab directly", body.Template))
+		return
+	}
+
+	sv := s.requireGridService(w)
+	if sv == nil {
+		return
+	}
+	rt, err := sv.ReconcileTab(r.Context(), tabID)
+	if err != nil {
+		writeGridV2Error(w, err)
+		return
+	}
+	if rt.Kind != gridv2.TabTerminal || rt.Terminal == nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("tab %s is kind %s, not terminal", tabID, rt.Kind))
+		return
+	}
+	hostID, err := sv.HostID(r.Context())
+	if err != nil {
+		writeGridV2Error(w, err)
+		return
+	}
+	if err := s.runGridFixTabName(r.Context(), sv, hostID, rt); err != nil {
+		if errors.Is(err, operatorloop.ErrHeadlessChoreBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) runGridFixTabName(ctx context.Context, sv *gridpages.Service, hostID string, rt gridv2.ReconciledTab) error {
+	if sv == nil || rt.Kind != gridv2.TabTerminal || rt.Terminal == nil {
+		return nil
+	}
+	cwd := rt.Terminal.Cwd
+	var fab fabstatus.State
+	if cwd != "" {
+		fab = fabstatus.NewMemo().Derive(cwd)
+	}
+	var transcriptTail, scrollbackTail string
+	if rt.Terminal.Agent != nil && rt.Terminal.Agent.AgentSession != "" {
+		if provider, ref, ok := strings.Cut(rt.Terminal.Agent.AgentSession, ":"); ok && s.locatesChats(provider) {
+			if path, err := s.resolveTranscriptPath(ctx, provider, ref); err == nil {
+				transcriptTail = readLastNLines(path, 30)
+			}
+		}
+	}
+	if transcriptTail == "" {
+		if capResp, cerr := sv.CaptureTerminal(ctx, gridpages.CaptureTerminalReq{TabID: rt.ID, Lines: 30}); cerr == nil {
+			scrollbackTail = capResp.Content
+		}
+	}
+
+	res, err := s.headlessChoreRunner().RunFixTabName(ctx, operatorloop.FixTabNameRequest{
+		Scope:          hostID,
+		TabID:          rt.ID,
+		CurrentTitle:   rt.Title,
+		Cwd:            cwd,
+		FabChange:      fab.Change,
+		FabStage:       fab.Stage,
+		TranscriptTail: transcriptTail,
+		ScrollbackTail: scrollbackTail,
+	})
+	if err != nil {
+		return err
+	}
+	if res.Unchanged || res.Title == "" {
+		return nil
+	}
+
+	for range 3 {
+		doc, rerr := sv.Store().ReadWorkspace(ctx)
+		if rerr != nil {
+			return rerr
+		}
+		if _, exists := doc.Tabs[rt.ID]; !exists {
+			return nil
+		}
+		title := res.Title
+		_, uerr := sv.UpdateTab(ctx, rt.ID, gridv2.UpdateTabReq{
+			ExpectedRev: doc.Rev,
+			Title:       &title,
+		})
+		if uerr == nil {
+			s.wakeAllSSE()
+			return nil
+		}
+		if !errors.Is(uerr, gridpages.ErrRevConflict) {
+			return uerr
+		}
+	}
+	return nil
 }
 
 // handleServerOperatorRequest serves POST /api/operator-request?server= — the

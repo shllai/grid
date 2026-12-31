@@ -161,7 +161,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	// seam.
 	if hasAutoName {
 		s.initSSEHub()
-		s.sseHub.setAutoName(current.AutoName, s.autoNameDeliver())
+		s.sseHub.setAutoNameWithGrid(current.AutoName, s.autoNameDeliver(), s.autoNameGridDeliver())
 	}
 	if hasPRNudge && s.prNudgeAllowed {
 		s.initSSEHub()

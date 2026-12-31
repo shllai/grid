@@ -338,7 +338,10 @@
       "expected_rev": 7,
       "op_id": "op_01JXYZ0000000000000000000P",
       "plan_key": "shllai:960a9fcf1722",
-      "operator_tab_id": "tab_9fx2r6m3vw7b"
+      "operator_tab_id": "tab_9fx2r6m3vw7b",
+      "expected_operator_tab_id": "tab_7kf3m9x2qp4d",
+      "handoff_note": "Handing off active plan coordination",
+      "deliver_handoff": true
     }
   },
   "clear_plan_operator": {
@@ -348,6 +351,26 @@
       "expected_rev": 7,
       "op_id": "op_01JXYZ0000000000000000000Q",
       "plan_key": "shllai:960a9fcf1722",
+      "operator_tab_id": ""
+    }
+  },
+  "set_host_operator": {
+    "method": "POST",
+    "path": "/api/grid/workspace/operator",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000R",
+      "operator_tab_id": "tab_9fx2r6m3vw7b",
+      "handoff_note": "Taking over host coordination",
+      "deliver_handoff": true
+    }
+  },
+  "clear_host_operator": {
+    "method": "POST",
+    "path": "/api/grid/workspace/operator",
+    "request": {
+      "expected_rev": 7,
+      "op_id": "op_01JXYZ0000000000000000000S",
       "operator_tab_id": ""
     }
   },

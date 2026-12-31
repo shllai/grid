@@ -35,6 +35,8 @@ export type PublicIdKind = "host" | "page" | "tab";
 
 export type TabKind = "terminal" | "webview" | "plan" | "settings";
 
+export type OperatorRoleV2 = "plan" | "host";
+
 export type LayoutNodeType = "split" | "pane";
 
 export type SplitDir = "h" | "v";
@@ -110,6 +112,7 @@ export const GRID_V2_PATHS = {
   workspace: "/api/grid/workspace",
   workspaceUpdate: "/api/grid/workspace/update",
   workspaceSelect: "/api/grid/workspace/select",
+  workspaceOperator: "/api/grid/workspace/operator",
   resolve: "/api/grid/resolve",
   opLookup: (opId: string) => `/api/grid/ops/${encodeURIComponent(opId)}`,
   pages: "/api/grid/pages",
@@ -290,6 +293,7 @@ export interface WorkspaceDocV2 {
   default_cwd?: string;
   agent_preset?: string;
   operator_root?: string;
+  host_operator_tab_id?: string;
   selected_page_id?: string;
   page_order: string[];
   pages: Record<string, PageV2>;
@@ -382,6 +386,7 @@ export interface ResolvedTabV2 {
 }
 
 export interface TabBindingCleanupResult {
+  cleared_host_operator?: boolean;
   cleared_operator_plan_keys?: string[];
   deleted_issue_links?: number;
 }
@@ -615,12 +620,59 @@ export interface UnbindPlanReqV2 {
   plan_key: string;
 }
 
+export interface OperatorHandoffAttemptV2 {
+  issue_key?: string;
+  plan_key?: string;
+  tab_id?: string;
+  stage?: string;
+  pr_number?: number;
+  status?: string;
+}
+
+export interface OperatorHandoffSummaryV2 {
+  role: OperatorRoleV2;
+  plan_key?: string;
+  from_tab_id?: string;
+  from_tab_title?: string;
+  to_tab_id?: string;
+  to_tab_title?: string;
+  bound_plans?: string[];
+  active_attempts?: OperatorHandoffAttemptV2[];
+  open_claims?: number;
+  needs_you_count?: number;
+  needs_you_keys?: string[];
+  note?: string;
+  text: string;
+  delivered: boolean;
+}
+
+export interface SetHostOperatorReqV2 {
+  expected_rev: number;
+  op_id?: string;
+  operator_tab_id: string;
+  expected_operator_tab_id?: string;
+  target_host_id?: string;
+  handoff_note?: string;
+  deliver_handoff?: boolean;
+}
+
+export interface SetHostOperatorRespV2 {
+  workspace: WorkspaceDocV2;
+  selection: WorkspaceSelection;
+  previous_operator_tab_id?: string;
+  handoff_summary?: OperatorHandoffSummaryV2;
+  idempotent_replay: boolean;
+}
+
 export interface SetPlanOperatorReqV2 {
   expected_rev: number;
   op_id?: string;
   plan_key: string;
   operator_tab_id: string;
+  expected_operator_tab_id?: string;
   target_host_id?: string;
+  handoff_note?: string;
+  deliver_handoff?: boolean;
 }
 
 export interface PlanBindingMutationRespV2 {
@@ -628,6 +680,8 @@ export interface PlanBindingMutationRespV2 {
   rev: number;
   binding: PlanBinding;
   bindings: PlanBinding[];
+  previous_operator_tab_id?: string;
+  handoff_summary?: OperatorHandoffSummaryV2;
   idempotent_replay: boolean;
 }
 

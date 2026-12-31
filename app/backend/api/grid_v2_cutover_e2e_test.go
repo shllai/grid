@@ -179,11 +179,11 @@ func TestSHL206CutoverEndToEnd(t *testing.T) {
 	}
 
 	// Top-left launch while focus is on the right Pane MUST still land in top-left Pane.
-	opAResp, err := client.CreateTab(ctx, gridv2.CreateTabReq{
+	opAResp, err := srvObj.GridService().Store().CreateTab(ctx, gridv2.CreateTabReq{
 		ExpectedRev: splitResp.Workspace.Rev,
 		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: page1ID},
-		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "Operator Alpha", Webview: &gridv2.WebviewTabSpec{URL: "https://example.test/op-a"}},
-	})
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Operator Alpha"},
+	}, gridpages.TerminalBinding{TerminalID: 201, LastIncarnation: 1})
 	if err != nil {
 		t.Fatalf("CreateTab opA top_left: %v", err)
 	}
@@ -203,11 +203,11 @@ func TestSHL206CutoverEndToEnd(t *testing.T) {
 	}
 	workATabID := workAResp.Tab.ID
 
-	p2Resp, err := client.CreatePage(ctx, gridv2.CreatePageReq{
+	p2Resp, err := srvObj.GridService().Store().CreatePage(ctx, gridv2.CreatePageReq{
 		ExpectedRev: workAResp.Workspace.Rev,
 		Title:       "Page Beta",
-		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "Operator Beta", Webview: &gridv2.WebviewTabSpec{URL: "https://example.test/op-b"}},
-	})
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Operator Beta"},
+	}, gridpages.TerminalBinding{TerminalID: 202, LastIncarnation: 1})
 	if err != nil {
 		t.Fatalf("CreatePage P2: %v", err)
 	}

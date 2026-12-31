@@ -41,11 +41,13 @@ func TestIntegratedStore_TwoPlansMoveAndCloseOperatorTabAtomically(t *testing.T)
 		ExpectedRev: ws.Rev,
 		Title:       "Release",
 		Tab: gridv2.NewTabSpec{
-			Kind:    gridv2.TabWebview,
-			Title:   "Op A",
-			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/a"},
+			Kind:  gridv2.TabTerminal,
+			Title: "Op A",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: "/tmp"},
+			},
 		},
-	}, gridpages.TerminalBinding{})
+	}, gridpages.TerminalBinding{TerminalID: 101, LastIncarnation: 1})
 	if err != nil {
 		t.Fatalf("CreatePage 1: %v", err)
 	}
@@ -55,11 +57,13 @@ func TestIntegratedStore_TwoPlansMoveAndCloseOperatorTabAtomically(t *testing.T)
 		ExpectedRev: p1.Workspace.Rev,
 		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
 		Tab: gridv2.NewTabSpec{
-			Kind:    gridv2.TabWebview,
-			Title:   "Op B",
-			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/b"},
+			Kind:  gridv2.TabTerminal,
+			Title: "Op B",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: "/tmp"},
+			},
 		},
-	}, gridpages.TerminalBinding{})
+	}, gridpages.TerminalBinding{TerminalID: 102, LastIncarnation: 1})
 	if err != nil {
 		t.Fatalf("CreateTab 2: %v", err)
 	}

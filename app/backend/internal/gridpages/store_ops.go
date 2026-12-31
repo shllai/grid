@@ -221,7 +221,7 @@ func saveWorkspaceRowTx(ctx context.Context, tx gridv2.SQLTx, doc gridv2.Workspa
 	res, err := tx.ExecContext(ctx, `
 		UPDATE workspace
 		SET rev = ?, updated_at = ?, name = ?, default_cwd = ?, agent_preset = ?,
-		    operator_root = ?, selected_page_id = ?, page_order_json = ?
+		    operator_root = ?, host_operator_tab_id = ?, selected_page_id = ?, page_order_json = ?
 		WHERE id = 1 AND rev = ?
 	`,
 		doc.Rev,
@@ -230,6 +230,7 @@ func saveWorkspaceRowTx(ctx context.Context, tx gridv2.SQLTx, doc gridv2.Workspa
 		doc.DefaultCwd,
 		doc.AgentPreset,
 		doc.OperatorRoot,
+		doc.HostOperatorTabID,
 		doc.SelectedPageID,
 		string(orderBytes),
 		expectedRev,
@@ -317,6 +318,113 @@ func (s *Store) UpdateWorkspace(ctx context.Context, req gridv2.UpdateWorkspaceR
 		resp = gridv2.WorkspaceMutationResp{
 			Workspace: doc,
 			Selection: gridv2.DeriveSelection(doc),
+		}
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		return recordOpTx(ctx, tx, op, doc.Rev, raw, now)
+	})
+	return resp, err
+}
+
+// SetHostOperator assigns or clears (operator_tab_id == "") the optional Host
+// Operator terminal Tab on the host Workspace inside an atomic IMMEDIATE tx.
+func (s *Store) SetHostOperator(ctx context.Context, req gridv2.SetHostOperatorReq) (gridv2.SetHostOperatorResp, error) {
+	if req.ExpectedRev < 1 {
+		return gridv2.SetHostOperatorResp{}, fmt.Errorf("%w: expected_rev must be >= 1, got %d", ErrValidation, req.ExpectedRev)
+	}
+	if req.OpID != "" {
+		if err := gridv2.ValidateOpID(req.OpID); err != nil {
+			return gridv2.SetHostOperatorResp{}, err
+		}
+	}
+	if req.OperatorTabID != "" {
+		if err := gridv2.ValidateTabID(req.OperatorTabID); err != nil {
+			return gridv2.SetHostOperatorResp{}, err
+		}
+	}
+	if req.ExpectedOperatorTabID != nil && *req.ExpectedOperatorTabID != "" {
+		if err := gridv2.ValidateTabID(*req.ExpectedOperatorTabID); err != nil {
+			return gridv2.SetHostOperatorResp{}, err
+		}
+	}
+	if req.TargetHostID != "" {
+		if err := gridv2.ValidateHostID(req.TargetHostID); err != nil {
+			return gridv2.SetHostOperatorResp{}, err
+		}
+	}
+
+	digest, err := DigestOperation("workspace.operator", "", req)
+	if err != nil {
+		return gridv2.SetHostOperatorResp{}, err
+	}
+	op := OpSpec{OpID: req.OpID, Digest: digest}
+	var resp gridv2.SetHostOperatorResp
+	err = s.WithImmediateTx(ctx, func(ctx context.Context, tx gridv2.SQLTx) error {
+		if raw, replayed, rerr := checkOpReplayTx(ctx, tx, op); rerr != nil {
+			return rerr
+		} else if replayed {
+			if uerr := json.Unmarshal(raw, &resp); uerr != nil {
+				return &CorruptError{Path: s.DBPath(), Err: uerr}
+			}
+			resp.IdempotentReplay = true
+			return nil
+		}
+
+		doc, err := s.readWorkspaceTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if req.TargetHostID != "" && req.TargetHostID != doc.HostID {
+			return &ForeignTabError{
+				HostID:       doc.HostID,
+				TargetHostID: req.TargetHostID,
+				TabID:        req.OperatorTabID,
+			}
+		}
+		if err := checkCAS(req.ExpectedRev, doc.Rev); err != nil {
+			return err
+		}
+		if req.ExpectedOperatorTabID != nil && *req.ExpectedOperatorTabID != doc.HostOperatorTabID {
+			return &RevConflictError{
+				ExpectedRev: req.ExpectedRev,
+				CurrentRev:  doc.Rev,
+				Detail:      fmt.Sprintf("host operator_tab_id conflict: expected %q, current is %q", *req.ExpectedOperatorTabID, doc.HostOperatorTabID),
+			}
+		}
+
+		if req.OperatorTabID != "" {
+			tab, ok := doc.Tabs[req.OperatorTabID]
+			if !ok {
+				return s.tabNotFoundTx(ctx, tx, req.OperatorTabID)
+			}
+			if tab.Kind != gridv2.TabTerminal {
+				return fmt.Errorf("%w: host operator tab %s must be kind terminal, got %s", ErrValidation, req.OperatorTabID, tab.Kind)
+			}
+		}
+
+		prevOp := doc.HostOperatorTabID
+		doc.HostOperatorTabID = req.OperatorTabID
+
+		now := s.nowUTC()
+		doc.Rev++
+		doc.UpdatedAt = now
+		if err := gridv2.ValidateWorkspaceDoc(doc); err != nil {
+			return err
+		}
+		if err := saveWorkspaceRowTx(ctx, tx, doc, req.ExpectedRev); err != nil {
+			return err
+		}
+
+		var previous string
+		if prevOp != "" && prevOp != req.OperatorTabID {
+			previous = prevOp
+		}
+		resp = gridv2.SetHostOperatorResp{
+			Workspace:             doc,
+			Selection:             gridv2.DeriveSelection(doc),
+			PreviousOperatorTabID: previous,
 		}
 		raw, err := json.Marshal(resp)
 		if err != nil {
@@ -1597,6 +1705,10 @@ func (s *Store) CloseTab(ctx context.Context, tabID string, req gridv2.CloseTabR
 		if err != nil {
 			return err
 		}
+		if doc.HostOperatorTabID == tabID {
+			doc.HostOperatorTabID = ""
+			cleanupRes.ClearedHostOperator = true
+		}
 
 		now := s.nowUTC()
 		pg := doc.Pages[tab.PageID]
@@ -1659,12 +1771,13 @@ func (s *Store) CloseTab(ctx context.Context, tabID string, req gridv2.CloseTabR
 			return err
 		}
 
+		closedBinding = TerminalBinding{
+			TabID: tabID,
+			Kind:  tab.Kind,
+		}
 		if tab.Kind == gridv2.TabTerminal && tid > 0 {
-			closedBinding = TerminalBinding{
-				TabID:           tabID,
-				TerminalID:      uint64(tid),
-				LastIncarnation: uint64(inc),
-			}
+			closedBinding.TerminalID = uint64(tid)
+			closedBinding.LastIncarnation = uint64(inc)
 		}
 
 		resp = gridv2.CloseTabResp{
@@ -1730,9 +1843,16 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 		clearedKeySet := make(map[string]struct{})
 		var totalDeletedLinks int
 		var bindingsToClose []TerminalBinding
+		clearedHostOp := false
 
 		for _, tabID := range tabIDs {
 			tab := doc.Tabs[tabID]
+			tabClearedHostOp := false
+			if doc.HostOperatorTabID == tabID {
+				doc.HostOperatorTabID = ""
+				clearedHostOp = true
+				tabClearedHostOp = true
+			}
 			var tid, inc int64
 			if err := tx.QueryRowContext(ctx,
 				`SELECT terminal_id, last_incarnation FROM tabs WHERE id = ?`,
@@ -1740,12 +1860,13 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 			).Scan(&tid, &inc); err != nil {
 				return err
 			}
+			tb := TerminalBinding{
+				TabID: tabID,
+				Kind:  tab.Kind,
+			}
 			if tab.Kind == gridv2.TabTerminal && tid > 0 {
-				bindingsToClose = append(bindingsToClose, TerminalBinding{
-					TabID:           tabID,
-					TerminalID:      uint64(tid),
-					LastIncarnation: uint64(inc),
-				})
+				tb.TerminalID = uint64(tid)
+				tb.LastIncarnation = uint64(inc)
 			}
 
 			cRes, cerr := s.bindingCleaner().CleanupTabBindingsTx(ctx, tx, tabID)
@@ -1756,6 +1877,14 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 				clearedKeySet[pk] = struct{}{}
 			}
 			totalDeletedLinks += cRes.DeletedIssueLinks
+
+			perTabCleanup := gridv2.TabBindingCleanupResult{
+				ClearedHostOperator:     tabClearedHostOp,
+				ClearedOperatorPlanKeys: append([]string(nil), cRes.ClearedOperatorPlanKeys...),
+				DeletedIssueLinks:       cRes.DeletedIssueLinks,
+			}
+			tb.BindingCleanup = &perTabCleanup
+			bindingsToClose = append(bindingsToClose, tb)
 		}
 
 		for _, tabID := range tabIDs {
@@ -1817,6 +1946,7 @@ func (s *Store) ClosePage(ctx context.Context, pageID string, req gridv2.ClosePa
 			ClosedPageID: pageID,
 			ClosedTabIDs: tabIDs,
 			BindingCleanup: gridv2.TabBindingCleanupResult{
+				ClearedHostOperator:     clearedHostOp,
 				ClearedOperatorPlanKeys: clearedKeys,
 				DeletedIssueLinks:       totalDeletedLinks,
 			},

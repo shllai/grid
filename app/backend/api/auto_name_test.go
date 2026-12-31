@@ -2,13 +2,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"net/http"
-	"strings"
 	"testing"
 	"time"
 
+	"grid/internal/operatorloop"
+	"grid/internal/riff"
 	"grid/internal/sessions"
 	"grid/internal/tmux"
 )
@@ -66,8 +65,8 @@ func TestAutoName_TransitionMatrix(t *testing.T) {
 				if got == nil {
 					t.Fatalf("%s must emit a candidate", c.name)
 				}
-				if got.subject != w || got.operator != op {
-					t.Errorf("candidate = subject %v / operator %v, want the tick's windows", got.subject.WindowID, got.operator.WindowID)
+				if got.subject != w {
+					t.Errorf("candidate = subject %v, want %v", got.subject.WindowID, w.WindowID)
 				}
 			} else if got != nil {
 				t.Fatalf("%s must not emit, got %+v", c.name, got.subject.WindowID)
@@ -95,12 +94,12 @@ func TestAutoName_TransitionMatrix(t *testing.T) {
 // itself transitioning, and a chatless subject all drop the transition silently
 // (no candidate, no stamp).
 func TestAutoName_EligibilitySkips(t *testing.T) {
-	t.Run("no operator on server", func(t *testing.T) {
+	t.Run("fires without interactive operator", func(t *testing.T) {
 		tr, clock := newTestAutoNameTracker()
 		tr.decide("s", []*tmux.WindowInfo{autoWin("@1", "active")})
 		*clock = clock.Add(time.Second)
-		if got := tr.decide("s", []*tmux.WindowInfo{autoWin("@1", "idle")}); got != nil {
-			t.Fatalf("operator-less server must degrade to absent")
+		if got := tr.decide("s", []*tmux.WindowInfo{autoWin("@1", "idle")}); got == nil {
+			t.Fatalf("headless auto-name must fire even when no interactive operator exists")
 		}
 	})
 	t.Run("subject is the operator", func(t *testing.T) {
@@ -328,18 +327,18 @@ func TestAutoName_RetainReapsVanished(t *testing.T) {
 func TestAutoName_AdvanceFansOutDetached(t *testing.T) {
 	tr, _ := newTestAutoNameTracker()
 	type call struct {
-		server, subject, operator string
+		server, subject string
 	}
 	calls := make(chan call, 1)
-	tr.deliver = func(ctx context.Context, server, _ string, subject, operator *tmux.WindowInfo) error {
-		calls <- call{server, subject.WindowID, operator.WindowID}
+	tr.deliver = func(ctx context.Context, server, _ string, subject, _ *tmux.WindowInfo) error {
+		calls <- call{server, subject.WindowID}
 		return nil
 	}
 	sess := []sessions.ProjectSession{
 		{Name: "s", Windows: []tmux.WindowInfo{
 			{WindowID: "@1", Name: "zsh", AgentState: "active", AgentSessionRef: "ref"},
 		}},
-		{Name: "_rk-operator", Windows: []tmux.WindowInfo{
+		{Name: "ops", Windows: []tmux.WindowInfo{
 			{WindowID: "@9", Name: "operator", Role: "operator", AgentState: "idle"},
 		}},
 	}
@@ -355,101 +354,64 @@ func TestAutoName_AdvanceFansOutDetached(t *testing.T) {
 	tr.advance("default", windowsInSessions(sess))
 	select {
 	case c := <-calls:
-		if c.server != "default" || c.subject != "@1" || c.operator != "@9" {
-			t.Errorf("deliver call = %+v, want default/@1/@9", c)
+		if c.server != "default" || c.subject != "@1" {
+			t.Errorf("deliver call = %+v, want default/@1", c)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("deliver seam was never called for an eligible transition")
 	}
 }
 
-// TestAutoName_DeliverBusyOperatorSkipsInjection (T007): through the deliver
-// seam wired exactly as initSSEHub wires it (the tracker's closure over
-// deliverOperatorRequest with the fix-tab-name template), a busy operator
-// produces ZERO injection subprocesses — reject, never queue.
-func TestAutoName_DeliverBusyOperatorSkipsInjection(t *testing.T) {
+// TestAutoName_BusyOperatorDoesNotBlockHeadlessChore: an active/busy
+// interactive operator never blocks or receives prompts from auto-name chores.
+func TestAutoName_BusyOperatorDoesNotBlockHeadlessChore(t *testing.T) {
 	sf := &mockSessionFetcher{result: operatorSessions("active")}
-	ops := &mockTmuxOps{}
+	ops := &mockTmuxOps{capturePaneResults: []string{"debugging auth race"}}
 	s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
+	statePath := t.TempDir() + "/operator/state.yaml"
+	var headlessCalls int
+	s.SetHeadlessChoreRunner(operatorloop.NewHeadlessChoreRunner(operatorloop.HeadlessChoreRunnerOptions{
+		StatePathFn: func() (string, error) { return statePath, nil },
+		ResolvePresetFn: func(context.Context, string, string, string) (string, error) {
+			return "fast", nil
+		},
+		ExecStreamFn: func(_ context.Context, _ riff.StreamOptions) (*riff.StreamResult, error) {
+			headlessCalls++
+			return &riff.StreamResult{Text: "UNCHANGED", ExitCode: 0}, nil
+		},
+	}))
 
 	tr, _ := newTestAutoNameTracker()
 	results := make(chan error, 1)
+	deliver := s.autoNameDeliver()
 	tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
-		err := s.deliverOperatorRequest(ctx, server, opServer, subject, operator, operatorTemplates["fix-tab-name"], "")
+		err := deliver(ctx, server, opServer, subject, operator)
 		results <- err
 		return err
 	}
 
 	sess := operatorSessions("active")
 	sess[0].Windows[0].AgentState = "active"
-	tr.advance("default", windowsInSessions(sess)) // tick 1: subject observed active
+	tr.advance("default", windowsInSessions(sess))
 	sess[0].Windows[0].AgentState = "idle"
-	tr.advance("default", windowsInSessions(sess)) // tick 2: busy→idle → delivery attempt
-
-	select {
-	case err := <-results:
-		var rej *operatorReject
-		if !errors.As(err, &rej) || rej.status != http.StatusConflict {
-			t.Errorf("deliver err = %v, want a 409 busy reject", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("deliver seam was never called")
-	}
-	if len(ops.agentSendCalls) != 0 {
-		t.Errorf("injection ran (%v) for a busy operator — must be a silent skip", ops.agentSendCalls)
-	}
-	if _, ok := tr.attempted[waitingKey("default", "@1")]; !ok {
-		t.Errorf("the busy-skipped attempt must still stamp the per-window cooldown")
-	}
-}
-
-// TestAutoName_DeliverIdleOperatorInjects (T007): the same seam against an idle
-// operator runs the full injection sequence targeting the OPERATOR's pane %9 —
-// the auto path is byte-for-byte the HTTP path post-parse.
-func TestAutoName_DeliverIdleOperatorInjects(t *testing.T) {
-	fastAgentSendProbe(t)
-	sf := &mockSessionFetcher{result: operatorSessions("idle")}
-	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
-	s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
-
-	tr, _ := newTestAutoNameTracker()
-	results := make(chan error, 1)
-	tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
-		err := s.deliverOperatorRequest(ctx, server, opServer, subject, operator, operatorTemplates["fix-tab-name"], "")
-		results <- err
-		return err
-	}
-
-	sess := operatorSessions("idle")
-	tr.advance("default", windowsInSessions(sess)) // first observation (subject has no hooks yet)
-	sess[0].Windows[0].AgentState = "active"
-	tr.advance("default", windowsInSessions(sess)) // observed active
-	sess[0].Windows[0].AgentState = "idle"
-	tr.advance("default", windowsInSessions(sess)) // busy→idle → delivery
+	tr.advance("default", windowsInSessions(sess))
 
 	select {
 	case err := <-results:
 		if err != nil {
-			t.Fatalf("deliver err = %v, want success against an idle operator", err)
+			t.Fatalf("headless deliver err = %v", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("deliver seam was never called")
 	}
-	want := []string{"clear-pane-mode", "capture-pane", "set-buffer", "paste-buffer", "capture-pane", "send-keys", "capture-pane"}
-	if len(ops.agentSendCalls) != len(want) {
-		t.Fatalf("injection order = %v, want %v", ops.agentSendCalls, want)
+	if headlessCalls != 1 {
+		t.Fatalf("headlessCalls = %d, want 1", headlessCalls)
 	}
-	for i := range want {
-		if ops.agentSendCalls[i] != want[i] {
-			t.Fatalf("injection order = %v, want %v", ops.agentSendCalls, want)
-		}
+	if ops.pasteAgentPaneID != "" || ops.sendEnterPaneID != "" || ops.setAgentBufferText != "" {
+		t.Errorf("headless chore must never inject into interactive operator (paste=%q enter=%q calls=%v)", ops.pasteAgentPaneID, ops.sendEnterPaneID, ops.agentSendCalls)
 	}
-	if ops.pasteAgentPaneID != "%9" || ops.sendEnterPaneID != "%9" {
-		t.Errorf("injection targeted paste=%q enter=%q, want the OPERATOR pane %%9",
-			ops.pasteAgentPaneID, ops.sendEnterPaneID)
-	}
-	if prompt := ops.setAgentBufferText; !strings.Contains(prompt, "already accurately describes") {
-		t.Errorf("auto-path prompt missing the no-op clause:\n%s", prompt)
+	if _, ok := tr.attempted[waitingKey("default", "@1")]; !ok {
+		t.Errorf("attempt must stamp per-window cooldown")
 	}
 }
 
@@ -479,26 +441,37 @@ func TestAutoName_SettingGatesTracker(t *testing.T) {
 	})
 }
 
-func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
-	fastAgentSendProbe(t)
+func TestAutoName_HeadlessChoreZeroOperatorInjection(t *testing.T) {
 	hostSess := []sessions.ProjectSession{{
-		Name: "_rk-operator",
+		Name: "ops",
 		Windows: []tmux.WindowInfo{{
 			WindowID: "@9", Name: "operator", Role: "operator", AgentState: "idle",
 			Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, AgentProvider: "claude", AgentSessionRef: testTranscriptRef}},
 		}},
 	}}
 	workWin := &tmux.WindowInfo{
-		WindowID: "@7", Name: "work-tab", WorktreePath: "/src/work",
+		WindowID: "@7", Name: "work-tab", WorktreePath: t.TempDir(),
 		Panes:      []tmux.PaneInfo{{PaneID: "%7", IsActive: true, Command: "claude"}},
 		AgentState: "active",
 	}
 	sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
 		"grid-daemon": hostSess,
-		"work":      {{Name: "s1", Windows: []tmux.WindowInfo{*workWin}}},
+		"work":        {{Name: "s1", Windows: []tmux.WindowInfo{*workWin}}},
 	}}
-	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
+	ops := &mockTmuxOps{capturePaneResults: []string{"implemented headless fix-tab-name"}}
 	s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
+	statePath := t.TempDir() + "/operator/state.yaml"
+	var headlessCalled int
+	s.SetHeadlessChoreRunner(operatorloop.NewHeadlessChoreRunner(operatorloop.HeadlessChoreRunnerOptions{
+		StatePathFn: func() (string, error) { return statePath, nil },
+		ResolvePresetFn: func(context.Context, string, string, string) (string, error) {
+			return "fast", nil
+		},
+		ExecStreamFn: func(_ context.Context, opts riff.StreamOptions) (*riff.StreamResult, error) {
+			headlessCalled++
+			return &riff.StreamResult{Text: "UNCHANGED", ExitCode: 0}, nil
+		},
+	}))
 
 	tr, _ := newTestAutoNameTracker()
 	done := make(chan error, 1)
@@ -509,8 +482,6 @@ func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
 		return err
 	}
 
-	// Observe Host Operator on rk-daemon, then busy -> idle on work.
-	tr.advance("grid-daemon", windowsInSessions(hostSess))
 	tr.advance("work", []*tmux.WindowInfo{workWin})
 	workWin.AgentState = "idle"
 	tr.advance("work", []*tmux.WindowInfo{workWin})
@@ -518,87 +489,15 @@ func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("autoName cross-server deliver err = %v", err)
+			t.Fatalf("autoName headless deliver err = %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("autoName cross-server deliver was not called")
+		t.Fatal("autoName headless deliver was not called")
 	}
-	if !strings.Contains(ops.setAgentBufferText, "tmux -L work rename-window -t @7") {
-		t.Errorf("prompt missing -L work:\n%s", ops.setAgentBufferText)
+	if headlessCalled != 1 {
+		t.Fatalf("headlessCalled = %d, want 1", headlessCalled)
 	}
-}
-
-func TestAutoName_CrossServerNeverInjectsSubjectPaneWhenHostOperatorGoneOrFetchFails(t *testing.T) {
-	hostSess := []sessions.ProjectSession{{
-		Name: "_rk-operator",
-		Windows: []tmux.WindowInfo{{
-			WindowID: "@9", Name: "operator", Role: "operator", AgentState: "idle",
-			Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, AgentProvider: "claude", AgentSessionRef: testTranscriptRef}},
-		}},
-	}}
-	workWin := &tmux.WindowInfo{
-		WindowID: "@7", Name: "work-tab", WorktreePath: "/src/work",
-		Panes:      []tmux.PaneInfo{{PaneID: "%7", IsActive: true, Command: "claude"}},
-		AgentState: "active",
-	}
-	// Note: work also has an unrelated pane %9 on window @99 (no RoleOperator)
-	// sharing the same pane ID as rk-daemon's Host Operator!
-	unrelatedWin := tmux.WindowInfo{
-		WindowID: "@99", Name: "unrelated", WorktreePath: "/src/work",
-		Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, Command: "zsh"}},
-	}
-
-	for _, tc := range []struct {
-		name      string
-		daemonRes []sessions.ProjectSession
-		daemonErr error
-	}{
-		{"host operator disappeared", []sessions.ProjectSession{{Name: "grid-daemon"}}, nil},
-		{"rk-daemon FetchSessions fails", nil, errors.New("daemon socket gone")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sf := &flakyFetcher{
-				result: map[string][]sessions.ProjectSession{
-					"grid-daemon": tc.daemonRes,
-					"work":      {{Name: "s1", Windows: []tmux.WindowInfo{*workWin, unrelatedWin}}},
-				},
-				fail: map[string]bool{},
-			}
-			if tc.daemonErr != nil {
-				sf.fail["grid-daemon"] = true
-			}
-			ops := &mockTmuxOps{}
-			s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
-
-			tr, _ := newTestAutoNameTracker()
-			done := make(chan error, 1)
-			deliver := s.autoNameDeliver()
-			tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
-				err := deliver(ctx, server, opServer, subject, operator)
-				done <- err
-				return err
-			}
-
-			// First observe Host Operator on rk-daemon, then simulate disappearance/failure
-			// before the work busy->idle transition fires.
-			tr.advance("grid-daemon", windowsInSessions(hostSess))
-			workWin.AgentState = "active"
-			tr.advance("work", []*tmux.WindowInfo{workWin})
-			workWin.AgentState = "idle"
-			tr.advance("work", []*tmux.WindowInfo{workWin})
-
-			select {
-			case err := <-done:
-				var rej *operatorReject
-				if !errors.As(err, &rej) || rej.status != http.StatusNotFound {
-					t.Fatalf("err = %v, want 404 operatorReject", err)
-				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("deliver was not called")
-			}
-			if len(ops.agentSendCalls) != 0 {
-				t.Fatalf("must not inject into subjectServer when rk-daemon Host Operator is unavailable: %v", ops.agentSendCalls)
-			}
-		})
+	if ops.pasteAgentPaneID != "" || ops.sendEnterPaneID != "" || ops.setAgentBufferText != "" {
+		t.Fatalf("interactive operator must receive zero injected prompts (paste=%q enter=%q calls=%v)", ops.pasteAgentPaneID, ops.sendEnterPaneID, ops.agentSendCalls)
 	}
 }

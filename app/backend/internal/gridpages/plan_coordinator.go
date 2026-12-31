@@ -43,7 +43,10 @@ type PlanBindingsCoordinator struct {
 	store *Store
 }
 
-var _ planbindings.WorkspaceCoordinator = (*PlanBindingsCoordinator)(nil)
+var (
+	_ planbindings.WorkspaceCoordinator = (*PlanBindingsCoordinator)(nil)
+	_ planbindings.TabKindChecker       = (*PlanBindingsCoordinator)(nil)
+)
 
 // NewPlanBindingsCoordinator constructs a planbindings.WorkspaceCoordinator
 // backed by store.
@@ -179,6 +182,27 @@ func (c *PlanBindingsCoordinator) CheckTabOwnershipTx(ctx context.Context, tx gr
 		return planbindings.TabRetired, nil
 	}
 	return planbindings.TabUnknown, nil
+}
+
+// CheckTabKindTx returns the durable TabKind of tabID inside tx.
+func (c *PlanBindingsCoordinator) CheckTabKindTx(ctx context.Context, tx gridv2.SQLTx, tabID string) (gridv2.TabKind, error) {
+	if err := gridv2.ValidateTabID(tabID); err != nil {
+		return "", fmt.Errorf("%w: %v", planbindings.ErrValidation, err)
+	}
+	var kindRaw string
+	err := tx.QueryRowContext(ctx, `SELECT kind FROM tabs WHERE id = ?`, tabID).Scan(&kindRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		retired, _ := isIDRetiredTx(ctx, tx, gridv2.PublicIDTab, tabID)
+		return "", &planbindings.TabNotFoundError{TabID: tabID, Retired: retired}
+	}
+	if err != nil {
+		return "", fmt.Errorf("gridpages: check tab kind %s: %w", tabID, err)
+	}
+	kind, perr := gridv2.ParseTabKind(kindRaw)
+	if perr != nil {
+		return "", &planbindings.StoreCorruptError{Path: c.store.DBPath(), Err: perr}
+	}
+	return kind, nil
 }
 
 func readHostRevTx(ctx context.Context, tx gridv2.SQLTx, dbPath string) (string, int64, error) {

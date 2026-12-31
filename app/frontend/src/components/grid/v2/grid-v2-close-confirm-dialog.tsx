@@ -33,6 +33,26 @@ export function GridV2CloseConfirmDialog({
       ? confirmation.isOperator
       : confirmation.activeTabs.some((t) => t.isOperator);
 
+  const hasHostOperator =
+    confirmation.kind === "tab"
+      ? Boolean(confirmation.isHostOperator)
+      : confirmation.activeTabs.some((t) => Boolean(t.isHostOperator));
+
+  const hasPlanOperator =
+    confirmation.kind === "tab"
+      ? confirmation.operatorPlanKeys.length > 0 ||
+        (confirmation.isOperator && !confirmation.isHostOperator)
+      : confirmation.activeTabs.some(
+          (t) => (t.operatorPlanKeys?.length ?? 0) > 0 || (t.isOperator && !t.isHostOperator),
+        );
+
+  const operatorRoleDescription =
+    hasHostOperator && hasPlanOperator
+      ? "Host Operator and Plan Operator"
+      : hasHostOperator
+        ? "Host Operator"
+        : "Plan Operator";
+
   return (
     <Dialog title={title} onClose={onCancel}>
       <div
@@ -85,7 +105,13 @@ export function GridV2CloseConfirmDialog({
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">
                       {t.title}
-                      {t.isOperator ? " · Plan Operator" : ""}
+                      {t.isHostOperator && (t.operatorPlanKeys?.length ?? 0) > 0
+                        ? " · Host + Plan Operator"
+                        : t.isHostOperator
+                          ? " · Host Operator"
+                          : t.isOperator
+                            ? " · Plan Operator"
+                            : ""}
                     </span>
                     <span className="text-text-muted shrink-0">{t.tabId}</span>
                   </div>
@@ -105,8 +131,8 @@ export function GridV2CloseConfirmDialog({
             data-testid="grid-v2-close-operator-warning"
             className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200"
           >
-            This Tab is assigned as Plan Operator. Closing it leaves the plan
-            running without an assigned Operator.
+            This Tab is assigned as {operatorRoleDescription}. Closing it clears
+            its Operator role binding while leaving plans and sibling Tabs running.
           </div>
         )}
 

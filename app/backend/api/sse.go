@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"grid/internal/daemon"
+	"grid/internal/gridv2"
 	"grid/internal/gui"
 	"grid/internal/hosts"
 	"grid/internal/metrics"
@@ -398,8 +399,9 @@ type sseHub struct {
 	// so every access must hold autoNameMu. The tracker is otherwise
 	// self-contained once published (own mutex; deliver closure wired by the
 	// publisher), so callers use the snapshot without holding the lock.
-	autoNameMu  sync.Mutex
-	autoName    *autoNameTracker
+	autoNameMu     sync.Mutex
+	autoName       *autoNameTracker
+	gridAutoNameFn func(ctx context.Context)
 	prNudgeMu   sync.Mutex
 	prNudge     *prNudgeTracker
 	chatStatsMu sync.Mutex
@@ -687,7 +689,11 @@ func (h *sseHub) getAutoName() *autoNameTracker {
 // tracker whose deliver closure closes over deliver (nil deliver = tracking
 // without fan-out, the test-hub shape). Enabling builds a NEW tracker — prior
 // in-memory cooldowns drop, matching the documented process-memory semantics.
-func (h *sseHub) setAutoName(enabled bool, deliver func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error) {
+func (h *sseHub) setAutoNameWithGrid(
+	enabled bool,
+	deliver func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error,
+	deliverGrid func(ctx context.Context, hostID string, tab gridv2.ReconciledTab) error,
+) {
 	h.autoNameMu.Lock()
 	defer h.autoNameMu.Unlock()
 	if !enabled {
@@ -696,6 +702,7 @@ func (h *sseHub) setAutoName(enabled bool, deliver func(ctx context.Context, sub
 	}
 	tracker := newAutoNameTracker()
 	tracker.deliver = deliver
+	tracker.deliverGrid = deliverGrid
 	h.autoName = tracker
 }
 
@@ -2235,6 +2242,10 @@ func (h *sseHub) poll(ctx context.Context) {
 			// The ChatGPT connector status: change-only, replayed via
 			// cachedOpenAIMCPJSON.
 			h.openAIMCPTick()
+
+			if h.gridAutoNameFn != nil && h.getAutoName() != nil {
+				h.gridAutoNameFn(ctx)
+			}
 
 			for server := range servers {
 				// Metrics-only clients (server-neutral, `?metrics=1`) have no tmux

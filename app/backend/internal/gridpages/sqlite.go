@@ -300,6 +300,11 @@ func (s *Store) ensureOpen(ctx context.Context) (*sql.DB, error) {
 			cleanupFresh()
 			return nil, wrapSQLiteErr(dbPath, err)
 		}
+	} else {
+		if err := ensureHostOperatorColumn(openCtx, db); err != nil {
+			_ = db.Close()
+			return nil, wrapSQLiteErr(dbPath, err)
+		}
 	}
 
 	s.db = db
@@ -351,8 +356,8 @@ func (s *Store) initFreshSchemaV3(ctx context.Context, db *sql.DB) error {
 		`INSERT INTO workspace (
 			id, host_id, schema_version, rev, updated_at,
 			name, canonical_origin, default_cwd, agent_preset, operator_root,
-			selected_page_id, page_order_json
-		) VALUES (1, ?, ?, 1, ?, ?, ?, ?, '', '', '', '[]')`,
+			host_operator_tab_id, selected_page_id, page_order_json
+		) VALUES (1, ?, ?, 1, ?, ?, ?, ?, '', '', '', '', '[]')`,
 		hostID,
 		SchemaVersion,
 		nowStr,
@@ -578,31 +583,101 @@ func (s *Store) ReadWorkspace(ctx context.Context) (gridv2.WorkspaceDoc, error) 
 	return doc, err
 }
 
+func hasWorkspaceColumnTx(ctx context.Context, tx gridv2.SQLTx, colName string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(workspace)`)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return false, err
+		}
+		if name == colName {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func ensureHostOperatorColumn(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	hasCol, err := hasWorkspaceColumnTx(ctx, tx, "host_operator_tab_id")
+	if err != nil {
+		return err
+	}
+	if !hasCol {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE workspace ADD COLUMN host_operator_tab_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("gridpages: backfill workspace.host_operator_tab_id: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) readWorkspaceTx(ctx context.Context, tx gridv2.SQLTx) (gridv2.WorkspaceDoc, error) {
 	var (
 		doc            gridv2.WorkspaceDoc
 		updatedAtRaw   string
 		pageOrderJSON  string
 	)
-	err := tx.QueryRowContext(ctx, `
-		SELECT schema_version, host_id, rev, updated_at,
-		       name, canonical_origin, default_cwd, agent_preset, operator_root,
-		       selected_page_id, page_order_json
-		FROM workspace
-		WHERE id = 1
-	`).Scan(
-		&doc.SchemaVersion,
-		&doc.HostID,
-		&doc.Rev,
-		&updatedAtRaw,
-		&doc.Name,
-		&doc.CanonicalOrigin,
-		&doc.DefaultCwd,
-		&doc.AgentPreset,
-		&doc.OperatorRoot,
-		&doc.SelectedPageID,
-		&pageOrderJSON,
-	)
+	hasHostOpCol, err := hasWorkspaceColumnTx(ctx, tx, "host_operator_tab_id")
+	if err != nil {
+		return gridv2.WorkspaceDoc{}, &CorruptError{Path: s.DBPath(), Err: fmt.Errorf("inspect workspace columns: %w", err)}
+	}
+	if hasHostOpCol {
+		err = tx.QueryRowContext(ctx, `
+			SELECT schema_version, host_id, rev, updated_at,
+			       name, canonical_origin, default_cwd, agent_preset, operator_root,
+			       host_operator_tab_id, selected_page_id, page_order_json
+			FROM workspace
+			WHERE id = 1
+		`).Scan(
+			&doc.SchemaVersion,
+			&doc.HostID,
+			&doc.Rev,
+			&updatedAtRaw,
+			&doc.Name,
+			&doc.CanonicalOrigin,
+			&doc.DefaultCwd,
+			&doc.AgentPreset,
+			&doc.OperatorRoot,
+			&doc.HostOperatorTabID,
+			&doc.SelectedPageID,
+			&pageOrderJSON,
+		)
+	} else {
+		err = tx.QueryRowContext(ctx, `
+			SELECT schema_version, host_id, rev, updated_at,
+			       name, canonical_origin, default_cwd, agent_preset, operator_root,
+			       selected_page_id, page_order_json
+			FROM workspace
+			WHERE id = 1
+		`).Scan(
+			&doc.SchemaVersion,
+			&doc.HostID,
+			&doc.Rev,
+			&updatedAtRaw,
+			&doc.Name,
+			&doc.CanonicalOrigin,
+			&doc.DefaultCwd,
+			&doc.AgentPreset,
+			&doc.OperatorRoot,
+			&doc.SelectedPageID,
+			&pageOrderJSON,
+		)
+	}
 	if err != nil {
 		return gridv2.WorkspaceDoc{}, &CorruptError{Path: s.DBPath(), Err: fmt.Errorf("read singleton workspace: %w", err)}
 	}
@@ -977,6 +1052,7 @@ func wrapSQLiteErr(dbPath string, err error) error {
 		ic  *IdempotencyConflictError
 		aw  *ActiveWorkConfirmationError
 		ch  *CrossHostMoveError
+		ft  *ForeignTabError
 		st  *StaleTargetError
 		is  *IncompatibleSchemaError
 		ce  *CorruptError
@@ -987,6 +1063,7 @@ func wrapSQLiteErr(dbPath string, err error) error {
 		errors.As(err, &ic) ||
 		errors.As(err, &aw) ||
 		errors.As(err, &ch) ||
+		errors.As(err, &ft) ||
 		errors.As(err, &st) ||
 		errors.As(err, &is) ||
 		errors.As(err, &ce) ||

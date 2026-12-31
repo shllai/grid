@@ -218,13 +218,16 @@ func newPlanBindingsUnbindCmd() *cobra.Command {
 func newPlanBindingsOperatorCmd() *cobra.Command {
 	var tabID string
 	var clearOp bool
+	var expectOp string
+	var handoffNote string
+	var deliverHandoff bool
 	var targetHostID string
 	var expectedRev int64
 	var opID string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "operator <org:project>",
-		Short: "Assign or clear the Operator Tab for a bound Linear plan",
+		Short: "Assign, take over, or clear the Operator Tab for a bound Linear plan",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -243,6 +246,16 @@ func newPlanBindingsOperatorCmd() *cobra.Command {
 				if err := gridv2.ValidateTabID(tabTrim); err != nil {
 					return finishPlanResult(sink, asJSON, nil, usageError(err))
 				}
+			}
+			var expectedOpPtr *string
+			if cmd.Flags().Changed("expect-operator") {
+				exp := strings.TrimSpace(expectOp)
+				if exp != "" {
+					if err := gridv2.ValidateTabID(exp); err != nil {
+						return finishPlanResult(sink, asJSON, nil, usageError(err))
+					}
+				}
+				expectedOpPtr = &exp
 			}
 			targetTrim := strings.TrimSpace(targetHostID)
 			if targetTrim != "" {
@@ -266,11 +279,14 @@ func newPlanBindingsOperatorCmd() *cobra.Command {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			res, err := client.SetHostPlanOperator(ctx, gridv2.SetPlanOperatorReq{
-				ExpectedRev:   rev,
-				OpID:          opID,
-				PlanKey:       planKey,
-				OperatorTabID: tabTrim,
-				TargetHostID:  targetTrim,
+				ExpectedRev:           rev,
+				OpID:                  opID,
+				PlanKey:               planKey,
+				OperatorTabID:         tabTrim,
+				ExpectedOperatorTabID: expectedOpPtr,
+				TargetHostID:          targetTrim,
+				HandoffNote:           strings.TrimSpace(handoffNote),
+				DeliverHandoff:        deliverHandoff,
 			})
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
@@ -279,7 +295,16 @@ func newPlanBindingsOperatorCmd() *cobra.Command {
 				return sink.Envelope(res, nil)
 			}
 			if res.Binding.OperatorTabID != "" {
-				sink.Dataf("assigned operator %s for %s on %s (rev %d)\n", res.Binding.OperatorTabID, res.Binding.PlanKey, res.HostID, res.Rev)
+				if res.PreviousOperatorTabID != "" {
+					sink.Dataf("operator takeover for %s: %s -> %s on %s (rev %d; prior tab demoted, kept alive)\n",
+						res.Binding.PlanKey, res.PreviousOperatorTabID, res.Binding.OperatorTabID, res.HostID, res.Rev)
+				} else {
+					sink.Dataf("assigned operator %s for %s on %s (rev %d)\n",
+						res.Binding.OperatorTabID, res.Binding.PlanKey, res.HostID, res.Rev)
+				}
+				if res.HandoffSummary != nil && res.HandoffSummary.Text != "" {
+					sink.Dataf("%s\n(handoff delivered=%v)\n", res.HandoffSummary.Text, res.HandoffSummary.Delivered)
+				}
 			} else {
 				sink.Dataf("cleared operator for %s on %s (rev %d)\n", res.Binding.PlanKey, res.HostID, res.Rev)
 			}
@@ -288,6 +313,9 @@ func newPlanBindingsOperatorCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&tabID, "tab", "", "Opaque Tab ID (tab_<12>) on this host to assign as Operator Tab")
 	cmd.Flags().BoolVar(&clearOp, "clear", false, "Clear operator_tab_id while keeping the plan bound")
+	cmd.Flags().StringVar(&expectOp, "expect-operator", "", "Optional expected current operator_tab_id for takeover CAS")
+	cmd.Flags().StringVar(&handoffNote, "handoff-note", "", "Optional handoff note included in the takeover summary")
+	cmd.Flags().BoolVar(&deliverHandoff, "deliver-handoff", false, "Deliver compact handoff summary best-effort when target Tab is idle")
 	cmd.Flags().StringVar(&targetHostID, "target-host", "", "Optional target host_<12> ownership assertion")
 	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected host Workspace CAS revision (0 = fetch current rev)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Optional idempotency op_id (default: generated op_<ULID>)")

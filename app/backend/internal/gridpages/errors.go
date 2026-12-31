@@ -20,6 +20,8 @@ var (
 	ErrActiveWorkConfirmationRequired = errors.New("gridpages: active work confirmation required")
 	// ErrCrossHostMoveForbidden indicates a Tab move targeted a different host_id.
 	ErrCrossHostMoveForbidden = errors.New("gridpages: cross-host move forbidden")
+	// ErrForeignTab indicates a Tab or target_host_id belongs to another host.
+	ErrForeignTab = errors.New("gridpages: foreign tab")
 	// ErrStaleTarget indicates a terminal's live incarnation no longer matches durable state.
 	ErrStaleTarget = errors.New("gridpages: stale terminal target")
 	// ErrIncompatibleSchema indicates state.db has a schema_version != 3.
@@ -61,9 +63,13 @@ func (e *NotFoundError) Unwrap() error { return ErrNotFound }
 type RevConflictError struct {
 	ExpectedRev int64
 	CurrentRev  int64
+	Detail      string
 }
 
 func (e *RevConflictError) Error() string {
+	if e.Detail != "" {
+		return e.Detail
+	}
 	return fmt.Sprintf("workspace revision conflict: expected %d, current is %d", e.ExpectedRev, e.CurrentRev)
 }
 
@@ -104,6 +110,25 @@ func (e *CrossHostMoveError) Error() string {
 }
 
 func (e *CrossHostMoveError) Unwrap() error { return ErrCrossHostMoveForbidden }
+
+// ForeignTabError reports a Tab or target_host_id owned by a different host.
+type ForeignTabError struct {
+	HostID       string
+	TargetHostID string
+	TabID        string
+}
+
+func (e *ForeignTabError) Error() string {
+	if e.TabID != "" && e.TargetHostID != "" {
+		return fmt.Sprintf("tab %s on target host %s does not belong to host %s", e.TabID, e.TargetHostID, e.HostID)
+	}
+	if e.TabID != "" {
+		return fmt.Sprintf("tab %s does not belong to host %s", e.TabID, e.HostID)
+	}
+	return fmt.Sprintf("target host %s does not match host %s", e.TargetHostID, e.HostID)
+}
+
+func (e *ForeignTabError) Unwrap() error { return ErrForeignTab }
 
 // StaleTargetError reports a terminal whose live state or incarnation drifted.
 type StaleTargetError struct {
@@ -221,6 +246,18 @@ func ToAPIError(err error) (int, gridv2.APIError) {
 			HostID:       crossErr.HostID,
 			TargetHostID: crossErr.TargetHostID,
 			TabID:        crossErr.TabID,
+		}
+		return ae.Code.HTTPStatus(), ae
+	}
+
+	var foreignErr *ForeignTabError
+	if errors.As(err, &foreignErr) {
+		ae := gridv2.APIError{
+			Code:         gridv2.ErrCodeForeignTab,
+			Error:        foreignErr.Error(),
+			HostID:       foreignErr.HostID,
+			TargetHostID: foreignErr.TargetHostID,
+			TabID:        foreignErr.TabID,
 		}
 		return ae.Code.HTTPStatus(), ae
 	}
