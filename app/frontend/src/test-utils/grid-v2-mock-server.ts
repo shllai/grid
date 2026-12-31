@@ -108,7 +108,7 @@ function makePublicId(prefix: "pg_" | "tab_", seq: number): string {
 
 function makePaneId(seq: number): string {
   const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-  let n = seq;
+  let n = seq + 1000;
   const suffix = new Array<string>(20);
   for (let i = 19; i >= 0; i--) {
     suffix[i] = alphabet[n % 32];
@@ -480,6 +480,13 @@ export class GridV2MockServer {
     apiVersionHeader: string | null;
     body?: unknown;
   }> = [];
+  public readonly sentTerminals: Array<{
+    hostId: string;
+    tab_id: string;
+    text?: string;
+    keys?: string[];
+    enter?: boolean;
+  }> = [];
 
   constructor(opts?: { seedDefaults?: boolean; richHarness?: boolean }) {
     if (opts?.seedDefaults !== false) {
@@ -488,6 +495,35 @@ export class GridV2MockServer {
       if (opts?.richHarness) {
         enrichHarnessHostA(hostA);
         enrichHarnessHostB(hostB);
+      }
+      const opRec = hostA.tabs?.["tab_7kf3m9x2qp4d"]?.terminal;
+      if (opRec) {
+        opRec.agent = {
+          state: "active",
+          agent_session: "claude:sess-op-1",
+          ...opRec.agent,
+          context_usage:
+            opRec.agent?.context_usage ??
+            "68000|200000|54.2|1797052066|41203|claude:sess-op-1|claude-opus-4-6|420|high|4|115000|9200|1.18|142000|transcript",
+        };
+      }
+      const localRec = hostB.tabs?.["tab_7kf3m9x2qp4d"]?.terminal;
+      if (localRec) {
+        localRec.agent = {
+          state: "idle",
+          agent_session: "codex:sess-local-1",
+          ...localRec.agent,
+          context_usage:
+            localRec.agent?.context_usage ??
+            JSON.stringify({
+              used_tokens: 42000,
+              capacity_tokens: 200000,
+              tps: 44.5,
+              model: "gpt-5",
+              effort: "medium",
+              agent_session: "codex:sess-local-1",
+            }),
+        };
       }
       this.addHost(hostA, "https://hk-aws-01.bat-ordinal.ts.net");
       this.addHost(hostB, "http://127.0.0.1:6133");
@@ -853,6 +889,26 @@ export class GridV2MockServer {
         };
       }
       if (pathname === "/api/grid/terminals/send") {
+        if (tab.terminal?.state !== "live") {
+          return this.error(409, {
+            code: "stale_target",
+            error: `terminal tab ${body.tab_id} is ${tab.terminal?.state ?? "not live"}`,
+            tab_id: body.tab_id,
+          });
+        }
+        const sendBody = rawBody as {
+          tab_id: string;
+          text?: string;
+          keys?: string[];
+          enter?: boolean;
+        };
+        this.sentTerminals.push({
+          hostId,
+          tab_id: sendBody.tab_id,
+          ...(sendBody.text !== undefined ? { text: sendBody.text } : {}),
+          ...(sendBody.keys !== undefined ? { keys: [...sendBody.keys] } : {}),
+          ...(sendBody.enter !== undefined ? { enter: sendBody.enter } : {}),
+        });
         return { status: 200, body: { tab_id: body.tab_id, ok: true } };
       }
       if (pathname === "/api/grid/terminals/await") {

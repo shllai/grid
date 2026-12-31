@@ -10,6 +10,7 @@ import {
   gridV2PageToSidebarModel,
   gridV2TabAddressView,
   gridV2TabToWindowInfo,
+  parseGridV2ContextUsage,
 } from "./grid-v2-view-adapters";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 
@@ -141,7 +142,6 @@ describe("grid-v2-view-adapters", () => {
       ReconciledWorkspaceV2["tabs"]
     >;
 
-    // Tab 1: Operator (codex working, git_branch)
     tabs["tab_7kf3m9x2qp4d"].terminal!.agent = {
       state: "active",
       agent_session: "codex:ses_1",
@@ -150,8 +150,6 @@ describe("grid-v2-view-adapters", () => {
       git_branch: "main",
     };
 
-    // Tab 2: make Scratch tab part of Release or test a multi-tab page with waiting + failed + working + PR
-    // Put tab_9fx2r6m3vw7b into Release pane 1 for this unit test
     doc.tabs["tab_9fx2r6m3vw7b"].page_id = "pg_3mx8k4qp9w2d";
     doc.tabs["tab_9fx2r6m3vw7b"].plan_issue = "SHL-190";
     if (doc.pages["pg_3mx8k4qp9w2d"].layout?.type === "split") {
@@ -196,7 +194,6 @@ describe("grid-v2-view-adapters", () => {
     expect(piItem.windowInfo.prReview).toBe("approved");
     expect(piItem.initialUnreadHint).toBe(true);
 
-    // Rollup precedence: waiting > failed > working
     const rollup = computeCollapsedPageRollup(model.tabs, (id) => id === "tab_9fx2r6m3vw7b");
     expect(rollup.statusTab?.tabId).toBe("tab_9fx2r6m3vw7b");
     expect(rollup.statusTab?.execution).toBe("waiting");
@@ -204,7 +201,6 @@ describe("grid-v2-view-adapters", () => {
     expect(rollup.tabCount).toBe(5);
     expect(rollup.unread).toBe(true);
 
-    // If waiting tab becomes failed and op is working -> failed wins over working
     tabs["tab_9fx2r6m3vw7b"].terminal!.agent = {
       state: "failed",
       agent_session: "pi:ses_2",
@@ -219,7 +215,6 @@ describe("grid-v2-view-adapters", () => {
     expect(rollupFailed.statusTab?.execution).toBe("failed");
     expect(rollupFailed.unread).toBe(false);
 
-    // When all are idle/non-terminal -> statusTab is null
     tabs["tab_7kf3m9x2qp4d"].terminal!.agent = { state: "idle", agent_session: "codex:ses_1" };
     tabs["tab_9fx2r6m3vw7b"].terminal!.agent = { state: "idle", agent_session: "pi:ses_2" };
     const modelIdle = gridV2PageToSidebarModel(
@@ -230,5 +225,93 @@ describe("grid-v2-view-adapters", () => {
     );
     const rollupIdle = computeCollapsedPageRollup(modelIdle.tabs, () => false);
     expect(rollupIdle.statusTab).toBeNull();
+  });
+
+  it("parses JSON and 15-field pipe-delimited agent.context_usage into PaneContextUsage on WindowInfo", () => {
+    const doc = withOrigin.workspace!;
+    const baseTab = doc.tabs["tab_7kf3m9x2qp4d"];
+    const baseRec = withOrigin.tabs!["tab_7kf3m9x2qp4d"];
+
+    const pipeUsage =
+      "86136|200000|68.4|1797052066|48213|claude:sess-1|claude-opus-4-6|512|high|4|120000|8500|1.42|185000|transcript";
+    const parsedPipe = parseGridV2ContextUsage(pipeUsage);
+    expect(parsedPipe).toMatchObject({
+      usedTokens: 86136,
+      capacityTokens: 200000,
+      percent: 43,
+      tps: 68.4,
+      outputTokens: 512,
+      model: "claude-opus-4-6",
+      effort: "high",
+      agentSession: "claude:sess-1",
+      turns: 4,
+      sessionInputTokens: 120000,
+      sessionOutputTokens: 8500,
+      estimatedCostUSD: 1.42,
+      sessionDurationMs: 185000,
+      costSource: "transcript",
+    });
+
+    const pipeWin = gridV2TabToWindowInfo(
+      baseTab,
+      {
+        ...baseRec,
+        terminal: {
+          ...baseRec.terminal!,
+          agent: {
+            state: "active",
+            agent_session: "claude:sess-1",
+            context_usage: pipeUsage,
+          },
+        },
+      },
+      doc,
+      true,
+    );
+    expect(pipeWin.contextUsage).toEqual(parsedPipe);
+    expect(pipeWin.panes?.[0]?.contextUsage).toEqual(parsedPipe);
+    expect(pipeWin.agentProvider).toBe("claude");
+
+    const jsonUsage = JSON.stringify({
+      used_tokens: 68000,
+      capacity_tokens: 200000,
+      tps: 52.3,
+      model: "google-vertex/gemini-4-argon",
+      effort: "medium",
+      agent_session: "pi:sess-2",
+      turns: 3,
+      estimated_cost_usd: 0.75,
+      cost_source: "estimated",
+    });
+    const jsonWin = gridV2TabToWindowInfo(
+      baseTab,
+      {
+        ...baseRec,
+        terminal: {
+          ...baseRec.terminal!,
+          agent: {
+            state: "waiting",
+            context_usage: jsonUsage,
+          },
+        },
+      },
+      doc,
+      true,
+    );
+    expect(jsonWin.contextUsage).toMatchObject({
+      usedTokens: 68000,
+      capacityTokens: 200000,
+      percent: 34,
+      tps: 52.3,
+      model: "google-vertex/gemini-4-argon",
+      effort: "medium",
+      agentSession: "pi:sess-2",
+      turns: 3,
+      estimatedCostUSD: 0.75,
+      costSource: "estimated",
+    });
+    expect(jsonWin.agentProvider).toBe("pi");
+    expect(parseGridV2ContextUsage("invalid|only|3")).toBeUndefined();
+    expect(parseGridV2ContextUsage("{bad json")).toBeUndefined();
   });
 });

@@ -172,6 +172,10 @@ export function usePaletteActionsApi(): PaletteActionsApiValue {
   return ctx;
 }
 
+export function useOptionalPaletteActionsApi(): PaletteActionsApiValue | null {
+  return useContext(PaletteActionsApiContext);
+}
+
 /**
  * Register a route's palette actions into the slot (last-writer-wins) and
  * clear them on unmount. Call once per route from its render body — the
@@ -187,4 +191,17 @@ export function useRegisterPaletteActions(actions: PaletteAction[]): void {
     setRouteActions(actions);
     return () => setRouteActions([]);
   }, [setRouteActions, actions]);
+}
+
+/**
+ * Provider-optional variant of `useRegisterPaletteActions` for isolated mounts
+ * (e.g. unit tests rendering `GridV2ShellEntry` outside `AppLayout`).
+ */
+export function useRegisterOptionalPaletteActions(actions: PaletteAction[]): void {
+  const api = useOptionalPaletteActionsApi();
+  useEffect(() => {
+    if (!api) return;
+    api.setRouteActions(actions);
+    return () => api.setRouteActions([]);
+  }, [api, actions]);
 }

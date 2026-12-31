@@ -2,12 +2,18 @@
  * Grid Pages API v2 shell entry point.
  *
  * Composes `GridV2WorkspaceProvider`, `<Shell>`, `useSidebarResize()`,
- * `GridV2Sidebar`, `GridV2Stage`, and `GridV2Footer`.
+ * `GridV2Sidebar`, `GridV2Stage` (adaptive Pane Tab Bar + shared Tab Toolbar),
+ * `GridV2PageCompose` (single Page-level docked ComposeStrip),
+ * `GridV2CloseConfirmDialog` (unified active-work Cancel/Terminate modal),
+ * and `GridV2Footer`.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import type { PaletteAction } from "@/components/command-palette";
+import type { GridTerminalExportHandle } from "@/components/grid-terminal/grid-terminal";
 import { Shell } from "@/components/shell/shell";
+import { ToastProvider, useOptionalToast } from "@/components/toast";
 import {
   ChromeProvider,
   useChromeDispatch,
@@ -19,11 +25,33 @@ import {
   formatHostStatusLabel,
   useGridV2Workspace,
 } from "@/contexts/grid-v2-workspace-context";
+import { useRegisterOptionalPaletteActions } from "@/contexts/palette-actions-context";
 import { useOptionalRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import { useKeybindings } from "@/hooks/use-keybindings";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
+import { matchGridChord } from "@/lib/grid-chords";
+import {
+  getAdjacentTabInPane,
+  getAdjacentVisibleTabId,
+} from "@/lib/grid-v2-layout";
+import {
+  copyGridV2TabId,
+  copyGridV2TabLink,
+  triggerGridV2TabExport,
+} from "@/lib/grid-v2-tab-actions";
 import type { HostConnection } from "@/lib/host-connection";
+import {
+  chordHintFor,
+  findMatches,
+  shouldSuppressChord,
+} from "@/lib/keybindings";
+import { isModalOpen } from "@/lib/overlay-presence";
+import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
+import type { NewTabSpec, SplitDir, TabKind, TabMoveTarget } from "@/types/grid-v2";
+import { GridV2CloseConfirmDialog } from "./grid-v2-close-confirm-dialog";
 import { GridV2Footer } from "./grid-v2-footer";
+import { GridV2PageCompose } from "./grid-v2-page-compose";
 import { GridV2Sidebar } from "./grid-v2-sidebar";
 import { GridV2Stage } from "./grid-v2-stage";
 
@@ -60,6 +88,41 @@ export interface GridV2ShellEntryProps {
   liveViews?: boolean;
 }
 
+function defaultSpecForKind(kind: TabKind): NewTabSpec {
+  switch (kind) {
+    case "terminal":
+      return { kind: "terminal", title: "Terminal" };
+    case "webview":
+      return { kind: "webview", title: "Preview", webview: { url: "" } };
+    case "plan":
+      return {
+        kind: "plan",
+        title: "Plan",
+        plan: { project_ref: "", viewport: { mode: "dag", zoom: 1 } },
+      };
+    case "settings":
+      return {
+        kind: "settings",
+        title: "Settings",
+        settings: { section: "hosts" },
+      };
+  }
+}
+
+function EnsureStandaloneProviders({ children }: { children: React.ReactNode }) {
+  const hasChrome = useOptionalChromeState() !== null;
+  const hasToast = useOptionalToast() !== null;
+
+  let content = children;
+  if (!hasChrome) {
+    content = <ChromeProvider>{content}</ChromeProvider>;
+  }
+  if (!hasToast) {
+    content = <ToastProvider>{content}</ToastProvider>;
+  }
+  return <>{content}</>;
+}
+
 function GridV2InnerShell({
   liveViews = false,
   onOpenPlan,
@@ -80,6 +143,7 @@ function GridV2InnerShell({
     hosts,
     workspace,
     loading,
+    mutating,
     error,
     lastSyncNotice,
     selection,
@@ -92,9 +156,35 @@ function GridV2InnerShell({
   } = ctx;
 
   const isMobile = useIsMobile();
+  const toast = useOptionalToast();
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
   const { isDragging: sidebarResizing, sidebarResizeHandle } = useSidebarResize();
+  const { bindings, host: keybindingHost } = useKeybindings();
+
+  const [findOpenTabId, setFindOpenTabId] = useState<string | null>(null);
+  const exportHandlesRef = useRef<Map<string, GridTerminalExportHandle>>(new Map());
+
+  const handleFindOpenChange = useCallback((tabId: string, open: boolean) => {
+    setFindOpenTabId((prev) => {
+      if (open) return tabId;
+      return prev === tabId ? null : prev;
+    });
+  }, []);
+
+  const handleRegisterExportHandle = useCallback(
+    (tabId: string, handle: GridTerminalExportHandle | null) => {
+      if (handle) exportHandlesRef.current.set(tabId, handle);
+      else exportHandlesRef.current.delete(tabId);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (findOpenTabId && !workspace?.tabs[findOpenTabId]) {
+      setFindOpenTabId(null);
+    }
+  }, [findOpenTabId, workspace?.tabs]);
 
   const onToggleSidebar = useCallback(
     () => setSidebarOpen(!sidebarOpen),
@@ -130,15 +220,437 @@ function GridV2InnerShell({
   );
   useOptionalRegisterTopBarSlot(topBarSlot);
 
-  const focusedAddress = focusedTab ? ctx.getTabAddress(focusedTab.id) : null;
-  const otherHosts = hosts.filter(
-    (h) => h.hostId && h.hostId !== hostId && h.hostKey !== hostKey,
-  );
-  const otherPages = pages.filter((p) => p.id !== selectedPage?.id);
-
   const handleDestinationSelected = useCallback(() => {
     if (isMobile) dismissSidebar();
   }, [dismissSidebar, isMobile]);
+
+  const handleCreateTabInFocusedOrTopLeft = useCallback(
+    (kind: TabKind = "terminal") => {
+      const spec = defaultSpecForKind(kind);
+      if (selectedPage) {
+        void ctx.createFocusedTab(selectedPage.id, spec, { focus: true });
+      } else {
+        void ctx.createSoloPage(spec, { title: spec.title, select: true });
+      }
+    },
+    [ctx, selectedPage],
+  );
+
+  const handleCreateTabInPane = useCallback(
+    (anchorTabId: string, kind: TabKind) => {
+      const spec = defaultSpecForKind(kind);
+      if (workspace?.tabs[anchorTabId]) {
+        void ctx.createTabInAnchorPane(anchorTabId, spec, { focus: true });
+      } else {
+        handleCreateTabInFocusedOrTopLeft(kind);
+      }
+    },
+    [ctx, handleCreateTabInFocusedOrTopLeft, workspace?.tabs],
+  );
+
+  const handleExportTab = useCallback(
+    (tabId: string, format: "txt" | "md") => {
+      triggerGridV2TabExport(exportHandlesRef.current, tabId, format, toast);
+    },
+    [toast],
+  );
+
+  const handleSelectTab = useCallback(
+    (tid: string) => {
+      void ctx.selectTab(tid);
+    },
+    [ctx.selectTab],
+  );
+
+  const handleSplitTab = useCallback(
+    (tid: string, dir: SplitDir) => {
+      void ctx.splitTab(tid, dir, { kind: "terminal", title: "Split Terminal" });
+    },
+    [ctx.splitTab],
+  );
+
+  const handleCloseTab = useCallback(
+    (tid: string) => {
+      void ctx.closeTab(tid);
+    },
+    [ctx.closeTab],
+  );
+
+  const handleToggleMaximize = useCallback(
+    (tid: string) => {
+      ctx.toggleMaximizeTab(tid);
+    },
+    [ctx.toggleMaximizeTab],
+  );
+
+  const handleRenameTab = useCallback(
+    (tid: string, title: string) => {
+      void ctx.updateTab(tid, { title });
+    },
+    [ctx.updateTab],
+  );
+
+  const handleMoveTab = useCallback(
+    (tid: string, target: TabMoveTarget) => {
+      void ctx.moveTab(tid, target);
+    },
+    [ctx.moveTab],
+  );
+
+  const handleCommitSplitWeights = useCallback(
+    (path: number[], weights: number[]) => {
+      if (!selectedPage) return;
+      void ctx.setSplitWeights(selectedPage.id, path, weights);
+    },
+    [ctx.setSplitWeights, selectedPage],
+  );
+
+  const handleRespawnTab = useCallback(
+    (tid: string) => {
+      void ctx.respawnTab(tid);
+    },
+    [ctx.respawnTab],
+  );
+
+  const handleUpdateWebviewUrl = useCallback(
+    (tid: string, url: string) => {
+      void ctx.updateTab(tid, { webview_url: url });
+    },
+    [ctx.updateTab],
+  );
+
+  const handleUpdateSettingsSection = useCallback(
+    (tid: string, section: string) => {
+      void ctx.updateTab(tid, { section });
+    },
+    [ctx.updateTab],
+  );
+
+  const handleUpdatePlanMode = useCallback(
+    (tid: string, mode: "dag" | "list") => {
+      void ctx.updateTab(tid, {
+        viewport: { ...(workspace?.tabs[tid]?.plan?.viewport ?? {}), mode },
+      });
+    },
+    [ctx.updateTab, workspace?.tabs],
+  );
+
+  // Capture-phase Grid keyboard shortcuts (Constitution V & docs/memory/grid/ui/shortcuts.md).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const dialogOpen = isModalOpen() || pendingCloseConfirmation !== null;
+      if (dialogOpen) return;
+
+      const suppressPlainKey = shouldSuppressChord(e.target);
+
+      const findMatch = findMatches(e, bindings, keybindingHost.platform).find(
+        (b) => b.actionId === "terminal-find",
+      );
+      if (findMatch && focusedTab?.kind === "terminal") {
+        if (findMatch.ignoreInputs || !suppressPlainKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          setFindOpenTabId(focusedTab.id);
+          document.dispatchEvent(new CustomEvent(TERMINAL_FIND_OPEN_EVENT));
+          return;
+        }
+      }
+
+      const action = matchGridChord(e, {
+        maximized: Boolean(maximizedTabId),
+        dialogOpen,
+        suppressPlainKey,
+        bindings,
+        platform: keybindingHost.platform,
+        shell: keybindingHost.shell,
+      });
+      if (!action) return;
+
+      switch (action) {
+        case "new-tab":
+          e.preventDefault();
+          e.stopPropagation();
+          handleCreateTabInFocusedOrTopLeft("terminal");
+          return;
+        case "smart-close-surface":
+        case "terminate-surface":
+          if (!focusedTab) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void ctx.closeTab(focusedTab.id);
+          return;
+        case "toggle-maximize":
+          if (!focusedTab) return;
+          e.preventDefault();
+          e.stopPropagation();
+          ctx.toggleMaximizeTab(focusedTab.id);
+          return;
+        case "restore-maximize":
+          e.preventDefault();
+          e.stopPropagation();
+          ctx.setMaximizedTabId(null);
+          return;
+        case "focus-next-stack": {
+          const next = getAdjacentVisibleTabId(
+            selectedPage?.layout,
+            selection.focused_tab_id,
+            1,
+          );
+          if (!next) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void ctx.selectTab(next);
+          return;
+        }
+        case "focus-prev-stack": {
+          const prev = getAdjacentVisibleTabId(
+            selectedPage?.layout,
+            selection.focused_tab_id,
+            -1,
+          );
+          if (!prev) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void ctx.selectTab(prev);
+          return;
+        }
+        case "next-surface": {
+          const next = getAdjacentTabInPane(
+            selectedPage?.layout,
+            selection.focused_tab_id,
+            1,
+          );
+          if (!next) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void ctx.selectTab(next);
+          return;
+        }
+        case "prev-surface": {
+          const prev = getAdjacentTabInPane(
+            selectedPage?.layout,
+            selection.focused_tab_id,
+            -1,
+          );
+          if (!prev) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void ctx.selectTab(prev);
+          return;
+        }
+        case "next-tab":
+        case "prev-tab": {
+          if (pages.length === 0) return;
+          const delta = action === "next-tab" ? 1 : -1;
+          const curIdx = selectedPage
+            ? pages.findIndex((p) => p.id === selectedPage.id)
+            : -1;
+          const nextIdx =
+            curIdx < 0 ? 0 : (curIdx + delta + pages.length) % pages.length;
+          const targetPage = pages[nextIdx];
+          if (!targetPage || targetPage.id === selectedPage?.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void ctx.selectPage(targetPage.id);
+          return;
+        }
+        case "toggle-sidebar":
+          e.preventDefault();
+          e.stopPropagation();
+          setSidebarOpen(!sidebarOpen);
+          return;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    bindings,
+    ctx,
+    focusedTab,
+    handleCreateTabInFocusedOrTopLeft,
+    keybindingHost.platform,
+    keybindingHost.shell,
+    maximizedTabId,
+    pages,
+    pendingCloseConfirmation,
+    selectedPage,
+    selection.focused_tab_id,
+    setSidebarOpen,
+    sidebarOpen,
+  ]);
+
+  // Listen for `TERMINAL_FIND_OPEN_EVENT` dispatched by external actions / palette.
+  useEffect(() => {
+    const onFindEvent = () => {
+      if (focusedTab?.kind === "terminal") {
+        setFindOpenTabId(focusedTab.id);
+      }
+    };
+    document.addEventListener(TERMINAL_FIND_OPEN_EVENT, onFindEvent);
+    return () => document.removeEventListener(TERMINAL_FIND_OPEN_EVENT, onFindEvent);
+  }, [focusedTab]);
+
+  const focusedAddress = focusedTab ? ctx.getTabAddress(focusedTab.id) : null;
+
+  // Command Palette action registration (Constitution Principle V).
+  const paletteActions = useMemo<PaletteAction[]>(() => {
+    const actions: PaletteAction[] = [
+      {
+        id: "grid-v2-new-tab",
+        label: "New Tab",
+        description: "in focused Pane (falls back to top-left)",
+        shortcut: chordHintFor("create-window", bindings, keybindingHost.platform),
+        onSelect: () => handleCreateTabInFocusedOrTopLeft("terminal"),
+      },
+    ];
+
+    if (focusedTab) {
+      actions.push(
+        {
+          id: "grid-v2-split-right",
+          label: "Split Right",
+          description: focusedTab.title,
+          onSelect: () => {
+            void ctx.splitTab(focusedTab.id, "h", {
+              kind: "terminal",
+              title: "Split Terminal",
+            });
+          },
+        },
+        {
+          id: "grid-v2-split-below",
+          label: "Split Below",
+          description: focusedTab.title,
+          onSelect: () => {
+            void ctx.splitTab(focusedTab.id, "v", {
+              kind: "terminal",
+              title: "Split Terminal",
+            });
+          },
+        },
+        {
+          id: "grid-v2-toggle-maximize",
+          label: maximizedTabId ? "Restore Panes" : "Maximize Pane",
+          description: focusedTab.title,
+          shortcut: chordHintFor(
+            "grid-toggle-maximize",
+            bindings,
+            keybindingHost.platform,
+          ),
+          onSelect: () => ctx.toggleMaximizeTab(focusedTab.id),
+        },
+        {
+          id: "grid-v2-copy-tab-id",
+          label: "Copy Tab ID",
+          description: focusedTab.id,
+          onSelect: () => copyGridV2TabId(focusedTab.id, toast),
+        },
+        {
+          id: "grid-v2-copy-link",
+          label: "Copy Link",
+          description: focusedAddress?.canCopyLink
+            ? focusedAddress.canonicalUrl
+            : focusedAddress?.linkUnavailableReason,
+          disabled: !focusedAddress?.canCopyLink,
+          onSelect: () => copyGridV2TabLink(focusedAddress, toast),
+        },
+      );
+
+      if (focusedTab.kind === "terminal") {
+        actions.push(
+          {
+            id: "grid-v2-find-terminal",
+            label: "Find in Terminal",
+            description: focusedTab.title,
+            shortcut: chordHintFor(
+              "terminal-find",
+              bindings,
+              keybindingHost.platform,
+            ),
+            onSelect: () => {
+              setFindOpenTabId(focusedTab.id);
+              document.dispatchEvent(new CustomEvent(TERMINAL_FIND_OPEN_EVENT));
+            },
+          },
+          {
+            id: "grid-v2-export-txt",
+            label: "Export Terminal (.txt)",
+            description: focusedTab.title,
+            onSelect: () => handleExportTab(focusedTab.id, "txt"),
+          },
+          {
+            id: "grid-v2-export-md",
+            label: "Export Terminal (.md)",
+            description: focusedTab.title,
+            onSelect: () => handleExportTab(focusedTab.id, "md"),
+          },
+        );
+      }
+
+      actions.push(
+        {
+          id: "grid-v2-focus-next-pane",
+          label: "Focus Next Pane",
+          shortcut: chordHintFor(
+            "grid-focus-next-stack",
+            bindings,
+            keybindingHost.platform,
+          ),
+          onSelect: () => {
+            const next = getAdjacentVisibleTabId(
+              selectedPage?.layout,
+              selection.focused_tab_id,
+              1,
+            );
+            if (next) void ctx.selectTab(next);
+          },
+        },
+        {
+          id: "grid-v2-focus-prev-pane",
+          label: "Focus Previous Pane",
+          shortcut: chordHintFor(
+            "grid-focus-prev-stack",
+            bindings,
+            keybindingHost.platform,
+          ),
+          onSelect: () => {
+            const prev = getAdjacentVisibleTabId(
+              selectedPage?.layout,
+              selection.focused_tab_id,
+              -1,
+            );
+            if (prev) void ctx.selectTab(prev);
+          },
+        },
+        {
+          id: "grid-v2-close-tab",
+          label: "Close Tab",
+          description: focusedTab.title,
+          shortcut: chordHintFor("kill-window", bindings, keybindingHost.platform),
+          onSelect: () => {
+            void ctx.closeTab(focusedTab.id);
+          },
+        },
+      );
+    }
+
+    return actions;
+  }, [
+    bindings,
+    ctx,
+    focusedAddress,
+    focusedTab,
+    handleCreateTabInFocusedOrTopLeft,
+    handleExportTab,
+    keybindingHost.platform,
+    maximizedTabId,
+    selectedPage?.layout,
+    selection.focused_tab_id,
+    toast,
+  ]);
+  useRegisterOptionalPaletteActions(paletteActions);
 
   const sidebarElement = (
     <GridV2Sidebar
@@ -167,7 +679,6 @@ function GridV2InnerShell({
           sidebarResizeHandle={sidebarResizeHandle}
           statusBarChildren={!isMobile ? <GridV2Footer /> : null}
         >
-          {/* Main stage & status header */}
           <main
             style={{ gridArea: "content" }}
             className={`flex h-full min-h-0 min-w-0 flex-col ${
@@ -176,74 +687,6 @@ function GridV2InnerShell({
                 : "bg-bg-primary overflow-hidden"
             }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
           >
-            <header
-              data-testid="grid-v2-header"
-              className="px-3 py-2 border-b border-border bg-bg-card flex items-center justify-between gap-3 shrink-0 text-xs"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-semibold truncate">
-                  {selectedPage?.title ?? activeHostEntry?.name ?? "No Page Selected"}
-                </span>
-                {focusedAddress && (
-                  <span
-                    data-testid="grid-v2-focused-address"
-                    data-can-copy-link={String(focusedAddress.canCopyLink)}
-                    className="text-[11px] text-text-secondary truncate"
-                  >
-                    {focusedAddress.displayAddress}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  data-testid="grid-v2-new-solo-page"
-                  disabled={!activeHostEntry?.available}
-                  onClick={() => {
-                    void ctx.createSoloTab(
-                      { kind: "terminal", title: "New Solo" },
-                      { pageTitle: "New Solo", focus: true },
-                    );
-                  }}
-                  className="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-bg-hover disabled:opacity-40"
-                >
-                  + Page
-                </button>
-                {focusedTab && otherPages.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="grid-v2-move-to-next-page"
-                    onClick={() => {
-                      void ctx.moveTab(focusedTab.id, {
-                        mode: "page_top_left",
-                        target_page_id: otherPages[0].id,
-                      });
-                    }}
-                    className="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-bg-hover"
-                  >
-                    Move → {otherPages[0].title}
-                  </button>
-                )}
-                {focusedTab && otherHosts.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="grid-v2-attempt-cross-host-move"
-                    onClick={() => {
-                      void ctx.moveTab(
-                        focusedTab.id,
-                        { mode: "new_page", page_title: focusedTab.title },
-                        { targetHostId: otherHosts[0].hostId ?? otherHosts[0].hostKey },
-                      );
-                    }}
-                    className="rounded border border-border px-2 py-0.5 text-[11px] text-amber-300 hover:bg-bg-hover"
-                  >
-                    Cross-Host Move
-                  </button>
-                )}
-              </div>
-            </header>
-
             {error && (
               <div
                 role="alert"
@@ -264,35 +707,6 @@ function GridV2InnerShell({
                 >
                   Dismiss
                 </button>
-              </div>
-            )}
-
-            {pendingCloseConfirmation && (
-              <div
-                role="dialog"
-                aria-label="Confirm terminate active work"
-                data-testid="grid-v2-close-confirm"
-                className="px-3 py-2 border-b border-amber-500/40 bg-amber-500/10 text-amber-100 text-xs flex items-center justify-between gap-2 shrink-0"
-              >
-                <span>{pendingCloseConfirmation.reason}</span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="grid-v2-close-cancel"
-                    onClick={ctx.cancelPendingClose}
-                    className="rounded border border-border px-2 py-0.5 text-[11px]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="grid-v2-close-confirm-terminate"
-                    onClick={() => void ctx.confirmPendingClose()}
-                    className="rounded border border-red-400 bg-red-500/20 px-2 py-0.5 text-[11px] text-red-200"
-                  >
-                    Terminate
-                  </button>
-                </div>
               </div>
             )}
 
@@ -326,34 +740,36 @@ function GridV2InnerShell({
                   selection={selection}
                   maximizedTabId={maximizedTabId}
                   liveViews={liveViews}
-                  onSelectTab={(tid) => void ctx.selectTab(tid)}
-                  onSplitTab={(tid, dir) => {
-                    void ctx.splitTab(tid, dir, { kind: "terminal", title: "Split Terminal" });
-                  }}
-                  onCloseTab={(tid) => void ctx.closeTab(tid)}
-                  onCommitSplitWeights={(path, weights) => {
-                    void ctx.setSplitWeights(selectedPage.id, path, weights);
-                  }}
-                  onRespawnTab={(tid) => void ctx.respawnTab(tid)}
-                  onUpdateWebviewUrl={(tid, url) => void ctx.updateTab(tid, { webview_url: url })}
-                  onUpdateSettingsSection={(tid, section) =>
-                    void ctx.updateTab(tid, { section })
-                  }
-                  onUpdatePlanMode={(tid, mode) =>
-                    void ctx.updateTab(tid, {
-                      viewport: { ...(workspace.tabs[tid]?.plan?.viewport ?? {}), mode },
-                    })
-                  }
+                  findOpenTabId={findOpenTabId}
+                  onFindOpenChange={handleFindOpenChange}
+                  onRegisterExportHandle={handleRegisterExportHandle}
+                  onExportTab={handleExportTab}
+                  onSelectTab={handleSelectTab}
+                  onSplitTab={handleSplitTab}
+                  onCloseTab={handleCloseTab}
+                  onToggleMaximize={handleToggleMaximize}
+                  onRenameTab={handleRenameTab}
+                  onMoveTab={handleMoveTab}
+                  onCreateTabInPane={handleCreateTabInPane}
+                  onCommitSplitWeights={handleCommitSplitWeights}
+                  onRespawnTab={handleRespawnTab}
+                  onUpdateWebviewUrl={handleUpdateWebviewUrl}
+                  onUpdateSettingsSection={handleUpdateSettingsSection}
+                  onUpdatePlanMode={handleUpdatePlanMode}
                 />
               ) : (
                 <div
                   data-testid="grid-v2-empty"
                   className="flex-1 flex items-center justify-center text-xs text-text-muted"
                 >
-                  No Pages on this host. Click + Page to create one.
+                  No Pages on this host. Click + in the sidebar to create one.
                 </div>
               )}
             </div>
+
+            {activeHostEntry?.available !== false && workspace && selectedPage && (
+              <GridV2PageCompose />
+            )}
 
             {isMobile && (
               <div className="shrink-0">
@@ -363,6 +779,13 @@ function GridV2InnerShell({
           </main>
         </Shell>
       </div>
+
+      <GridV2CloseConfirmDialog
+        confirmation={pendingCloseConfirmation}
+        mutating={mutating}
+        onCancel={ctx.cancelPendingClose}
+        onConfirm={() => void ctx.confirmPendingClose()}
+      />
     </div>
   );
 }
@@ -396,7 +819,6 @@ export function GridV2ShellEntry({
   initialHostId,
   liveViews,
 }: GridV2ShellEntryProps) {
-  const existingChrome = useOptionalChromeState();
   const [selectedHostId, setSelectedHostId] = useState<string | null>(
     () => initialHostId ?? hosts?.[0]?.hostId ?? hosts?.[0]?.origin ?? null,
   );
@@ -412,24 +834,21 @@ export function GridV2ShellEntry({
 
   const effectiveLiveViews = liveViews ?? (!hosts || hosts.length === 0);
 
-  const content = (
-    <GridV2WorkspaceProvider
-      hosts={hosts}
-      connection={activeConnection}
-      onSelectHost={setSelectedHostId}
-    >
-      {effectiveLiveViews ? (
-        <LiveRouterInnerShell liveViews={effectiveLiveViews} />
-      ) : (
-        <GridV2InnerShell liveViews={false} />
-      )}
-    </GridV2WorkspaceProvider>
+  return (
+    <EnsureStandaloneProviders>
+      <GridV2WorkspaceProvider
+        hosts={hosts}
+        connection={activeConnection}
+        onSelectHost={setSelectedHostId}
+      >
+        {effectiveLiveViews ? (
+          <LiveRouterInnerShell liveViews={effectiveLiveViews} />
+        ) : (
+          <GridV2InnerShell liveViews={false} />
+        )}
+      </GridV2WorkspaceProvider>
+    </EnsureStandaloneProviders>
   );
-
-  if (!existingChrome) {
-    return <ChromeProvider>{content}</ChromeProvider>;
-  }
-  return content;
 }
 
 export const DEFAULT_HARNESS_HOSTS: HostConnection[] = [

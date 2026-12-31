@@ -26,7 +26,7 @@ import {
   tabKindMeta,
   type TerminalStreamPosture,
 } from "@/lib/grid-v2-layout";
-import type { PaneInfo, PrRef, WindowInfo } from "@/types";
+import type { PaneContextUsage, PaneInfo, PrRef, WindowInfo } from "@/types";
 import {
   allTabIds,
   getTabDisplayAddress,
@@ -94,6 +94,195 @@ function parseAgentProvider(agentSession: string | undefined): string | undefine
     return trimmed.toLowerCase();
   }
   return undefined;
+}
+
+function readPositiveInt(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
+  const n = Math.trunc(v);
+  return n > 0 ? n : undefined;
+}
+
+function readNonNegativeNumber(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return undefined;
+  return v;
+}
+
+function parsePipeContextUsage(
+  raw: string,
+  fallbackSession?: string,
+): PaneContextUsage | undefined {
+  const parts = raw.split("|");
+  if (parts.length < 7 || parts.length > 15) return undefined;
+
+  const used = Number.parseInt(parts[0], 10);
+  if (!Number.isFinite(used) || used <= 0) return undefined;
+
+  const capVal = Number.parseInt(parts[1], 10);
+  if (!Number.isFinite(capVal) || capVal < 0) return undefined;
+
+  const tpsVal = Number.parseFloat(parts[2]);
+  if (!Number.isFinite(tpsVal) || tpsVal < 0) return undefined;
+
+  const observedUnix = Number.parseInt(parts[3], 10);
+  if (!Number.isFinite(observedUnix) || observedUnix <= 0) return undefined;
+
+  const pid = Number.parseInt(parts[4], 10);
+  if (!Number.isFinite(pid) || pid <= 0) return undefined;
+
+  const sessionRef = parts[5].trim() || fallbackSession?.trim() || "";
+  if (!sessionRef) return undefined;
+
+  const model = parts[6].trim();
+  const usage: PaneContextUsage = {
+    usedTokens: used,
+    observedAt: new Date(observedUnix * 1000).toISOString(),
+    agentSession: sessionRef,
+    ...(model ? { model } : {}),
+  };
+
+  if (capVal > 0) {
+    usage.capacityTokens = capVal;
+    usage.percent = Math.round((used * 100) / capVal);
+  }
+  if (tpsVal > 0) {
+    const roundedTps = Math.round(tpsVal * 10) / 10;
+    if (roundedTps > 0) usage.tps = roundedTps;
+  }
+
+  if (parts.length >= 8 && parts[7] !== "") {
+    const outVal = Number.parseInt(parts[7], 10);
+    if (!Number.isFinite(outVal) || outVal < 0) return undefined;
+    if (outVal > 0) usage.outputTokens = outVal;
+  }
+  if (parts.length >= 9 && parts[8].trim() !== "") {
+    usage.effort = parts[8].trim();
+  }
+  if (parts.length >= 10 && parts[9] !== "") {
+    const turns = Number.parseInt(parts[9], 10);
+    if (!Number.isFinite(turns) || turns < 0) return undefined;
+    if (turns > 0) usage.turns = turns;
+  }
+  if (parts.length >= 11 && parts[10] !== "") {
+    const sessIn = Number.parseInt(parts[10], 10);
+    if (!Number.isFinite(sessIn) || sessIn < 0) return undefined;
+    if (sessIn > 0) usage.sessionInputTokens = sessIn;
+  }
+  if (parts.length >= 12 && parts[11] !== "") {
+    const sessOut = Number.parseInt(parts[11], 10);
+    if (!Number.isFinite(sessOut) || sessOut < 0) return undefined;
+    if (sessOut > 0) usage.sessionOutputTokens = sessOut;
+  }
+  if (parts.length >= 13 && parts[12] !== "") {
+    const cost = Number.parseFloat(parts[12]);
+    if (!Number.isFinite(cost) || cost < 0) return undefined;
+    usage.estimatedCostUSD = cost;
+  }
+  if (parts.length >= 14 && parts[13] !== "") {
+    const dur = Number.parseInt(parts[13], 10);
+    if (!Number.isFinite(dur) || dur < 0) return undefined;
+    if (dur > 0) usage.sessionDurationMs = dur;
+  }
+  if (parts.length >= 15 && parts[14].trim() !== "") {
+    usage.costSource = parts[14].trim();
+  }
+
+  return usage;
+}
+
+/**
+ * Parse `ReconciledTerminalV2.agent.context_usage` from either JSON
+ * (camelCase or snake_case) or the 7..15-segment pipe-delimited format.
+ */
+export function parseGridV2ContextUsage(
+  raw: string | undefined,
+  fallbackSession?: string,
+): PaneContextUsage | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  if (trimmed.startsWith("{")) {
+    let obj: unknown;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return undefined;
+    }
+    if (typeof obj !== "object" || obj === null) return undefined;
+    const rec = obj as Record<string, unknown>;
+    const usedTokens = readPositiveInt(rec.usedTokens ?? rec.used_tokens);
+    if (!usedTokens) return undefined;
+
+    const capacityTokens = readPositiveInt(rec.capacityTokens ?? rec.capacity_tokens);
+    const rawPercent = readNonNegativeNumber(rec.percent);
+    const percent =
+      rawPercent !== undefined
+        ? Math.round(rawPercent)
+        : capacityTokens
+          ? Math.round((usedTokens * 100) / capacityTokens)
+          : undefined;
+    const outputTokens = readPositiveInt(rec.outputTokens ?? rec.output_tokens);
+    const rawTps = readNonNegativeNumber(rec.tps);
+    const tps = rawTps && rawTps > 0 ? Math.round(rawTps * 10) / 10 : undefined;
+    const model =
+      typeof (rec.model ?? rec.Model) === "string"
+        ? String(rec.model ?? rec.Model).trim() || undefined
+        : undefined;
+    const effort =
+      typeof (rec.effort ?? rec.Effort) === "string"
+        ? String(rec.effort ?? rec.Effort).trim() || undefined
+        : undefined;
+    const rawObservedAt = rec.observedAt ?? rec.observed_at;
+    const observedAt =
+      typeof rawObservedAt === "string" && rawObservedAt.trim()
+        ? rawObservedAt.trim()
+        : typeof rawObservedAt === "number" && Number.isFinite(rawObservedAt) && rawObservedAt > 0
+          ? new Date(rawObservedAt * 1000).toISOString()
+          : new Date(0).toISOString();
+    const rawSession = rec.agentSession ?? rec.agent_session;
+    const agentSession =
+      typeof rawSession === "string" && rawSession.trim()
+        ? rawSession.trim()
+        : fallbackSession?.trim() || "agent:session";
+    const turns = readPositiveInt(rec.turns);
+    const sessionInputTokens = readPositiveInt(
+      rec.sessionInputTokens ?? rec.session_input_tokens,
+    );
+    const sessionOutputTokens = readPositiveInt(
+      rec.sessionOutputTokens ?? rec.session_output_tokens,
+    );
+    const estimatedCostUSD = readNonNegativeNumber(
+      rec.estimatedCostUSD ?? rec.estimated_cost_usd,
+    );
+    const sessionDurationMs = readPositiveInt(
+      rec.sessionDurationMs ?? rec.session_duration_ms,
+    );
+    const rawCostSource = rec.costSource ?? rec.cost_source;
+    const costSource =
+      typeof rawCostSource === "string" && rawCostSource.trim()
+        ? rawCostSource.trim()
+        : undefined;
+
+    return {
+      usedTokens,
+      observedAt,
+      agentSession,
+      ...(capacityTokens !== undefined ? { capacityTokens } : {}),
+      ...(percent !== undefined ? { percent } : {}),
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(tps !== undefined ? { tps } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(effort !== undefined ? { effort } : {}),
+      ...(turns !== undefined ? { turns } : {}),
+      ...(sessionInputTokens !== undefined ? { sessionInputTokens } : {}),
+      ...(sessionOutputTokens !== undefined ? { sessionOutputTokens } : {}),
+      ...(estimatedCostUSD !== undefined ? { estimatedCostUSD } : {}),
+      ...(sessionDurationMs !== undefined ? { sessionDurationMs } : {}),
+      ...(costSource !== undefined ? { costSource } : {}),
+    };
+  }
+
+  return parsePipeContextUsage(trimmed, fallbackSession);
 }
 
 function isTerminalFailed(term: ReconciledTerminalV2 | undefined): boolean {
@@ -293,15 +482,17 @@ export function gridV2TabToWindowInfo(
   const term = reconciled?.terminal;
   const agent = term?.agent;
   const labels = term?.labels;
+  const contextUsage = parseGridV2ContextUsage(agent?.context_usage, agent?.agent_session);
   const cwd = term?.cwd ?? tab.terminal?.spawn?.cwd ?? workspace.default_cwd ?? "";
   const command = term?.foreground_comm ?? term?.argv?.[0] ?? tab.terminal?.spawn?.argv?.[0] ?? "";
   const parsedProvider =
     parseAgentProvider(agent?.agent_session) ??
-    parseAgentProvider(labels?.agent_cli ?? labels?.cli);
+    parseAgentProvider(labels?.agent_cli ?? labels?.cli) ??
+    parseAgentProvider(contextUsage?.agentSession);
   const cmdBase = commandBasename(command);
   const hasKnownCli = cmdBase.length > 0 && resolveCliIcon(cmdBase) !== "agent";
   const hasSidecar = Boolean(
-    agent && (agent.state || agent.agent_session || agent.agent_result),
+    agent && (agent.state || agent.agent_session || agent.agent_result || contextUsage),
   );
   const agentProvider =
     parsedProvider ?? (hasKnownCli ? cmdBase : hasSidecar ? "agent" : undefined);
@@ -318,11 +509,17 @@ export function gridV2TabToWindowInfo(
     isActive: true,
     commandRunning,
     agentState: agent?.state,
-    agentSessionRef: agent?.agent_session || (agent?.agent_result ? `grid:${tab.id}` : undefined),
+    agentSessionRef:
+      agent?.agent_session ||
+      contextUsage?.agentSession ||
+      (agent?.agent_result ? `grid:${tab.id}` : undefined),
     agentResultId: agent?.agent_result || undefined,
     agentFailed: failed || undefined,
     agentProvider,
     ...(prAndBranch.gitBranch ? { gitBranch: prAndBranch.gitBranch } : {}),
+    ...(contextUsage ? { contextUsage } : {}),
+    ...(contextUsage?.model ? { lastTurnModel: contextUsage.model } : {}),
+    ...(contextUsage?.effort ? { lastTurnEffort: contextUsage.effort } : {}),
   };
 
   const active =
@@ -350,6 +547,7 @@ export function gridV2TabToWindowInfo(
     ...(prAndBranch.prReview ? { prReview: prAndBranch.prReview } : {}),
     ...(prAndBranch.prIsDraft !== undefined ? { prIsDraft: prAndBranch.prIsDraft } : {}),
     ...(prAndBranch.prs ? { prs: prAndBranch.prs } : {}),
+    ...(contextUsage ? { contextUsage } : {}),
     panes: [pane],
   };
 }

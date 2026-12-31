@@ -1,0 +1,59 @@
+id: hp2n
+name: 261231-hp2n-pane-toolbar-compose-active-close
+created: 2026-12-31T17:35:59Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-199
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 14
+    acceptance_count: 21
+    acceptance_completed: 21
+confidence:
+    certain: 5
+    confident: 3
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 83.1
+        reversibility: 85.0
+        competence: 88.1
+        disambiguation: 82.5
+stage_metrics:
+    intake: {started_at: "2026-12-31T17:35:59Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T17:43:14Z", first_started_at: "2026-12-31T17:35:59Z", active_s: 141}
+    apply: {started_at: "2026-12-31T19:02:47Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-31T19:17:00Z", first_started_at: "2026-12-31T17:43:14Z", active_s: 4407}
+    review: {started_at: "2026-12-31T19:17:00Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-31T19:19:17Z", first_started_at: "2026-12-31T18:34:17Z", active_s: 1356}
+    hydrate: {started_at: "2026-12-31T19:19:17Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T19:25:24Z", first_started_at: "2026-12-31T19:19:17Z", active_s: 367}
+    ship: {started_at: "2026-12-31T19:25:24Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T19:31:32Z", first_started_at: "2026-12-31T19:25:24Z", active_s: 368}
+prs:
+    - https://github.com/shllai/grid/pull/38
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 6482
+    deleted: 666
+    net: 5816
+    excluding:
+        added: 5830
+        deleted: 617
+        net: 5213
+    tests:
+        added: 912
+        deleted: 22
+        net: 890
+    computed_at: "2026-12-31T19:31:32Z"
+    computed_at_stage: ship
+summary: Implemented adaptive Grid v2 Pane Tab Bar and shared Tab Toolbar, application/x-grid-tab+json drag sources, Copy Tab ID/Link contract, unified Cancel/Terminate close modal, Page-level ComposeStrip target picker with pre-send revalidation, and keyboard/palette wiring.
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-31T19:31:32Z

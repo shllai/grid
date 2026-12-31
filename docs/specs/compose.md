@@ -2,9 +2,9 @@
 
 [Shell layout](surface-layout.md) · [SHL-155](https://linear.app/shllai/issue/SHL-155) · [SHL-186](https://linear.app/shllai/issue/SHL-186)
 
-Mount one `ComposeStrip` in the shell's bottom bar for the selected Page. Show a target chip with a picker containing every visible terminal Tab. Default to the last focused visible terminal. Revalidate the host, Page and target before delivery. Never send to a hidden, moved or closed target using stale focus.
+Mount one `ComposeStrip` in the shell's bottom bar for the selected Page. Show a target picker chip listing every visible terminal Tab on that Page, defaulting to the last focused visible terminal. Immediately before sending any input (`submit`, `insert`, or `enter`), revalidate against live workspace state that: (1) the active host matches the target host, (2) the selected Page matches the target Page, (3) the target Tab still exists on that Page as a `terminal`, (4) the target Tab remains in `selection.visible_tab_ids`, and (5) the target terminal's reconciled state is `live`. If any check fails (moved, hidden, closed, exited, or host switched), abort before transmitting any bytes, preserve the unsent draft, and display an error toast.
 
-A Plan or webview can take focus while the terminal remains visible. Keep the target visible and the strip mounted. Hide the strip only when the Page has zero visible terminal Tabs. Drafts stay scoped to their host and target.
+A Plan, webview, or settings Tab can take focus while a terminal remains visible. Keep the last terminal target selected and the strip mounted at stable height without unmounting or triggering a PTY resize. Hide the strip only when the Page has zero visible terminal Tabs. Drafts and sent-history stay scoped per host and target (`grid-v2:<host_id>:<tab_id>`).
 
 ## Input contract
 

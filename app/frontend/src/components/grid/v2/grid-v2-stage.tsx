@@ -1,25 +1,50 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { GridTerminalExportHandle } from "@/components/grid-terminal/grid-terminal";
+import { useOptionalToast } from "@/components/toast";
+import { useIsMobile } from "@/hooks/use-is-mobile";
 import {
   PAGE_SPLIT_GAP_PX,
   clampPageSplitWeightsDrag,
+  computePageGeometry,
   equalizePageWeights,
   normalizePageWeights,
-  tabKindMeta,
+  resolvePageDropTarget,
+  type PageDropTarget,
+  type PageRect,
 } from "@/lib/grid-v2-layout";
 import {
   clearActiveGridTabDrag,
-  writeGridTabDragPayload,
+  hasGridV2TabDragType,
+  readGridV2TabDragData,
+  resolveGridV2TabDragMove,
+  type GridV2TabDragMoveResolution,
 } from "@/lib/grid-v2-tab-drag";
 import {
+  TileDragContext,
+  type TileDragPosture,
+} from "@/lib/tile-drag-context";
+import {
   findPaneByTab,
+  topLeftPane,
   type LayoutNodeV2,
   type LayoutPaneNode,
   type PageV2,
   type ReconciledTabV2,
   type SplitDir,
+  type TabKind,
+  type TabMoveTarget,
   type WorkspaceDocV2,
   type WorkspaceSelection,
 } from "@/types/grid-v2";
+import { GridV2PaneTabBar } from "./grid-v2-pane-tab-bar";
+import { GridV2TabToolbar } from "./grid-v2-tab-toolbar";
 import { GridV2TabView } from "./grid-v2-tab-view";
 
 export interface GridV2StageProps {
@@ -32,15 +57,33 @@ export interface GridV2StageProps {
   onSelectTab: (tabId: string) => void;
   onSplitTab: (tabId: string, dir: SplitDir) => void;
   onCloseTab: (tabId: string) => void;
+  onToggleMaximize: (tabId: string) => void;
+  onCreateTabInPane: (anchorTabId: string, kind: TabKind) => void;
+  onRenameTab: (tabId: string, title: string) => void;
+  onMoveTab: (tabId: string, target: TabMoveTarget) => void;
+  onInvalidDrop?: (resolution: Extract<GridV2TabDragMoveResolution, { ok: false }>) => void;
   onCommitSplitWeights: (path: number[], weights: number[]) => void;
   onRespawnTab?: (tabId: string) => void;
   onUpdateWebviewUrl?: (tabId: string, url: string) => void;
   onUpdateSettingsSection?: (tabId: string, section: string) => void;
   onUpdatePlanMode?: (tabId: string, mode: "dag" | "list") => void;
+  findOpenTabId?: string | null;
+  onFindOpenChange?: (tabId: string, open: boolean) => void;
+  onExportTab?: (tabId: string, format: "txt" | "md") => void;
+  onRegisterExportHandle?: (
+    tabId: string,
+    handle: GridTerminalExportHandle | null,
+  ) => void;
 }
 
 function pathKey(path: number[]): string {
   return path.length === 0 ? "root" : path.join(".");
+}
+
+function countLayoutPanes(node: LayoutNodeV2 | null): number {
+  if (!node) return 0;
+  if (node.type === "pane") return 1;
+  return node.children.reduce((acc, ch) => acc + countLayoutPanes(ch), 0);
 }
 
 function PageSplitSash({
@@ -49,6 +92,7 @@ function PageSplitSash({
   index,
   weights,
   containerEl,
+  onResizeDragChange,
   onPreviewWeights,
   onCommitWeights,
 }: {
@@ -57,6 +101,7 @@ function PageSplitSash({
   index: number;
   weights: number[];
   containerEl: HTMLDivElement | null;
+  onResizeDragChange: (dragging: boolean) => void;
   onPreviewWeights: (path: number[], weights: number[]) => void;
   onCommitWeights: (path: number[], weights: number[]) => void;
 }) {
@@ -78,6 +123,7 @@ function PageSplitSash({
     let latest = baseWeights;
     let moved = false;
     setDragging(true);
+    onResizeDragChange(true);
 
     const onMove = (ev: PointerEvent) => {
       const cur = isHorizontal ? ev.clientX : ev.clientY;
@@ -92,6 +138,7 @@ function PageSplitSash({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       setDragging(false);
+      onResizeDragChange(false);
       if (moved) onCommitWeights(path, latest);
     };
     window.addEventListener("pointermove", onMove);
@@ -120,9 +167,11 @@ function PageSplitSash({
 /**
  * Clean-break v2 Page split stage (`LayoutNodeV2`).
  *
- * Renders all visible split Panes simultaneously with live split stream
- * posture, while keeping internal `pane_<ULID>` IDs strictly out of the DOM
- * and public callbacks.
+ * Renders adaptive per-Pane headers (`GridV2PaneTabBar` when `tab_ids.length >= 2`
+ * + shared `GridV2TabToolbar`), `GridV2TabView` bodies, live `ResizeObserver`
+ * pane width measurement for progressive toolbar folding, `TileDragContext`
+ * posture, and `application/x-grid-tab+json` stage drop handling.
+ * Internal `pane_<ULID>` IDs never appear in the DOM or public callbacks.
  */
 export function GridV2Stage({
   page,
@@ -134,18 +183,59 @@ export function GridV2Stage({
   onSelectTab,
   onSplitTab,
   onCloseTab,
+  onToggleMaximize,
+  onCreateTabInPane,
+  onRenameTab,
+  onMoveTab,
+  onInvalidDrop,
   onCommitSplitWeights,
   onRespawnTab,
   onUpdateWebviewUrl,
   onUpdateSettingsSection,
   onUpdatePlanMode,
+  findOpenTabId,
+  onFindOpenChange,
+  onExportTab,
+  onRegisterExportHandle,
 }: GridV2StageProps) {
+  const toast = useOptionalToast();
+  const isMobile = useIsMobile();
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const splitRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const paneRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+
   const [previewWeightsMap, setPreviewWeightsMap] = useState<Record<string, number[]>>({});
+  const [paneWidths, setPaneWidths] = useState<Record<string, number>>({});
+  const [resizingSash, setResizingSash] = useState(false);
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<PageDropTarget | null>(null);
+  const [stageRectForPreview, setStageRectForPreview] = useState<PageRect | null>(null);
 
   useEffect(() => {
     setPreviewWeightsMap({});
   }, [page.id, page.layout]);
+
+  // Measure each Pane slot's width for progressive toolbar folding.
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const observers: ResizeObserver[] = [];
+    for (const [key, el] of paneRefs.current.entries()) {
+      if (!el) continue;
+      const measure = () => {
+        const w = Math.round(el.getBoundingClientRect().width || el.clientWidth);
+        if (w > 0) {
+          setPaneWidths((prev) => (prev[key] === w ? prev : { ...prev, [key]: w }));
+        }
+      };
+      measure();
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      observers.push(ro);
+    }
+    return () => {
+      for (const ro of observers) ro.disconnect();
+    };
+  }, [page.id, page.layout, maximizedTabId, isMobile]);
 
   const handlePreviewWeights = useCallback((path: number[], weights: number[]) => {
     setPreviewWeightsMap((prev) => ({ ...prev, [pathKey(path)]: weights }));
@@ -163,113 +253,241 @@ export function GridV2Stage({
     [onCommitSplitWeights],
   );
 
+  const paneCount = useMemo(() => countLayoutPanes(page.layout), [page.layout]);
+
+  const dragPosture: TileDragPosture = resizingSash
+    ? "resize"
+    : draggingTabId !== null
+      ? "move"
+      : "idle";
+
+  const computeDropAtPoint = useCallback(
+    (clientX: number, clientY: number, sourceTabId: string): {
+      stageRect: PageRect;
+      target: PageDropTarget | null;
+    } => {
+      const el = stageRef.current;
+      if (!el || !page.layout) {
+        return { stageRect: { x: 0, y: 0, w: 0, h: 0 }, target: null };
+      }
+      const r = el.getBoundingClientRect();
+      const stageRect: PageRect = {
+        x: r.left,
+        y: r.top,
+        w: r.width,
+        h: r.height,
+      };
+      if (stageRect.w <= 0 || stageRect.h <= 0) {
+        return { stageRect, target: null };
+      }
+      const geom = computePageGeometry(page.layout, stageRect, PAGE_SPLIT_GAP_PX);
+      const target = resolvePageDropTarget(
+        stageRect,
+        geom.panes,
+        { x: clientX, y: clientY },
+        sourceTabId,
+        PAGE_SPLIT_GAP_PX,
+      );
+      return { stageRect, target };
+    },
+    [page.layout],
+  );
+
+  const handleStageDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!hasGridV2TabDragType(e.dataTransfer)) return;
+      e.preventDefault();
+      try {
+        e.dataTransfer.dropEffect = "move";
+      } catch {
+        // Ignore read-only synthetic DataTransfer mocks.
+      }
+      const sourceId = draggingTabId ?? "";
+      const { stageRect, target } = computeDropAtPoint(e.clientX, e.clientY, sourceId);
+      setStageRectForPreview(stageRect);
+      setDropTarget(target);
+    },
+    [computeDropAtPoint, draggingTabId],
+  );
+
+  const handleStageDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDropTarget(null);
+  }, []);
+
+  const handleDropOnPaneOrStage = useCallback(
+    (e: React.DragEvent<HTMLDivElement>, fallbackPaneTabId?: string) => {
+      if (!hasGridV2TabDragType(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const payload = readGridV2TabDragData(e.dataTransfer);
+      setDropTarget(null);
+      setDraggingTabId(null);
+      if (!payload) return;
+
+      const resolution = resolveGridV2TabDragMove(workspace, payload);
+      if (!resolution.ok) {
+        toast?.addToast(resolution.message, "error");
+        onInvalidDrop?.(resolution);
+        return;
+      }
+
+      const { stageRect, target } = computeDropAtPoint(
+        e.clientX,
+        e.clientY,
+        resolution.tabId,
+      );
+
+      let resolved = target;
+      if (!resolved && fallbackPaneTabId && fallbackPaneTabId !== resolution.tabId) {
+        const samePane = findPaneByTab(page.layout, fallbackPaneTabId)?.tab_ids.includes(
+          resolution.tabId,
+        );
+        if (!samePane) {
+          resolved = {
+            mode: "tab_pane",
+            targetTabId: fallbackPaneTabId,
+            previewRect: stageRect,
+            label: "Stack into pane",
+            valid: true,
+          };
+        }
+      }
+      if (!resolved) return;
+
+      if (!resolved.valid) {
+        toast?.addToast(resolved.invalidReason ?? resolved.label, "info");
+        return;
+      }
+
+      if (resolved.mode === "tab_pane") {
+        onMoveTab(resolution.tabId, {
+          mode: "tab_pane",
+          target_tab_id: resolved.targetTabId,
+        });
+      } else {
+        onMoveTab(resolution.tabId, {
+          mode: "split_tab",
+          target_tab_id: resolved.targetTabId,
+          dir: resolved.dir,
+          side: resolved.splitSide,
+          ratio: resolved.ratio,
+        });
+      }
+    },
+    [
+      computeDropAtPoint,
+      onInvalidDrop,
+      onMoveTab,
+      page.layout,
+      toast,
+      workspace,
+    ],
+  );
+
+  const handleFindTab = useCallback(
+    (tabId: string) => {
+      onSelectTab(tabId);
+      onFindOpenChange?.(tabId, true);
+    },
+    [onFindOpenChange, onSelectTab],
+  );
+
+  const handleMoveTabToPage = useCallback(
+    (tabId: string, targetPageId: string) => {
+      onMoveTab(tabId, {
+        mode: "page_top_left",
+        target_page_id: targetPageId,
+      });
+    },
+    [onMoveTab],
+  );
+
+  const handleMoveTabToNewPage = useCallback(
+    (tabId: string) => {
+      const t = workspace.tabs[tabId];
+      onMoveTab(tabId, {
+        mode: "new_page",
+        page_title: t?.title ?? "Page",
+      });
+    },
+    [onMoveTab, workspace.tabs],
+  );
+
   const renderPane = (pane: LayoutPaneNode, path: number[]) => {
     const activeTabId = pane.active_tab_id;
     const activeTab = workspace.tabs[activeTabId];
     const isFocusedPane = selection.focused_tab_id === activeTabId;
-    const isMultiTab = pane.tab_ids.length > 1;
+    const isSolo = pane.tab_ids.length <= 1;
+    const slotKey = pathKey(path);
+    const measuredWidth = paneWidths[slotKey];
 
     return (
       <div
-        key={`slot-${pathKey(path)}`}
+        key={`slot-${slotKey}`}
+        ref={(el) => {
+          if (el) paneRefs.current.set(slotKey, el);
+          else paneRefs.current.delete(slotKey);
+        }}
         data-testid={`grid-v2-pane-slot-${activeTabId}`}
         data-focused-pane={String(isFocusedPane)}
         data-pane-tab-count={String(pane.tab_ids.length)}
+        onDrop={(e) => handleDropOnPaneOrStage(e, activeTabId)}
         className={`flex flex-col h-full min-h-0 min-w-0 rounded border overflow-hidden ${
           isFocusedPane ? "border-accent" : "border-border"
         }`}
       >
-        <div
-          data-testid={`grid-v2-pane-header-${activeTabId}`}
-          className="flex items-center justify-between gap-2 px-2 h-8 border-b border-border bg-bg-card shrink-0"
-        >
-          <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
-            {isMultiTab ? (
-              pane.tab_ids.map((tid) => {
-                const t = workspace.tabs[tid];
-                if (!t) return null;
-                const active = tid === activeTabId;
-                return (
-                  <button
-                    key={tid}
-                    type="button"
-                    data-testid={`grid-v2-pane-pill-${tid}`}
-                    aria-pressed={active}
-                    draggable={true}
-                    onDragStart={(e) => {
-                      e.stopPropagation();
-                      writeGridTabDragPayload(
-                        e.dataTransfer,
-                        { host_id: workspace.host_id, tab_id: tid },
-                        { hostName: workspace.name ?? workspace.host_id },
-                      );
-                    }}
-                    onDragEnd={() => clearActiveGridTabDrag()}
-                    onClick={() => onSelectTab(tid)}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-mono truncate cursor-grab ${
-                      active
-                        ? "bg-accent/20 text-text-primary border border-accent/60"
-                        : "text-text-secondary hover:bg-bg-hover border border-transparent"
-                    }`}
-                  >
-                    <span>{tabKindMeta(t.kind).glyph}</span>
-                    <span className="truncate">{t.title}</span>
-                  </button>
-                );
-              })
-            ) : activeTab ? (
-              <span
-                data-testid={`grid-v2-pane-solo-title-${activeTab.id}`}
-                draggable={true}
-                onDragStart={(e) => {
-                  e.stopPropagation();
-                  writeGridTabDragPayload(
-                    e.dataTransfer,
-                    { host_id: workspace.host_id, tab_id: activeTab.id },
-                    { hostName: workspace.name ?? workspace.host_id },
-                  );
-                }}
-                onDragEnd={() => clearActiveGridTabDrag()}
-                title={`Drag ${activeTab.title} to another Page`}
-                className="inline-flex items-center gap-1.5 text-xs font-mono truncate cursor-grab"
-              >
-                <span className="text-text-muted">{tabKindMeta(activeTab.kind).glyph}</span>
-                <span className="font-medium truncate">{activeTab.title}</span>
-              </span>
-            ) : null}
-          </div>
+        {!isSolo && (
+          <GridV2PaneTabBar
+            pane={pane}
+            workspace={workspace}
+            reconciledTabs={reconciledTabs}
+            onSelectTab={onSelectTab}
+            onCloseTab={onCloseTab}
+            onCreateTabInPane={onCreateTabInPane}
+            onDragStartTab={(tid) => setDraggingTabId(tid)}
+            onDragEndTab={() => {
+              clearActiveGridTabDrag();
+              setDraggingTabId(null);
+              setDropTarget(null);
+            }}
+          />
+        )}
 
-          {activeTab && (
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                data-testid={`grid-v2-split-h-${activeTab.id}`}
-                onClick={() => onSplitTab(activeTab.id, "h")}
-                className="rounded border border-border px-1.5 py-0.5 text-[10px] font-mono hover:bg-bg-hover"
-              >
-                Split R
-              </button>
-              <button
-                type="button"
-                data-testid={`grid-v2-split-v-${activeTab.id}`}
-                onClick={() => onSplitTab(activeTab.id, "v")}
-                className="rounded border border-border px-1.5 py-0.5 text-[10px] font-mono hover:bg-bg-hover"
-              >
-                Split D
-              </button>
-              <button
-                type="button"
-                data-testid={`grid-v2-close-tab-${activeTab.id}`}
-                onClick={() => onCloseTab(activeTab.id)}
-                className="rounded border border-border px-1.5 py-0.5 text-[10px] font-mono text-red-400 hover:bg-bg-hover"
-              >
-                Close
-              </button>
-            </div>
-          )}
-        </div>
+        {activeTab && (
+          <GridV2TabToolbar
+            tab={activeTab}
+            reconciled={reconciledTabs[activeTab.id]}
+            workspace={workspace}
+            selection={selection}
+            isSolo={isSolo}
+            paneCount={paneCount}
+            paneWidth={measuredWidth}
+            isMaximized={maximizedTabId === activeTab.id}
+            onSplitTab={onSplitTab}
+            onCloseTab={onCloseTab}
+            onToggleMaximize={onToggleMaximize}
+            onCreateTabInPane={onCreateTabInPane}
+            onRenameTab={onRenameTab}
+            onMoveTabToPage={handleMoveTabToPage}
+            onMoveTabToNewPage={handleMoveTabToNewPage}
+            onFindTab={handleFindTab}
+            onExportTab={onExportTab}
+            onRespawnTab={onRespawnTab}
+            onUpdateWebviewUrl={onUpdateWebviewUrl}
+            onUpdateSettingsSection={onUpdateSettingsSection}
+            onUpdatePlanMode={onUpdatePlanMode}
+            onDragStartTab={(tid) => setDraggingTabId(tid)}
+            onDragEndTab={() => {
+              clearActiveGridTabDrag();
+              setDraggingTabId(null);
+              setDropTarget(null);
+            }}
+          />
+        )}
 
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-0 min-w-0">
           {activeTab ? (
             <GridV2TabView
               tab={activeTab}
@@ -277,11 +495,11 @@ export function GridV2Stage({
               workspace={workspace}
               selection={selection}
               liveViews={liveViews}
+              findOpen={findOpenTabId === activeTab.id}
+              onFindOpenChange={onFindOpenChange}
+              onRegisterExportHandle={onRegisterExportHandle}
               onFocusTab={onSelectTab}
               onRespawnTab={onRespawnTab}
-              onUpdateWebviewUrl={onUpdateWebviewUrl}
-              onUpdateSettingsSection={onUpdateSettingsSection}
-              onUpdatePlanMode={onUpdatePlanMode}
             />
           ) : (
             <div className="p-3 text-xs text-text-muted font-mono">Empty pane</div>
@@ -328,6 +546,7 @@ export function GridV2Stage({
                 index={idx}
                 weights={weights}
                 containerEl={splitRefs.current.get(key) ?? null}
+                onResizeDragChange={setResizingSash}
                 onPreviewWeights={handlePreviewWeights}
                 onCommitWeights={handleCommitWeights}
               />
@@ -349,20 +568,62 @@ export function GridV2Stage({
     );
   }
 
+  let content: React.ReactNode = null;
   if (maximizedTabId) {
     const maxPane = findPaneByTab(page.layout, maximizedTabId);
     if (maxPane) {
-      return (
-        <div data-testid="grid-v2-stage" className="flex-1 min-h-0 min-w-0 p-2">
-          {renderPane(maxPane, [])}
-        </div>
-      );
+      content = renderPane(maxPane, []);
     }
+  }
+  if (!content && isMobile && paneCount > 1) {
+    const focusedPane =
+      (selection.focused_tab_id
+        ? findPaneByTab(page.layout, selection.focused_tab_id)
+        : null) ?? topLeftPane(page.layout);
+    if (focusedPane) {
+      content = renderPane(focusedPane, []);
+    }
+  }
+  if (!content) {
+    content = renderNode(page.layout, []);
   }
 
   return (
-    <div data-testid="grid-v2-stage" className="flex-1 min-h-0 min-w-0 p-2">
-      {renderNode(page.layout, [])}
-    </div>
+    <TileDragContext.Provider value={dragPosture}>
+      <div
+        ref={stageRef}
+        data-testid="grid-v2-stage"
+        data-drag-posture={dragPosture}
+        onDragOver={handleStageDragOver}
+        onDragLeave={handleStageDragLeave}
+        onDrop={(e) => handleDropOnPaneOrStage(e)}
+        className="relative flex-1 min-h-0 min-w-0 p-2"
+      >
+        {content}
+
+        {dropTarget && stageRectForPreview && (
+          <div
+            data-testid="grid-v2-drop-preview"
+            data-drop-valid={String(dropTarget.valid)}
+            aria-hidden="true"
+            className={`pointer-events-none fixed z-40 rounded border-2 flex items-center justify-center font-mono text-xs ${
+              dropTarget.valid
+                ? "border-accent bg-accent/15 text-text-primary"
+                : "border-signal-red bg-signal-red/15 text-signal-red"
+            }`}
+            style={{
+              left: `${dropTarget.previewRect.x}px`,
+              top: `${dropTarget.previewRect.y}px`,
+              width: `${dropTarget.previewRect.w}px`,
+              height: `${dropTarget.previewRect.h}px`,
+            }}
+          >
+            <span className="rounded bg-bg-card/90 px-2 py-0.5 border border-border">
+              {dropTarget.label}
+            </span>
+          </div>
+        )}
+      </div>
+    </TileDragContext.Provider>
   );
 }
