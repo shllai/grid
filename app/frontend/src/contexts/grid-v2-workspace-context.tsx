@@ -116,15 +116,39 @@ export type PendingCloseConfirmation =
       kind: "tab";
       tabId: string;
       title: string;
+      hostId: string;
+      hostName: string;
+      cwd?: string;
+      command?: string;
+      isOperator: boolean;
+      operatorPlanKeys: string[];
       reason: string;
     }
   | {
       kind: "page";
       pageId: string;
       title: string;
+      hostId: string;
+      hostName: string;
       activeTabIds: string[];
+      activeTabs: Array<{
+        tabId: string;
+        title: string;
+        cwd?: string;
+        command?: string;
+        isOperator: boolean;
+      }>;
       reason: string;
     };
+
+export interface GridV2LiveSnapshot {
+  hostKey: string;
+  hostId: string | null;
+  connection: HostConnection;
+  workspace: WorkspaceDocV2 | null;
+  selection: WorkspaceSelection;
+  reconciledTabs: Record<string, ReconciledTabV2>;
+}
 
 export type SafeCloseTabOutcome =
   | {
@@ -427,6 +451,9 @@ export interface GridV2WorkspaceContextValue {
 
   // Server-formatted Tab address with bare-ID fallback
   getTabAddress: (tabId: string) => GridV2TabAddressView | null;
+
+  // Atomic live workspace snapshot for pre-send compose revalidation
+  getLiveSnapshot: () => GridV2LiveSnapshot;
 }
 
 const GridV2WorkspaceContext = createContext<GridV2WorkspaceContextValue | null>(null);
@@ -1511,12 +1538,28 @@ export function GridV2WorkspaceProvider({
         const tab = doc.tabs[tabId];
         const rec = slice?.workspaceData?.tabs?.[tabId];
         const confirmActiveWork = Boolean(opts?.confirmActiveWork);
+        const hostName = doc.name || targetConn.name || doc.host_id;
+        const operatorPlanKeys = doc.plan_bindings
+          .filter((b) => b.operator_tab_id === tabId)
+          .map((b) => b.plan_key);
+        const isOperator = operatorPlanKeys.length > 0 || tab?.role === "operator";
+        const cwd = rec?.terminal?.cwd ?? tab?.terminal?.spawn?.cwd;
+        const command =
+          rec?.terminal?.foreground_comm ??
+          rec?.terminal?.argv?.[0] ??
+          tab?.terminal?.spawn?.argv?.[0];
 
         if (tab?.kind === "terminal" && rec?.terminal?.active_work && !confirmActiveWork) {
           const confirmation: Extract<PendingCloseConfirmation, { kind: "tab" }> = {
             kind: "tab",
             tabId,
             title: tab.title,
+            hostId: doc.host_id,
+            hostName,
+            ...(cwd ? { cwd } : {}),
+            ...(command ? { command } : {}),
+            isOperator,
+            operatorPlanKeys,
             reason: `Terminal "${tab.title}" has active work. Confirm to terminate.`,
           };
           updateHostSlice(key, (s) => ({ ...s, pendingCloseConfirmation: confirmation }));
@@ -1551,6 +1594,12 @@ export function GridV2WorkspaceProvider({
               kind: "tab",
               tabId,
               title: tab?.title ?? tabId,
+              hostId: doc.host_id,
+              hostName,
+              ...(cwd ? { cwd } : {}),
+              ...(command ? { command } : {}),
+              isOperator,
+              operatorPlanKeys,
               reason: err.message,
             };
             updateHostSlice(key, (s) => ({ ...s, pendingCloseConfirmation: confirmation }));
@@ -1608,6 +1657,27 @@ export function GridV2WorkspaceProvider({
         }
         const page = doc.pages[pageId];
         const confirmActiveWork = Boolean(opts?.confirmActiveWork);
+        const hostName = doc.name || targetConn.name || doc.host_id;
+        const buildActiveTabMeta = (id: string) => {
+          const t = doc.tabs[id];
+          const r = slice?.workspaceData?.tabs?.[id];
+          const isOperator =
+            doc.plan_bindings.some((b) => b.operator_tab_id === id) ||
+            t?.role === "operator";
+          const cwd = r?.terminal?.cwd ?? t?.terminal?.spawn?.cwd;
+          const command =
+            r?.terminal?.foreground_comm ??
+            r?.terminal?.argv?.[0] ??
+            t?.terminal?.spawn?.argv?.[0];
+          return {
+            tabId: id,
+            title: t?.title ?? id,
+            ...(cwd ? { cwd } : {}),
+            ...(command ? { command } : {}),
+            isOperator,
+          };
+        };
+
         if (page && !confirmActiveWork) {
           const activeTabIds = collectPageTabIds(page).filter(
             (id) =>
@@ -1619,7 +1689,10 @@ export function GridV2WorkspaceProvider({
               kind: "page",
               pageId,
               title: page.title,
+              hostId: doc.host_id,
+              hostName,
               activeTabIds,
+              activeTabs: activeTabIds.map(buildActiveTabMeta),
               reason: `Page "${page.title}" has ${activeTabIds.length} active terminal(s). Confirm to terminate.`,
             };
             updateHostSlice(key, (s) => ({ ...s, pendingCloseConfirmation: confirmation }));
@@ -1651,11 +1724,15 @@ export function GridV2WorkspaceProvider({
           };
         } catch (err) {
           if (err instanceof GridV2ClientError && err.isActiveWorkConfirmationRequired()) {
+            const ids = err.tabId ? [err.tabId] : [];
             const confirmation: Extract<PendingCloseConfirmation, { kind: "page" }> = {
               kind: "page",
               pageId,
               title: page?.title ?? pageId,
-              activeTabIds: err.tabId ? [err.tabId] : [],
+              hostId: doc.host_id,
+              hostName,
+              activeTabIds: ids,
+              activeTabs: ids.map(buildActiveTabMeta),
               reason: err.message,
             };
             updateHostSlice(key, (s) => ({ ...s, pendingCloseConfirmation: confirmation }));
@@ -1737,6 +1814,24 @@ export function GridV2WorkspaceProvider({
     [workspace],
   );
 
+  const getLiveSnapshot = useCallback((): GridV2LiveSnapshot => {
+    const key = hostKeyRef.current;
+    const liveSlice = slicesRef.current[key];
+    const liveData = liveSlice?.workspaceData ?? null;
+    const liveDoc = liveData?.workspace ?? null;
+    const liveSelection =
+      liveData?.selection ??
+      (liveDoc ? deriveWorkspaceSelection(liveDoc) : EMPTY_SELECTION);
+    return {
+      hostKey: key,
+      hostId: liveDoc?.host_id ?? null,
+      connection: connRef.current,
+      workspace: liveDoc,
+      selection: liveSelection,
+      reconciledTabs: liveData?.tabs ?? {},
+    };
+  }, []);
+
   const value = useMemo<GridV2WorkspaceContextValue>(
     () => ({
       hostKey,
@@ -1792,6 +1887,7 @@ export function GridV2WorkspaceProvider({
       setMaximizedTabId,
       toggleMaximizeTab,
       getTabAddress,
+      getLiveSnapshot,
     }),
     [
       hostKey,
@@ -1848,6 +1944,7 @@ export function GridV2WorkspaceProvider({
       setMaximizedTabId,
       toggleMaximizeTab,
       getTabAddress,
+      getLiveSnapshot,
     ],
   );
 

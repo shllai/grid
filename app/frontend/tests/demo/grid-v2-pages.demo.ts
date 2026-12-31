@@ -21,9 +21,7 @@ test("grid pages v2 isolated host switching, live split, top-left creation, and 
 
   const shell = page.getByTestId("grid-v2-shell");
   await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID);
-  await expect(page.getByTestId("grid-v2-focused-address")).toContainText(
-    "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d",
-  );
+  await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeEnabled();
   await beat(page, 600);
 
   // Live split on aws-01
@@ -36,10 +34,18 @@ test("grid pages v2 isolated host switching, live split, top-left creation, and 
 
   // Switch to MacBook (no registered origin -> bare Tab ID fallback) & demonstrate cross-host refusal
   await page.getByTestId(`grid-v2-host-btn-${V2_HOST_B_ID}`).click();
-  await expect(page.getByTestId("grid-v2-focused-address")).toHaveText("tab_7kf3m9x2qp4d");
+  await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
+  await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeVisible();
   await beat(page, 500);
-  await page.getByTestId("grid-v2-attempt-cross-host-move").click();
-  await expect(page.getByTestId("grid-v2-error-banner")).toBeVisible();
+  await page.getByTestId("grid-v2-stage").evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.setData(
+      "application/x-grid-tab+json",
+      JSON.stringify({ host_id: "host_y8m4k2qx7n3p", tab_id: "tab_9fx2r6m3vw7b" }),
+    );
+    el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await expect(page.getByTestId("toast-stack")).toContainText("Tabs stay on MacBook");
   await beat(page, 700);
 
   // Switch back to aws-01 and demonstrate safe close confirmation

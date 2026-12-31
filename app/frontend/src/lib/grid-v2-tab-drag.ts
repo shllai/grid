@@ -1,14 +1,16 @@
 /**
  * Shared Tab drag-and-drop payload contract (`application/x-grid-tab+json`)
- * used across the multi-host Page sidebar and Pane headers/pills.
+ * used across the multi-host Page sidebar, Pane Tab Bar pills, solo Tab Toolbar
+ * grips, and Page stage drop targets.
  *
  * Invariants:
  * - Payload carries strictly `{ host_id, tab_id }` where `host_id` matches
  *   `host_<12>` and `tab_id` matches `tab_<12>`. Internal `pane_<ULID>` IDs
  *   are unconditionally rejected.
+ * - `page_id` is intentionally omitted from the payload and resolved from live
+ *   workspace state on drop so layout changes mid-drag never cause stale moves.
  * - `drop` always parses `dataTransfer.getData(GRID_TAB_DRAG_MIME)` first so
- *   external/synthetic payloads (such as Pane header grips or pills) work
- *   without a sidebar `dragstart`.
+ *   external/synthetic payloads work without an in-window `dragstart`.
  * - An in-window `dragover` descriptor enables live hover refusal hints
  *   ("Tabs stay on <host>") despite Chromium hiding `getData()` during
  *   `dragover`.
@@ -20,15 +22,19 @@ import {
   isValidPaneId,
   isValidTabId,
   type TabMoveTarget,
+  type TabV2,
   type WorkspaceDocV2,
 } from "@/types/grid-v2";
 
 export const GRID_TAB_DRAG_MIME = "application/x-grid-tab+json";
+export const GRID_V2_TAB_DRAG_MIME = GRID_TAB_DRAG_MIME;
 
 export interface GridTabDragPayload {
   host_id: string;
   tab_id: string;
 }
+
+export type GridV2TabDragPayload = GridTabDragPayload;
 
 export interface GridTabDragDescriptor extends GridTabDragPayload {
   host_name?: string;
@@ -67,6 +73,23 @@ export type GridTabDropResolution =
   | {
       kind: "invalid";
       message: string;
+    };
+
+export type GridV2TabDragMoveResolution =
+  | {
+      ok: true;
+      hostId: string;
+      tabId: string;
+      sourcePageId: string;
+      tab: TabV2;
+    }
+  | {
+      ok: false;
+      reason: "missing_workspace" | "cross_host" | "tab_not_found";
+      message: string;
+      hostId?: string;
+      payloadHostId: string;
+      tabId: string;
     };
 
 let activeDragDescriptor: GridTabDragDescriptor | null = null;
@@ -110,25 +133,45 @@ export function validateGridTabDragPayload(value: unknown): GridTabDragPayload |
   return { host_id: hostId, tab_id: tabId };
 }
 
+export function isValidGridV2TabDragPayload(value: unknown): value is GridV2TabDragPayload {
+  return validateGridTabDragPayload(value) !== null;
+}
+
 export function parseGridTabDragPayload(raw: string): GridTabDragPayload | null {
   if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
   try {
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(trimmed);
     return validateGridTabDragPayload(parsed);
   } catch {
     return null;
   }
 }
 
+export const parseGridV2TabDragPayload = parseGridTabDragPayload;
+
+export function serializeGridV2TabDragPayload(
+  payload: GridV2TabDragPayload,
+): string | null {
+  const validated = validateGridTabDragPayload(payload);
+  if (!validated) return null;
+  return JSON.stringify(validated);
+}
+
 export function writeGridTabDragPayload(
-  dataTransfer: DataTransfer | null | undefined,
+  dataTransfer: Pick<DataTransfer, "setData" | "effectAllowed"> | null | undefined,
   payload: GridTabDragPayload,
   opts?: { hostName?: string },
 ): boolean {
   const validated = validateGridTabDragPayload(payload);
   if (!validated) return false;
   if (dataTransfer) {
-    dataTransfer.effectAllowed = "move";
+    try {
+      dataTransfer.effectAllowed = "move";
+    } catch {
+      // Synthetic DataTransfer mocks may define effectAllowed as read-only.
+    }
     dataTransfer.setData(GRID_TAB_DRAG_MIME, JSON.stringify(validated));
     dataTransfer.setData("text/plain", validated.tab_id);
   }
@@ -139,13 +182,29 @@ export function writeGridTabDragPayload(
   return true;
 }
 
+export function writeGridV2TabDragData(
+  dataTransfer: Pick<DataTransfer, "setData" | "effectAllowed"> | null | undefined,
+  payload: GridV2TabDragPayload,
+  opts?: { hostName?: string },
+): boolean {
+  if (!dataTransfer) return false;
+  return writeGridTabDragPayload(dataTransfer, payload, opts);
+}
+
 export function hasGridTabDragPayload(
-  dataTransfer: DataTransfer | null | undefined,
+  dataTransfer: Pick<DataTransfer, "types"> | null | undefined,
 ): boolean {
   if (activeDragDescriptor !== null) return true;
-  if (!dataTransfer) return false;
-  const types = Array.from(dataTransfer.types ?? []);
+  if (!dataTransfer?.types) return false;
+  const types = Array.from(dataTransfer.types);
   return types.includes(GRID_TAB_DRAG_MIME);
+}
+
+export function hasGridV2TabDragType(
+  dataTransfer: Pick<DataTransfer, "types"> | null | undefined,
+): boolean {
+  if (!dataTransfer?.types) return false;
+  return Array.from(dataTransfer.types).includes(GRID_V2_TAB_DRAG_MIME);
 }
 
 /**
@@ -155,13 +214,26 @@ export function hasGridTabDragPayload(
  * falls back to the in-window descriptor when `getData` returns empty string.
  */
 export function readGridTabDragPayload(
-  dataTransfer: DataTransfer | null | undefined,
+  dataTransfer: Pick<DataTransfer, "getData"> | null | undefined,
 ): GridTabDragPayload | null {
   if (dataTransfer) {
     const raw = dataTransfer.getData(GRID_TAB_DRAG_MIME);
     if (raw && raw.length > 0) {
       return parseGridTabDragPayload(raw);
     }
+  }
+  return activeDragDescriptor
+    ? { host_id: activeDragDescriptor.host_id, tab_id: activeDragDescriptor.tab_id }
+    : null;
+}
+
+export function readGridV2TabDragData(
+  dataTransfer: Pick<DataTransfer, "getData"> | null | undefined,
+): GridV2TabDragPayload | null {
+  if (!dataTransfer) return null;
+  const raw = dataTransfer.getData(GRID_V2_TAB_DRAG_MIME);
+  if (raw && raw.length > 0) {
+    return parseGridTabDragPayload(raw);
   }
   return activeDragDescriptor
     ? { host_id: activeDragDescriptor.host_id, tab_id: activeDragDescriptor.tab_id }
@@ -193,7 +265,56 @@ export function resolveCurrentPageForTab(
 }
 
 /**
- * Resolve a drag-and-drop operation against live host state.
+ * Validate a stage drop payload against the active host workspace and resolve
+ * its live source Page.
+ */
+export function resolveGridV2TabDragMove(
+  workspace: WorkspaceDocV2 | null | undefined,
+  payload: GridV2TabDragPayload,
+): GridV2TabDragMoveResolution {
+  if (!workspace) {
+    return {
+      ok: false,
+      reason: "missing_workspace",
+      message: "Workspace is not loaded",
+      payloadHostId: payload.host_id,
+      tabId: payload.tab_id,
+    };
+  }
+  if (payload.host_id !== workspace.host_id) {
+    const hostLabel = workspace.name || workspace.host_id;
+    return {
+      ok: false,
+      reason: "cross_host",
+      message: `Tabs stay on ${hostLabel}`,
+      hostId: workspace.host_id,
+      payloadHostId: payload.host_id,
+      tabId: payload.tab_id,
+    };
+  }
+  const sourcePageId = resolveCurrentPageForTab(workspace, payload.tab_id);
+  const tab = workspace.tabs[payload.tab_id];
+  if (!tab || !sourcePageId) {
+    return {
+      ok: false,
+      reason: "tab_not_found",
+      message: `Tab ${payload.tab_id} is no longer on this host`,
+      hostId: workspace.host_id,
+      payloadHostId: payload.host_id,
+      tabId: payload.tab_id,
+    };
+  }
+  return {
+    ok: true,
+    hostId: workspace.host_id,
+    tabId: tab.id,
+    sourcePageId,
+    tab,
+  };
+}
+
+/**
+ * Resolve a sidebar drag-and-drop operation against live multi-host state.
  */
 export function resolveGridTabDrop(params: {
   payload: GridTabDragPayload | null;

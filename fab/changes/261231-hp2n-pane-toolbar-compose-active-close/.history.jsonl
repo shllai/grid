@@ -1,0 +1,25 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-31T17:35:59Z"}
+{"args":"SHL-199 — Pane Tab Bar, shared Tab Toolbar, Page compose targeting and active-work close","cmd":"fab-new","event":"command","ts":"2026-12-31T17:35:59Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-31T17:38:20Z"}
+{"action":"exit","duration_s":141,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-31T17:38:20Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-31T17:38:38Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-31T17:42:58Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-31T17:43:14Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"c0fa63ef","rung":"pane","stage":"apply","ts":"2026-12-31T17:45:09Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-31T17:48:32Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-31T17:48:32Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-31T17:48:32Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-31T17:48:32Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-31T17:55:03Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-31T17:55:03Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-31T17:55:03Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-31T17:55:04Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-31T17:55:04Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-31T17:55:04Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-31T17:55:04Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-31T17:57:37Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-31T17:57:51Z"}
+{"action":"done","event":"task","task":"T014","ts":"2026-12-31T18:33:52Z"}
+{"action":"end","cli":"pi","duration_s":2928,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"c0fa63ef","rung":"pane","stage":"apply","state":"done","ts":"2026-12-31T18:33:57Z"}
+{"action":"exit","driver":"fab-fff","duration_s":3063,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-31T18:34:17Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-31T18:34:17Z"}

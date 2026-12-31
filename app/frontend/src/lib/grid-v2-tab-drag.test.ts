@@ -3,15 +3,23 @@ import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import {
   GRID_TAB_DRAG_MIME,
+  GRID_V2_TAB_DRAG_MIME,
   clearActiveGridTabDrag,
   getActiveGridTabDrag,
   hasGridTabDragPayload,
+  hasGridV2TabDragType,
+  isValidGridV2TabDragPayload,
   parseGridTabDragPayload,
+  parseGridV2TabDragPayload,
   readGridTabDragPayload,
+  readGridV2TabDragData,
   resolveCurrentPageForTab,
   resolveGridTabDrop,
+  resolveGridV2TabDragMove,
+  serializeGridV2TabDragPayload,
   validateGridTabDragPayload,
   writeGridTabDragPayload,
+  writeGridV2TabDragData,
 } from "./grid-v2-tab-drag";
 
 const withOrigin = workspaceFixture.with_origin as ReconciledWorkspaceV2;
@@ -69,7 +77,6 @@ describe("grid-v2-tab-drag", () => {
       tab_id: TAB_OP,
     });
 
-    // Rejects internal pane_<ULID> and invalid IDs
     expect(
       writeGridTabDragPayload(dt, {
         host_id: HOST_A,
@@ -87,13 +94,11 @@ describe("grid-v2-tab-drag", () => {
   });
 
   it("reads external synthetic header payloads without prior dragstart and rejects invalid non-empty data", () => {
-    // External synthetic drop (like SHL-199 header grip/pill) with no activeDragDescriptor
     const dt = createFakeDataTransfer();
     dt.setData(GRID_TAB_DRAG_MIME, JSON.stringify({ host_id: HOST_A, tab_id: TAB_OP }));
     expect(hasGridTabDragPayload(dt)).toBe(true);
     expect(readGridTabDragPayload(dt)).toEqual({ host_id: HOST_A, tab_id: TAB_OP });
 
-    // If activeDragDescriptor exists, a malformed non-empty MIME payload still fails closed
     writeGridTabDragPayload(createFakeDataTransfer(), { host_id: HOST_A, tab_id: TAB_OP });
     const badDt = createFakeDataTransfer();
     badDt.setData(
@@ -103,12 +108,11 @@ describe("grid-v2-tab-drag", () => {
     expect(readGridTabDragPayload(badDt)).toBeNull();
   });
 
-  it("resolves live source Page, enforces cross-host boundary, and computes move targets", () => {
+  it("resolves live source Page, enforces cross-host boundary, and computes sidebar move targets", () => {
     const ws = withOrigin.workspace!;
     expect(resolveCurrentPageForTab(ws, TAB_OP)).toBe(PAGE_RELEASE);
     expect(resolveCurrentPageForTab(ws, TAB_SCRATCH)).toBe(PAGE_SCRATCH);
 
-    // Cross-host attempt -> refuse_cross_host with "Tabs stay on <host>"
     const cross = resolveGridTabDrop({
       payload: { host_id: HOST_A, tab_id: TAB_OP },
       target: { kind: "page", targetHostId: HOST_B, targetPageId: "pg_2bc4df6gh8jk" },
@@ -124,7 +128,6 @@ describe("grid-v2-tab-drag", () => {
       message: "Tabs stay on aws-01",
     });
 
-    // Same host, same Page -> noop
     const samePage = resolveGridTabDrop({
       payload: { host_id: HOST_A, tab_id: TAB_OP },
       target: { kind: "page", targetHostId: HOST_A, targetPageId: PAGE_RELEASE },
@@ -134,7 +137,6 @@ describe("grid-v2-tab-drag", () => {
     });
     expect(samePage.kind).toBe("noop_same_page");
 
-    // Same host, different Page -> page_top_left
     const toScratch = resolveGridTabDrop({
       payload: { host_id: HOST_A, tab_id: TAB_OP },
       target: { kind: "page", targetHostId: HOST_A, targetPageId: PAGE_SCRATCH },
@@ -149,7 +151,6 @@ describe("grid-v2-tab-drag", () => {
       focus: true,
     });
 
-    // Same host, child Tab row -> tab_pane
     const toChildTab = resolveGridTabDrop({
       payload: { host_id: HOST_A, tab_id: TAB_SCRATCH },
       target: {
@@ -169,7 +170,6 @@ describe("grid-v2-tab-drag", () => {
       focus: true,
     });
 
-    // Same host, + (new Page) -> new_page preserving title
     const toNewPage = resolveGridTabDrop({
       payload: { host_id: HOST_A, tab_id: TAB_OP },
       target: { kind: "new_page", targetHostId: HOST_A },
@@ -183,5 +183,40 @@ describe("grid-v2-tab-drag", () => {
       target: { mode: "new_page", page_title: "Operator" },
       focus: true,
     });
+  });
+
+  it("serializes, parses, and validates stage move payloads via GridV2 aliases", () => {
+    const payload = { host_id: HOST_A, tab_id: TAB_OP };
+    expect(isValidGridV2TabDragPayload(payload)).toBe(true);
+    expect(GRID_V2_TAB_DRAG_MIME).toBe("application/x-grid-tab+json");
+
+    const raw = serializeGridV2TabDragPayload(payload);
+    expect(raw).toBe('{"host_id":"host_y8m4k2qx7n3p","tab_id":"tab_7kf3m9x2qp4d"}');
+    expect(parseGridV2TabDragPayload(raw!)).toEqual(payload);
+
+    const dt = createFakeDataTransfer();
+    expect(writeGridV2TabDragData(dt, payload)).toBe(true);
+    expect(hasGridV2TabDragType(dt)).toBe(true);
+    expect(readGridV2TabDragData(dt)).toEqual(payload);
+
+    const doc = withOrigin.workspace!;
+    expect(resolveGridV2TabDragMove(doc, payload)).toEqual({
+      ok: true,
+      hostId: HOST_A,
+      tabId: TAB_OP,
+      sourcePageId: PAGE_RELEASE,
+      tab: doc.tabs[TAB_OP],
+    });
+    expect(resolveGridV2TabDragMove(doc, { host_id: HOST_B, tab_id: TAB_OP })).toEqual({
+      ok: false,
+      reason: "cross_host",
+      message: "Tabs stay on aws-01",
+      hostId: HOST_A,
+      payloadHostId: HOST_B,
+      tabId: TAB_OP,
+    });
+    expect(
+      resolveGridV2TabDragMove(doc, { host_id: HOST_A, tab_id: "tab_000000000000" }),
+    ).toMatchObject({ ok: false, reason: "tab_not_found" });
   });
 });

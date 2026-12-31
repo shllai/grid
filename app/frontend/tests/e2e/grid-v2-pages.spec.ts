@@ -1,10 +1,11 @@
 /**
  * Isolated Grid Pages API v2 E2E qualification suite (`SHL-205`).
  *
- * Navigates to the dev-only `/__grid-v2` activation harness with Playwright
- * route interception backed by `configs/fixtures/grid-v2/` so Grid.app v2
- * state, client, view adapters, and host isolation are verified in Chromium
- * independently of the v1 server.
+ * Shared setup: navigates to the dev-only `/__grid-v2` activation harness with
+ * Playwright route interception (`installGridV2RouteMock`) backed by
+ * `configs/fixtures/grid-v2/` at a 1280x800 desktop viewport. A `beforeAll`
+ * visit warms the Vite lazy route bundle so per-test 10s budgets measure
+ * user interactions rather than cold compilation.
  */
 
 import { expect, test } from "@playwright/test";
@@ -20,11 +21,26 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
     test.setTimeout(30_000);
   });
 
+  test.beforeAll(async ({ browser }, testInfo) => {
+    testInfo.setTimeout(30_000);
+    const page = await browser.newPage();
+    await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+    await page.getByTestId("grid-v2-shell").waitFor({ state: "visible" });
+    await page.close();
+  });
+
   /**
    * Proves: host-scoped Page/Tab selection survives host switches, Host A
-   * displays server-formatted canonical HTTPS URLs while Host B falls back to
-   * bare Tab IDs, cross-host moves fail closed with `cross_host_move_forbidden`,
-   * and zero internal `pane_` identifiers leak into the DOM.
+   * exposes server-formatted canonical HTTPS URLs while Host B falls back to
+   * bare Tab IDs with an explicit Copy Link unavailable explanation, cross-host
+   * drops fail closed without mutating state, and zero internal `pane_`
+   * identifiers leak into the DOM.
+   * Steps:
+   * 1. Load `/__grid-v2` on Host A and verify canonical address, enabled Copy Link, and zero `pane_` DOM leakage.
+   * 2. Select Scratch Page on Host A, switch to Host B, and verify ID-only fallback and disabled Copy Link with explanation.
+   * 3. Dispatch a cross-host `application/x-grid-tab+json` drop from Host A onto Host B's stage and verify refusal without a `/move` API call.
+   * 4. Switch back to Host A and verify Scratch Page selection survived and no error leaked.
    */
   test("enforces host isolation, canonical address vs ID-only fallback, and cross-host move refusal", async ({
     page,
@@ -34,15 +50,16 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
 
     const shell = page.getByTestId("grid-v2-shell");
     await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID, { timeout: 15_000 });
-    await expect(page.getByTestId("grid-v2-focused-address")).toHaveText(
+    await expect(page.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toHaveAttribute(
+      "data-tab-address",
       "https://hk-aws-01.bat-ordinal.ts.net/tab_7kf3m9x2qp4d",
     );
-    await expect(page.getByTestId("grid-v2-focused-address")).toHaveAttribute(
+    await expect(page.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toHaveAttribute(
       "data-can-copy-link",
       "true",
     );
+    await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeEnabled();
 
-    // Zero internal pane_<ULID> IDs anywhere in the DOM
     const html = await shell.innerHTML();
     expect(html).not.toContain("pane_");
 
@@ -54,19 +71,28 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
     // Switch to MacBook (no registered origin -> ID-only fallback)
     await page.getByTestId(`grid-v2-host-btn-${V2_HOST_B_ID}`).click();
     await expect(shell).toHaveAttribute("data-host-id", V2_HOST_B_ID);
-    await expect(page.getByTestId("grid-v2-focused-address")).toHaveText("tab_7kf3m9x2qp4d");
-    await expect(page.getByTestId("grid-v2-focused-address")).toHaveAttribute(
+    await expect(page.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toHaveAttribute(
+      "data-tab-address",
+      "tab_7kf3m9x2qp4d",
+    );
+    await expect(page.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toHaveAttribute(
       "data-can-copy-link",
       "false",
     );
+    await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
     await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeVisible();
 
-    // Cross-host move fails with cross_host_move_forbidden
-    await page.getByTestId("grid-v2-attempt-cross-host-move").click();
-    await expect(page.getByTestId("grid-v2-error-banner")).toHaveAttribute(
-      "data-error-code",
-      "cross_host_move_forbidden",
-    );
+    // Cross-host drag payload dropped onto MacBook stage is refused without issuing /move
+    await page.getByTestId("grid-v2-stage").evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData(
+        "application/x-grid-tab+json",
+        JSON.stringify({ host_id: "host_y8m4k2qx7n3p", tab_id: "tab_9fx2r6m3vw7b" }),
+      );
+      el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await expect(page.getByTestId("toast-stack")).toContainText("Tabs stay on MacBook");
+    expect(server.requestLog.some((r) => r.path.includes("/move"))).toBe(false);
 
     // Switch back to aws-01 -> Scratch Page selection preserved and error isolated to MacBook
     await page.getByTestId(`grid-v2-host-btn-${V2_HOST_A_ID}`).click();
@@ -87,6 +113,11 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
    * `high` stream priority while only the focused Tab receives keyboard focus,
    * top-left creation ignores unrelated right-pane focus, solo Page creation
    * creates a standalone Page, and same-host move preserves Tab identity.
+   * Steps:
+   * 1. Shift focus to the right Plan pane and assert the left terminal stays visible at `high` priority without keyboard focus.
+   * 2. Trigger top-left `+` on Release Page and verify the new Tab lands in the left Pane Tab Bar while right focus stays intact.
+   * 3. Split the left terminal vertically and verify 3 simultaneously visible split Panes.
+   * 4. Create a solo Page, then move it via Overflow -> Move to Page onto Release and verify its `tab_<12>` identity is preserved.
    */
   test("verifies live split focus, top-left vs solo creation, and same-host move", async ({
     page,
@@ -110,7 +141,7 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
     // Top-left `+` on Release page creates a Tab in the top-left pane even while right pane is focused
     await page.getByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d").click();
     await expect(
-      page.getByTestId("grid-v2-pane-header-tab_7kf3m9x2qp4d").getByText("Top-Left Tab"),
+      page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d").getByText("Top-Left Tab"),
     ).toBeVisible();
     await expect(planTab).toHaveAttribute("data-tab-focused", "true");
 
@@ -121,13 +152,17 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
       /^tab_7kf3m9x2qp4d,tab_[0-9a-z]{12},tab_8cj5t3b7hm2e$/,
     );
 
-    // Solo Page creation and same-host move to Scratch
-    await page.getByTestId("grid-v2-new-solo-page").click();
-    await expect(page.getByTestId("grid-v2-header")).toContainText("New Solo");
+    // Solo Page creation and same-host move back to Release via Overflow -> Move to Page
+    await page.getByTestId(`grid-v2-host-add-page-${V2_HOST_A_ID}`).click();
     const soloTabId = await page.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
     expect(soloTabId).toMatch(/^tab_[0-9a-z]{12}$/);
+    await expect(page.getByTestId(`grid-v2-toolbar-title-${soloTabId!}`)).toContainText(
+      "New Solo",
+    );
 
-    await page.getByTestId("grid-v2-move-to-next-page").click();
+    await page.getByTestId(`grid-v2-overflow-${soloTabId!}`).click();
+    await page.getByTestId(`grid-v2-menu-move-${soloTabId!}`).click();
+    await page.getByTestId("grid-v2-menu-move-page-pg_3mx8k4qp9w2d").click();
     await expect(page.getByTestId("grid-v2-shell")).toHaveAttribute(
       "data-focused-tab-id",
       soloTabId!,
@@ -142,6 +177,11 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
    * Proves: safe close requires confirmation for active-work terminals (Cancel
    * preserves the Tab, Terminate closes it), Plan Tab close removes only the
    * view without confirmation, and `rev_conflict` resyncs without silent loss.
+   * Steps:
+   * 1. Close the Plan Tab and verify immediate removal with no confirmation dialog.
+   * 2. Click close on the active-work Operator terminal, verify the modal opens, click Cancel, and confirm the Tab remains open.
+   * 3. Click close again, click Terminate, and confirm the Tab is removed.
+   * 4. Bump external workspace revision on the mock server, trigger a selection mutation, and assert the `rev_conflict` banner appears.
    */
   test("verifies safe close confirmation and rev_conflict error handling", async ({ page }) => {
     const server = await installGridV2RouteMock(page);

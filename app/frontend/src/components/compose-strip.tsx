@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useOptionalFocusedTerminal, type FocusedTerminal } from "@/contexts/focused-terminal-context";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
@@ -244,6 +244,9 @@ type ComposeStripProps = {
    *  placeholder promises `Esc → terminal`. Each mount passes its own
    *  terminal-focus seam (the route's `focusTerminalRef`, the board's focused
    *  pane); absent, Escape only blurs. */
+  /** Optional target-picker chip rendered inside the strip row/card (used by
+   *  Grid Pages v2 Page-level compose targeting). */
+  targetPicker?: ReactNode;
   onEscapeToTerminal?: () => void;
 };
 
@@ -389,6 +392,7 @@ function ComposeStripExpanded({
   terminalAdapter = null,
   focusMemoryWindow,
   dockedInTile = false,
+  targetPicker,
   onEscapeToTerminal,
   forceExpanded = false,
 }: ComposeStripProps & {
@@ -1749,6 +1753,14 @@ function ComposeStripExpanded({
       >
         {isCard && files.length > 0 && previewsEl}
         {fileInput}
+        {targetPicker && (
+          <div
+            key="target-picker"
+            className={isCard ? "shrink-0 flex items-center" : "order-0 shrink-0 flex items-center"}
+          >
+            {targetPicker}
+          </div>
+        )}
         {textareaEl}
         {attachChip}
         {insertTabChip}

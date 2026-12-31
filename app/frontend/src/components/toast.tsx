@@ -96,11 +96,18 @@ function ToastContainer({ toasts, onRemove }: { toasts: ToastEntry[]; onRemove: 
   // the top bar blocks its controls. Mobile has no status bar and no native
   // view, so the stage corner stays.
   const anchor = isMobile ? "bottom-4 right-4" : "bottom-1 right-2";
+  const hasStatusBar =
+    typeof document !== "undefined" && document.querySelector(".rk-status-bar") !== null;
+  const clearanceStyle =
+    !isMobile && !hasStatusBar
+      ? { bottom: "max(0.25rem, calc(var(--rk-compose-strip-clearance, 0px) + 8px))" }
+      : undefined;
   return (
     <div
       ref={stackRef}
       data-testid="toast-stack"
       className={`fixed ${anchor} z-50 flex flex-col gap-2 pointer-events-none`}
+      style={clearanceStyle}
       aria-live="polite"
     >
       {toasts.map((toast) => (

@@ -1,0 +1,55 @@
+id: hp2n
+name: 261231-hp2n-pane-toolbar-compose-active-close
+created: 2026-12-31T17:35:59Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-199
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 14
+    acceptance_count: 21
+    acceptance_completed: 0
+confidence:
+    certain: 5
+    confident: 3
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 83.1
+        reversibility: 85.0
+        competence: 88.1
+        disambiguation: 82.5
+stage_metrics:
+    intake: {started_at: "2026-12-31T17:35:59Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T17:43:14Z", first_started_at: "2026-12-31T17:35:59Z", active_s: 141}
+    apply: {started_at: "2026-12-31T17:43:14Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T18:34:17Z", first_started_at: "2026-12-31T17:43:14Z", active_s: 3063}
+    review: {started_at: "2026-12-31T18:34:17Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T18:34:17Z"}
+prs: []
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-31T18:34:17Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-31T18:34:17Z

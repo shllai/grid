@@ -148,6 +148,10 @@ function readReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+export interface GridTerminalExportHandle {
+  exportTranscript: (format: "txt" | "md") => Promise<void>;
+}
+
 export interface GridTerminalProps {
   target: string;
   readOnly?: boolean;
@@ -163,6 +167,7 @@ export interface GridTerminalProps {
   focused?: boolean;
   findOpen?: boolean;
   onFindOpenChange?: (open: boolean) => void;
+  onExportHandle?: (handle: GridTerminalExportHandle | null) => void;
   onFocusRequest?: () => void;
   onTitleChange?: (title: string) => void;
   onProgressChange?: (progress: TtyProgress) => void;
@@ -189,6 +194,7 @@ export function GridTerminal({
   focused: focusedProp,
   findOpen: findOpenProp,
   onFindOpenChange,
+  onExportHandle,
   onFocusRequest,
   onTitleChange,
   onProgressChange,
@@ -974,6 +980,14 @@ export function GridTerminal({
     },
     [target, scrollbackFetcher],
   );
+
+  useEffect(() => {
+    if (!onExportHandle) return;
+    onExportHandle({ exportTranscript: handleExport });
+    return () => {
+      onExportHandle(null);
+    };
+  }, [onExportHandle, handleExport]);
 
   // Focus & Blur handlers
   const focusTerminal = useCallback(() => {
