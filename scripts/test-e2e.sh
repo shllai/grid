@@ -558,7 +558,7 @@ resolve_ref_worktree() {
 if [ -n "${GRID_E2E_APP_ROOT:-}" ]; then
   # GRID_E2E_APP_ROOT (the demo lane's --before pass) serves another checkout's
   # code: `just dev` must resolve THAT tree's justfile and entrypoint.
-  spawn_group "cd \"$GRID_E2E_APP_ROOT\" && GRID_PORT=$E2E_PORT GRID_SERVER_ALLOWLIST=$E2E_TMUX_FAMILY E2E_TMUX_FAMILY=$E2E_TMUX_FAMILY GRID_CODE_SERVER_PORT=$GRID_CODE_SERVER_PORT GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$E2E_STATE_HOME XDG_DATA_HOME=$E2E_DATA_HOME GRID_CONFIG_DIR=$GRID_CONFIG_DIR E2E_HARNESS=1 exec just dev"
+  spawn_group "cd \"$GRID_E2E_APP_ROOT\" && GRID_PORT=$E2E_PORT GRID_SERVER_ALLOWLIST=$E2E_TMUX_FAMILY E2E_TMUX_FAMILY=$E2E_TMUX_FAMILY GRID_CODE_SERVER_PORT=$GRID_CODE_SERVER_PORT GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} GRID_MUX_SPAWN_MODE=direct XDG_STATE_HOME=$E2E_STATE_HOME XDG_DATA_HOME=$E2E_DATA_HOME GRID_CONFIG_DIR=$GRID_CONFIG_DIR E2E_HARNESS=1 exec just dev"
 else
   # Resolve server binary (explicit prebuilt binary, detached git ref, or working tree).
   E2E_BACKEND_BIN=""
@@ -611,7 +611,7 @@ else
   for (( i=0; i<E2E_WORKERS; i++ )); do
     _p="${RIG_PORT[$i]}"; _f="${RIG_FAMILY[$i]}"; _s="${RIG_STATE[$i]}"
     printf -v _q_s '%q' "$_s"
-    spawn_group "cd $_q_repo_backend && echo \$\$ > $_q_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} XDG_STATE_HOME=$_q_s XDG_DATA_HOME=$_q_s/data GRID_CONFIG_DIR=$_q_s/config exec $_q_backend_bin"
+    spawn_group "cd $_q_repo_backend && echo \$\$ > $_q_s/backend.pid && GRID_PORT=$(( _p + 1 )) GRID_HOST=127.0.0.1 LOG_LEVEL=debug GRID_SERVER_ALLOWLIST=$_f E2E_TMUX_FAMILY=$_f GRID_CODE_SERVER_PORT=${RIG_CODE_PORT[$i]} GRID_TERMINAL_MUX=${GRID_TERMINAL_MUX:-auto} GRID_MUX_SPAWN_MODE=direct XDG_STATE_HOME=$_q_s XDG_DATA_HOME=$_q_s/data GRID_CONFIG_DIR=$_q_s/config exec $_q_backend_bin"
     _vite_cache=""
     [ "$E2E_WORKERS" -gt 1 ] && _vite_cache="VITE_CACHE_DIR=$_q_s/vite"
     spawn_group "cd $_q_client_dir && GRID_PORT=$_p GRID_HOST=127.0.0.1 $_vite_cache exec pnpm dev --port $_p"

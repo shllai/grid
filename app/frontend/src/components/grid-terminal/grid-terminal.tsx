@@ -614,6 +614,7 @@ export function GridTerminal({
       },
       {
         onSubscribed: (msg) => {
+          lastResizeSentRef.current = null;
           setSubscribed(true);
           setIsOwner(msg.isOwner);
           setStatusMessage(
@@ -624,6 +625,7 @@ export function GridTerminal({
           callbacksRef.current.onOwnershipChange?.(msg.isOwner, true);
         },
         onUnsubscribed: (msg) => {
+          lastResizeSentRef.current = null;
           setSubscribed(false);
           setIsOwner(false);
           setStatusMessage(`Disconnected (${msg.reason})`);
@@ -705,6 +707,8 @@ export function GridTerminal({
     };
     const unsubMuxConn = mux.onConnectionChange?.((connected) => {
       if (!connected) {
+        lastResizeSentRef.current = null;
+        setSubscribed(false);
         setIsOwner(false);
         setStatusMessage("Reconnecting");
         callbacksRef.current.onOwnershipChange?.(false, false);

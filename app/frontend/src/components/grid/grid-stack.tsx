@@ -229,7 +229,6 @@ function liveDotColor(
 
 function surfaceTooltip(
   surface: Surface,
-  _resource?: Resource,
   reconciled?: ReconciledSurface,
 ): string {
   const parts = [surface.id, surface.resource_id];
@@ -420,7 +419,6 @@ export function GridStack({
             if (!sfc) return null;
             const meta = surfaceKindMeta(sfc.kind);
             const rec = reconciledSurfaces?.[sfc.id];
-            const res = resources[sfc.resource_id];
             const isActive = sfc.id === activeSurface?.id;
             const label = sfc.title || meta.label;
             const isReorderHighlight = reorderTargetIdx === idx;
@@ -435,7 +433,7 @@ export function GridStack({
                 type="button"
                 data-testid={`grid-surface-chip-${sfc.id}`}
                 data-active={isActive ? "true" : "false"}
-                title={surfaceTooltip(sfc, res, rec)}
+                title={surfaceTooltip(sfc, rec)}
                 onPointerDown={(e) => handleChipPointerDown(e, sfc)}
                 onClick={() => {
                   onFocusStack(stack.id);

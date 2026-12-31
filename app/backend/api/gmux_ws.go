@@ -749,7 +749,7 @@ func (hc *gridWSConn) handleUnsubscribe(id uint32) {
 }
 
 func (hc *gridWSConn) handleResync(ctl gridControlIn) {
-	_, termID, inc, _, client, ok := hc.snapshotActiveStream(ctl.ID)
+	_, termID, inc, client, ok := hc.snapshotActiveStream(ctl.ID)
 	if !ok {
 		hc.emitError(ctl.ID, 0, gmux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return
@@ -768,7 +768,7 @@ func (hc *gridWSConn) handleSetPriority(ctl gridControlIn) {
 		hc.emitError(ctl.ID, 0, gmux.ErrorInvalidArgument.String(), err.Error())
 		return
 	}
-	targetID, termID, _, _, client, ok := hc.snapshotActiveStream(ctl.ID)
+	targetID, termID, _, client, ok := hc.snapshotActiveStream(ctl.ID)
 	if !ok {
 		hc.emitError(ctl.ID, 0, gmux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return
@@ -998,19 +998,18 @@ func (hc *gridWSConn) handleScrollbackGet(ctl gridControlIn) {
 	}()
 }
 
-func (hc *gridWSConn) snapshotActiveStream(id uint32) (targetID string, termID uint64, inc uint64, clientGen uint64, client *gmux.Client, ok bool) {
+func (hc *gridWSConn) snapshotActiveStream(id uint32) (targetID string, termID uint64, inc uint64, client *gmux.Client, ok bool) {
 	hc.schedMu.Lock()
 	st := hc.streams[id]
 	if st != nil && !st.closed && !st.pendingSub && st.muxEntry != nil && st.muxEntry.client != nil {
 		targetID = st.targetID
 		termID = st.terminalID
 		inc = st.incarnation
-		clientGen = st.clientGen
 		client = st.muxEntry.client
 		ok = true
 	}
 	hc.schedMu.Unlock()
-	return targetID, termID, inc, clientGen, client, ok
+	return targetID, termID, inc, client, ok
 }
 
 func (hc *gridWSConn) removeStreamOrderLocked(id uint32) {

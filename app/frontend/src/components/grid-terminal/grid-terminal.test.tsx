@@ -70,6 +70,20 @@ class FakeGridMux {
     handle: GridStreamHandle;
     inputs: Array<{ op: string; args: unknown[] }>;
   }> = [];
+  private readonly connListeners = new Set<(connected: boolean) => void>();
+
+  onConnectionChange(cb: (connected: boolean) => void): () => void {
+    this.connListeners.add(cb);
+    return () => {
+      this.connListeners.delete(cb);
+    };
+  }
+
+  emitConnectionChange(connected: boolean): void {
+    for (const cb of this.connListeners) {
+      cb(connected);
+    }
+  }
 
   subscribe(opts: SubscribeStreamOpts, callbacks: GridStreamCallbacks = {}): GridStreamHandle {
     const inputs: Array<{ op: string; args: unknown[] }> = [];
@@ -539,5 +553,65 @@ describe("<GridTerminal>", () => {
     const resizeCall = subOwner.inputs.find((i) => i.op === "resize");
     expect(resizeCall).toEqual({ op: "resize", args: [19, 5] });
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
+  });
+
+  it("resets resize deduplication across disconnect and resubscribe with unchanged viewport", () => {
+    const fakeMux = new FakeGridMux();
+    render(
+      <ThemeProvider>
+        <GridTerminal
+          target="sfc_1"
+          readOnly={false}
+          mux={fakeMux as unknown as GridTerminalMux}
+        />
+      </ThemeProvider>,
+    );
+
+    const vp = screen.getByTestId("grid-terminal-viewport");
+    vi.spyOn(vp, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 160,
+      bottom: 80,
+      width: 160,
+      height: 80,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+
+    const sub = fakeMux.subscriptions[0];
+    act(() => {
+      sub.callbacks.onSubscribed?.({
+        op: "subscribed",
+        id: sub.handle.id,
+        target: "sfc_1",
+        priority: "high",
+        effectiveMaxFps: 60,
+        isOwner: true,
+      });
+    });
+
+    const resizesBefore = sub.inputs.filter((i) => i.op === "resize");
+    expect(resizesBefore.length).toBe(1);
+
+    act(() => {
+      fakeMux.emitConnectionChange(false);
+    });
+    act(() => {
+      fakeMux.emitConnectionChange(true);
+      sub.callbacks.onSubscribed?.({
+        op: "subscribed",
+        id: sub.handle.id,
+        target: "sfc_1",
+        priority: "high",
+        effectiveMaxFps: 60,
+        isOwner: true,
+      });
+    });
+
+    const resizesAfter = sub.inputs.filter((i) => i.op === "resize");
+    expect(resizesAfter.length).toBe(2);
+    expect(resizesAfter[1]).toEqual(resizesAfter[0]);
   });
 });

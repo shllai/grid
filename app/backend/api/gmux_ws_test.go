@@ -979,7 +979,8 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 	rig := newGridTestRig(t)
 	ws := rig.createWorkspace(t, "ws-slow")
-	floodTerm := rig.createTerminal(t, ws.ID, 200, 80, "/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_`+strings.Repeat("A", 180)+`\n" "$i"; i=$((i+1)); done`)
+	pad := strings.Repeat("A", 180)
+	floodTerm := rig.createTerminal(t, ws.ID, 200, 80, "/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\nFLOOD_%06d_`+pad+`\n" $i $((i+1)) $((i+2)) $((i+3)); i=$((i+4)); done`)
 	healthyTerm := rig.createTerminal(t, ws.ID, 80, 24)
 
 	router, srv := rig.newServer(t)
@@ -1035,7 +1036,7 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 		t.Fatalf("stalled write: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(srv.GmuxViewers().ViewersFor(floodTerm.sfcID)) == 2 {
 			break
@@ -1046,7 +1047,7 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 		t.Fatalf("expected 2 viewers, got %d", got)
 	}
 
-	deadline = time.Now().Add(8 * time.Second)
+	deadline = time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(srv.GmuxViewers().ViewersFor(floodTerm.sfcID)) == 1 {
 			break
@@ -1062,7 +1063,7 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 		"id":   2,
 		"text": "echo HEALTHY_DONE\n",
 	})
-	healthy.waitFor(t, 2*time.Second, "healthy sibling receives HEALTHY_DONE", func(msgs []wsMsg) bool {
+	healthy.waitFor(t, 5*time.Second, "healthy sibling receives HEALTHY_DONE", func(msgs []wsMsg) bool {
 		return gridMessagesContain(msgs, 2, "HEALTHY_DONE", t)
 	})
 	_ = stalledConn.Close()

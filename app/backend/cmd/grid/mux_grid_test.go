@@ -21,7 +21,7 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 	t.Cleanup(func() { muxMgr.StopForTest() })
 
-	_, wsDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
+	hostDoc, wsDoc, _, err := svc.CreateWorkspace(context.Background(), gridstore.CreateWorkspaceReq{
 		ExpectedRev: 0,
 		Slug:        "hexokit",
 		Name:        "HexoKit",
@@ -56,6 +56,34 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 	termRes := wsDoc.Resources[resID].Terminal
 	termID := termRes.TerminalID
 
+	// Create a second workspace with a terminal to verify --workspace filtering.
+	_, ws2Doc, _, err := svc.CreateWorkspace(ctx, gridstore.CreateWorkspaceReq{
+		ExpectedRev: hostDoc.Rev,
+		Slug:        "other-ws",
+		Name:        "Other Workspace",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws2Doc, tab2, _, err := svc.CreateTab(ctx, ws2Doc.ID, gridstore.CreateTabReq{
+		ExpectedRev: ws2Doc.Rev,
+		Title:       "other-cli",
+		Surface: &gridstore.SurfaceSpec{
+			Kind: gridstore.SurfaceTerminal,
+			Terminal: &gridstore.TerminalSpawnSpec{
+				Cwd:  t.TempDir(),
+				Argv: []string{"/bin/sh"},
+				Cols: 80,
+				Rows: 24,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateTab ws2: %v", err)
+	}
+	sfc2ID := gridstore.DFSSurfaces(tab2.Layout)[0]
+
 	// Configure default_host -> ts.URL so commands route through the API without --host.
 	if _, _, err := runRootArgs(t, "hosts", "add", ts.URL, "--name", "vm-mux", "--no-probe"); err != nil {
 		t.Fatal(err)
@@ -66,13 +94,23 @@ func TestMuxGridSendCapturePanesKillViaHostAPI(t *testing.T) {
 
 	// grid mux panes --json: returns public entity IDs and zero mux_id/terminal_id/incarnation.
 	panesOut, _, err := runRootArgs(t, "mux", "panes", "--json")
-	if err != nil || !strings.Contains(panesOut, sfcID) || !strings.Contains(panesOut, `"hexokit"`) {
+	if err != nil || !strings.Contains(panesOut, sfcID) || !strings.Contains(panesOut, `"hexokit"`) || !strings.Contains(panesOut, sfc2ID) {
 		t.Fatalf("mux panes = %q, err=%v", panesOut, err)
 	}
 	for _, forbidden := range []string{"mux_id", "terminal_id", "incarnation"} {
 		if strings.Contains(panesOut, forbidden) {
 			t.Fatalf("mux panes leaked %q: %s", forbidden, panesOut)
 		}
+	}
+
+	// grid mux panes --workspace hexokit --json: filters strictly to hexokit.
+	filteredOut, _, err := runRootArgs(t, "mux", "panes", "--workspace", "hexokit", "--json")
+	if err != nil || !strings.Contains(filteredOut, sfcID) || strings.Contains(filteredOut, sfc2ID) {
+		t.Fatalf("mux panes --workspace hexokit = %q, err=%v", filteredOut, err)
+	}
+	// Combining --workspace and -L/--server fails closed with usage error.
+	if _, _, comboErr := runRootArgs(t, "mux", "panes", "--workspace", "hexokit", "-L", "foo"); comboErr == nil {
+		t.Fatal("expected --workspace + -L to fail")
 	}
 
 	// Numeric targets are rejected cleanly.

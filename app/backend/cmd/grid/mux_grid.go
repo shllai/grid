@@ -29,6 +29,9 @@ func isGridMuxInvocation(cmd *cobra.Command, targets ...string) bool {
 	if sf := cmd.Flags().Lookup("server"); sf != nil && sf.Changed {
 		return false
 	}
+	if wf := cmd.Flags().Lookup("workspace"); wf != nil && wf.Changed {
+		return true
+	}
 	for _, t := range targets {
 		if strings.HasPrefix(t, gridstore.PrefixTab) ||
 			strings.HasPrefix(t, gridstore.PrefixSurface) ||
@@ -362,14 +365,14 @@ type gridPanesRow struct {
 	AgentStateDuration *string `json:"agent_state_duration"`
 }
 
-func runMuxGridPanes(cmd *cobra.Command, asJSON bool) error {
+func runMuxGridPanes(cmd *cobra.Command, asJSON bool, workspace string) error {
 	sink := newSink(cmd)
 	client, err := resolveGridClient(cmd)
 	if err != nil {
 		return wrapGridClientErr(sink, asJSON, err)
 	}
 
-	terms, err := client.ListTerminals(cmdContext(cmd), "")
+	terms, err := client.ListTerminals(cmdContext(cmd), strings.TrimSpace(workspace))
 	if err != nil {
 		return wrapGridClientErr(sink, asJSON, err)
 	}

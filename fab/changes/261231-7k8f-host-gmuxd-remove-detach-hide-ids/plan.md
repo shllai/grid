@@ -129,7 +129,7 @@ Go tests (run via `just test-backend-race`) on disposable `XDG_STATE_HOME` fixtu
 ### Phase 1: Setup & Core Engine Identity
 
 - [x] T001 Update `app/backend/internal/buildid/buildid.go` (and `buildid_test.go`) and `app/backend/internal/gmux/resolver.go` (and `resolver_test.go`) to replace per-`mux_id` unit prefixes and `SocketResolver(muxID)` with single host `gmuxd` unit/label constants (`grid-mux.service`, `ai.shll.grid.mux`) and host socket resolution (`<state>/mux/gmux.sock` / `<BaseDir>/gmux.sock`) <!-- R1 -->
-- [x] T002 Update `app/backend/internal/gridstore/daemon.go` (and `daemon_agentstate_test.go`, `daemon_supervision_test.go`) so `MuxManager` manages a single lazy host `gmuxd` at `<state>/mux/` with independent OS supervision (`systemd-run --user`, state-home `launchd`, `Setsid` fallback), always-persistent manifest (no `--no-manifest`), and host-scoped `EnsureRunning(ctx)`, `DialExisting(ctx)`, `IsSocketPresent()`, `Stop()`, `StopForTest()` <!-- R1 -->
+- [x] T002 Update `app/backend/internal/gridstore/daemon.go` (and `daemon_agentstate_test.go`, `daemon_supervision_test.go`) so `MuxManager` manages a single lazy host `gmuxd` at `<state>/mux/` with independent OS supervision (`systemd-run --user`, state-home `launchd`, `Setsid` fallback), always-persistent manifest (no `--no-manifest`), and host-scoped `EnsureRunning(ctx)`, `DialExisting(ctx)`, `IsSocketPresent()`, `Stop()`, `StopForTest()` <!-- R1 --> <!-- rework: isIsolatedTestRig() must detect overridden disposable XDG_STATE_HOME so parallel CI E2E rigs and local isolated tests never collide on systemd grid-mux.service -->
 - [x] T003 [P] Update `app/backend/internal/gridstore/agentstate.go` (and tests) to store ephemeral sidecars at `<state>/agent-state/<terminal_id>.json` without `<mux_id>` directory nesting and hide `terminal_id`/`incarnation` from public JSON serialization <!-- R2 -->
 
 ### Phase 2: Core Store, Reconciliation & Close Semantics
@@ -141,19 +141,19 @@ Go tests (run via `just test-backend-race`) on disposable `XDG_STATE_HOME` fixtu
 
 - [x] T006 Update `app/backend/api/gmux_viewers.go`, `app/backend/api/gmux_ws.go`, and `app/backend/api/gmux_ws_sched.go`: switch `/ws/grid/terminals` to a single lazy host `gmux.Client` per WebSocket connection, address `subscribe`/`subscribed` strictly by public `target` (`sfc_`/`res_`/`tab_`), drop `muxId`/`terminalId`/`incarnation` from all JSON control/push frames with server-side incarnation enforcement, scrub the 16-byte `TerminalRef` header on outbound binary frames, and key `GmuxViewerRegistry` by `(clientID, targetID)` <!-- R4 -->
 - [x] T007 Update `app/backend/api/router.go`, `app/backend/api/grid_store.go`, `app/backend/api/grid_terminals.go`, `app/backend/api/grid_riff.go`, `app/backend/api/plans_view.go`, and `app/backend/internal/gridclient/client.go`: remove `/api/grid/workspaces/{wsId}/resources/{resId}/attach`, remove `mux_id`/`terminal_id`/`incarnation`/`expected_incarnation` from all `/api/grid/*` requests, responses, and error strings, and address `/api/grid/terminals*` strictly by public Grid entity `target` with internal incarnation verification <!-- R3, R5, R6 -->
-- [x] T008 Update `app/backend/internal/daemon/autostart/diagnose.go` and `app/backend/cmd/grid/` (`grid.go`, `mux.go`, `mux_grid.go`, `agent_hook.go`, `tab_url.go`, `gig_context.go`, `plan.go`, `riff.go`, `daemon_supervise.go`) plus audit `app/backend/internal/mcp/policy.go`: drop `--mux`/`--expected-incarnation`, switch `grid ws list`/`grid mux panes`/`grid mux capture`/`grid mux send`/`grid riff`/`grid daemon diagnose` to public entity IDs and single host `engine`, and resolve local `GMUX_TERMINAL_ID` self-targeting via read-only `state.db` <!-- R2, R5, R6 -->
-- [x] T009 Update existing Go tests across `app/backend/internal/gridstore/`, `app/backend/internal/riff/`, `app/backend/internal/gridclient/`, `app/backend/internal/daemon/autostart/`, `app/backend/api/`, `app/backend/cmd/grid/`, and `app/backend/cmd/gridd/` and add the SHL-196 completion test suite proving lazy single host `gmuxd`, zero `mux_id`/`terminal_id`/`incarnation` leakage across HTTP/WS/CLI/MCP, isolated explicit terminal close, and `gridd` restart continuity under `just test-backend-race` <!-- R1, R3, R4, R5, R6, R9 -->
+- [x] T008 Update `app/backend/internal/daemon/autostart/diagnose.go` and `app/backend/cmd/grid/` (`grid.go`, `mux.go`, `mux_grid.go`, `agent_hook.go`, `tab_url.go`, `gig_context.go`, `plan.go`, `riff.go`, `daemon_supervise.go`) plus audit `app/backend/internal/mcp/policy.go`: drop `--mux`/`--expected-incarnation`, switch `grid ws list`/`grid mux panes`/`grid mux capture`/`grid mux send`/`grid riff`/`grid daemon diagnose` to public entity IDs and single host `engine`, and resolve local `GMUX_TERMINAL_ID` self-targeting via read-only `state.db` <!-- R2, R5, R6 --> <!-- rework: remove residual 'grid mux --mux' in host_dispatch.go:123, fix cli-host-api.demo:20 'grid mux panes --workspace demo-ws' unknown flag, extract shared resolveCurrentGridWorkspaceSlug() helper -->
+- [x] T009 Update existing Go tests across `app/backend/internal/gridstore/`, `app/backend/internal/riff/`, `app/backend/internal/gridclient/`, `app/backend/internal/daemon/autostart/`, `app/backend/api/`, `app/backend/cmd/grid/`, and `app/backend/cmd/gridd/` and add the SHL-196 completion test suite proving lazy single host `gmuxd`, zero `mux_id`/`terminal_id`/`incarnation` leakage across HTTP/WS/CLI/MCP, isolated explicit terminal close, and `gridd` restart continuity under `just test-backend-race` <!-- R1, R3, R4, R5, R6, R9 --> <!-- rework: add unit test for isIsolatedTestRig() with overridden XDG_STATE_HOME, harden TestGridWS_SlowClientBoundsAndHealthySibling against parallel -race load, clean up snapshotActiveStream/wire.go -->
 
 ### Phase 4: Frontend, Desktop & Teardown Scripts
 
 - [x] T010 Update `app/frontend/src/types/grid.ts`, `app/frontend/src/api/grid-client.ts`, `app/frontend/src/contexts/grid-workspace-context.tsx`, `app/frontend/src/lib/gmux/types.ts`, `app/frontend/src/lib/gmux/grid-mux.ts`, and `app/frontend/src/lib/gmux/grid-state.ts` to remove `mux_id`/`terminal_id`/`incarnation`/`detached_resources`/`unattached_terminals`/`attachResource`, replace `daemons` with single host `engine`, and address WS streams strictly by public `target` <!-- R4, R6, R7 -->
-- [x] T011 Update `app/frontend/src/components/grid-terminal/` (`grid-terminal.tsx`, `grid-terminal-harness.tsx`) and `app/frontend/src/components/grid/` (`grid-workspace-page.tsx`, `grid-sidebar.tsx`, `grid-stack.tsx`, `grid-stage.tsx`, `grid-empty-states.tsx`, `grid-close-dialog.tsx`, `grid-status-bar.tsx`, `surfaces/grid-terminal-surface.tsx`, `surfaces/grid-surface-state-overlay.tsx`, `surfaces/grid-active-terminal.ts`) to remove all detach/attach/unattached UI and private ID props/attributes and wire public `target` + `workspaceData.engine` <!-- R6, R7 -->
+- [x] T011 Update `app/frontend/src/components/grid-terminal/` (`grid-terminal.tsx`, `grid-terminal-harness.tsx`) and `app/frontend/src/components/grid/` (`grid-workspace-page.tsx`, `grid-sidebar.tsx`, `grid-stack.tsx`, `grid-stage.tsx`, `grid-empty-states.tsx`, `grid-close-dialog.tsx`, `grid-status-bar.tsx`, `surfaces/grid-terminal-surface.tsx`, `surfaces/grid-surface-state-overlay.tsx`, `surfaces/grid-active-terminal.ts`) to remove all detach/attach/unattached UI and private ID props/attributes and wire public `target` + `workspaceData.engine` <!-- R6, R7 --> <!-- rework: clear lastResizeSentRef.current in onSubscribed/disconnect in grid-terminal.tsx and remove unused _resource param in grid-stack.tsx -->
 - [x] T012 Update frontend Vitest unit tests (`app/frontend/src/**/*.test.ts(x)`), Playwright E2E/demo specs (`app/frontend/tests/`), and desktop E2E specs (`app/desktop/tests/e2e/`) to use single host `engine`, public entity targets, and terminate-only close semantics <!-- R7, R8 -->
-- [x] T013 [P] Update `gmuxd` teardown scripts (`scripts/test-e2e.sh`, `scripts/demo.sh`, `app/frontend/tests/e2e/global-teardown.ts`, `scripts/run-check.test.mjs`) to reap `<state>/grid/mux/gmuxd.pid` directly (no leaked host `gmuxd` processes after isolated runs) <!-- R8 -->
+- [x] T013 [P] Update `gmuxd` teardown scripts (`scripts/test-e2e.sh`, `scripts/demo.sh`, `app/frontend/tests/e2e/global-teardown.ts`, `scripts/run-check.test.mjs`) to reap `<state>/grid/mux/gmuxd.pid` directly (no leaked host `gmuxd` processes after isolated runs) <!-- R8 --> <!-- rework: export GRID_MUX_SPAWN_MODE=direct in isolated E2E/demo rig launches for defense-in-depth -->
 
 ### Phase 5: Qualification
 
-- [x] T014 Run `just lint`, `just build`, `just test-backend-race`, `just test-frontend`, `just test-demo`, and targeted E2E verification (`grid-workspace`, `grid-terminal`, `grid-sidebar`) on the isolated worktree rig and confirm zero regressions <!-- R9 -->
+- [x] T014 Run `just lint`, `just build`, `just test-backend-race`, `just test-frontend`, `just test-demo`, and targeted E2E verification (`grid-workspace`, `grid-terminal`, `grid-sidebar`) on the isolated worktree rig and confirm zero regressions <!-- R9 --> <!-- rework: re-verify including grid-sidebar, grid-surface-polish, grid-ui-craft, and cli-host-api demo -->
 
 ## Execution Order
 
@@ -166,52 +166,58 @@ Go tests (run via `just test-backend-race`) on disposable `XDG_STATE_HOME` fixtu
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `MuxManager` runs at most ONE host `gmuxd` at `$XDG_STATE_HOME/grid/mux/` via independent OS supervision (`grid-mux.service` / `ai.shll.grid.mux` / `Setsid`), starting zero processes for empty workspaces and non-terminal tabs, using persistent manifest mode, and keeping the host `gmuxd` alive across `DeleteWorkspace`
-- [ ] A-002 R2: Agent-state sidecars persist at `<state>/agent-state/<terminal_id>.json`, `Store.ResolveTerminalOwner(terminalID)` resolves without `mux_id`, and `agent_hook`/`tab_url`/`gig_context`/`plan` work with single-host `GMUX_SOCKET`
-- [ ] A-003 R3: `state.db` privately persists `terminal_id` and `last_incarnation` across `gridd` restarts while public `gridstore` JSON types and `/api/grid/*` responses expose zero `mux_id`, `terminal_id`, `last_incarnation`, or `incarnation` fields and report single host `engine`
-- [ ] A-004 R4: `/ws/grid/terminals` opens at most one host `gmux.Client` per WebSocket connection, addresses streams solely by public `target` (`sfc_`/`res_`/`tab_`), omits engine IDs from all JSON control/push frames, scrubs 16-byte `TerminalRef` on binary frames, enforces incarnation safety server-side, and keys `GmuxViewerRegistry` by `(clientID, targetID)`
-- [ ] A-005 R5: All `/api/grid/terminals*`, `/api/grid/resolve`, `/api/grid/riff`, `gridclient`, `grid` CLI verbs (`ws list`, `resolve`, `mux *`, `riff`, `daemon diagnose`), `DiagnoseHost`, and MCP tools address terminals by public Grid entity ID and leak zero `mux_id`/`terminal_id`/`incarnation` values
-- [ ] A-006 R7: In-tree frontend (`app/frontend/src/`) compiles cleanly and drives terminals and workspace state via public `target` and single host `engine` with zero detach/attach/private-ID UI or client code
+- [x] A-001 R1: `MuxManager` runs at most ONE host `gmuxd` at `$XDG_STATE_HOME/grid/mux/` via independent OS supervision (`grid-mux.service` / `ai.shll.grid.mux` / `Setsid`), starting zero processes for empty workspaces and non-terminal tabs, using persistent manifest mode, and keeping the host `gmuxd` alive across `DeleteWorkspace`
+- [x] A-002 R2: Agent-state sidecars persist at `<state>/agent-state/<terminal_id>.json`, `Store.ResolveTerminalOwner(terminalID)` resolves without `mux_id`, and `agent_hook`/`tab_url`/`gig_context`/`plan` work with single-host `GMUX_SOCKET`
+- [x] A-003 R3: `state.db` privately persists `terminal_id` and `last_incarnation` across `gridd` restarts while public `gridstore` JSON types and `/api/grid/*` responses expose zero `mux_id`, `terminal_id`, `last_incarnation`, or `incarnation` fields and report single host `engine`
+- [x] A-004 R4: `/ws/grid/terminals` opens at most one host `gmux.Client` per WebSocket connection, addresses streams solely by public `target` (`sfc_`/`res_`/`tab_`), omits engine IDs from all JSON control/push frames, scrubs 16-byte `TerminalRef` on binary frames, enforces incarnation safety server-side, and keys `GmuxViewerRegistry` by `(clientID, targetID)`
+- [x] A-005 R5: All `/api/grid/terminals*`, `/api/grid/resolve`, `/api/grid/riff`, `gridclient`, `grid` CLI verbs (`ws list`, `resolve`, `mux *`, `riff`, `daemon diagnose`), `DiagnoseHost`, and MCP tools address terminals by public Grid entity ID and leak zero `mux_id`/`terminal_id`/`incarnation` values
+- [x] A-006 R7: In-tree frontend (`app/frontend/src/`) compiles cleanly and drives terminals and workspace state via public `target` and single host `engine` with zero detach/attach/private-ID UI or client code
 
 ### Behavioral Correctness
 
-- [ ] A-007 R6: Explicit terminal close (`CloseSurface`, `CloseTab`, `POST /api/grid/terminals/kill`) terminates ONLY the closed session while sibling terminals (same tab, other tabs, other workspaces) and the host `gmuxd` survive unchanged
-- [ ] A-008 R6: Switching tabs/workspaces, moving surfaces (`MoveSurface`), disconnecting WS clients, quitting `Grid.app`, or restarting `gridd` preserves running terminals intact with unchanged shell PIDs
+- [x] A-007 R6: Explicit terminal close (`CloseSurface`, `CloseTab`, `POST /api/grid/terminals/kill`) terminates ONLY the closed session while sibling terminals (same tab, other tabs, other workspaces) and the host `gmuxd` survive unchanged
+- [x] A-008 R6: Switching tabs/workspaces, moving surfaces (`MoveSurface`), disconnecting WS clients, quitting `Grid.app`, or restarting `gridd` preserves running terminals intact with unchanged shell PIDs
 
 ### Removal Verification
 
-- [ ] A-009 R6: `CloseDetach`, `CloseMode`/`ParseCloseMode`, `AttachResource`, `POST /api/grid/workspaces/{wsId}/resources/{resId}/attach`, `detached_resources`, `unattached_terminals`, `ReconciledResource`, `TerminalUnattached`, `--mux`, and `--expected-incarnation` are completely removed across backend, CLI, MCP, and frontend (no shims or dead code)
-- [ ] A-010 R1: Per-workspace `<state>/mux/<mux_id>/` daemon spawning and `ReconciledWorkspace.Daemons` map are completely removed
+- [x] A-009 R6: `CloseDetach`, `CloseMode`/`ParseCloseMode`, `AttachResource`, `POST /api/grid/workspaces/{wsId}/resources/{resId}/attach`, `detached_resources`, `unattached_terminals`, `ReconciledResource`, `TerminalUnattached`, `--mux`, and `--expected-incarnation` are completely removed across backend, CLI, MCP, and frontend (no shims or dead code)
+- [x] A-010 R1: Per-workspace `<state>/mux/<mux_id>/` daemon spawning and `ReconciledWorkspace.Daemons` map are completely removed
 
 ### Scenario Coverage
 
-- [ ] A-011 R9: Go `-race` tests prove lazy single host `gmuxd` (0 processes before first terminal, 1 shared PID across multiple workspaces/tabs)
-- [ ] A-012 R9: Go `-race` tests prove zero `mux_id`/`muxId`/`terminal_id`/`terminalId`/`last_incarnation`/`incarnation` leakage across HTTP responses, `/ws/grid/terminals` text & binary frames, viewer accounting, CLI outputs, and MCP results
-- [ ] A-013 R9: Go `-race` tests prove explicit close terminates only the targeted session while siblings and host `gmuxd` survive, and prove `gridd` restart continuity with fresh `/ws/grid/terminals` re-subscription by public entity ID
-- [ ] A-014 R8: Teardown scripts (`scripts/test-e2e.sh`, `scripts/demo.sh`, `global-teardown.ts`) reap `<state>/grid/mux/gmuxd.pid` cleanly and all tests use disposable `XDG_STATE_HOME` fixtures without touching live user state
+- [x] A-011 R9: Go `-race` tests prove lazy single host `gmuxd` (0 processes before first terminal, 1 shared PID across multiple workspaces/tabs)
+- [x] A-012 R9: Go `-race` tests prove zero `mux_id`/`muxId`/`terminal_id`/`terminalId`/`last_incarnation`/`incarnation` leakage across HTTP responses, `/ws/grid/terminals` text & binary frames, viewer accounting, CLI outputs, and MCP results
+- [x] A-013 R9: Go `-race` tests prove explicit close terminates only the targeted session while siblings and host `gmuxd` survive, and prove `gridd` restart continuity with fresh `/ws/grid/terminals` re-subscription by public entity ID
+- [x] A-014 R8: Teardown scripts (`scripts/test-e2e.sh`, `scripts/demo.sh`, `global-teardown.ts`) reap `<state>/grid/mux/gmuxd.pid` cleanly and all tests use disposable `XDG_STATE_HOME` fixtures without touching live user state
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R4: External terminal respawn causes existing `/ws/grid/terminals` stream input/resize to fail closed with `IncarnationMismatch` without exposing numeric incarnation values; stale HTTP terminal targets fail closed with `409 stale_target` without leaking private IDs
-- [ ] A-016 R6: `ValidateWorkspace` rejects orphaned/unattached resources (strict 1:1 `Surface` ↔ `Resource` bijection) and `POST /api/grid/workspaces/{wsId}/resources/{resId}/attach` returns `404`
-- [ ] A-017 R5: Passing raw numeric terminal IDs or invalid targets to `/api/grid/terminals/*` or `/ws/grid/terminals` fails closed with `400` / stream `error`
+- [x] A-015 R4: External terminal respawn causes existing `/ws/grid/terminals` stream input/resize to fail closed with `IncarnationMismatch` without exposing numeric incarnation values; stale HTTP terminal targets fail closed with `409 stale_target` without leaking private IDs
+- [x] A-016 R6: `ValidateWorkspace` rejects orphaned/unattached resources (strict 1:1 `Surface` ↔ `Resource` bijection) and `POST /api/grid/workspaces/{wsId}/resources/{resId}/attach` returns `404`
+- [x] A-017 R5: Passing raw numeric terminal IDs or invalid targets to `/api/grid/terminals/*` or `/ws/grid/terminals` fails closed with `400` / stream `error`
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New and modified Go and TypeScript code follows existing package conventions, named closed-set enums with `//exhaustive:enforce` (no raw conversions), and type narrowing over `as` casts
-- [ ] A-019 No unnecessary duplication: Shared resolution, sanitization, and teardown helpers are reused rather than duplicated across handlers and tests
-- [ ] A-020 Subprocess & timeout safety: Every `exec.CommandContext` call uses an explicit argument slice and bounded timeout — zero shell strings (Constitution §I)
-- [ ] A-021 Disposable daemon & sole writer: `gridd` remains the sole SQLite writer (`state.db` WAL + `FULL`), writes are durable before acknowledgement, and `just lint`, `just build`, `just test-backend-race`, and `just test-frontend` pass cleanly
+- [x] A-018 Pattern consistency: New and modified Go and TypeScript code follows existing package conventions, named closed-set enums with `//exhaustive:enforce` (no raw conversions), and type narrowing over `as` casts
+- [x] A-019 No unnecessary duplication: Shared resolution, sanitization, and teardown helpers are reused rather than duplicated across handlers and tests
+- [x] A-020 Subprocess & timeout safety: Every `exec.CommandContext` call uses an explicit argument slice and bounded timeout — zero shell strings (Constitution §I)
+- [x] A-021 Disposable daemon & sole writer: `gridd` remains the sole SQLite writer (`state.db` WAL + `FULL`), writes are durable before acknowledgement, and `just lint`, `just build`, `just test-backend-race`, and `just test-frontend` pass cleanly
 
 ### Security
 
-- [ ] A-022 R1: `MuxManager` validates binary/state/log paths and deterministic systemd/launchd unit names before invoking `systemd-run`/`systemctl`/`launchctl` (never trusting tampered `gmuxd.meta.json` unit strings)
+- [x] A-022 R1: `MuxManager` validates binary/state/log paths and deterministic systemd/launchd unit names before invoking `systemd-run`/`systemctl`/`launchctl` (never trusting tampered `gmuxd.meta.json` unit strings)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/gridstore/sqlite.go:42` (`workspaces.mux_id TEXT NOT NULL` column) — always written as `''` and never read back; kept only for Schema v2 DDL compatibility and removable when Schema v3 replaces the `workspaces` table in SHL-185 Parts 2–3.
+- `app/desktop/src/local-daemon.ts:383-396` (`report.engines` legacy array branch in `parseSuperviseDiagnose`) — `autostart.DiagnoseReport` now always emits singular `engine`; removable once older `grid` binaries are out of support.
+- `scripts/test-e2e.sh:217`, `scripts/demo.sh:595`, `app/frontend/tests/e2e/global-teardown.ts:32-43`, `app/desktop/tests/e2e/_bundled-two-hosts.ts:235-242`, `app/desktop/tests/e2e/bundled-ui-latency.mjs:321-335` (nested `mux/*/gmuxd.pid` and `hexokit/mux` sweep loops) — redundant once no pre-cutover worktrees or `--before` runs spawn per-workspace `mux/<mux_id>/` daemons.
 
 ## Assumptions
 

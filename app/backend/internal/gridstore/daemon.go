@@ -456,12 +456,16 @@ func (m *MuxManager) resolveEffectiveMode(ctx context.Context) (MuxSpawnMode, er
 }
 
 func (m *MuxManager) isIsolatedTestRig() bool {
+	acctHome, acctErr := m.sys.accountHome()
 	home := strings.TrimSpace(m.sys.getenv("HOME"))
-	if home != "" {
-		if acctHome, err := m.sys.accountHome(); err == nil && acctHome != "" {
-			if evalPath(home) != evalPath(acctHome) {
-				return true
-			}
+	if home != "" && acctErr == nil && acctHome != "" {
+		if evalPath(home) != evalPath(acctHome) {
+			return true
+		}
+	}
+	if xdg := strings.TrimSpace(m.sys.getenv("XDG_STATE_HOME")); xdg != "" && acctErr == nil && acctHome != "" {
+		if evalPath(xdg) != evalPath(filepath.Join(acctHome, ".local", "state")) {
+			return true
 		}
 	}
 	if m.muxDir != "" {

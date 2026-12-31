@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -712,18 +711,8 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		explicitWS = strings.TrimSpace(opts.server)
 	}
 	if explicitWS == "" && client.Target().Source == gridclient.TargetSourceLocal {
-		if sock := strings.TrimSpace(os.Getenv("GMUX_SOCKET")); sock != "" {
-			if termStr := strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID")); termStr != "" {
-				if tid, perr := strconv.ParseUint(termStr, 10, 64); perr == nil && tid > 0 {
-					if store, serr := gridstore.OpenDefaultReadOnlyStore(); serr == nil {
-						wsDoc, _, _, found, rerr := store.ResolveTerminalOwner(tid)
-						_ = store.Close()
-						if rerr == nil && found {
-							explicitWS = wsDoc.Slug
-						}
-					}
-				}
-			}
+		if slug := resolveCurrentGridWorkspaceSlug(); slug != "" {
+			explicitWS = slug
 		}
 	}
 

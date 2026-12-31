@@ -554,7 +554,7 @@ run_cli_command() (
     HOME="$rig/home" XDG_CONFIG_HOME="$rig/home/.config" XDG_STATE_HOME="$rig/home/.local/state" \
     XDG_DATA_HOME="$rig/home/.local/share" XDG_CACHE_HOME="$rig/home/.cache" \
     TMUX_TMPDIR="$rig/tmux" E2E_TMUX_FAMILY="$cli_family" DEMO_TMUX_SERVER="${cli_family}0" \
-    GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 \
+    GRID_PORT="$cli_port" GRID_HOST=127.0.0.1 GRID_MUX_SPAWN_MODE=direct \
     DEMO_FIXTURES="$CLI_DEMO_DIR" DEMO_LINEAR_PORT="$cli_linear_port" \
     DEMO_CLIENT_BIN="$rig/bin/grid" DEMO_SERVER_BIN="$server_bin" DEMO_GMUX_DIR="$cli_gmux_dir" \
     PATH="$(cli_rig_path "$rig")" \

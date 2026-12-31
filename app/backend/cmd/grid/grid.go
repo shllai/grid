@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -64,6 +65,32 @@ func resolveWSRev(cmd *cobra.Command, client *gridclient.Client, ws string, expl
 		return 0, fmt.Errorf("workspace %q store state is %s: %s", ws, res.StoreState, res.Error)
 	}
 	return res.Workspace.Rev, nil
+}
+
+// resolveCurrentGridWorkspaceSlug resolves the owning Grid workspace slug when
+// invoked from inside a local Grid terminal (GMUX_SOCKET + GMUX_TERMINAL_ID).
+func resolveCurrentGridWorkspaceSlug() string {
+	if strings.TrimSpace(os.Getenv("GMUX_SOCKET")) == "" {
+		return ""
+	}
+	termStr := strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID"))
+	if termStr == "" {
+		return ""
+	}
+	tid, err := strconv.ParseUint(termStr, 10, 64)
+	if err != nil || tid == 0 {
+		return ""
+	}
+	store, err := gridstore.OpenDefaultReadOnlyStore()
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = store.Close() }()
+	wsDoc, _, _, found, err := store.ResolveTerminalOwner(tid)
+	if err != nil || !found {
+		return ""
+	}
+	return wsDoc.Slug
 }
 
 func opIDOrNew(raw string) string {

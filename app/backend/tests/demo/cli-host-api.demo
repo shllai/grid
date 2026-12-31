@@ -1,5 +1,5 @@
 # Standalone CLI host registration, default_host precedence, fail-closed errors, and Grid Host API routing.
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 30); do grid hosts add "http://127.0.0.1:$DEMO_LINEAR_PORT" --name vm-live --json >/dev/null 2>&1 && break; sleep 0.1; done
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done; grid hosts add "http://127.0.0.1:$DEMO_LINEAR_PORT" --name vm-live --json >/dev/null 2>&1
 
 # 1. Register an unreachable second host, set default_host to it, and inspect.
 grid hosts add http://127.0.0.1:21998 --name vm-dead --no-probe

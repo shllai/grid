@@ -1,5 +1,5 @@
 // Package gmux implements Wire Protocol v1 (HMXP) framing, message
-// encoding/decoding, Unix domain socket client management, and mux_id socket
+// encoding/decoding, Unix domain socket client management, and host socket
 // resolution for shllai/gmux (gmuxd).
 package gmux
 
