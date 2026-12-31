@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,23 +33,25 @@ stage_metrics:
     intake: {started_at: "2026-12-31T07:51:25Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T07:55:33Z", first_started_at: "2026-12-31T07:51:25Z", active_s: 186}
     apply: {started_at: "2026-12-31T10:19:41Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T11:00:50Z", first_started_at: "2026-12-31T07:55:33Z", active_s: 8997}
     review: {started_at: "2026-12-31T11:00:50Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T11:08:04Z", first_started_at: "2026-12-31T09:44:21Z", active_s: 2554}
-    hydrate: {started_at: "2026-12-31T11:08:04Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T11:08:04Z"}
+    hydrate: {started_at: "2026-12-31T11:08:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T11:13:24Z", first_started_at: "2026-12-31T11:08:04Z", active_s: 320}
+    ship: {started_at: "2026-12-31T11:13:24Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T11:13:24Z"}
 prs: []
 base_branch: main
 true_impact:
-    added: 3471
-    deleted: 4365
-    net: -894
+    added: 3736
+    deleted: 4392
+    net: -656
     excluding:
-        added: 2950
-        deleted: 4365
-        net: -1415
+        added: 3188
+        deleted: 4392
+        net: -1204
     tests:
-        added: 1195
-        deleted: 1269
-        net: -74
-    computed_at: "2026-12-31T11:00:50Z"
-    computed_at_stage: apply
+        added: 1315
+        deleted: 1273
+        net: 42
+    computed_at: "2026-12-31T11:13:25Z"
+    computed_at_stage: hydrate
+summary: Single lazy host gmuxd, strictly private engine/terminal IDs, and terminate-only close semantics
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-31T11:08:04Z
+last_updated: 2026-12-31T11:13:25Z

@@ -24,17 +24,17 @@ description: "Wire bounds and framing, stream ownership, socket resolution, mult
 - **GridRow RLE + style reuse (`grid.go`)**: Encodes and decodes `RowFlags`, RLE repeat counts (`1..=65535`), `reuse_prev_style` / `default_style` bits, `Color` (`Default`/`Indexed`/`RGB`), `CellAttrs` (`wire_attrs` with optional `underline_color` and `hyperlink_id`, rejecting reserved bit 15), `CellWidth` (`Normal`/`Wide`/`SpacerTail`/`SpacerHead`), and `CellContent` (`Empty`/`ASCII`/`Rune`/`Grapheme`), validating that decoded cell repeats sum strictly to `cols`.
 - **Full v1 opcode coverage (`0x0001..=0x0803`)**: Session/control (`Hello`, `Welcome`, `Ping`, `Pong`, `Ok`, `Error`/`*WireError`), terminal lifecycle (`TerminalCreate`, `TerminalList`, `TerminalClose`, `TerminalRespawn`, `TerminalSignal`, `TerminalWait`, `TerminalStateChanged`), subscriptions (`Subscribe`, `Unsubscribe`, `Resync`, `SetPriority`), grid frames (`GridSnapshot`, `GridUpdate`), interactive inputs/resize (`InputText`, `InputKey`, `InputPaste`, `InputRaw`, `Resize`), scrollback (`ScrollbackGet`, `ScrollbackPage`), ordered terminal events & UI inputs (`TerminalEvent` all 7 variants, `InputMouse`, `InputFocus`), metadata (`TerminalDescribe`, `TerminalSetLabels`), and global lifecycle push (`SubscribeLifecycle`, `UnsubscribeLifecycle`, `LifecycleEvent` all 6 variants).
 
-### Stateful Unix Socket Client & `mux_id` Socket Resolution (`client.go`, `resolver.go`)
+### Stateful Unix Socket Client & Host Socket Resolution (`client.go`, `resolver.go`)
 
 - **Handshake & concurrency**: `Dial(ctx, socketPath, opts)` connects over `AF_UNIX`, executes an unfragmented `HELLO` → `WELCOME` exchange under `ctx`, records `NegotiatedCapabilities`, `MaxFramePayloadLen`, `MaxPasteLen`, and `ServerInstanceID`, and runs a background read loop. Concurrent RPCs correlate via monotonic non-zero `request_id` (`0` reserved for push frames) and automatically fragment outbound requests above `MaxFramePayloadLen` when `CapFragmentation` is negotiated.
-- **Push dispatch**: `OnGridSnapshot` and `OnGridUpdate` deliver both the decoded Go struct and the raw reassembled HMXP v1 payload bytes so `/ws/grid/terminals` forwards binary grid frames without re-encoding. `GetScrollback` similarly returns `(ScrollbackPageMsg, rawPayload, error)`. Server-initiated `PING` frames receive automatic `PONG` replies.
-- **`mux_id` validation & resolution**: `ValidateMuxID(id)` enforces `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and rejects `..`, `/`, `\`, and NUL bytes before any filesystem or dial call (Constitution §I). `SocketResolver` defaults to `StateDirResolver` (`<apphome.StateDir()>/mux/<mux_id>/gmux.sock`); `BaseDirResolver` supports isolated temp directories in tests.
+- **Push dispatch**: `OnGridSnapshot` and `OnGridUpdate` deliver both the decoded Go struct and the raw reassembled HMXP v1 payload bytes so `/ws/grid/terminals` forwards binary grid frames (scrubbing the 16-byte `TerminalRef` header on outbound relay frames). `GetScrollback` similarly returns `(ScrollbackPageMsg, rawPayload, error)`. Server-initiated `PING` frames receive automatic `PONG` replies.
+- **Single host socket resolution**: `SocketResolver.SocketPath() (string, error)` defaults to `HostSocketResolver` (`<apphome.StateDir()>/mux/gmux.sock`); `BaseDirSocketResolver` resolves `<BaseDir>/gmux.sock` for isolated tests (no `mux_id` path segments).
 
-## Per-`(wsClient, mux_id)` Topology & Daemon Restart Survival
+## Per-`wsClient` Host Socket Topology & Daemon Restart Survival
 
-- Each `/ws/grid/terminals` WebSocket connection lazily opens at most one `gmux.Client` Unix socket per `mux_id` it subscribes to and closes it when that `mux_id`'s last subscription ends or the WebSocket disconnects.
-- Because `gmuxd` enforces interactive ownership (`ReadOnly`, `TAKE_OWNERSHIP`, `OwnershipChanged`) and per-subscriber `SET_PRIORITY`/`max_fps` pacing per Unix socket connection, separate browser tabs hold separate `gmux.Client` sockets while multiplexing all streams on a workspace over one Unix socket per tab.
-- **Daemon restart survival**: `(*Client).Close()` closes only the Go client's Unix domain socket and never issues `TERMINAL_CLOSE` or terminates `gmuxd` processes. A restarted Go daemon reconnects to live `gmuxd` sockets, reattaches browser clients to the same `(terminal_id, incarnation)` with fresh `GRID_SNAPSHOT`s, and rebuilds ephemeral viewer accounting in `GmuxViewerRegistry`.
+- Each `/ws/grid/terminals` WebSocket connection lazily opens at most one `gmux.Client` Unix socket to the single host `gmuxd` and closes it when its last subscription ends or the WebSocket disconnects.
+- Because `gmuxd` enforces interactive ownership (`ReadOnly`, `TAKE_OWNERSHIP`, `OwnershipChanged`) and per-subscriber `SET_PRIORITY`/`max_fps` pacing per Unix socket connection, separate browser tabs hold separate `gmux.Client` sockets while multiplexing all subscribed streams on the host over one Unix socket per tab.
+- **Daemon restart survival**: `(*Client).Close()` closes only the Go client's Unix domain socket and never issues `TERMINAL_CLOSE` or terminates `gmuxd`. A restarted Go daemon reconnects to the live host `gmuxd` socket, resolves public entity `target` IDs (`sfc_<ULID>`, `res_<ULID>`, `tab_<ULID>`) back to their private `(terminal_id, last_incarnation)` bindings in `state.db`, reattaches browser clients with fresh `GRID_SNAPSHOT`s, and rebuilds ephemeral viewer accounting in `GmuxViewerRegistry`.
 
 ## Pinned `shllai/gmux` (`gmux` / `gmuxd`) Test Infrastructure
 
@@ -53,21 +53,21 @@ description: "Wire bounds and framing, stream ownership, socket resolution, mult
 - **WHEN** `Reassembler.Push` processes the frames
 - **THEN** unfragmented frames deliver immediately and the fragmented message reassembles byte-identically upon `FlagFragmentLast`.
 
-### Validated `mux_id` Resolution & Daemon Restart Survival
-`ValidateMuxID` rejects path traversal and invalid characters before dialing, and closing or restarting the Go server leaves `gmuxd` terminals running.
+### Host Socket Resolution & Daemon Restart Survival
+`HostSocketResolver` and `BaseDirSocketResolver` resolve the single host `gmux.sock` path cleanly, and closing or restarting the Go server leaves host `gmuxd` terminals running.
 
 #### Scenario: Go Server Restart
-- **GIVEN** a running `gmuxd` terminal attached through Go `api.Server` #1
-- **WHEN** `Server` #1 shuts down and `Server` #2 starts against the same `SocketResolver`
-- **THEN** the `gmuxd` process keeps the same `terminal_id`, `incarnation`, and shell PID, and reconnecting clients receive a fresh `GRID_SNAPSHOT` and resume input.
+- **GIVEN** a running host `gmuxd` terminal attached through Go `api.Server` #1 via its public `sfc_<ULID>` target
+- **WHEN** `Server` #1 shuts down and `Server` #2 starts against the same `state.db` and `SocketResolver`
+- **THEN** the host `gmuxd` process keeps the same PID and child shell PID, and reconnecting clients re-subscribe by public `target`, receive a fresh `GRID_SNAPSHOT`, and resume input.
 
 ## Design Decisions
 
-### Per-`(wsClient, mux_id)` Unix Socket Topology
-**Decision**: Open one lazy `gmux.Client` Unix socket per `(wsClient, mux_id)` rather than sharing a single Go-to-`gmuxd` socket across all browser tabs.
-**Why**: `gmuxd` enforces interactive ownership (`ReadOnly`, `TAKE_OWNERSHIP`, `OwnershipChanged`) and per-subscriber `SET_PRIORITY`/`max_fps` pacing per Unix socket connection. One socket per `(wsClient, mux_id)` lets `gmuxd` remain the sole authority on ownership and pacing with zero viewer PTYs, zero duplicate ownership lock state in Go, and automatic ownership release on viewer disconnect, while a browser tab watching N terminals in a workspace still uses only 1 Unix socket.
-**Rejected**: Multiplexing all browser tabs onto one shared `gmuxd` socket per `mux_id` and reimplementing ownership arbitration in Go — that would duplicate protocol state, risk split-brain with CLI/external `gmux` clients, and defeat `gmuxd`'s per-connection pacing.
-*Introduced by*: 261227-v7e7-hexomux-go-relay-hmxp
+### One Lazy `gmux.Client` Unix Socket per WebSocket Connection
+**Decision**: Open one lazy `gmux.Client` Unix socket per `/ws/grid/terminals` WebSocket connection to the single host `gmuxd` rather than sharing one Go-to-`gmuxd` socket across all browser tabs.
+**Why**: `gmuxd` enforces interactive ownership (`ReadOnly`, `TAKE_OWNERSHIP`, `OwnershipChanged`) and per-subscriber `SET_PRIORITY`/`max_fps` pacing per Unix socket connection. One socket per WebSocket connection lets `gmuxd` remain the sole authority on ownership and pacing with zero viewer PTYs, zero duplicate ownership lock state in Go, and automatic ownership release on viewer disconnect, while a browser tab watching N terminals on the host still uses only 1 Unix socket.
+**Rejected**: Multiplexing all browser tabs onto one shared `gmuxd` socket and reimplementing ownership arbitration in Go — that would duplicate protocol state, risk split-brain with CLI/external `gmux` clients, and defeat `gmuxd`'s per-connection pacing.
+*Introduced by*: 261227-v7e7-hexomux-go-relay-hmxp (updated for single host `gmuxd` by 261231-7k8f-host-gmuxd-remove-detach-hide-ids)
 
 ### Dual JSON + Raw HMXP v1 Binary WebSocket Framing
 **Decision**: Carry control operations, input commands, errors, state transitions, and ordered `TERMINAL_EVENT`s as JSON text frames while carrying `GRID_SNAPSHOT`, `GRID_UPDATE`, and `SCROLLBACK_PAGE` as binary frames (`[u32 BE streamId][u8 kind][...raw HMXP v1 payload]`).
