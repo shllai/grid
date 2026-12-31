@@ -821,6 +821,24 @@ describe("GridSurfaceView", () => {
       hash: "sfc_01JH8888888888888888888888",
     });
     expect(openSpy).toHaveBeenCalledTimes(1);
+
+    // Internal same-origin plan link navigates to /plan/$id without opening WebView or window.open
+    onOpenWebviewLink.mockClear();
+    const planUrl = `${window.location.origin}/plan/70174c527c42?plan=queue#SHL-181`;
+    expect(openSafeTerminalUrl(planUrl, { mode: "internal" })).toBe(true);
+    expect(routerMock.navigate).toHaveBeenCalledWith({
+      to: "/plan/$id",
+      params: { id: "70174c527c42" },
+      search: { plan: "queue" },
+      hash: "SHL-181",
+    });
+    expect(onOpenWebviewLink).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+
+    // Unrelated host /plan/<id> still opens via webview handler (never hijacked as plan route)
+    expect(openSafeTerminalUrl("https://other.example.test/plan/70174c527c42", { mode: "internal" })).toBe(true);
+    expect(onOpenWebviewLink).toHaveBeenCalledTimes(1);
+    expect(onOpenWebviewLink).toHaveBeenCalledWith("https://other.example.test/plan/70174c527c42");
   });
 
   it("selects WebFrameNative in Electron shell vs WebFrameIframe in browser, renders SVG URL bar + empty prompt, and destroys guest on URL replace", () => {

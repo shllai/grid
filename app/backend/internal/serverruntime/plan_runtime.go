@@ -29,7 +29,7 @@ func (r *Runtime) BatchProbeBoundPlans(ctx context.Context, projectRefs []string
 	if srv != nil {
 		if router, err := srv.PlanRouter(); err == nil && router != nil {
 			if store, serr := r.opts.AccountStoreFn(); serr == nil {
-				if accs, _, lerr := store.ListAccounts(); lerr == nil && len(accs) == 0 {
+				if accs, lerr := store.ListAccounts(); lerr == nil && len(accs) == 0 {
 					return shouldTick
 				}
 			}
@@ -92,7 +92,7 @@ func (r *Runtime) BatchProbeBoundPlans(ctx context.Context, projectRefs []string
 			if serr != nil {
 				return shouldTick
 			}
-			if accs, _, lerr := store.ListAccounts(); lerr != nil || len(accs) == 0 {
+			if accs, lerr := store.ListAccounts(); lerr != nil || len(accs) == 0 {
 				return shouldTick
 			}
 			outcomes := hc.ProbeBatch(ctx, projectRefs, linear.ProbeBatchOptions{

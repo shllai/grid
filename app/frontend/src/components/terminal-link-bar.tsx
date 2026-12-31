@@ -1,6 +1,10 @@
 import { OpenExternalGlyph } from "@/components/top-bar-icons";
 import { copyToClipboard } from "@/lib/clipboard";
-import type { TerminalLinkClassification } from "@/lib/terminal-links";
+import {
+  terminalLinkChipClass,
+  terminalLinkPrimaryLabel,
+  type TerminalLinkClassification,
+} from "@/lib/terminal-links";
 
 export interface TerminalLinkBarProps {
   uri: string;
@@ -24,11 +28,7 @@ export function TerminalLinkBar({
   onDismiss,
 }: TerminalLinkBarProps) {
   const isFile = classification.kind === "file";
-  const primaryLabel = isFile
-    ? "Open in Code"
-    : classification.kind === "tab"
-      ? "Jump to tab"
-      : "Web tile";
+  const primaryLabel = terminalLinkPrimaryLabel(classification.kind);
 
   const stopMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -44,6 +44,12 @@ export function TerminalLinkBar({
       onMouseDown={stopMouseDown}
     >
       <div className="mb-1.5 flex items-center gap-2">
+        <span
+          data-testid="terminal-link-bar-chip"
+          className={`shrink-0 rounded border px-1 py-px text-[9.5px] leading-tight ${terminalLinkChipClass(classification.kind)}`}
+        >
+          {classification.chip}
+        </span>
         <span
           data-testid="terminal-link-bar-uri"
           className="min-w-0 flex-1 truncate text-[10.5px] text-text-secondary"

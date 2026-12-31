@@ -2453,6 +2453,7 @@ export interface PlanProjectPolicy {
   merge_mode: PlanMergeMode | string;
   review_cap: number;
   default_repo?: string;
+  owner_host?: string;
   base_branch?: string;
 }
 
@@ -2461,7 +2462,35 @@ export interface PlanPolicyPatch {
   merge_mode?: PlanMergeMode;
   review_cap?: number;
   default_repo?: string;
+  owner_host?: string;
   base_branch?: string;
+}
+
+export interface PlanExecutionHostOption {
+  name: string;
+  url?: string;
+  canonical_url?: string;
+  is_local: boolean;
+  configured: boolean;
+}
+
+export interface PlanExecutionHost {
+  current: string;
+  owner_host?: string;
+  local_host: string;
+  is_local: boolean;
+  active_workers: string[];
+  local_active_attempts?: string[];
+  hosts: PlanExecutionHostOption[];
+}
+
+export interface PlanExecutionHostResponse {
+  project_slug: string;
+  owner_host: string;
+  previous_owner?: string;
+  workspace: string;
+  policy: PlanProjectPolicy;
+  execution_host: PlanExecutionHost;
 }
 
 export interface PlanResultRecord {
@@ -2530,6 +2559,7 @@ export interface PlanDetail {
     policy?: PlanProjectPolicy;
   };
   workspaces: string[];
+  execution_host?: PlanExecutionHost;
   issues: PlanIssue[];
   human_queue?: string[];
   clear_queue: BlockerCard[];
@@ -2578,9 +2608,73 @@ export interface PlanBindResponse {
   previous: string;
 }
 
+export interface PlanDiscoverRow {
+  slug_id: string;
+  name: string;
+  state: string;
+  url: string;
+  org_slug?: string;
+  org_name?: string;
+  updated_at: string;
+  linked: boolean;
+  bound_workspaces?: string[];
+}
+
+export interface PlanDiscoverResponse {
+  configured: boolean;
+  projects: PlanDiscoverRow[];
+}
+
+export interface PlanLinkResponse {
+  slug_id: string;
+  name: string;
+  org_slug?: string;
+  org_name?: string;
+  label: string;
+  linked: boolean;
+  changed: boolean;
+}
+
 export function listPlans(opts?: { includeUnbound?: boolean }): Promise<PlanList> {
   const url = opts?.includeUnbound ? "/api/plans?include_unbound=1" : "/api/plans";
   return getPlanJSON<PlanList>(url);
+}
+
+export function fetchDiscoverPlans(opts?: {
+  account?: string;
+  q?: string;
+}): Promise<PlanDiscoverResponse> {
+  const params = new URLSearchParams();
+  if (opts?.account) params.set("account", opts.account);
+  if (opts?.q) params.set("q", opts.q);
+  const qs = params.toString();
+  return getPlanJSON<PlanDiscoverResponse>(qs ? `/api/plans/discover?${qs}` : "/api/plans/discover");
+}
+
+export async function linkPlan(
+  slug: string,
+  opts?: { account?: string },
+): Promise<PlanLinkResponse> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts?.account ? { account: opts.account } : {}),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export async function unlinkPlan(
+  slug: string,
+  opts?: { account?: string },
+): Promise<PlanLinkResponse> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/unlink`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts?.account ? { account: opts.account } : {}),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
 }
 
 export async function bindPlan(slug: string, server: string): Promise<PlanBindResponse> {
@@ -2615,6 +2709,19 @@ export async function updatePlanPolicy(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export async function updatePlanExecutionHost(
+  slug: string,
+  req: { host: string; workspace?: string },
+): Promise<PlanExecutionHostResponse> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/execution-host`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
   });
   if (!res.ok) await throwOnError(res);
   return res.json();
@@ -2671,7 +2778,7 @@ export function chartPlanIssue(
 
 export type LinearAccountAuthKind = "oauth" | "api_key";
 
-export type LinearAccountSource = "accounts" | "env" | "legacy_oauth" | "legacy_key";
+export type LinearAccountSource = "accounts" | "legacy_oauth" | "legacy_key";
 
 export interface LinearRateLimitState {
   limit?: number;
@@ -2703,8 +2810,9 @@ export interface LinearAccountMetadata {
 
 export interface LinearAuthStatus {
   configured: boolean;
-  env_override: boolean;
   oauth_client_id_configured: boolean;
+  using_default_oauth_app?: boolean;
+  oauth_redirect_uri?: string;
   accounts: LinearAccountMetadata[];
 }
 

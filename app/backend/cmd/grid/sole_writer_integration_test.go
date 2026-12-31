@@ -417,6 +417,20 @@ func (f *e2eFakePlanLinear) ListProjects(context.Context) ([]linear.ProjectSumma
 	return []linear.ProjectSummary{{ID: "proj-id", SlugID: f.slug, Name: "E2E Plan"}}, nil
 }
 
+func (f *e2eFakePlanLinear) ListProjectsByLabel(context.Context, string) ([]linear.ProjectSummary, error) {
+	return nil, nil
+}
+
+func (f *e2eFakePlanLinear) AddProjectLabel(_ context.Context, _ string, _ string, _ string) (linear.Project, bool, error) {
+	p, err := f.GetProject(context.Background(), f.slug)
+	return p, false, err
+}
+
+func (f *e2eFakePlanLinear) RemoveProjectLabel(_ context.Context, _ string, _ string) (linear.Project, bool, error) {
+	p, err := f.GetProject(context.Background(), f.slug)
+	return p, false, err
+}
+
 func (f *e2eFakePlanLinear) GetProject(_ context.Context, _ string) (linear.Project, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -26,9 +26,7 @@ import (
 )
 
 func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_test_grid_12345")
-
-	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, _ := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -48,6 +46,9 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":{}}`))
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_test_grid_12345"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Replace work-ws with hexokit + protected operator-sys on the active rig store.
 	store := activePlanRig.store

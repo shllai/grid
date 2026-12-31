@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"grid/internal/gridclient"
 	"grid/internal/linear"
+	"grid/internal/mcp"
 	"grid/internal/settings"
 	"grid/internal/validate"
 
@@ -25,13 +27,14 @@ import (
 // Package-level seams keep plan CLI unit tests isolated from real tmux servers,
 // ~/.local/state, and the live Linear API.
 var (
-	planKeyPathFn              = linear.DefaultKeyPath
-	planOAuthPathFn            = linear.DefaultOAuthPath
-	planEndpoint               = linear.DefaultEndpoint
-	planOAuthAuthorizeURL      = linear.DefaultOAuthAuthorizeURL
-	planOAuthTokenURL          = linear.DefaultOAuthTokenURL
-	planOpenBrowserFn          = openBrowserURL
-	planOAuthClientIDSettingFn = func() string { return settings.Load().LinearOAuthClientID }
+	planKeyPathFn                 = linear.DefaultKeyPath
+	planOAuthPathFn               = linear.DefaultOAuthPath
+	planEndpoint                  = linear.DefaultEndpoint
+	planOAuthAuthorizeURL         = linear.DefaultOAuthAuthorizeURL
+	planOAuthTokenURL             = linear.DefaultOAuthTokenURL
+	planOpenBrowserFn             = openBrowserURL
+	planOAuthClientIDSettingFn    = func() string { return settings.Load().LinearOAuthClientID }
+	planOAuthRedirectURISettingFn = func() string { return settings.Load().LinearOAuthRedirectURI }
 )
 
 func openBrowserURL(ctx context.Context, rawURL string) error {
@@ -109,7 +112,7 @@ func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
 	if acct != "" {
 		return store.ClientFor(acct, linear.WithEndpoint(planEndpoint))
 	}
-	accounts, _, err := store.ResolveAccounts()
+	accounts, err := store.ResolveAccounts()
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +130,25 @@ func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
 	}
 }
 
+func planAccountRouter() (*linear.MultiHostCache, error) {
+	store, err := planAccountStore()
+	if err != nil {
+		return nil, err
+	}
+	return linear.NewMultiHostCache(
+		store,
+		linear.WithRouterClientOptions(linear.WithEndpoint(planEndpoint)),
+	), nil
+}
+
+func planClientForProject(ctx context.Context, explicitOrg, rawRef string) (string, linear.ProjectRef, linear.RouterClient, error) {
+	router, err := planAccountRouter()
+	if err != nil {
+		return "", linear.ProjectRef{}, nil, err
+	}
+	return router.ResolveProjectClient(ctx, explicitOrg, rawRef)
+}
+
 func resolveLinearOAuthClientID(flagVal string) string {
 	if v := strings.TrimSpace(flagVal); v != "" {
 		return v
@@ -134,7 +156,32 @@ func resolveLinearOAuthClientID(flagVal string) string {
 	if v := strings.TrimSpace(os.Getenv(linear.EnvOAuthClientID)); v != "" {
 		return v
 	}
-	return strings.TrimSpace(planOAuthClientIDSettingFn())
+	if v := strings.TrimSpace(planOAuthClientIDSettingFn()); v != "" {
+		return v
+	}
+	return linear.DefaultOAuthClientID
+}
+
+func resolveLinearOAuthRedirectURI(flagVal string, port int) (redirectURI string, useLoopback bool, err error) {
+	raw := strings.TrimSpace(flagVal)
+	if raw == "" && port > 0 {
+		return "", true, nil
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI))
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(planOAuthRedirectURISettingFn())
+	}
+	if raw == "" {
+		return linear.DefaultOAuthRedirectURI, false, nil
+	}
+	u, verr := linear.ValidateOAuthRedirectURI(raw)
+	if verr != nil {
+		return "", false, verr
+	}
+	normalized := u.String()
+	return normalized, linear.IsLoopbackRedirectURI(normalized), nil
 }
 
 func resolvePlanWorkspaceWithClient(ctx context.Context, client *gridclient.Client, serverFlag, workspaceFlag, accountFlag string, preferBound bool) (string, error) {
@@ -265,6 +312,8 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanAuthCmd())
 	cmd.AddCommand(newPlanInitCmd())
 	cmd.AddCommand(newPlanListCmd())
+	cmd.AddCommand(newPlanLinkCmd())
+	cmd.AddCommand(newPlanUnlinkCmd())
 	cmd.AddCommand(newPlanBindCmd())
 	cmd.AddCommand(newPlanUnbindCmd())
 	cmd.AddCommand(newPlanShowCmd())
@@ -292,7 +341,7 @@ func newPlanAuthCmd() *cobra.Command {
 	var accountFlag string
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "Inspect or manage Linear credentials (multi-account OAuth 2.0 PKCE, env, or 0600 key file)",
+		Short: "Inspect or manage Linear credentials (multi-account OAuth 2.0 PKCE or 0600 key file)",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPlanAuthStatus(cmd, accountFlag, verify, asJSON)
@@ -324,20 +373,31 @@ func newPlanAuthCmd() *cobra.Command {
 	)
 	loginCmd := &cobra.Command{
 		Use:   "login",
-		Short: "Authenticate with Linear via OAuth 2.0 PKCE loopback browser flow",
+		Short: "Authenticate with Linear via OAuth 2.0 PKCE copy-paste flow",
 		Long: `Authenticate Grid with Linear using OAuth 2.0 Authorization Code + PKCE
-(S256) over a local loopback callback server and save the resulting Bearer
-tokens with mode 0600 in linear-accounts.json (preserving other connected orgs).
+(S256) and save the resulting Bearer tokens with mode 0600 in
+linear-accounts.json (preserving other connected orgs).
 
-Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client_id setting.`,
+By default, login uses Grid's built-in public PKCE Linear app and the static
+https://shll.ai/oauth/linear/callback/ copy-paste page (works locally and over
+SSH with zero port-forwarding). Pass --port or a loopback --redirect-uri to use
+a local loopback callback listener for an org-private Linear app.
+
+Precedence:
+  Client ID:    --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client_id > built-in default
+  Redirect URI: --redirect-uri > --port (loopback) > LINEAR_OAUTH_REDIRECT_URI > linear.oauth_redirect_uri > https://shll.ai/oauth/linear/callback/`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
 			clientID := resolveLinearOAuthClientID(loginClientID)
-			if clientID == "" {
+			if strings.ContainsAny(clientID, " \t\r\n") {
 				return finishPlanResult(sink, loginJSON, nil, usageError(errors.New(
-					"linear OAuth client_id not configured (pass --client-id, set LINEAR_OAUTH_CLIENT_ID, or configure linear.oauth_client_id in ~/.config/hexokit/config.yaml)",
+					"linear OAuth client_id must not contain whitespace",
 				)))
+			}
+			redirectURI, useLoopback, err := resolveLinearOAuthRedirectURI(loginRedirectURI, loginPort)
+			if err != nil {
+				return finishPlanResult(sink, loginJSON, nil, usageError(err))
 			}
 			keyPath, oauthPath, err := planAuthPaths()
 			if err != nil {
@@ -350,24 +410,34 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			loginCtx, cancel := context.WithTimeout(cmd.Context(), loginTimeout)
 			defer cancel()
 
-			creds, err := linear.RunOAuthPKCELogin(loginCtx, linear.OAuthLoginConfig{
+			canOpenBrowser := !loginNoBrowser && os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_TTY") == ""
+			oauthCfg := linear.OAuthLoginConfig{
 				ClientID:     clientID,
 				AuthorizeURL: planOAuthAuthorizeURL,
 				TokenURL:     planOAuthTokenURL,
 				Port:         loginPort,
-				RedirectURI:  loginRedirectURI,
+				RedirectURI:  redirectURI,
 				OnAuthURL: func(authURL string) error {
 					if !loginJSON {
 						sink.Notef("Open this URL to authenticate with Linear:\n  %s\n", authURL)
+						if !useLoopback {
+							sink.Notef("After approving, click \"Copy callback URL\" and paste it below:\n")
+						}
 					}
-					if !loginNoBrowser {
+					if canOpenBrowser {
 						if openErr := planOpenBrowserFn(loginCtx, authURL); openErr != nil && !loginJSON {
 							sink.Notef("warning: could not launch browser automatically (%v); open the URL above manually\n", openErr)
 						}
 					}
 					return nil
 				},
-			})
+			}
+			var creds linear.OAuthCredentials
+			if useLoopback {
+				creds, err = linear.RunOAuthPKCELogin(loginCtx, oauthCfg)
+			} else {
+				creds, err = linear.RunOAuthPKCEManualLogin(loginCtx, oauthCfg, cmd.InOrStdin())
+			}
 			if err != nil {
 				return finishPlanResult(sink, loginJSON, nil, err)
 			}
@@ -403,13 +473,12 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 				}
 			}
 
-			accounts, envOverride, _ := store.ListAccounts()
+			accounts, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
 			res := planAuthStatusResult{
-				AuthStatus:  st,
-				EnvOverride: envOverride,
-				Accounts:    accounts,
-				Account:     savedAccount,
+				AuthStatus: st,
+				Accounts:   accounts,
+				Account:    savedAccount,
 			}
 			if loginJSON {
 				return sink.Envelope(res, nil)
@@ -422,9 +491,9 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			return nil
 		},
 	}
-	loginCmd.Flags().StringVar(&loginClientID, "client-id", "", "Linear OAuth 2.0 application client_id (overrides LINEAR_OAUTH_CLIENT_ID and linear.oauth_client_id)")
-	loginCmd.Flags().IntVar(&loginPort, "port", 0, "Loopback callback port (default: ephemeral free port)")
-	loginCmd.Flags().StringVar(&loginRedirectURI, "redirect-uri", "", "Explicit loopback redirect URI for org apps with a fixed registered callback (e.g. http://127.0.0.1:18492/callback)")
+	loginCmd.Flags().StringVar(&loginClientID, "client-id", "", "Custom Linear OAuth 2.0 application client_id (overrides LINEAR_OAUTH_CLIENT_ID, linear.oauth_client_id, and built-in default)")
+	loginCmd.Flags().IntVar(&loginPort, "port", 0, "Opt-in loopback callback port for org-private loopback apps (default: use copy-paste redirect URI)")
+	loginCmd.Flags().StringVar(&loginRedirectURI, "redirect-uri", "", "Custom OAuth redirect URI (https:// copy-paste or loopback http://; overrides LINEAR_OAUTH_REDIRECT_URI, linear.oauth_redirect_uri, and https://shll.ai/oauth/linear/callback/)")
 	loginCmd.Flags().BoolVar(&loginNoBrowser, "no-browser", false, "Print the authorization URL without opening a browser")
 	loginCmd.Flags().DurationVar(&loginTimeout, "timeout", 3*time.Minute, "Maximum time to wait for the OAuth callback")
 	loginCmd.Flags().BoolVar(&loginJSON, "json", false, "Emit JSON envelope")
@@ -501,13 +570,12 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 				}
 			}
 
-			accounts, envOverride, _ := store.ListAccounts()
+			accounts, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
 			res := planAuthStatusResult{
-				AuthStatus:  st,
-				EnvOverride: envOverride,
-				Accounts:    accounts,
-				Account:     savedAccount,
+				AuthStatus: st,
+				Accounts:   accounts,
+				Account:    savedAccount,
 			}
 			if setJSON {
 				return sink.Envelope(res, nil)
@@ -553,12 +621,11 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 					return finishPlanResult(sink, clearJSON, nil, err)
 				}
 			}
-			accounts, envOverride, _ := store.ListAccounts()
+			accounts, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
 			res := planAuthStatusResult{
-				AuthStatus:  st,
-				EnvOverride: envOverride,
-				Accounts:    accounts,
+				AuthStatus: st,
+				Accounts:   accounts,
 			}
 			if clearJSON {
 				return sink.Envelope(res, nil)
@@ -585,11 +652,10 @@ type planAuthAccountStatus struct {
 
 type planAuthStatusResult struct {
 	linear.AuthStatus
-	EnvOverride bool                     `json:"env_override,omitempty"`
-	Accounts    []linear.AccountMetadata `json:"accounts,omitempty"`
-	Account     *linear.AccountMetadata  `json:"account,omitempty"`
-	Verified    []planAuthAccountStatus  `json:"verified_accounts,omitempty"`
-	Viewer      *linear.Viewer           `json:"viewer,omitempty"`
+	Accounts []linear.AccountMetadata `json:"accounts,omitempty"`
+	Account  *linear.AccountMetadata  `json:"account,omitempty"`
+	Verified []planAuthAccountStatus  `json:"verified_accounts,omitempty"`
+	Viewer   *linear.Viewer           `json:"viewer,omitempty"`
 }
 
 func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bool) error {
@@ -607,7 +673,7 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 		return finishPlanResult(sink, asJSON, nil, err)
 	}
 
-	accounts, envOverride, err := store.ListAccounts()
+	accounts, err := store.ListAccounts()
 	if err != nil {
 		return finishPlanResult(sink, asJSON, nil, err)
 	}
@@ -625,9 +691,8 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 	}
 
 	res := planAuthStatusResult{
-		AuthStatus:  linear.CheckAuthAll(keyPath, oauthPath),
-		EnvOverride: envOverride,
-		Accounts:    accounts,
+		AuthStatus: linear.CheckAuthAll(keyPath, oauthPath),
+		Accounts:   accounts,
 	}
 	if len(accounts) > 0 {
 		res.Configured = true
@@ -650,7 +715,7 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 			verified = append(verified, planAuthAccountStatus{AccountMetadata: acc, Viewer: &v})
 		}
 		// Refresh metadata in case Viewer triggered an automatic OAuth refresh.
-		refreshed, refreshedEnv, rerr := store.ListAccounts()
+		refreshed, rerr := store.ListAccounts()
 		if rerr == nil {
 			if acctFilter != "" {
 				var filt []linear.AccountMetadata
@@ -663,7 +728,6 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 			} else {
 				res.Accounts = refreshed
 			}
-			res.EnvOverride = refreshedEnv
 		}
 		res.AuthStatus = linear.CheckAuthAll(keyPath, oauthPath)
 		res.Verified = verified
@@ -675,7 +739,7 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 		return sink.Envelope(res, nil)
 	}
 	if len(res.Accounts) == 0 && !res.Configured {
-		sink.Dataf("linear auth: not configured (export %s, run `grid plan auth login`, or run `grid plan auth set -`)\n", linear.EnvAPIKey)
+		sink.Dataf("linear auth: not configured (run `grid plan auth login` or `grid plan auth set -`)\n")
 		return nil
 	}
 	if len(res.Accounts) > 1 || (len(res.Accounts) == 1 && res.Accounts[0].Source == linear.AccountSourceAccounts) {
@@ -772,7 +836,7 @@ func newPlanInitCmd() *cobra.Command {
 					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("Linear team %q not found", teamKey))
 				}
 			}
-			res, err := client.EnsureTeamSchema(cmd.Context(), target.ID)
+			res, err := client.EnsurePlanSchema(cmd.Context(), target.ID)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -796,17 +860,20 @@ type planListRow struct {
 	SlugID          string   `json:"slug_id"`
 	OrgSlug         string   `json:"org_slug,omitempty"`
 	OrgName         string   `json:"org_name,omitempty"`
+	State           string   `json:"state,omitempty"`
 	Name            string   `json:"name"`
 	URL             string   `json:"url"`
+	Linked          bool     `json:"linked"`
 	BoundWorkspaces []string `json:"bound_workspaces,omitempty"`
 }
 
 func newPlanListCmd() *cobra.Command {
 	var accountFlag string
+	var allFlag bool
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List accessible Linear projects across connected orgs and their bound Grid workspaces",
+		Short: "List linked Grid plans (bound or carrying the `plan` label) across connected orgs",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
@@ -818,42 +885,102 @@ func newPlanListCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			resp, err := client.ListPlans(cmd.Context(), true, acct)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			if !resp.Configured && len(resp.Plans) == 0 {
-				return finishPlanResult(sink, asJSON, nil, linear.ErrNoAPIKey)
-			}
-			rows := make([]planListRow, 0, len(resp.Plans))
-			hasOrgCol := false
-			for _, p := range resp.Plans {
-				if acct != "" && p.OrgSlug != "" && !strings.EqualFold(p.OrgSlug, acct) {
-					continue
+
+			var rows []planListRow
+			if allFlag {
+				disc, derr := client.DiscoverPlans(cmd.Context(), acct, "")
+				if derr != nil {
+					return finishPlanResult(sink, asJSON, nil, derr)
 				}
-				if p.OrgSlug != "" {
-					hasOrgCol = true
+				if !disc.Configured && len(disc.Projects) == 0 {
+					return finishPlanResult(sink, asJSON, nil, linear.ErrNoAPIKey)
 				}
-				rows = append(rows, planListRow{
-					SlugID:          p.SlugID,
-					OrgSlug:         p.OrgSlug,
-					OrgName:         p.OrgName,
-					Name:            p.Name,
-					URL:             p.URL,
-					BoundWorkspaces: p.Workspaces,
-				})
+				rows = make([]planListRow, 0, len(disc.Projects))
+				for _, p := range disc.Projects {
+					if acct != "" && p.OrgSlug != "" && !strings.EqualFold(p.OrgSlug, acct) {
+						continue
+					}
+					rows = append(rows, planListRow{
+						SlugID:          p.SlugID,
+						OrgSlug:         p.OrgSlug,
+						OrgName:         p.OrgName,
+						State:           p.State,
+						Name:            p.Name,
+						URL:             p.URL,
+						Linked:          p.Linked,
+						BoundWorkspaces: p.BoundWorkspaces,
+					})
+				}
+			} else {
+				resp, lerr := client.ListPlans(cmd.Context(), true, acct)
+				if lerr != nil {
+					return finishPlanResult(sink, asJSON, nil, lerr)
+				}
+				if !resp.Configured && len(resp.Plans) == 0 {
+					return finishPlanResult(sink, asJSON, nil, linear.ErrNoAPIKey)
+				}
+				linkedBySlug := map[string]bool{}
+				hasBound := false
+				for _, p := range resp.Plans {
+					if len(p.Workspaces) > 0 {
+						hasBound = true
+						break
+					}
+				}
+				if hasBound {
+					if disc, derr := client.DiscoverPlans(cmd.Context(), acct, ""); derr == nil {
+						for _, dp := range disc.Projects {
+							if dp.Linked {
+								linkedBySlug[dp.SlugID] = true
+							}
+						}
+					}
+				}
+				rows = make([]planListRow, 0, len(resp.Plans))
+				for _, p := range resp.Plans {
+					if acct != "" && p.OrgSlug != "" && !strings.EqualFold(p.OrgSlug, acct) {
+						continue
+					}
+					linked := len(p.Workspaces) == 0 || linkedBySlug[p.SlugID]
+					rows = append(rows, planListRow{
+						SlugID:          p.SlugID,
+						OrgSlug:         p.OrgSlug,
+						OrgName:         p.OrgName,
+						Name:            p.Name,
+						URL:             p.URL,
+						Linked:          linked,
+						BoundWorkspaces: p.Workspaces,
+					})
+				}
 			}
+
 			if asJSON {
 				return sink.Envelope(rows, nil)
 			}
 			if len(rows) == 0 {
-				sink.Dataf("no Linear projects found\n")
+				if allFlag {
+					sink.Dataf("no Linear projects found\n")
+				} else {
+					sink.Dataf("no linked Linear plans found (pass --all to list all projects)\n")
+				}
 				return nil
 			}
+			hasOrgCol := false
+			for _, r := range rows {
+				if r.OrgSlug != "" {
+					hasOrgCol = true
+					break
+				}
+			}
 			tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
-			if hasOrgCol {
+			switch {
+			case hasOrgCol && allFlag:
+				fmt.Fprintln(tw, "ORG\tSLUG\tLINKED\tWORKSPACE\tNAME")
+			case hasOrgCol:
 				fmt.Fprintln(tw, "ORG\tSLUG\tWORKSPACE\tNAME")
-			} else {
+			case allFlag:
+				fmt.Fprintln(tw, "SLUG\tLINKED\tWORKSPACE\tNAME")
+			default:
 				fmt.Fprintln(tw, "SLUG\tWORKSPACE\tNAME")
 			}
 			for _, r := range rows {
@@ -861,13 +988,19 @@ func newPlanListCmd() *cobra.Command {
 				if len(r.BoundWorkspaces) > 0 {
 					ws = strings.Join(r.BoundWorkspaces, ",")
 				}
-				if hasOrgCol {
-					org := r.OrgSlug
-					if org == "" {
-						org = "-"
-					}
+				linkedStr := "-"
+				if r.Linked {
+					linkedStr = "yes"
+				}
+				org := cmp.Or(r.OrgSlug, "-")
+				switch {
+				case hasOrgCol && allFlag:
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, linkedStr, ws, r.Name)
+				case hasOrgCol:
 					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", org, r.SlugID, ws, r.Name)
-				} else {
+				case allFlag:
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, linkedStr, ws, r.Name)
+				default:
 					fmt.Fprintf(tw, "%s\t%s\t%s\n", r.SlugID, ws, r.Name)
 				}
 			}
@@ -876,6 +1009,159 @@ func newPlanListCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&accountFlag, "account", "", "Filter to a connected Linear org slug")
+	cmd.Flags().BoolVar(&allFlag, "all", false, "List all accessible Linear projects regardless of `plan` label")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- grid plan link / unlink ---
+
+type planLinkCLIReceipt struct {
+	SlugID  string `json:"slug_id"`
+	Name    string `json:"name"`
+	OrgSlug string `json:"org_slug,omitempty"`
+	OrgName string `json:"org_name,omitempty"`
+	Label   string `json:"label"`
+	Linked  bool   `json:"linked"`
+	Changed bool   `json:"changed"`
+	Direct  bool   `json:"direct,omitempty"`
+}
+
+func canFallbackPlanLinkDirect(cmd *cobra.Command, err error) bool {
+	if startedAsMCPToolChild || (cmd != nil && mcp.IsToolChild(cmd.Context())) {
+		return false
+	}
+	if cmd != nil && cmd.Flags().Changed(hostFlagName) {
+		return false
+	}
+	var ce *gridclient.ClientError
+	return errors.As(err, &ce) && ce.Kind == gridclient.ErrKindUnreachable
+}
+
+func linkOrUnlinkPlanDaemonFirst(cmd *cobra.Command, accountFlag, rawRef string, link bool) (planLinkCLIReceipt, error) {
+	parsed := linear.ParseProjectRef(rawRef)
+	if parsed.SlugID == "" {
+		return planLinkCLIReceipt{}, usageError(errors.New("project id or URL must not be empty"))
+	}
+	acct, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return planLinkCLIReceipt{}, err
+	}
+	if acct == "" && parsed.OrgSlug != "" {
+		acct = parsed.OrgSlug
+	}
+	ctx := cmdContext(cmd)
+	client, cerr := resolveGridClient(cmd)
+	if cerr == nil {
+		var (
+			res  gridclient.PlanLinkResponse
+			lerr error
+		)
+		if link {
+			res, lerr = client.LinkPlan(ctx, parsed.SlugID, acct)
+		} else {
+			res, lerr = client.UnlinkPlan(ctx, parsed.SlugID, acct)
+		}
+		if lerr == nil {
+			return planLinkCLIReceipt{
+				SlugID:  res.SlugID,
+				Name:    res.Name,
+				OrgSlug: res.OrgSlug,
+				OrgName: res.OrgName,
+				Label:   res.Label,
+				Linked:  res.Linked,
+				Changed: res.Changed,
+			}, nil
+		}
+		if !canFallbackPlanLinkDirect(cmd, lerr) {
+			return planLinkCLIReceipt{}, lerr
+		}
+	} else if !canFallbackPlanLinkDirect(cmd, cerr) {
+		return planLinkCLIReceipt{}, cerr
+	}
+
+	accountKey, ref, lClient, err := planClientForProject(ctx, acct, rawRef)
+	if err != nil {
+		return planLinkCLIReceipt{}, err
+	}
+	var (
+		proj    linear.Project
+		changed bool
+	)
+	if link {
+		proj, changed, err = lClient.AddProjectLabel(ctx, ref.SlugID, linear.PlanProjectLabel, linear.PlanProjectLabelColor)
+	} else {
+		proj, changed, err = lClient.RemoveProjectLabel(ctx, ref.SlugID, linear.PlanProjectLabel)
+	}
+	if err != nil {
+		return planLinkCLIReceipt{}, err
+	}
+	var orgSlug, orgName string
+	if accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+		orgSlug = accountKey
+		if store, serr := planAccountStore(); serr == nil {
+			if acc, aerr := store.ResolveAccount(accountKey); aerr == nil {
+				orgName = acc.Metadata.OrgName
+			}
+		}
+	}
+	return planLinkCLIReceipt{
+		SlugID:  cmp.Or(proj.SlugID, ref.SlugID),
+		Name:    proj.Name,
+		OrgSlug: orgSlug,
+		OrgName: orgName,
+		Label:   linear.PlanProjectLabel,
+		Linked:  link,
+		Changed: changed,
+		Direct:  true,
+	}, nil
+}
+
+func newPlanLinkCmd() *cobra.Command {
+	return newPlanLinkMutationCmd(true)
+}
+
+func newPlanUnlinkCmd() *cobra.Command {
+	return newPlanLinkMutationCmd(false)
+}
+
+func newPlanLinkMutationCmd(link bool) *cobra.Command {
+	var accountFlag string
+	var asJSON bool
+	use := "link <project-id-or-url>"
+	short := "Attach the `plan` project label to a Linear project so it appears in Grid"
+	if !link {
+		use = "unlink <project-id-or-url>"
+		short = "Remove the `plan` project label from a Linear project"
+	}
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			receipt, err := linkOrUnlinkPlanDaemonFirst(cmd, accountFlag, args[0], link)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(receipt, nil)
+			}
+			label := cmp.Or(receipt.Name, receipt.SlugID)
+			switch {
+			case link && receipt.Changed:
+				sink.Dataf("linked %s (%s) with label %q\n", receipt.SlugID, label, receipt.Label)
+			case link:
+				sink.Dataf("%s (%s) already carries label %q\n", receipt.SlugID, label, receipt.Label)
+			case receipt.Changed:
+				sink.Dataf("unlinked %s (%s) (removed label %q)\n", receipt.SlugID, label, receipt.Label)
+			default:
+				sink.Dataf("%s (%s) did not carry label %q\n", receipt.SlugID, label, receipt.Label)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }

@@ -7,8 +7,10 @@ import {
   bindPlan,
   chartPlanIssue,
   completeLinearOAuth,
+  fetchDiscoverPlans,
   getLinearAuthStatus,
   getPlan,
+  linkPlan,
   listPlans,
   movePlanIssue,
   refreshPlan,
@@ -16,6 +18,8 @@ import {
   removeLinearAccount,
   saveLinearAPIKey,
   startLinearOAuth,
+  unlinkPlan,
+  updatePlanExecutionHost,
   updatePlanPolicy,
 } from "./client";
 
@@ -121,6 +125,56 @@ describe("plan calls", () => {
     ]);
   });
 
+  it("posts updatePlanExecutionHost to POST /api/plans/:id/execution-host and surfaces errors", async () => {
+    let posted: unknown = null;
+    mswServer.use(
+      http.post("/api/plans/:id/execution-host", async ({ request, params }) => {
+        posted = { id: params.id, body: await request.json() };
+        return HttpResponse.json({
+          project_slug: params.id,
+          owner_host: "aws-01",
+          previous_owner: "mac-mini",
+          workspace: "ws-remote",
+          policy: {
+            authority: "build",
+            merge_mode: "merge-auto",
+            review_cap: 3,
+            owner_host: "aws-01",
+          },
+          execution_host: {
+            current: "aws-01",
+            owner_host: "aws-01",
+            local_host: "mac-mini",
+            is_local: false,
+            active_workers: [],
+            hosts: [
+              { name: "mac-mini", is_local: true, configured: true },
+              { name: "aws-01", url: "https://aws-01.tail1234.ts.net", is_local: false, configured: true },
+            ],
+          },
+        });
+      }),
+    );
+
+    const res = await updatePlanExecutionHost("573761b6c268", { host: "aws-01" });
+    expect(res.owner_host).toBe("aws-01");
+    expect(res.workspace).toBe("ws-remote");
+    expect(res.execution_host.current).toBe("aws-01");
+    expect(posted).toEqual({ id: "573761b6c268", body: { host: "aws-01" } });
+
+    mswServer.use(
+      http.post("/api/plans/:id/execution-host", () =>
+        HttpResponse.json(
+          { error: 'destination host "aws-01" is unavailable: connection refused' },
+          { status: 502 },
+        ),
+      ),
+    );
+    await expect(updatePlanExecutionHost("573761b6c268", { host: "aws-01" })).rejects.toThrow(
+      new ApiError('destination host "aws-01" is unavailable: connection refused', 502),
+    );
+  });
+
   it("surfaces the server's message", async () => {
     mswServer.use(
       http.post("/api/plans/:id/issues/:key/answer", () =>
@@ -139,8 +193,9 @@ describe("plan calls", () => {
         seen.push(["GET /api/linear/auth/status", null]);
         return HttpResponse.json({
           configured: true,
-          env_override: false,
           oauth_client_id_configured: true,
+          using_default_oauth_app: true,
+          oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
           accounts: [
             { org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth", source: "accounts", removable: true },
           ],
@@ -179,7 +234,6 @@ describe("plan calls", () => {
         seen.push(["POST /api/linear/auth/remove", await request.json()]);
         return HttpResponse.json({
           configured: false,
-          env_override: false,
           oauth_client_id_configured: true,
           accounts: [],
         });
@@ -188,6 +242,8 @@ describe("plan calls", () => {
 
     const status = await getLinearAuthStatus();
     expect(status.accounts).toHaveLength(1);
+    expect(status.using_default_oauth_app).toBe(true);
+    expect(status.oauth_redirect_uri).toBe("https://shll.ai/oauth/linear/callback/");
     const keyMeta = await saveLinearAPIKey("lin_api_test_123456");
     expect(keyMeta.org_slug).toBe("acme");
     const oauthStart = await startLinearOAuth({ client_id: "cid_1", popup: true });
@@ -203,6 +259,62 @@ describe("plan calls", () => {
       ["POST /api/linear/auth/oauth/start", { client_id: "cid_1", popup: true }],
       ["POST /api/linear/auth/oauth/complete", { callback_url: "http://localhost/cb?code=c1&state=s1" }],
       ["POST /api/linear/auth/remove", { org_slug: "acme" }],
+    ]);
+  });
+
+  it("fetches /api/plans/discover and posts linkPlan / unlinkPlan", async () => {
+    const requestedUrls: string[] = [];
+    const posted: [string, unknown][] = [];
+    mswServer.use(
+      http.get("/api/plans/discover", ({ request }) => {
+        const url = new URL(request.url);
+        requestedUrls.push(`${url.pathname}${url.search}`);
+        return HttpResponse.json({
+          configured: true,
+          projects: [
+            {
+              slug_id: "111122223333",
+              name: "Alpha Plan",
+              state: "started",
+              url: "https://linear.app/shllai/project/alpha-111122223333",
+              org_slug: "shllai",
+              org_name: "shll.ai",
+              updated_at: "2026-12-30T10:00:00Z",
+              linked: false,
+            },
+          ],
+        });
+      }),
+      http.post("/api/plans/:id/:verb", async ({ request, params }) => {
+        const body = await request.json();
+        posted.push([`${params.id}/${params.verb}`, body]);
+        return HttpResponse.json({
+          slug_id: params.id,
+          name: "Alpha Plan",
+          org_slug: "shllai",
+          label: "plan",
+          linked: params.verb === "link",
+          changed: true,
+        });
+      }),
+    );
+
+    const d1 = await fetchDiscoverPlans();
+    const d2 = await fetchDiscoverPlans({ account: "shllai", q: "alpha" });
+    expect(d1.configured).toBe(true);
+    expect(d2.projects).toHaveLength(1);
+    expect(requestedUrls).toEqual([
+      "/api/plans/discover",
+      "/api/plans/discover?account=shllai&q=alpha",
+    ]);
+
+    const linked = await linkPlan("111122223333", { account: "shllai" });
+    const unlinked = await unlinkPlan("111122223333");
+    expect(linked.linked).toBe(true);
+    expect(unlinked.linked).toBe(false);
+    expect(posted).toEqual([
+      ["111122223333/link", { account: "shllai" }],
+      ["111122223333/unlink", {}],
     ]);
   });
 });

@@ -19,6 +19,7 @@ import {
   newShellWindow,
   onShellNavigate,
   openShellHostPath,
+  openTerminalPlanLink,
   switchShellServer,
 } from "@/lib/shell";
 import { BrowserHostStrip, ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
@@ -256,6 +257,12 @@ function AppLayoutContent() {
 
       const selfOrigins = [layoutTabLinkCtx.canonicalUrl, layoutTabLinkCtx.windowOrigin];
       const classification = classifyTerminalLink(detail.uri, selfOrigins, layoutShellHosts);
+      if (classification.kind === "plan") {
+        openTerminalPlanLink(detail.uri, classification, (target) => {
+          void layoutNavigate(target);
+        });
+        return;
+      }
       if (classification.kind === "tab") {
         const frag = tabRefFragment(classification);
         if (classification.isGrid && classification.tabId) {

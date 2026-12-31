@@ -154,8 +154,7 @@ beforeEach(() => {
   vi.mocked(getTailscaleStatus).mockResolvedValue(makeStatus());
   vi.mocked(getLinearAuthStatus).mockResolvedValue({
     configured: false,
-    env_override: false,
-    oauth_client_id_configured: false,
+    oauth_client_id_configured: true,
     accounts: [],
   });
   vi.mocked(getHosts).mockResolvedValue({ self: { hostname: "loom", os: "linux" }, hosts: [] });

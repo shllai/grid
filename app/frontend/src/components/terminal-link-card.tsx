@@ -7,6 +7,8 @@ import {
   clampLinkCardPosition,
   externalLinkModifierLabel,
   shouldShowLinkCardUriHeader,
+  terminalLinkChipClass,
+  terminalLinkPrimaryLabel,
   type HoveredTerminalLink,
   type TerminalLinkCardPosition,
   type TerminalLinkClassification,
@@ -24,19 +26,6 @@ export interface TerminalLinkCardProps {
   onOpenExternal: (uri: string) => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
-}
-
-function kindChipClass(kind: TerminalLinkClassification["kind"]): string {
-  switch (kind) {
-    case "tab":
-    case "app-route":
-    case "file":
-      return "border-accent-green/50 text-accent-green";
-    case "proxy":
-      return "border-accent-amber/50 text-accent-amber";
-    case "external":
-      return "border-accent/50 text-accent";
-  }
 }
 
 /**
@@ -102,13 +91,7 @@ export function TerminalLinkCard({
 
   const showHeader = shouldShowLinkCardUriHeader(link, classification);
   const isFile = classification.kind === "file";
-  const primaryLabel = isFile
-    ? "Open in Code"
-    : classification.kind === "tab"
-      ? "Jump to tab"
-      : classification.kind === "app-route"
-        ? "Open in app"
-        : "Web tile";
+  const primaryLabel = terminalLinkPrimaryLabel(classification.kind);
   const modKey = externalLinkModifierLabel(platform);
 
   // Invisible hit-bridge spanning the gap between the link row and the visible
@@ -163,7 +146,7 @@ export function TerminalLinkCard({
           className="flex items-center gap-1.5 border-b border-border/60 bg-bg-inset/50 px-2 py-1 text-[10.5px] text-text-secondary"
         >
           <span
-            className={`shrink-0 rounded border px-1 py-px text-[9.5px] leading-tight ${kindChipClass(classification.kind)}`}
+            className={`shrink-0 rounded border px-1 py-px text-[9.5px] leading-tight ${terminalLinkChipClass(classification.kind)}`}
           >
             {classification.chip}
           </span>

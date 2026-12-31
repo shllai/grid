@@ -104,9 +104,7 @@ test("Settings Linear auth card and multi-org plan badges", async ({ page }, tes
   await linearCard.scrollIntoViewIfNeeded();
   await beat(page, 1_200);
 
-  // 1. OAuth connect with inline Client ID + paste-callback fallback -> shllai connected.
-  await linearCard.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_shll_demo");
-  await beat(page, 700);
+  // 1. Zero-config OAuth connect + 2-step shll.ai copy-paste -> shllai connected.
   await linearCard.getByTestId("linear-oauth-connect-btn").click();
   await expect(linearCard.getByTestId("linear-oauth-pending")).toBeVisible();
   await linearCard.getByTestId("linear-oauth-pending").scrollIntoViewIfNeeded();
@@ -114,7 +112,7 @@ test("Settings Linear auth card and multi-org plan badges", async ({ page }, tes
 
   await linearCard
     .getByTestId("linear-oauth-callback-input")
-    .fill("http://127.0.0.1:6123/api/linear/auth/oauth/callback?code=demo_code_1&state=st_e2e_1");
+    .fill("https://shll.ai/oauth/linear/callback/?code=demo_code_1&state=st_e2e_1");
   await linearCard.getByTestId("linear-oauth-complete-btn").click();
   await expect(linearCard.getByTestId("linear-account-row-shllai")).toBeVisible();
   await beat(page, 1_200);

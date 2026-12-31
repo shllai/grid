@@ -12,7 +12,6 @@ import (
 )
 
 func TestPlanTickCLI_DryRunJSONHumanAndFailClosed(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
 	clearRig(t)
 
 	var gotPath, gotBody string

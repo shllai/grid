@@ -285,10 +285,12 @@ When `xk plan tick` dispatches a downstream AI issue, its prompt contains — in
 
 ### 7.1 Tmux Bindings & Auth
 
-- **Workspace binding:** `tmux set-option -s @rk_srv_plan_project <slugId>`
-- **Tab binding:** `tmux set-option -w @rk_win_plan_issue <KEY>`
-- **Auth:** `LINEAR_API_KEY` env var (primary), with `$XDG_STATE_HOME/hexokit/linear-key` (`0600`) fallback for headless daemon autostart. Never stored in `config.yaml`.
-- **Host-level cache:** One in-memory Linear cache inside `xk serve` shared across all workspaces and viewers; zero webhooks; deduplicated by Project ID.
+- **Workspace binding:** `grid plan bind <project-id> --workspace <ws>` (stored in `state.db`, or `tmux set-option -s @rk_srv_plan_project <slugId>` on legacy tmux peers).
+- **Tab binding:** `@rk_win_plan_issue <KEY>` / workspace tab binding.
+- **Auth:** OAuth 2.0 PKCE (default public PKCE app + `https://shll.ai/oauth/linear/callback/` copy-paste page via `grid plan auth login` or Settings → Hosts → Connections) or Personal API key (`grid plan auth set -` or Settings), persisted with mode `0600` in `$XDG_STATE_HOME/grid/linear-accounts.json`. `LINEAR_API_KEY` is not read from the environment and credentials are never stored in `config.yaml`.
+- **Plan discovery (`plan` label):** Unbound discovery (`GET /api/plans?include_unbound=1` and `grid plan list`) surfaces active Linear projects carrying the workspace-scoped `plan` project label (`#22c55e`, provisioned by `grid plan init` and toggled via `grid plan link`/`unlink` or the UI `Link Plan…` picker), while always keeping locally bound plans visible even if unlabeled.
+- **Whole-plan host selector:** The Plan page's **Execution host** selector (`POST /api/plans/{id}/execution-host`) switches `owner_host` + workspace binding across configured hosts while active workers are empty (scoped strictly to choosing a plan host; local execution on Grid is owned by `SHL-153`).
+- **Host-level cache:** One in-memory Linear cache inside the daemon shared across all workspaces and viewers; zero webhooks; deduplicated by Project ID.
 
 ### 7.2 `xk plan` CLI (Universal Across All Agent Harnesses)
 
@@ -296,9 +298,10 @@ All verbs support `--json` (`{"ok":true,"result":...}`):
 
 | Command | Purpose |
 |---|---|
-| `xk plan auth [status\|set\|clear]` | Manage Linear API key without exposing secret |
-| `xk plan init [--team <KEY>]` | Verify or provision the `Needs Input` state and `kind`/`repo` label groups on a Linear team |
-| `xk plan bind <project-id> [-L <ws>]` / `unbind` | Bind or unbind a workspace (`@rk_srv_plan_project`) |
+| `grid plan auth [status\|login\|set\|clear]` | Manage multi-org Linear OAuth (`shll.ai` copy-paste default) or Personal API keys without exposing secrets |
+| `grid plan init [--team <KEY>]` | Verify or provision the `Needs Input` state, `kind`/`repo` label groups, and `plan` project label |
+| `grid plan list [--all]` / `link` / `unlink` | List bound + `plan`-labeled projects (`--all` for all projects) and toggle the `plan` project label |
+| `grid plan bind <project-id> [-L <ws>]` / `unbind` | Bind or unbind a workspace (`owner_host` + workspace plan binding, best-effort `plan` label) |
 | `xk plan show [<project-id>]` | Print Goal, Policy, and grouped state-machine view (`AI Ready`, `Running`, `Needs You`, `Blocked`, `Done`) |
 | `xk plan tick [<project-id>] [--dry-run]` | Run one deterministic state-machine pass (or preview transitions/dispatches) |
 | `xk plan inbox [<project-id>]` | List all `HITL_ACTIONABLE` blockers ranked by `unlock_count` |

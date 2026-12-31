@@ -106,10 +106,61 @@ type PlanIssueView struct {
 	PR               *PlanPRView          `json:"pr"`
 }
 
+// PlanExecutionHostOption describes an execution host option in GET /api/plans/{id}.
+type PlanExecutionHostOption struct {
+	Name         string `json:"name"`
+	URL          string `json:"url,omitempty"`
+	CanonicalURL string `json:"canonical_url,omitempty"`
+	IsLocal      bool   `json:"is_local"`
+	Configured   bool   `json:"configured"`
+}
+
+// PlanExecutionHostView describes whole-plan execution host status.
+type PlanExecutionHostView struct {
+	Current             string                    `json:"current"`
+	OwnerHost           string                    `json:"owner_host,omitempty"`
+	LocalHost           string                    `json:"local_host"`
+	IsLocal             bool                      `json:"is_local"`
+	ActiveWorkers       []string                  `json:"active_workers"`
+	LocalActiveAttempts []string                  `json:"local_active_attempts,omitempty"`
+	Hosts               []PlanExecutionHostOption `json:"hosts"`
+}
+
+// PlanDiscoverRow is one row returned by GET /api/plans/discover.
+type PlanDiscoverRow struct {
+	SlugID          string    `json:"slug_id"`
+	Name            string    `json:"name"`
+	State           string    `json:"state"`
+	URL             string    `json:"url"`
+	OrgSlug         string    `json:"org_slug,omitempty"`
+	OrgName         string    `json:"org_name,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	Linked          bool      `json:"linked"`
+	BoundWorkspaces []string  `json:"bound_workspaces,omitempty"`
+}
+
+// PlanDiscoverResponse is the GET /api/plans/discover payload.
+type PlanDiscoverResponse struct {
+	Configured bool              `json:"configured"`
+	Projects   []PlanDiscoverRow `json:"projects"`
+}
+
+// PlanLinkResponse is the POST /api/plans/{id}/link and /unlink payload.
+type PlanLinkResponse struct {
+	SlugID  string `json:"slug_id"`
+	Name    string `json:"name"`
+	OrgSlug string `json:"org_slug,omitempty"`
+	OrgName string `json:"org_name,omitempty"`
+	Label   string `json:"label"`
+	Linked  bool   `json:"linked"`
+	Changed bool   `json:"changed"`
+}
+
 // PlanDetailResponse is the GET /api/plans/{id} payload.
 type PlanDetailResponse struct {
 	Project          PlanProjectView           `json:"project"`
 	Workspaces       []string                  `json:"workspaces"`
+	ExecutionHost    *PlanExecutionHostView    `json:"execution_host,omitempty"`
 	Issues           []PlanIssueView           `json:"issues"`
 	HumanQueue       []string                  `json:"human_queue"`
 	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
@@ -262,6 +313,27 @@ func (c *Client) ListPlans(ctx context.Context, includeUnbound bool, account str
 	}
 	var out PlanListResponse
 	err := c.doGet(ctx, "/api/plans"+planQuerySuffix(account, "include_unbound", inc), DeadlinePlanRead, &out)
+	return out, err
+}
+
+// DiscoverPlans calls GET /api/plans/discover.
+func (c *Client) DiscoverPlans(ctx context.Context, account, query string) (PlanDiscoverResponse, error) {
+	var out PlanDiscoverResponse
+	err := c.doGet(ctx, "/api/plans/discover"+planQuerySuffix(account, "q", query), DeadlinePlanRead, &out)
+	return out, err
+}
+
+// LinkPlan calls POST /api/plans/{id}/link.
+func (c *Client) LinkPlan(ctx context.Context, id, account string) (PlanLinkResponse, error) {
+	var out PlanLinkResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/link"+planQuerySuffix(account), DeadlinePlanWrite, map[string]any{}, &out)
+	return out, err
+}
+
+// UnlinkPlan calls POST /api/plans/{id}/unlink.
+func (c *Client) UnlinkPlan(ctx context.Context, id, account string) (PlanLinkResponse, error) {
+	var out PlanLinkResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/unlink"+planQuerySuffix(account), DeadlinePlanWrite, map[string]any{}, &out)
 	return out, err
 }
 

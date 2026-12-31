@@ -20,6 +20,8 @@ import {
   type ShellHostTunnelStatus,
 } from "@/lib/host-connection";
 import { parseSettingsTab, type SettingsTab } from "@/lib/settings-address";
+import { planRoutePath } from "@/lib/plan-address";
+import type { TerminalLinkClassification } from "@/lib/terminal-links";
 import type { AppZoomStep } from "./app-zoom";
 import { parseStripPrefs, type StripEffect, type StripPrefs, type StoredStripMotion } from "./shell-strip";
 import { parseViewerPrefs, type ViewerPrefs, type ViewerPrefKey, type ViewerPrefValue } from "./viewer-prefs";
@@ -2053,4 +2055,44 @@ export function restartShellLocalDaemon(): Promise<{ ok: true } | { ok: false; e
 
 export function stopShellLocalDaemon(): Promise<{ ok: true } | { ok: false; error: string }> {
   return runShellLocalDaemonVerb("stop");
+}
+
+export type PlanLinkClassification = Extract<TerminalLinkClassification, { kind: "plan" }>;
+
+/**
+ * Open a classified `/plan/$id` terminal link in-app (same host), via the
+ * Desktop Shell host bridge (remote shell-registered host), or externally as a
+ * fallback.
+ */
+export function openTerminalPlanLink(
+  uri: string,
+  classification: PlanLinkClassification,
+  navigateSelf: (target: {
+    to: "/plan/$id";
+    params: { id: string };
+    search: PlanLinkClassification["search"];
+    hash?: string;
+  }) => void,
+): void {
+  if (classification.scope === "self") {
+    try {
+      navigateSelf({
+        to: "/plan/$id",
+        params: { id: classification.planId },
+        search: classification.search,
+        hash: classification.hash || undefined,
+      });
+      return;
+    } catch {
+      window.open(uri, "_blank", "noopener,noreferrer");
+      return;
+    }
+  }
+  if (classification.scope === "remote" && isShell() && classification.hostId) {
+    const path = planRoutePath(classification.planId, classification.search, classification.hash);
+    if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
+    else void switchShellServer(classification.hostId);
+    return;
+  }
+  window.open(uri, "_blank", "noopener,noreferrer");
 }

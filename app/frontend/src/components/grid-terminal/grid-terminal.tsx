@@ -10,6 +10,7 @@ import { FindBar } from "@/components/find-bar";
 import { TerminalLinkCard } from "@/components/terminal-link-card";
 import { useTheme } from "@/contexts/theme-context";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import {
@@ -208,6 +209,7 @@ export function GridTerminal({
   const resolvedPalette = useMemo(() => new ResolvedPalette(activePalette), [activePalette]);
   const { bindings: appBindings, host: keybindingHost } = useKeybindings();
   const tabLinkCtx = useTabLinkContext();
+  const shellHosts = useShellTerminalLinkHosts();
   const hostConn = useHostConnection();
 
   const mux =
@@ -1369,12 +1371,16 @@ export function GridTerminal({
   }, [preeditText, metrics.cellWidthCss, metrics.cellHeightCss]);
 
   const linkClassification = hoveredLink
-    ? classifyTerminalLink(hoveredLink.link.uri, [
-        tabLinkCtx.canonicalUrl,
-        tabLinkCtx.windowOrigin ||
-          hostConn.origin ||
-          (typeof window !== "undefined" ? window.location.origin : ""),
-      ])
+    ? classifyTerminalLink(
+        hoveredLink.link.uri,
+        [
+          tabLinkCtx.canonicalUrl,
+          tabLinkCtx.windowOrigin ||
+            hostConn.origin ||
+            (typeof window !== "undefined" ? window.location.origin : ""),
+        ],
+        shellHosts,
+      )
     : null;
 
   return (
