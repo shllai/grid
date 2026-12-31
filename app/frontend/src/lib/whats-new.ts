@@ -1,7 +1,7 @@
 import { notifyLocalStorageKey, subscribeLocalStorageKey } from "./local-storage-subscription";
 
 const configuredBase = import.meta.env.VITE_WHATS_NEW_BASE?.trim();
-export const WHATS_NEW_BASE = `${(configuredBase || "https://shllai.github.io/grid").replace(/\/+$/, "")}/`;
+export const WHATS_NEW_BASE = `${(configuredBase || "https://grid.hexokit.com").replace(/\/+$/, "")}/`;
 
 const POST_ID = /^[0-9]{1,3}\.[0-9]{1,4}(?:-[a-z0-9]{1,16})?$/;
 export const RELEASE_MINOR = /^[0-9]+\.[0-9]+$/;
