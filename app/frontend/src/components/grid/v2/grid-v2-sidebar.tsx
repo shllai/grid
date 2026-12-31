@@ -53,7 +53,7 @@ export function GridV2Sidebar({
 
   return (
     <div
-      data-testid="grid-v2-sidebar"
+      data-testid="grid-sidebar"
       className="flex h-full flex-col bg-bg-sidebar text-text-primary text-xs font-mono select-none"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border">

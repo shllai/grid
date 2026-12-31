@@ -72,38 +72,57 @@ async function mockBackend(
     /* accept and hold the socket open; send nothing */
   });
 
-  await page.route("**/api/grid/host", (route) =>
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         store_state: "ok",
-        host: {
-          schema_version: 1,
+        workspace: {
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
           rev: 2,
           updated_at: "2026-12-29T00:00:00Z",
-          workspace_order: ["ws_1", "ws_2"],
-          workspaces: {},
+          name: "dev-host",
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          page_order: ["pg_3mx8k4qp9w2d"],
+          pages: {
+            pg_3mx8k4qp9w2d: {
+              id: "pg_3mx8k4qp9w2d",
+              title: "regular",
+              focused_pane_id: "pane_01",
+              focused_tab_id: "tab_7kf3m9x2qp4d",
+              layout: {
+                type: "pane",
+                id: "pane_01",
+                active_tab_id: "tab_7kf3m9x2qp4d",
+                tab_ids: ["tab_7kf3m9x2qp4d"],
+              },
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
+            },
+          },
+          tabs: {
+            tab_7kf3m9x2qp4d: {
+              id: "tab_7kf3m9x2qp4d",
+              page_id: "pg_3mx8k4qp9w2d",
+              kind: "terminal",
+              title: "Shell",
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
+            },
+          },
+          plan_bindings: [],
         },
-        workspaces: [
-          {
-            id: "ws_1",
-            slug: "regular",
-            name: "regular",
-            store_state: "ok",
-            tab_count: 1,
-            mux_running: false,
-          },
-          {
-            id: "ws_2",
-            slug: "guarded",
-            name: "guarded",
-            protected: true,
-            store_state: "ok",
-            tab_count: 1,
-            mux_running: true,
-          },
-        ],
+        selection: {
+          selected_page_id: "pg_3mx8k4qp9w2d",
+          focused_tab_id: "tab_7kf3m9x2qp4d",
+          visible_tab_ids: ["tab_7kf3m9x2qp4d"],
+        },
+        tabs: {
+          tab_7kf3m9x2qp4d: { id: "tab_7kf3m9x2qp4d", kind: "terminal", state: "live" },
+        },
+        engine: { reachable: true, status: "running" },
       }),
     }),
   );
@@ -169,9 +188,8 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
     await expect(card.getByText("not running")).toBeVisible();
     await expect(card.getByRole("button", { name: "View" })).toHaveCount(0);
 
-    const workspaces = page.getByRole("region", { name: "Workspaces" });
-    await expect(workspaces.getByTestId("shield-guarded")).toBeVisible();
-    await expect(workspaces.getByTestId("shield-regular")).toHaveCount(0);
+    const pagesRegion = page.getByRole("region", { name: "Pages" });
+    await expect(pagesRegion).toContainText("regular");
   });
 
   /**

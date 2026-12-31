@@ -12,11 +12,16 @@
  * - Plan-binding client methods -> plan PR (`SHL-203`)
  */
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { PlansSection } from "@/components/sidebar/plans-section";
+import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import {
   GridV2WorkspaceProvider,
   useGridV2Workspace,
 } from "@/contexts/grid-v2-workspace-context";
+import { useRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
+import { useIsMobile } from "@/hooks/use-is-mobile";
 import { gridV2PageToSidebarModel } from "@/lib/grid-v2-view-adapters";
 import type { HostConnection } from "@/lib/host-connection";
 import { GridV2Stage } from "./grid-v2-stage";
@@ -50,16 +55,95 @@ export interface GridV2ShellEntryProps {
   /** Single explicit connection override when `hosts` is omitted. */
   connection?: HostConnection;
   initialHostId?: string;
+  /** Mount live `<GridTerminal>` and `<iframe>` views (defaults true when `hosts` is omitted). */
+  liveViews?: boolean;
+}
+
+function LiveSidebarFooter({ hostId }: { hostId: string | null }) {
+  const navigate = useNavigate();
+  return (
+    <div className="border-t border-border px-2 py-2 shrink-0 overflow-y-auto max-h-[45%]">
+      <PlansSection
+        activePlanId={null}
+        onOpenPlan={(slugId) => void navigate({ to: "/plan/$id", params: { id: slugId } })}
+        onOpenPlanQueue={(slugId) =>
+          void navigate({ to: "/plan/$id", params: { id: slugId } })
+        }
+        onOpenWorkspace={(targetHostId) =>
+          void navigate({ to: "/workspace/$workspace", params: { workspace: targetHostId || hostId || "" } })
+        }
+      />
+    </div>
+  );
+}
+
+function LiveTopBarBridge({
+  hostId,
+  pageTitle,
+  tabTitle,
+}: {
+  hostId: string;
+  pageTitle: string;
+  tabTitle: string;
+}) {
+  const { sidebarOpen } = useChromeState();
+  const { setSidebarOpen } = useChromeDispatch();
+  const onToggleSidebar = useCallback(
+    () => setSidebarOpen(!sidebarOpen),
+    [setSidebarOpen, sidebarOpen],
+  );
+  const slot = useMemo(
+    () => ({
+      connected: true,
+      sessions: [],
+      currentSession: null,
+      currentWindow: null,
+      sessionName: pageTitle,
+      windowName: tabTitle,
+      sidebarOpen,
+      server: hostId,
+      onNavigate: () => {},
+      onToggleSidebar,
+    }),
+    [hostId, onToggleSidebar, pageTitle, sidebarOpen, tabTitle],
+  );
+  useRegisterTopBarSlot(slot);
+  return null;
+}
+
+function LiveSidebarGate({ children }: { children: React.ReactNode }) {
+  const isMobile = useIsMobile();
+  const { sidebarOpen } = useChromeState();
+  const { dismissSidebar } = useChromeDispatch();
+
+  if (isMobile) {
+    if (!sidebarOpen) return null;
+    return (
+      <div className="fixed inset-0 z-40 flex">
+        <div className="relative z-10 h-full">{children}</div>
+        <button
+          type="button"
+          aria-label="Close sidebar"
+          className="flex-1 bg-black/40"
+          onClick={dismissSidebar}
+        />
+      </div>
+    );
+  }
+  if (!sidebarOpen) return null;
+  return <>{children}</>;
 }
 
 function GridV2InnerShell({
   hosts,
   activeHostId,
   onSelectHost,
+  liveViews = false,
 }: {
   hosts?: HostConnection[];
   activeHostId?: string | null;
   onSelectHost?: (hostId: string) => void;
+  liveViews?: boolean;
 }) {
   const ctx = useGridV2Workspace();
   const {
@@ -87,20 +171,12 @@ function GridV2InnerShell({
   const otherHosts = (hosts ?? []).filter((h) => h.hostId && h.hostId !== activeHostId);
   const otherPages = pages.filter((p) => p.id !== selectedPage?.id);
 
-  return (
-    <div
-      data-testid="grid-v2-shell"
-      data-host-id={hostId ?? ""}
-      data-selected-page-id={selection.selected_page_id ?? ""}
-      data-focused-tab-id={selection.focused_tab_id ?? ""}
-      data-visible-tab-ids={selection.visible_tab_ids.join(",")}
-      className="flex h-screen w-full min-h-0 bg-bg-primary text-text-primary font-mono"
+  const asideEl = (
+    <aside
+      data-testid={liveViews ? "grid-sidebar" : "grid-v2-rail"}
+      aria-label="Sidebar"
+      className="w-64 h-full shrink-0 border-r border-border bg-bg-card flex flex-col min-h-0"
     >
-      {/* Minimal adapter rail (full multi-host sidebar UX belongs to SHL-200) */}
-      <aside
-        data-testid="grid-v2-rail"
-        className="w-64 shrink-0 border-r border-border bg-bg-card flex flex-col min-h-0"
-      >
         {hosts && hosts.length > 0 && onSelectHost && (
           <div
             data-testid="grid-v2-host-switcher"
@@ -228,7 +304,27 @@ function GridV2InnerShell({
             </div>
           ))}
         </div>
+        {liveViews && <LiveSidebarFooter hostId={hostId} />}
       </aside>
+  );
+
+  return (
+    <div
+      data-testid="grid-v2-shell"
+      data-host-id={hostId ?? ""}
+      data-selected-page-id={selection.selected_page_id ?? ""}
+      data-focused-tab-id={selection.focused_tab_id ?? ""}
+      data-visible-tab-ids={selection.visible_tab_ids.join(",")}
+      className={`flex ${liveViews ? "h-full flex-1" : "h-screen"} w-full min-h-0 bg-bg-primary text-text-primary font-mono`}
+    >
+      {liveViews && (
+        <LiveTopBarBridge
+          hostId={hostId ?? ""}
+          pageTitle={selectedPage?.title ?? ""}
+          tabTitle={focusedTab?.title ?? ""}
+        />
+      )}
+      {liveViews ? <LiveSidebarGate>{asideEl}</LiveSidebarGate> : asideEl}
 
       {/* Main stage & minimal adapter status header (full toolbar/confirm UX belongs to SHL-199) */}
       <main className="flex-1 flex flex-col min-h-0 min-w-0">
@@ -354,6 +450,7 @@ function GridV2InnerShell({
             reconciledTabs={reconciledTabs}
             selection={selection}
             maximizedTabId={maximizedTabId}
+            liveViews={liveViews}
             onSelectTab={(tid) => void ctx.selectTab(tid)}
             onSplitTab={(tid, dir) => {
               void ctx.splitTab(tid, dir, { kind: "terminal", title: "Split Terminal" });
@@ -391,6 +488,7 @@ export function GridV2ShellEntry({
   hosts,
   connection,
   initialHostId,
+  liveViews,
 }: GridV2ShellEntryProps) {
   const [selectedHostId, setSelectedHostId] = useState<string | null>(
     () => initialHostId ?? hosts?.[0]?.hostId ?? hosts?.[0]?.origin ?? null,
@@ -405,12 +503,15 @@ export function GridV2ShellEntry({
     return connection;
   }, [hosts, selectedHostId, connection]);
 
+  const effectiveLiveViews = liveViews ?? (!hosts || hosts.length === 0);
+
   return (
     <GridV2WorkspaceProvider connection={activeConnection}>
       <GridV2InnerShell
         hosts={hosts}
         activeHostId={activeConnection?.hostId ?? activeConnection?.origin ?? null}
         onSelectHost={setSelectedHostId}
+        liveViews={effectiveLiveViews}
       />
     </GridV2WorkspaceProvider>
   );

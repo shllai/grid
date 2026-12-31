@@ -58,8 +58,8 @@ describe("host-connection", () => {
     const hostA = bundledConn({ hostId: "h1", origin: "http://127.0.0.1:21001", wsOrigin: "ws://127.0.0.1:21001" });
     const hostB = bundledConn({ hostId: "h2", origin: "https://host-b.ts.net", wsOrigin: "wss://host-b.ts.net" });
 
-    expect(resolveHostHttpUrl("/api/grid/host", hostA)).toBe("http://127.0.0.1:21001/api/grid/host");
-    expect(resolveHostHttpUrl("/api/grid/host", hostB)).toBe("https://host-b.ts.net/api/grid/host");
+    expect(resolveHostHttpUrl("/api/grid/workspace", hostA)).toBe("http://127.0.0.1:21001/api/grid/workspace");
+    expect(resolveHostHttpUrl("/api/grid/workspace", hostB)).toBe("https://host-b.ts.net/api/grid/workspace");
     expect(resolveHostWsUrl("/ws/grid/terminals", hostA)).toBe("ws://127.0.0.1:21001/ws/grid/terminals");
     expect(resolveHostWsUrl("/ws/state", hostB)).toBe("wss://host-b.ts.net/ws/state");
 
@@ -109,7 +109,7 @@ describe("host-connection", () => {
 
     expect(conn.status).toBe("cert_error");
     expect(conn.errorCode).toBe("ERR_CERT_AUTHORITY_INVALID");
-    await expect(hostFetch("/api/grid/host", undefined, conn)).rejects.toBeInstanceOf(
+    await expect(hostFetch("/api/grid/workspace", undefined, conn)).rejects.toBeInstanceOf(
       HostConnectionBlockedError,
     );
   });
@@ -144,7 +144,7 @@ describe("host-connection", () => {
     });
     expect(incompat.status).toBe("version_incompatible");
     expect(incompat.negotiatedApiVersion).toBeNull();
-    await expect(hostFetch("/api/grid/workspaces", { method: "POST" }, incompat)).rejects.toBeInstanceOf(
+    await expect(hostFetch("/api/grid/pages", { method: "POST" }, incompat)).rejects.toBeInstanceOf(
       HostConnectionBlockedError,
     );
   });
@@ -204,7 +204,7 @@ describe("host-connection", () => {
       origin: "http://127.0.0.1:21001",
     });
     expect(connA.status).toBe("auth_required");
-    await expect(hostFetch("/api/grid/host", undefined, connA)).rejects.toBeInstanceOf(
+    await expect(hostFetch("/api/grid/workspace", undefined, connA)).rejects.toBeInstanceOf(
       HostConnectionBlockedError,
     );
 
@@ -215,7 +215,7 @@ describe("host-connection", () => {
 
     // Token is never leaked to another host origin.
     const hostBConn = bundledConn({ hostId: "hB", origin: "http://127.0.0.1:21002" });
-    await hostFetch("/api/grid/host", undefined, hostBConn);
+    await hostFetch("/api/grid/workspace", undefined, hostBConn);
     const lastCallInit = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]?.[1] as RequestInit | undefined;
     expect(new Headers(lastCallInit?.headers).get("Authorization")).toBeNull();
 

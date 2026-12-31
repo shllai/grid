@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GridTerminal } from "@/components/grid-terminal/grid-terminal";
 import {
   adaptGridV2PlanView,
   adaptGridV2SettingsView,
@@ -19,6 +20,7 @@ export interface GridV2TabViewProps {
   workspace: WorkspaceDocV2;
   selection: WorkspaceSelection;
   readOnly?: boolean;
+  liveViews?: boolean;
   onFocusTab: (tabId: string) => void;
   onRespawnTab?: (tabId: string) => void;
   onUpdateWebviewUrl?: (tabId: string, url: string) => void;
@@ -39,6 +41,7 @@ export function GridV2TabView({
   workspace,
   selection,
   readOnly = false,
+  liveViews = false,
   onFocusTab,
   onRespawnTab,
   onUpdateWebviewUrl,
@@ -88,21 +91,34 @@ export function GridV2TabView({
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col justify-between pt-2 gap-2">
-          <div className="space-y-1 text-text-secondary">
-            <div>cwd: {view.cwd || "—"}</div>
-            <div>target: {view.streamTarget}</div>
-            <div data-testid={`grid-v2-tab-address-${tab.id}`} className="truncate">
-              address: {address.displayAddress}
+          {liveViews && view.liveState === "live" ? (
+            <div className="flex-1 min-h-0 relative overflow-hidden">
+              <GridTerminal
+                target={view.streamTarget}
+                priority={view.posture.priority}
+                focused={view.posture.focused}
+                readOnly={readOnly}
+                takeOwnership={!readOnly}
+                allowTakeover={!readOnly}
+              />
             </div>
-            {!address.canCopyLink && address.linkUnavailableReason && (
-              <div
-                data-testid={`grid-v2-link-unavailable-${tab.id}`}
-                className="text-[11px] text-amber-300/90"
-              >
-                {address.linkUnavailableReason}
+          ) : (
+            <div className="space-y-1 text-text-secondary">
+              <div>cwd: {view.cwd || "—"}</div>
+              <div>target: {view.streamTarget}</div>
+              <div data-testid={`grid-v2-tab-address-${tab.id}`} className="truncate">
+                address: {address.displayAddress}
               </div>
-            )}
-          </div>
+              {!address.canCopyLink && address.linkUnavailableReason && (
+                <div
+                  data-testid={`grid-v2-link-unavailable-${tab.id}`}
+                  className="text-[11px] text-amber-300/90"
+                >
+                  {address.linkUnavailableReason}
+                </div>
+              )}
+            </div>
+          )}
 
           {view.liveState !== "live" && onRespawnTab && (
             <div>
@@ -143,13 +159,13 @@ export function GridV2TabView({
           <span className="font-medium truncate">◎ {view.title}</span>
           <span className="text-[10px] text-text-muted">{view.liveState}</span>
         </div>
-        <div className="flex-1 min-h-0 overflow-auto pt-2 space-y-2">
-          <div data-testid={`grid-v2-tab-address-${tab.id}`} className="text-text-secondary truncate">
+        <div className="flex-1 min-h-0 flex flex-col pt-2 gap-2">
+          <div data-testid={`grid-v2-tab-address-${tab.id}`} className="text-text-secondary truncate shrink-0">
             address: {address.displayAddress}
           </div>
           {onUpdateWebviewUrl ? (
             <form
-              className="flex items-center gap-1.5"
+              className="flex items-center gap-1.5 shrink-0"
               onSubmit={(e) => {
                 e.preventDefault();
                 onUpdateWebviewUrl(tab.id, urlDraft);
@@ -170,9 +186,16 @@ export function GridV2TabView({
               </button>
             </form>
           ) : (
-            <div className="text-text-secondary truncate">
+            <div className="text-text-secondary truncate shrink-0">
               {view.isEmptyUrl ? "No URL set" : view.url}
             </div>
+          )}
+          {liveViews && !view.isEmptyUrl && (
+            <iframe
+              src={view.url}
+              title={view.title || "Webview"}
+              className="flex-1 min-h-0 w-full border border-border rounded bg-bg-card"
+            />
           )}
         </div>
       </div>

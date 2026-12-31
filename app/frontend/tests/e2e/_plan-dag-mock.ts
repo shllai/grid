@@ -699,73 +699,65 @@ export async function mockPlanDag(
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
   const gridSlugs = Array.from(new Set([PLAN_SERVER, ...(options?.extraServers ?? [])]));
-  await page.route("**/api/grid/host", (route) =>
+  const pages: Record<string, unknown> = {};
+  const tabs: Record<string, unknown> = {};
+  const tabStates: Record<string, unknown> = {};
+  const pageOrder: string[] = [];
+  gridSlugs.forEach((s, idx) => {
+    const pgId = `pg_3mx8k4qp9w2${String.fromCharCode(97 + (idx % 26))}`;
+    const tabId = `tab_7kf3m9x2qp4${String.fromCharCode(97 + (idx % 26))}`;
+    pageOrder.push(pgId);
+    pages[pgId] = {
+      id: pgId,
+      title: s,
+      focused_pane_id: `pane_0${idx + 1}`,
+      focused_tab_id: tabId,
+      layout: {
+        type: "pane",
+        id: `pane_0${idx + 1}`,
+        active_tab_id: tabId,
+        tab_ids: [tabId],
+      },
+      created_at: "2026-12-29T00:00:00Z",
+      updated_at: "2026-12-29T00:00:00Z",
+    };
+    tabs[tabId] = {
+      id: tabId,
+      page_id: pgId,
+      kind: "webview",
+      title: "home-win",
+      webview: { url: "about:blank" },
+      created_at: "2026-12-29T00:00:00Z",
+      updated_at: "2026-12-29T00:00:00Z",
+    };
+    tabStates[tabId] = { id: tabId, kind: "webview", state: "ready" };
+  });
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       json: {
         store_state: "ok",
-        host: {
-          schema_version: 1,
+        workspace: {
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
           rev: gridSlugs.length,
           updated_at: "2026-12-29T00:00:00Z",
-          workspace_order: gridSlugs.map((s) => `ws_${s}`),
-          workspaces: {},
+          name: PLAN_SERVER,
+          selected_page_id: pageOrder[0] ?? "",
+          page_order: pageOrder,
+          pages,
+          tabs,
+          plan_bindings: [],
         },
-        workspaces: gridSlugs.map((s) => ({
-          id: `ws_${s}`,
-          slug: s,
-          name: s,
-          store_state: "ok",
-          tab_count: 1,
-          mux_running: false,
-        })),
+        selection: {
+          selected_page_id: pageOrder[0] ?? "",
+          focused_tab_id: "tab_7kf3m9x2qp4a",
+          visible_tab_ids: ["tab_7kf3m9x2qp4a"],
+        },
+        tabs: tabStates,
+        engine: { reachable: false, status: "stopped" },
       },
     }),
   );
-  await page.route("**/api/grid/workspaces/*/closed", (route) =>
-    route.fulfill({ json: { entries: [] } }),
-  );
-  await page.route("**/api/grid/workspaces/*", (route) => {
-    const seg = new URL(route.request().url()).pathname.split("/").pop() ?? PLAN_SERVER;
-    const slug = seg.startsWith("ws_") ? seg.slice(3) : seg;
-    const wsId = `ws_${slug}`;
-    return route.fulfill({
-      json: {
-        store_state: "ok",
-        workspace: {
-          schema_version: 1,
-          rev: 1,
-          updated_at: "2026-12-29T00:00:00Z",
-          id: wsId,
-          slug,
-          name: slug,
-          tab_order: ["tab_1"],
-          tabs: {
-            tab_1: {
-              id: "tab_1",
-              title: "home-win",
-              focused_stack_id: "stk_1",
-              layout: {
-                type: "stack",
-                id: "stk_1",
-                active_surface_id: "sfc_1",
-                surface_ids: ["sfc_1"],
-              },
-            },
-          },
-          surfaces: {
-            sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: "home-win" },
-          },
-          resources: {
-            res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } },
-          },
-        },
-        surfaces: {
-          sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
-        },
-        engine: { reachable: false, status: "stopped" },
-      },
-    });
-  });
   await page.route("**/api/servers", (route) =>
     route.fulfill({ json: serverNames.map((name) => ({ name, sessionCount: 1 })) }),
   );

@@ -95,51 +95,29 @@ async function setupUpdateWatchMock(
   const handle: UpdateWatchMockHandle = { posts: [] };
 
   await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
-  await page.route("**/api/grid/host", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        store_state: "ok",
-        host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_work"], workspaces: {} },
-        workspaces: [
-          {
-            id: "ws_work",
-            slug: "work",
-            name: "Work",
-            store_state: "ok",
-            tab_count: 0,
-            mux_running: false,
-          },
-        ],
-      }),
-    }),
-  );
-  await page.route("**/api/grid/workspaces/*", (route) =>
+  await page.route("**/api/grid/workspace", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         store_state: "ok",
         workspace: {
-          schema_version: 1,
+          schema_version: 3,
+          host_id: "host_y8m4k2qx7n3p",
           rev: 1,
           updated_at: "",
-          id: "ws_work",
-          slug: "work",
           name: "Work",
-          tab_order: [],
+          selected_page_id: "",
+          page_order: [],
+          pages: {},
           tabs: {},
-          surfaces: {},
-          resources: {},
+          plan_bindings: [],
         },
-        surfaces: {},
+        selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+        tabs: {},
         engine: { reachable: false, status: "stopped" },
       }),
     }),
-  );
-  await page.route("**/api/grid/workspaces/*/closed", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: '{"entries":[]}' }),
   );
   await page.route("**/api/servers", (route) =>
     route.fulfill({

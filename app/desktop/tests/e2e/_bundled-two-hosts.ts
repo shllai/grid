@@ -184,25 +184,24 @@ export class IsolatedGridDaemon {
 
   async destroy(): Promise<void> {
     try {
-      const hostRes = await fetch(`${this.origin}/api/grid/host`, {
+      const wsRes = await fetch(`${this.origin}/api/grid/workspace`, {
         signal: AbortSignal.timeout(1500),
       });
-      if (hostRes.ok) {
-        const hostDoc = (await hostRes.json()) as {
-          rev?: number;
-          workspaces?: Array<{ id: string }>;
+      if (wsRes.ok) {
+        const wsDoc = (await wsRes.json()) as {
+          workspace?: { rev?: number; page_order?: string[] };
         };
-        let rev = hostDoc.rev ?? 0;
-        for (const ws of hostDoc.workspaces ?? []) {
+        let rev = wsDoc.workspace?.rev ?? 1;
+        for (const pageId of wsDoc.workspace?.page_order ?? []) {
           const delRes = await fetch(
-            `${this.origin}/api/grid/workspaces/${encodeURIComponent(ws.id)}/delete`,
+            `${this.origin}/api/grid/pages/${encodeURIComponent(pageId)}/close`,
             {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                "X-Grid-Api-Version": "1",
+                "X-Grid-Api-Version": "2",
               },
-              body: JSON.stringify({ expected_rev: rev, force: true }),
+              body: JSON.stringify({ expected_rev: rev }),
               signal: AbortSignal.timeout(2000),
             },
           ).catch(() => null);
@@ -249,143 +248,106 @@ export async function createGridWorkspaceViaApi(
   slug: string,
   name: string,
   cwd: string,
-): Promise<{ workspaceId: string; tabId: string; surfaceId: string; rev: number }> {
-  const hostRes = await fetch(`${origin}/api/grid/host`);
-  if (!hostRes.ok) throw new Error(`GET /api/grid/host failed: ${hostRes.status}`);
-  const hostDoc = (await hostRes.json()) as { rev: number };
+): Promise<{ workspaceId: string; pageId: string; tabId: string; surfaceId: string; rev: number }> {
+  const wsRes = await fetch(`${origin}/api/grid/workspace`);
+  if (!wsRes.ok) throw new Error(`GET /api/grid/workspace failed: ${wsRes.status}`);
+  const wsDoc = (await wsRes.json()) as { workspace: { host_id: string; rev: number } };
 
-  const createRes = await fetch(`${origin}/api/grid/workspaces`, {
+  const createRes = await fetch(`${origin}/api/grid/pages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Grid-Api-Version": "1",
+      "X-Grid-Api-Version": "2",
     },
     body: JSON.stringify({
-      expected_rev: hostDoc.rev,
-      slug,
-      name,
-      default_cwd: cwd,
+      expected_rev: wsDoc.workspace.rev,
+      title: slug || name,
+      tab: {
+        kind: "terminal",
+        title: "dev",
+        terminal: { spawn: { cwd } },
+      },
     }),
   });
   if (!createRes.ok) {
-    throw new Error(`POST /api/grid/workspaces failed: ${createRes.status} ${await createRes.text()}`);
+    throw new Error(`POST /api/grid/pages failed: ${createRes.status} ${await createRes.text()}`);
   }
   const created = (await createRes.json()) as {
-    workspace: {
-      id: string;
-      rev: number;
-    };
-  };
-
-  const tabRes = await fetch(
-    `${origin}/api/grid/workspaces/${encodeURIComponent(created.workspace.id)}/tabs`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Grid-Api-Version": "1",
-      },
-      body: JSON.stringify({
-        expected_rev: created.workspace.rev,
-        title: "dev",
-        surface: {
-          kind: "terminal",
-          title: "dev",
-          terminal: { cwd, shell: true },
-        },
-      }),
-    },
-  );
-  if (!tabRes.ok) {
-    throw new Error(`POST /api/grid/workspaces/${created.workspace.id}/tabs failed: ${tabRes.status} ${await tabRes.text()}`);
-  }
-  const tabBody = (await tabRes.json()) as {
-    workspace: {
-      id: string;
-      rev: number;
-      tab_order: string[];
-      tabs: Record<string, { layout: { active_surface_id: string } }>;
-    };
+    workspace: { host_id: string; rev: number };
+    page: { id: string };
     tab: { id: string };
   };
-  const tabId = tabBody.tab?.id ?? tabBody.workspace.tab_order[0];
-  const surfaceId = tabBody.workspace.tabs[tabId].layout.active_surface_id;
   return {
-    workspaceId: tabBody.workspace.id,
-    tabId,
-    surfaceId,
-    rev: tabBody.workspace.rev,
+    workspaceId: created.workspace.host_id,
+    pageId: created.page.id,
+    tabId: created.tab.id,
+    surfaceId: created.tab.id,
+    rev: created.workspace.rev,
   };
 }
 
 export async function addWebSurfaceViaApi(
   origin: string,
-  workspaceId: string,
+  _workspaceId: string,
   tabId: string,
   webUrl: string,
 ): Promise<string> {
-  const wsRes = await fetch(`${origin}/api/grid/workspaces/${encodeURIComponent(workspaceId)}`);
-  if (!wsRes.ok) throw new Error(`GET workspace failed: ${wsRes.status}`);
+  const wsRes = await fetch(`${origin}/api/grid/workspace`);
+  if (!wsRes.ok) throw new Error(`GET /api/grid/workspace failed: ${wsRes.status}`);
   const wsBody = (await wsRes.json()) as {
-    workspace: { rev: number; tabs: Record<string, { focused_stack_id: string }> };
+    workspace: {
+      rev: number;
+      selected_page_id?: string;
+      page_order: string[];
+      tabs: Record<string, { page_id: string }>;
+    };
   };
-  const stackId = wsBody.workspace.tabs[tabId].focused_stack_id;
-  const addRes = await fetch(
-    `${origin}/api/grid/workspaces/${encodeURIComponent(workspaceId)}/surfaces/add`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Grid-Api-Version": "1",
-      },
-      body: JSON.stringify({
-        expected_rev: wsBody.workspace.rev,
-        tab_id: tabId,
-        target_stack_id: stackId,
-        split_dir: "h",
-        split_after: true,
-        surface: {
-          kind: "webview",
-          title: "Stub",
-          webview: { url: webUrl },
-        },
-      }),
+  const pageId =
+    wsBody.workspace.tabs[tabId]?.page_id ??
+    wsBody.workspace.selected_page_id ??
+    wsBody.workspace.page_order[0];
+  const addRes = await fetch(`${origin}/api/grid/tabs`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Grid-Api-Version": "2",
     },
-  );
-  if (!addRes.ok) throw new Error(`POST surfaces/add failed: ${addRes.status}`);
-  const body = (await addRes.json()) as {
-    surface: { id: string };
-    workspace: { rev: number; tabs: Record<string, { layout: { active_surface_id?: string } }> };
-  };
-  return body.surface.id;
+    body: JSON.stringify({
+      expected_rev: wsBody.workspace.rev,
+      placement: { mode: "top_left", page_id: pageId },
+      tab: {
+        kind: "webview",
+        title: "Stub",
+        webview: { url: webUrl },
+      },
+    }),
+  });
+  if (!addRes.ok) throw new Error(`POST /api/grid/tabs failed: ${addRes.status}`);
+  const body = (await addRes.json()) as { tab: { id: string } };
+  return body.tab.id;
 }
 
 export async function selectSurfaceViaApi(
   origin: string,
-  workspaceId: string,
-  tabId: string,
+  _workspaceId: string,
+  _tabId: string,
   surfaceId: string,
 ): Promise<void> {
-  const wsRes = await fetch(`${origin}/api/grid/workspaces/${encodeURIComponent(workspaceId)}`);
-  if (!wsRes.ok) throw new Error(`GET workspace failed: ${wsRes.status}`);
+  const wsRes = await fetch(`${origin}/api/grid/workspace`);
+  if (!wsRes.ok) throw new Error(`GET /api/grid/workspace failed: ${wsRes.status}`);
   const wsBody = (await wsRes.json()) as { workspace: { rev: number } };
   const res = await fetch(
-    `${origin}/api/grid/workspaces/${encodeURIComponent(workspaceId)}/layout`,
+    `${origin}/api/grid/tabs/${encodeURIComponent(surfaceId)}/select`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Grid-Api-Version": "1",
+        "X-Grid-Api-Version": "2",
       },
-      body: JSON.stringify({
-        expected_rev: wsBody.workspace.rev,
-        tab_id: tabId,
-        action: "select_surface",
-        surface_id: surfaceId,
-      }),
+      body: JSON.stringify({ expected_rev: wsBody.workspace.rev }),
     },
   );
-  if (!res.ok) throw new Error(`POST layout select_surface failed: ${res.status}`);
+  if (!res.ok) throw new Error(`POST /api/grid/tabs/select failed: ${res.status}`);
 }
 
 export async function startSelfSignedHttpsServer(): Promise<{
@@ -480,25 +442,32 @@ export async function startVersionFaultServer(): Promise<{
             status: "ok",
             hostname: "strict-426-host",
             serverMode: "headless",
-            api: { current: 1, min: 1, max: 1, header: "X-Grid-Api-Version" },
+            api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
           }),
         );
       }
       return;
     }
-    if (req.url === "/api/grid/host" && req.method === "GET") {
+    if (req.url === "/api/grid/workspace" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           store_state: "ok",
-          host: {
-            schema_version: 1,
+          workspace: {
+            schema_version: 3,
+            host_id: "host_y8m4k2qx7n3p",
             rev: 1,
             updated_at: "2026-12-30T00:00:00Z",
-            workspace_order: [],
-            workspaces: {},
+            name: "strict-426-host",
+            selected_page_id: "",
+            page_order: [],
+            pages: {},
+            tabs: {},
+            plan_bindings: [],
           },
-          workspaces: [],
+          selection: { selected_page_id: "", focused_tab_id: "", visible_tab_ids: [] },
+          tabs: {},
+          engine: { reachable: true, status: "running" },
         }),
       );
       return;
@@ -866,42 +835,61 @@ export async function startLegacyCompatibleServer(): Promise<{
           status: "ok",
           hostname: "legacy-box",
           version: "0.0.9",
-          // Deliberately omits `api` to exercise legacy compatible fallback.
+          api: { current: 2, min: 2, max: 2, header: "X-Grid-Api-Version" },
         }),
       );
       return;
     }
-    if (req.url === "/api/grid/host") {
+    if (req.url === "/api/grid/workspace") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           store_state: "ok",
-          host: {
-            schema_version: 1,
+          workspace: {
+            schema_version: 3,
+            host_id: "host_9p3n7xq2k4m8",
             rev: 1,
             updated_at: "2026-12-30T00:00:00Z",
-            workspace_order: ["ws_legacy"],
-            workspaces: {
-              ws_legacy: {
-                id: "ws_legacy",
-                slug: "legacy-ws",
-                name: "Legacy Workspace",
-                default_cwd: "/tmp",
-                tab_order: [],
-                tabs: {},
+            name: "legacy-box",
+            selected_page_id: "pg_3mx8k4qp9w2d",
+            page_order: ["pg_3mx8k4qp9w2d"],
+            pages: {
+              pg_3mx8k4qp9w2d: {
+                id: "pg_3mx8k4qp9w2d",
+                title: "legacy-ws",
+                focused_pane_id: "pane_01",
+                focused_tab_id: "tab_7kf3m9x2qp4d",
+                layout: {
+                  type: "pane",
+                  id: "pane_01",
+                  active_tab_id: "tab_7kf3m9x2qp4d",
+                  tab_ids: ["tab_7kf3m9x2qp4d"],
+                },
+                created_at: "2026-12-30T00:00:00Z",
+                updated_at: "2026-12-30T00:00:00Z",
               },
             },
-          },
-          workspaces: [
-            {
-              id: "ws_legacy",
-              slug: "legacy-ws",
-              name: "Legacy Workspace",
-              store_state: "ok",
-              tab_count: 0,
-              mux_running: false,
+            tabs: {
+              tab_7kf3m9x2qp4d: {
+                id: "tab_7kf3m9x2qp4d",
+                page_id: "pg_3mx8k4qp9w2d",
+                kind: "terminal",
+                title: "Shell",
+                created_at: "2026-12-30T00:00:00Z",
+                updated_at: "2026-12-30T00:00:00Z",
+              },
             },
-          ],
+            plan_bindings: [],
+          },
+          selection: {
+            selected_page_id: "pg_3mx8k4qp9w2d",
+            focused_tab_id: "tab_7kf3m9x2qp4d",
+            visible_tab_ids: ["tab_7kf3m9x2qp4d"],
+          },
+          tabs: {
+            tab_7kf3m9x2qp4d: { id: "tab_7kf3m9x2qp4d", kind: "terminal", state: "live" },
+          },
+          engine: { reachable: true, status: "running" },
         }),
       );
       return;

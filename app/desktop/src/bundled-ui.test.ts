@@ -117,7 +117,7 @@ test("resolveBundledAssetRequest blocks traversal, symlinks, non-GET/HEAD, and v
     "grid-app://ui/assets/missing.js",
     "grid-app://ui/favicon.png",
     "grid-app://ui/api/health",
-    "grid-app://ui/api/grid/host",
+    "grid-app://ui/api/grid/workspace",
     "grid-app://ui/ws/state",
     "grid-app://ui/ws/grid/terminals",
     "grid-app://ui/proxy/123",
@@ -197,10 +197,10 @@ test("outbound confinement and WS header stripping scope strictly to the view's 
   assert.equal(shouldStripBundledWsHeaders("http://127.0.0.1:21001/api/health", hostA), false);
   assert.equal(shouldStripBundledWsHeaders("ws://127.0.0.1:21001/ws/state", null), false);
 
-  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/host", hostA, hostACanonical), true);
-  assert.equal(isBoundHostAuthTarget("https://host-a.ts.net/api/grid/host", hostA, hostACanonical), true);
+  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/workspace", hostA, hostACanonical), true);
+  assert.equal(isBoundHostAuthTarget("https://host-a.ts.net/api/grid/workspace", hostA, hostACanonical), true);
   assert.equal(isBoundHostAuthTarget("ws://127.0.0.1:21001/ws/state", hostA, hostACanonical), true);
-  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21002/api/grid/host", hostA, hostACanonical), false);
+  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21002/api/grid/workspace", hostA, hostACanonical), false);
   assert.equal(isBoundHostAuthTarget("grid-app://ui/", hostA, hostACanonical), false);
-  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/host", null), false);
+  assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/workspace", null), false);
 });

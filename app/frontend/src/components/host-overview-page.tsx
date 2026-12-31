@@ -420,6 +420,7 @@ export function HostOverviewPage() {
                       key={pg.id}
                       type="button"
                       data-testid={`grid-page-card-${pg.id}`}
+                      data-page-title={pg.title}
                       draggable={canDrag}
                       onDragStart={(e) => {
                         if (!canDrag) {

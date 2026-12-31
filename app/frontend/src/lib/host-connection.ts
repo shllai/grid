@@ -832,7 +832,7 @@ export async function connectToBoundHost(
     // connecting in bundled mode so GRID_API_TOKEN-protected hosts transition
     // immediately to auth_required before mounting the workspace UI.
     try {
-      const authProbe = await fetch(`${origin}/api/grid/host`, {
+      const authProbe = await fetch(`${origin}/api/grid/workspace`, {
         method: "GET",
         ...(reqHeaders ? { headers: reqHeaders } : {}),
       });

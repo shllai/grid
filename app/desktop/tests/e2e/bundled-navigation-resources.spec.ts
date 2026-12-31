@@ -208,7 +208,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ origin: string | null }> } } }).gridShell.host.get())) as { origin: string | null };
       return b.origin === daemonDirect.origin;
     });
-    await expect(directPage.getByTestId("grid-workspace-card-direct-ws")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(directPage.locator('[data-page-title="direct-ws"]')).toBeVisible({ timeout: READY_TIMEOUT });
     expect(wsDirect.workspaceId).toBeTruthy();
 
     // Add SSH-tunneled VM via bridge (same IPC the SSH form calls).
@@ -252,7 +252,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       return b.name === "SSH VM" && typeof b.origin === "string" && b.origin.startsWith("http://127.0.0.1:");
     });
 
-    await sshPage.getByTestId("grid-workspace-card-ssh-ws").click();
+    await sshPage.locator('[data-page-title="ssh-ws"]').click();
     const termSsh = sshPage.getByTestId(`grid-terminal-${wsSsh.surfaceId}`);
     await expect(termSsh).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
     await termSsh.click();
@@ -338,33 +338,27 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     await Promise.all([daemonA.start(), daemonB.start()]);
 
     const wsA = await createGridWorkspaceViaApi(daemonA.origin, "res-ws", "Resources WS", daemonA.homeDir);
-    // Add a vscode surface to the active tab.
-    const wsDocRes = await fetch(`${daemonA.origin}/api/grid/workspaces/${encodeURIComponent(wsA.workspaceId)}`);
+    // Add a code-server webview Tab to the active Page.
+    const wsDocRes = await fetch(`${daemonA.origin}/api/grid/workspace`);
     const wsDoc = (await wsDocRes.json()) as {
-      workspace: { rev: number; tabs: Record<string, { focused_stack_id: string }> };
+      workspace: { rev: number };
     };
-    const addCodeRes = await fetch(
-      `${daemonA.origin}/api/grid/workspaces/${encodeURIComponent(wsA.workspaceId)}/surfaces/add`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Grid-Api-Version": "1" },
-        body: JSON.stringify({
-          expected_rev: wsDoc.workspace.rev,
-          tab_id: wsA.tabId,
-          target_stack_id: wsDoc.workspace.tabs[wsA.tabId].focused_stack_id,
-          split_dir: "h",
-          split_after: true,
-          surface: {
-            kind: "vscode",
-            title: "Code",
-            vscode: { folder: daemonA.homeDir },
-          },
-        }),
-      },
-    );
+    const addCodeRes = await fetch(`${daemonA.origin}/api/grid/tabs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Grid-Api-Version": "2" },
+      body: JSON.stringify({
+        expected_rev: wsDoc.workspace.rev,
+        placement: { mode: "top_left", page_id: wsA.pageId },
+        tab: {
+          kind: "webview",
+          title: "Code editor",
+          webview: { url: `${daemonA.origin}/code/?folder=${encodeURIComponent(daemonA.homeDir)}` },
+        },
+      }),
+    });
     expect(addCodeRes.ok).toBe(true);
-    const addCodeBody = (await addCodeRes.json()) as { surface: { id: string } };
-    await selectSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, addCodeBody.surface.id);
+    const addCodeBody = (await addCodeRes.json()) as { tab: { id: string } };
+    await selectSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, addCodeBody.tab.id);
 
     const profile = newTempDir("grid-res-profile-");
     seedBundledHostsFile(profile, "host-a", [
@@ -383,8 +377,8 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       return b.hostId === "host-a";
     });
 
-    await page.getByTestId("grid-workspace-card-res-ws").click();
-    await expect(page).toHaveURL(/\/workspace\/res-ws/, { timeout: READY_TIMEOUT });
+    await page.locator('[data-page-title="res-ws"]').click();
+    await expect(page).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
 
     // CodeSurface mounts an <iframe> pointing at <daemonA.origin>/code/?folder=...
     const codeIframe = page.locator('iframe[title="Code editor"]');
@@ -490,7 +484,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     });
 
     // Navigate on Host A so history has >1 entry, then switch to Host B and back via deep link.
-    await winA.getByTestId("grid-workspace-card-shared-ws").click();
+    await winA.locator('[data-page-title="shared-ws"]').click();
     await expect(winA).toHaveURL(/\/workspace\/shared-ws(?:\/|$)/, {
       timeout: READY_TIMEOUT,
     });

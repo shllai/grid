@@ -91,9 +91,9 @@ base("default packaged Grid.app -> headless gridd -> restart gridd -> gmuxd term
       )) as { origin: string | null };
       return b.origin === daemon.origin;
     });
-    await expect(win.getByTestId("grid-workspace-card-alpha-ws")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(win.locator('[data-page-title="alpha-ws"]')).toBeVisible({ timeout: READY_TIMEOUT });
     await beat(win, 500);
-    await win.getByTestId("grid-workspace-card-alpha-ws").click();
+    await win.locator('[data-page-title="alpha-ws"]').click();
 
     const term = win.getByTestId(`grid-terminal-${ws.surfaceId}`);
     await expect(term).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });

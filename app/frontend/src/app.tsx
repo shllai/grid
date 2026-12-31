@@ -410,10 +410,16 @@ function AppLayoutContent() {
     const rec: Record<string, ProjectSession[] | undefined> = {};
     const ws = gridWorkspace?.workspace;
     if (ws) {
-      const sessionPath = ws.default_cwd || ws.operator_root;
-      rec[ws.host_id] = sessionPath
-        ? [{ name: ws.name || ws.host_id, sessionPath, windows: [] }]
-        : [];
+      for (const pageId of ws.page_order) {
+        const page = ws.pages[pageId];
+        if (!page) continue;
+        const key = page.title || pageId;
+        const tabCwd = Object.values(ws.tabs).find(
+          (t) => t.page_id === pageId && t.terminal?.spawn?.cwd,
+        )?.terminal?.spawn?.cwd;
+        const sessionPath = tabCwd || ws.default_cwd || ws.operator_root;
+        rec[key] = sessionPath ? [{ name: key, sessionPath, windows: [] }] : [];
+      }
     }
     return rec;
   }, [gridWorkspace]);

@@ -231,34 +231,22 @@ async function main() {
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    const hostDoc = await (await fetch(`${origin}/api/grid/host`)).json();
-    const wsCreated = await (
-      await fetch(`${origin}/api/grid/workspaces`, {
+    const wsDoc = await (await fetch(`${origin}/api/grid/workspace`)).json();
+    const pgCreated = await (
+      await fetch(`${origin}/api/grid/pages`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Grid-Api-Version": "1" },
+        headers: { "Content-Type": "application/json", "X-Grid-Api-Version": "2" },
         body: JSON.stringify({
-          expected_rev: hostDoc.rev,
-          slug: "bench-ws",
-          name: "Bench",
-          default_cwd: homeDir,
-        }),
-      })
-    ).json();
-    const tabCreated = await (
-      await fetch(`${origin}/api/grid/workspaces/${wsCreated.workspace.id}/tabs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Grid-Api-Version": "1" },
-        body: JSON.stringify({
-          expected_rev: wsCreated.workspace.rev,
-          title: "bench",
-          surface: { kind: "terminal", title: "bench", terminal: { cwd: homeDir, shell: true } },
+          expected_rev: wsDoc.workspace.rev,
+          title: "Bench",
+          tab: { kind: "terminal", title: "bench", terminal: { spawn: { cwd: homeDir } } },
         }),
       })
     ).json();
 
-    const wsSlug = "bench-ws";
-    const tabId = tabCreated.tab?.id ?? tabCreated.workspace.tab_order[0];
-    const surfaceId = tabCreated.workspace.tabs[tabId].layout.active_surface_id;
+    const wsSlug = pgCreated.workspace.host_id;
+    const tabId = pgCreated.tab.id;
+    const surfaceId = tabId;
 
     const viewerStats = await measureMode({
       mode: "viewer",
