@@ -9,11 +9,13 @@ import (
 	"grid/internal/cron"
 	"grid/internal/operatorloop"
 	"grid/internal/snapshot"
+	"grid/internal/tmux"
 )
 
 // BuildHostOperatorLoop constructs the shared host-level HostLoop wired to
 // the server's singleton *gridpages.Service for both headless gridd and
-// transition grid serve.
+// transition grid serve. Triage runs execute as ephemeral one-shot headless
+// chores inside gridd (zero _rk-operator tmux windows).
 func (r *Runtime) BuildHostOperatorLoop(snapStore *snapshot.Store) (*operatorloop.HostLoop, bool) {
 	if _, err := r.opts.ResolveSelf(); err != nil {
 		slog.Warn("operator loop disabled: server binary path unresolvable", "err", err)
@@ -26,11 +28,60 @@ func (r *Runtime) BuildHostOperatorLoop(snapStore *snapshot.Store) (*operatorloo
 		AutopilotStep:  r.RunUnboundWorkspaceAutopilotStep,
 		SweepCronLoop:  cron.SweepOperatorLoopEntries,
 		ListServers:    r.ListGridWorkspaces,
+		ListWindows:    r.ListGridTerminalWindows,
 	}
 	if snapStore != nil {
 		deps.HasRestorableSnapshot = snapStore.HasRestorableSnapshot
 	}
 	return operatorloop.NewHostLoop(deps), true
+}
+
+// ListGridTerminalWindows projects live Grid terminal Tabs onto tmux.WindowInfo
+// snapshots for HostLoop's agent-wake edge evaluator without running tmux.
+func (r *Runtime) ListGridTerminalWindows(ctx context.Context, _ string) ([]tmux.WindowInfo, error) {
+	_, svc := r.currentServer()
+	if svc == nil {
+		return nil, nil
+	}
+	panes, err := svc.SnapshotTerminalPanes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tmux.WindowInfo, 0, len(panes))
+	for tabID, wp := range panes {
+		if wp.Dead {
+			continue
+		}
+		state := tmux.AgentStateUnknown
+		if parsed, ok := parseAgentStateString(wp.AgentState); ok {
+			state = parsed
+		}
+		out = append(out, tmux.WindowInfo{
+			WindowID: tabID,
+			Panes: []tmux.PaneInfo{{
+				PaneID:          tabID,
+				Cwd:             wp.Cwd,
+				Command:         wp.Command,
+				PanePID:         wp.PID,
+				AgentState:      state,
+				AgentStateEpoch: wp.StateAt,
+			}},
+		})
+	}
+	return out, nil
+}
+
+func parseAgentStateString(raw string) (tmux.AgentState, bool) {
+	switch raw {
+	case "active":
+		return tmux.AgentStateActive, true
+	case "waiting":
+		return tmux.AgentStateWaiting, true
+	case "idle":
+		return tmux.AgentStateIdle, true
+	default:
+		return tmux.AgentStateUnknown, false
+	}
 }
 
 // ListGridWorkspaces returns the singleton host Workspace ID (host_<12>) from

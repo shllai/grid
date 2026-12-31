@@ -24,6 +24,7 @@ import {
   GRID_V2_PATHS,
   GRID_V2_PREFIX_OP,
   checkApiVersionV2Compatibility,
+  isValidHostId,
   isValidOpId,
   isValidPageId,
   isValidTabId,
@@ -49,6 +50,8 @@ import {
   type ResolvedTabV2,
   type RespawnTabReqV2,
   type SelectReqV2,
+  type SetHostOperatorReqV2,
+  type SetHostOperatorRespV2,
   type SetSplitWeightsReqV2,
   type SplitDir,
   type SplitSide,
@@ -428,6 +431,40 @@ export async function selectGridV2Workspace(
     });
   }
   return v2Post<WorkspaceMutationRespV2, SelectReqV2>(GRID_V2_PATHS.workspaceSelect, req, conn);
+}
+
+export async function setGridV2HostOperator(
+  req: SetHostOperatorReqV2,
+  conn?: HostConnection,
+): Promise<SetHostOperatorRespV2> {
+  if (!Number.isInteger(req.expected_rev) || req.expected_rev < 1) {
+    throw new GridV2ClientError(400, {
+      code: "invalid_request",
+      error: `expected_rev must be >= 1 (got ${String(req.expected_rev)})`,
+    });
+  }
+  if (req.operator_tab_id !== "") assertTabId(req.operator_tab_id);
+  if (req.expected_operator_tab_id !== undefined && req.expected_operator_tab_id !== "") {
+    assertTabId(req.expected_operator_tab_id);
+  }
+  if (req.target_host_id !== undefined && req.target_host_id !== "" && !isValidHostId(req.target_host_id)) {
+    throw new GridV2ClientError(400, {
+      code: "invalid_request",
+      error: `invalid target_host_id "${req.target_host_id}"`,
+    });
+  }
+  return v2Post<SetHostOperatorRespV2, SetHostOperatorReqV2>(
+    GRID_V2_PATHS.workspaceOperator,
+    req,
+    conn,
+  );
+}
+
+export function clearGridV2HostOperator(
+  req: Omit<SetHostOperatorReqV2, "operator_tab_id">,
+  conn?: HostConnection,
+): Promise<SetHostOperatorRespV2> {
+  return setGridV2HostOperator({ ...req, operator_tab_id: "" }, conn);
 }
 
 export async function resolveGridV2Target(

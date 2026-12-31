@@ -33,6 +33,7 @@ var standaloneHostDDL = []string{
 		tab_id     TEXT PRIMARY KEY,
 		page_id    TEXT NOT NULL,
 		pane_id    TEXT NOT NULL,
+		kind       TEXT NOT NULL DEFAULT 'terminal',
 		updated_at TEXT NOT NULL
 	);`,
 	`CREATE TABLE IF NOT EXISTS host_retired_tabs (
@@ -103,7 +104,10 @@ type SQLiteHost struct {
 	mu      sync.Mutex
 }
 
-var _ WorkspaceCoordinator = (*SQLiteHost)(nil)
+var (
+	_ WorkspaceCoordinator = (*SQLiteHost)(nil)
+	_ TabKindChecker       = (*SQLiteHost)(nil)
+)
 
 // OpenSQLiteHost opens or creates a standalone SQLiteHost at dbPath.
 func OpenSQLiteHost(dbPath string, opts ...SQLiteHostOption) (*SQLiteHost, error) {
@@ -356,8 +360,26 @@ func (h *SQLiteHost) CheckTabOwnershipTx(ctx context.Context, tx gridv2.SQLTx, t
 	return TabUnknown, nil
 }
 
-// AddTab registers an active Tab owned by this host Workspace.
+// CheckTabKindTx implements TabKindChecker against host_tabs inside tx.
+func (h *SQLiteHost) CheckTabKindTx(ctx context.Context, tx gridv2.SQLTx, tabID string) (gridv2.TabKind, error) {
+	var kindRaw string
+	err := tx.QueryRowContext(ctx, `SELECT kind FROM host_tabs WHERE tab_id = ?`, tabID).Scan(&kindRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", &TabNotFoundError{TabID: tabID}
+	}
+	if err != nil {
+		return "", err
+	}
+	return gridv2.ParseTabKind(kindRaw)
+}
+
+// AddTab registers an active terminal Tab owned by this host Workspace.
 func (h *SQLiteHost) AddTab(ctx context.Context, tabID, pageID, paneID string) error {
+	return h.AddTabWithKind(ctx, tabID, pageID, paneID, gridv2.TabTerminal)
+}
+
+// AddTabWithKind registers an active Tab of kind owned by this host Workspace.
+func (h *SQLiteHost) AddTabWithKind(ctx context.Context, tabID, pageID, paneID string, kind gridv2.TabKind) error {
 	if err := gridv2.ValidateTabID(tabID); err != nil {
 		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
@@ -365,6 +387,10 @@ func (h *SQLiteHost) AddTab(ctx context.Context, tabID, pageID, paneID string) e
 		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 	if err := gridv2.ValidatePaneID(paneID); err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	parsedKind, err := gridv2.ParseTabKind(string(kind))
+	if err != nil {
 		return fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 
@@ -378,9 +404,9 @@ func (h *SQLiteHost) AddTab(ctx context.Context, tabID, pageID, paneID string) e
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO host_tabs (tab_id, page_id, pane_id, updated_at)
-		VALUES (?, ?, ?, ?)
-	`, tabID, pageID, paneID, formatTime(h.now())); err != nil {
+		INSERT INTO host_tabs (tab_id, page_id, pane_id, kind, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, tabID, pageID, paneID, parsedKind.String(), formatTime(h.now())); err != nil {
 		return err
 	}
 	return tx.Commit()

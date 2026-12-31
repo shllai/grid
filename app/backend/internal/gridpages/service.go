@@ -26,10 +26,17 @@ const (
 	awaitMaxTimeoutSec     = 300
 )
 
+// TabCloseHook runs after a non-replay terminal Tab or Page close commits
+// atomically in SQLite (used to reconcile operator/state.yaml and broadcast
+// plan/workspace state changes). Non-terminal Tabs (such as plan views) never
+// trigger worker/operator reconciliation.
+type TabCloseHook func(ctx context.Context, closedTabID string, cleanup gridv2.TabBindingCleanupResult)
+
 // ServiceOptions configures optional collaborators for Service.
 type ServiceOptions struct {
 	AgentStateDir string
 	Viewers       ViewerLookup
+	TabCloseHook  TabCloseHook
 	Now           func() time.Time
 }
 
@@ -40,6 +47,8 @@ type Service struct {
 	mux           MuxEngine
 	agentStateDir string
 	viewers       ViewerLookup
+	tabCloseMu    sync.RWMutex
+	tabCloseHook  TabCloseHook
 	now           func() time.Time
 
 	inFlightMu sync.Mutex
@@ -57,8 +66,31 @@ func NewService(store *Store, mux MuxEngine, opts ServiceOptions) *Service {
 		mux:           mux,
 		agentStateDir: opts.AgentStateDir,
 		viewers:       opts.Viewers,
+		tabCloseHook:  opts.TabCloseHook,
 		now:           nowFn,
 		inFlight:      make(map[string]int),
+	}
+}
+
+// SetTabCloseHook wires or replaces the post-close reconciliation callback.
+func (sv *Service) SetTabCloseHook(hook TabCloseHook) {
+	if sv == nil {
+		return
+	}
+	sv.tabCloseMu.Lock()
+	sv.tabCloseHook = hook
+	sv.tabCloseMu.Unlock()
+}
+
+func (sv *Service) fireTabCloseHook(ctx context.Context, tabID string, cleanup gridv2.TabBindingCleanupResult) {
+	if sv == nil {
+		return
+	}
+	sv.tabCloseMu.RLock()
+	hook := sv.tabCloseHook
+	sv.tabCloseMu.RUnlock()
+	if hook != nil {
+		hook(ctx, tabID, cleanup)
 	}
 }
 
@@ -151,6 +183,13 @@ func (sv *Service) Select(ctx context.Context, req gridv2.SelectReq) (gridv2.Wor
 	done := sv.trackInFlight(req.OpID)
 	defer done()
 	return sv.store.Select(ctx, req)
+}
+
+// SetHostOperator assigns or clears the Host Operator terminal Tab with CAS and op_id.
+func (sv *Service) SetHostOperator(ctx context.Context, req gridv2.SetHostOperatorReq) (gridv2.SetHostOperatorResp, error) {
+	done := sv.trackInFlight(req.OpID)
+	defer done()
+	return sv.store.SetHostOperator(ctx, req)
 }
 
 // ReorderPages reorders workspace.page_order with CAS and op_id.
@@ -446,9 +485,14 @@ func (sv *Service) CloseTab(ctx context.Context, tabID string, req gridv2.CloseT
 	if err != nil {
 		return gridv2.CloseTabResp{}, err
 	}
-	if !resp.IdempotentReplay && closedBinding.TerminalID != 0 {
-		sv.closeTerminalBestEffort(closedBinding)
-		RemoveAgentState(sv.agentStateDir, closedBinding.TerminalID)
+	if !resp.IdempotentReplay {
+		if closedBinding.TerminalID != 0 {
+			sv.closeTerminalBestEffort(closedBinding)
+			RemoveAgentState(sv.agentStateDir, closedBinding.TerminalID)
+		}
+		if closedBinding.Kind == gridv2.TabTerminal {
+			sv.fireTabCloseHook(ctx, tabID, resp.BindingCleanup)
+		}
 	}
 	return resp, nil
 }
@@ -509,7 +553,12 @@ func (sv *Service) ClosePage(ctx context.Context, pageID string, req gridv2.Clos
 	if !resp.IdempotentReplay && len(closedBindings) > 0 {
 		sv.closeTerminalsBestEffort(closedBindings)
 		for _, b := range closedBindings {
-			RemoveAgentState(sv.agentStateDir, b.TerminalID)
+			if b.TerminalID != 0 {
+				RemoveAgentState(sv.agentStateDir, b.TerminalID)
+			}
+			if b.Kind == gridv2.TabTerminal {
+				sv.fireTabCloseHook(ctx, b.TabID, resp.BindingCleanup)
+			}
 		}
 	}
 	return resp, nil

@@ -314,45 +314,77 @@ func UnbindTx(ctx context.Context, tx gridv2.SQLTx, planKey string) error {
 
 // SetOperatorTx assigns or clears (operatorTabID == "") the optional opaque
 // operator_tab_id for an already bound plan_key inside tx. Callers must verify
-// Tab ownership before calling SetOperatorTx when operatorTabID != "".
+// Tab ownership and kind before calling SetOperatorTx when operatorTabID != "".
 func SetOperatorTx(ctx context.Context, tx gridv2.SQLTx, now time.Time, planKey, operatorTabID string) (gridv2.PlanBinding, error) {
+	b, _, err := SetOperatorTakeoverTx(ctx, tx, now, planKey, operatorTabID, nil, 0)
+	return b, err
+}
+
+// SetOperatorTakeoverTx atomically assigns or clears operator_tab_id for an
+// already bound plan_key inside tx, enforcing optional expectedOperatorTabID
+// CAS and returning the demoted previous operator_tab_id (when changed).
+func SetOperatorTakeoverTx(
+	ctx context.Context,
+	tx gridv2.SQLTx,
+	now time.Time,
+	planKey string,
+	operatorTabID string,
+	expectedOperatorTabID *string,
+	currentRev int64,
+) (gridv2.PlanBinding, string, error) {
 	if tx == nil {
-		return gridv2.PlanBinding{}, errors.New("planbindings: nil SQLTx")
+		return gridv2.PlanBinding{}, "", errors.New("planbindings: nil SQLTx")
 	}
 	if err := ctx.Err(); err != nil {
-		return gridv2.PlanBinding{}, err
+		return gridv2.PlanBinding{}, "", err
 	}
 	pk, err := ParsePlanKey(planKey)
 	if err != nil {
-		return gridv2.PlanBinding{}, err
+		return gridv2.PlanBinding{}, "", err
 	}
 	if operatorTabID != "" {
 		if err := gridv2.ValidateTabID(operatorTabID); err != nil {
-			return gridv2.PlanBinding{}, fmt.Errorf("%w: invalid operator_tab_id: %v", ErrValidation, err)
+			return gridv2.PlanBinding{}, "", fmt.Errorf("%w: invalid operator_tab_id: %v", ErrValidation, err)
+		}
+	}
+	if expectedOperatorTabID != nil && *expectedOperatorTabID != "" {
+		if err := gridv2.ValidateTabID(*expectedOperatorTabID); err != nil {
+			return gridv2.PlanBinding{}, "", fmt.Errorf("%w: invalid expected_operator_tab_id: %v", ErrValidation, err)
 		}
 	}
 	b, ok, err := GetBindingTx(ctx, tx, pk.String())
 	if err != nil {
-		return gridv2.PlanBinding{}, err
+		return gridv2.PlanBinding{}, "", err
 	}
 	if !ok {
-		return gridv2.PlanBinding{}, &PlanNotBoundError{PlanKey: pk.String()}
+		return gridv2.PlanBinding{}, "", &PlanNotBoundError{PlanKey: pk.String()}
+	}
+	if expectedOperatorTabID != nil && *expectedOperatorTabID != b.OperatorTabID {
+		return gridv2.PlanBinding{}, "", &RevConflictError{
+			ExpectedRev: currentRev,
+			CurrentRev:  currentRev,
+			Detail:      fmt.Sprintf("operator_tab_id conflict on %s: expected %q, current is %q", pk.String(), *expectedOperatorTabID, b.OperatorTabID),
+		}
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	now = now.UTC()
 
+	prevOp := b.OperatorTabID
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE plan_bindings
 		SET operator_tab_id = ?, updated_at = ?
 		WHERE plan_key = ?
 	`, operatorTabID, formatTime(now), pk.String()); err != nil {
-		return gridv2.PlanBinding{}, fmt.Errorf("planbindings: update operator_tab_id for %s: %w", pk.String(), err)
+		return gridv2.PlanBinding{}, "", fmt.Errorf("planbindings: update operator_tab_id for %s: %w", pk.String(), err)
 	}
 	b.OperatorTabID = operatorTabID
 	b.UpdatedAt = now
-	return b, nil
+	if prevOp == operatorTabID {
+		prevOp = ""
+	}
+	return b, prevOp, nil
 }
 
 // LinkIssueTabTx upserts one plan-scoped plan_issue_links row inside tx.

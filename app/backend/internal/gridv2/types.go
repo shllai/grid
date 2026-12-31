@@ -452,6 +452,38 @@ func ParseDaemonEngineStatus(s string) (DaemonEngineStatus, error) {
 	}
 }
 
+// OperatorRole is the closed set of Operator role assignments on a host Workspace.
+type OperatorRole string
+
+const (
+	OperatorRolePlan OperatorRole = "plan"
+	OperatorRoleHost OperatorRole = "host"
+)
+
+// String returns the canonical wire string.
+func (r OperatorRole) String() string {
+	//exhaustive:enforce
+	switch r {
+	case OperatorRolePlan:
+		return "plan"
+	case OperatorRoleHost:
+		return "host"
+	}
+	return string(r)
+}
+
+// ParseOperatorRole parses a canonical OperatorRole string.
+func ParseOperatorRole(s string) (OperatorRole, error) {
+	switch s {
+	case string(OperatorRolePlan):
+		return OperatorRolePlan, nil
+	case string(OperatorRoleHost):
+		return OperatorRoleHost, nil
+	default:
+		return "", fmt.Errorf("%w: unknown operator role %q", ErrInvalidEnum, s)
+	}
+}
+
 // OpLookupStatus classifies the server-side state of an idempotent op_id.
 type OpLookupStatus string
 
@@ -491,20 +523,21 @@ func ParseOpLookupStatus(s string) (OpLookupStatus, error) {
 
 // WorkspaceDoc is the durable singleton Workspace for one Grid host (schema v3).
 type WorkspaceDoc struct {
-	SchemaVersion   int             `json:"schema_version"`
-	HostID          string          `json:"host_id"`
-	Rev             int64           `json:"rev"`
-	UpdatedAt       time.Time       `json:"updated_at"`
-	Name            string          `json:"name,omitempty"`
-	CanonicalOrigin string          `json:"canonical_origin,omitempty"`
-	DefaultCwd      string          `json:"default_cwd,omitempty"`
-	AgentPreset     string          `json:"agent_preset,omitempty"`
-	OperatorRoot    string          `json:"operator_root,omitempty"`
-	SelectedPageID  string          `json:"selected_page_id,omitempty"`
-	PageOrder       []string        `json:"page_order"`
-	Pages           map[string]Page `json:"pages"`
-	Tabs            map[string]Tab  `json:"tabs"`
-	PlanBindings    []PlanBinding   `json:"plan_bindings"`
+	SchemaVersion     int             `json:"schema_version"`
+	HostID            string          `json:"host_id"`
+	Rev               int64           `json:"rev"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+	Name              string          `json:"name,omitempty"`
+	CanonicalOrigin   string          `json:"canonical_origin,omitempty"`
+	DefaultCwd        string          `json:"default_cwd,omitempty"`
+	AgentPreset       string          `json:"agent_preset,omitempty"`
+	OperatorRoot      string          `json:"operator_root,omitempty"`
+	HostOperatorTabID string          `json:"host_operator_tab_id,omitempty"`
+	SelectedPageID    string          `json:"selected_page_id,omitempty"`
+	PageOrder         []string        `json:"page_order"`
+	Pages             map[string]Page `json:"pages"`
+	Tabs              map[string]Tab  `json:"tabs"`
+	PlanBindings      []PlanBinding   `json:"plan_bindings"`
 }
 
 // Page owns a split layout tree of Panes and Tabs on a single host.
@@ -1385,6 +1418,19 @@ func ValidateWorkspaceDoc(doc WorkspaceDoc) error {
 		}
 	}
 
+	if doc.HostOperatorTabID != "" {
+		if err := ValidateTabID(doc.HostOperatorTabID); err != nil {
+			return fmt.Errorf("%w: invalid host_operator_tab_id: %v", ErrValidation, err)
+		}
+		tab, ok := doc.Tabs[doc.HostOperatorTabID]
+		if !ok {
+			return fmt.Errorf("%w: host_operator_tab_id %q does not exist on host", ErrValidation, doc.HostOperatorTabID)
+		}
+		if tab.Kind != TabTerminal {
+			return fmt.Errorf("%w: host_operator_tab_id %q must be terminal tab, got %s", ErrValidation, doc.HostOperatorTabID, tab.Kind)
+		}
+	}
+
 	seenPlans := make(map[string]struct{}, len(doc.PlanBindings))
 	for _, binding := range doc.PlanBindings {
 		if err := ValidatePlanBinding(binding); err != nil {
@@ -1395,8 +1441,12 @@ func ValidateWorkspaceDoc(doc WorkspaceDoc) error {
 		}
 		seenPlans[binding.PlanKey] = struct{}{}
 		if binding.OperatorTabID != "" {
-			if _, ok := doc.Tabs[binding.OperatorTabID]; !ok {
+			tab, ok := doc.Tabs[binding.OperatorTabID]
+			if !ok {
 				return fmt.Errorf("%w: plan_binding %q operator_tab_id %q does not exist on host", ErrValidation, binding.PlanKey, binding.OperatorTabID)
+			}
+			if tab.Kind != TabTerminal {
+				return fmt.Errorf("%w: plan_binding %q operator_tab_id %q must be terminal tab, got %s", ErrValidation, binding.PlanKey, binding.OperatorTabID, tab.Kind)
 			}
 		}
 	}

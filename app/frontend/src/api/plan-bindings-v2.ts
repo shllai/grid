@@ -204,6 +204,9 @@ export async function setPlanOperatorV2(
   if (req.operator_tab_id !== "" && !isValidTabId(req.operator_tab_id)) {
     throw new RangeError(`invalid operator_tab_id ${JSON.stringify(req.operator_tab_id)}`);
   }
+  if (req.expected_operator_tab_id !== undefined && req.expected_operator_tab_id !== "" && !isValidTabId(req.expected_operator_tab_id)) {
+    throw new RangeError(`invalid expected_operator_tab_id ${JSON.stringify(req.expected_operator_tab_id)}`);
+  }
   if (req.target_host_id !== undefined && req.target_host_id !== "" && !isValidHostId(req.target_host_id)) {
     throw new RangeError(`invalid target_host_id ${JSON.stringify(req.target_host_id)}`);
   }

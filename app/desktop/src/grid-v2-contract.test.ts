@@ -137,4 +137,5 @@ test("shared cross-language fixtures under configs/fixtures/grid-v2", () => {
     assert.equal(GRID_V2_ERROR_STATUS[tc.body.code], tc.http_status, tc.body.code);
   }
   assert.equal(GRID_V2_PATHS.tabMove("tab_7kf3m9x2qp4d"), "/api/grid/tabs/tab_7kf3m9x2qp4d/move");
+  assert.equal(GRID_V2_PATHS.workspaceOperator, "/api/grid/workspace/operator");
 });

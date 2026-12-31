@@ -117,7 +117,7 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 		t.Fatal("expected foreign Tab operator assignment to fail")
 	}
 
-	// 5. Assign owned Tab 2 as operator, then clear it.
+	// 5. Assign owned Tab 2 as operator, then take over back to Tab 1 with --expect-operator and --handoff-note, then clear it.
 	out, _, err = runCLIWithHost(t, ts.URL,
 		"plan", "bindings", "operator", "acme-eng:plan-alpha-2026",
 		"--tab", tab2,
@@ -132,6 +132,29 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(out), &opEnv); err != nil || !opEnv.OK || opEnv.Result.Binding.OperatorTabID != tab2 {
 		t.Fatalf("unexpected operator assign env: %+v err=%v", opEnv, err)
+	}
+
+	out, _, err = runCLIWithHost(t, ts.URL,
+		"plan", "bindings", "operator", "acme-eng:plan-alpha-2026",
+		"--tab", tab1,
+		"--expect-operator", tab2,
+		"--handoff-note", "Plan handoff via CLI",
+		"--deliver-handoff",
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("operator takeover: %v (out=%s)", err, out)
+	}
+	opEnv = struct {
+		OK     bool                           `json:"ok"`
+		Result gridv2.PlanBindingMutationResp `json:"result"`
+	}{}
+	if err := json.Unmarshal([]byte(out), &opEnv); err != nil || !opEnv.OK ||
+		opEnv.Result.Binding.OperatorTabID != tab1 ||
+		opEnv.Result.PreviousOperatorTabID != tab2 ||
+		opEnv.Result.HandoffSummary == nil ||
+		!strings.Contains(opEnv.Result.HandoffSummary.Text, "Plan handoff via CLI") {
+		t.Fatalf("unexpected operator takeover env: %+v err=%v", opEnv, err)
 	}
 
 	out, _, err = runCLIWithHost(t, ts.URL,

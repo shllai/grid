@@ -417,4 +417,57 @@ describe("GridV2WorkspaceProvider", () => {
     const moveCountAfter = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
     expect(moveCountAfter).toBe(moveCountBefore);
   });
+
+  it("supports Host & Plan Operator assignment, atomic takeover, close cleanup, and 409 rev_conflict sync", async () => {
+    const h = renderProvider(HOST_A);
+
+    await waitFor(() => expect(h.ctx.loading).toBe(false));
+
+    // Initial roles on tab_7kf3m9x2qp4d: Plan OP only
+    expect(h.ctx.getTabOperatorRoles("tab_7kf3m9x2qp4d")).toEqual({
+      isHostOperator: false,
+      operatorPlanKeys: ["shllai:960a9fcf1722"],
+      isOperator: true,
+    });
+
+    // Assign tab_7kf3m9x2qp4d as Host Operator -> now holds both roles
+    await act(async () => {
+      const res = await h.ctx.setHostOperator("tab_7kf3m9x2qp4d");
+      expect(res?.workspace.host_operator_tab_id).toBe("tab_7kf3m9x2qp4d");
+    });
+    expect(h.ctx.getTabOperatorRoles("tab_7kf3m9x2qp4d").isHostOperator).toBe(true);
+
+    // Atomic takeover of Plan Operator to tab_9fx2r6m3vw7b
+    await act(async () => {
+      const res = await h.ctx.setPlanOperator("shllai:960a9fcf1722", "tab_9fx2r6m3vw7b", {
+        expectedOperatorTabId: "tab_7kf3m9x2qp4d",
+        handoffNote: "Takeover via context",
+        deliverHandoff: true,
+      });
+      expect(res?.previous_operator_tab_id).toBe("tab_7kf3m9x2qp4d");
+      expect(res?.handoff_summary?.text).toContain("Takeover via context");
+    });
+    expect(h.ctx.getTabOperatorRoles("tab_9fx2r6m3vw7b").operatorPlanKeys).toEqual([
+      "shllai:960a9fcf1722",
+    ]);
+
+    // Simulated 409 rev_conflict on stale expectedOperatorTabId refreshes state without overwriting
+    await act(async () => {
+      const failed = await h.ctx.setPlanOperator("shllai:960a9fcf1722", "tab_7kf3m9x2qp4d", {
+        expectedOperatorTabId: "tab_7kf3m9x2qp4d",
+      });
+      expect(failed).toBeNull();
+    });
+    expect(h.ctx.error?.kind).toBe("rev_conflict");
+
+    // Closing Host Operator tab clears host_operator_tab_id cleanly
+    await act(async () => {
+      const closed = await h.ctx.closeTab("tab_7kf3m9x2qp4d", { confirmActiveWork: true });
+      expect(closed.status).toBe("closed");
+      if (closed.status === "closed") {
+        expect(closed.bindingCleanup.cleared_host_operator).toBe(true);
+      }
+    });
+    expect(h.ctx.workspace?.host_operator_tab_id).toBeUndefined();
+  });
 });

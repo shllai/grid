@@ -40,11 +40,11 @@ Deterministic scheduling, enqueueing and PR checks belong to `gridd`. An interac
 
 | Role | Binding and behavior |
 |---|---|
-| Plan Operator | Zero or one `operator_tab_id` per plan. Assign an existing terminal Tab from its toolbar, the Plan toolbar or the command palette. |
-| Host Operator | Optional single terminal Tab per host for coordination across plans. Replaces the hidden singleton tmux window. |
-| Automated chores | Run naming fixes and headless triage as ephemeral one-shot jobs in `gridd`. Keep unsolicited prompts out of interactive chats. |
+| Plan Operator | Zero or one terminal Tab (`plan_bindings.operator_tab_id`, `tab_<12>`) per bound plan. Assign any existing terminal Tab (`kind == "terminal"`; non-terminal Tabs fail with `400 invalid_request`) from the Tab Toolbar, the Plan Tab Toolbar, `Cmd+K`, or `grid plan bindings operator`. |
+| Host Operator | Optional zero or one terminal Tab (`workspace.host_operator_tab_id`, `tab_<12>`) per host Workspace for host-wide operations and coordination across independently bound plans. Retires the hidden `rk-daemon/_rk-operator` tmux singleton; `grid operator` / `grid operator assign` and `POST /api/operator/start` bind visible terminal Tabs. |
+| Automated chores | Run `fix-tab-name` and `HostLoop` headless triage as ephemeral one-shot `exec.CommandContext` (`gig run --stream`) chores inside `gridd` with bounded concurrency, per-chore timeouts, and restart-safe orphaned-run cleanup. Never inject automated prompts into interactive Plan or Host Operator Tabs. |
 
-Takeover checks the current binding, changes it atomically, passes a short handoff and demotes the old Tab without killing it. Reconcile outstanding claims before retrying. Moving a Tab retains the role. Terminating a worker or Operator reconciles its interrupted attempt or binding separately. See [SHL-192](https://linear.app/shllai/issue/SHL-192).
+Atomic takeover checks `expected_rev` CAS (and optional `expected_operator_tab_id`, returning `409 rev_conflict` on mismatch) inside one SQLite `IMMEDIATE` transaction, demotes the prior Tab without killing or closing it, computes and returns a compact `OperatorHandoffSummary`, and delivers the summary text best-effort to the new Operator Tab only when idle/ready. Moving a Tab across Pages on the same host preserves both Plan and Host Operator bindings. Closing a worker Tab or Operator Tab reconciles SQLite bindings atomically and separately reconciles `operator/state.yaml` via `operator.ReconcileTabClose` — clearing live bindings / releasing Operator claims and stamping interruption alerts without ever setting `DoneAt` or marking work succeeded. Closing a `plan` view Tab leaves bindings and Operators untouched. See [SHL-192](https://linear.app/shllai/issue/SHL-192).
 
 ## What counts as done?
 

@@ -184,7 +184,7 @@ func isGridHostAPICommand(cmd *cobra.Command, args []string) bool {
 		return true
 	}
 	switch path {
-	case "operator check", "operator brief", "operator adopt", "operator wake", "operator request":
+	case "operator", "operator assign", "operator status", "operator check", "operator brief", "operator adopt", "operator wake", "operator request":
 		return true
 	}
 	if path == "cron" || strings.HasPrefix(path, "cron ") {

@@ -64,7 +64,8 @@ The closed `TabKind` set is `"terminal" | "webview" | "plan" | "settings"`. Each
 - **Placement (`TabPlacement.mode`)**: `"solo"` (new solo Page), `"top_left"` (deterministic `children[0]` leaf Pane on `page_id` — used by Page-row `+`, CLI, agents, and plan spawns), `"focused"` (Page's focused Pane with top-left fallback — used by `⌘T`), or `"tab_pane"` (Pane containing `anchor_tab_id`).
 - **Split (`POST /api/grid/tabs/{tabId}/split`)**: Splits the Pane containing `{tabId}` along `dir` (`"h" | "v"`), `side` (`"before" | "after"`), optional `ratio` in `(0, 1)`, placing a new Tab in the sibling Pane.
 - **Move (`POST /api/grid/tabs/{tabId}/move`)**: Same-host layout transaction only (`mode: "new_page" | "page_top_left" | "tab_pane" | "split_tab"`). Preserves `tab_<12>`, live terminal/session, and plan/operator bindings. Supplying `target_host_id` != current `host_id` fails with `422 Unprocessable Entity` (`code: "cross_host_move_forbidden"`).
-- **Close (`POST /api/grid/tabs/{tabId}/close`, `POST /api/grid/pages/{pageId}/close`)**: Explicit close only (no detach). Terminates only the closed terminal Tab(s), preserves sibling terminals and host `gmuxd`, atomically clears affected `plan_bindings.operator_tab_id` and `plan_issue_links` in the same SQLite transaction, and durably retires closed Page/Tab IDs. Closing a `plan` Tab removes only that view while keeping the plan binding and Plan Operator intact. Active terminal work may require `confirm_active_work: true` (`409 active_work_confirmation_required`).
+- **Close (`POST /api/grid/tabs/{tabId}/close`, `POST /api/grid/pages/{pageId}/close`)**: Explicit close only (no detach). Terminates only the closed terminal Tab(s), preserves sibling terminals and host `gmuxd`, atomically clears `workspace.host_operator_tab_id` (`cleared_host_operator: true`), affected `plan_bindings.operator_tab_id` (`cleared_operator_plan_keys`), and `plan_issue_links` (`deleted_issue_links`) in `TabBindingCleanupResult` inside the same SQLite transaction, and durably retires closed Page/Tab IDs. Post-commit reconciliation (`operator.ReconcileTabClose`) separately reconciles interrupted worker attempts and released Operator claims in `operator/state.yaml` without ever marking work succeeded. Closing a `plan` Tab removes only that view while keeping the plan binding and Plan Operator intact. Active terminal work may require `confirm_active_work: true` (`409 active_work_confirmation_required`).
+- **Plan & Host Operator bindings (`POST /api/grid/workspace/operator`, `POST /api/grid/plan-bindings/operator`)**: Enforce `kind == "terminal"` (`400 invalid_request` for non-terminal Tabs), same-host ownership (`422 foreign_tab`, `404 not_found` with `retired`), CAS `expected_rev` + optional `expected_operator_tab_id` (`409 rev_conflict`), demote any prior Operator Tab without killing it, and return `previous_operator_tab_id` plus a compact `OperatorHandoffSummary` (best-effort delivered only when target Tab is idle/ready if `deliver_handoff: true`). `workspace.host_operator_tab_id` is stored as an additive column on `workspace` in schema v3 (`schema_version = 3` preserved).
 
 ## HTTP routes
 
@@ -76,6 +77,7 @@ Reads use `GET`; all mutations use `POST` and return `200 OK` on success (includ
 | `GET` | `/api/grid/workspace` | Reconciled singleton host Workspace, Pages, Tabs, selection, plan bindings, host `engine` |
 | `POST` | `/api/grid/workspace/update` | Update host Workspace metadata (`name`, `default_cwd`, `agent_preset`, `operator_root`) |
 | `POST` | `/api/grid/workspace/select` | Update host-scoped Page/Tab selection (`page_id` and/or `tab_id`) |
+| `POST` | `/api/grid/workspace/operator` | Assign, atomically take over, or clear (`""`) `workspace.host_operator_tab_id` (terminal Tab only) |
 | `GET` | `/api/grid/resolve` | Resolve `tab_<12>` or canonical URL for this host to `ResolvedTab` |
 | `GET` | `/api/grid/ops/{opId}` | Query durable operation receipt |
 | `POST` | `/api/grid/pages` | Create a new solo Page with one initial Tab |
@@ -95,7 +97,7 @@ Reads use `GET`; all mutations use `POST` and return `200 OK` on success (includ
 | `GET` | `/api/grid/plan-bindings` | Enumerate host `plan_bindings` and plan-scoped `plan_issue_links` |
 | `POST` | `/api/grid/plan-bindings/bind` | Bind a qualified `plan_key` with optional `operator_tab_id` and `operator_root` |
 | `POST` | `/api/grid/plan-bindings/unbind` | Scoped unbind for one `plan_key` |
-| `POST` | `/api/grid/plan-bindings/operator` | Assign or clear (`""`) `operator_tab_id` for a bound `plan_key` |
+| `POST` | `/api/grid/plan-bindings/operator` | Assign, atomically take over (`expected_operator_tab_id`, `handoff_note`, `deliver_handoff`), or clear (`""`) `operator_tab_id` |
 
 ## Error codes and HTTP status mapping
 

@@ -123,7 +123,7 @@ grid mux panes                 # one row per pane (aligned table; --json wraps t
 grid mux sessions --all        # one row per session; default lists user-facing only, --all adds labeled infrastructure
 ```
 
-`inventory` returns `{observed_at, partial, servers:[{server, sessions, panes, pane_count, truncated, error}]}` with additive `"url"` fields (`<origin>/{server}/{N}`). `panes` excludes internal `_rk-*` sessions and reports substrate facts plus tri-state lazy `has_agent` on `--json`. `sessions` labels `user`, `iso` (`_rk-iso-*`), `control` (`_rk-ctl`), `operator` (`_rk-operator`), or `reserved`.
+`inventory` returns `{observed_at, partial, servers:[{server, sessions, panes, pane_count, truncated, error}]}` with additive `"url"` fields (`<origin>/{server}/{N}`). `panes` excludes internal `_rk-*` sessions and reports substrate facts plus tri-state lazy `has_agent` on `--json`. `sessions` labels legacy tmux roles `user`, `iso` (`_rk-iso-*`), `control` (`_rk-ctl`), `operator` (legacy `_rk-operator` when present; Grid Operators use role-based `tab_<12>` terminal Tabs), or `reserved`.
 
 ### Run on another machine with `--host` or canonical URLs
 

@@ -110,6 +110,23 @@ type ExecOptions struct {
 	// deterministic step and precomputed rec.Judgment) and renders the brief
 	// directly from rec.Judgment (falling back to rec.Changes).
 	TriageOnly bool
+	// StatePath optionally overrides the operator/state.yaml path for runs
+	// executed directly inside gridd without relying on global statePathFn.
+	StatePath string
+}
+
+func resolveExecStatePath(ctx context.Context, opts ExecOptions) (string, error) {
+	if strings.TrimSpace(opts.StatePath) != "" {
+		return opts.StatePath, nil
+	}
+	return statePathFn(ctx, opts.Server)
+}
+
+func resolveExecDir(ctx context.Context, opts ExecOptions) (string, error) {
+	if strings.TrimSpace(opts.StatePath) != "" {
+		return DirForStatePath(opts.StatePath, opts.Server)
+	}
+	return Dir(ctx, opts.Server)
 }
 
 // ExecResult is what the wrapper recorded.
@@ -132,7 +149,7 @@ func Exec(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 	if opts.Stream != nil && len(opts.Argv) > 0 {
 		return ExecResult{}, errors.New("run-exec: --stream and launcher arguments after -- are mutually exclusive")
 	}
-	dir, err := Dir(ctx, opts.Server)
+	dir, err := resolveExecDir(ctx, opts)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -224,7 +241,7 @@ func mechanicalPhase(ctx context.Context, opts ExecOptions, recPath, briefPath s
 			changes = append(changes, ChangeRecord{ID: id})
 		}
 	}
-	statePath, err := statePathFn(ctx, opts.Server)
+	statePath, err := resolveExecStatePath(ctx, opts)
 	if err != nil {
 		return false, 0, err
 	}
@@ -273,7 +290,7 @@ func triageOnlyPhase(ctx context.Context, opts ExecOptions, recPath, briefPath s
 	if len(changed) == 0 {
 		return false, actions, nil
 	}
-	statePath, err := statePathFn(ctx, opts.Server)
+	statePath, err := resolveExecStatePath(ctx, opts)
 	if err != nil {
 		return false, 0, err
 	}
@@ -687,7 +704,7 @@ func reportFailure(ctx context.Context, opts ExecOptions, rec Record, exit int, 
 	}
 	detail := fmt.Sprintf("exit %d — %s", exit, summary)
 	text := operator.FailureNotePrefix + detail
-	if statePath, err := statePathFn(ctx, opts.Server); err == nil {
+	if statePath, err := resolveExecStatePath(ctx, opts); err == nil {
 		NoteFailure(statePath, rec.Changed, detail)
 	} else {
 		slog.Warn("operator loop: no state path for failure notes", "server", opts.Server, "err", err)

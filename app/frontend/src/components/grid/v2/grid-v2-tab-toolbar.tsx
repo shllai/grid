@@ -49,7 +49,7 @@ import type {
   WorkspaceDocV2,
   WorkspaceSelection,
 } from "@/types/grid-v2";
-import { isOperatorTab } from "./grid-v2-pane-tab-bar";
+import { getOperatorBadgeMeta } from "./grid-v2-pane-tab-bar";
 
 export interface GridV2TabToolbarProps {
   tab: TabV2;
@@ -61,6 +61,7 @@ export interface GridV2TabToolbarProps {
   paneWidth?: number;
   isMaximized: boolean;
   readOnly?: boolean;
+  onSelectTab?: (tabId: string) => void;
   onSplitTab: (tabId: string, dir: SplitDir) => void;
   onCloseTab: (tabId: string) => void;
   onToggleMaximize: (tabId: string) => void;
@@ -68,6 +69,10 @@ export interface GridV2TabToolbarProps {
   onRenameTab: (tabId: string, title: string) => void;
   onMoveTabToPage: (tabId: string, targetPageId: string) => void;
   onMoveTabToNewPage: (tabId: string) => void;
+  onAssignHostOperator?: (tabId: string) => void;
+  onClearHostOperator?: () => void;
+  onAssignPlanOperator?: (planKey: string, tabId: string) => void;
+  onClearPlanOperator?: (planKey: string) => void;
   onFindTab?: (tabId: string) => void;
   onExportTab?: (tabId: string, format: "txt" | "md") => void;
   onRespawnTab?: (tabId: string) => void;
@@ -118,6 +123,7 @@ export function GridV2TabToolbar({
   paneWidth,
   isMaximized,
   readOnly = false,
+  onSelectTab,
   onSplitTab,
   onCloseTab,
   onToggleMaximize,
@@ -125,6 +131,10 @@ export function GridV2TabToolbar({
   onRenameTab,
   onMoveTabToPage,
   onMoveTabToNewPage,
+  onAssignHostOperator,
+  onClearHostOperator,
+  onAssignPlanOperator,
+  onClearPlanOperator,
   onFindTab,
   onExportTab,
   onRespawnTab,
@@ -137,7 +147,8 @@ export function GridV2TabToolbar({
   const toast = useOptionalToast();
   const address = gridV2TabAddressView(tab);
   const kindMeta = tabKindMeta(tab.kind);
-  const operator = isOperatorTab(tab, workspace);
+  const opMeta = getOperatorBadgeMeta(tab, workspace);
+  const operator = opMeta.isOperator;
 
   const [urlDraft, setUrlDraft] = useState(tab.webview?.url ?? "");
   useEffect(() => {
@@ -146,6 +157,8 @@ export function GridV2TabToolbar({
 
   const [exportOpen, setExportOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
+  const [opMenuOpen, setOpMenuOpen] = useState(false);
+  const [planOpMenuOpen, setPlanOpMenuOpen] = useState(false);
   const [moveMenuExpanded, setMoveMenuExpanded] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState(tab.title);
@@ -153,6 +166,32 @@ export function GridV2TabToolbar({
   useEffect(() => {
     if (!overflowOpen) setMoveMenuExpanded(false);
   }, [overflowOpen]);
+
+  const opMenuFloating = useFloating({
+    open: opMenuOpen,
+    onOpenChange: setOpMenuOpen,
+    placement: "bottom-start",
+    whileElementsMounted: autoUpdate,
+    middleware: [offset(4), flip(), shift({ padding: 8 })],
+  });
+  const opMenuClick = useClick(opMenuFloating.context);
+  const opMenuDismiss = useDismiss(opMenuFloating.context);
+  const opMenuRole = useRole(opMenuFloating.context, { role: "menu" });
+  const opMenuInteractions = useInteractions([opMenuClick, opMenuDismiss, opMenuRole]);
+  useOccludes("transient", opMenuOpen);
+
+  const planOpFloating = useFloating({
+    open: planOpMenuOpen,
+    onOpenChange: setPlanOpMenuOpen,
+    placement: "bottom-start",
+    whileElementsMounted: autoUpdate,
+    middleware: [offset(4), flip(), shift({ padding: 8 })],
+  });
+  const planOpClick = useClick(planOpFloating.context);
+  const planOpDismiss = useDismiss(planOpFloating.context);
+  const planOpRole = useRole(planOpFloating.context, { role: "menu" });
+  const planOpInteractions = useInteractions([planOpClick, planOpDismiss, planOpRole]);
+  useOccludes("transient", planOpMenuOpen);
 
   const exportFloating = useFloating({
     open: exportOpen,
@@ -207,6 +246,14 @@ export function GridV2TabToolbar({
   const otherPages = workspace.page_order
     .map((pid) => workspace.pages[pid])
     .filter((p): p is NonNullable<typeof p> => Boolean(p) && p.id !== tab.page_id);
+
+  const terminalTabs = Object.values(workspace.tabs).filter((t) => t.kind === "terminal");
+  const canManageOperator =
+    tab.kind === "terminal" && Boolean(onAssignHostOperator || onAssignPlanOperator);
+  const planBinding = planView?.binding ?? null;
+  const planOperatorTab = planBinding?.operator_tab_id
+    ? workspace.tabs[planBinding.operator_tab_id]
+    : undefined;
 
   const handleCopyTabId = () => copyGridV2TabId(tab.id, toast);
 
@@ -264,15 +311,28 @@ export function GridV2TabToolbar({
                 {tab.title}
               </span>
               {operator && (
-                <span
+                <button
+                  ref={canManageOperator ? opMenuFloating.refs.setReference : undefined}
+                  type="button"
                   data-testid={`grid-v2-toolbar-operator-${tab.id}`}
-                  title="Plan Operator"
-                  aria-label="Plan Operator"
-                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] bg-accent/15 text-accent shrink-0"
+                  data-operator-role={opMeta.roleKind}
+                  title={opMeta.label}
+                  aria-label={opMeta.label}
+                  {...(canManageOperator
+                    ? opMenuInteractions.getReferenceProps({
+                        onClick: (e) => e.stopPropagation(),
+                        onMouseDown: (e) => e.stopPropagation(),
+                      })
+                    : {})}
+                  className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] shrink-0 ${
+                    opMeta.roleKind === "host"
+                      ? "bg-accent-green/15 text-accent-green"
+                      : "bg-accent/15 text-accent"
+                  }`}
                 >
                   <HeadsetIcon />
-                  <span>OP</span>
-                </span>
+                  <span>{opMeta.shortLabel}</span>
+                </button>
               )}
             </div>
           ) : (
@@ -288,19 +348,142 @@ export function GridV2TabToolbar({
                     {terminalView.cwd || "—"}
                   </span>
                   {operator && (
-                    <span
+                    <button
+                      ref={canManageOperator ? opMenuFloating.refs.setReference : undefined}
+                      type="button"
                       data-testid={`grid-v2-toolbar-operator-${tab.id}`}
-                      title="Plan Operator"
-                      aria-label="Plan Operator"
-                      className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] bg-accent/15 text-accent shrink-0"
+                      data-operator-role={opMeta.roleKind}
+                      title={opMeta.label}
+                      aria-label={opMeta.label}
+                      {...(canManageOperator
+                        ? opMenuInteractions.getReferenceProps({
+                            onClick: (e) => e.stopPropagation(),
+                            onMouseDown: (e) => e.stopPropagation(),
+                          })
+                        : {})}
+                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] shrink-0 ${
+                        opMeta.roleKind === "host"
+                          ? "bg-accent-green/15 text-accent-green"
+                          : "bg-accent/15 text-accent"
+                      }`}
                     >
                       <HeadsetIcon />
-                      <span>OP</span>
-                    </span>
+                      <span>{opMeta.shortLabel}</span>
+                    </button>
                   )}
                 </div>
               )}
             </>
+          )}
+
+          {canManageOperator && !operator && (
+            <button
+              ref={opMenuFloating.refs.setReference}
+              type="button"
+              data-testid={`grid-v2-toolbar-operator-btn-${tab.id}`}
+              aria-label="Assign Operator Role"
+              title="Assign as Plan or Host Operator"
+              {...opMenuInteractions.getReferenceProps({
+                onMouseDown: (e) => e.stopPropagation(),
+              })}
+              className="inline-flex items-center gap-0.5 rounded border border-border px-1 py-0.5 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover shrink-0"
+            >
+              <HeadsetIcon />
+              <span className="hidden sm:inline">OP ▾</span>
+            </button>
+          )}
+
+          {canManageOperator && opMenuOpen && (
+            <FloatingPortal>
+              <div
+                ref={opMenuFloating.refs.setFloating}
+                style={opMenuFloating.floatingStyles}
+                data-testid={`grid-v2-toolbar-operator-menu-${tab.id}`}
+                className="z-50 w-64 rounded border border-border bg-bg-card p-1 shadow-xl font-mono text-xs"
+                {...opMenuInteractions.getFloatingProps()}
+              >
+                <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-text-muted">
+                  Operator Role
+                </div>
+                {onAssignHostOperator && !opMeta.isHostOperator && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid={`grid-v2-op-menu-assign-host-${tab.id}`}
+                    onClick={() => {
+                      setOpMenuOpen(false);
+                      onAssignHostOperator(tab.id);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                  >
+                    <span>Assign as Host Operator</span>
+                    {workspace.host_operator_tab_id && (
+                      <span className="text-[10px] text-amber-300">Takeover</span>
+                    )}
+                  </button>
+                )}
+                {onClearHostOperator && opMeta.isHostOperator && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid={`grid-v2-op-menu-clear-host-${tab.id}`}
+                    onClick={() => {
+                      setOpMenuOpen(false);
+                      onClearHostOperator();
+                    }}
+                    className="flex w-full items-center rounded px-2 py-1.5 text-left text-signal-red hover:bg-bg-hover"
+                  >
+                    Clear Host Operator Role
+                  </button>
+                )}
+                {workspace.plan_bindings.length > 0 && (
+                  <div className="my-1 border-t border-border" />
+                )}
+                {workspace.plan_bindings.map((b) => {
+                  const isPlanOp = b.operator_tab_id === tab.id;
+                  if (isPlanOp && onClearPlanOperator) {
+                    return (
+                      <button
+                        key={b.plan_key}
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-op-menu-clear-plan-${tab.id}-${b.plan_key}`}
+                        onClick={() => {
+                          setOpMenuOpen(false);
+                          onClearPlanOperator(b.plan_key);
+                        }}
+                        className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-signal-red hover:bg-bg-hover"
+                      >
+                        <span className="truncate">Clear Plan OP ({b.plan_key})</span>
+                      </button>
+                    );
+                  }
+                  if (!isPlanOp && onAssignPlanOperator) {
+                    return (
+                      <button
+                        key={b.plan_key}
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-op-menu-assign-plan-${tab.id}-${b.plan_key}`}
+                        onClick={() => {
+                          setOpMenuOpen(false);
+                          onAssignPlanOperator(b.plan_key, tab.id);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                      >
+                        <span className="truncate">Plan OP: {b.plan_key}</span>
+                        {b.operator_tab_id && (
+                          <span className="text-[10px] text-amber-300 shrink-0">
+                            Takeover
+                          </span>
+                        )}
+                      </button>
+                    );
+                  }
+                  return null;
+                })}
+              </div>
+            </FloatingPortal>
           )}
 
           {/* Kind-projected controls */}
@@ -369,6 +552,119 @@ export function GridV2TabToolbar({
               <span className="text-[10px] text-text-muted tabular-nums shrink-0 hidden md:inline">
                 {Math.round((planView.viewport.zoom ?? 1) * 100)}%
               </span>
+              {planBinding && (onAssignPlanOperator || onClearPlanOperator) && (
+                <>
+                  <button
+                    ref={planOpFloating.refs.setReference}
+                    type="button"
+                    data-testid={`grid-v2-plan-operator-pill-${tab.id}`}
+                    aria-expanded={planOpMenuOpen}
+                    title={
+                      planOperatorTab
+                        ? `Plan Operator: ${planOperatorTab.title} (${planOperatorTab.id})`
+                        : "Assign Plan Operator Tab"
+                    }
+                    {...planOpInteractions.getReferenceProps()}
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] shrink-0 max-w-[150px] ${
+                      planOperatorTab
+                        ? "border-accent/50 bg-accent/15 text-accent"
+                        : "border-border bg-bg-primary text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    <HeadsetIcon />
+                    <span className="truncate">
+                      {planOperatorTab ? `OP: ${planOperatorTab.title}` : "No Operator"}
+                    </span>
+                    <span aria-hidden="true">▾</span>
+                  </button>
+                  {planOpMenuOpen && (
+                    <FloatingPortal>
+                      <div
+                        ref={planOpFloating.refs.setFloating}
+                        style={planOpFloating.floatingStyles}
+                        data-testid={`grid-v2-plan-operator-menu-${tab.id}`}
+                        className="z-50 w-64 rounded border border-border bg-bg-card p-1 shadow-xl font-mono text-xs"
+                        {...planOpInteractions.getFloatingProps()}
+                      >
+                        <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-text-muted">
+                          Plan Operator ({planBinding.plan_key})
+                        </div>
+                        {planOperatorTab && onSelectTab && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid={`grid-v2-plan-operator-focus-${tab.id}`}
+                            onClick={() => {
+                              setPlanOpMenuOpen(false);
+                              onSelectTab(planOperatorTab.id);
+                            }}
+                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-accent hover:bg-bg-hover"
+                          >
+                            <span className="truncate">
+                              Focus {planOperatorTab.title}
+                            </span>
+                            <span className="text-[10px] text-text-muted shrink-0">
+                              {planOperatorTab.id}
+                            </span>
+                          </button>
+                        )}
+                        {terminalTabs.length === 0 ? (
+                          <div className="px-2 py-1.5 text-[11px] text-text-muted">
+                            No terminal Tabs on host
+                          </div>
+                        ) : (
+                          terminalTabs.map((t) => {
+                            const isCurrent = planBinding.operator_tab_id === t.id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                role="menuitem"
+                                disabled={isCurrent}
+                                data-testid={`grid-v2-plan-operator-option-${t.id}`}
+                                onClick={() => {
+                                  if (isCurrent || !onAssignPlanOperator) return;
+                                  setPlanOpMenuOpen(false);
+                                  onAssignPlanOperator(planBinding.plan_key, t.id);
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover disabled:opacity-50 disabled:cursor-default"
+                              >
+                                <span className="truncate">
+                                  {isCurrent ? `✓ ${t.title}` : t.title}
+                                </span>
+                                <span className="text-[10px] text-text-muted shrink-0">
+                                  {isCurrent
+                                    ? "active"
+                                    : planBinding.operator_tab_id
+                                      ? "Takeover"
+                                      : t.id}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                        {planBinding.operator_tab_id && onClearPlanOperator && (
+                          <>
+                            <div className="my-1 border-t border-border" />
+                            <button
+                              type="button"
+                              role="menuitem"
+                              data-testid={`grid-v2-plan-operator-clear-${tab.id}`}
+                              onClick={() => {
+                                setPlanOpMenuOpen(false);
+                                onClearPlanOperator(planBinding.plan_key);
+                              }}
+                              className="flex w-full items-center rounded px-2 py-1.5 text-left text-signal-red hover:bg-bg-hover"
+                            >
+                              Clear Operator Role
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </FloatingPortal>
+                  )}
+                </>
+              )}
             </div>
           )}
 
@@ -751,6 +1047,78 @@ export function GridV2TabToolbar({
                       >
                         Respawn Terminal
                       </button>
+                    )}
+                  </>
+                )}
+
+                {canManageOperator && (
+                  <>
+                    <div className="my-1 border-t border-border" />
+                    <div className="px-2 py-0.5 text-[10px] uppercase tracking-wider text-text-muted">
+                      Operator Role
+                    </div>
+                    {onAssignHostOperator && !opMeta.isHostOperator && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-menu-assign-host-op-${tab.id}`}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          onAssignHostOperator(tab.id);
+                        }}
+                        className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                      >
+                        <span>Assign as Host Operator</span>
+                      </button>
+                    )}
+                    {onClearHostOperator && opMeta.isHostOperator && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-menu-clear-host-op-${tab.id}`}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          onClearHostOperator();
+                        }}
+                        className="flex w-full items-center rounded px-2 py-1.5 text-left text-signal-red hover:bg-bg-hover"
+                      >
+                        <span>Clear Host Operator</span>
+                      </button>
+                    )}
+                    {workspace.plan_bindings.map((b) =>
+                      b.operator_tab_id === tab.id ? (
+                        onClearPlanOperator && (
+                          <button
+                            key={b.plan_key}
+                            type="button"
+                            role="menuitem"
+                            data-testid={`grid-v2-menu-clear-plan-op-${tab.id}-${b.plan_key}`}
+                            onClick={() => {
+                              setOverflowOpen(false);
+                              onClearPlanOperator(b.plan_key);
+                            }}
+                            className="flex w-full items-center rounded px-2 py-1.5 text-left text-signal-red hover:bg-bg-hover truncate"
+                          >
+                            <span>Clear Plan OP ({b.plan_key})</span>
+                          </button>
+                        )
+                      ) : (
+                        onAssignPlanOperator && (
+                          <button
+                            key={b.plan_key}
+                            type="button"
+                            role="menuitem"
+                            data-testid={`grid-v2-menu-assign-plan-op-${tab.id}-${b.plan_key}`}
+                            onClick={() => {
+                              setOverflowOpen(false);
+                              onAssignPlanOperator(b.plan_key, tab.id);
+                            }}
+                            className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover truncate"
+                          >
+                            <span>Assign Plan OP ({b.plan_key})</span>
+                          </button>
+                        )
+                      ),
                     )}
                   </>
                 )}

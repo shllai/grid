@@ -91,4 +91,28 @@ describe("GridV2CloseConfirmDialog", () => {
     expect(confirmBox).toHaveTextContent("Tests");
     expect(screen.getByTestId("grid-v2-close-operator-warning")).toBeInTheDocument();
   });
+
+  it("distinguishes Host Operator warning when closing a Host Operator Tab", () => {
+    render(
+      <GridV2CloseConfirmDialog
+        confirmation={{
+          kind: "tab",
+          tabId: "tab_9fx2r6m3vw7b",
+          title: "Host Console",
+          hostId: "host_y8m4k2qx7n3p",
+          hostName: "aws-01",
+          isOperator: true,
+          isHostOperator: true,
+          operatorPlanKeys: [],
+          reason: "Active work",
+        }}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("grid-v2-close-operator-warning")).toHaveTextContent(
+      "Host Operator",
+    );
+  });
 });

@@ -65,9 +65,10 @@ type IDRegistry interface {
 	IDRetirer
 }
 
-// TabBindingCleanupResult reports the plan references cleared atomically when
-// a Tab is closed.
+// TabBindingCleanupResult reports the plan and host operator references cleared
+// atomically when a Tab is closed.
 type TabBindingCleanupResult struct {
+	ClearedHostOperator     bool     `json:"cleared_host_operator,omitempty"`
 	ClearedOperatorPlanKeys []string `json:"cleared_operator_plan_keys,omitempty"`
 	DeletedIssueLinks       int      `json:"deleted_issue_links,omitempty"`
 }

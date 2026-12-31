@@ -67,6 +67,10 @@ export interface GridV2StageProps {
   onUpdateWebviewUrl?: (tabId: string, url: string) => void;
   onUpdateSettingsSection?: (tabId: string, section: string) => void;
   onUpdatePlanMode?: (tabId: string, mode: "dag" | "list") => void;
+  onAssignHostOperator?: (tabId: string) => void;
+  onClearHostOperator?: () => void;
+  onAssignPlanOperator?: (planKey: string, tabId: string) => void;
+  onClearPlanOperator?: (planKey: string) => void;
   findOpenTabId?: string | null;
   onFindOpenChange?: (tabId: string, open: boolean) => void;
   onExportTab?: (tabId: string, format: "txt" | "md") => void;
@@ -193,6 +197,10 @@ export function GridV2Stage({
   onUpdateWebviewUrl,
   onUpdateSettingsSection,
   onUpdatePlanMode,
+  onAssignHostOperator,
+  onClearHostOperator,
+  onAssignPlanOperator,
+  onClearPlanOperator,
   findOpenTabId,
   onFindOpenChange,
   onExportTab,
@@ -465,6 +473,7 @@ export function GridV2Stage({
             paneCount={paneCount}
             paneWidth={measuredWidth}
             isMaximized={maximizedTabId === activeTab.id}
+            onSelectTab={onSelectTab}
             onSplitTab={onSplitTab}
             onCloseTab={onCloseTab}
             onToggleMaximize={onToggleMaximize}
@@ -472,6 +481,10 @@ export function GridV2Stage({
             onRenameTab={onRenameTab}
             onMoveTabToPage={handleMoveTabToPage}
             onMoveTabToNewPage={handleMoveTabToNewPage}
+            onAssignHostOperator={onAssignHostOperator}
+            onClearHostOperator={onClearHostOperator}
+            onAssignPlanOperator={onAssignPlanOperator}
+            onClearPlanOperator={onClearPlanOperator}
             onFindTab={handleFindTab}
             onExportTab={onExportTab}
             onRespawnTab={onRespawnTab}

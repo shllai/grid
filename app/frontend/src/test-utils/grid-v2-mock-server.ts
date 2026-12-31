@@ -20,9 +20,12 @@ import {
   findPaneByTab,
   isValidOpId,
   isValidPageId,
+  isValidPlanKey,
   isValidTabId,
   parseCanonicalTabUrl,
+  parsePlanKey,
   topLeftPane,
+  type BindPlanReqV2,
   type ClosePageReqV2,
   type ClosePageRespV2,
   type CloseTabReqV2,
@@ -33,18 +36,25 @@ import {
   type GridV2ApiError,
   type LayoutNodeV2,
   type LayoutPaneNode,
+  type ListPlanBindingsRespV2,
   type MoveTabReqV2,
   type MoveTabRespV2,
   type NewTabSpec,
   type OpLookupRespV2,
+  type OperatorHandoffSummaryV2,
   type PageMutationRespV2,
   type PageV2,
+  type PlanBinding,
+  type PlanBindingMutationRespV2,
   type ReconciledTabV2,
   type ReconciledWorkspaceV2,
   type ReorderPagesReqV2,
   type ResolvedTabV2,
   type RespawnTabReqV2,
   type SelectReqV2,
+  type SetHostOperatorReqV2,
+  type SetHostOperatorRespV2,
+  type SetPlanOperatorReqV2,
   type SetSplitWeightsReqV2,
   type SplitDir,
   type SplitSide,
@@ -53,6 +63,8 @@ import {
   type TabKind,
   type TabMutationRespV2,
   type TabV2,
+  type UnbindPlanReqV2,
+  type UnbindPlanRespV2,
   type UpdatePageReqV2,
   type UpdateTabReqV2,
   type UpdateWorkspaceReqV2,
@@ -856,6 +868,20 @@ export class GridV2MockServer {
       };
     }
 
+    // GET /api/grid/plan-bindings
+    if (upperMethod === "GET" && pathname === "/api/grid/plan-bindings") {
+      const resp: ListPlanBindingsRespV2 = {
+        host_id: doc.host_id,
+        rev: doc.rev,
+        bindings: deepClone(doc.plan_bindings),
+        issue_links: state.issueLinks.map((l) => ({
+          ...l,
+          linked_at: doc.updated_at,
+        })),
+      };
+      return { status: 200, body: resp };
+    }
+
     if (upperMethod !== "POST") {
       return this.error(404, { code: "not_found", error: `unknown route ${upperMethod} ${pathname}` });
     }
@@ -980,6 +1006,181 @@ export class GridV2MockServer {
       const resp: WorkspaceMutationRespV2 = {
         workspace: doc,
         selection: deriveWorkspaceSelection(doc),
+        idempotent_replay: false,
+      };
+      return commit(resp);
+    }
+
+    // POST /api/grid/workspace/operator
+    if (pathname === "/api/grid/workspace/operator") {
+      const req = rawBody as SetHostOperatorReqV2;
+      if (req.target_host_id && req.target_host_id !== doc.host_id) {
+        return this.error(422, {
+          code: "foreign_tab",
+          error: `target host ${req.target_host_id} does not match host ${doc.host_id}`,
+          host_id: doc.host_id,
+          target_host_id: req.target_host_id,
+          tab_id: req.operator_tab_id,
+        });
+      }
+      const curOp = doc.host_operator_tab_id ?? "";
+      if (req.expected_operator_tab_id !== undefined && req.expected_operator_tab_id !== curOp) {
+        return this.error(409, {
+          code: "rev_conflict",
+          error: `host operator_tab_id conflict: expected "${req.expected_operator_tab_id}", current is "${curOp}"`,
+          current_rev: doc.rev,
+        });
+      }
+      if (req.operator_tab_id !== "") {
+        const ownershipErr = this.validateOperatorTab(state, doc, req.operator_tab_id);
+        if (ownershipErr) return ownershipErr;
+      }
+      const previousOperatorTabId = curOp && curOp !== req.operator_tab_id ? curOp : undefined;
+      doc.host_operator_tab_id = req.operator_tab_id || undefined;
+      const handoffSummary =
+        req.operator_tab_id !== "" &&
+        (previousOperatorTabId || req.deliver_handoff || (req.handoff_note ?? "").trim() !== "")
+          ? this.buildMockHandoff(state, doc, {
+              role: "host",
+              fromTabId: previousOperatorTabId,
+              toTabId: req.operator_tab_id,
+              note: req.handoff_note,
+              deliver: Boolean(req.deliver_handoff),
+            })
+          : undefined;
+      const resp: SetHostOperatorRespV2 = {
+        workspace: doc,
+        selection: deriveWorkspaceSelection(doc),
+        ...(previousOperatorTabId ? { previous_operator_tab_id: previousOperatorTabId } : {}),
+        ...(handoffSummary ? { handoff_summary: handoffSummary } : {}),
+        idempotent_replay: false,
+      };
+      return commit(resp);
+    }
+
+    // POST /api/grid/plan-bindings/bind
+    if (pathname === "/api/grid/plan-bindings/bind") {
+      const req = rawBody as BindPlanReqV2;
+      const parsed = parsePlanKey(req.plan_key);
+      if (!parsed) {
+        return this.error(400, { code: "invalid_request", error: `invalid plan_key "${req.plan_key}"` });
+      }
+      if (doc.plan_bindings.some((b) => b.plan_key === req.plan_key)) {
+        return this.error(409, {
+          code: "plan_already_bound",
+          error: `plan ${req.plan_key} is already bound on this host`,
+          plan_key: req.plan_key,
+        });
+      }
+      if (req.operator_tab_id) {
+        const ownershipErr = this.validateOperatorTab(state, doc, req.operator_tab_id);
+        if (ownershipErr) return ownershipErr;
+      }
+      const now = new Date().toISOString();
+      const binding: PlanBinding = {
+        plan_key: req.plan_key,
+        org_slug: parsed.org_slug,
+        project_slug: parsed.project_slug,
+        ...(req.operator_tab_id ? { operator_tab_id: req.operator_tab_id } : {}),
+        ...(req.operator_root ? { operator_root: req.operator_root } : {}),
+        bound_at: now,
+        updated_at: now,
+      };
+      doc.plan_bindings.push(binding);
+      doc.plan_bindings.sort((a, b) => a.plan_key.localeCompare(b.plan_key));
+      const resp: PlanBindingMutationRespV2 = {
+        host_id: doc.host_id,
+        rev: doc.rev + 1,
+        binding: deepClone(binding),
+        bindings: deepClone(doc.plan_bindings),
+        idempotent_replay: false,
+      };
+      return commit(resp);
+    }
+
+    // POST /api/grid/plan-bindings/unbind
+    if (pathname === "/api/grid/plan-bindings/unbind") {
+      const req = rawBody as UnbindPlanReqV2;
+      if (!isValidPlanKey(req.plan_key)) {
+        return this.error(400, { code: "invalid_request", error: `invalid plan_key "${req.plan_key}"` });
+      }
+      const idx = doc.plan_bindings.findIndex((b) => b.plan_key === req.plan_key);
+      if (idx < 0) {
+        return this.error(404, {
+          code: "not_found",
+          error: `plan ${req.plan_key} is not bound on this host`,
+          plan_key: req.plan_key,
+        });
+      }
+      doc.plan_bindings.splice(idx, 1);
+      state.issueLinks = state.issueLinks.filter((l) => l.plan_key !== req.plan_key);
+      const resp: UnbindPlanRespV2 = {
+        host_id: doc.host_id,
+        rev: doc.rev + 1,
+        unbound_plan_key: req.plan_key,
+        bindings: deepClone(doc.plan_bindings),
+        idempotent_replay: false,
+      };
+      return commit(resp);
+    }
+
+    // POST /api/grid/plan-bindings/operator
+    if (pathname === "/api/grid/plan-bindings/operator") {
+      const req = rawBody as SetPlanOperatorReqV2;
+      if (!isValidPlanKey(req.plan_key)) {
+        return this.error(400, { code: "invalid_request", error: `invalid plan_key "${req.plan_key}"` });
+      }
+      if (req.target_host_id && req.target_host_id !== doc.host_id) {
+        return this.error(422, {
+          code: "foreign_tab",
+          error: `target host ${req.target_host_id} does not match host ${doc.host_id}`,
+          host_id: doc.host_id,
+          target_host_id: req.target_host_id,
+          tab_id: req.operator_tab_id,
+        });
+      }
+      const binding = doc.plan_bindings.find((b) => b.plan_key === req.plan_key);
+      if (!binding) {
+        return this.error(404, {
+          code: "not_found",
+          error: `plan ${req.plan_key} is not bound on this host`,
+          plan_key: req.plan_key,
+        });
+      }
+      const curOp = binding.operator_tab_id ?? "";
+      if (req.expected_operator_tab_id !== undefined && req.expected_operator_tab_id !== curOp) {
+        return this.error(409, {
+          code: "rev_conflict",
+          error: `operator_tab_id conflict on ${req.plan_key}: expected "${req.expected_operator_tab_id}", current is "${curOp}"`,
+          current_rev: doc.rev,
+        });
+      }
+      if (req.operator_tab_id !== "") {
+        const ownershipErr = this.validateOperatorTab(state, doc, req.operator_tab_id);
+        if (ownershipErr) return ownershipErr;
+      }
+      const previousOperatorTabId = curOp && curOp !== req.operator_tab_id ? curOp : undefined;
+      binding.operator_tab_id = req.operator_tab_id || undefined;
+      binding.updated_at = new Date().toISOString();
+      const handoffSummary =
+        req.operator_tab_id !== "" &&
+        (previousOperatorTabId || req.deliver_handoff || (req.handoff_note ?? "").trim() !== "")
+          ? this.buildMockHandoff(state, doc, {
+              role: "plan",
+              planKey: req.plan_key,
+              fromTabId: previousOperatorTabId,
+              toTabId: req.operator_tab_id,
+              note: req.handoff_note,
+              deliver: Boolean(req.deliver_handoff),
+            })
+          : undefined;
+      const resp: PlanBindingMutationRespV2 = {
+        host_id: doc.host_id,
+        rev: doc.rev + 1,
+        binding: deepClone(binding),
+        bindings: deepClone(doc.plan_bindings),
+        ...(previousOperatorTabId ? { previous_operator_tab_id: previousOperatorTabId } : {}),
+        ...(handoffSummary ? { handoff_summary: handoffSummary } : {}),
         idempotent_replay: false,
       };
       return commit(resp);
@@ -1642,12 +1843,118 @@ export class GridV2MockServer {
     return this.error(404, { code: "not_found", error: `unknown route ${upperMethod} ${pathname}` });
   }
 
+  private validateOperatorTab(
+    state: MockV2HostState,
+    doc: WorkspaceDocV2,
+    tabId: string,
+  ): MockV2Response | null {
+    if (!isValidTabId(tabId)) {
+      return this.error(400, { code: "invalid_request", error: `invalid tab_id "${tabId}"` });
+    }
+    if (state.retiredIds.has(tabId)) {
+      return this.error(404, {
+        code: "not_found",
+        error: `tab ${tabId} not found (retired)`,
+        tab_id: tabId,
+        retired: true,
+      });
+    }
+    const tab = doc.tabs[tabId];
+    if (!tab) {
+      for (const [otherHostId, otherState] of this.hosts.entries()) {
+        if (otherHostId !== doc.host_id && otherState.snapshot.workspace?.tabs[tabId]) {
+          return this.error(422, {
+            code: "foreign_tab",
+            error: `tab ${tabId} belongs to host ${otherHostId}, not ${doc.host_id}`,
+            host_id: doc.host_id,
+            target_host_id: otherHostId,
+            tab_id: tabId,
+          });
+        }
+      }
+      return this.error(404, {
+        code: "not_found",
+        error: `tab ${tabId} not found`,
+        tab_id: tabId,
+      });
+    }
+    if (tab.kind !== "terminal") {
+      return this.error(400, {
+        code: "invalid_request",
+        error: `operator tab ${tabId} must be kind terminal, got ${tab.kind}`,
+        tab_id: tabId,
+      });
+    }
+    return null;
+  }
+
+  private buildMockHandoff(
+    state: MockV2HostState,
+    doc: WorkspaceDocV2,
+    opts: {
+      role: "plan" | "host";
+      planKey?: string;
+      fromTabId?: string;
+      toTabId: string;
+      note?: string;
+      deliver: boolean;
+    },
+  ): OperatorHandoffSummaryV2 {
+    const fromTab = opts.fromTabId ? doc.tabs[opts.fromTabId] : undefined;
+    const toTab = doc.tabs[opts.toTabId];
+    const recTo = state.snapshot.tabs?.[opts.toTabId];
+    const agentState = recTo?.terminal?.agent?.state;
+    const isIdle =
+      recTo?.kind === "terminal" &&
+      recTo.terminal?.state === "live" &&
+      (agentState === "idle" || (!agentState && !recTo.terminal.active_work));
+    const delivered = opts.deliver && isIdle;
+    const note = opts.note?.trim() || undefined;
+    const header =
+      opts.role === "plan"
+        ? `[grid handoff] Plan Operator (${opts.planKey ?? ""})`
+        : "[grid handoff] Host Operator";
+    const text = [
+      `${header}: ${opts.fromTabId ? `${opts.fromTabId} -> ${opts.toTabId} (prior tab demoted, kept alive)` : `assigned ${opts.toTabId}`}`,
+      note ? `Note: ${note}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (delivered) {
+      this.sentTerminals.push({
+        hostId: doc.host_id,
+        tab_id: opts.toTabId,
+        text,
+        enter: true,
+      });
+    }
+    return {
+      role: opts.role,
+      ...(opts.planKey ? { plan_key: opts.planKey } : {}),
+      ...(opts.fromTabId ? { from_tab_id: opts.fromTabId } : {}),
+      ...(fromTab?.title ? { from_tab_title: fromTab.title } : {}),
+      to_tab_id: opts.toTabId,
+      ...(toTab?.title ? { to_tab_title: toTab.title } : {}),
+      ...(opts.role === "host"
+        ? { bound_plans: doc.plan_bindings.map((b) => b.plan_key).sort() }
+        : {}),
+      ...(note ? { note } : {}),
+      text,
+      delivered,
+    };
+  }
+
   private cleanupBindingsForTabs(
     state: MockV2HostState,
     doc: WorkspaceDocV2,
     tabIds: string[],
   ): TabBindingCleanupResult {
     const idSet = new Set(tabIds);
+    let clearedHostOperator = false;
+    if (doc.host_operator_tab_id && idSet.has(doc.host_operator_tab_id)) {
+      doc.host_operator_tab_id = undefined;
+      clearedHostOperator = true;
+    }
     const clearedOperatorPlanKeys: string[] = [];
     for (const binding of doc.plan_bindings) {
       if (binding.operator_tab_id && idSet.has(binding.operator_tab_id)) {
@@ -1659,6 +1966,7 @@ export class GridV2MockServer {
     state.issueLinks = state.issueLinks.filter((link) => !idSet.has(link.tab_id));
     const deletedIssueLinks = before - state.issueLinks.length;
     return {
+      ...(clearedHostOperator ? { cleared_host_operator: true } : {}),
       ...(clearedOperatorPlanKeys.length > 0
         ? { cleared_operator_plan_keys: clearedOperatorPlanKeys }
         : {}),

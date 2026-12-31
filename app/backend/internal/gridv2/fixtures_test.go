@@ -404,6 +404,8 @@ func TestSharedFixtures_Operations(t *testing.T) {
 		UnbindPlan        struct{ Request UnbindPlanReq }         `json:"unbind_plan"`
 		SetPlanOperator   struct{ Request SetPlanOperatorReq }    `json:"set_plan_operator"`
 		ClearPlanOperator struct{ Request SetPlanOperatorReq }    `json:"clear_plan_operator"`
+		SetHostOperator   struct{ Request SetHostOperatorReq }    `json:"set_host_operator"`
+		ClearHostOperator struct{ Request SetHostOperatorReq }    `json:"clear_host_operator"`
 		ListPlanBindings  struct{ Response ListPlanBindingsResp } `json:"list_plan_bindings"`
 	}
 	readFixtureJSON(t, "operations.json", &fx)
@@ -478,6 +480,12 @@ func TestSharedFixtures_Operations(t *testing.T) {
 	}
 	if fx.ClearPlanOperator.Request.OperatorTabID != "" {
 		t.Fatalf("clear_plan_operator must have empty operator_tab_id")
+	}
+	if err := ValidateTabID(fx.SetHostOperator.Request.OperatorTabID); err != nil {
+		t.Fatalf("set_host_operator tab_id: %v", err)
+	}
+	if fx.ClearHostOperator.Request.OperatorTabID != "" {
+		t.Fatalf("clear_host_operator must have empty operator_tab_id")
 	}
 	for _, b := range fx.ListPlanBindings.Response.Bindings {
 		if err := ValidatePlanBinding(b); err != nil {

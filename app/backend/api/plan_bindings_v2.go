@@ -46,6 +46,14 @@ func WithPlanBindingsServiceFn(fn func() *planbindings.Service) PlanBindingsHand
 	}
 }
 
+// WithPlanBindingsHandoff builds and optionally delivers an OperatorHandoffSummary
+// when an Operator Tab assignment or takeover commits.
+func WithPlanBindingsHandoff(fn func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp *gridv2.PlanBindingMutationResp)) PlanBindingsHandlerOption {
+	return func(h *PlanBindingsHandler) {
+		h.onHandoff = fn
+	}
+}
+
 // PlanBindingsHandler serves the Grid Pages API v2 multi-plan binding routes:
 //   - GET  /api/grid/plan-bindings
 //   - POST /api/grid/plan-bindings/bind
@@ -59,6 +67,7 @@ type PlanBindingsHandler struct {
 	svcFn     func() *planbindings.Service
 	onChanged func(planKey string)
 	onWake    func(planKey operator.PlanKey, reason string)
+	onHandoff func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp *gridv2.PlanBindingMutationResp)
 	router    chi.Router
 }
 
@@ -207,8 +216,24 @@ func (h *PlanBindingsHandler) handleSetOperator(w http.ResponseWriter, r *http.R
 		writeJSON(w, status, apiErr)
 		return
 	}
-	if !resp.IdempotentReplay && h.onChanged != nil {
-		h.onChanged(resp.Binding.PlanKey)
+	if !resp.IdempotentReplay {
+		if req.OperatorTabID != "" {
+			if h.onHandoff != nil {
+				h.onHandoff(r.Context(), req, &resp)
+			} else {
+				resp.HandoffSummary = buildAndDeliverOperatorHandoff(r.Context(), nil, "", operatorHandoffOpts{
+					Role:                  gridv2.OperatorRolePlan,
+					PlanKey:               resp.Binding.PlanKey,
+					PreviousOperatorTabID: resp.PreviousOperatorTabID,
+					OperatorTabID:         req.OperatorTabID,
+					Note:                  req.HandoffNote,
+					Deliver:               req.DeliverHandoff,
+				})
+			}
+		}
+		if h.onChanged != nil {
+			h.onChanged(resp.Binding.PlanKey)
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -315,6 +340,16 @@ func (s *Server) RegisterPlanBindingsV2Routes(r chi.Router) {
 	h := NewPlanBindingsHandler(
 		nil,
 		WithPlanBindingsServiceFn(s.PlanBindingsService),
+		WithPlanBindingsHandoff(func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp *gridv2.PlanBindingMutationResp) {
+			resp.HandoffSummary = buildAndDeliverOperatorHandoff(ctx, s.getGridService(), s.operatorStatePathForHandoff(), operatorHandoffOpts{
+				Role:                  gridv2.OperatorRolePlan,
+				PlanKey:               resp.Binding.PlanKey,
+				PreviousOperatorTabID: resp.PreviousOperatorTabID,
+				OperatorTabID:         req.OperatorTabID,
+				Note:                  req.HandoffNote,
+				Deliver:               req.DeliverHandoff,
+			})
+		}),
 		WithPlanBindingsChanged(func(planKey string) {
 			s.PlanChanged(planKey)
 		}),

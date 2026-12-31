@@ -1,633 +1,216 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
-	"os/exec"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
+	"grid/api"
 	"grid/internal/apphome"
-	"grid/internal/daemon"
-	"grid/internal/filelock"
-	"grid/internal/gigfacts"
-	"grid/internal/gigfacts/gigfactstest"
-	"grid/internal/hosts"
-	"grid/internal/inject"
-	"grid/internal/promptscan"
+	"grid/internal/config"
+	"grid/internal/gmux"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/riff"
-	"grid/internal/tmux"
-
-	"github.com/spf13/cobra"
 )
 
-const hostOperatorTestServer = "rk-test-op-host"
-
-type operatorHostStub struct {
-	dir          string
-	findCalls    int
-	launchCalls  int
-	deliverCalls []operatorDelivery
-	lastServer   string
-	lastCWD      string
-	lastShell    string
-	lastPreset   string
-	lastRoot     string
-	deliverErr   error
-}
-
-type operatorDelivery struct {
-	server, paneID, text string
-	opts                 inject.ReadyOpts
-}
-
-func placeOperatorSkill(t *testing.T, path, content string) {
+func newOperatorCLITestRig(t *testing.T) (*gridpages.Store, *gridpages.Service, *httptest.Server) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
+	stateRoot := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateRoot)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-func stubHostOperatorSeams(t *testing.T) *operatorHostStub {
-	t.Helper()
-	stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{}, false, "loom2", "")
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
-	t.Setenv("TMUX_TMPDIR", t.TempDir())
-	if err := os.Mkdir(tmux.SocketDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GRID_HOST", "127.0.0.1")
-	t.Setenv("GRID_PORT", "6123")
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	placeOperatorSkill(t, perCLIPath(home, filepath.Join(home, ".claude", "skills")), operatorSkillContent(true))
+	ctx := t.Context()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r, srvObj := api.NewRouterAndServerWithOptions(ctx, logger, config.Config{
+		Host: "127.0.0.1",
+		Port: 0,
+	}, false, api.RouterOptions{ServerMode: api.ServerModeHeadless})
 
-	s := &operatorHostStub{
-		dir: filepath.Join(stateHome, apphome.Name, "operator", "chat"),
-	}
-
-	origServer, origDaemon := operatorHomeServer, operatorDaemonSessionFn
-	origFind, origLaunch := operatorFindHostFn, operatorLaunchHostFn
-	origPreset, origAgent := operatorResolvePresetFn, operatorResolveAgentFn
-	origDeliver, origTMUX := operatorDeliverFn, operatorOriginalTMUXFn
-
-	t.Cleanup(func() {
-		operatorHomeServer, operatorDaemonSessionFn = origServer, origDaemon
-		operatorFindHostFn, operatorLaunchHostFn = origFind, origLaunch
-		operatorResolvePresetFn, operatorResolveAgentFn = origPreset, origAgent
-		operatorDeliverFn, operatorOriginalTMUXFn = origDeliver, origTMUX
+	st := gridpages.NewIntegratedStore(filepath.Join(stateRoot, apphome.Name, "grid"), gridpages.StoreOptions{
+		DefaultName:     "cli-op-host",
+		CanonicalOrigin: "https://cli-op.example.org",
 	})
+	t.Cleanup(func() { _ = st.Close() })
 
-	operatorHomeServer = hostOperatorTestServer
-	operatorOriginalTMUXFn = func() string { return "" }
-	operatorDaemonSessionFn = func(context.Context, string) (string, error) { return daemon.SessionName, nil }
-	operatorFindHostFn = func(_ context.Context, server string) (string, string, error) {
-		s.findCalls++
-		s.lastServer = server
-		return "", "", nil
-	}
-	operatorResolvePresetFn = func(_ context.Context, explicit, server, session, callerTMUX string) string {
-		if explicit != "" || server != operatorHomeServer || session != tmux.OperatorSessionName || callerTMUX != "" {
-			t.Errorf("preset lookup got (%q, %q, %q, %q)", explicit, server, session, callerTMUX)
-		}
-		return "demo-preset"
-	}
-	operatorResolveAgentFn = func(_ context.Context, root, role, fallback, preset string) (riff.ResolvedAgent, error) {
-		s.lastRoot = root
-		s.lastPreset = preset
-		if role != riff.RoleOrchestrator || fallback != riff.DefaultRole {
-			t.Errorf("agent roles = (%q, %q), want (%q, %q)", role, fallback, riff.RoleOrchestrator, riff.DefaultRole)
-		}
-		return riff.ResolvedAgent{Launcher: "test-agent", SkillPrefix: "/", Provider: "claude"}, nil
-	}
-	operatorLaunchHostFn = func(_ context.Context, server, cwd, shellCmd, daemonSession string) (tmux.WindowBirth, error) {
-		s.launchCalls++
-		s.lastServer = server
-		s.lastCWD = cwd
-		s.lastShell = shellCmd
-		if daemonSession != daemon.SessionName {
-			t.Errorf("daemonSession = %q, want %q", daemonSession, daemon.SessionName)
-		}
-		return tmux.WindowBirth{Session: tmux.OperatorSessionName, WindowID: "@5", PaneID: "%7"}, nil
-	}
-	operatorDeliverFn = func(_ context.Context, _ *inject.Engine, _ inject.Tmux, server, paneID, text string, opts inject.ReadyOpts) (inject.Readiness, error) {
-		s.deliverCalls = append(s.deliverCalls, operatorDelivery{server: server, paneID: paneID, text: text, opts: opts})
-		return inject.ReadyByEcho, s.deliverErr
-	}
-	return s
-}
-
-func operatorTestCmd() (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
-	outBuf, errBuf := &bytes.Buffer{}, &bytes.Buffer{}
-	cmd := newOperatorCmd()
-	cmd.SetContext(context.Background())
-	cmd.SetOut(outBuf)
-	cmd.SetErr(errBuf)
-	return cmd, outBuf, errBuf
-}
-
-func TestOperatorValidationUsageErrors(t *testing.T) {
-	file, err := os.CreateTemp(t.TempDir(), "not-a-dir")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = file.Close()
-
-	for _, tc := range []struct {
-		name    string
-		flag    string
-		val     string
-		wantMsg string
-	}{
-		{"bad workers", "workers", "kimi; rm -rf /", "invalid --workers"},
-		{"relative dir", "dir", "rel/path", "absolute"},
-		{"missing dir", "dir", "/nonexistent/rk-operator-dir-test", "does not exist"},
-		{"file dir", "dir", file.Name(), "not a directory"},
-		{"empty explicit dir", "dir", "", "absolute"},
-		{"bad server", "server", "bad name!", "Server name"},
-		{"empty explicit server", "server", "", "Server name"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := stubHostOperatorSeams(t)
-			operatorDaemonSessionFn = func(context.Context, string) (string, error) {
-				t.Fatal("daemon probed before validation")
-				return "", nil
-			}
-			var outBuf, errBuf bytes.Buffer
-			root := newRootCmd()
-			root.SetOut(&outBuf)
-			root.SetErr(&errBuf)
-			root.SetArgs([]string{"operator", "--" + tc.flag + "=" + tc.val})
-			err := root.Execute()
-			if err == nil || exitCode(err) != exitUsage {
-				t.Fatalf("err = %v (exit %d), want exit 2", err, exitCode(err))
-			}
-			if !strings.Contains(err.Error(), tc.wantMsg) {
-				t.Errorf("err = %q, want %q", err, tc.wantMsg)
-			}
-			if s.findCalls != 0 || s.launchCalls != 0 {
-				t.Errorf("tmux calls ran before validation")
-			}
-		})
-	}
-}
-
-func TestOperatorDaemonDownPrecondition(t *testing.T) {
-	s := stubHostOperatorSeams(t)
-	operatorDaemonSessionFn = func(context.Context, string) (string, error) { return "", nil }
-	cmd, outBuf, errBuf := operatorTestCmd()
-	err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true})
-	if err == nil || exitCode(err) != 1 {
-		t.Fatalf("err = %v (exit %d), want exit 1", err, exitCode(err))
-	}
-	if !strings.Contains(errBuf.String(), "daemon is not running") || !strings.Contains(errBuf.String(), "xk daemon start") {
-		t.Errorf("stderr = %q, want daemon hint", errBuf.String())
-	}
-	if !strings.Contains(outBuf.String(), `"ok": false`) {
-		t.Errorf("stdout = %q, want JSON error envelope", outBuf.String())
-	}
-	if _, statErr := os.Stat(s.dir); !errors.Is(statErr, os.ErrNotExist) {
-		t.Errorf("state chat dir created while daemon down: %v", statErr)
-	}
-}
-
-func TestOperatorStopsWithoutGig(t *testing.T) {
-	s := stubHostOperatorSeams(t)
-	stubNoGig(t)
-	cmd, _, _ := operatorTestCmd()
-	err := runOperator(cmd, operatorOpts{})
-	if err == nil || !strings.Contains(err.Error(), "gig is required for xk operator") {
-		t.Fatalf("err = %v, want gig install hint", err)
-	}
-	if _, statErr := os.Stat(s.dir); !errors.Is(statErr, os.ErrNotExist) {
-		t.Errorf("chat dir created without gig: %v", statErr)
-	}
-}
-
-func TestOperatorSingletonHitOmitsDirAndDoesNotSwitchClient(t *testing.T) {
-	s := stubHostOperatorSeams(t)
-	operatorFindHostFn = func(_ context.Context, server string) (string, string, error) {
-		s.findCalls++
-		return "@5", "%7", nil
-	}
-
-	// Works outside tmux, inside workspace tmux, and with -L grid-daemon.
-	for _, tc := range []struct {
-		name   string
-		tmux   string
-		server string
-		asJSON bool
-	}{
-		{"outside tmux json", "", "", true},
-		{"outside tmux human", "", "", false},
-		{"with -L work", "/tmp/tmux-1000/work,123,0", "work", true},
-		{"with -L grid-daemon", "/tmp/tmux-1000/grid-daemon,123,0", "grid-daemon", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			operatorOriginalTMUXFn = func() string { return tc.tmux }
-			cmd, outBuf, errBuf := operatorTestCmd()
-			if err := runOperatorWithExitCode(cmd, operatorOpts{server: tc.server, asJSON: tc.asJSON}); err != nil {
-				t.Fatalf("err = %v", err)
-			}
-			if errBuf.Len() != 0 {
-				t.Errorf("unexpected stderr: %q", errBuf.String())
-			}
-			if tc.asJSON {
-				assertEnvelopeResult(t, outBuf.String(), map[string]any{
-					"server":  hostOperatorTestServer,
-					"window":  "@5",
-					"pane":    "%7",
-					"created": false,
-					"url":     fmt.Sprintf("http://127.0.0.1:6123/%s/5", hostOperatorTestServer),
-				})
-			} else {
-				want := fmt.Sprintf("Host Operator already running: window @5, pane %%7 on %s.\nOpen it: http://127.0.0.1:6123/%s/5\n", hostOperatorTestServer, hostOperatorTestServer)
-				if outBuf.String() != want {
-					t.Errorf("stdout = %q, want %q", outBuf.String(), want)
+	// Use real pinned gmuxd on PATH (via `just test-backend`).
+	muxMgr := gridpages.NewDefaultMuxManager()
+	t.Cleanup(func() {
+		if sock, err := muxMgr.SocketPath(); err == nil {
+			if c, cerr := gmux.Dial(context.Background(), sock, gmux.DialOptions{ClientName: "cleanup"}); cerr == nil {
+				if terms, lerr := c.ListTerminals(context.Background()); lerr == nil {
+					for _, tm := range terms {
+						_ = c.CloseTerminal(context.Background(), tm.Ref, true)
+					}
 				}
+				_ = c.Close()
 			}
-			if s.launchCalls != 0 || len(s.deliverCalls) != 0 {
-				t.Errorf("singleton hit launched=%d delivered=%d", s.launchCalls, len(s.deliverCalls))
-			}
-			if _, statErr := os.Stat(s.dir); !errors.Is(statErr, os.ErrNotExist) {
-				t.Errorf("singleton hit created chat dir %q: %v", s.dir, statErr)
-			}
-		})
-	}
+		}
+	})
+	sv := srvObj.InitGridService(st, muxMgr)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	return st, sv, ts
 }
 
-func TestOperatorCreateDefaultStateDirAndExplicitDir(t *testing.T) {
-	t.Run("default state/operator/chat cwd", func(t *testing.T) {
-		s := stubHostOperatorSeams(t)
-		cmd, outBuf, errBuf := operatorTestCmd()
-		if err := runOperatorWithExitCode(cmd, operatorOpts{server: "work", workers: "kimi", asJSON: true}); err != nil {
-			t.Fatalf("err = %v", err)
-		}
-		if errBuf.Len() != 0 {
-			t.Errorf("unexpected stderr: %q", errBuf.String())
-		}
-		info, err := os.Stat(s.dir)
-		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-			t.Fatalf("chat dir stat = %v, err = %v, want 0700 dir", info, err)
-		}
-		if s.lastCWD != s.dir || s.lastServer != hostOperatorTestServer {
-			t.Errorf("launch = (server=%q, cwd=%q), want (%q, %q)", s.lastServer, s.lastCWD, hostOperatorTestServer, s.dir)
-		}
-		if !strings.Contains(s.lastShell, "FAB_AGENT_WORKERS=kimi test-agent") {
-			t.Errorf("shell = %q, want FAB_AGENT_WORKERS=kimi prefix", s.lastShell)
-		}
-		assertEnvelopeResult(t, outBuf.String(), map[string]any{
-			"server":   hostOperatorTestServer,
-			"window":   "@5",
-			"pane":     "%7",
-			"created":  true,
-			"url":      fmt.Sprintf("http://127.0.0.1:6123/%s/5", hostOperatorTestServer),
-			"dir":      s.dir,
-			"dir_rung": "state",
-		})
-		if len(s.deliverCalls) != 1 {
-			t.Fatalf("deliveries = %d, want 1", len(s.deliverCalls))
-		}
-		d := s.deliverCalls[0]
-		if d.server != hostOperatorTestServer || d.paneID != "%7" || d.text != "/grid-operator" ||
-			!d.opts.WaitThroughWalls || d.opts.Deadline != operatorServerDeliverDeadline || d.opts.IsGone == nil {
-			t.Errorf("delivery = %+v", d)
-		}
-	})
-
-	t.Run("explicit --dir with git root", func(t *testing.T) {
-		s := stubHostOperatorSeams(t)
-		repo := t.TempDir()
-		if out, err := exec.CommandContext(t.Context(), "git", "init", repo).CombinedOutput(); err != nil {
-			t.Fatalf("git init: %v\n%s", err, out)
-		}
-		sub := filepath.Join(repo, "sub")
-		if err := os.MkdirAll(sub, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		subReal, _ := filepath.EvalSymlinks(sub)
-		repoReal, _ := filepath.EvalSymlinks(repo)
-
-		cmd, outBuf, _ := operatorTestCmd()
-		if err := runOperatorWithExitCode(cmd, operatorOpts{dir: subReal, asJSON: true}); err != nil {
-			t.Fatalf("err = %v", err)
-		}
-		if s.lastCWD != subReal || s.lastRoot != repoReal {
-			t.Errorf("cwd=%q root=%q, want (%q, %q)", s.lastCWD, s.lastRoot, subReal, repoReal)
-		}
-		assertEnvelopeResult(t, outBuf.String(), map[string]any{
-			"server":   hostOperatorTestServer,
-			"window":   "@5",
-			"pane":     "%7",
-			"created":  true,
-			"url":      fmt.Sprintf("http://127.0.0.1:6123/%s/5", hostOperatorTestServer),
-			"dir":      subReal,
-			"dir_rung": "explicit",
-		})
-	})
-}
-
-func TestOperatorKickoffSelectionAndUndeliveredLine(t *testing.T) {
-	t.Run("kickoff provider prefix and fallback", func(t *testing.T) {
-		h := t.TempDir()
-		t.Setenv("HOME", h)
-		claude := riff.ResolvedAgent{Provider: "claude", SkillPrefix: "/"}
-		if got := operatorKickoff(claude); got != operatorKickoffFallback {
-			t.Errorf("no skill placed = %q, want fallback", got)
-		}
-		placeOperatorSkill(t, perCLIPath(h, filepath.Join(h, ".claude", "skills")), operatorSkillContent(true))
-		if got := operatorKickoff(claude); got != "/grid-operator" {
-			t.Errorf("owned claude skill = %q, want /grid-operator", got)
-		}
-		codex := riff.ResolvedAgent{Provider: "codex", SkillPrefix: "$"}
-		placeOperatorSkill(t, operatorSkillNeutralPath(h), operatorSkillContent(false))
-		if got := operatorKickoff(codex); got != "$grid-operator" {
-			t.Errorf("owned codex skill = %q, want $grid-operator", got)
-		}
-		placeOperatorSkill(t, perCLIPath(h, filepath.Join(h, ".claude", "skills")), "---\nname: operator\n---\nuser owned\n")
-		if got := operatorKickoff(claude); got != operatorKickoffFallback {
-			t.Errorf("unowned skill = %q, want fallback", got)
-		}
-	})
-
-	t.Run("undelivered kickoff prints stderr marker and exits 0", func(t *testing.T) {
-		s := stubHostOperatorSeams(t)
-		s.deliverErr = inject.ErrNotReady
-		cmd, outBuf, errBuf := operatorTestCmd()
-		if err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true}); err != nil {
-			t.Fatalf("err = %v, want 0", err)
-		}
-		line := fmt.Sprintf("kickoff: undelivered reason=timeout prompt=%q dir=%q\n", "/grid-operator", s.dir)
-		if !strings.HasSuffix(errBuf.String(), line) {
-			t.Errorf("stderr = %q, want suffix %q", errBuf.String(), line)
-		}
-		var doc struct {
-			OK bool `json:"ok"`
-		}
-		if err := json.Unmarshal(outBuf.Bytes(), &doc); err != nil || !doc.OK {
-			t.Errorf("stdout = %q, want single JSON receipt", outBuf.String())
-		}
-	})
-}
-
-func TestOperatorKickoffLoadsScreenFacts(t *testing.T) {
-	stubHostOperatorSeams(t)
-	promptscan.ClearComposerGlyphs()
-	t.Cleanup(func() {
-		facts, err := gigfacts.Parse(gigfactstest.ClisFullT(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		applyGigFacts(facts)
-	})
-	deliver := operatorDeliverFn
-	operatorDeliverFn = func(ctx context.Context, e *inject.Engine, tm inject.Tmux, server, pane, prompt string, opts inject.ReadyOpts) (inject.Readiness, error) {
-		if !promptscan.ScanComposerAtCursor("❯ \n", 0, 0).Found {
-			t.Error("kickoff delivered without gig's composer facts applied")
-		}
-		return deliver(ctx, e, tm, server, pane, prompt, opts)
+func TestOperatorCLI_StartIdempotentAssignTakeoverClearAndStatus(t *testing.T) {
+	origResolve := operatorResolveAgentFn
+	operatorResolveAgentFn = func(context.Context, string, string, string, string) (riff.ResolvedAgent, error) {
+		return riff.ResolvedAgent{}, errors.New("no gig in unit test")
 	}
-	cmd, _, _ := operatorTestCmd()
-	if err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true}); err != nil {
-		t.Fatalf("err = %v", err)
-	}
-}
+	t.Cleanup(func() { operatorResolveAgentFn = origResolve })
 
-func TestOperatorConcurrentSingletonConvergence(t *testing.T) {
-	s := stubHostOperatorSeams(t)
-	var present atomic.Bool
-	var launches atomic.Int32
-	entered := make(chan struct{})
-	release := make(chan struct{})
+	st, _, ts := newOperatorCLITestRig(t)
+	ctx := context.Background()
 
-	operatorFindHostFn = func(context.Context, string) (string, string, error) {
-		if present.Load() {
-			return "@5", "%7", nil
-		}
-		return "", "", nil
-	}
-	operatorLaunchHostFn = func(context.Context, string, string, string, string) (tmux.WindowBirth, error) {
-		if launches.Add(1) == 1 {
-			close(entered)
-			<-release
-		}
-		present.Store(true)
-		return tmux.WindowBirth{Session: tmux.OperatorSessionName, WindowID: "@5", PaneID: "%7"}, nil
-	}
-
-	type res struct {
-		created bool
-		window  string
-		pane    string
-		server  string
-		err     error
-	}
-	results := make(chan res, 2)
-	var wg sync.WaitGroup
-	for _, ws := range []string{"", "work"} {
-		wg.Add(1)
-		go func(workspace string) {
-			defer wg.Done()
-			cmd, outBuf, _ := operatorTestCmd()
-			err := runOperatorWithExitCode(cmd, operatorOpts{server: workspace, asJSON: true})
-			var env struct {
-				Result operatorReceipt `json:"result"`
-			}
-			if err == nil {
-				_ = json.Unmarshal(outBuf.Bytes(), &env)
-			}
-			results <- res{
-				created: env.Result.Created,
-				window:  env.Result.Window,
-				pane:    env.Result.Pane,
-				server:  env.Result.Server,
-				err:     err,
-			}
-		}(ws)
-	}
-	<-entered
-	close(release)
-	wg.Wait()
-	close(results)
-
-	createdCount := 0
-	for r := range results {
-		if r.err != nil {
-			t.Fatalf("concurrent run err = %v", r.err)
-		}
-		if r.server != hostOperatorTestServer || r.window != "@5" || r.pane != "%7" {
-			t.Errorf("unexpected receipt: %+v", r)
-		}
-		if r.created {
-			createdCount++
-		}
-	}
-	if launches.Load() != 1 || createdCount != 1 || len(s.deliverCalls) != 1 {
-		t.Errorf("launches=%d created=%d deliveries=%d, want 1/1/1", launches.Load(), createdCount, len(s.deliverCalls))
-	}
-}
-
-func TestOperatorTmuxFailuresExit3(t *testing.T) {
-	t.Run("find failure", func(t *testing.T) {
-		stubHostOperatorSeams(t)
-		operatorFindHostFn = func(context.Context, string) (string, string, error) {
-			return "", "", errors.New("tmux failed")
-		}
-		cmd, _, errBuf := operatorTestCmd()
-		err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true})
-		if exitCode(err) != 3 || !strings.Contains(errBuf.String(), "tmux failed") {
-			t.Fatalf("err=%v exit=%d stderr=%q", err, exitCode(err), errBuf.String())
-		}
-	})
-
-	t.Run("daemon probe failure", func(t *testing.T) {
-		stubHostOperatorSeams(t)
-		bin := t.TempDir()
-		script := "#!/bin/sh\nprintf '%s\\n' \"protocol version mismatch\" >&2\nexit 1\n"
-		if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		operatorDaemonSessionFn = daemon.ProbeRunningSession
-		cmd, _, errBuf := operatorTestCmd()
-		err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true})
-		if exitCode(err) != 3 || !strings.Contains(errBuf.String(), "protocol version mismatch") {
-			t.Fatalf("err=%v exit=%d stderr=%q", err, exitCode(err), errBuf.String())
-		}
-	})
-}
-
-func TestOperatorDaemonStopsDuringLaunchAndRoleMisdirect(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux unavailable")
-	}
-
-	startTestDaemon := func(t *testing.T) (string, string) {
-		t.Helper()
-		root, err := os.MkdirTemp("/tmp", "rk-op-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(root) })
-		t.Setenv("TMUX_TMPDIR", root)
-		if err := os.Mkdir(tmux.SocketDir(), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		srv := fmt.Sprintf("rk-op-%d-%d", os.Getpid(), time.Now().UnixNano())
-		if err := tmux.Run(t.Context(), []string{"-L", srv, "new-session", "-d", "-s", daemon.SessionName}, tmux.RunOpts{}); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			t.Setenv("TMUX_TMPDIR", root)
-			_ = tmux.Run(context.Background(), []string{"-N", "-L", srv, "kill-server"}, tmux.RunOpts{})
-		})
-		return srv, root
-	}
-
-	t.Run("rejects launch when role lands on another window", func(t *testing.T) {
-		stubHostOperatorSeams(t)
-		srv, root := startTestDaemon(t)
-		t.Setenv("TMUX_TMPDIR", root)
-		operatorHomeServer, operatorDaemonSessionFn = srv, daemon.ProbeRunningSession
-		operatorFindHostFn, operatorLaunchHostFn = tmux.FindHostOperatorWindow, tmux.LaunchHostOperatorWindow
-		operatorResolveAgentFn = func(context.Context, string, string, string, string) (riff.ResolvedAgent, error) {
-			return riff.ResolvedAgent{Launcher: "sleep 30"}, nil
-		}
-		hook := "new-window -t =_rk-operator: -n notes 'sleep 30'"
-		if err := tmux.Run(t.Context(), []string{"-N", "-L", srv, "set-hook", "-g", "after-new-session", hook}, tmux.RunOpts{}); err != nil {
-			t.Fatal(err)
-		}
-		cmd, _, errBuf := operatorTestCmd()
-		err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true})
-		if exitCode(err) != 3 || !strings.Contains(errBuf.String(), "operator role missing from window") {
-			t.Fatalf("err=%v exit=%d stderr=%q", err, exitCode(err), errBuf.String())
-		}
-		if w, _, err := tmux.FindHostOperatorWindow(t.Context(), srv); err != nil || w != "" {
-			t.Fatalf("failed launch left window %q: %v", w, err)
-		}
-	})
-
-	t.Run("distinct XDG_STATE_HOME processes converge on singleton", func(t *testing.T) {
-		srv, root := startTestDaemon(t)
-		var receipts [2]operatorReceipt
-		for i := range receipts {
-			stubHostOperatorSeams(t)
-			t.Setenv("TMUX_TMPDIR", root)
-			operatorHomeServer, operatorDaemonSessionFn = srv, daemon.ProbeRunningSession
-			operatorFindHostFn, operatorLaunchHostFn = tmux.FindHostOperatorWindow, tmux.LaunchHostOperatorWindow
-			operatorResolveAgentFn = func(context.Context, string, string, string, string) (riff.ResolvedAgent, error) {
-				return riff.ResolvedAgent{Launcher: "sleep 30"}, nil
-			}
-			cmd, outBuf, _ := operatorTestCmd()
-			if err := runOperatorWithExitCode(cmd, operatorOpts{asJSON: true}); err != nil {
-				t.Fatalf("run %d err = %v", i, err)
-			}
-			var env struct {
-				Result operatorReceipt `json:"result"`
-			}
-			if err := json.Unmarshal(outBuf.Bytes(), &env); err != nil {
-				t.Fatal(err)
-			}
-			receipts[i] = env.Result
-		}
-		if !receipts[0].Created || receipts[1].Created || receipts[0].Window != receipts[1].Window || receipts[0].Pane != receipts[1].Pane {
-			t.Fatalf("receipts = %+v, want create then hit on same window/pane", receipts)
-		}
-	})
-
-	_ = filelock.Exclusive
-}
-
-func TestOperatorJSONPreconditionEnvelope(t *testing.T) {
-	if os.Getenv("GRID_OPERATOR_SUBPROC") == "1" {
-		executeWithArgs([]string{"operator", "--json"})
-		os.Exit(0)
-	}
-	sockDir, err := os.MkdirTemp("/tmp", "rk-op-env-")
+	// 1. Seed a non-terminal webview Tab and an extra terminal Tab.
+	ws0, err := st.ReadWorkspace(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	cmd := exec.Command(os.Args[0], "-test.run", "^TestOperatorJSONPreconditionEnvelope$")
-	env := []string{"GRID_OPERATOR_SUBPROC=1", "TMUX_TMPDIR=" + sockDir}
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") || strings.HasPrefix(kv, "TMUX_TMPDIR=") {
-			continue
-		}
-		env = append(env, kv)
+	webPage, err := st.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: ws0.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Docs",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org"},
+		},
+	}, gridpages.TerminalBinding{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
-		t.Fatalf("exit = %v, want exit 1 (stdout=%q stderr=%q)", err, stdout.String(), stderr.String())
+	term2, err := st.CreateTab(ctx, gridv2.CreateTabReq{
+		ExpectedRev: webPage.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: webPage.Page.ID},
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabTerminal, Title: "Terminal Two"},
+	}, gridpages.TerminalBinding{TerminalID: 401, LastIncarnation: 1})
+	if err != nil {
+		t.Fatal(err)
 	}
-	var doc struct {
-		OK    bool `json:"ok"`
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
+
+	// 2. `grid operator --json` spawns a visible Grid terminal Tab and binds host_operator_tab_id.
+	workDir := t.TempDir()
+	out, _, err := runCLIWithHost(t, ts.URL, "operator", "--dir", workDir, "--json")
+	if err != nil {
+		t.Fatalf("grid operator: %v (out=%s)", err, out)
 	}
-	if jsonErr := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &doc); jsonErr != nil {
-		t.Fatalf("stdout not valid JSON: %v (%q)", jsonErr, stdout.String())
+	var startEnv struct {
+		OK     bool            `json:"ok"`
+		Result operatorReceipt `json:"result"`
 	}
-	if doc.OK || doc.Error.Code != "operational" || !strings.Contains(doc.Error.Message, "daemon is not running") {
-		t.Errorf("envelope = %q, want operational daemon-not-running error", stdout.String())
+	if err := json.Unmarshal([]byte(out), &startEnv); err != nil {
+		t.Fatalf("decode start env: %v (raw=%s)", err, out)
+	}
+	if !startEnv.OK || !startEnv.Result.Created || gridv2.ValidateTabID(startEnv.Result.TabID) != nil {
+		t.Fatalf("unexpected start receipt: %+v", startEnv)
+	}
+	firstOpTabID := startEnv.Result.TabID
+
+	// 3. Running `grid operator --json` again returns Created=false idempotently with same TabID.
+	out, _, err = runCLIWithHost(t, ts.URL, "operator", "--json")
+	if err != nil {
+		t.Fatalf("second grid operator: %v (out=%s)", err, out)
+	}
+	var secondEnv struct {
+		OK     bool            `json:"ok"`
+		Result operatorReceipt `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &secondEnv); err != nil {
+		t.Fatalf("decode second env: %v", err)
+	}
+	if !secondEnv.OK || secondEnv.Result.Created || secondEnv.Result.TabID != firstOpTabID {
+		t.Fatalf("expected idempotent hit on %s, got %+v", firstOpTabID, secondEnv)
+	}
+
+	// 4. `grid operator assign --tab <webview>` is rejected (non-terminal).
+	if _, _, err := runCLIWithHost(t, ts.URL, "operator", "assign", "--tab", webPage.Tab.ID, "--json"); err == nil {
+		t.Fatal("expected non-terminal tab assignment to fail")
+	}
+
+	// 5. `grid operator assign --tab <term2> --expect-operator <firstOp> --handoff-note "..."` performs takeover.
+	out, _, err = runCLIWithHost(t, ts.URL,
+		"operator", "assign",
+		"--tab", term2.Tab.ID,
+		"--expect-operator", firstOpTabID,
+		"--handoff-note", "CLI handoff",
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("operator assign takeover: %v (out=%s)", err, out)
+	}
+	var assignEnv struct {
+		OK     bool                       `json:"ok"`
+		Result gridv2.SetHostOperatorResp `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &assignEnv); err != nil {
+		t.Fatalf("decode assign env: %v", err)
+	}
+	if !assignEnv.OK ||
+		assignEnv.Result.Workspace.HostOperatorTabID != term2.Tab.ID ||
+		assignEnv.Result.PreviousOperatorTabID != firstOpTabID ||
+		assignEnv.Result.HandoffSummary == nil ||
+		!strings.Contains(assignEnv.Result.HandoffSummary.Text, "CLI handoff") {
+		t.Fatalf("unexpected takeover receipt: %+v", assignEnv)
+	}
+	// Prior Tab remains alive in workspace.tabs (demoted, not killed).
+	if _, alive := assignEnv.Result.Workspace.Tabs[firstOpTabID]; !alive {
+		t.Fatalf("prior operator tab %s was unexpectedly closed on takeover", firstOpTabID)
+	}
+
+	// 6. `grid operator status --json` reflects the bound Host Operator.
+	out, _, err = runCLIWithHost(t, ts.URL, "operator", "status", "--json")
+	if err != nil {
+		t.Fatalf("operator status: %v", err)
+	}
+	var statusEnv struct {
+		OK     bool                  `json:"ok"`
+		Result operatorStatusReceipt `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &statusEnv); err != nil {
+		t.Fatalf("decode status env: %v", err)
+	}
+	if !statusEnv.OK || statusEnv.Result.HostOperatorTabID != term2.Tab.ID {
+		t.Fatalf("unexpected status receipt: %+v", statusEnv)
+	}
+
+	// 7. `grid operator assign --clear` unsets host_operator_tab_id while keeping Tabs alive.
+	out, _, err = runCLIWithHost(t, ts.URL, "operator", "assign", "--clear", "--json")
+	if err != nil {
+		t.Fatalf("operator assign --clear: %v", err)
+	}
+	var clearEnv struct {
+		OK     bool                       `json:"ok"`
+		Result gridv2.SetHostOperatorResp `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &clearEnv); err != nil {
+		t.Fatalf("decode clear env: %v", err)
+	}
+	if !clearEnv.OK || clearEnv.Result.Workspace.HostOperatorTabID != "" || clearEnv.Result.PreviousOperatorTabID != term2.Tab.ID {
+		t.Fatalf("unexpected clear receipt: %+v", clearEnv)
+	}
+
+	// 8. Usage validation checks.
+	if _, _, err := runCLIWithHost(t, ts.URL, "operator", "--workers", "bad;sh"); err == nil {
+		t.Fatal("expected invalid --workers to fail")
+	}
+	if _, _, err := runCLIWithHost(t, ts.URL, "operator", "--dir", "relative/path"); err == nil {
+		t.Fatal("expected relative --dir to fail")
+	}
+	if _, _, err := runCLIWithHost(t, ts.URL, "operator", "assign"); err == nil {
+		t.Fatal("expected assign without --tab or --clear to fail")
+	}
+	if _, _, err := runCLIWithHost(t, ts.URL, "operator", "assign", "--tab", term2.Tab.ID, "--clear"); err == nil {
+		t.Fatal("expected assign with both --tab and --clear to fail")
 	}
 }
+
+// Keep unused http import guard clean when test rig uses httptest.
+var _ = http.StatusOK

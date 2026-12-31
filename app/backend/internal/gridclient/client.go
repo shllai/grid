@@ -507,6 +507,8 @@ func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outR
 	switch dst := outResp.(type) {
 	case *gridv2.WorkspaceMutationResp:
 		dst.IdempotentReplay = true
+	case *gridv2.SetHostOperatorResp:
+		dst.IdempotentReplay = true
 	case *gridv2.CreatePageResp:
 		dst.IdempotentReplay = true
 	case *gridv2.PageMutationResp:
@@ -553,6 +555,20 @@ func (c *Client) Select(ctx context.Context, req gridv2.SelectReq) (gridv2.Works
 	var out gridv2.WorkspaceMutationResp
 	err := c.doIdempotentPost(ctx, gridv2.PathWorkspaceSelect, req.OpID, DeadlineMutate, req, &out)
 	return out, err
+}
+
+func (c *Client) SetHostOperator(ctx context.Context, req gridv2.SetHostOperatorReq) (gridv2.SetHostOperatorResp, error) {
+	var out gridv2.SetHostOperatorResp
+	err := c.doIdempotentPost(ctx, gridv2.PathWorkspaceOperator, req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) ClearHostOperator(ctx context.Context, expectedRev int64, opID string) (gridv2.SetHostOperatorResp, error) {
+	return c.SetHostOperator(ctx, gridv2.SetHostOperatorReq{
+		ExpectedRev:   expectedRev,
+		OpID:          opID,
+		OperatorTabID: "",
+	})
 }
 
 func (c *Client) Resolve(ctx context.Context, target string) (gridv2.ResolvedTab, error) {

@@ -118,7 +118,7 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
 All verbs except interactive `clear` support `--json` (`{"ok":true,"result":…}`). Omit `<project-id>` when only one plan is bound on the target host; pass `--host <name>` to target any remote host without a local daemon.
 
 ```sh
-# Auth, setup & multi-plan host bindings
+# Auth, setup & multi-plan host bindings (API v2)
 grid plan auth status [--verify] --json
 grid plan auth login [--client-id <id>] [--redirect-uri <url>] [--no-browser] --json
 grid plan auth set - --json
@@ -134,8 +134,9 @@ grid plan unlink <project-id> [--account <org>] --json
 grid plan bind <project-id> [--takeover] --json
 grid plan unbind --json
 grid plan bindings list --json
-grid plan bindings bind <plan-key> [--operator <tab_id>] [--operator-root <dir>] [--op-id <op_id>] --json
-grid plan bindings unbind <plan-key> [--op-id <op_id>] --json
+grid plan bindings bind <org:project> [--operator <tab_id>] [--operator-root <dir>] [--op-id <op_id>] --json
+grid plan bindings unbind <org:project> [--op-id <op_id>] --json
+grid plan bindings operator <org:project> (--tab <tab_id> | --clear) [--expect-operator <tab_id>] [--handoff-note <text>] [--deliver-handoff] [--op-id <op_id>] --json
 
 # Inspect & deterministic state-machine pass
 grid plan show <project-id> --json

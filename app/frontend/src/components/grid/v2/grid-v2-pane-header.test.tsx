@@ -337,4 +337,81 @@ describe("GridV2 Pane Tab Bar & Tab Toolbar", () => {
       target_tab_id: "tab_8cj5t3b7hm2e",
     });
   });
+
+  it("renders role-aware Host OP / Host + Plan OP badges and Tab Toolbar + Plan Tab Toolbar assignment menus", async () => {
+    const doc = JSON.parse(JSON.stringify(withOrigin.workspace!)) as NonNullable<
+      ReconciledWorkspaceV2["workspace"]
+    >;
+    doc.host_operator_tab_id = "tab_7kf3m9x2qp4d";
+    const rec = JSON.parse(JSON.stringify(withOrigin.tabs!)) as NonNullable<
+      ReconciledWorkspaceV2["tabs"]
+    >;
+
+    const onAssignHostOperator = vi.fn();
+    const onAssignPlanOperator = vi.fn();
+    const onClearHostOperator = vi.fn();
+    const onSelectTab = vi.fn();
+
+    render(
+      <ToastProvider>
+        <div>
+          <GridV2TabToolbar
+            tab={doc.tabs["tab_7kf3m9x2qp4d"]}
+            reconciled={rec["tab_7kf3m9x2qp4d"]}
+            workspace={doc}
+            selection={withOrigin.selection}
+            isSolo
+            paneCount={1}
+            isMaximized={false}
+            onSplitTab={vi.fn()}
+            onCloseTab={vi.fn()}
+            onToggleMaximize={vi.fn()}
+            onCreateTabInPane={vi.fn()}
+            onRenameTab={vi.fn()}
+            onMoveTabToPage={vi.fn()}
+            onMoveTabToNewPage={vi.fn()}
+            onAssignHostOperator={onAssignHostOperator}
+            onClearHostOperator={onClearHostOperator}
+            onAssignPlanOperator={onAssignPlanOperator}
+            onClearPlanOperator={vi.fn()}
+          />
+          <GridV2TabToolbar
+            tab={doc.tabs["tab_8cj5t3b7hm2e"]}
+            reconciled={rec["tab_8cj5t3b7hm2e"]}
+            workspace={doc}
+            selection={withOrigin.selection}
+            isSolo={false}
+            paneCount={2}
+            isMaximized={false}
+            onSelectTab={onSelectTab}
+            onSplitTab={vi.fn()}
+            onCloseTab={vi.fn()}
+            onToggleMaximize={vi.fn()}
+            onCreateTabInPane={vi.fn()}
+            onRenameTab={vi.fn()}
+            onMoveTabToPage={vi.fn()}
+            onMoveTabToNewPage={vi.fn()}
+            onAssignPlanOperator={onAssignPlanOperator}
+            onClearPlanOperator={vi.fn()}
+          />
+        </div>
+      </ToastProvider>,
+    );
+
+    const opBadge = screen.getByTestId("grid-v2-toolbar-operator-tab_7kf3m9x2qp4d");
+    expect(opBadge).toHaveAttribute("data-operator-role", "both");
+    expect(opBadge).toHaveTextContent("Host + Plan OP");
+
+    // Click badge -> open Operator Role menu and clear Host Operator
+    fireEvent.click(opBadge);
+    fireEvent.click(await screen.findByTestId("grid-v2-op-menu-clear-host-tab_7kf3m9x2qp4d"));
+    expect(onClearHostOperator).toHaveBeenCalledTimes(1);
+
+    // Plan Tab Toolbar pill shows active Plan Operator and allows assigning another terminal Tab
+    const planPill = screen.getByTestId("grid-v2-plan-operator-pill-tab_8cj5t3b7hm2e");
+    expect(planPill).toHaveTextContent("OP: Operator");
+    fireEvent.click(planPill);
+    fireEvent.click(await screen.findByTestId("grid-v2-plan-operator-option-tab_9fx2r6m3vw7b"));
+    expect(onAssignPlanOperator).toHaveBeenCalledWith("shllai:960a9fcf1722", "tab_9fx2r6m3vw7b");
+  });
 });

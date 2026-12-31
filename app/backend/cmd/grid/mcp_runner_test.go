@@ -379,8 +379,8 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 		if out.ExitCode != 1 {
 			t.Fatalf("exit = %d, want 1 (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
 		}
-		if !strings.Contains(string(out.Stdout), `"code": "operational"`) || !strings.Contains(string(out.Stdout), "daemon is not running") {
-			t.Errorf("stdout = %s, want operational envelope naming daemon is not running", out.Stdout)
+		if !strings.Contains(string(out.Stdout), `"code": "operational"`) || !strings.Contains(string(out.Stdout), "grid daemon start") {
+			t.Errorf("stdout = %s, want operational envelope naming grid daemon start", out.Stdout)
 		}
 	})
 
