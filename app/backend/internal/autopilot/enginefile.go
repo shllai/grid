@@ -38,6 +38,7 @@ var (
 type QueueSnapshotItem struct {
 	ID              string
 	Workspace       string
+	PlanKey         operator.PlanKey
 	IssueKey        string
 	Repo            string
 	Branch          string
@@ -65,13 +66,30 @@ func SnapshotQueue(statePath string, workspace ...string) ([]QueueSnapshotItem, 
 	if len(workspace) > 0 {
 		wsFilter = workspace[0]
 	}
+	return snapshotQueueFiltered(statePath, func(a operator.Attempt) bool {
+		return wsFilter == "" || a.Workspace == wsFilter
+	})
+}
+
+// SnapshotPlanQueue reads state.yaml read-only and returns Attempt summaries
+// strictly belonging to plan.
+func SnapshotPlanQueue(statePath string, plan operator.PlanKey) ([]QueueSnapshotItem, error) {
+	if !plan.Valid() {
+		return nil, operatorInvalid("invalid plan key %q:%q", plan.Org, plan.Project)
+	}
+	return snapshotQueueFiltered(statePath, func(a operator.Attempt) bool {
+		return a.PlanKey == plan
+	})
+}
+
+func snapshotQueueFiltered(statePath string, keep func(operator.Attempt) bool) ([]QueueSnapshotItem, error) {
 	st, err := operator.Load(statePath)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]QueueSnapshotItem, 0, len(st.Attempts))
 	for _, a := range st.Attempts {
-		if wsFilter != "" && a.Workspace != wsFilter {
+		if !keep(a) {
 			continue
 		}
 		keys := make([]string, 0, len(a.Escalated))
@@ -89,6 +107,7 @@ func SnapshotQueue(statePath string, workspace ...string) ([]QueueSnapshotItem, 
 		out = append(out, QueueSnapshotItem{
 			ID:              a.ID,
 			Workspace:       a.Workspace,
+			PlanKey:         a.PlanKey,
 			IssueKey:        a.IssueKey,
 			Repo:            a.Repo,
 			Branch:          itemBranch(st, a),

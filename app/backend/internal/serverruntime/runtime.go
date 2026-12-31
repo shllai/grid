@@ -28,7 +28,7 @@ type ServerBridge interface {
 	PlanRouter() (*linear.MultiHostCache, error)
 	PlanCache() *linear.HostCache
 	PlanChanged(slug string)
-	SetPlanKick(ctx context.Context, kick func(context.Context, string))
+	SetPlanKick(ctx context.Context, kick func(context.Context, string, operator.PlanKey))
 	CanonicalOrigin() string
 	Notify(ctx context.Context, title, body, rawURL string)
 	GigFactsSnapshot() gigfacts.Snapshot
@@ -96,7 +96,7 @@ func (r *Runtime) AttachServer(ctx context.Context, srv ServerBridge) {
 	r.server = srv
 	r.gridSvc = srv.GridService()
 	r.mu.Unlock()
-	srv.SetPlanKick(ctx, r.KickBoundWorkspacePlanTick)
+	srv.SetPlanKick(ctx, r.KickPlanTick)
 }
 
 func (r *Runtime) currentServer() (ServerBridge, *gridstore.Service) {

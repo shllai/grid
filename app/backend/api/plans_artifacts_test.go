@@ -215,11 +215,13 @@ func TestPlanArtifactsSourceWorktreeResolution(t *testing.T) {
 	initTestGitRepo(t, root)
 	rig.srv.plans.operatorRoot = func(context.Context, string) (string, error) { return root, nil }
 
-	wtDir := filepath.Join(parent, "gmux.worktrees", "plan-shl-82")
+	pk := operator.PlanKey{Org: "x", Project: planSlug}
+	wtName := operator.PlanWorktreeName(pk, "SHL-82")
+	wtDir := filepath.Join(parent, "gmux.worktrees", wtName)
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	runTestGit(t, root, "worktree", "add", "-b", "plan-shl-82", wtDir)
+	runTestGit(t, root, "worktree", "add", "-b", wtName, wtDir)
 
 	// Uncommitted research artifact only in the worktree, plus newer docs/base.md.
 	writeTestFile(t, filepath.Join(wtDir, "bench/results/SUMMARY.md"), "# Bench Summary\nSHL-82 results\n")
@@ -308,12 +310,13 @@ func TestPlanArtifactsAttemptWorktreeAndCrossRepoRejection(t *testing.T) {
 	initTestGitRepo(t, repoB)
 	writeTestFile(t, filepath.Join(repoB, "docs/cross.html"), "<p>SECRET_CROSS_REPO</p>")
 
+	pk := operator.PlanKey{Org: "x", Project: planSlug}
 	rig.srv.plans.operatorRoot = func(context.Context, string) (string, error) { return repoA, nil }
 	rig.srv.plans.operatorAttempts = func() ([]operator.Attempt, error) {
 		return []operator.Attempt{
-			{ID: operator.AttemptID("work", "SHL-90"), Workspace: "work", IssueKey: "SHL-90", Worktree: customWT},
-			{ID: operator.AttemptID("work", "SHL-91"), Workspace: "work", IssueKey: "SHL-91", Worktree: unrelatedDir},
-			{ID: operator.AttemptID("work", "SHL-92"), Workspace: "work", IssueKey: "SHL-92", Worktree: repoB},
+			{ID: operator.AttemptID(pk, "SHL-90"), Workspace: "work", PlanKey: pk, IssueKey: "SHL-90", Worktree: customWT},
+			{ID: operator.AttemptID(pk, "SHL-91"), Workspace: "work", PlanKey: pk, IssueKey: "SHL-91", Worktree: unrelatedDir},
+			{ID: operator.AttemptID(pk, "SHL-92"), Workspace: "work", PlanKey: pk, IssueKey: "SHL-92", Worktree: repoB},
 		}, nil
 	}
 

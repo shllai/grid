@@ -6,17 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"grid/internal/operator"
 )
 
 const ghProbeTimeout = 15 * time.Second
 
+var (
+	prPlanMarkerRe     = regexp.MustCompile(`(?i)\bplan\s*:\s*([a-z0-9][a-z0-9-]{0,62}):([a-z0-9][a-z0-9-]{0,63})\b`)
+	prProjectURLRe     = regexp.MustCompile(`(?i)linear\.app/([a-z0-9][a-z0-9-]{0,62})/project/(?:[^/\s)\]>]+-)?([a-z0-9][a-z0-9-]{0,63})(?:/|\s|[)\]>]|$)`)
+	prIssueURLRe       = regexp.MustCompile(`(?i)linear\.app/([a-z0-9][a-z0-9-]{0,62})/issue/([a-z][a-z0-9]*-[0-9]+)(?:/|\s|[)\]>]|$)`)
+)
+
 // PRProbe queries, readies, and merges GitHub PRs directly so Plan Machine
 // never trusts Linear's GitHub webhook alone to prove code integration.
 type PRProbe interface {
-	FindIssuePR(ctx context.Context, repoDir, branch, issueKey string) (PRInfo, error)
+	FindIssuePR(ctx context.Context, repoDir string, plan operator.PlanKey, branch, issueKey string) (PRInfo, error)
 	ReadyPR(ctx context.Context, repoDir string, prNumber int) error
 	MergePR(ctx context.Context, repoDir string, prNumber int) error
 }
@@ -29,6 +38,7 @@ type ghPRPayload struct {
 	Number            int              `json:"number"`
 	URL               string           `json:"url"`
 	Title             string           `json:"title"`
+	Body              string           `json:"body"`
 	State             string           `json:"state"`
 	HeadRefName       string           `json:"headRefName"`
 	BaseRefName       string           `json:"baseRefName"`
@@ -42,31 +52,51 @@ type ghCheckContext struct {
 	State      string `json:"state"`
 }
 
-// FindIssuePR checks GitHub directly: first by recorded worktree branch, then
-// by searching PR titles for the Linear issue identifier (e.g. SHL-6) and
-// verifying a whole-token match in the PR title or head branch. It deliberately
-// never searches PR bodies so casual references (e.g. "align SHL-7") in
-// another PR's description cannot falsely complete an unrelated issue.
-func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir, branch, issueKey string) (PRInfo, error) {
-	if strings.TrimSpace(repoDir) == "" {
+// FindIssuePR checks GitHub directly while strictly isolating PRs by plan:
+//  1. Recorded worktree branch (`gh pr view <branch>`, exact headRefName match).
+//  2. Canonical plan worktree branch (`PlanWorktreeName(plan, issueKey)`).
+//  3. Title search (`<issueKey> in:title`) filtered to candidates that both
+//     match issueKey as a whole token in title/headRef AND prove membership in
+//     plan via canonical plan branch, `Plan: <org>:<project>`, or Linear URL.
+//
+// It never shares a PR across plans when issue keys repeat in different orgs.
+func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir string, plan operator.PlanKey, branch, issueKey string) (PRInfo, error) {
+	if strings.TrimSpace(repoDir) == "" || !plan.Valid() {
 		return PRInfo{State: PRNone}, nil
 	}
-	const fields = "number,url,title,state,headRefName,baseRefName,isDraft,statusCheckRollup"
+	const fields = "number,url,title,body,state,headRefName,baseRefName,isDraft,statusCheckRollup"
 
-	if b := strings.TrimSpace(branch); b != "" {
-		out, err := runGH(ctx, repoDir, "pr", "view", b, "--json", fields)
-		if err == nil {
-			var p ghPRPayload
-			if jErr := json.Unmarshal([]byte(out), &p); jErr == nil && p.Number > 0 && p.HeadRefName == b {
-				return p.toPRInfo(), nil
-			}
+	checkBranch := func(b string) (PRInfo, bool) {
+		if b == "" {
+			return PRInfo{}, false
 		}
+		out, err := runGH(ctx, repoDir, "pr", "view", b, "--json", fields)
+		if err != nil {
+			return PRInfo{}, false
+		}
+		var p ghPRPayload
+		if jErr := json.Unmarshal([]byte(out), &p); jErr == nil && p.Number > 0 && p.HeadRefName == b {
+			return p.toPRInfo(), true
+		}
+		return PRInfo{}, false
+	}
+
+	b := strings.TrimSpace(branch)
+	if pr, ok := checkBranch(b); ok {
+		return pr, nil
 	}
 
 	key := strings.TrimSpace(issueKey)
 	if key == "" {
 		return PRInfo{State: PRNone}, nil
 	}
+	expectedBranch := operator.PlanWorktreeName(plan, key)
+	if expectedBranch != "" && expectedBranch != b {
+		if pr, ok := checkBranch(expectedBranch); ok {
+			return pr, nil
+		}
+	}
+
 	search := fmt.Sprintf("%s in:title", key)
 	out, err := runGH(ctx, repoDir, "pr", "list", "--state", "all", "--search", search, "--limit", "10", "--json", fields)
 	if err != nil {
@@ -76,14 +106,20 @@ func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir, branch, issueKey stri
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		return PRInfo{State: PRNone}, fmt.Errorf("parse gh pr list: %w", err)
 	}
-	return selectMatchingPR(list, key), nil
+	return selectMatchingPR(list, plan, key), nil
 }
 
-func selectMatchingPR(list []ghPRPayload, issueKey string) PRInfo {
+func selectMatchingPR(list []ghPRPayload, plan operator.PlanKey, issueKey string) PRInfo {
+	if !plan.Valid() {
+		return PRInfo{State: PRNone}
+	}
 	var best *ghPRPayload
 	for i := range list {
 		cand := &list[i]
 		if !matchesIssueKey(cand.Title, cand.HeadRefName, issueKey) {
+			continue
+		}
+		if !prMatchesPlan(*cand, plan, issueKey) {
 			continue
 		}
 		if best == nil || prStateRank(cand.State) > prStateRank(best.State) {
@@ -94,6 +130,60 @@ func selectMatchingPR(list []ghPRPayload, issueKey string) PRInfo {
 		return PRInfo{State: PRNone}
 	}
 	return best.toPRInfo()
+}
+
+// prMatchesPlan verifies that cand belongs to plan (and not another plan or an
+// unqualified PR when issue keys repeat across Linear organizations).
+func prMatchesPlan(cand ghPRPayload, plan operator.PlanKey, issueKey string) bool {
+	if !plan.Valid() {
+		return false
+	}
+	if belongsThis, belongsOther := operator.PlanWorktreeMatches(cand.HeadRefName, plan); belongsThis || belongsOther {
+		return belongsThis
+	}
+
+	text := cand.Title + "\n" + cand.Body
+	matchedPlan := false
+	matchedIssueURL := false
+	conflicting := false
+
+	for _, m := range prPlanMarkerRe.FindAllStringSubmatch(text, -1) {
+		pk, err := operator.NewPlanKey(m[1], m[2])
+		if err != nil {
+			continue
+		}
+		if pk == plan {
+			matchedPlan = true
+		} else {
+			conflicting = true
+		}
+	}
+	for _, m := range prProjectURLRe.FindAllStringSubmatch(text, -1) {
+		pk, err := operator.NewPlanKey(m[1], m[2])
+		if err != nil {
+			continue
+		}
+		if pk == plan {
+			matchedPlan = true
+		} else {
+			conflicting = true
+		}
+	}
+	wantKey := strings.ToUpper(strings.TrimSpace(issueKey))
+	for _, m := range prIssueURLRe.FindAllStringSubmatch(text, -1) {
+		if !strings.EqualFold(m[2], wantKey) {
+			continue
+		}
+		if strings.EqualFold(m[1], plan.Org) {
+			matchedIssueURL = true
+		} else {
+			conflicting = true
+		}
+	}
+	if conflicting {
+		return false
+	}
+	return matchedPlan || matchedIssueURL
 }
 
 // matchesIssueKey reports whether issueKey appears as a whole token

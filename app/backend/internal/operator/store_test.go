@@ -105,9 +105,11 @@ branch_map:
 func TestMutate_RoundTripsAttemptsAndWatches(t *testing.T) {
 	path := seededState(t, "")
 	am := true
+	pk := PlanKey{Org: "shllai", Project: "960a9fcf1722"}
 	attempt := Attempt{
-		ID:            AttemptID("host-operator", "SHL-22"),
+		ID:            AttemptID(pk, "SHL-22"),
 		Workspace:     "host-operator",
+		PlanKey:       pk,
 		IssueKey:      "SHL-22",
 		Group:         "hexokit",
 		Repo:          "/src/hexokit",
@@ -116,8 +118,8 @@ func TestMutate_RoundTripsAttemptsAndWatches(t *testing.T) {
 		StackStrategy: StackStrategyNone,
 		AutoMerge:     &am,
 		MergeMode:     MergeModeMergeAuto,
-		Worktree:      "/src/hexokit.worktrees/plan-shl-22",
-		Branch:        "plan-shl-22",
+		Worktree:      "/src/hexokit.worktrees/plan-shllai_960a9fcf1722_shl-22",
+		Branch:        "plan-shllai_960a9fcf1722_shl-22",
 		BaseSHA:       "415b8a182",
 		Pane:          "%42",
 		PanePID:       12345,
@@ -158,7 +160,7 @@ func TestMutate_RoundTripsAttemptsAndWatches(t *testing.T) {
 		t.Fatalf("attempts=%d watches=%d", len(got.Attempts), len(got.Watches))
 	}
 	a := got.Attempts[0]
-	if a.ID != "plan:host-operator:SHL-22" || a.PR == nil || a.PR.Number != 1540 || !reflect.DeepEqual(a.UpstreamResults, attempt.UpstreamResults) {
+	if a.ID != "plan:shllai:960a9fcf1722:SHL-22" || a.PlanKey != pk || a.PR == nil || a.PR.Number != 1540 || !reflect.DeepEqual(a.UpstreamResults, attempt.UpstreamResults) {
 		t.Fatalf("roundtrip attempt = %+v", a)
 	}
 	if got.Watches[0].Workspace != "" {

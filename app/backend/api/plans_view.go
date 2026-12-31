@@ -617,7 +617,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
 		Milestones:       append([]linear.ProjectMilestone(nil), g.Milestones...),
 		Workspaces:       workspaces,
-		ExecutionHost:    s.buildPlanExecutionHostView(g, board, workspaces),
+		ExecutionHost:    s.buildPlanExecutionHostView(accountKey, g, board, workspaces),
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
 		HumanQueue:       []string{},
 		ClearQueue:       planmachine.ClearQueueForFrontier(g, board.frontier),

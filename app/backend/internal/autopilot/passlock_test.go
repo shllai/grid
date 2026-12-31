@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"grid/internal/operator"
 )
 
 const (
@@ -22,7 +24,7 @@ func TestPassLockHolderProcess(t *testing.T) {
 	if path == "" {
 		t.Skip("helper process only")
 	}
-	if _, busy, err := acquirePassLock(path, "ws"); err != nil || busy {
+	if _, busy, err := acquirePassLock(path, "ws", operator.PlanKey{}); err != nil || busy {
 		os.Exit(3)
 	}
 	os.Stdout.WriteString("locked\n")
@@ -31,24 +33,41 @@ func TestPassLockHolderProcess(t *testing.T) {
 
 func holdPassLock(t *testing.T, h *harness) {
 	t.Helper()
-	release, busy, err := acquirePassLock(h.env.StatePath, h.env.Server)
+	release, busy, err := acquirePassLock(h.env.StatePath, h.env.Server, h.env.PlanKey)
 	if err != nil || busy {
 		t.Fatalf("fixture lock: busy=%v err=%v", busy, err)
 	}
 	t.Cleanup(release)
 }
 
-func TestPassLockPathIsPerWorkspaceBesideStateYAML(t *testing.T) {
-	got, err := passLockPath("/state/operator/state.yaml", "work")
+func TestPassLockPathIsPerWorkspaceAndPerPlanBesideStateYAML(t *testing.T) {
+	got, err := passLockPath("/state/operator/state.yaml", "work", operator.PlanKey{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "/state/operator/pass-work.lock" {
 		t.Fatalf("lock path = %q", got)
 	}
-	gotDef, err := passLockPath("/state/operator/state.yaml", "")
+	gotDef, err := passLockPath("/state/operator/state.yaml", "", operator.PlanKey{})
 	if err != nil || gotDef != "/state/operator/pass-default.lock" {
 		t.Fatalf("default lock path = %q, %v", gotDef, err)
+	}
+	planA := operator.PlanKey{Org: "acme-co", Project: "a-b"}
+	planB := operator.PlanKey{Org: "acme", Project: "co-a-b"}
+	gotA, err := passLockPath("/state/operator/state.yaml", "work", planA)
+	if err != nil || gotA != "/state/operator/pass-plan.acme-co_a-b.lock" {
+		t.Fatalf("planA lock path = %q, %v", gotA, err)
+	}
+	gotB, err := passLockPath("/state/operator/state.yaml", "work", planB)
+	if err != nil || gotB != "/state/operator/pass-plan.acme_co-a-b.lock" {
+		t.Fatalf("planB lock path = %q, %v", gotB, err)
+	}
+	if gotA == gotB {
+		t.Fatalf("plan lock collision: %q", gotA)
+	}
+	gotWS, err := passLockPath("/state/operator/state.yaml", "plan-acme-co_a-b", operator.PlanKey{})
+	if err != nil || gotWS == gotA {
+		t.Fatalf("workspace lock collided with plan lock: ws=%q plan=%q err=%v", gotWS, gotA, err)
 	}
 }
 
@@ -95,7 +114,7 @@ func TestPassLockIsReleasedWhenThePassReturns(t *testing.T) {
 	if _, err := Step(context.Background(), h.env); err == nil {
 		t.Fatal("expected pass to fail")
 	}
-	release, busy, err := acquirePassLock(h.env.StatePath, h.env.Server)
+	release, busy, err := acquirePassLock(h.env.StatePath, h.env.Server, h.env.PlanKey)
 	if err != nil || busy {
 		t.Fatalf("lock held after failed pass: busy=%v err=%v", busy, err)
 	}
@@ -152,12 +171,12 @@ func TestPassLockIsReleasedOnProcessDeath(t *testing.T) {
 	if err != nil || !strings.HasPrefix(line, "locked") {
 		t.Fatalf("helper did not take lock: %q %v", line, err)
 	}
-	if _, busy, err := acquirePassLock(statePath, "ws"); err != nil || !busy {
+	if _, busy, err := acquirePassLock(statePath, "ws", operator.PlanKey{}); err != nil || !busy {
 		t.Fatalf("held lock was acquirable: busy=%v err=%v", busy, err)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	release, busy, err := acquirePassLock(statePath, "ws")
+	release, busy, err := acquirePassLock(statePath, "ws", operator.PlanKey{})
 	if err != nil || busy {
 		t.Fatalf("OS did not release lock of dead process: busy=%v err=%v", busy, err)
 	}

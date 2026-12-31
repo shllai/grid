@@ -291,15 +291,19 @@ func TestCheck_StandingConditionIsNewThenOpenThenFiresAgainAfterClearing(t *test
 
 func TestCheckHost_SweepsMultipleWorkspacesAndHostWideWatches(t *testing.T) {
 	e := newCheckEnv(t)
+	pkA := PlanKey{Org: "shllai", Project: "ws-a"}
+	pkB := PlanKey{Org: "shllai", Project: "ws-b"}
+	aidA := AttemptID(pkA, "SHL-22")
+	aidB := AttemptID(pkB, "SHL-23")
 	e.seedAttempts(
 		Attempt{
-			ID: AttemptID("ws-a", "SHL-22"), Workspace: "ws-a", IssueKey: "SHL-22",
+			ID: aidA, Workspace: "ws-a", PlanKey: pkA, IssueKey: "SHL-22",
 			DoneAt: strPtr(checkAdded), Escalated: map[string]interface{}{},
 			PR:        &AttemptPR{Number: 1540, RepoNWO: "shllai/hexokit", CheckEvery: "5m", DoneWhen: `state == "MERGED"`, Last: map[string]interface{}{"state": "OPEN", "mergeStateStatus": "CLEAN"}},
 			AddedAt:   checkAdded, UpdatedAt: checkAdded,
 		},
 		Attempt{
-			ID: AttemptID("ws-b", "SHL-23"), Workspace: "ws-b", IssueKey: "SHL-23",
+			ID: aidB, Workspace: "ws-b", PlanKey: pkB, IssueKey: "SHL-23",
 			Pane: "%2", Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
 		},
 	)
@@ -324,7 +328,7 @@ func TestCheckHost_SweepsMultipleWorkspacesAndHostWideWatches(t *testing.T) {
 	if !res.Changed {
 		t.Fatal("expected HostCheckResult.Changed")
 	}
-	wantKinds(t, "ws-a", res.ByServer["ws-a"].Changes, "plan:ws-a:SHL-22:changed")
+	wantKinds(t, "ws-a", res.ByServer["ws-a"].Changes, aidA+":changed")
 	if got := res.ByServer["ws-a"].Changes[0].Fields["mergeStateStatus"]; got.From != "CLEAN" || got.To != "DIRTY" {
 		t.Errorf("mergeStateStatus delta = %+v", got)
 	}
@@ -340,13 +344,17 @@ func TestCheckHost_SweepsMultipleWorkspacesAndHostWideWatches(t *testing.T) {
 func TestCheckHost_SkipHostWideAndIgnoreIdleFloorServers(t *testing.T) {
 	e := newCheckEnv(t)
 	idleEpoch := e.now.Add(-30 * time.Second) // below 3m idle floor
+	pk2 := PlanKey{Org: "shllai", Project: "ws2"}
+	pk3 := PlanKey{Org: "shllai", Project: "ws3"}
+	aid2 := AttemptID(pk2, "SHL-2")
+	aid3 := AttemptID(pk3, "SHL-3")
 	e.seedAttempts(
 		Attempt{
-			ID: AttemptID("ws2", "SHL-2"), Workspace: "ws2", IssueKey: "SHL-2",
+			ID: aid2, Workspace: "ws2", PlanKey: pk2, IssueKey: "SHL-2",
 			Pane: "%2", Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
 		},
 		Attempt{
-			ID: AttemptID("ws3", "SHL-3"), Workspace: "ws3", IssueKey: "SHL-3",
+			ID: aid3, Workspace: "ws3", PlanKey: pk3, IssueKey: "SHL-3",
 			Pane: "%3", Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
 		},
 	)
@@ -373,7 +381,7 @@ func TestCheckHost_SkipHostWideAndIgnoreIdleFloorServers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantKinds(t, "ws2", res.ByServer["ws2"].Changes, "plan:ws2:SHL-2:agent_state")
+	wantKinds(t, "ws2", res.ByServer["ws2"].Changes, aid2+":agent_state")
 	wantKinds(t, "ws3", res.ByServer["ws3"].Changes)
 	wantKinds(t, "host-wide", res.HostWide.Changes)
 	if atomic.LoadInt32(&e.probeCalls) != 0 {

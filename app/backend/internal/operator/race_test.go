@@ -19,9 +19,11 @@ func TestConcurrentMultiWorkspaceOperations_RaceSafe(t *testing.T) {
 	workspaces := []string{"ws-1", "ws-2", "ws-3", "ws-4"}
 	var seedAttempts []Attempt
 	for i, ws := range workspaces {
+		pk := PlanKey{Org: "shllai", Project: ws}
 		seedAttempts = append(seedAttempts, Attempt{
-			ID:        AttemptID(ws, fmt.Sprintf("SHL-%d", i+1)),
+			ID:        AttemptID(pk, fmt.Sprintf("SHL-%d", i+1)),
 			Workspace: ws,
+			PlanKey:   pk,
 			IssueKey:  fmt.Sprintf("SHL-%d", i+1),
 			Pane:      fmt.Sprintf("%%%d", i+1),
 			PanePID:   11 + i,
@@ -30,9 +32,11 @@ func TestConcurrentMultiWorkspaceOperations_RaceSafe(t *testing.T) {
 			UpdatedAt: checkAdded,
 		})
 	}
+	deadPK := PlanKey{Org: "shllai", Project: "ws-dead"}
 	seedAttempts = append(seedAttempts, Attempt{
-		ID:        AttemptID("ws-dead", "SHL-99"),
+		ID:        AttemptID(deadPK, "SHL-99"),
 		Workspace: "ws-dead",
+		PlanKey:   deadPK,
 		IssueKey:  "SHL-99",
 		Escalated: map[string]interface{}{},
 		AddedAt:   checkAdded,
@@ -55,7 +59,7 @@ func TestConcurrentMultiWorkspaceOperations_RaceSafe(t *testing.T) {
 		go func(g int) {
 			defer wg.Done()
 			ws := workspaces[g%len(workspaces)]
-			aid := AttemptID(ws, fmt.Sprintf("SHL-%d", (g%len(workspaces))+1))
+			aid := AttemptID(PlanKey{Org: "shllai", Project: ws}, fmt.Sprintf("SHL-%d", (g%len(workspaces))+1))
 
 			for iter := 0; iter < 5; iter++ {
 				if err := AddNote(e.path, aid, ByRun, fmt.Sprintf("g%d-iter%d", g, iter)); err != nil {
@@ -115,7 +119,7 @@ func TestConcurrentMultiWorkspaceOperations_RaceSafe(t *testing.T) {
 		t.Fatalf("Attempts = %d, want %d (ws-dead purged, 4 live preserved)", len(final.Attempts), len(workspaces))
 	}
 	for i, ws := range workspaces {
-		aid := AttemptID(ws, fmt.Sprintf("SHL-%d", i+1))
+		aid := AttemptID(PlanKey{Org: "shllai", Project: ws}, fmt.Sprintf("SHL-%d", i+1))
 		idx := indexOfAttempt(final.Attempts, aid)
 		if idx < 0 {
 			t.Fatalf("missing %s", aid)

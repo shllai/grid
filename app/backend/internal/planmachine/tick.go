@@ -1,6 +1,7 @@
 package planmachine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ type LinearClient interface {
 // offline with zero real tmux, GitHub, or Linear calls.
 type Env struct {
 	Linear    LinearClient
+	PlanKey   operator.PlanKey
 	Workspace string
 	GridMode  bool
 
@@ -108,7 +110,12 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	if err != nil {
 		return TickResult{}, fmt.Errorf("fetch Linear project graph: %w", err)
 	}
+	planKey, err := resolveTickPlanKey(env.PlanKey, g.Project, projectSlug)
+	if err != nil {
+		return TickResult{}, err
+	}
 	res := TickResult{
+		PlanKey:     planKey,
 		ProjectSlug: g.Project.SlugID,
 		ProjectName: g.Project.Name,
 		Workspace:   env.Workspace,
@@ -181,6 +188,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		} else {
 			tabsKnown = true
 			for _, w := range tw {
+				if _, belongsOther := operator.PlanWorktreeMatches(w.Name, planKey); belongsOther {
+					continue
+				}
 				tabsByKey[w.IssueKey] = append(tabsByKey[w.IssueKey], w)
 			}
 		}
@@ -279,7 +289,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		apItem, hasAP := queueByID[AutopilotItemID(env.Workspace, iss.Identifier)]
+		apItem, hasAP := queueByID[AutopilotItemID(planKey, iss.Identifier)]
 
 		// Crash recovery: if a Ready AI issue already has an active or unspawned
 		// Autopilot entry (daemon died between Enqueue and Linear UpdateIssueState),
@@ -356,7 +366,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			if hasAP {
 				branch = apItem.Branch
 			}
-			pr, prErr = env.PR.FindIssuePR(ctx, repoDir, branch, iss.Identifier)
+			pr, prErr = env.PR.FindIssuePR(ctx, repoDir, planKey, branch, iss.Identifier)
 			hasPR = true
 			if prErr != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s PR probe: %v", iss.Identifier, prErr))
@@ -501,7 +511,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			queueSnapshotKnown && !hasAP &&
 			tabsKnown && len(tabsByKey[iss.Identifier]) == 0 &&
 			(iss.Kind != linear.KindBuild || (prCheckKnown && prState == PRNone)) {
-			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(env.Workspace, iss.Identifier))
+			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(planKey, iss.Identifier))
 			flagIssueAlert(i, note, ActionEscalate, "orphaned In Progress (no autopilot item, tab, or PR)", "", "")
 			continue
 		}
@@ -529,7 +539,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	var dispatchedAny bool
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
-		itemID := AutopilotItemID(env.Workspace, iss.Identifier)
+		itemID := AutopilotItemID(planKey, iss.Identifier)
 		rk := retries[iss.Identifier]
 		if _, exists := queueByID[itemID]; exists && rk == retryNone {
 			continue
@@ -589,7 +599,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		autoMerge := dispatchAutoMerge(policy, iss.Kind, effMode)
 		var needsCodeFrom []string
 		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
-			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, g, iss, policy, repoPath, queueByID)
+			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, planKey, g, iss, policy, repoPath, queueByID)
 			if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 1 {
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
@@ -724,15 +734,41 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	res.PlanComplete = finalFrontier.PlanComplete
 
 	syncProjectStatus(ctx, env, g, finalFrontier, dispatchedAny, &res, opts.DryRun)
-	notifyHuman(ctx, env, g, &res, opts.DryRun)
+	notifyHuman(ctx, env, planKey, g, &res, opts.DryRun)
 
 	// If any issue moved to Done and newly unblocked work may need a follow-up
 	// pass (e.g. after auto-merge or dispatch), wake the operator loop cleanly.
 	if !opts.DryRun && res.Changed && env.Wake != nil && (newlyDispatched || len(finalFrontier.AIFrontier) > 0) {
-		env.Wake(ctx, "plan-tick:"+g.Project.SlugID)
+		env.Wake(ctx, planTickWakeReason(planKey))
 	}
 
 	return res, nil
+}
+
+func resolveTickPlanKey(explicit operator.PlanKey, project linear.Project, rawRef string) (operator.PlanKey, error) {
+	if !explicit.IsZero() {
+		if !explicit.Valid() {
+			return operator.PlanKey{}, fmt.Errorf("planmachine: invalid PlanKey %q:%q", explicit.Org, explicit.Project)
+		}
+		return explicit, nil
+	}
+	urlRef := linear.ParseProjectRef(project.URL)
+	raw := linear.ParseProjectRef(rawRef)
+	org := cmp.Or(urlRef.OrgSlug, raw.OrgSlug)
+	slug := cmp.Or(strings.TrimSpace(project.SlugID), urlRef.SlugID, raw.SlugID)
+	pk, err := operator.NewPlanKey(org, slug)
+	if err != nil {
+		return operator.PlanKey{}, fmt.Errorf("planmachine: PlanKey (org:project) is required: %w", err)
+	}
+	return pk, nil
+}
+
+func planTickWakeReason(plan operator.PlanKey) string {
+	reason := "plan-tick:" + plan.String()
+	if _, err := operator.NormalizeWakeReason(reason); err == nil {
+		return reason
+	}
+	return "plan-tick:" + plan.Digest()
 }
 
 type retryKind int
@@ -875,6 +911,7 @@ func formatDriftDetail(diffs []driftDiff) string {
 func resolveNeedsCodeFrom(
 	ctx context.Context,
 	env Env,
+	planKey operator.PlanKey,
 	g *linear.PlanGraph,
 	iss linear.Issue,
 	policy linear.ProjectPolicy,
@@ -904,10 +941,10 @@ func resolveNeedsCodeFrom(
 			continue
 		}
 		branch := ""
-		if ap, hasAP := queueByID[AutopilotItemID(env.Workspace, bKey)]; hasAP && strings.TrimSpace(ap.Branch) != "" {
+		if ap, hasAP := queueByID[AutopilotItemID(planKey, bKey)]; hasAP && strings.TrimSpace(ap.Branch) != "" {
 			branch = strings.TrimSpace(ap.Branch)
 		} else if env.PR != nil {
-			if pr, err := env.PR.FindIssuePR(ctx, repoPath, "", bKey); err == nil && strings.TrimSpace(pr.HeadRef) != "" {
+			if pr, err := env.PR.FindIssuePR(ctx, repoPath, planKey, "", bKey); err == nil && strings.TrimSpace(pr.HeadRef) != "" {
 				branch = strings.TrimSpace(pr.HeadRef)
 			}
 		}

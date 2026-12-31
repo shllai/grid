@@ -88,7 +88,7 @@ func TestTickRetriesADeadAttempt(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
-			queue := []autopilot.QueueSnapshotItem{{ID: "plan:p2p:SHL-1", Pane: "%1", EscalatedKeys: []string{"pane died"}}}
+			queue := []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Pane: "%1", EscalatedKeys: []string{"pane died"}}}
 			var entries []autopilot.Entry
 			env := retryEnv(fl, &queue, &entries)
 			if tc.edit != nil {
@@ -105,7 +105,7 @@ func TestTickRetriesADeadAttempt(t *testing.T) {
 			if dispatched := len(entries) == 1; dispatched != tc.dispatched {
 				t.Fatalf("entries = %+v, want dispatched %v", entries, tc.dispatched)
 			}
-			if tc.dispatched && (entries[0].ID != "plan:p2p:SHL-1" || entries[0].Leftover.Worktree != "/repo.worktrees/plan-shl-1") {
+			if tc.dispatched && (entries[0].ID != "plan:shllai:abc123def456:SHL-1" || entries[0].Leftover.Worktree != "/repo.worktrees/plan-shl-1") {
 				t.Fatalf("entry = %+v", entries[0])
 			}
 			if got := fl.graph.Issues[0].CanonicalState; got != tc.state {
@@ -157,7 +157,7 @@ func TestTickReleasesTheClaimWhenCancelled(t *testing.T) {
 
 func TestTickNamesTheWorktreeWhenTheRetryCannotBeQueued(t *testing.T) {
 	fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
-	queue := []autopilot.QueueSnapshotItem{{ID: "plan:p2p:SHL-1", Pane: "%1", EscalatedKeys: []string{"pane died"}}}
+	queue := []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Pane: "%1", EscalatedKeys: []string{"pane died"}}}
 	var entries []autopilot.Entry
 	env := retryEnv(fl, &queue, &entries)
 	env.Enqueue = func(context.Context, []autopilot.Entry, string) error { return errors.New("disk full") }
@@ -181,8 +181,8 @@ func TestTickKeepsTheAttemptWhileCapacityIsFull(t *testing.T) {
 		planIssue("SHL-1", linear.KindBuild, linear.StateReady),
 		planIssue("SHL-2", linear.KindBuild, linear.StateInProgress))
 	queue := []autopilot.QueueSnapshotItem{
-		{ID: "plan:p2p:SHL-1", Pane: "%1", EscalatedKeys: []string{"pane died"}},
-		{ID: "plan:p2p:SHL-2", Pane: "%2"},
+		{ID: "plan:shllai:abc123def456:SHL-1", Pane: "%1", EscalatedKeys: []string{"pane died"}},
+		{ID: "plan:shllai:abc123def456:SHL-2", Pane: "%2"},
 	}
 	var entries []autopilot.Entry
 	env := retryEnv(fl, &queue, &entries)
@@ -208,10 +208,13 @@ func (noPanes) PID(context.Context, string) (int, error) { return 0, errors.New(
 func TestTickReturnsAStuckRetryToTheHuman(t *testing.T) {
 	ctx := context.Background()
 	statePath := filepath.Join(t.TempDir(), "state.yaml")
+	pk := operator.PlanKey{Org: "shllai", Project: "abc123def456"}
+	aid := operator.AttemptID(pk, "SHL-1")
 	if err := operator.Mutate(statePath, func(st *operator.State) error {
 		st.Attempts = append(st.Attempts, operator.Attempt{
-			ID:        "plan:p2p:SHL-1",
+			ID:        aid,
 			Workspace: "p2p",
+			PlanKey:   pk,
 			IssueKey:  "SHL-1",
 			Repo:      "/repo",
 			Task:      "do it",
@@ -224,7 +227,7 @@ func TestTickReturnsAStuckRetryToTheHuman(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	apEnv := autopilot.Env{Server: "p2p", StatePath: statePath, Panes: noPanes{}}
+	apEnv := autopilot.Env{Server: "p2p", PlanKey: pk, StatePath: statePath, Panes: noPanes{}}
 	fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
 	var queue []autopilot.QueueSnapshotItem
 	var entries []autopilot.Entry
@@ -257,13 +260,13 @@ func TestTickReturnsAStuckRetryToTheHuman(t *testing.T) {
 	if fl.stateCalls != 0 || len(fl.comments[iss.ID]) != 1 || len(entries) != 0 {
 		t.Fatalf("state writes = %d comments = %q entries = %d", fl.stateCalls, fl.comments[iss.ID], len(entries))
 	}
-	for _, want := range []string{"`p2p`", "xk operator autopilot rm plan:p2p:SHL-1 -L p2p", "wt delete plan-shl-1", "rename the branch", "on origin too"} {
+	for _, want := range []string{"`p2p`", "xk operator autopilot rm " + aid + " -L p2p", "wt delete " + operator.PlanWorktreeName(pk, "SHL-1"), "rename the branch", "on origin too"} {
 		if !strings.Contains(fl.comments[iss.ID][0], want) {
 			t.Fatalf("comment = %q, want %q", fl.comments[iss.ID][0], want)
 		}
 	}
 
-	if _, err := autopilot.Remove(ctx, apEnv, "plan:p2p:SHL-1"); err != nil {
+	if _, err := autopilot.Remove(ctx, apEnv, aid); err != nil {
 		t.Fatalf("the advised command failed: %v", err)
 	}
 	_, _ = fl.CreateComment(ctx, iss.ID, linear.RetryCommentPrefix+".")
@@ -334,7 +337,7 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 			}),
 			planIssue("SHL-1", linear.KindBuild, linear.StateReady, blockedBy("SHL-0")),
 		)
-		queue := []autopilot.QueueSnapshotItem{{ID: "plan:p2p:SHL-1", Pane: "%9"}}
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Pane: "%9"}}
 		var entries []autopilot.Entry
 		env := retryEnv(fl, &queue, &entries)
 
@@ -358,7 +361,7 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 
 	t.Run("dead finished attempt retries via DropRetryable with fresh worktree", func(t *testing.T) {
 		fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
-		queue := []autopilot.QueueSnapshotItem{{ID: "plan:p2p:SHL-1", Pane: "%9", Done: true}}
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Pane: "%9", Done: true}}
 		var entries []autopilot.Entry
 		env := retryEnv(fl, &queue, &entries)
 		checkedRetryable, droppedRetryable := false, false
@@ -391,10 +394,12 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 		ctx := context.Background()
 		statePath := filepath.Join(t.TempDir(), "state.yaml")
 		done := "2026-12-26T00:00:00Z"
+		pk := operator.PlanKey{Org: "shllai", Project: "abc123def456"}
 		if err := operator.Mutate(statePath, func(st *operator.State) error {
 			st.Attempts = append(st.Attempts, operator.Attempt{
-				ID:        "plan:p2p:SHL-1",
+				ID:        operator.AttemptID(pk, "SHL-1"),
 				Workspace: "p2p",
+				PlanKey:   pk,
 				IssueKey:  "SHL-1",
 				Repo:      "/repo",
 				Task:      "do it",
@@ -408,7 +413,7 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		apEnv := autopilot.Env{Server: "p2p", StatePath: statePath, Panes: noPanes{}}
+		apEnv := autopilot.Env{Server: "p2p", PlanKey: pk, StatePath: statePath, Panes: noPanes{}}
 		fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
 		var queue []autopilot.QueueSnapshotItem
 		var entries []autopilot.Entry
@@ -435,7 +440,7 @@ func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
 
 	t.Run("unspawned pending attempt still repairs claim without duplicate spawn", func(t *testing.T) {
 		fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
-		queue := []autopilot.QueueSnapshotItem{{ID: "plan:p2p:SHL-1", Pane: ""}}
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan:shllai:abc123def456:SHL-1", Pane: ""}}
 		var entries []autopilot.Entry
 		env := retryEnv(fl, &queue, &entries)
 

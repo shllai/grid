@@ -426,15 +426,14 @@ func convertLegacyAttempt(
 		return Attempt{}, false
 	}
 	targetID := ei.ID
+	var planKey PlanKey
 	issueKey := ""
-	if pws, pkey, ok := ParseAttemptID(ei.ID); ok {
+	if pk, pkey, ok := ParseAttemptID(ei.ID); ok {
+		planKey = pk
 		issueKey = pkey
-		if pws == ws {
-			targetID = ei.ID
-		}
+		targetID = ei.ID
 	} else if strings.HasPrefix(ei.ID, "plan-") {
 		issueKey = strings.ToUpper(strings.TrimPrefix(ei.ID, "plan-"))
-		targetID = AttemptID(ws, issueKey)
 	}
 
 	if preExisting[targetID] || preExisting[ei.ID] {
@@ -449,6 +448,7 @@ func convertLegacyAttempt(
 	a := Attempt{
 		ID:              targetID,
 		Workspace:       ws,
+		PlanKey:         planKey,
 		IssueKey:        issueKey,
 		Group:           ei.Group,
 		Queue:           ei.Queue,

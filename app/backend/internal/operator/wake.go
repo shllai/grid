@@ -62,6 +62,9 @@ func normalizeWakeScope(workspace string) (string, error) {
 	if ws == "" {
 		return HostScope, nil
 	}
+	if pk, ok := ParsePlanWakeScope(ws); ok {
+		return PlanWakeScope(pk), nil
+	}
 	if msg := validate.ValidateServerName(ws); msg != "" {
 		return "", errors.New(msg)
 	}

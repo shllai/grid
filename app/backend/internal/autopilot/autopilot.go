@@ -150,6 +150,7 @@ type Spawner interface {
 // Env is everything a verb needs.
 type Env struct {
 	Server      string
+	PlanKey     operator.PlanKey
 	StatePath   string
 	GridService *gridstore.Service
 	Run         Runner
@@ -230,6 +231,59 @@ func newEngine(env Env) *engine {
 }
 
 func (e *engine) workspace() string { return e.env.workspace() }
+
+func (e *engine) ownsAttempt(a operator.Attempt) bool {
+	return attemptInScope(e.workspace(), e.env.PlanKey, a)
+}
+
+func attemptInScope(ws string, plan operator.PlanKey, a operator.Attempt) bool {
+	if ws != "" && a.Workspace != ws {
+		return false
+	}
+	if !plan.IsZero() {
+		return a.PlanKey == plan
+	}
+	return a.PlanKey.IsZero()
+}
+
+func scopedEnvForAttemptID(env Env, id string) Env {
+	if env.PlanKey.IsZero() {
+		if pk, _, ok := operator.ParseAttemptID(id); ok {
+			env.PlanKey = pk
+		}
+	}
+	return env
+}
+
+func scopedEnvForEntries(env Env, entries []Entry) (Env, error) {
+	if !env.PlanKey.IsZero() {
+		if !env.PlanKey.Valid() {
+			return env, operatorInvalid("invalid plan key %q:%q", env.PlanKey.Org, env.PlanKey.Project)
+		}
+		return env, nil
+	}
+	var inferred operator.PlanKey
+	sawPlan := false
+	sawNonPlan := false
+	for _, en := range entries {
+		if pk, _, ok := operator.ParseAttemptID(en.ID); ok {
+			if sawPlan && inferred != pk {
+				return env, operatorInvalid("queue entries mix distinct plans %q and %q", inferred.String(), pk.String())
+			}
+			inferred = pk
+			sawPlan = true
+		} else {
+			sawNonPlan = true
+		}
+	}
+	if sawPlan && sawNonPlan {
+		return env, operatorInvalid("queue entries cannot mix plan and non-plan attempt ids")
+	}
+	if sawPlan {
+		env.PlanKey = inferred
+	}
+	return env, nil
+}
 
 func (e *engine) act(kind, item, detail string) {
 	e.res.Actions = append(e.res.Actions, Action{Kind: kind, Item: item, Detail: detail})

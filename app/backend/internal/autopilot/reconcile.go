@@ -24,7 +24,7 @@ func (e *engine) reconcileSpawning(ctx context.Context, st *operator.State, f *f
 	ws := e.workspace()
 	var targets []operator.Attempt
 	for _, a := range st.Attempts {
-		if a.Workspace != ws || a.Spawning == "" || a.Pane != "" || a.Paused || a.Skipped || a.IsDone() {
+		if !e.ownsAttempt(a) || a.Spawning == "" || a.Pane != "" || a.Paused || a.Skipped || a.IsDone() {
 			continue
 		}
 		targets = append(targets, a)
@@ -249,17 +249,25 @@ func decodeCommittedTabReceipt(wsDoc gridstore.WorkspaceDoc, raw []byte) (tabID,
 
 func findMatchingOperatorTabs(wsDoc gridstore.WorkspaceDoc, a operator.Attempt) []gridstore.Tab {
 	wtName := operator.WorktreeNameFor(a)
+	notePrefix := a.ID + " "
+	isPlan := !a.PlanKey.IsZero()
 	var matches []gridstore.Tab
 	for _, tabID := range wsDoc.TabOrder {
 		tab, ok := wsDoc.Tabs[tabID]
 		if !ok || tab.Owner != "operator" {
 			continue
 		}
-		if a.IssueKey != "" && tab.PlanIssue == a.IssueKey {
+		if wtName != "" && tab.Title == wtName {
 			matches = append(matches, tab)
 			continue
 		}
-		if wtName != "" && tab.Title == wtName {
+		if tab.Note != nil && strings.HasPrefix(tab.Note.Text, notePrefix) {
+			matches = append(matches, tab)
+			continue
+		}
+		// Never match a plan attempt by bare IssueKey alone: two concurrent
+		// plans on the same host workspace can share identical issue keys.
+		if !isPlan && a.IssueKey != "" && tab.PlanIssue == a.IssueKey {
 			matches = append(matches, tab)
 		}
 	}

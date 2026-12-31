@@ -192,9 +192,9 @@ queue:
 	}
 
 	// Verify normalized Attempt + folded PR + preserved projection fields.
-	idx := indexOfAttempt(st.Attempts, "plan:my-ws:SHL-22")
+	idx := indexOfAttempt(st.Attempts, "plan-shl-22")
 	if idx < 0 {
-		t.Fatalf("missing plan:my-ws:SHL-22 in %+v", st.Attempts)
+		t.Fatalf("missing plan-shl-22 in %+v", st.Attempts)
 	}
 	a := st.Attempts[idx]
 	if a.Workspace != "my-ws" || a.IssueKey != "SHL-22" || a.PanePID != 4321 || a.Stage != "apply" || a.Agent != "active" {

@@ -42,7 +42,7 @@ func (e *engine) pass(ctx context.Context) (*StepResult, error) {
 			}
 		}
 	}
-	ds := decide(st, f, e.workspace())
+	ds := decide(st, f, e.workspace(), e.env.PlanKey)
 	if e.env.DryRun {
 		e.renderDecisions(ds)
 		return e.res, nil
@@ -58,12 +58,11 @@ func Stop(ctx context.Context, env Env) (*StepResult, error) {
 
 func stop(ctx context.Context, env Env) (*StepResult, error) {
 	e := newEngine(env)
-	ws := e.workspace()
 	var paused []string
 	if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
 		for i := range st.Attempts {
 			a := &st.Attempts[i]
-			if a.Workspace != ws {
+			if !e.ownsAttempt(*a) {
 				continue
 			}
 			if a.Pane == "" && !a.IsDone() && !a.Paused {
@@ -89,9 +88,10 @@ func stop(ctx context.Context, env Env) (*StepResult, error) {
 
 // StatusItem is one Attempt in the status view.
 type StatusItem struct {
-	ID            string          `json:"id"`
-	Workspace     string          `json:"workspace,omitempty"`
-	IssueKey      string          `json:"issue_key,omitempty"`
+	ID            string           `json:"id"`
+	Workspace     string           `json:"workspace,omitempty"`
+	PlanKey       operator.PlanKey `json:"plan_key,omitzero"`
+	IssueKey      string           `json:"issue_key,omitempty"`
 	State         QueueStatus     `json:"state"`
 	Mode          string          `json:"mode"`
 	Repo          string          `json:"repo"`
@@ -132,9 +132,13 @@ func Status(ctx context.Context, env Env) (StatusResult, error) {
 	res := StatusResult{Items: []StatusItem{}}
 	var attempts []operator.Attempt
 	for _, a := range st.Attempts {
-		if a.Workspace == ws {
-			attempts = append(attempts, a)
+		if a.Workspace != ws {
+			continue
 		}
+		if !e.env.PlanKey.IsZero() && a.PlanKey != e.env.PlanKey {
+			continue
+		}
+		attempts = append(attempts, a)
 	}
 	allDone := len(attempts) > 0
 	for _, a := range attempts {
@@ -146,6 +150,7 @@ func Status(ctx context.Context, env Env) (StatusResult, error) {
 		row := StatusItem{
 			ID:            a.ID,
 			Workspace:     a.Workspace,
+			PlanKey:       a.PlanKey,
 			IssueKey:      a.IssueKey,
 			State:         state,
 			Mode:          a.EffectiveMergeMode(),

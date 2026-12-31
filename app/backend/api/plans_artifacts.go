@@ -28,6 +28,7 @@ import (
 	"grid/internal/gitinfo"
 	"grid/internal/operator"
 	"grid/internal/planmachine"
+	"grid/internal/serverruntime"
 	"grid/internal/validate"
 )
 
@@ -94,11 +95,11 @@ func cleanGitArtifactPath(rel string) (string, bool) {
 	return cleaned, true
 }
 
-func planWorktreeName(sourceKey string) string {
-	return operator.WorktreeNameFor(operator.Attempt{
-		ID:       operator.AttemptID("ws", sourceKey),
-		IssueKey: sourceKey,
-	})
+func planWorktreeName(plan operator.PlanKey, sourceKey string) string {
+	if !plan.Valid() {
+		return ""
+	}
+	return operator.PlanWorktreeName(plan, sourceKey)
 }
 
 func (s *Server) planOperatorAttempts() ([]operator.Attempt, error) {
@@ -120,7 +121,7 @@ func (s *Server) planOperatorAttempts() ([]operator.Attempt, error) {
 // matching sourceKey, ordered by priority: recorded Autopilot attempt worktree
 // (preferring boundServer), conventional sibling <repo>.worktrees/<wtName>,
 // then any live worktree matching wtName by branch or directory name.
-func (s *Server) resolveSourceWorktrees(ctx context.Context, root, boundServer, sourceKey string) []string {
+func (s *Server) resolveSourceWorktrees(ctx context.Context, root, boundServer string, plan operator.PlanKey, sourceKey string) []string {
 	wtList := gitinfo.ListWorktrees(ctx, root)
 	if len(wtList.Worktrees) == 0 {
 		return nil
@@ -157,31 +158,47 @@ func (s *Server) resolveSourceWorktrees(ctx context.Context, root, boundServer, 
 		out = append(out, resolved)
 	}
 
-	wtName := planWorktreeName(sourceKey)
+	wtName := planWorktreeName(plan, sourceKey)
 
 	if attempts, err := s.planOperatorAttempts(); err == nil {
+		matchesAttempt := func(a operator.Attempt) bool {
+			if !strings.EqualFold(a.IssueKey, sourceKey) {
+				return false
+			}
+			if plan.Valid() {
+				if !a.PlanKey.IsZero() {
+					return a.PlanKey == plan
+				}
+				if pk, _, ok := operator.ParseAttemptID(a.ID); ok {
+					return pk == plan
+				}
+				return false
+			}
+			return true
+		}
 		if boundServer != "" {
 			for _, a := range attempts {
-				if strings.EqualFold(a.IssueKey, sourceKey) && a.Workspace == boundServer {
+				if matchesAttempt(a) && a.Workspace == boundServer {
 					addCandidate(a.Worktree)
 				}
 			}
 		}
 		for _, a := range attempts {
-			if strings.EqualFold(a.IssueKey, sourceKey) {
+			if matchesAttempt(a) {
 				addCandidate(a.Worktree)
 			}
 		}
 	}
 
-	addCandidate(filepath.Join(filepath.Dir(root), filepath.Base(root)+".worktrees", wtName))
-	if resolvedRoot != "" && resolvedRoot != root {
-		addCandidate(filepath.Join(filepath.Dir(resolvedRoot), filepath.Base(resolvedRoot)+".worktrees", wtName))
-	}
-
-	for _, wt := range wtList.Worktrees {
-		if wt.Branch == wtName || filepath.Base(wt.Path) == wtName {
-			addCandidate(wt.Path)
+	if wtName != "" {
+		addCandidate(filepath.Join(filepath.Dir(root), filepath.Base(root)+".worktrees", wtName))
+		if resolvedRoot != "" && resolvedRoot != root {
+			addCandidate(filepath.Join(filepath.Dir(resolvedRoot), filepath.Base(resolvedRoot)+".worktrees", wtName))
+		}
+		for _, wt := range wtList.Worktrees {
+			if wt.Branch == wtName || filepath.Base(wt.Path) == wtName {
+				addCandidate(wt.Path)
+			}
 		}
 	}
 
@@ -216,11 +233,12 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
-	_, _, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
+	accountKey, _, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
+	planKey, _ := serverruntime.ResolvePlanKeyFromContext(accountKey, g.Project.URL, slug, g.Project.SlugID)
 
 	boundServer := ""
 	if workspaces, _, berr := s.boundWorkspaces(ctx, g.Project); berr == nil && len(workspaces) > 0 {
@@ -242,7 +260,7 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 
 	// Tier 1: verified live source worktree.
 	if sourceParam != "" {
-		for _, wtDir := range s.resolveSourceWorktrees(ctx, root, boundServer, sourceParam) {
+		for _, wtDir := range s.resolveSourceWorktrees(ctx, root, boundServer, planKey, sourceParam) {
 			if file, ferr := resolvePresentFile(wtDir, rel); ferr == nil {
 				s.servePresentOpenedFile(w, r, file)
 				return
@@ -257,7 +275,7 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Tier 3: git-ref blob fallback (origin/<default-branch>, source branch, HEAD).
-	if s.serveGitArtifact(ctx, w, r, root, rel, sourceParam) {
+	if s.serveGitArtifact(ctx, w, r, root, rel, planKey, sourceParam) {
 		return
 	}
 
@@ -287,7 +305,7 @@ func gitDefaultOriginRef(ctx context.Context, root string) (branch, fullRef stri
 	return "", ""
 }
 
-func gitArtifactCandidateRefs(defaultRef, sourceParam string) []string {
+func gitArtifactCandidateRefs(defaultRef string, plan operator.PlanKey, sourceParam string) []string {
 	var refs []string
 	seen := make(map[string]struct{})
 	add := func(ref string) {
@@ -302,9 +320,10 @@ func gitArtifactCandidateRefs(defaultRef, sourceParam string) []string {
 	}
 	add(defaultRef)
 	if sourceParam != "" {
-		wtName := planWorktreeName(sourceParam)
-		add("refs/heads/" + wtName)
-		add("refs/remotes/origin/" + wtName)
+		if wtName := planWorktreeName(plan, sourceParam); wtName != "" {
+			add("refs/heads/" + wtName)
+			add("refs/remotes/origin/" + wtName)
+		}
 	}
 	add("HEAD")
 	return refs
@@ -400,7 +419,7 @@ func (s *Server) tryMissOnlyFetch(ctx context.Context, root, defaultBranch strin
 	return err == nil
 }
 
-func (s *Server) serveGitArtifact(ctx context.Context, w http.ResponseWriter, r *http.Request, root, rel, sourceParam string) bool {
+func (s *Server) serveGitArtifact(ctx context.Context, w http.ResponseWriter, r *http.Request, root, rel string, plan operator.PlanKey, sourceParam string) bool {
 	cleanRel, ok := cleanGitArtifactPath(rel)
 	if !ok {
 		return false
@@ -410,7 +429,7 @@ func (s *Server) serveGitArtifact(ctx context.Context, w http.ResponseWriter, r 
 	}
 
 	defaultBranch, defaultRef := gitDefaultOriginRef(ctx, root)
-	for _, ref := range gitArtifactCandidateRefs(defaultRef, sourceParam) {
+	for _, ref := range gitArtifactCandidateRefs(defaultRef, plan, sourceParam) {
 		oid, resolvedRel, status := lookupGitBlob(ctx, root, ref, cleanRel, 0)
 		switch status {
 		case gitBlobFound:
@@ -424,7 +443,7 @@ func (s *Server) serveGitArtifact(ctx context.Context, w http.ResponseWriter, r 
 
 	if s.tryMissOnlyFetch(ctx, root, defaultBranch) {
 		_, refreshedRef := gitDefaultOriginRef(ctx, root)
-		for _, ref := range gitArtifactCandidateRefs(refreshedRef, sourceParam) {
+		for _, ref := range gitArtifactCandidateRefs(refreshedRef, plan, sourceParam) {
 			oid, resolvedRel, status := lookupGitBlob(ctx, root, ref, cleanRel, 0)
 			switch status {
 			case gitBlobFound:

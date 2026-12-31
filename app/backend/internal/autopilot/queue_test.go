@@ -20,8 +20,8 @@ func TestParseEntries_StrictValidation(t *testing.T) {
 	if _, err := ParseEntries([]byte(`[{"id":"a","repo":"/r","bogus":1}]`)); err == nil {
 		t.Fatal("unknown field accepted")
 	}
-	entries, err := ParseEntries([]byte(`[{"id":"plan:ws:SHL-22","repo":"/r","task":"do it"}]`))
-	if err != nil || len(entries) != 1 || entries[0].ID != "plan:ws:SHL-22" {
+	entries, err := ParseEntries([]byte(`[{"id":"plan:shllai:proj1:SHL-22","repo":"/r","task":"do it"}]`))
+	if err != nil || len(entries) != 1 || entries[0].ID != "plan:shllai:proj1:SHL-22" {
 		t.Fatalf("ParseEntries = %+v, %v", entries, err)
 	}
 }
@@ -76,35 +76,38 @@ func TestEnqueue_RejectsNonEmptyDependsOnPerD2AndDoesNotImplicitlyChain(t *testi
 
 func TestEnqueue_CanonicalAttemptKeyAndWatchCollision(t *testing.T) {
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "960a9fcf1722"}
+	h.env.PlanKey = pk
 	foo := newRepo(t, "foo")
 
-	// Canonical plan:<ws>:<KEY> matching env.Server.
+	// Canonical plan:<org>:<project>:<KEY> matching env.PlanKey.
 	rec := h.queue("merge-auto", Entry{
-		ID:   operator.AttemptID(h.env.Server, "SHL-22"),
+		ID:   operator.AttemptID(pk, "SHL-22"),
 		Repo: foo.Dir,
 		Task: "unify state",
 	})
-	if rec.Items[0] != "plan:autopilot-test-none:SHL-22" {
+	if rec.Items[0] != "plan:shllai:960a9fcf1722:SHL-22" {
 		t.Fatalf("rec.Items = %v", rec.Items)
 	}
-	a := h.attempt("plan:autopilot-test-none:SHL-22")
-	if a.Workspace != "autopilot-test-none" || a.IssueKey != "SHL-22" {
+	a := h.attempt("plan:shllai:960a9fcf1722:SHL-22")
+	if a.Workspace != "autopilot-test-none" || a.PlanKey != pk || a.IssueKey != "SHL-22" {
 		t.Fatalf("attempt identity = %+v", a)
 	}
-	if wt := operator.WorktreeNameFor(a); wt != "plan-shl-22" {
-		t.Fatalf("WorktreeNameFor = %q, want plan-shl-22", wt)
+	if wt := operator.WorktreeNameFor(a); wt != "plan-shllai_960a9fcf1722_shl-22" {
+		t.Fatalf("WorktreeNameFor = %q, want plan-shllai_960a9fcf1722_shl-22", wt)
 	}
 
-	// Mismatched workspace in canonical ID is rejected.
+	// Mismatched plan in canonical ID is rejected.
 	_, err := Enqueue(context.Background(), h.env, []Entry{{
-		ID: "plan:other-ws:SHL-99", Repo: foo.Dir, Task: "wrong ws",
+		ID: "plan:other-org:proj-2:SHL-99", Repo: foo.Dir, Task: "wrong plan",
 	}}, QueueOptions{}, "")
 	var inv *operator.InvalidError
 	if !errors.As(err, &inv) {
-		t.Fatalf("mismatched workspace err = %v, want *operator.InvalidError", err)
+		t.Fatalf("mismatched plan err = %v, want *operator.InvalidError", err)
 	}
 
 	// Colliding with an existing Watch ID in state.yaml is rejected.
+	h.env.PlanKey = operator.PlanKey{}
 	if err := operator.Add(context.Background(), h.env.StatePath, operator.AddSpec{
 		ID: "existing-watch", Kind: operator.WatchKindNote, Text: "keep", TextSet: true,
 	}); err != nil {
@@ -157,28 +160,38 @@ func TestEnqueue_RejectsInvalidCombinations(t *testing.T) {
 	}
 }
 
-func TestEnqueue_PlanEntryDoesNotLeakWorkspaceToSubsequentEntries(t *testing.T) {
+func TestEnqueue_RejectsMixedPlanAndNonPlanBatch(t *testing.T) {
 	h := newHarness(t)
 	h.env.Server = ""
 	foo := newRepo(t, "foo")
 
-	rec := h.queue("",
-		Entry{ID: "plan:custom-ws:SHL-22", Repo: foo.Dir, Task: "first"},
-		Entry{ID: "adhoc-1", Repo: foo.Dir, Task: "second"},
-	)
-	if len(rec.Items) != 2 {
-		t.Fatalf("rec = %+v", rec)
+	_, err := Enqueue(context.Background(), h.env, []Entry{
+		{ID: "plan:shllai:proj1:SHL-22", Repo: foo.Dir, Task: "first"},
+		{ID: "adhoc-1", Repo: foo.Dir, Task: "second"},
+	}, QueueOptions{}, "")
+	var inv *operator.InvalidError
+	if !errors.As(err, &inv) {
+		t.Fatalf("mixed plan/non-plan err = %v, want *operator.InvalidError", err)
 	}
-	if got := h.attempt("plan:custom-ws:SHL-22").Workspace; got != "custom-ws" {
-		t.Errorf("plan attempt workspace = %q, want custom-ws", got)
+
+	// Enqueueing them separately keeps PlanKey scoped cleanly to the plan entry.
+	recPlan := h.queue("", Entry{ID: "plan:shllai:proj1:SHL-22", Repo: foo.Dir, Task: "first"})
+	recAdhoc := h.queue("", Entry{ID: "adhoc-1", Repo: foo.Dir, Task: "second"})
+	if len(recPlan.Items) != 1 || len(recAdhoc.Items) != 1 {
+		t.Fatalf("recs = %+v / %+v", recPlan, recAdhoc)
 	}
-	if got := h.attempt("adhoc-1").Workspace; got != operator.DefaultServer {
-		t.Errorf("subsequent non-plan attempt workspace = %q, want %q", got, operator.DefaultServer)
+	if a := h.attempt("plan:shllai:proj1:SHL-22"); a.Workspace != operator.DefaultServer || a.PlanKey != (operator.PlanKey{Org: "shllai", Project: "proj1"}) {
+		t.Errorf("plan attempt = %+v", a)
+	}
+	if a := h.attempt("adhoc-1"); a.Workspace != operator.DefaultServer || !a.PlanKey.IsZero() {
+		t.Errorf("non-plan attempt = %+v", a)
 	}
 }
 
 func TestEnqueue_IntegrationBranchModeWithBase(t *testing.T) {
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "proj-int"}
+	h.env.PlanKey = pk
 	foo := newRepo(t, "foo")
 	runGit(t, foo.Dir, "push", "origin", "main:feat/integration")
 
@@ -188,8 +201,9 @@ func TestEnqueue_IntegrationBranchModeWithBase(t *testing.T) {
 	}
 
 	autoMerge := true
+	id := operator.AttemptID(pk, "SHL-42")
 	rec := h.queue(operator.MergeModeIntegrationBranch, Entry{
-		ID:            operator.AttemptID(h.env.Server, "SHL-42"),
+		ID:            id,
 		Repo:          foo.Dir,
 		Base:          "feat/integration",
 		Task:          "build against integration branch",
@@ -201,7 +215,7 @@ func TestEnqueue_IntegrationBranchModeWithBase(t *testing.T) {
 	if len(rec.Items) != 1 || rec.Mode != operator.MergeModeIntegrationBranch {
 		t.Fatalf("rec = %+v", rec)
 	}
-	a := h.attempt(operator.AttemptID(h.env.Server, "SHL-42"))
+	a := h.attempt(id)
 	if a.MergeMode != operator.MergeModeIntegrationBranch {
 		t.Errorf("MergeMode = %q, want integration-branch", a.MergeMode)
 	}

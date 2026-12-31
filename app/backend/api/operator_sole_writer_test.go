@@ -88,11 +88,12 @@ func TestOperatorAndAutopilotHTTPRoutes(t *testing.T) {
 	}
 
 	// 1. Autopilot queue (paused entry so no spawn runs), status, pause, resume, step --dry-run, stop, rm.
+	const planAttemptID = "plan:shllai:proj-op:SHL-10"
 	qBody, _ := json.Marshal(map[string]any{
 		"workspace": "ws-op",
 		"mode":      "merge-auto",
 		"entries": []map[string]any{{
-			"id":     "plan:ws-op:SHL-10",
+			"id":     planAttemptID,
 			"repo":   repoDir,
 			"task":   "do something",
 			"plain":  true,
@@ -105,7 +106,7 @@ func TestOperatorAndAutopilotHTTPRoutes(t *testing.T) {
 	}
 
 	stRec := doPlanReq(t, router, http.MethodGet, "/api/operator/autopilot/status?workspace=ws-op", "")
-	if stRec.Code != http.StatusOK || !strings.Contains(stRec.Body.String(), "plan:ws-op:SHL-10") {
+	if stRec.Code != http.StatusOK || !strings.Contains(stRec.Body.String(), planAttemptID) {
 		t.Fatalf("autopilot status = %d: %s", stRec.Code, stRec.Body.String())
 	}
 
@@ -124,7 +125,7 @@ func TestOperatorAndAutopilotHTTPRoutes(t *testing.T) {
 	if stopRec.Code != http.StatusOK {
 		t.Fatalf("autopilot stop = %d: %s", stopRec.Code, stopRec.Body.String())
 	}
-	rmRec := doPlanReq(t, router, http.MethodPost, "/api/operator/autopilot/rm", `{"workspace":"ws-op","id":"plan:ws-op:SHL-10"}`)
+	rmRec := doPlanReq(t, router, http.MethodPost, "/api/operator/autopilot/rm", `{"workspace":"ws-op","id":"`+planAttemptID+`"}`)
 	if rmRec.Code != http.StatusOK {
 		t.Fatalf("autopilot rm = %d: %s", rmRec.Code, rmRec.Body.String())
 	}

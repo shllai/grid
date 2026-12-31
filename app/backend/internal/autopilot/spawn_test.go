@@ -14,8 +14,11 @@ import (
 
 func TestSpawn_CanonicalPlanKeyUsesGitSafeWorktreeName(t *testing.T) {
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "960a9fcf1722"}
+	h.env.PlanKey = pk
 	foo := newRepo(t, "foo")
-	id := operator.AttemptID(h.env.Server, "SHL-22")
+	id := operator.AttemptID(pk, "SHL-22")
+	wantWT := "plan-shllai_960a9fcf1722_shl-22"
 
 	h.queue(operator.MergeModeMergeAuto, Entry{ID: id, Repo: foo.Dir, Task: "implement state.yaml", Plain: true})
 	res := h.step()
@@ -26,14 +29,14 @@ func TestSpawn_CanonicalPlanKeyUsesGitSafeWorktreeName(t *testing.T) {
 		t.Fatalf("reqs = %+v", h.spawn.reqs)
 	}
 	req := h.spawn.reqs[0]
-	if req.WorktreeName != "plan-shl-22" {
-		t.Fatalf("WorktreeName = %q, want plan-shl-22", req.WorktreeName)
+	if req.WorktreeName != wantWT {
+		t.Fatalf("WorktreeName = %q, want %s", req.WorktreeName, wantWT)
 	}
 	a := h.attempt(id)
-	if a.Branch != "plan-shl-22" || a.Pane == "" || a.Worktree == "" || a.BaseSHA == "" {
+	if a.Branch != wantWT || a.Pane == "" || a.Worktree == "" || a.BaseSHA == "" {
 		t.Fatalf("attached attempt = %+v", a)
 	}
-	if bm := h.state().BranchMap[id]; bm.Branch != "plan-shl-22" || bm.Workspace != h.env.Server {
+	if bm := h.state().BranchMap[id]; bm.Branch != wantWT || bm.Workspace != h.env.Server {
 		t.Fatalf("BranchMap[%s] = %+v", id, bm)
 	}
 }
@@ -88,9 +91,11 @@ func TestSpawn_StackedNeedsCodeFrom(t *testing.T) {
 
 func TestSpawn_DeliverableResultCompletionRequiresSustainedIdleOrExit(t *testing.T) {
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "proj-res"}
+	h.env.PlanKey = pk
 	h.clock = time.Date(2026, 12, 30, 5, 28, 36, 0, time.UTC)
 	foo := newRepo(t, "foo")
-	id := operator.AttemptID(h.env.Server, "SHL-9")
+	id := operator.AttemptID(pk, "SHL-9")
 	h.queue("", Entry{
 		ID:          id,
 		Repo:        foo.Dir,

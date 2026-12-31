@@ -10,13 +10,14 @@ import (
 
 // Remove drops an unspawned Attempt from state.yaml and runs one pass.
 func Remove(ctx context.Context, env Env, id string) (*StepResult, error) {
+	env = scopedEnvForAttemptID(env, id)
 	return passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
 		ws := e.workspace()
 		removed := false
 		if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
 			idx := operator.IndexOfAttempt(st.Attempts, id)
-			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) {
+			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) || !attemptInScope("", env.PlanKey, st.Attempts[idx]) {
 				return operatorInvalid("unknown autopilot item %s", id)
 			}
 			if st.Attempts[idx].Pane != "" {
@@ -74,6 +75,7 @@ func RemoveRetryable(ctx context.Context, env Env, id string) (Leftover, error) 
 }
 
 func dropAttempt(ctx context.Context, env Env, id string, checkOnly, allowDone bool) (Leftover, error) {
+	env = scopedEnvForAttemptID(env, id)
 	var left Leftover
 	res, err := passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
@@ -84,7 +86,7 @@ func dropAttempt(ctx context.Context, env Env, id string, checkOnly, allowDone b
 		}
 		if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
 			idx := operator.IndexOfAttempt(st.Attempts, id)
-			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) {
+			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) || !attemptInScope("", env.PlanKey, st.Attempts[idx]) {
 				return operatorInvalid("unknown autopilot item %s", id)
 			}
 			a := st.Attempts[idx]
@@ -139,13 +141,14 @@ func checkDead(server string, a operator.Attempt, panes map[string]operator.Pane
 
 // Resume clears one attempt's skipped or paused state and runs one pass.
 func Resume(ctx context.Context, env Env, id string) (*StepResult, error) {
+	env = scopedEnvForAttemptID(env, id)
 	return passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
 		ws := e.workspace()
 		changed := false
 		if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
 			idx := operator.IndexOfAttempt(st.Attempts, id)
-			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) {
+			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) || !attemptInScope("", env.PlanKey, st.Attempts[idx]) {
 				return operatorInvalid("unknown autopilot item %s", id)
 			}
 			a := &st.Attempts[idx]
@@ -180,13 +183,14 @@ func Resume(ctx context.Context, env Env, id string) (*StepResult, error) {
 
 // Pause holds an unspawned attempt until Resume clears it.
 func Pause(ctx context.Context, env Env, id string) (*StepResult, error) {
+	env = scopedEnvForAttemptID(env, id)
 	return passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
 		ws := e.workspace()
 		changed := false
 		if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
 			idx := operator.IndexOfAttempt(st.Attempts, id)
-			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) {
+			if idx < 0 || (env.Server != "" && st.Attempts[idx].Workspace != ws) || !attemptInScope("", env.PlanKey, st.Attempts[idx]) {
 				return operatorInvalid("unknown queue item %s", id)
 			}
 			a := &st.Attempts[idx]

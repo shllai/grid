@@ -108,9 +108,11 @@ func TestAddNote_ValidatesAuthorAndText(t *testing.T) {
 
 func TestNotes_AttachToAttemptsAndWatches(t *testing.T) {
 	path := seededState(t, seedShell)
+	pk := PlanKey{Org: "shllai", Project: "ws"}
+	aid := AttemptID(pk, "SHL-22")
 	if err := Mutate(path, func(st *State) error {
 		st.Attempts = append(st.Attempts, Attempt{
-			ID: AttemptID("ws", "SHL-22"), Workspace: "ws", IssueKey: "SHL-22",
+			ID: aid, Workspace: "ws", PlanKey: pk, IssueKey: "SHL-22",
 			Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
 		})
 		return nil
@@ -120,7 +122,7 @@ func TestNotes_AttachToAttemptsAndWatches(t *testing.T) {
 	if err := AddNote(path, "pr-1", ByRun, "ran the probe by hand"); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddNote(path, "plan:ws:SHL-22", ByChat, "check PR"); err != nil {
+	if err := AddNote(path, aid, ByChat, "check PR"); err != nil {
 		t.Fatal(err)
 	}
 	if got := watchItem(t, path, "pr-1").Notes; len(got) != 1 || got[0].By != ByRun {

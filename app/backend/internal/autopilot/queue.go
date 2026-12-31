@@ -143,6 +143,11 @@ func Enqueue(ctx context.Context, env Env, entries []Entry, opts QueueOptions, s
 
 func enqueue(ctx context.Context, env Env, entries []Entry, opts QueueOptions, settingValue string, runPass bool) (QueueReceipt, error) {
 	rec := QueueReceipt{Items: []string{}, Misfits: []string{}, Actions: []Action{}, Escalations: []Escalation{}, DryRun: env.DryRun}
+	scopedEnv, err := scopedEnvForEntries(env, entries)
+	if err != nil {
+		return rec, err
+	}
+	env = scopedEnv
 	result, err := passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
 		if opts.ModeSet && opts.Mode == "" {
@@ -224,16 +229,18 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 		if en.DependsOn != nil && len(*en.DependsOn) > 0 {
 			return nil, operatorInvalid("entry %s: standalone autopilot depends_on queues are retired; use Linear Plan Machine blocks edges for multi-step DAGs", en.ID)
 		}
-		entryWS := ws
+		var planKey operator.PlanKey
 		issueKey := ""
-		if pws, pkey, ok := operator.ParseAttemptID(en.ID); ok {
-			if e.env.Server != "" && pws != ws {
-				return nil, operatorInvalid("entry %s belongs to workspace %q, not %q", en.ID, pws, ws)
+		if pk, pkey, ok := operator.ParseAttemptID(en.ID); ok {
+			if !e.env.PlanKey.IsZero() && pk != e.env.PlanKey {
+				return nil, operatorInvalid("entry %s belongs to plan %q, not %q", en.ID, pk.String(), e.env.PlanKey.String())
 			}
-			entryWS = pws
+			planKey = pk
 			issueKey = pkey
+		} else if !e.env.PlanKey.IsZero() {
+			return nil, operatorInvalid("entry %s is not a valid plan attempt id for plan %q", en.ID, e.env.PlanKey.String())
 		} else if !itemIDRe.MatchString(en.ID) {
-			return nil, operatorInvalid("invalid id %q (letters, digits, '.', '_', '-', or plan:<ws>:<KEY>; at most 64)", en.ID)
+			return nil, operatorInvalid("invalid id %q (letters, digits, '.', '_', '-', or plan:<org>:<project>:<KEY>; at most 64)", en.ID)
 		}
 		if byID[en.ID] {
 			return nil, operatorInvalid("duplicate id %q in the queue", en.ID)
@@ -267,7 +274,8 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 		}
 		a := operator.Attempt{
 			ID:              en.ID,
-			Workspace:       entryWS,
+			Workspace:       ws,
+			PlanKey:         planKey,
 			IssueKey:        issueKey,
 			Group:           group,
 			Queue:           queueID,

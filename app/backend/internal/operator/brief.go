@@ -326,6 +326,9 @@ func writeAttemptBlock(b *strings.Builder, a Attempt, tabURL string, layout brie
 	if a.Workspace != "" {
 		fmt.Fprintf(b, "- workspace: %s\n", a.Workspace)
 	}
+	if a.PlanKey.Valid() {
+		fmt.Fprintf(b, "- plan_key: %s\n", a.PlanKey.String())
+	}
 	if a.IssueKey != "" {
 		fmt.Fprintf(b, "- issue_key: %s\n", a.IssueKey)
 	}

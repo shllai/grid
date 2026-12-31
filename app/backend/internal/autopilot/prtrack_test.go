@@ -9,14 +9,17 @@ import (
 
 func TestTrackPR_PopulatesInlineAttemptPRWithoutSyntheticWatch(t *testing.T) {
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "proj1"}
+	h.env.PlanKey = pk
 	foo := newRepo(t, "foo")
-	id := operator.AttemptID(h.env.Server, "SHL-22")
+	id := operator.AttemptID(pk, "SHL-22")
+	wt := operator.PlanWorktreeName(pk, "SHL-22")
 
 	// Auto-merge: true -> prTrackThen.
 	h.queue(operator.MergeModeMergeAuto, Entry{ID: id, Repo: foo.Dir, Task: "build it"})
 	h.setDone(id)
-	h.attachBranch(id, "plan-shl-22")
-	h.gh.add(1540, "plan-shl-22")
+	h.attachBranch(id, wt)
+	h.gh.add(1540, wt)
 
 	res := h.step()
 	if !hasAction(res, ActPRTracked, id) {

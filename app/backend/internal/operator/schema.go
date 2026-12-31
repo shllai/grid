@@ -13,7 +13,6 @@ package operator
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 	"time"
 
@@ -313,13 +312,15 @@ type AttemptPR struct {
 }
 
 // Attempt is one dispatched execution attempt in state.yaml. Plan Machine
-// attempts carry canonical IDs `plan:<ws>:<KEY>` via AttemptID.
+// attempts carry canonical IDs `plan:<org>:<project>:<KEY>` via AttemptID and
+// a matching PlanKey.
 type Attempt struct {
-	ID        string `yaml:"id" json:"id"`
-	Workspace string `yaml:"workspace" json:"workspace"`
-	IssueKey  string `yaml:"issue_key,omitempty" json:"issue_key,omitempty"`
-	Group     string `yaml:"group,omitempty" json:"group,omitempty"`
-	Queue     string `yaml:"queue,omitempty" json:"queue,omitempty"`
+	ID        string  `yaml:"id" json:"id"`
+	Workspace string  `yaml:"workspace" json:"workspace"`
+	PlanKey   PlanKey `yaml:"plan_key,omitempty" json:"plan_key,omitzero"`
+	IssueKey  string  `yaml:"issue_key,omitempty" json:"issue_key,omitempty"`
+	Group     string  `yaml:"group,omitempty" json:"group,omitempty"`
+	Queue     string  `yaml:"queue,omitempty" json:"queue,omitempty"`
 
 	// Orthogonal execution contract
 	Repo          string          `yaml:"repo,omitempty" json:"repo,omitempty"`
@@ -511,52 +512,50 @@ func NewInvalidError(format string, a ...interface{}) error {
 	return invalidf(format, a...)
 }
 
-var nonWorktreeChars = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-// AttemptID builds the canonical host-level attempt key `plan:<ws>:<KEY>`.
-func AttemptID(workspace, issueKey string) string {
-	ws := strings.TrimSpace(workspace)
+// AttemptID builds the canonical host-level plan attempt key
+// `plan:<org>:<project>:<KEY>`.
+func AttemptID(plan PlanKey, issueKey string) string {
 	key := strings.ToUpper(strings.TrimSpace(issueKey))
-	return "plan:" + ws + ":" + key
+	if norm, err := NewPlanKey(plan.Org, plan.Project); err == nil {
+		plan = norm
+	}
+	return "plan:" + plan.String() + ":" + key
 }
 
-// ParseAttemptID splits a canonical `plan:<ws>:<KEY>` attempt key.
-func ParseAttemptID(id string) (workspace, issueKey string, ok bool) {
+// ParseAttemptID splits a canonical `plan:<org>:<project>:<KEY>` attempt key.
+func ParseAttemptID(id string) (plan PlanKey, issueKey string, ok bool) {
 	rest, found := strings.CutPrefix(id, "plan:")
 	if !found {
-		return "", "", false
+		return PlanKey{}, "", false
 	}
-	ws, key, sep := strings.Cut(rest, ":")
-	if !sep || ws == "" || key == "" || strings.Contains(key, ":") {
-		return "", "", false
+	org, afterOrg, sep1 := strings.Cut(rest, ":")
+	if !sep1 {
+		return PlanKey{}, "", false
 	}
-	if validate.ValidateServerName(ws) != "" {
-		return "", "", false
+	project, key, sep2 := strings.Cut(afterOrg, ":")
+	if !sep2 || key == "" || strings.Contains(key, ":") || strings.ContainsAny(key, " \t\r\n") {
+		return PlanKey{}, "", false
 	}
-	return ws, key, true
+	pk, err := NewPlanKey(org, project)
+	if err != nil || pk.Org != org || pk.Project != project {
+		return PlanKey{}, "", false
+	}
+	return pk, key, true
 }
 
 // WorktreeNameFor derives a git-safe worktree and branch name from an Attempt.
-// Canonical `plan:<ws>:<KEY>` attempts map to `plan-<lower(KEY)>` (matching
-// planmachine PR branch probes while keeping `:` out of git refs and macOS
-// paths). Non-plan attempt IDs sanitize `:` to `-`.
+// Canonical `plan:<org>:<project>:<KEY>` attempts map to PlanWorktreeName
+// (`plan-<org>_<project>_<lower(KEY)>`), keeping `:` out of git refs and macOS
+// paths while isolating identical issue keys across plans. Non-plan attempt IDs
+// sanitize `:` to `-`.
 func WorktreeNameFor(attempt Attempt) string {
-	if _, key, ok := ParseAttemptID(attempt.ID); ok {
-		return "plan-" + sanitizeWorktreeSegment(key)
+	if pk, key, ok := ParseAttemptID(attempt.ID); ok {
+		return PlanWorktreeName(pk, key)
 	}
-	if attempt.IssueKey != "" && strings.HasPrefix(attempt.ID, "plan:") {
-		return "plan-" + sanitizeWorktreeSegment(attempt.IssueKey)
+	if attempt.PlanKey.Valid() && attempt.IssueKey != "" {
+		return PlanWorktreeName(attempt.PlanKey, attempt.IssueKey)
 	}
 	return strings.ReplaceAll(attempt.ID, ":", "-")
-}
-
-func sanitizeWorktreeSegment(s string) string {
-	clean := nonWorktreeChars.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "-")
-	clean = strings.Trim(clean, "-")
-	if clean == "" {
-		return "issue"
-	}
-	return clean
 }
 
 // normalizeCheckEvery forces null for pane/none watches, fills the 5m default
@@ -623,6 +622,19 @@ func ValidateAttempt(a Attempt) error {
 	}
 	if msg := validate.ValidateServerName(a.Workspace); msg != "" {
 		return invalidf("invalid workspace %q: %s", a.Workspace, msg)
+	}
+	if !a.PlanKey.IsZero() && !a.PlanKey.Valid() {
+		return invalidf("invalid plan_key %q:%q", a.PlanKey.Org, a.PlanKey.Project)
+	}
+	if pk, key, ok := ParseAttemptID(a.ID); ok {
+		if !a.PlanKey.IsZero() && a.PlanKey != pk {
+			return invalidf("attempt %s plan_key %q does not match id plan %q", a.ID, a.PlanKey.String(), pk.String())
+		}
+		if a.IssueKey != "" && !strings.EqualFold(a.IssueKey, key) {
+			return invalidf("attempt %s issue_key %q does not match id issue %q", a.ID, a.IssueKey, key)
+		}
+	} else if !a.PlanKey.IsZero() {
+		return invalidf("attempt %s carries plan_key %q but id is not a canonical plan attempt id", a.ID, a.PlanKey.String())
 	}
 	if a.Runner != "" {
 		if _, err := ParseRunnerKind(string(a.Runner)); err != nil {

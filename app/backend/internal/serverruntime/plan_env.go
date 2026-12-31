@@ -28,6 +28,7 @@ import (
 type GridPlanEnvOptions struct {
 	Service     *gridstore.Service
 	Workspace   string
+	PlanKey     operator.PlanKey
 	StatePath   string
 	DryRun      bool
 	Origin      string
@@ -52,6 +53,9 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 	if wsSlug == "" {
 		return planmachine.Env{}, errors.New("serverruntime: grid plan machine requires a workspace")
 	}
+	if !opts.PlanKey.Valid() {
+		return planmachine.Env{}, fmt.Errorf("serverruntime: grid plan machine requires a valid PlanKey (got %q:%q)", opts.PlanKey.Org, opts.PlanKey.Project)
+	}
 	if opts.StatePath == "" {
 		statePath, err := operator.HostStatePath()
 		if err != nil {
@@ -71,6 +75,7 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 	apEnv := NewGridAutopilotEnv(GridAutopilotEnvOptions{
 		Service:     svc,
 		Workspace:   wsSlug,
+		PlanKey:     opts.PlanKey,
 		StatePath:   opts.StatePath,
 		DryRun:      opts.DryRun,
 		Origin:      opts.Origin,
@@ -97,6 +102,7 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 
 	return planmachine.Env{
 		Linear:     opts.Linear,
+		PlanKey:    opts.PlanKey,
 		Workspace:  wsSlug,
 		GridMode:   true,
 		SelfHost:   selfHost,
@@ -111,7 +117,7 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 		},
 		HasFab: fabconfig.IsFabProject,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
-			return autopilot.SnapshotQueue(opts.StatePath, wsSlug)
+			return autopilot.SnapshotPlanQueue(opts.StatePath, opts.PlanKey)
 		},
 		Enqueue: func(eCtx context.Context, entries []autopilot.Entry, mode string) error {
 			qOpts := autopilot.QueueOptions{
@@ -139,6 +145,9 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 			}
 			out := make([]tmux.PlanIssueWindow, 0, len(tabs))
 			for _, t := range tabs {
+				if _, belongsOther := operator.PlanWorktreeMatches(t.TabTitle, opts.PlanKey); belongsOther {
+					continue
+				}
 				out = append(out, tmux.PlanIssueWindow{
 					WindowID: t.TabID,
 					Session:  t.WorkspaceSlug,
@@ -214,6 +223,7 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 type GridAutopilotEnvOptions struct {
 	Service        *gridstore.Service
 	Workspace      string
+	PlanKey        operator.PlanKey
 	StatePath      string
 	DryRun         bool
 	Origin         string
@@ -234,6 +244,7 @@ func NewGridAutopilotEnv(opts GridAutopilotEnvOptions) autopilot.Env {
 	wsSlug := strings.TrimSpace(opts.Workspace)
 	return autopilot.Env{
 		Server:      wsSlug,
+		PlanKey:     opts.PlanKey,
 		StatePath:   opts.StatePath,
 		GridService: svc,
 		Run:         run,

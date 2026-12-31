@@ -13,8 +13,10 @@ import (
 func queuedPlanAttempt(t *testing.T) (*harness, string, string) {
 	t.Helper()
 	h := newHarness(t)
+	pk := operator.PlanKey{Org: "shllai", Project: "proj1"}
+	h.env.PlanKey = pk
 	repo := newRepo(t, "app").Dir
-	id := operator.AttemptID(h.env.Server, "SHL-1")
+	id := operator.AttemptID(pk, "SHL-1")
 	h.queue(operator.MergeModeCherryPickLadder, Entry{ID: id, Repo: repo, Task: "do it", Plain: true})
 	h.step()
 	if len(h.spawn.reqs) != 1 {
@@ -35,7 +37,7 @@ func TestRemoveDead(t *testing.T) {
 		if err := CheckDead(ctx, h.env, id); err != nil || !h.has(id) {
 			t.Fatalf("check changed state or refused: %v", err)
 		}
-		want := Leftover{Worktree: recorded.Worktree, Branch: "plan-shl-1"}
+		want := Leftover{Worktree: recorded.Worktree, Branch: "plan-shllai_proj1_shl-1"}
 		left, err := RemoveDead(ctx, h.env, id)
 		if err != nil {
 			t.Fatal(err)
@@ -73,8 +75,8 @@ func TestRemoveDead(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stuck *StuckError
-		if err := CheckDead(ctx, h.env, id); !errors.As(err, &stuck) || !strings.Contains(err.Error(), "wt delete plan-shl-1") {
-			t.Fatalf("check = %v, want StuckError naming plan-shl-1", err)
+		if err := CheckDead(ctx, h.env, id); !errors.As(err, &stuck) || !strings.Contains(err.Error(), "wt delete plan-shllai_proj1_shl-1") {
+			t.Fatalf("check = %v, want StuckError naming plan-shllai_proj1_shl-1", err)
 		}
 		if _, err := RemoveDead(ctx, h.env, id); !errors.As(err, &stuck) || !h.has(id) {
 			t.Fatalf("interrupted spawn dropped: %v", err)
@@ -116,14 +118,17 @@ func TestRemoveRetryable(t *testing.T) {
 
 func TestRequeueReusesOnlyTheRecordedLeftover(t *testing.T) {
 	repo := newRepo(t, "app").Dir
-	wtPath := filepath.Join(t.TempDir(), "plan-shl-1")
-	runGit(t, repo, "worktree", "add", "-b", "plan-shl-1", wtPath)
+	pk := operator.PlanKey{Org: "shllai", Project: "proj1"}
+	wtName := operator.PlanWorktreeName(pk, "SHL-1")
+	wtPath := filepath.Join(t.TempDir(), wtName)
+	runGit(t, repo, "worktree", "add", "-b", wtName, wtPath)
 
 	h := newHarness(t)
-	id := operator.AttemptID(h.env.Server, "SHL-1")
+	h.env.PlanKey = pk
+	id := operator.AttemptID(pk, "SHL-1")
 	h.queue(operator.MergeModeCherryPickLadder, Entry{
 		ID: id, Repo: repo, Task: "do it", Plain: true,
-		Leftover: Leftover{Worktree: wtPath, Branch: "plan-shl-1"},
+		Leftover: Leftover{Worktree: wtPath, Branch: wtName},
 	})
 	h.step()
 	if len(h.spawn.reqs) != 1 || realPath(h.spawn.reqs[0].ExistingWorktree) != realPath(wtPath) || h.spawn.reqs[0].Prepare != nil {
