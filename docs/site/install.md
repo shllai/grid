@@ -105,6 +105,10 @@ Headless `gridd` preserves every server-side resource endpoint and `Grid.app` ro
 - `/files/*`, `/proxy/{port}/*`, `/api/plans/{id}/artifacts/*` — workspace files, local port reverse proxy, and plan artifacts.
 - `/ws/gui/{id}` and `/ws/tunnel` — host GUI RFB relay and web-tile TCP tunnel.
 
+## Linear workspaces
+
+[Connect Grid or HexoKit to Linear](linear.md) using the built-in OAuth app or your own registration. The guide covers desktop and SSH sign-in, verification and linking a project.
+
 ## Prerequisites & diagnostics
 
 - **Primary terminal engine**: `gmux` / `gmuxd` (`shllai/gmux`, installed on work hosts with `shll install gridd` or `shll install grid --all`).

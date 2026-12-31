@@ -20,6 +20,8 @@ Install your agent CLI (Claude Code, Codex, …) before Grid, or run `grid agent
 
 See the [install & access guide](docs/site/install.md) for clean installation, OS supervision, service restarts, and troubleshooting.
 
+[Connect a Linear workspace](docs/site/linear.md) to use plans in Grid or HexoKit, including setup for a custom OAuth app.
+
 ## Quick start
 
 Start supervised headless `gridd` on your host and connect with packaged `Grid.app`:
