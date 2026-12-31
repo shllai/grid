@@ -1,9 +1,11 @@
-# MCP — The rk Model Context Protocol Surface
+# Model Context Protocol
+
+> **Shared design reference.** Keep the policy, transports and delivery safeguards. Use the [host API](api.md) for targeting. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 > Decided 2026-09-10 (clever-cougar discussion → `fab/plans/sahil/26-09-10-rk-mcp.md`).
 > This spec is the **design authority** for the rk MCP surface; the plan doc owns
 > execution shape only (waves, gates, change rows). Companions:
-> [`cli-layering.md`](cli-layering.md) (rk owns the substrate verbs),
+> [`cli-layering.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/cli-layering.md) (rk owns the substrate verbs),
 > [`agent-messaging.md`](agent-messaging.md) (the single injection engine),
 > [`api.md`](api.md) (the route table). Shipped state, once it exists, lives in
 > `docs/memory/hexokit/`.

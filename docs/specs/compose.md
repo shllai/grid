@@ -1,124 +1,17 @@
-# Compose Box — Input & Enter-Key Contract
+# Page compose strip and terminal input
 
-> Product contract for HexoKit's compose box (the docked compose strip, the quake
-> drawer's docked compose, and selection broadcast). Defines the Enter-key matrix
-> across compose and terminal states, literal-append semantics vs. the unattended
-> `draft_present` hold, surface divergence, and discoverable on-screen affordances.
->
-> Companions: [`agent-messaging.md`](agent-messaging.md) owns the shared
-> `internal/inject` delivery engine and unattended send guarantees;
-> [`api.md`](api.md) owns `POST /api/windows/:windowId/send`;
-> [`cli-layering.md`](cli-layering.md) owns the `xk` / `gig` / `fab` boundary.
+[Shell layout](surface-layout.md) · [SHL-155](https://linear.app/shllai/issue/SHL-155) · [SHL-186](https://linear.app/shllai/issue/SHL-186)
 
-## Core Mental Model
+Mount one `ComposeStrip` in the shell's bottom bar for the selected Page. Show a target chip with a picker containing every visible terminal Tab. Default to the last focused visible terminal. Revalidate the host, Page and target before delivery. Never send to a hidden, moved or closed target using stale focus.
 
-The compose box is the human's native text-input surface in front of a terminal
-pane (IME, dictation, multi-line editing, large pastes, file uploads). Three
-Enter chords cover all composition and delivery intents:
+A Plan or webview can take focus while the terminal remains visible. Keep the target visible and the strip mounted. Hide the strip only when the Page has zero visible terminal Tabs. Drafts stay scoped to their host and target.
 
-| Chord | Platform form | Intent |
-|-------|---------------|--------|
-| **Enter** | `Return` / mobile Return | Append to terminal and send *(broadcast: send to all selected)* |
-| **Shift+Enter** | `⇧⏎` (mobile: `⏎` chip) | New line within the compose box |
-| **Alt+Enter** | `⌥⏎` (macOS) · `Alt+⏎` (Win/Linux) | Append to terminal, don't send *(desktop-only; disabled in broadcast)* |
+## Input contract
 
-> **Silent alias:** `Cmd+Enter` (macOS) / `Ctrl+Enter` (Win/Linux), without
-> `Shift`, is accepted as a silent alias of `Enter` across all compose surfaces
-> so form/editor muscle memory never inserts a surprise newline. It is not
-> advertised in button pills or tooltips.
+| Key | Empty or whitespace-only compose box | Text in compose box |
+|---|---|---|
+| Enter or Cmd/Ctrl+Enter | Send bare Enter, submitting any input already in the terminal | Bracketed paste at the cursor, verify echo and submit the combined input |
+| Shift+Enter | Insert a local newline | Insert a local newline at the caret |
+| Alt+Enter | Consume without sending | Stage a bracketed paste and verify echo, leaving it unsubmitted |
 
-## Enter-Key Matrix (Normal Terminal Compose)
-
-Behavior across all four combinations of compose-box text and terminal-composer
-text (whitespace-only compose text counts as empty and is never transmitted;
-`Cmd/Ctrl+Enter` follows the `Enter` row verbatim):
-
-| Command | S1: Compose empty · Terminal empty | S2: Compose empty · Terminal has text | S3: Compose has text · Terminal empty | S4: Compose has text · Terminal has text |
-|---------|------------------------------------|---------------------------------------|---------------------------------------|------------------------------------------|
-| **Enter** | Send bare Enter (`\r`) to terminal | Send bare Enter (`\r`) — submits existing terminal text | Bracketed paste + echo probe + Enter (send) | Literal bracketed append at cursor + echo probe + Enter (submit combined buffer) |
-| **Shift+Enter** | Insert local `\n` in compose box | Insert local `\n` in compose box | Insert local `\n` at caret in compose box | Insert local `\n` at caret in compose box |
-| **Alt+Enter** | No-op (consumed; no local `\n`) | No-op (consumed; terminal text untouched) | Bracketed paste + echo probe, no Enter | Literal bracketed append at cursor + echo probe, no Enter |
-
-Key workflows this matrix guarantees:
-- **Stage then send (`Alt+Enter` → `Enter`)**: staging text into the terminal with
-  `Alt+Enter` and then pressing `Enter` on an empty compose box
-  submits what is in the terminal; adding more text and pressing `Enter` appends
-  it literally and submits the combined input.
-- **Direct terminal + compose mix**: typing directly in xterm and then dictating,
-  pasting, or uploading a file through the compose box appends to the terminal's
-  existing input instead of failing with `draft_present`.
-- **Safe multi-line append**: `Alt+Enter` uses **bracketed paste** (`paste-buffer -p`),
-  not unbracketed raw paste, so embedded newlines from `Shift+Enter` land as
-  literal staged lines in shells and agent TUIs instead of executing prior lines.
-
-## Append Semantics & Unattended Hold Split
-
-1. **Literal append (no magic separator).** Appending pastes the compose box's
-   exact bytes at the terminal's cursor with no auto-inserted space or newline, so
-   finishing partial words, flags, or file paths stays predictable.
-2. **Human compose allows existing drafts; unattended sends keep `draft_present`.**
-   - Interactive compose-box sends (`POST /api/windows/:windowId/send` for a
-     human-targeted pane) allow existing text in the terminal composer, verify
-     that the newly pasted fragment echoed (novelty against the pre-paste
-     baseline), and on submit verify submission against the **combined** staged
-     buffer rather than requiring the composer to equal the newly pasted text
-     alone. When the target pane is a plain non-agent shell or program with
-     neither a recognized composer nor agent-state telemetry (`!staged.Found &&
-     !canObserveActive`), an echo-probed, Enter-acknowledged interactive send
-     succeeds immediately without failing `submit_unverified`.
-   - Automated / unattended deliveries (`operator`, `cron`, `autopilot`,
-     `pr-nudge`, `xk mux send`, and `target:"agent"` sends) retain the
-     `draft_present` hold so background automation never concatenates onto a
-     human's in-progress draft.
-
-## Surface Contract
-
-One shared classifier (`classifyComposeEnter(key, surface)`) owns the Enter
-policy for every compose surface; intentional differences are declared there,
-never ad-hoc at call sites:
-
-| Surface | `Enter` *(alias: `Cmd/Ctrl+Enter`)* | `Shift+Enter` | `Alt+Enter` | Empty `Enter` |
-|---------|-------------------------------------|---------------|-------------|---------------|
-| **Terminal compose (`strip`)** | Append + send | Local `\n` | Append, don't send | Bare Enter (`\r`) |
-| **Quake drawer (`quake`)** | Append + send | Local `\n` | Append to operator pane, don't send | Bare Enter (`\r`) on `Terminal` tab; no-op on non-terminal tabs (`Tasks`/`Activity`/`Cron`) |
-| **Selection broadcast (`broadcast`)** | Send to all selected | Local `\n` | Disabled / no-op | No-op (text required) |
-
-All three surfaces share `Enter` = send and `Shift+Enter` = local `\n`.
-Selection broadcast disables `Alt+Enter` (a frozen multi-agent selection has no
-single visible pane to stage into) and requires non-empty text (sending bare
-`\r` to N agents is never meaningful).
-
-## On-Screen Affordances & Discoverability
-
-- **Desktop (fine pointer)** shows both **Insert** (`Alt+Enter` — append without
-  sending; disabled in broadcast) and **Send** (`Enter` / `⏎` pill) in card form,
-  carrying visible keycap hints/pills and tooltips plus placeholder microcopy so
-  users discover both actions and their chords without guessing.
-- **Mobile (coarse pointer)** shows **Send** and the **`⏎`** local-newline chip
-  (the mobile equivalent of `Shift+Enter`, available in terminal-target and
-  broadcast cards alike); soft-keyboard Return sends. `Alt+Enter` / **Insert**
-  is desktop-only.
-- **Empty Send button**: remains enabled whenever a target exists (the touch path
-  to bare Enter `\r` in the pane) and communicates emptiness by visual style
-  (neutral secondary face when empty, accented when text is present).
-
-## Invariants
-
-- **Zen-mode carve-out**: `Shift+Cmd+Enter` / `Shift+Ctrl+Enter` is never consumed
-  by the compose box so it bubbles to the global `zen-toggle` chord
-  (`⇧⌘⏎` / `⇧Ctrl+⏎`).
-- **IME safety**: while `isComposing === true`, every Enter chord passes through
-  untouched so candidate confirmation never transmits.
-- **Draft & sent history**: confirmed delivery clears the target's draft (unless
-  edited while in flight) and records non-empty text to per-target sent history
-  (`↑` / `↺`). Failed sends preserve the draft and record nothing.
-- **Focus & Escape**: focus stays in the compose box after send. `Esc` blurs the
-  compose box and hands focus to the terminal without closing the strip.
-
-## Layer Ownership (`xk` vs `gig`)
-
-This contract lives **entirely in `xk` (HexoKit)** — frontend key classification
-and chrome, HTTP send route intent, and `internal/inject` draft-append policy.
-`gig` owns only static per-CLI screen facts (composer glyphs, paste-chip
-patterns, popups, login walls) and needs no changes to support append or the
-compose Enter matrix.
+Staging then pressing Enter lets a person inspect or edit the draft first. Bracketed paste keeps embedded newlines literal. Interactive appends preserve existing input at the cursor without injecting a separator. Unattended agent sends retain the [draft protection](agent-messaging.md) and must hold when input is present. An ambiguous send must never be replayed automatically.

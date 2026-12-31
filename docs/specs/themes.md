@@ -1,4 +1,6 @@
-# Theme System
+# Theme system
+
+> **Shared design reference.** Keep the palette and color rules. Configuration examples below refer to the original application. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 ## Architecture
 

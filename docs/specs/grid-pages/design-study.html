@@ -1,0 +1,1710 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Grid Pages — Unified End-State UI Design Study</title>
+<style>
+  :root {
+    --page-bg: #0a0c10;
+    --panel: #12151e;
+    --panel-elev: #191d29;
+    --border: #252b3b;
+    --border-hi: #3a4358;
+    --text: #e6ebf5;
+    --dim: #95a0b8;
+    --faint: #646e86;
+
+    --green: #3dd68c;
+    --green-soft: rgba(61, 214, 140, 0.14);
+    --amber: #f2b84b;
+    --amber-soft: rgba(242, 184, 75, 0.14);
+    --blue: #5ca8ff;
+    --blue-soft: rgba(92, 168, 255, 0.14);
+    --purple: #b78bfa;
+    --purple-soft: rgba(183, 139, 250, 0.14);
+    --red: #f46b6b;
+    --red-soft: rgba(244, 107, 107, 0.14);
+
+    --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+    --g-chrome: #181a20;
+    --g-chrome-raised: #222630;
+    --g-bg: #0f1116;
+    --g-card: #1d2028;
+    --g-inset: #13161d;
+    --g-border: #2a2f3b;
+    --g-border-hi: #41495c;
+    --g-text: #e5e8f0;
+    --g-dim: #8f97aa;
+    --g-faint: #5e6678;
+    --g-accent: #3dd68c;
+  }
+
+  [data-theme="light"] {
+    --page-bg: #f2f4f8;
+    --panel: #ffffff;
+    --panel-elev: #f6f8fb;
+    --border: #d8dee9;
+    --border-hi: #bcc5d6;
+    --text: #161b26;
+    --dim: #525d73;
+    --faint: #7d879c;
+
+    --green: #14854f;
+    --green-soft: rgba(20, 133, 79, 0.12);
+    --amber: #b37400;
+    --amber-soft: rgba(179, 116, 0, 0.12);
+    --blue: #1b66c9;
+    --blue-soft: rgba(27, 102, 201, 0.12);
+    --purple: #6e42c1;
+    --purple-soft: rgba(110, 66, 193, 0.11);
+    --red: #c93333;
+    --red-soft: rgba(201, 51, 51, 0.11);
+
+    --g-chrome: #eaedf3;
+    --g-chrome-raised: #dde2ec;
+    --g-bg: #ffffff;
+    --g-card: #f6f7fa;
+    --g-inset: #eef1f6;
+    --g-border: #d2d8e4;
+    --g-border-hi: #aeb7c9;
+    --g-text: #161b26;
+    --g-dim: #4c566a;
+    --g-faint: #7b8499;
+    --g-accent: #14854f;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; background: var(--page-bg); color: var(--text);
+    font-family: var(--sans); font-size: 13.5px; line-height: 1.5;
+  }
+  code {
+    font-family: var(--mono); font-size: 11.5px;
+    background: var(--panel-elev); border: 1px solid var(--border);
+    padding: 1px 5px; border-radius: 4px; color: var(--text);
+  }
+  button { font: inherit; color: inherit; }
+
+  .page { max-width: 1520px; margin: 0 auto; padding: 18px 20px 72px; }
+
+  .top-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 12px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+  }
+  .top-head h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: -0.02em; }
+  .top-head p { margin: 0; color: var(--dim); font-size: 13px; max-width: 860px; }
+  .top-head .meta { font-family: var(--mono); font-size: 11px; color: var(--faint); text-align: right; }
+
+  .locked-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .lock-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-family: var(--mono); font-size: 11px; padding: 3px 9px; border-radius: 999px;
+    background: var(--green-soft); border: 1px solid rgba(61,214,140,0.32); color: var(--green);
+  }
+  .lock-pill.blue { background: var(--blue-soft); border-color: rgba(92,168,255,0.32); color: var(--blue); }
+  .lock-pill.purple { background: var(--purple-soft); border-color: rgba(183,139,250,0.32); color: var(--purple); }
+
+  /* Deck */
+  .deck {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 14px;
+    display: grid; grid-template-columns: 2.1fr 0.9fr 0.9fr; gap: 12px 16px;
+  }
+  @media (max-width: 980px) { .deck { grid-template-columns: 1fr; } }
+  .ctrl-group { display: flex; flex-direction: column; gap: 5px; }
+  .ctrl-lbl {
+    font-family: var(--mono); font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--faint);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .ctrl-lbl span { color: var(--green); }
+  .seg {
+    display: flex; flex-wrap: wrap; background: var(--page-bg);
+    border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px;
+  }
+  .seg button {
+    flex: 1 1 auto; border: 0; background: transparent; color: var(--dim);
+    font-family: var(--mono); font-size: 11px; padding: 5px 8px; border-radius: 4px;
+    cursor: pointer; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.active {
+    background: var(--panel-elev); color: var(--green);
+    box-shadow: inset 0 0 0 1px rgba(61,214,140,0.38);
+  }
+
+  /* Simulator Frame */
+  .sim-stage {
+    background: radial-gradient(circle at 50% 0%, rgba(92,168,255,0.08), transparent 60%), var(--page-bg);
+    border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 24px;
+  }
+  .sim-caption {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 8px; margin-bottom: 10px; font-family: var(--mono); font-size: 11.5px; color: var(--dim);
+  }
+  .sim-caption strong { color: var(--green); }
+  .sim-window {
+    border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--g-border-hi);
+    box-shadow: 0 20px 55px rgba(0,0,0,0.45);
+    background: var(--g-chrome); color: var(--g-text);
+    font-family: var(--mono); position: relative;
+    height: 730px; display: flex; flex-direction: column;
+  }
+
+  /* Row 1: App Titlebar */
+  .app-row1 {
+    height: 34px; flex: 0 0 34px;
+    display: flex; align-items: center; gap: 8px; padding: 0 10px;
+    background: var(--g-chrome); border-bottom: 1px solid var(--g-border);
+    position: relative; user-select: none;
+  }
+  .app-row1::before {
+    content: ""; position: absolute; inset: 0; width: 55%; pointer-events: none;
+    background: linear-gradient(90deg, var(--host-glow, rgba(61,214,140,0.16)), transparent 85%);
+  }
+  .app-row1 > * { position: relative; z-index: 1; }
+  .traffic { display: flex; gap: 6px; margin-right: 4px; }
+  .traffic span { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .t-red { background: #ff5f57; } .t-yel { background: #febc2e; } .t-grn { background: #28c840; }
+
+  .g-btn {
+    border: 1px solid var(--g-border); background: var(--g-inset); color: var(--g-dim);
+    border-radius: 5px; height: 22px; padding: 0 7px; font-size: 11px;
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+    font-family: var(--mono); white-space: nowrap;
+  }
+  .g-btn:hover { color: var(--g-text); border-color: var(--g-border-hi); }
+  .g-btn.lit { color: var(--g-accent); border-color: rgba(61,214,140,0.45); background: var(--green-soft); }
+  .g-btn.amber { color: var(--amber); border-color: rgba(242,184,75,0.45); background: var(--amber-soft); }
+  .g-btn.blue { color: var(--blue); border-color: rgba(92,168,255,0.45); background: var(--blue-soft); }
+  .g-btn.purple { color: var(--purple); border-color: rgba(183,139,250,0.45); background: var(--purple-soft); }
+  .g-btn.red { color: var(--red); border-color: rgba(244,107,107,0.45); background: var(--red-soft); }
+  .g-icon-btn {
+    border: 1px solid transparent; background: transparent; color: var(--g-dim);
+    border-radius: 4px; width: 22px; height: 22px; padding: 0; font-size: 12px;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .g-icon-btn:hover { color: var(--g-text); background: var(--g-chrome-raised); border-color: var(--g-border); }
+
+  .url-crumb {
+    font-size: 10.5px; color: var(--g-dim); background: var(--g-inset);
+    border: 1px solid var(--g-border); border-radius: 4px; padding: 2px 7px;
+    max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .url-crumb b { color: var(--g-accent); font-weight: 600; }
+  .spacer { flex: 1; }
+  .mini-seg {
+    display: inline-flex; background: var(--g-inset); border: 1px solid var(--g-border);
+    border-radius: 5px; padding: 1px; gap: 1px;
+  }
+  .mini-seg button {
+    border: 0; background: transparent; color: var(--g-dim); font-size: 10.5px;
+    padding: 1px 7px; border-radius: 4px; cursor: pointer; font-family: var(--mono);
+  }
+  .mini-seg button.active { background: var(--g-card); color: var(--g-accent); font-weight: 600; }
+
+  /* App Body */
+  .app-body { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
+
+  /* Multi-host Sidebar Tree */
+  .sidebar {
+    flex: 0 0 auto; width: var(--sb-w, 252px);
+    background: var(--g-chrome); border-right: 1px solid var(--g-border);
+    display: flex; flex-direction: column; min-height: 0; position: relative; user-select: none;
+  }
+  .sb-sash {
+    position: absolute; top: 0; right: -3px; bottom: 0; width: 6px;
+    cursor: col-resize; z-index: 15;
+  }
+  .sb-sash:hover, .sb-sash.dragging { background: rgba(61,214,140,0.45); }
+  .sb-scroll { flex: 1; overflow-y: auto; padding: 6px; }
+
+  .ws-block { margin-bottom: 6px; border-radius: 6px; padding: 2px; transition: background 0.1s; }
+  .ws-block.drop-ok { background: var(--green-soft); box-shadow: inset 0 0 0 1px rgba(61,214,140,0.4); }
+  .ws-block.drop-bad { background: var(--red-soft); box-shadow: inset 0 0 0 1px rgba(244,107,107,0.45); }
+
+  .ws-head {
+    display: flex; align-items: center; gap: 5px;
+    padding: 4px 5px; border-radius: 5px; font-size: 11px;
+    color: var(--g-dim); cursor: pointer;
+  }
+  .ws-head:hover { background: var(--g-chrome-raised); color: var(--g-text); }
+  .ws-head.here { color: var(--g-text); font-weight: 700; }
+  .ws-sq { width: 9px; height: 9px; border-radius: 2.5px; flex-shrink: 0; }
+  .ws-lat { font-size: 9.5px; color: var(--g-faint); margin-left: auto; }
+
+  .sb-sec {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--g-faint); padding: 8px 6px 4px;
+  }
+
+  .sb-row {
+    display: flex; align-items: center; gap: 5px;
+    padding: 3px 6px; border-radius: 5px; font-size: 11px;
+    color: var(--g-dim); cursor: pointer; position: relative; min-height: 25px;
+    border: 1px solid transparent;
+  }
+  .sb-row:hover { background: var(--g-chrome-raised); color: var(--g-text); }
+  .sb-row.lit { background: rgba(92,168,255,0.08); color: var(--g-text); }
+  .sb-row.current {
+    background: var(--g-chrome-raised); color: var(--g-text); font-weight: 600;
+    border-color: rgba(61,214,140,0.32);
+  }
+  .sb-row.page-row { padding-left: 14px; }
+  .sb-row.child { padding-left: 28px; font-size: 10.5px; min-height: 23px; }
+  .sb-row.drop-over { border-color: var(--green); background: var(--green-soft); }
+  .sb-row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sb-row .cnt { font-size: 9.5px; color: var(--g-faint); padding: 0 4px; }
+
+  /* CLI badge + execution pip (HexoKit / Grid two-tier status) */
+  .cli-mark {
+    position: relative; width: 15px; height: 15px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; border-radius: 3px; background: var(--g-inset);
+    border: 1px solid var(--g-border); color: var(--g-text);
+  }
+  .cli-mark.claude { color: #e8966b; }
+  .cli-mark.codex { color: #7cc4ff; }
+  .cli-mark.pi { color: #c59cff; }
+  .cli-mark.gemini { color: #5fd9c2; }
+  .exec-pip {
+    position: absolute; right: -2px; bottom: -2px;
+    width: 6px; height: 6px; border-radius: 50%;
+    border: 1px solid var(--g-chrome);
+  }
+  .exec-pip.working { background: var(--blue); }
+  .exec-pip.waiting { background: var(--amber); }
+
+  .pr-chip {
+    font-size: 9.5px; padding: 0 4px; border-radius: 3px;
+    border: 1px solid var(--g-border); background: var(--g-inset); flex-shrink: 0;
+  }
+  .pr-chip.green { color: var(--green); border-color: rgba(61,214,140,0.4); }
+  .pr-chip.draft { color: var(--g-dim); }
+  .pr-chip.merged { color: var(--purple); border-color: rgba(183,139,250,0.4); }
+  .unread-pip { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+  .op-icon { color: var(--purple); font-size: 11px; flex-shrink: 0; }
+
+  .sb-lower {
+    border-top: 1px solid var(--g-border); padding: 5px 6px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+
+  /* Stage Column */
+  .stage-col {
+    flex: 1; min-width: 0; display: flex; flex-direction: column;
+    background: var(--g-bg); overflow: hidden;
+  }
+  .stale-banner {
+    padding: 7px 12px; font-size: 11px;
+    background: var(--amber-soft); border-bottom: 1px solid rgba(242,184,75,0.4);
+    color: var(--amber); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .stage-panes {
+    flex: 1; min-height: 0; display: flex; gap: 0; padding: 5px; overflow: hidden;
+  }
+  .split-gutter {
+    width: 7px; flex: 0 0 7px; cursor: col-resize;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .split-gutter::after { content: ""; width: 2px; height: 32px; border-radius: 2px; background: var(--g-border); }
+  .split-gutter:hover::after { background: var(--green); }
+  .split-v { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
+  .split-h { flex: 1; min-width: 0; min-height: 0; display: flex; gap: 5px; }
+
+  /* Pane */
+  .pane {
+    flex: 1; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+    border: 1px solid var(--g-border); border-radius: 7px;
+    background: var(--g-bg); overflow: hidden;
+  }
+  .pane.focused { border-color: rgba(61,214,140,0.5); }
+
+  /* Row 1: Pane Tab Bar (ONLY when >=2 Tabs in Pane) */
+  .pane-tab-bar {
+    height: 29px; flex: 0 0 29px;
+    display: flex; align-items: center; gap: 2px; padding: 0 6px;
+    background: var(--g-chrome); border-bottom: 1px solid var(--g-border);
+    overflow-x: auto; user-select: none;
+  }
+  .ptab {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 23px; padding: 0 8px; border-radius: 4px 4px 0 0;
+    font-size: 11px; color: var(--g-dim); cursor: grab;
+    border: 1px solid transparent; background: transparent; white-space: nowrap;
+  }
+  .ptab:hover { color: var(--g-text); background: var(--g-chrome-raised); }
+  .ptab.active {
+    color: var(--g-text); background: var(--g-card);
+    border-color: var(--g-border); border-bottom-color: var(--g-card); font-weight: 600;
+  }
+  .ptab .x { opacity: 0.5; margin-left: 2px; font-size: 10px; cursor: pointer; }
+  .ptab .x:hover { opacity: 1; color: var(--red); }
+
+  /* Row 2 (or Row 1 when solo): Shell-owned Tab Toolbar */
+  .tab-toolbar {
+    min-height: 30px; flex: 0 0 auto;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 3px 8px;
+    background: var(--g-card); border-bottom: 1px solid var(--g-border);
+    font-size: 11px; user-select: none;
+  }
+  .tt-kind-slot { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
+  .tt-common {
+    display: flex; align-items: center; gap: 1px;
+    padding-left: 6px; border-left: 1px solid var(--g-border); flex-shrink: 0;
+  }
+  .drag-grip { cursor: grab; color: var(--g-faint); padding: 0 2px; font-size: 11px; }
+  .drag-grip:hover { color: var(--g-accent); }
+  .tt-tag {
+    font-size: 10px; padding: 1px 6px; border-radius: 4px;
+    border: 1px solid var(--g-border); background: var(--g-inset); color: var(--g-dim);
+  }
+  .tt-tag.op { color: var(--purple); border-color: rgba(183,139,250,0.45); background: var(--purple-soft); font-weight: 600; }
+  .tt-tag.green { color: var(--green); border-color: rgba(61,214,140,0.4); background: var(--green-soft); }
+  .tt-tag.amber { color: var(--amber); border-color: rgba(242,184,75,0.4); background: var(--amber-soft); }
+  .tt-url {
+    flex: 1; min-width: 120px; height: 21px; padding: 0 8px; border-radius: 4px;
+    border: 1px solid var(--g-border); background: var(--g-inset); color: var(--g-text);
+    font-size: 11px; display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis;
+  }
+  .prog-rail {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--g-dim);
+  }
+  .prog-rail i {
+    display: inline-block; width: 42px; height: 5px; border-radius: 99px;
+    background: var(--g-inset); border: 1px solid var(--g-border); overflow: hidden; position: relative;
+  }
+  .prog-rail i b { display: block; height: 100%; background: var(--green); }
+
+  .pane-content { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; }
+
+  /* 1:1 Terminal */
+  .term-body {
+    flex: 1; padding: 10px 12px; font-family: var(--mono); font-size: 12px;
+    line-height: 18px; background: var(--g-bg); color: var(--g-text);
+    overflow-y: auto; white-space: pre-wrap;
+  }
+  .t-dim { color: var(--g-dim); } .t-grn { color: var(--green); }
+  .t-blu { color: var(--blue); } .t-amb { color: var(--amber); } .t-pur { color: var(--purple); }
+  .t-cur { display: inline-block; width: 7px; height: 14px; background: var(--green); vertical-align: -2px; }
+
+  /* Plan Tab */
+  .plan-split { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
+  .dag-area { flex: 1; min-width: 0; overflow: auto; padding: 10px 10px 44px; display: flex; flex-direction: column; gap: 9px; position: relative; }
+  .quiet-bar {
+    font-size: 10.5px; padding: 5px 9px; border-radius: 5px;
+    border: 1px solid var(--g-border); background: var(--g-inset); color: var(--g-dim);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .quiet-bar strong { color: var(--g-text); }
+
+  .ms-box { border: 1px solid var(--g-border); border-radius: 7px; background: var(--g-inset); overflow: hidden; }
+  .ms-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; background: var(--g-card); cursor: pointer; font-size: 11px;
+    border-bottom: 1px solid transparent;
+  }
+  .ms-box.open .ms-head { border-bottom-color: var(--g-border); }
+  .ms-head .ms-title { font-weight: 600; color: var(--g-text); display: flex; align-items: center; gap: 6px; }
+  .ms-head .ms-meta { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--g-dim); }
+  .ms-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .ms-bundle {
+    font-size: 10px; padding: 1px 6px; border-radius: 999px;
+    background: var(--blue-soft); color: var(--blue); border: 1px solid rgba(92,168,255,0.35);
+  }
+  .parent-frame {
+    border: 1px dashed rgba(183,139,250,0.55); border-radius: 6px;
+    padding: 6px 8px 8px; background: rgba(183,139,250,0.04);
+  }
+  .parent-hdr { font-size: 10px; color: var(--purple); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .leaf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 7px; }
+  .leaf-card {
+    border: 1px solid var(--g-border); border-radius: 6px; padding: 7px 8px;
+    background: var(--g-card); cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+  }
+  .leaf-card:hover { border-color: var(--g-border-hi); }
+  .leaf-card.selected { border-color: var(--green); box-shadow: 0 0 0 1px rgba(61,214,140,0.35); }
+  .leaf-card.needs { border-color: rgba(242,184,75,0.65); }
+  .leaf-top { display: flex; justify-content: space-between; align-items: center; font-size: 10px; }
+  .leaf-key { font-weight: 700; color: var(--g-text); }
+  .leaf-title { font-size: 11px; color: var(--g-text); line-height: 1.3; }
+  .leaf-foot { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; font-size: 9.5px; }
+  .chip {
+    padding: 1px 5px; border-radius: 3px; border: 1px solid var(--g-border);
+    background: var(--g-inset); color: var(--g-dim);
+  }
+  .chip.done { color: var(--green); border-color: rgba(61,214,140,0.4); background: var(--green-soft); }
+  .chip.prog { color: var(--blue); border-color: rgba(92,168,255,0.4); background: var(--blue-soft); }
+  .chip.needs { color: var(--amber); border-color: rgba(242,184,75,0.45); background: var(--amber-soft); }
+  .chip.op { color: var(--purple); border-color: rgba(183,139,250,0.45); background: var(--purple-soft); }
+  .chip.unset { color: var(--red); border-color: rgba(244,107,107,0.45); background: var(--red-soft); }
+
+  /* Floating DAG zoom + minimap */
+  .dag-zoom-float {
+    position: absolute; left: 12px; bottom: 10px; z-index: 8;
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 2px 5px; border-radius: 6px; font-size: 10.5px;
+    background: var(--g-card); border: 1px solid var(--g-border-hi);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+  }
+  .dag-minimap {
+    position: absolute; right: 12px; bottom: 10px; z-index: 8;
+    width: 78px; height: 48px; border-radius: 5px; padding: 4px;
+    background: var(--g-card); border: 1px solid var(--g-border-hi);
+    display: flex; flex-direction: column; gap: 3px; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+  }
+  .dag-minimap span { height: 6px; border-radius: 2px; display: block; opacity: 0.75; }
+
+  /* List view rows */
+  .list-row {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 5px; border: 1px solid var(--g-border); background: var(--g-card);
+    cursor: pointer; font-size: 11px;
+  }
+  .list-row:hover { border-color: var(--g-border-hi); }
+  .list-row.selected { border-color: var(--green); }
+
+  /* Inspector */
+  .inspector {
+    width: 244px; flex: 0 0 244px; border-left: 1px solid var(--g-border);
+    background: var(--g-chrome); padding: 9px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 7px; font-size: 11px;
+  }
+  .insp-sec {
+    border: 1px solid var(--g-border); border-radius: 5px; padding: 7px;
+    background: var(--g-card); display: flex; flex-direction: column; gap: 5px;
+  }
+  .insp-lbl { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--g-faint); }
+  .insp-select {
+    width: 100%; height: 24px; border-radius: 4px; border: 1px solid var(--g-border-hi);
+    background: var(--g-inset); color: var(--g-text); font-family: var(--mono); font-size: 11px; padding: 0 6px;
+  }
+  .insp-note { font-size: 10px; color: var(--g-dim); line-height: 1.35; }
+  .insp-note.warn { color: var(--amber); }
+
+  /* Page-level ComposeStrip with interactive target picker */
+  .compose-bar {
+    flex: 0 0 auto; border-top: 1px solid var(--g-border);
+    background: var(--g-chrome); padding: 6px 10px;
+    display: flex; align-items: center; gap: 8px; font-size: 11px; position: relative;
+  }
+  .compose-target-sel {
+    height: 26px; border-radius: 5px; border: 1px solid var(--g-border-hi);
+    background: var(--g-card); color: var(--green); font-family: var(--mono);
+    font-size: 11px; padding: 0 7px; cursor: pointer;
+  }
+  .compose-input {
+    flex: 1; height: 26px; border-radius: 5px; border: 1px solid var(--g-border-hi);
+    background: var(--g-inset); color: var(--g-text); font-family: var(--mono);
+    font-size: 11.5px; padding: 0 8px; outline: none;
+  }
+  .compose-input:focus { border-color: var(--green); }
+
+  /* Footer Status Bar */
+  .app-footer {
+    height: 24px; flex: 0 0 24px;
+    background: var(--g-chrome); border-top: 1px solid var(--g-border);
+    display: flex; align-items: center; gap: 10px; padding: 0 10px;
+    font-size: 10.5px; color: var(--g-dim); user-select: none;
+  }
+  .app-footer .f-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  .f-ok { background: var(--green); } .f-warn { background: var(--amber); }
+
+  /* Drag note */
+  .drag-note {
+    position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 45;
+    padding: 5px 11px; border-radius: 999px; font-size: 11px;
+    background: var(--g-card); border: 1px solid var(--green); color: var(--g-text);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: none; pointer-events: none;
+  }
+  .drag-note.show { display: block; }
+  .drag-note.bad { border-color: var(--red); color: var(--red); }
+
+  /* Modal */
+  .sim-modal-backdrop {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.58);
+    display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  }
+  .sim-modal-backdrop.open { display: flex; }
+  .sim-modal {
+    width: 100%; max-width: 440px; border-radius: 9px;
+    border: 1px solid var(--g-border-hi); background: var(--g-card);
+    box-shadow: 0 18px 48px rgba(0,0,0,0.55); padding: 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .sim-modal h3 { margin: 0; font-size: 13px; color: var(--g-text); }
+  .sim-modal p { margin: 0; font-size: 11.5px; color: var(--g-dim); line-height: 1.45; }
+  .sim-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+  .toast-pop {
+    position: absolute; bottom: 34px; right: 14px; z-index: 55;
+    background: var(--g-card); border: 1px solid var(--green); color: var(--green);
+    padding: 6px 10px; border-radius: 6px; font-size: 11px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: none;
+  }
+  .toast-pop.show { display: block; }
+
+  /* Reference Cards */
+  .sec-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px; margin-bottom: 20px;
+  }
+  .study-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+  }
+  .study-card h2 {
+    margin: 0 0 8px; font-size: 14px; font-family: var(--mono);
+    color: var(--text); display: flex; align-items: center; justify-content: space-between;
+  }
+  .study-card h2 span { font-size: 10.5px; color: var(--green); font-weight: 400; }
+  .study-card p { margin: 0 0 10px; color: var(--dim); font-size: 12.5px; }
+  table.spec-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.spec-tbl th, table.spec-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  table.spec-tbl th { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); }
+  table.spec-tbl tr:last-child td { border-bottom: 0; }
+  .hier-box {
+    font-family: var(--mono); font-size: 11.5px; padding: 10px 12px;
+    border-radius: 7px; background: var(--page-bg); border: 1px solid var(--border);
+    line-height: 1.6; overflow-x: auto; white-space: pre;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="top-head">
+    <div>
+      <h1>Grid Pages — Unified End-State UI Design Study</h1>
+      <p>Complete interactive blueprint combining all 15 leaves of <strong>Grid Pages</strong> (<code>SHL-167</code>, <code>SHL-153</code>, <code>SHL-183</code>–<code>SHL-195</code>) with multi-host sidebar trees, zero-duplication 1-vs-2-Tab toolbars, drag-to-move host boundaries, <code>DAG | List</code> + minimap, ComposeStrip target switcher, and footer status bar.</p>
+    </div>
+    <div class="meta">
+      Linear: Grid Pages (960a9fcf1722)<br/>
+      Updated: 2026-12-30 · Interactive Prototype
+    </div>
+  </div>
+
+  <div class="locked-bar">
+    <span class="lock-pill">✓ 1 Host = 1 Workspace → Page → [Pane] → Tab</span>
+    <span class="lock-pill">✓ Zero-duplicate 1-Tab vs 2-Tab Toolbars</span>
+    <span class="lock-pill">✓ Multi-host sidebar tree + same-host drag</span>
+    <span class="lock-pill blue">✓ https://&lt;host&gt;/_grid/tab_&lt;id&gt;</span>
+    <span class="lock-pill blue">✓ Default Linear states · DAG | List · Evidence guard</span>
+    <span class="lock-pill purple">✓ Role-based Plan/Host Operators + headless chores</span>
+    <span class="lock-pill purple">✓ Explicit modes: fab | code | agent | operator | human</span>
+  </div>
+
+  <div class="deck">
+    <div class="ctrl-group">
+      <div class="ctrl-lbl">Scenario <span id="scen-lbl">Plan + Operator Split</span></div>
+      <div class="seg" id="scen-seg">
+        <button class="active" data-scen="plan-split">1. Plan + Operator</button>
+        <button data-scen="solo">2. Solo Page</button>
+        <button data-scen="desk">3. 4-Pane Desk</button>
+        <button data-scen="settings">4. Settings &amp; OAuth</button>
+        <button data-scen="offline">5. Offline + hop</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <div class="ctrl-lbl">Tabs per Pane Preview <span id="tpp-lbl">Mixed (2 | 1)</span></div>
+      <div class="seg" id="tpp-seg">
+        <button data-tpp="1">1 Tab / Pane</button>
+        <button class="active" data-tpp="mixed">Mixed</button>
+        <button data-tpp="2">2 Tabs / Pane</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <div class="ctrl-lbl">Theme &amp; Sidebar <span id="sb-lbl">252px</span></div>
+      <div class="seg" id="theme-seg">
+        <button class="active" data-theme="dark">Dark</button>
+        <button data-theme="light">Light</button>
+        <button id="btn-demo-close">Test Close ×</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Grid.app Simulator -->
+  <div class="sim-stage">
+    <div class="sim-caption">
+      <span><strong>Try interacting:</strong> toggle <code>1 vs 2 Tabs / Pane</code>, drag any Tab onto another Page (or try dragging onto <code>MacBook</code> to see the host boundary!), switch <code>DAG | List</code>, try setting a non-<code>human</code> issue to <code>Done</code>, resize the split gutter or sidebar (160–480px), or switch the ComposeStrip target dropdown.</span>
+      <span id="sim-url-hint">Canonical: <code>https://aws-01.ts.net/_grid/tab_01j9a</code></span>
+    </div>
+
+    <div class="sim-window" id="sim-window">
+      <!-- Row 1: App Titlebar -->
+      <div class="app-row1" id="app-row1">
+        <div class="traffic"><span class="t-red"></span><span class="t-yel"></span><span class="t-grn"></span></div>
+        <button class="g-icon-btn" id="btn-toggle-sb" title="Toggle sidebar (⌘B)">◧</button>
+        <div class="url-crumb" id="url-crumb">https://aws-01.ts.net/<b>_grid/tab_01j9a</b></div>
+        <div class="spacer"></div>
+        <span style="font-size:10.5px;color:var(--g-faint)">Tabs/pane:</span>
+        <div class="mini-seg" id="hdr-tpp">
+          <button data-tpp="1">1</button>
+          <button class="active" data-tpp="mixed">Mix</button>
+          <button data-tpp="2">2</button>
+        </div>
+        <button class="g-btn" id="btn-open-settings">⚙ Settings</button>
+        <button class="g-btn lit" id="btn-cmdk">⌘K</button>
+      </div>
+
+      <div class="app-body">
+        <!-- Multi-Host Sidebar Tree -->
+        <aside class="sidebar" id="sidebar">
+          <div class="sb-scroll" id="sb-scroll"></div>
+          <div class="sb-lower">
+            <div class="sb-row" data-act="sel-scen" data-v="settings">
+              <span>⚙</span><span class="title">Settings · Linear &amp; Hosts</span><span class="cnt">⌘,</span>
+            </div>
+          </div>
+          <div class="sb-sash" id="sb-sash" title="Drag to resize (160–480px); double-click to reset to 246px"></div>
+        </aside>
+
+        <!-- Main Stage -->
+        <main class="stage-col">
+          <div class="stale-banner" id="stale-banner" style="display:none">
+            <span>⚠ <strong>aws-02 unreachable</strong> — showing last known state as stale. Plans keep running on aws-02; never fails over or duplicates workers.</span>
+            <button class="g-btn amber" id="btn-reconcile">↻ Reconnect &amp; Reconcile</button>
+          </div>
+          <div class="stage-panes" id="stage-panes"></div>
+
+          <!-- Page-level ComposeStrip with Target Dropdown -->
+          <div class="compose-bar" id="compose-bar">
+            <select class="compose-target-sel" id="compose-target-sel" title="Target visible terminal Tab on this Page"></select>
+            <input class="compose-input" id="compose-input" placeholder="Send to selected visible terminal Tab (stays mounted when clicking Plan/Webview — zero 52px jump)…" />
+            <button class="g-btn lit" id="btn-send-compose">Send ↵</button>
+          </div>
+        </main>
+      </div>
+
+      <!-- Footer Status Bar -->
+      <footer class="app-footer" id="app-footer"></footer>
+
+      <div class="drag-note" id="drag-note"></div>
+      <div class="toast-pop" id="toast-pop"></div>
+      <div class="sim-modal-backdrop" id="modal-backdrop">
+        <div class="sim-modal" id="modal-box"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Architecture & Spec Reference Sections -->
+  <div class="sec-grid">
+    <div class="study-card">
+      <h2>§ 1. Hierarchy &amp; Multi-Host Sidebar <span>6 layers → 3</span></h2>
+      <p>1 connected host = 1 Workspace. Every connected host renders as a collapsible Workspace tree in the sidebar. Dragging a Tab moves it cleanly across Pages in the same host and refuses cross-host drops honestly.</p>
+      <div class="hier-box">Host / Workspace (1:1 per gridd · collapsible sidebar root)
+  └── Page (pg_)               # absorbs Groups; solo=flat row, multi=collapsible with rollup
+        └── [Pane]             # layout box only; Tab Bar hidden at 1 Tab, shown at >=2
+              └── Tab (tab_)   # ONLY addressable unit: terminal | plan | webview | vscode | gui | settings</div>
+    </div>
+
+    <div class="study-card">
+      <h2>§ 2. Zero-Duplication Chrome Contract <span>SHL-186 + SHL-155</span></h2>
+      <p>Tab kinds project into Grid's shell-owned <strong>Tab Toolbar</strong> (<code>grid-terminal-utility-bar</code> is retired). Titles never repeat between Row 1 and Row 2.</p>
+      <table class="spec-tbl">
+        <thead><tr><th>Tabs in Pane</th><th>Row 1 (Pane Tab Bar)</th><th>Row 2 (Tab Toolbar)</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>1 Tab (solo)</strong></td>
+            <td><em>Hidden</em> (~1.5–2 terminal rows reclaimed)</td>
+            <td><code>⋮⋮</code> drag grip + CLI/kind glyph + <strong>Tab title</strong> + Operator headset + kind controls + shell common icons (<code>🔗 ◫ ⬓ ⛶ ⋯ ×</code>)</td>
+          </tr>
+          <tr>
+            <td><strong>2+ Tabs</strong></td>
+            <td>Draggable Tab pills (with CLI/unread/<code>×</code>) + <code>+</code></td>
+            <td><strong>No repeated title!</strong> Terminal shows <code>cwd</code> + usage/find/export; Plan uses full width for <code>DAG|List</code> · progress · <code>base</code> · <code>auth</code> · <code>⏸</code> + shell common icons</td>
+          </tr>
+          <tr>
+            <td><strong>Page Bottom</strong></td>
+            <td colspan="2">Single <strong>Page-level <code>&lt;ComposeStrip&gt;</code></strong> with a dropdown over all visible terminal Tabs on the Page (auto-hides only when 0 terminals are visible) + compact <strong>Footer Status Bar</strong>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="sec-grid">
+    <div class="study-card">
+      <h2>§ 3. Default Linear States &amp; 5 Execution Modes <span>SHL-189 + SHL-193</span></h2>
+      <p>Zero custom Linear workflow states (<code>Backlog · Todo · In Progress · Done · Canceled</code>). Unlabeled issues never implicitly dispatch; manual <code>Done</code> on non-<code>human</code> modes is refused without attempt evidence.</p>
+      <table class="spec-tbl">
+        <thead><tr><th>Mode</th><th>Executor</th><th>Evidence checked by <code>gridd</code> before <code>Done</code></th></tr></thead>
+        <tbody>
+          <tr><td><code>fab</code> / <code>code</code></td><td>AI worker Tab</td><td>PR merged per plan merge/base policy</td></tr>
+          <tr><td><code>agent</code></td><td>AI worker Tab (non-PR)</td><td>Attempt <code>## Result</code> + finished work (never single idle sample, <code>SHL-167</code>)</td></tr>
+          <tr><td><code>operator</code></td><td>Assigned Plan Operator Tab</td><td><code>grid plan claim &lt;KEY&gt;</code> → <code>grid plan report &lt;KEY&gt; --pass</code> (<code>--hold</code> blocks)</td></tr>
+          <tr><td><code>human</code></td><td>Human</td><td>Human resolves &amp; marks <code>Done</code></td></tr>
+          <tr><td><em>(unset)</em></td><td>Held — never dispatched</td><td>Inspector prompts <strong>"Choose execution mode"</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="study-card">
+      <h2>§ 4. Tab Lifetime &amp; Failure Matrix <span>SHL-185 + SHL-153</span></h2>
+      <p>One lazy, independently supervised <code>gmuxd</code> per host. Closing a terminal Tab ends that session (Cancel / Terminate only — Detach removed).</p>
+      <table class="spec-tbl">
+        <thead><tr><th>Event</th><th>Terminal / Process</th><th>Plan / Operator</th></tr></thead>
+        <tbody>
+          <tr><td>Drag/Move Tab to another Page</td><td><strong>Preserved</strong> (same <code>tab_id</code> &amp; PTY)</td><td>Operator binding preserved</td></tr>
+          <tr><td>Close a <code>plan</code> Tab</td><td>Unaffected</td><td><strong>Plan keeps running</strong>; Operator stays bound</td></tr>
+          <tr><td>Explicitly close a <code>terminal</code> Tab</td><td><strong>Terminated</strong> (sibling terminals &amp; <code>gmuxd</code> survive)</td><td>Interrupted worker/Operator reconciled separately</td></tr>
+          <tr><td>Disconnect / quit <code>Grid.app</code> / restart <code>gridd</code></td><td><strong>Preserved</strong></td><td>Selected host keeps ticking; stale banner until reconnect &amp; reconcile</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+(() => {
+  const state = {
+    scenario: "plan-split",
+    host: "aws-01",
+    tabsPerPane: "mixed", // "1" | "mixed" | "2"
+    theme: "dark",
+    sidebarOpen: true,
+    sidebarWidth: 252,
+    splitRatio: 57, // % for left pane in 2-pane split
+    wsExpanded: { "aws-01": true, "macbook": true, "aws-02": false },
+    pageExpanded: { "pg_plan": true, "pg_desk": false },
+    msOpen: { m0: false, m1: true, m4: true },
+    planView: "dag", // "dag" | "list"
+    planZoom: 100,
+    leftTab: "dag",
+    rightTab: "op",
+    deskLeftTab: "dag",
+    deskRtTab: "op",
+    deskBotTab: "dev",
+    composeTarget: "tab_01j9a",
+    authority: "deliver",
+    baseBranch: "main",
+    planPaused: false,
+    operatorTab: { id: "tab_01j9a", name: "claude-op" },
+    selectedIssue: "SHL-185",
+    issues: {
+      "SHL-185": {
+        key: "SHL-185", title: "Simplify gridstore (Page -> Tab) & multi-plan bindings",
+        state: "In Progress", mode: "fab", parent: "SHL-150", ms: "M1", workerTab: "tab_01j5s",
+        blocks: ["SHL-186", "SHL-153"], related: ["SHL-179"],
+        worktree: "plan-shl-185 (retained · 2 commits · clean)",
+        preflight: "repo: grid · base: main · mode: fab · init: fab sync (ok)"
+      },
+      "SHL-186": {
+        key: "SHL-186", title: "Shell <-> Tab UI: Pane Tab Bar, Tab Toolbar & ComposeStrip",
+        state: "Todo", mode: "fab", parent: "SHL-155", ms: "M1", workerTab: null,
+        blocks: ["SHL-187", "SHL-192"], related: [],
+        worktree: "— (not yet dispatched)",
+        preflight: "repo: grid · base: main · mode: fab · waiting on SHL-185"
+      },
+      "SHL-192": {
+        key: "SHL-192", title: "Role-based Plan & Host Operators + headless chores",
+        state: "In Progress", mode: "operator", parent: "SHL-150", ms: "M3", workerTab: "tab_01j9a",
+        blocks: ["SHL-193"], related: [],
+        worktree: "operator checkout (~/code/shllai/grid)",
+        preflight: "Claimed by claude-op (tab_01j9a) via grid plan claim SHL-192"
+      },
+      "SHL-194": {
+        key: "SHL-194", title: "Authority/base controls, worktree retention & preflight",
+        state: "Backlog", mode: "", parent: "SHL-147", ms: "M4", workerTab: null,
+        blocks: ["SHL-195"], related: ["SHL-134"],
+        worktree: "— (not scheduled)",
+        preflight: "⚠ Choose execution mode before promoting to Todo"
+      },
+      "SHL-153": {
+        key: "SHL-153", title: "Run each plan on its selected host & reconcile reconnects",
+        state: "Backlog", mode: "fab", parent: null, ms: "M4", workerTab: null,
+        blocks: ["SHL-195"], related: [],
+        worktree: "— (waiting on SHL-185)",
+        preflight: "repo: grid · host: aws-01 · hop clone ok"
+      }
+    },
+    terminalLines: [
+      { cls: "t-dim", text: "$ grid plan show 960a9fcf1722 --host aws-01" },
+      { cls: "t-grn", text: "Grid Pages · owner_host=aws-01 · authority=deliver · base=main" },
+      { cls: "t-dim", text: "  M0: 3/3 Done · M1: 1 In Progress · Needs You: 1 (SHL-194 unset mode)" },
+      { cls: "", text: "" },
+      { cls: "t-pur", text: "★ Role: Plan Operator for Grid Pages (tab_01j9a)" },
+      { cls: "t-dim", text: "$ grid plan claim SHL-192" },
+      { cls: "t-blu", text: "✓ Claimed attempt #1 for SHL-192 on tab_01j9a" },
+      { cls: "t-dim", text: "$ grid plan report SHL-192 --pass \"Operator handoff + headless fix-tab-name verified\"" },
+      { cls: "t-grn", text: "✓ Recorded PASS evidence for SHL-192 → gridd verified & marked Done" },
+      { cls: "t-dim", text: "  (background fix-tab-name ran in ephemeral headless worker — chat untouched)" }
+    ]
+  };
+
+  const HOSTS = {
+    "aws-01": { name: "aws-01", color: "#3dd68c", glow: "rgba(61,214,140,0.16)", lat: "24 ms", origin: "https://aws-01.ts.net", offline: false },
+    "macbook": { name: "MacBook", color: "#5ca8ff", glow: "rgba(92,168,255,0.16)", lat: "Local", origin: "https://macbook.ts.net", offline: false },
+    "aws-02": { name: "aws-02", color: "#f2b84b", glow: "rgba(242,184,75,0.16)", lat: "Offline", origin: "https://aws-02.ts.net", offline: true }
+  };
+
+  const SCEN_NAMES = {
+    "plan-split": "Plan + Operator Split",
+    "solo": "Solo Agent Page",
+    "desk": "4-Pane Desk",
+    "settings": "Settings & OAuth Tab",
+    "offline": "Offline Host + hop Recovery"
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg) {
+    const t = $("toast-pop");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._tid);
+    showToast._tid = setTimeout(() => t.classList.remove("show"), 2700);
+  }
+
+  function openModal(html) {
+    $("modal-box").innerHTML = html;
+    $("modal-backdrop").classList.add("open");
+  }
+  function closeModal() { $("modal-backdrop").classList.remove("open"); }
+  $("modal-backdrop").addEventListener("click", (e) => { if (e.target === $("modal-backdrop")) closeModal(); });
+
+  function cliMark(cli, exec) {
+    const glyph = { claude: "✴", codex: "◎", pi: "π", gemini: "✦", terminal: ">_" }[cli || "terminal"];
+    return `<span class="cli-mark ${cli || "terminal"}" title="${cli || "terminal"} · ${exec || "idle"}">${glyph}${exec ? `<span class="exec-pip ${exec}"></span>` : ""}</span>`;
+  }
+
+  function renderSidebar() {
+    const sb = $("sb-scroll");
+    const isPlan = state.scenario === "plan-split" && state.host === "aws-01";
+    const isSolo = state.scenario === "solo" && state.host === "aws-01";
+    const isDesk = state.scenario === "desk" && state.host === "aws-01";
+    const expPlan = state.pageExpanded["pg_plan"];
+    const expDesk = state.pageExpanded["pg_desk"];
+
+    sb.innerHTML = `
+      <div class="sb-sec"><span>Workspaces (1 Host = 1 Workspace)</span></div>
+
+      <!-- Host 1: aws-01 -->
+      <div class="ws-block" data-ws="aws-01">
+        <div class="ws-head ${state.host === "aws-01" ? "here" : ""}" data-act="ws-pick" data-v="aws-01">
+          <span data-act="ws-fold" data-v="aws-01">${state.wsExpanded["aws-01"] ? "▾" : "▸"}</span>
+          <span class="ws-sq" style="background:#3dd68c"></span>
+          <span>aws-01</span>
+          <span class="ws-lat">24 ms</span>
+          <button class="g-icon-btn" style="width:18px;height:18px" data-act="new-page-ws" data-v="aws-01" title="New Page on aws-01">+</button>
+        </div>
+        ${state.wsExpanded["aws-01"] ? `
+          <!-- Multi-Tab Page: Plan + Operator -->
+          <div class="sb-row page-row ${isPlan && !expPlan ? "current" : ""}" data-drop-ws="aws-01" data-drop-pg="Grid Pages · Control" data-act="sel-scen" data-v="plan-split">
+            <span data-act="tog-pg" data-pg="pg_plan">${expPlan ? "▾" : "▸"}</span>
+            ${!expPlan ? cliMark("claude", "working") : ""}
+            <span class="title">Grid Pages · Control</span>
+            ${!expPlan ? `<span class="pr-chip green">#23</span><span class="cnt">3</span><span class="unread-pip"></span>` : `<span class="cnt">3</span>`}
+          </div>
+          ${expPlan ? `
+            <div class="sb-row child ${isPlan && state.leftTab === "dag" ? "lit" : ""}" draggable="true" data-drag-tab="Plan: Grid Pages" data-drag-ws="aws-01" data-drop-ws="aws-01" data-drop-pg="Grid Pages · Control" data-act="focus-left" data-v="dag">
+              <span>⬡</span><span class="title">Plan: Grid Pages</span><span class="chip needs" style="font-size:9px">1!</span>
+            </div>
+            <div class="sb-row child ${isPlan && state.leftTab === "preview" ? "lit" : ""}" draggable="true" data-drag-tab="shll.ai Preview" data-drag-ws="aws-01" data-drop-ws="aws-01" data-drop-pg="Grid Pages · Control" data-act="focus-left" data-v="preview">
+              <span>://</span><span class="title">shll.ai Preview</span>
+            </div>
+            <div class="sb-row child ${isPlan ? "current" : ""}" draggable="true" data-drag-tab="${state.operatorTab.name}" data-drag-ws="aws-01" data-drop-ws="aws-01" data-drop-pg="Grid Pages · Control" data-act="sel-scen" data-v="plan-split">
+              ${cliMark("claude", "working")}<span class="title">${state.operatorTab.name}</span><span class="op-icon" title="Plan Operator">🎧</span><span class="pr-chip green">#23</span>
+            </div>
+          ` : ""}
+
+          <!-- Solo Page: renders FLAT -->
+          <div class="sb-row page-row ${isSolo ? "current" : ""}" draggable="true" data-drag-tab="SHL-185 · gridstore" data-drag-ws="aws-01" data-drop-ws="aws-01" data-drop-pg="SHL-185 · gridstore" data-act="sel-scen" data-v="solo">
+            ${cliMark("codex", "waiting")}<span class="title">SHL-185 · gridstore</span><span class="pr-chip draft">#24</span><span class="unread-pip" title="Unread output"></span>
+          </div>
+
+          <!-- 4-Pane Desk Page: collapsed rollup demo! -->
+          <div class="sb-row page-row ${isDesk && !expDesk ? "current" : ""}" data-drop-ws="aws-01" data-drop-pg="Release Desk" data-act="sel-scen" data-v="desk">
+            <span data-act="tog-pg" data-pg="pg_desk">${expDesk ? "▾" : "▸"}</span>
+            ${!expDesk ? cliMark("pi", "waiting") : ""}
+            <span class="title">Release Desk</span>
+            ${!expDesk ? `<span class="pr-chip draft">#25</span><span class="cnt">4</span><span class="unread-pip"></span>` : `<span class="cnt">4</span>`}
+          </div>
+          ${expDesk ? `
+            <div class="sb-row child ${isDesk ? "lit" : ""}" draggable="true" data-drag-tab="Plan: Grid Pages" data-drag-ws="aws-01" data-act="sel-scen" data-v="desk"><span>⬡</span><span class="title">Plan: Grid Pages</span></div>
+            <div class="sb-row child ${isDesk ? "current" : ""}" draggable="true" data-drag-tab="claude-op" data-drag-ws="aws-01" data-act="sel-scen" data-v="desk">${cliMark("claude", "working")}<span class="title">claude-op</span><span class="op-icon">🎧</span></div>
+            <div class="sb-row child ${isDesk ? "lit" : ""}" draggable="true" data-drag-tab="SHL-185 worker" data-drag-ws="aws-01" data-act="sel-scen" data-v="desk">${cliMark("pi", "waiting")}<span class="title">SHL-185 worker</span><span class="pr-chip draft">#25</span><span class="unread-pip"></span></div>
+            <div class="sb-row child ${isDesk ? "lit" : ""}" draggable="true" data-drag-tab="VS Code · grid" data-drag-ws="aws-01" data-act="sel-scen" data-v="desk"><span>{}</span><span class="title">VS Code · grid</span></div>
+          ` : ""}
+        ` : ""}
+      </div>
+
+      <!-- Host 2: MacBook (client-only) -->
+      <div class="ws-block" data-ws="macbook">
+        <div class="ws-head ${state.host === "macbook" ? "here" : ""}" data-act="ws-pick" data-v="macbook">
+          <span data-act="ws-fold" data-v="macbook">${state.wsExpanded["macbook"] ? "▾" : "▸"}</span>
+          <span class="ws-sq" style="background:#5ca8ff"></span>
+          <span>MacBook</span>
+          <span class="ws-lat">Local</span>
+        </div>
+        ${state.wsExpanded["macbook"] ? `
+          <div class="sb-row page-row ${state.host === "macbook" ? "current" : ""}" data-drop-ws="macbook" data-drop-pg="Desktop links" data-act="ws-pick" data-v="macbook">
+            ${cliMark("gemini", "")}<span class="title">Desktop links</span><span class="pr-chip merged">#14</span>
+          </div>
+        ` : ""}
+      </div>
+
+      <!-- Host 3: aws-02 (offline) -->
+      <div class="ws-block" data-ws="aws-02">
+        <div class="ws-head ${state.host === "aws-02" ? "here" : ""}" data-act="sel-scen" data-v="offline">
+          <span data-act="ws-fold" data-v="aws-02">${state.wsExpanded["aws-02"] ? "▾" : "▸"}</span>
+          <span class="ws-sq" style="background:#f2b84b"></span>
+          <span>aws-02</span>
+          <span class="ws-lat" style="color:var(--red)">Offline</span>
+        </div>
+      </div>
+
+      <div class="sb-sec"><span>Plans on ${HOSTS[state.host].name}</span></div>
+      <div class="sb-row ${isPlan ? "current" : ""}" data-act="sel-scen" data-v="plan-split">
+        <span>⬡</span><span class="title">Grid Pages</span><span class="cnt">3/15</span>
+      </div>
+      <div class="sb-row" data-act="toast" data-v="Multiple independent plans bound on one host (SHL-185)">
+        <span>⬡</span><span class="title">Client–Server</span><span class="chip done" style="font-size:9px">12/12</span>
+      </div>
+    `;
+  }
+
+  function renderPlanTabContent(compact, isSolo) {
+    const sel = state.issues[state.selectedIssue];
+    const needsCount = Object.values(state.issues).filter(i => !i.mode).length;
+
+    const leafCard = (id) => {
+      const i = state.issues[id];
+      const stCls = i.state === "Done" ? "done" : i.state === "In Progress" ? "prog" : !i.mode ? "needs" : "";
+      const modeChip = i.mode ? `<span class="chip ${i.mode === "operator" ? "op" : ""}">${i.mode}</span>` : `<span class="chip unset">Choose mode</span>`;
+      return `
+        <div class="leaf-card ${state.selectedIssue === id ? "selected" : ""} ${!i.mode ? "needs" : ""}" data-act="sel-iss" data-v="${id}">
+          <div class="leaf-top"><span class="leaf-key">${i.key}</span><span class="chip ${stCls}">${i.state}</span></div>
+          <div class="leaf-title">${i.title}</div>
+          <div class="leaf-foot">${modeChip}${i.blocks.length ? `<span class="chip">blocks ${i.blocks.length}</span>` : ""}${i.related.length ? `<span class="chip">rel ${i.related.length}</span>` : ""}</div>
+        </div>
+      `;
+    };
+
+    // Zero title duplication: solo shows grip + title; stacked drops title and gives full width to Plan Bar!
+    const toolbar = `
+      <div class="tab-toolbar">
+        <div class="tt-kind-slot">
+          ${isSolo ? `<span class="drag-grip" draggable="true" data-drag-tab="Plan: Grid Pages" data-drag-ws="${state.host}" title="Drag Tab to another Page">⋮⋮</span><span>⬡</span><strong>Grid Pages</strong>` : ""}
+          <div class="mini-seg">
+            <button class="${state.planView === "dag" ? "active" : ""}" data-act="plan-view" data-v="dag">DAG</button>
+            <button class="${state.planView === "list" ? "active" : ""}" data-act="plan-view" data-v="list">List</button>
+          </div>
+          <span class="prog-rail"><i><b style="width:26%"></b></i>4/15</span>
+          <button class="g-btn ${state.authority === "deliver" ? "lit" : "blue"}" data-act="modal-auth">auth: <strong>${state.authority}</strong> ▾</button>
+          <button class="g-btn" data-act="modal-base">base: <strong>${state.baseBranch}</strong> ▾</button>
+          <button class="g-btn purple" data-act="modal-op">🎧 ${state.operatorTab.name} ⇄</button>
+          <button class="g-btn ${needsCount ? "amber" : ""}" data-act="sel-iss" data-v="SHL-194">Needs (${needsCount})</button>
+          <button class="g-btn ${state.planPaused ? "amber" : ""}" data-act="tog-pause" title="Pause new dispatch">${state.planPaused ? "▶" : "⏸"}</button>
+        </div>
+        <div class="tt-common" title="Shell-owned common Tab Toolbar controls">
+          <button class="g-icon-btn" data-act="copy-url" data-v="tab_01j8p" title="Copy /_grid/ link">🔗</button>
+          <button class="g-icon-btn" data-act="toast" data-v="Split right">◫</button>
+          <button class="g-icon-btn" data-act="toast" data-v="Maximize Pane">⛶</button>
+          <button class="g-icon-btn" data-act="toast" data-v="Closing Plan Tab leaves Grid Pages running!">×</button>
+        </div>
+      </div>
+    `;
+
+    const listBody = `
+      <div class="dag-area">
+        <div class="quiet-bar"><span><strong>List View</strong> — readable in narrow split panes, grouped by native Linear Milestones.</span></div>
+        ${Object.values(state.issues).map(i => `
+          <div class="list-row ${state.selectedIssue === i.key ? "selected" : ""}" data-act="sel-iss" data-v="${i.key}">
+            <span class="chip">${i.ms}</span>
+            <strong>${i.key}</strong>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${i.title}</span>
+            <span class="chip ${i.mode ? "" : "unset"}">${i.mode || "Choose mode"}</span>
+            <span class="chip ${i.state === "In Progress" ? "prog" : ""}">${i.state}</span>
+          </div>
+        `).join("")}
+      </div>
+    `;
+
+    const dagBody = `
+      <div class="dag-area" style="font-size:${state.planZoom}%">
+        <div class="quiet-bar">
+          <span>${state.planPaused
+            ? "<strong>Dispatch paused</strong> — running workers continue; no new launches."
+            : `<strong>Next action:</strong> SHL-185 running on <code>${state.host}</code> · SHL-194 waiting for execution mode.`
+          }</span>
+          <span style="color:var(--g-faint)">Default states · 3-layer DAG</span>
+        </div>
+
+        <div class="ms-box ${state.msOpen.m0 ? "open" : ""}">
+          <div class="ms-head" data-act="tog-ms" data-v="m0">
+            <span class="ms-title">${state.msOpen.m0 ? "▾" : "▸"} M0 · Reliability, Terminal Craft &amp; Linear OAuth</span>
+            <span class="ms-meta"><span class="chip done">3/3 Done</span>${!state.msOpen.m0 ? `<span class="ms-bundle">3 outgoing blocks →</span>` : ""}</span>
+          </div>
+          ${state.msOpen.m0 ? `<div class="ms-body"><div class="leaf-grid">
+            <div class="leaf-card"><div class="leaf-top"><span class="leaf-key">SHL-167</span><span class="chip done">Done</span></div><div class="leaf-title">Fix false idle-sample Needs You</div><div class="leaf-foot"><span class="chip">fab</span></div></div>
+            <div class="leaf-card"><div class="leaf-top"><span class="leaf-key">SHL-183</span><span class="chip done">Done</span></div><div class="leaf-title">1:1 line height &amp; resizable sidebar</div><div class="leaf-foot"><span class="chip">fab</span></div></div>
+            <div class="leaf-card"><div class="leaf-top"><span class="leaf-key">SHL-184</span><span class="chip done">Done</span></div><div class="leaf-title">Port HexoKit Linear OAuth &amp; Picker</div><div class="leaf-foot"><span class="chip">fab</span></div></div>
+          </div></div>` : ""}
+        </div>
+
+        <div class="ms-box ${state.msOpen.m1 ? "open" : ""}">
+          <div class="ms-head" data-act="tog-ms" data-v="m1">
+            <span class="ms-title">${state.msOpen.m1 ? "▾" : "▸"} M1 · Page &amp; Tab Core + /_grid/ Views</span>
+            <span class="ms-meta"><span class="chip prog">1 In Progress · 2 Todo</span></span>
+          </div>
+          ${state.msOpen.m1 ? `<div class="ms-body">
+            <div class="parent-frame">
+              <div class="parent-hdr"><span>PARENT · SHL-150 · Plan &amp; Operator Architecture</span><span>CONTAINER</span></div>
+              <div class="leaf-grid">${leafCard("SHL-185")}${leafCard("SHL-192")}</div>
+            </div>
+            <div class="leaf-grid">${leafCard("SHL-186")}</div>
+          </div>` : ""}
+        </div>
+
+        <div class="ms-box ${state.msOpen.m4 ? "open" : ""}">
+          <div class="ms-head" data-act="tog-ms" data-v="m4">
+            <span class="ms-title">${state.msOpen.m4 ? "▾" : "▸"} M4 · Dispatch Policy &amp; Whole-Plan Placement</span>
+            <span class="ms-meta"><span class="chip needs">1 needs mode</span></span>
+          </div>
+          ${state.msOpen.m4 ? `<div class="ms-body"><div class="leaf-grid">${leafCard("SHL-194")}${leafCard("SHL-153")}</div></div>` : ""}
+        </div>
+
+        <!-- Floating Zoom + Clickable Minimap -->
+        <div class="dag-zoom-float">
+          <button class="g-icon-btn" style="width:18px;height:18px" data-act="zoom" data-v="-10">−</button>
+          <span style="padding:0 4px">${state.planZoom}%</span>
+          <button class="g-icon-btn" style="width:18px;height:18px" data-act="zoom" data-v="10">+</button>
+          <button class="g-icon-btn" style="width:20px;height:18px;font-size:10px" data-act="zoom" data-v="0" title="Fit">Fit</button>
+        </div>
+        <div class="dag-minimap" data-act="toast" data-v="Minimap: jump to any Milestone in the DAG" title="Minimap">
+          <span style="background:var(--green);width:70%"></span>
+          <span style="background:var(--purple);width:95%"></span>
+          <span style="background:var(--amber);width:60%"></span>
+        </div>
+      </div>
+    `;
+
+    const insp = compact ? "" : `
+      <aside class="inspector">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:12px">${sel.key}</strong><span class="chip">${sel.ms}</span>
+        </div>
+        <div style="color:var(--g-text);line-height:1.35">${sel.title}</div>
+
+        <div class="insp-sec">
+          <div class="insp-lbl">Linear State (Default States)</div>
+          <select class="insp-select" id="insp-state-sel">
+            ${["Backlog", "Todo", "In Progress", "Done", "Canceled"].map(s =>
+              `<option value="${s}" ${sel.state === s ? "selected" : ""}>${s}</option>`
+            ).join("")}
+          </select>
+          <div class="insp-note">Manual <code>Done</code> is blocked on non-<code>human</code> modes until attempt evidence passes.</div>
+        </div>
+
+        <div class="insp-sec">
+          <div class="insp-lbl">Execution Mode (Explicit Only)</div>
+          <select class="insp-select" id="insp-mode-sel">
+            <option value="" ${!sel.mode ? "selected" : ""}>— Choose execution mode —</option>
+            ${["fab", "code", "agent", "operator", "human"].map(m =>
+              `<option value="${m}" ${sel.mode === m ? "selected" : ""}>${m}</option>`
+            ).join("")}
+          </select>
+          <div class="insp-note ${!sel.mode ? "warn" : ""}">
+            ${!sel.mode ? "Unlabeled issues never implicitly dispatch." : `Mode: ${sel.mode} · verified by gridd.`}
+          </div>
+        </div>
+
+        <div class="insp-sec">
+          <div class="insp-lbl">Dependencies</div>
+          <div class="insp-note"><strong>Blocks (DAG):</strong> ${sel.blocks.length ? sel.blocks.join(", ") : "none"}</div>
+          <div class="insp-note"><strong>Related (context):</strong> ${sel.related.length ? sel.related.join(", ") : "none"}</div>
+        </div>
+
+        <div class="insp-sec">
+          <div class="insp-lbl">Preflight &amp; Retained Worktree</div>
+          <div class="insp-note">${sel.preflight}</div>
+          <div class="insp-note" style="color:var(--g-text)">⎇ ${sel.worktree}</div>
+          ${sel.workerTab ? `<button class="g-btn lit" style="justify-content:center;margin-top:3px" data-act="toast" data-v="Focused worker Tab ${sel.workerTab}">↗ Open worker Tab (${sel.workerTab})</button>` : ""}
+        </div>
+      </aside>
+    `;
+
+    return toolbar + `<div class="pane-content"><div class="plan-split">${state.planView === "list" ? listBody : dagBody}${insp}</div></div>`;
+  }
+
+  function renderTerminalPane(opts) {
+    const showTabBar = opts.tabs && opts.tabs.length > 1;
+    const tabBar = showTabBar ? `
+      <div class="pane-tab-bar">
+        ${opts.tabs.map(t => `
+          <div class="ptab ${t.active ? "active" : ""}" draggable="true" data-drag-tab="${t.label}" data-drag-ws="${state.host}" data-act="${opts.onTabAct || "toast"}" data-v="${t.id}">
+            ${cliMark(t.cli || "claude", t.exec || "")}<span>${t.label}</span>${t.isOp ? `<span class="op-icon">🎧</span>` : ""}<span class="x" data-act="demo-close">×</span>
+          </div>
+        `).join("")}
+        <button class="g-icon-btn" data-act="toast" data-v="⌘T adds new Tab to focused Pane">+</button>
+      </div>
+    ` : "";
+
+    // Zero title duplication: solo Pane carries grip + CLI + title; 2+ Tab Pane drops repeated title and shows cwd!
+    const leftSlot = showTabBar
+      ? `${opts.isOp ? `<span class="op-icon" title="Plan Operator">🎧</span>` : `<span>>_</span>`}<span style="color:var(--g-dim)">~/code/shllai/grid</span><span class="tt-tag">${opts.cli || "claude · 34%"}</span>${opts.isOp ? `<span class="tt-tag op">Plan Operator</span>` : ""}`
+      : `<span class="drag-grip" draggable="true" data-drag-tab="${opts.title}" data-drag-ws="${state.host}" title="Drag Tab to another Page">⋮⋮</span>${cliMark(opts.cliKind || "claude", "working")}<strong>${opts.title}</strong>${opts.isOp ? `<span class="op-icon" title="Plan Operator">🎧</span>` : ""}<span class="tt-tag">${opts.cli || "34%"}</span>`;
+
+    const toolbar = `
+      <div class="tab-toolbar">
+        <div class="tt-kind-slot">${leftSlot}</div>
+        <div class="tt-common" title="Shell-owned common Tab Toolbar controls">
+          <button class="g-icon-btn" data-act="toast" data-v="Find in terminal" title="Find">⌕</button>
+          <button class="g-icon-btn" data-act="toast" data-v="Export terminal text" title="Export">↓</button>
+          <button class="g-icon-btn" data-act="copy-url" data-v="${opts.tabId || "tab_01j9a"}" title="Copy /_grid/ link">🔗</button>
+          <button class="g-icon-btn" data-act="toast" data-v="Split right" title="Split right">◫</button>
+          <button class="g-icon-btn" data-act="toast" data-v="Maximize Pane" title="Maximize">⛶</button>
+          <button class="g-icon-btn" data-act="demo-close" title="Close Terminal Tab">×</button>
+        </div>
+      </div>
+    `;
+
+    const lines = opts.lines || state.terminalLines;
+    const body = `<div class="pane-content"><div class="term-body">${lines.map(l => `<div class="${l.cls}">${l.text || "&nbsp;"}</div>`).join("")}<div><span class="t-grn">❯</span> <span class="t-cur"></span></div></div></div>`;
+    return `<div class="pane ${opts.focused ? "focused" : ""}" style="${opts.flexStyle || ""}">${tabBar}${toolbar}${body}</div>`;
+  }
+
+  function setComposeTargets(list) {
+    const bar = $("compose-bar");
+    const sel = $("compose-target-sel");
+    if (!list.length) { bar.style.display = "none"; return; }
+    bar.style.display = "flex";
+    if (!list.some(x => x.id === state.composeTarget)) state.composeTarget = list[0].id;
+    sel.innerHTML = list.map(x => `<option value="${x.id}" ${x.id === state.composeTarget ? "selected" : ""}>→ ${x.label} (${x.id})</option>`).join("");
+  }
+
+  function renderStage() {
+    const stage = $("stage-panes");
+    const hostInfo = HOSTS[state.host];
+    $("app-row1").style.setProperty("--host-glow", hostInfo.glow);
+    $("scen-lbl").textContent = SCEN_NAMES[state.scenario];
+    $("tpp-lbl").textContent = state.tabsPerPane === "1" ? "1 Tab / Pane (Solo)" : state.tabsPerPane === "2" ? "2 Tabs / Pane (Stacked)" : "Mixed (2 | 1)";
+    $("stale-banner").style.display = (state.host === "aws-02" || state.scenario === "offline") ? "flex" : "none";
+
+    document.querySelectorAll("#scen-seg button").forEach(b => b.classList.toggle("active", b.dataset.scen === state.scenario));
+    document.querySelectorAll("#tpp-seg button, #hdr-tpp button").forEach(b => b.classList.toggle("active", b.dataset.tpp === state.tabsPerPane));
+
+    let curTabId = "tab_01j9a";
+    let pageLabel = "Grid Pages · Control";
+    let tabLabel = state.operatorTab.name;
+
+    if (state.scenario === "plan-split") {
+      const leftHasTwo = state.tabsPerPane !== "1";
+      const rightHasTwo = state.tabsPerPane === "2";
+      curTabId = state.leftTab === "dag" ? "tab_01j8p" : "tab_01j8w";
+      setComposeTargets([
+        { id: state.operatorTab.id, label: state.operatorTab.name },
+        ...(rightHasTwo ? [{ id: "tab_01jsh", label: "Shell (zsh)" }] : [])
+      ]);
+
+      const leftPane = `
+        <div class="pane" style="flex:${state.splitRatio}">
+          ${leftHasTwo ? `
+            <div class="pane-tab-bar">
+              <div class="ptab ${state.leftTab === "dag" ? "active" : ""}" draggable="true" data-drag-tab="Plan: Grid Pages" data-drag-ws="${state.host}" data-act="focus-left" data-v="dag">
+                <span>⬡</span><span>Plan: Grid Pages</span><span class="x" data-act="toast" data-v="Closing Plan Tab leaves plan running">×</span>
+              </div>
+              <div class="ptab ${state.leftTab === "preview" ? "active" : ""}" draggable="true" data-drag-tab="shll.ai Preview" data-drag-ws="${state.host}" data-act="focus-left" data-v="preview">
+                <span>://</span><span>shll.ai Preview</span><span class="x">×</span>
+              </div>
+              <button class="g-icon-btn" data-act="toast" data-v="1 URL = 1 webview Tab">+</button>
+            </div>
+          ` : ""}
+          ${(leftHasTwo && state.leftTab === "preview") ? `
+            <div class="tab-toolbar">
+              <div class="tt-kind-slot"><button class="g-icon-btn">◀</button><button class="g-icon-btn">▶</button><button class="g-icon-btn">↻</button><div class="tt-url">https://shll.ai/grid/pages-preview</div></div>
+              <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01j8w">🔗</button><button class="g-icon-btn">◫</button><button class="g-icon-btn">×</button></div>
+            </div>
+            <div class="pane-content" style="align-items:center;justify-content:center;padding:24px;color:var(--g-dim);text-align:center">
+              <div style="margin:auto;max-width:340px">
+                <div style="font-size:24px;margin-bottom:8px">://</div>
+                <strong style="color:var(--g-text)">1 URL = 1 Webview Tab</strong>
+                <p style="font-size:11.5px;margin-top:6px">Stack multiple previews directly in the Pane Tab Bar above; each URL keeps its own <code>tab_id</code>.</p>
+              </div>
+            </div>
+          ` : renderPlanTabContent(false, !leftHasTwo)}
+        </div>
+      `;
+
+      const rightPane = renderTerminalPane({
+        focused: true,
+        flexStyle: `flex:${100 - state.splitRatio}`,
+        title: state.rightTab === "op" ? state.operatorTab.name : "Shell (zsh)",
+        tabId: state.rightTab === "op" ? state.operatorTab.id : "tab_01jsh",
+        isOp: state.rightTab === "op",
+        cliKind: state.rightTab === "op" ? "claude" : "terminal",
+        cli: state.rightTab === "op" ? "claude · 34%" : "zsh",
+        onTabAct: "focus-right",
+        tabs: rightHasTwo ? [
+          { id: "op", label: state.operatorTab.name, cli: "claude", exec: "working", isOp: true, active: state.rightTab === "op" },
+          { id: "sh", label: "Shell", cli: "terminal", exec: "", isOp: false, active: state.rightTab === "sh" }
+        ] : null
+      });
+
+      stage.innerHTML = leftPane + `<div class="split-gutter" id="split-gutter" title="Drag to resize split panes"></div>` + rightPane;
+    } else if (state.scenario === "solo") {
+      pageLabel = "SHL-185 · gridstore"; tabLabel = "SHL-185 · gridstore"; curTabId = "tab_01j5s";
+      setComposeTargets([{ id: "tab_01j5s", label: "SHL-185 · gridstore" }]);
+      stage.innerHTML = renderTerminalPane({
+        focused: true,
+        title: "SHL-185 · gridstore",
+        cliKind: "codex",
+        cli: "codex · 28%",
+        tabId: "tab_01j5s",
+        tabs: state.tabsPerPane === "2" ? [
+          { id: "w", label: "SHL-185 · gridstore", cli: "codex", exec: "waiting", active: true },
+          { id: "sh", label: "Shell", cli: "terminal", exec: "", active: false }
+        ] : null,
+        lines: [
+          { cls: "t-dim", text: "# Solo-Tab Page: flat sidebar row · Pane Tab Bar HIDDEN · 1-row Tab Toolbar" },
+          { cls: "t-dim", text: "# Drag the ⋮⋮ grip in the Tab Toolbar onto another Page in the sidebar!" },
+          { cls: "", text: "" },
+          { cls: "t-blu", text: "$ just test-backend-race ./internal/gridstore/..." },
+          { cls: "t-grn", text: "ok  grid/internal/gridstore  1.42s  (1 host = 1 Workspace, multi-plan bindings)" }
+        ]
+      });
+    } else if (state.scenario === "desk") {
+      pageLabel = "Release Desk"; tabLabel = "claude-op"; curTabId = "tab_01j9a";
+      setComposeTargets([
+        { id: "tab_01j9a", label: "claude-op" },
+        { id: "tab_01j5s", label: "SHL-185 worker" },
+        { id: "tab_01jdv", label: "dev-server (zsh)" }
+      ]);
+      const left = `
+        <div class="pane" style="flex:1.15">
+          <div class="pane-tab-bar">
+            <div class="ptab ${state.deskLeftTab === "dag" ? "active" : ""}" data-act="desk-left" data-v="dag"><span>⬡</span><span>Grid Pages</span></div>
+            <div class="ptab ${state.deskLeftTab === "pr" ? "active" : ""}" data-act="desk-left" data-v="pr"><span>://</span><span>PR #23</span></div>
+            <button class="g-icon-btn">+</button>
+          </div>
+          ${state.deskLeftTab === "dag" ? renderPlanTabContent(true, false) : `
+            <div class="tab-toolbar"><div class="tt-kind-slot"><div class="tt-url">https://github.com/shllai/grid/pull/23</div></div><div class="tt-common"><button class="g-icon-btn">🔗</button><button class="g-icon-btn">×</button></div></div>
+            <div class="pane-content" style="padding:16px;color:var(--g-dim)">PR #23 · All 20 CI shards green · eligible under authority: deliver.</div>
+          `}
+        </div>
+      `;
+      const rightTop = renderTerminalPane({
+        focused: true,
+        title: state.deskRtTab === "op" ? "claude-op" : "SHL-185 worker",
+        isOp: state.deskRtTab === "op",
+        cliKind: state.deskRtTab === "op" ? "claude" : "pi",
+        onTabAct: "desk-rt",
+        tabs: [
+          { id: "op", label: "claude-op", cli: "claude", exec: "working", isOp: true, active: state.deskRtTab === "op" },
+          { id: "w1", label: "SHL-185", cli: "pi", exec: "waiting", active: state.deskRtTab === "w1" }
+        ],
+        lines: [
+          { cls: "t-pur", text: "★ Try switching the ComposeStrip dropdown below between claude-op, SHL-185, and dev-server!" },
+          { cls: "t-dim", text: "  All visible split terminals stay priority: high (SHL-183)." }
+        ]
+      });
+      const rightBot = `
+        <div class="pane">
+          <div class="tab-toolbar">
+            <div class="tt-kind-slot"><span class="drag-grip" draggable="true" data-drag-tab="VS Code" data-drag-ws="${state.host}">⋮⋮</span><span>{}</span><strong>VS Code</strong><span class="tt-tag green">100% height</span></div>
+            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01jvs">🔗</button><button class="g-icon-btn">⛶</button><button class="g-icon-btn">×</button></div>
+          </div>
+          <div class="pane-content" style="padding:10px;font-size:11px;color:var(--g-dim)">type Page struct { ID, Title string; Layout *PaneNode }</div>
+        </div>
+      `;
+      const bottom = renderTerminalPane({
+        focused: false,
+        title: state.deskBotTab === "dev" ? "dev-server" : "test-runner",
+        cliKind: "terminal", cli: "zsh", onTabAct: "desk-bot",
+        tabs: [
+          { id: "dev", label: "dev-server", cli: "terminal", active: state.deskBotTab === "dev" },
+          { id: "tst", label: "test-runner", cli: "terminal", active: state.deskBotTab === "tst" }
+        ],
+        lines: [
+          { cls: "t-dim", text: "[gridd] listening on :6133 · 1 lazy gmuxd · 2 independent bound plans" },
+          { cls: "t-grn", text: "[headless-chore] fix-tab-name ran one-shot on tab_01j5s (0.4s)" }
+        ]
+      });
+      stage.innerHTML = `<div class="split-v"><div class="split-h" style="flex:1.7">${left}<div class="split-v">${rightTop}${rightBot}</div></div><div style="flex:0.72;min-height:0;display:flex">${bottom}</div></div>`;
+    } else if (state.scenario === "settings") {
+      pageLabel = "Settings"; tabLabel = "Linear & Hosts"; curTabId = "tab_01jst";
+      setComposeTargets([]); // 0 terminals visible -> ComposeStrip hides!
+      stage.innerHTML = `
+        <div class="pane focused">
+          <div class="tab-toolbar">
+            <div class="tt-kind-slot"><span class="drag-grip" draggable="true" data-drag-tab="Settings" data-drag-ws="${state.host}">⋮⋮</span><span>⚙</span><strong>Settings</strong><span class="tt-tag green">First-class Tab (SHL-188)</span><span class="tt-tag">0 terminals visible → ComposeStrip hidden</span></div>
+            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01jst">🔗</button><button class="g-icon-btn">×</button></div>
+          </div>
+          <div class="pane-content" style="padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-content:start">
+            <div class="insp-sec" style="padding:12px">
+              <div class="insp-lbl">Linear Accounts · Public OAuth (SHL-184)</div>
+              <div style="font-size:12px;font-weight:600">Shll AI (<code>shllai</code>) <span class="chip done">OAuth · Connected</span></div>
+              <div class="insp-note">Universal shll.ai copy-paste callback · LINEAR_API_KEY env path retired · Works on any fresh default-state Linear team.</div>
+              <div style="display:flex;gap:6px;margin-top:4px">
+                <button class="g-btn lit" data-act="toast" data-v="Opening Linear OAuth PKCE flow via shll.ai">+ Connect Linear Org</button>
+                <button class="g-btn" data-act="toast" data-v="Link Plan Picker: toggle plan project label">Link Plan Picker…</button>
+              </div>
+            </div>
+            <div class="insp-sec" style="padding:12px">
+              <div class="insp-lbl">Canonical Internal URLs (SHL-187)</div>
+              <div class="insp-note">Single clickable HTTPS prefix for Linear, browser, mobile &amp; Grid.app:</div>
+              <code>https://aws-01.ts.net/_grid/tab_01j9a</code>
+              <div class="insp-note">Cross-host links navigate to that host's Workspace and preserve this host's layout. Headless servers resolve /_grid/ without hosting the desktop UI.</div>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (state.scenario === "offline") {
+      pageLabel = "Offline Host"; tabLabel = "aws-02"; curTabId = "tab_01joff";
+      setComposeTargets([]);
+      stage.innerHTML = `
+        <div class="pane focused">
+          <div class="tab-toolbar">
+            <div class="tt-kind-slot"><strong>Whole-Plan Host Placement &amp; hop Recovery (SHL-153)</strong><span class="tt-tag amber">owner_host: aws-02 (unreachable)</span></div>
+            <div class="tt-common"><button class="g-icon-btn" data-act="copy-url" data-v="tab_01joff">🔗</button></div>
+          </div>
+          <div class="pane-content" style="padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px;align-content:start">
+            <div class="insp-sec" style="padding:12px;border-color:rgba(242,184,75,0.45)">
+              <div class="insp-lbl" style="color:var(--amber)">Desktop Disconnect Safeguard</div>
+              <div style="font-size:12px;font-weight:600">Last known state preserved (stale)</div>
+              <div class="insp-note">aws-02's gridd is the sole coordinator &amp; local executor. Workers continue running while Grid.app is offline. Never fails over or spawns a duplicate on aws-01.</div>
+              <div><button class="g-btn amber" data-act="toast" data-v="Reconciled attempts on aws-02 with same op_id (0 duplicates)">↻ Reconcile Attempts on Reconnect</button></div>
+            </div>
+            <div class="insp-sec" style="padding:12px;border-color:rgba(92,168,255,0.45)">
+              <div class="insp-lbl" style="color:var(--blue)">Missing Repo Recovery via hop</div>
+              <div style="font-size:12px;font-weight:600">Repo shllai/grid missing on aws-02</div>
+              <div class="insp-note">Preflight resolved git@github.com:shllai/grid.git from host config / hop.yaml.</div>
+              <div style="display:flex;gap:6px;margin-top:4px">
+                <button class="g-btn blue" data-act="toast" data-v="Cloned shllai/grid via hop on aws-02 & retried with same op_id">Clone via hop &amp; Retry</button>
+                <button class="g-btn" data-act="toast" data-v="SSH credentials verified on aws-02">Check SSH</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const fullUrl = `${hostInfo.origin}/_grid/${curTabId}`;
+    $("url-crumb").innerHTML = `${hostInfo.origin}/<b>_grid/${curTabId}</b>`;
+    $("sim-url-hint").innerHTML = `Canonical: <code>${fullUrl}</code>`;
+
+    // Footer Status Bar
+    $("app-footer").innerHTML = `
+      <span><i class="f-dot ${hostInfo.offline ? "f-warn" : "f-ok"}"></i><strong>${hostInfo.name}</strong></span>
+      <span>${pageLabel} / ${tabLabel}</span>
+      <span class="spacer"></span>
+      <span>⎇ ${state.baseBranch}</span>
+      <span><i class="f-dot ${hostInfo.offline ? "f-warn" : "f-ok"}"></i>${state.host === "macbook" ? "client-only" : "gridd · 1 gmuxd"}</span>
+      <span>${state.planPaused ? "⏸ Paused" : "2 running"}</span>
+    `;
+
+    // Bind inspector selects with evidence guard!
+    const stSel = $("insp-state-sel");
+    if (stSel) {
+      stSel.onchange = () => {
+        const iss = state.issues[state.selectedIssue];
+        const prev = iss.state;
+        const next = stSel.value;
+        if (next === "Done" && iss.mode !== "human") {
+          showToast("Blocked: Completion requires verified evidence from this attempt (SHL-193)");
+          renderStage();
+          return;
+        }
+        iss.state = next;
+        if (prev === "In Progress" && next === "Backlog") {
+          showToast(`${iss.key} → Backlog (future dispatch paused; live worker Tab kept running)`);
+        } else {
+          showToast(`${iss.key} → ${next} (written to Linear)`);
+        }
+        renderAll();
+      };
+    }
+    const mdSel = $("insp-mode-sel");
+    if (mdSel) {
+      mdSel.onchange = () => {
+        state.issues[state.selectedIssue].mode = mdSel.value;
+        showToast(mdSel.value ? `${state.selectedIssue} mode → ${mdSel.value}` : `${state.selectedIssue} held — Choose execution mode`);
+        renderAll();
+      };
+    }
+
+    // Bind live split gutter resize
+    const gutter = $("split-gutter");
+    if (gutter) {
+      gutter.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        gutter.setPointerCapture(e.pointerId);
+        const rect = $("stage-panes").getBoundingClientRect();
+        const onMove = (ev) => {
+          const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+          state.splitRatio = Math.max(28, Math.min(72, Math.round(pct)));
+          const panes = $("stage-panes").querySelectorAll(":scope > .pane");
+          if (panes.length === 2) {
+            panes[0].style.flex = String(state.splitRatio);
+            panes[1].style.flex = String(100 - state.splitRatio);
+          }
+        };
+        const onUp = () => {
+          gutter.removeEventListener("pointermove", onMove);
+          gutter.removeEventListener("pointerup", onUp);
+        };
+        gutter.addEventListener("pointermove", onMove);
+        gutter.addEventListener("pointerup", onUp);
+      };
+    }
+  }
+
+  function openDeliverModal() {
+    openModal(`
+      <h3>Change Plan Authority</h3>
+      <p>Switch <strong>Grid Pages</strong> authority directly from the Plan Tab Toolbar (SHL-194). Release authorization stays separate.</p>
+      <div class="insp-sec">
+        <div class="insp-lbl">Preview if promoted to deliver</div>
+        <div class="insp-note">• <strong>1 green PR eligible to merge immediately:</strong> <code>grid#23</code> (base: <code>${state.baseBranch}</code>)<br/>• <strong>12 Backlog issues</strong> stay unscheduled.</div>
+      </div>
+      <div class="sim-modal-actions">
+        <button class="g-btn" data-act="set-auth" data-v="explore">explore</button>
+        <button class="g-btn blue" data-act="set-auth" data-v="build">build</button>
+        <button class="g-btn lit" data-act="set-auth" data-v="deliver">deliver (auto-merge)</button>
+        <button class="g-btn" data-act="close-modal">Cancel</button>
+      </div>
+    `);
+  }
+
+  function openBaseModal() {
+    openModal(`
+      <h3>Edit Base Branch (Forward-Only)</h3>
+      <p>Only new dispatches use the updated branch. In-flight workers keep running; open PRs on the old base are flagged for explicit review and never silently merged.</p>
+      <div class="sim-modal-actions">
+        <button class="g-btn ${state.baseBranch === "main" ? "lit" : ""}" data-act="set-base" data-v="main">main</button>
+        <button class="g-btn ${state.baseBranch === "release/v0.2" ? "lit" : ""}" data-act="set-base" data-v="release/v0.2">release/v0.2</button>
+        <button class="g-btn" data-act="close-modal">Cancel</button>
+      </div>
+    `);
+  }
+
+  function openOperatorModal() {
+    openModal(`
+      <h3>Plan Operator Role · Grid Pages</h3>
+      <p>Any existing terminal Tab on <code>${state.host}</code> can take over the Plan Operator role. Takeover demotes the prior Tab without killing it and reconciles outstanding operator claims (SHL-192).</p>
+      <div class="insp-sec">
+        <button class="g-btn ${state.operatorTab.id === "tab_01j9a" ? "purple" : ""}" data-act="set-op" data-id="tab_01j9a" data-name="claude-op">🎧 claude-op (tab_01j9a)</button>
+        <button class="g-btn ${state.operatorTab.id === "tab_01j5s" ? "purple" : ""}" data-act="set-op" data-id="tab_01j5s" data-name="codex-tab">Take over with codex-tab (tab_01j5s)</button>
+        <button class="g-btn" data-act="set-op" data-id="none" data-name="Unassigned">Unassign (gridd ticks continue)</button>
+      </div>
+      <div class="sim-modal-actions"><button class="g-btn" data-act="close-modal">Close</button></div>
+    `);
+  }
+
+  function openCloseConfirmModal() {
+    openModal(`
+      <h3>Terminate ${state.operatorTab.name}?</h3>
+      <p>Closing this Tab ends its terminal session on <code>${state.host}</code>. Sibling terminals and the shared <code>gmuxd</code> stay alive. Interrupted Operator/worker tasks reconcile separately — Detach has been removed.</p>
+      <div class="sim-modal-actions">
+        <button class="g-btn" data-act="close-modal">Cancel</button>
+        <button class="g-btn red" data-act="confirm-terminate">Terminate Session</button>
+      </div>
+    `);
+  }
+
+  function renderAll() {
+    $("sidebar").style.display = state.sidebarOpen ? "flex" : "none";
+    $("sidebar").style.setProperty("--sb-w", `${state.sidebarWidth}px`);
+    $("sb-lbl").textContent = `${state.sidebarWidth}px`;
+    renderSidebar();
+    renderStage();
+  }
+
+  // Drag-and-drop Tab move with honest same-host boundary!
+  let dragInfo = null;
+  function clearDragUI() {
+    dragInfo = null;
+    $("drag-note").classList.remove("show", "bad");
+    document.querySelectorAll(".drop-ok,.drop-bad,.drop-over").forEach(el => el.classList.remove("drop-ok", "drop-bad", "drop-over"));
+  }
+  document.addEventListener("dragstart", (e) => {
+    const src = e.target.closest("[data-drag-tab]");
+    if (!src) return;
+    dragInfo = { tab: src.dataset.dragTab, ws: src.dataset.dragWs };
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragInfo.tab);
+    const dn = $("drag-note");
+    dn.textContent = `Move "${dragInfo.tab}" to another Page on ${dragInfo.ws}`;
+    dn.classList.add("show");
+  });
+  document.addEventListener("dragover", (e) => {
+    if (!dragInfo) return;
+    e.preventDefault();
+    const wsEl = e.target.closest("[data-ws]");
+    const rowEl = e.target.closest("[data-drop-pg]");
+    document.querySelectorAll(".drop-ok,.drop-bad,.drop-over").forEach(el => el.classList.remove("drop-ok", "drop-bad", "drop-over"));
+    const dn = $("drag-note");
+    if (wsEl && wsEl.dataset.ws !== dragInfo.ws) {
+      wsEl.classList.add("drop-bad");
+      dn.classList.add("bad");
+      dn.textContent = `Tabs stay on ${dragInfo.ws} (no live cross-host Tab moves in v1)`;
+      e.dataTransfer.dropEffect = "none";
+    } else if (rowEl && rowEl.dataset.dropWs === dragInfo.ws) {
+      wsEl?.classList.add("drop-ok");
+      rowEl.classList.add("drop-over");
+      dn.classList.remove("bad");
+      dn.textContent = `Drop to move "${dragInfo.tab}" → ${rowEl.dataset.dropPg} (preserves tab_id & PTY)`;
+      e.dataTransfer.dropEffect = "move";
+    }
+  });
+  document.addEventListener("drop", (e) => {
+    if (!dragInfo) return;
+    e.preventDefault();
+    const rowEl = e.target.closest("[data-drop-pg]");
+    const info = dragInfo;
+    clearDragUI();
+    if (rowEl && rowEl.dataset.dropWs === info.ws) {
+      showToast(`Moved "${info.tab}" → ${rowEl.dataset.dropPg} (tab_id, PTY & Operator preserved)`);
+    } else {
+      showToast(`Tabs stay on ${info.ws}`);
+    }
+  });
+  document.addEventListener("dragend", clearDragUI);
+
+  // Click delegation
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const act = el.dataset.act, val = el.dataset.v;
+    if (act === "sel-scen") {
+      state.scenario = val;
+      if (val === "offline") state.host = "aws-02";
+      else if (state.host === "aws-02") state.host = "aws-01";
+      renderAll();
+    } else if (act === "ws-fold") {
+      e.stopPropagation();
+      state.wsExpanded[val] = !state.wsExpanded[val];
+      renderSidebar();
+    } else if (act === "ws-pick") {
+      state.host = val;
+      state.wsExpanded[val] = true;
+      if (val === "aws-02") state.scenario = "offline";
+      else if (state.scenario === "offline") state.scenario = "plan-split";
+      showToast(`Switched to ${HOSTS[val].name} (previous host layout preserved)`);
+      renderAll();
+    } else if (act === "new-page-ws") {
+      e.stopPropagation();
+      state.host = val; state.scenario = "solo";
+      showToast(`Created new solo Page on ${val}`);
+      renderAll();
+    } else if (act === "tog-pg") {
+      e.stopPropagation();
+      state.pageExpanded[el.dataset.pg] = !state.pageExpanded[el.dataset.pg];
+      renderSidebar();
+    } else if (act === "focus-left") {
+      state.host = "aws-01"; state.scenario = "plan-split"; state.leftTab = val; renderAll();
+    } else if (act === "focus-right") {
+      state.rightTab = val; renderStage();
+    } else if (act === "desk-left") { state.deskLeftTab = val; renderStage(); }
+    else if (act === "desk-rt") { state.deskRtTab = val; renderStage(); }
+    else if (act === "desk-bot") { state.deskBotTab = val; renderStage(); }
+    else if (act === "plan-view") { state.planView = val; renderStage(); }
+    else if (act === "zoom") {
+      const d = Number(val);
+      state.planZoom = d === 0 ? 100 : Math.max(75, Math.min(130, state.planZoom + d));
+      renderStage();
+    } else if (act === "tog-ms") { state.msOpen[val] = !state.msOpen[val]; renderStage(); }
+    else if (act === "sel-iss") { state.selectedIssue = val; renderStage(); }
+    else if (act === "tog-pause") {
+      state.planPaused = !state.planPaused;
+      showToast(state.planPaused ? "Plan dispatch paused (running workers continue)" : "Plan dispatch resumed");
+      renderStage();
+    } else if (act === "modal-auth") openDeliverModal();
+    else if (act === "modal-base") openBaseModal();
+    else if (act === "modal-op") openOperatorModal();
+    else if (act === "set-auth") { state.authority = val; closeModal(); showToast(`Authority → ${val}`); renderStage(); }
+    else if (act === "set-base") { state.baseBranch = val; closeModal(); showToast(`Base branch → ${val} (forward-only)`); renderStage(); }
+    else if (act === "set-op") {
+      state.operatorTab = { id: el.dataset.id, name: el.dataset.name };
+      closeModal();
+      showToast(el.dataset.id === "none" ? "Plan Operator unassigned (gridd ticks continue)" : `Plan Operator handed off to ${el.dataset.name}`);
+      renderAll();
+    } else if (act === "demo-close") { e.stopPropagation(); openCloseConfirmModal(); }
+    else if (act === "confirm-terminate") { closeModal(); showToast("Terminated session · sibling terminals & gmuxd alive"); }
+    else if (act === "close-modal") closeModal();
+    else if (act === "copy-url") {
+      const u = `${HOSTS[state.host].origin}/_grid/${val}`;
+      navigator.clipboard?.writeText(u).catch(() => {});
+      showToast(`Copied ${u}`);
+    } else if (act === "toast") showToast(val);
+  });
+
+  // Deck & header controls
+  $("scen-seg").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-scen]");
+    if (!b) return;
+    state.scenario = b.dataset.scen;
+    if (state.scenario === "offline") state.host = "aws-02";
+    else if (state.host === "aws-02") state.host = "aws-01";
+    renderAll();
+  });
+  const setTpp = (v) => { state.tabsPerPane = v; renderStage(); };
+  $("tpp-seg").addEventListener("click", (e) => { const b = e.target.closest("button[data-tpp]"); if (b) setTpp(b.dataset.tpp); });
+  $("hdr-tpp").addEventListener("click", (e) => { const b = e.target.closest("button[data-tpp]"); if (b) setTpp(b.dataset.tpp); });
+  $("theme-seg").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-theme]");
+    if (!b) return;
+    state.theme = b.dataset.theme;
+    document.documentElement.setAttribute("data-theme", state.theme);
+    document.querySelectorAll("#theme-seg button[data-theme]").forEach(x => x.classList.toggle("active", x.dataset.theme === state.theme));
+  });
+  $("btn-demo-close").addEventListener("click", openCloseConfirmModal);
+  $("btn-toggle-sb").addEventListener("click", () => { state.sidebarOpen = !state.sidebarOpen; renderAll(); });
+  $("btn-open-settings").addEventListener("click", () => { state.scenario = "settings"; renderAll(); });
+  $("btn-cmdk").addEventListener("click", () => showToast("⌘K: Switch Page · Assign Operator · Sidebar Widen/Reset · Open Settings Tab"));
+  $("btn-reconcile").addEventListener("click", () => {
+    state.host = "aws-01"; state.scenario = "plan-split";
+    showToast("Reconnected & reconciled attempts (zero duplicates)");
+    renderAll();
+  });
+  $("compose-target-sel").addEventListener("change", (e) => {
+    state.composeTarget = e.target.value;
+    showToast(`ComposeStrip target → ${state.composeTarget}`);
+  });
+  $("btn-send-compose").addEventListener("click", () => {
+    const inp = $("compose-input"), txt = inp.value.trim();
+    if (!txt) return;
+    state.terminalLines.push({ cls: "t-blu", text: `❯ [compose → ${state.composeTarget}] ${txt}` });
+    inp.value = "";
+    renderStage();
+  });
+  $("compose-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-send-compose").click(); });
+
+  // Keyboard shortcuts (⌘B, ⌘,)
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeModal();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); state.sidebarOpen = !state.sidebarOpen; renderAll(); }
+    if ((e.metaKey || e.ctrlKey) && e.key === ",") { e.preventDefault(); state.scenario = "settings"; renderAll(); }
+  });
+
+  // Sidebar resize drag (160–480px, double-click resets to 246px)
+  const sash = $("sb-sash");
+  let dragging = false, startX = 0, startW = 252;
+  sash.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    dragging = true; startX = e.clientX; startW = state.sidebarWidth;
+    sash.classList.add("dragging"); sash.setPointerCapture(e.pointerId);
+  });
+  sash.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const maxW = Math.min(480, Math.floor($("sim-window").clientWidth * 0.45));
+    state.sidebarWidth = Math.max(160, Math.min(maxW, Math.round(startW + (e.clientX - startX))));
+    $("sidebar").style.setProperty("--sb-w", `${state.sidebarWidth}px`);
+    $("sb-lbl").textContent = `${state.sidebarWidth}px`;
+  });
+  sash.addEventListener("pointerup", () => { dragging = false; sash.classList.remove("dragging"); });
+  sash.addEventListener("dblclick", () => { state.sidebarWidth = 246; renderAll(); showToast("Sidebar width reset to 246px"); });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

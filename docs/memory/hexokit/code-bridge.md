@@ -228,7 +228,7 @@ The extension SHALL read its tab identity from the workspace settings `rk.tab` (
 
 ### Listing compatibility and editor selectors
 **Decision**: The CLI selects an editor with `--editor` and `code_exec` takes `editor`. `xk code hosts` is a separate hidden, deprecated command that shares the `editors` listing handler.
-**Why**: A local `--host` flag shadows an inherited flag of the same name in pflag, so the machine selector needs that name reserved at the root. Command renames retain an alias under the [CLI layering rules](../../specs/cli-layering.md). Without the listing alias, Cobra can print group help with exit 0 and satisfy an existing caller's nonempty-output liveness check.
+**Why**: A local `--host` flag shadows an inherited flag of the same name in pflag, so the machine selector needs that name reserved at the root. Command renames retain an alias under the [CLI layering rules](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/cli-layering.md). Without the listing alias, Cobra can print group help with exit 0 and satisfy an existing caller's nonempty-output liveness check.
 **Rejected**: A deprecated local `--host` spelling shadows the machine flag. A Cobra `Aliases` entry for `hosts` exposes the alias in help and help-dump.
 *Introduced by*: 261205-s0id-code-editor-flag-rename
 

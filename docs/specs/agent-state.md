@@ -1,4 +1,6 @@
-# Agent-State Convention (`@rk_pane_agent_state`)
+# Agent state convention
+
+> **Shared design reference.** Keep the hook and activity semantics. [Completion](plan-to-plan/spec-plan-machine.md) requires separate evidence. The original HexoKit names and command examples below are historical. See [Grid architecture](architecture.md) for current ownership and [Pages](grid-pages/index.md) for navigation.
 
 > The cross-repo contract for generic agent-lifecycle state. HexoKit is the
 > writer (`xk agent setup` installs the hooks) and native reader (backend
@@ -165,7 +167,7 @@ gig on a fire.
 
 The old root form `xk agent-hook <state>` is a **permanent hidden alias** of
 `xk agent hook` (delegation rule 3 of
-[`cli-layering.md`](cli-layering.md)): installed hook lines frozen with the
+[`cli-layering.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/cli-layering.md)): installed hook lines frozen with the
 `agent-hook` literal keep working unmodified **forever** — the alias is never
 deprecated, never warns, and carries the same never-fail contract — while gig
 writes the `agent hook` family form going forward. Existing
