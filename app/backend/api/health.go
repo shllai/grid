@@ -41,14 +41,15 @@ type HealthTmuxCapability struct {
 
 // HealthHostIdentity carries durable host identity and display metadata on GET /api/health.
 type HealthHostIdentity struct {
-	ID              string `json:"id,omitempty"`
-	Hostname        string `json:"hostname"`
-	OS              string `json:"os"`
-	Arch            string `json:"arch"`
-	InstanceName    string `json:"instanceName,omitempty"`
-	InstanceColor   string `json:"instanceColor,omitempty"`
-	CanonicalURL    string `json:"canonicalUrl,omitempty"`
-	CanonicalOrigin string `json:"canonical_url,omitempty"`
+	ID                    string `json:"id,omitempty"`
+	Hostname              string `json:"hostname"`
+	OS                    string `json:"os"`
+	Arch                  string `json:"arch"`
+	InstanceName          string `json:"instanceName,omitempty"`
+	InstanceColor         string `json:"instanceColor,omitempty"`
+	CanonicalURL          string `json:"canonicalUrl,omitempty"`
+	CanonicalOrigin       string `json:"canonical_url,omitempty"`
+	CanonicalOriginSource string `json:"canonicalOriginSource,omitempty"`
 }
 
 // HealthStoreInfo summarizes schema v3 store and sole-writer posture on GET /api/health.
@@ -208,7 +209,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	probeGroup.Wait()
 
 	stored := settings.Load()
-	canonical := s.canonicalURL()
+	canonical, originSource := s.CanonicalOriginWithSource()
+	sourceStr := ""
+	if canonical != "" && originSource != OriginSourceNone {
+		sourceStr = string(originSource)
+	}
 	mode := s.ServerMode()
 
 	var hostID string
@@ -233,14 +238,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hostInfo := HealthHostIdentity{
-		ID:              hostID,
-		Hostname:        s.hostname,
-		OS:              runtime.GOOS,
-		Arch:            runtime.GOARCH,
-		InstanceName:    stored.InstanceName,
-		InstanceColor:   stored.InstanceColor,
-		CanonicalURL:    canonical,
-		CanonicalOrigin: canonical,
+		ID:                    hostID,
+		Hostname:              s.hostname,
+		OS:                    runtime.GOOS,
+		Arch:                  runtime.GOARCH,
+		InstanceName:          stored.InstanceName,
+		InstanceColor:         stored.InstanceColor,
+		CanonicalURL:          canonical,
+		CanonicalOrigin:       canonical,
+		CanonicalOriginSource: sourceStr,
 	}
 
 	caps := HealthCapabilities{
@@ -298,6 +304,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	if canonical != "" {
 		body["canonicalUrl"] = canonical
+		if sourceStr != "" {
+			body["canonicalOriginSource"] = sourceStr
+		}
 	}
 	if s.version != "" {
 		body["version"] = s.version

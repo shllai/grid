@@ -26,6 +26,10 @@ description: "Config and state roots, settings writes and locking, listener conf
 
 `GRID_API_TOKEN` configures optional bearer authentication. OAuth app settings select a client ID and redirect URI. The credentials for connected Linear accounts live under the state root. See [Linear accounts](/grid/automation/linear-accounts.md).
 
+## Canonical HTTPS origin (`canonical_origin`)
+
+Set `canonical_origin` in `~/.config/grid/config.yaml` (or live via `POST /api/settings`) to pin a single validated HTTPS FQDN origin (with optional nondefault port, default `:443` omitted) for non-Tailscale deployments. Precedence is: explicit `canonical_origin` > ready embedded `tsnet` > active host `tailscale serve` > none (ID-only). Clearing `canonical_origin` returns immediately to Tailscale discovery. Invalid explicit values (non-HTTPS, IP literals, single-label names, paths, queries, fragments, credentials, invalid ports) fail visibly (`400` on `POST /api/settings`, startup error on `gridd`/`grid serve`, fail-closed reload on live file edits). Request headers are never trusted.
+
 ## Isolated tests
 
 Changing only the port still shares the store and locks. Use the project's isolated test recipes with disposable `HOME`, `GRID_CONFIG_DIR`, `XDG_STATE_HOME`, tmux sockets and ports. Check [boot ownership](/grid/daemon-lifecycle.md) before investigating contention.

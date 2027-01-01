@@ -30,11 +30,22 @@ func (s *Server) defaultTailscaleStatus(cur settings.Settings) tailnet.Status {
 }
 
 func (s *Server) handleTailscaleStatus(w http.ResponseWriter, r *http.Request) {
-	if s.tailnet == nil {
-		writeJSON(w, http.StatusOK, s.defaultTailscaleStatus(settings.Load()))
-		return
+	s.originStateMu.RLock()
+	hasTS := s.hasTailscaleStatus
+	lastTS := s.lastTailscaleStatus
+	tc := s.tailnet
+	s.originStateMu.RUnlock()
+
+	var st tailnet.Status
+	switch {
+	case hasTS:
+		st = lastTS
+	case tc != nil:
+		st = tc.Status()
+	default:
+		st = s.defaultTailscaleStatus(settings.Load())
 	}
-	writeJSON(w, http.StatusOK, s.tailnet.Status())
+	writeJSON(w, http.StatusOK, s.effectiveTailscaleStatus(st))
 }
 
 func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +72,7 @@ func (s *Server) handleTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.SetTailscaleStatus(st)
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, s.effectiveTailscaleStatus(st))
 }
 
 func (s *Server) handleTailscaleLogout(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +99,7 @@ func (s *Server) handleTailscaleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.SetTailscaleStatus(st)
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, s.effectiveTailscaleStatus(st))
 }
 
 func (s *Server) handleTailscaleRename(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +153,7 @@ func (s *Server) handleTailscaleRename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.SetTailscaleStatus(st)
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, s.effectiveTailscaleStatus(st))
 }
 
 func (s *Server) handleTailscaleRetry(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +175,7 @@ func (s *Server) handleTailscaleRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.SetTailscaleStatus(st)
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, s.effectiveTailscaleStatus(st))
 }
 
 // applyTailscaleSettings reconciles live tsnet state after a validated

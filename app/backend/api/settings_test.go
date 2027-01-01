@@ -75,7 +75,7 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 
 	entries := getSettingsList(t, router)
 	wantKeys := []string{
-		"instance_color", "ssh_host", "port",
+		"instance_color", "ssh_host", "port", settings.CanonicalOriginKey,
 		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
 		"operator.merge_mode", "operator.max_concurrent_runs", "linear.oauth_client_id", "linear.oauth_redirect_uri", "tmux_conf",
@@ -103,6 +103,9 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 	}
 	if got := byKey["ssh_host"].Value; got != nil {
 		t.Errorf("ssh_host.value = %v, want null", got)
+	}
+	if got := byKey[settings.CanonicalOriginKey].Value; got != nil {
+		t.Errorf("canonical_origin.value = %v, want null", got)
 	}
 	portDefault := strconv.Itoa(portpolicy.DaemonDefault)
 	if e := byKey["port"]; e.Kind != "port" || e.Default != portDefault || e.UI != false || e.Live != false || e.Value != nil {

@@ -5,7 +5,6 @@
  * and Not Found invalid routes (`just demo grid-v2-tab-links`).
  */
 
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,16 +85,15 @@ test("canonical HTTPS tab links, headless handoff HTML, SPA /tab_<12> focus, and
       GRID_CODE_SERVER_PORT: String(port + 2),
     });
     await gridd.start();
-    await gridd.stop();
-    execFileSync(
-      "sqlite3",
-      [
-        join(gridd.stateDir, "grid", "grid", "state.db"),
-        "UPDATE workspace SET canonical_origin = 'https://grid.example.org:8443' WHERE id = 1;",
-      ],
-      { stdio: "pipe", timeout: 5_000 },
-    );
-    await gridd.start();
+    const setRes = await fetch(`${gridd.origin}/api/settings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Grid-Api-Version": "2",
+      },
+      body: JSON.stringify({ canonical_origin: "https://grid.example.org:8443" }),
+    });
+    expect(setRes.status).toBe(200);
 
     // 1. Headless gridd GET /tab_<12> launch page (Open in Grid + Download Grid intact)
     await page.goto(`${gridd.origin}/tab_7kf3m9x2qp4d`);

@@ -625,6 +625,31 @@ export class GridV2MockServer {
     return state.snapshot.workspace.rev;
   }
 
+  setCanonicalOrigin(hostId: string, canonicalOrigin: string | null): void {
+    const state = this.hosts.get(hostId);
+    const ws = state?.snapshot.workspace;
+    if (!ws) return;
+    if (ws.canonical_origin) {
+      this.originToHostId.delete(ws.canonical_origin);
+    }
+    const next = canonicalOrigin?.trim() || "";
+    if (next) {
+      ws.canonical_origin = next;
+      this.originToHostId.set(new URL(next).origin, hostId);
+    } else {
+      delete ws.canonical_origin;
+    }
+    ws.rev += 1;
+    for (const tab of Object.values(ws.tabs)) {
+      const url = formatServerCanonicalUrl(ws.canonical_origin, tab.id);
+      if (url) {
+        tab.canonical_url = url;
+      } else {
+        delete tab.canonical_url;
+      }
+    }
+  }
+
   resolveHostIdForUrl(rawUrl: string, defaultHostId: string = "host_y8m4k2qx7n3p"): string {
     try {
       const u = new URL(rawUrl);

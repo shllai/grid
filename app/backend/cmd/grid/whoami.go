@@ -20,12 +20,14 @@ import (
 type whoamiTransport string
 
 const (
+	transportConfigured     whoamiTransport = "configured"
 	transportTSNet          whoamiTransport = "tsnet"
 	transportTailscaleServe whoamiTransport = "tailscale-serve"
 	transportLocalOnly      whoamiTransport = "local-only"
 )
 
 var validWhoamiTransports = map[whoamiTransport]bool{
+	transportConfigured:     true,
 	transportTSNet:          true,
 	transportTailscaleServe: true,
 	transportLocalOnly:      true,
@@ -82,7 +84,7 @@ func newWhoamiCmd() *cobra.Command {
 		Short: "Print this host's canonical HTTPS URL, MCP endpoint, name, and transport",
 		Long: `Print this host's canonical HTTPS URL (ready to copy/paste into another
 host's Settings Tab → Hosts or 'grid hosts add'), its MCP endpoint (<canonical>/mcp),
-display name, and transport (tsnet | tailscale-serve | local-only).
+display name, and transport (configured | tsnet | tailscale-serve | local-only).
 
 Data-vs-chatter split: stdout carries only the bare canonical URL when one is
 available (and is empty when local-only); labeled metadata (MCP, Name,
@@ -106,13 +108,17 @@ local daemon scripts and 'grid doctor'.`,
 }
 
 type whoamiHealthPayload struct {
-	Hostname     string `json:"hostname"`
-	InstanceName string `json:"instanceName"`
-	CanonicalURL string `json:"canonicalUrl"`
+	Hostname              string `json:"hostname"`
+	InstanceName          string `json:"instanceName"`
+	CanonicalURL          string `json:"canonicalUrl"`
+	CanonicalOriginSource string `json:"canonicalOriginSource"`
 }
 
 func runWhoami(cmd *cobra.Command, asJSON bool) error {
 	ctx := cmdContext(cmd)
+	if stored := whoamiSettingsLoadFn(); stored.CanonicalOriginError != "" {
+		return fmt.Errorf("invalid canonical_origin in config.yaml: %s", stored.CanonicalOriginError)
+	}
 	info := gatherWhoami(ctx)
 	sink := newSink(cmd)
 
@@ -131,7 +137,7 @@ func runWhoami(cmd *cobra.Command, asJSON bool) error {
 	if !info.DaemonRunning {
 		sink.Notef("Hint:          daemon not running — start it with 'xk daemon start'\n")
 	} else {
-		sink.Notef("Hint:          run 'xk tailscale on' to enable built-in Tailscale\n")
+		sink.Notef("Hint:          run 'xk tailscale on' or set canonical_origin in config.yaml\n")
 	}
 	return nil
 }
@@ -158,6 +164,11 @@ func gatherWhoami(ctx context.Context) whoamiInfo {
 	tsOK := whoamiGetJSON(ctx, localURL+"/api/tailscale/status", &ts)
 
 	if !healthOK && !tsOK {
+		if stored.CanonicalOrigin != "" {
+			info.Transport = transportConfigured
+			info.CanonicalURL = stored.CanonicalOrigin
+			info.MCPURL = info.CanonicalURL + mcp.HTTPRoutePath
+		}
 		return info
 	}
 	info.DaemonRunning = true
@@ -174,6 +185,17 @@ func gatherWhoami(ctx context.Context) whoamiInfo {
 	}
 
 	switch {
+	case healthOK && health.CanonicalOriginSource == "configured" && health.CanonicalURL != "":
+		info.Transport = transportConfigured
+		info.CanonicalURL = health.CanonicalURL
+	case healthOK && health.CanonicalOriginSource == "tsnet" && health.CanonicalURL != "":
+		info.Transport = transportTSNet
+		info.CanonicalURL = health.CanonicalURL
+	case healthOK && health.CanonicalOriginSource == "tailscale-serve" && health.CanonicalURL != "":
+		info.Transport = transportTailscaleServe
+		info.CanonicalURL = health.CanonicalURL
+	case healthOK && health.CanonicalURL == "" && (!tsOK || ts.CanonicalURL == ""):
+		info.Transport = transportLocalOnly
 	case tsOK && ts.State == tailnet.StateReady && ts.URL != "":
 		info.Transport = transportTSNet
 		info.CanonicalURL = ts.URL

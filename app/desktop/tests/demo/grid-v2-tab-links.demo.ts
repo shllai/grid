@@ -5,7 +5,7 @@
  */
 
 import { test as base, expect, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -89,6 +89,16 @@ base("grid://open handoff cross-host with 401 auth retention and visible unregis
   const daemonB = new IsolatedGridDaemon(griddBin, portB, "demo-handoff-b", [], {
     GRID_API_TOKEN: "secret-token-b",
   });
+  writeFileSync(
+    join(daemonA.configDir, "config.yaml"),
+    'canonical_origin: "https://host-a.example.org"\n',
+    "utf8",
+  );
+  writeFileSync(
+    join(daemonB.configDir, "config.yaml"),
+    'canonical_origin: "https://host-b.example.org"\n',
+    "utf8",
+  );
   const profile = mkdtempSync(join(tmpdir(), "grid-demo-handoff-profile-"));
 
   let app: ElectronApplication | null = null;

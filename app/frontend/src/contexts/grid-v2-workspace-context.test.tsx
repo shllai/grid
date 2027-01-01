@@ -7,6 +7,8 @@ import {
   useGridV2Workspace,
   type GridV2WorkspaceContextValue,
 } from "./grid-v2-workspace-context";
+import { StandaloneSessionContextProvider } from "@/contexts/session-context";
+import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-signal";
 import {
   resetActiveHostConnectionForTest,
   type HostConnection,
@@ -469,5 +471,85 @@ describe("GridV2WorkspaceProvider", () => {
       }
     });
     expect(h.ctx.workspace?.host_operator_tab_id).toBeUndefined();
+  });
+
+  it("refreshes workspace canonical_origin and Tab Copy Link addresses live without restart on event: tailscale transitions", async () => {
+    const server = new GridV2MockServer();
+    vi.stubGlobal("fetch", server.createFetchMock({ defaultHostId: HOST_B.hostId ?? "host_9p3n7xq2k4m8" }));
+
+    const holder: { ctx: GridV2WorkspaceContextValue | null } = { ctx: null };
+    function Capture() {
+      holder.ctx = useGridV2Workspace();
+      return null;
+    }
+
+    const renderWithTailscale = (ts: TailscaleSignal | null) => (
+      <StandaloneSessionContextProvider value={{}} tailscale={ts}>
+        <GridV2WorkspaceProvider connection={HOST_B}>
+          <Capture />
+        </GridV2WorkspaceProvider>
+      </StandaloneSessionContextProvider>
+    );
+
+    const view = render(
+      renderWithTailscale(narrowTailscaleSignal({ state: "off", enabled: false, canonicalUrl: "" })),
+    );
+
+    // 1. Fresh host with no origin -> ID-only, Copy Link disabled.
+    await waitFor(() => expect(holder.ctx?.workspace).not.toBeNull());
+    const tabId = holder.ctx!.focusedTab!.id;
+    expect(holder.ctx!.workspace?.canonical_origin).toBeUndefined();
+    expect(holder.ctx!.getTabAddress(tabId)?.canCopyLink).toBe(false);
+    expect(holder.ctx!.getTabAddress(tabId)?.canonicalUrl).toBeUndefined();
+
+    // 2. Origin becomes available (delayed Tailscale readiness or explicit canonical_origin) -> refreshes automatically!
+    server.setCanonicalOrigin(HOST_B.hostId!, "https://grid-live.example.org:8443");
+    view.rerender(
+      renderWithTailscale(
+        narrowTailscaleSignal({
+          state: "ready",
+          enabled: true,
+          url: "https://grid-live.example.org:8443",
+          canonicalUrl: "https://grid-live.example.org:8443",
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(holder.ctx!.workspace?.canonical_origin).toBe("https://grid-live.example.org:8443"),
+    );
+    expect(holder.ctx!.getTabAddress(tabId)?.canCopyLink).toBe(true);
+    expect(holder.ctx!.getTabAddress(tabId)?.canonicalUrl).toBe(
+      `https://grid-live.example.org:8443/${tabId}`,
+    );
+
+    // 3. Origin renames -> refreshes automatically to new origin!
+    server.setCanonicalOrigin(HOST_B.hostId!, "https://grid-renamed.example.org");
+    view.rerender(
+      renderWithTailscale(
+        narrowTailscaleSignal({
+          state: "ready",
+          enabled: true,
+          url: "https://grid-renamed.example.org",
+          canonicalUrl: "https://grid-renamed.example.org",
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(holder.ctx!.workspace?.canonical_origin).toBe("https://grid-renamed.example.org"),
+    );
+    expect(holder.ctx!.getTabAddress(tabId)?.canonicalUrl).toBe(
+      `https://grid-renamed.example.org/${tabId}`,
+    );
+
+    // 4. Origin clears -> refreshes automatically back to ID-only (Copy Link disabled)!
+    server.setCanonicalOrigin(HOST_B.hostId!, null);
+    view.rerender(
+      renderWithTailscale(
+        narrowTailscaleSignal({ state: "off", enabled: false, canonicalUrl: "" }),
+      ),
+    );
+    await waitFor(() => expect(holder.ctx!.workspace?.canonical_origin).toBeUndefined());
+    expect(holder.ctx!.getTabAddress(tabId)?.canCopyLink).toBe(false);
+    expect(holder.ctx!.getTabAddress(tabId)?.canonicalUrl).toBeUndefined();
   });
 });

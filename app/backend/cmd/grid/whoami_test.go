@@ -331,7 +331,7 @@ func TestWhoamiLocalOnlyAndOfflineDegrade(t *testing.T) {
 }
 
 func TestWhoamiTransportParseAndUsageError(t *testing.T) {
-	for _, valid := range []whoamiTransport{transportTSNet, transportTailscaleServe, transportLocalOnly} {
+	for _, valid := range []whoamiTransport{transportConfigured, transportTSNet, transportTailscaleServe, transportLocalOnly} {
 		got, err := parseWhoamiTransport(string(valid))
 		if err != nil || got != valid {
 			t.Errorf("parseWhoamiTransport(%q) = (%q, %v)", valid, got, err)
@@ -349,4 +349,98 @@ func TestWhoamiTransportParseAndUsageError(t *testing.T) {
 	if err == nil || exitCode(err) != exitUsage {
 		t.Errorf("stray arg: err=%v exit=%d, want exit 2", err, exitCode(err))
 	}
+}
+
+func TestWhoamiConfiguredOriginOverrideAndInvalidFailure(t *testing.T) {
+	t.Run("configured origin overrides ready tsnet", func(t *testing.T) {
+		stubWhoamiServer(t,
+			map[string]any{
+				"status":                "ok",
+				"hostname":              "loom2",
+				"instanceName":          "Loom 2",
+				"canonicalUrl":          "https://grid.example.org:8443",
+				"canonicalOriginSource": "configured",
+			},
+			tailnet.Status{
+				State:        tailnet.StateReady,
+				Enabled:      true,
+				URL:          "https://hk-loom2.tail1234.ts.net",
+				CanonicalURL: "https://grid.example.org:8443",
+			},
+		)
+
+		stdout, stderr, err := execWhoami(t)
+		if err != nil {
+			t.Fatalf("whoami err = %v", err)
+		}
+		if stdout != "https://grid.example.org:8443\n" {
+			t.Errorf("stdout = %q, want configured origin", stdout)
+		}
+		if !strings.Contains(stderr, "Transport: configured") {
+			t.Errorf("stderr = %q, want Transport: configured", stderr)
+		}
+
+		jOut, _, err := execWhoami(t, "--json")
+		if err != nil {
+			t.Fatalf("whoami --json err = %v", err)
+		}
+		var env struct {
+			OK     bool       `json:"ok"`
+			Result whoamiInfo `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(jOut), &env); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if env.Result.Transport != transportConfigured ||
+			env.Result.CanonicalURL != "https://grid.example.org:8443" ||
+			env.Result.MCPURL != "https://grid.example.org:8443/mcp" {
+			t.Errorf("unexpected configured whoami JSON: %+v", env.Result)
+		}
+	})
+
+	t.Run("offline valid configured origin still reports configured", func(t *testing.T) {
+		origOrigin := whoamiOriginFn
+		origHost := whoamiOSHostnameFn
+		origSettings := whoamiSettingsLoadFn
+		whoamiOriginFn = func(context.Context) string { return "http://127.0.0.1:1" }
+		whoamiOSHostnameFn = func() (string, error) { return "box", nil }
+		whoamiSettingsLoadFn = func() settings.Settings {
+			return settings.Settings{CanonicalOrigin: "https://offline.example.org:8443"}
+		}
+		t.Cleanup(func() {
+			whoamiOriginFn = origOrigin
+			whoamiOSHostnameFn = origHost
+			whoamiSettingsLoadFn = origSettings
+		})
+
+		jOut, _, err := execWhoami(t, "--json")
+		if err != nil {
+			t.Fatalf("whoami --json err = %v", err)
+		}
+		var env struct {
+			OK     bool       `json:"ok"`
+			Result whoamiInfo `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(jOut), &env); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if env.Result.Transport != transportConfigured ||
+			env.Result.CanonicalURL != "https://offline.example.org:8443" ||
+			env.Result.DaemonRunning {
+			t.Errorf("unexpected offline configured result: %+v", env.Result)
+		}
+	})
+
+	t.Run("invalid configured origin fails visibly", func(t *testing.T) {
+		origSettings := whoamiSettingsLoadFn
+		whoamiSettingsLoadFn = func() settings.Settings {
+			return settings.Settings{CanonicalOriginError: "scheme must be https"}
+		}
+		t.Cleanup(func() { whoamiSettingsLoadFn = origSettings })
+
+		_, _, err := execWhoami(t)
+		if err == nil || !strings.Contains(err.Error(), "canonical_origin") {
+			t.Fatalf("whoami with invalid canonical_origin err = %v, want canonical_origin error", err)
+		}
+	})
 }
