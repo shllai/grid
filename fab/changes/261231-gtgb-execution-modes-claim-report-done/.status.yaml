@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-31T22:48:39Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T22:57:18Z", first_started_at: "2026-12-31T22:48:39Z", active_s: 244}
     apply: {started_at: "2027-01-01T00:27:07Z", driver: fab-fff, iterations: 2, completed_at: "2027-01-01T00:43:44Z", first_started_at: "2026-12-31T22:57:18Z", active_s: 5357}
     review: {started_at: "2027-01-01T00:43:44Z", driver: fab-fff, iterations: 2, completed_at: "2027-01-01T00:46:10Z", first_started_at: "2027-01-01T00:09:58Z", active_s: 1175}
-    hydrate: {started_at: "2027-01-01T00:46:10Z", driver: fab-fff, iterations: 1, first_started_at: "2027-01-01T00:46:10Z"}
+    hydrate: {started_at: "2027-01-01T00:46:10Z", driver: fab-fff, iterations: 1, completed_at: "2027-01-01T00:48:29Z", first_started_at: "2027-01-01T00:46:10Z", active_s: 139}
+    ship: {started_at: "2027-01-01T00:48:29Z", driver: fab-fff, iterations: 1, first_started_at: "2027-01-01T00:48:29Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 5694
-    deleted: 457
-    net: 5237
+    added: 5958
+    deleted: 515
+    net: 5443
     excluding:
-        added: 5075
-        deleted: 428
-        net: 4647
+        added: 5313
+        deleted: 486
+        net: 4827
     tests:
-        added: 1810
-        deleted: 8
-        net: 1802
-    computed_at: "2027-01-01T00:43:44Z"
-    computed_at_stage: apply
+        added: 1994
+        deleted: 12
+        net: 1982
+    computed_at: "2027-01-01T00:48:30Z"
+    computed_at_stage: hydrate
+summary: Add 5 explicit execution modes (fab|code|agent|operator|human), unset-mode hold, operator claim/report CLI/API with takeover reconciliation, and evidence-gated Done
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2027-01-01T00:46:10Z
+last_updated: 2027-01-01T00:48:30Z
