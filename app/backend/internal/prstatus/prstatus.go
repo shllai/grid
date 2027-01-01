@@ -81,6 +81,7 @@ type PRStatus struct {
 	FetchedAt      time.Time // when this status was fetched
 	Mergeable      Mergeability
 	HeadOid        string
+	BaseRefName    string // target base branch name (GraphQL baseRefName)
 }
 
 // ViewerPR is one PR from the viewer-wide batched fetch, projected down to what
@@ -372,6 +373,7 @@ func (c *Collector) refresh(ctx context.Context) {
 			FetchedAt:      now,
 			Mergeable:      ParseMergeability(p.Mergeable),
 			HeadOid:        p.HeadRefOid,
+			BaseRefName:    p.BaseRefName,
 		}
 		nextExtras[p.URL] = prExtra{
 			Title:  p.Title,
@@ -481,6 +483,7 @@ const ghQuery = `query($limit: Int!) {
         updatedAt
         headRefName
         headRefOid
+        baseRefName
         mergeable
         headRepository { nameWithOwner }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -531,6 +534,7 @@ type ghPR struct {
 	UpdatedAt      time.Time `json:"updatedAt"`
 	HeadRefName    string    `json:"headRefName"`
 	HeadRefOid     string    `json:"headRefOid"`
+	BaseRefName    string    `json:"baseRefName"`
 	Mergeable      string    `json:"mergeable"`
 	HeadRepository *struct {
 		NameWithOwner string `json:"nameWithOwner"`

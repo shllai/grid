@@ -97,6 +97,8 @@ export interface GridV2TabToolbarProps {
   onPlanZoomAction?: (cmd: { delta?: number; fit?: boolean }) => void;
   onPlanPauseToggle?: () => void;
   onPlanRetarget?: () => void;
+  onPlanEditAuthority?: () => void;
+  onPlanEditBaseBranch?: () => void;
   planSummary?: PlanTabSummary | null;
   onDragStartTab?: (tabId: string) => void;
   onDragEndTab?: () => void;
@@ -164,6 +166,8 @@ export function GridV2TabToolbar({
   onPlanZoomAction,
   onPlanPauseToggle,
   onPlanRetarget,
+  onPlanEditAuthority,
+  onPlanEditBaseBranch,
   planSummary,
   onDragStartTab,
   onDragEndTab,
@@ -813,6 +817,34 @@ export function GridV2TabToolbar({
 
               {planView && (
                 <div className="flex items-center gap-1 shrink-0">
+                  {onPlanEditAuthority && (
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-authority-${tab.id}`}
+                      title="Change plan authority (explore / build / deliver)"
+                      onClick={onPlanEditAuthority}
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold shrink-0 ${
+                        planSummary?.authority === "deliver"
+                          ? "border-signal-green/50 bg-signal-green/10 text-signal-green"
+                          : planSummary?.authority === "explore"
+                            ? "border-signal-yellow/50 bg-signal-yellow/10 text-signal-yellow"
+                            : "border-border bg-bg-primary text-text-secondary hover:border-accent hover:text-text-primary"
+                      }`}
+                    >
+                      auth: {planSummary?.authority ?? "build"} ▾
+                    </button>
+                  )}
+                  {onPlanEditBaseBranch && (
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-base-${tab.id}`}
+                      title="Edit forward-only base_branch"
+                      onClick={onPlanEditBaseBranch}
+                      className="rounded border border-border bg-bg-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-text-secondary hover:border-accent hover:text-text-primary shrink-0 max-w-[140px] truncate"
+                    >
+                      base: {planSummary?.baseBranch || "default"} ▾
+                    </button>
+                  )}
                   {onPlanPauseToggle && (
                     <button
                       type="button"
@@ -1348,9 +1380,37 @@ export function GridV2TabToolbar({
                   </>
                 )}
 
-                {planView && (onPlanPauseToggle || onPlanRetarget || ((planView.viewport.mode ?? "dag") === "dag" && onPlanZoomAction)) && (
+                {planView && (onPlanPauseToggle || onPlanRetarget || onPlanEditAuthority || onPlanEditBaseBranch || ((planView.viewport.mode ?? "dag") === "dag" && onPlanZoomAction)) && (
                   <>
                     <div className="my-1 border-t border-border" />
+                    {onPlanEditAuthority && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-menu-plan-authority-${tab.id}`}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          onPlanEditAuthority();
+                        }}
+                        className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                      >
+                        <span>Change Plan Authority…</span>
+                      </button>
+                    )}
+                    {onPlanEditBaseBranch && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-menu-plan-base-${tab.id}`}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          onPlanEditBaseBranch();
+                        }}
+                        className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                      >
+                        <span>Edit Plan Base Branch…</span>
+                      </button>
+                    )}
                     {onPlanPauseToggle && (
                       <button
                         type="button"

@@ -1,0 +1,5 @@
+# Plan authority preview, worktree cleanup, retry --worktree-mode, and preflight CLI help surface
+grid plan policy --help
+grid plan worktree cleanup --help
+grid plan preflight --help
+grid plan retry --help

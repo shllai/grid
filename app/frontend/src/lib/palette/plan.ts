@@ -89,8 +89,28 @@ export function buildPlanActiveControlsActions(opts: {
   paused?: boolean;
   onTogglePause?: () => void;
   onRetarget?: () => void;
+  onEditAuthority?: () => void;
+  onEditBaseBranch?: () => void;
 }): PlanPaletteAction[] {
   return [
+    ...(opts.onEditAuthority
+      ? [
+          {
+            id: "plan-edit-authority",
+            label: "Plan: Change Plan Authority…",
+            onSelect: opts.onEditAuthority,
+          },
+        ]
+      : []),
+    ...(opts.onEditBaseBranch
+      ? [
+          {
+            id: "plan-edit-base-branch",
+            label: "Plan: Edit Plan Base Branch…",
+            onSelect: opts.onEditBaseBranch,
+          },
+        ]
+      : []),
     ...(opts.onTogglePause
       ? [
           {
@@ -125,12 +145,16 @@ export function buildPlanPageActions(opts: {
   paused?: boolean;
   onTogglePause?: () => void;
   onRetarget?: () => void;
+  onEditAuthority?: () => void;
+  onEditBaseBranch?: () => void;
 }): PlanPaletteAction[] {
   return [
     ...buildPlanActiveControlsActions({
       paused: opts.paused,
       onTogglePause: opts.onTogglePause,
       onRetarget: opts.onRetarget,
+      onEditAuthority: opts.onEditAuthority,
+      onEditBaseBranch: opts.onEditBaseBranch,
     }),
     ...(opts.onSwitchToDag
       ? [

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -48,6 +50,13 @@ type Env struct {
 	ResolveRepo func(ctx context.Context, repoLabel, defaultRepo string) (string, error)
 	// HasFab reports whether repoPath contains a fab/ project directory.
 	HasFab func(repoPath string) bool
+	// DefaultBranch optionally resolves a repository's default branch name.
+	DefaultBranch func(ctx context.Context, repoPath string) string
+	// LookupEnv optionally overrides os.LookupEnv for launch preflight checks.
+	LookupEnv func(key string) (string, bool)
+	// RecordLaunchError optionally persists a structured LaunchError on the
+	// issue's Attempt when preflight fails before Enqueue.
+	RecordLaunchError func(ctx context.Context, itemID, repo, dispatchedBase string, err operator.AttemptError)
 
 	// Autopilot engine seams.
 	QueueSnapshot func(ctx context.Context) ([]autopilot.QueueSnapshotItem, error)
@@ -490,10 +499,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			case PROpen:
 				effMergeMode := effectiveIssueMode(*iss, policy)
 				if policy.BaseBranch != "" && pr.BaseRefName != "" && pr.BaseRefName != policy.BaseBranch {
-					note := fmt.Sprintf(
-						"Escalated by Plan Machine: PR #%d (%s) targets `%s`, expected base_branch `%s`. Retarget the PR base branch on GitHub and move this issue to Ready.",
-						pr.Number, pr.URL, pr.BaseRefName, policy.BaseBranch,
-					)
+					dispatchedBase := ""
+					if hasAP {
+						dispatchedBase = cmp.Or(strings.TrimSpace(apItem.DispatchedBase), strings.TrimSpace(apItem.Base))
+					}
+					note := formatBaseBranchMismatchComment(pr, dispatchedBase, policy.BaseBranch)
 					detail := fmt.Sprintf("PR #%d targets %s, expected base_branch %s", pr.Number, pr.BaseRefName, policy.BaseBranch)
 					flagIssueAlert(i, note, ActionEscalate, detail, pr.URL, "")
 					continue
@@ -639,9 +649,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		for _, ci := range preDispatch.AIFrontier {
 			iss := ci.Issue
 			effExecMode := ci.EffectiveMode
-			modeSource := ci.ModeSource
 			if effExecMode == "" {
-				effExecMode, modeSource = linear.ResolveExecutionMode(iss, policy)
+				effExecMode, _ = linear.ResolveExecutionMode(iss, policy)
 			}
 
 			//exhaustive:enforce
@@ -691,22 +700,50 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 					} else {
 						msg = fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
 					}
+					if !opts.DryRun && env.RecordLaunchError != nil {
+						nextSeq := 1
+						if exists && prevAtt.AttemptSeq > 0 {
+							nextSeq = prevAtt.AttemptSeq + 1
+						}
+						env.RecordLaunchError(ctx, itemID, cmp.Or(iss.Repo, policy.DefaultRepo), policy.BaseBranch, operator.AttemptError{
+							Code:       "repo_unresolved",
+							Phase:      operator.LaunchErrorPhasePreflight,
+							Message:    detail,
+							OccurredAt: env.now().UTC().Format(time.RFC3339),
+							AttemptSeq: nextSeq,
+						})
+					}
 					flagIssueAlert(idx, msg, ActionEscalate, detail, "", "")
 					continue
 				}
 				repoPath = r
 			}
 
-			// Fail-closed fab/ guard for explicit fab mode (iss.ExecutionMode == fab
-			// or default_mode == fab) rather than silently downgrading to code.
-			if effExecMode == linear.ExecutionModeFab && env.HasFab != nil && !env.HasFab(repoPath) {
-				if iss.ExecutionMode == linear.ExecutionModeFab || modeSource == linear.ExecutionModeSourcePlanDefault {
-					idx := idxByKey[iss.Identifier]
-					msg := fmt.Sprintf("Escalated by Plan Machine: issue %s is configured for `fab` execution mode, but repo `%s` has no `fab/` directory. Initialize fab or switch the issue mode to `code`.", iss.Identifier, repoPath)
-					flagIssueAlert(idx, msg, ActionEscalate, "fab mode requires fab/ directory in "+repoPath, "", "")
-					continue
+			// Run Launch Preflight (mode, fab/, WORKTREE_INIT_SCRIPT / SHL-134)
+			// before creating any worktree or mutating Linear state.
+			pf := evaluateLaunchPreflight(ctx, g, iss, env, repoPath, true)
+			if pf.Status == PreflightError {
+				idx := idxByKey[iss.Identifier]
+				if !opts.DryRun && env.RecordLaunchError != nil {
+					nextSeq := 1
+					if exists && prevAtt.AttemptSeq > 0 {
+						nextSeq = prevAtt.AttemptSeq + 1
+					}
+					env.RecordLaunchError(ctx, itemID, repoPath, pf.BaseBranch, operator.AttemptError{
+						Code:       pf.Code,
+						Phase:      operator.LaunchErrorPhasePreflight,
+						Message:    pf.Message,
+						OccurredAt: env.now().UTC().Format(time.RFC3339),
+						AttemptSeq: nextSeq,
+					})
 				}
-				effExecMode = linear.ExecutionModeCode
+				flagIssueAlert(idx, formatPreflightEscalationComment(iss, pf), ActionEscalate, pf.Message, "", "")
+				continue
+			}
+			if pf.ExecutionMode != "" && pf.ExecutionMode != "unset" {
+				if parsed, pErr := linear.ParseExecutionMode(pf.ExecutionMode); pErr == nil {
+					effExecMode = parsed
+				}
 			}
 
 			// Claim-before-spawn guard: re-read issue from Linear before spawning
@@ -752,6 +789,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				}
 			}
 			entryBase := dispatchBaseBranchForMode(policy, effExecMode, stackStrategy, needsCodeFrom)
+			dispatchedBase := snapshotDispatchedBase(ctx, env, repoPath, policy, effExecMode, stackStrategy, needsCodeFrom, entryBase)
 			nextSeq := 1
 			if exists && prevAtt.AttemptSeq > 0 {
 				nextSeq = prevAtt.AttemptSeq + 1
@@ -760,6 +798,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				ID:              itemID,
 				Repo:            repoPath,
 				Base:            entryBase,
+				DispatchedBase:  dispatchedBase,
 				Task:            packet,
 				Plain:           plain,
 				Runner:          runner,
@@ -1214,6 +1253,69 @@ func dispatchBaseBranchForMode(policy linear.ProjectPolicy, mode linear.Executio
 		return ""
 	}
 	return policy.BaseBranch
+}
+
+func snapshotDispatchedBase(
+	ctx context.Context,
+	env Env,
+	repoPath string,
+	policy linear.ProjectPolicy,
+	mode linear.ExecutionMode,
+	stackStrategy autopilot.StackStrategy,
+	needsCodeFrom []string,
+	entryBase string,
+) string {
+	if !linear.IsPRProducingMode(mode) {
+		return ""
+	}
+	if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 0 {
+		return strings.TrimSpace(needsCodeFrom[0])
+	}
+	if strings.TrimSpace(entryBase) != "" {
+		return strings.TrimSpace(entryBase)
+	}
+	if strings.TrimSpace(policy.BaseBranch) != "" {
+		return strings.TrimSpace(policy.BaseBranch)
+	}
+	if env.DefaultBranch != nil {
+		if b := strings.TrimSpace(env.DefaultBranch(ctx, repoPath)); b != "" {
+			return b
+		}
+	}
+	return resolveRepoDefaultBranch(ctx, repoPath)
+}
+
+func resolveRepoDefaultBranch(ctx context.Context, repoPath string) string {
+	trimmed := strings.TrimSpace(repoPath)
+	if trimmed == "" {
+		return ""
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	cctx, cancel := context.WithTimeout(ctx, gitInspectTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "git", "-C", trimmed, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	ref := strings.TrimSpace(string(out))
+	ref = strings.TrimPrefix(ref, "origin/")
+	return strings.TrimSpace(ref)
+}
+
+func formatBaseBranchMismatchComment(pr PRInfo, dispatchedBase, policyBase string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s PR #%d (%s) targets `%s`, while plan `base_branch` is now `%s`.",
+		BaseBranchMismatchCommentPrefix, pr.Number, pr.URL, pr.BaseRefName, policyBase)
+	if strings.TrimSpace(dispatchedBase) != "" {
+		fmt.Fprintf(&b, "\n- Dispatched base: `%s`", strings.TrimSpace(dispatchedBase))
+	}
+	fmt.Fprintf(&b, "\n- PR base: `%s`\n- Plan base_branch: `%s`\n\nChoose an explicit action: retarget PR #%d's base branch to `%s` on GitHub, merge it manually into `%s`, or retry with a fresh worktree against `%s`.",
+		pr.BaseRefName, policyBase, pr.Number, policyBase, pr.BaseRefName, policyBase)
+	return b.String()
 }
 
 func dispatchAutoMergeForMode(policy linear.ProjectPolicy, mode linear.ExecutionMode, effMode string) bool {

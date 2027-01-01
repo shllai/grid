@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"grid/internal/linear"
+	"grid/internal/planmachine"
 
 	"github.com/spf13/cobra"
 )
@@ -21,13 +22,15 @@ func newPlanPolicyCmd() *cobra.Command {
 	var flags planFlags
 	var authority, mergeMode, defaultRepo, ownerHost, baseBranch, defaultMode string
 	var reviewCap int
+	var preview, dryRun bool
 
 	cmd := &cobra.Command{
 		Use:   "policy [<project-id-or-url>]",
-		Short: "Inspect or update a Linear Project's ## Policy",
+		Short: "Inspect, preview, or update a Linear Project's ## Policy",
 		Example: `  grid plan policy
+  grid plan policy --authority deliver --preview
   grid plan policy --authority deliver --merge-mode merge-auto --review-cap 5
-  grid plan policy --merge-mode integration-branch --base-branch feat/unified-op
+  grid plan policy --base-branch release/v0.2 --dry-run
   grid plan policy 573761b6c268 --default-repo "" --owner-host "" --base-branch ""`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -67,6 +70,10 @@ func newPlanPolicyCmd() *cobra.Command {
 				mutating = true
 			}
 
+			isPreview := preview || dryRun
+			if isPreview && !mutating {
+				return finishPlanResult(sink, flags.asJSON, nil, usageError(errors.New("--preview/--dry-run requires at least one policy flag")))
+			}
 			if mutating {
 				if err := patch.Validate(); err != nil {
 					return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
@@ -76,6 +83,18 @@ func newPlanPolicyCmd() *cobra.Command {
 			client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, flags.server, flags.workspace, flags.account, true)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+
+			if isPreview {
+				prev, err := client.PreviewPlanPolicy(cmd.Context(), slug, patch, flags.account)
+				if err != nil {
+					return finishPlanResult(sink, flags.asJSON, nil, err)
+				}
+				if flags.asJSON {
+					return sink.Envelope(prev, nil)
+				}
+				renderPlanPolicyPreview(sink, prev)
+				return nil
 			}
 
 			if !mutating {
@@ -120,7 +139,49 @@ func newPlanPolicyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ownerHost, "owner-host", "", "Set owner_host for single-owner tick fencing (empty string clears it)")
 	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Set base_branch target for build worktrees and PRs (empty string clears it)")
 	cmd.Flags().StringVar(&defaultMode, "default-mode", "", "Set default_mode for unlabeled issues (fab|code|agent|operator|human; empty string clears it)")
+	cmd.Flags().BoolVar(&preview, "preview", false, "Preview policy impact (eligible deliver merges and forward-only base_branch PRs) without mutating Linear")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Alias for --preview")
 	return cmd
+}
+
+func renderPlanPolicyPreview(sink outputSink, prev planmachine.PolicyPreviewResult) {
+	sink.Dataf("Policy preview for %s (%s -> %s):\n",
+		prev.ProjectSlug, prev.CurrentPolicy.Authority, prev.ProposedPolicy.Authority)
+	if prev.AuthorityPreview.EnablingDeliver {
+		sink.Dataf("  Eligible immediate merges (%d):\n", len(prev.AuthorityPreview.EligibleImmediateMerges))
+		for _, m := range prev.AuthorityPreview.EligibleImmediateMerges {
+			draftTag := ""
+			if m.WouldReadyDraft {
+				draftTag = " [would ready draft]"
+			}
+			sink.Dataf("    - %s PR #%d (%s) base=%s checks=%s%s\n",
+				m.IssueKey, m.PRNumber, m.PRURL, m.BaseRefName, m.Checks, draftTag)
+		}
+		if len(prev.AuthorityPreview.IneligibleOpenPRs) > 0 {
+			sink.Dataf("  Ineligible open PRs (%d):\n", len(prev.AuthorityPreview.IneligibleOpenPRs))
+			for _, in := range prev.AuthorityPreview.IneligibleOpenPRs {
+				sink.Dataf("    - %s PR #%d: %s\n", in.IssueKey, in.PRNumber, in.Reason)
+			}
+		}
+		sink.Dataf("  Backlog unchanged: %d\n", prev.AuthorityPreview.BacklogUnchangedCount)
+		sink.Dataf("  Note: %s\n", prev.AuthorityPreview.ReleaseAuthorizationNote)
+	}
+	if prev.BaseBranchPreview.Changing {
+		sink.Dataf("  Base branch change: %q -> %q\n", prev.BaseBranchPreview.PreviousBase, prev.BaseBranchPreview.ProposedBase)
+		sink.Dataf("  Note: %s\n", prev.BaseBranchPreview.ForwardOnlyNote)
+		if len(prev.BaseBranchPreview.InFlightWorkersUnchanged) > 0 {
+			sink.Dataf("  In-flight workers keeping snapshotted base (%d):\n", len(prev.BaseBranchPreview.InFlightWorkersUnchanged))
+			for _, w := range prev.BaseBranchPreview.InFlightWorkersUnchanged {
+				sink.Dataf("    - %s (dispatched_base=%s)\n", w.IssueKey, w.DispatchedBase)
+			}
+		}
+		if len(prev.BaseBranchPreview.OldBaseOpenPRs) > 0 {
+			sink.Dataf("  Open PRs on old base to flag (%d):\n", len(prev.BaseBranchPreview.OldBaseOpenPRs))
+			for _, pr := range prev.BaseBranchPreview.OldBaseOpenPRs {
+				sink.Dataf("    - %s PR #%d targets %s (proposed %s)\n", pr.IssueKey, pr.PRNumber, pr.PRBase, pr.ProposedBase)
+			}
+		}
+	}
 }
 
 func renderPlanPolicyRead(sink outputSink, rec planPolicyCLIReceipt) {

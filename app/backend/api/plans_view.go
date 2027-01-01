@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"grid/internal/autopilot"
 	"grid/internal/config"
 	"grid/internal/fabstatus"
 	"grid/internal/gitinfo"
@@ -23,7 +22,6 @@ import (
 	"grid/internal/operator"
 	"grid/internal/planmachine"
 	"grid/internal/prstatus"
-	"grid/internal/serverruntime"
 	"grid/internal/tmux"
 )
 
@@ -99,12 +97,15 @@ type planTabView struct {
 }
 
 type planPRView struct {
-	Number  int    `json:"number"`
-	URL     string `json:"url"`
-	State   string `json:"state"`
-	IsDraft bool   `json:"is_draft"`
-	Checks  string `json:"checks"`
-	Review  string `json:"review"`
+	Number             int    `json:"number"`
+	URL                string `json:"url"`
+	State              string `json:"state"`
+	IsDraft            bool   `json:"is_draft"`
+	Checks             string `json:"checks"`
+	Review             string `json:"review"`
+	BaseRefName        string `json:"base_ref_name,omitempty"`
+	BaseMismatch       bool   `json:"base_mismatch,omitempty"`
+	ExpectedBaseBranch string `json:"expected_base_branch,omitempty"`
 }
 
 type planOperatorClaimView struct {
@@ -148,10 +149,16 @@ type planIssueView struct {
 	UnmetBlockers       []string                      `json:"unmet_blockers"`
 	CanceledBlockers    []string                      `json:"canceled_blockers"`
 	Result              *linear.ResultRecord          `json:"result"`
-	Tabs                []planTabView                 `json:"tabs"`
-	PR                  *planPRView                   `json:"pr"`
-	OperatorClaim       *planOperatorClaimView        `json:"operator_claim,omitempty"`
-	RepoRecovery        *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
+	Tabs                []planTabView                        `json:"tabs"`
+	PR                  *planPRView                          `json:"pr"`
+	OperatorClaim       *planOperatorClaimView               `json:"operator_claim,omitempty"`
+	RepoRecovery        *planmachine.RepoRecoveryView        `json:"repo_recovery,omitempty"`
+	DispatchedBase      string                               `json:"dispatched_base,omitempty"`
+	BaseBranchMismatch  *planmachine.BaseBranchMismatchView  `json:"base_branch_mismatch,omitempty"`
+	Worktree            *planmachine.PlanWorktreeView        `json:"worktree,omitempty"`
+	Preflight           *planmachine.PlanLaunchPreflightView `json:"preflight,omitempty"`
+	LaunchError         *operator.AttemptError               `json:"launch_error,omitempty"`
+	RetryError          *operator.AttemptError               `json:"retry_error,omitempty"`
 }
 
 type planDetail struct {
@@ -163,8 +170,9 @@ type planDetail struct {
 	Issues        []planIssueView           `json:"issues"`
 	HumanQueue    []string                  `json:"human_queue"`
 	// ClearQueue is HumanQueue as cards, in the same order.
-	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
-	HITLQuiescent    bool                      `json:"hitl_quiescent"`
+	ClearQueue       []planmachine.BlockerCard    `json:"clear_queue"`
+	QuietSummary     *planmachine.PlanQuietSummary `json:"quiet_summary,omitempty"`
+	HITLQuiescent    bool                         `json:"hitl_quiescent"`
 	PlanComplete     bool                      `json:"plan_complete"`
 	FetchedAt        time.Time                 `json:"fetched_at"`
 	Stale            bool                      `json:"stale,omitempty"`
@@ -638,6 +646,10 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	for _, iss := range g.Issues {
 		effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
 		prView := planIssuePRForMode(iss.Identifier, effMode, tabs[iss.Identifier], prs, snapshot)
+		if prView != nil && isOpenPRState(prView.State) && g.Project.Policy.BaseBranch != "" && prView.BaseRefName != "" && prView.BaseRefName != g.Project.Policy.BaseBranch {
+			prView.BaseMismatch = true
+			prView.ExpectedBaseBranch = g.Project.Policy.BaseBranch
+		}
 		prViews[iss.Identifier] = prView
 		if iss.CanonicalState == linear.StateInProgress && linear.IsPRProducingMode(effMode) && prView != nil && isOpenPRState(prView.State) {
 			if openPRKeys == nil {
@@ -646,7 +658,8 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 			openPRKeys[iss.Identifier] = true
 		}
 	}
-	claimsByKey := s.planOperatorClaimsByKey(ctx, accountKey, g.Project, workspaces)
+	attemptsByKey := s.planAttemptsByKey(ctx, accountKey, g.Project, workspaces)
+	claimsByKey := claimsFromAttempts(attemptsByKey)
 	board := classifyPlanWithPRs(g, openPRKeys)
 	p := g.Project
 	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
@@ -680,6 +693,10 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	for _, ci := range board.frontier.HumanFrontier {
 		detail.HumanQueue = append(detail.HumanQueue, ci.Issue.Identifier)
 	}
+	cardByKey := make(map[string]*planmachine.BlockerCard, len(detail.ClearQueue))
+	for i := range detail.ClearQueue {
+		cardByKey[detail.ClearQueue[i].Key] = &detail.ClearQueue[i]
+	}
 	for _, iss := range g.Issues {
 		view := planIssue(iss, g.Project.Policy, board.byKey[iss.Identifier])
 		issueTabs := tabs[iss.Identifier]
@@ -688,9 +705,32 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		}
 		view.PR = prViews[iss.Identifier]
 		view.OperatorClaim = claimsByKey[iss.Identifier]
+		if att, hasAtt := attemptsByKey[iss.Identifier]; hasAtt {
+			view.DispatchedBase = cmp.Or(att.DispatchedBase, att.Base)
+			view.LaunchError = operator.CloneAttemptError(att.LaunchError)
+			view.RetryError = operator.CloneAttemptError(att.RetryError)
+		}
+		if view.PR != nil && isOpenPRState(view.PR.State) && view.PR.BaseMismatch {
+			view.BaseBranchMismatch = planmachine.BuildBaseBranchMismatchView(
+				view.PR.Number,
+				view.PR.URL,
+				view.PR.BaseRefName,
+				view.DispatchedBase,
+				p.Policy.BaseBranch,
+			)
+		}
+		if card := cardByKey[iss.Identifier]; card != nil {
+			if view.BaseBranchMismatch != nil {
+				card.BaseBranchMismatch = view.BaseBranchMismatch
+			} else if card.BaseBranchMismatch != nil {
+				view.BaseBranchMismatch = card.BaseBranchMismatch
+			}
+		}
 		detail.Issues = append(detail.Issues, view)
 	}
 	s.populateStuckPaneTails(ctx, &detail, tabs)
+	s.populatePlanWorktreesAndPreflights(ctx, accountKey, g, &detail, tabs, attemptsByKey, workspaces)
+	detail.QuietSummary = s.computePlanQuietSummary(ctx, accountKey, g, board, workspaces, tabs, attemptsByKey, prViews)
 	return detail, nil
 }
 
@@ -844,48 +884,6 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 			detail.Issues[target.issueIdx].Tabs[target.tabIdx].PaneTail = results[idx]
 		}
 	}
-}
-
-func (s *Server) planOperatorClaimsByKey(ctx context.Context, accountKey string, p linear.Project, workspaces []string) map[string]*planOperatorClaimView {
-	hostID := ""
-	if len(workspaces) > 0 {
-		hostID = workspaces[0]
-	}
-	statePath := ""
-	if sp, err := s.operatorStatePath(ctx, hostID); err == nil && sp != "" {
-		statePath = sp
-	} else {
-		statePath = s.operatorStatePathForHandoff()
-	}
-	if statePath == "" {
-		return nil
-	}
-	pk, err := serverruntime.ResolvePlanKeyFromContext(accountKey, p.URL, "", p.SlugID)
-	if err != nil {
-		return nil
-	}
-	items, err := autopilot.SnapshotPlanQueue(statePath, pk)
-	if err != nil {
-		return nil
-	}
-	out := map[string]*planOperatorClaimView{}
-	for _, it := range items {
-		if it.OperatorTabID == "" && it.ClaimReleasedAt == "" && it.ReportStatus == "" && it.ExecutionMode != string(linear.ExecutionModeOperator) {
-			continue
-		}
-		out[it.IssueKey] = &planOperatorClaimView{
-			OperatorTabID:  it.OperatorTabID,
-			AttemptSeq:     it.AttemptSeq,
-			ClaimedAt:      it.ClaimedAt,
-			ReleasedAt:     it.ClaimReleasedAt,
-			ReleasedReason: it.ClaimReleasedReason,
-			ReportStatus:   it.ReportStatus,
-			ReportEvidence: it.ReportEvidence,
-			MissingChecks:  append([]string(nil), it.ReportMissingChecks...),
-			ReportedAt:     it.ReportedAt,
-		}
-	}
-	return out
 }
 
 func planIssue(iss linear.Issue, policy linear.ProjectPolicy, ci linear.ClassifiedIssue) planIssueView {
@@ -1185,10 +1183,21 @@ func planIssuePRForMode(key string, mode linear.ExecutionMode, tabs []planTab, p
 		if !ok {
 			return nil
 		}
-		view = &planPRView{Number: st.Number, URL: st.URL, State: st.State, IsDraft: st.IsDraft, Checks: st.Checks, Review: st.ReviewDecision}
+		view = &planPRView{
+			Number:      st.Number,
+			URL:         st.URL,
+			State:       st.State,
+			IsDraft:     st.IsDraft,
+			Checks:      st.Checks,
+			Review:      st.ReviewDecision,
+			BaseRefName: st.BaseRefName,
+		}
 	}
 	if st, ok := snapshot[view.URL]; ok {
 		view.State, view.IsDraft, view.Checks, view.Review = st.State, st.IsDraft, st.Checks, st.ReviewDecision
+		if st.BaseRefName != "" {
+			view.BaseRefName = st.BaseRefName
+		}
 	}
 	return view
 }

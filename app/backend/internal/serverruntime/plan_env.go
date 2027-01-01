@@ -2,7 +2,6 @@ package serverruntime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -213,6 +212,9 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 		DropRetryable: func(dCtx context.Context, itemID string) (autopilot.Leftover, error) {
 			return autopilot.RemoveRetryable(dCtx, apEnv, itemID)
 		},
+		RecordLaunchError: func(rCtx context.Context, itemID, repo, dispatchedBase string, attErr operator.AttemptError) {
+			_ = autopilot.RecordLaunchError(rCtx, apEnv, itemID, repo, dispatchedBase, attErr)
+		},
 		Notify: opts.Notify,
 		Dedupe: opts.Dedupe,
 		Wake: func(_ context.Context, reason string) {
@@ -384,57 +386,41 @@ func (s GridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 		if req.NewBranch != "" && req.CheckoutBranch == "" {
 			argv = append(argv, req.NewBranch)
 		}
-		var out string
-		var err error
+		var (
+			out    string
+			stderr string
+			err    error
+		)
 		runner := s.runOrDefault()
 		if _, isExec := runner.(autopilot.ExecRunner); isExec {
+			hasFab := fabconfig.IsFabProject(req.Repo)
 			res, rerr := stdioexec.DefaultPool.Run(ctx, stdioexec.Call{
 				Binary:  "wt",
 				Args:    argv[1:],
 				Dir:     req.Repo,
 				Timeout: riff.WtTimeout,
-				Env: append(os.Environ(),
-					"GIT_CONFIG_COUNT=1",
-					"GIT_CONFIG_KEY_0=branch.autoSetupMerge",
-					"GIT_CONFIG_VALUE_0=false",
-				),
+				Env:     BuildWtCreateEnv(os.Environ(), req.Repo, hasFab),
 			})
 			out = string(res.Stdout)
-			if rerr != nil {
-				err = fmt.Errorf("%s: %w", strings.TrimSpace(string(res.Stderr)), rerr)
-			}
+			stderr = string(res.Stderr)
+			err = rerr
 		} else {
 			out, err = runner.Run(ctx, req.Repo, argv...)
 		}
-		if err != nil {
-			return autopilot.SpawnResult{}, fmt.Errorf("wt create: %w", err)
+		envReceipt, decErr := decodeWtCreateResult(out, stderr, err)
+		if decErr != nil {
+			var wtErr *riff.WtCreateError
+			if errors.As(decErr, &wtErr) {
+				return autopilot.SpawnResult{}, decErr
+			}
+			return autopilot.SpawnResult{}, fmt.Errorf("wt create: %w", decErr)
 		}
-		var envReceipt struct {
-			OK     bool `json:"ok"`
-			Result *struct {
-				Path    string `json:"path"`
-				Branch  string `json:"branch"`
-				BaseSHA string `json:"base_sha"`
-			} `json:"result"`
-			Path    string `json:"path"`
-			Branch  string `json:"branch"`
-			BaseSHA string `json:"base_sha"`
-		}
-		if uerr := json.Unmarshal([]byte(strings.TrimSpace(out)), &envReceipt); uerr != nil {
-			return autopilot.SpawnResult{}, fmt.Errorf("parse wt create receipt: %w (out=%q)", uerr, out)
-		}
-		if envReceipt.Result != nil && envReceipt.Result.Path != "" {
-			worktreePath = envReceipt.Result.Path
-			branch = envReceipt.Result.Branch
-			baseSHA = envReceipt.Result.BaseSHA
-		} else if envReceipt.Path != "" {
-			worktreePath = envReceipt.Path
-			branch = envReceipt.Branch
-			baseSHA = envReceipt.BaseSHA
-		}
-		if worktreePath == "" {
+		if envReceipt.Path == "" {
 			return autopilot.SpawnResult{}, fmt.Errorf("wt create receipt missing path (out=%q)", out)
 		}
+		worktreePath = envReceipt.Path
+		branch = envReceipt.Branch
+		baseSHA = envReceipt.BaseSHA
 		createdNewWorktree = true
 		if req.Prepare != nil {
 			if perr := req.Prepare(ctx, worktreePath); perr != nil {
@@ -527,6 +513,53 @@ func (s GridPlanSpawner) runOrDefault() autopilot.Runner {
 		return s.Run
 	}
 	return autopilot.ExecRunner{}
+}
+
+// BuildWtCreateEnv prepares the subprocess environment for `wt create`.
+// When target repo is non-Fab, any inherited host-env WORKTREE_INIT_SCRIPT is
+// stripped whenever the repo does not define WORKTREE_INIT_SCRIPT in its own
+// .envrc OR when the inherited host-env script invokes `fab` (preventing
+// leaked daemon direnv settings such as "fab sync" from failing wt init,
+// even when .envrc defines its own non-Fab script — SHL-134).
+func BuildWtCreateEnv(baseEnv []string, repoPath string, hasFab bool) []string {
+	repoDefinesInit := false
+	if !hasFab {
+		_, repoDefinesInit = planmachine.ResolveRepoWorktreeInitScript(repoPath)
+	}
+	out := make([]string, 0, len(baseEnv)+3)
+	for _, kv := range baseEnv {
+		if !hasFab {
+			if val, isInit := strings.CutPrefix(kv, "WORKTREE_INIT_SCRIPT="); isInit {
+				if !repoDefinesInit || planmachine.ScriptInvokesFab(val) {
+					continue
+				}
+			}
+		}
+		out = append(out, kv)
+	}
+	out = append(out,
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=branch.autoSetupMerge",
+		"GIT_CONFIG_VALUE_0=false",
+	)
+	return out
+}
+
+func decodeWtCreateResult(out, stderr string, runErr error) (riff.WtCreateReceipt, error) {
+	rec, err := riff.DecodeWtCreateReceipt([]byte(out), []byte(stderr), runErr, true)
+	if err == nil {
+		return rec, nil
+	}
+	if errors.Is(err, riff.ErrWtCreateReceiptDecode) {
+		if runErr != nil {
+			if msg := strings.TrimSpace(stderr); msg != "" {
+				return riff.WtCreateReceipt{}, fmt.Errorf("%s: %w", msg, runErr)
+			}
+			return riff.WtCreateReceipt{}, runErr
+		}
+		return riff.WtCreateReceipt{}, fmt.Errorf("%w (out=%q)", err, out)
+	}
+	return riff.WtCreateReceipt{}, err
 }
 
 // ResolvePlanQueueGroup derives the group tag from the first entry's repo basename.

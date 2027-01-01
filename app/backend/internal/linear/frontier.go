@@ -228,6 +228,12 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 						Why:       "Plan Operator placed issue on hold",
 						NextToRun: "human reviews missing checks and retries (grid plan retry) or Operator re-reports",
 					}
+				case AlertBaseBranchMismatch:
+					ci.Reason = "open PR targets an old base_branch"
+					ci.Explanation = Explanation{
+						Why:       "open PR targets an older base_branch than ## Policy base_branch",
+						NextToRun: "retarget PR base on GitHub, merge manually into old base, or retry against new base",
+					}
 				case AlertEscalated:
 					ci.Reason = "escalated by Plan Machine"
 					ci.Explanation = Explanation{

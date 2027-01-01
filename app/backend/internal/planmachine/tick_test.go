@@ -2754,3 +2754,71 @@ func TestTick_BacklogWithLiveOrExitedAttemptNeverRepairedOrDispatched(t *testing
 		}
 	}
 }
+
+func TestTick_DispatchedBaseSnapshotAndOldBasePRFlagging(t *testing.T) {
+	fl := newFakeLinear(linear.ProjectPolicy{
+		Authority:  linear.AuthorityDeliver,
+		MergeMode:  linear.MergeModeMergeAuto,
+		BaseBranch: "release/v0.2",
+	},
+		linear.Issue{ID: "1", Identifier: "SHL-180", Title: "Old PR", Kind: linear.KindBuild, ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateInReview},
+		linear.Issue{ID: "2", Identifier: "SHL-181", Title: "In flight", Kind: linear.KindBuild, ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateInProgress},
+		linear.Issue{ID: "3", Identifier: "SHL-182", Title: "New dispatch", Kind: linear.KindBuild, ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateReady},
+	)
+
+	prProbe := &fakePRProbe{
+		prs: map[string]PRInfo{
+			"SHL-180": {Number: 80, URL: "https://github.com/o/r/pull/80", State: PROpen, BaseRefName: "main", ChecksGreen: true},
+			"SHL-181": {State: PRNone},
+		},
+	}
+	var enqueued []autopilot.Entry
+	panes := map[string]operator.PaneInfo{"tab_111111111111": {PaneID: "tab_111111111111", AgentState: "active"}}
+	env := Env{
+		Linear:  fl,
+		PlanKey: testPlanKey,
+		PR:      prProbe,
+		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+			return panes, nil
+		},
+		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return []autopilot.QueueSnapshotItem{
+				{ID: AutopilotItemID(testPlanKey, "SHL-180"), DispatchedBase: "main", Base: "main"},
+				{ID: AutopilotItemID(testPlanKey, "SHL-181"), Pane: "tab_111111111111", DispatchedBase: "main", Base: "main"},
+			}, nil
+		},
+		ResolveRepo: func(context.Context, string, string) (string, error) { return "/tmp/repo", nil },
+		Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+			enqueued = append(enqueued, entries...)
+			return nil
+		},
+	}
+
+	res, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if len(prProbe.readied) != 0 || len(prProbe.merged) != 0 {
+		t.Fatalf("old-base PR must never be readied or merged: readied=%v merged=%v", prProbe.readied, prProbe.merged)
+	}
+	if alertKind, _ := linear.ActiveAlert(fl.graph.Issues[0].Comments); alertKind != linear.AlertBaseBranchMismatch {
+		t.Fatalf("expected AlertBaseBranchMismatch on SHL-180, got %q (comments=%+v)", alertKind, fl.graph.Issues[0].Comments)
+	}
+	if !strings.Contains(fl.graph.Issues[0].Comments[0].Body, "Dispatched base: `main`") {
+		t.Fatalf("expected Dispatched base in comment, got %q", fl.graph.Issues[0].Comments[0].Body)
+	}
+	if len(enqueued) != 1 || enqueued[0].ID != AutopilotItemID(testPlanKey, "SHL-182") || enqueued[0].DispatchedBase != "release/v0.2" || enqueued[0].Base != "release/v0.2" {
+		t.Fatalf("expected SHL-182 dispatched with DispatchedBase=release/v0.2, got %+v", enqueued)
+	}
+	cards := ClearQueueForFrontier(fl.graph, res.Frontier)
+	if len(cards) != 1 || cards[0].Key != "SHL-180" || cards[0].Type != BlockerBaseBranchMismatch {
+		t.Fatalf("expected SHL-180 BlockerBaseBranchMismatch card in Needs You, got %+v", cards)
+	}
+	// Second Tick must be idempotent (no duplicate comment).
+	if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+		t.Fatalf("second Tick: %v", err)
+	}
+	if len(fl.graph.Issues[0].Comments) != 1 {
+		t.Fatalf("expected idempotent 1 comment on SHL-180, got %d", len(fl.graph.Issues[0].Comments))
+	}
+}

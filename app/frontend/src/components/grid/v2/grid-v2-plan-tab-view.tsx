@@ -7,6 +7,7 @@ import {
   type PlanDetail,
   type PlanIssue,
   type PlanRow,
+  type QuietActionKind,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { LogoSpinner } from "@/components/logo-spinner";
@@ -19,6 +20,9 @@ import {
 } from "@/components/plan/dag-canvas";
 import { computeDagLayout, filterVisiblePlanIssues } from "@/components/plan/dag-layout";
 import { IssueInspector } from "@/components/plan/issue-inspector";
+import { PlanAuthorityModal } from "@/components/plan/plan-authority-modal";
+import { PlanBaseBranchModal } from "@/components/plan/plan-base-branch-modal";
+import { PlanQuietBanner } from "@/components/plan/plan-quiet-banner";
 import { PlanRetargetModal } from "@/components/plan/plan-retarget-modal";
 import {
   BUCKET_META,
@@ -60,7 +64,7 @@ export const PLAN_TAB_COMMAND_EVENT = "grid:plan-tab-command";
 
 export interface PlanActionCommand {
   id: number;
-  type: "toggle_pause" | "retarget";
+  type: "toggle_pause" | "retarget" | "edit_authority" | "edit_base_branch";
   issueKey?: string;
 }
 
@@ -69,6 +73,8 @@ export interface PlanTabSummary {
   total: number;
   zoom: number;
   paused?: boolean;
+  authority?: string;
+  baseBranch?: string;
 }
 
 export interface GridV2PlanTabViewProps {
@@ -281,6 +287,8 @@ export function GridV2PlanTabView({
   const [listStateNotice, setListStateNotice] = useState<string | null>(null);
   const [retargetOpen, setRetargetOpen] = useState(false);
   const [retargetKeys, setRetargetKeys] = useState<string[] | undefined>(undefined);
+  const [authorityOpen, setAuthorityOpen] = useState(false);
+  const [baseBranchOpen, setBaseBranchOpen] = useState(false);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [liveZoom, setLiveZoom] = useState<number>(
     typeof viewport.zoom === "number" && viewport.zoom > 0 ? viewport.zoom : 1,
@@ -444,13 +452,24 @@ export function GridV2PlanTabView({
   const totalCount = detail?.issues.length ?? 0;
 
   const isPaused = Boolean(detail?.project?.paused);
+  const authority = detail?.project?.policy?.authority;
+  const baseBranch = detail?.project?.policy?.base_branch;
 
   useEffect(() => {
     onPlanSummaryChange?.(
       tab.id,
-      detail ? { done: doneCount, total: totalCount, zoom: liveZoom, paused: isPaused } : null,
+      detail
+        ? {
+            done: doneCount,
+            total: totalCount,
+            zoom: liveZoom,
+            paused: isPaused,
+            authority,
+            baseBranch,
+          }
+        : null,
     );
-  }, [detail, doneCount, isPaused, liveZoom, onPlanSummaryChange, tab.id, totalCount]);
+  }, [authority, baseBranch, detail, doneCount, isPaused, liveZoom, onPlanSummaryChange, tab.id, totalCount]);
 
   useEffect(() => {
     return () => {
@@ -513,6 +532,10 @@ export function GridV2PlanTabView({
       handleTogglePause();
     } else if (actionCommand.type === "retarget") {
       handleOpenRetarget(actionCommand.issueKey);
+    } else if (actionCommand.type === "edit_authority") {
+      setAuthorityOpen(true);
+    } else if (actionCommand.type === "edit_base_branch") {
+      setBaseBranchOpen(true);
     }
   }, [actionCommand, handleOpenRetarget, handleTogglePause]);
 
@@ -524,6 +547,10 @@ export function GridV2PlanTabView({
         handleTogglePause();
       } else if (ev.detail?.type === "retarget") {
         handleOpenRetarget(typeof ev.detail?.issueKey === "string" ? ev.detail.issueKey : undefined);
+      } else if (ev.detail?.type === "edit_authority") {
+        setAuthorityOpen(true);
+      } else if (ev.detail?.type === "edit_base_branch") {
+        setBaseBranchOpen(true);
       }
     };
     document.addEventListener(PLAN_TAB_COMMAND_EVENT, onPlanCmd);
@@ -562,6 +589,49 @@ export function GridV2PlanTabView({
       planQueue?.openQueue(focusKey);
     },
     [planQueue],
+  );
+
+  const handleQuietAction = useCallback(
+    (kind: QuietActionKind, targetIssueKey?: string) => {
+      switch (kind) {
+        case "resume_dispatch":
+          handleTogglePause();
+          return;
+        case "promote_authority":
+          setAuthorityOpen(true);
+          return;
+        case "open_needs_you":
+          if (targetIssueKey) handleSelectIssue(targetIssueKey);
+          handleOpenClearQueue(targetIssueKey);
+          return;
+        case "assign_operator": {
+          const pill = document.querySelector<HTMLElement>(
+            `[data-testid="grid-v2-plan-operator-pill-${tab.id}"]`,
+          );
+          if (pill) {
+            pill.focus();
+            pill.click();
+          } else {
+            toast?.addToast("Assign a Plan Operator Tab from the toolbar OP pill.", "info");
+          }
+          return;
+        }
+        case "bind_host":
+          toast?.addToast(
+            "No execution host bound — select an execution host from the Plans sidebar or Execution Host menu.",
+            "info",
+          );
+          return;
+        case "review_old_base_prs":
+        case "promote_backlog":
+        case "inspect_issue":
+          if (targetIssueKey) handleSelectIssue(targetIssueKey);
+          return;
+        case "none":
+          return;
+      }
+    },
+    [handleOpenClearQueue, handleSelectIssue, handleTogglePause, tab.id, toast],
   );
 
   const handleDiscussIssue = useCallback(
@@ -677,6 +747,14 @@ export function GridV2PlanTabView({
               {prInfo.text}
             </span>
           )}
+          {(iss.pr?.base_mismatch || iss.base_branch_mismatch) && (
+            <span
+              data-testid={`grid-v2-plan-list-old-base-${tab.id}-${iss.identifier}`}
+              className="rounded border border-signal-yellow/60 bg-signal-yellow/15 px-1 py-0.5 text-[9px] font-semibold leading-none text-signal-yellow"
+            >
+              Old base
+            </span>
+          )}
           {stateAction && (
             <button
               type="button"
@@ -779,6 +857,12 @@ export function GridV2PlanTabView({
               </button>
             </div>
           )}
+
+          <PlanQuietBanner
+            summary={detail.quiet_summary}
+            isDisconnected={isDisconnected}
+            onAction={handleQuietAction}
+          />
 
           <div
             className={`relative flex-1 min-h-0 min-w-0 ${
@@ -977,15 +1061,54 @@ export function GridV2PlanTabView({
       )}
 
       {detail && (
-        <PlanRetargetModal
-          open={retargetOpen}
-          slug={detail.project.slug_id}
-          initialIssueKeys={retargetKeys}
-          isDisconnected={isDisconnected}
-          onClose={() => setRetargetOpen(false)}
-          onApplied={() => refetchQuietly()}
-          onSelectIssue={handleSelectIssue}
-        />
+        <>
+          <PlanRetargetModal
+            open={retargetOpen}
+            slug={detail.project.slug_id}
+            initialIssueKeys={retargetKeys}
+            isDisconnected={isDisconnected}
+            onClose={() => setRetargetOpen(false)}
+            onApplied={() => refetchQuietly()}
+            onSelectIssue={handleSelectIssue}
+          />
+          <PlanAuthorityModal
+            open={authorityOpen}
+            slug={detail.project.slug_id}
+            currentAuthority={detail.project.policy?.authority}
+            currentMergeMode={detail.project.policy?.merge_mode}
+            currentBaseBranch={detail.project.policy?.base_branch}
+            isDisconnected={isDisconnected}
+            onClose={() => setAuthorityOpen(false)}
+            onUpdated={(res) => {
+              livePlan.setDetail({
+                ...detail,
+                project: { ...detail.project, policy: res.policy },
+              });
+              toast?.addToast(`Updated authority → ${res.policy.authority}`, "info");
+              refetchQuietly();
+            }}
+          />
+          <PlanBaseBranchModal
+            open={baseBranchOpen}
+            slug={detail.project.slug_id}
+            currentBaseBranch={detail.project.policy?.base_branch}
+            isDisconnected={isDisconnected}
+            onClose={() => setBaseBranchOpen(false)}
+            onUpdated={(res) => {
+              livePlan.setDetail({
+                ...detail,
+                project: { ...detail.project, policy: res.policy },
+              });
+              toast?.addToast(
+                res.policy.base_branch
+                  ? `Updated base_branch → ${res.policy.base_branch}`
+                  : "Cleared base_branch (using repo default)",
+                "info",
+              );
+              refetchQuietly();
+            }}
+          />
+        </>
       )}
 
       {previewArtifact && (

@@ -88,6 +88,13 @@ type planDeps struct {
 	listServers      func(ctx context.Context) ([]string, error)
 	operatorAttempts func() ([]operator.Attempt, error)
 	spawnGrid        func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
+	resolveRepo      func(ctx context.Context, repoLabel, defaultRepo string) (string, error)
+	hasFab           func(repoPath string) bool
+	defaultBranch    func(ctx context.Context, repoPath string) string
+	lookupEnv        func(key string) (string, bool)
+	inspectWorktree  func(ctx context.Context, path string) planmachine.RetargetWorktreeStatus
+	wtDelete         func(ctx context.Context, repoPath, wtName string) error
+	prProbe          planmachine.PRProbe
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
 	workspaceTimeout time.Duration

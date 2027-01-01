@@ -16,6 +16,7 @@ export const TYPE_LABELS: Record<BlockerType, string> = {
   scope_exception: "Scope exception",
   choose_execution_mode: "Choose execution mode",
   operator_hold: "Operator hold",
+  base_branch_mismatch: "Old base PR",
 };
 
 const PILL =

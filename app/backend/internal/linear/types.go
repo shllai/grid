@@ -93,18 +93,20 @@ const (
 type AlertKind string
 
 const (
-	AlertEscalated    AlertKind = "escalated"
-	AlertDrift        AlertKind = "drift"
-	AlertFailClosed   AlertKind = "fail_closed"
-	AlertOperatorHold AlertKind = "operator_hold"
+	AlertEscalated          AlertKind = "escalated"
+	AlertDrift              AlertKind = "drift"
+	AlertFailClosed         AlertKind = "fail_closed"
+	AlertOperatorHold       AlertKind = "operator_hold"
+	AlertBaseBranchMismatch AlertKind = "base_branch_mismatch"
 )
 
 // Canonical Plan Machine lifecycle comment prefixes shared between
 // internal/linear (alert derivation) and internal/planmachine (tick & cards).
 const (
-	DriftCommentPrefix         = "Upstream ## Result drift detected by Plan Machine:"
-	OperatorHoldCommentPrefix  = "Escalated by Plan Machine (operator hold):"
-	EscalatedCommentPrefix     = "Escalated by Plan Machine:"
+	DriftCommentPrefix              = "Upstream ## Result drift detected by Plan Machine:"
+	OperatorHoldCommentPrefix       = "Escalated by Plan Machine (operator hold):"
+	BaseBranchMismatchCommentPrefix = "Old-base PR flagged by Plan Machine:"
+	EscalatedCommentPrefix          = "Escalated by Plan Machine:"
 	MissingResultCommentPrefix = "Escalated by Plan Machine: worker finished without posting a ## Result comment."
 	FailClosedCommentPrefix    = "Fail-closed by Plan Machine:"
 

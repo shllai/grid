@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
 import { ToastProvider } from "@/components/toast";
+import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import type { ReconciledWorkspaceV2, TabV2 } from "@/types/grid-v2";
 import { GridV2PlanTabView } from "./grid-v2-plan-tab-view";
 
@@ -205,5 +206,149 @@ describe("GridV2PlanTabView", () => {
     expect(
       screen.getByTestId("grid-v2-plan-list-state-btn-tab_2pl9m4x6qr7v-SHL-188"),
     ).toHaveTextContent("→ Backlog");
+  });
+
+  it("opens authority and base_branch modals from action commands and propagates summary", () => {
+    const doc = withOrigin.workspace!;
+    const tab = doc.tabs["tab_8cj5t3b7hm2e"];
+    const onPlanSummaryChange = vi.fn();
+
+    const { rerender } = render(
+      <ToastProvider>
+        <GridV2PlanTabView
+          tab={tab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          actionCommand={null}
+          onFocusTab={vi.fn()}
+          onPlanSummaryChange={onPlanSummaryChange}
+        />
+      </ToastProvider>,
+    );
+
+    expect(onPlanSummaryChange).toHaveBeenCalledWith(
+      tab.id,
+      expect.objectContaining({ authority: "build" }),
+    );
+
+    rerender(
+      <ToastProvider>
+        <GridV2PlanTabView
+          tab={tab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          actionCommand={{ id: 1, type: "edit_authority" }}
+          onFocusTab={vi.fn()}
+          onPlanSummaryChange={onPlanSummaryChange}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("plan-authority-modal")).toBeInTheDocument();
+
+    rerender(
+      <ToastProvider>
+        <GridV2PlanTabView
+          tab={tab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          actionCommand={{ id: 2, type: "edit_base_branch" }}
+          onFocusTab={vi.fn()}
+          onPlanSummaryChange={onPlanSummaryChange}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("plan-base-branch-modal")).toBeInTheDocument();
+  });
+
+  it("handles PlanQuietBanner assign_operator and bind_host actions without no-op", () => {
+    const doc = withOrigin.workspace!;
+    const tab = doc.tabs["tab_8cj5t3b7hm2e"];
+    const fakePill = document.createElement("button");
+    fakePill.setAttribute("data-testid", `grid-v2-plan-operator-pill-${tab.id}`);
+    const pillClick = vi.fn();
+    fakePill.addEventListener("click", pillClick);
+    document.body.appendChild(fakePill);
+
+    const makeQueueCtx = (
+      nextActionKind: "assign_operator" | "bind_host",
+    ): PlanQueueState => ({
+      server: doc.host_id,
+      row: null,
+      unknownReason: null,
+      detailError: null,
+      isOpen: false,
+      openQueue: vi.fn(),
+      closeQueue: vi.fn(),
+      sweep: {
+        drafts: {},
+        setDraft: vi.fn(),
+        save: vi.fn(),
+        skip: vi.fn(),
+        reject: vi.fn(),
+        retry: vi.fn(),
+        cancel: vi.fn(),
+        busy: false,
+        error: null,
+      } as unknown as PlanQueueState["sweep"],
+      detail: {
+        project: {
+          slug_id: "960a9fcf1722",
+          name: "Grid Pages",
+          url: "https://linear.app/shllai/project/960a9fcf1722",
+          policy: { authority: "build", merge_mode: "merge-auto", review_cap: 3 },
+        },
+        workspaces: [doc.host_id],
+        issues: [],
+        clear_queue: [],
+        hitl_quiescent: false,
+        plan_complete: false,
+        quiet_summary: {
+          state: "quiet",
+          why: nextActionKind === "assign_operator" ? "Operator needed." : "No host bound.",
+          next_action: "Take action.",
+          next_action_kind: nextActionKind,
+        },
+      },
+    });
+
+    try {
+      const { rerender } = render(
+        <ToastProvider>
+          <PlanQueueContext.Provider value={makeQueueCtx("assign_operator")}>
+            <GridV2PlanTabView
+              tab={tab}
+              workspace={doc}
+              selection={withOrigin.selection}
+              liveViews={false}
+              onFocusTab={vi.fn()}
+            />
+          </PlanQueueContext.Provider>
+        </ToastProvider>,
+      );
+
+      fireEvent.click(screen.getByTestId("plan-quiet-banner-action"));
+      expect(pillClick).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <ToastProvider>
+          <PlanQueueContext.Provider value={makeQueueCtx("bind_host")}>
+            <GridV2PlanTabView
+              tab={tab}
+              workspace={doc}
+              selection={withOrigin.selection}
+              liveViews={false}
+              onFocusTab={vi.fn()}
+            />
+          </PlanQueueContext.Provider>
+        </ToastProvider>,
+      );
+      fireEvent.click(screen.getByTestId("plan-quiet-banner-action"));
+      expect(screen.getByText(/No execution host bound/i)).toBeInTheDocument();
+    } finally {
+      fakePill.remove();
+    }
   });
 });

@@ -11,6 +11,15 @@ import (
 	"grid/internal/planmachine"
 )
 
+type planStructuredError struct {
+	status  int
+	payload map[string]any
+	err     error
+}
+
+func (e *planStructuredError) Error() string { return e.err.Error() }
+func (e *planStructuredError) Unwrap() error { return e.err }
+
 type planOpFlight struct {
 	opID   string
 	digest string
@@ -83,6 +92,20 @@ func (s *Server) beginPlanOp(
 			return nil, true
 		}
 		if existing.err != nil {
+			var structured *planStructuredError
+			if errors.As(existing.err, &structured) {
+				writeJSON(w, structured.status, structured.payload)
+				return nil, true
+			}
+			var protErr *planmachine.WorktreeProtectedError
+			if errors.As(existing.err, &protErr) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"code":     "worktree_protected",
+					"error":    protErr.Error(),
+					"worktree": protErr.Worktree,
+				})
+				return nil, true
+			}
 			var repoErr *planmachine.RepoResolutionError
 			if errors.As(existing.err, &repoErr) {
 				writeStructuredRepoError(w, http.StatusUnprocessableEntity, repoErr)

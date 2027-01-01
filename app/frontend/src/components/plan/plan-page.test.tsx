@@ -1084,11 +1084,11 @@ describe("PlanPage", () => {
     expect(screen.queryByText(/SHL-19 ·/)).toBeNull();
   });
 
-  it("shows base_branch badge in header and under Policy (Live) in PlanMapDrawer when set, and omits when unset", async () => {
-    // Unset by default: badge and drawer item omitted.
+  it("shows base_branch badge in header and under Policy (Live) in PlanMapDrawer when set, and shows default when unset", async () => {
+    // Unset by default: header button shows base: default, drawer omits base_branch line.
     const { unmount } = render(<PlanPage />);
     await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
-    expect(screen.queryByTestId("plan-base-branch-badge")).toBeNull();
+    expect(screen.getByTestId("plan-base-branch-badge")).toHaveTextContent("base: default");
     fireEvent.click(screen.getByRole("button", { name: "☰ Map" }));
     const drawerUnset = screen.getByTestId("plan-map-drawer");
     expect(within(drawerUnset).queryByText(/base_branch:/)).toBeNull();
@@ -1791,5 +1791,45 @@ describe("PlanPage", () => {
 
     fireEvent.click(screen.getByTestId("plan-header-retarget"));
     expect(await screen.findByTestId("plan-retarget-modal")).toBeInTheDocument();
+  });
+
+  it("wires PlanQuietBanner bind_host and assign_operator quick actions cleanly on /plan/$id", async () => {
+    const bindDetail = {
+      ...sampleDetail("merge-auto"),
+      issues: [],
+      quiet_summary: {
+        state: "quiet" as const,
+        why: "No execution host is bound to this plan.",
+        next_action: "Bind an execution host to start dispatching.",
+        next_action_kind: "bind_host" as const,
+      },
+    };
+    mocks.getPlan.mockResolvedValueOnce(bindDetail);
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-quiet-banner-action")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("plan-quiet-banner-action"));
+    expect(document.activeElement).toBe(screen.getByTestId("plan-execution-host-select"));
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      "Select an execution host from the Execution host menu.",
+    );
+    unmount();
+
+    const opDetail = {
+      ...sampleDetail("merge-auto"),
+      quiet_summary: {
+        state: "quiet" as const,
+        why: "SHL-2 queued in operator mode with no Plan Operator Tab assigned.",
+        next_action: "Assign a Plan Operator Tab to claim SHL-2.",
+        next_action_kind: "assign_operator" as const,
+        target_issue_key: "SHL-2",
+      },
+    };
+    mocks.getPlan.mockResolvedValueOnce(opDetail);
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-quiet-banner-action")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("plan-quiet-banner-action"));
+    expect(await screen.findByTestId("plan-operator-pane")).toBeInTheDocument();
   });
 });

@@ -142,6 +142,7 @@ type diskPRStatus struct {
 	Checks         string    `json:"checks"`
 	ReviewDecision string    `json:"reviewDecision"`
 	FetchedAt      time.Time `json:"fetchedAt"`
+	BaseRefName    string    `json:"baseRefName,omitempty"`
 }
 
 type diskViewerPR struct {
@@ -188,6 +189,7 @@ func diskStateFrom(st SeedState) diskState {
 				Checks:         p.Checks,
 				ReviewDecision: p.ReviewDecision,
 				FetchedAt:      p.FetchedAt,
+				BaseRefName:    p.BaseRefName,
 			}
 		}
 	}
@@ -246,6 +248,7 @@ func (d diskState) seedState() SeedState {
 				Checks:         p.Checks,
 				ReviewDecision: p.ReviewDecision,
 				FetchedAt:      p.FetchedAt,
+				BaseRefName:    p.BaseRefName,
 			}
 		}
 	}

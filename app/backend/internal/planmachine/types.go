@@ -5,6 +5,9 @@
 package planmachine
 
 import (
+	"fmt"
+	"strings"
+
 	"grid/internal/linear"
 	"grid/internal/operator"
 )
@@ -69,6 +72,53 @@ const DriftCommentPrefix = linear.DriftCommentPrefix
 // MissingResultCommentPrefix begins Plan Machine's escalation comment when a
 // research/prototype worker finishes without posting a ## Result comment.
 const MissingResultCommentPrefix = linear.MissingResultCommentPrefix
+
+// BaseBranchMismatchCommentPrefix begins Plan Machine's idempotent alert comment
+// when an open PR targets a base branch different from policy.BaseBranch.
+const BaseBranchMismatchCommentPrefix = linear.BaseBranchMismatchCommentPrefix
+
+// BaseBranchMismatchView summarizes an open PR targeting an older base branch
+// than the plan's forward-only policy.BaseBranch.
+type BaseBranchMismatchView struct {
+	PRNumber       int      `json:"pr_number,omitempty"`
+	PRURL          string   `json:"pr_url,omitempty"`
+	PRBase         string   `json:"pr_base"`
+	DispatchedBase string   `json:"dispatched_base,omitempty"`
+	PolicyBase     string   `json:"policy_base"`
+	Message        string   `json:"message"`
+	Options        []string `json:"options,omitempty"`
+}
+
+// BuildBaseBranchMismatchView constructs a structured BaseBranchMismatchView
+// when prBase differs from policyBase.
+func BuildBaseBranchMismatchView(prNumber int, prURL, prBase, dispatchedBase, policyBase string) *BaseBranchMismatchView {
+	prBase = strings.TrimSpace(prBase)
+	policyBase = strings.TrimSpace(policyBase)
+	dispatchedBase = strings.TrimSpace(dispatchedBase)
+	if prBase == "" || policyBase == "" || prBase == policyBase {
+		return nil
+	}
+	msg := fmt.Sprintf("PR #%d targets %s, while plan base_branch is %s.", prNumber, prBase, policyBase)
+	if prNumber <= 0 {
+		msg = fmt.Sprintf("Open PR targets %s, while plan base_branch is %s.", prBase, policyBase)
+	}
+	if dispatchedBase != "" {
+		msg += fmt.Sprintf(" Dispatched base snapshot: %s.", dispatchedBase)
+	}
+	return &BaseBranchMismatchView{
+		PRNumber:       prNumber,
+		PRURL:          strings.TrimSpace(prURL),
+		PRBase:         prBase,
+		DispatchedBase: dispatchedBase,
+		PolicyBase:     policyBase,
+		Message:        msg,
+		Options: []string{
+			"Retarget PR base branch on GitHub to " + policyBase,
+			"Merge PR manually into " + prBase,
+			"Retry with a fresh worktree against " + policyBase,
+		},
+	}
+}
 
 // Action records a single transition or dispatch chosen by Tick.
 type Action struct {

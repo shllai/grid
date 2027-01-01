@@ -9,10 +9,12 @@ import (
 	"grid/internal/gridclient"
 	"grid/internal/gridv2"
 	"grid/internal/hop"
+	"grid/internal/planmachine"
 )
 
 type planRetryReceipt struct {
 	planReceipt
+	WorktreeMode     string `json:"worktree_mode,omitempty"`
 	HintCommentID    string `json:"hint_comment_id,omitempty"`
 	ClonedRepo       string `json:"cloned_repo,omitempty"`
 	ClonedPath       string `json:"cloned_path,omitempty"`
@@ -22,13 +24,15 @@ type planRetryReceipt struct {
 
 func newPlanRetryCmd() *cobra.Command {
 	var flags planFlags
-	var hint, project, cloneURL, group, opID string
+	var hint, project, cloneURL, group, opID, worktreeMode string
 	var clone bool
 
 	cmd := &cobra.Command{
 		Use:   "retry <issue-key>",
 		Short: "Retry an escalated, drifted, or stuck AI issue by moving it back to Ready",
 		Example: `  grid plan retry SHL-13
+  grid plan retry SHL-13 --worktree-mode resume
+  grid plan retry SHL-13 --worktree-mode fresh
   grid plan retry SHL-13 --hint "Rebase onto origin/main first"
   grid plan retry SHL-13 --clone
   grid plan retry SHL-13 --clone-url git@github.com:org/repo.git --group org
@@ -37,13 +41,14 @@ func newPlanRetryCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
 			receipt, err := runPlanRetry(cmd, args[0], flags, planRetryOptions{
-				project:  project,
-				hintRaw:  hint,
-				hintSet:  cmd.Flags().Changed("hint"),
-				clone:    clone,
-				cloneURL: cloneURL,
-				group:    group,
-				opID:     opID,
+				project:      project,
+				hintRaw:      hint,
+				hintSet:      cmd.Flags().Changed("hint"),
+				worktreeMode: worktreeMode,
+				clone:        clone,
+				cloneURL:     cloneURL,
+				group:        group,
+				opID:         opID,
 			})
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
@@ -71,18 +76,20 @@ func newPlanRetryCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&clone, "clone", false, "Clone the issue's registered hop repository on the owner host before retrying")
 	cmd.Flags().StringVar(&cloneURL, "clone-url", "", "Clone and register a git repository URL via hop on the owner host before retrying")
 	cmd.Flags().StringVar(&group, "group", "", "Optional hop group when using --clone-url")
+	cmd.Flags().StringVar(&worktreeMode, "worktree-mode", "resume", "Retained worktree handling on retry (resume|fresh)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Optional idempotency operation ID (op_...) for safe retry replay")
 	return cmd
 }
 
 type planRetryOptions struct {
-	project  string
-	hintRaw  string
-	hintSet  bool
-	clone    bool
-	cloneURL string
-	group    string
-	opID     string
+	project      string
+	hintRaw      string
+	hintSet      bool
+	worktreeMode string
+	clone        bool
+	cloneURL     string
+	group        string
+	opID         string
 }
 
 func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, opts planRetryOptions) (planRetryReceipt, error) {
@@ -90,6 +97,10 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, opts planR
 	key, err := planIssueKey(rawKey)
 	if err != nil {
 		return planRetryReceipt{}, err
+	}
+	wtMode, modeErr := planmachine.ParseRetryWorktreeMode(opts.worktreeMode)
+	if modeErr != nil {
+		return planRetryReceipt{}, usageError(modeErr)
 	}
 	var hintText string
 	if opts.hintSet {
@@ -153,8 +164,9 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, opts planR
 		}, nil
 	}
 	resp, err := client.RetryPlanIssueWithOptions(ctx, slug, key, gridclient.PlanRetryRequest{
-		Hint: hintText,
-		OpID: opID,
+		Hint:         hintText,
+		WorktreeMode: string(wtMode),
+		OpID:         opID,
 	}, flags.account)
 	if err != nil {
 		return planRetryReceipt{}, err
@@ -166,6 +178,7 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, opts planR
 			Woke:       toPlanWokes(resp.Woke),
 			Unreadable: resp.Unreadable,
 		},
+		WorktreeMode:     resp.WorktreeMode,
 		HintCommentID:    resp.HintCommentID,
 		OpID:             resp.OpID,
 		IdempotentReplay: resp.IdempotentReplay,

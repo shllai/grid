@@ -159,6 +159,55 @@ func ParseOperatorReportStatus(raw string) (OperatorReportStatus, error) {
 	}
 }
 
+// LaunchErrorPhase classifies the phase in which a launch or retry failed.
+type LaunchErrorPhase string
+
+const (
+	LaunchErrorPhasePreflight      LaunchErrorPhase = "preflight"
+	LaunchErrorPhaseWorktreeCreate LaunchErrorPhase = "worktree_create"
+	LaunchErrorPhaseWorktreeInit   LaunchErrorPhase = "worktree_init"
+	LaunchErrorPhaseSpawn          LaunchErrorPhase = "spawn"
+	LaunchErrorPhaseRetry          LaunchErrorPhase = "retry"
+)
+
+// ParseLaunchErrorPhase parses a LaunchErrorPhase value from external input.
+func ParseLaunchErrorPhase(raw string) (LaunchErrorPhase, error) {
+	switch LaunchErrorPhase(strings.ToLower(strings.TrimSpace(raw))) {
+	case LaunchErrorPhasePreflight:
+		return LaunchErrorPhasePreflight, nil
+	case LaunchErrorPhaseWorktreeCreate:
+		return LaunchErrorPhaseWorktreeCreate, nil
+	case LaunchErrorPhaseWorktreeInit:
+		return LaunchErrorPhaseWorktreeInit, nil
+	case LaunchErrorPhaseSpawn:
+		return LaunchErrorPhaseSpawn, nil
+	case LaunchErrorPhaseRetry:
+		return LaunchErrorPhaseRetry, nil
+	default:
+		return "", invalidf("invalid launch_error_phase %q (valid: preflight, worktree_create, worktree_init, spawn, retry)", raw)
+	}
+}
+
+// AttemptError persists a structured launch or retry failure on an Attempt.
+type AttemptError struct {
+	Code         string           `yaml:"code,omitempty" json:"code,omitempty"`
+	Phase        LaunchErrorPhase `yaml:"phase,omitempty" json:"phase,omitempty"`
+	Message      string           `yaml:"message" json:"message"`
+	OccurredAt   string           `yaml:"occurred_at" json:"occurred_at"`
+	AttemptSeq   int              `yaml:"attempt_seq,omitempty" json:"attempt_seq,omitempty"`
+	WorktreePath string           `yaml:"worktree_path,omitempty" json:"worktree_path,omitempty"`
+	RetryMode    string           `yaml:"retry_mode,omitempty" json:"retry_mode,omitempty"`
+}
+
+// CloneAttemptError returns a shallow copy of err (or nil when err is nil).
+func CloneAttemptError(err *AttemptError) *AttemptError {
+	if err == nil {
+		return nil
+	}
+	cp := *err
+	return &cp
+}
+
 // Probe modes.
 const (
 	probePane  = "pane"
@@ -353,9 +402,10 @@ type Attempt struct {
 	NeedsCodeFrom []string        `yaml:"needs_code_from,omitempty" json:"needs_code_from,omitempty"`
 	StackStrategy StackStrategy   `yaml:"stack_strategy,omitempty" json:"stack_strategy,omitempty"`
 	AutoMerge     *bool           `yaml:"auto_merge,omitempty" json:"auto_merge,omitempty"`
-	MergeMode     string          `yaml:"merge_mode,omitempty" json:"merge_mode,omitempty"`
-	Base          string          `yaml:"base,omitempty" json:"base,omitempty"`
-	StopStage     string          `yaml:"stop_stage,omitempty" json:"stop_stage,omitempty"`
+	MergeMode      string          `yaml:"merge_mode,omitempty" json:"merge_mode,omitempty"`
+	Base           string          `yaml:"base,omitempty" json:"base,omitempty"`
+	DispatchedBase string          `yaml:"dispatched_base,omitempty" json:"dispatched_base,omitempty"`
+	StopStage      string          `yaml:"stop_stage,omitempty" json:"stop_stage,omitempty"`
 	SpawnedBy     string          `yaml:"spawned_by,omitempty" json:"spawned_by,omitempty"`
 
 	// Local crash/retry guards & runtime bindings
@@ -394,6 +444,8 @@ type Attempt struct {
 	DoneAt          *string                           `yaml:"done_at" json:"done_at"`
 	Paused          bool                              `yaml:"paused,omitempty" json:"paused,omitempty"`
 	Escalated       map[string]interface{}            `yaml:"escalated" json:"escalated"`
+	LaunchError     *AttemptError                     `yaml:"launch_error,omitempty" json:"launch_error,omitempty"`
+	RetryError      *AttemptError                     `yaml:"retry_error,omitempty" json:"retry_error,omitempty"`
 	UpstreamResults map[string]UpstreamResultSnapshot `yaml:"upstream_results,omitempty" json:"upstream_results,omitempty"`
 
 	// Inline PR observation
@@ -696,6 +748,16 @@ func ValidateAttempt(a Attempt) error {
 	}
 	if a.ReportAttemptSeq < 0 {
 		return invalidf("report_attempt_seq must be >= 0 (got %d)", a.ReportAttemptSeq)
+	}
+	if a.LaunchError != nil && a.LaunchError.Phase != "" {
+		if _, err := ParseLaunchErrorPhase(string(a.LaunchError.Phase)); err != nil {
+			return err
+		}
+	}
+	if a.RetryError != nil && a.RetryError.Phase != "" {
+		if _, err := ParseLaunchErrorPhase(string(a.RetryError.Phase)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

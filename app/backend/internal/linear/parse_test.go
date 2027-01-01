@@ -448,6 +448,7 @@ func TestParseAlertKind(t *testing.T) {
 		{" DRIFT ", AlertDrift},
 		{"Fail_Closed", AlertFailClosed},
 		{"operator_hold", AlertOperatorHold},
+		{"base_branch_mismatch", AlertBaseBranchMismatch},
 	} {
 		got, err := ParseAlertKind(tc.in)
 		if err != nil || got != tc.want {

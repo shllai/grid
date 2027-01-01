@@ -48,6 +48,7 @@ func (e *engine) spawnAttempt(ctx context.Context, st *operator.State, a operato
 		return
 	}
 	if err := e.validateRepo(ctx, repo); err != nil {
+		e.recordAttemptLaunchError(id, "repo_invalid", LaunchErrorPhasePreflight, err.Error(), "")
 		e.escalate(id, err.Error())
 		return
 	}
@@ -154,6 +155,7 @@ func (e *engine) spawnAttempt(ctx context.Context, st *operator.State, a operato
 	left := Leftover{Worktree: a.ReuseWorktree, Branch: a.ReuseBranch}
 	if left != (Leftover{}) {
 		if err := e.reuseLeftover(ctx, &req, left); err != nil {
+			e.recordAttemptLaunchError(id, "worktree_reuse_failed", LaunchErrorPhaseWorktreeCreate, err.Error(), left.Worktree)
 			e.escalate(id, err.Error())
 			return
 		}
@@ -223,14 +225,19 @@ func (e *engine) launchWithPolicy(ctx context.Context, a operator.Attempt, fp st
 	case errors.Is(attachErr, errItemRemoved):
 		e.escalate(id, fmt.Sprintf("window %s opened but %s was removed from tracking meanwhile — nothing was recorded; close the orphaned window", pane, id))
 	case attachErr != nil:
+		e.recordAttemptLaunchError(id, "attach_failed", LaunchErrorPhaseSpawn, attachErr.Error(), "")
 		e.escalate(id, fmt.Sprintf("window %s opened but recording its binding failed (spawning left set): %v", pane, attachErr))
 	case err != nil && !opened:
 		if clearUnopened && !isAmbiguousLaunchError(err, wtCreated, e.env.GridService != nil) {
 			e.clearSpawning(id, respawn)
 		}
 		e.recordFailedWorktree(id, err)
-		e.escalate(id, spawnFailure(req, err))
+		code, phase, wtPath := classifyLaunchFailure(err)
+		msg := spawnFailure(req, err)
+		e.recordAttemptLaunchError(id, code, phase, msg, wtPath)
+		e.escalate(id, msg)
 	case err != nil:
+		e.recordAttemptLaunchError(id, "spawn_failed", LaunchErrorPhaseSpawn, "spawn: "+err.Error(), "")
 		e.escalate(id, "spawn: "+err.Error())
 	default:
 		e.act(action, id, fmt.Sprintf("%s in %s", res.PaneID, req.Session))
@@ -314,6 +321,43 @@ func removeWorktreeCmd(path string, keepBranch bool) string {
 		cmd += " --branch false"
 	}
 	return cmd
+}
+
+func classifyLaunchFailure(err error) (code string, phase LaunchErrorPhase, wtPath string) {
+	var wtErr *riff.WtCreateError
+	if errors.As(err, &wtErr) {
+		if wtErr.Code == wtInitFailed {
+			return "worktree_init_failed", LaunchErrorPhaseWorktreeInit, wtErr.KeptPath()
+		}
+		return "worktree_create_failed", LaunchErrorPhaseWorktreeCreate, wtErr.KeptPath()
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "wt create") || strings.Contains(lower, "prepare worktree") {
+		return "worktree_create_failed", LaunchErrorPhaseWorktreeCreate, ""
+	}
+	return "spawn_failed", LaunchErrorPhaseSpawn, ""
+}
+
+func (e *engine) recordAttemptLaunchError(id, code string, phase LaunchErrorPhase, msg, wtPath string) {
+	if e.env.DryRun {
+		return
+	}
+	now := e.env.now().UTC().Format(time.RFC3339)
+	_ = e.patch(id, func(a *operator.Attempt) {
+		errRec := &operator.AttemptError{
+			Code:         code,
+			Phase:        phase,
+			Message:      msg,
+			OccurredAt:   now,
+			AttemptSeq:   a.AttemptSeq,
+			WorktreePath: wtPath,
+		}
+		if a.LaunchError == nil {
+			a.LaunchError = errRec
+		} else {
+			a.RetryError = errRec
+		}
+	})
 }
 
 func (e *engine) recordFailedWorktree(id string, err error) {
@@ -514,6 +558,8 @@ func (e *engine) attach(ctx context.Context, a operator.Attempt, repo string, re
 		cur.ReuseWorktree = ""
 		cur.ReuseBranch = ""
 		cur.FailedWorktree = ""
+		cur.LaunchError = nil
+		cur.RetryError = nil
 		if res.Branch != "" {
 			cur.Branch = res.Branch
 		}

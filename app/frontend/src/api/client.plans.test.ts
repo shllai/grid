@@ -7,6 +7,7 @@ import {
   applyPlanRetarget,
   bindPlan,
   chartPlanIssue,
+  cleanupPlanIssueWorktree,
   cloneAndRetryPlanIssue,
   completeLinearOAuth,
   fetchDiscoverPlans,
@@ -19,6 +20,8 @@ import {
   movePlanIssue,
   newPlanOpId,
   pausePlan,
+  preflightPlanIssue,
+  previewPlanPolicy,
   previewPlanRetarget,
   refreshPlan,
   rejectPlanIssue,
@@ -516,6 +519,162 @@ describe("plan calls", () => {
       "abc/pause",
       "abc/retarget/preview",
       "abc/retarget",
+    ]);
+  });
+
+  it("posts policy preview, worktree cleanup, preflight, and retry worktree_mode with structured 409 errors", async () => {
+    const seen: [string, unknown][] = [];
+    mswServer.use(
+      http.post("/api/plans/:id/policy/preview", async ({ request, params }) => {
+        const body = await request.json();
+        seen.push([`${params.id}/policy/preview`, body]);
+        return HttpResponse.json({
+          project_slug: params.id,
+          current_policy: { authority: "build", merge_mode: "merge-auto", base_branch: "main", review_cap: 3 },
+          proposed_policy: { authority: "deliver", merge_mode: "merge-auto", base_branch: "main", review_cap: 3 },
+          authority_preview: {
+            enabling_deliver: true,
+            eligible_immediate_merges: [
+              {
+                issue_key: "SHL-185",
+                title: "Ready PR",
+                pr_number: 23,
+                pr_url: "https://github.com/o/r/pull/23",
+                base_ref_name: "main",
+                is_draft: false,
+                would_ready_draft: false,
+                checks: "pass",
+                merge_mode: "merge-auto",
+              },
+            ],
+            ineligible_open_prs: [],
+            backlog_unchanged_count: 2,
+            release_authorization_note: "Release authorization stays separate.",
+          },
+          base_branch_preview: {
+            changing: false,
+            previous_base: "main",
+            proposed_base: "main",
+            forward_only_note: "Forward only.",
+            in_flight_workers_unchanged: [],
+            old_base_open_prs: [],
+          },
+        });
+      }),
+      http.post("/api/plans/:id/issues/:key/worktree/cleanup", async ({ request, params }) => {
+        const body = await request.json();
+        seen.push([`${params.id}/${params.key}/worktree/cleanup`, body]);
+        if (params.key === "SHL-DIRTY") {
+          return HttpResponse.json(
+            {
+              code: "worktree_protected",
+              error: "Protected: 1 modified file",
+              worktree: {
+                path: "/tmp/wt/shl-dirty",
+                exists: true,
+                retained: true,
+                live_worker: false,
+                dirty: true,
+                modified_count: 1,
+                untracked_count: 0,
+                unpushed_commits: 0,
+                has_upstream: true,
+                can_safe_cleanup: false,
+                cleanup_blocked_reason: "Protected: 1 modified file",
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({
+          issue: params.key,
+          removed: true,
+          path: "/tmp/wt/shl-clean",
+          branch: "plan-shl-clean",
+          worktree: { path: "/tmp/wt/shl-clean", exists: false, retained: false, live_worker: false, dirty: false, modified_count: 0, untracked_count: 0, unpushed_commits: 0, has_upstream: false, can_safe_cleanup: false },
+        });
+      }),
+      http.post("/api/plans/:id/issues/:key/preflight", async ({ request, params }) => {
+        seen.push([`${params.id}/${params.key}/preflight`, await request.json()]);
+        return HttpResponse.json({
+          issue: params.key,
+          preflight: {
+            status: "error",
+            code: "worktree_init_fab_mismatch",
+            message: "Repo .envrc invokes fab without fab/",
+            repo_resolved: true,
+            has_fab: false,
+            worktree_init_script: "fab sync",
+            worktree_init_source: "repo_envrc",
+          },
+        });
+      }),
+      http.post("/api/plans/:id/issues/:key/retry", async ({ request, params }) => {
+        const body = (await request.json()) as { worktree_mode?: string };
+        seen.push([`${params.id}/${params.key}/retry`, body]);
+        if (body.worktree_mode === "fresh" && params.key === "SHL-DIRTY") {
+          return HttpResponse.json(
+            {
+              code: "worktree_protected",
+              error: "Protected: 1 modified file",
+              launch_error: {
+                code: "worktree_init_failed",
+                phase: "worktree_init",
+                message: "wt init failed",
+                occurred_at: "2027-01-01T00:00:00Z",
+              },
+              retry_error: {
+                code: "worktree_protected",
+                phase: "retry",
+                message: "Protected: 1 modified file",
+                occurred_at: "2027-01-01T00:05:00Z",
+                retry_mode: "fresh",
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({
+          issue: params.key,
+          state: "Ready",
+          worktree_mode: body.worktree_mode ?? "resume",
+          woke: [],
+          unreadable: [],
+        });
+      }),
+    );
+
+    const preview = await previewPlanPolicy("abc", { authority: "deliver" });
+    expect(preview.authority_preview.eligible_immediate_merges[0]?.issue_key).toBe("SHL-185");
+
+    await expect(cleanupPlanIssueWorktree("abc", "SHL-DIRTY")).rejects.toMatchObject({
+      status: 409,
+      code: "worktree_protected",
+      worktree: { modified_count: 1, can_safe_cleanup: false },
+    });
+
+    const cleaned = await cleanupPlanIssueWorktree("abc", "SHL-CLEAN");
+    expect(cleaned.removed).toBe(true);
+
+    const pf = await preflightPlanIssue("abc", "SHL-134");
+    expect(pf.preflight.code).toBe("worktree_init_fab_mismatch");
+
+    await expect(retryPlanIssue("abc", "SHL-DIRTY", { worktree_mode: "fresh" })).rejects.toMatchObject({
+      status: 409,
+      code: "worktree_protected",
+      launch_error: { code: "worktree_init_failed" },
+      retry_error: { code: "worktree_protected", retry_mode: "fresh" },
+    });
+
+    const retried = await retryPlanIssue("abc", "SHL-134", { worktree_mode: "resume" });
+    expect(retried.worktree_mode).toBe("resume");
+    expect(seen.map(([k]) => k)).toEqual([
+      "abc/policy/preview",
+      "abc/SHL-DIRTY/worktree/cleanup",
+      "abc/SHL-CLEAN/worktree/cleanup",
+      "abc/SHL-134/preflight",
+      "abc/SHL-DIRTY/retry",
+      "abc/SHL-134/retry",
     ]);
   });
 });

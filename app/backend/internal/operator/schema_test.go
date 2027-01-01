@@ -214,4 +214,44 @@ func TestParseOperatorReportStatusAndAttemptValidation(t *testing.T) {
 	if err := ValidateAttempt(badSeq); !isInvalid(err) {
 		t.Errorf("expected *InvalidError for negative attempt_seq, got %v", err)
 	}
+
+	for _, ph := range []LaunchErrorPhase{
+		LaunchErrorPhasePreflight,
+		LaunchErrorPhaseWorktreeCreate,
+		LaunchErrorPhaseWorktreeInit,
+		LaunchErrorPhaseSpawn,
+		LaunchErrorPhaseRetry,
+	} {
+		got, err := ParseLaunchErrorPhase(string(ph))
+		if err != nil || got != ph {
+			t.Errorf("ParseLaunchErrorPhase(%q) = (%q, %v), want (%q, nil)", ph, got, err, ph)
+		}
+	}
+	if _, err := ParseLaunchErrorPhase("unknown_phase"); !isInvalid(err) {
+		t.Errorf("ParseLaunchErrorPhase(unknown_phase) expected *InvalidError, got %v", err)
+	}
+
+	withErrors := valid
+	withErrors.DispatchedBase = "main"
+	withErrors.LaunchError = &AttemptError{
+		Code:       "worktree_init_failed",
+		Phase:      LaunchErrorPhaseWorktreeInit,
+		Message:    "wt init exited 7",
+		OccurredAt: "2026-12-31T10:01:00Z",
+	}
+	withErrors.RetryError = &AttemptError{
+		Code:       "worktree_protected",
+		Phase:      LaunchErrorPhaseRetry,
+		Message:    "dirty worktree",
+		OccurredAt: "2026-12-31T10:02:00Z",
+		RetryMode:  "fresh",
+	}
+	if err := ValidateAttempt(withErrors); err != nil {
+		t.Fatalf("ValidateAttempt(withErrors) = %v", err)
+	}
+	badLaunchPhase := withErrors
+	badLaunchPhase.LaunchError = &AttemptError{Phase: "bad", Message: "x"}
+	if err := ValidateAttempt(badLaunchPhase); !isInvalid(err) {
+		t.Errorf("expected *InvalidError for bad LaunchError.Phase, got %v", err)
+	}
 }

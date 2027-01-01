@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -359,13 +360,15 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 // --- POST /api/plans/{id}/issues/{key}/retry ---
 
 type planRetryBody struct {
-	Hint string `json:"hint"`
-	OpID string `json:"op_id,omitempty"`
+	Hint         string `json:"hint"`
+	WorktreeMode string `json:"worktree_mode,omitempty"`
+	OpID         string `json:"op_id,omitempty"`
 }
 
 type planRetryResponse struct {
 	Issue            string `json:"issue"`
 	State            string `json:"state"`
+	WorktreeMode     string `json:"worktree_mode,omitempty"`
 	HintCommentID    string `json:"hint_comment_id,omitempty"`
 	OpID             string `json:"op_id,omitempty"`
 	IdempotentReplay bool   `json:"idempotent_replay,omitempty"`
@@ -460,6 +463,11 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	if !decodePlanBody(w, r, &body, true) {
 		return
 	}
+	wtMode, modeErr := planmachine.ParseRetryWorktreeMode(body.WorktreeMode)
+	if modeErr != nil {
+		writeError(w, http.StatusBadRequest, modeErr.Error())
+		return
+	}
 
 	body.OpID = strings.TrimSpace(body.OpID)
 	exec, replayHandled := s.beginPlanOp(w, r, "plan.retry", slug+":"+key, body.OpID, body)
@@ -506,10 +514,116 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	workspaces, _ := func() ([]string, error) {
+		ws, _, werr := s.boundWorkspaces(ctx, g.Project)
+		return ws, werr
+	}()
+	tabs, _, _ := s.planTabs(ctx, workspaces)
+	attemptsByKey := s.planAttemptsByKey(ctx, accountKey, g.Project, workspaces)
+	att, hasAtt := attemptsByKey[iss.Identifier]
+	wtPath, branch := attemptWorktreeAndBranch(tabs[iss.Identifier], att, hasAtt)
+
+	recordRetryFailure := func(code, msg string) (*operator.AttemptError, *operator.AttemptError) {
+		retryErr := operator.AttemptError{
+			Code:         code,
+			Phase:        operator.LaunchErrorPhaseRetry,
+			Message:      msg,
+			OccurredAt:   s.now().UTC().Format(time.RFC3339),
+			AttemptSeq:   att.AttemptSeq,
+			WorktreePath: wtPath,
+			RetryMode:    string(wtMode),
+		}
+		if hasAtt && att.ID != "" {
+			if apEnv, ok := s.gridAutopilotEnvForPlan(ctx, accountKey, g.Project, workspaces); ok {
+				_ = autopilot.RecordRetryError(ctx, apEnv, att.ID, retryErr)
+			}
+		}
+		return operator.CloneAttemptError(att.LaunchError), &retryErr
+	}
+
 	if liveTabID, _ := s.reconcilePlanIssueBeforeRetry(ctx, accountKey, g, iss.Identifier); liveTabID != "" {
-		exec.abort(fmt.Errorf("%s already has live worker %s", iss.Identifier, liveTabID))
-		s.writeAttemptAlreadyRunning(w, iss.Identifier, liveTabID)
+		msg := fmt.Sprintf("%s already has a live worker (%s); focus it instead of launching a duplicate", iss.Identifier, liveTabID)
+		launchErr, retryErr := recordRetryFailure("attempt_already_running", msg)
+		payload := map[string]any{
+			"code":        "attempt_already_running",
+			"error":       msg,
+			"tab_id":      liveTabID,
+			"retry_error": retryErr,
+		}
+		if launchErr != nil {
+			payload["launch_error"] = launchErr
+		}
+		exec.abort(&planStructuredError{
+			status:  http.StatusConflict,
+			payload: payload,
+			err:     errors.New(msg),
+		})
+		writeJSON(w, http.StatusConflict, payload)
 		return
+	}
+
+	if wtMode == planmachine.RetryWorktreeFresh && wtPath != "" {
+		hostCwds := s.liveHostPaneCwds(ctx)
+		liveWorker := len(tabs[iss.Identifier]) > 0 || worktreeOccupiedByCwds(wtPath, hostCwds)
+		repoPath := ""
+		if hasAtt && att.Repo != "" {
+			repoPath = att.Repo
+		}
+		if repoPath == "" {
+			pfEnv := s.buildPlanPreflightEnv(ctx, g, workspaces)
+			if resolved, rerr := pfEnv.ResolveRepo(ctx, iss.Repo, g.Project.Policy.DefaultRepo); rerr == nil {
+				repoPath = resolved
+			}
+		}
+		_, cerr := planmachine.SafeCleanupWorktree(ctx, planmachine.WorktreeCleanupEnv{
+			RepoPath:        repoPath,
+			WorktreePath:    wtPath,
+			WorktreeName:    filepath.Base(wtPath),
+			Branch:          branch,
+			LiveWorker:      liveWorker,
+			InspectWorktree: s.plans.inspectWorktree,
+			WtDelete:        s.plans.wtDelete,
+		})
+		if cerr != nil {
+			var prot *planmachine.WorktreeProtectedError
+			if errors.As(cerr, &prot) {
+				launchErr, retryErr := recordRetryFailure("worktree_protected", prot.Error())
+				payload := map[string]any{
+					"code":        "worktree_protected",
+					"error":       prot.Error(),
+					"issue":       iss.Identifier,
+					"worktree":    prot.Worktree,
+					"retry_error": retryErr,
+				}
+				if launchErr != nil {
+					payload["launch_error"] = launchErr
+				}
+				exec.abort(&planStructuredError{
+					status:  http.StatusConflict,
+					payload: payload,
+					err:     prot,
+				})
+				writeJSON(w, http.StatusConflict, payload)
+				return
+			}
+			launchErr, retryErr := recordRetryFailure("worktree_cleanup_failed", cerr.Error())
+			exec.abort(cerr)
+			payload := map[string]any{
+				"code":        "worktree_cleanup_failed",
+				"error":       cerr.Error(),
+				"retry_error": retryErr,
+			}
+			if launchErr != nil {
+				payload["launch_error"] = launchErr
+			}
+			writeJSON(w, http.StatusInternalServerError, payload)
+			return
+		}
+		if hasAtt && att.ID != "" {
+			if apEnv, ok := s.gridAutopilotEnvForPlan(ctx, accountKey, g.Project, workspaces); ok {
+				_ = autopilot.ClearAttemptWorktreePointers(ctx, apEnv, att.ID)
+			}
+		}
 	}
 
 	var hintCommentID string
@@ -520,6 +634,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	cm, cerr := client.CreateComment(ctx, iss.ID, commentBody)
 	if cerr != nil {
+		recordRetryFailure("linear_retry_failed", cerr.Error())
 		failOp(cerr)
 		return
 	}
@@ -530,6 +645,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, iss, linear.StateReady)
 	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
+		recordRetryFailure("linear_retry_failed", err.Error())
 		failOp(err)
 		return
 	}
@@ -539,6 +655,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	resp := planRetryResponse{
 		Issue:         iss.Identifier,
 		State:         linear.StateReady,
+		WorktreeMode:  string(wtMode),
 		HintCommentID: hintCommentID,
 		OpID:          execOpID(exec),
 		planWakes:     woke,

@@ -8,6 +8,7 @@ import {
   type PlanDetail,
   type PlanExecutionHostOption,
   type PlanIssue,
+  type QuietActionKind,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { TYPE_LABELS } from "@/components/plan-clear-queue/card-view";
@@ -20,6 +21,7 @@ import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { BUCKET_META, describePRPill, normalizeBucket } from "./plan-buckets";
 import { PlanOperatorPane } from "./plan-operator-pane";
+import { PlanQuietBanner } from "./plan-quiet-banner";
 import {
   buildMilestoneListGroups,
   classifyPlanStateError,
@@ -65,6 +67,9 @@ export function MobilePlanView({
   onTogglePause,
   pauseBusy = false,
   onOpenRetarget,
+  onOpenAuthority,
+  onOpenBaseBranch,
+  onQuietAction,
   onDiscussWithOperator,
   onPreviewArtifact,
   tab,
@@ -100,6 +105,9 @@ export function MobilePlanView({
   onTogglePause?: () => void;
   pauseBusy?: boolean;
   onOpenRetarget?: (issueKey?: string) => void;
+  onOpenAuthority?: () => void;
+  onOpenBaseBranch?: () => void;
+  onQuietAction?: (kind: QuietActionKind, targetIssueKey?: string) => void;
   onDiscussWithOperator?: (issue: PlanIssue, prompt: string) => void;
   onPreviewArtifact?: (artifact: PlanArtifact) => void;
   tab?: "frontier" | "graph" | "operator";
@@ -313,6 +321,28 @@ export function MobilePlanView({
               Retarget…
             </button>
           )}
+          {onOpenAuthority && (
+            <button
+              type="button"
+              data-testid="mobile-plan-authority-trigger"
+              disabled={isDisconnected}
+              onClick={onOpenAuthority}
+              className={`${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] shrink-0 px-2 font-mono text-[10.5px] font-semibold disabled:opacity-45`}
+            >
+              auth: {detail.project.policy?.authority ?? "build"} ▾
+            </button>
+          )}
+          {onOpenBaseBranch && (
+            <button
+              type="button"
+              data-testid="mobile-plan-base-branch-badge"
+              disabled={isDisconnected}
+              onClick={onOpenBaseBranch}
+              className={`${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] shrink-0 px-2 font-mono text-[10.5px] font-semibold disabled:opacity-45`}
+            >
+              base: {baseBranch || "default"} ▾
+            </button>
+          )}
         </div>
 
         {executionHostOptions.length > 0 && (
@@ -373,16 +403,6 @@ export function MobilePlanView({
           </span>
         )}
 
-        {baseBranch && (
-          <span
-            data-testid="mobile-plan-base-branch-badge"
-            title="Target base branch for build worktrees and PRs (## Policy base_branch)"
-            className="inline-flex items-center rounded border border-border bg-bg-inset px-2 py-0.5 font-mono text-[10.5px] font-semibold text-text-primary"
-          >
-            base: {baseBranch}
-          </span>
-        )}
-
         {detail.stale && (
           <span
             data-testid="mobile-plan-stale-badge"
@@ -430,6 +450,12 @@ export function MobilePlanView({
           <strong>{currentExecutionHost}</strong>)
         </div>
       )}
+
+      <PlanQuietBanner
+        summary={detail.quiet_summary}
+        isDisconnected={isDisconnected}
+        onAction={onQuietAction}
+      />
 
       {/* Tab body */}
       {activeTab === "operator" ? (

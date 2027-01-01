@@ -14,48 +14,66 @@ type (
 	RunnerKind             = operator.RunnerKind
 	DeliverableKind        = operator.DeliverableKind
 	StackStrategy          = operator.StackStrategy
+	LaunchErrorPhase       = operator.LaunchErrorPhase
+	AttemptError           = operator.AttemptError
 )
 
 const (
-	RunnerFab               = operator.RunnerFab
-	RunnerPlain             = operator.RunnerPlain
-	DeliverablePR           = operator.DeliverablePR
-	DeliverableResult       = operator.DeliverableResult
-	StackStrategyNone       = operator.StackStrategyNone
-	StackStrategyStacked    = operator.StackStrategyStacked
-	StackStrategyCherryPick = operator.StackStrategyCherryPick
+	RunnerFab                      = operator.RunnerFab
+	RunnerPlain                    = operator.RunnerPlain
+	DeliverablePR                  = operator.DeliverablePR
+	DeliverableResult              = operator.DeliverableResult
+	StackStrategyNone              = operator.StackStrategyNone
+	StackStrategyStacked           = operator.StackStrategyStacked
+	StackStrategyCherryPick        = operator.StackStrategyCherryPick
+	LaunchErrorPhasePreflight      = operator.LaunchErrorPhasePreflight
+	LaunchErrorPhaseWorktreeCreate = operator.LaunchErrorPhaseWorktreeCreate
+	LaunchErrorPhaseWorktreeInit   = operator.LaunchErrorPhaseWorktreeInit
+	LaunchErrorPhaseSpawn          = operator.LaunchErrorPhaseSpawn
+	LaunchErrorPhaseRetry          = operator.LaunchErrorPhaseRetry
 )
 
 var (
-	ParseRunnerKind      = operator.ParseRunnerKind
-	ParseDeliverableKind = operator.ParseDeliverableKind
-	ParseStackStrategy   = operator.ParseStackStrategy
-	cloneUpstreamResults = operator.CloneUpstreamResults
+	ParseRunnerKind       = operator.ParseRunnerKind
+	ParseDeliverableKind  = operator.ParseDeliverableKind
+	ParseStackStrategy    = operator.ParseStackStrategy
+	ParseLaunchErrorPhase = operator.ParseLaunchErrorPhase
+	cloneUpstreamResults  = operator.CloneUpstreamResults
 )
 
 // QueueSnapshotItem is a read-only summary of one Attempt exposed to
 // orchestrators such as internal/planmachine.
 type QueueSnapshotItem struct {
-	ID              string
-	Workspace       string
-	PlanKey         operator.PlanKey
-	IssueKey        string
-	Repo            string
-	Branch          string
-	Pane            string
-	Session         string
-	Stage           string
-	Plain           bool
-	Runner          RunnerKind
-	Deliverable     DeliverableKind
-	NeedsCodeFrom   []string
-	StackStrategy   StackStrategy
-	AutoMerge       *bool
-	Respawned       bool
-	Done            bool
-	EscalatedKeys   []string
-	PR              *operator.AttemptPR
-	PRTracked       string
+	ID                  string
+	Workspace           string
+	PlanKey             operator.PlanKey
+	IssueKey            string
+	Repo                string
+	Base                string
+	DispatchedBase      string
+	Branch              string
+	Worktree            string
+	SpawningWorktree    string
+	SpawningBranch      string
+	FailedWorktree      string
+	ReuseWorktree       string
+	ReuseBranch         string
+	Pane                string
+	Session             string
+	Stage               string
+	Plain               bool
+	Runner              RunnerKind
+	Deliverable         DeliverableKind
+	NeedsCodeFrom       []string
+	StackStrategy       StackStrategy
+	AutoMerge           *bool
+	Respawned           bool
+	Done                bool
+	EscalatedKeys       []string
+	LaunchError         *operator.AttemptError
+	RetryError          *operator.AttemptError
+	PR                  *operator.AttemptPR
+	PRTracked           string
 	UpstreamResults     map[string]UpstreamResultSnapshot
 	ExecutionMode       string
 	AttemptSeq          int
@@ -135,7 +153,15 @@ func QueueSnapshotItemFromAttempt(st *operator.State, a operator.Attempt) QueueS
 		PlanKey:             a.PlanKey,
 		IssueKey:            a.IssueKey,
 		Repo:                a.Repo,
+		Base:                a.Base,
+		DispatchedBase:      a.DispatchedBase,
 		Branch:              branch,
+		Worktree:            a.Worktree,
+		SpawningWorktree:    a.SpawningWorktree,
+		SpawningBranch:      a.SpawningBranch,
+		FailedWorktree:      a.FailedWorktree,
+		ReuseWorktree:       a.ReuseWorktree,
+		ReuseBranch:         a.ReuseBranch,
 		Pane:                a.Pane,
 		Session:             a.Session,
 		Stage:               a.Stage,
@@ -148,6 +174,8 @@ func QueueSnapshotItemFromAttempt(st *operator.State, a operator.Attempt) QueueS
 		Respawned:           a.Respawned,
 		Done:                a.DoneAt != nil && strings.TrimSpace(*a.DoneAt) != "",
 		EscalatedKeys:       keys,
+		LaunchError:         operator.CloneAttemptError(a.LaunchError),
+		RetryError:          operator.CloneAttemptError(a.RetryError),
 		PR:                  a.PR,
 		PRTracked:           prTracked,
 		UpstreamResults:     cloneUpstreamResults(a.UpstreamResults),

@@ -13,6 +13,7 @@ import {
   type PlanExecutionHostOption,
   type PlanIssue,
   type PlanMergeMode,
+  type QuietActionKind,
 } from "@/api/client";
 import {
   createGridV2Page,
@@ -62,8 +63,11 @@ import {
   FRONTIER_FILTER_GROUPS,
   normalizeBucket,
 } from "./plan-buckets";
+import { PlanAuthorityModal } from "./plan-authority-modal";
+import { PlanBaseBranchModal } from "./plan-base-branch-modal";
 import { PlanMapDrawer } from "./plan-map-drawer";
 import { PlanOperatorPane } from "./plan-operator-pane";
+import { PlanQuietBanner } from "./plan-quiet-banner";
 import { PlanRetargetModal } from "./plan-retarget-modal";
 import { classifyPlanStateError } from "./plan-state-helpers";
 import {
@@ -168,6 +172,8 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [pauseBusy, setPauseBusy] = useState(false);
   const [retargetOpen, setRetargetOpen] = useState(false);
   const [retargetKeys, setRetargetKeys] = useState<string[] | undefined>(undefined);
+  const [authorityOpen, setAuthorityOpen] = useState(false);
+  const [baseBranchOpen, setBaseBranchOpen] = useState(false);
   const [showEmptyBuckets, setShowEmptyBuckets] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
@@ -551,6 +557,50 @@ function PlanPageContent({ planId }: { planId: string }) {
     setRetargetOpen(true);
   }, []);
 
+  const handleQuietAction = useCallback(
+    (kind: QuietActionKind, targetKey?: string) => {
+      switch (kind) {
+        case "resume_dispatch":
+          handleTogglePause();
+          return;
+        case "promote_authority":
+          setAuthorityOpen(true);
+          return;
+        case "open_needs_you":
+          if (targetKey) handleSelectIssue(targetKey);
+          openQueue(targetKey);
+          return;
+        case "assign_operator":
+          setDesktopTab("operator");
+          setMobileTab("operator");
+          setOperatorFocusSignal((n) => n + 1);
+          return;
+        case "bind_host": {
+          const selectEl =
+            document.querySelector<HTMLSelectElement>(
+              '[data-testid="plan-execution-host-select"]',
+            ) ??
+            document.querySelector<HTMLSelectElement>(
+              '[data-testid="mobile-plan-execution-host-select"]',
+            );
+          if (selectEl) {
+            selectEl.focus();
+          }
+          addToast("Select an execution host from the Execution host menu.");
+          return;
+        }
+        case "review_old_base_prs":
+        case "promote_backlog":
+        case "inspect_issue":
+          if (targetKey) handleSelectIssue(targetKey);
+          return;
+        case "none":
+          return;
+      }
+    },
+    [addToast, handleSelectIssue, handleTogglePause, openQueue],
+  );
+
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
   const queueOpen = planQueue?.isOpen ?? false;
   const paletteActions = useMemo(
@@ -559,6 +609,8 @@ function PlanPageContent({ planId }: { planId: string }) {
         paused: Boolean(detail?.project.paused),
         onTogglePause: detail ? handleTogglePause : undefined,
         onRetarget: detail ? () => handleOpenRetarget() : undefined,
+        onEditAuthority: detail ? () => setAuthorityOpen(true) : undefined,
+        onEditBaseBranch: detail ? () => setBaseBranchOpen(true) : undefined,
         onSwitchToDag: () => {
           setDesktopTab("dag");
           setMobileTab("frontier");
@@ -825,6 +877,9 @@ function PlanPageContent({ planId }: { planId: string }) {
                 onTogglePause={handleTogglePause}
                 pauseBusy={pauseBusy}
                 onOpenRetarget={handleOpenRetarget}
+                onOpenAuthority={() => setAuthorityOpen(true)}
+                onOpenBaseBranch={() => setBaseBranchOpen(true)}
+                onQuietAction={handleQuietAction}
                 onDiscussWithOperator={handleDiscussIssue}
                 onPreviewArtifact={setPreviewArtifact}
                 tab={mobileTab}
@@ -981,22 +1036,27 @@ function PlanPageContent({ planId }: { planId: string }) {
                     </select>
                   </label>
 
-                  <span
+                  <button
+                    type="button"
                     data-testid="plan-authority-badge"
-                    className={`rounded border px-2 py-0.5 text-[10.5px] font-semibold ${AUTHORITY_CLASS[authority] ?? "border-border text-text-primary bg-bg-inset"}`}
+                    disabled={isDisconnected}
+                    onClick={() => setAuthorityOpen(true)}
+                    title="Change plan authority (explore / build / deliver)"
+                    className={`rounded border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer hover:border-accent disabled:opacity-50 ${AUTHORITY_CLASS[authority] ?? "border-border text-text-primary bg-bg-inset"}`}
                   >
-                    authority: {authority}
-                  </span>
+                    authority: {authority} ▾
+                  </button>
 
-                  {baseBranch && (
-                    <span
-                      data-testid="plan-base-branch-badge"
-                      title="Target base branch for build worktrees and PRs (## Policy base_branch)"
-                      className="rounded border border-border bg-bg-inset px-2 py-0.5 text-[10.5px] font-semibold text-text-primary"
-                    >
-                      base: {baseBranch}
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    data-testid="plan-base-branch-badge"
+                    disabled={isDisconnected}
+                    onClick={() => setBaseBranchOpen(true)}
+                    title="Edit forward-only base_branch for future dispatches"
+                    className="rounded border border-border bg-bg-inset px-2 py-0.5 text-[10.5px] font-semibold text-text-primary cursor-pointer hover:border-accent disabled:opacity-50"
+                  >
+                    base: {baseBranch || "default"} ▾
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1081,6 +1141,12 @@ function PlanPageContent({ planId }: { planId: string }) {
                   </button>
                 </div>
               )}
+
+              <PlanQuietBanner
+                summary={detail.quiet_summary}
+                isDisconnected={isDisconnected}
+                onAction={handleQuietAction}
+              />
 
               {isDisconnected && (
                 <div
@@ -1356,15 +1422,53 @@ function PlanPageContent({ planId }: { planId: string }) {
         />
       )}
       {detail && (
-        <PlanRetargetModal
-          open={retargetOpen}
-          slug={planId}
-          initialIssueKeys={retargetKeys}
-          isDisconnected={isDisconnected}
-          onClose={() => setRetargetOpen(false)}
-          onApplied={() => refetchQuietly()}
-          onSelectIssue={handleSelectIssue}
-        />
+        <>
+          <PlanRetargetModal
+            open={retargetOpen}
+            slug={planId}
+            initialIssueKeys={retargetKeys}
+            isDisconnected={isDisconnected}
+            onClose={() => setRetargetOpen(false)}
+            onApplied={() => refetchQuietly()}
+            onSelectIssue={handleSelectIssue}
+          />
+          <PlanAuthorityModal
+            open={authorityOpen}
+            slug={planId}
+            currentAuthority={detail.project.policy?.authority}
+            currentMergeMode={detail.project.policy?.merge_mode}
+            currentBaseBranch={detail.project.policy?.base_branch}
+            isDisconnected={isDisconnected}
+            onClose={() => setAuthorityOpen(false)}
+            onUpdated={(res) => {
+              setDetail({
+                ...detail,
+                project: { ...detail.project, policy: res.policy },
+              });
+              addToast(`Updated authority → ${res.policy.authority}`);
+              refetchQuietly();
+            }}
+          />
+          <PlanBaseBranchModal
+            open={baseBranchOpen}
+            slug={planId}
+            currentBaseBranch={detail.project.policy?.base_branch}
+            isDisconnected={isDisconnected}
+            onClose={() => setBaseBranchOpen(false)}
+            onUpdated={(res) => {
+              setDetail({
+                ...detail,
+                project: { ...detail.project, policy: res.policy },
+              });
+              addToast(
+                res.policy.base_branch
+                  ? `Updated base_branch → ${res.policy.base_branch}`
+                  : "Cleared base_branch (using repo default)",
+              );
+              refetchQuietly();
+            }}
+          />
+        </>
       )}
     </div>
   );

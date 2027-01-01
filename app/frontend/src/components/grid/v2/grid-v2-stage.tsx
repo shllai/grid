@@ -247,7 +247,9 @@ export function GridV2Stage({
           cur.done === summary.done &&
           cur.total === summary.total &&
           cur.zoom === summary.zoom &&
-          cur.paused === summary.paused
+          cur.paused === summary.paused &&
+          cur.authority === summary.authority &&
+          cur.baseBranch === summary.baseBranch
         ) {
           return prev;
         }
@@ -269,7 +271,7 @@ export function GridV2Stage({
   );
 
   const handlePlanAction = useCallback(
-    (tabId: string, type: "toggle_pause" | "retarget") => {
+    (tabId: string, type: "toggle_pause" | "retarget" | "edit_authority" | "edit_base_branch") => {
       const id = ++actionSeqRef.current;
       setPlanActionCommands((prev) => ({
         ...prev,
@@ -555,6 +557,8 @@ export function GridV2Stage({
             onPlanZoomAction={(cmd) => handlePlanZoomAction(activeTab.id, cmd)}
             onPlanPauseToggle={() => handlePlanAction(activeTab.id, "toggle_pause")}
             onPlanRetarget={() => handlePlanAction(activeTab.id, "retarget")}
+            onPlanEditAuthority={() => handlePlanAction(activeTab.id, "edit_authority")}
+            onPlanEditBaseBranch={() => handlePlanAction(activeTab.id, "edit_base_branch")}
             planSummary={planSummaries[activeTab.id] ?? null}
             onDragStartTab={(tid) => setDraggingTabId(tid)}
             onDragEndTab={() => {
