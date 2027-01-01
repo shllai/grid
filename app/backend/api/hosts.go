@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +115,18 @@ func (s *Server) isTailnetDialTarget(addr string) bool {
 		extraSuffix = s.tailnet.Status().Tailnet
 	}
 	return tailnet.IsTailnetHost(addr, extraSuffix)
+}
+
+// SetHostsPathFn overrides the hosts.yaml path used by /api/hosts/* handlers
+// (primarily for multi-host isolation in tests).
+func (s *Server) SetHostsPathFn(fn func() (string, error)) {
+	s.hostsPathFn = fn
+}
+
+// SetHostsHTTPClient overrides the outbound HTTP client used by /api/hosts/*
+// handlers (primarily for injecting test TLS CAs and simulated tailnet routes).
+func (s *Server) SetHostsHTTPClient(hc *http.Client) {
+	s.hostsHTTPClient = hc
 }
 
 func (s *Server) hostsClient() *http.Client {
@@ -293,8 +307,23 @@ func (s *Server) upsertHost(ctx context.Context, rawOrigin string, noProbe, allo
 		if errors.Is(probeErr, hosts.ErrIdentityMismatch) {
 			return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, probeErr.Error()}
 		}
+		if errors.Is(probeErr, hosts.ErrIncompatiblePeer) {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusUpgradeRequired, probeErr.Error()}
+		}
+		var httpProbeErr *hosts.ProbeHTTPError
+		if errors.As(probeErr, &httpProbeErr) {
+			if httpProbeErr.StatusCode == http.StatusUpgradeRequired {
+				return hostsAddResponse{}, &hostHTTPError{http.StatusUpgradeRequired, httpProbeErr.Error()}
+			}
+			if httpProbeErr.StatusCode == http.StatusForbidden {
+				return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("access denied by peer %s (%s)", origin, httpProbeErr.Error())}
+			}
+		}
 		if errors.Is(probeErr, hosts.ErrMissingHostID) {
 			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, probeErr.Error()}
+		}
+		if isPeerTLSError(probeErr) && !allowOffline {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("TLS verification failed for %s (%v)", origin, probeErr)}
 		}
 		if !allowOffline {
 			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("could not reach %s/api/health (%v); pass offline=true or noProbe=true to save unverified", origin, probeErr)}
@@ -602,7 +631,13 @@ func (s *Server) handleHostsUpdateURL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHostsLink(w http.ResponseWriter, r *http.Request) {
-	if !isLoopbackRemoteAddr(r.RemoteAddr) || strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" {
+	if _, fromTsnet := tailnet.CallerIdentityFromContext(r.Context()); fromTsnet {
+		writeError(w, http.StatusForbidden, "hosts link is only available from the local host")
+		return
+	}
+	if !isLoopbackRemoteAddr(r.RemoteAddr) ||
+		strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" ||
+		strings.TrimSpace(r.Header.Get("Forwarded")) != "" {
 		writeError(w, http.StatusForbidden, "hosts link is only available from the local host")
 		return
 	}
@@ -635,7 +670,14 @@ func (s *Server) handleHostsLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "refusing to link this host to itself")
 		return
 	}
+	peerOrigin, err = hosts.NormalizeRemoteOrigin(peerOrigin)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
+	// Register this target on the source peer FIRST (network calls strictly
+	// outside any local hosts.yaml store lock).
 	peerResp, err := s.postPeerHostAdd(r.Context(), peerOrigin, selfCanonical, name)
 	if err != nil {
 		var fallbackErr *hostLinkFallbackError
@@ -665,7 +707,11 @@ func (s *Server) handleHostsLink(w http.ResponseWriter, r *http.Request) {
 	if !req.OneWay {
 		localRes, localErr := s.upsertHost(r.Context(), peerOrigin, false, false)
 		if localErr != nil {
-			warnings = append(warnings, fmt.Sprintf("registered this host on %s, but local registration failed: %s", peerOrigin, localErr.Error()))
+			warn := fmt.Sprintf("registered this host on %s, but local registration failed: %s", peerOrigin, localErr.Error())
+			if !strings.Contains(localErr.Error(), "identity mismatch") {
+				warn += fmt.Sprintf(" — run 'grid hosts add %s' on this host to finish reverse registration", peerOrigin)
+			}
+			warnings = append(warnings, warn)
 		} else {
 			mutual = true
 			peerName = localRes.Host.Name
@@ -703,6 +749,71 @@ func (s *Server) postPeerHostAdd(ctx context.Context, peerOrigin, selfCanonical,
 		return http.ErrUseLastResponse
 	}
 
+	// Negotiate API v2 compatibility and reject alias self-links via GET /api/health
+	// BEFORE sending any mutating POST /api/hosts/add request to the peer.
+	peerHealth, _, probeErr := hosts.Probe(reqCtx, &hc, peerOrigin)
+	if probeErr != nil {
+		var httpProbeErr *hosts.ProbeHTTPError
+		if errors.As(probeErr, &httpProbeErr) {
+			switch httpProbeErr.StatusCode {
+			case http.StatusForbidden:
+				fallbackCmd := hosts.FormatFallbackAddCommand(selfCanonical)
+				msg := httpProbeErr.Message
+				if msg == "" {
+					msg = fmt.Sprintf("peer %s returned HTTP 403", peerOrigin)
+				}
+				if httpProbeErr.Hint != "" {
+					msg += " — " + httpProbeErr.Hint
+				}
+				return hostsAddResponse{}, &hostLinkFallbackError{
+					status: http.StatusBadGateway,
+					body: hostsLinkErrorResponse{
+						Error:           msg,
+						Code:            hosts.LinkFailurePeerForbidden,
+						Hint:            fmt.Sprintf("This host does not have access to %s. Run '%s' on the other machine instead (or update peer access settings).", peerOrigin, fallbackCmd),
+						SelfURL:         selfCanonical,
+						PeerURL:         peerOrigin,
+						FallbackCommand: fallbackCmd,
+					},
+				}
+			case http.StatusUpgradeRequired:
+				return hostsAddResponse{}, &hostHTTPError{http.StatusUpgradeRequired, httpProbeErr.Error()}
+			default:
+				return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, httpProbeErr.Error()}
+			}
+		}
+		if isPeerTLSError(probeErr) {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("TLS verification failed for %s: %v", peerOrigin, probeErr)}
+		}
+		fallbackCmd := hosts.FormatFallbackAddCommand(selfCanonical)
+		return hostsAddResponse{}, &hostLinkFallbackError{
+			status: http.StatusBadGateway,
+			body: hostsLinkErrorResponse{
+				Error:           fmt.Sprintf("could not reach %s/api/health (%v)", peerOrigin, probeErr),
+				Code:            hosts.LinkFailurePeerUnreachable,
+				Hint:            fmt.Sprintf("This host may not have Tailscale ACL access to %s, or the peer may be offline. Run '%s' on the other machine instead.", peerOrigin, fallbackCmd),
+				SelfURL:         selfCanonical,
+				PeerURL:         peerOrigin,
+				FallbackCommand: fallbackCmd,
+			},
+		}
+	}
+
+	var srvAPI hosts.HealthAPIVersion
+	if peerHealth.API != nil {
+		srvAPI = *peerHealth.API
+	}
+	negotiatedVer, verr := hosts.NegotiateAPIVersion(APIVersionMin, APIVersionMax, srvAPI)
+	if verr != nil {
+		return hostsAddResponse{}, &hostHTTPError{http.StatusUpgradeRequired, fmt.Sprintf("peer %s: %v", peerOrigin, verr)}
+	}
+	selfID := s.selfHostID(reqCtx)
+	if peerID, idErr := peerHealth.VerifiedHostID(); idErr == nil {
+		if (selfID != "" && peerID == selfID) || hosts.IsSelf(peerOrigin, peerHealth.CanonicalURL, selfCanonical, s.selfOrigins()) {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, "refusing to link this host to itself"}
+		}
+	}
+
 	bodyBytes, err := json.Marshal(hostsAddRequest{
 		URL:  selfCanonical,
 		Name: name,
@@ -717,11 +828,14 @@ func (s *Server) postPeerHostAdd(ctx context.Context, peerOrigin, selfCanonical,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set(HeaderAPIVersion, strconv.Itoa(APIVersionCurrent))
+	req.Header.Set(HeaderAPIVersion, strconv.Itoa(negotiatedVer))
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		fallbackCmd := hosts.FormatFallbackAddCommand(selfCanonical, name)
+		if isPeerTLSError(err) {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("TLS verification failed for %s: %v", peerOrigin, err)}
+		}
+		fallbackCmd := hosts.FormatFallbackAddCommand(selfCanonical)
 		return hostsAddResponse{}, &hostLinkFallbackError{
 			status: http.StatusBadGateway,
 			body: hostsLinkErrorResponse{
@@ -759,10 +873,10 @@ func (s *Server) postPeerHostAdd(ctx context.Context, peerOrigin, selfCanonical,
 			msg = fmt.Sprintf("peer %s returned HTTP %d", peerOrigin, resp.StatusCode)
 		}
 		switch resp.StatusCode {
-		case http.StatusBadRequest, http.StatusConflict:
+		case http.StatusBadRequest, http.StatusConflict, http.StatusUpgradeRequired:
 			return hostsAddResponse{}, &hostHTTPError{resp.StatusCode, msg}
 		case http.StatusForbidden:
-			fallbackCmd := hosts.FormatFallbackAddCommand(selfCanonical, name)
+			fallbackCmd := hosts.FormatFallbackAddCommand(selfCanonical)
 			return hostsAddResponse{}, &hostLinkFallbackError{
 				status: http.StatusBadGateway,
 				body: hostsLinkErrorResponse{
@@ -784,6 +898,32 @@ func (s *Server) postPeerHostAdd(ctx context.Context, peerOrigin, selfCanonical,
 		return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("decoding response from %s/api/hosts/add: %v", peerOrigin, err)}
 	}
 	return parsed, nil
+}
+
+func isPeerTLSError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var (
+		unknownAuth   x509.UnknownAuthorityError
+		hostnameErr   x509.HostnameError
+		certInvalid   x509.CertificateInvalidError
+		sysRoots      x509.SystemRootsError
+		recordHdr     tls.RecordHeaderError
+		certVerifyErr *tls.CertificateVerificationError
+		alertErr      tls.AlertError
+	)
+	if errors.As(err, &unknownAuth) ||
+		errors.As(err, &hostnameErr) ||
+		errors.As(err, &certInvalid) ||
+		errors.As(err, &sysRoots) ||
+		errors.As(err, &recordHdr) ||
+		errors.As(err, &certVerifyErr) ||
+		errors.As(err, &alertErr) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "x509:") || strings.Contains(msg, "tls:")
 }
 
 func isLoopbackRemoteAddr(remoteAddr string) bool {

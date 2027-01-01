@@ -44,7 +44,7 @@ func runMCPCall(cmd *cobra.Command, args []string, rawInput string) error {
 	if err != nil {
 		return writeMCPError(sink, true, mcpHostError(host, err))
 	}
-	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
+	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: effectiveHostsHTTPClient()}
 	reply, err := client.CallTool(cmd.Context(), args[0], input)
 	if err != nil {
 		return writeMCPError(sink, true, mcpClientError(host, rawHost, err))
@@ -54,7 +54,7 @@ func runMCPCall(cmd *cobra.Command, args []string, rawInput string) error {
 		if reply.Omitted == 1 {
 			suffix = ""
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "note: %d image block%s not shown (xk mcp call prints text content only)\n", reply.Omitted, suffix)
+		fmt.Fprintf(cmd.ErrOrStderr(), "note: %d image block%s not shown (grid mcp call prints text content only)\n", reply.Omitted, suffix)
 	}
 	ok, result, doc := reply.Envelope()
 	if ok {

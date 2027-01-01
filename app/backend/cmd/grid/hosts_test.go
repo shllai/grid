@@ -934,76 +934,75 @@ func TestHostsLink_AutostartBestEffort(t *testing.T) {
 		return srv
 	}
 
-	t.Run("skips On when autostart already active", func(t *testing.T) {
+	t.Run("skips Install when OS supervision already registered", func(t *testing.T) {
 		var linkCalled int
 		newLinkServer(t, &linkCalled)
-		fa := &fakeAutostart{
-			status: autostart.Status{
+		fs := &fakeSupervisor{
+			status: autostart.SuperviseStatus{
 				Platform:   "linux",
 				Registered: true,
 				Enabled:    true,
-				StartsAt:   autostart.StartsAtBoot,
 			},
 		}
-		withFakeAutostart(t, fa)
+		withFakeSupervisor(t, fs)
 
 		stdout, stderr, err := execHosts(t, "hosts", "link", "hk-loom2.tail1234.ts.net")
 		if err != nil {
 			t.Fatalf("hosts link err = %v (stderr=%q)", err, stderr)
 		}
-		if len(fa.onOpts) != 0 {
-			t.Errorf("On called %d times, want 0 when already active", len(fa.onOpts))
+		if len(fs.installOpts) != 0 {
+			t.Errorf("Install called %d times, want 0 when already registered", len(fs.installOpts))
 		}
 		if linkCalled != 1 || stdout != "https://hk-newbox.tail1234.ts.net\n" {
 			t.Errorf("linkCalled=%d stdout=%q", linkCalled, stdout)
 		}
-		if strings.Contains(stderr, "autostart") {
-			t.Errorf("unexpected autostart note on stderr: %q", stderr)
+		if strings.Contains(stderr, "supervision") {
+			t.Errorf("unexpected supervision note on stderr: %q", stderr)
 		}
 	})
 
-	t.Run("enables autostart when inactive", func(t *testing.T) {
+	t.Run("enables OS supervision when unregistered", func(t *testing.T) {
 		var linkCalled int
 		newLinkServer(t, &linkCalled)
-		fa := &fakeAutostart{
-			status: autostart.Status{Platform: "linux", Registered: false},
-			result: autostart.Result{Changed: true},
+		fs := &fakeSupervisor{
+			status: autostart.SuperviseStatus{Platform: "linux", Registered: false},
+			result: autostart.SuperviseResult{Changed: true},
 		}
-		withFakeAutostart(t, fa)
+		withFakeSupervisor(t, fs)
 
 		stdout, stderr, err := execHosts(t, "hosts", "link", "hk-loom2.tail1234.ts.net")
 		if err != nil {
 			t.Fatalf("hosts link err = %v (stderr=%q)", err, stderr)
 		}
-		if len(fa.onOpts) != 1 || fa.onOpts[0].Now {
-			t.Errorf("onOpts = %+v, want single On{Now: false}", fa.onOpts)
+		if len(fs.installOpts) != 1 || fs.installOpts[0].Now {
+			t.Errorf("installOpts = %+v, want single Install{Now: false}", fs.installOpts)
 		}
 		if linkCalled != 1 || stdout != "https://hk-newbox.tail1234.ts.net\n" {
 			t.Errorf("linkCalled=%d stdout=%q", linkCalled, stdout)
 		}
-		if strings.Contains(stderr, "Note: could not enable daemon autostart") {
-			t.Errorf("unexpected autostart warning: %q", stderr)
+		if strings.Contains(stderr, "Note: could not enable OS supervision") {
+			t.Errorf("unexpected supervision warning: %q", stderr)
 		}
 	})
 
-	t.Run("warns without failing when autostart backend fails", func(t *testing.T) {
+	t.Run("warns without failing when supervisor backend fails", func(t *testing.T) {
 		var linkCalled int
 		newLinkServer(t, &linkCalled)
-		origBackend := autostartBackendFn
-		autostartBackendFn = func() (autostart.Backend, error) {
+		origBackend := superviseBackendFn
+		superviseBackendFn = func() (autostart.SupervisorBackend, error) {
 			return nil, errors.New("systemd user bus unavailable")
 		}
-		t.Cleanup(func() { autostartBackendFn = origBackend })
+		t.Cleanup(func() { superviseBackendFn = origBackend })
 
 		stdout, stderr, err := execHosts(t, "hosts", "link", "hk-loom2.tail1234.ts.net")
 		if err != nil {
-			t.Fatalf("hosts link err = %v, want nil despite autostart failure", err)
+			t.Fatalf("hosts link err = %v, want nil despite supervision failure", err)
 		}
 		if linkCalled != 1 || stdout != "https://hk-newbox.tail1234.ts.net\n" {
 			t.Errorf("linkCalled=%d stdout=%q", linkCalled, stdout)
 		}
-		if !strings.Contains(stderr, "Note: could not enable daemon autostart (systemd user bus unavailable); run 'xk daemon autostart on' manually if needed.") {
-			t.Errorf("stderr missing non-fatal autostart warning:\n%s", stderr)
+		if !strings.Contains(stderr, "Note: could not enable OS supervision for gridd (systemd user bus unavailable); run 'grid daemon supervise on' manually if needed.") {
+			t.Errorf("stderr missing non-fatal supervision warning:\n%s", stderr)
 		}
 
 		// --quiet suppresses the non-fatal note while still linking.
@@ -1042,8 +1041,8 @@ func TestHostsLink_NoAccessFallbackCompletion(t *testing.T) {
 		selfHealthFn = func(context.Context, string) (hosts.HealthInfo, bool) {
 			return hosts.HealthInfo{Status: "ok"}, true
 		}
-		withFakeAutostart(t, &fakeAutostart{
-			status: autostart.Status{Platform: "linux", Registered: true, Enabled: true, StartsAt: autostart.StartsAtBoot},
+		withFakeSupervisor(t, &fakeSupervisor{
+			status: autostart.SuperviseStatus{Platform: "linux", Registered: true, Enabled: true},
 		})
 		t.Cleanup(func() {
 			srv.Close()
@@ -1061,7 +1060,7 @@ func TestHostsLink_NoAccessFallbackCompletion(t *testing.T) {
 				"hint":            "This host may not have Tailscale ACL access to https://hk-macbook-pro.tail1234.ts.net.",
 				"selfUrl":         "https://hk-newbox.tail1234.ts.net",
 				"peerUrl":         "https://hk-macbook-pro.tail1234.ts.net",
-				"fallbackCommand": "xk hosts add https://hk-newbox.tail1234.ts.net",
+				"fallbackCommand": "grid hosts add https://hk-newbox.tail1234.ts.net",
 			})
 		})
 
@@ -1073,10 +1072,10 @@ func TestHostsLink_NoAccessFallbackCompletion(t *testing.T) {
 			t.Errorf("stdout = %q, want bare selfUrl", stdout)
 		}
 		for _, want := range []string{
-			"✓ HexoKit is ready on this host (https://hk-newbox.tail1234.ts.net).",
+			"✓ Grid is ready on this host (https://hk-newbox.tail1234.ts.net).",
 			"no access",
 			"Finish linking from the other machine:",
-			"xk hosts add https://hk-newbox.tail1234.ts.net",
+			"grid hosts add https://hk-newbox.tail1234.ts.net",
 		} {
 			if !strings.Contains(stderr, want) {
 				t.Errorf("stderr missing %q:\n%s", want, stderr)
@@ -1107,7 +1106,7 @@ func TestHostsLink_NoAccessFallbackCompletion(t *testing.T) {
 		if !env.OK || env.Result.Linked || env.Result.Code != hosts.LinkFailurePeerUnreachable ||
 			env.Result.SelfURL != "https://hk-newbox.tail1234.ts.net" ||
 			env.Result.PeerURL != "https://hk-macbook-pro.tail1234.ts.net" ||
-			env.Result.FallbackCommand != "xk hosts add https://hk-newbox.tail1234.ts.net" ||
+			env.Result.FallbackCommand != "grid hosts add https://hk-newbox.tail1234.ts.net" ||
 			env.Result.Warning == "" {
 			t.Errorf("unexpected JSON envelope: %+v", env)
 		}
@@ -1132,10 +1131,10 @@ func TestHostsLink_NoAccessFallbackCompletion(t *testing.T) {
 			t.Errorf("stdout = %q, want bare selfUrl", stdout)
 		}
 		for _, want := range []string{
-			"✓ HexoKit is ready on this host (https://hk-newbox.tail1234.ts.net).",
+			"✓ Grid is ready on this host (https://hk-newbox.tail1234.ts.net).",
 			"access was denied by the peer",
 			"Caller is a tagged Tailscale device.",
-			"xk hosts add https://hk-newbox.tail1234.ts.net --name ws-05",
+			"grid hosts add https://hk-newbox.tail1234.ts.net",
 		} {
 			if !strings.Contains(stderr, want) {
 				t.Errorf("stderr missing %q:\n%s", want, stderr)

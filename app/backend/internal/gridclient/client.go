@@ -3,6 +3,7 @@ package gridclient
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"grid/internal/hosts"
 	"grid/internal/promptscan"
 	"grid/internal/riff"
+	"grid/internal/tailnet"
 )
 
 const (
@@ -53,22 +55,27 @@ const (
 
 // Options configures a Grid Host API v2 Client.
 type Options struct {
-	Target         Target
-	HTTPClient     *http.Client
-	APIToken       string
-	ClientAPIMin   int
-	ClientAPIMax   int
-	RequestTimeout time.Duration // optional test override for request timeout
+	Target             Target
+	HTTPClient         *http.Client
+	TransportClient    *tailnet.TransportClient
+	TLSClientConfig    *tls.Config
+	ExtraTailnetSuffix string
+	APIToken           string
+	ClientAPIMin       int
+	ClientAPIMax       int
+	RequestTimeout     time.Duration // optional test override for request timeout
+	ReconcileWindow    time.Duration // optional override for receipt reconciliation window
 }
 
 // Client communicates with a local or remote gridd/grid serve HTTP API v2.
 type Client struct {
-	target         Target
-	httpClient     *http.Client
-	apiToken       string
-	apiMin         int
-	apiMax         int
-	requestTimeout time.Duration
+	target          Target
+	httpClient      *http.Client
+	apiToken        string
+	apiMin          int
+	apiMax          int
+	requestTimeout  time.Duration
+	reconcileWindow time.Duration
 
 	negMu             sync.Mutex
 	negotiated        bool
@@ -80,11 +87,7 @@ type Client struct {
 func New(opts Options) *Client {
 	hc := opts.HTTPClient
 	if hc == nil {
-		hc = &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+		hc = NewTransportHTTPClient(opts.TransportClient, nil, opts.TLSClientConfig, opts.ExtraTailnetSuffix)
 	}
 	token := strings.TrimSpace(opts.APIToken)
 	if token == "" {
@@ -102,12 +105,13 @@ func New(opts Options) *Client {
 		}
 	}
 	return &Client{
-		target:         opts.Target,
-		httpClient:     hc,
-		apiToken:       token,
-		apiMin:         apiMin,
-		apiMax:         apiMax,
-		requestTimeout: opts.RequestTimeout,
+		target:          opts.Target,
+		httpClient:      hc,
+		apiToken:        token,
+		apiMin:          apiMin,
+		apiMax:          apiMax,
+		requestTimeout:  opts.RequestTimeout,
+		reconcileWindow: opts.ReconcileWindow,
 	}
 }
 
@@ -129,6 +133,13 @@ func (c *Client) effectiveDeadline(opDefault time.Duration) time.Duration {
 		return c.requestTimeout
 	}
 	return opDefault
+}
+
+func (c *Client) effectiveReconcileWindow() time.Duration {
+	if c.reconcileWindow > 0 {
+		return c.reconcileWindow
+	}
+	return reconcileWindow
 }
 
 // EnsureCompatible probes GET /api/health and negotiates API v2 compatibility
@@ -332,6 +343,16 @@ func (c *Client) doOnce(ctx context.Context, method, path string, timeout time.D
 }
 
 func (c *Client) classifyTransportErr(err error, opCtx, parentCtx context.Context, neverReplay bool) *ClientError {
+	if kind, code, msg, remedy, ok := FormatTransportError(err, c.target.DisplayHost(), c.target.Origin); ok {
+		return &ClientError{
+			Kind:       kind,
+			ServerCode: code,
+			Target:     c.target,
+			Message:    msg,
+			Remedy:     remedy,
+			Cause:      err,
+		}
+	}
 	if errors.Is(opCtx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
 		if neverReplay {
 			return &ClientError{
@@ -347,6 +368,15 @@ func (c *Client) classifyTransportErr(err error, opCtx, parentCtx context.Contex
 			Target:  c.target,
 			Message: fmt.Sprintf("request to %s timed out", c.target.DisplayHost()),
 			Remedy:  unreachableRemedy(c.target),
+			Cause:   err,
+		}
+	}
+	if neverReplay && isAmbiguousConnectionDrop(err) {
+		return &ClientError{
+			Kind:    ErrKindAmbiguousTimeout,
+			Target:  c.target,
+			Message: fmt.Sprintf("terminal send to %s lost connection with uncertain delivery (never auto-replayed): %v", c.target.DisplayHost(), err),
+			Remedy:  "inspect the terminal with 'grid mux capture' before resending",
 			Cause:   err,
 		}
 	}
@@ -402,6 +432,14 @@ func (c *Client) classifyHTTPError(status int, raw []byte) *ClientError {
 		ce.Kind = ErrKindUnauthorized
 		if ce.Remedy == "" {
 			ce.Remedy = fmt.Sprintf("set %s to a valid token for %s", EnvAPIToken, c.target.DisplayHost())
+		}
+	case http.StatusForbidden:
+		ce.Kind = ErrKindUnauthorized
+		if ce.ServerCode == "" {
+			ce.ServerCode = "forbidden"
+		}
+		if ce.Remedy == "" {
+			ce.Remedy = fmt.Sprintf("access denied by peer %s — verify Tailscale owner/member access policy on that host", c.target.DisplayHost())
 		}
 	case http.StatusUpgradeRequired:
 		ce.Kind = ErrKindIncompatible
@@ -467,12 +505,18 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID string, timeou
 		return nil
 	}
 	var ce *ClientError
-	if !errors.As(err, &ce) || ce.Kind != ErrKindTimeout || opID == "" {
+	if !errors.As(err, &ce) || opID == "" {
+		return err
+	}
+	shouldReconcile := ce.Kind == ErrKindTimeout || (ce.Kind == ErrKindUnreachable && isAmbiguousConnectionDrop(ce.Cause))
+	if !shouldReconcile {
 		return err
 	}
 
-	// Reconcile receipt via GET /api/grid/ops/{opId} before deciding whether to retry.
-	recDeadline := time.Now().Add(reconcileWindow)
+	// Reconcile receipt via GET /api/grid/ops/{opId} before deciding whether to retry
+	// (handles both request timeouts and mid-flight local gridd restarts that sever
+	// active CONNECT tunnels and rotate tailnet-transport.json).
+	recDeadline := time.Now().Add(c.effectiveReconcileWindow())
 	if parentDeadline, ok := ctx.Deadline(); ok && parentDeadline.Before(recDeadline) {
 		recDeadline = parentDeadline
 	}
@@ -498,7 +542,7 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID string, timeou
 			return &ClientError{
 				Kind:    ErrKindAmbiguousTimeout,
 				Target:  c.target,
-				Message: fmt.Sprintf("operation %s timed out and remained in-flight during reconciliation", opID),
+				Message: fmt.Sprintf("operation %s was interrupted and could not be reconciled within %s", opID, c.effectiveReconcileWindow()),
 				Remedy:  fmt.Sprintf("inspect operation receipt with 'grid grid op %s' before retrying", opID),
 				Cause:   err,
 			}

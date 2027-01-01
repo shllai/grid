@@ -652,7 +652,9 @@ link_ensure_supervised_running() {
         && [ "${GRID_LINK_SUPERVISOR_REGISTERED:-}" = "false" ] \
         && [ "${GRID_LINK_LEGACY_TMUX:-}" != "true" ]; then
         link_log "registering OS supervision for gridd without restarting..."
-        "$_gbin" daemon supervise on >&2
+        if ! "$_gbin" daemon supervise on >&2; then
+          link_log "warning: could not register OS supervision (continuing with running gridd; run 'grid daemon supervise on' later if needed)"
+        fi
       fi
       return 0
       ;;

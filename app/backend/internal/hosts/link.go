@@ -30,15 +30,12 @@ func ParseLinkFailureCode(s string) (LinkFailureCode, error) {
 	}
 }
 
-// FormatFallbackAddCommand builds the xk hosts add command to run on the peer
-// machine when this host could not link back automatically.
-func FormatFallbackAddCommand(selfURL, name string) string {
+// FormatFallbackAddCommand builds the `grid hosts add <url>` command to run on
+// the source machine when this target host could not call back automatically.
+func FormatFallbackAddCommand(selfURL string) string {
 	u := strings.TrimSpace(selfURL)
 	if u == "" {
 		return ""
 	}
-	if n := strings.TrimSpace(name); n != "" {
-		return fmt.Sprintf("xk hosts add %s --name %s", u, n)
-	}
-	return fmt.Sprintf("xk hosts add %s", u)
+	return fmt.Sprintf("grid hosts add %s", u)
 }

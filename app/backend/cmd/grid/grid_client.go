@@ -43,9 +43,11 @@ func resolveGridClient(cmd *cobra.Command) (*gridclient.Client, error) {
 	}
 
 	return gridclient.New(gridclient.Options{
-		Target:         tgt,
-		HTTPClient:     gridHTTPClientFn(),
-		RequestTimeout: gridClientTimeoutFn(),
+		Target:          tgt,
+		HTTPClient:      gridHTTPClientFn(),
+		TransportClient: cliTransportClientFn(),
+		TLSClientConfig: cliTLSConfigFn(),
+		RequestTimeout:  gridClientTimeoutFn(),
 	}), nil
 }
 

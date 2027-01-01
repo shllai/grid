@@ -83,14 +83,14 @@ func dispatchHost(cmd *cobra.Command, args []string) (dispatchErr error) {
 		if reason := mcp.CallOnlyTools[row.Tool]; reason != "" {
 			return writeMCPError(sink, jsonOutput, hostUsage(
 				fmt.Sprintf("%s is not available over --host (%s)", row.Path, reason),
-				"xk mcp call "+row.Tool+" --host "+rawHost))
+				"grid mcp call "+row.Tool+" --host "+rawHost))
 		}
 	}
 	row, input, err := mcp.SelectInvocation(rows, inv)
 	if err != nil {
 		return writeMCPError(sink, jsonOutput, hostInvocationError(row, rawHost, err))
 	}
-	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
+	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: effectiveHostsHTTPClient()}
 	reply, err := client.CallTool(cmd.Context(), row.Tool, input)
 	if err != nil {
 		if headlessDoc, ok := headlessMCPDeniedError(cmd.Context(), host, rawHost); ok {
@@ -106,7 +106,7 @@ func headlessMCPDeniedError(ctx context.Context, host mcpHost, rawHost string) (
 	if origin == "" {
 		return envelopeError{}, false
 	}
-	info, _, err := hosts.Probe(ctx, hostsHTTPClientFn(), origin)
+	info, _, err := hosts.Probe(ctx, effectiveHostsHTTPClient(), origin)
 	if err != nil || info.Capabilities == nil || info.Capabilities.MCP {
 		return envelopeError{}, false
 	}
@@ -138,19 +138,19 @@ func noHostTool(cmd *cobra.Command, rawHost string) envelopeError {
 	if cmd == cmd.Root() || path == "serve" {
 		message += ". Set GRID_HOST / GRID_PORT to change where this daemon listens"
 	}
-	return hostUsage(message, "xk mcp tools --host "+rawHost)
+	return hostUsage(message, "grid mcp tools --host "+rawHost)
 }
 
 func hostInvocationError(row mcp.Row, rawHost string, err error) envelopeError {
 	if errors.Is(err, mcp.ErrInvocationServerRequired) {
-		return hostUsage(row.Path+" "+err.Error(), "xk mux inventory --json --host "+rawHost)
+		return hostUsage(row.Path+" "+err.Error(), "grid mux inventory --json --host "+rawHost)
 	}
 	message := err.Error()
 	switch message {
 	case `missing required argument "target"`, `missing required argument "window"`:
 		message += " (another machine has no own pane or tab to default to)"
 	}
-	return hostUsage(message, "xk mcp tools "+row.Tool+" --host "+rawHost)
+	return hostUsage(message, "grid mcp tools "+row.Tool+" --host "+rawHost)
 }
 
 func writeHostResult(sink outputSink, jsonOutput bool, kind mcp.ResultKind, result mcpclient.Result) error {

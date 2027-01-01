@@ -169,9 +169,14 @@ type CheckResult struct {
 	PreviousURL      string    `json:"previousUrl,omitempty"`
 	LatencyMs        int64     `json:"latencyMs,omitempty"`
 	Error            string    `json:"error,omitempty"`
+	rawErr           error
 	cacheEntry       CacheEntry
 	hasCacheEntry    bool
 }
+
+// RawError returns the underlying probe error (if any) so CLI callers can
+// classify transport, TLS, or HTTP errors without losing typed causes.
+func (r CheckResult) RawError() error { return r.rawErr }
 
 // APIVersionDefaultLegacy is assumed when an older server omits the api block on /api/health.
 const APIVersionDefaultLegacy = 1
@@ -214,6 +219,31 @@ func NegotiateAPIVersion(clientMin, clientMax int, server HealthAPIVersion) (int
 	return server.Max, nil
 }
 
+// ErrIncompatiblePeer indicates a probed server advertised an incompatible Grid
+// HTTP API version range.
+var ErrIncompatiblePeer = errors.New("incompatible peer API version")
+
+// ProbeHTTPError is returned by Probe when GET <origin>/api/health returns a
+// non-200 HTTP response, preserving server-provided error and hint fields.
+type ProbeHTTPError struct {
+	StatusCode int
+	Origin     string
+	Code       string
+	Message    string
+	Hint       string
+}
+
+func (e *ProbeHTTPError) Error() string {
+	base := fmt.Sprintf("health probe %s returned HTTP %d", e.Origin, e.StatusCode)
+	if e.Message != "" {
+		base += ": " + e.Message
+	}
+	if e.Hint != "" {
+		base += " — " + e.Hint
+	}
+	return base
+}
+
 // Probe queries GET <origin>/api/health under a bounded 5 s timeout, refuses
 // redirects, caps the body at 64 KiB, and verifies HTTP 200 with status=="ok".
 func Probe(ctx context.Context, client *http.Client, origin string) (HealthInfo, time.Duration, error) {
@@ -251,7 +281,20 @@ func Probe(ctx context.Context, client *http.Client, origin string) (HealthInfo,
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return HealthInfo{}, latency, fmt.Errorf("health probe %s returned HTTP %d", norm, resp.StatusCode)
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		var doc struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+			Hint  string `json:"hint"`
+		}
+		_ = json.Unmarshal(rawErr, &doc)
+		return HealthInfo{}, latency, &ProbeHTTPError{
+			StatusCode: resp.StatusCode,
+			Origin:     norm,
+			Code:       strings.TrimSpace(doc.Code),
+			Message:    strings.TrimSpace(doc.Error),
+			Hint:       strings.TrimSpace(doc.Hint),
+		}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes+1))
@@ -304,13 +347,37 @@ type VerifiedProbeResult struct {
 // host_id. If the advertised canonical origin reports a different host_id, it
 // fails closed with IdentityMismatchError.
 func ProbeAndVerifyCanonical(ctx context.Context, client *http.Client, rawURL string) (VerifiedProbeResult, error) {
+	return ProbeAndVerifyCanonicalWithHook(ctx, client, rawURL, nil)
+}
+
+// ProbeAndVerifyCanonicalWithHook behaves like ProbeAndVerifyCanonical and
+// invokes beforeProbe (when non-nil) immediately before probing each remote
+// origin (strictly outside any store lock). Callers use beforeProbe to request
+// bounded explicit initial health-verification approval from local gridd's
+// private tailnet transport before saving a newly added host.
+func ProbeAndVerifyCanonicalWithHook(
+	ctx context.Context,
+	client *http.Client,
+	rawURL string,
+	beforeProbe func(ctx context.Context, origin string) error,
+) (VerifiedProbeResult, error) {
 	norm, err := NormalizeRemoteOrigin(rawURL)
 	if err != nil {
 		return VerifiedProbeResult{}, err
 	}
+	if beforeProbe != nil {
+		if err := beforeProbe(ctx, norm); err != nil {
+			return VerifiedProbeResult{}, err
+		}
+	}
 	info, _, err := Probe(ctx, client, norm)
 	if err != nil {
 		return VerifiedProbeResult{}, err
+	}
+	if info.API != nil {
+		if verr := CheckAPIVersionCompatibility(gridv2.APIVersionMin, gridv2.APIVersionMax, *info.API); verr != nil {
+			return VerifiedProbeResult{}, fmt.Errorf("%s: %w (%v)", norm, ErrIncompatiblePeer, verr)
+		}
 	}
 	hostID, err := info.VerifiedHostID()
 	if err != nil {
@@ -323,8 +390,16 @@ func ProbeAndVerifyCanonical(ctx context.Context, client *http.Client, rawURL st
 
 	if info.CanonicalURL != "" {
 		if normCanon, cerr := NormalizeRemoteOrigin(info.CanonicalURL); cerr == nil && normCanon != norm {
+			if beforeProbe != nil {
+				_ = beforeProbe(ctx, normCanon)
+			}
 			canonInfo, _, perr := Probe(ctx, client, normCanon)
 			if perr == nil {
+				if canonInfo.API != nil {
+					if verr := CheckAPIVersionCompatibility(gridv2.APIVersionMin, gridv2.APIVersionMax, *canonInfo.API); verr != nil {
+						return VerifiedProbeResult{}, fmt.Errorf("advertised canonical origin %s: %w (%v)", normCanon, ErrIncompatiblePeer, verr)
+					}
+				}
 				canonID, idErr := canonInfo.VerifiedHostID()
 				if idErr != nil {
 					return VerifiedProbeResult{}, fmt.Errorf("advertised canonical origin %s did not report a valid host_id: %w", normCanon, idErr)
@@ -444,8 +519,17 @@ func CheckAll(ctx context.Context, client *http.Client, targets []CheckTarget, m
 
 			info, latency, err := Probe(ctx, client, target.URL)
 			if err != nil {
+				results[idx].rawErr = err
 				results[idx].Error = err.Error()
 				return
+			}
+			if info.API != nil {
+				if verr := CheckAPIVersionCompatibility(gridv2.APIVersionMin, gridv2.APIVersionMax, *info.API); verr != nil {
+					incompatErr := fmt.Errorf("%s: %w (%v)", target.URL, ErrIncompatiblePeer, verr)
+					results[idx].rawErr = incompatErr
+					results[idx].Error = incompatErr.Error()
+					return
+				}
 			}
 			results[idx].Reachable = true
 			results[idx].Version = info.Version
@@ -506,6 +590,20 @@ func CheckAll(ctx context.Context, client *http.Client, targets []CheckTarget, m
 // same host_id before updating hosts.yaml in place. Identity mismatches are
 // never silently overwritten.
 func CheckAndRefresh(ctx context.Context, client *http.Client, hostsPath string, targets []CheckTarget, maxConcurrency int) []CheckResult {
+	return CheckAndRefreshWithHook(ctx, client, hostsPath, targets, maxConcurrency, nil)
+}
+
+// CheckAndRefreshWithHook behaves like CheckAndRefresh and invokes
+// beforeCanonicalProbe (when non-nil) immediately before probing a drifted
+// *.ts.net canonicalUrl (outside any store lock).
+func CheckAndRefreshWithHook(
+	ctx context.Context,
+	client *http.Client,
+	hostsPath string,
+	targets []CheckTarget,
+	maxConcurrency int,
+	beforeCanonicalProbe func(ctx context.Context, origin string) error,
+) []CheckResult {
 	results := CheckAll(ctx, client, targets, maxConcurrency)
 	if hostsPath == "" || len(results) == 0 {
 		return results
@@ -564,6 +662,11 @@ func CheckAndRefresh(ctx context.Context, client *http.Client, hostsPath string,
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
+			if beforeCanonicalProbe != nil {
+				if err := beforeCanonicalProbe(ctx, results[i].CanonicalURL); err != nil {
+					return
+				}
+			}
 			info, _, err := Probe(ctx, client, results[i].CanonicalURL)
 			if err != nil {
 				return

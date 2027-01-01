@@ -29,18 +29,16 @@ func TestParseLinkFailureCode(t *testing.T) {
 func TestFormatFallbackAddCommand(t *testing.T) {
 	cases := []struct {
 		selfURL string
-		name    string
 		want    string
 	}{
-		{"https://hk-dev-ws-sahil-05.bat-ordinal.ts.net", "", "xk hosts add https://hk-dev-ws-sahil-05.bat-ordinal.ts.net"},
-		{"https://hk-dev-ws-sahil-05.bat-ordinal.ts.net", "ws-05", "xk hosts add https://hk-dev-ws-sahil-05.bat-ordinal.ts.net --name ws-05"},
-		{"  https://hk-b.tail1234.ts.net  ", "  box-b  ", "xk hosts add https://hk-b.tail1234.ts.net --name box-b"},
-		{"", "ws-05", ""},
-		{"   ", "", ""},
+		{"https://grid-dev-ws-05.tail1234.ts.net", "grid hosts add https://grid-dev-ws-05.tail1234.ts.net"},
+		{"  https://grid-b.tail1234.ts.net  ", "grid hosts add https://grid-b.tail1234.ts.net"},
+		{"", ""},
+		{"   ", ""},
 	}
 	for _, tc := range cases {
-		if got := FormatFallbackAddCommand(tc.selfURL, tc.name); got != tc.want {
-			t.Errorf("FormatFallbackAddCommand(%q, %q) = %q, want %q", tc.selfURL, tc.name, got, tc.want)
+		if got := FormatFallbackAddCommand(tc.selfURL); got != tc.want {
+			t.Errorf("FormatFallbackAddCommand(%q) = %q, want %q", tc.selfURL, got, tc.want)
 		}
 	}
 }

@@ -39,7 +39,7 @@ func runMCPTools(cmd *cobra.Command, args []string, asJSON bool) error {
 	if err != nil {
 		return writeMCPError(sink, asJSON, mcpHostError(host, err))
 	}
-	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
+	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: effectiveHostsHTTPClient()}
 	list, err := client.ListTools(cmd.Context())
 	if err != nil {
 		return writeMCPError(sink, asJSON, mcpClientError(host, rawHost, err))

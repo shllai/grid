@@ -391,7 +391,7 @@ func TestHostsLinkBootstrap_EnrollFirstStreamsLogHandsOffAndLinksAfterHealth(t *
 	if !strings.Contains(stderr, "✓ Tailscale ready (https://hk-newbox.tail1234.ts.net).") {
 		t.Errorf("stderr missing Tailscale ready banner:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "Finishing HexoKit toolkit install...") || !strings.Contains(stderr, "install complete") {
+	if !strings.Contains(stderr, "Finishing Grid install...") || !strings.Contains(stderr, "install complete") {
 		t.Errorf("stderr missing live-tailed install output:\n%s", stderr)
 	}
 	if !settings.Load().TailscaleEnabled {
@@ -485,11 +485,11 @@ func TestHostsLinkBootstrap_InstallFirstWaitsForEnrollAndJSONOutput(t *testing.T
 	if err != nil {
 		t.Fatalf("hosts link --bootstrap --json err = %v (stderr=%q)", err, stderr)
 	}
-	if strings.Contains(stderr, "Finishing HexoKit toolkit install...") {
+	if strings.Contains(stderr, "Finishing Grid install...") {
 		t.Errorf("should not print install tail header when install already finished:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "Note: could not enable daemon autostart (no systemd)") {
-		t.Errorf("expected non-fatal autostart note on stderr:\n%s", stderr)
+	if !strings.Contains(stderr, "Note: could not enable OS supervision for gridd (no systemd)") {
+		t.Errorf("expected non-fatal supervision note on stderr:\n%s", stderr)
 	}
 	assertEnvelopeResult(t, stdout, map[string]any{
 		"selfUrl":         "https://hk-fast.tail1234.ts.net",
@@ -868,7 +868,7 @@ func TestHostsLinkBootstrap_NoAccessFallbackCompletesCleanly(t *testing.T) {
 				"code":            string(hosts.LinkFailurePeerUnreachable),
 				"selfUrl":         "https://hk-dev-ws-05.tail1234.ts.net",
 				"peerUrl":         "https://hk-macbook-pro.tail1234.ts.net",
-				"fallbackCommand": "xk hosts add https://hk-dev-ws-05.tail1234.ts.net",
+				"fallbackCommand": "grid hosts add https://hk-dev-ws-05.tail1234.ts.net",
 			})
 		default:
 			http.NotFound(w, r)
@@ -905,9 +905,9 @@ func TestHostsLinkBootstrap_NoAccessFallbackCompletesCleanly(t *testing.T) {
 		t.Errorf("stdout = %q, want bare selfUrl", stdout)
 	}
 	for _, want := range []string{
-		"✓ HexoKit is ready on this host (https://hk-dev-ws-05.tail1234.ts.net).",
+		"✓ Grid is ready on this host (https://hk-dev-ws-05.tail1234.ts.net).",
 		"no access",
-		"xk hosts add https://hk-dev-ws-05.tail1234.ts.net",
+		"grid hosts add https://hk-dev-ws-05.tail1234.ts.net",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr missing %q:\n%s", want, stderr)
