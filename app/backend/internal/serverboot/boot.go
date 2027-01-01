@@ -69,9 +69,11 @@ type Hooks struct {
 	WirePlanCallbacks     func(ctx context.Context, apiServer *api.Server)
 	Autorestore           AutorestoreHooks
 	Launcher              LauncherHooks
-	GigFacts              *GigFactsRuntime
-	EnsureSiblings        func(context.Context)
-	OnServerReady         func(ctx context.Context, addr string, apiServer *api.Server)
+	GigFacts               *GigFactsRuntime
+	EnsureSiblings         func(context.Context)
+	OnServerReady          func(ctx context.Context, addr string, apiServer *api.Server)
+	TailscaleOptions       func(*tailnet.ManagerOptions)
+	TailscaleWatchInterval time.Duration
 }
 
 // ManagedPollingEnabled reports whether background actuation is enabled for version.
@@ -157,6 +159,9 @@ func Run(parentCtx context.Context, opts Options) error {
 	}
 
 	cfg := config.Load()
+	if stored := settings.Load(); stored.CanonicalOriginError != "" {
+		return fmt.Errorf("invalid canonical_origin in config.yaml: %s", stored.CanonicalOriginError)
+	}
 	addr := opts.BindAddr
 	if addr == "" {
 		addr = fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
@@ -337,12 +342,7 @@ func Run(parentCtx context.Context, opts Options) error {
 	apiServer.SetTelemetryRecorder(usage.Recorder())
 	go usage.Run(ctx)
 
-	tailnetMgr := SetupTailscale(ctx, apiServer, router, cfg.Port, logger)
-	if origin := apiServer.CanonicalOrigin(); origin != "" {
-		if serr := gridStore.SetCanonicalOrigin(ctx, origin); serr != nil {
-			logger.Warn("grid store canonical_origin sync failed", "origin", origin, "err", serr)
-		}
-	}
+	tailnetMgr := SetupTailscaleWithOptions(ctx, apiServer, router, cfg.Port, logger, opts.Hooks.TailscaleOptions)
 	if opts.Hooks.WireMCP != nil {
 		opts.Hooks.WireMCP(ctx, apiServer, cfg, opts.Version, logger, tailnetMgr.MCPAllowedOrigins)
 	}
@@ -377,7 +377,11 @@ func Run(parentCtx context.Context, opts Options) error {
 	}
 
 	go daemon.WatchOpenAIMCPSettings(ctx, daemon.OpenAIMCPWatchInterval)
-	go WatchTailscaleSettings(ctx, tailnetMgr, TailscaleSettingsWatchInterval)
+	tsWatchInterval := opts.Hooks.TailscaleWatchInterval
+	if tsWatchInterval <= 0 {
+		tsWatchInterval = TailscaleSettingsWatchInterval
+	}
+	go WatchOriginAndTailscaleSettings(ctx, apiServer, tailnetMgr, tsWatchInterval)
 	StartGHHooksWatcher(ctx, opts.Version, opts.Hooks.GHHooksWatch)
 
 	supervisorErr := supervisor.Start(ctx)

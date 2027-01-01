@@ -16,7 +16,7 @@ import (
 func TestRegistry_orderAndMetadata(t *testing.T) {
 	infos := Registry()
 	wantKeys := []string{
-		"instance_color", "ssh_host", "port",
+		"instance_color", "ssh_host", "port", CanonicalOriginKey,
 		"instance_name", "auto_name", PRNudgeKey, "cron_ticker", TelemetryEnabledKey, "announcements.whats_new", DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry",
 		"openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
@@ -61,6 +61,7 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 		{"linear.oauth_client_id", "string", "", "connectivity", false, true, nil},
 		{"linear.oauth_redirect_uri", "string", "", "connectivity", false, true, nil},
 		{"port", "port", strconv.Itoa(portpolicy.DaemonDefault), "connectivity", false, false, nil},
+		{CanonicalOriginKey, "string", "", "connectivity", false, true, nil},
 		{"log_level", "enum", "info", "advanced", true, false, []string{"info", "debug"}},
 		{"server_colors", "map", "{}", "appearance", true, true, nil},
 		{"server_flairs", "map", "{}", "appearance", true, true, nil},
@@ -475,6 +476,128 @@ func TestRiffPresetsMergedView(t *testing.T) {
 		got := LoadRiffPresets()
 		if len(got) != len(BuiltinRiffPresets) {
 			t.Fatalf("LoadRiffPresets() = %d presets, want %d built-ins", len(got), len(BuiltinRiffPresets))
+		}
+	})
+}
+
+func TestCanonicalOriginSettingParseApplyAndSerialize(t *testing.T) {
+	t.Run("valid origins normalize and round-trip", func(t *testing.T) {
+		for _, tc := range []struct {
+			input string
+			want  string
+		}{
+			{`canonical_origin: "HTTPS://Grid.Example.ORG:443"`, "https://grid.example.org"},
+			{`canonical_origin: https://grid.example.org:8443`, "https://grid.example.org:8443"},
+			{`canonical_origin: 'https://sub.grid.example.org:9443'`, "https://sub.grid.example.org:9443"},
+		} {
+			s := ParseBytes([]byte(tc.input + "\n"))
+			if s.CanonicalOriginError != "" {
+				t.Errorf("ParseBytes(%q) unexpected error: %s", tc.input, s.CanonicalOriginError)
+			}
+			if s.CanonicalOrigin != tc.want {
+				t.Errorf("ParseBytes(%q) = %q, want %q", tc.input, s.CanonicalOrigin, tc.want)
+			}
+			out := serialize(s)
+			if !strings.Contains(out, `canonical_origin: "`+tc.want+`"`) {
+				t.Errorf("serialize(%q) = %q, want quoted canonical_origin", tc.want, out)
+			}
+			reparsed := ParseBytes([]byte(out))
+			if reparsed.CanonicalOrigin != tc.want || reparsed.CanonicalOriginError != "" {
+				t.Errorf("round-trip(%q) = (%q, %q)", tc.want, reparsed.CanonicalOrigin, reparsed.CanonicalOriginError)
+			}
+		}
+	})
+
+	t.Run("empty and null values clear without error", func(t *testing.T) {
+		for _, line := range []string{
+			`canonical_origin:`,
+			`canonical_origin: ""`,
+			`canonical_origin: ''`,
+			`canonical_origin: null`,
+			`canonical_origin: ~`,
+		} {
+			s := ParseBytes([]byte(line + "\n"))
+			if s.CanonicalOrigin != "" || s.CanonicalOriginError != "" {
+				t.Errorf("ParseBytes(%q) = (%q, %q), want empty/no-error", line, s.CanonicalOrigin, s.CanonicalOriginError)
+			}
+		}
+	})
+
+	t.Run("invalid values record CanonicalOriginError on ParseBytes and fail ApplyValue", func(t *testing.T) {
+		badValues := []string{
+			"http://grid.example.org",
+			"https://127.0.0.1:8443",
+			"https://[::1]:8443",
+			"https://localhost",
+			"https://short-alias:8443",
+			"https://grid.example.org/prefix",
+			"https://grid.example.org/",
+			"https://grid.example.org?x=1",
+			"https://grid.example.org#frag",
+			"https://user:pass@grid.example.org",
+			"https://grid.example.org:08443",
+			"https://grid.example.org:99999",
+			"https://grid.example.123",
+			" https://grid.example.org",
+			"null",
+		}
+		for _, bad := range badValues {
+			parsed := ParseBytes([]byte("canonical_origin: \"" + bad + "\"\n"))
+			if parsed.CanonicalOrigin != "" {
+				t.Errorf("ParseBytes(%q) stored %q, want empty", bad, parsed.CanonicalOrigin)
+			}
+			if parsed.CanonicalOriginError == "" {
+				t.Errorf("ParseBytes(%q) CanonicalOriginError = empty, want validation error", bad)
+			}
+
+			s := Default()
+			s.CanonicalOrigin = "https://keep.example.org"
+			raw, _ := json.Marshal(bad)
+			if err := ApplyValue(&s, CanonicalOriginKey, raw); err == nil {
+				t.Errorf("ApplyValue(%q) succeeded, want error", bad)
+			}
+			if s.CanonicalOrigin != "https://keep.example.org" {
+				t.Errorf("ApplyValue(%q) mutated prior value to %q", bad, s.CanonicalOrigin)
+			}
+		}
+	})
+
+	t.Run("ApplyValue sets, normalizes, and clears with null or empty string", func(t *testing.T) {
+		s := Default()
+		if err := ApplyValue(&s, CanonicalOriginKey, json.RawMessage(`"HTTPS://Grid.Example.ORG:443"`)); err != nil {
+			t.Fatalf("ApplyValue valid: %v", err)
+		}
+		if s.CanonicalOrigin != "https://grid.example.org" || s.CanonicalOriginError != "" {
+			t.Fatalf("after set: %+v", s)
+		}
+		val, ok := ReadValue(&s, CanonicalOriginKey)
+		if !ok || !reflect.DeepEqual(val, ptr("https://grid.example.org")) {
+			t.Fatalf("ReadValue = (%v, %v)", val, ok)
+		}
+		if err := ApplyValue(&s, CanonicalOriginKey, json.RawMessage(`"https://grid.example.org:8443"`)); err != nil {
+			t.Fatalf("ApplyValue nondefault port: %v", err)
+		}
+		if s.CanonicalOrigin != "https://grid.example.org:8443" {
+			t.Fatalf("after nondefault port: %q", s.CanonicalOrigin)
+		}
+		if err := ApplyValue(&s, CanonicalOriginKey, json.RawMessage(`null`)); err != nil {
+			t.Fatalf("ApplyValue null: %v", err)
+		}
+		if s.CanonicalOrigin != "" || s.CanonicalOriginError != "" {
+			t.Fatalf("after null: %+v", s)
+		}
+		val, ok = ReadValue(&s, CanonicalOriginKey)
+		if !ok || !reflect.DeepEqual(val, (*string)(nil)) {
+			t.Fatalf("ReadValue after null = (%v, %v)", val, ok)
+		}
+		if err := ApplyValue(&s, CanonicalOriginKey, json.RawMessage(`"https://grid.example.org"`)); err != nil {
+			t.Fatalf("ApplyValue re-set: %v", err)
+		}
+		if err := ApplyValue(&s, CanonicalOriginKey, json.RawMessage(`""`)); err != nil {
+			t.Fatalf("ApplyValue empty string clear: %v", err)
+		}
+		if s.CanonicalOrigin != "" {
+			t.Fatalf("after empty string clear: %q", s.CanonicalOrigin)
 		}
 	})
 }

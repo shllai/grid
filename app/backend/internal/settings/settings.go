@@ -35,6 +35,7 @@ import (
 	"strings"
 
 	"grid/internal/apphome"
+	"grid/internal/gridv2"
 	"grid/internal/gui"
 	"grid/internal/linear"
 	"grid/internal/openaimcp"
@@ -72,6 +73,18 @@ type Settings struct {
 	// registry write to port clears the flag: a user-chosen port is no longer
 	// the migration pin.
 	PortPinNote bool
+	// CanonicalOrigin is an optional explicitly configured registered HTTPS
+	// FQDN origin (with optional nondefault port) for this host's canonical
+	// Tab URLs, browser handoff, health, and whoami. Empty means "unset"
+	// (use Tailscale discovery). When set, it overrides Tailscale selection;
+	// clearing it returns to discovery.
+	CanonicalOrigin string
+	// CanonicalOriginError records a validation error when config.yaml
+	// explicitly specifies a non-empty canonical_origin that fails
+	// gridv2.ValidateHTTPSFQDNOrigin. It is never serialized and lets server
+	// startup, live config watch, and whoami fail visibly instead of silently
+	// trusting an invalid origin or falling back undetected.
+	CanonicalOriginError string
 	// InstanceName is the display-name override for this run-kit instance.
 	// Empty means "unset": display surfaces derive the name from os.Hostname()
 	// (via /api/health `hostname`). Scalar, like InstanceColor.
@@ -221,6 +234,10 @@ func Default() Settings {
 
 // TelemetryEnabledKey is the registry key used by the telemetry controls.
 const TelemetryEnabledKey = "telemetry.enabled"
+
+// CanonicalOriginKey is the registry key for an explicit registered HTTPS FQDN
+// origin override (non-Tailscale deployments or explicit host pin).
+const CanonicalOriginKey = "canonical_origin"
 
 // PRNudgeKey is the live PR-watch setting.
 const PRNudgeKey = "pr_nudge"
@@ -545,6 +562,56 @@ var registry = []registryEntry{
 			}
 			s.Port = n
 			s.PortPinNote = false
+			return nil
+		},
+	},
+	{
+		key: CanonicalOriginKey, kind: "string", def: "",
+		desc:     "Explicit registered HTTPS FQDN origin (with optional nondefault port) for Tab links, handoff, health, and whoami. Overrides Tailscale discovery when set; clear to return to discovery.",
+		category: "connectivity", ui: false, live: true,
+		parse: func(s *Settings, value string) {
+			s.CanonicalOrigin = ""
+			s.CanonicalOriginError = ""
+			if value == "" || value == "null" || value == "~" {
+				return
+			}
+			raw := value
+			if len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')) {
+				raw = raw[1 : len(raw)-1]
+				if raw == "" {
+					return
+				}
+			}
+			norm, err := gridv2.ValidateHTTPSFQDNOrigin(raw)
+			if err != nil {
+				s.CanonicalOriginError = err.Error()
+				return
+			}
+			s.CanonicalOrigin = norm
+		},
+		serialize: quotedScalar(CanonicalOriginKey, func(s *Settings) *string { return &s.CanonicalOrigin }),
+		read:      emptyableString(func(s *Settings) *string { return &s.CanonicalOrigin }),
+		apply: func(s *Settings, raw json.RawMessage) error {
+			if jsonNull(raw) {
+				s.CanonicalOrigin = ""
+				s.CanonicalOriginError = ""
+				return nil
+			}
+			var str string
+			if err := json.Unmarshal(raw, &str); err != nil {
+				return fmt.Errorf("value must be a string or null: %w", err)
+			}
+			if str == "" {
+				s.CanonicalOrigin = ""
+				s.CanonicalOriginError = ""
+				return nil
+			}
+			norm, err := gridv2.ValidateHTTPSFQDNOrigin(str)
+			if err != nil {
+				return err
+			}
+			s.CanonicalOrigin = norm
+			s.CanonicalOriginError = ""
 			return nil
 		},
 	},

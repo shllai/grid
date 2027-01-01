@@ -6,10 +6,10 @@
  *
  * Shared setup:
  * - `beforeAll` builds a throwaway headless `gridd` binary into an ephemeral
- *   temp directory, seeds an isolated `state.db` with `canonical_origin`
- *   `https://grid.example.org:8443`, and runs `gridd` on a private loopback
- *   port with isolated `HOME`, `XDG_STATE_HOME`, `GRID_CONFIG_DIR`, and
- *   `TMUX_TMPDIR`.
+ *   temp directory, configures `canonical_origin` (`https://grid.example.org:8443`)
+ *   via `POST /api/settings` (no direct database edits), and runs `gridd` on a
+ *   private loopback port with isolated `HOME`, `XDG_STATE_HOME`,
+ *   `GRID_CONFIG_DIR`, and `TMUX_TMPDIR`.
  * - SPA routing and multi-host tests intercept `/api/**` (and `/api/grid/**`
  *   on the rig origin) through an isolated in-memory `GridV2MockServer` so
  *   no live daemon or user state is touched.
@@ -17,7 +17,6 @@
  */
 
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,16 +104,17 @@ test.describe("Canonical HTTPS Tab links, headless gridd handoff, and SPA routin
       GRID_CODE_SERVER_PORT: String(port + 2),
     });
     await gridd.start();
-    await gridd.stop();
-    execFileSync(
-      "sqlite3",
-      [
-        join(gridd.stateDir, "grid", "grid", "state.db"),
-        "UPDATE workspace SET canonical_origin = 'https://grid.example.org:8443' WHERE id = 1;",
-      ],
-      { stdio: "pipe", timeout: 5_000 },
-    );
-    await gridd.start();
+    const setRes = await fetch(`${gridd.origin}/api/settings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...V2_HEADERS,
+      },
+      body: JSON.stringify({ canonical_origin: "https://grid.example.org:8443" }),
+    });
+    if (!setRes.ok) {
+      throw new Error(`POST /api/settings canonical_origin failed: ${setRes.status}`);
+    }
   });
 
   test.afterAll(async () => {
@@ -370,5 +370,140 @@ test.describe("Canonical HTTPS Tab links, headless gridd handoff, and SPA routin
     await page.keyboard.press("Escape");
     await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID);
     await expect(shell).toHaveAttribute("data-selected-page-id", "pg_6rv2t8yn4h5c");
+  });
+
+  /**
+   * Proves: a fresh `gridd` host exposes bare Tab IDs only until configured,
+   * rejects invalid explicit `canonical_origin` visibly, enables HTTPS Tab
+   * links, health, handoff, and resolution live without restart when valid,
+   * and immediately rejects old origins after reconfiguration or removal.
+   *
+   * Steps:
+   * 1. Start a fresh isolated `gridd` with no `canonical_origin`, create a Tab, and verify `health` omits `canonicalUrl`, `workspace` omits `canonical_origin`/`canonical_url`, and `GET /tab_<12>` fails closed (404).
+   * 2. Submit invalid `canonical_origin` (`http://bad.example.org` and `https://127.0.0.1:8443`) to `POST /api/settings` and assert HTTP 400 while host stays ID-only.
+   * 3. Submit valid `canonical_origin` (`https://fresh.example.org:8443`) without restarting `gridd` and assert `health`, `workspace`, `resolve`, and `GET /tab_<12>` immediately agree.
+   * 4. Reconfigure to `https://renamed.example.org`, assert the old origin returns 404 while the new origin resolves, then clear (`null`) and assert the host returns to ID-only with handoff returning 404.
+   */
+  test("fresh host stays ID-only until configured, applies canonical_origin live without restart, and rejects old or invalid origins", async ({
+    request,
+  }) => {
+    test.setTimeout(45_000);
+    const binPath = join(buildDir, "gridd");
+    const freshPort = await allocateFreePort();
+    const fresh = new IsolatedGridDaemon(binPath, freshPort, "fe-tab-links-fresh", [], {
+      GRID_CODE_SERVER_PORT: String(freshPort + 2),
+    });
+    try {
+      await fresh.start();
+
+      const h0 = (await (await request.get(`${fresh.origin}/api/health`)).json()) as {
+        canonicalUrl?: string;
+      };
+      expect(h0.canonicalUrl).toBeUndefined();
+
+      const ws0 = (await (
+        await request.get(`${fresh.origin}/api/grid/workspace`, { headers: V2_HEADERS })
+      ).json()) as { workspace: { rev: number; canonical_origin?: string } };
+      expect(ws0.workspace.canonical_origin).toBeUndefined();
+
+      const createdRes = await request.post(`${fresh.origin}/api/grid/pages`, {
+        headers: V2_HEADERS,
+        data: {
+          expected_rev: ws0.workspace.rev,
+          title: "FreshPage",
+          tab: { kind: "webview", title: "FreshTab", webview: { url: "https://example.org" } },
+        },
+      });
+      expect(createdRes.ok()).toBe(true);
+      const created = (await createdRes.json()) as {
+        tab: { id: string; canonical_url?: string };
+      };
+      const tabId = created.tab.id;
+      expect(created.tab.canonical_url).toBeUndefined();
+      expect((await request.get(`${fresh.origin}/${tabId}`)).status()).toBe(404);
+
+      // Invalid explicit canonical_origin fails visibly with 400.
+      for (const bad of ["http://bad.example.org", "https://127.0.0.1:8443", "https://short"]) {
+        const badRes = await request.post(`${fresh.origin}/api/settings`, {
+          headers: V2_HEADERS,
+          data: { canonical_origin: bad },
+        });
+        expect(badRes.status(), bad).toBe(400);
+      }
+
+      // Live configure without restart enables health, workspace, resolve, and handoff.
+      const setRes = await request.post(`${fresh.origin}/api/settings`, {
+        headers: V2_HEADERS,
+        data: { canonical_origin: "https://fresh.example.org:8443" },
+      });
+      expect(setRes.status()).toBe(200);
+
+      const url1 = `https://fresh.example.org:8443/${tabId}`;
+      const h1 = (await (await request.get(`${fresh.origin}/api/health`)).json()) as {
+        canonicalUrl?: string;
+        canonicalOriginSource?: string;
+      };
+      expect(h1.canonicalUrl).toBe("https://fresh.example.org:8443");
+      expect(h1.canonicalOriginSource).toBe("configured");
+
+      const ws1 = (await (
+        await request.get(`${fresh.origin}/api/grid/workspace`, { headers: V2_HEADERS })
+      ).json()) as {
+        workspace: { canonical_origin?: string; tabs: Record<string, { canonical_url?: string }> };
+      };
+      expect(ws1.workspace.canonical_origin).toBe("https://fresh.example.org:8443");
+      expect(ws1.workspace.tabs[tabId].canonical_url).toBe(url1);
+
+      const res1 = await request.get(
+        `${fresh.origin}/api/grid/resolve?target=${encodeURIComponent(url1)}`,
+        { headers: V2_HEADERS },
+      );
+      expect(res1.status()).toBe(200);
+      const ho1 = await request.get(`${fresh.origin}/${tabId}`);
+      expect(ho1.status()).toBe(200);
+      expect(await ho1.text()).toContain(encodeURIComponent(url1));
+
+      // Reconfigure to a new origin -> old origin rejected immediately, new origin resolves.
+      const renameRes = await request.post(`${fresh.origin}/api/settings`, {
+        headers: V2_HEADERS,
+        data: { canonical_origin: "https://renamed.example.org" },
+      });
+      expect(renameRes.status()).toBe(200);
+      const url2 = `https://renamed.example.org/${tabId}`;
+      expect(
+        (
+          await request.get(
+            `${fresh.origin}/api/grid/resolve?target=${encodeURIComponent(url1)}`,
+            { headers: V2_HEADERS },
+          )
+        ).status(),
+      ).toBe(404);
+      expect(
+        (
+          await request.get(
+            `${fresh.origin}/api/grid/resolve?target=${encodeURIComponent(url2)}`,
+            { headers: V2_HEADERS },
+          )
+        ).status(),
+      ).toBe(200);
+
+      // Clear canonical_origin -> returns to ID-only and rejects previous origin.
+      const clearRes = await request.post(`${fresh.origin}/api/settings`, {
+        headers: V2_HEADERS,
+        data: { canonical_origin: null },
+      });
+      expect(clearRes.status()).toBe(200);
+      expect(
+        (
+          await request.get(
+            `${fresh.origin}/api/grid/resolve?target=${encodeURIComponent(url2)}`,
+            { headers: V2_HEADERS },
+          )
+        ).status(),
+      ).toBe(404);
+      expect((await request.get(`${fresh.origin}/${tabId}`)).status()).toBe(404);
+    } finally {
+      await fresh.destroy().catch(() => {});
+    }
   });
 });

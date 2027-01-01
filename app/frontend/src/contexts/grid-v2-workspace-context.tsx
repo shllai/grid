@@ -52,6 +52,7 @@ import {
 import { PlanBindingsApiError, setPlanOperatorV2 } from "@/api/plan-bindings-v2";
 import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { useOptionalToast } from "@/components/toast";
+import { useTailscale } from "@/contexts/session-context";
 import {
   applyOptimisticSelectTabV2,
   applyOptimisticSplitWeightsV2,
@@ -805,19 +806,31 @@ export function GridV2WorkspaceProvider({
   }, [hostKey, hostReady, conn.origin, conn.hostId, conn.status, refreshHostByKey, updateHostSlice]);
 
   // Prefetch all non-active registered hosts so the multi-host sidebar displays
-  // their Pages and Tabs immediately.
+  // their Pages and Tabs immediately, and refresh any non-active host whose
+  // canonicalUrl changes at runtime.
+  const prevHostCanonicalRef = useRef<Record<string, string>>({});
   const prefetchSignature = registeredHosts
-    .map((h) => `${hostKeyForConnection(h)}:${h.origin}:${h.status}`)
+    .map((h) => `${hostKeyForConnection(h)}:${h.origin}:${h.status}:${h.canonicalUrl ?? ""}`)
     .join("|");
   useEffect(() => {
     for (const h of registeredHosts) {
       const k = hostKeyForConnection(h);
+      const nextCanonical = h.canonicalUrl ?? "";
+      const prevCanonical = prevHostCanonicalRef.current[k];
+      prevHostCanonicalRef.current[k] = nextCanonical;
       if (k === hostKey) continue;
       if (!isConnReadyForFetch(h)) {
         updateHostSlice(k, (s) => ({ ...s, loading: false }));
         continue;
       }
-      if (slicesRef.current[k]?.workspaceData === undefined) {
+      const existing = slicesRef.current[k]?.workspaceData;
+      const canonicalChanged =
+        prevCanonical !== undefined &&
+        prevCanonical !== nextCanonical &&
+        existing != null &&
+        existing.workspace != null &&
+        (existing.workspace.canonical_origin ?? "") !== nextCanonical;
+      if (existing === undefined || canonicalChanged) {
         void refreshHostByKey(k, h, { skipIfMutating: true });
       }
     }
@@ -827,6 +840,38 @@ export function GridV2WorkspaceProvider({
   const currentSlice = slices[hostKey] ?? emptySlice();
   const workspaceData = currentSlice.workspaceData;
   const workspace = workspaceData?.workspace ?? null;
+
+  // Live canonical origin sync without restart: when the host's live
+  // `event: tailscale` stream reports a canonicalUrl that differs from the
+  // loaded workspace's `canonical_origin` (delayed Tailscale readiness,
+  // enable, rename, disable, or explicit `canonical_origin` change), re-fetch
+  // `/api/grid/workspace` so Copy Link and server-formatted Tab URLs update
+  // immediately.
+  const tailscaleSignal = useTailscale();
+  const liveActiveOrigin =
+    tailscaleSignal !== null ? (tailscaleSignal.canonicalUrl || "") : null;
+  const lastOriginRefreshKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (liveActiveOrigin === null || !hostReady || !workspace) return;
+    const loadedOrigin = workspace.canonical_origin ?? "";
+    if (loadedOrigin === liveActiveOrigin) {
+      lastOriginRefreshKeyRef.current = null;
+      return;
+    }
+    if (currentSlice.mutatingCount > 0) return;
+    const refreshKey = `${hostKey}\0${liveActiveOrigin}`;
+    if (lastOriginRefreshKeyRef.current === refreshKey) return;
+    lastOriginRefreshKeyRef.current = refreshKey;
+    void refreshHostByKey(hostKey, conn, { skipIfMutating: false });
+  }, [
+    liveActiveOrigin,
+    hostReady,
+    hostKey,
+    conn,
+    workspace,
+    currentSlice.mutatingCount,
+    refreshHostByKey,
+  ]);
 
   const selection = useMemo<WorkspaceSelection>(() => {
     if (workspaceData?.selection) return workspaceData.selection;

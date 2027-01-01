@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useHealthCanonicalUrl, useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { useTailscale } from "@/contexts/session-context";
+import { useHostConnection } from "@/lib/host-connection";
 import { shortHostLabel } from "@/lib/host-label";
 import { setShellCanonicalUrl, setShellHostIdentity } from "@/lib/shell";
 
@@ -14,22 +15,25 @@ import { setShellCanonicalUrl, setShellHostIdentity } from "@/lib/shell";
  * Renders nothing; callers gate the mount on `isShell()`.
  */
 export function ShellCanonicalUrlReporter() {
+  const hostConn = useHostConnection();
   const tailscaleSignal = useTailscale();
   const healthCanonicalUrl = useHealthCanonicalUrl();
   const instanceNameCtx = useOptionalInstanceName();
   const lastReportedRef = useRef<string | null>(null);
   const lastReportedIdentityRef = useRef<string | null>(null);
 
+  const hostScope = hostConn.mode === "bundled" ? `${hostConn.hostId ?? ""}|${hostConn.origin}` : "viewer";
   const resolved = tailscaleSignal !== null || healthCanonicalUrl !== null;
   const canonicalUrl =
     tailscaleSignal !== null ? tailscaleSignal.canonicalUrl : (healthCanonicalUrl ?? "");
+  const reportKey = `${hostScope}\0${canonicalUrl}`;
 
   useEffect(() => {
     if (!resolved) return;
-    if (lastReportedRef.current === canonicalUrl) return;
-    lastReportedRef.current = canonicalUrl;
+    if (lastReportedRef.current === reportKey) return;
+    lastReportedRef.current = reportKey;
     void setShellCanonicalUrl(canonicalUrl);
-  }, [resolved, canonicalUrl]);
+  }, [resolved, reportKey, canonicalUrl]);
 
   const resolvedDisplayName = (
     instanceNameCtx?.displayName ||

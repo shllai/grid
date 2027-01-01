@@ -539,6 +539,10 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 			`"https://auth.example.com/linear/callback"`, ptr("https://auth.example.com/linear/callback"),
 			`"http://127.0.0.1:18765/callback"`, ptr("http://127.0.0.1:18765/callback"),
 			(*string)(nil)),
+		CanonicalOriginKey: registryValueFixture(
+			`"https://grid.example.org"`, ptr("https://grid.example.org"),
+			`"https://grid.example.org:8443"`, ptr("https://grid.example.org:8443"),
+			(*string)(nil)),
 	}
 
 	for i := range registry {

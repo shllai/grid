@@ -994,3 +994,113 @@ func TestStore_ConcurrencyRaceCASAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("expected %d idempotent replays, got %d", stormN-1, replays.Load())
 	}
 }
+
+func TestStoreSyncCanonicalOriginLifecycle(t *testing.T) {
+	ctx := context.Background()
+	st := gridpages.NewStore(t.TempDir(), gridpages.StoreOptions{DefaultName: "origin-host"})
+	t.Cleanup(func() { _ = st.Close() })
+
+	doc0, err := st.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("ReadWorkspace initial: %v", err)
+	}
+	if doc0.CanonicalOrigin != "" {
+		t.Fatalf("initial CanonicalOrigin = %q, want empty", doc0.CanonicalOrigin)
+	}
+	created, err := st.CreatePage(ctx, gridv2.CreatePageReq{
+		ExpectedRev: doc0.Rev,
+		Title:       "Work",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabSettings, Title: "Prefs"},
+	}, gridpages.TerminalBinding{})
+	if err != nil {
+		t.Fatalf("CreatePage: %v", err)
+	}
+	if created.Tab.CanonicalURL != "" {
+		t.Fatalf("initial Tab.CanonicalURL = %q, want empty (ID-only)", created.Tab.CanonicalURL)
+	}
+	rev := created.Workspace.Rev
+
+	// Idempotent empty sync is a strict no-op (does not bump rev).
+	changed, err := st.SyncCanonicalOrigin(ctx, "")
+	if err != nil || changed {
+		t.Fatalf("SyncCanonicalOrigin(empty) = (%v, %v), want (false, nil)", changed, err)
+	}
+	doc, err := st.ReadWorkspace(ctx)
+	if err != nil || doc.Rev != rev {
+		t.Fatalf("rev after no-op empty sync = %d, want %d (err=%v)", doc.Rev, rev, err)
+	}
+
+	// Enable origin (with normalization of uppercase + :443) -> bumps rev and populates canonical_url.
+	changed, err = st.SyncCanonicalOrigin(ctx, "HTTPS://Grid.Example.ORG:443")
+	if err != nil || !changed {
+		t.Fatalf("SyncCanonicalOrigin(enable) = (%v, %v), want (true, nil)", changed, err)
+	}
+	doc, err = st.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("ReadWorkspace after enable: %v", err)
+	}
+	if doc.Rev != rev+1 || doc.CanonicalOrigin != "https://grid.example.org" {
+		t.Fatalf("after enable: rev=%d origin=%q", doc.Rev, doc.CanonicalOrigin)
+	}
+	wantURL := "https://grid.example.org/" + created.Tab.ID
+	if got := doc.Tabs[created.Tab.ID].CanonicalURL; got != wantURL {
+		t.Fatalf("Tab.CanonicalURL = %q, want %q", got, wantURL)
+	}
+	if _, err := st.ResolveTarget(ctx, wantURL); err != nil {
+		t.Fatalf("ResolveTarget(%q) = %v, want nil", wantURL, err)
+	}
+	rev = doc.Rev
+
+	// Repeating the same origin (in unnormalized form) is a no-op and does not bump rev.
+	changed, err = st.SyncCanonicalOrigin(ctx, "https://grid.example.org")
+	if err != nil || changed {
+		t.Fatalf("SyncCanonicalOrigin(repeat) = (%v, %v), want (false, nil)", changed, err)
+	}
+	doc, _ = st.ReadWorkspace(ctx)
+	if doc.Rev != rev {
+		t.Fatalf("rev bumped on repeat sync: %d != %d", doc.Rev, rev)
+	}
+
+	// Invalid origin fails visibly and leaves store untouched.
+	if changed, err := st.SyncCanonicalOrigin(ctx, "http://grid.example.org"); err == nil || changed {
+		t.Fatalf("SyncCanonicalOrigin(http) = (%v, %v), want error", changed, err)
+	}
+	doc, _ = st.ReadWorkspace(ctx)
+	if doc.Rev != rev || doc.CanonicalOrigin != "https://grid.example.org" {
+		t.Fatalf("invalid sync mutated store: rev=%d origin=%q", doc.Rev, doc.CanonicalOrigin)
+	}
+
+	// Rename to nondefault port -> bumps rev, resolves new URL, rejects old URL.
+	changed, err = st.SyncCanonicalOrigin(ctx, "https://moved.example.org:8443")
+	if err != nil || !changed {
+		t.Fatalf("SyncCanonicalOrigin(rename) = (%v, %v), want (true, nil)", changed, err)
+	}
+	doc, _ = st.ReadWorkspace(ctx)
+	newURL := "https://moved.example.org:8443/" + created.Tab.ID
+	if doc.Rev != rev+1 || doc.CanonicalOrigin != "https://moved.example.org:8443" || doc.Tabs[created.Tab.ID].CanonicalURL != newURL {
+		t.Fatalf("after rename: rev=%d origin=%q url=%q", doc.Rev, doc.CanonicalOrigin, doc.Tabs[created.Tab.ID].CanonicalURL)
+	}
+	if _, err := st.ResolveTarget(ctx, newURL); err != nil {
+		t.Fatalf("ResolveTarget(newURL) = %v", err)
+	}
+	if _, err := st.ResolveTarget(ctx, wantURL); !errors.Is(err, gridpages.ErrNotFound) {
+		t.Fatalf("ResolveTarget(oldURL) = %v, want ErrNotFound", err)
+	}
+	rev = doc.Rev
+
+	// Clear origin -> bumps rev, drops canonical_url, rejects old URL, bare ID still resolves.
+	changed, err = st.SyncCanonicalOrigin(ctx, "")
+	if err != nil || !changed {
+		t.Fatalf("SyncCanonicalOrigin(clear) = (%v, %v), want (true, nil)", changed, err)
+	}
+	doc, _ = st.ReadWorkspace(ctx)
+	if doc.Rev != rev+1 || doc.CanonicalOrigin != "" || doc.Tabs[created.Tab.ID].CanonicalURL != "" {
+		t.Fatalf("after clear: rev=%d origin=%q url=%q", doc.Rev, doc.CanonicalOrigin, doc.Tabs[created.Tab.ID].CanonicalURL)
+	}
+	if _, err := st.ResolveTarget(ctx, newURL); !errors.Is(err, gridpages.ErrNotFound) {
+		t.Fatalf("ResolveTarget(old after clear) = %v, want ErrNotFound", err)
+	}
+	if _, err := st.ResolveTarget(ctx, created.Tab.ID); err != nil {
+		t.Fatalf("ResolveTarget(bare ID after clear) = %v", err)
+	}
+}

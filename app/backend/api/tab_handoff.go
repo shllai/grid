@@ -182,6 +182,12 @@ func (s *Server) trustedTabHandoffOrigin(ctx context.Context) string {
 			return norm
 		}
 	}
+	// Once origin lifecycle management is active on this server, s.CanonicalOrigin()
+	// is the sole trusted authority (state.db is kept strictly in sync and never
+	// overrides an active clear/disable with a stale persisted value).
+	if s.isOriginLifecycleManaged() {
+		return ""
+	}
 	sv := s.getGridService()
 	if sv != nil && sv.Store() != nil {
 		if doc, err := sv.Store().ReadWorkspace(ctx); err == nil && doc.CanonicalOrigin != "" {

@@ -35,7 +35,6 @@ import (
 	"grid/internal/gridv2"
 	"grid/internal/gui"
 	"grid/internal/hop"
-	"grid/internal/hosts"
 	"grid/internal/mcp"
 	"grid/internal/metrics"
 	"grid/internal/openaimcp"
@@ -311,6 +310,17 @@ type Server struct {
 	// tailnet is the embedded tsnet manager wired by `rk serve` via SetTailnet.
 	// Nil degrades /api/tailscale/* and /api/health canonicalUrl to local-only.
 	tailnet tailnetController
+
+	// Unified canonical HTTPS FQDN origin lifecycle coordination
+	// (see api/canonical_origin.go).
+	originSyncMu           sync.Mutex
+	originStateMu          sync.RWMutex
+	originLifecycleManaged bool
+	explicitOrigin         string
+	explicitOriginInvalid  bool
+	explicitOriginErr      string
+	hasTailscaleStatus     bool
+	lastTailscaleStatus    tailnet.Status
 
 	// Injectable store/probe seams for /api/hosts (nil uses production
 	// defaults: hosts.DefaultPath and a bounded HTTP client).
@@ -1053,7 +1063,14 @@ func (s *Server) SetMCPHandler(h http.Handler) {
 // POST /api/settings tailscale.* reconciliation, and GET /api/health
 // canonicalUrl.
 func (s *Server) SetTailnet(tc tailnetController) {
+	s.originStateMu.Lock()
 	s.tailnet = tc
+	s.hasTailscaleStatus = false
+	s.lastTailscaleStatus = tailnet.Status{}
+	if tc != nil {
+		s.originLifecycleManaged = true
+	}
+	s.originStateMu.Unlock()
 }
 
 // SetGridService injects a *gridpages.Service (primarily for serverboot and tests).
@@ -1064,6 +1081,9 @@ func (s *Server) SetGridService(sv *gridpages.Service) {
 	if sv != nil && sv.Store() != nil {
 		sv.SetTabCloseHook(s.handleGridTabClosed)
 		s.SetPlanBindings(planbindings.NewService(gridpages.NewPlanBindingsCoordinator(sv.Store())))
+		if s.isOriginLifecycleManaged() {
+			_ = s.SyncCanonicalOrigin(context.Background())
+		}
 	} else {
 		s.SetPlanBindings(nil)
 	}
@@ -1213,34 +1233,6 @@ func (s *Server) notifyHostWake() {
 	if s.hostWakeNotify != nil {
 		s.hostWakeNotify()
 	}
-}
-
-// SetTailscaleStatus updates the SSE hub's host-global `event: tailscale` slot
-// and broadcasts on change. Safe to call before any client connects.
-func (s *Server) SetTailscaleStatus(st tailnet.Status) {
-	s.initSSEHub()
-	s.sseHub.setTailscaleStatus(st)
-}
-
-func (s *Server) canonicalURL() string {
-	if s.tailnet == nil {
-		return ""
-	}
-	return s.tailnet.Status().CanonicalURL
-}
-
-// CanonicalOrigin returns the daemon's normalized canonical HTTPS origin
-// when tailnet is ready, or "" when local-only. Zero subprocess calls.
-func (s *Server) CanonicalOrigin() string {
-	raw := strings.TrimSpace(s.canonicalURL())
-	if raw == "" {
-		return ""
-	}
-	norm, err := hosts.NormalizeOrigin(raw)
-	if err != nil {
-		return ""
-	}
-	return norm
 }
 
 func (s *Server) buildRouter() chi.Router {

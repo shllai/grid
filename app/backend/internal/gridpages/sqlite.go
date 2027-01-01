@@ -555,21 +555,47 @@ func (s *Store) HostID(ctx context.Context) (string, error) {
 	return hostID, err
 }
 
-// SetCanonicalOrigin updates the host's registered HTTPS FQDN origin (or clears
-// it when origin == "") so server-formatted Tab canonical_url values stay in sync.
-func (s *Store) SetCanonicalOrigin(ctx context.Context, origin string) error {
+// SyncCanonicalOrigin updates the host's registered HTTPS FQDN origin (or clears
+// it when origin == "") if and only if it differs from the currently persisted
+// value. When the origin changes, workspace.rev and updated_at are bumped
+// atomically so clients holding a stale WorkspaceDoc observe the update.
+func (s *Store) SyncCanonicalOrigin(ctx context.Context, origin string) (bool, error) {
 	norm := ""
 	if origin != "" {
 		var err error
 		norm, err = gridv2.ValidateHTTPSFQDNOrigin(origin)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	return s.WithImmediateTx(ctx, func(ctx context.Context, tx gridv2.SQLTx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE workspace SET canonical_origin = ? WHERE id = 1`, norm)
-		return err
+	var changed bool
+	err := s.WithImmediateTx(ctx, func(ctx context.Context, tx gridv2.SQLTx) error {
+		var current string
+		if err := tx.QueryRowContext(ctx, `SELECT canonical_origin FROM workspace WHERE id = 1`).Scan(&current); err != nil {
+			return err
+		}
+		if current == norm {
+			return nil
+		}
+		nowStr := s.nowUTC().Format(time.RFC3339Nano)
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE workspace SET canonical_origin = ?, rev = rev + 1, updated_at = ? WHERE id = 1`,
+			norm, nowStr,
+		); err != nil {
+			return err
+		}
+		changed = true
+		return nil
 	})
+	return changed, err
+}
+
+// SetCanonicalOrigin updates the host's registered HTTPS FQDN origin (or clears
+// it when origin == "") so server-formatted Tab canonical_url values stay in sync.
+func (s *Store) SetCanonicalOrigin(ctx context.Context, origin string) error {
+	_, err := s.SyncCanonicalOrigin(ctx, origin)
+	return err
 }
 
 // ReadWorkspace reads the complete singleton host WorkspaceDoc fresh from state.db.

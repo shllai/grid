@@ -106,6 +106,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	_, hasGUIGeometry := patch["gui.geometry"]
 	_, hasOpenAIMCPEnabled := patch["openai_mcp.enabled"]
 	_, hasInstanceName := patch["instance_name"]
+	_, hasCanonicalOrigin := patch[settings.CanonicalOriginKey]
 	hasTailscale := false
 	for _, k := range []string{"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url"} {
 		if _, ok := patch[k]; ok {
@@ -214,6 +215,10 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 
 	if hasTailscale {
 		s.applyTailscaleSettings(r.Context(), current)
+	}
+
+	if hasCanonicalOrigin {
+		_ = s.ApplyCanonicalOriginSettings(current)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
