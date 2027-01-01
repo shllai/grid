@@ -459,4 +459,57 @@ describe("DagCanvas interactions", () => {
       "fit",
     );
   });
+
+  it("keeps collapsed Milestone summary cards un-dimmed when filtering by AI_READY, WAITING_CAPACITY, or CANCELED", () => {
+    const milestones = [
+      { id: "ms-ready", name: "M0 · Ready", sort_order: 1 },
+      { id: "ms-cap", name: "M1 · Capacity", sort_order: 2 },
+      { id: "ms-can", name: "M2 · Canceled", sort_order: 3 },
+    ];
+    const issues: PlanIssue[] = [
+      makeIssue("SHL-1", { milestone_id: "ms-ready", canonical_state: "Ready", bucket: "AI_READY" }),
+      makeIssue("SHL-2", { milestone_id: "ms-cap", canonical_state: "Ready", bucket: "WAITING_CAPACITY" }),
+      makeIssue("SHL-3", { milestone_id: "ms-can", canonical_state: "Canceled", bucket: "CANCELED" }),
+    ];
+    const layout = computeDagLayout(issues, undefined, {
+      milestones,
+      collapsedMilestoneIds: new Set(["ms-ready", "ms-cap", "ms-can"]),
+    });
+
+    const { rerender } = render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="AI_READY"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("milestone-card-ms-ready")).toHaveClass("opacity-100");
+    expect(screen.getByTestId("milestone-card-ms-cap")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-25");
+
+    rerender(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="WAITING_CAPACITY"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("milestone-card-ms-ready")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-cap")).toHaveClass("opacity-100");
+    expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-25");
+
+    rerender(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="CANCELED"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("milestone-card-ms-ready")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-cap")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-100");
+  });
 });

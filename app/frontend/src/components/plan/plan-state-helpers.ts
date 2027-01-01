@@ -95,17 +95,15 @@ export interface PlanStateMutationErrorInfo {
 
 export function classifyPlanStateError(err: unknown): PlanStateMutationErrorInfo {
   if (err instanceof ApiError) {
-    if (err.code === "stale_issue" || err.status === 409) {
-      if (err.code === "stale_issue") {
-        const liveState = err.current_state || err.current_canonical_state || "unknown";
-        const liveAt = err.current_updated_at ? ` at ${err.current_updated_at}` : "";
-        return {
-          kind: "stale",
-          message: `Stale edit: issue changed in Linear (now ${liveState}${liveAt}). Refresh and retry.`,
-          currentState: liveState,
-          currentUpdatedAt: err.current_updated_at,
-        };
-      }
+    if (err.code === "stale_issue") {
+      const liveState = err.current_state || err.current_canonical_state || "unknown";
+      const liveAt = err.current_updated_at ? ` at ${err.current_updated_at}` : "";
+      return {
+        kind: "stale",
+        message: `Stale edit: issue changed in Linear (now ${liveState}${liveAt}). Refresh and retry.`,
+        currentState: liveState,
+        currentUpdatedAt: err.current_updated_at,
+      };
     }
     if (err.code === "linear_permission_denied" || err.status === 403) {
       return {

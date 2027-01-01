@@ -77,14 +77,14 @@ type planPRSource interface {
 type planDeps struct {
 	// linear builds a client from the currently stored key on every use, so a
 	// key set or changed after startup needs no restart.
-	linear       func() (PlanLinear, error)
-	prs          planPRSource
-	boundProject func(ctx context.Context, server string) (string, error)
-	bindProject  func(ctx context.Context, server, slug string) error
-	issueWindows func(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error)
-	operatorRoot func(ctx context.Context, server string) (string, error)
-	paneWindow   func(ctx context.Context, server, paneID string) (string, error)
-	capturePane  func(ctx context.Context, paneID string, lines int, server string) (string, error)
+	linear           func() (PlanLinear, error)
+	prs              planPRSource
+	boundProject     func(ctx context.Context, server string) (string, error)
+	bindProject      func(ctx context.Context, server, slug string) error
+	issueWindows     func(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error)
+	operatorRoot     func(ctx context.Context, server string) (string, error)
+	paneWindow       func(ctx context.Context, server, paneID string) (string, error)
+	capturePane      func(ctx context.Context, paneID string, lines int, server string) (string, error)
 	listServers      func(ctx context.Context) ([]string, error)
 	operatorAttempts func() ([]operator.Attempt, error)
 	spawnGrid        func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
@@ -552,12 +552,25 @@ func planErrorStatus(err error) (int, string) {
 		pe            *planError
 		notAnswerable *planmachine.NotAnswerableError
 		missingState  *planmachine.MissingStateError
+		staleErr      *planmachine.StaleIssueError
+		retValErr     *planmachine.RetargetValidationError
 		rlErr         *linear.RateLimitError
 		permErr       *linear.PermissionError
 	)
 	switch {
 	case errors.As(err, &pe):
 		return pe.status, pe.msg
+	case errors.As(err, &staleErr):
+		return http.StatusConflict, staleErr.Error()
+	case errors.As(err, &retValErr):
+		switch retValErr.Code {
+		case "not_found":
+			return http.StatusNotFound, retValErr.Message
+		case "retarget_cycle":
+			return http.StatusConflict, retValErr.Message
+		default:
+			return http.StatusBadRequest, retValErr.Message
+		}
 	case errors.As(err, &notAnswerable), errors.As(err, &missingState):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, linear.ErrNoAPIKey):
@@ -581,6 +594,30 @@ func (s *Server) writePlanError(w http.ResponseWriter, err error) {
 	var permErr *linear.PermissionError
 	if errors.As(err, &permErr) {
 		writeErrorCode(w, http.StatusForbidden, "linear_permission_denied", permErr.Error())
+		return
+	}
+	var staleErr *planmachine.StaleIssueError
+	if errors.As(err, &staleErr) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":                    "stale_issue",
+			"error":                   staleErr.Error(),
+			"issue":                   staleErr.Issue,
+			"current_state":           staleErr.CurrentState,
+			"current_canonical_state": staleErr.CurrentCanonicalState,
+			"current_updated_at":      staleErr.CurrentUpdatedAt.UTC().Format(time.RFC3339Nano),
+		})
+		return
+	}
+	var valErr *planmachine.RetargetValidationError
+	if errors.As(err, &valErr) {
+		status := http.StatusBadRequest
+		switch valErr.Code {
+		case "not_found":
+			status = http.StatusNotFound
+		case "retarget_cycle":
+			status = http.StatusConflict
+		}
+		writeErrorCode(w, status, valErr.Code, valErr.Message)
 		return
 	}
 	var rlErr *linear.RateLimitError

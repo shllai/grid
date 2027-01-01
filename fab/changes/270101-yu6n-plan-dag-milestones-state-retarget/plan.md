@@ -178,14 +178,14 @@ The change MUST ship with passing:
 ### Phase 2: Backend State Controls, Pause Gating & Retarget Engine
 
 - [x] T003 Upgrade `handlePlanState` and `writePlanError`/`planErrorStatus` in `app/backend/api/plans.go` to map `*linear.PermissionError` to `403 linear_permission_denied`, enforce optional `expected_updated_at` millisecond check against live `client.GetIssue` returning `409 stale_issue` with live state/timestamp, preserve manual `Done` refusal, and return `state_name`, `updated_at`, `worker_still_running`, and `live_tabs` for non-interrupting `In Progress → Backlog` <!-- R3 -->
-- [x] T004 Gate new dispatch in `app/backend/internal/planmachine/tick.go` (`TickResult.DispatchPaused`) when `linear.IsPlanPaused(g.Project)` is true (while continuing completion reconciliation for running workers), and verify/test in `app/backend/internal/planmachine/tick_test.go` both paused dispatch gating and that `Backlog` issues with live/exited Autopilot attempts are never auto-repaired, retried, or re-dispatched <!-- R4 -->
-- [x] T005 Implement active-plan retarget preview and apply logic in `app/backend/internal/planmachine/retarget.go` (closed `RetargetStrategy` enum + `ParseRetargetStrategy`, bounded `exec.CommandContext` git worktree dirty/untracked/unpushed inspection, PR/tab/downstream-blocker aggregation, `keep_issue` & `replace_issue` with cycle-safe `blocks` rewiring, `DeleteRelation`, `linear.PreservedConsolidationURLs` evidence comment, symmetric `related` link, `Superseded by <KEY>` marker, and `keep_later_waves_backlog`) with comprehensive unit tests in `retarget_test.go` <!-- R5 -->
-- [x] T006 Wire HTTP handlers in `app/backend/api/plans_retarget.go` and register `POST /api/plans/{id}/pause`, `POST /api/plans/{id}/retarget/preview`, and `POST /api/plans/{id}/retarget` (with `op_id` idempotency, cache invalidation, `/ws/state` notifications, and wake-on-resume) in `app/backend/api/router.go`, plus API integration tests in `app/backend/api/plans_retarget_test.go` and `app/backend/api/plans_test.go` <!-- R6 -->
+- [x] T004 Gate new dispatch in `app/backend/internal/planmachine/tick.go` (`TickResult.DispatchPaused`) when `linear.IsPlanPaused(g.Project)` is true (while continuing completion reconciliation for running workers), and verify/test in `app/backend/internal/planmachine/tick_test.go` both paused dispatch gating and that `Backlog` issues with live/exited Autopilot attempts are never auto-repaired, retried, or re-dispatched <!-- R4 --> <!-- rework: gofmt tick.go -->
+- [x] T005 Implement active-plan retarget preview and apply logic in `app/backend/internal/planmachine/retarget.go` (closed `RetargetStrategy` enum + `ParseRetargetStrategy`, bounded `exec.CommandContext` git worktree dirty/untracked/unpushed inspection, PR/tab/downstream-blocker aggregation, `keep_issue` & `replace_issue` with cycle-safe `blocks` rewiring, `DeleteRelation`, `linear.PreservedConsolidationURLs` evidence comment, symmetric `related` link, `Superseded by <KEY>` marker, and `keep_later_waves_backlog`) with comprehensive unit tests in `retarget_test.go` <!-- R5 --> <!-- rework: redact git stderr with RedactRepoCredentials (A-024); two-pass replace_issue creation & deduplicated edge rewiring for multi-target reverse-order [B, A] chains (A-013); gofmt retarget.go -->
+- [x] T006 Wire HTTP handlers in `app/backend/api/plans_retarget.go` and register `POST /api/plans/{id}/pause`, `POST /api/plans/{id}/retarget/preview`, and `POST /api/plans/{id}/retarget` (with `op_id` idempotency, cache invalidation, `/ws/state` notifications, and wake-on-resume) in `app/backend/api/router.go`, plus API integration tests in `app/backend/api/plans_retarget_test.go` and `app/backend/api/plans_test.go` <!-- R6 --> <!-- rework: beginPlanOp singleflight follower error path uses writeRetargetError/error-aware writer for StaleIssueError and RetargetValidationError -->
 
 ### Phase 3: Frontend 3-Layer DAG, State Controls & Pause/Retarget UI
 
 - [x] T007 Extend `app/frontend/src/api/client.ts` (and `client.plans.test.ts`) with upgraded `movePlanIssue` (`expected_updated_at`, structured `ApiError` conflict/permission fields, `PlanStateResponse`), `pausePlan`, `previewPlanRetarget`, and `applyPlanRetarget` <!-- R3 -->
-- [x] T008 Upgrade `app/frontend/src/components/plan/dag-layout.ts` and `app/frontend/src/components/plan/dag-canvas.tsx` (plus `dag-layout.test.ts`, `dag-canvas.test.tsx`) for 3-layer Milestone → Parent → Leaf layout, unassigned fallback group, Milestone progress rollups, collapsible Milestone summary cards with hidden internal edges & bundled cross-milestone `blocks` edges (`×N` badge + priority status), distinct `Superseded` leaf badges, strict `related` edge exclusion, and clickable minimap panning <!-- R7 -->
+- [x] T008 Upgrade `app/frontend/src/components/plan/dag-layout.ts` and `app/frontend/src/components/plan/dag-canvas.tsx` (plus `dag-layout.test.ts`, `dag-canvas.test.tsx`) for 3-layer Milestone → Parent → Leaf layout, unassigned fallback group, Milestone progress rollups, collapsible Milestone summary cards with hidden internal edges & bundled cross-milestone `blocks` edges (`×N` badge + priority status), distinct `Superseded` leaf badges, strict `related` edge exclusion, and clickable minimap panning <!-- R7 --> <!-- rework: include AI_READY/WAITING_CAPACITY/CANCELED counts in collapsed Milestone visibleKeys filter check in dag-canvas.tsx -->
 - [x] T009 Wire per-Tab `collapsed_milestones` persistence in `app/frontend/src/lib/grid-v2-view-adapters.ts`, `app/frontend/src/components/grid/v2/grid-v2-plan-tab-view.tsx`, and `app/frontend/src/components/plan/plan-page.tsx`, and add Milestone grouping with collapsible headers + inline single-issue state controls to List mode (and `mobile-plan-view.tsx`) <!-- R7 -->
 - [x] T010 Upgrade `app/frontend/src/components/plan/issue-inspector.tsx` (and `issue-inspector.test.tsx`) to display Milestone metadata, distinct `Superseded by <KEY>` notice, clickable **Related (context)** links (no DAG arrows), direct single-issue Linear state controls (`Backlog ↔ Todo` using team-native labels, non-interrupting `In Progress → Backlog` notice, disabled manual `Done` explanation), `409 stale_issue` refresh banner, `403 linear_permission_denied` banner, and a `Retarget…` action button <!-- R8 -->
 - [x] T011 Implement `app/frontend/src/components/plan/plan-retarget-modal.tsx` (with `plan-retarget-modal.test.tsx`) and wire Pause/Resume (`⏸`/`▶`) + `Retarget…` controls into `app/frontend/src/components/grid/v2/grid-v2-tab-toolbar.tsx`, `grid-v2-pane.tsx`, `grid-v2-plan-tab-view.tsx`, `plan-page.tsx`, and Command Palette (`app/frontend/src/lib/palette/plan.ts`) <!-- R9 -->
@@ -207,51 +207,56 @@ The change MUST ship with passing:
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `*linear.PermissionError` detects HTTP 403 and GraphQL permission codes/messages and maps to HTTP `403` `linear_permission_denied`; `linear.ExtractSupersededBy` derives `superseded_by` from `Superseded by <KEY>` comments without custom Linear workflow states
-- [ ] A-002 R2: `GET /api/plans/{id}` exposes `project.state`, `project.paused`, `team_states`, `issue.state_name`, `issue.updated_at`, and `issue.superseded_by` additively
-- [ ] A-003 R3: `POST /api/plans/{id}/issues/{key}/state` enforces optional `expected_updated_at` (`409 stale_issue` with live state/timestamp), preserves manual `Done` refusal, allows non-interrupting `In Progress → Backlog` returning `worker_still_running`/`live_tabs`, and `Tick` never re-dispatches or retries `Backlog` issues
-- [ ] A-004 R4: `POST /api/plans/{id}/pause` durably pauses/resumes dispatch via Linear `paused` status (with `## Policy` fallback) without interrupting live workers, and `planmachine.Tick` skips new dispatches while still reconciling running workers when paused
-- [ ] A-005 R5: `POST /api/plans/{id}/retarget/preview` read-only reports affected tasks, live tabs, branches, open PRs, dirty/untracked/unpushed git worktree state, and transitive downstream blockers with later-wave `Backlog` preview
-- [ ] A-006 R6: `POST /api/plans/{id}/retarget` (`op_id` idempotent) supports `keep_issue` and `replace_issue` — pausing dispatch, creating linked replacement issues with preserved evidence URLs, cycle-safe `blocks` rewiring (removing stale `old blocks D`), symmetric `related` links, distinct `Superseded by <KEY>` marking, and moving later waves to `Backlog`
-- [ ] A-007 R7: 3-layer DAG renders collapsible native Linear Milestones with progress rollups, hides internal edges and bundles cross-milestone `blocks` edges (`×N` badge) when collapsed, renders dashed Parent `CONTAINER` frames and Leaf cards (with distinct Superseded badge), excludes `related` from DAG arrows, provides a clickable minimap, and persists collapsed milestones per Plan Tab in `PlanTabViewport.Filters`
-- [ ] A-008 R8: `IssueInspector` displays Milestone metadata, Superseded notice, clickable `related` context links, and direct single-issue Linear state controls; List mode groups by Milestone and exposes inline single-issue state controls (no multi-select bulk controls in v1), cleanly surfacing `409 stale_issue` and `403 linear_permission_denied`
-- [ ] A-009 R9: Pause/Resume dispatch and `Retarget…` actions are wired in the Plan Tab Toolbar, `/plan/$id`, `IssueInspector`, and Command Palette, with `PlanRetargetModal` rendering full preview warnings and applying keep/replace retargets
-- [ ] A-010 R10: `docs/specs/plan-to-plan/spec-plan-machine.md` documents 3-layer DAG grouping, single-issue state changes, and the pause & retarget flow
+- [x] A-001 R1: `*linear.PermissionError` detects HTTP 403 and GraphQL permission codes/messages and maps to HTTP `403` `linear_permission_denied`; `linear.ExtractSupersededBy` derives `superseded_by` from `Superseded by <KEY>` comments without custom Linear workflow states
+- [x] A-002 R2: `GET /api/plans/{id}` exposes `project.state`, `project.paused`, `team_states`, `issue.state_name`, `issue.updated_at`, and `issue.superseded_by` additively
+- [x] A-003 R3: `POST /api/plans/{id}/issues/{key}/state` enforces optional `expected_updated_at` (`409 stale_issue` with live state/timestamp), preserves manual `Done` refusal, allows non-interrupting `In Progress → Backlog` returning `worker_still_running`/`live_tabs`, and `Tick` never re-dispatches or retries `Backlog` issues
+- [x] A-004 R4: `POST /api/plans/{id}/pause` durably pauses/resumes dispatch via Linear `paused` status (with `## Policy` fallback) without interrupting live workers, and `planmachine.Tick` skips new dispatches while still reconciling running workers when paused
+- [x] A-005 R5: `POST /api/plans/{id}/retarget/preview` read-only reports affected tasks, live tabs, branches, open PRs, dirty/untracked/unpushed git worktree state, and transitive downstream blockers with later-wave `Backlog` preview
+- [x] A-006 R6: `POST /api/plans/{id}/retarget` (`op_id` idempotent) supports `keep_issue` and `replace_issue` — pausing dispatch, creating linked replacement issues with preserved evidence URLs, cycle-safe `blocks` rewiring (removing stale `old blocks D`), symmetric `related` links, distinct `Superseded by <KEY>` marking, and moving later waves to `Backlog`
+- [x] A-007 R7: 3-layer DAG renders collapsible native Linear Milestones with progress rollups, hides internal edges and bundles cross-milestone `blocks` edges (`×N` badge) when collapsed, renders dashed Parent `CONTAINER` frames and Leaf cards (with distinct Superseded badge), excludes `related` from DAG arrows, provides a clickable minimap, and persists collapsed milestones per Plan Tab in `PlanTabViewport.Filters`
+- [x] A-008 R8: `IssueInspector` displays Milestone metadata, Superseded notice, clickable `related` context links, and direct single-issue Linear state controls; List mode groups by Milestone and exposes inline single-issue state controls (no multi-select bulk controls in v1), cleanly surfacing `409 stale_issue` and `403 linear_permission_denied`
+- [x] A-009 R9: Pause/Resume dispatch and `Retarget…` actions are wired in the Plan Tab Toolbar, `/plan/$id`, `IssueInspector`, and Command Palette, with `PlanRetargetModal` rendering full preview warnings and applying keep/replace retargets
+- [x] A-010 R10: `docs/specs/plan-to-plan/spec-plan-machine.md` documents 3-layer DAG grouping, single-issue state changes, and the pause & retarget flow
 
 ### Behavioral Correctness
 
-- [ ] A-011 R3: Moving `In Progress → Backlog` never kills or closes any live worker Tab/process and stops all subsequent `Tick` dispatch/retry actions for that issue until promoted back to `Todo`/`Ready`
-- [ ] A-012 R7: Plans with zero native Milestones continue rendering the existing 2-layer Parent → Leaf DAG without synthetic empty Milestone wrappers, and read-many Plan Tabs for the same plan collapse Milestones independently
-- [ ] A-013 R6: Superseding an issue with downstream dependents via `replace_issue` leaves zero fail-closed `canceled_edge` alerts on downstream issues because `old blocks D` is replaced by `replacement blocks D`
+- [x] A-011 R3: Moving `In Progress → Backlog` never kills or closes any live worker Tab/process and stops all subsequent `Tick` dispatch/retry actions for that issue until promoted back to `Todo`/`Ready`
+- [x] A-012 R7: Plans with zero native Milestones continue rendering the existing 2-layer Parent → Leaf DAG without synthetic empty Milestone wrappers, and read-many Plan Tabs for the same plan collapse Milestones independently
+- [x] A-013 R6: Superseding an issue with downstream dependents via `replace_issue` leaves zero fail-closed `canceled_edge` alerts on downstream issues because `old blocks D` is replaced by `replacement blocks D`
 
 ### Scenario Coverage
 
-- [ ] A-014 R11: Backend Go tests (`just test-backend-race`) pass for `internal/linear`, `internal/planmachine`, and `api` covering permission errors, stale `updatedAt`, `In Progress → Backlog`, pause gating, retarget preview (dirty/unpushed git worktrees), and retarget apply (keep & replace)
-- [ ] A-015 R11: Frontend Vitest unit tests (`just test-frontend`) pass for `dag-layout`, `dag-canvas`, `issue-inspector`, `grid-v2-plan-tab-view`, `plan-retarget-modal`, `plan-page`, and `client.plans`
-- [ ] A-016 R11: Playwright E2E spec `app/frontend/tests/e2e/plan-dag-controls.spec.ts` (carrying Constitution § Test Intent Comments) passes against the isolated rig
-- [ ] A-017 R11: `just demo plan-dag-controls` succeeds and produces desktop and mobile recordings covering collapsed Milestones, state changes, and pause/retarget preview
+- [x] A-014 R11: Backend Go tests (`just test-backend-race`) pass for `internal/linear`, `internal/planmachine`, and `api` covering permission errors, stale `updatedAt`, `In Progress → Backlog`, pause gating, retarget preview (dirty/unpushed git worktrees), and retarget apply (keep & replace)
+- [x] A-015 R11: Frontend Vitest unit tests (`just test-frontend`) pass for `dag-layout`, `dag-canvas`, `issue-inspector`, `grid-v2-plan-tab-view`, `plan-retarget-modal`, `plan-page`, and `client.plans`
+- [x] A-016 R11: Playwright E2E spec `app/frontend/tests/e2e/plan-dag-controls.spec.ts` (carrying Constitution § Test Intent Comments) passes against the isolated rig
+- [x] A-017 R11: `just demo plan-dag-controls` succeeds and produces desktop and mobile recordings covering collapsed Milestones, state changes, and pause/retarget preview
 
 ### Edge Cases & Error Handling
 
-- [ ] A-018 R3: Malformed `expected_updated_at` returns `400`; stale `expected_updated_at` returns `409 stale_issue` with zero Linear mutations; Linear 403/GraphQL permission failure returns `403 linear_permission_denied`
-- [ ] A-019 R5: Missing/deleted worktree directory or branch without upstream during retarget preview degrades gracefully with structured status fields and never errors out the entire preview
-- [ ] A-020 R6: Retarget `replace_issue` rejects cyclic `blocks` rewrites fail-closed before creating or mutating any Linear issues, and replaying the same `op_id` returns the committed receipt without duplicating the replacement issue
+- [x] A-018 R3: Malformed `expected_updated_at` returns `400`; stale `expected_updated_at` returns `409 stale_issue` with zero Linear mutations; Linear 403/GraphQL permission failure returns `403 linear_permission_denied`
+- [x] A-019 R5: Missing/deleted worktree directory or branch without upstream during retarget preview degrades gracefully with structured status fields and never errors out the entire preview
+- [x] A-020 R6: Retarget `replace_issue` rejects cyclic `blocks` rewrites fail-closed before creating or mutating any Linear issues, and replaying the same `op_id` returns the committed receipt without duplicating the replacement issue
 
 ### Code Quality
 
-- [ ] A-021 Pattern consistency: New Go enums (`RetargetStrategy`) are closed named types with `Parse*` functions and exhaustive switches (`just lint` passes with 0 issues); frontend uses type narrowing without unnecessary `as` casts
-- [ ] A-022 No unnecessary duplication: Reuses existing `linear.PreservedConsolidationURLs`, `linear.DeleteRelation`, `beginPlanOp`, `PlanTabViewport.Filters`, and `controlClass` primitives
-- [ ] A-023 Comment & test standards: Comments explain invariants/constraints (no narration or PR/change IDs); Playwright E2E tests carry JSDoc **Proves:** + **Steps:** intent comments
+- [x] A-021 Pattern consistency: New Go enums (`RetargetStrategy`) are closed named types with `Parse*` functions and exhaustive switches (`just lint` passes with 0 issues); frontend uses type narrowing without unnecessary `as` casts
+- [x] A-022 No unnecessary duplication: Reuses existing `linear.PreservedConsolidationURLs`, `linear.DeleteRelation`, `beginPlanOp`, `PlanTabViewport.Filters`, and `controlClass` primitives
+- [x] A-023 Comment & test standards: Comments explain invariants/constraints (no narration or PR/change IDs); Playwright E2E tests carry JSDoc **Proves:** + **Steps:** intent comments
 
 ### Security
 
-- [ ] A-024 R5: All git worktree inspection subprocess calls use `exec.CommandContext` with explicit argument slices and bounded timeouts (zero shell strings, Constitution I) and redact any sensitive tokens/credentials from error diagnostics
+- [x] A-024 R5: All git worktree inspection subprocess calls use `exec.CommandContext` with explicit argument slices and bounded timeouts (zero shell strings, Constitution I) and redact any sensitive tokens/credentials from error diagnostics
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/plan/issue-inspector.tsx:1291-1325` — `canMoveReady` (`▶ Move → Ready`) and `canMoveBacklog` (`⏸ Ready → Backlog`) menu items inside `⋯ More actions` are now redundant with the direct `Linear State` control above in `IssueInspector`
+- `app/backend/api/plans_retarget.go:331-333` — `writeRetargetError` is now a 1-line pass-through to `s.writePlanError` after retarget error handling moved into `writePlanError`
 
 ## Assumptions
 

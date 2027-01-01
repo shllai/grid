@@ -19,6 +19,10 @@ import { classifyPlanStateError } from "./plan-state-helpers";
 const BTN = `${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] px-2.5 text-[11px]`;
 const EXEC_MODES: readonly PlanExecutionMode[] = ["fab", "code", "agent", "operator", "human"];
 
+function isPlanExecutionMode(raw: string | undefined): raw is PlanExecutionMode {
+  return raw !== undefined && EXEC_MODES.some((m) => m === raw);
+}
+
 interface TargetDraft {
   selected: boolean;
   strategy: RetargetStrategy;
@@ -34,8 +38,8 @@ function buildInitialDrafts(
 ): Record<string, TargetDraft> {
   const out: Record<string, TargetDraft> = {};
   for (const iss of issues) {
-    const mode = EXEC_MODES.includes(iss.execution_mode as PlanExecutionMode)
-      ? (iss.execution_mode as PlanExecutionMode)
+    const mode: PlanExecutionMode = isPlanExecutionMode(iss.execution_mode)
+      ? iss.execution_mode
       : "code";
     out[iss.identifier] = {
       selected: true,
@@ -505,11 +509,14 @@ export function PlanRetargetModal({
                                   <select
                                     data-testid={`retarget-repl-mode-${iss.identifier}`}
                                     value={draft.replacementMode}
-                                    onChange={(e) =>
-                                      updateDraft(iss.identifier, {
-                                        replacementMode: e.target.value as PlanExecutionMode,
-                                      })
-                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (isPlanExecutionMode(val)) {
+                                        updateDraft(iss.identifier, {
+                                          replacementMode: val,
+                                        });
+                                      }
+                                    }}
                                     className={`rounded border border-border bg-bg-primary px-2 py-1 text-xs ${INPUT_COARSE} ${INPUT_FOCUS}`}
                                   >
                                     {EXEC_MODES.map((m) => (

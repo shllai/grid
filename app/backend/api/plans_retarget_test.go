@@ -69,14 +69,14 @@ func newFakeRetargetGQLState() *fakeRetargetGQLState {
 		nextRelSeq:      10,
 		issues: []*fakeRetargetGQLIssue{
 			{
-				ID:          "iss-190",
-				Identifier:  "SHL-190",
-				Title:       "Prep",
-				URL:         "https://linear.app/shllai/issue/SHL-190",
-				State:       "Done",
-				Repo:        "grid",
-				ExecMode:    "code",
-				UpdatedAt:   t0,
+				ID:         "iss-190",
+				Identifier: "SHL-190",
+				Title:      "Prep",
+				URL:        "https://linear.app/shllai/issue/SHL-190",
+				State:      "Done",
+				Repo:       "grid",
+				ExecMode:   "code",
+				UpdatedAt:  t0,
 			},
 			{
 				ID:          "iss-191",
@@ -225,7 +225,7 @@ func (f *fakeRetargetGQLState) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 	projObj := map[string]any{
 		"id": "proj-1", "name": "Grid Pages", "slugId": planSlug, "state": f.projectState,
-		"url": "https://linear.app/shllai/project/grid-pages-" + planSlug,
+		"url":     "https://linear.app/shllai/project/grid-pages-" + planSlug,
 		"content": f.projectContent, "updatedAt": f.clock,
 		"teams":             nodes(map[string]any{"id": "team-1", "key": "SHL", "name": "Shll"}),
 		"projectMilestones": nodes(map[string]any{"id": "ms-1", "name": "M1", "sortOrder": 1}),
@@ -584,5 +584,57 @@ func TestPlanPauseAndRetargetAPI(t *testing.T) {
 	sup191 := detailIssue(t, detailOut, "SHL-191")
 	if sup191["superseded_by"] != "SHL-250" || sup191["canonical_state"] != "Canceled" {
 		t.Errorf("SHL-191 after retarget = %v", sup191)
+	}
+
+	// 6. Concurrent singleflight followers with same op_id receive structured 409 stale_issue (not 502).
+	var gqlMu sync.Mutex
+	gateCh := make(chan struct{})
+	gateActive := false
+	gqlSrv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gqlMu.Lock()
+		wait := gateActive
+		gqlMu.Unlock()
+		if wait {
+			<-gateCh
+		}
+		gql.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gqlSrv2.Close)
+	rig.srv.SetPlanLinear(func() (PlanLinear, error) {
+		return linear.NewClient("lin_api_test_key", linear.WithEndpoint(gqlSrv2.URL))
+	})
+
+	gqlMu.Lock()
+	gateActive = true
+	gqlMu.Unlock()
+
+	staleOp := "op_01MB7EJD84FMNVSV117C66N830"
+	staleBody := `{
+		"op_id": "` + staleOp + `",
+		"pause_dispatch": true,
+		"targets": [{"issue_key":"SHL-195","strategy":"keep_issue","expected_updated_at":"2026-01-01T00:00:00Z"}]
+	}`
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	errCodes := make([]any, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			c, out := doGridV2JSON(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/retarget", staleBody)
+			codes[idx] = c
+			errCodes[idx] = out["code"]
+		}(i)
+	}
+	time.Sleep(40 * time.Millisecond)
+	gqlMu.Lock()
+	gateActive = false
+	gqlMu.Unlock()
+	close(gateCh)
+	wg.Wait()
+	for i := range 2 {
+		if codes[i] != http.StatusConflict || errCodes[i] != "stale_issue" {
+			t.Errorf("caller %d got status=%d code=%v, want 409 stale_issue", i, codes[i], errCodes[i])
+		}
 	}
 }

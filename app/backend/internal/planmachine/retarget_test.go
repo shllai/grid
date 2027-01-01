@@ -16,20 +16,20 @@ import (
 )
 
 type fakeRetargetLinear struct {
-	graph             *linear.PlanGraph
-	schema            linear.TeamSchema
-	nextSeq           int
-	hasPausedStatus   bool
-	permErrOn         string
-	createdIssues     []linear.Issue
-	comments          map[string][]string
-	blockRelations    [][2]string
-	relatedRelations  [][2]string
-	deletedRelations  []string
-	stateWrites       []string
-	projectStates     []linear.ProjectStatusType
-	projectContents   []string
-	milestoneUpdates  map[string]string
+	graph            *linear.PlanGraph
+	schema           linear.TeamSchema
+	nextSeq          int
+	hasPausedStatus  bool
+	permErrOn        string
+	createdIssues    []linear.Issue
+	comments         map[string][]string
+	blockRelations   [][2]string
+	relatedRelations [][2]string
+	deletedRelations []string
+	stateWrites      []string
+	projectStates    []linear.ProjectStatusType
+	projectContents  []string
+	milestoneUpdates map[string]string
 }
 
 func newFakeRetargetLinear(proj linear.Project, issues ...linear.Issue) *fakeRetargetLinear {
@@ -380,8 +380,8 @@ func TestPreviewAndApplyRetarget(t *testing.T) {
 				},
 				{
 					ID: "i2", Identifier: "SHL-191", Title: "3-layer DAG", TeamID: "team-1", TeamKey: "SHL",
-					URL:           "https://linear.app/shllai/issue/SHL-191",
-					Description:   "Implement 3-layer DAG. Spec: https://example.com/spec",
+					URL:            "https://linear.app/shllai/issue/SHL-191",
+					Description:    "Implement 3-layer DAG. Spec: https://example.com/spec",
 					CanonicalState: linear.StateInProgress, StateName: "In Progress",
 					ExecutionMode: linear.ExecutionModeFab, Repo: "grid",
 					MilestoneID: "ms-1", MilestoneName: "M1", ParentID: "parent-1",
@@ -396,16 +396,16 @@ func TestPreviewAndApplyRetarget(t *testing.T) {
 					ID: "i3", Identifier: "SHL-195", Title: "Downstream Ready", TeamID: "team-1", TeamKey: "SHL",
 					CanonicalState: linear.StateReady, StateName: "Todo",
 					ExecutionMode: linear.ExecutionModeCode, Repo: "grid",
-					BlockedBy:     []string{"SHL-191"},
-					Blocks:        []string{"SHL-196"},
-					UpdatedAt:     t0,
+					BlockedBy: []string{"SHL-191"},
+					Blocks:    []string{"SHL-196"},
+					UpdatedAt: t0,
 				},
 				{
 					ID: "i4", Identifier: "SHL-196", Title: "Even later wave", TeamID: "team-1", TeamKey: "SHL",
 					CanonicalState: linear.StateReady, StateName: "Todo",
 					ExecutionMode: linear.ExecutionModeAgent, Repo: "grid",
-					BlockedBy:     []string{"SHL-195"},
-					UpdatedAt:     t0,
+					BlockedBy: []string{"SHL-195"},
+					UpdatedAt: t0,
 				},
 			},
 		}
@@ -603,4 +603,116 @@ func TestPreviewAndApplyRetarget(t *testing.T) {
 			t.Errorf("cycle error must write nothing: created=%v states=%v proj=%v", fl.createdIssues, fl.stateWrites, fl.projectStates)
 		}
 	})
+
+	t.Run("two-pass multi-target replace_issue in reverse order [B, A] chains A' -> B' -> C with zero canceled_edge alerts", func(t *testing.T) {
+		g := &linear.PlanGraph{
+			Project: linear.Project{
+				ID: "proj-1", SlugID: "960a9fcf1722", Name: "Grid Pages", State: "started",
+				Policy: linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeCherryPickLadder, ReviewCap: 3, DefaultRepo: "grid"},
+			},
+			Issues: []linear.Issue{
+				{
+					ID: "i1", Identifier: "SHL-191", Title: "Upstream A", TeamID: "team-1", TeamKey: "SHL",
+					CanonicalState: linear.StateInProgress, StateName: "In Progress",
+					ExecutionMode: linear.ExecutionModeFab, Repo: "grid",
+					Blocks:           []string{"SHL-192"},
+					BlockRelationIDs: []linear.RelationRef{{ID: "rel-191-192", Type: "blocks", TargetID: "i2", TargetKey: "SHL-192"}},
+					UpdatedAt:        t0,
+				},
+				{
+					ID: "i2", Identifier: "SHL-192", Title: "Middle B", TeamID: "team-1", TeamKey: "SHL",
+					CanonicalState: linear.StateReady, StateName: "Todo",
+					ExecutionMode: linear.ExecutionModeCode, Repo: "grid",
+					BlockedBy:        []string{"SHL-191"},
+					Blocks:           []string{"SHL-195"},
+					BlockRelationIDs: []linear.RelationRef{{ID: "rel-192-195", Type: "blocks", TargetID: "i3", TargetKey: "SHL-195"}},
+					UpdatedAt:        t0,
+				},
+				{
+					ID: "i3", Identifier: "SHL-195", Title: "Downstream C", TeamID: "team-1", TeamKey: "SHL",
+					CanonicalState: linear.StateReady, StateName: "Todo",
+					ExecutionMode: linear.ExecutionModeCode, Repo: "grid",
+					BlockedBy: []string{"SHL-192"},
+					UpdatedAt: t0,
+				},
+			},
+		}
+		fl := newFakeRetargetLinear(g.Project, g.Issues...)
+		res, err := ApplyRetarget(ctx, fl, g, RetargetEnv{}, RetargetApplyInput{
+			PauseDispatch:         true,
+			KeepLaterWavesBacklog: true,
+			Targets: []RetargetTargetInput{
+				{IssueKey: "SHL-192", Strategy: RetargetReplaceIssue, ReplacementTitle: "B'"},
+				{IssueKey: "SHL-191", Strategy: RetargetReplaceIssue, ReplacementTitle: "A'"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ApplyRetarget(reverse [B, A]): %v", err)
+		}
+		if len(res.Outcomes) != 2 {
+			t.Fatalf("outcomes = %+v", res.Outcomes)
+		}
+		// B (SHL-192) -> SHL-250, A (SHL-191) -> SHL-251
+		if res.Outcomes[0].IssueKey != "SHL-192" || res.Outcomes[0].ReplacementKey != "SHL-250" {
+			t.Errorf("outcome[0] = %+v, want SHL-192 -> SHL-250", res.Outcomes[0])
+		}
+		if res.Outcomes[1].IssueKey != "SHL-191" || res.Outcomes[1].ReplacementKey != "SHL-251" {
+			t.Errorf("outcome[1] = %+v, want SHL-191 -> SHL-251", res.Outcomes[1])
+		}
+		if !slices.Equal(res.Outcomes[0].RewiredIncoming, []string{"SHL-251"}) || !slices.Equal(res.Outcomes[0].RewiredOutgoing, []string{"SHL-195"}) {
+			t.Errorf("outcome[0] rewired in=%v out=%v", res.Outcomes[0].RewiredIncoming, res.Outcomes[0].RewiredOutgoing)
+		}
+		if !slices.Equal(res.Outcomes[1].RewiredOutgoing, []string{"SHL-250"}) {
+			t.Errorf("outcome[1] rewired out=%v, want [SHL-250]", res.Outcomes[1].RewiredOutgoing)
+		}
+
+		// Both original block edges deleted and replaced cleanly without duplicates.
+		for _, delID := range []string{"rel-191-192", "rel-192-195"} {
+			if !slices.Contains(fl.deletedRelations, delID) {
+				t.Errorf("expected deleted relation %s in %v", delID, fl.deletedRelations)
+			}
+		}
+		wantEdges := [][2]string{
+			{"iss-SHL-251", "iss-SHL-250"},
+			{"iss-SHL-250", "i3"},
+		}
+		if len(fl.blockRelations) != 2 {
+			t.Fatalf("expected exactly 2 created block relations (deduplicated), got %v", fl.blockRelations)
+		}
+		for _, we := range wantEdges {
+			if !slices.Contains(fl.blockRelations, we) {
+				t.Errorf("missing expected block edge %v in %v", we, fl.blockRelations)
+			}
+		}
+
+		// Frontier has zero canceled_edge alerts.
+		f := linear.ComputeFrontier(fl.graph)
+		for _, ci := range f.HumanFrontier {
+			if len(ci.CanceledBlockers) > 0 {
+				t.Errorf("unexpected canceled_edge on %s: %v", ci.Issue.Identifier, ci.CanceledBlockers)
+			}
+		}
+	})
+}
+
+func TestDefaultInspectWorktree_RedactsCredentialsInGitStderr(t *testing.T) {
+	binDir := t.TempDir()
+	fakeGit := filepath.Join(binDir, "git")
+	script := "#!/bin/sh\necho 'fatal: unable to access https://alice:supersecret@github.com/org/repo.git/: 403' >&2\nexit 128\n"
+	if err := os.WriteFile(fakeGit, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	wtDir := t.TempDir()
+	st := DefaultInspectWorktree(context.Background(), wtDir)
+	if !st.Exists || st.Error == "" {
+		t.Fatalf("expected Exists=true and Error populated, got %+v", st)
+	}
+	if strings.Contains(st.Error, "supersecret") || strings.Contains(st.Error, "alice:") {
+		t.Errorf("credentials leaked in worktree Error: %q", st.Error)
+	}
+	if !strings.Contains(st.Error, "redacted@github.com") {
+		t.Errorf("expected redacted credential URL in Error: %q", st.Error)
+	}
 }

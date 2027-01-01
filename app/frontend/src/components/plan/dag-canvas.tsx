@@ -273,11 +273,14 @@ export function DagCanvas({
           vis.add(milestoneSummaryTargetKey(ms.id));
         } else if (
           (filterBucket === "DONE" && ms.progress.doneCount > 0) ||
+          (filterBucket === "AI_READY" && ms.progress.readyCount > 0) ||
           (filterBucket === "AI_RUNNING" && ms.progress.runningCount > 0) ||
           (filterBucket === "IN_REVIEW" && ms.progress.inReviewCount > 0) ||
+          (filterBucket === "WAITING_CAPACITY" && ms.progress.waitingCapacityCount > 0) ||
           (filterBucket === "HITL_ACTIONABLE" && ms.progress.needsYouCount > 0) ||
           (filterBucket === "BACKLOG" && ms.progress.backlogCount > 0) ||
-          (filterBucket === "BLOCKED" && ms.progress.blockedCount > 0)
+          (filterBucket === "BLOCKED" && ms.progress.blockedCount > 0) ||
+          (filterBucket === "CANCELED" && ms.progress.canceledCount > 0)
         ) {
           vis.add(milestoneSummaryTargetKey(ms.id));
         }

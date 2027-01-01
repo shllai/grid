@@ -877,22 +877,22 @@ func NewRouterAndServerWithOptions(ctx context.Context, logger *slog.Logger, cfg
 		logger:              logger,
 		lifecycleCtx:        ctx,
 		sessions:            &prodSessionFetcher{resolver: registry.Lookup},
-		tmux:            &prodTmuxOps{},
-		riff:            prodRiffEngine{},
-		hop:             hop.NewClient(),
-		hostname:        hostname,
-		sshUser:         sshUser,
-		codeServerPort:  cfg.ResolvedCodeServerPort(), // 0 = degenerate config (probe off)
-		listenPort:      cfg.Port,
-		autoNameEnabled: startupSettings.AutoName,
-		prNudgeAllowed:  allowPRNudge,
-		prNudgeEnabled:  startupSettings.PRNudge,
-		metrics:         mc,
-		services:        svc,
-		prStatus:        pc,
-		cronFactsFn:     cron.GatherFactsLive,
-		cronRunsDirFn:   operatorloop.Dir,
-		attachRegistry:  registry,
+		tmux:                &prodTmuxOps{},
+		riff:                prodRiffEngine{},
+		hop:                 hop.NewClient(),
+		hostname:            hostname,
+		sshUser:             sshUser,
+		codeServerPort:      cfg.ResolvedCodeServerPort(), // 0 = degenerate config (probe off)
+		listenPort:          cfg.Port,
+		autoNameEnabled:     startupSettings.AutoName,
+		prNudgeAllowed:      allowPRNudge,
+		prNudgeEnabled:      startupSettings.PRNudge,
+		metrics:             mc,
+		services:            svc,
+		prStatus:            pc,
+		cronFactsFn:         cron.GatherFactsLive,
+		cronRunsDirFn:       operatorloop.Dir,
+		attachRegistry:      registry,
 		allowDefaultGridSvc: true,
 		serverMode:          opts.ServerMode,
 	}
@@ -985,6 +985,7 @@ func NewTestRouterAndServerWithOptions(logger *slog.Logger, sf SessionFetcher, o
 	seedTestPorts(s)
 	return s.buildRouter(), s
 }
+
 // NewTestRouterAndServer is NewTestRouter plus the *Server, so tests can
 // drive the setter-wired surfaces (SetMCPHandler).
 func NewTestRouterAndServer(logger *slog.Logger, sf SessionFetcher, ops TmuxOps, hostname string) (chi.Router, *Server) {

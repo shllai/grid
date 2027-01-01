@@ -3,12 +3,10 @@ package api
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"grid/internal/config"
 	"grid/internal/gitinfo"
@@ -331,30 +329,6 @@ func (s *Server) handlePlanRetarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeRetargetError(w http.ResponseWriter, err error) {
-	var staleErr *planmachine.StaleIssueError
-	if errors.As(err, &staleErr) {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"code":                    "stale_issue",
-			"error":                   staleErr.Error(),
-			"issue":                   staleErr.Issue,
-			"current_state":           staleErr.CurrentState,
-			"current_canonical_state": staleErr.CurrentCanonicalState,
-			"current_updated_at":      staleErr.CurrentUpdatedAt.UTC().Format(time.RFC3339Nano),
-		})
-		return
-	}
-	var valErr *planmachine.RetargetValidationError
-	if errors.As(err, &valErr) {
-		status := http.StatusBadRequest
-		switch valErr.Code {
-		case "not_found":
-			status = http.StatusNotFound
-		case "retarget_cycle":
-			status = http.StatusConflict
-		}
-		writeErrorCode(w, status, valErr.Code, valErr.Message)
-		return
-	}
 	s.writePlanError(w, err)
 }
 

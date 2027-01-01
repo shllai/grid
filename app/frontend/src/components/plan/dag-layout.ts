@@ -57,11 +57,14 @@ export interface DagContainerLayout {
 export interface DagMilestoneProgress {
   totalCount: number;
   doneCount: number;
+  readyCount: number;
   runningCount: number;
   inReviewCount: number;
+  waitingCapacityCount: number;
   needsYouCount: number;
   backlogCount: number;
   blockedCount: number;
+  canceledCount: number;
 }
 
 export interface DagMilestoneLayout {
@@ -335,22 +338,28 @@ function computeMilestoneProgress(
   const progress: DagMilestoneProgress = {
     totalCount: 0,
     doneCount: 0,
+    readyCount: 0,
     runningCount: 0,
     inReviewCount: 0,
+    waitingCapacityCount: 0,
     needsYouCount: 0,
     backlogCount: 0,
     blockedCount: 0,
+    canceledCount: 0,
   };
   for (const iss of issues) {
     if (containerKeys.has(iss.identifier)) continue;
     progress.totalCount++;
     const bk = normalizeBucket(iss);
     if (bk === "DONE") progress.doneCount++;
+    else if (bk === "AI_READY") progress.readyCount++;
     else if (bk === "AI_RUNNING") progress.runningCount++;
     else if (bk === "IN_REVIEW") progress.inReviewCount++;
+    else if (bk === "WAITING_CAPACITY") progress.waitingCapacityCount++;
     else if (bk === "HITL_ACTIONABLE") progress.needsYouCount++;
     else if (bk === "BACKLOG") progress.backlogCount++;
-    else if (bk === "BLOCKED" || bk === "WAITING_CAPACITY") progress.blockedCount++;
+    else if (bk === "BLOCKED") progress.blockedCount++;
+    else if (bk === "CANCELED") progress.canceledCount++;
   }
   return progress;
 }

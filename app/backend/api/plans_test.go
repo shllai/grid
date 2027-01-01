@@ -531,10 +531,6 @@ func TestPlanState_OptimisticConcurrencyAndInProgressToBacklog(t *testing.T) {
 	})
 }
 
-
-
-
-
 // When cron_ticker is off, wakePlanWorkspaces reports loop: false.
 func TestPlanAnswerReportsDisabledLoop(t *testing.T) {
 	rig := newPlanRig(t)

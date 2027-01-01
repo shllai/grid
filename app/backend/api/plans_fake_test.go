@@ -548,14 +548,14 @@ func (p *planSpawner) spawned() []riff.Options {
 }
 
 type planRig struct {
-	router  chi.Router
-	srv     *Server
-	linear  *fakeLinearAPI
-	tmux    *planTmux
-	ops     *mockTmuxOps
-	riff    *planSpawner
-	fetcher *mockSessionFetcher
-	cronDir string
+	router   chi.Router
+	srv      *Server
+	linear   *fakeLinearAPI
+	tmux     *planTmux
+	ops      *mockTmuxOps
+	riff     *planSpawner
+	fetcher  *mockSessionFetcher
+	cronDir  string
 	wakePath string
 	// key is the stored Linear key; "" means none.
 	key  string

@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	gitInspectTimeout       = 5 * time.Second
-	maxSampleDirtyFiles     = 5
+	gitInspectTimeout        = 5 * time.Second
+	maxSampleDirtyFiles      = 5
 	maxRetargetResultExcerpt = 400
 )
 
@@ -317,7 +317,7 @@ func runGitInspect(ctx context.Context, dir string, args ...string) (string, err
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("git %s: %s", args[0], msg)
+		return "", fmt.Errorf("git %s: %s", args[0], RedactRepoCredentials(msg))
 	}
 	return string(out), nil
 }
@@ -524,17 +524,18 @@ func ApplyRetarget(ctx context.Context, client RetargetLinearClient, g *linear.P
 	targetSet := make(map[string]bool, len(in.Targets))
 
 	type validatedTarget struct {
-		input      RetargetTargetInput
-		issue      linear.Issue
-		fresh      linear.Issue
-		schema     linear.TeamSchema
-		stateName  string
-		stateID    string
-		cancelID   string
-		replMode   linear.ExecutionMode
-		replRepo   string
-		replTitle  string
-		replDesc   string
+		input        RetargetTargetInput
+		issue        linear.Issue
+		fresh        linear.Issue
+		schema       linear.TeamSchema
+		stateName    string
+		stateID      string
+		cancelID     string
+		replMode     linear.ExecutionMode
+		modeExplicit bool
+		replRepo     string
+		replTitle    string
+		replDesc     string
 	}
 
 	schemaCache := make(map[string]linear.TeamSchema)
@@ -586,7 +587,8 @@ func ApplyRetarget(ctx context.Context, client RetargetLinearClient, g *linear.P
 		}
 
 		var replMode linear.ExecutionMode
-		if strings.TrimSpace(rawT.ReplacementMode) != "" {
+		modeExplicit := strings.TrimSpace(rawT.ReplacementMode) != ""
+		if modeExplicit {
 			parsedMode, merr := linear.ParseExecutionMode(rawT.ReplacementMode)
 			if merr != nil {
 				return RetargetApplyResult{}, &RetargetValidationError{Code: "invalid_request", Message: merr.Error()}
@@ -649,17 +651,18 @@ func ApplyRetarget(ctx context.Context, client RetargetLinearClient, g *linear.P
 		}
 
 		validated = append(validated, validatedTarget{
-			input:     rawT,
-			issue:     iss,
-			fresh:     fresh,
-			schema:    schema,
-			stateName: desiredState,
-			stateID:   destStateID,
-			cancelID:  cancelID,
-			replMode:  replMode,
-			replRepo:  replRepo,
-			replTitle: replTitle,
-			replDesc:  replDesc,
+			input:        rawT,
+			issue:        iss,
+			fresh:        fresh,
+			schema:       schema,
+			stateName:    desiredState,
+			stateID:      destStateID,
+			cancelID:     cancelID,
+			replMode:     replMode,
+			modeExplicit: modeExplicit,
+			replRepo:     replRepo,
+			replTitle:    replTitle,
+			replDesc:     replDesc,
 		})
 	}
 
@@ -675,10 +678,15 @@ func ApplyRetarget(ctx context.Context, client RetargetLinearClient, g *linear.P
 		paused = nowPaused
 	}
 
-	// 2. Apply each retarget target (keep_issue or replace_issue).
+	// 2. Apply retarget targets in two passes for replace_issue so multi-target
+	// replacements (including reverse-order [B, A] chains) resolve all
+	// replacement IDs before rewiring edges, deduplicating (fromID, toID).
 	replacementByOldKey := make(map[string]linear.Issue)
-	outcomes := make([]RetargetTargetOutcome, 0, len(validated))
+	replacementByOldID := make(map[string]linear.Issue)
+	preservedCountByKey := make(map[string]int)
+	outcomeByKey := make(map[string]RetargetTargetOutcome, len(validated))
 
+	// Pass 1: apply keep_issue targets and create all replacement issues + evidence.
 	for _, vt := range validated {
 		//exhaustive:enforce
 		switch vt.input.Strategy {
@@ -691,14 +699,14 @@ func ApplyRetarget(ctx context.Context, client RetargetLinearClient, g *linear.P
 			if uerr != nil {
 				return RetargetApplyResult{}, uerr
 			}
-			outcomes = append(outcomes, RetargetTargetOutcome{
+			outcomeByKey[vt.fresh.Identifier] = RetargetTargetOutcome{
 				IssueKey: vt.fresh.Identifier,
 				Strategy: RetargetKeepIssue,
 				State:    cmp.Or(moved.CanonicalState, vt.stateName),
-			})
+			}
 
 		case RetargetReplaceIssue:
-			labelIDs := buildReplacementLabelIDs(vt.fresh, vt.schema, vt.replRepo, vt.replMode)
+			labelIDs := buildReplacementLabelIDs(vt.fresh, vt.schema, vt.replRepo, vt.replMode, vt.modeExplicit)
 			created, cerr := client.CreateIssue(ctx, linear.CreateIssueInput{
 				TeamID:      vt.fresh.TeamID,
 				ProjectID:   g.Project.ID,
@@ -720,115 +728,151 @@ func ApplyRetarget(ctx context.Context, client RetargetLinearClient, g *linear.P
 				}
 			}
 			replacementByOldKey[vt.fresh.Identifier] = created
+			replacementByOldID[vt.fresh.ID] = created
 
 			overlay := env.Overlays[vt.fresh.Identifier]
 			preservedURLs := linear.PreservedConsolidationURLs(vt.fresh, created)
 			if overlay.PR != nil && overlay.PR.URL != "" && !slices.Contains(preservedURLs, overlay.PR.URL) {
 				preservedURLs = append(preservedURLs, overlay.PR.URL)
 			}
+			preservedCountByKey[vt.fresh.Identifier] = len(preservedURLs)
 			evidenceComment := formatRetargetReplacementComment(vt.fresh, overlay, vt.input.Reason, preservedURLs)
 			if _, cmErr := client.CreateComment(ctx, created.ID, evidenceComment); cmErr != nil {
 				return RetargetApplyResult{}, cmErr
 			}
+		}
+	}
 
-			var rewiredIn, rewiredOut []string
-			for _, bKey := range vt.fresh.BlockedBy {
-				blockerID := ""
-				if repl, ok := replacementByOldKey[bKey]; ok {
-					blockerID = repl.ID
-					rewiredIn = append(rewiredIn, repl.Identifier)
-				} else if bIss, ok := byKey[bKey]; ok {
-					blockerID = bIss.ID
-					rewiredIn = append(rewiredIn, bIss.Identifier)
-				}
-				if blockerID == "" || blockerID == created.ID {
-					continue
-				}
+	// Pass 2: rewire blocks edges with complete replacement maps, link related,
+	// and mark replaced issues Superseded + Canceled.
+	createdBlockEdges := make(map[[2]string]bool)
+	for _, vt := range validated {
+		if vt.input.Strategy != RetargetReplaceIssue {
+			continue
+		}
+		created := replacementByOldKey[vt.fresh.Identifier]
+		var rewiredIn, rewiredOut []string
+		seenIn := make(map[string]bool)
+
+		for _, bKey := range vt.fresh.BlockedBy {
+			var blockerID, blockerKey string
+			if repl, ok := replacementByOldKey[bKey]; ok {
+				blockerID = repl.ID
+				blockerKey = repl.Identifier
+			} else if bIss, ok := byKey[bKey]; ok {
+				blockerID = bIss.ID
+				blockerKey = bIss.Identifier
+			}
+			if blockerID == "" || blockerID == created.ID {
+				continue
+			}
+			edgeKey := [2]string{blockerID, created.ID}
+			if !createdBlockEdges[edgeKey] {
+				createdBlockEdges[edgeKey] = true
 				if _, relErr := client.CreateBlockRelation(ctx, blockerID, created.ID); relErr != nil {
 					return RetargetApplyResult{}, relErr
 				}
 			}
+			if !seenIn[blockerKey] {
+				seenIn[blockerKey] = true
+				rewiredIn = append(rewiredIn, blockerKey)
+			}
+		}
 
-			handledOut := make(map[string]bool)
-			for _, rel := range vt.fresh.BlockRelationIDs {
-				if !strings.EqualFold(strings.TrimSpace(rel.Type), "blocks") {
-					continue
+		handledOut := make(map[string]bool)
+		for _, rel := range vt.fresh.BlockRelationIDs {
+			if !strings.EqualFold(strings.TrimSpace(rel.Type), "blocks") {
+				continue
+			}
+			depID := rel.TargetID
+			depKey := rel.TargetKey
+			if repl, ok := replacementByOldKey[rel.TargetKey]; ok {
+				depID = repl.ID
+				depKey = repl.Identifier
+			} else if repl, ok := replacementByOldID[rel.TargetID]; ok {
+				depID = repl.ID
+				depKey = repl.Identifier
+			} else if depID == "" {
+				if dIss, ok := byKey[depKey]; ok {
+					depID = dIss.ID
 				}
-				depID := rel.TargetID
-				depKey := rel.TargetKey
-				if repl, ok := replacementByOldKey[depKey]; ok {
-					depID = repl.ID
-					depKey = repl.Identifier
-				}
-				if depID == "" {
-					if dIss, ok := byKey[depKey]; ok {
-						depID = dIss.ID
-					}
-				}
-				if depID != "" && depID != created.ID && !handledOut[depID] {
-					handledOut[depID] = true
+			}
+			if depID != "" && depID != created.ID && !handledOut[depID] {
+				handledOut[depID] = true
+				edgeKey := [2]string{created.ID, depID}
+				if !createdBlockEdges[edgeKey] {
+					createdBlockEdges[edgeKey] = true
 					if _, relErr := client.CreateBlockRelation(ctx, created.ID, depID); relErr != nil {
 						return RetargetApplyResult{}, relErr
 					}
-					rewiredOut = append(rewiredOut, cmp.Or(depKey, depID))
 				}
-				if rel.ID != "" {
-					if delErr := client.DeleteRelation(ctx, rel.ID); delErr != nil {
-						return RetargetApplyResult{}, delErr
-					}
+				rewiredOut = append(rewiredOut, cmp.Or(depKey, depID))
+			}
+			if rel.ID != "" {
+				if delErr := client.DeleteRelation(ctx, rel.ID); delErr != nil {
+					return RetargetApplyResult{}, delErr
 				}
 			}
-			for _, depKey := range vt.fresh.Blocks {
-				var depID, outKey string
-				if repl, ok := replacementByOldKey[depKey]; ok {
-					depID = repl.ID
-					outKey = repl.Identifier
-				} else if dIss, ok := byKey[depKey]; ok {
-					depID = dIss.ID
-					outKey = dIss.Identifier
-				}
-				if depID == "" || depID == created.ID || handledOut[depID] {
-					continue
-				}
-				handledOut[depID] = true
+		}
+		for _, depKey := range vt.fresh.Blocks {
+			var depID, outKey string
+			if repl, ok := replacementByOldKey[depKey]; ok {
+				depID = repl.ID
+				outKey = repl.Identifier
+			} else if dIss, ok := byKey[depKey]; ok {
+				depID = dIss.ID
+				outKey = dIss.Identifier
+			}
+			if depID == "" || depID == created.ID || handledOut[depID] {
+				continue
+			}
+			handledOut[depID] = true
+			edgeKey := [2]string{created.ID, depID}
+			if !createdBlockEdges[edgeKey] {
+				createdBlockEdges[edgeKey] = true
 				if _, relErr := client.CreateBlockRelation(ctx, created.ID, depID); relErr != nil {
 					return RetargetApplyResult{}, relErr
 				}
-				rewiredOut = append(rewiredOut, outKey)
 			}
-
-			if _, relErr := client.CreateRelatedRelation(ctx, vt.fresh.ID, created.ID); relErr != nil {
-				return RetargetApplyResult{}, relErr
-			}
-
-			supComment := linear.FormatConsolidationSourceComment(
-				linear.ConsolidationModeSupersede,
-				created.Identifier,
-				created.URL,
-				created.Title,
-				vt.input.Reason,
-			)
-			if _, cmErr := client.CreateComment(ctx, vt.fresh.ID, supComment); cmErr != nil {
-				return RetargetApplyResult{}, cmErr
-			}
-			if _, stErr := client.UpdateIssueState(ctx, vt.fresh.ID, vt.cancelID); stErr != nil {
-				return RetargetApplyResult{}, stErr
-			}
-
-			sortKeysByIdentifier(rewiredIn)
-			sortKeysByIdentifier(rewiredOut)
-			outcomes = append(outcomes, RetargetTargetOutcome{
-				IssueKey:           vt.fresh.Identifier,
-				Strategy:           RetargetReplaceIssue,
-				State:              linear.StateCanceled,
-				ReplacementKey:     created.Identifier,
-				ReplacementURL:     created.URL,
-				ReplacementState:   vt.stateName,
-				RewiredIncoming:    rewiredIn,
-				RewiredOutgoing:    rewiredOut,
-				PreservedLinkCount: len(preservedURLs),
-			})
+			rewiredOut = append(rewiredOut, outKey)
 		}
+
+		if _, relErr := client.CreateRelatedRelation(ctx, vt.fresh.ID, created.ID); relErr != nil {
+			return RetargetApplyResult{}, relErr
+		}
+
+		supComment := linear.FormatConsolidationSourceComment(
+			linear.ConsolidationModeSupersede,
+			created.Identifier,
+			created.URL,
+			created.Title,
+			vt.input.Reason,
+		)
+		if _, cmErr := client.CreateComment(ctx, vt.fresh.ID, supComment); cmErr != nil {
+			return RetargetApplyResult{}, cmErr
+		}
+		if _, stErr := client.UpdateIssueState(ctx, vt.fresh.ID, vt.cancelID); stErr != nil {
+			return RetargetApplyResult{}, stErr
+		}
+
+		sortKeysByIdentifier(rewiredIn)
+		sortKeysByIdentifier(rewiredOut)
+		outcomeByKey[vt.fresh.Identifier] = RetargetTargetOutcome{
+			IssueKey:           vt.fresh.Identifier,
+			Strategy:           RetargetReplaceIssue,
+			State:              linear.StateCanceled,
+			ReplacementKey:     created.Identifier,
+			ReplacementURL:     created.URL,
+			ReplacementState:   vt.stateName,
+			RewiredIncoming:    rewiredIn,
+			RewiredOutgoing:    rewiredOut,
+			PreservedLinkCount: preservedCountByKey[vt.fresh.Identifier],
+		}
+	}
+
+	outcomes := make([]RetargetTargetOutcome, 0, len(validated))
+	for _, vt := range validated {
+		outcomes = append(outcomes, outcomeByKey[vt.fresh.Identifier])
 	}
 
 	// 3. Keep later waves in Backlog if requested.
@@ -1043,7 +1087,7 @@ func validateReplacementCycleSafety(g *linear.PlanGraph, byKey map[string]linear
 	return nil
 }
 
-func buildReplacementLabelIDs(old linear.Issue, schema linear.TeamSchema, repo string, mode linear.ExecutionMode) []string {
+func buildReplacementLabelIDs(old linear.Issue, schema linear.TeamSchema, repo string, mode linear.ExecutionMode, modeExplicit bool) []string {
 	var ids []string
 	seen := make(map[string]bool)
 	add := func(id string) {
@@ -1062,7 +1106,7 @@ func buildReplacementLabelIDs(old linear.Issue, schema linear.TeamSchema, repo s
 			add(id)
 		}
 	}
-	if old.Kind != "" {
+	if !modeExplicit && old.Kind != "" {
 		if id, ok := schema.FindGroupedLabelID("kind", old.Kind); ok {
 			add(id)
 		}
