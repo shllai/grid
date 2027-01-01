@@ -18,33 +18,6 @@ func AutopilotItemID(plan operator.PlanKey, issueKey string) string {
 	return operator.AttemptID(plan, issueKey)
 }
 
-// IsPlainIssue reports whether iss should be enqueued with `plain: true`
-// (bypassing /fab-new). Research/prototype/agent and code/`mode:plain` pieces
-// always run plain; fab pieces require fab/.
-func IsPlainIssue(iss linear.Issue, repoPath string, hasFab func(string) bool) bool {
-	return IsPlainIssueForPolicy(iss, linear.ProjectPolicy{}, repoPath, hasFab)
-}
-
-// IsPlainIssueForPolicy resolves iss's execution mode against policy and
-// reports whether Autopilot should run it with `plain: true`.
-func IsPlainIssueForPolicy(iss linear.Issue, policy linear.ProjectPolicy, repoPath string, hasFab func(string) bool) bool {
-	effMode, _ := linear.ResolveExecutionMode(iss, policy)
-	//exhaustive:enforce
-	switch effMode {
-	case linear.ExecutionModeCode, linear.ExecutionModeAgent, linear.ExecutionModeOperator, linear.ExecutionModeHuman, "":
-		return true
-	case linear.ExecutionModeFab:
-		if iss.ExecutionMode == linear.ExecutionModeFab {
-			return false
-		}
-		if hasFab == nil || strings.TrimSpace(repoPath) == "" {
-			return true
-		}
-		return !hasFab(repoPath)
-	}
-	return true
-}
-
 // ExtractGoalSection extracts the `## Goal` (or legacy `## Destination`) prose
 // from Project.content for compact context-packet injection.
 func ExtractGoalSection(content string) string {
@@ -100,8 +73,9 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 	// 4. Completion & Handoff Rule
 	effMode, _ := linear.ResolveExecutionMode(iss, pol)
 	fmt.Fprintf(&b, "\n## Completion & Handoff Rule\n")
-	switch {
-	case linear.IsPRProducingMode(effMode):
+	//exhaustive:enforce
+	switch effMode {
+	case linear.ExecutionModeFab, linear.ExecutionModeCode:
 		fmt.Fprintf(&b, "- Produce **1 scoped PR** referencing `%s` (e.g. include `(%s)` in the PR title and `Closes %s` in the PR body).\n",
 			iss.Identifier, iss.Identifier, iss.Identifier)
 		if ref := linear.ParseProjectRef(g.Project.URL); ref.OrgSlug != "" {
@@ -120,17 +94,30 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 			g.Project.SlugID, iss.Identifier)
 		fmt.Fprintf(&b, "- Before finishing, record a concise (<10 lines) `## Result` handoff via `xk plan result %s \"<outcome, invariants, caveats>\"`.\n",
 			iss.Identifier)
-	case iss.Kind == linear.KindPrototype:
-		fmt.Fprintf(&b, "- Build a disposable prototype / interactive artifact (use `xk present <file>` if HTML). Do NOT open a code PR unless explicitly requested in the brief.\n")
-		fmt.Fprintf(&b, "- Record the artifact link, try instructions, and recommendation via `xk plan result %s -`, then exit cleanly.\n",
+	case linear.ExecutionModeAgent:
+		if iss.Kind == linear.KindPrototype {
+			fmt.Fprintf(&b, "- Build a disposable prototype / interactive artifact (use `xk present <file>` if HTML). Do NOT open a code PR unless explicitly requested in the brief.\n")
+			fmt.Fprintf(&b, "- Record the artifact link, try instructions, and recommendation via `xk plan result %s -`, then exit cleanly.\n",
+				iss.Identifier)
+		} else {
+			fmt.Fprintf(&b, "- Investigate and synthesize concrete findings, sources, and remaining uncertainties. Do NOT open a code PR.\n")
+			fmt.Fprintf(&b, "- Record your concise (<10 lines) findings via `xk plan result %s -`, then exit cleanly.\n",
+				iss.Identifier)
+		}
+		if blocksDecision(g, iss) {
+			fmt.Fprintf(&b, "- A human decides from your `## Result`: end it with an `## Options` list of the options you considered, one `- **Label** — detail` item each, then a `Recommendation: <Label>` line.\n")
+		}
+	case linear.ExecutionModeOperator:
+		fmt.Fprintf(&b, "- Execute in the assigned Plan Operator Tab (do not spawn a worker Tab or open an untracked PR).\n")
+		fmt.Fprintf(&b, "- Accept with `grid plan claim %s` and report evidence via `grid plan report %s --pass \"<evidence>\"` or missing checks via `grid plan report %s --hold \"<reason>\" --missing <check>`.\n",
+			iss.Identifier, iss.Identifier, iss.Identifier)
+	case linear.ExecutionModeHuman:
+		fmt.Fprintf(&b, "- Human resolution required (never auto-dispatched as an AI worker).\n")
+		fmt.Fprintf(&b, "- Resolve via Clear Queue or `grid plan answer %s \"<decision>\"` (or `grid plan reject %s \"<reason>\"`).\n",
+			iss.Identifier, iss.Identifier)
+	case "":
+		fmt.Fprintf(&b, "- Choose execution mode (`fab`, `code`, `agent`, `operator`, or `human`) via `grid plan issue mode %s <mode>` before dispatching.\n",
 			iss.Identifier)
-	default: // agent / research
-		fmt.Fprintf(&b, "- Investigate and synthesize concrete findings, sources, and remaining uncertainties. Do NOT open a code PR.\n")
-		fmt.Fprintf(&b, "- Record your concise (<10 lines) findings via `xk plan result %s -`, then exit cleanly.\n",
-			iss.Identifier)
-	}
-	if !linear.IsPRProducingMode(effMode) && blocksDecision(g, iss) {
-		fmt.Fprintf(&b, "- A human decides from your `## Result`: end it with an `## Options` list of the options you considered, one `- **Label** — detail` item each, then a `Recommendation: <Label>` line.\n")
 	}
 
 	return strings.TrimSpace(b.String())

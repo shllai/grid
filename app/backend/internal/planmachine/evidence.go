@@ -120,7 +120,11 @@ func VerifyCompletionEvidence(g *linear.PlanGraph, iss linear.Issue, mode linear
 		if ectx.Attempt.OperatorTabID == "" || ectx.Attempt.ClaimReleasedAt != "" {
 			return EvidenceVerdict{OK: false, Reason: "operator claim is not active"}
 		}
-		if ectx.OperatorTabID != "" && ectx.Attempt.OperatorTabID != ectx.OperatorTabID {
+		assignedTab := strings.TrimSpace(ectx.OperatorTabID)
+		if assignedTab == "" {
+			return EvidenceVerdict{OK: false, Reason: "no Plan Operator Tab assigned"}
+		}
+		if ectx.Attempt.OperatorTabID != assignedTab {
 			return EvidenceVerdict{OK: false, Reason: "operator claim does not match assigned Plan Operator Tab"}
 		}
 		if ectx.Attempt.ReportStatus != operator.OperatorReportPass {

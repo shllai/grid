@@ -106,6 +106,16 @@ func TestClaimAndReportOperatorIssue_PassHoldAndTakeover(t *testing.T) {
 		t.Fatalf("expected SHL-2 still blocked after --hold, got %+v", f.Blocked)
 	}
 
+	// Repeated identical --hold without op_id deduplicates the active OperatorHold alert comment.
+	countBefore := len(fl.comments["i1"])
+	holdReplay, err := ReportOperatorIssue(ctx, ReportOperatorInput{
+		Linear: fl, StatePath: statePath, PlanKey: pk, ProjectRef: "abc", IssueKey: "SHL-1",
+		OperatorTabID: tabA, Status: operator.OperatorReportHold, Evidence: "awaiting staging deploy", MissingChecks: []string{"smoke", "dns"}, Now: clock,
+	})
+	if err != nil || holdReplay.CommentID == "" || len(fl.comments["i1"]) != countBefore {
+		t.Fatalf("duplicate --hold posted extra comment: err=%v countBefore=%d countAfter=%d", err, countBefore, len(fl.comments["i1"]))
+	}
+
 	// 5. Plan Operator takeover (tabA -> tabB): releases claim; late report from tabA fails closed.
 	now = now.Add(time.Minute)
 	if _, err := operator.ReconcileOperatorTakeover(statePath, pk, tabA, tabB, clock); err != nil {

@@ -95,6 +95,12 @@ func IsAutoDispatchedMode(mode ExecutionMode) bool {
 	return mode == ExecutionModeFab || mode == ExecutionModeCode || mode == ExecutionModeAgent
 }
 
+// IsRetryableMode reports whether an issue in mode can be retried/requeued
+// via `grid plan retry` (auto-dispatched modes plus operator mode).
+func IsRetryableMode(mode ExecutionMode) bool {
+	return IsAutoDispatchedMode(mode) || mode == ExecutionModeOperator
+}
+
 // ParseAuthority validates and normalizes a Plan Machine authority preset.
 func ParseAuthority(raw string) (Authority, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {

@@ -42,7 +42,7 @@ func (f *answerFake) GetIssue(context.Context, string) (linear.Issue, error) {
 }
 
 func (f *answerFake) GetProject(context.Context, string) (linear.Project, error) {
-	return linear.Project{ID: "proj-1", Content: f.content}, f.step("project")
+	return linear.Project{ID: "proj-1", Content: f.content, Policy: linear.ParseProjectPolicy(f.content)}, f.step("project")
 }
 
 func (f *answerFake) CreateComment(_ context.Context, _, body string) (linear.Comment, error) {
@@ -69,12 +69,18 @@ func (f *answerFake) GetTeamSchema(context.Context, string) (linear.TeamSchema, 
 	return linear.TeamSchema{States: f.states}, f.step("schema")
 }
 
-func (f *answerFake) UpdateIssueState(context.Context, string, string) (linear.Issue, error) {
+func (f *answerFake) UpdateIssueState(_ context.Context, _ string, stateID string) (linear.Issue, error) {
 	if err := f.step("state"); err != nil {
 		return linear.Issue{}, err
 	}
 	f.writes = append(f.writes, "state")
 	f.issue.CanonicalState = linear.StateDone
+	for _, st := range f.states {
+		if st.ID == stateID {
+			f.issue.CanonicalState = linear.CanonicalState(st.Name, st.Type)
+			break
+		}
+	}
 	return f.issue, nil
 }
 
@@ -132,6 +138,41 @@ func TestRecordAnswer_ExplicitHumanModeAcceptedAndNonHumanRejected(t *testing.T)
 		if len(nonHuman.writes) != 0 {
 			t.Errorf("mode=%q wrote %v on refusal", mode, nonHuman.writes)
 		}
+	}
+}
+
+func TestRecordAnswerAndReject_DefaultModeHuman(t *testing.T) {
+	ctx := context.Background()
+
+	// Unlabeled issue in project with default_mode: human succeeds for both Answer and Reject.
+	ansFake := newAnswerFake("")
+	ansFake.content = "## Policy\n- **authority:** `build`\n- **default_mode:** `human`\n"
+	if _, err := RecordAnswer(ctx, ansFake, "abc", "SHL-1", Answer{Result: "Resolved via plan default"}); err != nil {
+		t.Fatalf("RecordAnswer(default_mode=human) failed: %v", err)
+	}
+	if ansFake.issue.CanonicalState != linear.StateDone {
+		t.Fatalf("state = %q, want Done", ansFake.issue.CanonicalState)
+	}
+
+	rejFake := newAnswerFake("")
+	rejFake.content = "## Policy\n- **authority:** `build`\n- **default_mode:** `human`\n"
+	rejFake.states = append(rejFake.states, linear.WorkflowState{ID: "st-cancel", Name: linear.StateCanceled, Type: "canceled"})
+	if _, err := RecordReject(ctx, rejFake, "abc", "SHL-1", "Not needed"); err != nil {
+		t.Fatalf("RecordReject(default_mode=human) failed: %v", err)
+	}
+	if rejFake.issue.CanonicalState != linear.StateCanceled {
+		t.Fatalf("state = %q, want Canceled", rejFake.issue.CanonicalState)
+	}
+
+	// Unlabeled issue in project with default_mode: agent is refused without writes.
+	nonHuman := newAnswerFake("")
+	nonHuman.content = "## Policy\n- **authority:** `build`\n- **default_mode:** `agent`\n"
+	var refused *NotAnswerableError
+	if _, err := RecordAnswer(ctx, nonHuman, "abc", "SHL-1", testAnswer); !errors.As(err, &refused) {
+		t.Fatalf("expected *NotAnswerableError for default_mode=agent, got %v", err)
+	}
+	if len(nonHuman.writes) != 0 {
+		t.Fatalf("refused answer wrote %v", nonHuman.writes)
 	}
 }
 

@@ -55,13 +55,12 @@ func ParseBlockerAction(raw string) (BlockerAction, error) {
 // BlockerCard is one human blocker with everything needed to clear it. The CLI
 // and the plan API serve the same value.
 type BlockerCard struct {
-	Key                 string                     `json:"key"`
-	Title               string                     `json:"title"`
-	URL                 string                     `json:"url"`
-	Kind                string                     `json:"kind"`
-	ExecutionMode       linear.ExecutionMode       `json:"-"`
-	ExecutionModeSource linear.ExecutionModeSource `json:"-"`
-	Type                BlockerType                `json:"type"`
+	Key           string               `json:"key"`
+	Title         string               `json:"title"`
+	URL           string               `json:"url"`
+	Kind          string               `json:"kind"`
+	ExecutionMode linear.ExecutionMode `json:"-"`
+	Type          BlockerType          `json:"type"`
 	UnlockCount         int                        `json:"unlock_count"`
 	Reason              string                     `json:"reason"`
 	Explanation         linear.Explanation         `json:"explanation"`
@@ -119,27 +118,25 @@ func ClearQueueForFrontier(g *linear.PlanGraph, f linear.FrontierSummary) []Bloc
 
 func blockerCard(g *linear.PlanGraph, ci linear.ClassifiedIssue) BlockerCard {
 	iss := ci.Issue
-	effMode, modeSource := linear.ResolveExecutionMode(iss, g.Project.Policy)
-	if ci.EffectiveMode != "" || ci.ModeSource != "" {
+	effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
+	if ci.EffectiveMode != "" {
 		effMode = ci.EffectiveMode
-		modeSource = ci.ModeSource
 	}
 	upstream := upstreamResults(directUpstream(g, iss))
 	card := BlockerCard{
-		Key:                 iss.Identifier,
-		Title:               iss.Title,
-		URL:                 iss.URL,
-		Kind:                iss.Kind,
-		ExecutionMode:       effMode,
-		ExecutionModeSource: modeSource,
-		Type:                blockerType(g.Project.Policy, ci, effMode),
-		UnlockCount:         ci.UnlockCount,
-		Reason:              ci.Reason,
-		Explanation:         ci.Explanation,
-		Question:            blockerQuestion(iss),
-		Options:             []BlockerOption{},
-		Upstream:            upstream,
-		RepoRecovery:        ExtractRepoRecovery(iss),
+		Key:           iss.Identifier,
+		Title:         iss.Title,
+		URL:           iss.URL,
+		Kind:          iss.Kind,
+		ExecutionMode: effMode,
+		Type:          blockerType(g.Project.Policy, ci, effMode),
+		UnlockCount:   ci.UnlockCount,
+		Reason:        ci.Reason,
+		Explanation:   ci.Explanation,
+		Question:      blockerQuestion(iss),
+		Options:       []BlockerOption{},
+		Upstream:      upstream,
+		RepoRecovery:  ExtractRepoRecovery(iss),
 	}
 	card.Actions = blockerActions(card.Type, iss, effMode)
 	if card.Allows(BlockerAnswer) {
@@ -166,15 +163,11 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue, effMode
 		return BlockerScopeException
 	case hasOperatorHoldComment(iss.Comments):
 		return BlockerOperatorHold
-	case isRetryableMode(effMode) && hasLatestDriftComment(iss.Comments):
+	case linear.IsRetryableMode(effMode) && hasLatestDriftComment(iss.Comments):
 		return BlockerUpstreamDrift
 	default:
 		return BlockerStuckAgent
 	}
-}
-
-func isRetryableMode(mode linear.ExecutionMode) bool {
-	return mode == linear.ExecutionModeFab || mode == linear.ExecutionModeCode || mode == linear.ExecutionModeAgent || mode == linear.ExecutionModeOperator
 }
 
 func hasOperatorHoldComment(comments []linear.Comment) bool {
@@ -198,7 +191,7 @@ func blockerActions(t BlockerType, iss linear.Issue, effMode linear.ExecutionMod
 		return []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}
 	case BlockerStuckAgent, BlockerUpstreamDrift:
 		// Nothing dispatches an issue without an executable mode, so a retry would not run.
-		if !isRetryableMode(effMode) {
+		if !linear.IsRetryableMode(effMode) {
 			return []BlockerAction{BlockerCancel, BlockerChart}
 		}
 		return []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}

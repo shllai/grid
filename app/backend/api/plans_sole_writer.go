@@ -356,10 +356,6 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func isRetryableExecutionMode(mode linear.ExecutionMode) bool {
-	return mode == linear.ExecutionModeFab || mode == linear.ExecutionModeCode || mode == linear.ExecutionModeAgent || mode == linear.ExecutionModeOperator
-}
-
 // --- POST /api/plans/{id}/issues/{key}/retry ---
 
 type planRetryBody struct {
@@ -499,7 +495,7 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		iss = freshIss
 	}
 	effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
-	if !isRetryableExecutionMode(effMode) {
+	if !linear.IsRetryableMode(effMode) {
 		modeLabel := cmp.Or(string(effMode), iss.Kind, "unset")
 		failOp(planErrorf(http.StatusConflict, "%s has execution mode %q; only fab, code, agent, or operator issues can be retried", key, modeLabel))
 		return
@@ -726,7 +722,7 @@ func (s *Server) handlePlanCloneAndRetry(w http.ResponseWriter, r *http.Request)
 		iss = freshIss
 	}
 	effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
-	if !isRetryableExecutionMode(effMode) {
+	if !linear.IsRetryableMode(effMode) {
 		modeLabel := cmp.Or(string(effMode), iss.Kind, "unset")
 		failOp(planErrorf(http.StatusConflict, "%s has execution mode %q; only fab, code, agent, or operator issues can be retried", key, modeLabel))
 		return

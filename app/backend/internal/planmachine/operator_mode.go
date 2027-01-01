@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -448,7 +447,7 @@ func ReportOperatorIssue(ctx context.Context, in ReportOperatorInput) (ReportOpe
 			fa.ReportedAt = nowStr
 			fa.ReportAttemptSeq = fa.AttemptSeq
 			fa.UpdatedAt = nowStr
-			snapItem = queueSnapshotFromAttempt(*fa)
+			snapItem = autopilot.QueueSnapshotItemFromAttempt(nil, *fa)
 			return nil
 		}); merr != nil {
 			return ReportOperatorResult{}, merr
@@ -543,9 +542,15 @@ func ReportOperatorIssue(ctx context.Context, in ReportOperatorInput) (ReportOpe
 		}
 
 		holdBody := formatOperatorHoldComment(opTabID, holdSeq, evidence, missingChecks)
-		cm, cerr := in.Linear.CreateComment(ctx, iss.ID, holdBody)
-		if cerr != nil {
-			return ReportOperatorResult{}, cerr
+		commentID := ""
+		if alertKind, latest := linear.ActiveAlert(iss.Comments); alertKind == linear.AlertOperatorHold && latest != nil && strings.TrimSpace(latest.Body) == strings.TrimSpace(holdBody) {
+			commentID = latest.ID
+		} else {
+			cm, cerr := in.Linear.CreateComment(ctx, iss.ID, holdBody)
+			if cerr != nil {
+				return ReportOperatorResult{}, cerr
+			}
+			commentID = cm.ID
 		}
 
 		return ReportOperatorResult{
@@ -558,7 +563,7 @@ func ReportOperatorIssue(ctx context.Context, in ReportOperatorInput) (ReportOpe
 			Verified:      false,
 			Evidence:      evidence,
 			MissingChecks: missingChecks,
-			CommentID:     cm.ID,
+			CommentID:     commentID,
 			ReportedAt:    nowStr,
 		}, nil
 	}
@@ -636,35 +641,4 @@ func checkOwnerHostFence(proj linear.Project, selfHost string, isSelfHost func(s
 		return nil
 	}
 	return opModeErr(OpModeErrOwnerHost, http.StatusConflict, "plan %s is owned by host %q (this host: %q)", proj.SlugID, owner, strings.TrimSpace(selfHost))
-}
-
-func queueSnapshotFromAttempt(a operator.Attempt) autopilot.QueueSnapshotItem {
-	keys := make([]string, 0, len(a.Escalated))
-	for k := range a.Escalated {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return autopilot.QueueSnapshotItem{
-		ID:                  a.ID,
-		Workspace:           a.Workspace,
-		PlanKey:             a.PlanKey,
-		IssueKey:            a.IssueKey,
-		Repo:                a.Repo,
-		Done:                a.IsDone(),
-		EscalatedKeys:       keys,
-		UpstreamResults:     operator.CloneUpstreamResults(a.UpstreamResults),
-		ExecutionMode:       a.ExecutionMode,
-		AttemptSeq:          a.AttemptSeq,
-		DispatchedAt:        a.DispatchedAt,
-		OperatorTabID:       a.OperatorTabID,
-		ClaimedAt:           a.ClaimedAt,
-		ClaimReleasedAt:     a.ClaimReleasedAt,
-		ClaimReleasedReason: a.ClaimReleasedReason,
-		ReportStatus:        a.ReportStatus,
-		ReportEvidence:      a.ReportEvidence,
-		ReportMissingChecks: append([]string(nil), a.ReportMissingChecks...),
-		ReportedAt:          a.ReportedAt,
-		ReportAttemptSeq:    a.ReportAttemptSeq,
-		AddedAt:             a.AddedAt,
-	}
 }

@@ -148,49 +148,54 @@ Failed or inconclusive checks MUST keep the issue non-`Done` and keep all depend
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `linear.ExecutionMode` (`fab | code | agent | operator | human`), `ParseExecutionMode`, `ProjectPolicy.DefaultMode`, `exec:<mode>` parsing & `EnsureTeamSchema` provisioning (zero custom workflow states), and `ResolveExecutionMode` precedence are implemented and preserve explicit `human` over `default_mode`
-- [ ] A-002 R2: Unlabeled issues without `default_mode` land in `HumanFrontier` with `"Choose execution mode"` and `BlockerChooseExecutionMode` and never enter `AIFrontier`
-- [ ] A-003 R3: `planmachine.Tick` dispatches `fab` (`RunnerFab` + `DeliverablePR`), `code` (`RunnerPlain` + `DeliverablePR`), and `agent` (`RunnerPlain` + `DeliverableResult`), leaves `operator` queued when Plan Operator is absent/busy without spawning a worker, and never dispatches `human` or unset issues
-- [ ] A-004 R4: `grid plan claim <KEY>` and `grid plan report <KEY> --pass|--hold` route through `gridd`, persist claim/report fields durably in `operator/state.yaml`, enforce assigned Plan Operator Tab ownership, require non-empty `--pass` evidence, and surface `--hold` missing checks in `Needs You` while keeping dependents blocked
-- [ ] A-005 R5: Plan Operator takeover (`POST /api/grid/plan-bindings/operator`) invokes `operator.ReconcileOperatorTakeover` before retrying, rejects late reports from the demoted Tab, never marks released claims `Done`, and allows the new Plan Operator to claim and complete the issue
-- [ ] A-006 R6: `planmachine.VerifyCompletionEvidence` gates all `Done` writes across all 5 modes (`fab`/`code` PR & merge rules, `agent` current-attempt `## Result` + finished work, `operator` current-attempt claim + `--pass` evidence, `human` human resolution, unset rejected) and non-`human` manual `Done` is blocked
-- [ ] A-007 R7: API endpoints (`claim`, `report`, `mode`, `policy` `default_mode`, `GET /api/plans/{id}` view fields), CLI verbs, frontend TypeScript types/Inspector mode badge, and `app/backend/tests/demo/plan-execution-modes.demo` are implemented and consistent
-- [ ] A-008 R8: `docs/specs/plan-to-plan/spec-plan-machine.md` and byte-identical `app/backend/cmd/grid/skill/plan.md` + `docs/site/skill/plan.md` document explicit modes, claims, reports, takeover reconciliation, and completion evidence
+- [x] A-001 R1: `linear.ExecutionMode` (`fab | code | agent | operator | human`), `ParseExecutionMode`, `ProjectPolicy.DefaultMode`, `exec:<mode>` parsing & `EnsureTeamSchema` provisioning (zero custom workflow states), and `ResolveExecutionMode` precedence are implemented and preserve explicit `human` over `default_mode`
+- [x] A-002 R2: Unlabeled issues without `default_mode` land in `HumanFrontier` with `"Choose execution mode"` and `BlockerChooseExecutionMode` and never enter `AIFrontier`
+- [x] A-003 R3: `planmachine.Tick` dispatches `fab` (`RunnerFab` + `DeliverablePR`), `code` (`RunnerPlain` + `DeliverablePR`), and `agent` (`RunnerPlain` + `DeliverableResult`), leaves `operator` queued when Plan Operator is absent/busy without spawning a worker, and never dispatches `human` or unset issues
+- [x] A-004 R4: `grid plan claim <KEY>` and `grid plan report <KEY> --pass|--hold` route through `gridd`, persist claim/report fields durably in `operator/state.yaml`, enforce assigned Plan Operator Tab ownership, require non-empty `--pass` evidence, and surface `--hold` missing checks in `Needs You` while keeping dependents blocked
+- [x] A-005 R5: Plan Operator takeover (`POST /api/grid/plan-bindings/operator`) invokes `operator.ReconcileOperatorTakeover` before retrying, rejects late reports from the demoted Tab, never marks released claims `Done`, and allows the new Plan Operator to claim and complete the issue
+- [x] A-006 R6: `planmachine.VerifyCompletionEvidence` gates all `Done` writes across all 5 modes (`fab`/`code` PR & merge rules, `agent` current-attempt `## Result` + finished work, `operator` current-attempt claim + `--pass` evidence, `human` human resolution, unset rejected) and non-`human` manual `Done` is blocked
+- [x] A-007 R7: API endpoints (`claim`, `report`, `mode`, `policy` `default_mode`, `GET /api/plans/{id}` view fields), CLI verbs, frontend TypeScript types/Inspector mode badge, and `app/backend/tests/demo/plan-execution-modes.demo` are implemented and consistent
+- [x] A-008 R8: `docs/specs/plan-to-plan/spec-plan-machine.md` and byte-identical `app/backend/cmd/grid/skill/plan.md` + `docs/site/skill/plan.md` document explicit modes, claims, reports, takeover reconciliation, and completion evidence
 
 ### Behavioral Correctness
 
-- [ ] A-009 R1: An unlabeled issue with `default_mode: ""` is held (`"Choose execution mode"`); setting `default_mode: agent` applies to unlabeled issues while an explicit `exec:human` or `kind:decision` issue stays `human`
-- [ ] A-010 R3: Neither Operator Tab exit nor idle state marks an `operator`-mode issue `Done`
-- [ ] A-011 R6: A stale `## Result` from a prior attempt (`UpdatedAt < DispatchedAt`) does not satisfy `agent` completion, and a brief transient idle sample still honors SHL-167's `IdleFloor`
+- [x] A-009 R1: An unlabeled issue with `default_mode: ""` is held (`"Choose execution mode"`); setting `default_mode: agent` applies to unlabeled issues while an explicit `exec:human` or `kind:decision` issue stays `human`
+- [x] A-010 R3: Neither Operator Tab exit nor idle state marks an `operator`-mode issue `Done`
+- [x] A-011 R6: A stale `## Result` from a prior attempt (`UpdatedAt < DispatchedAt`) does not satisfy `agent` completion, and a brief transient idle sample still honors SHL-167's `IdleFloor`
 
 ### Removal Verification
 
-- [ ] A-012 R2: The implicit fall-through in `internal/linear/frontier.go` and `internal/planmachine/prompt.go` that treated unlabeled issues as AI research workers is completely removed
+- [x] A-012 R2: The implicit fall-through in `internal/linear/frontier.go` and `internal/planmachine/prompt.go` that treated unlabeled issues as AI research workers is completely removed
 
 ### Scenario Coverage
 
-- [ ] A-013 R8: Go `-race` state-machine tests exercise all 5 modes, unset-mode hold, `claim`/`report` pass/hold/takeover reconciliation, and evidence-gated `Done` across `internal/linear`, `internal/operator`, `internal/autopilot`, `internal/planmachine`, `api`, and `cmd/grid`
+- [x] A-013 R8: Go `-race` state-machine tests exercise all 5 modes, unset-mode hold, `claim`/`report` pass/hold/takeover reconciliation, and evidence-gated `Done` across `internal/linear`, `internal/operator`, `internal/autopilot`, `internal/planmachine`, `api`, and `cmd/grid`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R4: Empty `--pass` evidence, empty `--hold` reason/missing checks, unclaimed report, wrong-Tab claim/report, demoted-Tab report after takeover, and blocked-issue claim all fail closed without writing `Done`
-- [ ] A-015 R6: Failed or inconclusive evidence checks (red CI, wrong `base_branch`, closed unmerged PR, upstream drift, canceled blocker, unreadable panes) keep the issue non-`Done` and keep dependents blocked
+- [x] A-014 R4: Empty `--pass` evidence, empty `--hold` reason/missing checks, unclaimed report, wrong-Tab claim/report, demoted-Tab report after takeover, and blocked-issue claim all fail closed without writing `Done`
+- [x] A-015 R6: Failed or inconclusive evidence checks (red CI, wrong `base_branch`, closed unmerged PR, upstream drift, canceled blocker, unreadable panes) keep the issue non-`Done` and keep dependents blocked
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: Closed-set types (`ExecutionMode`, `ExecutionModeSource`, `OperatorReportStatus`) have `Parse*` functions and `//exhaustive:enforce` switches where new values must force a decision (`just lint` passes with 0 issues)
-- [ ] A-017 No unnecessary duplication: Existing `operator.Mutate`, `linear.ActiveAlert`, `linear.FormatResultComment`, `planmachine.MoveIssue`, and `gridclient` helpers are reused cleanly
-- [ ] A-018 Disposable daemon & HTTP verb invariants: All mutating endpoints use `POST` only (Constitution IX), `state.yaml` writes commit durably before response (Constitution II), and no shell strings or un-timed `exec.Command` calls are introduced (Constitution I)
+- [x] A-016 Pattern consistency: Closed-set types (`ExecutionMode`, `ExecutionModeSource`, `OperatorReportStatus`) have `Parse*` functions and `//exhaustive:enforce` switches where new values must force a decision (`just lint` passes with 0 issues)
+- [x] A-017 No unnecessary duplication: Existing `operator.Mutate`, `linear.ActiveAlert`, `linear.FormatResultComment`, `planmachine.MoveIssue`, and `gridclient` helpers are reused cleanly
+- [x] A-018 Disposable daemon & HTTP verb invariants: All mutating endpoints use `POST` only (Constitution IX), `state.yaml` writes commit durably before response (Constitution II), and no shell strings or un-timed `exec.Command` calls are introduced (Constitution I)
 
 ### Security
 
-- [ ] A-019 R4: `tab_id`, `issue_key`, and `plan_key` inputs on `claim`, `report`, and `mode` endpoints are validated strictly before state or Linear mutations
+- [x] A-019 R4: `tab_id`, `issue_key`, and `plan_key` inputs on `claim`, `report`, and `mode` endpoints are validated strictly before state or Linear mutations
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/linear/frontier.go:422` (`IsEffectivelyInReview`) — existing wrapper now has zero callers after all sites migrated to `IsEffectivelyInReviewForPolicy`
+- `app/backend/internal/planmachine/capacity.go:53` (`Capacity.Hold`) — existing method now has zero callers after `Tick` and `WaitingCapacity` migrated to `HoldForMode`
 
 ## Assumptions
 

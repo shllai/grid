@@ -35,10 +35,73 @@ func TestBuildContextPacketOutput(t *testing.T) {
 		"\n### SHL-1 — Bench\n## Result\n\nWebGL wins.\n" +
 		"\n### SHL-2 — Probe\n_(No ## Result recorded; see https://linear.app/i/SHL-2)_\n" +
 		"\n## Completion & Handoff Rule\n" +
-		"- Investigate and synthesize concrete findings, sources, and remaining uncertainties. Do NOT open a code PR.\n" +
-		"- Record your concise (<10 lines) findings via `xk plan result SHL-3 -`, then exit cleanly."
+		"- Human resolution required (never auto-dispatched as an AI worker).\n" +
+		"- Resolve via Clear Queue or `grid plan answer SHL-3 \"<decision>\"` (or `grid plan reject SHL-3 \"<reason>\"`)."
 	if got := BuildContextPacket(g, g.Issues[2]); got != want {
 		t.Fatalf("BuildContextPacket =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestBuildContextPacket_FiveModesAndUnset(t *testing.T) {
+	g := packetGraph()
+	g.Project.Policy.BaseBranch = "main"
+
+	cases := []struct {
+		name string
+		iss  linear.Issue
+		want []string
+		deny []string
+	}{
+		{
+			name: "fab",
+			iss:  linear.Issue{Identifier: "SHL-10", Title: "Fab", ExecutionMode: linear.ExecutionModeFab},
+			want: []string{"1 scoped PR", "gh pr create --base main", "fab status set-base-branch"},
+			deny: []string{"without `/fab-new`"},
+		},
+		{
+			name: "code",
+			iss:  linear.Issue{Identifier: "SHL-11", Title: "Code", ExecutionMode: linear.ExecutionModeCode},
+			want: []string{"1 scoped PR", "without `/fab-new`"},
+		},
+		{
+			name: "agent",
+			iss:  linear.Issue{Identifier: "SHL-12", Title: "Agent", ExecutionMode: linear.ExecutionModeAgent},
+			want: []string{"Do NOT open a code PR", "xk plan result SHL-12 -"},
+		},
+		{
+			name: "operator",
+			iss:  linear.Issue{Identifier: "SHL-13", Title: "Op", ExecutionMode: linear.ExecutionModeOperator},
+			want: []string{"grid plan claim SHL-13", "grid plan report SHL-13 --pass", "--hold"},
+			deny: []string{"Do NOT open a code PR", "xk plan result SHL-13 -"},
+		},
+		{
+			name: "human",
+			iss:  linear.Issue{Identifier: "SHL-14", Title: "Human", ExecutionMode: linear.ExecutionModeHuman},
+			want: []string{"Human resolution required", "grid plan answer SHL-14"},
+			deny: []string{"Do NOT open a code PR", "xk plan result"},
+		},
+		{
+			name: "unset",
+			iss:  linear.Issue{Identifier: "SHL-15", Title: "Unset"},
+			want: []string{"Choose execution mode", "grid plan issue mode SHL-15 <mode>"},
+			deny: []string{"Do NOT open a code PR", "xk plan result"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pkt := BuildContextPacket(g, tc.iss)
+			for _, w := range tc.want {
+				if !strings.Contains(pkt, w) {
+					t.Errorf("packet missing %q:\n%s", w, pkt)
+				}
+			}
+			for _, d := range tc.deny {
+				if strings.Contains(pkt, d) {
+					t.Errorf("packet unexpectedly contained %q:\n%s", d, pkt)
+				}
+			}
+		})
 	}
 }
 

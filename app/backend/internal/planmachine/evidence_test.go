@@ -138,6 +138,10 @@ func TestVerifyCompletionEvidence_AllFiveModesAndFailClosedGates(t *testing.T) {
 			t.Errorf("operator (%s) unexpectedly passed: %+v", name, v)
 		}
 	}
+	// Empty assigned OperatorTabID in EvidenceContext must fail closed.
+	if v := VerifyCompletionEvidence(g, opIss, linear.ExecutionModeOperator, EvidenceContext{Attempt: opAtt, OperatorTabID: ""}); v.OK {
+		t.Fatalf("operator with empty ectx.OperatorTabID unexpectedly passed: %+v", v)
+	}
 
 	// 4. human: only passes when HumanResolved == true.
 	humanIss := linear.Issue{Identifier: "SHL-4", ExecutionMode: linear.ExecutionModeHuman}

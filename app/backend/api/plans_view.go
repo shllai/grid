@@ -1081,17 +1081,13 @@ func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tm
 	return out, nil
 }
 
-// planIssuePR resolves an issue's PR without running gh: the PR already derived
-// for a live tab, else a cached PR naming the issue key. snapshot supplies the
-// freshest status for the URL.
+// planIssuePRForMode resolves an issue's PR without running gh: the PR
+// already derived for a live tab, else a cached PR naming the issue key.
+// snapshot supplies the freshest status for the URL.
 //
-// A tab's PR counts only for a build in a linked worktree: a tab in the repo
-// checkout, such as a chart tab, carries whatever PR that checkout's branch has.
-func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
-	mode, _ := linear.ResolveExecutionMode(linear.Issue{Kind: kind}, linear.ProjectPolicy{})
-	return planIssuePRForMode(key, mode, tabs, prs, snapshot)
-}
-
+// A tab's PR counts only for a PR-producing mode in a linked worktree: a tab in
+// the repo checkout, such as a chart tab, carries whatever PR that checkout's
+// branch has.
 func planIssuePRForMode(key string, mode linear.ExecutionMode, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
 	var view *planPRView
 	for _, tab := range tabs {

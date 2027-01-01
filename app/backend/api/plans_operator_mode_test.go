@@ -12,6 +12,7 @@ import (
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/linear"
+	"grid/internal/prstatus"
 )
 
 func TestPlanOperatorMode_ClaimReportTakeoverModeAndManualDoneBlocking(t *testing.T) {
@@ -261,6 +262,46 @@ func TestPlanOperatorMode_ClaimReportTakeoverModeAndManualDoneBlocking(t *testin
 	if passB.Code != http.StatusOK || !strings.Contains(passB.Body.String(), `"state":"Done"`) || !strings.Contains(passB.Body.String(), `"verified":true`) {
 		t.Fatalf("passB = %d: %s", passB.Code, passB.Body.String())
 	}
+
+	// 7. planWatcher.localFingerprint detects PR state changes on exec:code issues without kind:build.
+	watcher := newPlanWatcher(rig.srv)
+	gWatch := &linear.PlanGraph{
+		Project: linear.Project{SlugID: planSlug, Policy: linear.DefaultPolicy()},
+		Issues: []linear.Issue{
+			{Identifier: "SHL-20", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateInProgress},
+		},
+	}
+	modes := issueModes(gWatch)
+	if modes["SHL-20"] != linear.ExecutionModeCode {
+		t.Fatalf("issueModes = %+v", modes)
+	}
+	prs := &fakeWatchPRSource{byKey: map[string]prstatus.PRStatus{
+		"SHL-20": {Number: 88, URL: "https://github.com/org/repo/pull/88", State: "open"},
+	}}
+	rig.srv.plans.prs = prs
+	fp1, ok1 := watcher.localFingerprint(map[string][]planTab{}, modes)
+	prs.byKey["SHL-20"] = prstatus.PRStatus{Number: 88, URL: "https://github.com/org/repo/pull/88", State: "merged"}
+	fp2, ok2 := watcher.localFingerprint(map[string][]planTab{}, modes)
+	if !ok1 || !ok2 || fp1 == fp2 || !strings.Contains(fp1, `"number":88`) {
+		t.Fatalf("localFingerprint missed exec:code PR change: ok=(%v,%v) fp1=%s fp2=%s", ok1, ok2, fp1, fp2)
+	}
+}
+
+type fakeWatchPRSource struct {
+	byKey map[string]prstatus.PRStatus
+}
+
+func (f *fakeWatchPRSource) Snapshot() map[string]prstatus.PRStatus {
+	out := map[string]prstatus.PRStatus{}
+	for _, st := range f.byKey {
+		out[st.URL] = st
+	}
+	return out
+}
+
+func (f *fakeWatchPRSource) FindByIssueKey(key string) (prstatus.PRStatus, bool) {
+	st, ok := f.byKey[key]
+	return st, ok
 }
 
 func stripEmptyKind(m map[string]any, execByIssue map[string]string) {

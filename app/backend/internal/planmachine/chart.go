@@ -97,7 +97,7 @@ func BuildChartPacket(g *linear.PlanGraph, iss linear.Issue) string {
 		writeUpstreamResults(&b, iss, deps)
 		return inject.Sanitize(b.String())
 	}
-	rule := chartRule(iss)
+	rule := chartRule(iss, g.Project.Policy)
 
 	head := render()
 	if quotedSize(head)+quotedSize(rule) > MaxChartPacketBytes {
@@ -127,10 +127,11 @@ func BuildChartPacket(g *linear.PlanGraph, iss linear.Issue) string {
 }
 
 // chartRule is the closing instruction. Only a human-owned issue may be moved
-// to Done from the tab: AI-owned kinds complete on their own evidence.
-func chartRule(iss linear.Issue) string {
+// to Done from the tab: non-human modes complete only on their own evidence.
+func chartRule(iss linear.Issue, policy linear.ProjectPolicy) string {
 	var b strings.Builder
 	key := iss.Identifier
+	effMode, _ := linear.ResolveExecutionMode(iss, policy)
 	fmt.Fprintf(&b, "\n## Chart Rule\n")
 	fmt.Fprintf(&b, "- Run `xk skill plan` for the full Plan Machine workflow (options format, fog graduation via `xk plan propose`, and CLI reference).\n")
 	fmt.Fprintf(&b, "- Explore the options with the human, recommend one, and draft the `## Result`.\n")
@@ -140,10 +141,14 @@ func chartRule(iss linear.Issue) string {
 	if iss.Kind == linear.KindDecision {
 		fmt.Fprintf(&b, "  - `xk plan map update --decision %s --gist \"<one line>\"`\n", key)
 	}
-	if linear.ActorForKind(iss.Kind) == linear.ActorAI {
-		fmt.Fprintf(&b, "- Do not move %s to Done: a `%s` issue completes only on its own evidence.\n", key, iss.Kind)
-	} else {
+	if effMode == linear.ExecutionModeHuman {
 		fmt.Fprintf(&b, "  - `xk plan issue state %s Done`\n", key)
+	} else {
+		modeDesc := string(effMode)
+		if modeDesc == "" {
+			modeDesc = "unset"
+		}
+		fmt.Fprintf(&b, "- Do not move %s to Done: a `%s` issue completes only on its own evidence.\n", key, modeDesc)
 	}
 	return b.String()
 }

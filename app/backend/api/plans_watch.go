@@ -56,8 +56,8 @@ type planMark struct {
 	local      string
 	// graph is empty until the plan has been read from Linear.
 	graph string
-	// kinds maps each issue of the last graph to its kind.
-	kinds map[string]string
+	// modes maps each issue of the last graph to its resolved ExecutionMode.
+	modes map[string]linear.ExecutionMode
 	// tabs holds each workspace's last complete read; a workspace is absent
 	// until one succeeds.
 	tabs     map[string]map[string][]planTab
@@ -328,7 +328,7 @@ func (w *planWatcher) observeGraph(ref string, workspaces []string, prev planMar
 			mark.probedAt = probeStarted
 		}
 		if out.Err == nil && out.Graph != nil {
-			mark.slug, mark.graph, mark.kinds = out.Graph.Project.SlugID, graphFingerprint(out.Graph), issueKinds(out.Graph)
+			mark.slug, mark.graph, mark.modes = out.Graph.Project.SlugID, graphFingerprint(out.Graph), issueModes(out.Graph)
 			differs = differs || prev.graph != mark.graph
 		}
 	}
@@ -360,7 +360,7 @@ func (w *planWatcher) observeTabs(mark *planMark, prev planMark, workspaces []st
 		}
 	}
 
-	if local, ok := w.localFingerprint(merged, mark.kinds); ok {
+	if local, ok := w.localFingerprint(merged, mark.modes); ok {
 		mark.local = local
 		differs = differs || (prev.local != "" && prev.local != local)
 	}
@@ -368,7 +368,7 @@ func (w *planWatcher) observeTabs(mark *planMark, prev planMark, workspaces []st
 }
 
 // localFingerprint covers the plan tabs and the PR overlay of every issue.
-func (w *planWatcher) localFingerprint(tabs map[string][]planTab, kinds map[string]string) (string, bool) {
+func (w *planWatcher) localFingerprint(tabs map[string][]planTab, modes map[string]linear.ExecutionMode) (string, bool) {
 	var snapshot map[string]prstatus.PRStatus
 	prs := w.s.planPRs()
 	if prs != nil {
@@ -380,8 +380,8 @@ func (w *planWatcher) localFingerprint(tabs map[string][]planTab, kinds map[stri
 	}
 	state := map[string]issueState{}
 	// Tabs may name issues the last graph does not have.
-	for _, key := range slices.AppendSeq(slices.Collect(maps.Keys(kinds)), maps.Keys(tabs)) {
-		st := issueState{PR: planIssuePR(key, kinds[key], tabs[key], prs, snapshot)}
+	for _, key := range slices.AppendSeq(slices.Collect(maps.Keys(modes)), maps.Keys(tabs)) {
+		st := issueState{PR: planIssuePRForMode(key, modes[key], tabs[key], prs, snapshot)}
 		for _, tab := range tabs[key] {
 			st.Tabs = append(st.Tabs, tab.view)
 		}
@@ -410,10 +410,11 @@ func graphFingerprint(g *linear.PlanGraph) string {
 	return string(sum[:])
 }
 
-func issueKinds(g *linear.PlanGraph) map[string]string {
-	kinds := make(map[string]string, len(g.Issues))
+func issueModes(g *linear.PlanGraph) map[string]linear.ExecutionMode {
+	modes := make(map[string]linear.ExecutionMode, len(g.Issues))
 	for _, iss := range g.Issues {
-		kinds[iss.Identifier] = iss.Kind
+		effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
+		modes[iss.Identifier] = effMode
 	}
-	return kinds
+	return modes
 }
