@@ -160,7 +160,7 @@ func opValue(ops []tmux.WindowOptionOp, key string) (string, bool) {
 
 func TestPresentHelpDocumentsSameOriginTarget(t *testing.T) {
 	presentCmd := newPresentCmd()
-	for _, want := range []string{"$(xk url)/path", "same-origin /path targets"} {
+	for _, want := range []string{"$(grid url)/path", "same-origin /path targets"} {
 		if !strings.Contains(presentCmd.Long, want) {
 			t.Errorf("present help missing %q", want)
 		}

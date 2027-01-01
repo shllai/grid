@@ -15,8 +15,8 @@ func newURLCmd() *cobra.Command {
 	var mcpOnly bool
 	cmd := &cobra.Command{
 		Use:   "url",
-		Short: "Print the HexoKit server URL (env → tmux option → default)",
-		Long: fmt.Sprintf("Print the HexoKit server URL resolved for this caller. Precedence: "+
+		Short: "Print the Grid server URL (env → tmux option → default)",
+		Long: fmt.Sprintf("Print the Grid server URL resolved for this caller. Precedence: "+
 			"explicit GRID_HOST/GRID_PORT env vars win; when run inside a tmux pane, the "+
 			"covering tmux server's @rk_srv_origin option (stamped by the Grid daemon "+
 			"covering that server) is used next; otherwise the config default "+
@@ -25,7 +25,7 @@ func newURLCmd() *cobra.Command {
 			"performs no liveness or port-owner probe. --mcp prints the MCP "+
 			"streamable-HTTP endpoint (<url>/mcp) instead — the endpoint an MCP client "+
 			"on the tailnet (Claude Code and kin) is pointed at; the Claude desktop app "+
-			"uses `ssh <box> xk mcp` instead.", portpolicy.DaemonDefault),
+			"uses `ssh <box> grid mcp` instead.", portpolicy.DaemonDefault),
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

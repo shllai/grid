@@ -19,19 +19,17 @@ func newDaemonRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run --window <name> -- <cmd> [args...]",
 		Short: "Run a command in a managed job window on the daemon's tmux server",
-		Long: `Run a command in a managed job window of the rk-jobs session on the
-rk-daemon tmux socket — the mechanism behind one-click update and daemon
-restart, exposed for scripts and debugging.
+		Long: `Run a command in a managed job window of the grid-jobs session on the
+sibling tmux socket — the mechanism behind managed installs and one-click
+maintenance jobs, exposed for scripts and debugging.
 
-The window is WATCHABLE: it appears on the dashboard under the rk-daemon
-server while the command runs. After the command exits (success or failure)
-the pane remains so the output stays visible; the next run of the same
---window respawns it in place. Output is also teed to
-~/.local/state/hexokit/logs/<name>.log.
+After the command exits (success or failure) the pane remains so the output
+stays visible; the next run of the same --window respawns it in place. Output
+is also teed to ~/.local/state/grid/logs/<name>.log.
 
-The daemon must be running (xk serve -d) — the command refuses rather than
-birthing a tmux server. Re-running while a job window is live is a no-op: the
-existing window's target is printed ('already running: ...') and nothing is
+The daemon must be running (grid daemon start) — the command refuses rather
+than birthing a tmux server. Re-running while a job window is live is a no-op:
+the existing window's target is printed ('already running: ...') and nothing is
 spawned.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -55,7 +53,7 @@ spawned.`,
 			return nil
 		},
 	}
-	cmd.Flags().String("window", "", "job window name in the rk-jobs session (required)")
+	cmd.Flags().String("window", "", "job window name in the grid-jobs session (required)")
 	_ = cmd.MarkFlagRequired("window")
 	return cmd
 }

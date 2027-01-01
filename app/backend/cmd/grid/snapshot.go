@@ -84,8 +84,8 @@ func newSnapshotCmd(deprecated bool) *cobra.Command {
 		Use:   "snapshot",
 		Short: "Inspect and restore tmux server layout snapshots",
 		Long: `The Grid daemon periodically snapshots the layout of every tmux server it
-covers — sessions, windows, pane working directories, and HexoKit presentation
-options — into ` + "`~/.local/state/hexokit/snapshots/`" + ` (recovery backups; live state is
+covers — sessions, windows, pane working directories, and Grid presentation
+options — into ` + "`~/.local/state/grid/snapshots/`" + ` (recovery backups; live state is
 still derived from tmux — the /api/recovery endpoints serve them read-only). When a server dies, its last snapshot
 is kept as a ` + "`{server}.died-{ts}.json`" + ` tombstone.
 
@@ -183,7 +183,7 @@ Subcommands:
 		Short: "Recreate a dead server's layout from its snapshot",
 		Long: `Recreate a dead tmux server from its stored snapshot: sessions and windows
 with their original names and indexes, panes at the recorded working
-directories, split layouts where possible, and run-kit options (server rank,
+directories, split layouts where possible, and Grid options (server rank,
 session order, colors, markers).
 
 By default, panes open as FRESH SHELLS and former commands are printed in the

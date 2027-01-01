@@ -65,13 +65,13 @@ func newTabNewCmd() *cobra.Command {
 			"otherwise); --cwd sets its start directory (the caller's cwd otherwise).\n\n" +
 			"Default session resolution runs in rungs: outside tmux the target\n" +
 			"server's current session; inside tmux the caller's own session — unless\n" +
-			"the caller sits in a HexoKit infrastructure session (_rk-operator and\n" +
+			"the caller sits in a Grid infrastructure session (_rk-operator and\n" +
 			"friends), which never gains a spawned window beside itself. The pick is\n" +
 			"then deterministic over the server's user sessions: the sole user\n" +
 			"session, else the one rooted at --cwd's main worktree (linked worktrees\n" +
 			"resolve through git's common dir, so <repo>.worktrees/<name> matches a\n" +
 			"session started at <repo>), else the most-attached one (ties break to\n" +
-			"the xk mux sessions row order). With no user session at all the command\n" +
+			"the grid mux sessions row order). With no user session at all the command\n" +
 			"fails \"nowhere to spawn\" and creates nothing — pass --session =S to\n" +
 			"name one. The deciding rung is reported as the --json \"session_rung\"\n" +
 			"key and, on the human path, as a stderr note.\n\n" +
@@ -79,7 +79,7 @@ func newTabNewCmd() *cobra.Command {
 			"rk single-quotes every token, so each one reaches the process as one\n" +
 			"literal word ($(…), spaces, and quotes survive verbatim). Shell expansion\n" +
 			"inside the window is opt-in by naming the shell:\n" +
-			"  xk tab new --cwd DIR -- sh -c \"<string>\"\n" +
+			"  grid tab new --cwd DIR -- sh -c \"<string>\"\n" +
 			"The command runs through the user's interactive shell\n" +
 			"(${SHELL:-/bin/sh} -i -c '…'), so it sees the same environment as a pane\n" +
 			"you type into: variables exported by .zshrc/.bashrc (auth tokens and the\n" +
@@ -97,7 +97,7 @@ func newTabNewCmd() *cobra.Command {
 			"why it was chosen (explicit|caller|server|sole-user|cwd-root|\n" +
 			"most-attached), and url the tab's canonical URL. --ready\n" +
 			"(requires --json and a `--` command) also waits for the new pane's boot\n" +
-			"readiness — the xk mux await --ready classification — and adds the verdict\n" +
+			"readiness — the grid mux await --ready classification — and adds the verdict\n" +
 			"as the JSON \"ready\" key: ready|settled|parked|narrow|running (exit 0; the parked\n" +
 			"screen snippet or the narrow remedy rides stderr) or gone (exit 1, after\n" +
 			"the JSON prints). --timeout SECS bounds the wait (default 300,\n" +
@@ -109,7 +109,7 @@ func newTabNewCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "",
-		"Session to create the window in, in the =S exact form (default: the caller's current session; when the caller sits in a HexoKit infrastructure session (_rk-*), the sole user session, else the user session rooted at --cwd's main worktree, else the most-attached user session; outside tmux the server's current session)")
+		"Session to create the window in, in the =S exact form (default: the caller's current session; when the caller sits in a Grid infrastructure session (_rk-*), the sole user session, else the user session rooted at --cwd's main worktree, else the most-attached user session; outside tmux the server's current session)")
 	cmd.Flags().StringVar(&opts.cwd, "cwd", "",
 		"Start directory for the window (default: the caller's cwd)")
 	cmd.Flags().StringVar(&opts.name, "name", "",
@@ -119,7 +119,7 @@ func newTabNewCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false,
 		"Print {session, session_rung, window_id, pane_id, url} as JSON inside the {\"ok\",\"result\"} envelope instead of the bare @N")
 	cmd.Flags().BoolVar(&opts.ready, "ready", false,
-		"Wait for the new pane's boot readiness (the xk mux await --ready classification) and add the verdict as the JSON \"ready\" key; requires --json and a `--` command")
+		"Wait for the new pane's boot readiness (the grid mux await --ready classification) and add the verdict as the JSON \"ready\" key; requires --json and a `--` command")
 	cmd.Flags().IntVar(&opts.timeout, "timeout", awaitDefaultTimeoutSec,
 		"Seconds --ready waits before reporting `running` (0 = indefinite); requires --ready")
 	cmd.Flags().BoolVar(&opts.noShellFallback, "no-shell-fallback", false,

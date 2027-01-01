@@ -42,15 +42,15 @@ func newOperatorTrackCmd() *cobra.Command {
 		Use:   "track",
 		Short: "Manage the operator's tracked items",
 		Long: `Manage the operator's tracked items — the unified host-level state.yaml
-holding attempts and ad-hoc watches under the hexokit state home; every verb
+holding attempts and ad-hoc watches under the Grid state home; every verb
 writes atomically under a lock, so the operator chat, scheduled runs, and the
 daemon can write concurrently.
 
 Verbs: add, update, observe, rm, list, show, note, pause, resume. list and show
 are pure reads. All verbs take -L/--server to scope workspace items.`,
-		Example: `  xk operator track add pr-1234 --kind github-pr --scope '{"pr":1234}' --argv gh --argv pr --argv view --argv 1234 --fields state
-  xk operator track note pr-1234 "waiting on the design review" --by chat
-  xk operator track list --json`,
+		Example: `  grid operator track add pr-1234 --kind github-pr --scope '{"pr":1234}' --argv gh --argv pr --argv view --argv 1234 --fields state
+  grid operator track note pr-1234 "waiting on the design review" --by chat
+  grid operator track list --json`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
@@ -67,7 +67,7 @@ seeds the pinned scope keys, accepts the pane flags, requires a workspace (-L),
 and records the pane's shell pid. A note item takes --text (and --by) and starts
 with that one note. Retired kinds (linear, slack, task) are rejected per D2.
 
---mode is removed. Queue merge modes belong to xk operator autopilot queue;
+--mode is removed. Queue merge modes belong to grid operator autopilot queue;
 passing --mode here is a usage error pointing at that verb.
 
 --scope accepts any JSON object and merges its keys. scope.memo remains a
@@ -85,16 +85,16 @@ Flags:
   --then          prose the run executes when done or changed fires
   --scope         scope metadata as a JSON object (merged on update)
   --text, --by    note kind only: the first note's text and author (user, run, chat)
-  --mode          removed; use xk operator autopilot queue
+  --mode          removed; use grid operator autopilot queue
   pane flags      --pane --repo --session --branch --stage --agent --stop-stage --spawned-by --change
   -L, --server    tmux workspace (required for kind pane; optional for host-wide watches)
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator track add n1 --kind note --text "remember X"
-  xk operator track add pr-1234 --kind github-pr --scope '{"pr":1234}' --argv gh --argv pr --argv view --argv 1234 --fields state,mergedAt
-  xk operator track add w1 --kind pane --pane %5 --change 260101-ab12-x --repo /src/app --branch feat
-  xk operator track add w2 --kind pane --pane %6 --scope '{"memo":{"why":"waiting on design"}}'
+  grid operator track add n1 --kind note --text "remember X"
+  grid operator track add pr-1234 --kind github-pr --scope '{"pr":1234}' --argv gh --argv pr --argv view --argv 1234 --fields state,mergedAt
+  grid operator track add w1 --kind pane --pane %5 --change 260101-ab12-x --repo /src/app --branch feat
+  grid operator track add w2 --kind pane --pane %6 --scope '{"memo":{"why":"waiting on design"}}'
 
 Exit codes:
   0  added
@@ -110,7 +110,7 @@ Exit codes:
 		Short: "Change a tracked watch's cadence, predicate, then, or scope",
 		Long: `Change a tracked watch. Only the flags given change; --scope merges per key and a
 changed scope.pane re-records the pane's shell pid. Notes are append-only: use
-xk operator track note. Use pause and resume to flip paused.
+grid operator track note. Use pause and resume to flip paused.
 
 --scope accepts any JSON object. Keys merge into the item's scope; a null value
 stores null. scope.memo must be a JSON object (or null to clear it), merges per
@@ -125,9 +125,9 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator track update pr-1234 --check-every 10m
-  xk operator track update w1 --scope '{"pane":"%9"}'
-  xk operator track update w1 --scope '{"memo":{"why":"waiting on design"}}'
+  grid operator track update pr-1234 --check-every 10m
+  grid operator track update w1 --scope '{"pane":"%9"}'
+  grid operator track update w1 --scope '{"memo":{"why":"waiting on design"}}'
 
 Exit codes:
   0  updated
@@ -154,8 +154,8 @@ Flags:
   -L, --server    optional workspace context (state.yaml is host-level)
 
 Examples:
-  xk operator track observe pr-1234 --json '{"state":"OPEN","mergeable":"MERGEABLE"}'
-  xk operator track observe pr-1234 --error "gh: HTTP 502"
+  grid operator track observe pr-1234 --json '{"state":"OPEN","mergeable":"MERGEABLE"}'
+  grid operator track observe pr-1234 --error "gh: HTTP 502"
 
 Exit codes:
   0  recorded
@@ -171,14 +171,14 @@ Exit codes:
 		Short: "Remove a tracked item and its notes",
 		Long: `Remove a tracked watch. Its notes go with it. The branch_map is untouched.
 
-Use xk operator autopilot rm to remove an unspawned autopilot attempt.
+Use grid operator autopilot rm to remove an unspawned autopilot attempt.
 
 Flags:
   -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator track rm pr-1234
+  grid operator track rm pr-1234
 
 Exit codes:
   0  removed
@@ -203,8 +203,8 @@ Flags:
   --json          machine-readable envelope on stdout (the full items array)
 
 Examples:
-  xk operator track list
-  xk operator track list --kind pane --json
+  grid operator track list
+  grid operator track list --kind pane --json
 
 Exit codes:
   0  listed (an absent state file lists nothing)
@@ -228,8 +228,8 @@ Flags:
   --json          machine-readable envelope on stdout (the full item)
 
 Examples:
-  xk operator track show pr-913
-  xk operator track show w1 --json -L work
+  grid operator track show pr-913
+  grid operator track show w1 --json -L work
 
 Exit codes:
   0  shown
@@ -254,8 +254,8 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator track note pr-1234 "waiting on the design review"
-  echo "long note" | xk operator track note pr-1234 - --by run
+  grid operator track note pr-1234 "waiting on the design review"
+  echo "long note" | grid operator track note pr-1234 - --by run
 
 Exit codes:
   0  appended
@@ -276,7 +276,7 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator track pause pr-1234
+  grid operator track pause pr-1234
 
 Exit codes:
   0  paused
@@ -297,7 +297,7 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator track resume pr-1234
+  grid operator track resume pr-1234
 
 Exit codes:
   0  resumed
@@ -323,7 +323,7 @@ Exit codes:
 	f.String("scope", "", "scope metadata as a JSON object")
 	f.String("text", "", "note kind only: the first note's text")
 	f.String("by", "", "note kind only: the first note's author (user, run, chat; default user)")
-	f.String("mode", "", "removed; use xk operator autopilot queue")
+	f.String("mode", "", "removed; use grid operator autopilot queue")
 	for _, name := range operator.PaneSugarFlags() {
 		f.String(name, "", "pane scope shortcut")
 	}

@@ -38,7 +38,7 @@ func newGuiWmCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "wm [auto|icewm|lxqt|xfce|plasma|lxde|mate|cinnamon|<binary>]",
 		Short: "Show or pin the window manager (gui.wm)",
-		Long: `Show or pin the window manager the rk-gui supervisor starts (the gui.wm
+		Long: `Show or pin the window manager the grid-gui supervisor starts (the gui.wm
 setting).
 
 With no argument, prints the current pin and the live rung — 'wm: auto →
@@ -62,8 +62,8 @@ desktops, anything else is a literal binary name. The known desktops
 manager (apt, dnf, pacman); Fedora 40+ ships no Plasma X11 session. Session
 starters run under dbus-run-session; bare window managers run unwrapped.
 
-To run a desktop rk does not know: install it ('sudo apt install <pkg>'),
-then 'xk gui wm <starter> --restart'. A binary not in the known list runs
+To run a desktop Grid does not know: install it ('sudo apt install <pkg>'),
+then 'grid gui wm <starter> --restart'. A binary not in the known list runs
 bare — the panels and trays of an unlisted full desktop may fail on the
 headless display; ask for it to be added, or run --list to see the known
 set.
@@ -71,22 +71,19 @@ set.
 A name not on PATH is refused with the install hint unless --force pins it
 anyway (the supervisor logs the miss and falls back to the ladder). The pin
 is read once at supervise start: without --restart it takes effect on the
-next 'xk gui restart'; --restart chains into that verb (which refuses when
+next 'grid gui restart'; --restart chains into that verb (which refuses when
 the GUI is off or the daemon is down).
 
 --list prints the candidate table the pickers read — installed desktops
 first, then the known-but-missing ones with their install lines — and exits
 0 (read-only: LookPath only, no settings write, no tmux). --list --json
 emits the wm_candidates array verbatim (the same JSON GET /api/gui/host
-carries).
-
-The desktop table, install lines, and the bare-binary caveat are written up
-for humans at https://shll.ai/run-kit/gui/.`,
+carries).`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE:         runGuiWM,
 	}
-	cmd.Flags().Bool("restart", false, "Restart the rk-gui session after pinning (kills apps on the display)")
+	cmd.Flags().Bool("restart", false, "Restart the grid-gui session after pinning (kills apps on the display)")
 	cmd.Flags().Bool("force", false, "Pin even when the binary is not on PATH")
 	cmd.Flags().Bool("list", false, "Print the desktop candidate table (installed first, then known-but-missing with install hints)")
 	cmd.Flags().Bool("json", false, "With --list, emit the wm_candidates array as JSON")

@@ -42,7 +42,7 @@ func newMuxSessionsCmd() *cobra.Command {
 			"attached viewer count, window count, and start path. Roles derive from the " +
 			"session name at request time — `user` for ordinary sessions, and `iso` (`_rk-iso-*`), " +
 			"`control` (the `_rk-ctl` anchor), `operator` (`_rk-operator`), `conductor` (`_rk-conductor`), " +
-			"or `reserved` (any other `_rk-*` name) for HexoKit infrastructure. By default only `user` sessions list — the " +
+			"or `reserved` (any other `_rk-*` name) for Grid infrastructure. By default only `user` sessions list — the " +
 			"spawn-candidate set a caller wants; --all includes infrastructure " +
 			"rows labeled with their roles. Session-group copies fold onto their " +
 			"leader, and the attached count credits viewers to the leader row. " +
@@ -50,10 +50,10 @@ func newMuxSessionsCmd() *cobra.Command {
 			"--json emits the machine-readable array, wrapped in the standard " +
 			"{\"ok\":true,\"result\":…} envelope. The server resolves via the " +
 			"family's -L/--server flag (default: your own server, from $TMUX).",
-		Example: `  xk mux sessions
-  xk mux sessions --all
-  xk mux sessions --json
-  xk mux sessions -L foo --all --json`,
+		Example: `  grid mux sessions
+  grid mux sessions --all
+  grid mux sessions --json
+  grid mux sessions -L foo --all --json`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runMuxSessions(cmd, opts)

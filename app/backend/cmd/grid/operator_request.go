@@ -96,11 +96,11 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator request --list
-  xk operator request brief-me
-  xk operator request fix-tab-name --window @7
-  xk operator request spawn-task --text "add retry to the flaky poll"
-  xk operator request user-message --window @2 --text "can you check the failing spec?"
+  grid operator request --list
+  grid operator request brief-me
+  grid operator request fix-tab-name --window @7
+  grid operator request spawn-task --text "add retry to the flaky poll"
+  grid operator request user-message --window @2 --text "can you check the failing spec?"
 
 Exit codes:
   0  delivered (200) or queued for a busy operator (202)

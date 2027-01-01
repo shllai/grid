@@ -305,7 +305,7 @@ update --path <dir>' for custom locations.`,
 	cmd.Flags().BoolVar(&opts.postSwap, "post-swap", false,
 		"Run post-swap side effects only (launcher check, daemon restart if running, desktop and code-server legs) without downloading the CLI binary")
 	cmd.Flags().BoolVar(&opts.allowMajor, "allow-major", false,
-		"Allow crossing a major HexoKit version boundary and cycling live < 3.8 tmux sessions (forwarded to shll update)")
+		"Allow crossing a major Grid version boundary and cycling live < 3.8 tmux sessions (forwarded to shll update)")
 	return cmd
 }
 

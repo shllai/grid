@@ -1,6 +1,6 @@
 # Grid skill: mux
 
-Depth for one job: **driving panes from the substrate** — creating scratch tmux servers, delivering a message into another agent's pane, waiting for its response, inspecting what a pane is showing, checking what runs in it, and removing it — from inside a workspace Grid manages (Grid workspaces use detached `gmuxd` engines that survive `gridd` restarts; `grid mux` drives the tmux substrate). This is a static topic page (`grid skill mux`); the [core bundle](../skill.md) covers when to reach for Grid at all. Everything here is byte-identical on every invocation.
+Depth for one job: **driving panes from the substrate** — creating scratch tmux servers, delivering a message into another agent's pane, waiting for its response, inspecting what a pane is showing, checking what runs in it, and removing it — from inside a workspace Grid manages (each Grid host runs one Workspace and one lazy `gmuxd` engine that survives `gridd` restarts; `grid mux` accepts Grid Pages `tab_<12>` targets and drives the optional tmux substrate). This is a static topic page (`grid skill mux`); the [core bundle](../skill.md) covers when to reach for Grid at all. Everything here is byte-identical on every invocation.
 
 For own-pane workflows, gate with `command -v grid >/dev/null 2>&1 && [ -n "$TMUX_PANE" ] || exit 0`. Fleet inventory works outside a pane and needs only `grid`.
 
@@ -21,13 +21,13 @@ Creates a detached tmux server listening on socket `<name>` with one session nam
 grid mux send %5 "summarize the diff and report back"   # pane target, literal message
 grid mux send %5 - < prompt.md                          # multi-line payload via stdin
 grid mux send @3 "hi"                                   # window target → its agent pane
-grid mux send https://hk-loom2.tail1234.ts.net/work/3 "hi"  # canonical URL (optional #%P) or [host/]server/@N
+grid mux send https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d "hi"  # Grid Pages canonical Tab URL or bare tab_<12>
 grid mux send =work:editor "hi"                         # exact session:window
 grid mux send %5 "yes, go ahead" --answer               # answer a WAITING agent's question
 grid mux send %5 --key Enter                            # raw tmux key names (no paste/probe)
 ```
 
-**Targets**: canonical tab URLs (`https://…/{server}/{N}[#%P]`, plus `#tty`), slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`), `%N` (pane), `@N` (window — resolves to the pane carrying `@rk_pane_agent_state`, else active pane), and `=session:window` (exact; bare `session:window` rejected). Non-`tty` surface targets (`#web`, `#code`, `#gui`) exit `2`. `-L <server>` targets another tmux server (default: `$TMUX`). Self-targeting URLs (`IsSelf`) run locally with zero HTTP hop; remote URLs/hosts dispatch over `/mcp` (`#tty` rewrites to `@N`); conflicting `--host`/`-L` exits `2`. Depth: [`grid skill address`](address.md).
+**Targets**: Grid Pages `tab_<12>` and `https://<fqdn>[:port]/tab_<12>`, optional tmux URLs (`https://…/{server}/{N}[#%P]`, plus `#tty`), slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`), `%N` (pane), `@N` (window — resolves to the pane carrying `@rk_pane_agent_state`, else active pane), and `=session:window` (exact; bare `session:window` rejected). Non-`tty` surface targets (`#web`, `#code`, `#gui`) exit `2`. `-L <server>` targets another tmux server (default: `$TMUX`). Self-targeting URLs (`IsSelf`) run locally with zero HTTP hop; remote URLs/hosts dispatch over `/mcp` (`#tty` rewrites to `@N`); conflicting `--host`/`-L` exits `2`. Depth: [`grid skill address`](address.md).
 
 **The gate** (reads the target's `@rk_pane_agent_state`):
 
@@ -104,7 +104,7 @@ grid mux kill %12 --force        # skip both gates (agent-state + protected serv
 grid mux kill @3                 # window target → its agent pane
 ```
 
-**Two gates**, both skipped by `--force` (target existence still validated). **Agent-state**: `active` and `waiting` refuse; `idle` and uninstrumented panes are killed. **Protected server**: `grid-daemon` and servers marked `@rk_srv_protected 1` refuse without `--force`. Success prints `killed %N` (`--json` emits `{"report":"killed","target":"%N"}`).
+**Two gates**, both skipped by `--force` (target existence still validated). **Agent-state**: `active` and `waiting` refuse; `idle` and uninstrumented panes are killed. **Protected server**: servers marked `@rk_srv_protected 1` (and reserved daemon sockets) refuse without `--force`. Success prints `killed %N` (`--json` emits `{"report":"killed","target":"%N"}`).
 
 ## `grid mux process` — what runs in a pane
 
@@ -127,12 +127,12 @@ grid mux sessions --all        # one row per session; default lists user-facing 
 
 ### Run on another machine with `--host` or canonical URLs
 
-Discover servers with `grid mux inventory --json --host build-1`, then list panes with `grid mux panes -L work --json --host build-1` — or pass a canonical tab URL (`https://…/work/12`) or `build-1/work/@12` directly to `send`/`await`/`capture`/`kill`/`process` without `--host` or `-L`.
+Discover servers with `grid mux inventory --json --host build-1`, then list panes with `grid mux panes -L work --json --host build-1` — or pass a Grid Pages Tab URL (`https://<fqdn>[:port]/tab_<12>`) or optional tmux shorthand (`build-1/work/@12`) directly to `send`/`await`/`capture`/`kill`/`process` without `--host` or `-L`.
 
 ## Gotchas
 
-- All five pane-scoped verbs share the same target grammar — canonical tab URLs (`https://…/{server}/{N}[#%P]` or `#tty`), slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`), `%N`, `@N`, `=session:window` — and `-L <server>`. See [`grid skill address`](address.md).
-- Scratch-server convention: `grid mux new <name> --ephemeral` + `grid mux reap --ephemeral`; never bare `tmux kill-server` (blocked by `grid mux guard`). Protected servers (`grid-daemon` / `@rk_srv_protected 1`) are skipped by `reap` and refuse `kill` without `--force`.
+- All five pane-scoped verbs share the same target grammar — Grid Pages `tab_<12>` / `https://<fqdn>[:port]/tab_<12>`, optional tmux URLs (`https://…/{server}/{N}[#%P]` or `#tty`), slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`), `%N`, `@N`, `=session:window` — and `-L <server>`. See [`grid skill address`](address.md).
+- Scratch-server convention: `grid mux new <name> --ephemeral` + `grid mux reap --ephemeral`; never bare `tmux kill-server` (blocked by `grid mux guard`). Protected servers (`@rk_srv_protected 1` and reserved daemon sockets) are skipped by `reap` and refuse `kill` without `--force`.
 - `--answer` and `--force` are mutually exclusive; `--await` cannot combine with `--no-enter` or `--raw`.
 - Local mux verbs talk directly to tmux and work while `gridd` is down; remote calls via `--host` need the remote `gridd`.
 - Local waits default to 300s (`--timeout 0` indefinite); over `--host`, `await` defaults to 40s (1–40s).

@@ -265,13 +265,13 @@ func newAgentHookCmd(use string) *cobra.Command {
 	var gigEvent bool
 	c := &cobra.Command{
 		Use:   use,
-		Short: "Report an agent's lifecycle state to HexoKit (invoked by installed hooks)",
-		Long: "Write the " + tmux.AgentStateOption + " tmux pane option for the current pane so " +
-			"HexoKit can show this agent's active/waiting/idle state. This is the " +
-			"stable interface installed by `xk agent setup` — the harness config " +
+		Short: "Report an agent's lifecycle state to Grid (invoked by installed hooks)",
+		Long: "Write the " + tmux.AgentStateOption + " pane option and Grid agent-state sidecar for the current terminal so " +
+			"Grid can show this agent's active/waiting/idle state. This is the " +
+			"stable interface installed by `grid agent setup` — the harness config " +
 			"carries only a thin wrapper and all logic lives in the binary, so hook " +
-			"behavior tracks `brew upgrade hexokit` with no settings changes or session " +
-			"restarts. It no-ops outside tmux and always exits 0 (a hook must never " +
+			"behavior tracks `grid update` with no settings changes or session " +
+			"restarts. It no-ops outside a managed terminal and always exits 0 (a hook must never " +
 			"fail or block the agent).",
 		// Args is deliberately ArbitraryArgs (not ExactArgs(1)): cobra's arg-count
 		// validators run BEFORE RunE and return a non-zero error, which would exit the

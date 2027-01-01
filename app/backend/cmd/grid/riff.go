@@ -75,7 +75,7 @@ func newRiffCmd() *cobra.Command {
 		Long: `Create a git worktree via wt, open a new tmux window in it, and launch
 a Claude Code session with a skill or slash-command. Supports multi-pane
 windows via repeatable --skill and --cmd flags, named layouts, riff presets
-from HexoKit's riff_presets, and parallel spawning across N worktrees via --count.
+from Grid's riff_presets, and parallel spawning across N worktrees via --count.
 
 Prerequisites:
   - You must be inside a tmux session ($TMUX set).
@@ -87,7 +87,7 @@ Prerequisites:
     no built-in fallback launcher. A command-only riff (--cmd panes only)
     launches shell commands and works without gig.
 
-Flags before -- are parsed by HexoKit; flags after -- are forwarded verbatim to
+Flags before -- are parsed by Grid; flags after -- are forwarded verbatim to
 wt create (e.g., --name, --base, --reuse). Run 'wt create --help' to
 see the available passthrough flags.
 
@@ -116,17 +116,17 @@ Agent presets:
 Approval modes:
   --approval <bypass|ask|plan> sets gig's per-launch permission posture
   (default: bypass). Forwarded to 'gig who' and 'gig start'. If the resolved
-  agent CLI does not support the requested mode, xk riff exits 2 before
+  agent CLI does not support the requested mode, grid riff exits 2 before
   creating a worktree or window.
 
 Riff presets:
-  Named invocations like 'xk riff incognito' or 'xk riff
-  --riff-preset incognito' resolve against HexoKit's riff_presets: three
+  Named invocations like 'grid riff incognito' or 'grid riff
+  --riff-preset incognito' resolve against Grid's riff_presets: three
   built-ins ship with the binary (discuss → /fab-discuss, incognito →
   /fab-incognito, blank → a bare agent), and user entries under riff_presets in
-  ~/.config/hexokit/config.yaml add to them — a name matching a built-in
+  ~/.config/grid/config.yaml add to them — a name matching a built-in
   overrides it. Each riff preset is exactly one skill pane. CLI --skill/--cmd
-  flags replace the riff preset's pane entirely. Run 'xk riff
+  flags replace the riff preset's pane entirely. Run 'grid riff
   --list-riff-presets' to see the merged list.
 
 Count:
@@ -136,15 +136,15 @@ Count:
   before returning a non-zero exit.
 
 Examples:
-  xk riff                                           # default: 1 pane, /fab-discuss
-  xk riff --skill /review                           # single-pane with specific skill
-  xk riff --skill /fab-fff --cmd "just dev"         # 2 panes (even-horizontal by default)
-  xk riff --cmd --skill /fab --cmd htop --skill     # 4 interleaved panes (auto-tiled)
-  xk riff --skill /a --cmd x --cmd y --layout main-vertical
-  xk riff incognito                                 # invoke the 'incognito' built-in riff preset
-  xk riff --riff-preset blank                       # named-flag riff preset
-  xk riff discuss --count 3                         # 3 parallel discuss workspaces (also: -N 3)
-  xk riff -- --name pacing-canyon                   # name the worktree
+  grid riff                                           # default: 1 pane, /fab-discuss
+  grid riff --skill /review                           # single-pane with specific skill
+  grid riff --skill /fab-fff --cmd "just dev"         # 2 panes (even-horizontal by default)
+  grid riff --cmd --skill /fab --cmd htop --skill     # 4 interleaved panes (auto-tiled)
+  grid riff --skill /a --cmd x --cmd y --layout main-vertical
+  grid riff incognito                                 # invoke the 'incognito' built-in riff preset
+  grid riff --riff-preset blank                       # named-flag riff preset
+  grid riff discuss --count 3                         # 3 parallel discuss workspaces (also: -N 3)
+  grid riff -- --name pacing-canyon                   # name the worktree
 
 Exit codes:
   0  success
@@ -177,7 +177,7 @@ Exit codes:
 
 	cmd.Flags().StringVar(&opts.layout, "layout", "auto", layoutFlagUsage())
 	cmd.Flags().IntVarP(&opts.count, "count", "N", 1, "Spawn N worktree/window pairs in parallel (N >= 1)")
-	cmd.Flags().StringVar(&opts.riffPreset, "riff-preset", "", "Named riff preset from HexoKit's riff_presets (built-ins: discuss, incognito, blank)")
+	cmd.Flags().StringVar(&opts.riffPreset, "riff-preset", "", "Named riff preset from Grid's riff_presets (built-ins: discuss, incognito, blank)")
 	cmd.Flags().StringVar(&opts.agentPreset, "agent-preset", "", "Agent preset for this spawn (a gig preset name, or 'none'); recorded on the new tab; default: the session's, then the server's agent preset")
 	cmd.Flags().StringVar(&opts.approval, "approval", "", "Approval mode for this launch (bypass, ask, plan; default: bypass)")
 	cmd.Flags().BoolVar(&opts.listRiffPresets, "list-riff-presets", false, "List defined riff presets and exit")

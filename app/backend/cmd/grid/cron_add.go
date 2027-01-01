@@ -82,7 +82,7 @@ func newCronAddCmd() *cobra.Command {
 		Use:   `add <prompt> --every <dur> | --idle-every <dur> | --backoff | --cron "<expr>" | --in <dur> | --at <time> | --once --wake-on plan-done --group <name>`,
 		Short: "Add a cron entry to the server's intent file",
 		Long: "Add a cron entry delivering <prompt> on a schedule. The prompt is text for an " +
-			"agent, not a command: at fire time rk types it into the target agent's chat through the " +
+			"agent, not a command: at fire time Grid types it into the target agent's chat through the " +
 			"injection engine and presses Enter, exactly as if a person had typed it; " +
 			"it is never run as a command — to run a command, ask the agent to run it. " +
 			"Exactly one schedule flag is required: --every <dur> (a positive Go " +
@@ -126,18 +126,18 @@ func newCronAddCmd() *cobra.Command {
 			"--target-server names another) — required for role and " +
 			"pane targets, optional for session targets (which default to resuming " +
 			"the closed session).",
-		Example: `  xk cron add "check PRs" --every 1h
-  xk cron add "wake up" --idle-every 3m
-  xk cron add "tick" --backoff --min 2m --max 30m
-  xk cron add "nightly" --cron "0 3 * * *" --role operator
-  xk cron add "morning digest" --cron "0 9 * * *" --deliver skip-if-busy
-  xk cron add "re-check the deploy and report" --in 20m --role operator
-  xk cron add "standup in five" --at 2026-12-06T09:25:00+05:30
-  xk cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth --role operator
-  xk cron add "Review the auth plan PRs" --in 20m --role operator --target-server rk-daemon -L work
-  xk cron add "The auth plan finished." --once --wake-on plan-done --group auth --role operator --target-server rk-daemon --if-absent respawn --respawn xk --respawn operator --fresh-after 1h -L work
-  xk cron add "anything waiting on me? one line" --backoff --min 3m --max 24m --wake-on agent-state-change --deliver skip-if-busy --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37 --if-absent respawn
-  xk cron add "follow up" --every 2h --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37`,
+		Example: `  grid cron add "check PRs" --every 1h
+  grid cron add "wake up" --idle-every 3m
+  grid cron add "tick" --backoff --min 2m --max 30m
+  grid cron add "nightly" --cron "0 3 * * *" --role operator
+  grid cron add "morning digest" --cron "0 9 * * *" --deliver skip-if-busy
+  grid cron add "re-check the deploy and report" --in 20m --role operator
+  grid cron add "standup in five" --at 2026-12-06T09:25:00+05:30
+  grid cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth --role operator
+  grid cron add "Review the auth plan PRs" --in 20m --role operator --target-server ops -L work
+  grid cron add "The auth plan finished." --once --wake-on plan-done --group auth --role operator --target-server ops --if-absent respawn --respawn grid --respawn operator --fresh-after 1h -L work
+  grid cron add "anything waiting on me? one line" --backoff --min 3m --max 24m --wake-on agent-state-change --deliver skip-if-busy --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37 --if-absent respawn
+  grid cron add "follow up" --every 2h --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCronAdd(cmd, args[0], opts)

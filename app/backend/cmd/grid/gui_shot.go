@@ -55,9 +55,9 @@ func newGuiShotCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "shot",
 		Short: "Screenshot the GUI display to a PNG and print its path",
-		Long: `Screenshot the GUI display (the root window of the rk-gui desktop) to
+		Long: `Screenshot the GUI display (the root window of the grid-gui desktop) to
 a PNG and print the absolute path on stdout — the look-half of the agent loop:
-the drive verbs act, 'xk gui shot' sees the result.
+the drive verbs act, 'grid gui shot' sees the result.
 
 Uses the first screenshot tool found on PATH (import, then scrot, then
 xwd+convert); none installed is an error with the apt hint. With --out the
@@ -77,7 +77,7 @@ width and height (the source geometry), scale (the applied scale), and
 display, plus window only when --window was given. The stderr geometry line
 still prints.
 
-Refuses (exit 1) when the GUI is off or enabled but not running ('xk gui
+Refuses (exit 1) when the GUI is off or enabled but not running ('grid gui
 status' has the reason); on macOS the surface mirrors your live session
 view-only, so there is no display to screenshot.`,
 		Args:         cobra.NoArgs,
@@ -87,7 +87,7 @@ view-only, so there is no display to screenshot.`,
 	cmd.Flags().StringP("out", "o", "", "Write the PNG to this path (parent created, existing file overwritten)")
 	cmd.Flags().Float64("scale", 0, "Scale the capture by this factor, in (0, 1] (ImageMagick)")
 	cmd.Flags().Int("max-width", 0, "Scale the capture down to at most this width in px (ImageMagick)")
-	cmd.Flags().Uint64("window", 0, "Capture this window id (from 'xk gui windows') instead of the root")
+	cmd.Flags().Uint64("window", 0, "Capture this window id (from 'grid gui windows') instead of the root")
 	cmd.Flags().Bool("json", false, "Emit the capture receipt as a JSON envelope (path, width, height, scale, display)")
 	return cmd
 }

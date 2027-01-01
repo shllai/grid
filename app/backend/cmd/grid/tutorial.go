@@ -43,7 +43,7 @@ import (
 const (
 	// tutorialKickoffPrompt is the exact kickoff typed into the tour agent
 	// after it boots.
-	tutorialKickoffPrompt = "Run xk skill tutorial and follow it exactly"
+	tutorialKickoffPrompt = "Run grid skill tutorial and follow it exactly"
 	// tutorialWindowName is the exact window name the singleton probe
 	// matches — no prefix/substring.
 	tutorialWindowName = "tutorial"
@@ -65,8 +65,8 @@ func newTutorialCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tutorial [--role <role>]",
 		Short: "Open the guided tour — an agent-run tutorial tab in this session",
-		Long: `Open the HexoKit guided tour: a window named 'tutorial' in the current
-tmux session, running an agent that walks you through HexoKit chapter by chapter.
+		Long: `Open the Grid guided tour: a window named 'tutorial' in the current
+tmux session, running an agent that walks you through Grid chapter by chapter.
 
 The agent launcher is resolved for the --role gig role via 'gig who <role>
 --json'. gig is required: when it is missing or its answer fails, the command
@@ -77,17 +77,17 @@ an opening prompt, else it is typed into the booted agent and submitted; if
 that typed delivery cannot be verified (an unusually slow boot, a first-run
 dialog), the command says exactly what to paste instead.
 
-Re-running 'xk tutorial' when a window named 'tutorial' already exists in the
+Re-running 'grid tutorial' when a window named 'tutorial' already exists in the
 current session switches to it instead of opening a duplicate. The pane drops
 to an interactive shell when the agent exits.
 
 Prerequisites:
-  - You must be inside a tmux session ($TMUX set). Not inside one? Open the
-    HexoKit dashboard, create a session/window, and run this inside it.
+  - You must be inside a tmux session ($TMUX set). Not inside one? Open
+    Grid.app, create a session/window, and run this inside it.
 
 Examples:
-  xk tutorial               # open (or return to) the tour on the fast role
-  xk tutorial --role worker # run the tour on another gig role
+  grid tutorial               # open (or return to) the tour on the fast role
+  grid tutorial --role worker # run the tour on another gig role
 
 Exit codes:
   0  success (including a window opened with an undeliverable kickoff)

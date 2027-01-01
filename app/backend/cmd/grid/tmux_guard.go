@@ -591,7 +591,7 @@ func newTmuxGuardCmd(use string) *cobra.Command {
 		Use:   use,
 		Short: "Front the real tmux binary, blocking bare kill-server",
 		Long: "Guard wrapper installed in front of the real tmux binary (via the PATH shim " +
-			"written by `xk agent setup`). A `kill-server` invocation without an explicit " +
+			"written by `grid agent setup`). A `kill-server` invocation without an explicit " +
 			"-L/-S socket is refused with an explanation of the socket-resolution trap " +
 			"(-L/-S > $TMUX > TMUX_TMPDIR); every other invocation execs the real tmux " +
 			"verbatim, preserving argv, stdio, and exit code. Set GRID_TMUX_GUARD=off to " +

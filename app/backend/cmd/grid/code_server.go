@@ -54,21 +54,20 @@ var installBridgeExtensionFn = codeserver.InstallBridgeExtension
 func newCodeServerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "code-server",
-		Short: "Manage the rk-owned code-server install (the /code lens editor)",
-		Long: `Manage the rk-owned code-server install — the editor behind the dashboard's
-/code lens.
+		Short: "Manage the Grid-owned code-server install (the /code lens editor)",
+		Long: `Manage the Grid-owned code-server install — the editor behind the /code lens.
 
-run-kit installs code-server itself: the official standalone release tarball
+Grid installs code-server itself: the official standalone release tarball
 (SHA256-verified against the GitHub release digest) lands under
-~/.local/state/hexokit/code-server/bin/<version>/, activated by an atomic
+~/.local/state/grid/code-server/bin/<version>/, activated by an atomic
 'current' symlink flip. The daemon installs it automatically on first start (a
-code-server-install window in the rk-jobs session) when neither the managed
+code-server-install window in the grid-jobs session) when neither the managed
 install nor a code-server on PATH resolves; these subcommands are the manual
 surface for the same paths — and the only ones a remote host without Homebrew
 needs.
 
 A code-server you installed yourself on PATH is always respected and never
-touched: 'update' acts only when ~/.local/state/hexokit/code-server/bin
+touched: 'update' acts only when ~/.local/state/grid/code-server/bin
 exists.
 
 Subcommands:
@@ -76,7 +75,7 @@ Subcommands:
   start    Start the daemon-managed code-server session now
   update   Install the latest release and respawn the session to apply it
 
-See 'xk code-server <subcommand> --help' for details.`,
+See 'grid code-server <subcommand> --help' for details.`,
 	}
 
 	installCmd := &cobra.Command{
@@ -85,7 +84,7 @@ See 'xk code-server <subcommand> --help' for details.`,
 		Long: `Download the latest standalone code-server release tarball for this host
 (linux/macos, amd64/arm64) from the official GitHub releases, verify its
 SHA256 against the release digest, and activate it under
-~/.local/state/hexokit/code-server/bin/<version>/ via an atomic 'current'
+~/.local/state/grid/code-server/bin/<version>/ via an atomic 'current'
 symlink flip.
 
 Idempotent: when the managed install already matches the latest release,
@@ -93,8 +92,8 @@ nothing is downloaded and the command prints the already-current outcome. A
 missing or mismatched digest fails closed — no unverified binary is ever
 activated, and a failed run leaves the previous install untouched.
 
-Migration: when the rk-code-server session is running a NON-managed binary (a
-brew- or PATH-installed code-server from before rk owned the install), install
+Migration: when the grid-code-server session is running a NON-managed binary (a
+brew- or PATH-installed code-server from before Grid owned the install), install
 respawns the session onto the managed binary — an explicit install is the
 signal to move over. Requires the daemon to be running; a managed-binary
 session is never restarted by install (that is update's job, on a version
@@ -109,19 +108,19 @@ There is deliberately no version-pin flag: install means "go to latest".`,
 	startCmd := &cobra.Command{
 		Use:   "start",
 		Short: "Start the daemon-managed code-server session now",
-		Long: `Start the daemon-managed code-server session (rk-code-server, a sibling of
-rk-daemon on the same tmux socket) — the same ensure path 'xk daemon start'
-runs, exposed as a subcommand so the rk-jobs install chain and manual recovery
-share one implementation.
+		Long: `Start the daemon-managed code-server session (grid-code-server, a sibling tmux
+session) — the same ensure path 'grid daemon start' runs, exposed as a
+subcommand so the grid-jobs install chain and manual recovery share one
+implementation.
 
 Gated on the daemon running: any tmux command on a dead socket would silently
 birth a server, so a down daemon is an operational error — start it with
-'xk serve -d' first.
+'grid daemon start' first.
 
 Idempotent: an existing session or an already-serving port (an externally
 managed instance) is a skip, not an error. A missing binary IS an error here
 (unlike the daemon's warn-and-continue posture): install it first with
-'xk code-server install'.`,
+'grid code-server install'.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         runCodeServerStart,
@@ -130,14 +129,14 @@ managed instance) is a skip, not an error. A missing binary IS an error here
 	restartCmd := &cobra.Command{
 		Use:   "restart",
 		Short: "Kill and respawn the daemon-managed code-server session",
-		Long: `Kill the rk-code-server session (if any) and re-run the start path from
+		Long: `Kill the grid-code-server session (if any) and re-run the start path from
 scratch: the binary (managed install, then PATH) and GRID_BIN are re-resolved,
 so a hung instance or one spawned from a since-removed binary path (e.g. after
 'brew upgrade') recovers. Waits up to 15s for the port to serve and errors if
-it never does. A missing binary spawns the install-then-start job in rk-jobs.
+it never does. A missing binary spawns the install-then-start job in grid-jobs.
 The same action as the /code lens's "Restart code-server" button.
 
-Gated on the daemon running — start it with 'xk serve -d' first.`,
+Gated on the daemon running — start it with 'grid daemon start' first.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         runCodeServerRestart,
@@ -146,19 +145,19 @@ Gated on the daemon running — start it with 'xk serve -d' first.`,
 	updateCmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update the managed code-server to the latest release",
-		Long: `Update the rk-managed code-server install to the latest release and make it
-take effect: the rk-code-server session is killed and respawned on the new
+		Long: `Update the Grid-managed code-server install to the latest release and make it
+take effect: the grid-code-server session is killed and respawned on the new
 binary (code-server's hot exit preserves unsaved buffers; the /code lens
 reconnects briefly). The respawn requires the daemon to be running — with it
 down, nothing is killed and the command prints the manual recovery instead.
 
-Ownership posture: with no ~/.local/state/hexokit/code-server/bin, the command
+Ownership posture: with no ~/.local/state/grid/code-server/bin, the command
 is a skip (exit 0 with a data line) — a code-server you installed yourself on
 PATH is never touched. When the managed install is already current, nothing is
 downloaded
 and the session is NOT restarted.
 
-'xk update' runs this leg automatically (best-effort) after upgrading the CLI.`,
+'grid update' runs this leg automatically (best-effort) after upgrading the CLI.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         runCodeServerUpdate,

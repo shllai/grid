@@ -200,9 +200,9 @@ hosts remain actionable with canonical HTTPS tab URLs and Needs You counts.
 
 Enforces the 1-hop delegation rule: refuses with exit 2 inside an MCP tool
 call (GRID_MCP_TOOL_CHILD=1) and is not exposed as an MCP tool.`,
-		Example: `  xk operator fleet
-  xk operator fleet --json
-  xk operator fleet --timeout 3s --json`,
+		Example: `  grid operator fleet
+  grid operator fleet --json
+  grid operator fleet --timeout 3s --json`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

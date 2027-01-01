@@ -40,7 +40,7 @@ func newCronCmd() *cobra.Command {
 			"is the tmux server the target lives on, the entry's own unless --target-server names another. " +
 			"--fresh-after lets a one-shot with a role target and a respawn command restart an idle agent before delivery. " +
 			"This is not a system cron. The prompt is text for an agent — at fire time " +
-			"rk types it into the target agent's chat through the injection engine " +
+			"Grid types it into the target agent's chat through the injection engine " +
 			"and presses Enter, exactly as if a person had typed it; it is never run " +
 			"as a command — to run a command, ask the agent to run it. `list` prints " +
 			"the entries and their last " +
@@ -49,9 +49,9 @@ func newCronCmd() *cobra.Command {
 			"immutable); `rm`, `mute`, and " +
 			"`pin` mutate one entry by id; `tick` runs one evaluation sweep across " +
 			"every live server — flock-guarded, idempotent, safe to invoke " +
-			"repeatedly. Entry files live under $XDG_STATE_HOME/hexokit/cron/, keyed " +
+			"repeatedly. Entry files live under $XDG_STATE_HOME/grid/cron/, keyed " +
 			"by tmux server name: -L wins, else your own server (from $TMUX), else " +
-			"the default server. Agent briefing: `xk skill cron`.",
+			"the default server. Agent briefing: `grid skill cron`.",
 	}
 	cmd.PersistentFlags().StringVarP(&serverFlag, "server", "L", "",
 		"tmux server name (entry-file-scoped verbs: add/edit/list/rm/mute/pin; default: the caller's own server from $TMUX, else the default server)")

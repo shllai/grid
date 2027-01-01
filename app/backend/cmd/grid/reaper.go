@@ -37,7 +37,7 @@ with the prefix — brute-force-by-prefix, with no liveness protection:
   - matched dead sockets   → removed (the daemon already exited)
   - matched *.lock files   → removed
 
-Bare "xk mux reap" is equivalent to "xk mux reap --prefix rk-test", matching every
+Bare "grid mux reap" is equivalent to "grid mux reap --prefix rk-test", matching every
 rk-test* server, socket, and lock file. Pass --prefix to target a different
 family (e.g. --prefix proj reaps proj*). Pass --ephemeral to additionally match
 every LIVE server whose creator set the %s tmux server option — the
@@ -50,15 +50,15 @@ sockets cannot carry it and stay prefix-only territory.
 
 There is NO PID-liveness gate: a matched candidate reaps unconditionally, so
 the operator running this asserts that nothing live needs the matched sockets.
-DO NOT run xk mux reap (bare or --prefix) while tests are running — it will kill
+DO NOT run grid mux reap (bare or --prefix) while tests are running — it will kill
 their live tmux servers. The automatic post-sweep in TestMain protects
 concurrent test processes; this manual tool relies on the human.
 
-Dry-run is the DEFAULT. Bare "xk mux reap" (and --prefix) print the match list
+Dry-run is the DEFAULT. Bare "grid mux reap" (and --prefix) print the match list
 with each entry's classified action (kill/remove) and touch NOTHING. Pass --yes
 (or --force) to actually reap.
 
-The _rk-ctl control anchor and the live rk-daemon production server are skipped
+The _rk-ctl control anchor and reserved daemon sockets are skipped
 UNCONDITIONALLY, even under --prefix or --ephemeral and even with --yes/--force.
 LIVE servers carrying the %s mark are likewise skipped unconditionally —
 under --ephemeral, under any prefix match, always (protected beats ephemeral

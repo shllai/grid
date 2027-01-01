@@ -35,7 +35,7 @@ detached (an argument with a URL scheme is a URL; anything else is a file
 path, made absolute first) and prints 'started <pid> on :N'.
 
 Without xdg-open a URL falls back to the browser ladder (the same resolution
-'xk gui launch browser' uses; nothing on it prints the browser install hint,
+'grid gui launch browser' uses; nothing on it prints the browser install hint,
 exit 1) and a file refuses with 'xdg-open not found — sudo apt install
 xdg-utils' (exit 1). A missing file is 'open: <path>: no such file' (exit 1).
 

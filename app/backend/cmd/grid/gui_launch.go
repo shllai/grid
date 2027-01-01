@@ -61,18 +61,18 @@ func newGuiLaunchCmd() *cobra.Command {
 		Use:   "launch <terminal|browser>",
 		Short: "Open a terminal or browser on the GUI display",
 		Long: `Open a terminal or browser on the GUI display — the allowlisted
-launcher: the argument is a role, never an arbitrary command (use 'xk gui
+launcher: the argument is a role, never an arbitrary command (use 'grid gui
 exec' for that). The role resolves server-side through a fixed ladder of
 known binaries (the first one on PATH wins); the app starts detached on the
-rk-gui display with DISPLAY and GRID_GUI_SOCKET set and rk returns immediately.
+grid-gui display with DISPLAY and GRID_GUI_SOCKET set and grid returns immediately.
 
 When no binary on the role's ladder is installed, the verb prints the install
 line and exits 1. Refuses (exit 1) when the GUI is off or enabled but not
-running ('xk gui status' has the reason); on macOS the surface mirrors your
+running ('grid gui status' has the reason); on macOS the surface mirrors your
 live session view-only, so there is no display to launch on.
 
 'launch browser --cdp [--port 9222]' adds --remote-debugging-port with a
-dedicated profile dir (<state>/hexokit/gui/cdp-<N> — the flag takes effect
+dedicated profile dir (<state>/grid/gui/cdp-<N> — the flag takes effect
 even when another instance of the browser is already running), waits for the
 port, and prints 'cdp http://127.0.0.1:<N>' as a second line: the Playwright
 connectOverCDP endpoint. Chromium-family only — a Firefox resolution refuses

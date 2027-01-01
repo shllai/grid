@@ -13,8 +13,8 @@ func newContextLoadCmd() *cobra.Command {
 		Long: "Read a note from the state home's contexts/ directory. Stdout carries the stored YAML header and Markdown body. " +
 			"When several saves share a name, the newest is selected and stderr identifies it. " +
 			"Exit 2 means an invalid selector and exit 1 means the note could not be loaded.",
-		Example: `  xk context load 261205-k7q2
-  xk context load auth-refactor`,
+		Example: `  grid context load 261205-k7q2
+  grid context load auth-refactor`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runContextLoad(cmd, args[0])

@@ -393,9 +393,13 @@ var skillTopicCommandRe = regexp.MustCompile(`(?:^|[\s($])(?:grid|xk|rk) `)
 // subshell close, or redirect.
 var skillTopicSeparators = []string{" #", " |", "&&", ";", ")", " >", " <"}
 
-// Fenced examples must name commands and flags from the live tree.
+// Fenced examples across the core bundle and every shipped topic must name
+// commands and flags from the live tree.
 func TestSkillTopicCommandsResolve(t *testing.T) {
-	for _, topic := range []string{"address", "restore", "context", "code", "messaging", "display", "operator", "plan"} {
+	t.Run("core", func(t *testing.T) {
+		assertSkillTopicExamples(t, skillBundle)
+	})
+	for _, topic := range skillTopicNames() {
 		t.Run(topic, func(t *testing.T) {
 			assertSkillTopicExamples(t, skillTopics[topic])
 		})
@@ -461,6 +465,12 @@ func skillTopicInvocations(content []byte) []string {
 		line = skillTopicQuotedRe.ReplaceAllString(line, "QUOTED")
 		line = skillTopicPlaceholderRe.ReplaceAllString(line, "QUOTED")
 		line = skillTopicOptionalRe.ReplaceAllString(line, "$1")
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if i := strings.Index(line, " #"); i >= 0 {
+			line = line[:i]
+		}
 		for _, loc := range skillTopicCommandRe.FindAllStringIndex(line, -1) {
 			invocation := strings.TrimLeft(line[loc[0]:], " \t($")
 			for _, sep := range skillTopicSeparators {
@@ -506,6 +516,9 @@ func assertSkillTopicCommand(t *testing.T, invocation string) bool {
 		t.Errorf("%q: %q is not runnable", invocation, cmd.CommandPath())
 	}
 	for _, f := range fields {
+		if f == "--" {
+			break
+		}
 		var flagFound bool
 		switch {
 		case strings.HasPrefix(f, "--"):
@@ -586,7 +599,7 @@ func TestSkillCoreNamesTopicTool(t *testing.T) {
 // deterministically, the way the legacy skill's helper partials did.
 func TestOperatorTopicLoadsToolBundles(t *testing.T) {
 	topic := string(skillTopics["operator"])
-	for _, want := range []string{"## Tools", "`shll skill`", "`xk skill`", "`shll skill fab-kit`", "`shll skill <tool>`"} {
+	for _, want := range []string{"## Tools", "`shll skill`", "`grid skill`", "`shll skill fab-kit`", "`shll skill <tool>`"} {
 		if !strings.Contains(topic, want) {
 			t.Errorf("operator topic missing %q", want)
 		}
@@ -599,9 +612,9 @@ func TestOperatorTopicLoadsToolBundles(t *testing.T) {
 func TestOperatorTopicWorktreeCommands(t *testing.T) {
 	topic := string(skillTopics["operator"])
 	for _, want := range []string{
-		"xk riff -L <server> -- --base origin/<branch> --fetch", "--kind pane",
+		"grid riff -L <server> -- --base origin/<branch> --fetch", "--kind pane",
 		"wt create --temp <observed-head-sha> --fetch --json", "wt delete <tmp-name> --non-interactive",
-		"xk riff -L <server> -- --pr <n>", "`wt` refuses `--reuse` together with `--base` or `--fetch`",
+		"grid riff -L <server> -- --pr <n>", "`wt` refuses `--reuse` together with `--base` or `--fetch`",
 	} {
 		if !strings.Contains(topic, want) {
 			t.Errorf("operator topic missing %q", want)
@@ -613,15 +626,15 @@ func TestOperatorTopicWorktreeCommands(t *testing.T) {
 }
 
 // TestSkillConductorDeprecatedRedirect pins the graceful deprecation shim for
-// `xk skill conductor`: stderr carries the deprecation notice, stdout emits the
+// `grid skill conductor`: stderr carries the deprecation notice, stdout emits the
 // Host Operator skill byte-identical, and exit code is 0.
 func TestSkillConductorDeprecatedRedirect(t *testing.T) {
 	stdout, stderr, err := runSkill(t, "conductor")
 	if err != nil {
 		t.Fatalf("skill conductor err = %v, want exit 0", err)
 	}
-	if !strings.Contains(stderr, "deprecated") || !strings.Contains(stderr, "xk skill operator") {
-		t.Errorf("stderr = %q, want deprecation pointer to xk skill operator", stderr)
+	if !strings.Contains(stderr, "deprecated") || !strings.Contains(stderr, "grid skill operator") {
+		t.Errorf("stderr = %q, want deprecation pointer to grid skill operator", stderr)
 	}
 	if stdout != string(skillOperatorTopic) {
 		t.Errorf("stdout did not emit skillOperatorTopic")
@@ -633,8 +646,8 @@ func TestSkillConductorDeprecatedRedirect(t *testing.T) {
 
 // TestOperatorHostSkillRules pins the unified role-based Operator skill contracts:
 // role-based tab_<12> Host & Plan Operators, atomic takeover, headless chores,
-// context memory, workspace lifecycle, Plan Machine coordination, ad-hoc triage,
-// and zero Conductor-era or _rk-operator singleton drift.
+// context memory, single-host Workspace + multi-plan lifecycle, Plan Machine
+// coordination, ad-hoc triage, and zero Conductor-era or grid-daemon drift.
 func TestOperatorHostSkillRules(t *testing.T) {
 	topic := string(skillTopics["operator"])
 	for _, want := range []string{
@@ -645,21 +658,22 @@ func TestOperatorHostSkillRules(t *testing.T) {
 		"grid operator status",
 		"grid plan bindings operator",
 		"ephemeral one-shot headless chores",
-		"xk context load operator",
-		"xk context save --name operator",
-		"xk mux new <workspace>",
-		"xk plan bind <project-id> -L <workspace> --json",
-		"xk plan unbind -L <workspace> --json",
+		"grid context load operator",
+		"grid context save --name operator",
+		"grid grid workspace show --json",
+		"grid plan bindings bind <org:project> --json",
+		"grid plan bindings unbind <org:project> --json",
+		"grid mux new <workspace>",
 		"--role operator",
-		"--respawn xk --respawn operator --fresh-after 1h",
+		"--respawn grid --respawn operator --fresh-after 1h",
 		"tmux -L <workspace> kill-server",
-		"xk plan list --json",
-		"xk plan show <project-id> -L <workspace> --json",
-		"xk plan inbox -L <workspace> --json",
-		"xk plan answer <KEY>",
-		"xk plan reject <KEY>",
-		"xk plan propose",
-		"xk plan tick",
+		"grid plan list --json",
+		"grid plan show <project-id> --json",
+		"grid plan inbox <project-id> --json",
+		"grid plan answer <KEY>",
+		"grid plan reject <KEY>",
+		"grid plan propose",
+		"grid plan tick",
 		"grid operator track list --json",
 		"grid operator wake",
 		"grid operator brief",
@@ -670,7 +684,7 @@ func TestOperatorHostSkillRules(t *testing.T) {
 			t.Errorf("operator topic missing %q", want)
 		}
 	}
-	for _, banned := range []string{"_rk-operator", "conductor-plan", "depends_on", "_rk-conductor", "xk conductor", "git worktree"} {
+	for _, banned := range []string{"_rk-operator", "conductor-plan", "depends_on", "_rk-conductor", "xk conductor", "grid-daemon", "git worktree"} {
 		if strings.Contains(topic, banned) {
 			t.Errorf("operator topic carries retired/banned %q", banned)
 		}
@@ -682,8 +696,8 @@ func TestOperatorHostSkillRules(t *testing.T) {
 // host bindings (`host_<12>`), `owner_host` fencing & deliberate handoff,
 // missing-repo recovery via `hop` + `op_id` retry reconciliation, single-owner
 // kinds and the 1-PR leaf rule, Chart in Tab guardrails, fog graduation via
-// `grid plan propose` (Backlog-only), the full CLI verb set, and `/plan/$id` +
-// `?plan=queue` UI URLs.
+// `grid plan propose` (Backlog-only), the full CLI verb set, and first-class
+// Plan & Settings Tabs.
 func TestPlanTopicRules(t *testing.T) {
 	topic := string(skillTopics["plan"])
 	for _, want := range []string{
@@ -747,8 +761,8 @@ func TestPlanTopicRules(t *testing.T) {
 		"derived from open GitHub PR state",
 		"Needs You",
 		"needs-you",
-		"/plan/$id",
-		"?plan=queue",
+		"grid grid tab create --kind plan",
+		"Settings Tab → Hosts",
 		`skill_topic(topic: "plan")`,
 	} {
 		if !strings.Contains(topic, want) {
@@ -813,18 +827,20 @@ func TestSkillCanonicalTabURLCoverage(t *testing.T) {
 
 // TestOperatorMultiHostFederationRules pins the multi-host placement, fleet
 // triage, Linear single-owner fencing, and 1-hop delegation rules documented
-// in `xk skill operator`.
+// in `grid skill operator`.
 func TestOperatorMultiHostFederationRules(t *testing.T) {
 	topic := string(skillTopics["operator"])
 	for _, want := range []string{
 		"## Multi-host federation",
+		"~/.config/grid/hosts.yaml",
+		"grid hosts list --json",
 		"grid operator fleet --json",
 		"partial: true",
 		"Needs You",
 		"owner_host",
 		"--takeover",
-		"xk plan unbind",
-		"xk plan tick",
+		"grid plan unbind",
+		"grid plan tick",
 		"1-hop delegation",
 		"GRID_MCP_TOOL_CHILD=1",
 	} {

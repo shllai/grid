@@ -6,27 +6,29 @@ Depth for one job: **addressing hosts, workspaces, tabs, panes, surfaces, and we
 
 Grid Pages v2 uses a single public Tab identity across Grid.app, CLI, MCP, plans, and shared links:
 
-- **Host ID**: `host_<12>` (durable per-host Workspace identity; lowercase Crockford Base32)
-- **Page ID**: `pg_<12>` (a split layout Page inside one host Workspace)
-- **Tab ID**: `tab_<12>` (the sole public unit for views, terminals, plan bindings, CLI, and MCP)
+- **Host ID**: `host_<12>` (durable singleton per-host Workspace identity; lowercase Crockford Base32)
+- **Page ID**: `pg_<12>` (a split layout Page inside one host Workspace; creating a standalone Tab creates a solo Page)
+- **Tab ID**: `tab_<12>` (the sole public unit for `terminal`, `webview`, `plan`, and `settings` Tabs, plan bindings, CLI, and MCP)
 - **Canonical HTTPS Tab URL**: `https://<fqdn>[:port]/tab_<12>` (single path segment, lowercase FQDN, default `:443` omitted; omitted when a host has no registered HTTPS origin — use bare `tab_<12>` locally).
 - **Browser-to-desktop handoff**: headless `gridd` serves minimal HTML on `GET /tab_<12>` with **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`) and **Download Grid**. `grid://open` is strictly an internal OS launcher handoff — never expose `grid://` as a second shareable address.
-- **Strict origin matching**: canonical HTTPS Tab URLs resolve strictly against registered origins in `hosts.yaml` (`url` or `canonical_url`) without falling back to `default_host` or the active host; bare `tab_<12>` stays usable when host context is unambiguous.
+- **Strict origin matching**: canonical HTTPS Tab URLs resolve strictly against registered origins in `~/.config/grid/hosts.yaml` (`url` or `canonical_url`) without falling back to `default_host` or the active host; bare `tab_<12>` stays usable when host context is unambiguous. Old `/<server>/<window>` app navigation is retired.
 - **Retired prefixes rejected**: `ws_`, `stk_`, `sfc_`, `res_`, and internal `pane_<ULID>` (plus `/_grid/` prefixes) are never accepted as public addresses.
 
 ```sh
-grid grid workspace show --json                                  # host_id, pages, tabs, plan_bindings
-grid grid page create --title "Release" --kind terminal --json   # creates a solo Page + Tab
-grid grid tab create --page pg_<12> --kind terminal --json       # lands in the Page's top-left Pane by default
-grid grid tab move tab_<12> --mode page_top_left --page pg_<12> --json  # returns source_page_id, source_page_removed, target_page_id, tab
-grid grid tab close tab_<12> --json                              # closes Tab + cleans up plan bindings atomically
-grid grid resolve https://host.example.ts.net/tab_<12> --json    # resolves bare tab_<12> or canonical URL
-grid tab url tab_<12>                                            # prints https://<fqdn>[:port]/tab_<12> or bare tab_<12>
+grid grid workspace show --json                                        # host_id, pages, tabs, plan_bindings
+grid grid page create --title "Release" --kind terminal --json         # creates a solo Page + Tab
+grid grid tab create --page pg_<12> --kind terminal --json             # lands in the Page's top-left Pane by default
+grid grid tab create --page pg_<12> --kind plan --project <org:slug> --json   # opens a read-many Plan Tab
+grid grid tab create --page pg_<12> --kind settings --section hosts --json    # opens a Settings Tab (Hosts section)
+grid grid tab move tab_<12> --mode page_top_left --page pg_<12> --json # returns source_page_id, source_page_removed, target_page_id, tab
+grid grid tab close tab_<12> --json                                    # terminates terminal + cleans up plan bindings atomically
+grid grid resolve https://host.example.ts.net/tab_<12> --json          # resolves bare tab_<12> or canonical URL
+grid tab url tab_<12>                                                  # prints https://<fqdn>[:port]/tab_<12> or bare tab_<12>
 ```
 
-## Legacy tmux addressing ladder (optional tmux targets)
+## Optional tmux substrate addressing
 
-Canonical HTTPS URLs are the primary cross-host identity (`path = tab`, `#fragment = target inside the tab`):
+When operating optional tmux targets from the CLI or MCP, `grid mux` and `grid tab` also accept tmux URL and slash shorthand forms (note: `/<server>/<window>` browser navigation is retired in `Grid.app` — share `https://<fqdn>[:port]/tab_<12>` for Grid Pages Tabs):
 
 | Level | Canonical URL | Slash shorthand | Bare local |
 |-------|---------------|-----------------|------------|
@@ -40,7 +42,6 @@ Canonical HTTPS URLs are the primary cross-host identity (`path = tab`, `#fragme
 - `<surface>` ∈ `{tty, web, code, gui}`; `1 ≤ n ≤ 16`.
 - Canonical URLs emit `/{server}/{N}` without `@`; parsers accept `/{server}/{N}`, `/{server}/@N`, and `/{server}/%40N` with exactly two path segments and no query string or userinfo.
 - Invalid fragments: empty `#`, bare integer `#2` (require `#web/2`), non-`web` indices (`#code/1`, `#tty/1`, `#gui/1`), and pane+surface combos (`#%7/web`, `#tty/%7`).
-- Clicking or pasting a canonical URL in the web UI or Desktop Shell preserves the fragment, auto-shows absent surfaces, selects `#web/<n>` or `#%P`, and strips the hash once applied.
 
 ## Discovery verbs
 
@@ -61,7 +62,7 @@ grid tab url --json            # {url, short, host, canonical, server, window, p
 ## Routing and security contract
 
 - **Local fast-path (`IsSelf`)**: when a URL's origin or `[host/]` token matches this host, `grid` executes directly against local state/tmux (`-L <server>`) with **zero HTTP/MCP hop** — even when `gridd` is stopped.
-- **Ad-hoc remote HTTPS URLs**: any `https://<peer>/{server}/{N}[#<frag>]` works directly without prior `hosts.yaml` registration; Tailscale / HTTPS auth at the remote endpoint is the trust boundary.
+- **Ad-hoc remote tmux HTTPS URLs**: `https://<peer>/{server}/{N}[#<frag>]` works directly for optional tmux CLI/MCP calls without prior `hosts.yaml` registration; Tailscale / HTTPS auth at the remote endpoint is the trust boundary (Grid Pages `https://<fqdn>[:port]/tab_<12>` URLs strictly require a registered host origin).
 - **Host aliases (`[host/]{server}/…`)**: `host` resolves via `~/.config/grid/hosts.yaml` (`grid hosts list`) or local self-names; unknown aliases exit `2` before any network call.
 - **Fail-closed conflict checks**: combining a target that carries a host or workspace with a conflicting `--host` or `-L`/`--server` flag exits `2` before any tmux or network call.
 - **No transitive hops**: inside an MCP tool child (`GRID_MCP_TOOL_CHILD=1`), non-self targets exit `2` (`cross-host tab targets are not available inside an MCP tool call`).

@@ -8,7 +8,7 @@ Gate first, since Grid is optional:
 command -v grid >/dev/null 2>&1 || exit 0
 ```
 
-Restore is **user-initiated only**: run this page when the user asks, never from a timer or hook. Workspaces closed before shutdown stay closed — `.active.json` tracks only servers with ≥1 user-facing session, and `gridd` startup seals dead members into `.last-shutdown.json` while auto-tombstoning strays. Note: for Grid workspaces backed by `gmuxd`, detached `gmuxd` engines run in independent OS units/jobs and already survive planned `gridd` restarts without needing restore.
+Restore is **user-initiated only**: run this page when the user asks, never from a timer or hook. Workspaces closed before shutdown stay closed — `.active.json` tracks only servers with ≥1 user-facing session, and `gridd` startup seals dead members into `.last-shutdown.json` while auto-tombstoning strays. Note: each Grid host runs one Workspace and one lazy `gmuxd` engine in an independent OS unit/job (`grid-mux.service` / `ai.shll.grid.mux`), which already survives planned `gridd` restarts without needing restore (if a terminal was lost after a reboot or engine loss, `grid grid tab respawn <tab_id>` recreates it in place).
 
 **Idle-at-composer rule:** Resumed agents load their transcript (`gig start session --resume <cli>:<id> --`) and sit **idle at the composer** waiting for input. **Never auto-prompt** resumed agents (~90% of agents are idle when shutdown occurs; continuing finished work is dangerous). Only message a pane if the user explicitly asks.
 
@@ -80,7 +80,7 @@ Match `modified` against the kill time (when multiple chats share `$HOME`), conf
 
 ## 6. Before a planned update or restart
 
-Supervised `gridd` (`grid daemon supervise on --now`) configures `KillMode=process` on Linux (`gridd.service`) and `AbandonProcessGroup=true` on macOS (`ai.shll.grid.gridd`), while detached `gmuxd` workspace engines run in their own independent OS units/jobs. Verify before restarting if you wrote a custom unit:
+Supervised `gridd` (`grid daemon supervise on --now`) configures `KillMode=process` on Linux (`gridd.service`) and `AbandonProcessGroup=true` on macOS (`ai.shll.grid.gridd`), while the host's single lazy `gmuxd` engine runs in its own independent OS unit/job (`grid-mux.service` on Linux; `ai.shll.grid.mux` on macOS). Verify before restarting if you wrote a custom unit:
 
 ```sh
 systemctl --user show gridd.service -p KillMode   # want KillMode=process

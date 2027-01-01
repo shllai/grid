@@ -44,8 +44,8 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator check
-  xk operator check -L work --json
+  grid operator check
+  grid operator check -L work --json
 
 Exit codes:
   0  checked (with or without changes)

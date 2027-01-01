@@ -80,14 +80,14 @@ func newMuxUpgradeTmuxCmd() *cobra.Command {
 		Long: "Upgrade one or all running tmux servers whose version is older than the " +
 			"installed tmux binary. Snapshots each target server first, then spawns a " +
 			"detached worker (Setsid) so the upgrade safely survives being run from " +
-			"inside the target server or HexoKit's web terminal.\n\n" +
+			"inside the target server or Grid's terminal.\n\n" +
 			"The detached worker stops the Grid daemon, kills each older tmux server, " +
 			"waits for sockets to unlink, restores every workspace layout (with agent " +
 			"resume by default; pass --no-resume for fresh shells), and restarts the daemon.\n\n" +
 			"Examples:\n" +
-			"  xk mux upgrade-tmux --all\n" +
-			"  xk mux upgrade-tmux work --yes\n" +
-			"  xk mux upgrade-tmux --all --no-resume --yes --json",
+			"  grid mux upgrade-tmux --all\n" +
+			"  grid mux upgrade-tmux work --yes\n" +
+			"  grid mux upgrade-tmux --all --no-resume --yes --json",
 		Args: usageArgs(cobra.ArbitraryArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if detachedRun {

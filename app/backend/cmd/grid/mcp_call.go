@@ -19,10 +19,10 @@ func newMCPCallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "call <tool>",
 		Short: "Run an MCP tool on a daemon and print its JSON envelope",
-		Long: "Run an MCP tool on a daemon. A call may change remote state. See tool annotations in 'xk mcp tools --json'.\n" +
+		Long: "Run an MCP tool on a daemon. A call may change remote state. See tool annotations in 'grid mcp tools --json'.\n" +
 			"Pass a JSON object with --input, or use --input - to read it from stdin. " +
 			"Output is a JSON envelope containing the text result. Image blocks are omitted.",
-		Example:      "  xk mcp call capture --host http://build-1:6123 --input '{\"target\":\"%3\"}'",
+		Example:      "  grid mcp call capture --host http://build-1:6133 --input '{\"target\":\"%3\"}'",
 		Args:         usageArgs(cobra.ExactArgs(1)),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

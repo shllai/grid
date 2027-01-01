@@ -36,23 +36,23 @@ func newGuiExecCmd() *cobra.Command {
 		Use:   "exec <cmd> [args…]",
 		Short: "Run a command on the GUI display (DISPLAY set)",
 		Long: `Run a command on the GUI display: resolves <cmd> on PATH and runs it
-with DISPLAY (and GRID_GUI_SOCKET) pointed at the rk-gui desktop — an existing
-DISPLAY is overridden; the rk display is the point.
+with DISPLAY (and GRID_GUI_SOCKET) pointed at the grid-gui desktop — an existing
+DISPLAY is overridden; the Grid display is the point.
 
-The default is a foreground passthrough: the rk process is replaced by the
+The default is a foreground passthrough: the grid process is replaced by the
 command, so the tty, signals, and the exit status are the command's. With
 --detach the command is started as its own session with stdio on /dev/null
-and rk returns immediately (the launcher shape an agent's shell needs for a
+and grid returns immediately (the launcher shape an agent's shell needs for a
 long-lived app).
 
 A literal -- ends flag parsing so dash-prefixed program args pass through.
 
 Examples:
-  xk gui exec xterm                          # runs in the foreground on the GUI display
-  xk gui exec --detach chromium https://example.com
-  xk gui exec xdotool key ctrl+l             # drive the display; pair with xk gui shot
+  grid gui exec xterm                          # runs in the foreground on the GUI display
+  grid gui exec --detach chromium https://example.com
+  grid gui exec xdotool key ctrl+l             # drive the display; pair with grid gui shot
 
-Refuses (exit 1) when the GUI is off or enabled but not running ('xk gui
+Refuses (exit 1) when the GUI is off or enabled but not running ('grid gui
 status' has the reason); on macOS the surface mirrors your live session
 view-only, so there is no display to run on.`,
 		Args:         cobra.MinimumNArgs(1),

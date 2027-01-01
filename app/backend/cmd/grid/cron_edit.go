@@ -65,7 +65,7 @@ func newCronEditCmd() *cobra.Command {
 			"repeating entry into one; the stored --deliver policy is kept, so " +
 			"pass --deliver when-idle as well if the one-shot should wait for an " +
 			"idle agent. A timed one-shot carries no --wake-on: clear it with --wake-on " +
-			"none in the same edit. Create a plan-done subscription with add. To clear its wake, provide a replacement schedule or remove it with xk cron rm. A change to the schedule " +
+			"none in the same edit. Create a plan-done subscription with add. To clear its wake, provide a replacement schedule or remove it with grid cron rm. A change to the schedule " +
 			"or the deliver policy logs a `rescheduled` line — the anchor reset: " +
 			"every/cron then count from the edit and a backoff streak restarts " +
 			"from the target's idle epoch. Target and creator are immutable: " +
@@ -77,13 +77,13 @@ func newCronEditCmd() *cobra.Command {
 			"not given); --wake-on none (or off) clears it, and either form logs " +
 			"no rescheduled line — wake_on carries no schedule anchor. Exits non-zero " +
 			"with `no entry <id>` when the id is unknown.",
-		Example: `  xk cron edit a3f9 --idle-every 3m
-  xk cron edit a3f9 --deliver skip-if-busy
-  xk cron edit a3f9 --backoff --min 2m --max 10m
-  xk cron edit k7q2 --in 45m
-  xk cron edit a3f9 --wake-on agent-state-change --wake-debounce 2m
-  xk cron edit a3f9 --wake-on none
-  xk cron edit a3f9 --name "morning digest"`,
+		Example: `  grid cron edit a3f9 --idle-every 3m
+  grid cron edit a3f9 --deliver skip-if-busy
+  grid cron edit a3f9 --backoff --min 2m --max 10m
+  grid cron edit k7q2 --in 45m
+  grid cron edit a3f9 --wake-on agent-state-change --wake-debounce 2m
+  grid cron edit a3f9 --wake-on none
+  grid cron edit a3f9 --name "morning digest"`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCronEdit(cmd, args[0], opts)

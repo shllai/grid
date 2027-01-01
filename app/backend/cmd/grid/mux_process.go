@@ -52,8 +52,8 @@ func newMuxProcessCmd() *cobra.Command {
 			"{\"ok\":true,\"result\":…} envelope.\n\n" +
 			"Targets: %N (pane), @N (window — resolves to its agent pane), " +
 			"=session:window (exact). Bare session:window names are rejected.",
-		Example: `  xk mux process %5
-  xk mux process %5 --json`,
+		Example: `  grid mux process %5
+  grid mux process %5 --json`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runMuxProcess(cmd, args[0], asJSON)

@@ -18,10 +18,10 @@ func newContextSaveCmd() *cobra.Command {
 		Use:   "save [--name <name>] [--json]",
 		Short: "Save a Markdown handoff summary from stdin",
 		Long: "Create a private note in the state home's contexts/ directory. Pipe a Markdown summary of at most 64 KiB. " +
-			"HexoKit adds a YAML header with the id, time and available agent, transcript path, cwd and git facts. " +
+			"Grid adds a YAML header with the id, time and available agent, transcript path, cwd and git facts. " +
 			"Stdout is the id, or a JSON receipt with --json. Exit 2 means invalid input and exit 1 means the save failed.",
-		Example: `  xk context save --name auth-refactor < note.md
-  xk context save --json < note.md`,
+		Example: `  grid context save --name auth-refactor < note.md
+  grid context save --json < note.md`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runContextSave(cmd, name, jsonOn)

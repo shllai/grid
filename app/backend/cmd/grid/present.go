@@ -51,18 +51,18 @@ func newPresentCmd() *cobra.Command {
 		Use:   "present <target> [--window[=name]] [--notify[=msg]]",
 		Short: "Show a file, directory, port, or URL to the user as a web tile",
 		Long: "Attach web content to the user's view. Alias of\n" +
-			"'xk tab web add <target> --show' on the caller's own tab (plus\n" +
-			"--window = 'xk tab new --layout web' then the add, and\n" +
+			"'grid tab web add <target> --show' on the caller's own tab (plus\n" +
+			"--window = 'grid tab new --layout web' then the add, and\n" +
 			"--notify): the target attaches to the tab's web-tab strip, the web\n" +
 			"tile is ensured in the tab's layout, and the tab is selected.\n\n" +
 			"The target resolves to one of:\n" +
-			"  ./mock.html          a file — served live, attached to this window\n" +
-			"  ./dist/              a directory — served live (index.html default)\n" +
-			"  :5173                a local port already serving — attached via /proxy/5173/\n" +
-			"  http://localhost:N/… same, rewritten to the relative /proxy/N/… form\n" +
-			"  $(xk url)/path       a URL on this host's local or canonical origin — attached as /path\n" +
-			"  $(xk whoami -q)/path same (canonical Tailscale HTTPS URL) — attached as /path\n" +
-			"  https://…            an external URL — attached verbatim\n\n" +
+			"  ./mock.html            a file — served live, attached to this window\n" +
+			"  ./dist/                a directory — served live (index.html default)\n" +
+			"  :5173                  a local port already serving — attached via /proxy/5173/\n" +
+			"  http://localhost:N/…   same, rewritten to the relative /proxy/N/… form\n" +
+			"  $(grid url)/path       a URL on this host's local or canonical origin — attached as /path\n" +
+			"  $(grid whoami -q)/path same (canonical Tailscale HTTPS URL) — attached as /path\n" +
+			"  https://…              an external URL — attached verbatim\n\n" +
 			"Stdout carries exactly the resolved URL (relative for /present, /proxy,\n" +
 			"and same-origin /path targets; absolute for external URLs). --window spawns a\n" +
 			"standalone iframe window instead; --notify sends a Web Push after\n" +

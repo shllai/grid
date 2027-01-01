@@ -80,6 +80,6 @@ the legacy tmux daemon through a one-off launchd job.`,
 	}
 	cmd.Flags().BoolP("force", "f", false, "SIGTERM a non-daemon port holder between stop and start")
 	cmd.Flags().Bool(viaLaunchdFlag, false, "Start the new daemon through a one-off launchd job so it gets its own resource coalition (macOS only)")
-	cmd.Flags().Bool("full", false, "Reset the tmux server itself: kill the whole rk-daemon server (siblings included)")
+	cmd.Flags().Bool("full", false, "Reset the legacy tmux daemon server itself (siblings included; tmux fallback only)")
 	return cmd
 }

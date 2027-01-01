@@ -1,55 +1,58 @@
-# HexoKit skill: change
+# Grid skill: change
 
 Use when the user wants a large repository change coordinated through one operator:
-**dedicated tmux server → operator → worker worktrees → integration branch → PR → main**.
-This is a workflow for operating HexoKit, shipped as `xk skill change` with the binary.
+**Host/Plan Operator Tab (`tab_<12>`) → worker worktrees → integration branch → PR → main**.
+This is a workflow for operating Grid, shipped as `grid skill change` with the binary.
 Honor the repository's instructions and the user's existing authorization throughout.
 
 ## Establish the change
 
 Derive or confirm the host, absolute repository path, target remote/branch, scope and
 acceptance checks. Use the user's target branch; otherwise derive the remote default.
-Check live `inventory` first for an operator already coordinating this same change.
-Reuse that work instead of spawning a duplicate. IDs are scoped to a host and server.
-Tools on one MCP endpoint operate only on that host; a server label is not an SSH host.
+Check live `grid operator status --json` and `inventory` first for an operator already
+coordinating this same change. Reuse that work instead of spawning a duplicate. Each host
+has one singleton Workspace (`host_<12>`) and one lazy `gmuxd` engine; tools on one MCP
+endpoint operate only on that host, and an optional tmux server label is not an SSH host.
 
-Assign a unique server label and integration branch, such as `payments-retry` and
-`change/payments-retry`. Labels allow 1–64 letters, digits, underscores or hyphens.
-Record the actual identities; examples here are placeholders, never facts to assume.
+Assign a unique change label (or optional tmux server label) and integration branch, such
+as `payments-retry` and `change/payments-retry`. Labels allow 1–64 letters, digits,
+underscores or hyphens. Record the actual identities; examples here are placeholders,
+never facts to assume.
 
-## Bootstrap through MCP
+## Bootstrap through MCP or CLI
 
 | Step | Tool and inputs | Evidence to retain |
 |------|-----------------|--------------------|
-| Discover | `inventory {}` | Observation time, server names, operator pane/window if present |
-| Create | `new_server {"name":"payments-retry"}` | `{report:"created",server,ephemeral:false}` |
-| Open operator | `operator {"server":"payments-retry","dir":"/abs/repo"}` | `{window,server,created,dir?,dir_rung?}` |
+| Discover | `inventory {}` | Observation time, live Tabs/servers, operator Tab/window if present |
+| Start/locate operator | `operator {"dir":"/abs/repo"}` (or with `{"server":"payments-retry"}` on tmux) | `{host_id, page_id, tab_id, created, url?, dir?, dir_rung?}` |
+| Optional tmux scratch | `new_server {"name":"payments-retry"}` (only when isolating on tmux) | `{report:"created",server,ephemeral:false}` |
 | Check operator | `inventory {"server":"payments-retry"}`; `capture {"server":"payments-retry","target":"@N"}` if needed | Live agent evidence and any boot/trust/login wall; creation alone is not readiness |
 | Hand off | `operator_request {"server":"payments-retry","template":"user-message","window":"@N","text":"…"}` | Request receipt; replace `@N` with the returned operator window |
 | Inspect | `inventory {"server":"payments-retry","agents_only":true}` | Live identities, cwd, lifecycle and errors |
 | Ask for status | `operator_request {"server":"payments-retry","template":"brief-me"}` | Submission receipt; operator's subsequent report is separate |
 
-Leave `ephemeral` false for durable project work: ephemeral servers skip snapshots
+Leave `ephemeral` false for durable tmux work: ephemeral servers skip snapshots
 and can be bulk reaped. A live name collision is a refusal, not a successful reuse.
 Inspect before retrying creation or a timed-out operator launch: it may already exist.
-An existing operator is returned with `created:false`; `dir` does not relocate it.
-Verify its pane cwd and existing assignment before handing it a new project.
+An existing Host Operator Tab is returned idempotently with `created:false`; `dir` does
+not relocate it. Verify its cwd and existing assignment before handing it a new project.
 Operator creation receipts do not certify boot or kickoff delivery. MCP can time
-out at 45s while the CLI's kickoff wait is longer; inspect the existing window
+out at 45s while the CLI's kickoff wait is longer; inspect the existing Tab/window
 before retrying. Wait for a live agent and judge any wall with `capture` before
 handoff. Resolve trust/geometry issues; escalate login walls to the human. Do not
 run a readiness sentinel after the CLI may already have delivered its kickoff.
-Server creation needs tmux; launching the operator needs fab and its configured provider.
-`operator_request` needs the daemon. Report a missing dependency or login wall precisely;
-do not create credentials or silently redirect the job to another host.
+Launching the operator needs fab and its configured provider; `operator_request` needs
+`gridd`. Report a missing dependency or login wall precisely; do not create credentials
+or silently redirect the job to another host.
 
 CLI equivalents (JSON receipts have the standard `ok`/`result` envelope):
 
 ```sh
-xk mux inventory --json
-xk mux new payments-retry --json
-xk operator -L payments-retry --dir /abs/repo --json
-xk operator request user-message -L payments-retry --window @N --text '<handoff>' --json
+grid operator status --json
+grid operator --dir /abs/repo --json
+grid mux inventory --json
+grid mux new payments-retry --json
+grid operator request user-message -L payments-retry --window @N --text '<handoff>' --json
 ```
 
 ## Handoff contract
@@ -61,8 +64,8 @@ placeholders before delivery. Default to `prepare-pr` when merge permission is
 absent; use `merge-after-checks` only when the user has authorized that merge.
 Preserve authorization already given; do not ask again merely to repeat it.
 
-> Coordinate this change through completion. Read `xk skill change`.
-> Change ID: <stable identity>; host: <host>; server: <server>.
+> Coordinate this change through completion. Read `grid skill change`.
+> Change ID: <stable identity>; host: <host>; operator tab: <tab_id or url>.
 > Repository: <absolute repository path>; target: <remote>/<branch>.
 > Integration branch: <branch>; status artifact: <absolute file path>.
 > Scope: <requested behavior and relevant exclusions>.
@@ -102,8 +105,8 @@ by queueing. A successful request means accepted/queued, not that the work finis
    recorded target and worker state before resuming; never reset it or duplicate it.
 2. Create only useful workers, with bounded tasks and separate worktrees/branches
    based on the integration branch. Give each worker scope, acceptance checks and
-   an absolute result-file path. Use `xk riff`/fab per repository conventions;
-   verify readiness before delivery (`xk skill messaging`). A parked login needs
+   an absolute result-file path. Use `grid riff`/fab per repository conventions;
+   verify readiness before delivery (`grid skill messaging`). A parked login needs
    human attention. After delivery, use lifecycle/file waits, not readiness probes.
 3. Track ownership and dependencies. A worker result names its branch, commit SHA,
    changed files, checks run and blockers. Commit and inspect the result before
@@ -125,7 +128,7 @@ by queueing. A successful request means accepted/queued, not that the work finis
 ## Durable status and completion
 
 Keep coordination artifacts outside the committed product diff, for example under
-the absolute git common directory at `hexokit/change/<server>/`. Record scope,
+the absolute git common directory at `grid/change/<label>/`. Record scope,
 target SHA, integration branch/worktree, operator identity, each worker's identities,
 result paths/commits/checks, integration checks, PR URL, blockers and observation time.
 Update the artifact at milestones and report a short summary in the operator chat.

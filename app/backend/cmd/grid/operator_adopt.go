@@ -18,14 +18,14 @@ import (
 func newOperatorAdoptCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "adopt [--from <fab-state.yaml>] [-L <server>] [--dry-run] [--json]",
-		Short: "Import fab's operator state file into rk's (read-only, never clobbers)",
-		Long: `Import the tracked items and branch_map of fab's operator state file into rk's
+		Short: "Import fab's operator state file into Grid's (read-only, never clobbers)",
+		Long: `Import the tracked items and branch_map of fab's operator state file into Grid's
 own state file for the server. The fab file is only read. Legacy shapes (the
 monitored, watches, autopilot, and notes sections, and retired fab-change
 items) convert in memory. Each fab note item's text becomes its first note;
 clock_override is not carried.
 
-Items are matched by id: an id already present in rk's file is left untouched
+Items are matched by id: an id already present in Grid's file is left untouched
 and reported as skipped, so re-running adopt adds only what is new. An invalid
 item is skipped with its id and reason, not fatal. A legacy file with a running
 autopilot queue is refused and nothing is written. When fab has no state file
@@ -38,9 +38,9 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator adopt --dry-run
-  xk operator adopt
-  xk operator adopt --from ~/.local/state/fab/operator/default.yaml --json
+  grid operator adopt --dry-run
+  grid operator adopt
+  grid operator adopt --from ~/.local/state/fab/operator/default.yaml --json
 
 Exit codes:
   0  adopted, nothing to adopt, or dry-run complete

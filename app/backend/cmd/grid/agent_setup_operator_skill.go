@@ -50,7 +50,7 @@ var gigSkillDirsFn = gigfacts.ReadSkillDirs
 
 // operatorSkillDescription is the frontmatter description: activation text for
 // a skill that should only ever run when typed explicitly.
-const operatorSkillDescription = "Grid Host Operator chat: coordinate workspaces, Linear Plan Machine plans, tracked items, and ad-hoc triage on grid-daemon. Use only when invoked as /grid-operator in the Host Operator window (`grid operator` opens it); loads the chat skill from `grid skill operator`."
+const operatorSkillDescription = "Grid Host Operator chat: coordinate Pages, Tabs, Linear Plan Machine plans, tracked items, and ad-hoc triage on this host Workspace. Use only when invoked as /grid-operator in the Host Operator Tab (`grid operator` opens it); loads the chat skill from `grid skill operator`."
 
 // operatorSkillBody is the shared Markdown body below the frontmatter.
 const operatorSkillBody = `# /grid-operator
