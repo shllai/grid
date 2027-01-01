@@ -565,23 +565,28 @@ describe("ShellTitlebarStrip host switcher (260731-4bqi)", () => {
     expect(bridge.switch).not.toHaveBeenCalled();
   });
 
-  it("includes Add Host… and Edit Hosts in the arrow-key roving cycle (the `+` opener seats Add Host… first)", async () => {
+  it("includes Add Host…, Link New Host…, and Edit Hosts in the arrow-key roving cycle (the `+` opener seats Add Host… first)", async () => {
     await renderInteractive(hosts, "darwin", true);
     fireEvent.click(screen.getByRole("button", { name: "Host menu" }));
     const rows = screen.getAllByRole("menuitemradio");
     const addHost = screen.getByRole("menuitem", { name: "Add Host…" });
+    const linkHost = screen.getByRole("menuitem", { name: "Link New Host…" });
     const editHosts = screen.getByRole("menuitem", { name: "Edit Hosts" });
     // `+` opens with Add Host… focused when an add path exists.
     await waitFor(() => {
       expect(document.activeElement).toBe(addHost);
     });
-    // ArrowDown moves to Edit Hosts, then wraps to the first host row.
+    // ArrowDown moves to Link New Host…, then Edit Hosts, then wraps to the first host row.
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(linkHost);
     fireEvent.keyDown(document, { key: "ArrowDown" });
     expect(document.activeElement).toBe(editHosts);
     fireEvent.keyDown(document, { key: "ArrowDown" });
     expect(document.activeElement).toBe(rows[0]);
     fireEvent.keyDown(document, { key: "ArrowUp" });
     expect(document.activeElement).toBe(editHosts);
+    fireEvent.keyDown(document, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(linkHost);
     fireEvent.keyDown(document, { key: "ArrowUp" });
     expect(document.activeElement).toBe(addHost);
   });
@@ -701,8 +706,12 @@ describe("ShellTitlebarStrip host menu — accent bars, waiting counts, reorder 
     fireEvent.click(screen.getByRole("button", { name: "Host menu" }));
     const rows = screen.getAllByRole("menuitemradio");
     const addHost = screen.getByRole("menuitem", { name: "Add Host…" });
+    const linkHost = screen.getByRole("menuitem", { name: "Link New Host…" });
     const editHosts = screen.getByRole("menuitem", { name: "Edit Hosts" });
     await waitFor(() => expect(document.activeElement).toBe(addHost));
+    fireEvent.keyDown(document, { key: "ArrowDown", altKey: true }); // roves to Link New Host…, never moves
+    expect(bridge.reorder).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(linkHost);
     fireEvent.keyDown(document, { key: "ArrowDown", altKey: true }); // roves to Edit Hosts, never moves
     expect(bridge.reorder).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(editHosts);
@@ -848,6 +857,7 @@ describe("ShellTitlebarStrip host menu — Remove + Edit Host dialog", () => {
       await waitFor(() => expect(document.activeElement).toBe(add));
       fireEvent.keyDown(document, { key: "ArrowDown" });
       fireEvent.keyDown(document, { key: "ArrowDown" });
+      fireEvent.keyDown(document, { key: "ArrowDown" });
     } else {
       await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole("menuitemradio")[0]));
     }
@@ -965,6 +975,10 @@ describe("ShellTitlebarStrip host menu — Remove + Edit Host dialog", () => {
     expect(bridge.removeConfirmed).toHaveBeenCalledWith("a");
     fireEvent.keyDown(document, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Edit Hosts" }));
+    expect(fireEvent.keyDown(document, { key: "Delete" })).toBe(true);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Link New Host…" }));
     expect(fireEvent.keyDown(document, { key: "Delete" })).toBe(true);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "ArrowUp" });

@@ -371,9 +371,11 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       buildRemoteActions({
         canonicalUrl: remoteCanonicalUrl,
         onOpenSettings: () => openSettings(SETTINGS_PLACES.hosts),
+        onLinkNewHost: () => openSettings(SETTINGS_PLACES.linkHost),
+        onAddExistingHost: () => openSettings(SETTINGS_PLACES.addHost),
         onCopyCanonicalUrl: (url) => {
           void copyToClipboard(url).then((ok) => {
-            addToast(ok ? "Canonical URL copied" : "Copy failed", ok ? "info" : "error");
+            addToast(ok ? "Address copied" : "Copy failed", ok ? "info" : "error");
           });
         },
       }),

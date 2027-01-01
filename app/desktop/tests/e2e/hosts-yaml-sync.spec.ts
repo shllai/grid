@@ -49,10 +49,10 @@ test("Settings → Hosts adds remote HTTPS host to hosts.yaml v2 without switchi
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByRole("tab", { name: "Hosts" }).click();
 
-    await settings.getByRole("button", { name: "+ Add host" }).click();
-    await settings.getByLabel("Host URL").fill(PEER_HOST_A);
+    await settings.getByRole("button", { name: "Add existing host" }).click();
+    await settings.getByLabel("Host address").fill(PEER_HOST_A);
     await settings.getByLabel("Name (optional)").fill("peer-a");
-    await settings.getByRole("button", { name: "Save" }).click();
+    await settings.getByRole("button", { name: /^Save/ }).click();
 
     await expect(settings.getByTestId("other-host-row-peer-a")).toBeVisible({ timeout: READY_TIMEOUT });
     await expect(settings).toBeVisible();
@@ -189,14 +189,15 @@ test("local host canonicalUrl blocks duplicate add while rendering strictly one 
     const rowA = settings.getByTestId("other-host-row-e2e A");
     await expect(rowA).toBeVisible({ timeout: READY_TIMEOUT });
     await expect(rowA.getByRole("button", { name: /^Copy/ })).toHaveCount(1);
-    await expect(rowA.getByRole("button", { name: "Copy URL for e2e A" })).toBeVisible();
+    await expect(rowA.getByRole("button", { name: "Copy address for e2e A" })).toBeVisible();
 
-    await settings.getByRole("button", { name: "+ Add host" }).click();
-    await settings.getByLabel("Host URL").fill(canonicalUrl);
+    await settings.getByRole("button", { name: "Add existing host" }).click();
+    await settings.getByLabel("Host address").fill(canonicalUrl);
     await settings.getByLabel("Name (optional)").fill("mac-dup");
-    await settings.getByRole("button", { name: "Save" }).click();
+    await settings.getByRole("button", { name: /^Save/ }).click();
 
-    await expect(settings.getByRole("alert")).toContainText(`Already registered as "e2e A" (${a})`);
+    // Repeat add of an existing host preserves identity cleanly with Open Workspace instead of duplicating.
+    await expect(settings.getByTestId("add-host-repeat-notice")).toContainText("Already registered as e2e A");
 
     const setRes = await pageB.evaluate(
       (url) =>
@@ -241,7 +242,7 @@ test("Switch to Host keeps workspace while hosts.configure lands on ?settings=ho
 
     await settingsA
       .getByTestId("other-host-row-e2e B")
-      .getByRole("button", { name: "Switch to Host" })
+      .getByRole("button", { name: "Open Workspace" })
       .click();
 
     const pageB = await pageByOrigin(app, b, READY_TIMEOUT);

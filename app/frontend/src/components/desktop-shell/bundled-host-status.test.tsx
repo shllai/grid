@@ -369,4 +369,127 @@ describe("BundledHostStatus", () => {
       expect(stop).toHaveBeenCalledOnce();
     });
   });
+
+  it("guides first launch with This computer above Other hosts, Link new host single command, bare *.ts.net add, and no SSH/xk copy", async () => {
+    const addFn = vi.fn().mockResolvedValue({ ok: true });
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      tailscale: {
+        expectRename: vi.fn(),
+        localStatus: vi.fn().mockResolvedValue({
+          ok: true,
+          localDaemon: {
+            installed: true,
+            mode: "supervised",
+            state: "running",
+            version: "4.0.0",
+            origin: "http://127.0.0.1:6133",
+            hostname: "macbook",
+            sessions: 0,
+          },
+          transportAvailable: true,
+          tailscale: {
+            state: "ready",
+            enabled: true,
+            canReachHosts: true,
+            canReceiveLinks: true,
+            canonicalUrl: "https://grid-macbook.tail1234.ts.net",
+          },
+        }),
+        localEnable: vi.fn(),
+        localRetry: vi.fn(),
+      },
+      hosts: {
+        list: vi.fn().mockResolvedValue({ ok: true, hosts: [] }),
+        add: addFn,
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn().mockResolvedValue({ ok: false, error: "offline" }),
+        check: vi.fn(),
+      },
+    };
+
+    const { container } = render(
+      <BundledHostStatus hostConn={makeConn({ hostId: null, origin: "", status: "offline" })} />,
+    );
+
+    const thisComputer = await screen.findByTestId("bundled-this-computer");
+    const otherHosts = screen.getByTestId("bundled-other-hosts");
+    expect(thisComputer.compareDocumentPosition(otherHosts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Link new host shows single SHL-233 command using verified source.
+    fireEvent.click(screen.getByTestId("bundled-link-host-toggle"));
+    expect(screen.getByTestId("bundled-link-host-command")).toHaveTextContent(
+      "curl -fsSL https://grid.hexokit.com/link | sh -s -- grid-macbook.tail1234.ts.net",
+    );
+
+    // Add existing host normalizes bare *.ts.net to https://.
+    fireEvent.change(screen.getByLabelText("Host URL"), {
+      target: { value: "grid-build.tail1234.ts.net" },
+    });
+    fireEvent.click(screen.getByTestId("bundled-add-direct-submit"));
+    await waitFor(() =>
+      expect(addFn).toHaveBeenCalledWith({
+        url: "https://grid-build.tail1234.ts.net",
+        switchToHost: true,
+      }),
+    );
+
+    // No SSH or xk copy on first launch.
+    expect(container.textContent).not.toMatch(/\bssh\b|\bxk\b/i);
+  });
+
+  it("shows one local connectivity outage banner when local gridd is stopped on a tailnet host disconnect", async () => {
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      tailscale: {
+        expectRename: vi.fn(),
+        localStatus: vi.fn().mockResolvedValue({
+          ok: true,
+          localDaemon: {
+            installed: true,
+            mode: "supervised",
+            state: "stopped",
+            version: "4.0.0",
+            origin: "http://127.0.0.1:6133",
+          },
+          transportAvailable: false,
+          tailscale: null,
+        }),
+        localEnable: vi.fn(),
+        localRetry: vi.fn(),
+      },
+      hosts: {
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          hosts: [
+            { id: "host_vm1", name: "Build VM", url: "https://grid-build.tail1234.ts.net", active: true },
+          ],
+        }),
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+      },
+    };
+
+    render(
+      <BundledHostStatus
+        hostConn={makeConn({
+          hostId: "host_vm1",
+          name: "Build VM",
+          origin: "https://grid-build.tail1234.ts.net",
+          status: "disconnected",
+          error: "transport_unavailable",
+        })}
+      />,
+    );
+
+    const banner = await screen.findByTestId("local-tailnet-outage-banner");
+    expect(banner).toHaveAttribute("data-outage-kind", "local_gridd_stopped");
+    expect(banner).toHaveTextContent("Local Grid service is stopped");
+  });
 });

@@ -33,6 +33,15 @@ Electron's duplicate `hosts.json` store and desktop SSH tunnel management (`ssh-
 
 `popout.ts` uses workspace URLs and popout search state. A guest may move between windows while retaining its web session. Local service actions in `local-daemon.ts` operate on supervised `gridd` even before registration.
 
+## Host linking workflows and local tailnet IPC
+
+`preload.ts` and `main.ts` expose additive `tailscale:local-status`, `tailscale:local-enable`, and `tailscale:local-retry` IPC handlers (strictly talking to verified loopback `gridd` with `X-Grid-Api-Version: 2`) plus `failureClass` classification (from `tailnet-transport.ts`) on `hosts:check` failures.
+
+- **Settings → Hosts** (`settings-remote-panel.tsx`, `settings-remote-this-host.tsx`, `settings-remote-other-hosts.tsx`) and first launch (`bundled-host-status.tsx`) render **This computer** above **Other hosts** even while viewing a remote host, displaying local `gridd` setup/status, Tailscale sign-in/approval/Tailnet Lock/certificate/error steps, distinct **Can reach other hosts** (`canReachHosts`) vs **This computer can receive links** (`canReceiveLinks`) diagnostics, and **Copy address**.
+- **Link new host** (`SETTINGS_PLACES.linkHost`) displays the single `https://grid.hexokit.com/link` command from this computer's verified canonical source, detects automatic registrations to offer **Open Workspace** with separate viewer reachability checks, and exposes in-place setup gating and manual `grid hosts add <url>` fallback when callbacks are unavailable or partial.
+- **Add existing host** (`SETTINGS_PLACES.addHost`) accepts HTTPS origins or bare `*.ts.net` names, previews reported name/color, saves offline without reciprocal registration, prompts **Set up Grid Tailscale** when outbound tailnet connectivity is missing, and handles repeat adds without duplicates. Both workflows are surfaced in `GridV2Sidebar`, `HostMenu`, and the command palette (`Host: Link new host`, `Host: Add existing host`).
+- **Outage diagnostics**: `classifyLocalOutage` (`lib/host-workflows.ts`) consolidates local `gridd`/Tailscale/transport outages into one local banner while leaving isolated remote VM failures scoped to that host row. Renaming and recoloring always go through the owning host's Settings API.
+
 ## Verification
 
 Use the Electron-free tests for `bundled-ui`, `deep-link`, `window-open`, `hosts-yaml`, `hosts`, `prefs`, and `grid-v2-bridge` to exercise path traversal, origin matching, strict `grid://open` revalidation, v2 registry parsing/locking, legacy SSH retirement, ID conflict handling, local deduplication, cache refresh/clear, and API v2 host-scoped Page/Tab IPC isolation. `just test-desktop-e2e registry-v2-cutover`, `bundled-ui-two-hosts`, `bundled-recovery-and-sync`, `bundled-navigation-resources`, and `tab-link-handoff` cover offline start, live `hosts.yaml` watch sync, ID conflict recovery, retired SSH migration notice, two independently bound servers, cross-host `grid://open` handoff with `401` auth retention, and visible unregistered-origin errors. Test switch, reconnect and credential failure with overlapping workspace names so wrong-host routing is observable.

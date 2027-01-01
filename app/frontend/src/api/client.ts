@@ -1966,10 +1966,14 @@ export interface HostSelfInfo {
 }
 
 export interface HostListEntry {
+  hostId?: string;
   name: string;
+  instanceColor?: string;
   url: string;
   canonicalUrl?: string;
   transport: HostTransport;
+  verified?: boolean;
+  default?: boolean;
 }
 
 export interface HostsListResponse {
@@ -1981,6 +1985,7 @@ export interface HostAddRequest {
   url: string;
   name?: string;
   noProbe?: boolean;
+  offline?: boolean;
 }
 
 export interface HostAddResponse {
@@ -2038,10 +2043,16 @@ function parseHostListEntry(value: unknown): HostListEntry | null {
     return null;
   }
   return {
+    ...(typeof value.hostId === "string" && value.hostId !== "" ? { hostId: value.hostId } : {}),
     name: value.name,
+    ...(typeof value.instanceColor === "string" && value.instanceColor !== ""
+      ? { instanceColor: value.instanceColor }
+      : {}),
     url: value.url,
     ...(typeof value.canonicalUrl === "string" ? { canonicalUrl: value.canonicalUrl } : {}),
     transport,
+    ...(typeof value.verified === "boolean" ? { verified: value.verified } : {}),
+    ...(value.default === true ? { default: true } : {}),
   };
 }
 

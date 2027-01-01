@@ -21,8 +21,19 @@ import {
   textSettingInputClass,
   useTextSettingDraft,
 } from "@/components/text-setting-core";
+import {
+  defaultTailnetNodeName,
+  deriveLocalCapabilities,
+  LOCAL_GRIDD_INSTALL_COMMAND,
+  type LocalDaemonFacts,
+} from "@/lib/host-workflows";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
-import { expectShellTailscaleRename, isShell, type ShellServer } from "@/lib/shell";
+import {
+  expectShellTailscaleRename,
+  isShell,
+  type ShellLocalDaemonStatus,
+  type ShellServer,
+} from "@/lib/shell";
 import { hostReach } from "@/lib/shell-strip";
 import type { TailscaleSignal } from "@/lib/tailscale-signal";
 
@@ -34,8 +45,24 @@ export type RemoteRegistrySlice = Pick<SettingsRegistry, "entries" | "settingVal
 };
 
 export interface SettingsRemoteThisHostProps {
+  /** `"this-computer"` renders the local machine section (always first, even in
+   *  remote view). `"viewing-remote"` renders the owning remote host's own
+   *  settings (name, color, its Tailscale, peers) below Other hosts. */
+  mode?: "this-computer" | "viewing-remote";
   hostName: string;
   rawHostname?: string;
+  /** Non-empty when in `"this-computer"` mode while viewing a different remote host. */
+  viewingRemoteName?: string;
+  onSwitchToLocal?: () => void;
+  /** Optional local gridd status (shell mode). */
+  localDaemon?: ShellLocalDaemonStatus | null;
+  localDaemonBusy?: boolean;
+  localDaemonError?: string;
+  onStartLocalDaemon?: () => Promise<void>;
+  onRestartLocalDaemon?: () => Promise<void>;
+  /** Override toggle/retry callbacks when managing local computer from a remote view. */
+  onToggleTailscale?: (enabled: boolean) => Promise<void>;
+  onRetryTailscale?: () => Promise<TailscaleSignal | null>;
   status: TailscaleSignal;
   registry: RemoteRegistrySlice;
   onStatusUpdate: (next: TailscaleSignal) => void;
@@ -87,13 +114,84 @@ function stepDotClass(phase: StepPhase): string {
   }
 }
 
-function TailscaleProgressStrip({ status }: { status: TailscaleSignal }) {
+export function TailscaleCapabilitiesStrip({
+  localDaemon,
+  status,
+}: {
+  localDaemon?: LocalDaemonFacts | null;
+  status: TailscaleSignal | null;
+}) {
+  const caps = deriveLocalCapabilities(localDaemon ?? null, status);
+  return (
+    <div
+      data-testid="tailscale-capabilities"
+      className="grid gap-1.5 sm:grid-cols-2 rounded border border-border/80 bg-bg-primary px-2.5 py-2 text-[11px]"
+    >
+      <div data-testid="capability-reach-hosts" className="space-y-0.5">
+        <div className="flex items-center gap-1.5 font-medium text-text-primary">
+          <span
+            aria-hidden="true"
+            className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+              caps.canReachHosts ? "bg-accent-green" : "bg-text-secondary/40"
+            }`}
+          />
+          <span>Can reach other hosts</span>
+          <span
+            className={`ml-auto text-[10px] ${
+              caps.canReachHosts ? "text-accent-green" : "text-text-secondary"
+            }`}
+          >
+            {caps.reachLabel}
+          </span>
+        </div>
+        <p className="text-[10px] text-text-secondary">{caps.reachDetail}</p>
+      </div>
+      <div data-testid="capability-receive-links" className="space-y-0.5">
+        <div className="flex items-center gap-1.5 font-medium text-text-primary">
+          <span
+            aria-hidden="true"
+            className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+              caps.canReceiveLinks
+                ? "bg-accent-green"
+                : caps.canReachHosts
+                  ? "bg-signal-yellow"
+                  : "bg-text-secondary/40"
+            }`}
+          />
+          <span>This computer can receive links</span>
+          <span
+            className={`ml-auto text-[10px] ${
+              caps.canReceiveLinks
+                ? "text-accent-green"
+                : caps.canReachHosts
+                  ? "text-signal-yellow"
+                  : "text-text-secondary"
+            }`}
+          >
+            {caps.receiveLabel}
+          </span>
+        </div>
+        <p className="text-[10px] text-text-secondary">{caps.receiveDetail}</p>
+      </div>
+    </div>
+  );
+}
+
+export function TailscaleProgressStrip({
+  status,
+  localDaemon,
+  showCapabilities = true,
+}: {
+  status: TailscaleSignal;
+  localDaemon?: LocalDaemonFacts | null;
+  showCapabilities?: boolean;
+}) {
   const phases = computeStepPhases(status);
   return (
     <div
       data-testid="tailscale-progress-strip"
       data-state={status.state}
-      className="my-2 rounded border border-border bg-bg-card px-3 py-2 space-y-1.5"
+      className="my-2 rounded border border-border bg-bg-card px-3 py-2 space-y-2"
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {STEP_LABELS.map((label, idx) => (
@@ -104,7 +202,10 @@ function TailscaleProgressStrip({ status }: { status: TailscaleSignal }) {
         ))}
       </div>
       {status.state === "waiting_cert" && (
-        <p className="text-[10px] text-text-secondary">Provisioning HTTPS certificate…</p>
+        <p data-testid="tailscale-waiting-cert-note" className="text-[10px] text-text-secondary">
+          Provisioning HTTPS certificate… Outbound connections to other hosts work now; receiving links waits until the
+          certificate is ready.
+        </p>
       )}
       {status.state === "ready" && (status.account || status.tailnet) && (
         <p className="text-[10px] text-text-secondary break-words">
@@ -116,7 +217,7 @@ function TailscaleProgressStrip({ status }: { status: TailscaleSignal }) {
           <code data-testid="remote-canonical-url" className="min-w-0 break-all text-xs text-text-primary">
             {status.canonicalUrl}
           </code>
-          <CopyValueButton value={status.canonicalUrl} label="Copy canonical URL" />
+          <CopyValueButton value={status.canonicalUrl} label="Copy address" text="Copy address" />
         </div>
       )}
       {status.hostnameSuffixed && status.assignedHostname && (
@@ -125,33 +226,42 @@ function TailscaleProgressStrip({ status }: { status: TailscaleSignal }) {
           under Advanced Tailscale → Tailnet node name).
         </p>
       )}
+      {showCapabilities && <TailscaleCapabilitiesStrip localDaemon={localDaemon} status={status} />}
     </div>
   );
 }
 
-function TailscaleStateActionCard({
+export function TailscaleStateActionCard({
   status,
   onStatusUpdate,
+  onRetryOverride,
 }: {
   status: TailscaleSignal;
   onStatusUpdate: (next: TailscaleSignal) => void;
+  onRetryOverride?: () => Promise<TailscaleSignal | null>;
 }) {
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState("");
   const authUrl = safeHttpUrl(status.authUrl);
   const docsUrl = safeHttpUrl(status.docsUrl);
 
-  if (status.state === "needs_login" && authUrl) {
+  if (status.state === "needs_login") {
     return (
       <ScopeRow scope="host" className="py-1">
         <div data-testid="tailscale-login-card" className="my-2 rounded border border-border bg-bg-card p-3 space-y-2">
-          <p className="text-xs text-text-primary">Sign in to connect this node to your tailnet.</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <a href={authUrl} target="_blank" rel="noopener noreferrer" className={chipClass}>
-              Sign in to Tailscale ↗
-            </a>
-            <CopyValueButton value={authUrl} label="Copy sign-in URL" />
-          </div>
+          <p className="text-xs text-text-primary">Sign in to connect this computer to your tailnet.</p>
+          <p className="text-[10px] text-text-secondary">
+            Signing in alone does not make an HTTPS endpoint ready — device approval (if enabled on your tailnet) and
+            HTTPS certificate issuance follow automatically.
+          </p>
+          {authUrl && (
+            <div className="flex flex-wrap items-center gap-2">
+              <a href={authUrl} target="_blank" rel="noopener noreferrer" className={chipClass}>
+                Sign in to Tailscale ↗
+              </a>
+              <CopyValueButton value={authUrl} label="Copy sign-in URL" />
+            </div>
+          )}
         </div>
       </ScopeRow>
     );
@@ -162,6 +272,9 @@ function TailscaleStateActionCard({
       <ScopeRow scope="host" className="py-1">
         <div data-testid="tailscale-approval-card" className="my-2 rounded border border-border bg-bg-card p-3 space-y-2">
           <p className="text-xs text-text-primary">This tailnet requires admin device approval before joining.</p>
+          <p className="text-[10px] text-text-secondary">
+            Approve this device in Tailscale admin. Certificate issuance starts automatically once approved.
+          </p>
           <a href={docsUrl ?? ADMIN_MACHINES_URL} target="_blank" rel="noopener noreferrer" className={chipClass}>
             Open admin machines ↗
           </a>
@@ -207,8 +320,11 @@ function TailscaleStateActionCard({
               onClick={() => {
                 setRetrying(true);
                 setRetryError("");
-                void postTailscaleRetry()
-                  .then((next) => onStatusUpdate(next))
+                const task = onRetryOverride ? onRetryOverride() : postTailscaleRetry();
+                void task
+                  .then((next) => {
+                    if (next) onStatusUpdate(next);
+                  })
                   .catch((err: unknown) =>
                     setRetryError(err instanceof Error && err.message ? err.message : "Retry failed"),
                   )
@@ -232,6 +348,124 @@ function TailscaleStateActionCard({
   return null;
 }
 
+function LocalGriddStatusRow({
+  localDaemon,
+  busy,
+  error,
+  onStart,
+  onRestart,
+}: {
+  localDaemon: ShellLocalDaemonStatus;
+  busy?: boolean;
+  error?: string;
+  onStart?: () => Promise<void>;
+  onRestart?: () => Promise<void>;
+}) {
+  if (!localDaemon.installed) {
+    return (
+      <PreferenceRow
+        label="Local Grid server"
+        sublabel="Optional for direct HTTPS hosts; required for Grid Tailscale and receiving host links"
+        scope="app"
+      >
+        <div
+          data-testid="this-computer-gridd-missing"
+          className="rounded border border-border bg-bg-card p-2.5 space-y-2 text-xs"
+        >
+          <p className="text-text-primary font-medium">Local gridd is not installed on this computer</p>
+          <p className="text-[10px] text-text-secondary">
+            Install the supervised local service to connect to tailnet hosts or accept automatic links:
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code
+              data-testid="this-computer-install-command"
+              className="rounded border border-border/70 bg-bg-primary px-2 py-1 font-mono text-[11px] text-text-primary"
+            >
+              {LOCAL_GRIDD_INSTALL_COMMAND}
+            </code>
+            <CopyValueButton value={LOCAL_GRIDD_INSTALL_COMMAND} label="Copy install command" />
+          </div>
+        </div>
+      </PreferenceRow>
+    );
+  }
+
+  const stateLabel =
+    localDaemon.state === "running"
+      ? "Running"
+      : localDaemon.state === "wedged"
+        ? "Not responding"
+        : "Stopped";
+  const dotClass =
+    localDaemon.state === "running"
+      ? "bg-accent-green"
+      : localDaemon.state === "wedged"
+        ? "bg-signal-yellow"
+        : "bg-text-secondary/50";
+
+  return (
+    <PreferenceRow
+      label="Local Grid server"
+      sublabel={
+        localDaemon.state === "running"
+          ? "Local gridd handles loopback Workspaces and Grid's embedded Tailscale node"
+          : "Start local gridd for local Workspaces, tailnet connections, and receiving host links"
+      }
+      scope="app"
+    >
+      <div
+        data-testid="this-computer-local-daemon"
+        data-state={localDaemon.state}
+        className="rounded border border-border bg-bg-card px-3 py-2 space-y-1.5 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true" className={`inline-block h-2 w-2 rounded-full ${dotClass}`} />
+            <span className="font-medium text-text-primary">{stateLabel}</span>
+            {localDaemon.version && (
+              <span className="text-[10px] text-text-secondary">v{localDaemon.version}</span>
+            )}
+            {localDaemon.origin && (
+              <code className="text-[10px] text-text-secondary">{localDaemon.origin}</code>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {localDaemon.state === "stopped" && onStart && (
+              <button
+                type="button"
+                data-testid="this-computer-start-gridd"
+                disabled={busy}
+                onClick={() => void onStart()}
+                className={chipClass}
+              >
+                {busy ? "Starting…" : "Start local server"}
+              </button>
+            )}
+            {localDaemon.state === "wedged" && onRestart && (
+              <button
+                type="button"
+                data-testid="this-computer-restart-gridd"
+                disabled={busy}
+                onClick={() => void onRestart()}
+                className={chipClass}
+              >
+                {busy ? "Restarting…" : "Restart local server"}
+              </button>
+            )}
+          </div>
+        </div>
+        {localDaemon.summary && (
+          <p className="text-[10px] text-text-secondary break-words">{localDaemon.summary}</p>
+        )}
+        {localDaemon.recoveryHint && (
+          <p className="text-[10px] text-text-secondary break-words">{localDaemon.recoveryHint}</p>
+        )}
+        <TextSettingError error={error ?? ""} />
+      </div>
+    </PreferenceRow>
+  );
+}
+
 function TailscaleHostnameRow({
   hostName,
   status,
@@ -245,7 +479,7 @@ function TailscaleHostnameRow({
 }) {
   const regHostname = registry.settingValue("tailscale.hostname");
   const value = typeof regHostname === "string" ? regHostname : "";
-  const fallbackPlaceholder = hostName ? `hk-${hostName}` : "hk-host";
+  const fallbackPlaceholder = defaultTailnetNodeName(hostName);
   const activeNodeName = status.assignedHostname || status.desiredHostname || fallbackPlaceholder;
   const currentEffective = (value || status.desiredHostname || activeNodeName).trim();
 
@@ -256,7 +490,7 @@ function TailscaleHostnameRow({
 
   const inShell = isShell();
   const draftTrim = draft.trim();
-  const missingHkPrefix = draftTrim !== "" && !draftTrim.toLowerCase().startsWith("hk-");
+  const missingGridPrefix = draftTrim !== "" && !draftTrim.toLowerCase().startsWith("grid-");
   const canSubmit =
     value !== ""
       ? draftTrim !== value.trim()
@@ -350,9 +584,9 @@ function TailscaleHostnameRow({
             autoComplete="off"
             className={`w-full max-w-[420px] bg-bg-inset text-text-primary px-2 py-1 border border-border rounded text-xs ${INPUT_COARSE} ${INPUT_FOCUS} placeholder:text-text-secondary`}
           />
-          {missingHkPrefix ? (
+          {missingGridPrefix ? (
             <p data-testid="tailscale-prefix-warning" className="text-[10px] text-signal-yellow">
-              <code>{draftTrim}</code> has no <code>hk-</code> prefix — if system <code>tailscaled</code> already uses{" "}
+              <code>{draftTrim}</code> has no <code>grid-</code> prefix — if another device already uses{" "}
               <code>{draftTrim}</code> on the tailnet, Tailscale will suffix it to <code>{draftTrim}-1</code>.
             </p>
           ) : (
@@ -366,7 +600,7 @@ function TailscaleHostnameRow({
           )}
           <p className="text-[10px] text-text-secondary">
             Changes this host&apos;s HTTPS URL and briefly reconnects active sessions.
-            {inShell ? " Desktop Shell will auto-migrate to the new URL." : ""}
+            {inShell ? " Grid Desktop will auto-migrate to the new URL." : ""}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -480,7 +714,7 @@ function TailscaleAdvancedDisclosure({
     (trimmed) => registry.commitSetting("tailscale.control_url", trimmed === "" ? null : trimmed),
   );
   const canSignOut = enabled || status.account !== "" || status.fqdn !== "";
-  const fallbackNode = hostName ? `hk-${hostName}` : "hk-host";
+  const fallbackNode = defaultTailnetNodeName(hostName);
   const activeNodeName = status.assignedHostname || status.desiredHostname || fallbackNode;
 
   return (
@@ -627,7 +861,7 @@ function RemotePeersSubsection({
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[10px] text-text-secondary">
-              Server-to-server MCP peers stored on {hostName}
+              Server-to-server peers stored on {hostName}
             </span>
             <button
               type="button"
@@ -684,7 +918,7 @@ function RemotePeersSubsection({
             <ul className="space-y-1">
               {peers.map((peer) => (
                 <li
-                  key={peer.name}
+                  key={peer.hostId || peer.url || peer.name}
                   className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/60 px-2.5 py-1.5 text-xs"
                 >
                   <div className="min-w-0 flex-1">
@@ -715,8 +949,18 @@ function RemotePeersSubsection({
 }
 
 export function SettingsRemoteThisHost({
+  mode = "this-computer",
   hostName,
   rawHostname,
+  viewingRemoteName,
+  onSwitchToLocal,
+  localDaemon,
+  localDaemonBusy,
+  localDaemonError,
+  onStartLocalDaemon,
+  onRestartLocalDaemon,
+  onToggleTailscale,
+  onRetryTailscale,
   status,
   registry,
   onStatusUpdate,
@@ -729,85 +973,177 @@ export function SettingsRemoteThisHost({
   onRemovePeer,
   onSharePeer,
 }: SettingsRemoteThisHostProps) {
-  const regEnabled = registry.settingValue("tailscale.enabled");
+  const isLocalComputerCard = mode === "this-computer";
+  const isRemoteViewLocalCard = isLocalComputerCard && Boolean(viewingRemoteName);
+  const regEnabled = !isRemoteViewLocalCard ? registry.settingValue("tailscale.enabled") : undefined;
   const enabled = typeof regEnabled === "boolean" ? regEnabled : status.enabled;
-  const showTailscaleControls = enabled || status.state !== "off";
-  const sshHostValue = registry.settingValue("ssh_host");
+  const localGriddUnavailable =
+    isLocalComputerCard &&
+    localDaemon !== undefined &&
+    localDaemon !== null &&
+    (!localDaemon.installed || localDaemon.state !== "running");
+  const showTailscaleControls = !localGriddUnavailable && (enabled || status.state !== "off");
+  const sshHostValue = !isRemoteViewLocalCard ? registry.settingValue("ssh_host") : "";
   const sshHost = typeof sshHostValue === "string" ? sshHostValue : "";
   const headingHint = rawHostname && rawHostname !== hostName ? rawHostname : "";
-  const offHintNode =
-    status.desiredHostname ||
-    (hostName ? `hk-${hostName.toLowerCase().replace(/\s+/g, "-")}` : "hk-host");
+  const offHintNode = status.desiredHostname || defaultTailnetNodeName(hostName);
+  const [enablingInline, setEnablingInline] = useState(false);
+  const [enableInlineError, setEnableInlineError] = useState("");
+
+  const commitTailscaleEnabled = async (on: boolean) => {
+    if (onToggleTailscale) {
+      await onToggleTailscale(on);
+      return;
+    }
+    await registry.commitSetting("tailscale.enabled", on);
+  };
+
+  const handleEnableButton = async () => {
+    if (enablingInline) return;
+    setEnableInlineError("");
+    setEnablingInline(true);
+    try {
+      await commitTailscaleEnabled(true);
+    } catch (err: unknown) {
+      setEnableInlineError(err instanceof Error && err.message ? err.message : "Failed to enable Tailscale");
+    } finally {
+      setEnablingInline(false);
+    }
+  };
+
+  const topicLabel = isLocalComputerCard
+    ? hostName
+      ? `This computer (${hostName})`
+      : "This computer"
+    : `Viewing host (${hostName})`;
 
   return (
     <SettingsTopic
-      label={`This host (${hostName})`}
+      label={topicLabel}
       hint={headingHint}
-      anchor={SETTINGS_PLACES.hostsThisHost}
+      anchor={isLocalComputerCard ? SETTINGS_PLACES.hostsThisHost : undefined}
       headerAction={
-        onRequestRenameSelf ? (
+        isRemoteViewLocalCard ? (
+          onSwitchToLocal ? (
+            <button type="button" onClick={onSwitchToLocal} className={chipClass}>
+              Open local Workspace
+            </button>
+          ) : undefined
+        ) : onRequestRenameSelf ? (
           <button type="button" onClick={onRequestRenameSelf} className={chipClass}>
             Rename
           </button>
         ) : undefined
       }
     >
-      <HostColorControl />
-      <PreferenceRow
-        label="Built-in Tailscale"
-        sublabel="Run an embedded Tailscale node inside Grid"
-        meta="tailscale.enabled"
-        scope="host"
-        htmlFor="settings-tailscale-enabled"
-      >
-        <BoolToggle
-          id="settings-tailscale-enabled"
-          label="Built-in Tailscale"
-          on={enabled}
-          commit={(on) => registry.commitSetting("tailscale.enabled", on)}
-        />
-      </PreferenceRow>
-      {!enabled && status.hostTailscaleServeUrl !== "" && (
-        <ScopeRow scope="host" className="py-2">
+      {isRemoteViewLocalCard && (
+        <ScopeRow scope="app" className="py-2">
           <div
-            role="status"
-            data-testid="tailscale-coexistence-banner"
-            className="rounded border border-border bg-bg-card px-3 py-2 text-xs text-text-secondary"
+            data-testid="this-computer-remote-view-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-bg-card px-3 py-2 text-xs"
           >
-            Host <code className="text-text-primary">tailscale serve</code> is active at{" "}
-            <code className="text-text-primary break-all">{status.hostTailscaleServeUrl}</code>. Enabling built-in
-            Tailscale runs a separate <code className="text-text-primary">hk-*</code> node alongside it without modifying
-            system <code className="text-text-primary">tailscaled</code>.
+            <span className="text-text-secondary">
+              <strong className="text-text-primary">This computer</strong> manages your local server, Tailscale
+              connectivity, and host registry. Currently viewing{" "}
+              <strong className="text-text-primary">{viewingRemoteName}</strong>.
+            </span>
           </div>
         </ScopeRow>
       )}
-      {!showTailscaleControls && (
-        <ScopeRow scope="host" className="py-1">
+
+      {!isRemoteViewLocalCard && <HostColorControl />}
+
+      {isLocalComputerCard && localDaemon && (
+        <LocalGriddStatusRow
+          localDaemon={localDaemon}
+          busy={localDaemonBusy}
+          error={localDaemonError}
+          onStart={onStartLocalDaemon}
+          onRestart={onRestartLocalDaemon}
+        />
+      )}
+
+      {!localGriddUnavailable && (
+        <PreferenceRow
+          label="Built-in Tailscale"
+          sublabel="Grid owns one embedded Tailscale node shared by Grid Desktop and the CLI"
+          meta="tailscale.enabled"
+          scope={isRemoteViewLocalCard ? "app" : "host"}
+          htmlFor={isLocalComputerCard ? "settings-tailscale-enabled" : "settings-remote-tailscale-enabled"}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <BoolToggle
+              id={isLocalComputerCard ? "settings-tailscale-enabled" : "settings-remote-tailscale-enabled"}
+              label="Built-in Tailscale"
+              on={enabled}
+              commit={commitTailscaleEnabled}
+            />
+            {!enabled && (
+              <button
+                type="button"
+                data-testid="enable-tailscale-btn"
+                disabled={enablingInline}
+                onClick={() => void handleEnableButton()}
+                className={chipClass}
+              >
+                {enablingInline ? "Enabling…" : "Enable Tailscale"}
+              </button>
+            )}
+          </div>
+          <TextSettingError error={enableInlineError} />
+        </PreferenceRow>
+      )}
+
+      {localGriddUnavailable && (
+        <ScopeRow scope="app" className="py-1">
+          <TailscaleCapabilitiesStrip localDaemon={localDaemon} status={status} />
+        </ScopeRow>
+      )}
+
+      {!localGriddUnavailable && !showTailscaleControls && (
+        <ScopeRow scope={isRemoteViewLocalCard ? "app" : "host"} className="py-1">
           <div
             data-testid="tailscale-off-hint"
-            className="my-2 rounded border border-border bg-bg-card px-3 py-2 text-[11px] text-text-secondary"
+            className="my-2 rounded border border-border bg-bg-card px-3 py-2 space-y-2 text-[11px] text-text-secondary"
           >
-            Built-in Tailscale is off. Turn it on for an automatic HTTPS URL (
-            <code className="text-text-primary">{offHintNode}.ts.net</code>) and one-command host linking.
+            <p>
+              Grid Tailscale is off. Turn it on for outbound tailnet connections and an automatic HTTPS address (
+              <code className="text-text-primary">{offHintNode}.ts.net</code>) to receive host links.
+            </p>
+            {isLocalComputerCard && <TailscaleCapabilitiesStrip localDaemon={localDaemon} status={status} />}
           </div>
         </ScopeRow>
       )}
+
       {showTailscaleControls && (
         <>
-          <ScopeRow scope="host" className="py-1">
-            <TailscaleProgressStrip status={status} />
+          <ScopeRow scope={isRemoteViewLocalCard ? "app" : "host"} className="py-1">
+            <TailscaleProgressStrip
+              status={status}
+              localDaemon={isLocalComputerCard ? localDaemon : null}
+              showCapabilities={isLocalComputerCard}
+            />
           </ScopeRow>
-          <TailscaleStateActionCard status={status} onStatusUpdate={onStatusUpdate} />
-          <TailscaleAccessRow status={status} registry={registry} />
-          <TailscaleAdvancedDisclosure
-            hostName={hostName}
-            enabled={enabled}
+          <TailscaleStateActionCard
             status={status}
-            registry={registry}
             onStatusUpdate={onStatusUpdate}
+            onRetryOverride={onRetryTailscale}
           />
+          {!isRemoteViewLocalCard && (
+            <>
+              <TailscaleAccessRow status={status} registry={registry} />
+              <TailscaleAdvancedDisclosure
+                hostName={hostName}
+                enabled={enabled}
+                status={status}
+                registry={registry}
+                onStatusUpdate={onStatusUpdate}
+              />
+            </>
+          )}
         </>
       )}
+
       {showPeers && (
         <RemotePeersSubsection
           hostName={hostName}
@@ -819,16 +1155,19 @@ export function SettingsRemoteThisHost({
           onSharePeer={onSharePeer}
         />
       )}
-      <TextSetting
-        id="settings-ssh-host"
-        label="SSH host"
-        meta="ssh_host"
-        value={sshHost}
-        placeholder="alias or user@host"
-        hint="Used verbatim in editor deeplinks; empty derives user@hostname"
-        anchor={SETTINGS_PLACES.sshHost}
-        commit={(trimmed) => registry.commitSetting("ssh_host", trimmed === "" ? null : trimmed)}
-      />
+
+      {!isRemoteViewLocalCard && (
+        <TextSetting
+          id="settings-ssh-host"
+          label="SSH host"
+          meta="ssh_host"
+          value={sshHost}
+          placeholder="alias or user@host"
+          hint="Used verbatim in editor deeplinks; empty derives user@hostname"
+          anchor={SETTINGS_PLACES.sshHost}
+          commit={(trimmed) => registry.commitSetting("ssh_host", trimmed === "" ? null : trimmed)}
+        />
+      )}
     </SettingsTopic>
   );
 }

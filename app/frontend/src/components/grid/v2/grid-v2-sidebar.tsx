@@ -1008,6 +1008,36 @@ export function GridV2Sidebar({
           );
         })}
 
+        {/* Host workflow shortcuts — Link new host & Add existing host */}
+        <div
+          data-testid="grid-v2-sidebar-host-actions"
+          className="pt-1.5 border-t border-border/50 flex flex-wrap items-center gap-1"
+        >
+          <button
+            type="button"
+            data-testid="sidebar-link-new-host"
+            onClick={() => {
+              openSettings(SETTINGS_PLACES.linkHost);
+              onDestinationSelected?.();
+            }}
+            className="flex-1 min-w-[90px] flex items-center justify-center gap-1 rounded border border-border/70 px-1.5 py-1 min-h-[26px] coarse:min-h-[36px] text-[11px] text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised transition-colors"
+          >
+            <PlusIcon size={11} />
+            <span className="truncate">Link new host</span>
+          </button>
+          <button
+            type="button"
+            data-testid="sidebar-add-existing-host"
+            onClick={() => {
+              openSettings(SETTINGS_PLACES.addHost);
+              onDestinationSelected?.();
+            }}
+            className="flex-1 min-w-[90px] flex items-center justify-center gap-1 rounded border border-border/70 px-1.5 py-1 min-h-[26px] coarse:min-h-[36px] text-[11px] text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised transition-colors"
+          >
+            <span className="truncate">Add existing host</span>
+          </button>
+        </div>
+
         {/* Plans Section */}
         <div className="pt-2 border-t border-border/60">
           <PlansSection

@@ -15,6 +15,10 @@ export type TailscaleState = (typeof TAILSCALE_STATES)[number];
 export type TailscaleSignal = {
   state: TailscaleState;
   enabled: boolean;
+  /** True when the embedded node can dial outbound to other tailnet hosts. */
+  canReachHosts: boolean;
+  /** True when the embedded node has an active HTTPS endpoint ready to receive callbacks/links. */
+  canReceiveLinks: boolean;
   desiredHostname: string;
   assignedHostname: string;
   hostnameSuffixed: boolean;
@@ -26,7 +30,6 @@ export type TailscaleSignal = {
   tailnet: string;
   allowTailnetMembers: boolean;
   tagged: boolean;
-  hostTailscaleServeUrl: string;
   canonicalUrl: string;
   error: string;
   hint: string;
@@ -55,6 +58,8 @@ export function narrowTailscaleSignal(data: unknown): TailscaleSignal {
     return {
       state: "off",
       enabled: false,
+      canReachHosts: false,
+      canReceiveLinks: false,
       desiredHostname: "",
       assignedHostname: "",
       hostnameSuffixed: false,
@@ -66,16 +71,26 @@ export function narrowTailscaleSignal(data: unknown): TailscaleSignal {
       tailnet: "",
       allowTailnetMembers: false,
       tagged: false,
-      hostTailscaleServeUrl: "",
       canonicalUrl: "",
       error: "",
       hint: "",
       docsUrl: "",
     };
   }
+  const canonicalUrl = asString(d.canonicalUrl);
+  const canReachHosts =
+    typeof d.canReachHosts === "boolean"
+      ? d.canReachHosts
+      : d.state === "ready" || d.state === "waiting_cert";
+  const canReceiveLinks =
+    typeof d.canReceiveLinks === "boolean"
+      ? d.canReceiveLinks
+      : d.state === "ready" && canonicalUrl !== "";
   return {
     state: d.state,
     enabled: d.enabled === true,
+    canReachHosts,
+    canReceiveLinks,
     desiredHostname: asString(d.desiredHostname),
     assignedHostname: asString(d.assignedHostname),
     hostnameSuffixed: d.hostnameSuffixed === true,
@@ -87,8 +102,7 @@ export function narrowTailscaleSignal(data: unknown): TailscaleSignal {
     tailnet: asString(d.tailnet),
     allowTailnetMembers: d.allowTailnetMembers === true,
     tagged: d.tagged === true,
-    hostTailscaleServeUrl: asString(d.hostTailscaleServeUrl),
-    canonicalUrl: asString(d.canonicalUrl),
+    canonicalUrl,
     error: asString(d.error),
     hint: asString(d.hint),
     docsUrl: asString(d.docsUrl),
