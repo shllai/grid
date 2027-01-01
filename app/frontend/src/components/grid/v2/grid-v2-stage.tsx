@@ -514,6 +514,7 @@ export function GridV2Stage({
             onSelectTab={onSelectTab}
             onCloseTab={onCloseTab}
             onCreateTabInPane={onCreateTabInPane}
+            onRenameTab={onRenameTab}
             onDragStartTab={(tid) => setDraggingTabId(tid)}
             onDragEndTab={() => {
               clearActiveGridTabDrag();

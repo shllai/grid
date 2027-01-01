@@ -184,6 +184,10 @@ export function SidebarPrChip({
         e.stopPropagation();
         if (!href) e.preventDefault();
       }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+      }}
+      data-no-dblclick-rename="true"
       onDragStart={(e) => e.preventDefault()}
       className={`relative z-10 inline-flex items-center gap-0.5 shrink-0 rounded px-1 py-px font-mono text-[10px] leading-none hover:bg-bg-well transition-colors ${item.prColorClass}`}
     >
@@ -356,6 +360,17 @@ function RowActionsMenu({
   );
 }
 
+function isInteractiveRenameExclusion(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    Boolean(
+      target.closest(
+        "a, input, textarea, [role='menu'], .rk-row-actions, [data-no-dblclick-rename='true']",
+      ),
+    )
+  );
+}
+
 export interface GridV2TabRowProps {
   hostKey: string;
   hostId: string;
@@ -406,49 +421,65 @@ export function GridV2TabRow({
   const isUnread = useTabUnreadFlag(hostKey, item, isCurrent, dismissedUnreadKeys);
 
   useEffect(() => {
-    setDraftTitle(displayTitle);
-  }, [displayTitle]);
+    if (!editing) {
+      setDraftTitle(displayTitle);
+    }
+  }, [displayTitle, editing]);
 
   useEffect(() => {
     if (editing) {
       editDoneRef.current = false;
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      });
+      inputRef.current?.focus();
+      inputRef.current?.select();
     }
   }, [editing]);
 
-  const commitRename = useCallback(() => {
-    if (editDoneRef.current) return;
-    editDoneRef.current = true;
-    const trimmed = draftTitle.trim();
-    setEditing(false);
-    if (!trimmed || (isTitleCustom && trimmed === displayTitle)) {
-      setDraftTitle(displayTitle);
-      return;
-    }
-    if (isSolo && pageModel.hasCustomTitle) {
-      callbacks.onRenamePage(pageModel.pageId, trimmed);
-    } else {
-      callbacks.onRenameTab(item.tabId, trimmed);
-    }
-  }, [
-    callbacks,
-    displayTitle,
-    draftTitle,
-    isSolo,
-    isTitleCustom,
-    item.tabId,
-    pageModel.hasCustomTitle,
-    pageModel.pageId,
-  ]);
+  const startEditing = useCallback(() => {
+    if (!canMutate || !hostAvailable || editing) return;
+    editDoneRef.current = false;
+    setMenuOpen(false);
+    setMoveSubmenuOpen(false);
+    setDraftTitle(displayTitle);
+    setEditing(true);
+  }, [canMutate, displayTitle, editing, hostAvailable]);
+
+  const commitRename = useCallback(
+    (source: "enter" | "blur") => {
+      if (editDoneRef.current) return;
+      editDoneRef.current = true;
+      const trimmed = draftTitle.trim();
+      setEditing(false);
+      if (
+        !trimmed ||
+        (source === "blur" && trimmed === displayTitle) ||
+        (isTitleCustom && trimmed === displayTitle)
+      ) {
+        setDraftTitle(displayTitle);
+        return;
+      }
+      if (isSolo && pageModel.hasCustomTitle) {
+        callbacks.onRenamePage(pageModel.pageId, trimmed);
+      } else {
+        callbacks.onRenameTab(item.tabId, trimmed);
+      }
+    },
+    [
+      callbacks,
+      displayTitle,
+      draftTitle,
+      isSolo,
+      isTitleCustom,
+      item.tabId,
+      pageModel.hasCustomTitle,
+      pageModel.pageId,
+    ],
+  );
 
   const onEditKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
-      commitRename();
+      commitRename("enter");
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -554,7 +585,7 @@ export function GridV2TabRow({
         key: "rename",
         label: "Rename",
         disabled: !hostAvailable,
-        onSelect: () => setEditing(true),
+        onSelect: () => startEditing(),
       },
       ...copyItems,
       {
@@ -574,6 +605,7 @@ export function GridV2TabRow({
     item.title,
     moveSubmenuOpen,
     otherPages,
+    startEditing,
     toast,
   ]);
 
@@ -590,6 +622,13 @@ export function GridV2TabRow({
       data-drop-tab-id={item.tabId}
       data-drop-over={String(isDropOver)}
       draggable={canMutate && !editing && hostAvailable}
+      onDoubleClick={(e) => {
+        if (!canMutate || !hostAvailable || editing) return;
+        if (isInteractiveRenameExclusion(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        startEditing();
+      }}
       onDragStart={(e) => {
         if (!canMutate || editing || !hostAvailable) {
           e.preventDefault();
@@ -643,8 +682,10 @@ export function GridV2TabRow({
             data-testid={`grid-v2-rename-input-${item.tabId}`}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             onKeyDown={onEditKeyDown}
-            onBlur={commitRename}
+            onBlur={() => commitRename("blur")}
             className="flex-1 min-w-0 rounded border border-accent bg-bg-inset px-1.5 py-0.5 text-xs text-text-primary outline-none"
           />
         </div>
@@ -737,6 +778,8 @@ export function GridV2TabRow({
       {/* Hover & focus-within accessible row actions */}
       {!editing && (
         <div
+          data-no-dblclick-rename="true"
+          onDoubleClick={(e) => e.stopPropagation()}
           className={`rk-row-actions absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded bg-bg-chrome-raised/95 px-0.5 transition-opacity ${
             menuOpen
               ? "opacity-100 pointer-events-auto"
@@ -847,30 +890,45 @@ export function GridV2PageGroup({
   const editDoneRef = useRef(false);
 
   useEffect(() => {
-    setDraftTitle(pageModel.title);
-  }, [pageModel.title]);
+    if (!editing) {
+      setDraftTitle(pageModel.title);
+    }
+  }, [editing, pageModel.title]);
 
   useEffect(() => {
     if (editing) {
       editDoneRef.current = false;
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      });
+      inputRef.current?.focus();
+      inputRef.current?.select();
     }
   }, [editing]);
 
-  const commitRename = useCallback(() => {
-    if (editDoneRef.current) return;
-    editDoneRef.current = true;
-    const trimmed = draftTitle.trim();
-    setEditing(false);
-    if (!trimmed || (pageModel.hasCustomTitle && trimmed === pageModel.title)) {
-      setDraftTitle(pageModel.title);
-      return;
-    }
-    callbacks.onRenamePage(pageModel.pageId, trimmed);
-  }, [callbacks, draftTitle, pageModel.hasCustomTitle, pageModel.pageId, pageModel.title]);
+  const startEditing = useCallback(() => {
+    if (!canMutate || !hostAvailable || editing) return;
+    editDoneRef.current = false;
+    setMenuOpen(false);
+    setDraftTitle(pageModel.title);
+    setEditing(true);
+  }, [canMutate, editing, hostAvailable, pageModel.title]);
+
+  const commitRename = useCallback(
+    (source: "enter" | "blur") => {
+      if (editDoneRef.current) return;
+      editDoneRef.current = true;
+      const trimmed = draftTitle.trim();
+      setEditing(false);
+      if (
+        !trimmed ||
+        (source === "blur" && trimmed === pageModel.title) ||
+        (pageModel.hasCustomTitle && trimmed === pageModel.title)
+      ) {
+        setDraftTitle(pageModel.title);
+        return;
+      }
+      callbacks.onRenamePage(pageModel.pageId, trimmed);
+    },
+    [callbacks, draftTitle, pageModel.hasCustomTitle, pageModel.pageId, pageModel.title],
+  );
 
   const isTabUnreadForRollup = useCallback(
     (tabId: string) => {
@@ -926,7 +984,7 @@ export function GridV2PageGroup({
         key: "rename-page",
         label: "Rename Page",
         disabled: !hostAvailable,
-        onSelect: () => setEditing(true),
+        onSelect: () => startEditing(),
       },
       {
         key: "close-page",
@@ -936,7 +994,7 @@ export function GridV2PageGroup({
         onSelect: () => callbacks.onClosePage(pageModel.pageId),
       },
     ],
-    [callbacks, hostAvailable, pageModel.pageId],
+    [callbacks, hostAvailable, pageModel.pageId, startEditing],
   );
 
   return (
@@ -968,6 +1026,13 @@ export function GridV2PageGroup({
       className="space-y-0.5"
     >
       <div
+        onDoubleClick={(e) => {
+          if (!canMutate || !hostAvailable || editing) return;
+          if (isInteractiveRenameExclusion(e.target)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          startEditing();
+        }}
         className={`group/row relative flex items-center gap-0.5 rounded px-1 min-h-[28px] coarse:min-h-[36px] text-xs transition-colors ${headerClass}`}
       >
         <button
@@ -975,10 +1040,12 @@ export function GridV2PageGroup({
           aria-expanded={expanded}
           aria-label={`${expanded ? "Collapse" : "Expand"} ${pageModel.title}`}
           data-testid={`grid-v2-page-fold-${pageModel.pageId}`}
+          data-no-dblclick-rename="true"
           onClick={(e) => {
             e.stopPropagation();
             onToggleExpand();
           }}
+          onDoubleClick={(e) => e.stopPropagation()}
           className="w-5 h-5 coarse:w-7 coarse:h-7 shrink-0 flex items-center justify-center rounded text-text-secondary hover:text-text-primary"
         >
           <ChevronIcon expanded={expanded} size={12} />
@@ -992,18 +1059,22 @@ export function GridV2PageGroup({
             data-testid={`grid-v2-rename-page-input-${pageModel.pageId}`}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                commitRename();
+                e.stopPropagation();
+                commitRename("enter");
               } else if (e.key === "Escape") {
                 e.preventDefault();
+                e.stopPropagation();
                 editDoneRef.current = true;
                 setDraftTitle(pageModel.title);
                 setEditing(false);
               }
             }}
-            onBlur={commitRename}
+            onBlur={() => commitRename("blur")}
             className="flex-1 min-w-0 rounded border border-accent bg-bg-inset px-1.5 py-0.5 text-xs text-text-primary outline-none"
           />
         ) : (
@@ -1077,6 +1148,8 @@ export function GridV2PageGroup({
         {/* Hover & focus-within Page actions (+ top-left, more menu) */}
         {canMutate && !editing && (
           <div
+            data-no-dblclick-rename="true"
+            onDoubleClick={(e) => e.stopPropagation()}
             className={`rk-row-actions absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded bg-bg-chrome-raised/95 px-0.5 transition-opacity ${
               menuOpen
                 ? "opacity-100 pointer-events-auto"

@@ -603,6 +603,134 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
     );
     await expect(page.getByTestId("grid-v2-menu-copy-id-tab_7kf3m9x2qp4d")).toBeEnabled();
   });
+
+  /**
+   * Proves: double-clicking a sidebar Tab row or Page header enters inline
+   * rename with focus while disabling drag, commits on Enter, cancels on
+   * Escape or whitespace-only input without mutating, and ignores double-clicks
+   * on nested interactive controls (fold chevron, row actions).
+   * Steps:
+   * 1. Load `/__grid-v2` on Release and verify double-clicking the Page fold chevron never opens a rename input.
+   * 2. Double-click the sidebar Operator Tab row, verify the focused input and `draggable="false"`, commit `"Primary Op"` with Enter, and verify Escape and whitespace-only cancel without mutating.
+   * 3. Double-click the sidebar Release Page header, verify the focused input, and commit `"Shipments"` with Enter.
+   */
+  test("renames sidebar Tab rows and Page headers via double-click while ignoring nested interactive controls", async ({
+    page,
+  }) => {
+    test.setTimeout(20_000);
+    await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+
+    await expect(page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d")).toBeVisible();
+
+    // 1. Fold chevron double-click never enters Page rename mode
+    await page.getByTestId("grid-v2-page-fold-pg_3mx8k4qp9w2d").dblclick();
+    await expect(page.getByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d")).toHaveCount(0);
+    if ((await page.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d").count()) === 0) {
+      await page.getByTestId("grid-v2-page-fold-pg_3mx8k4qp9w2d").click();
+    }
+    await expect(page.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toBeVisible();
+
+    // 2. Sidebar Tab row double-click rename + Escape & whitespace cancel
+    const tabRow = page.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d");
+    await page.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d").dblclick();
+    const sidebarTabInput = page.getByTestId("grid-v2-rename-input-tab_7kf3m9x2qp4d");
+    await expect(sidebarTabInput).toBeVisible();
+    await expect(sidebarTabInput).toBeFocused();
+    await expect(tabRow).toHaveAttribute("draggable", "false");
+    await sidebarTabInput.fill("Primary Op");
+    await sidebarTabInput.press("Enter");
+    await expect(page.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d")).toContainText(
+      "Primary Op",
+    );
+    await expect(tabRow).toHaveAttribute("draggable", "true");
+
+    await page.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d").dblclick();
+    await expect(sidebarTabInput).toBeVisible();
+    await sidebarTabInput.fill("Should Not Commit");
+    await sidebarTabInput.press("Escape");
+    await expect(sidebarTabInput).toHaveCount(0);
+    await expect(page.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d")).toContainText(
+      "Primary Op",
+    );
+
+    await page.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d").dblclick();
+    await sidebarTabInput.fill("   ");
+    await sidebarTabInput.press("Enter");
+    await expect(page.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d")).toContainText(
+      "Primary Op",
+    );
+
+    // 3. Sidebar Page header double-click rename
+    await page.getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d").dblclick();
+    const sidebarPageInput = page.getByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d");
+    await expect(sidebarPageInput).toBeVisible();
+    await expect(sidebarPageInput).toBeFocused();
+    await sidebarPageInput.fill("Shipments");
+    await sidebarPageInput.press("Enter");
+    await expect(page.getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d")).toContainText(
+      "Shipments",
+    );
+  });
+
+  /**
+   * Proves: double-clicking a Pane Tab Bar pill or solo Tab Toolbar title
+   * enters inline rename with focus while disabling drag, commits on Enter or
+   * blur, cancels on Escape without mutating, and ignores double-clicks on the
+   * solo drag grip and pill close button.
+   * Steps:
+   * 1. Load `/__grid-v2` on Release, double-click the Operator Pane Tab Bar pill, verify focus and `draggable="false"`, commit `"Control Desk"` on blur, and verify Escape cancels without mutating.
+   * 2. Switch to the solo Scratch Page, verify double-clicking the solo drag grip does not open rename, then double-click the solo toolbar title, verify focus and `draggable="false"`, and commit `"Sandbox"` with Enter.
+   */
+  test("renames Pane Tab Bar pills and solo Tab Toolbar titles via double-click while isolating close button and drag grip", async ({
+    page,
+  }) => {
+    test.setTimeout(20_000);
+    await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+
+    await expect(page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d")).toBeVisible();
+
+    // 1. Pill × close button never opens inline rename
+    await page.getByTestId("grid-v2-pane-pill-close-tab_7kf3m9x2qp4d").dispatchEvent("dblclick");
+    await expect(page.getByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d")).toHaveCount(0);
+
+    // 2. Pane Tab Bar pill double-click rename (blur commit + Escape cancel)
+    const pill = page.getByTestId("grid-v2-pane-pill-tab_7kf3m9x2qp4d");
+    await pill.locator("span.truncate").dblclick();
+    const pillInput = page.getByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d");
+    await expect(pillInput).toBeVisible();
+    await expect(pillInput).toBeFocused();
+    await expect(pill).toHaveAttribute("draggable", "false");
+    await pillInput.fill("Control Desk");
+    await pillInput.blur();
+    await expect(pill).toContainText("Control Desk");
+    await expect(pill).toHaveAttribute("draggable", "true");
+
+    await pill.locator("span.truncate").dblclick();
+    await expect(pillInput).toBeVisible();
+    await pillInput.fill("Cancelled Pill");
+    await pillInput.press("Escape");
+    await expect(pillInput).toHaveCount(0);
+    await expect(pill).toContainText("Control Desk");
+
+    // 2. Solo Tab Toolbar title double-click rename + drag grip isolation
+    await page.getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c").click();
+    const soloDrag = page.getByTestId("grid-v2-solo-drag-tab_9fx2r6m3vw7b");
+    await expect(soloDrag).toBeVisible();
+    await page.getByTestId("grid-v2-solo-grip-tab_9fx2r6m3vw7b").dblclick();
+    await expect(page.getByTestId("grid-v2-toolbar-rename-input-tab_9fx2r6m3vw7b")).toHaveCount(0);
+
+    await page.getByTestId("grid-v2-toolbar-title-tab_9fx2r6m3vw7b").dblclick();
+    const toolbarInput = page.getByTestId("grid-v2-toolbar-rename-input-tab_9fx2r6m3vw7b");
+    await expect(toolbarInput).toBeVisible();
+    await expect(toolbarInput).toBeFocused();
+    await expect(soloDrag).toHaveAttribute("draggable", "false");
+    await toolbarInput.fill("Sandbox");
+    await toolbarInput.press("Enter");
+    await expect(page.getByTestId("grid-v2-toolbar-title-tab_9fx2r6m3vw7b")).toHaveText("Sandbox");
+    await expect(soloDrag).toHaveAttribute("draggable", "true");
+  });
 });
 
 test.describe("Grid Pages v2 Pane Shell — Mobile (375x812)", () => {

@@ -506,4 +506,167 @@ describe("GridV2 Pane Tab Bar & Tab Toolbar", () => {
     fireEvent.click(screen.getByTestId("grid-v2-settings-section-tab_5dq9g4k8ns3a-appearance"));
     expect(onUpdateSettingsSection).toHaveBeenCalledWith("tab_5dq9g4k8ns3a", "appearance");
   });
+
+  it("supports double-click inline rename on Pane Tab Bar pills while isolating close button and disabling drag", () => {
+    const doc = withOrigin.workspace!;
+    const rec = withOrigin.tabs!;
+    const releasePage = doc.pages["pg_3mx8k4qp9w2d"];
+    if (releasePage.layout?.type !== "split") throw new Error("expected split");
+    const leftPane = releasePage.layout.children[0];
+    if (leftPane.type !== "pane") throw new Error("expected pane");
+
+    const onRenameTab = vi.fn();
+    const onCloseTab = vi.fn();
+
+    render(
+      <GridV2PaneTabBar
+        pane={leftPane}
+        workspace={doc}
+        reconciledTabs={rec}
+        onSelectTab={vi.fn()}
+        onCloseTab={onCloseTab}
+        onCreateTabInPane={vi.fn()}
+        onRenameTab={onRenameTab}
+      />,
+    );
+
+    // Double-clicking the pill's × close button does NOT enter rename mode
+    const closeBtn = screen.getByTestId("grid-v2-pane-pill-close-tab_4vn8p2w6ry9z");
+    fireEvent.doubleClick(closeBtn);
+    expect(screen.queryByTestId("grid-v2-pane-pill-rename-input-tab_4vn8p2w6ry9z")).toBeNull();
+
+    // Double-clicking a Tab pill enters inline rename, focuses/selects text, and disables drag
+    const pill = screen.getByTestId("grid-v2-pane-pill-tab_7kf3m9x2qp4d");
+    fireEvent.doubleClick(pill);
+    const input = screen.getByTestId(
+      "grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d",
+    ) as HTMLInputElement;
+    expect(input).toHaveFocus();
+    expect(input.value).toBe("Operator");
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Operator".length);
+    expect(pill).toHaveAttribute("draggable", "false");
+
+    const dtWhileEditing = makeDataTransfer();
+    fireEvent.dragStart(pill, { dataTransfer: dtWhileEditing });
+    expect(dtWhileEditing.getData(GRID_V2_TAB_DRAG_MIME)).toBe("");
+
+    // Enter commits rename and re-enables drag
+    fireEvent.change(input, { target: { value: "Control Desk" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onRenameTab).toHaveBeenCalledTimes(1);
+    expect(onRenameTab).toHaveBeenCalledWith("tab_7kf3m9x2qp4d", "Control Desk");
+    expect(screen.queryByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+    expect(pill).toHaveAttribute("draggable", "true");
+
+    // Escape cancels without mutating
+    onRenameTab.mockClear();
+    fireEvent.doubleClick(pill);
+    const escInput = screen.getByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(escInput, { target: { value: "Ignored" } });
+    fireEvent.keyDown(escInput, { key: "Escape" });
+    expect(onRenameTab).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+
+    // Whitespace-only cancels without mutating; blur commits when changed, skips when unchanged
+    fireEvent.doubleClick(pill);
+    const blankInput = screen.getByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(blankInput, { target: { value: "   " } });
+    fireEvent.blur(blankInput);
+    expect(onRenameTab).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(pill);
+    const unchangedInput = screen.getByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.blur(unchangedInput);
+    expect(onRenameTab).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(pill);
+    const blurCommitInput = screen.getByTestId("grid-v2-pane-pill-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(blurCommitInput, { target: { value: "Blurred Title" } });
+    fireEvent.blur(blurCommitInput);
+    expect(onRenameTab).toHaveBeenCalledWith("tab_7kf3m9x2qp4d", "Blurred Title");
+  });
+
+  it("supports double-click inline rename on solo Tab toolbar title while ignoring drag grip and action buttons", () => {
+    const doc = withOrigin.workspace!;
+    const rec = withOrigin.tabs!;
+    const onRenameTab = vi.fn();
+
+    render(
+      <ToastProvider>
+        <GridV2TabToolbar
+          tab={doc.tabs["tab_7kf3m9x2qp4d"]}
+          reconciled={rec["tab_7kf3m9x2qp4d"]}
+          workspace={doc}
+          selection={withOrigin.selection}
+          isSolo
+          paneCount={1}
+          paneWidth={800}
+          isMaximized={false}
+          onSplitTab={vi.fn()}
+          onCloseTab={vi.fn()}
+          onToggleMaximize={vi.fn()}
+          onCreateTabInPane={vi.fn()}
+          onRenameTab={onRenameTab}
+          onMoveTabToPage={vi.fn()}
+          onMoveTabToNewPage={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+
+    // Double-clicking drag grip or toolbar action buttons does NOT open rename input
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-solo-grip-tab_7kf3m9x2qp4d"));
+    expect(screen.queryByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-split-h-tab_7kf3m9x2qp4d"));
+    expect(screen.queryByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-close-tab-tab_7kf3m9x2qp4d"));
+    expect(screen.queryByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+
+    // Double-clicking solo title enters inline rename, focuses/selects text, and disables drag
+    const soloDrag = screen.getByTestId("grid-v2-solo-drag-tab_7kf3m9x2qp4d");
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-toolbar-title-tab_7kf3m9x2qp4d"));
+    const input = screen.getByTestId(
+      "grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d",
+    ) as HTMLInputElement;
+    expect(input).toHaveFocus();
+    expect(input.value).toBe("Operator");
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Operator".length);
+    expect(soloDrag).toHaveAttribute("draggable", "false");
+
+    const dtWhileEditing = makeDataTransfer();
+    fireEvent.dragStart(soloDrag, { dataTransfer: dtWhileEditing });
+    expect(dtWhileEditing.getData(GRID_V2_TAB_DRAG_MIME)).toBe("");
+
+    // Enter commits rename and restores draggable
+    fireEvent.change(input, { target: { value: "Solo Terminal" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onRenameTab).toHaveBeenCalledTimes(1);
+    expect(onRenameTab).toHaveBeenCalledWith("tab_7kf3m9x2qp4d", "Solo Terminal");
+    expect(screen.queryByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+    expect(soloDrag).toHaveAttribute("draggable", "true");
+
+    // Escape cancels without mutating
+    onRenameTab.mockClear();
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-toolbar-title-tab_7kf3m9x2qp4d"));
+    const escInput = screen.getByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(escInput, { target: { value: "Never Saved" } });
+    fireEvent.keyDown(escInput, { key: "Escape" });
+    expect(onRenameTab).not.toHaveBeenCalled();
+
+    // Whitespace-only cancels; blur commits when changed
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-toolbar-title-tab_7kf3m9x2qp4d"));
+    const blankInput = screen.getByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(blankInput, { target: { value: "   " } });
+    fireEvent.blur(blankInput);
+    expect(onRenameTab).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-toolbar-title-tab_7kf3m9x2qp4d"));
+    const blurInput = screen.getByTestId("grid-v2-toolbar-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(blurInput, { target: { value: "Renamed On Blur" } });
+    fireEvent.blur(blurInput);
+    expect(onRenameTab).toHaveBeenCalledWith("tab_7kf3m9x2qp4d", "Renamed On Blur");
+  });
 });

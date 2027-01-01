@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FloatingPortal,
   autoUpdate,
@@ -16,7 +16,7 @@ import { HeadsetIcon } from "@/components/sidebar/icons";
 import { TileCloseGlyph } from "@/components/top-bar-icons";
 import { useOccludes } from "@/hooks/use-occludes";
 import { pinDragImage } from "@/lib/drag-image";
-import { resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
+import { hasCustomTabTitle, resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
 import { tabKindMeta } from "@/lib/grid-v2-layout";
 import {
   clearActiveGridTabDrag,
@@ -37,6 +37,7 @@ export interface GridV2PaneTabBarProps {
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCreateTabInPane: (anchorTabId: string, kind: TabKind) => void;
+  onRenameTab?: (tabId: string, title: string) => void;
   onDragStartTab?: (tabId: string) => void;
   onDragEndTab?: () => void;
 }
@@ -129,10 +130,51 @@ export function GridV2PaneTabBar({
   onSelectTab,
   onCloseTab,
   onCreateTabInPane,
+  onRenameTab,
   onDragStartTab,
   onDragEndTab,
 }: GridV2PaneTabBarProps) {
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const editDoneRef = useRef(false);
+
+  useEffect(() => {
+    if (editingTabId && !pane.tab_ids.includes(editingTabId)) {
+      setEditingTabId(null);
+    }
+  }, [editingTabId, pane.tab_ids]);
+
+  useEffect(() => {
+    if (!editingTabId) return;
+    editDoneRef.current = false;
+    editInputRef.current?.focus();
+    editInputRef.current?.select();
+  }, [editingTabId]);
+
+  const commitRename = useCallback(
+    (tab: TabV2, currentDisplayTitle: string, source: "enter" | "blur") => {
+      if (editDoneRef.current) return;
+      editDoneRef.current = true;
+      const trimmed = draftTitle.trim();
+      setEditingTabId(null);
+      if (
+        !trimmed ||
+        (source === "blur" && trimmed === currentDisplayTitle) ||
+        (hasCustomTabTitle(tab) && trimmed === currentDisplayTitle)
+      ) {
+        return;
+      }
+      onRenameTab?.(tab.id, trimmed);
+    },
+    [draftTitle, onRenameTab],
+  );
+
+  const cancelRename = useCallback(() => {
+    editDoneRef.current = true;
+    setEditingTabId(null);
+  }, []);
 
   const { refs, floatingStyles, context } = useFloating({
     open: chooserOpen,
@@ -171,6 +213,7 @@ export function GridV2PaneTabBar({
         );
         const kindMeta = tabKindMeta(t.kind);
         const tabTitle = resolveTabDisplayTitle(t, rec);
+        const isEditing = editingTabId === t.id;
 
         return (
           <div
@@ -181,11 +224,12 @@ export function GridV2PaneTabBar({
             data-testid={`grid-v2-pane-pill-${tid}`}
             data-drag-source="pane-pill"
             data-active={String(active)}
-            draggable
+            draggable={!isEditing}
             onDragStart={(e) => {
               if (
-                e.target instanceof HTMLElement &&
-                e.target.closest("[data-pill-close='true']")
+                isEditing ||
+                (e.target instanceof HTMLElement &&
+                  e.target.closest("[data-pill-close='true'], input"))
               ) {
                 e.preventDefault();
                 return;
@@ -205,15 +249,35 @@ export function GridV2PaneTabBar({
               clearActiveGridTabDrag();
               onDragEndTab?.();
             }}
-            onClick={() => onSelectTab(t.id)}
+            onClick={() => {
+              if (isEditing) return;
+              onSelectTab(t.id);
+            }}
+            onDoubleClick={(e) => {
+              if (!onRenameTab || isEditing) return;
+              if (
+                e.target instanceof HTMLElement &&
+                e.target.closest("[data-pill-close='true'], button, input")
+              ) {
+                return;
+              }
+              e.preventDefault();
+              e.stopPropagation();
+              editDoneRef.current = false;
+              setDraftTitle(tabTitle);
+              setEditingTabId(t.id);
+            }}
             onKeyDown={(e) => {
+              if (isEditing) return;
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 onSelectTab(t.id);
               }
             }}
-            title={`${tabTitle} · Drag to move`}
-            className={`group inline-flex items-center gap-1.5 rounded px-2 text-[11px] font-mono max-w-[190px] min-w-0 shrink-0 cursor-pointer transition-colors ${controlClass({
+            title={isEditing ? undefined : `${tabTitle} · Drag to move`}
+            className={`group inline-flex items-center gap-1.5 rounded px-2 text-[11px] font-mono ${
+              isEditing ? "max-w-[240px]" : "max-w-[190px]"
+            } min-w-0 shrink-0 cursor-pointer transition-colors ${controlClass({
               variant: "icon",
               box: "height",
               glint: false,
@@ -226,7 +290,34 @@ export function GridV2PaneTabBar({
             <span aria-hidden="true" className="text-text-muted shrink-0">
               {kindMeta.glyph}
             </span>
-            <span className="truncate">{tabTitle}</span>
+            {isEditing ? (
+              <input
+                ref={editInputRef}
+                type="text"
+                aria-label={`Rename ${tabTitle}`}
+                data-testid={`grid-v2-pane-pill-rename-input-${t.id}`}
+                value={draftTitle}
+                maxLength={60}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitRename(t, tabTitle, "enter");
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelRename();
+                  }
+                }}
+                onBlur={() => commitRename(t, tabTitle, "blur")}
+                className="min-w-[64px] w-28 max-w-[140px] rounded border border-accent bg-bg-inset px-1 py-0 text-[11px] font-mono text-text-primary outline-none"
+              />
+            ) : (
+              <span className="truncate">{tabTitle}</span>
+            )}
             {operator && (
               <span
                 data-testid={`grid-v2-pane-pill-operator-${t.id}`}
@@ -261,6 +352,7 @@ export function GridV2PaneTabBar({
                 e.stopPropagation();
               }}
               onMouseDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 onCloseTab(t.id);
