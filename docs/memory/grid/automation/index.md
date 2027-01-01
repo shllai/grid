@@ -18,6 +18,6 @@ description: "Linear plans, agent sessions, Operator, Autopilot, scheduling and 
 | [linear-accounts](linear-accounts.md) | Linear authentication, per-account credentials, OAuth callback, routing, cache partitions and plan discovery. |
 | [mcp](mcp.md) | MCP tool policy, HTTP and stdio transports, local-only targeting, execution guardrails and the optional OpenAI tunnel. |
 | [operator](operator.md) | Role-based Host/Plan Operator tab bindings, HostLoop cadence, ephemeral headless chores inside gridd, single-writer state, and Tab-close reconciliation. |
-| [plan-machine](plan-machine.md) | Server tick, frontier classification, Linear default states, PR and result verification, drift, recovery and human decisions. |
+| [plan-machine](plan-machine.md) | Server tick, frontier classification, Linear default states, pause gating, retargeting, PR and result verification, drift, recovery and human decisions. |
 | [planning](planning.md) | Composable grid plan commands, preview and routing rules, milestones, issue consolidation and relation handling. |
 | [riff](riff.md) | Grid worker spawning, worktree rollback, operation receipts, API deduplication and issue charting. |
