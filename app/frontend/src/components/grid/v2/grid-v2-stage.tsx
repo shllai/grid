@@ -9,6 +9,7 @@ import {
 import type { GridTerminalExportHandle } from "@/components/grid-terminal/grid-terminal";
 import type { DagZoomCommand } from "@/components/plan/dag-canvas";
 import { useOptionalToast } from "@/components/toast";
+import { useOptionalClientTabs } from "@/contexts/client-tabs-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import {
   PAGE_SPLIT_GAP_PX,
@@ -46,6 +47,11 @@ import {
   type WorkspaceSelection,
 } from "@/types/grid-v2";
 import { GridV2PaneTabBar } from "./grid-v2-pane-tab-bar";
+import {
+  GridV2ClientTabBody,
+  GridV2ClientTabPane,
+  GridV2ClientTabToolbar,
+} from "./grid-v2-client-tab-pane";
 import type {
   PlanActionCommand,
   PlanTabSummary,
@@ -175,6 +181,72 @@ function PageSplitSash({
   );
 }
 
+function ClientSplitSash({
+  dir,
+  ratio,
+  containerEl,
+  onResizeDragChange,
+  onRatioChange,
+}: {
+  dir: SplitDir;
+  ratio: number;
+  containerEl: HTMLDivElement | null;
+  onResizeDragChange: (dragging: boolean) => void;
+  onRatioChange: (nextRatio: number) => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const ratioRef = useRef(ratio);
+  ratioRef.current = ratio;
+  const isHorizontal = dir === "h";
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !containerEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = containerEl.getBoundingClientRect();
+    const axisPx = Math.max(1, (isHorizontal ? rect.width : rect.height) - PAGE_SPLIT_GAP_PX);
+    const start = isHorizontal ? e.clientX : e.clientY;
+    const baseRatio = ratioRef.current;
+    setDragging(true);
+    onResizeDragChange(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const cur = isHorizontal ? ev.clientX : ev.clientY;
+      const delta = cur - start;
+      onRatioChange(baseRatio + delta / axisPx);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setDragging(false);
+      onResizeDragChange(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation={isHorizontal ? "vertical" : "horizontal"}
+      aria-label="Resize client-local pane"
+      data-testid="grid-v2-client-split-sash"
+      onPointerDown={onPointerDown}
+      onDoubleClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onRatioChange(0.5);
+      }}
+      className={`shrink-0 select-none ${
+        isHorizontal ? "w-[6px] cursor-col-resize" : "h-[6px] cursor-row-resize"
+      } ${dragging ? "bg-accent" : "bg-border/60 hover:bg-accent/60"}`}
+    />
+  );
+}
+
 /**
  * Clean-break v2 Page split stage (`LayoutNodeV2`).
  *
@@ -215,8 +287,10 @@ export function GridV2Stage({
   onRegisterExportHandle,
 }: GridV2StageProps) {
   const toast = useOptionalToast();
+  const clientTabs = useOptionalClientTabs();
   const isMobile = useIsMobile();
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const clientSplitContainerRef = useRef<HTMLDivElement | null>(null);
   const splitRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const paneRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
 
@@ -483,11 +557,43 @@ export function GridV2Stage({
     [onMoveTab],
   );
 
+  const hasClientTabs = Boolean(clientTabs && clientTabs.tabs.length > 0);
+  const showClientSplitBeside = Boolean(
+    hasClientTabs && clientTabs?.splitBeside && !isMobile,
+  );
+  const dockedClientTabs =
+    hasClientTabs && clientTabs && !clientTabs.splitBeside ? clientTabs.tabs : [];
+
+  const dockedHostActiveTabId = useMemo(() => {
+    if (dockedClientTabs.length === 0 || !page.layout) return null;
+    if (selection.focused_tab_id) {
+      const focusedPane = findPaneByTab(page.layout, selection.focused_tab_id);
+      if (focusedPane) return focusedPane.active_tab_id;
+    }
+    return topLeftPane(page.layout)?.active_tab_id ?? null;
+  }, [dockedClientTabs.length, page.layout, selection.focused_tab_id]);
+
+  const handleSelectHostTabFromPane = useCallback(
+    (tabId: string) => {
+      if (clientTabs && !clientTabs.splitBeside && clientTabs.activeClientTabId !== null) {
+        clientTabs.focusClientTab(null);
+      }
+      onSelectTab(tabId);
+    },
+    [clientTabs, onSelectTab],
+  );
+
   const renderPane = (pane: LayoutPaneNode, path: number[]) => {
     const activeTabId = pane.active_tab_id;
     const activeTab = workspace.tabs[activeTabId];
-    const isFocusedPane = selection.focused_tab_id === activeTabId;
-    const isSolo = pane.tab_ids.length <= 1;
+    const isDockedPane =
+      dockedClientTabs.length > 0 && activeTabId === dockedHostActiveTabId;
+    const paneClientTabs = isDockedPane ? dockedClientTabs : [];
+    const activeDockedClientTab =
+      isDockedPane && clientTabs?.activeClientTab ? clientTabs.activeClientTab : null;
+    const isFocusedPane =
+      selection.focused_tab_id === activeTabId || Boolean(activeDockedClientTab);
+    const isSolo = pane.tab_ids.length + paneClientTabs.length <= 1;
     const slotKey = pathKey(path);
     const measuredWidth = paneWidths[slotKey];
 
@@ -501,9 +607,14 @@ export function GridV2Stage({
         data-testid={`grid-v2-pane-slot-${activeTabId}`}
         data-focused-pane={String(isFocusedPane)}
         data-pane-tab-count={String(pane.tab_ids.length)}
+        data-active-client-tab-id={activeDockedClientTab?.id ?? ""}
         onDrop={(e) => handleDropOnPaneOrStage(e, activeTabId)}
         className={`flex flex-col h-full min-h-0 min-w-0 rounded border overflow-hidden ${
-          isFocusedPane ? "border-accent" : "border-border"
+          activeDockedClientTab
+            ? "border-dashed border-accent/70"
+            : isFocusedPane
+              ? "border-accent"
+              : "border-border"
         }`}
       >
         {!isSolo && (
@@ -511,10 +622,14 @@ export function GridV2Stage({
             pane={pane}
             workspace={workspace}
             reconciledTabs={reconciledTabs}
-            onSelectTab={onSelectTab}
+            clientTabs={paneClientTabs}
+            activeClientTabId={activeDockedClientTab?.id ?? null}
+            onSelectTab={handleSelectHostTabFromPane}
             onCloseTab={onCloseTab}
             onCreateTabInPane={onCreateTabInPane}
             onRenameTab={onRenameTab}
+            onFocusClientTab={(cid) => clientTabs?.focusClientTab(cid)}
+            onCloseClientTab={(cid) => clientTabs?.closeClientTab(cid)}
             onDragStartTab={(tid) => setDraggingTabId(tid)}
             onDragEndTab={() => {
               clearActiveGridTabDrag();
@@ -524,75 +639,101 @@ export function GridV2Stage({
           />
         )}
 
-        {activeTab && (
-          <GridV2TabToolbar
-            tab={activeTab}
-            reconciled={reconciledTabs[activeTab.id]}
-            reconciledTabs={reconciledTabs}
-            workspace={workspace}
-            selection={selection}
-            isSolo={isSolo}
-            paneCount={paneCount}
-            paneWidth={measuredWidth}
-            isMaximized={maximizedTabId === activeTab.id}
-            onSelectTab={onSelectTab}
-            onSplitTab={onSplitTab}
-            onCloseTab={onCloseTab}
-            onToggleMaximize={onToggleMaximize}
-            onCreateTabInPane={onCreateTabInPane}
-            onRenameTab={onRenameTab}
-            onMoveTabToPage={handleMoveTabToPage}
-            onMoveTabToNewPage={handleMoveTabToNewPage}
-            onAssignHostOperator={onAssignHostOperator}
-            onClearHostOperator={onClearHostOperator}
-            onAssignPlanOperator={onAssignPlanOperator}
-            onClearPlanOperator={onClearPlanOperator}
-            onFindTab={handleFindTab}
-            onExportTab={onExportTab}
-            onRespawnTab={onRespawnTab}
-            onUpdateWebviewUrl={onUpdateWebviewUrl}
-            onUpdateSettingsSection={onUpdateSettingsSection}
-            onUpdatePlanMode={onUpdatePlanMode}
-            onUpdatePlanViewport={onUpdatePlanViewport}
-            onPlanZoomAction={(cmd) => handlePlanZoomAction(activeTab.id, cmd)}
-            onPlanPauseToggle={() => handlePlanAction(activeTab.id, "toggle_pause")}
-            onPlanRetarget={() => handlePlanAction(activeTab.id, "retarget")}
-            onPlanEditAuthority={() => handlePlanAction(activeTab.id, "edit_authority")}
-            onPlanEditBaseBranch={() => handlePlanAction(activeTab.id, "edit_base_branch")}
-            planSummary={planSummaries[activeTab.id] ?? null}
-            onDragStartTab={(tid) => setDraggingTabId(tid)}
-            onDragEndTab={() => {
-              clearActiveGridTabDrag();
-              setDraggingTabId(null);
-              setDropTarget(null);
-            }}
-          />
-        )}
-
-        <div className="flex-1 min-h-0 min-w-0">
-          {activeTab ? (
-            <GridV2TabView
-              tab={activeTab}
-              reconciled={reconciledTabs[activeTab.id]}
-              workspace={workspace}
-              selection={selection}
-              liveViews={liveViews}
-              findOpen={findOpenTabId === activeTab.id}
-              planZoomCommand={planZoomCommands[activeTab.id] ?? null}
-              planActionCommand={planActionCommands[activeTab.id] ?? null}
-              onFindOpenChange={onFindOpenChange}
-              onRegisterExportHandle={onRegisterExportHandle}
-              onFocusTab={onSelectTab}
-              onSelectTab={onSelectTab}
-              onRespawnTab={onRespawnTab}
-              onUpdatePlanViewport={onUpdatePlanViewport}
-              onPlanSummaryChange={handlePlanSummaryChange}
-              onUpdateSettingsSection={onUpdateSettingsSection}
+        {activeDockedClientTab ? (
+          <>
+            <GridV2ClientTabToolbar
+              tab={activeDockedClientTab}
+              canSplitBeside={!isMobile}
+              splitBeside={false}
+              splitDir={clientTabs?.splitDir ?? "h"}
+              onToggleSplitBeside={() => clientTabs?.setSplitBeside(true)}
+              onUpdateSettingsSection={
+                activeDockedClientTab.kind === "settings"
+                  ? (sec) =>
+                      clientTabs?.updateClientTab(activeDockedClientTab.id, {
+                        settingsSection: sec,
+                      })
+                  : undefined
+              }
+              onClose={() => clientTabs?.closeClientTab(activeDockedClientTab.id)}
             />
-          ) : (
-            <div className="p-3 text-xs text-text-muted font-mono">Empty pane</div>
-          )}
-        </div>
+            <div className="flex-1 min-h-0 min-w-0">
+              <GridV2ClientTabBody tab={activeDockedClientTab} />
+            </div>
+          </>
+        ) : (
+          <>
+            {activeTab && (
+              <GridV2TabToolbar
+                tab={activeTab}
+                reconciled={reconciledTabs[activeTab.id]}
+                reconciledTabs={reconciledTabs}
+                workspace={workspace}
+                selection={selection}
+                isSolo={isSolo}
+                paneCount={paneCount}
+                paneWidth={measuredWidth}
+                isMaximized={maximizedTabId === activeTab.id}
+                onSelectTab={handleSelectHostTabFromPane}
+                onSplitTab={onSplitTab}
+                onCloseTab={onCloseTab}
+                onToggleMaximize={onToggleMaximize}
+                onCreateTabInPane={onCreateTabInPane}
+                onRenameTab={onRenameTab}
+                onMoveTabToPage={handleMoveTabToPage}
+                onMoveTabToNewPage={handleMoveTabToNewPage}
+                onAssignHostOperator={onAssignHostOperator}
+                onClearHostOperator={onClearHostOperator}
+                onAssignPlanOperator={onAssignPlanOperator}
+                onClearPlanOperator={onClearPlanOperator}
+                onFindTab={handleFindTab}
+                onExportTab={onExportTab}
+                onRespawnTab={onRespawnTab}
+                onUpdateWebviewUrl={onUpdateWebviewUrl}
+                onUpdateSettingsSection={onUpdateSettingsSection}
+                onUpdatePlanMode={onUpdatePlanMode}
+                onUpdatePlanViewport={onUpdatePlanViewport}
+                onPlanZoomAction={(cmd) => handlePlanZoomAction(activeTab.id, cmd)}
+                onPlanPauseToggle={() => handlePlanAction(activeTab.id, "toggle_pause")}
+                onPlanRetarget={() => handlePlanAction(activeTab.id, "retarget")}
+                onPlanEditAuthority={() => handlePlanAction(activeTab.id, "edit_authority")}
+                onPlanEditBaseBranch={() => handlePlanAction(activeTab.id, "edit_base_branch")}
+                planSummary={planSummaries[activeTab.id] ?? null}
+                onDragStartTab={(tid) => setDraggingTabId(tid)}
+                onDragEndTab={() => {
+                  clearActiveGridTabDrag();
+                  setDraggingTabId(null);
+                  setDropTarget(null);
+                }}
+              />
+            )}
+
+            <div className="flex-1 min-h-0 min-w-0">
+              {activeTab ? (
+                <GridV2TabView
+                  tab={activeTab}
+                  reconciled={reconciledTabs[activeTab.id]}
+                  workspace={workspace}
+                  selection={selection}
+                  liveViews={liveViews}
+                  findOpen={findOpenTabId === activeTab.id}
+                  planZoomCommand={planZoomCommands[activeTab.id] ?? null}
+                  planActionCommand={planActionCommands[activeTab.id] ?? null}
+                  onFindOpenChange={onFindOpenChange}
+                  onRegisterExportHandle={onRegisterExportHandle}
+                  onFocusTab={handleSelectHostTabFromPane}
+                  onSelectTab={handleSelectHostTabFromPane}
+                  onRespawnTab={onRespawnTab}
+                  onUpdatePlanViewport={onUpdatePlanViewport}
+                  onPlanSummaryChange={handlePlanSummaryChange}
+                  onUpdateSettingsSection={onUpdateSettingsSection}
+                />
+              ) : (
+                <div className="p-3 text-xs text-text-muted font-mono">Empty pane</div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     );
   };
@@ -676,6 +817,42 @@ export function GridV2Stage({
     content = renderNode(page.layout, []);
   }
 
+  const stageBody =
+    isMobile && clientTabs?.splitBeside && clientTabs.activeClientTab ? (
+      <GridV2ClientTabPane canSplitBeside={false} />
+    ) : showClientSplitBeside && clientTabs ? (
+      <div
+        ref={clientSplitContainerRef}
+        data-testid="grid-v2-client-split-layout"
+        data-split-dir={clientTabs.splitDir}
+        className={`flex h-full w-full min-h-0 min-w-0 ${
+          clientTabs.splitDir === "h" ? "flex-row" : "flex-col"
+        }`}
+      >
+        <div
+          style={{ flex: `${clientTabs.splitRatio} 1 0%` }}
+          className="min-h-0 min-w-0 flex flex-col"
+        >
+          {content}
+        </div>
+        <ClientSplitSash
+          dir={clientTabs.splitDir}
+          ratio={clientTabs.splitRatio}
+          containerEl={clientSplitContainerRef.current}
+          onResizeDragChange={setResizingSash}
+          onRatioChange={clientTabs.setSplitRatio}
+        />
+        <div
+          style={{ flex: `${1 - clientTabs.splitRatio} 1 0%` }}
+          className="min-h-0 min-w-0 flex flex-col"
+        >
+          <GridV2ClientTabPane canSplitBeside={true} />
+        </div>
+      </div>
+    ) : (
+      content
+    );
+
   return (
     <TileDragContext.Provider value={dragPosture}>
       <div
@@ -687,7 +864,7 @@ export function GridV2Stage({
         onDrop={(e) => handleDropOnPaneOrStage(e)}
         className="relative flex-1 min-h-0 min-w-0 p-2"
       >
-        {content}
+        {stageBody}
 
         {dropTarget && stageRectForPreview && (
           <div

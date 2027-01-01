@@ -26,6 +26,10 @@ import {
   StandaloneSessionContextProvider,
 } from "@/contexts/session-context";
 import { validateAppLayoutSearch } from "@/lib/settings-address";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 import { dispatchTerminalLink } from "@/lib/terminal-links";
 import { stubMatchMedia } from "@/test-utils/match-media";
 
@@ -601,6 +605,29 @@ describe("AppLayout WorkspaceLauncherOverlay wiring", () => {
       });
     } finally {
       delete window.gridShell;
+    }
+  });
+
+  it("always mounts <Outlet /> without a full-window bundledBlocked gate when bundled host is offline", async () => {
+    setActiveHostConnection({
+      hostId: null,
+      name: null,
+      origin: "",
+      wsOrigin: "",
+      mode: "bundled",
+      negotiatedApiVersion: null,
+      health: null,
+      status: "offline",
+      error: null,
+      errorCode: null,
+    });
+    try {
+      const { unmount } = renderLauncherApp();
+      await waitFor(() => expect(screen.getByTestId("host-leaf")).toBeInTheDocument());
+      expect(screen.queryByTestId("bundled-host-status")).toBeNull();
+      unmount();
+    } finally {
+      resetActiveHostConnectionForTest();
     }
   });
 });

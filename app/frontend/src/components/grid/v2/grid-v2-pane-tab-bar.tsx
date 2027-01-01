@@ -22,6 +22,7 @@ import {
   clearActiveGridTabDrag,
   writeGridV2TabDragData,
 } from "@/lib/grid-v2-tab-drag";
+import type { ClientTab } from "@/contexts/client-tabs-context";
 import type {
   LayoutPaneNode,
   ReconciledTabV2,
@@ -29,15 +30,20 @@ import type {
   TabV2,
   WorkspaceDocV2,
 } from "@/types/grid-v2";
+import { GridV2ClientTabPill } from "./grid-v2-client-tab-pane";
 
 export interface GridV2PaneTabBarProps {
   pane: LayoutPaneNode;
   workspace: WorkspaceDocV2;
   reconciledTabs: Record<string, ReconciledTabV2>;
+  clientTabs?: ClientTab[];
+  activeClientTabId?: string | null;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCreateTabInPane: (anchorTabId: string, kind: TabKind) => void;
   onRenameTab?: (tabId: string, title: string) => void;
+  onFocusClientTab?: (clientTabId: string) => void;
+  onCloseClientTab?: (clientTabId: string) => void;
   onDragStartTab?: (tabId: string) => void;
   onDragEndTab?: () => void;
 }
@@ -127,10 +133,14 @@ export function GridV2PaneTabBar({
   pane,
   workspace,
   reconciledTabs,
+  clientTabs = [],
+  activeClientTabId = null,
   onSelectTab,
   onCloseTab,
   onCreateTabInPane,
   onRenameTab,
+  onFocusClientTab,
+  onCloseClientTab,
   onDragStartTab,
   onDragEndTab,
 }: GridV2PaneTabBarProps) {
@@ -189,9 +199,12 @@ export function GridV2PaneTabBar({
   const { getReferenceProps, getFloatingProps } = useInteractions([click, dismiss, role]);
   useOccludes("transient", chooserOpen);
 
-  if (pane.tab_ids.length < 2) {
+  if (pane.tab_ids.length + clientTabs.length < 2) {
     return null;
   }
+
+  const clientTabFocused =
+    Boolean(activeClientTabId) && clientTabs.some((ct) => ct.id === activeClientTabId);
 
   return (
     <div
@@ -204,7 +217,7 @@ export function GridV2PaneTabBar({
         const t = workspace.tabs[tid];
         if (!t) return null;
         const rec = reconciledTabs[tid];
-        const active = tid === pane.active_tab_id;
+        const active = !clientTabFocused && tid === pane.active_tab_id;
         const opMeta = getOperatorBadgeMeta(t, workspace);
         const operator = opMeta.isOperator;
         const hasUnreadOrWaiting = Boolean(
@@ -364,6 +377,16 @@ export function GridV2PaneTabBar({
           </div>
         );
       })}
+
+      {clientTabs.map((ct) => (
+        <GridV2ClientTabPill
+          key={ct.id}
+          tab={ct}
+          active={ct.id === activeClientTabId}
+          onSelect={(id) => onFocusClientTab?.(id)}
+          onClose={(id) => onCloseClientTab?.(id)}
+        />
+      ))}
 
       <Control
         ref={refs.setReference}

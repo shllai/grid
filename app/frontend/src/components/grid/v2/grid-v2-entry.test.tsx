@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -13,7 +14,10 @@ import {
   usePaletteActions,
 } from "@/contexts/palette-actions-context";
 import { GRID_V2_TAB_DRAG_MIME } from "@/lib/grid-v2-tab-drag";
-import { resetActiveHostConnectionForTest } from "@/lib/host-connection";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import {
@@ -867,5 +871,227 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       "data-focused-tab-id",
       "tab_7kf3m9x2qp4d",
     );
+  });
+
+  it("mounts an always-live zero-host shell with sidebar, footer, and ephemeral Welcome/Settings tabs with zero API writes", async () => {
+    const fetchSpy = vi.fn((_input?: RequestInfo | URL, _init?: RequestInit) =>
+      Promise.reject(new Error("unexpected network call")),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    let registeredActions: PaletteAction[] = [];
+    function PaletteProbe() {
+      registeredActions = usePaletteActions();
+      return null;
+    }
+
+    render(
+      <PaletteActionsProvider globalActions={[]}>
+        <PaletteProbe />
+        <GridV2ShellEntry hosts={[]} liveViews={false} />
+      </PaletteActionsProvider>,
+    );
+
+    // <Shell>, GridV2Sidebar, stage (ephemeral Welcome tab), and GridV2Footer all mount live
+    expect(await screen.findByTestId("grid-v2-shell")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-sidebar")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-sidebar-zero-hosts")).toHaveTextContent("No hosts connected");
+    expect(screen.getByTestId("grid-v2-footer")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-footer-host-btn")).toHaveTextContent("No hosts");
+
+    // Ephemeral Welcome tab opens strictly in memory (client:welcome, never tab_<12>)
+    const welcomePill = await screen.findByTestId("grid-v2-client-pill-client:welcome");
+    expect(welcomePill).toHaveAttribute("data-client-tab", "true");
+    expect(welcomePill).toHaveAttribute("data-client-tab-kind", "welcome");
+    expect(welcomePill).toHaveAttribute("draggable", "false");
+    expect(screen.getByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-active-client-tab-id",
+      "client:welcome",
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute("data-focused-tab-id", "");
+
+    // Open link in Grid is NOT promoted as a startup hero button on Welcome
+    expect(screen.queryByRole("button", { name: "Open link in Grid" })).toBeNull();
+    // Strictly available via Cmd+K palette actions
+    expect(registeredActions.some((a) => a.id === "grid-v2-open-link")).toBe(true);
+    expect(registeredActions.map((a) => a.id)).toEqual(
+      expect.arrayContaining([
+        "client-tab-open-welcome",
+        "grid-v2-open-settings-tab",
+        "client-tab-open-host-overview",
+        "client-tab-close-active",
+      ]),
+    );
+    // No Copy Link / Copy Tab ID host actions on client-local tabs
+    expect(registeredActions.some((a) => a.id === "grid-v2-copy-link")).toBe(false);
+    expect(registeredActions.some((a) => a.id === "grid-v2-copy-tab-id")).toBe(false);
+
+    // Zero fetches before opening SettingsSurface
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Sidebar footer Settings opens ephemeral client-local Settings tab while offline
+    fireEvent.click(screen.getByTestId("grid-v2-nav-settings"));
+    expect(await screen.findByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-client-pill-client:settings")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    expect(screen.getByTestId("grid-v2-client-toolbar-badge")).toHaveTextContent("Client-local");
+
+    // Close both client-local tabs via × buttons -> shell stays mounted & interactive
+    fireEvent.click(screen.getByTestId("grid-v2-client-pill-close-client:settings"));
+    expect(screen.queryByTestId("grid-v2-client-pill-client:settings")).toBeNull();
+    expect(screen.getByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("grid-v2-client-pill-close-client:welcome"));
+    expect(await screen.findByTestId("grid-v2-zero-hosts-empty")).toBeInTheDocument();
+
+    // Sidebar Welcome footer button reopens Welcome cleanly
+    fireEvent.click(screen.getByTestId("grid-v2-nav-welcome"));
+    expect(await screen.findByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
+
+    // Strictly zero /api/grid/* calls and zero POST mutations across the entire zero-host lifecycle
+    const gridOrWriteCalls = fetchSpy.mock.calls.filter(([input, init]) => {
+      const url = String(input);
+      const method = ((init as RequestInit | undefined)?.method ?? "GET").toUpperCase();
+      return url.includes("/api/grid/") || method !== "GET";
+    });
+    expect(gridOrWriteCalls).toEqual([]);
+  });
+
+  it("opens, docks, splits beside active pane, and closes client-local tabs alongside persisted host panes with zero state.db writes", async () => {
+    let registeredActions: PaletteAction[] = [];
+    function PaletteProbe() {
+      registeredActions = usePaletteActions();
+      return null;
+    }
+
+    render(
+      <PaletteActionsProvider globalActions={[]}>
+        <PaletteProbe />
+        <GridV2HarnessPage />
+      </PaletteActionsProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    const hostStateBefore = mockServer.getHostState("host_y8m4k2qx7n3p")!;
+    const revBefore = hostStateBefore.snapshot.workspace!.rev;
+    const writeRequestsBefore = mockServer.requestLog.filter(
+      (r) => r.method === "POST",
+    ).length;
+
+    // Open Welcome via sidebar footer -> docks into active pane's tab bar with Local badge
+    fireEvent.click(screen.getByTestId("grid-v2-nav-welcome"));
+    expect(await screen.findByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-client-pill-client:welcome")).toHaveAttribute(
+      "data-client-tab",
+      "true",
+    );
+    expect(screen.getByTestId("grid-v2-client-pill-badge-client:welcome")).toHaveTextContent(
+      "Local",
+    );
+    // While client-local tab is focused solo/docked, Copy Link / Copy Tab ID are omitted
+    expect(screen.queryByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeNull();
+    expect(registeredActions.some((a) => a.id === "grid-v2-copy-link")).toBe(false);
+    expect(registeredActions.some((a) => a.id === "grid-v2-copy-tab-id")).toBe(false);
+
+    // Open client-local Settings and Host Overview via Cmd+K palette actions
+    registeredActions.find((a) => a.id === "grid-v2-open-settings-tab")?.onSelect();
+    expect(await screen.findByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
+
+    registeredActions.find((a) => a.id === "client-tab-open-host-overview")?.onSelect();
+    expect(await screen.findByTestId("grid-v2-client-view-host-overview")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("grid-v2-client-pill-client:host-overview:host_y8m4k2qx7n3p"),
+    ).toHaveTextContent("aws-01 · Host");
+
+    // Toggle Split beside active pane -> live persisted Terminal + ComposeStrip sit beside client pane!
+    fireEvent.click(screen.getByTestId("grid-v2-client-toggle-split"));
+    expect(await screen.findByTestId("grid-v2-client-split-layout")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-client-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-page-compose")).toBeInTheDocument();
+
+    // Close all client tabs cleanly via × and palette action
+    fireEvent.click(
+      screen.getByTestId("grid-v2-client-pill-close-client:host-overview:host_y8m4k2qx7n3p"),
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-client-pill-close-client:settings"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-client-view-welcome")).toBeInTheDocument(),
+    );
+    registeredActions.find((a) => a.id === "client-tab-close-active")?.onSelect();
+
+    await waitFor(() => expect(screen.queryByTestId("grid-v2-client-pane")).toBeNull());
+    expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+
+    // Strictly ZERO POST /api/grid/* mutations and unchanged workspace.rev
+    const writeRequestsAfter = mockServer.requestLog.filter(
+      (r) => r.method === "POST",
+    ).length;
+    expect(writeRequestsAfter).toBe(writeRequestsBefore);
+    expect(hostStateBefore.snapshot.workspace!.rev).toBe(revBefore);
+  });
+
+  it("clears auto-opened bundled bootstrap Welcome/Recovery tabs across offline -> auth_required -> connected transitions and resolves initialTabId", async () => {
+    setActiveHostConnection({
+      hostId: null,
+      durableHostId: null,
+      name: null,
+      origin: "",
+      wsOrigin: "",
+      canonicalUrl: null,
+      mode: "bundled",
+      negotiatedApiVersion: null,
+      health: null,
+      status: "offline",
+      error: null,
+      errorCode: null,
+    });
+
+    render(<GridV2ShellEntry initialTabId="tab_7kf3m9x2qp4d" liveViews={false} />);
+
+    // Frame 1: pre-bootstrap bundled offline opens client:welcome without premature tabResolveError
+    expect(await screen.findByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-v2-tab-resolve-error")).toBeNull();
+
+    // Frame 2: bootstrap resolves to auth_required -> replaces client:welcome with host-recovery showing bundled-auth-form
+    act(() => {
+      setActiveHostConnection({
+        ...DEFAULT_HARNESS_HOSTS[0],
+        status: "auth_required",
+        error: "HTTP 401",
+        errorCode: "auth_required",
+      });
+    });
+
+    expect(await screen.findByTestId("bundled-auth-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-v2-client-pill-client:welcome")).toBeNull();
+    expect(screen.queryByTestId("grid-v2-tab-resolve-error")).toBeNull();
+
+    // Frame 3: auth succeeds -> status transitions to connected -> auto-opened recovery closes, zero lingering Welcome tab, initialTabId resolves!
+    act(() => {
+      setActiveHostConnection({
+        ...DEFAULT_HARNESS_HOSTS[0],
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-active-client-tab-id",
+      "",
+    );
+    expect(screen.queryByTestId("grid-v2-client-pane")).toBeNull();
+    expect(screen.queryByTestId("grid-v2-client-pill-client:welcome")).toBeNull();
+    expect(screen.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeEnabled();
   });
 });

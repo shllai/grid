@@ -27,8 +27,8 @@ import {
   type DeepLinkErrorPayload,
 } from "@/lib/shell";
 import { BrowserHostStrip, ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
-import { BundledHostStatus } from "@/components/desktop-shell/bundled-host-status";
 import { ShellHostsProvider } from "@/components/desktop-shell/shell-hosts-context";
+import { ClientTabsProvider } from "@/contexts/client-tabs-context";
 import { ModifierHintsProvider } from "@/hooks/use-modifier-hints";
 import { ShellAccentReporter } from "@/components/desktop-shell/accent-reporter";
 import { ShellBadgeReporter } from "@/components/desktop-shell/badge-reporter";
@@ -208,7 +208,9 @@ export function AppLayout() {
             <ModifierHintsProvider>
               <ShellHostsProvider>
                 <PlanProvider onOpenRequest={dismissMobileNavigation}>
-                  <AppLayoutContent />
+                  <ClientTabsProvider>
+                    <AppLayoutContent />
+                  </ClientTabsProvider>
                 </PlanProvider>
               </ShellHostsProvider>
             </ModifierHintsProvider>
@@ -370,19 +372,19 @@ function AppLayoutContent() {
   }, [layoutAttachServer]);
 
   const hostConn = useHostConnection();
-  const bundledBlocked = hostConn.mode === "bundled" && hostConn.status !== "connected";
-  const showOfflineSingleBar = isShell() && bundledBlocked;
+  const hostConnected = hostConn.mode !== "bundled" || hostConn.status === "connected";
+  const showOfflineSingleBar = isShell() && !hostConnected;
   const { openSettings } = useSettingsDialog();
   const [gridWorkspace, setGridWorkspace] = useState<ReconciledWorkspaceV2 | null>(null);
   const refreshGridHost = useCallback(() => {
-    if (hostConn.mode === "bundled" && hostConn.status !== "connected") {
+    if (!hostConnected) {
       setGridWorkspace(null);
       return;
     }
     void fetchGridV2Workspace()
       .then((res) => setGridWorkspace(res))
       .catch(() => {});
-  }, [hostConn.mode, hostConn.status]);
+  }, [hostConnected]);
 
   useEffect(() => {
     refreshGridHost();
@@ -540,10 +542,10 @@ function AppLayoutContent() {
                 onOpenSettings={showOfflineSingleBar ? () => openSettings("hosts") : undefined}
               />
             )}
-            {isShell() && !bundledBlocked && <ShellBadgeReporter />}
-            {isShell() && !bundledBlocked && <ShellAccentReporter />}
-            {isShell() && !bundledBlocked && <ShellNameplateReporter />}
-            {isShell() && !bundledBlocked && <ShellCanonicalUrlReporter />}
+            {isShell() && hostConnected && <ShellBadgeReporter />}
+            {isShell() && hostConnected && <ShellAccentReporter />}
+            {isShell() && hostConnected && <ShellNameplateReporter />}
+            {isShell() && hostConnected && <ShellCanonicalUrlReporter />}
             {!showOfflineSingleBar && (
               <div
                 role={!isShell() && showDesktopStrip ? "banner" : undefined}
@@ -601,13 +603,9 @@ function AppLayoutContent() {
               </div>
             )}
             <div className="rk-app-stage relative flex-1 min-h-0">
-              {bundledBlocked ? (
-                <BundledHostStatus hostConn={hostConn} />
-              ) : (
-                <Suspense fallback={null}>
-                  <Outlet />
-                </Suspense>
-              )}
+              <Suspense fallback={null}>
+                <Outlet />
+              </Suspense>
               <Suspense fallback={null}>
                 <SettingsDialog />
               </Suspense>

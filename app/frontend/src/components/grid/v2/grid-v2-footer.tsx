@@ -13,6 +13,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { GearIcon, HostSectionIcon, KeyboardIcon } from "@/components/sidebar/icons";
 import { statusDotState } from "@/components/pr-status-model";
 import {
+  clientTabKindMeta,
+  useOptionalClientTabs,
+} from "@/contexts/client-tabs-context";
+import {
   formatHostStatusLabel,
   useGridV2Workspace,
   type GridV2HostEntry,
@@ -158,6 +162,8 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
     selectHost,
     selectTab,
   } = useGridV2Workspace();
+  const clientTabs = useOptionalClientTabs();
+  const activeClientTab = clientTabs?.activeClientTab ?? null;
 
   const [popover, setPopover] = useState<"hosts" | "activity" | "shortcuts" | null>(null);
   const hostBtnRef = useRef<HTMLButtonElement>(null);
@@ -242,6 +248,12 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
   }, [workspace, reconciledTabs]);
 
   const activitySummary = useMemo(() => {
+    if (hosts.length === 0) {
+      return {
+        text: "Offline",
+        toneClass: "text-text-secondary",
+      };
+    }
     if (activeHost && !activeHost.available) {
       return {
         text: formatHostStatusLabel(activeHost),
@@ -264,10 +276,15 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
       text: activeHost?.isLocal ? "Local" : "Idle",
       toneClass: "text-text-secondary",
     };
-  }, [activeHost, terminalMetrics.runningCount, terminalMetrics.waitingCount]);
+  }, [hosts.length, activeHost, terminalMetrics.runningCount, terminalMetrics.waitingCount]);
 
   const gridd = griddHealthMeta(activeHost, engine);
-  const hostDotClass = activeHost?.available ? "bg-accent-green" : "bg-signal-red";
+  const hostDotClass =
+    hosts.length === 0
+      ? "bg-text-secondary/50"
+      : activeHost?.available
+        ? "bg-accent-green"
+        : "bg-signal-red";
 
   return (
     <div
@@ -291,32 +308,48 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
             aria-hidden="true"
             className={`inline-block w-1.5 h-1.5 rounded-full ${hostDotClass}`}
           />
-          <span>{activeHost?.name ?? workspace?.name ?? "Host"}</span>
+          <span>
+            {hosts.length === 0
+              ? "No hosts"
+              : (activeHost?.name ?? workspace?.name ?? "Host")}
+          </span>
         </button>
 
         <div
           data-testid="grid-v2-footer-page-tab"
           className="flex items-center gap-1.5 min-w-0 truncate text-text-primary"
         >
-          <span className="inline-flex items-center gap-1 min-w-0 truncate text-text-secondary">
-            <PanelsTopLeftIcon size={12} />
-            <span className="truncate">
-              {selectedPage && workspace
-                ? resolvePageDisplayTitle(selectedPage, workspace, reconciledTabs)
-                : "No Page"}
-            </span>
-          </span>
-          {focusedTab && (
-            <>
-              <span aria-hidden="true" className="text-text-secondary/60 shrink-0">
-                /
+          {activeClientTab && (!selectedPage || !clientTabs?.splitBeside) ? (
+            <span className="inline-flex items-center gap-1 min-w-0 truncate text-text-primary">
+              <span aria-hidden="true" className="text-text-muted shrink-0">
+                {clientTabKindMeta(activeClientTab.kind).glyph}
               </span>
-              <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                <KindIcon kind={focusedTab.kind} size={12} />
+              <span className="truncate">{activeClientTab.title}</span>
+              <span className="text-[9.5px] text-text-muted shrink-0">(local)</span>
+            </span>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1 min-w-0 truncate text-text-secondary">
+                <PanelsTopLeftIcon size={12} />
                 <span className="truncate">
-                  {resolveTabDisplayTitle(focusedTab, reconciledTabs[focusedTab.id])}
+                  {selectedPage && workspace
+                    ? resolvePageDisplayTitle(selectedPage, workspace, reconciledTabs)
+                    : "No Page"}
                 </span>
               </span>
+              {focusedTab && (
+                <>
+                  <span aria-hidden="true" className="text-text-secondary/60 shrink-0">
+                    /
+                  </span>
+                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                    <KindIcon kind={focusedTab.kind} size={12} />
+                    <span className="truncate">
+                      {resolveTabDisplayTitle(focusedTab, reconciledTabs[focusedTab.id])}
+                    </span>
+                  </span>
+                </>
+              )}
             </>
           )}
         </div>
@@ -401,28 +434,34 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
           <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-text-secondary">
             Workspaces
           </div>
-          {hosts.map((h) => {
-            const active = h.hostKey === hostKey;
-            return (
-              <button
-                key={h.hostKey}
-                type="button"
-                data-testid={`grid-v2-footer-host-option-${h.hostKey}`}
-                onClick={() => {
-                  setPopover(null);
-                  selectHost(h.hostKey);
-                }}
-                className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs ${
-                  active
-                    ? "bg-accent/20 text-text-primary"
-                    : "text-text-secondary hover:bg-bg-chrome-raised hover:text-text-primary"
-                }`}
-              >
-                <span className="truncate font-medium">{h.name}</span>
-                <span className="text-[10px] shrink-0">{formatHostStatusLabel(h)}</span>
-              </button>
-            );
-          })}
+          {hosts.length === 0 ? (
+            <div className="px-2 py-1.5 text-xs text-text-secondary">
+              No hosts connected
+            </div>
+          ) : (
+            hosts.map((h) => {
+              const active = h.hostKey === hostKey;
+              return (
+                <button
+                  key={h.hostKey}
+                  type="button"
+                  data-testid={`grid-v2-footer-host-option-${h.hostKey}`}
+                  onClick={() => {
+                    setPopover(null);
+                    selectHost(h.hostKey);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs ${
+                    active
+                      ? "bg-accent/20 text-text-primary"
+                      : "text-text-secondary hover:bg-bg-chrome-raised hover:text-text-primary"
+                  }`}
+                >
+                  <span className="truncate font-medium">{h.name}</span>
+                  <span className="text-[10px] shrink-0">{formatHostStatusLabel(h)}</span>
+                </button>
+              );
+            })
+          )}
         </div>
       )}
 
