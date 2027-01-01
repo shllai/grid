@@ -1,8 +1,9 @@
-// Package tailnet embeds Tailscale (tsnet) inside rk, providing an HTTPS
+// Package tailnet embeds Tailscale (tsnet) inside Grid, providing an HTTPS
 // tailnet listener guarded by WhoIs identity verification, cert-gated
-// readiness, host `tailscale serve` coexistence detection, and live status
-// snapshots. It is a pure leaf package: it never imports internal/settings or
-// internal/tmux so internal/settings can use its validators without cycles.
+// readiness, live status snapshots, and local gridd's private authenticated
+// tailnet transport. It is a pure leaf package: it never imports
+// internal/settings or internal/tmux so internal/settings can use its
+// validators without cycles.
 package tailnet
 
 import (
@@ -68,22 +69,23 @@ type Config struct {
 // Status is the immutable wire snapshot emitted for GET /api/tailscale/status,
 // POST /api/tailscale/*, and /ws/state `event: tailscale`.
 type Status struct {
-	State                 State  `json:"state"`
-	Enabled               bool   `json:"enabled"`
-	DesiredHostname       string `json:"desiredHostname,omitempty"`
-	AssignedHostname      string `json:"assignedHostname,omitempty"`
-	HostnameSuffixed      bool   `json:"hostnameSuffixed,omitempty"`
-	FQDN                  string `json:"fqdn,omitempty"`
-	URL                   string `json:"url,omitempty"`
-	AuthURL               string `json:"authUrl,omitempty"`
-	LockCommand           string `json:"lockCommand,omitempty"`
-	Account               string `json:"account,omitempty"`
-	Tailnet               string `json:"tailnet,omitempty"`
-	AllowTailnetMembers   bool   `json:"allowTailnetMembers"`
-	Tagged                bool   `json:"tagged,omitempty"`
-	HostTailscaleServeURL string `json:"hostTailscaleServeUrl,omitempty"`
-	CanonicalURL          string `json:"canonicalUrl,omitempty"`
-	Error                 string `json:"error,omitempty"`
-	Hint                  string `json:"hint,omitempty"`
-	DocsURL               string `json:"docsUrl,omitempty"`
+	State               State  `json:"state"`
+	Enabled             bool   `json:"enabled"`
+	CanReachHosts       bool   `json:"canReachHosts"`
+	CanReceiveLinks     bool   `json:"canReceiveLinks"`
+	DesiredHostname     string `json:"desiredHostname,omitempty"`
+	AssignedHostname    string `json:"assignedHostname,omitempty"`
+	HostnameSuffixed    bool   `json:"hostnameSuffixed,omitempty"`
+	FQDN                string `json:"fqdn,omitempty"`
+	URL                 string `json:"url,omitempty"`
+	AuthURL             string `json:"authUrl,omitempty"`
+	LockCommand         string `json:"lockCommand,omitempty"`
+	Account             string `json:"account,omitempty"`
+	Tailnet             string `json:"tailnet,omitempty"`
+	AllowTailnetMembers bool   `json:"allowTailnetMembers"`
+	Tagged              bool   `json:"tagged,omitempty"`
+	CanonicalURL        string `json:"canonicalUrl,omitempty"`
+	Error               string `json:"error,omitempty"`
+	Hint                string `json:"hint,omitempty"`
+	DocsURL             string `json:"docsUrl,omitempty"`
 }

@@ -17,10 +17,9 @@ const canonicalOriginSyncTimeout = 5 * time.Second
 type CanonicalOriginSource string
 
 const (
-	OriginSourceNone           CanonicalOriginSource = "none"
-	OriginSourceConfigured     CanonicalOriginSource = "configured"
-	OriginSourceTSNet          CanonicalOriginSource = "tsnet"
-	OriginSourceTailscaleServe CanonicalOriginSource = "tailscale-serve"
+	OriginSourceNone       CanonicalOriginSource = "none"
+	OriginSourceConfigured CanonicalOriginSource = "configured"
+	OriginSourceTSNet      CanonicalOriginSource = "tsnet"
 )
 
 // validateTailnetOrigin strictly validates a Tailscale-discovered origin as a
@@ -45,11 +44,10 @@ func validateTailnetOrigin(raw string) (string, bool) {
 // precedence order:
 //  1. Explicit `canonical_origin` override (fail closed if explicitly invalid).
 //  2. Ready embedded tsnet HTTPS URL (`StateReady` + non-empty `URL`).
-//  3. Active host `tailscale serve` HTTPS URL (`HostTailscaleServeURL`).
-//  4. None (`""`, ID-only fallback).
+//  3. None (`""`, ID-only fallback).
 //
 // Only validated HTTPS FQDN origins (with optional nondefault port) are ever
-// trusted. Request headers are never consulted.
+// trusted. Request headers and system Tailscale Serve are never consulted.
 func resolveTrustedOrigin(explicitOrigin string, explicitInvalid bool, ts tailnet.Status) (string, CanonicalOriginSource) {
 	if explicitInvalid {
 		return "", OriginSourceNone
@@ -65,21 +63,11 @@ func resolveTrustedOrigin(explicitOrigin string, explicitInvalid bool, ts tailne
 			return norm, OriginSourceTSNet
 		}
 	}
-	if strings.TrimSpace(ts.HostTailscaleServeURL) != "" {
-		if norm, ok := validateTailnetOrigin(ts.HostTailscaleServeURL); ok {
-			return norm, OriginSourceTailscaleServe
-		}
-	}
-	// Support synthetic tailnet.Status{CanonicalURL: ...} test fixtures that
-	// omit URL/HostTailscaleServeURL while never trusting non-ready states.
-	if strings.TrimSpace(ts.URL) == "" &&
-		strings.TrimSpace(ts.HostTailscaleServeURL) == "" &&
-		(ts.State == "" || ts.State == tailnet.StateReady || ts.State == tailnet.StateOff) {
+	// Support synthetic tailnet.Status{State: StateReady, CanonicalURL: ...}
+	// test fixtures that omit URL while never trusting non-ready states.
+	if ts.State == tailnet.StateReady && strings.TrimSpace(ts.URL) == "" {
 		if norm, ok := validateTailnetOrigin(ts.CanonicalURL); ok {
-			if ts.State == tailnet.StateReady {
-				return norm, OriginSourceTSNet
-			}
-			return norm, OriginSourceTailscaleServe
+			return norm, OriginSourceTSNet
 		}
 	}
 	return "", OriginSourceNone
@@ -138,6 +126,7 @@ func (s *Server) effectiveTailscaleStatus(ts tailnet.Status) tailnet.Status {
 	}
 	origin, _ := resolveTrustedOrigin(explicit, invalid, ts)
 	ts.CanonicalURL = origin
+	ts.CanReceiveLinks = origin != ""
 	return ts
 }
 
@@ -224,6 +213,7 @@ func (s *Server) reconcileCanonicalOriginLocked(ctx context.Context, overrideTS 
 	origin, _ := resolveTrustedOrigin(explicit, invalid, ts)
 	effStatus := ts
 	effStatus.CanonicalURL = origin
+	effStatus.CanReceiveLinks = origin != ""
 
 	var syncErr error
 	if sv := s.getGridService(); sv != nil && sv.Store() != nil {

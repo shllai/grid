@@ -307,9 +307,11 @@ type Server struct {
 	// handleMCP.
 	mcpHandler http.Handler
 
-	// tailnet is the embedded tsnet manager wired by `rk serve` via SetTailnet.
-	// Nil degrades /api/tailscale/* and /api/health canonicalUrl to local-only.
-	tailnet tailnetController
+	// tailnet is the embedded tsnet manager wired by `gridd` / `grid serve` via
+	// SetTailnet. Nil degrades /api/tailscale/* and /api/health canonicalUrl to
+	// local-only.
+	tailnet          tailnetController
+	tailnetTransport *tailnet.TransportServer
 
 	// Unified canonical HTTPS FQDN origin lifecycle coordination
 	// (see api/canonical_origin.go).
@@ -328,11 +330,6 @@ type Server struct {
 	hostsHTTPClient    *http.Client
 	hostsClientOnce    sync.Once
 	defaultHostsClient *http.Client
-
-	// peerResolver caches Tailscale IP → canonical peer name lookups for
-	// /ws/terminals viewer display (lazily initialized on first upgrade).
-	peerResolverOnce sync.Once
-	peerResolver     *peerResolver
 
 	// Gmux Grid relay dependencies (/ws/grid/terminals).
 	gmuxResolver    gmux.SocketResolver
@@ -1434,12 +1431,15 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/openai-mcp/key", s.handleOpenAIMCPKey)
 	r.Post("/api/openai-mcp/restart", s.handleOpenAIMCPRestart)
 
-	// Embedded Tailscale (tsnet) lifecycle & status (uniform POST per §IX).
+	// Embedded Tailscale (tsnet) lifecycle, status & private local transport control.
 	r.Get("/api/tailscale/status", s.handleTailscaleStatus)
 	r.Post("/api/tailscale/login", s.handleTailscaleLogin)
 	r.Post("/api/tailscale/logout", s.handleTailscaleLogout)
 	r.Post("/api/tailscale/rename", s.handleTailscaleRename)
 	r.Post("/api/tailscale/retry", s.handleTailscaleRetry)
+	r.Get("/api/tailscale/transport/status", s.handleTailscaleTransportStatus)
+	r.Post("/api/tailscale/transport/approve", s.handleTailscaleTransportApprove)
+	r.Post("/api/tailscale/transport/revoke", s.handleTailscaleTransportRevoke)
 
 	// Shared direct/tailnet host store + unified host view (uniform POST per §IX).
 	r.Get("/api/hosts", s.handleHostsList)

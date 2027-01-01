@@ -205,7 +205,17 @@ func waitForState(t *testing.T, m *Manager, want State) Status {
 	return Status{}
 }
 
-func TestManagerDisabledDefaultAndHostServeFallback(t *testing.T) {
+func TestManagerDisabledDefaultNoSystemCLI(t *testing.T) {
+	// Put a trap `tailscale` executable on PATH to prove Manager never invokes
+	// system Tailscale CLI or discovers host `tailscale serve`.
+	trapDir := t.TempDir()
+	trapMarker := filepath.Join(trapDir, "invoked")
+	trapBin := filepath.Join(trapDir, "tailscale")
+	if err := os.WriteFile(trapBin, []byte("#!/bin/sh\necho invoked > "+trapMarker+"\nexit 99\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", trapDir)
+
 	backendCreated := 0
 	m := NewManager(ManagerOptions{
 		StateDir:   filepath.Join(t.TempDir(), "tsnet"),
@@ -215,12 +225,6 @@ func TestManagerDisabledDefaultAndHostServeFallback(t *testing.T) {
 		NewBackend: func(opts BackendOptions) Backend {
 			backendCreated++
 			return newFakeBackend(opts)
-		},
-		DetectHostServe: func(ctx context.Context, port int) string {
-			if port != 6123 {
-				t.Errorf("DetectHostServe port = %d, want 6123", port)
-			}
-			return "https://box.tail1234.ts.net"
 		},
 	})
 	defer func() { _ = m.Close(context.Background()) }()
@@ -233,8 +237,8 @@ func TestManagerDisabledDefaultAndHostServeFallback(t *testing.T) {
 	if st.DesiredHostname != "grid-loom2" {
 		t.Errorf("DesiredHostname = %q, want grid-loom2", st.DesiredHostname)
 	}
-	if st.HostTailscaleServeURL != "https://box.tail1234.ts.net" || st.CanonicalURL != "https://box.tail1234.ts.net" {
-		t.Errorf("fallback URLs = (%q, %q), want https://box.tail1234.ts.net", st.HostTailscaleServeURL, st.CanonicalURL)
+	if st.CanonicalURL != "" || st.CanReachHosts || st.CanReceiveLinks {
+		t.Errorf("disabled status should have no canonical URL or capabilities: %+v", st)
 	}
 	if backendCreated != 0 {
 		t.Errorf("backendCreated = %d, want 0 when disabled", backendCreated)
@@ -247,6 +251,9 @@ func TestManagerDisabledDefaultAndHostServeFallback(t *testing.T) {
 	}
 	if _, err := m.Retry(context.Background()); !errors.Is(err, ErrDisabled) {
 		t.Errorf("Retry while disabled err = %v, want ErrDisabled", err)
+	}
+	if _, err := os.Stat(trapMarker); err == nil {
+		t.Fatal("system tailscale CLI was unexpectedly invoked")
 	}
 }
 
@@ -279,8 +286,7 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 			}
 			return fb
 		},
-		DetectHostServe: func(context.Context, int) string { return "https://host-serve.tail1234.ts.net" },
-		LoginWait:       100 * time.Millisecond,
+		LoginWait: 100 * time.Millisecond,
 	})
 	defer func() { _ = m.Close(context.Background()) }()
 
@@ -320,8 +326,8 @@ func TestManagerCertGatedReadinessSuffixingAndLiveOps(t *testing.T) {
 	if st.URL != "" {
 		t.Fatalf("WaitingCert must not expose URL yet; got %q", st.URL)
 	}
-	if st.CanonicalURL != "https://host-serve.tail1234.ts.net" {
-		t.Errorf("WaitingCert CanonicalURL = %q, want host-serve fallback", st.CanonicalURL)
+	if st.CanonicalURL != "" || !st.CanReachHosts || st.CanReceiveLinks {
+		t.Errorf("WaitingCert status = %+v, want empty CanonicalURL, CanReachHosts=true, CanReceiveLinks=false", st)
 	}
 	if !st.HostnameSuffixed || st.AssignedHostname != "grid-box-1" || st.DesiredHostname != "grid-box" {
 		t.Errorf("suffixing mismatch: %+v", st)
@@ -427,7 +433,6 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -455,7 +460,6 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				fb.snap = BackendSnapshot{BackendState: "NeedsMachineAuth"}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -481,7 +485,6 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -492,7 +495,7 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("empty CertDomains surfaces MagicDNS and HTTPS hint", func(t *testing.T) {
+	t.Run("empty CertDomains surfaces MagicDNS and HTTPS hint while allowing outbound dialing", func(t *testing.T) {
 		m := NewManager(ManagerOptions{
 			StateDir:   filepath.Join(t.TempDir(), "tsnet"),
 			OSHostname: "box",
@@ -506,7 +509,6 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -514,6 +516,9 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 		st := waitForState(t, m, StateError)
 		if st.DocsURL != adminDNSURL || st.Hint == "" || st.URL != "" {
 			t.Errorf("empty CertDomains status = %+v", st)
+		}
+		if !st.CanReachHosts || st.CanReceiveLinks {
+			t.Errorf("empty CertDomains capabilities = (canReach=%v, canReceive=%v), want (true, false)", st.CanReachHosts, st.CanReceiveLinks)
 		}
 	})
 
@@ -529,8 +534,7 @@ func TestManagerDiagnosticsAndErrors(t *testing.T) {
 				fb.snap = BackendSnapshot{BackendState: "NeedsLogin", AuthURL: "https://login.example.com/1"}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
-			LoginWait:       100 * time.Millisecond,
+			LoginWait: 100 * time.Millisecond,
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -572,7 +576,6 @@ func TestManagerApplyConfigHostnameResolutionAndHaltedRestart(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -619,7 +622,6 @@ func TestManagerApplyConfigHostnameResolutionAndHaltedRestart(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -736,7 +738,6 @@ func TestManagerTsnetSelfListenerNoDeadlock(t *testing.T) {
 				mu.Unlock()
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = mgr.Close(context.Background()) }()
 
@@ -857,44 +858,55 @@ func TestManagerTsnetSelfListenerNoDeadlock(t *testing.T) {
 	})
 }
 
-func TestManagerRefreshesHostServeOnTransitionsAndCloseHonorsCtx(t *testing.T) {
-	var hostServeMu sync.Mutex
-	hostServe := "https://serve1.tail1234.ts.net"
-
+func TestManagerKeyExpiryClearsCapabilitiesAndStaleAuthURLAndCloseHonorsCtx(t *testing.T) {
+	var fb *fakeBackend
 	m := NewManager(ManagerOptions{
 		StateDir:   filepath.Join(t.TempDir(), "tsnet"),
 		OSHostname: "box",
 		ListenPort: 6123,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		NewBackend: func(opts BackendOptions) Backend {
-			fb := newFakeBackend(opts)
+			fb = newFakeBackend(opts)
 			fb.snap = BackendSnapshot{
 				BackendState: "NeedsLogin",
-				AuthURL:      "https://login.example.com/a",
+				AuthURL:      "https://login.example.com/initial-once",
 			}
 			return fb
-		},
-		DetectHostServe: func(context.Context, int) string {
-			hostServeMu.Lock()
-			defer hostServeMu.Unlock()
-			return hostServe
 		},
 	})
 	defer func() { _ = m.Close(context.Background()) }()
 
-	m.Start(context.Background(), Config{Enabled: false})
-	if got := m.Status().HostTailscaleServeURL; got != "https://serve1.tail1234.ts.net" {
-		t.Fatalf("initial HostTailscaleServeURL = %q", got)
+	m.Start(context.Background(), Config{Enabled: true})
+	st := waitForState(t, m, StateNeedsLogin)
+	if st.AuthURL != "https://login.example.com/initial-once" || st.CanReachHosts || st.CanReceiveLinks {
+		t.Fatalf("initial NeedsLogin = %+v", st)
 	}
 
-	hostServeMu.Lock()
-	hostServe = "https://serve2.tail1234.ts.net"
-	hostServeMu.Unlock()
+	// Authenticate and become Ready.
+	fb.setSnap(BackendSnapshot{
+		BackendState: "Running",
+		FQDN:         "grid-box.tail1234.ts.net.",
+		CertDomains:  []string{"grid-box.tail1234.ts.net"},
+		SelfUserID:   1,
+	})
+	st = waitForState(t, m, StateReady)
+	if !st.CanReachHosts || !st.CanReceiveLinks || st.CanonicalURL != "https://grid-box.tail1234.ts.net" {
+		t.Fatalf("Ready status = %+v", st)
+	}
 
-	m.ApplyConfig(context.Background(), Config{Enabled: true})
-	st := waitForState(t, m, StateNeedsLogin)
-	if st.HostTailscaleServeURL != "https://serve2.tail1234.ts.net" || st.CanonicalURL != "https://serve2.tail1234.ts.net" {
-		t.Errorf("transition did not refresh HostTailscaleServeURL: %+v", st)
+	// Simulate node key expiry: BackendState drops back to NeedsLogin with empty AuthURL.
+	fb.setSnap(BackendSnapshot{
+		BackendState: "NeedsLogin",
+	})
+	st = waitForState(t, m, StateNeedsLogin)
+	if st.AuthURL != "" {
+		t.Errorf("expired node replayed stale AuthURL %q, want empty", st.AuthURL)
+	}
+	if st.CanReachHosts || st.CanReceiveLinks || st.CanonicalURL != "" || st.URL != "" {
+		t.Errorf("expired node retained capabilities/URL: %+v", st)
+	}
+	if m.CanDial() {
+		t.Error("CanDial() = true after key expiry, want false")
 	}
 
 	// Close honors an already-expired context without blocking.
@@ -910,11 +922,10 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 		var mu sync.Mutex
 
 		m := NewManager(ManagerOptions{
-			StateDir:        stateDir,
-			OSHostname:      "grid-dev-ws-sahil-03.local",
-			InstanceName:    "ws-03",
-			Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-			DetectHostServe: func(context.Context, int) string { return "" },
+			StateDir:     stateDir,
+			OSHostname:   "grid-dev-ws-sahil-03.local",
+			InstanceName: "ws-03",
+			Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -966,7 +977,6 @@ func TestManagerInstanceNameDefaultAndLiveSafety(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -1024,9 +1034,7 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 				fb = newFakeBackend(opts)
 				fb.certGate = certGate
 				fb.snap = BackendSnapshot{
-					BackendState: "Running",
-					FQDN:         "grid-box.tail1234.ts.net.",
-					CertDomains:  []string{"grid-box.tail1234.ts.net"},
+					BackendState: "NeedsMachineAuth",
 				}
 				fb.dialFn = func(ctx context.Context, network, addr string) (net.Conn, error) {
 					// Calling m.Status() acquires m.mu.RLock(); calling m.mu.Lock() proves
@@ -1042,7 +1050,6 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = m.Close(context.Background()) }()
 
@@ -1055,27 +1062,38 @@ func TestManagerDialContextAndCanDial(t *testing.T) {
 			t.Fatalf("DialContext in StateOff err = %v, want ErrDisabled", err)
 		}
 
-		// Enable -> StateWaitingCert: CanDial false, DialContext returns ErrNotReady.
+		// Enable -> StateNeedsApproval: CanDial false, DialContext returns ErrNotReady.
 		m.ApplyConfig(context.Background(), Config{Enabled: true})
-		waitForState(t, m, StateWaitingCert)
+		waitForState(t, m, StateNeedsApproval)
 		if m.CanDial() {
-			t.Fatal("CanDial() in StateWaitingCert = true, want false")
+			t.Fatal("CanDial() in StateNeedsApproval = true, want false")
 		}
 		if _, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443"); !errors.Is(err, ErrNotReady) {
-			t.Fatalf("DialContext in StateWaitingCert err = %v, want ErrNotReady", err)
+			t.Fatalf("DialContext in StateNeedsApproval err = %v, want ErrNotReady", err)
 		}
 		fb.mu.Lock()
-		callsBeforeReady := len(fb.dialCalls)
+		callsBeforeRunning := len(fb.dialCalls)
 		fb.mu.Unlock()
-		if callsBeforeReady != 0 {
-			t.Fatalf("backend.Dial called %d times before StateReady, want 0", callsBeforeReady)
+		if callsBeforeRunning != 0 {
+			t.Fatalf("backend.Dial called %d times before Running, want 0", callsBeforeRunning)
 		}
 
-		// Unblock cert -> StateReady: CanDial true, DialContext invokes backend.Dial.
+		// Approved -> Running (StateWaitingCert): CanDial true (outbound ready), CanReceiveLinks false (cert pending).
+		fb.setSnap(BackendSnapshot{
+			BackendState: "Running",
+			FQDN:         "grid-box.tail1234.ts.net.",
+			CertDomains:  []string{"grid-box.tail1234.ts.net"},
+		})
+		waitSt := waitForState(t, m, StateWaitingCert)
+		if !m.CanDial() || !waitSt.CanReachHosts || waitSt.CanReceiveLinks || waitSt.CanonicalURL != "" {
+			t.Fatalf("StateWaitingCert = %+v (CanDial=%v), want CanReachHosts=true CanReceiveLinks=false", waitSt, m.CanDial())
+		}
+
+		// Unblock cert -> StateReady: both CanReachHosts and CanReceiveLinks true, DialContext invokes backend.Dial.
 		close(certGate)
-		waitForState(t, m, StateReady)
-		if !m.CanDial() {
-			t.Fatal("CanDial() in StateReady = false, want true")
+		readySt := waitForState(t, m, StateReady)
+		if !m.CanDial() || !readySt.CanReachHosts || !readySt.CanReceiveLinks {
+			t.Fatalf("StateReady = %+v (CanDial=%v), want both true", readySt, m.CanDial())
 		}
 		conn, err := m.DialContext(context.Background(), "tcp", "grid-peer.tail1234.ts.net:443")
 		if err != nil {
@@ -1136,7 +1154,6 @@ func TestManagerRenameAndApplyConfigClearPrematureHostnameSuffixed(t *testing.T)
 				}
 				return fb
 			},
-			DetectHostServe: func(context.Context, int) string { return "" },
 		})
 		defer func() { _ = mgr.Close(context.Background()) }()
 

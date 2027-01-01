@@ -204,25 +204,24 @@ func TestCanonicalOriginLifecyclePrecedenceFallbackAndStaleClear(t *testing.T) {
 	assertConsistentHostOrigin(t, router, srv, tabID, "", OriginSourceNone)
 	assertResolveRejected(t, router, "https://stale-prev.example.org/"+tabID)
 
-	// Host tailscale serve becomes available while embedded tsnet is starting -> fallback active.
+	// Embedded tsnet starting / waiting_cert has no active canonical HTTPS origin yet.
 	srv.SetTailscaleStatus(tailnet.Status{
-		State:                 tailnet.StateStarting,
-		Enabled:               true,
-		HostTailscaleServeURL: "https://serve.tail1234.ts.net",
-		CanonicalURL:          "https://serve.tail1234.ts.net",
+		State:         tailnet.StateStarting,
+		Enabled:       true,
+		CanReachHosts: false,
 	})
-	assertConsistentHostOrigin(t, router, srv, tabID, "https://serve.tail1234.ts.net", OriginSourceTailscaleServe)
+	assertConsistentHostOrigin(t, router, srv, tabID, "", OriginSourceNone)
 
-	// Delayed embedded tsnet readiness overrides host tailscale serve; old serve URL rejected.
+	// Delayed embedded tsnet readiness activates tsnet canonical origin.
 	srv.SetTailscaleStatus(tailnet.Status{
-		State:                 tailnet.StateReady,
-		Enabled:               true,
-		URL:                   "https://hk-box.tail1234.ts.net",
-		HostTailscaleServeURL: "https://serve.tail1234.ts.net",
-		CanonicalURL:          "https://hk-box.tail1234.ts.net",
+		State:           tailnet.StateReady,
+		Enabled:         true,
+		CanReachHosts:   true,
+		CanReceiveLinks: true,
+		URL:             "https://hk-box.tail1234.ts.net",
+		CanonicalURL:    "https://hk-box.tail1234.ts.net",
 	})
 	assertConsistentHostOrigin(t, router, srv, tabID, "https://hk-box.tail1234.ts.net", OriginSourceTSNet)
-	assertResolveRejected(t, router, "https://serve.tail1234.ts.net/"+tabID)
 
 	// Explicit canonical_origin via POST /api/settings overrides ready tsnet (with nondefault port).
 	rec := postSettingsJSON(t, router, `{"canonical_origin":"https://custom.example.org:8443"}`)
@@ -247,40 +246,34 @@ func TestCanonicalOriginLifecyclePrecedenceFallbackAndStaleClear(t *testing.T) {
 	assertConsistentHostOrigin(t, router, srv, tabID, "https://hk-box.tail1234.ts.net", OriginSourceTSNet)
 	assertResolveRejected(t, router, "https://custom.example.org:8443/"+tabID)
 
-	// Tailscale rename transitions through waiting_cert (falls back to remaining valid host serve!) -> ready on new FQDN.
+	// Tailscale rename transitions through waiting_cert (ID-only while cert pending) -> ready on new FQDN.
 	srv.SetTailscaleStatus(tailnet.Status{
-		State:                 tailnet.StateWaitingCert,
-		Enabled:               true,
-		HostTailscaleServeURL: "https://serve.tail1234.ts.net",
-		CanonicalURL:          "https://serve.tail1234.ts.net",
+		State:           tailnet.StateWaitingCert,
+		Enabled:         true,
+		CanReachHosts:   true,
+		CanReceiveLinks: false,
 	})
-	assertConsistentHostOrigin(t, router, srv, tabID, "https://serve.tail1234.ts.net", OriginSourceTailscaleServe)
+	assertConsistentHostOrigin(t, router, srv, tabID, "", OriginSourceNone)
 	assertResolveRejected(t, router, "https://hk-box.tail1234.ts.net/"+tabID)
 
 	srv.SetTailscaleStatus(tailnet.Status{
-		State:                 tailnet.StateReady,
-		Enabled:               true,
-		URL:                   "https://hk-renamed.tail1234.ts.net",
-		HostTailscaleServeURL: "https://serve.tail1234.ts.net",
-		CanonicalURL:          "https://hk-renamed.tail1234.ts.net",
+		State:           tailnet.StateReady,
+		Enabled:         true,
+		CanReachHosts:   true,
+		CanReceiveLinks: true,
+		URL:             "https://hk-renamed.tail1234.ts.net",
+		CanonicalURL:    "https://hk-renamed.tail1234.ts.net",
 	})
 	assertConsistentHostOrigin(t, router, srv, tabID, "https://hk-renamed.tail1234.ts.net", OriginSourceTSNet)
 	assertResolveRejected(t, router, "https://hk-box.tail1234.ts.net/"+tabID)
 
-	// Disabling tsnet while host tailscale serve remains respects the remaining valid origin.
+	// Disabling tsnet with no explicit override drops cleanly to ID-only (never falls back to system Tailscale Serve).
 	srv.SetTailscaleStatus(tailnet.Status{
-		State:                 tailnet.StateOff,
-		Enabled:               false,
-		HostTailscaleServeURL: "https://serve.tail1234.ts.net",
-		CanonicalURL:          "https://serve.tail1234.ts.net",
+		State:   tailnet.StateOff,
+		Enabled: false,
 	})
-	assertConsistentHostOrigin(t, router, srv, tabID, "https://serve.tail1234.ts.net", OriginSourceTailscaleServe)
-	assertResolveRejected(t, router, "https://hk-renamed.tail1234.ts.net/"+tabID)
-
-	// When host tailscale serve also disappears, host drops cleanly to ID-only.
-	srv.SetTailscaleStatus(tailnet.Status{State: tailnet.StateOff, Enabled: false})
 	assertConsistentHostOrigin(t, router, srv, tabID, "", OriginSourceNone)
-	assertResolveRejected(t, router, "https://serve.tail1234.ts.net/"+tabID)
+	assertResolveRejected(t, router, "https://hk-renamed.tail1234.ts.net/"+tabID)
 }
 
 func TestCanonicalOriginInvalidFileReloadFailsClosed(t *testing.T) {
@@ -324,8 +317,8 @@ func TestCanonicalOriginConcurrentReconfigurationAndEventRaces(t *testing.T) {
 		states := []tailnet.Status{
 			{State: tailnet.StateStarting, Enabled: true},
 			{State: tailnet.StateReady, Enabled: true, URL: "https://race-a.tail1234.ts.net"},
-			{State: tailnet.StateWaitingCert, Enabled: true, HostTailscaleServeURL: "https://serve-race.tail1234.ts.net"},
-			{State: tailnet.StateReady, Enabled: true, URL: "https://race-b.tail1234.ts.net", HostTailscaleServeURL: "https://serve-race.tail1234.ts.net"},
+			{State: tailnet.StateWaitingCert, Enabled: true, CanReachHosts: true},
+			{State: tailnet.StateReady, Enabled: true, URL: "https://race-b.tail1234.ts.net"},
 			{State: tailnet.StateOff, Enabled: false},
 		}
 		for i := 0; i < 20; i++ {

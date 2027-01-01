@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"grid/api"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
 
@@ -283,16 +285,17 @@ func TestTailscaleOffLogoutStatusRename(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		case "/api/tailscale/status":
 			_ = json.NewEncoder(w).Encode(tailnet.Status{
-				State:                 tailnet.StateReady,
-				Enabled:               true,
-				DesiredHostname:       "grid-loom2",
-				AssignedHostname:      "grid-loom2",
-				FQDN:                  "grid-loom2.tail1234.ts.net",
-				URL:                   "https://grid-loom2.tail1234.ts.net",
-				CanonicalURL:          "https://grid-loom2.tail1234.ts.net",
-				Account:               "alice@example.com",
-				Tailnet:               "tail1234.ts.net",
-				HostTailscaleServeURL: "https://loom2.tail1234.ts.net",
+				State:            tailnet.StateReady,
+				Enabled:          true,
+				CanReachHosts:    true,
+				CanReceiveLinks:  true,
+				DesiredHostname:  "grid-loom2",
+				AssignedHostname: "grid-loom2",
+				FQDN:             "grid-loom2.tail1234.ts.net",
+				URL:              "https://grid-loom2.tail1234.ts.net",
+				CanonicalURL:     "https://grid-loom2.tail1234.ts.net",
+				Account:          "alice@example.com",
+				Tailnet:          "tail1234.ts.net",
 			})
 		case "/api/tailscale/logout":
 			_ = json.NewEncoder(w).Encode(tailnet.Status{State: tailnet.StateOff, Enabled: false})
@@ -313,7 +316,7 @@ func TestTailscaleOffLogoutStatusRename(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status err = %v", err)
 	}
-	for _, want := range []string{"State:       ready", "URL:         https://grid-loom2.tail1234.ts.net", "Account:     alice@example.com", "Access:      owner only", "Host serve:  https://loom2.tail1234.ts.net"} {
+	for _, want := range []string{"State:       ready", "URL:         https://grid-loom2.tail1234.ts.net", "Account:     alice@example.com", "Access:      owner only", "Reach hosts: yes", "Links:       yes"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("status stdout missing %q:\n%s", want, stdout)
 		}
@@ -391,8 +394,8 @@ func TestTailscaleValidationAndOfflineHandling(t *testing.T) {
 	})
 
 	_, _, err = execTailscale(t, nil, "off")
-	if err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "xk daemon start") {
-		t.Errorf("offline off: err=%v exit=%d, want exit 1 with 'xk daemon start'", err, exitCode(err))
+	if err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "grid daemon start") {
+		t.Errorf("offline off: err=%v exit=%d, want exit 1 with 'grid daemon start'", err, exitCode(err))
 	}
 
 	stdout, _, err := execTailscale(t, nil, "status", "--json")
@@ -406,7 +409,7 @@ func TestTailscaleValidationAndOfflineHandling(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &env); err != nil || !env.OK {
 		t.Fatalf("offline status envelope = %s (err=%v)", stdout, err)
 	}
-	if env.Result.DesiredHostname != "grid-loom2" || !strings.Contains(env.Result.Hint, "xk daemon start") {
+	if env.Result.DesiredHostname != "grid-loom2" || !strings.Contains(env.Result.Hint, "grid daemon start") {
 		t.Errorf("offline status result = %+v", env.Result)
 	}
 }
@@ -503,4 +506,107 @@ func TestTailscaleOn_QRPromptTTYGating(t *testing.T) {
 			t.Error("defaultIsStderrTTY(/dev/null) = true, want false")
 		}
 	})
+}
+
+func TestTailscaleAndWhoamiAgainstRealAPIV2Router(t *testing.T) {
+	cfgDir := t.TempDir()
+	stateDir := t.TempDir()
+	t.Setenv(settings.ConfigDirEnv, cfgDir)
+	t.Setenv("XDG_STATE_HOME", stateDir)
+
+	fb := newFakeServeBackend()
+	fb.snap = tailnet.BackendSnapshot{
+		BackendState: "Running",
+		FQDN:         "grid-real.tail1234.ts.net.",
+		Tailnet:      "tail1234.ts.net",
+		CertDomains:  []string{"grid-real.tail1234.ts.net"},
+		SelfUserID:   1,
+		Account:      "owner@example.com",
+	}
+
+	router, srv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"real-box",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	mgr := tailnet.NewManager(tailnet.ManagerOptions{
+		StateDir:   filepath.Join(stateDir, "grid", "tsnet"),
+		OSHostname: "real-box",
+		ListenPort: 6133,
+		Router:     router,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		NewBackend: func(tailnet.BackendOptions) tailnet.Backend { return fb },
+	})
+	defer func() { _ = mgr.Close(context.Background()) }()
+	mgr.OnStatusChange(srv.SetTailscaleStatus)
+	srv.SetTailnet(mgr)
+	mgr.Start(context.Background(), tailnet.Config{Enabled: false})
+
+	httpSrv := httptest.NewServer(router)
+	defer httpSrv.Close()
+
+	origTSClient := tailscaleHTTPClient
+	origTSOrigin := tailscaleOriginFn
+	origTSPoll := tailscalePollInterval
+	origWhoClient := whoamiHTTPClient
+	origWhoOrigin := whoamiOriginFn
+	tailscaleHTTPClient = httpSrv.Client()
+	tailscaleOriginFn = func(context.Context) string { return httpSrv.URL }
+	tailscalePollInterval = 5 * time.Millisecond
+	whoamiHTTPClient = httpSrv.Client()
+	whoamiOriginFn = func(context.Context) string { return httpSrv.URL }
+	t.Cleanup(func() {
+		tailscaleHTTPClient = origTSClient
+		tailscaleOriginFn = origTSOrigin
+		tailscalePollInterval = origTSPoll
+		whoamiHTTPClient = origWhoClient
+		whoamiOriginFn = origWhoOrigin
+	})
+
+	// 1. Inspection via `grid whoami` before enabling MUST leave stdout empty and MUST NOT enroll!
+	wOut, wErr, err := execWhoami(t)
+	if err != nil {
+		t.Fatalf("whoami before enable err = %v", err)
+	}
+	if wOut != "" || !strings.Contains(wErr, "grid tailscale on") {
+		t.Fatalf("whoami before enable stdout=%q stderr=%q", wOut, wErr)
+	}
+	if mgr.Status().Enabled || mgr.Status().State != tailnet.StateOff {
+		t.Fatalf("whoami must never enroll: manager status = %+v", mgr.Status())
+	}
+
+	// 2. `grid tailscale on` exercises real API v2 POST /api/settings (X-Grid-Api-Version: 2) and waits for ready.
+	onOut, onErr, err := execTailscale(t, nil, "on", "--hostname", "grid-real", "--timeout", "5s")
+	if err != nil {
+		t.Fatalf("grid tailscale on against real v2 router failed: %v (stderr=%q)", err, onErr)
+	}
+	if onOut != "https://grid-real.tail1234.ts.net\n" {
+		t.Fatalf("tailscale on stdout = %q", onOut)
+	}
+
+	// 3. `grid whoami` now reports the active tsnet canonical URL.
+	wOut2, _, err := execWhoami(t, "-q")
+	if err != nil || wOut2 != "https://grid-real.tail1234.ts.net\n" {
+		t.Fatalf("whoami after enable = (%q, %v)", wOut2, err)
+	}
+
+	// 4. `grid tailscale rename` exercises real API v2 POST /api/tailscale/rename.
+	renOut, _, err := execTailscale(t, nil, "rename", "grid-renamed")
+	if err != nil || !strings.Contains(renOut, "grid-renamed") {
+		t.Fatalf("tailscale rename = (%q, %v)", renOut, err)
+	}
+
+	// 5. `grid tailscale off` exercises real API v2 POST /api/settings.
+	offOut, _, err := execTailscale(t, nil, "off")
+	if err != nil || !strings.Contains(offOut, "Tailscale is off") {
+		t.Fatalf("tailscale off = (%q, %v)", offOut, err)
+	}
+
+	// 6. `grid tailscale logout` exercises real API v2 POST /api/tailscale/logout.
+	outOut, _, err := execTailscale(t, nil, "logout")
+	if err != nil || !strings.Contains(outOut, "Signed out") {
+		t.Fatalf("tailscale logout = (%q, %v)", outOut, err)
+	}
 }

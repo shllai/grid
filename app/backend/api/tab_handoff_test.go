@@ -27,7 +27,7 @@ func newTestHeadlessRouter(t *testing.T, tailnetOrigin string, storeOrigin strin
 	)
 	if tailnetOrigin != "" {
 		srv.SetTailnet(&mockTailnetController{
-			status: tailnet.Status{CanonicalURL: tailnetOrigin},
+			status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: tailnetOrigin},
 		})
 	}
 	if storeOrigin != "" {
@@ -224,7 +224,7 @@ func TestTransitionMode_ServesSPAOnCanonicalTabPath(t *testing.T) {
 		RouterOptions{ServerMode: ServerModeTransition},
 	)
 	srv.SetTailnet(&mockTailnetController{
-		status: tailnet.Status{CanonicalURL: "https://grid.example.org"},
+		status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: "https://grid.example.org"},
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/tab_7kf3m9x2qp4d", nil)

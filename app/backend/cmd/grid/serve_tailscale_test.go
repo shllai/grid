@@ -142,12 +142,11 @@ func TestSetupTailscaleDefaultOffAndWireMCPDynamicOrigins(t *testing.T) {
 	}
 	dynMgr := tailnet.NewManager(tailnet.ManagerOptions{
 		StateDir:        filepath.Join(stateDir, "dyn"),
-		OSHostname:      "box",
-		ListenPort:      6123,
-		Router:          router,
-		Logger:          logger,
-		NewBackend:      func(tailnet.BackendOptions) tailnet.Backend { return fb },
-		DetectHostServe: func(context.Context, int) string { return "" },
+		OSHostname: "box",
+		ListenPort: 6123,
+		Router:     router,
+		Logger:     logger,
+		NewBackend: func(tailnet.BackendOptions) tailnet.Backend { return fb },
 	})
 	defer func() { _ = dynMgr.Close(context.Background()) }()
 
@@ -200,12 +199,11 @@ func TestWatchTailscaleSettingsReconcilesExternalEdits(t *testing.T) {
 		SelfUserID:   1,
 	}
 	mgr := tailnet.NewManager(tailnet.ManagerOptions{
-		StateDir:        filepath.Join(stateDir, "tsnet"),
-		OSHostname:      "box",
-		ListenPort:      6123,
-		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		NewBackend:      func(tailnet.BackendOptions) tailnet.Backend { return fb },
-		DetectHostServe: func(context.Context, int) string { return "" },
+		StateDir:   filepath.Join(stateDir, "tsnet"),
+		OSHostname: "box",
+		ListenPort: 6123,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		NewBackend: func(tailnet.BackendOptions) tailnet.Backend { return fb },
 	})
 	defer func() { _ = mgr.Close(context.Background()) }()
 

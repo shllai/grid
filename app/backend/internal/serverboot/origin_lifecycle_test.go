@@ -249,21 +249,6 @@ func TestRunDelayedTailscaleReadinessRenameFallbackOverrideAndRestart(t *testing
 		t.Fatal(err)
 	}
 
-	var (
-		hostServeMu  sync.Mutex
-		hostServeURL = ""
-	)
-	getHostServe := func(context.Context, int) string {
-		hostServeMu.Lock()
-		defer hostServeMu.Unlock()
-		return hostServeURL
-	}
-	setHostServe := func(u string) {
-		hostServeMu.Lock()
-		hostServeURL = u
-		hostServeMu.Unlock()
-	}
-
 	backend := newControlledTailnetBackend()
 	backend.snap = tailnet.BackendSnapshot{BackendState: "Starting"}
 	certGate := make(chan struct{})
@@ -284,7 +269,6 @@ func TestRunDelayedTailscaleReadinessRenameFallbackOverrideAndRestart(t *testing
 					TailscaleWatchInterval: 40 * time.Millisecond,
 					TailscaleOptions: func(o *tailnet.ManagerOptions) {
 						o.NewBackend = func(tailnet.BackendOptions) tailnet.Backend { return backend }
-						o.DetectHostServe = getHostServe
 						o.ShutdownTimeout = time.Second
 					},
 					OnServerReady: func(_ context.Context, addr string, _ *api.Server) {
@@ -410,15 +394,22 @@ func TestRunDelayedTailscaleReadinessRenameFallbackOverrideAndRestart(t *testing
 		t.Fatalf("moved Tab.CanonicalURL = %q, want %q", moved.Tab.CanonicalURL, wantExplicit+"/"+tabID)
 	}
 
+	// Verify Run 1 published tailnet-transport.json and removed it cleanly on shutdown.
+	descPath := filepath.Join(stateDir, "grid", "tailnet-transport.json")
+	desc1, err := tailnet.LoadTransportDescriptor(descPath)
+	if err != nil {
+		t.Fatalf("LoadTransportDescriptor during Run 1: %v", err)
+	}
+
 	// Restart gridd cleanly.
 	cancel1()
 	if err := <-errCh1; err != nil {
 		t.Fatalf("first Run shutdown error: %v", err)
 	}
+	if _, err := os.Stat(descPath); !os.IsNotExist(err) {
+		t.Fatalf("tailnet-transport.json persisted after clean shutdown: err=%v", err)
+	}
 
-	// Set host tailscale serve available before Run 2 so we can test fallback after removing explicit override + disabling tsnet.
-	wantServe := "https://serve-fallback.tail1234.ts.net"
-	setHostServe(wantServe)
 	backend = newControlledTailnetBackend()
 	backend.snap = tailnet.BackendSnapshot{
 		BackendState: "Running",
@@ -434,6 +425,14 @@ func TestRunDelayedTailscaleReadinessRenameFallbackOverrideAndRestart(t *testing
 			t.Errorf("second Run shutdown error: %v", err)
 		}
 	}()
+
+	desc2, err := tailnet.LoadTransportDescriptor(descPath)
+	if err != nil {
+		t.Fatalf("LoadTransportDescriptor during Run 2: %v", err)
+	}
+	if desc2.Token == desc1.Token {
+		t.Fatal("restarted gridd reused previous tailnet-transport.json token")
+	}
 
 	// After restart: exact HTTPS URL still resolves onto MovedPage!
 	code, resolvedAfterRestart := resolveStatus(t, addr2, wantExplicit+"/"+tabID)
@@ -459,7 +458,7 @@ func TestRunDelayedTailscaleReadinessRenameFallbackOverrideAndRestart(t *testing
 		t.Fatalf("removed explicit origin still resolved: %d", code)
 	}
 
-	// 6. Disable embedded tsnet -> respects remaining valid host tailscale serve origin!
+	// 6. Disable embedded tsnet -> drops cleanly to ID-only (never falls back to system Tailscale Serve).
 	offReq, _ := http.NewRequest(http.MethodPost, "http://"+addr2+"/api/settings", bytes.NewBufferString(`{"tailscale.enabled":false}`))
 	offReq.Header.Set("Content-Type", "application/json")
 	offReq.Header.Set(api.HeaderAPIVersion, "2")
@@ -469,14 +468,14 @@ func TestRunDelayedTailscaleReadinessRenameFallbackOverrideAndRestart(t *testing
 	}
 	offResp.Body.Close()
 
-	waitForCondition(t, 5*time.Second, "fallback to host tailscale serve", func() bool {
+	waitForCondition(t, 5*time.Second, "drop cleanly to ID-only after disabling tsnet", func() bool {
 		ws := getWorkspaceJSON(t, addr2)
-		return ws.Workspace.CanonicalOrigin == wantServe
+		return ws.Workspace.CanonicalOrigin == "" && ws.Workspace.Tabs[tabID].CanonicalURL == ""
 	})
 	if code, _ := resolveStatus(t, addr2, wantAlpha+"/"+tabID); code != http.StatusNotFound {
 		t.Fatalf("disabled tsnet origin still resolved: %d", code)
 	}
-	if code, _ := resolveStatus(t, addr2, wantServe+"/"+tabID); code != http.StatusOK {
-		t.Fatalf("remaining host tailscale serve origin failed to resolve: %d", code)
+	if code, resolved := resolveStatus(t, addr2, tabID); code != http.StatusOK || resolved.TabID != tabID {
+		t.Fatalf("bare tab_id resolve after disabling tsnet = (%d, %+v)", code, resolved)
 	}
 }

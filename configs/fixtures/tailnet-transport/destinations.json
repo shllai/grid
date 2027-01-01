@@ -1,0 +1,40 @@
+{
+  "tailnet_host_classification": [
+    { "host": "grid-build.tail1234.ts.net", "extra_suffix": "", "expect": true },
+    { "host": "GRID-BUILD.TAIL1234.TS.NET.", "extra_suffix": "", "expect": true },
+    { "host": "ts.net", "extra_suffix": "", "expect": false },
+    { "host": "not-ts.example.com", "extra_suffix": "", "expect": false },
+    { "host": "127.0.0.1", "extra_suffix": "", "expect": false },
+    { "host": "100.64.0.5", "extra_suffix": "", "expect": false },
+    { "host": "::1", "extra_suffix": "", "expect": false },
+    { "host": "localhost", "extra_suffix": "", "expect": false },
+    { "host": "vm-a.headscale.internal", "extra_suffix": "headscale.internal", "expect": true },
+    { "host": "headscale.internal", "extra_suffix": "headscale.internal", "expect": false },
+    { "host": "evil-headscale.internal", "extra_suffix": "headscale.internal", "expect": false }
+  ],
+  "registered_origins": [
+    "https://grid-build.tail1234.ts.net",
+    "https://grid-custom.tail1234.ts.net:8443",
+    "https://independent.example.org"
+  ],
+  "temporary_grants": [
+    {
+      "origin": "https://candidate-vm.tail1234.ts.net",
+      "purpose": "health_verify"
+    }
+  ],
+  "connect_checks": [
+    { "authority": "grid-build.tail1234.ts.net:443", "expect_allowed": true },
+    { "authority": "grid-custom.tail1234.ts.net:8443", "expect_allowed": true },
+    { "authority": "candidate-vm.tail1234.ts.net:443", "expect_allowed": true },
+    { "authority": "grid-build.tail1234.ts.net:22", "expect_allowed": false },
+    { "authority": "grid-custom.tail1234.ts.net:443", "expect_allowed": false },
+    { "authority": "unregistered.tail1234.ts.net:443", "expect_allowed": false },
+    { "authority": "independent.example.org:443", "expect_allowed": false },
+    { "authority": "google.com:443", "expect_allowed": false },
+    { "authority": "127.0.0.1:6133", "expect_allowed": false },
+    { "authority": "100.64.0.5:443", "expect_allowed": false },
+    { "authority": "[::1]:443", "expect_allowed": false },
+    { "authority": "localhost:6133", "expect_allowed": false }
+  ]
+}

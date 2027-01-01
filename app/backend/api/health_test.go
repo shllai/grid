@@ -359,16 +359,17 @@ func TestHealthEndpointCanonicalURL(t *testing.T) {
 		}
 	})
 
-	t.Run("prefers tsnet ready URL over host tailscale serve URL", func(t *testing.T) {
+	t.Run("exposes tsnet ready URL and omits when off", func(t *testing.T) {
 		isolateSettings(t)
 		_, s := NewTestRouterAndServer(logger, nil, nil, "test-host")
 		tc := &mockTailnetController{
 			status: tailnet.Status{
-				State:                 tailnet.StateReady,
-				Enabled:               true,
-				URL:                   "https://hk-loom2.tail1234.ts.net",
-				HostTailscaleServeURL: "https://loom2.tail1234.ts.net",
-				CanonicalURL:          "https://hk-loom2.tail1234.ts.net",
+				State:           tailnet.StateReady,
+				Enabled:         true,
+				CanReachHosts:   true,
+				CanReceiveLinks: true,
+				URL:             "https://hk-loom2.tail1234.ts.net",
+				CanonicalURL:    "https://hk-loom2.tail1234.ts.net",
 			},
 		}
 		s.SetTailnet(tc)
@@ -385,11 +386,9 @@ func TestHealthEndpointCanonicalURL(t *testing.T) {
 			t.Errorf("canonicalUrl = %v, want https://hk-loom2.tail1234.ts.net", body["canonicalUrl"])
 		}
 
-		// When tsnet drops to off, host tailscale serve fallback surfaces.
+		// When tsnet drops to off, canonicalUrl is omitted (no system serve fallback).
 		tc.status = tailnet.Status{
-			State:                 tailnet.StateOff,
-			HostTailscaleServeURL: "https://loom2.tail1234.ts.net",
-			CanonicalURL:          "https://loom2.tail1234.ts.net",
+			State: tailnet.StateOff,
 		}
 		rec2 := httptest.NewRecorder()
 		router.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/health", nil))
@@ -398,8 +397,8 @@ func TestHealthEndpointCanonicalURL(t *testing.T) {
 		if err := json.NewDecoder(rec2.Body).Decode(&body2); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if body2["canonicalUrl"] != "https://loom2.tail1234.ts.net" {
-			t.Errorf("canonicalUrl fallback = %v, want https://loom2.tail1234.ts.net", body2["canonicalUrl"])
+		if _, present := body2["canonicalUrl"]; present {
+			t.Errorf("canonicalUrl when off = %v, want omitted", body2["canonicalUrl"])
 		}
 	})
 }

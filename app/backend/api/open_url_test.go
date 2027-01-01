@@ -233,7 +233,7 @@ func TestOpenURLAcceptsEquivalentWindowSpelling(t *testing.T) {
 
 func TestOpenURLPushUsesCanonicalOriginWhenReady(t *testing.T) {
 	router, s := NewTestRouterAndServer(slog.Default(), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
-	s.SetTailnet(&mockTailnetController{status: tailnet.Status{CanonicalURL: "https://hk-loom2.tail1234.ts.net"}})
+	s.SetTailnet(&mockTailnetController{status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: "https://hk-loom2.tail1234.ts.net"}})
 	s.initSSEHub()
 	s.sseHub.stateConns[&stateConn{ch: make(chan hubEvent, 1)}] = true
 	origPane, origShow, origPush := openURLPaneWindow, openURLWebAddShow, openURLPush
@@ -264,7 +264,7 @@ func TestOpenURLPushUsesCanonicalOriginWhenReady(t *testing.T) {
 func TestOpenURLRewritesSelfCanonicalWithoutDoubleFragment(t *testing.T) {
 	router, s := NewTestRouterAndServer(slog.Default(), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
 	s.listenPort = 6123
-	s.SetTailnet(&mockTailnetController{status: tailnet.Status{CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net"}})
+	s.SetTailnet(&mockTailnetController{status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net"}})
 	origPane, origShow, origPush := openURLPaneWindow, openURLWebAddShow, openURLPush
 	t.Cleanup(func() { openURLPaneWindow, openURLWebAddShow, openURLPush = origPane, origShow, origPush })
 	openURLPaneWindow = func(context.Context, string, string) (string, string, error) { return "@5", "agent tab", nil }

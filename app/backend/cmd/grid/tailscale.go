@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"grid/internal/gridclient"
+	"grid/internal/gridv2"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
 	"grid/internal/termqr"
@@ -205,9 +208,9 @@ func newTailscaleStatusCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Show current embedded Tailscale state and transport details",
 		Long: `Query the running daemon for embedded Tailscale state, assigned FQDN, HTTPS
-URL, account, access policy, and any coexisting host tailscale serve endpoint.
-When the daemon is not running, degrades cleanly to local configuration state
-with an actionable start hint.`,
+URL, account, access policy, and outbound/inbound readiness. When the daemon
+is not running, degrades cleanly to local configuration state with an
+actionable start hint.`,
 		Example: `  grid tailscale status
   grid tailscale status --json`,
 		Args:         cobra.NoArgs,
@@ -535,7 +538,7 @@ func runTailscaleOff(cmd *cobra.Command, asJSON bool) error {
 	if asJSON {
 		return sink.Envelope(st, nil)
 	}
-	sink.Dataf("Tailscale is off (enrollment preserved; run 'xk tailscale on' to resume).\n")
+	sink.Dataf("Tailscale is off (enrollment preserved; run 'grid tailscale on' to resume).\n")
 	return nil
 }
 
@@ -584,7 +587,7 @@ func offlineTailscaleStatus() tailnet.Status {
 		Enabled:             cur.TailscaleEnabled,
 		DesiredHostname:     desired,
 		AllowTailnetMembers: cur.TailscaleAllowTailnetMembers,
-		Hint:                "daemon not running — start it with 'xk daemon start'",
+		Hint:                "daemon not running — start it with 'grid daemon start'",
 	}
 }
 
@@ -655,8 +658,15 @@ func writeTailscaleStatus(w io.Writer, st tailnet.Status) {
 		access = "tailnet members"
 	}
 	fmt.Fprintf(w, "Access:      %s\n", access)
-	if st.HostTailscaleServeURL != "" {
-		fmt.Fprintf(w, "Host serve:  %s\n", st.HostTailscaleServeURL)
+	if st.CanReachHosts {
+		fmt.Fprintf(w, "Reach hosts: yes (can reach other tailnet hosts)\n")
+	} else {
+		fmt.Fprintf(w, "Reach hosts: no\n")
+	}
+	if st.CanReceiveLinks {
+		fmt.Fprintf(w, "Links:       yes (this computer can receive links)\n")
+	} else {
+		fmt.Fprintf(w, "Links:       no\n")
 	}
 	if st.AuthURL != "" {
 		fmt.Fprintf(w, "Auth URL:    %s\n", st.AuthURL)
@@ -711,12 +721,17 @@ func tailscaleDoJSON(ctx context.Context, method, origin, path string, payload, 
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set(gridv2.HeaderAPIVersion, strconv.Itoa(gridv2.APIVersionCurrent))
+	if tok := strings.TrimSpace(os.Getenv(gridclient.EnvAPIToken)); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := tailscaleHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("hexokit daemon unreachable at %s — start it with 'xk daemon start'", origin)
+		return fmt.Errorf("grid daemon unreachable at %s — start it with 'grid daemon start'", origin)
 	}
 	defer resp.Body.Close()
 

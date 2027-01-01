@@ -31,7 +31,7 @@ grid present ./mock.html --notify            # message: "presenting mock.html"
 grid present ./mock.html --notify "report ready"
 ```
 
-The notify send is fail-silent (like `grid notify`) — never branch on it. On tailnet hosts where `canonicalUrl` is ready (`tsnet` or `tailscale serve`), `grid present --notify` and agent-link push notifications carry the canonical HTTPS Tab URL (`https://<fqdn>[:port]/tab_<12>` for Grid Pages, or `<canonicalUrl>/{server}/{N}` for optional tmux tabs) so they open cleanly on phones and tailnet devices.
+The notify send is fail-silent (like `grid notify`) — never branch on it. On tailnet hosts where `canonicalUrl` is ready (explicit `canonical_origin` or embedded `tsnet`), `grid present --notify` and agent-link push notifications carry the canonical HTTPS Tab URL (`https://<fqdn>[:port]/tab_<12>` for Grid Pages, or `<canonicalUrl>/{server}/{N}` for optional tmux tabs) so they open cleanly on phones and tailnet devices.
 
 ## Browser opens from agent panes
 

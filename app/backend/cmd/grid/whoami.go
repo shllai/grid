@@ -7,8 +7,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
+	"grid/internal/gridclient"
+	"grid/internal/gridv2"
 	"grid/internal/mcp"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
@@ -16,21 +20,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// whoamiTransport is the closed set of transport kinds reported by `xk whoami`.
+// whoamiTransport is the closed set of transport kinds reported by `grid whoami`.
 type whoamiTransport string
 
 const (
-	transportConfigured     whoamiTransport = "configured"
-	transportTSNet          whoamiTransport = "tsnet"
-	transportTailscaleServe whoamiTransport = "tailscale-serve"
-	transportLocalOnly      whoamiTransport = "local-only"
+	transportConfigured whoamiTransport = "configured"
+	transportTSNet      whoamiTransport = "tsnet"
+	transportLocalOnly  whoamiTransport = "local-only"
 )
 
 var validWhoamiTransports = map[whoamiTransport]bool{
-	transportConfigured:     true,
-	transportTSNet:          true,
-	transportTailscaleServe: true,
-	transportLocalOnly:      true,
+	transportConfigured: true,
+	transportTSNet:      true,
+	transportLocalOnly:  true,
 }
 
 func parseWhoamiTransport(s string) (whoamiTransport, error) {
@@ -84,7 +86,7 @@ func newWhoamiCmd() *cobra.Command {
 		Short: "Print this host's canonical HTTPS URL, MCP endpoint, name, and transport",
 		Long: `Print this host's canonical HTTPS URL (ready to copy/paste into another
 host's Settings Tab → Hosts or 'grid hosts add'), its MCP endpoint (<canonical>/mcp),
-display name, and transport (configured | tsnet | tailscale-serve | local-only).
+display name, and transport (configured | tsnet | local-only).
 
 Data-vs-chatter split: stdout carries only the bare canonical URL when one is
 available (and is empty when local-only); labeled metadata (MCP, Name,
@@ -135,9 +137,9 @@ func runWhoami(cmd *cobra.Command, asJSON bool) error {
 	sink.Notef("Canonical URL: (none — local-only)\nLocal URL:     %s\nName:          %s\nTransport:     %s\n",
 		info.LocalURL, info.Name, info.Transport)
 	if !info.DaemonRunning {
-		sink.Notef("Hint:          daemon not running — start it with 'xk daemon start'\n")
+		sink.Notef("Hint:          daemon not running — start it with 'grid daemon start'\n")
 	} else {
-		sink.Notef("Hint:          run 'xk tailscale on' or set canonical_origin in config.yaml\n")
+		sink.Notef("Hint:          run 'grid tailscale on' or set canonical_origin in config.yaml\n")
 	}
 	return nil
 }
@@ -191,19 +193,17 @@ func gatherWhoami(ctx context.Context) whoamiInfo {
 	case healthOK && health.CanonicalOriginSource == "tsnet" && health.CanonicalURL != "":
 		info.Transport = transportTSNet
 		info.CanonicalURL = health.CanonicalURL
-	case healthOK && health.CanonicalOriginSource == "tailscale-serve" && health.CanonicalURL != "":
-		info.Transport = transportTailscaleServe
-		info.CanonicalURL = health.CanonicalURL
 	case healthOK && health.CanonicalURL == "" && (!tsOK || ts.CanonicalURL == ""):
 		info.Transport = transportLocalOnly
 	case tsOK && ts.State == tailnet.StateReady && ts.URL != "":
 		info.Transport = transportTSNet
 		info.CanonicalURL = ts.URL
-	case tsOK && ts.HostTailscaleServeURL != "":
-		info.Transport = transportTailscaleServe
-		info.CanonicalURL = ts.HostTailscaleServeURL
 	case healthOK && health.CanonicalURL != "":
-		info.Transport = transportTailscaleServe
+		if stored.CanonicalOrigin != "" && health.CanonicalURL == stored.CanonicalOrigin {
+			info.Transport = transportConfigured
+		} else {
+			info.Transport = transportTSNet
+		}
 		info.CanonicalURL = health.CanonicalURL
 	default:
 		info.Transport = transportLocalOnly
@@ -221,6 +221,11 @@ func whoamiGetJSON(ctx context.Context, url string, out any) bool {
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return false
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set(gridv2.HeaderAPIVersion, strconv.Itoa(gridv2.APIVersionCurrent))
+	if tok := strings.TrimSpace(os.Getenv(gridclient.EnvAPIToken)); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := whoamiHTTPClient.Do(req)
 	if err != nil {

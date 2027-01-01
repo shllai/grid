@@ -16,7 +16,7 @@ const (
 	whoIsTimeout           = 5 * time.Second
 	whoIsForbiddenErrMsg   = "forbidden: tailscale access restricted to node owner"
 	tailscaleAdminMachines = "https://login.tailscale.com/admin/machines"
-	allowMembersCommand    = "xk settings set tailscale.allow_tailnet_members true"
+	allowMembersCommand    = "grid settings set tailscale.allow_tailnet_members true"
 )
 
 // CallerIdentity describes the tailnet peer authenticated by LocalClient.WhoIs.
@@ -143,7 +143,7 @@ func writeWhoIsError(w http.ResponseWriter, msg string) {
 
 func whoIsOwnerHint(caller *CallerIdentity) string {
 	if caller != nil && caller.Tagged {
-		return "Caller is a tagged Tailscale device. Tag this HexoKit node in the Tailscale admin console (" +
+		return "Caller is a tagged Tailscale device. Tag this Grid node in the Tailscale admin console (" +
 			tailscaleAdminMachines + ") to use Tailscale ACLs, or run '" + allowMembersCommand + "' on this host."
 	}
 	return "Run '" + allowMembersCommand + "' on this host (Settings -> Hosts -> Access control) to allow other tailnet members."
@@ -343,12 +343,12 @@ a { color: #0f766e; }
 <main>
   <h1>Tailscale access restricted to node owner</h1>
   {{if .Tagged -}}
-  <p>Connected from tagged device <code>{{.CallerName}}</code> (<code>tagged-devices</code>). Tailscale treats tagged devices as separate from your personal account, and this HexoKit host is restricted to its owner (<code>{{.OwnerAccount}}</code>).</p>
+  <p>Connected from tagged device <code>{{.CallerName}}</code> (<code>tagged-devices</code>). Tailscale treats tagged devices as separate from your personal account, and this Grid host is restricted to its owner (<code>{{.OwnerAccount}}</code>).</p>
   {{- else -}}
-  <p>Connected as <code>{{.CallerLogin}}</code>, but this HexoKit host is restricted to its owner (<code>{{.OwnerAccount}}</code>).</p>
+  <p>Connected as <code>{{.CallerLogin}}</code>, but this Grid host is restricted to its owner (<code>{{.OwnerAccount}}</code>).</p>
   {{- end}}
   <ol>
-    <li><strong>Use Tailscale ACLs for this host (recommended if you use tags):</strong> Tag this host in the <a href="{{.AdminURL}}" target="_blank" rel="noopener noreferrer">Tailscale admin console</a> — tagged HexoKit nodes automatically delegate access control to your Tailscale ACLs.</li>
+    <li><strong>Use Tailscale ACLs for this host (recommended if you use tags):</strong> Tag this host in the <a href="{{.AdminURL}}" target="_blank" rel="noopener noreferrer">Tailscale admin console</a> — tagged Grid nodes automatically delegate access control to your Tailscale ACLs.</li>
     <li><strong>Allow tailnet members &amp; tagged devices on this host:</strong> Run on the remote machine:<pre><code>{{.Command}}</code></pre><p class="note">Or open Settings &rarr; Hosts &rarr; Access control &rarr; Tailnet ACLs.</p></li>
   </ol>
 </main>

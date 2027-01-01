@@ -5,10 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"grid/api"
 	"grid/internal/apphome"
+	"grid/internal/hosts"
 	"grid/internal/settings"
 	"grid/internal/tailnet"
 )
@@ -25,7 +27,7 @@ func SetupTailscale(ctx context.Context, apiServer *api.Server, router http.Hand
 
 // SetupTailscaleWithOptions initializes and starts the embedded tsnet Manager,
 // allowing callers (primarily tests) to customize ManagerOptions with a
-// controlled Tailscale backend or host-serve detector.
+// controlled Tailscale backend.
 func SetupTailscaleWithOptions(
 	ctx context.Context,
 	apiServer *api.Server,
@@ -58,6 +60,60 @@ func SetupTailscaleWithOptions(
 	mgr.Start(ctx, stored.TailscaleConfig())
 	apiServer.SetTailscaleStatus(mgr.Status())
 	return mgr
+}
+
+// SetupTailnetTransport starts local gridd's loopback-only authenticated private
+// tailnet transport over mgr.DialContext, publishes its 0600 descriptor at
+// <state>/tailnet-transport.json, wires it into apiServer, and ensures active
+// tunnels close promptly whenever embedded Tailscale becomes unavailable
+// (disable, logout, key expiry, or shutdown).
+func SetupTailnetTransport(
+	apiServer *api.Server,
+	mgr *tailnet.Manager,
+	daemonOrigin string,
+	logger *slog.Logger,
+) *tailnet.TransportServer {
+	if apiServer == nil || mgr == nil {
+		return nil
+	}
+	descPath, err := apphome.TailnetTransportPath()
+	if err != nil {
+		logger.Warn("tailnet transport descriptor path unavailable", "err", err)
+		return nil
+	}
+	hostsPath, err := hosts.DefaultPath()
+	if err != nil {
+		logger.Warn("hosts.yaml path unavailable for tailnet transport policy", "err", err)
+	}
+	policy := tailnet.NewDestinationPolicy(tailnet.DestinationPolicyOptions{
+		HostsPath: hostsPath,
+		TailnetSuffix: func() string {
+			return mgr.Status().Tailnet
+		},
+	})
+	tsSrv := tailnet.NewTransportServer(tailnet.TransportServerOptions{
+		Dialer:         mgr,
+		Policy:         policy,
+		DescriptorPath: descPath,
+		DaemonOrigin:   daemonOrigin,
+		Logger:         logger,
+	})
+	if _, err := tsSrv.Start(); err != nil {
+		logger.Warn("failed to start private tailnet transport", "err", err)
+		return nil
+	}
+	apiServer.SetTailnetTransport(tsSrv)
+
+	var wasDialable atomic.Bool
+	wasDialable.Store(mgr.CanDial())
+	mgr.OnStatusChange(func(st tailnet.Status) {
+		apiServer.SetTailscaleStatus(st)
+		prev := wasDialable.Swap(st.CanReachHosts)
+		if prev && !st.CanReachHosts {
+			tsSrv.CloseActiveTunnels()
+		}
+	})
+	return tsSrv
 }
 
 // WatchTailscaleSettings polls config.yaml mtime and reconciles tailscale.*

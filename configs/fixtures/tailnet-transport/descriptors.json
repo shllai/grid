@@ -1,0 +1,115 @@
+{
+  "valid": [
+    {
+      "name": "standard_ipv4_loopback_with_daemon_origin",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "127.0.0.1:54321",
+        "proxy_url": "http://127.0.0.1:54321",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "pid": 4242,
+        "daemon_origin": "http://127.0.0.1:6133",
+        "started_at": "2026-01-01T12:00:00Z"
+      },
+      "expect_host": "127.0.0.1",
+      "expect_port": 54321
+    },
+    {
+      "name": "ipv6_loopback_without_daemon_origin",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "[::1]:54322",
+        "proxy_url": "http://[::1]:54322",
+        "username": "grid-local",
+        "token": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "pid": 4243,
+        "started_at": "2026-01-01T12:00:01Z"
+      },
+      "expect_host": "::1",
+      "expect_port": 54322
+    }
+  ],
+  "invalid": [
+    {
+      "name": "wrong_version",
+      "raw": {
+        "version": 2,
+        "protocol": "http-connect",
+        "address": "127.0.0.1:54321",
+        "proxy_url": "http://127.0.0.1:54321",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "unsupported_protocol",
+      "raw": {
+        "version": 1,
+        "protocol": "socks5",
+        "address": "127.0.0.1:54321",
+        "proxy_url": "http://127.0.0.1:54321",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "non_loopback_address",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "0.0.0.0:54321",
+        "proxy_url": "http://0.0.0.0:54321",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "lan_ip_address",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "192.168.1.5:54321",
+        "proxy_url": "http://192.168.1.5:54321",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "short_token",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "127.0.0.1:54321",
+        "proxy_url": "http://127.0.0.1:54321",
+        "username": "grid-local",
+        "token": "too-short"
+      }
+    },
+    {
+      "name": "mismatched_proxy_url",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "127.0.0.1:54321",
+        "proxy_url": "http://127.0.0.1:9999",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "non_loopback_daemon_origin",
+      "raw": {
+        "version": 1,
+        "protocol": "http-connect",
+        "address": "127.0.0.1:54321",
+        "proxy_url": "http://127.0.0.1:54321",
+        "username": "grid-local",
+        "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "daemon_origin": "https://evil.example.com"
+      }
+    }
+  ]
+}

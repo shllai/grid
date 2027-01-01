@@ -1,0 +1,45 @@
+{
+  "descriptor": {
+    "version": 1,
+    "protocol": "http-connect",
+    "address": "127.0.0.1:54321",
+    "proxy_url": "http://127.0.0.1:54321",
+    "username": "grid-local",
+    "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "pid": 4242,
+    "daemon_origin": "http://127.0.0.1:6133",
+    "started_at": "2026-01-01T12:00:00Z"
+  },
+  "cases": [
+    {
+      "name": "authorized_host_view_matching_loopback_proxy",
+      "auth_info": { "isProxy": true, "scheme": "basic", "host": "127.0.0.1", "port": 54321 },
+      "is_authorized_caller": true,
+      "expect_allow": true
+    },
+    {
+      "name": "untrusted_web_guest_denied",
+      "auth_info": { "isProxy": true, "scheme": "basic", "host": "127.0.0.1", "port": 54321 },
+      "is_authorized_caller": false,
+      "expect_allow": false
+    },
+    {
+      "name": "non_proxy_http_auth_challenge_never_receives_transport_token",
+      "auth_info": { "isProxy": false, "scheme": "basic", "host": "127.0.0.1", "port": 54321 },
+      "is_authorized_caller": true,
+      "expect_allow": false
+    },
+    {
+      "name": "wrong_port_denied",
+      "auth_info": { "isProxy": true, "scheme": "basic", "host": "127.0.0.1", "port": 54322 },
+      "is_authorized_caller": true,
+      "expect_allow": false
+    },
+    {
+      "name": "remote_proxy_host_denied",
+      "auth_info": { "isProxy": true, "scheme": "basic", "host": "10.0.0.5", "port": 54321 },
+      "is_authorized_caller": true,
+      "expect_allow": false
+    }
+  ]
+}
