@@ -97,6 +97,8 @@ The optional `cache` only improves offline display. Refresh it from the host, in
 
 ## Checks for the cutover
 
+See the reproducible [host linking qualification runbook](../runbooks/host-linking-qualification.md) (`just qualify-hosts`) for the automated isolated-rig harness, explicit simulation boundaries, and deferred live-tailnet / packaged-macOS sign-off protocol.
+
 - Exercise both readers against shared fixtures for new and legacy records. Check concurrent edits, offline adds, name collisions, address changes, mismatched host IDs and deletion of the default.
 - Run the same generated command on a fresh VM and again after installation. Verify both directions against real API v2 servers, then deny the callback and complete registration with the printed address.
 - With system Tailscale absent on both machines, add a VM in Grid.app and use the same registration from the CLI. Confirm one Grid enrollment on the client. Interrupt that connection and verify that neither client redirects work. Restore it and reconnect to the same Workspace.
