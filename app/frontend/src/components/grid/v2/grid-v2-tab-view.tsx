@@ -6,6 +6,12 @@ import {
 import type { DagZoomCommand } from "@/components/plan/dag-canvas";
 import { SettingsSurface } from "@/components/settings-surface";
 import { WebFrameNative } from "@/components/web-frame-native";
+import {
+  useOptionalChromeDispatch,
+  useOptionalChromeState,
+} from "@/contexts/chrome-context";
+import { dispatchComposeStripAttach } from "@/lib/compose-strip-events";
+import { extractDroppedFiles, hasFileDragPayload } from "@/lib/file-drag";
 import { getGridTerminalMux } from "@/lib/gmux/grid-mux";
 import {
   adaptGridV2SettingsView,
@@ -132,7 +138,10 @@ export function GridV2TabView({
   const hostConn = useHostConnection();
   const hostKey = hostKeyForConnection(hostConn);
   const terminalWsUrl = resolveHostWsUrl("/ws/grid/terminals", hostConn);
+  const chromeState = useOptionalChromeState();
+  const chromeDispatch = useOptionalChromeDispatch();
   const [localFindOpen, setLocalFindOpen] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
   const effectiveFindOpen = findOpenProp ?? localFindOpen;
 
   const onFocusTabRef = useRef(onFocusTab);
@@ -146,6 +155,48 @@ export function GridV2TabView({
       onFocusTabRef.current(tab.id);
     }
   }, [tab.id]);
+
+  const handleAttachFiles = useCallback(
+    (files: File[]) => {
+      if (readOnly || files.length === 0) return;
+      requestFocusIfNeeded();
+      if (chromeState && !chromeState.composeStripEnabled) {
+        chromeDispatch?.toggleComposeStrip();
+      }
+      dispatchComposeStripAttach(files, tab.id);
+    },
+    [readOnly, requestFocusIfNeeded, chromeState, chromeDispatch, tab.id],
+  );
+
+  const handleViewFileDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (readOnly) return;
+      if (!hasFileDragPayload(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      setFileDragOver(true);
+    },
+    [readOnly],
+  );
+
+  const handleViewFileDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setFileDragOver(false);
+  }, []);
+
+  const handleViewFileDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (readOnly) return;
+      const dropped = extractDroppedFiles(e.dataTransfer);
+      if (dropped.length === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFileDragOver(false);
+      handleAttachFiles(dropped);
+    },
+    [readOnly, handleAttachFiles],
+  );
 
   const setFindOpen = useCallback(
     (open: boolean) => {
@@ -257,9 +308,26 @@ export function GridV2TabView({
         data-tab-address={address.displayAddress}
         data-can-copy-link={String(address.canCopyLink)}
         data-find-open={String(effectiveFindOpen)}
+        data-file-drag-over={fileDragOver ? "true" : undefined}
         onMouseDown={requestFocusIfNeeded}
-        className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary font-mono text-xs select-none"
+        onDragOver={handleViewFileDragOver}
+        onDragLeave={handleViewFileDragLeave}
+        onDrop={handleViewFileDrop}
+        className={`relative flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary font-mono text-xs select-none ${
+          fileDragOver ? "ring-2 ring-accent ring-inset" : ""
+        }`}
       >
+        {fileDragOver && (
+          <div
+            data-testid={`grid-v2-tab-drop-overlay-${tab.id}`}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-accent/10 backdrop-blur-[1px]"
+          >
+            <div className="rounded-md border border-accent bg-bg-card/95 px-3 py-1.5 font-mono text-xs font-medium text-text-primary shadow-lg">
+              Drop files to attach
+            </div>
+          </div>
+        )}
         {liveViews && view.liveState === "live" && captureBundle ? (
           <div className="flex-1 min-h-0 min-w-0 relative overflow-hidden">
             <GridTerminal
@@ -275,6 +343,7 @@ export function GridV2TabView({
               onFindOpenChange={setFindOpen}
               onExportHandle={handleExportHandle}
               onFocusRequest={requestFocusIfNeeded}
+              onAttachFiles={readOnly ? undefined : handleAttachFiles}
             />
           </div>
         ) : (

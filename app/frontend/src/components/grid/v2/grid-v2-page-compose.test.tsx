@@ -7,6 +7,7 @@ import {
   type GridV2WorkspaceContextValue,
 } from "@/contexts/grid-v2-workspace-context";
 import { ToastProvider } from "@/components/toast";
+import { dispatchComposeStripAttach } from "@/lib/compose-strip-events";
 import { resetActiveHostConnectionForTest, type HostConnection } from "@/lib/host-connection";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import { GridV2PageCompose, revalidateGridV2ComposeTarget } from "./grid-v2-page-compose";
@@ -245,5 +246,76 @@ describe("GridV2PageCompose", () => {
     expect((screen.getByTestId("compose-strip-input") as HTMLTextAreaElement).value).toBe(
       "unsent command",
     );
+  });
+
+  it("enables Grid v2 file uploads without SessionContext and routes targeted attach handoffs to the target Tab", async () => {
+    const h = renderComposeHarness();
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-page-compose")).toBeInTheDocument(),
+    );
+
+    // Upload button is enabled (canUpload: true)
+    const uploadBtn = screen.getByRole("button", { name: "Upload file" });
+    expect(uploadBtn).toBeEnabled();
+
+    // Upload via hidden file input directly on focused terminal Operator
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).not.toBeNull();
+    const noteFile = new File(["hello grid"], "notes.md", { type: "text/markdown" });
+    fireEvent.change(fileInput, { target: { files: [noteFile] } });
+
+    await waitFor(() => {
+      expect(mockServer.uploadedFiles).toHaveLength(1);
+    });
+    expect(mockServer.uploadedFiles[0]).toMatchObject({
+      hostId: "host_y8m4k2qx7n3p",
+      tab_id: "tab_7kf3m9x2qp4d",
+      filename: "notes.md",
+    });
+
+    await waitFor(() => {
+      expect((screen.getByTestId("compose-strip-input") as HTMLTextAreaElement).value).toContain(
+        mockServer.uploadedFiles[0].path,
+      );
+    });
+    expect(screen.getByTestId("compose-strip-previews")).toHaveTextContent("notes.md");
+
+    // Split a second visible terminal (Tests), keep Operator targeted, then dispatch a
+    // targeted attach handoff aimed at Tests -> Compose switches to Tests and uploads there.
+    const secondTerm = await act(async () =>
+      h.ctx.splitTab(
+        "tab_7kf3m9x2qp4d",
+        "v",
+        { kind: "terminal", title: "Tests" },
+        { focus: false },
+      ),
+    );
+    expect(secondTerm).not.toBeNull();
+    expect(screen.getByTestId("grid-v2-compose-target-picker")).toHaveAttribute(
+      "data-target-tab-id",
+      "tab_7kf3m9x2qp4d",
+    );
+
+    const logFile = new File(["error line"], "build.log", { type: "text/plain" });
+    act(() => {
+      dispatchComposeStripAttach([logFile], secondTerm!.id);
+    });
+
+    await waitFor(() => {
+      expect(mockServer.uploadedFiles).toHaveLength(2);
+    });
+    expect(mockServer.uploadedFiles[1]).toMatchObject({
+      tab_id: secondTerm!.id,
+      filename: "build.log",
+    });
+    expect(screen.getByTestId("grid-v2-compose-target-picker")).toHaveAttribute(
+      "data-target-tab-id",
+      secondTerm!.id,
+    );
+    await waitFor(() => {
+      expect((screen.getByTestId("compose-strip-input") as HTMLTextAreaElement).value).toContain(
+        "build.log",
+      );
+    });
   });
 });

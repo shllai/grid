@@ -145,6 +145,11 @@ export interface GridV2TerminalKillResp {
   ok: boolean;
 }
 
+export interface GridV2TabUploadResp {
+  ok: boolean;
+  path: string;
+}
+
 const KNOWN_ERROR_CODES = new Set<string>(Object.keys(GRID_V2_ERROR_STATUS));
 
 function isKnownErrorCode(value: unknown): value is GridV2ErrorCode {
@@ -724,6 +729,27 @@ export async function respawnGridV2Tab(
 ): Promise<TabMutationRespV2> {
   assertTabId(tabId);
   return v2Post<TabMutationRespV2, RespawnTabReqV2>(GRID_V2_PATHS.tabRespawn(tabId), req, conn);
+}
+
+export async function uploadGridV2TabFile(
+  tabId: string,
+  file: File,
+  conn?: HostConnection,
+): Promise<GridV2TabUploadResp> {
+  assertTabId(tabId);
+  const form = new FormData();
+  form.append("file", file);
+  const res = await hostFetch(
+    GRID_V2_PATHS.tabUpload(tabId),
+    {
+      method: "POST",
+      headers: v2Headers(false),
+      body: form,
+    },
+    conn ?? getActiveHostConnection(),
+  );
+  if (!res.ok) await parseV2ErrorAndThrow(res);
+  return res.json() as Promise<GridV2TabUploadResp>;
 }
 
 // --- Terminal Operations (strictly Tab-ID addressed) ---

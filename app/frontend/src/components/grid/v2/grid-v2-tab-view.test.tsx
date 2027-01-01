@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
+import { ChromeProvider, useChromeState } from "@/contexts/chrome-context";
+import { drainComposeStripAttachments } from "@/lib/compose-strip-events";
 import type { GridTerminalMux } from "@/lib/gmux/grid-mux";
 import type { HostConnection } from "@/lib/host-connection";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
@@ -217,5 +219,76 @@ describe("GridV2TabView live terminal stability", () => {
     } finally {
       currentConn = prevConn;
     }
+  });
+
+  it("focuses target terminal Tab, expands collapsed Compose, and dispatches files on drop without blocking application/x-grid-tab+json", () => {
+    localStorage.setItem("grid-compose-strip", "false");
+    drainComposeStripAttachments();
+
+    const doc = withOrigin.workspace!;
+    const tab = doc.tabs["tab_7kf3m9x2qp4d"];
+    const onFocusTab = vi.fn();
+    const parentDrop = vi.fn();
+
+    function ChromeProbe() {
+      const { composeStripEnabled } = useChromeState();
+      return <div data-testid="compose-enabled">{String(composeStripEnabled)}</div>;
+    }
+
+    render(
+      <ChromeProvider>
+        <ChromeProbe />
+        <div onDrop={parentDrop}>
+          <GridV2TabView
+            tab={tab}
+            reconciled={withOrigin.tabs?.["tab_7kf3m9x2qp4d"]}
+            workspace={doc}
+            selection={{
+              ...withOrigin.selection,
+              focused_tab_id: "tab_8cj5t3b7hm2e", // different tab currently focused
+            }}
+            liveViews={false}
+            onFocusTab={onFocusTab}
+          />
+        </div>
+      </ChromeProvider>,
+    );
+
+    expect(screen.getByTestId("compose-enabled")).toHaveTextContent("false");
+    const viewEl = screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d");
+
+    // Pane-rearrange drag passes through untouched
+    const tabDt = {
+      types: ["application/x-grid-tab+json"],
+      files: [],
+      dropEffect: "none",
+    };
+    fireEvent.dragOver(viewEl, { dataTransfer: tabDt });
+    expect(viewEl).not.toHaveAttribute("data-file-drag-over");
+    fireEvent.drop(viewEl, { dataTransfer: tabDt });
+    expect(parentDrop).toHaveBeenCalledTimes(1);
+    expect(onFocusTab).not.toHaveBeenCalled();
+
+    // File drop highlights, focuses Tab, expands Compose, and queues attach batch for tab_7kf3m9x2qp4d
+    const droppedFile = new File(["diff"], "patch.diff", { type: "text/plain" });
+    const fileDt = {
+      types: ["Files"],
+      files: [droppedFile],
+      dropEffect: "none",
+    };
+    fireEvent.dragOver(viewEl, { dataTransfer: fileDt });
+    expect(viewEl).toHaveAttribute("data-file-drag-over", "true");
+    expect(screen.getByTestId("grid-v2-tab-drop-overlay-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+
+    fireEvent.drop(viewEl, { dataTransfer: fileDt });
+    expect(viewEl).not.toHaveAttribute("data-file-drag-over");
+    expect(onFocusTab).toHaveBeenCalledWith("tab_7kf3m9x2qp4d");
+    expect(screen.getByTestId("compose-enabled")).toHaveTextContent("true");
+    expect(parentDrop).toHaveBeenCalledTimes(1); // stopped propagation on Files drop
+
+    // Matching target drains the file; mismatched target leaves it queued
+    expect(drainComposeStripAttachments("tab_other0000000")).toEqual([]);
+    expect(drainComposeStripAttachments("tab_7kf3m9x2qp4d")).toEqual([droppedFile]);
+    localStorage.clear();
   });
 });

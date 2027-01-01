@@ -23,21 +23,59 @@ export const COMPOSE_STRIP_ATTACH_EVENT = "compose-strip:attach";
  * drains the queue both on the attach event AND on its own mount. Draining is
  * idempotent (the array is spliced empty), so a double-drain is a no-op.
  */
-const pendingFiles: File[] = [];
+export type ComposeStripAttachDetail = {
+  targetId?: string;
+};
+
+type PendingAttachBatch = {
+  files: File[];
+  targetId?: string;
+};
+
+const pendingBatches: PendingAttachBatch[] = [];
 
 /** Dispatch files for the compose strip to upload — enqueues them for the strip
  * to drain, then fires the attach event so an already-mounted strip reacts
  * immediately. Callers SHOULD enable the strip preference before calling this so
- * the strip mounts and drains the queue. */
-export function dispatchComposeStripAttach(files: File[]): void {
+ * the strip mounts and drains the queue.
+ *
+ * When `targetId` is provided (e.g., a Grid v2 Tab ID dropped/pasted onto),
+ * targeted consumers (`GridV2PageCompose`) can switch to that target first and
+ * `drainComposeStripAttachments(matchTargetId)` only drains matching or
+ * untargeted batches so cross-pane drops never land in the previously-selected
+ * tab's draft. */
+export function dispatchComposeStripAttach(files: File[], targetId?: string): void {
   if (files.length === 0) return;
-  pendingFiles.push(...files);
-  document.dispatchEvent(new CustomEvent(COMPOSE_STRIP_ATTACH_EVENT));
+  pendingBatches.push({ files: [...files], targetId });
+  document.dispatchEvent(
+    new CustomEvent<ComposeStripAttachDetail>(COMPOSE_STRIP_ATTACH_EVENT, {
+      detail: { targetId },
+    }),
+  );
 }
 
-/** Drain and return all queued attach files (empties the queue). */
-export function drainComposeStripAttachments(): File[] {
-  return pendingFiles.splice(0, pendingFiles.length);
+/** Drain and return queued attach files (empties matched batches). When
+ * `matchTargetId` is omitted, drains all queued files (legacy behavior). When
+ * provided, drains untargeted batches plus batches matching `matchTargetId`. */
+export function drainComposeStripAttachments(matchTargetId?: string): File[] {
+  if (matchTargetId === undefined) {
+    const all: File[] = [];
+    for (const batch of pendingBatches.splice(0, pendingBatches.length)) {
+      all.push(...batch.files);
+    }
+    return all;
+  }
+  const drained: File[] = [];
+  for (let i = 0; i < pendingBatches.length; ) {
+    const batch = pendingBatches[i];
+    if (batch.targetId === undefined || batch.targetId === matchTargetId) {
+      drained.push(...batch.files);
+      pendingBatches.splice(i, 1);
+    } else {
+      i++;
+    }
+  }
+  return drained;
 }
 
 /**

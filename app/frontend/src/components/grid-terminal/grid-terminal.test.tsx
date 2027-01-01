@@ -1175,4 +1175,121 @@ describe("<GridTerminal>", () => {
       localStorage.clear();
     }
   });
+
+  it("handles Files drag-over/leave/drop with highlight and does not interfere with application/x-grid-tab+json drags", () => {
+    const fakeMux = new FakeGridMux();
+    const onAttachFiles = vi.fn();
+    const parentDragOver = vi.fn();
+    const parentDrop = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <div onDragOver={parentDragOver} onDrop={parentDrop}>
+          <GridTerminal
+            target="sfc_1"
+            readOnly={false}
+            onAttachFiles={onAttachFiles}
+            mux={fakeMux as unknown as GridTerminalMux}
+          />
+        </div>
+      </ThemeProvider>,
+    );
+
+    const terminalEl = screen.getByTestId("grid-terminal");
+
+    // 1. Internal pane-rearrange drag (`application/x-grid-tab+json`) must NOT highlight or stop propagation.
+    const tabDt = {
+      types: ["application/x-grid-tab+json"],
+      files: [],
+      dropEffect: "none",
+      getData: () => JSON.stringify({ host_id: "host_111111111111", tab_id: "tab_111111111111" }),
+    };
+    fireEvent.dragOver(terminalEl, { dataTransfer: tabDt });
+    expect(terminalEl).not.toHaveAttribute("data-file-drag-over");
+    expect(screen.queryByTestId("grid-terminal-drop-overlay")).toBeNull();
+    expect(parentDragOver).toHaveBeenCalledTimes(1);
+
+    fireEvent.drop(terminalEl, { dataTransfer: tabDt });
+    expect(onAttachFiles).not.toHaveBeenCalled();
+    expect(parentDrop).toHaveBeenCalledTimes(1);
+
+    // 2. External Files drag highlights terminal, clears on leave, and invokes onAttachFiles on drop.
+    const shot = new File(["png-bytes"], "shot.png", { type: "image/png" });
+    const fileDt = {
+      types: ["Files"],
+      files: [shot],
+      dropEffect: "none",
+    };
+
+    fireEvent.dragOver(terminalEl, { dataTransfer: fileDt });
+    expect(terminalEl).toHaveAttribute("data-file-drag-over", "true");
+    expect(screen.getByTestId("grid-terminal-drop-overlay")).toBeInTheDocument();
+    expect(parentDragOver).toHaveBeenCalledTimes(1); // stopped propagation
+
+    fireEvent.dragLeave(terminalEl, { relatedTarget: null });
+    expect(terminalEl).not.toHaveAttribute("data-file-drag-over");
+    expect(screen.queryByTestId("grid-terminal-drop-overlay")).toBeNull();
+
+    fireEvent.dragOver(terminalEl, { dataTransfer: fileDt });
+    fireEvent.drop(terminalEl, { dataTransfer: fileDt });
+    expect(terminalEl).not.toHaveAttribute("data-file-drag-over");
+    expect(onAttachFiles).toHaveBeenCalledTimes(1);
+    expect(onAttachFiles).toHaveBeenCalledWith([shot]);
+    expect(parentDrop).toHaveBeenCalledTimes(1); // stopped propagation
+  });
+
+  it("intercepts clipboardData.files in handlePaste while keeping plain-text paste on the terminal stream", () => {
+    const fakeMux = new FakeGridMux();
+    const onAttachFiles = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <GridTerminal
+          target="sfc_1"
+          readOnly={false}
+          focused={true}
+          onAttachFiles={onAttachFiles}
+          mux={fakeMux as unknown as GridTerminalMux}
+        />
+      </ThemeProvider>,
+    );
+
+    const sub = fakeMux.subscriptions[0];
+    act(() => {
+      sub.callbacks.onSubscribed?.({
+        op: "subscribed",
+        id: sub.handle.id,
+        target: "sfc_1",
+        priority: "high",
+        effectiveMaxFps: 60,
+        isOwner: true,
+      });
+    });
+
+    const imeInput = screen.getByTestId("grid-ime-input");
+    const pastedShot = new File(["img"], "clipboard.png", { type: "image/png" });
+
+    // Pasting a screenshot/file invokes onAttachFiles instead of sending text bytes
+    fireEvent.paste(imeInput, {
+      clipboardData: {
+        files: [pastedShot],
+        items: [],
+        getData: () => "clipboard.png",
+      },
+    });
+    expect(onAttachFiles).toHaveBeenCalledTimes(1);
+    expect(onAttachFiles).toHaveBeenCalledWith([pastedShot]);
+    expect(sub.inputs.filter((i) => i.op === "inputPaste")).toHaveLength(0);
+
+    // Pasting plain text without files still transmits to the terminal stream
+    fireEvent.paste(imeInput, {
+      clipboardData: {
+        files: [],
+        items: [],
+        getData: (type: string) => (type === "text/plain" ? "echo hello" : ""),
+      },
+    });
+    expect(onAttachFiles).toHaveBeenCalledTimes(1);
+    expect(sub.inputs.filter((i) => i.op === "inputPaste")).toHaveLength(1);
+  });
 });

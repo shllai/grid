@@ -11,15 +11,21 @@ import {
   useInteractions,
   useRole,
 } from "@floating-ui/react";
-import { sendGridV2Terminal } from "@/api/grid-v2-client";
+import { sendGridV2Terminal, uploadGridV2TabFile } from "@/api/grid-v2-client";
 import { ComposeStrip, type ComposeTerminalAdapter } from "@/components/compose-strip";
 import { Control } from "@/components/control";
+import { useOptionalToast } from "@/components/toast";
 import {
   useGridV2Workspace,
   type GridV2LiveSnapshot,
 } from "@/contexts/grid-v2-workspace-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useOccludes } from "@/hooks/use-occludes";
+import type { ComposeAttachment } from "@/lib/compose-draft-store";
+import {
+  COMPOSE_STRIP_ATTACH_EVENT,
+  type ComposeStripAttachDetail,
+} from "@/lib/compose-strip-events";
 import { resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
 import { focusedTabIdForPage } from "@/lib/grid-v2-layout";
 import { findPaneByTab, type TabV2 } from "@/types/grid-v2";
@@ -88,6 +94,7 @@ export function revalidateGridV2ComposeTarget(
 export function GridV2PageCompose() {
   const ctx = useGridV2Workspace();
   const isMobile = useIsMobile();
+  const toast = useOptionalToast();
   const {
     hostKey,
     workspace,
@@ -139,6 +146,23 @@ export function GridV2PageCompose() {
   useEffect(() => {
     setPickerOpen(false);
   }, [pageScopeKey]);
+
+  // Switch target immediately when a file drop/paste targets a visible terminal
+  // Tab on this Page so ComposeStrip drains the handoff queue into that Tab.
+  useEffect(() => {
+    if (!pageScopeKey) return;
+    const scopeKey = pageScopeKey;
+    function onAttachEvent(ev: Event) {
+      const targetId = (ev as CustomEvent<ComposeStripAttachDetail | undefined>).detail?.targetId;
+      if (!targetId) return;
+      if (!visibleTerminalTabs.some((t) => t.id === targetId)) return;
+      setTargetByPage((prev) =>
+        prev[scopeKey] === targetId ? prev : { ...prev, [scopeKey]: targetId },
+      );
+    }
+    document.addEventListener(COMPOSE_STRIP_ATTACH_EVENT, onAttachEvent);
+    return () => document.removeEventListener(COMPOSE_STRIP_ATTACH_EVENT, onAttachEvent);
+  }, [pageScopeKey, visibleTerminalTabs]);
 
   const selectedTargetTab = useMemo<TabV2 | null>(() => {
     if (visibleTerminalTabs.length === 0) return null;
@@ -235,6 +259,44 @@ export function GridV2PageCompose() {
     [getLiveSnapshot],
   );
 
+  const handleUpload = useCallback(
+    async (files: File[]): Promise<ComposeAttachment[]> => {
+      const captured = targetMetaRef.current;
+      if (!captured) {
+        throw new Error("No visible terminal target — upload aborted.");
+      }
+
+      const snap = getLiveSnapshot();
+      const tab = snap.workspace?.tabs[captured.tabId];
+      if (!snap.workspace || snap.hostId !== captured.hostId || !tab || tab.kind !== "terminal") {
+        throw new Error("Target terminal is no longer available — upload aborted.");
+      }
+
+      const uploaded: ComposeAttachment[] = [];
+      let lastError: string | null = null;
+      for (const file of files) {
+        try {
+          const resp = await uploadGridV2TabFile(captured.tabId, file, snap.connection);
+          if (resp.ok && resp.path) {
+            uploaded.push({ path: resp.path, file });
+          }
+        } catch (err: unknown) {
+          const message =
+            err instanceof Error && err.message
+              ? err.message
+              : `Failed to upload ${file.name}`;
+          lastError = message;
+          toast?.addToast(message, "error");
+        }
+      }
+      if (uploaded.length === 0 && lastError && !toast) {
+        throw new Error(lastError);
+      }
+      return uploaded;
+    },
+    [getLiveSnapshot, toast],
+  );
+
   const handleEscapeToTerminal = useCallback(() => {
     const captured = targetMetaRef.current;
     if (!captured) return;
@@ -249,11 +311,13 @@ export function GridV2PageCompose() {
     if (!workspace || !selectedTargetTab) return null;
     return {
       draftKey: `grid-v2:${workspace.host_id}:${selectedTargetTab.id}`,
+      targetId: selectedTargetTab.id,
       label: selectedTargetTitle,
-      canUpload: false,
+      canUpload: true,
+      onUpload: handleUpload,
       onSend: handleSend,
     };
-  }, [workspace, selectedTargetTab, selectedTargetTitle, handleSend]);
+  }, [workspace, selectedTargetTab, selectedTargetTitle, handleUpload, handleSend]);
 
   if (!workspace || !selectedPage || !selectedTargetTab || !terminalAdapter) {
     return null;

@@ -157,6 +157,11 @@ func AgentStateDir() (string, error) {
 	return stateLeaf("agent-state")
 }
 
+// UploadsDir holds user-uploaded attachment files, <state>/uploads.
+func UploadsDir() (string, error) {
+	return stateLeaf("uploads")
+}
+
 // stateLeaf joins the resolved state home with the given path elements.
 func stateLeaf(parts ...string) (string, error) {
 	dir, err := StateDir()

@@ -49,6 +49,14 @@ func TestConfigAndStateDirStandaloneGrid(t *testing.T) {
 		t.Errorf("MuxDir = %q, want %q", mux, want)
 	}
 
+	uploads, err := UploadsDir()
+	if err != nil {
+		t.Fatalf("UploadsDir: %v", err)
+	}
+	if want := filepath.Join(xdgState, "grid", "uploads"); uploads != want {
+		t.Errorf("UploadsDir = %q, want %q", uploads, want)
+	}
+
 	linAccts, err := LinearAccountsPath()
 	if err != nil {
 		t.Fatalf("LinearAccountsPath: %v", err)

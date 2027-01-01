@@ -21,6 +21,11 @@ import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import {
+  extractClipboardFiles,
+  extractDroppedFiles,
+  hasFileDragPayload,
+} from "@/lib/file-drag";
+import {
   hostKeyForConnection,
   resolveHostWsUrl,
   useHostConnection,
@@ -194,6 +199,7 @@ export interface GridTerminalProps {
   onFindOpenChange?: (open: boolean) => void;
   onExportHandle?: (handle: GridTerminalExportHandle | null) => void;
   onFocusRequest?: () => void;
+  onAttachFiles?: (files: File[]) => void;
   onTitleChange?: (title: string) => void;
   onProgressChange?: (progress: TtyProgress) => void;
   onStateChange?: (state: TerminalStateKind, exitCode: number | null) => void;
@@ -239,6 +245,7 @@ export function GridTerminal({
   onFindOpenChange,
   onExportHandle,
   onFocusRequest,
+  onAttachFiles,
   onTitleChange,
   onProgressChange,
   onStateChange,
@@ -297,7 +304,10 @@ export function GridTerminal({
   const [pendingClipboard, setPendingClipboard] = useState<PendingClipboardRequest | null>(null);
   const [statusMessage, setStatusMessage] = useState("Connecting");
   const [localFocused, setLocalFocused] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
   const isFocused = focusedProp ?? localFocused;
+  const onAttachFilesRef = useRef(onAttachFiles);
+  onAttachFilesRef.current = onAttachFiles;
 
   const hadPresentedRef = useRef(false);
   const scrollOffsetRef = useRef(0);
@@ -1169,6 +1179,12 @@ export function GridTerminal({
   );
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedFiles = extractClipboardFiles(e.clipboardData);
+    if (pastedFiles.length > 0 && onAttachFilesRef.current && !readOnly) {
+      e.preventDefault();
+      onAttachFilesRef.current(pastedFiles);
+      return;
+    }
     if (!callbacksRef.current.interactiveOwner) return;
     const text = e.clipboardData?.getData("text/plain") ?? "";
     if (!text) return;
@@ -1178,7 +1194,37 @@ export function GridTerminal({
     for (const chunk of chunkPastePayloads(text, MAX_PASTE_LEN)) {
       streamRef.current?.inputPaste(chunk.data, chunk.encoding);
     }
-  }, [syncScrollOffset]);
+  }, [readOnly, syncScrollOffset]);
+
+  const handleFileDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (readOnly || !onAttachFilesRef.current) return;
+      if (!hasFileDragPayload(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      setFileDragOver(true);
+    },
+    [readOnly],
+  );
+
+  const handleFileDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setFileDragOver(false);
+  }, []);
+
+  const handleFileDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (readOnly || !onAttachFilesRef.current) return;
+      const dropped = extractDroppedFiles(e.dataTransfer);
+      if (dropped.length === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFileDragOver(false);
+      onAttachFilesRef.current(dropped);
+    },
+    [readOnly],
+  );
 
   // Link hover lifecycle, drag-cancel activation, and mobile TerminalLinkBar
   const clearHoverTimers = useCallback(() => {
@@ -1896,9 +1942,26 @@ export function GridTerminal({
       data-target={target}
       data-is-owner={interactiveOwner ? "true" : "false"}
       data-term-state={termState}
-      className={`relative flex flex-col w-full h-full overflow-hidden bg-bg-inset ${className}`}
+      data-file-drag-over={fileDragOver ? "true" : undefined}
+      onDragOver={handleFileDragOver}
+      onDragLeave={handleFileDragLeave}
+      onDrop={handleFileDrop}
+      className={`relative flex flex-col w-full h-full overflow-hidden bg-bg-inset ${
+        fileDragOver ? "ring-2 ring-accent ring-inset" : ""
+      } ${className}`}
       style={{ backgroundColor: activePalette.background }}
     >
+      {fileDragOver && (
+        <div
+          data-testid="grid-terminal-drop-overlay"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-accent/10 backdrop-blur-[1px]"
+        >
+          <div className="rounded-md border border-accent bg-bg-card/95 px-3 py-1.5 font-mono text-xs font-medium text-text-primary shadow-lg">
+            Drop files to attach
+          </div>
+        </div>
+      )}
       {/* OSC 9;4 Progress bar */}
       {progress.kind !== "idle" && (
         <div

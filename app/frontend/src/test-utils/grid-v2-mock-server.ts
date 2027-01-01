@@ -529,6 +529,12 @@ export class GridV2MockServer {
     keys?: string[];
     enter?: boolean;
   }> = [];
+  public readonly uploadedFiles: Array<{
+    hostId: string;
+    tab_id: string;
+    filename: string;
+    path: string;
+  }> = [];
   private readonly mockSettings = new Map<string, unknown>([
     ["auto_name", false],
     ["pr_nudge", true],
@@ -1319,6 +1325,59 @@ export class GridV2MockServer {
         if (tab.terminal) tab.terminal.state = "exited";
         return { status: 200, body: { tab_id: body.tab_id, ok: true } };
       }
+    }
+
+    // POST /api/grid/tabs/{tabId}/upload (multipart upload, non-CAS)
+    const tabUploadMatch = pathname.match(/^\/api\/grid\/tabs\/([^/]+)\/upload$/);
+    if (tabUploadMatch) {
+      const tabId = decodeURIComponent(tabUploadMatch[1]);
+      if (!isValidTabId(tabId)) {
+        return this.error(400, { code: "invalid_request", error: `invalid tab_id "${tabId}"` });
+      }
+      if (state.retiredIds.has(tabId)) {
+        return this.error(404, {
+          code: "not_found",
+          error: `tab ${tabId} not found (retired)`,
+          tab_id: tabId,
+          retired: true,
+        });
+      }
+      const tab = doc.tabs[tabId];
+      if (!tab) {
+        return this.error(404, {
+          code: "not_found",
+          error: `tab ${tabId} not found`,
+          tab_id: tabId,
+        });
+      }
+      if (tab.kind !== "terminal") {
+        return this.error(400, {
+          code: "invalid_request",
+          error: `tab ${tabId} is a ${tab.kind} tab, not a terminal tab`,
+        });
+      }
+      const uploadMeta = (rawBody ?? {}) as { filename?: string; size?: number };
+      const filename =
+        typeof uploadMeta.filename === "string" && uploadMeta.filename.trim() !== ""
+          ? uploadMeta.filename.trim()
+          : "upload";
+      if (typeof uploadMeta.size === "number" && uploadMeta.size > 50 * 1024 * 1024) {
+        return this.error(413, {
+          code: "invalid_request",
+          error: "File exceeds 50MB limit",
+        });
+      }
+      const sanitized = filename
+        .replace(/\0/g, "")
+        .replace(/[/\\]/g, "-")
+        .replace(/^\.+/, "")
+        .replace(/\.{2,}/g, "")
+        .replace(/-{2,}/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .trim() || "upload";
+      const path = `/tmp/grid-state/grid/uploads/270101000000-${sanitized}`;
+      this.uploadedFiles.push({ hostId, tab_id: tabId, filename, path });
+      return { status: 200, body: { ok: true, path } };
     }
 
     // CAS + idempotency guard for workspace/page/tab mutations
@@ -2378,7 +2437,12 @@ export class GridV2MockServer {
       }
 
       let body: unknown;
-      if (typeof init?.body === "string" && init.body.length > 0) {
+      if (typeof FormData !== "undefined" && init?.body instanceof FormData) {
+        const file = init.body.get("file");
+        if (file && typeof file === "object" && "name" in file && "size" in file) {
+          body = { filename: (file as File).name, size: (file as File).size };
+        }
+      } else if (typeof init?.body === "string" && init.body.length > 0) {
         try {
           body = JSON.parse(init.body);
         } catch {
