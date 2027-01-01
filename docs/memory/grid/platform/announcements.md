@@ -12,9 +12,23 @@ description: "Announcement read marks and telemetry notice gating, What's New si
 
 The API accepts POSTs to `/api/announcements/{id}/shown`, `/api/announcements/{id}/dismiss` and `/api/announcements/posts/{id}/read`. Showing a notice differs from dismissing it. The first shown time also matters for the [telemetry grace period](/grid/platform/telemetry.md).
 
-## What's New
+## What's New and Grid Pages
 
-A minor release's page lives in `docs/whats-new/<major.minor>/index.html`. `internal/announce/posts.go` validates the post tree, including shared assets, and caps post bytes at 1,000,000. `cmd/whats-new` builds the site. `.github/workflows/pages.yml` selects a released tag and passes `--released-through` when generating the archive and feed. Publishing is separate from building the CLI or shipping a desktop UI.
+A minor release's page lives in `docs/whats-new/<major.minor>/index.html`. `internal/announce/posts.go` validates the post tree, including shared assets, and caps post bytes at 1,000,000. `cmd/whats-new` (`internal/announce.WritePagesSite`) builds the static Grid Pages root (`https://grid.hexokit.com/`):
+
+- `/` serves a reserved static Grid landing page (`internal/announce/root.html`, no host registrations).
+- `/release/` serves the canonical What's New archive (`index.html`), feed (`index.json`), shared assets (`_shared/`), and published post folders. The frontend consumes `WHATS_NEW_BASE = "https://grid.hexokit.com/release/"` (`app/frontend/src/lib/whats-new.ts`).
+- `/index.json`, `/_shared/`, and `/<post-id>/` mirror the published release feed, shared assets, and posts at the root so previously installed clients remain readable.
+- `/link` serves the exact static bytes of `scripts/link.sh` independently of note generation (`--skip-notes` + `--link-script`).
+
+`scripts/stage-pages.sh` drives `.github/workflows/pages.yml` and enforces `configs/pages/link-gate.env` (`LINK_PUBLISH_ENABLED` and `LINK_MIN_RELEASE_VERSION`). Automatic Pages runs keep `/link` omitted while `LINK_PUBLISH_ENABLED=false` or whenever the latest stable release tag is absent or below `LINK_MIN_RELEASE_VERSION`, preventing activation against an incompatible Grid release. Publishing is separate from building the CLI or shipping a desktop UI.
+
+### Activating and rolling back `/link`
+
+- **Local staging & inspection**: run `./scripts/stage-pages.sh --output /tmp/grid-pages --force-link` (or `just whats-new-preview`) to inspect `/`, `/link`, `/release/`, and legacy mirrors locally without deploying.
+- **Activation**: after a compatible Grid release ships and passes end-to-end host-link checks, set `LINK_MIN_RELEASE_VERSION=<MAJOR.MINOR.PATCH>` and `LINK_PUBLISH_ENABLED=true` in `configs/pages/link-gate.env` on `main`.
+- **Disable rollback (keep `/release/` live)**: set `LINK_PUBLISH_ENABLED=false` in `configs/pages/link-gate.env` (or `git revert` the enabling commit on `main`) and let `.github/workflows/pages.yml` redeploy (or run `workflow_dispatch`). Verify `https://grid.hexokit.com/link` returns HTTP 404 while `/release/index.json` and legacy `/index.json` remain HTTP 200.
+- **Script rollback (pin prior `/link` bytes)**: `git revert` the `scripts/link.sh` commit on `main`; `pages.yml` triggers on `scripts/link.sh` changes and republishes the exact reverted bytes at `/link` without modifying release notes.
 
 ## Browser push
 

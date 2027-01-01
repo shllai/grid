@@ -108,8 +108,8 @@ func TestTabURLOwnTabAndFlags(t *testing.T) {
 
 func TestTabURLExplicitLocalAndRemoteTargets(t *testing.T) {
 	useMCPHosts(t,
-		hosts.Host{Name: "peer", URL: "http://10.0.0.8:6124", CanonicalURL: "https://hk-peer.tail1234.ts.net"},
-		hosts.Host{Name: "lan", URL: "http://10.0.0.9:6124"},
+		testHostSeed{Name: "peer", URL: "https://hk-peer.tail1234.ts.net", HostID: "host_111111111111"},
+		testHostSeed{Name: "lan", URL: "https://lan.example.org:6124", HostID: "host_222222222222"},
 	)
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{
 		Status:       "ok",
@@ -178,8 +178,8 @@ func TestTabURLExplicitLocalAndRemoteTargets(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if doc.Result.URL != "http://10.0.0.9:6124/work/3" || doc.Result.Canonical {
-		t.Fatalf("lan result = %+v, want non-canonical http://10.0.0.9:6124/work/3", doc.Result)
+	if doc.Result.URL != "https://lan.example.org:6124/work/3" || !doc.Result.Canonical {
+		t.Fatalf("lan result = %+v, want https://lan.example.org:6124/work/3", doc.Result)
 	}
 
 	// Remote URL passes through and normalizes.
@@ -190,7 +190,7 @@ func TestTabURLExplicitLocalAndRemoteTargets(t *testing.T) {
 }
 
 func TestTabURLOfflineFallbackAndExitCodes(t *testing.T) {
-	useMCPHosts(t, hosts.Host{Name: "peer", URL: "https://hk-peer.tail1234.ts.net"})
+	useMCPHosts(t, testHostSeed{Name: "peer", URL: "https://hk-peer.tail1234.ts.net", HostID: "host_111111111111"})
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{}, false, "loom2.local", "")
 
 	origTMUX := ownTabOriginalTMUXFn
@@ -247,8 +247,8 @@ func TestTabURLOfflineFallbackAndExitCodes(t *testing.T) {
 
 func TestTabURLSurfaceAndWebTabRefs(t *testing.T) {
 	useMCPHosts(t,
-		hosts.Host{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net"},
-		hosts.Host{Name: "peer", URL: "https://hk-peer.tail1234.ts.net"},
+		testHostSeed{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net", HostID: "host_111111111111"},
+		testHostSeed{Name: "peer", URL: "https://hk-peer.tail1234.ts.net", HostID: "host_222222222222"},
 	)
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{
 		Status:       "ok",
@@ -488,13 +488,30 @@ func TestTabURL_GridV2ExplicitTabAndCanonicalURL(t *testing.T) {
 	}
 	tabNoOriginID := noOriginCreated.Tab.ID
 
+	noOriginHostID, err := noOriginSvc.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	withOriginHostID, err := svcWithOrigin.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeTestHTTPS(t, map[string]string{
+		"https://local-only.example.org": tsNoOrigin.URL,
+		"https://grid.example.org":       tsWithOrigin.URL,
+	})
+
 	configDir := t.TempDir()
 	t.Setenv("GRID_CONFIG_DIR", configDir)
 	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
-		DefaultHost: "local-only",
+		DefaultHost: noOriginHostID,
 		Hosts: []hosts.Host{
-			{Name: "local-only", URL: tsNoOrigin.URL},
-			{Name: "prod", URL: tsWithOrigin.URL, CanonicalURL: "https://grid.example.org"},
+			{URL: "https://local-only.example.org", HostID: noOriginHostID},
+			{URL: "https://grid.example.org", HostID: withOriginHostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			noOriginHostID:   {Name: "local-only"},
+			withOriginHostID: {Name: "prod"},
 		},
 	}); err != nil {
 		t.Fatal(err)

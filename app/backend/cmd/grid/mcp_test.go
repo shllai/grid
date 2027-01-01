@@ -141,12 +141,12 @@ func TestMCP_NeverToolsExcludedAndToolChildIgnoresDefaultHost(t *testing.T) {
 	}))
 	defer remoteSrv.Close()
 
-	useMCPHosts(t, hosts.Host{Name: "remote-def", URL: remoteSrv.URL})
+	useMCPHosts(t, testHostSeed{Name: "remote-def", URL: remoteSrv.URL, HostID: "host_111111111111"})
 	hPath, err := hostsPathFn()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hosts.SetDefaultHost(hPath, "remote-def"); err != nil {
+	if _, err := hosts.SetDefaultHost(hPath, "host_111111111111"); err != nil {
 		t.Fatal(err)
 	}
 

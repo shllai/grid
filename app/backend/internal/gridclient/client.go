@@ -215,6 +215,33 @@ func (c *Client) EnsureCompatible(ctx context.Context) (hosts.HealthInfo, error)
 		}
 	}
 
+	if c.target.HostID != "" {
+		actualID, idErr := info.VerifiedHostID()
+		if idErr != nil {
+			return hosts.HealthInfo{}, &ClientError{
+				Kind:    ErrKindIdentityMismatch,
+				Target:  c.target,
+				Message: fmt.Sprintf("host %s did not report expected host_id %s", c.target.Origin, c.target.HostID),
+				Remedy:  "verify the server identity with 'grid hosts check' before sending work",
+				Cause:   idErr,
+			}
+		}
+		if actualID != c.target.HostID {
+			mismatchErr := &hosts.IdentityMismatchError{
+				URL:            c.target.Origin,
+				ExpectedHostID: c.target.HostID,
+				ActualHostID:   actualID,
+			}
+			return hosts.HealthInfo{}, &ClientError{
+				Kind:    ErrKindIdentityMismatch,
+				Target:  c.target,
+				Message: mismatchErr.Error(),
+				Remedy:  fmt.Sprintf("confirm replacement with 'grid hosts replace-identity %s --confirm %s' or check the address before retrying", c.target.Origin, actualID),
+				Cause:   mismatchErr,
+			}
+		}
+	}
+
 	c.negMu.Lock()
 	c.negotiated = true
 	c.negotiatedVersion = ver

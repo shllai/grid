@@ -242,7 +242,53 @@ test.describe("Settings → Hosts tab", () => {
    * 5. Click Remove → Confirm remove; assert the `Loom 2` row is removed.
    */
   test("add host CLI hint, live probe preview, save, reachability check, and remove end-to-end", async ({ page }) => {
+    const remoteOrigin = "https://loom-2.tail1234.ts.net";
+    const remoteHostId = "host_222222222222";
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route(`${remoteOrigin}/api/health`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({
+          status: "ok",
+          host_id: remoteHostId,
+          hostname: "loom-2",
+          instanceName: "Loom 2",
+          instanceColor: "teal-2",
+          version: "4.0.0",
+          os: "linux",
+        }),
+      });
+    });
+    await page.route("**/api/hosts/add", async (route) => {
+      const req = route.request();
+      const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+      const resp = await route.fetch({
+        postData: JSON.stringify({ ...body, noProbe: true }),
+      });
+      await route.fulfill({ response: resp });
+    });
+    await page.route("**/api/hosts/check", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          results: [
+            {
+              hostId: remoteHostId,
+              name: "loom-2",
+              url: remoteOrigin,
+              transport: "tailnet",
+              reachable: true,
+              verified: true,
+              drift: false,
+              version: "4.0.0",
+            },
+          ],
+        }),
+      });
+    });
     await page.goto("/?settings=hosts");
 
     const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -251,7 +297,7 @@ test.describe("Settings → Hosts tab", () => {
 
     await dialog.getByRole("button", { name: "+ Add host" }).click();
     await expect(dialog.getByTestId("add-host-form")).toContainText(/xk tailscale on or xk whoami/);
-    await dialog.getByLabel("Host URL").fill(peerOrigin);
+    await dialog.getByLabel("Host URL").fill(remoteOrigin);
 
     const preview = dialog.getByTestId("add-host-probe-preview");
     await expect(preview).toBeVisible({ timeout: 10_000 });
@@ -266,7 +312,7 @@ test.describe("Settings → Hosts tab", () => {
     await expect(row.getByTestId("other-host-canonical-loom-2")).toHaveCount(0);
     await expect(row.getByRole("button", { name: /^Copy/ })).toHaveCount(1);
     await expect(row.getByRole("button", { name: "Copy URL for loom-2" })).toBeVisible();
-    await expect(row.getByRole("link", { name: "Switch to Host" })).toHaveAttribute("href", peerOrigin);
+    await expect(row.getByRole("link", { name: "Switch to Host" })).toHaveAttribute("href", remoteOrigin);
     await row.getByRole("button", { name: "Edit URL" }).click();
     const editUrlDialog = page.getByRole("dialog", { name: "Edit host URL" });
     await expect(editUrlDialog.getByRole("textbox", { name: "Name" })).toBeDisabled();
@@ -379,11 +425,12 @@ test.describe("Settings → Hosts tab", () => {
    * 4. Remove `loom-2` via the UI and verify it disappears.
    */
   test("live event: hosts refreshes Hosts list without page reload", async ({ page }) => {
+    const remoteOrigin = "https://loom-2.tail1234.ts.net";
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.request
       .post("/api/hosts/remove", {
         headers: { "X-Grid-Api-Version": "2" },
-        data: { name: "loom-2" },
+        data: { url: remoteOrigin },
       })
       .catch(() => undefined);
     await page.goto("/?settings=hosts");
@@ -395,7 +442,7 @@ test.describe("Settings → Hosts tab", () => {
 
     const addRes = await page.request.post("/api/hosts/add", {
       headers: { "X-Grid-Api-Version": "2" },
-      data: { url: peerOrigin },
+      data: { url: remoteOrigin, noProbe: true },
     });
     expect(addRes.ok()).toBe(true);
 
@@ -425,58 +472,63 @@ test.describe("Settings → Hosts tab", () => {
    */
   test("custom-domain drift renders Use this URL and updates hosts.yaml via POST /api/hosts/update-url", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
+    const driftingOrigin = "https://corp-old.example.com";
+    const targetOrigin = "https://corp-new.example.com";
+    const corpHostId = "host_111111111111";
 
-    let targetOrigin = "";
-    const targetServer = createServer((req, res) => {
-      if (req.url === "/api/health") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            status: "ok",
-            hostname: "corp",
-            canonicalUrl: targetOrigin,
-            version: "3.26.0",
-            os: "linux",
-          }),
-        );
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => targetServer.listen(0, "127.0.0.1", () => resolve()));
-    const targetAddr = targetServer.address();
-    if (!targetAddr || typeof targetAddr === "string") throw new Error("Failed to bind targetServer");
-    targetOrigin = `http://127.0.0.1:${targetAddr.port}`;
-
-    const driftingServer = createServer((req, res) => {
-      if (req.url === "/api/health") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            status: "ok",
-            hostname: "corp",
-            canonicalUrl: targetOrigin,
-            version: "3.26.0",
-            os: "linux",
-          }),
-        );
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => driftingServer.listen(0, "127.0.0.1", () => resolve()));
-    const driftAddr = driftingServer.address();
-    if (!driftAddr || typeof driftAddr === "string") throw new Error("Failed to bind driftingServer");
-    const driftingOrigin = `http://127.0.0.1:${driftAddr.port}`;
-
+    let currentUrl = driftingOrigin;
     try {
       mkdirSync(join(HOSTS_PATH, ".."), { recursive: true });
       writeFileSync(
         HOSTS_PATH,
-        `version: 1\nhosts:\n  - name: corp\n    url: ${driftingOrigin}\n    canonical_url: https://stale.example.com\n`,
+        `version: 2\nhosts:\n  - url: ${driftingOrigin}\n    host_id: ${corpHostId}\ncache:\n  ${corpHostId}:\n    name: corp\n`,
       );
+
+      await page.route("**/api/hosts/check", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            results: [
+              {
+                hostId: corpHostId,
+                name: "corp",
+                url: currentUrl,
+                transport: "https",
+                reachable: true,
+                verified: true,
+                canonicalUrl: targetOrigin,
+                drift: currentUrl !== targetOrigin,
+                version: "4.0.0",
+              },
+            ],
+          }),
+        });
+      });
+
+      await page.route("**/api/hosts/update-url", async (route) => {
+        const payload = route.request().postDataJSON() as { name?: string; url?: string };
+        expect(payload.name).toBe("corp");
+        expect(payload.url).toBe(targetOrigin);
+        currentUrl = targetOrigin;
+        writeFileSync(
+          HOSTS_PATH,
+          `version: 2\nhosts:\n  - url: ${targetOrigin}\n    host_id: ${corpHostId}\ncache:\n  ${corpHostId}:\n    name: corp\n`,
+        );
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            host: {
+              hostId: corpHostId,
+              name: "corp",
+              url: targetOrigin,
+              transport: "https",
+              verified: true,
+            },
+          }),
+        });
+      });
 
       await page.goto("/?settings=hosts");
       const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -491,11 +543,10 @@ test.describe("Settings → Hosts tab", () => {
       await expect(row.getByTestId("host-drift-corp")).toHaveCount(0);
 
       const updatedYaml = readFileSync(HOSTS_PATH, "utf8");
+      expect(updatedYaml).toContain("version: 2");
       expect(updatedYaml).toContain(`url: ${targetOrigin}`);
-      expect(updatedYaml).toContain(`canonical_url: ${targetOrigin}`);
+      expect(updatedYaml).toContain(`host_id: ${corpHostId}`);
     } finally {
-      await new Promise<void>((resolve) => targetServer.close(() => resolve()));
-      await new Promise<void>((resolve) => driftingServer.close(() => resolve()));
       restore(HOSTS_PATH, hostsSnapshot);
     }
   });

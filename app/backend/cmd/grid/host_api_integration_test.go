@@ -71,15 +71,23 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 	t.Cleanup(func() { tmux.OriginalTMUX = origTMUX })
 	pointConfigAt(t, closedMCPHost(t))
 
-	// 1. Register remote VM, set default, inspect default.
-	if _, _, err := runRootArgs(t, "hosts", "add", remoteTS.URL, "--name", "vm-prod", "--json"); err != nil {
+	routeTestHTTPS(t, map[string]string{
+		"https://vm-prod.example.org": remoteTS.URL,
+	})
+
+	// 1. Register remote VM (verified host_id), set default, inspect default.
+	if _, _, err := runRootArgs(t, "hosts", "add", "https://vm-prod.example.org", "--json"); err != nil {
 		t.Fatalf("hosts add: %v", err)
 	}
-	if _, _, err := runRootArgs(t, "hosts", "default", "vm-prod", "--json"); err != nil {
+	remoteHostID, err := remoteSvc.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runRootArgs(t, "hosts", "default", remoteHostID, "--json"); err != nil {
 		t.Fatalf("hosts default set: %v", err)
 	}
 	defOut, _, err := runRootArgs(t, "hosts", "default")
-	if err != nil || !strings.Contains(defOut, "vm-prod") {
+	if err != nil || !strings.Contains(defOut, remoteHostID) {
 		t.Fatalf("hosts default inspect = (%q, %v)", defOut, err)
 	}
 
@@ -161,20 +169,34 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 }
 
 func TestHostAPI_TwoHostsAndLocalServerPrecedenceAndFailClosed(t *testing.T) {
-	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
+	cfgDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", cfgDir)
 
 	localTS, _, localSvc, _, _ := startTestGridAPIServer(t)
 	liveTS, _, liveSvc, _, _ := startTestGridAPIServer(t)
 	deadURL := closedMCPHost(t)
 	pointConfigAt(t, localTS.URL)
 
-	if _, _, err := runRootArgs(t, "hosts", "add", deadURL, "--name", "vm-dead", "--no-probe"); err != nil {
+	liveHostID, err := liveSvc.HostID(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runRootArgs(t, "hosts", "add", liveTS.URL, "--name", "vm-live", "--no-probe"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := runRootArgs(t, "hosts", "default", "vm-dead"); err != nil {
+	const deadHostID = "host_dddddddddddd"
+	routeTestHTTPS(t, map[string]string{
+		"https://vm-dead.tail1234.ts.net": deadURL,
+		"https://vm-live.tail1234.ts.net": liveTS.URL,
+	})
+	if err := hosts.Save(filepath.Join(cfgDir, hosts.FileName), hosts.File{
+		DefaultHost: deadHostID,
+		Hosts: []hosts.Host{
+			{URL: "https://vm-dead.tail1234.ts.net", HostID: deadHostID},
+			{URL: "https://vm-live.tail1234.ts.net", HostID: liveHostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			deadHostID: {Name: "vm-dead"},
+			liveHostID: {Name: "vm-live"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -220,14 +242,21 @@ func TestHostAPI_AuthenticatedRemoteTargetAndCompatibilityNegotiation(t *testing
 	const secret = "tok-remote-auth-999"
 	authTS, authSrv, authSvc, _, _ := startTestGridAPIServer(t)
 	authSrv.SetAPIToken(secret)
+	routeTestHTTPS(t, map[string]string{
+		"https://vm-auth.tail1234.ts.net": authTS.URL,
+	})
 
-	if _, _, err := runRootArgs(t, "hosts", "add", authTS.URL, "--name", "vm-auth"); err != nil {
+	if _, _, err := runRootArgs(t, "hosts", "add", "https://vm-auth.tail1234.ts.net"); err != nil {
 		t.Fatalf("hosts add on auth server (/api/health open) failed: %v", err)
+	}
+	authHostID, err := authSvc.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	// Missing token -> fails closed 401 before mutation, never leaks secret.
 	t.Setenv(gridclient.EnvAPIToken, "")
-	outUnauth, _, err := runRootArgs(t, "grid", "page", "create", "--title", "Blocked", "--kind", "webview", "--url", "https://example.org", "--host", "vm-auth", "--json")
+	outUnauth, _, err := runRootArgs(t, "grid", "page", "create", "--title", "Blocked", "--kind", "webview", "--url", "https://example.org", "--host", authHostID, "--json")
 	if err == nil || exitCode(err) != 1 || !strings.Contains(outUnauth, "vm-auth") || !strings.Contains(outUnauth, "GRID_API_TOKEN") {
 		t.Fatalf("expected auth failure naming vm-auth & GRID_API_TOKEN, got err=%v out=%s", err, outUnauth)
 	}
@@ -237,7 +266,7 @@ func TestHostAPI_AuthenticatedRemoteTargetAndCompatibilityNegotiation(t *testing
 
 	// Matching token -> succeeds, and hosts.yaml remains credential-free.
 	t.Setenv(gridclient.EnvAPIToken, secret)
-	if _, _, err := runRootArgs(t, "grid", "page", "create", "--title", "AuthedPage", "--kind", "webview", "--url", "https://example.org", "--host", "vm-auth", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "grid", "page", "create", "--title", "AuthedPage", "--kind", "webview", "--url", "https://example.org", "--host", authHostID, "--json"); err != nil {
 		t.Fatalf("authenticated create failed: %v", err)
 	}
 	rawHosts, _ := os.ReadFile(filepath.Join(configDir, hosts.FileName))
@@ -356,10 +385,19 @@ func TestHostAPI_OwnershipOneWorkerRiffSendNeverReplayAndMCPIsolation(t *testing
 		http.Error(w, "no", http.StatusInternalServerError)
 	}))
 	defer deadRemote.Close()
-	if _, _, err := runRootArgs(t, "hosts", "add", deadRemote.URL, "--name", "remote-def", "--no-probe"); err != nil {
+	const remoteDefID = "host_eeeeeeeeeeee"
+	routeTestHTTPS(t, map[string]string{
+		"https://remote-def.tail1234.ts.net": deadRemote.URL,
+	})
+	hPath, err := hostsPathFn()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runRootArgs(t, "hosts", "default", "remote-def"); err != nil {
+	if err := hosts.Save(hPath, hosts.File{
+		DefaultHost: remoteDefID,
+		Hosts:       []hosts.Host{{URL: "https://remote-def.tail1234.ts.net", HostID: remoteDefID}},
+		Cache:       map[string]hosts.CacheEntry{remoteDefID: {Name: "remote-def"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	pointConfigAt(t, ts.URL)

@@ -36,6 +36,7 @@ const (
 )
 
 type planExecutionHostOption struct {
+	HostID       string `json:"host_id,omitempty"`
 	Name         string `json:"name"`
 	URL          string `json:"url,omitempty"`
 	CanonicalURL string `json:"canonical_url,omitempty"`
@@ -70,7 +71,13 @@ type planExecutionHostResponse struct {
 	IdempotentReplay bool                  `json:"idempotent_replay,omitempty"`
 }
 
-func (s *Server) loadRemoteHosts() []hosts.Host {
+type remoteExecutionHost struct {
+	HostID string
+	Name   string
+	URL    string
+}
+
+func (s *Server) loadRemoteHosts() []remoteExecutionHost {
 	hPath, err := s.hostsPath()
 	if err != nil {
 		s.logger.Warn("execution host: resolve hosts.yaml path failed", "err", err)
@@ -83,12 +90,17 @@ func (s *Server) loadRemoteHosts() []hosts.Host {
 	}
 	selfCanon := s.canonicalURL()
 	selfOrigins := s.selfOrigins()
-	out := make([]hosts.Host, 0, len(hf.Hosts))
+	selfID := s.selfHostID(context.Background())
+	out := make([]remoteExecutionHost, 0, len(hf.Hosts))
 	for _, h := range hf.Hosts {
-		if hosts.IsSelf(h.URL, h.CanonicalURL, selfCanon, selfOrigins) {
+		if (selfID != "" && h.HostID == selfID) || hosts.IsSelf(h.URL, "", selfCanon, selfOrigins) {
 			continue
 		}
-		out = append(out, h)
+		out = append(out, remoteExecutionHost{
+			HostID: h.HostID,
+			Name:   hf.DisplayName(h),
+			URL:    h.URL,
+		})
 	}
 	return out
 }
@@ -104,22 +116,25 @@ func hostOriginShortLabel(rawOrigin string) string {
 	return hosts.ShortHostLabel(u.Hostname())
 }
 
-func remoteHostMatchesOwner(h hosts.Host, owner string) bool {
+func remoteHostMatchesOwner(h remoteExecutionHost, owner string) bool {
 	trimmed := strings.TrimSpace(owner)
 	if trimmed == "" {
 		return false
+	}
+	if h.HostID != "" && trimmed == h.HostID {
+		return true
 	}
 	if strings.EqualFold(h.Name, trimmed) {
 		return true
 	}
 	shortOwner := hosts.ShortHostLabel(trimmed)
-	for _, cand := range []string{h.Name, hostOriginShortLabel(h.URL), hostOriginShortLabel(h.CanonicalURL)} {
+	for _, cand := range []string{h.Name, hostOriginShortLabel(h.URL)} {
 		if cand != "" && (strings.EqualFold(cand, trimmed) || (shortOwner != "" && strings.EqualFold(cand, shortOwner))) {
 			return true
 		}
 	}
 	if norm, err := hosts.NormalizeOrigin(trimmed); err == nil {
-		if norm == h.URL || (h.CanonicalURL != "" && norm == h.CanonicalURL) {
+		if norm == h.URL {
 			return true
 		}
 	}
@@ -209,6 +224,7 @@ func (s *Server) buildPlanExecutionHostView(accountKey string, g *linear.PlanGra
 
 	options := make([]planExecutionHostOption, 0, 1+len(remoteHosts))
 	options = append(options, planExecutionHostOption{
+		HostID:       s.selfHostID(context.Background()),
 		Name:         localName,
 		CanonicalURL: s.canonicalURL(),
 		IsLocal:      true,
@@ -216,11 +232,11 @@ func (s *Server) buildPlanExecutionHostView(accountKey string, g *linear.PlanGra
 	})
 	for _, h := range remoteHosts {
 		options = append(options, planExecutionHostOption{
-			Name:         h.Name,
-			URL:          h.URL,
-			CanonicalURL: h.CanonicalURL,
-			IsLocal:      false,
-			Configured:   true,
+			HostID:     h.HostID,
+			Name:       h.Name,
+			URL:        h.URL,
+			IsLocal:    false,
+			Configured: true,
 		})
 	}
 
@@ -423,7 +439,7 @@ type peerPlanList struct {
 	Plans      []peerPlanRow `json:"plans"`
 }
 
-func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) ([]string, bool, error) {
+func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer remoteExecutionHost) ([]string, bool, error) {
 	// Prefer Grid's SQLite workspace list (GET /api/grid/workspace); fall back to
 	// legacy /api/servers only when the peer returns 404 or 503.
 	gridCtx, gridCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
@@ -491,7 +507,7 @@ func (s *Server) listRemotePeerWorkspaces(ctx context.Context, peer hosts.Host) 
 	return out, false, nil
 }
 
-func (s *Server) bestEffortUnbindRemotePlan(ctx context.Context, peer hosts.Host, planRef string) {
+func (s *Server) bestEffortUnbindRemotePlan(ctx context.Context, peer remoteExecutionHost, planRef string) {
 	uctx, cancel := context.WithTimeout(ctx, planPeerNoticeTimeout)
 	defer cancel()
 	endpoint := peer.URL + "/api/plans/unbind"
@@ -523,7 +539,7 @@ func (s *Server) bestEffortUnbindLocalPlan(ctx context.Context, pb *planbindings
 	}
 }
 
-func (s *Server) bestEffortRefreshRemotePlan(ctx context.Context, peer hosts.Host, planRef string) {
+func (s *Server) bestEffortRefreshRemotePlan(ctx context.Context, peer remoteExecutionHost, planRef string) {
 	rctx, cancel := context.WithTimeout(ctx, planPeerNoticeTimeout)
 	defer cancel()
 	endpoint := peer.URL + "/api/plans/" + url.PathEscape(planRef) + "/refresh"
@@ -532,7 +548,7 @@ func (s *Server) bestEffortRefreshRemotePlan(ctx context.Context, peer hosts.Hos
 	}
 }
 
-func (s *Server) bestEffortRemoteActiveAttempts(ctx context.Context, peer hosts.Host, planRef string) []string {
+func (s *Server) bestEffortRemoteActiveAttempts(ctx context.Context, peer remoteExecutionHost, planRef string) []string {
 	rctx, cancel := context.WithTimeout(ctx, planPeerNoticeTimeout)
 	defer cancel()
 	endpoint := peer.URL + "/api/plans/" + url.PathEscape(planRef)
@@ -616,18 +632,36 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	remoteHosts := s.loadRemoteHosts()
 
 	targetIsLocal := isSelf(targetHost) || strings.EqualFold(targetHost, localName)
-	var destRemote *hosts.Host
+	var destRemote *remoteExecutionHost
 	if !targetIsLocal {
+		var matches []remoteExecutionHost
 		for i := range remoteHosts {
-			if strings.EqualFold(remoteHosts[i].Name, targetHost) || remoteHostMatchesOwner(remoteHosts[i], targetHost) {
-				destRemote = &remoteHosts[i]
+			if remoteHosts[i].HostID != "" && remoteHosts[i].HostID == targetHost {
+				matches = []remoteExecutionHost{remoteHosts[i]}
 				break
 			}
+			if norm, err := hosts.NormalizeOrigin(targetHost); err == nil && remoteHosts[i].URL == norm {
+				matches = []remoteExecutionHost{remoteHosts[i]}
+				break
+			}
+			if strings.EqualFold(remoteHosts[i].Name, targetHost) || remoteHostMatchesOwner(remoteHosts[i], targetHost) {
+				matches = append(matches, remoteHosts[i])
+			}
 		}
-		if destRemote == nil {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown execution host %q (not local host %q or a configured remote host)", targetHost, localName))
+		if len(matches) > 1 {
+			parts := make([]string, 0, len(matches))
+			for _, m := range matches {
+				parts = append(parts, fmt.Sprintf("%s (%s)", m.HostID, m.URL))
+			}
+			writeError(w, http.StatusConflict, fmt.Sprintf("ambiguous execution host %q on %s matches multiple peers: %s — specify a host_id or https:// URL", targetHost, localName, strings.Join(parts, "; ")))
 			return
 		}
+		if len(matches) == 0 {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown execution host %q on %s (not local host %q or a configured remote host — register it on %s with 'grid hosts add <https-url>')", targetHost, localName, localName, localName))
+			return
+		}
+		m := matches[0]
+		destRemote = &m
 	}
 
 	ctx, cancel := planContext(r, planWriteTimeout)
@@ -680,7 +714,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	planRef := linear.FormatBindingRef(orgSlug, g.Project.SlugID)
 	previousOwner := strings.TrimSpace(g.Project.Policy.OwnerHost)
 
-	var prevRemote *hosts.Host
+	var prevRemote *remoteExecutionHost
 	if previousOwner != "" && !isSelf(previousOwner) {
 		for i := range remoteHosts {
 			if remoteHostMatchesOwner(remoteHosts[i], previousOwner) {
@@ -691,7 +725,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 	}
 
 	activeWorkers, _ := s.planActiveWorkers(accountKey, g, board, localBound)
-	if prevRemote != nil && (destRemote == nil || prevRemote.Name != destRemote.Name) {
+	if prevRemote != nil && (destRemote == nil || prevRemote.URL != destRemote.URL) {
 		activeWorkers = mergeUniqueSorted(activeWorkers, s.bestEffortRemoteActiveAttempts(ctx, *prevRemote, planRef))
 	}
 	if len(activeWorkers) > 0 {
@@ -722,7 +756,7 @@ func (s *Server) switchPlanExecutionHostLocal(
 	localBound []string,
 	localName string,
 	targetWS string,
-	prevRemote *hosts.Host,
+	prevRemote *remoteExecutionHost,
 	planRef string,
 ) {
 	failOp := func(err error) {
@@ -808,8 +842,8 @@ func (s *Server) switchPlanExecutionHostRemote(
 	orgSlug string,
 	planRef string,
 	previousOwner string,
-	prevRemote *hosts.Host,
-	destRemote *hosts.Host,
+	prevRemote *remoteExecutionHost,
+	destRemote *remoteExecutionHost,
 	targetWS string,
 ) {
 	failOp := func(err error) {
@@ -876,7 +910,7 @@ func (s *Server) switchPlanExecutionHostRemote(
 		s.bestEffortUnbindLocalPlan(ctx, s.PlanBindingsService(), planRef, g.Project.SlugID)
 		localBound = nil
 	}
-	if prevRemote != nil && prevRemote.Name != destRemote.Name {
+	if prevRemote != nil && prevRemote.URL != destRemote.URL {
 		s.bestEffortUnbindRemotePlan(ctx, *prevRemote, planRef)
 		s.bestEffortRefreshRemotePlan(ctx, *prevRemote, planRef)
 	}
@@ -912,13 +946,13 @@ func execOpID(exec *planOpExecution) string {
 
 func (s *Server) probeRemotePlanExecutionTarget(
 	ctx context.Context,
-	destRemote hosts.Host,
+	destRemote remoteExecutionHost,
 	planRef string,
 	projectSlug string,
 	orgSlug string,
 ) (peerPlanDetail, []string, map[string]bool, error) {
 	probeCtx, probeCancel := context.WithTimeout(ctx, planPeerProbeTimeout)
-	_, _, probeErr := hosts.Probe(probeCtx, s.hostsClient(), destRemote.URL)
+	health, _, probeErr := hosts.Probe(probeCtx, s.hostsClient(), destRemote.URL)
 	probeCancel()
 	if probeErr != nil {
 		return peerPlanDetail{}, nil, nil, planErrorf(
@@ -926,6 +960,23 @@ func (s *Server) probeRemotePlanExecutionTarget(
 			"destination host %q is unavailable: %v",
 			destRemote.Name, probeErr,
 		)
+	}
+	if destRemote.HostID != "" {
+		actualID, idErr := health.VerifiedHostID()
+		if idErr != nil {
+			return peerPlanDetail{}, nil, nil, planErrorf(
+				http.StatusConflict,
+				"destination host %q (%s) did not report expected host_id %s",
+				destRemote.Name, destRemote.URL, destRemote.HostID,
+			)
+		}
+		if actualID != destRemote.HostID {
+			return peerPlanDetail{}, nil, nil, planErrorf(
+				http.StatusConflict,
+				"destination host %q (%s) identity mismatch: expected %s, got %s — confirm replacement before handing off plan",
+				destRemote.Name, destRemote.URL, destRemote.HostID, actualID,
+			)
+		}
 	}
 
 	planProbeCtx, planProbeCancel := context.WithTimeout(ctx, planPeerProbeTimeout)

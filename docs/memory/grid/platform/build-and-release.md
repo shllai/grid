@@ -25,7 +25,7 @@ Check the [bridge's lookup order](/grid/platform/code-bridge.md) when an extract
 
 ## Release path
 
-`scripts/release.sh` backs `just release`. It requires a clean checkout on main, selects stable `vMAJOR.MINOR.PATCH` tags and pushes the new tag to origin. Patch is the default. Without a stable tag, patch and minor start at v0.1.0 and major starts at v1.0.0. The minor/major check for a [What's New post](/grid/platform/announcements.md) is advisory. Use `just test-release` for the isolated release tests.
+`scripts/release.sh` backs `just release`. It requires a clean checkout on main, selects stable `vMAJOR.MINOR.PATCH` tags and pushes the new tag to origin. Patch is the default. Without a stable tag, patch and minor start at v0.1.0 and major starts at v1.0.0. The minor/major check for a [What's New post](/grid/platform/announcements.md) is advisory. Use `just test-release` for the isolated release, `/link` bootstrap (`scripts/link.sh`), and Grid Pages staging (`scripts/stage-pages.sh`, `configs/pages/link-gate.env`) tests.
 
 `.github/workflows/release.yml` handles tag pushes and manual dispatch. The binary matrix builds macOS and Linux for amd64 and arm64. Publishing writes `checksums.txt` for these archives. Desktop packaging uses `scripts/stage-desktop-ui.sh` to place the local React bundle in `app/desktop/dist/ui/` before Electron packaging.
 

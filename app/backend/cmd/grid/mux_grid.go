@@ -55,7 +55,7 @@ func isGridMuxInvocation(cmd *cobra.Command, targets ...string) bool {
 		}
 		if cmd != nil && cmd.Name() == "panes" && !cmd.Flags().Changed(hostFlagName) && !startedAsMCPToolChild && !mcp.IsToolChild(cmd.Context()) {
 			if hPath, err := hostsPathFn(); err == nil {
-				if hf, lerr := hosts.Load(hPath); lerr == nil && hf.DefaultHost != "" {
+				if hf, lerr := hosts.Load(hPath); lerr == nil && (hf.DefaultHost != "" || hf.LegacyDefaultName != "") {
 					return true
 				}
 			}

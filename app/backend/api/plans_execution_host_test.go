@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -537,10 +538,26 @@ func (c *scopedLinearClient) UpdateIssueState(ctx context.Context, issueID, stat
 
 func (d *fakeHostDaemon) registerRemote(t *testing.T, name, origin string) {
 	t.Helper()
-	err := hosts.Save(d.hostsFile, hosts.File{
+	remoteOrigin := fmt.Sprintf("https://%s.tail1234.ts.net", strings.ToLower(name))
+	parsedLocal, err := url.Parse(origin)
+	if err != nil {
+		t.Fatalf("parse local origin %q: %v", origin, err)
+	}
+	d.srv.hostsHTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			if strings.EqualFold(clone.URL.Host, strings.ToLower(name)+".tail1234.ts.net") {
+				clone.URL.Scheme = parsedLocal.Scheme
+				clone.URL.Host = parsedLocal.Host
+				clone.Host = parsedLocal.Host
+			}
+			return http.DefaultTransport.RoundTrip(clone)
+		}),
+	}
+	err = hosts.Save(d.hostsFile, hosts.File{
 		Version: hosts.StoreVersion,
 		Hosts: []hosts.Host{
-			{Name: name, URL: origin},
+			{URL: remoteOrigin},
 		},
 	})
 	if err != nil {

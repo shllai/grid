@@ -71,10 +71,12 @@ func TestResolvePeerName_EmbeddedOnlyNoSystemCLI(t *testing.T) {
 			Version: hosts.StoreVersion,
 			Hosts: []hosts.Host{
 				{
-					Name:         "work-mbp",
-					URL:          "https://macbook-pro.bat-ordinal.ts.net",
-					CanonicalURL: "https://macbook-pro.bat-ordinal.ts.net",
+					URL:    "https://macbook-pro.bat-ordinal.ts.net",
+					HostID: "host_111111111111",
 				},
+			},
+			Cache: map[string]hosts.CacheEntry{
+				"host_111111111111": {Name: "work-mbp"},
 			},
 		}); err != nil {
 			t.Fatalf("hosts.Save: %v", err)

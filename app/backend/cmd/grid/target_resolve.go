@@ -295,7 +295,7 @@ func lookupHostLabelForURL(origin, hostname string) string {
 	if hPath, err := hostsPathFn(); err == nil {
 		if hStore, err := hosts.Load(hPath); err == nil {
 			if h := hStore.FindByURL(origin); h != nil {
-				return h.Name
+				return hStore.DisplayName(*h)
 			}
 		}
 	}
@@ -325,23 +325,28 @@ func resolveHostShortTarget(ctx context.Context, out resolvedCLITarget, cache *t
 	if err != nil {
 		return resolvedCLITarget{}, err
 	}
-	if h := hStore.FindByName(hostToken); h != nil {
-		if hosts.IsSelf(h.URL, h.CanonicalURL, self.canonicalURL, self.selfOrigins) {
+	h, rerr := hStore.ResolveVerified(hostToken)
+	if rerr == nil && h != nil {
+		label := hStore.DisplayName(*h)
+		if hosts.IsSelf(h.URL, "", self.canonicalURL, self.selfOrigins) {
 			out.IsSelf = true
-			out.HostLabel = h.Name
+			out.HostLabel = label
 			out.Origin = h.URL
-			out.CanonicalURL = h.CanonicalURL
+			out.CanonicalURL = h.URL
 			return out, nil
 		}
 		if startedAsMCPToolChild || mcp.IsToolChild(ctx) {
 			return resolvedCLITarget{}, usageError(errors.New("cross-host tab targets are not available inside an MCP tool call"))
 		}
 		out.HostKind = mcpHostDirect
-		out.HostLabel = h.Name
+		out.HostLabel = label
 		out.Origin = h.URL
-		out.CanonicalURL = h.CanonicalURL
+		out.CanonicalURL = h.URL
 		out.Endpoint = h.URL + mcp.HTTPRoutePath
 		return out, nil
+	}
+	if errors.Is(rerr, hosts.ErrAmbiguousHost) || errors.Is(rerr, hosts.ErrUnverifiedHost) {
+		return resolvedCLITarget{}, usageError(rerr)
 	}
 
 	if self.matchesName(hostToken) {
@@ -624,7 +629,7 @@ func dispatchRemoteTarget(cmd *cobra.Command, args []string, targetIdx int, tabO
 		return writeMCPError(sink, userJSON, remoteTargetInvocationError(row, res.HostLabel, err))
 	}
 
-	client := mcpclient.Client{Endpoint: res.Endpoint, Version: displayVersion()}
+	client := mcpclient.Client{Endpoint: res.Endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
 	reply, err := client.CallTool(cmdContext(cmd), row.Tool, input)
 	if err != nil {
 		return writeMCPError(sink, userJSON, mcpClientError(host, res.HostLabel, err))

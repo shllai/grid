@@ -1,0 +1,5 @@
+version: 3
+hosts:
+  - url: https://future.tail1234.ts.net
+    host_id: host_y8m4k2qx7n3p
+    future_field: keep-untouched

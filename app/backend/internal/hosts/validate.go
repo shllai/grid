@@ -1,5 +1,6 @@
-// Package hosts manages the shared ~/.config/hexokit/hosts.yaml host store,
-// origin normalization and validation, and bounded /api/health probing.
+// Package hosts manages the shared ~/.config/grid/hosts.yaml host registry
+// (schema version 2), origin normalization and validation, legacy v1 import,
+// identity verification, and bounded /api/health probing.
 // It is a pure leaf package: it never imports internal/settings, internal/tmux,
 // or api, so CLI, daemon API, and future callers share one store without cycles.
 package hosts
@@ -109,7 +110,7 @@ func NormalizeOrigin(raw string) (string, error) {
 	return scheme + "://" + hostPort, nil
 }
 
-// NormalizePeerOrigin normalizes a peer target passed to xk hosts link or
+// NormalizePeerOrigin normalizes a peer target passed to grid hosts link or
 // POST /api/hosts/link. Unlike NormalizeOrigin, it also accepts a scheme-less
 // bare *.ts.net hostname (with an optional :port and no path, query, or
 // fragment), defaulting it to https://. All other inputs delegate to
@@ -126,6 +127,111 @@ func NormalizePeerOrigin(raw string) (string, error) {
 		}
 	}
 	return NormalizeOrigin(raw)
+}
+
+// IsUnspecifiedOrigin reports whether origin's hostname is an unspecified IP
+// literal (0.0.0.0 or ::).
+func IsUnspecifiedOrigin(origin string) bool {
+	norm, err := NormalizeOrigin(origin)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(strings.ToLower(u.Hostname()))
+	return ip != nil && ip.IsUnspecified()
+}
+
+// NormalizeRemoteOrigin normalizes a remote host origin for hosts.yaml (v2).
+// It accepts either a full https:// origin or a bare *.ts.net hostname (with
+// optional :port, defaulting to https://), and rejects credentials, remote or
+// loopback http://, loopback/unspecified addresses, and non-HTTPS schemes.
+func NormalizeRemoteOrigin(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("origin cannot be empty")
+	}
+	candidate := trimmed
+	if !strings.Contains(trimmed, "://") && !strings.ContainsAny(trimmed, "/?#") {
+		withHTTPS := "https://" + trimmed
+		if IsTsnetOrigin(withHTTPS) {
+			candidate = withHTTPS
+		}
+	}
+	norm, err := NormalizeOrigin(candidate)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return "", fmt.Errorf("invalid origin %q: %w", raw, err)
+	}
+	if u.Scheme != "https" {
+		if IsLoopbackOrigin(norm) {
+			return "", fmt.Errorf("loopback origin %q is discovered locally and cannot be registered as a remote host", norm)
+		}
+		return "", fmt.Errorf("remote HTTP origin %q is not allowed — remote hosts must use https://", norm)
+	}
+	if IsLoopbackOrigin(norm) || IsUnspecifiedOrigin(norm) {
+		return "", fmt.Errorf("loopback or unspecified origin %q cannot be registered as a remote host", norm)
+	}
+	return norm, nil
+}
+
+// ValidateRemoteOrigin enforces strict canonical HTTPS remote origin format on
+// persisted hosts.yaml v2 entries: must be canonical https:// bare origin with
+// no credentials, whitespace, path, query, fragment, loopback, or unspecified IP.
+// Returns "" when valid.
+func ValidateRemoteOrigin(raw string) string {
+	if msg := ValidateOrigin(raw); msg != "" {
+		return msg
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Sprintf("invalid origin: %v", err)
+	}
+	if u.Scheme != "https" {
+		if IsLoopbackOrigin(raw) {
+			return "loopback origins are discovered locally and cannot be stored in hosts.yaml"
+		}
+		return "remote hosts must use https:// (remote HTTP is rejected)"
+	}
+	if IsLoopbackOrigin(raw) || IsUnspecifiedOrigin(raw) {
+		return "loopback or unspecified origins cannot be stored in hosts.yaml"
+	}
+	return ""
+}
+
+// NormalizeTargetOrigin normalizes an explicit --host URL target: allows
+// loopback http:// (local server) and any https:// origin (without credentials),
+// while rejecting remote http:// origins and non-HTTP(S) schemes. Also accepts
+// bare *.ts.net hostnames (defaulting to https://).
+func NormalizeTargetOrigin(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("origin cannot be empty")
+	}
+	candidate := trimmed
+	if !strings.Contains(trimmed, "://") && !strings.ContainsAny(trimmed, "/?#") {
+		withHTTPS := "https://" + trimmed
+		if IsTsnetOrigin(withHTTPS) {
+			candidate = withHTTPS
+		}
+	}
+	norm, err := NormalizeOrigin(candidate)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return "", fmt.Errorf("invalid origin %q: %w", raw, err)
+	}
+	if u.Scheme == "http" && !IsLoopbackOrigin(norm) {
+		return "", fmt.Errorf("remote HTTP origin %q is not allowed — use https:// for remote hosts", norm)
+	}
+	return norm, nil
 }
 
 // ValidateOrigin enforces strict origin format on persisted store entries:

@@ -65,12 +65,21 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 	configDir := t.TempDir()
 	t.Setenv("GRID_CONFIG_DIR", configDir)
 
-	// Configure default_host -> ts.URL with its registered canonical_url.
+	hostID, err := svc.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeTestHTTPS(t, map[string]string{"https://grid.example.org": ts.URL})
+
+	// Configure default_host -> https://grid.example.org routed to ts.URL.
 	hPath := filepath.Join(configDir, "hosts.yaml")
 	if err := hosts.Save(hPath, hosts.File{
-		DefaultHost: "vm-test",
+		DefaultHost: hostID,
 		Hosts: []hosts.Host{
-			{Name: "vm-test", URL: ts.URL, CanonicalURL: "https://grid.example.org"},
+			{URL: "https://grid.example.org", HostID: hostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			hostID: {Name: "vm-test"},
 		},
 	}); err != nil {
 		t.Fatalf("hosts save: %v", err)
@@ -247,13 +256,27 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	tabID := created.Tab.ID
 	canonURL := prodOrigin + "/" + tabID
 
+	prodHostID, err := svc1.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const localSpyID = "host_111111111111"
+	routeTestHTTPS(t, map[string]string{
+		"https://local.example.org": localSpy.URL,
+		prodOrigin:                  ts1.URL,
+	})
+
 	configDir := t.TempDir()
 	t.Setenv("GRID_CONFIG_DIR", configDir)
 	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
-		DefaultHost: "local",
+		DefaultHost: localSpyID,
 		Hosts: []hosts.Host{
-			{Name: "local", URL: localSpy.URL, CanonicalURL: "https://local.example.org"},
-			{Name: "prod", URL: ts1.URL, CanonicalURL: prodOrigin},
+			{URL: "https://local.example.org", HostID: localSpyID},
+			{URL: prodOrigin, HostID: prodHostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			localSpyID: {Name: "local"},
+			prodHostID: {Name: "prod"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -323,11 +346,19 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	defer func() { _ = svc2.Close() }()
 	_ = st2
 
+	routeTestHTTPS(t, map[string]string{
+		"https://local.example.org": localSpy.URL,
+		prodOrigin:                  ts2.URL,
+	})
 	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
-		DefaultHost: "local",
+		DefaultHost: localSpyID,
 		Hosts: []hosts.Host{
-			{Name: "local", URL: localSpy.URL, CanonicalURL: "https://local.example.org"},
-			{Name: "prod", URL: ts2.URL, CanonicalURL: prodOrigin},
+			{URL: "https://local.example.org", HostID: localSpyID},
+			{URL: prodOrigin, HostID: prodHostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			localSpyID: {Name: "local"},
+			prodHostID: {Name: "prod"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -390,10 +421,18 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 	ts, _, svc, _, _ := startTestGridAPIServer(t)
 	configDir := t.TempDir()
 	t.Setenv("GRID_CONFIG_DIR", configDir)
+	moveHostID, err := svc.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeTestHTTPS(t, map[string]string{"https://grid.example.org": ts.URL})
 	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
-		DefaultHost: "vm-test",
+		DefaultHost: moveHostID,
 		Hosts: []hosts.Host{
-			{Name: "vm-test", URL: ts.URL, CanonicalURL: "https://grid.example.org"},
+			{URL: "https://grid.example.org", HostID: moveHostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			moveHostID: {Name: "vm-test"},
 		},
 	}); err != nil {
 		t.Fatalf("hosts save: %v", err)

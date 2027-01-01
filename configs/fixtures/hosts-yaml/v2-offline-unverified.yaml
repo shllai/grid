@@ -1,0 +1,3 @@
+version: 2
+hosts:
+  - url: https://grid-offline.tail1234.ts.net

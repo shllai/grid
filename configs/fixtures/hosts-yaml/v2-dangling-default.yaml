@@ -1,0 +1,5 @@
+version: 2
+hosts:
+  - url: https://grid-build.tail1234.ts.net
+    host_id: host_y8m4k2qx7n3p
+default_host: host_9p3n7xq2k4m8
