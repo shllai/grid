@@ -17,35 +17,6 @@ const (
 	DefaultPageDisplayTitle = "Page"
 )
 
-var knownCLIDisplayNames = map[string]string{
-	"claude":             "Claude",
-	"claude-code":        "Claude",
-	"claudecode":         "Claude",
-	"codex":              "Codex",
-	"openai":             "Codex",
-	"pi":                 "Pi",
-	"gemini":             "Gemini",
-	"gemini-cli":         "Gemini",
-	"geminicli":          "Gemini",
-	"copilot":            "Copilot",
-	"githubcopilot":      "Copilot",
-	"github-copilot-cli": "Copilot",
-	"kimi":               "Kimi",
-	"kimi-code":          "Kimi",
-	"moonshot":           "Kimi",
-	"opencode":           "OpenCode",
-	"agy":                "Agy",
-	"antigravity":        "Agy",
-	"amp":                "Amp",
-	"goose":              "Goose",
-	"kilo":               "Kilo Code",
-	"kilocode":           "Kilo Code",
-	"qwen":               "Qwen",
-	"qwen-code":          "Qwen",
-	"cursor":             "Cursor",
-	"cursor-agent":       "Cursor",
-}
-
 var shellExecutableNames = map[string]struct{}{
 	"sh":         {},
 	"bash":       {},
@@ -94,7 +65,7 @@ func HasCustomPageTitle(page Page) bool {
 //  1. Explicit/manual Tab.Title always wins verbatim.
 //  2. Non-terminal Tabs preserve their kind fallback when untitled.
 //  3. Automatic terminal Tabs resolve from reconciled live data:
-//     a) Known running agent name (from sidecar, labels, or known CLI comm),
+//     a) Known running agent name (from sidecar agent_session / context_usage or labels),
 //     b) Non-shell foreground executable basename (never arguments or secrets),
 //     c) Current working directory folder basename (live cwd, then spawn cwd),
 //     d) Neutral fallback ("Terminal").
@@ -126,17 +97,11 @@ func ResolveTabDisplayTitle(tab Tab, term *ReconciledTerminal) string {
 		}
 
 		if fgExec != "" && !fgIsShell {
-			if known, ok := resolveKnownAgentName(fgExec); ok {
-				return known
-			}
 			return fgExec
 		}
 
 		if fgExec == "" && len(term.Argv) > 0 {
 			if argv0 := extractExecutableName(term.Argv[0]); argv0 != "" && !isShellExecutable(argv0) {
-				if known, ok := resolveKnownAgentName(argv0); ok {
-					return known
-				}
 				return argv0
 			}
 		}
@@ -214,13 +179,6 @@ func resolveActiveAgentName(term *ReconciledTerminal, fgExec string, fgIsShell b
 		return ""
 	}
 
-	// If the foreground process is directly a known agent CLI executable, use it.
-	if fgExec != "" && !fgIsShell {
-		if known, ok := resolveKnownAgentName(fgExec); ok {
-			return known
-		}
-	}
-
 	agent := term.Agent
 	agentActivelyRunning := agent != nil && (agent.State == "active" || agent.State == "waiting")
 
@@ -253,10 +211,10 @@ func resolveActiveAgentName(term *ReconciledTerminal, fgExec string, fgIsShell b
 		}
 	}
 	if term.Labels != nil {
-		if name := extractAgentProviderFromSession(term.Labels["agent_cli"]); name != "" {
+		if name := extractAgentProviderFromLabel(term.Labels["agent_cli"]); name != "" {
 			return name
 		}
-		if name := extractAgentProviderFromSession(term.Labels["cli"]); name != "" {
+		if name := extractAgentProviderFromLabel(term.Labels["cli"]); name != "" {
 			return name
 		}
 	}
@@ -268,20 +226,11 @@ func isAgentRuntimeWrapper(execName string) bool {
 	if _, ok := agentRuntimeWrappers[lower]; ok {
 		return true
 	}
-	// Claude Code on Linux sets /proc/<pid>/comm to its semver (e.g. "2.1.76").
+	// Some agent binaries report a semver in /proc/<pid>/comm (e.g. "2.1.76").
 	if len(lower) > 0 && lower[0] >= '0' && lower[0] <= '9' && strings.Contains(lower, ".") {
 		return true
 	}
 	return false
-}
-
-func resolveKnownAgentName(raw string) (string, bool) {
-	token := strings.ToLower(strings.TrimSuffix(extractExecutableName(raw), ".exe"))
-	if token == "" {
-		return "", false
-	}
-	name, ok := knownCLIDisplayNames[token]
-	return name, ok
 }
 
 func extractAgentProviderFromSession(raw string) string {
@@ -289,24 +238,34 @@ func extractAgentProviderFromSession(raw string) string {
 	if trimmed == "" || hasControlChar(trimmed) {
 		return ""
 	}
+	idx := strings.IndexByte(trimmed, ':')
+	if idx <= 0 {
+		return ""
+	}
+	return formatAgentProvider(trimmed[:idx])
+}
+
+func extractAgentProviderFromLabel(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || hasControlChar(trimmed) {
+		return ""
+	}
 	if idx := strings.IndexByte(trimmed, ':'); idx > 0 {
-		prefix := extractExecutableName(trimmed[:idx])
-		if prefix == "" {
-			return ""
-		}
-		lower := strings.ToLower(strings.TrimSuffix(prefix, ".exe"))
-		if known, ok := knownCLIDisplayNames[lower]; ok {
-			return known
-		}
-		if lower == "agent" || lower == "grid" {
-			return ""
-		}
-		return capitalizeWord(prefix)
+		return formatAgentProvider(trimmed[:idx])
 	}
-	if known, ok := resolveKnownAgentName(trimmed); ok {
-		return known
+	return formatAgentProvider(trimmed)
+}
+
+func formatAgentProvider(raw string) string {
+	prefix := extractExecutableName(raw)
+	if prefix == "" {
+		return ""
 	}
-	return ""
+	lower := strings.ToLower(strings.TrimSuffix(prefix, ".exe"))
+	if lower == "agent" || lower == "grid" {
+		return ""
+	}
+	return capitalizeWord(prefix)
 }
 
 func extractAgentSessionFromContextUsage(raw string) string {

@@ -83,14 +83,25 @@ func TestResolveTabDisplayTitle_PriorityAndSanitization(t *testing.T) {
 			want: "Mybot",
 		},
 		{
-			name: "known CLI comm recognized without sidecar",
+			name: "agent_cli label resolves agent display name",
+			tab:  baseTab,
+			term: &ReconciledTerminal{
+				State:          TerminalLive,
+				ForegroundComm: "node",
+				Labels:         map[string]string{"agent_cli": "codex"},
+				Cwd:            "/home/ubuntu/code/shllai/grid",
+			},
+			want: "Codex",
+		},
+		{
+			name: "foreground binary path without sidecar resolves executable basename",
 			tab:  baseTab,
 			term: &ReconciledTerminal{
 				State:          TerminalLive,
 				ForegroundComm: "/usr/local/bin/codex",
 				Cwd:            "/home/ubuntu/code/shllai/grid",
 			},
-			want: "Codex",
+			want: "codex",
 		},
 		{
 			name: "non-shell foreground executable wins over cwd",
