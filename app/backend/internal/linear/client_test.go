@@ -1281,3 +1281,143 @@ func TestClient_PermissionErrorDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestClient_IssueTimestamps_CreatedStartedCompletedAndNullStarted(t *testing.T) {
+	var seenQueries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		seenQueries = append(seenQueries, req.Query)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "bySlug:"):
+			_, _ = w.Write([]byte(`{"data":{"bySlug":{"nodes":[{
+				"id":"proj-1","name":"Timing Plan","slugId":"573761b6c268","state":"started",
+				"url":"https://linear.app/shllai/project/timing-573761b6c268",
+				"updatedAt":"2026-12-30T12:00:00Z",
+				"teams":{"nodes":[{"id":"team-1","key":"SHL","name":"Shll"}]}
+			}]}}}`))
+		case strings.Contains(req.Query, "issues(filter:"):
+			_, _ = w.Write([]byte(`{"data":{"issues":{
+				"nodes":[
+					{
+						"id":"iss-1","identifier":"SHL-1","title":"Completed normally","url":"https://linear.app/shllai/issue/SHL-1",
+						"createdAt":"2026-12-30T10:00:00Z",
+						"startedAt":"2026-12-30T10:15:00Z",
+						"completedAt":"2026-12-30T10:38:00Z",
+						"updatedAt":"2026-12-30T10:38:00Z",
+						"state":{"id":"st-done","name":"Done","type":"completed"},
+						"children":{"nodes":[]},"labels":{"nodes":[]},"relations":{"nodes":[]},"inverseRelations":{"nodes":[]},"comments":{"nodes":[]}
+					},
+					{
+						"id":"iss-2","identifier":"SHL-2","title":"Instant done","url":"https://linear.app/shllai/issue/SHL-2",
+						"createdAt":"2026-12-30T09:00:00Z",
+						"startedAt":null,
+						"completedAt":"2026-12-30T11:00:00Z",
+						"updatedAt":"2026-12-30T11:00:00Z",
+						"state":{"id":"st-done","name":"Done","type":"completed"},
+						"children":{"nodes":[]},"labels":{"nodes":[]},"relations":{"nodes":[]},"inverseRelations":{"nodes":[]},"comments":{"nodes":[]}
+					},
+					{
+						"id":"iss-3","identifier":"SHL-3","title":"Active issue","url":"https://linear.app/shllai/issue/SHL-3",
+						"createdAt":"2026-12-30T11:00:00Z",
+						"startedAt":"2026-12-30T11:46:00Z",
+						"completedAt":null,
+						"updatedAt":"2026-12-30T11:50:00Z",
+						"state":{"id":"st-prog","name":"In Progress","type":"started"},
+						"children":{"nodes":[]},"labels":{"nodes":[]},"relations":{"nodes":[]},"inverseRelations":{"nodes":[]},"comments":{"nodes":[]}
+					}
+				],
+				"pageInfo":{"hasNextPage":false,"endCursor":""}
+			}}}`))
+		case strings.Contains(req.Query, "issue(id:"):
+			_, _ = w.Write([]byte(`{"data":{"issue":{
+				"id":"iss-2","identifier":"SHL-2","title":"Instant done","url":"https://linear.app/shllai/issue/SHL-2",
+				"createdAt":"2026-12-30T09:00:00Z",
+				"startedAt":null,
+				"completedAt":"2026-12-30T11:00:00Z",
+				"updatedAt":"2026-12-30T11:00:00Z",
+				"state":{"id":"st-done","name":"Done","type":"completed"},
+				"children":{"nodes":[]},"labels":{"nodes":[]},"relations":{"nodes":[]},"inverseRelations":{"nodes":[]},"comments":{"nodes":[]}
+			}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	g, err := c.GetProjectGraph(context.Background(), "573761b6c268")
+	if err != nil {
+		t.Fatalf("GetProjectGraph: %v", err)
+	}
+	if len(g.Issues) != 3 {
+		t.Fatalf("got %d issues, want 3", len(g.Issues))
+	}
+
+	// Verify GraphQL query asks for createdAt, startedAt, completedAt.
+	foundIssuesQuery := false
+	for _, q := range seenQueries {
+		if strings.Contains(q, "issues(filter:") {
+			foundIssuesQuery = true
+			for _, field := range []string{"createdAt", "startedAt", "completedAt"} {
+				if !strings.Contains(q, field) {
+					t.Errorf("fetchProjectIssuesPage query missing %q", field)
+				}
+			}
+		}
+	}
+	if !foundIssuesQuery {
+		t.Fatal("expected issues(filter:) query")
+	}
+
+	wantCreated1 := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	wantStarted1 := time.Date(2026, 12, 30, 10, 15, 0, 0, time.UTC)
+	wantCompleted1 := time.Date(2026, 12, 30, 10, 38, 0, 0, time.UTC)
+	if !g.Issues[0].CreatedAt.Equal(wantCreated1) {
+		t.Errorf("SHL-1 CreatedAt = %v, want %v", g.Issues[0].CreatedAt, wantCreated1)
+	}
+	if g.Issues[0].StartedAt == nil || !g.Issues[0].StartedAt.Equal(wantStarted1) {
+		t.Errorf("SHL-1 StartedAt = %v, want %v", g.Issues[0].StartedAt, wantStarted1)
+	}
+	if g.Issues[0].CompletedAt == nil || !g.Issues[0].CompletedAt.Equal(wantCompleted1) {
+		t.Errorf("SHL-1 CompletedAt = %v, want %v", g.Issues[0].CompletedAt, wantCompleted1)
+	}
+
+	// Instant-Done issue: StartedAt must remain nil.
+	if g.Issues[1].StartedAt != nil {
+		t.Errorf("SHL-2 StartedAt = %v, want nil", g.Issues[1].StartedAt)
+	}
+	if g.Issues[1].CompletedAt == nil || !g.Issues[1].CompletedAt.Equal(time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC)) {
+		t.Errorf("SHL-2 CompletedAt = %v, want 2026-12-30T11:00:00Z", g.Issues[1].CompletedAt)
+	}
+
+	// Active issue: CompletedAt must remain nil.
+	if g.Issues[2].StartedAt == nil || !g.Issues[2].StartedAt.Equal(time.Date(2026, 12, 30, 11, 46, 0, 0, time.UTC)) {
+		t.Errorf("SHL-3 StartedAt = %v, want 2026-12-30T11:46:00Z", g.Issues[2].StartedAt)
+	}
+	if g.Issues[2].CompletedAt != nil {
+		t.Errorf("SHL-3 CompletedAt = %v, want nil", g.Issues[2].CompletedAt)
+	}
+
+	// Single-issue GetIssue also requests and parses timestamps cleanly.
+	iss2, err := c.GetIssue(context.Background(), "SHL-2")
+	if err != nil {
+		t.Fatalf("GetIssue: %v", err)
+	}
+	if !iss2.CreatedAt.Equal(time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("GetIssue SHL-2 CreatedAt = %v, want 2026-12-30T09:00:00Z", iss2.CreatedAt)
+	}
+	if iss2.StartedAt != nil {
+		t.Errorf("GetIssue SHL-2 StartedAt = %v, want nil", iss2.StartedAt)
+	}
+	if iss2.CompletedAt == nil || !iss2.CompletedAt.Equal(time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC)) {
+		t.Errorf("GetIssue SHL-2 CompletedAt = %v, want 2026-12-30T11:00:00Z", iss2.CompletedAt)
+	}
+}

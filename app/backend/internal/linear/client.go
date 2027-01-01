@@ -1039,12 +1039,15 @@ func (c *Client) GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGra
 }
 
 type rawIssue struct {
-	ID          string    `json:"id"`
-	Identifier  string    `json:"identifier"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	URL         string    `json:"url"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID          string     `json:"id"`
+	Identifier  string     `json:"identifier"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	URL         string     `json:"url"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	StartedAt   *time.Time `json:"startedAt"`
+	CompletedAt *time.Time `json:"completedAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
 	Team        *struct {
 		ID   string `json:"id"`
 		Key  string `json:"key"`
@@ -1116,6 +1119,16 @@ type rawIssue struct {
 }
 
 func (r rawIssue) toIssue() Issue {
+	var startedAt *time.Time
+	if r.StartedAt != nil && !r.StartedAt.IsZero() {
+		t := *r.StartedAt
+		startedAt = &t
+	}
+	var completedAt *time.Time
+	if r.CompletedAt != nil && !r.CompletedAt.IsZero() {
+		t := *r.CompletedAt
+		completedAt = &t
+	}
 	iss := Issue{
 		ID:           r.ID,
 		Identifier:   r.Identifier,
@@ -1123,6 +1136,9 @@ func (r rawIssue) toIssue() Issue {
 		Description:  r.Description,
 		URL:          r.URL,
 		HasSubIssues: len(r.Children.Nodes) > 0,
+		CreatedAt:    r.CreatedAt,
+		StartedAt:    startedAt,
+		CompletedAt:  completedAt,
 		UpdatedAt:    r.UpdatedAt,
 	}
 	if r.Team != nil {
@@ -1280,7 +1296,7 @@ func (c *Client) fetchProjectIssuesPage(ctx context.Context, projectID string, a
 	const q = `query($pid: ID!, $first: Int!, $after: String) {
 		issues(filter: { project: { id: { eq: $pid } } }, first: $first, after: $after) {
 			nodes {
-				id identifier title description url updatedAt
+				id identifier title description url createdAt startedAt completedAt updatedAt
 				team { id key name }
 				project { id slugId name }
 				state { id name type }
@@ -1323,7 +1339,7 @@ func (c *Client) GetIssue(ctx context.Context, keyOrID string) (Issue, error) {
 	}
 	const q = `query($id: String!) {
 		issue(id: $id) {
-			id identifier title description url updatedAt
+			id identifier title description url createdAt startedAt completedAt updatedAt
 			team { id key name }
 			project { id slugId name }
 			state { id name type }
@@ -1377,7 +1393,7 @@ func (c *Client) CreateIssue(ctx context.Context, in CreateIssueInput) (Issue, e
 		issueCreate(input: $input) {
 			success
 			issue {
-				id identifier title description url updatedAt
+				id identifier title description url createdAt startedAt completedAt updatedAt
 				team { id key name }
 				project { id slugId name }
 				state { id name type }
@@ -1415,7 +1431,7 @@ func (c *Client) UpdateIssueLabels(ctx context.Context, issueID string, labelIDs
 		issueUpdate(id: $id, input: $input) {
 			success
 			issue {
-				id identifier title description url updatedAt
+				id identifier title description url createdAt startedAt completedAt updatedAt
 				team { id key name }
 				project { id slugId name }
 				state { id name type }
@@ -1449,7 +1465,7 @@ func (c *Client) UpdateIssueState(ctx context.Context, issueID, stateID string) 
 		issueUpdate(id: $id, input: $input) {
 			success
 			issue {
-				id identifier title url updatedAt
+				id identifier title url createdAt startedAt completedAt updatedAt
 				team { id key name }
 				project { id slugId name }
 				state { id name type }
@@ -1636,7 +1652,7 @@ func (c *Client) UpdateIssueMilestone(ctx context.Context, issueID string, miles
 		issueUpdate(id: $id, input: $input) {
 			success
 			issue {
-				id identifier title description url updatedAt
+				id identifier title description url createdAt startedAt completedAt updatedAt
 				team { id key name }
 				project { id slugId name }
 				state { id name type }

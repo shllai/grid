@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ApiError, type PlanDetail, type PlanIssue } from "@/api/client";
 import { IssueInspector } from "./issue-inspector";
 
@@ -739,5 +739,158 @@ describe("IssueInspector worktree retention, preflight, error separation & old-b
         expect.objectContaining({ op_id: expect.any(String) }),
       ),
     );
+  });
+});
+
+describe("IssueInspector timing summary", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+  });
+
+  it("shows total elapsed, current attempt elapsed, and Created/Started timestamps for retried In Progress issues and ticks via useNow", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:00Z"));
+
+    const issue: PlanIssue = {
+      identifier: "SHL-238",
+      title: "Show elapsed duration",
+      url: "https://linear.app/shllai/issue/SHL-238",
+      kind: "build",
+      execution_mode: "code",
+      canonical_state: "In Progress",
+      bucket: "AI_RUNNING",
+      created_at: "2026-12-30T08:00:00Z",
+      started_at: "2026-12-30T09:50:00Z",
+      dispatched_at: "2026-12-30T11:59:30Z",
+      updated_at: "2026-12-30T11:59:30Z",
+      tabs: [],
+      pr: null,
+    };
+
+    render(
+      <IssueInspector
+        detail={makeDetail(issue)}
+        issue={issue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-timing-summary")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-timing-elapsed")).toHaveTextContent("Elapsed2h 10m");
+    expect(screen.getByTestId("inspector-timing-attempt")).toHaveTextContent("Current attempt30s");
+    expect(screen.getByTestId("inspector-timing-created")).toHaveTextContent("Created 4h ago");
+    expect(screen.getByTestId("inspector-timing-created")).toHaveAttribute("title", expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/));
+    expect(screen.getByTestId("inspector-timing-started")).toHaveTextContent("Started 2h 10m ago");
+    expect(screen.getByTestId("inspector-timing-started")).toHaveAttribute("title", expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/));
+    expect(screen.queryByTestId("inspector-timing-completed-at")).not.toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(35_000);
+    });
+    expect(screen.getByTestId("inspector-timing-attempt")).toHaveTextContent("Current attempt1m");
+  });
+
+  it("shows elapsed and In review since … for IN_REVIEW issues", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:00Z"));
+
+    const issue: PlanIssue = {
+      identifier: "SHL-239",
+      title: "Review PR",
+      url: "https://linear.app/shllai/issue/SHL-239",
+      kind: "build",
+      execution_mode: "code",
+      canonical_state: "In Review",
+      bucket: "IN_REVIEW",
+      created_at: "2026-12-30T10:00:00Z",
+      started_at: "2026-12-30T11:15:00Z",
+      updated_at: "2026-12-30T11:48:00Z",
+      tabs: [],
+      pr: { number: 42, url: "https://github.com/shllai/grid/pull/42", state: "open" },
+    };
+
+    render(
+      <IssueInspector
+        detail={makeDetail(issue)}
+        issue={issue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-timing-elapsed")).toHaveTextContent("Elapsed45m");
+    expect(screen.getByTestId("inspector-timing-in-review")).toHaveTextContent("In review since 12m ago");
+    expect(screen.getByTestId("inspector-timing-in-review")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^In review since \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+    );
+  });
+
+  it("shows took X for Done issues with started_at & completed_at, and done X ago without took for instant-Done", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:00Z"));
+
+    const normalDone: PlanIssue = {
+      identifier: "SHL-240",
+      title: "Completed normally",
+      url: "https://linear.app/shllai/issue/SHL-240",
+      kind: "build",
+      execution_mode: "code",
+      canonical_state: "Done",
+      bucket: "DONE",
+      created_at: "2026-12-30T08:00:00Z",
+      started_at: "2026-12-30T10:00:00Z",
+      completed_at: "2026-12-30T10:23:00Z",
+      updated_at: "2026-12-30T10:23:00Z",
+      tabs: [],
+      pr: null,
+    };
+
+    const { rerender } = render(
+      <IssueInspector
+        detail={makeDetail(normalDone)}
+        issue={normalDone}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-timing-completed")).toHaveTextContent("took 23m");
+    expect(screen.getByTestId("inspector-timing-created")).toHaveTextContent("Created 4h ago");
+    expect(screen.getByTestId("inspector-timing-started")).toHaveTextContent("Started 2h ago");
+    expect(screen.getByTestId("inspector-timing-completed-at")).toHaveTextContent("Completed 1h 37m ago");
+    expect(screen.queryByTestId("inspector-timing-elapsed")).not.toBeInTheDocument();
+
+    const instantDone: PlanIssue = {
+      identifier: "SHL-241",
+      title: "Instant done decision",
+      url: "https://linear.app/shllai/issue/SHL-241",
+      kind: "decision",
+      execution_mode: "human",
+      canonical_state: "Done",
+      bucket: "DONE",
+      created_at: "2026-12-30T08:00:00Z",
+      completed_at: "2026-12-30T10:00:00Z",
+      updated_at: "2026-12-30T10:00:00Z",
+      tabs: [],
+      pr: null,
+    };
+
+    rerender(
+      <IssueInspector
+        detail={makeDetail(instantDone)}
+        issue={instantDone}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    const badge = screen.getByTestId("inspector-timing-completed");
+    expect(badge).toHaveTextContent("done 2h ago");
+    expect(badge.textContent).not.toContain("took");
+    expect(screen.queryByTestId("inspector-timing-started")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-timing-completed-at")).toHaveTextContent("Completed 2h ago");
   });
 });

@@ -20,6 +20,7 @@ import type { PlanArtifact } from "@/lib/plan-artifacts";
 import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { BUCKET_META, describePRPill, normalizeBucket } from "./plan-buckets";
+import { PlanCardDurationBadge } from "./plan-timing";
 import { PlanOperatorPane } from "./plan-operator-pane";
 import { PlanQuietBanner } from "./plan-quiet-banner";
 import {
@@ -623,7 +624,14 @@ export function MobilePlanView({
                                     {iss.identifier}
                                     {iss.kind ? ` · ${iss.kind}` : ""}
                                   </span>
-                                  <span>{bm.short}</span>
+                                  <span className="flex shrink-0 items-center gap-1.5">
+                                    <PlanCardDurationBadge
+                                      issue={iss}
+                                      bucket={bk}
+                                      testId={`mobile-duration-badge-${iss.identifier}`}
+                                    />
+                                    <span>{bm.short}</span>
+                                  </span>
                                 </div>
                                 <div className="text-xs font-semibold text-text-primary">
                                   {iss.title}
@@ -700,7 +708,14 @@ export function MobilePlanView({
                                   {iss.identifier}
                                   {iss.kind ? ` · ${iss.kind}` : ""}
                                 </span>
-                                <span>{iss.repo || "plan"}</span>
+                                <span className="flex shrink-0 items-center gap-1.5">
+                                  <PlanCardDurationBadge
+                                    issue={iss}
+                                    bucket={bk}
+                                    testId={`mobile-duration-badge-${iss.identifier}`}
+                                  />
+                                  <span>{iss.repo || "plan"}</span>
+                                </span>
                               </div>
                               <div className="text-xs font-semibold text-text-primary">
                                 {iss.title}

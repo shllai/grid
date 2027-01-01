@@ -138,7 +138,11 @@ type planIssueView struct {
 	StateName           string                        `json:"state_name,omitempty"`
 	CanonicalState      string                        `json:"canonical_state"`
 	SupersededBy        string                        `json:"superseded_by,omitempty"`
+	CreatedAt           *time.Time                    `json:"created_at,omitempty"`
+	StartedAt           *time.Time                    `json:"started_at,omitempty"`
+	CompletedAt         *time.Time                    `json:"completed_at,omitempty"`
 	UpdatedAt           time.Time                     `json:"updated_at"`
+	DispatchedAt        string                        `json:"dispatched_at,omitempty"`
 	Bucket              linear.Bucket                 `json:"bucket"`
 	UnlockCount         int                           `json:"unlock_count"`
 	Reason              string                        `json:"reason"`
@@ -707,6 +711,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		view.OperatorClaim = claimsByKey[iss.Identifier]
 		if att, hasAtt := attemptsByKey[iss.Identifier]; hasAtt {
 			view.DispatchedBase = cmp.Or(att.DispatchedBase, att.Base)
+			view.DispatchedAt = cmp.Or(strings.TrimSpace(att.DispatchedAt), strings.TrimSpace(att.AddedAt))
 			view.LaunchError = operator.CloneAttemptError(att.LaunchError)
 			view.RetryError = operator.CloneAttemptError(att.RetryError)
 		}
@@ -892,6 +897,21 @@ func planIssue(iss linear.Issue, policy linear.ProjectPolicy, ci linear.Classifi
 	if effMode == "" && modeSource == "" {
 		effMode, modeSource = linear.ResolveExecutionMode(iss, policy)
 	}
+	var createdAt *time.Time
+	if !iss.CreatedAt.IsZero() {
+		t := iss.CreatedAt
+		createdAt = &t
+	}
+	var startedAt *time.Time
+	if iss.StartedAt != nil && !iss.StartedAt.IsZero() {
+		t := *iss.StartedAt
+		startedAt = &t
+	}
+	var completedAt *time.Time
+	if iss.CompletedAt != nil && !iss.CompletedAt.IsZero() {
+		t := *iss.CompletedAt
+		completedAt = &t
+	}
 	return planIssueView{
 		Identifier:          iss.Identifier,
 		Title:               iss.Title,
@@ -910,6 +930,9 @@ func planIssue(iss linear.Issue, policy linear.ProjectPolicy, ci linear.Classifi
 		StateName:           iss.StateName,
 		CanonicalState:      iss.CanonicalState,
 		SupersededBy:        linear.ExtractSupersededBy(iss),
+		CreatedAt:           createdAt,
+		StartedAt:           startedAt,
+		CompletedAt:         completedAt,
 		UpdatedAt:           iss.UpdatedAt,
 		Bucket:              ci.Bucket,
 		UnlockCount:         ci.UnlockCount,
