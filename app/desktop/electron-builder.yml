@@ -22,15 +22,23 @@ mac:
       arch:
         - arm64
         - x64
-  # Conditional Developer ID signing with Hardened Runtime + notarization when
-  # CSC_LINK is provided (CI release builds); local builds and forks without
-  # CSC_LINK set CSC_IDENTITY_AUTO_DISCOVERY=false so electron-builder skips
-  # signing and after-pack.js applies a deep ad-hoc signature instead.
+  # Conditional Developer ID signing with Hardened Runtime when CSC_LINK is
+  # provided (CI release builds); local builds and forks without CSC_LINK set
+  # CSC_IDENTITY_AUTO_DISCOVERY=false so electron-builder skips signing and
+  # after-pack.js applies a deep ad-hoc signature instead.
+  # CI notarizes and staples the outer DMGs in parallel (covering both the DMG
+  # and the .app inside in one submission), so electron-builder's serial
+  # per-arch .app notarization is disabled.
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  notarize: true
+  notarize: false
+  # Skip non-Mach-O resource files that @electron/osx-sign's isbinaryfile walk
+  # would otherwise codesign one-by-one (~228 network timestamp calls per arch);
+  # these files are already sealed in Contents/_CodeSignature/CodeResources.
+  signIgnore:
+    - '\.(pak|icns|nib|dat|bin|asar)$'
 dmg:
   sign: true
 win:
