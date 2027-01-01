@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"grid/api"
+	"grid/internal/apphome"
+	"grid/internal/daemon/autostart"
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/serverboot"
@@ -79,6 +82,63 @@ func TestGriddVersionAndHelp(t *testing.T) {
 	errBuf.Reset()
 	if code := runArgs(t.Context(), []string{"unexpected-arg"}, &out, &errBuf, "", serverboot.Hooks{}); code != 2 {
 		t.Fatalf("unexpected arg exit = %d, want 2", code)
+	}
+}
+
+func TestGriddStoreFailureExitStatus(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
+	t.Setenv(settings.ConfigDirEnv, filepath.Join(tmp, "config"))
+	t.Setenv("TMUX_TMPDIR", filepath.Join(tmp, "tmux"))
+	t.Setenv("PATH", t.TempDir())
+
+	gridDir, err := apphome.GridDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(gridDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(gridDir, "state.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version', '2')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A held writer lock can clear, so it keeps the retryable status even
+	// though the store behind it is unusable.
+	lock, err := gridpages.AcquireWriterLock(gridDir, gridpages.WriterLockOwner{ServerMode: "headless"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := runArgs(t.Context(), nil, &out, &errBuf, "127.0.0.1:0", serverboot.Hooks{}); code != 1 {
+		t.Fatalf("held lock exit = %d, want 1 (stderr=%s)", code, errBuf.String())
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+
+	errBuf.Reset()
+	if code := runArgs(t.Context(), nil, &out, &errBuf, "127.0.0.1:0", serverboot.Hooks{}); code != autostart.GriddExitStoreUnusable {
+		t.Fatalf("incompatible store exit = %d, want %d (stderr=%s)", code, autostart.GriddExitStoreUnusable, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "schema version 2") || !strings.Contains(errBuf.String(), "daemon supervise diagnose") {
+		t.Errorf("stderr lacks the cause or next step: %s", errBuf.String())
+	}
+	if after, err := os.ReadFile(dbPath); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("gridd changed the refused state.db (err=%v)", err)
 	}
 }
 

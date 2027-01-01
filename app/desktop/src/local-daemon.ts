@@ -115,6 +115,62 @@ export interface SuperviseDiagnoseReport {
   enginesRunning: number;
 }
 
+/** Verdicts for a `state.db` gridd refuses to open: starting it again cannot work. */
+const UNUSABLE_STORE_CLASSIFICATIONS: ReadonlySet<string> = new Set([
+  "store_incompatible",
+  "store_corrupt",
+]);
+
+/**
+ * The cause and recovery step when the local store keeps gridd from starting,
+ * else null. An older CLI never reports these verdicts, so it always gets null.
+ */
+export function unusableStoreError(
+  report: { classification?: string; summary?: string; recoveryHint?: string | null } | null,
+): string | null {
+  if (!report?.classification || !UNUSABLE_STORE_CLASSIFICATIONS.has(report.classification)) {
+    return null;
+  }
+  const cause = report.summary || "Grid server cannot open its saved workspace";
+  return report.recoveryHint ? `${cause}\n${report.recoveryHint}` : cause;
+}
+
+export interface ServerStartWait<P extends { ok: boolean }> {
+  ping: () => Promise<P>;
+  /** Offline diagnosis, or null when it is unavailable (legacy daemon, older CLI). */
+  diagnose: () => Promise<SuperviseDiagnoseReport | null>;
+  delay: (ms: number) => Promise<void>;
+  now: () => number;
+  pollMs: number;
+  timeoutMs: number;
+  timeoutError: string;
+}
+
+/**
+ * Poll until the started server answers, its store is found unusable, or the
+ * wait times out. Diagnosis overlaps the poll delay so a healthy start connects
+ * no later than it would without it. The store verdict must repeat on two polls
+ * in a row: a first start briefly exposes a `state.db` whose schema is not
+ * committed yet.
+ */
+export async function waitForServerStart<P extends { ok: boolean }>(
+  wait: ServerStartWait<P>,
+): Promise<P | { ok: false; error: string }> {
+  const deadline = wait.now() + wait.timeoutMs;
+  let storeError: string | null = null;
+  let confirmed = false;
+  for (;;) {
+    const ping = await wait.ping();
+    if (ping.ok) return ping;
+    if (confirmed && storeError !== null) return { ok: false, error: storeError };
+    if (wait.now() >= deadline) return { ok: false, error: wait.timeoutError };
+    const [report] = await Promise.all([wait.diagnose(), wait.delay(wait.pollMs)]);
+    const latest = unusableStoreError(report);
+    confirmed = latest !== null && latest === storeError;
+    storeError = latest;
+  }
+}
+
 /**
  * Pure Daemon menu decision. An action in flight overlays the
  * detected state: its item gets progress copy and every lifecycle verb is
@@ -139,7 +195,9 @@ export function daemonMenuModel(info: DaemonMenuInfo): DaemonMenuModel {
         ? "◐ not responding"
         : info.classification === "server_down_engines_alive"
           ? "○ stopped (terminals alive)"
-          : "○ stopped";
+          : unusableStoreError(info) !== null
+            ? "○ stopped (can't open saved workspace)"
+            : "○ stopped";
   const modeSuffix = info.mode === "supervised" ? " · supervised" : "";
   const versionSuffix = info.version !== null ? ` · v${info.version}` : "";
   const start = { label: info.action === "start" ? "Starting…" : "Start", enabled: false };

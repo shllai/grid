@@ -1,6 +1,6 @@
 /**
  * Packaged Electron UI recovery, authentication (`401`), offline local
- * supervised `gridd` controls, concurrent two-way `hosts.yaml` sync with Go
+ * supervised `gridd` controls and unusable-store reporting, concurrent two-way `hosts.yaml` sync with Go
  * `grid hosts` CLI, standalone CLI-free updates, and compatible older-server
  * E2E suite.
  *
@@ -448,6 +448,99 @@ process.exit(1);
     await expect(page.locator('[data-page-title="local-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
+  });
+
+  /**
+   * Proves: Start fails within seconds, with the cause and recovery step, when
+   * the local `state.db` is one `gridd` can never open, and a known-blocked
+   * store is reported without asking the service manager to start again.
+   *
+   * Steps:
+   * 1. Create a stub `grid` CLI whose `diagnose` reports `idle` until `start`
+   *    has run, then `store_incompatible`; nothing ever listens on the port.
+   * 2. Launch bundled UI on that local host and click `Start Local Server`.
+   * 3. Assert the alert shows the store summary and recovery hint well inside
+   *    the 30 s start wait.
+   * 4. Click Start again and assert the same alert with still one `start` call.
+   */
+  test("local Start reports an incompatible store promptly instead of waiting out the health timeout", async () => {
+    test.setTimeout(60_000);
+    const localPort = await allocateFreePort();
+    const stubShllHome = newTempDir("grid-store-shll-");
+    const stubBinDir = join(stubShllHome, "bin");
+    mkdirSync(stubBinDir, { recursive: true });
+    const startsFile = join(stubBinDir, "starts");
+    const gridStubPath = join(stubBinDir, "grid");
+    const summary = "Grid server cannot start: the saved workspace is from an older, incompatible Grid";
+    const hint = "stop the server, move state.db to a backup folder, then start again";
+    writeFileSync(
+      gridStubPath,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const startsFile = ${JSON.stringify(startsFile)};
+if (args[0] === "--version") { console.log("grid version v0.2.0"); process.exit(0); }
+if (args[0] === "url") { console.log("http://127.0.0.1:${localPort}"); process.exit(0); }
+if (args[0] === "daemon" && args[1] === "supervise") {
+  const sub = args[2];
+  if (sub === "start") {
+    fs.appendFileSync(startsFile, "start\\n");
+    console.log(JSON.stringify({ ok: true, result: { action: sub } }));
+    process.exit(0);
+  }
+  if (sub === "status" || sub === "diagnose") {
+    const blocked = fs.existsSync(startsFile);
+    console.log(JSON.stringify({
+      ok: true,
+      result: {
+        classification: blocked ? "store_incompatible" : "idle",
+        summary: blocked ? ${JSON.stringify(summary)} : "Grid server is stopped",
+        recovery_hint: blocked ? ${JSON.stringify(hint)} : "start the server",
+        server: {
+          running: false,
+          http_healthy: false,
+          host: "127.0.0.1",
+          port: ${localPort},
+          legacy_tmux_running: false,
+          supervisor: { registered: true, enabled: true, active: blocked ? "failed" : "stopped", pid: 0, stale: false }
+        },
+        engine: { status: "not_started", reachable: false }
+      }
+    }));
+    process.exit(0);
+  }
+}
+process.exit(1);
+`,
+      { encoding: "utf8", mode: 0o755 },
+    );
+    chmodSync(gridStubPath, 0o755);
+
+    const profile = newTempDir("grid-store-profile-");
+    seedBundledHostsFile(profile, "local-1", [
+      { id: "local-1", name: "This Mac", url: `http://127.0.0.1:${localPort}` },
+    ]);
+    const app = await launchShell(profile, {
+      args: ["--bundled-ui"],
+      env: {
+        GRID_DESKTOP_SKIP_PROTOCOL_REGISTER: "1",
+        SHLL_HOME: stubShllHome,
+        PATH: `${stubBinDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      },
+    });
+    activeApps.push(app);
+
+    const page = await waitForBundledPage(app);
+    const controls = page.getByTestId("bundled-local-server-controls");
+    await expect(controls).toContainText("idle", { timeout: READY_TIMEOUT });
+    await page.getByTestId("bundled-local-start").click();
+    await expect(controls.getByRole("alert")).toContainText(summary, { timeout: 15_000 });
+    await expect(controls.getByRole("alert")).toContainText(hint);
+    await expect(controls).toContainText("store_incompatible");
+
+    await page.getByTestId("bundled-local-start").click();
+    await expect(controls.getByRole("alert")).toContainText(summary);
+    expect(readFileSync(startsFile, "utf8")).toBe("start\n");
   });
 
   /**

@@ -121,6 +121,8 @@ func TestDiagnosticClassification_Enum(t *testing.T) {
 		DiagServerUpEngineLost,
 		DiagBothDown,
 		DiagIdle,
+		DiagStoreIncompatible,
+		DiagStoreCorrupt,
 	} {
 		parsed, err := ParseDiagnosticClassification(c.String())
 		if err != nil || parsed != c {

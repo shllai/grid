@@ -41,6 +41,7 @@ Type=simple
 KillMode=process
 Restart=on-failure
 RestartSec=2s
+RestartPreventExitStatus=%d
 TimeoutStopSec=15s
 StartLimitIntervalSec=60s
 StartLimitBurst=5
@@ -560,6 +561,7 @@ func superviseSystemdRenderUnit(shell, griddPath, logPath string) (string, error
 		SuperviseManagedMarker,
 		p.BinaryName,
 		p.DesktopProductName,
+		GriddExitStoreUnusable,
 		systemdEscape(logPath),
 		systemdEscape(shell),
 		systemdEscape(script),

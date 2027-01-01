@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"grid/api"
+	"grid/internal/buildid"
+	"grid/internal/daemon/autostart"
+	"grid/internal/gridpages"
 	"grid/internal/portpolicy"
 	"grid/internal/serverboot"
 	"grid/internal/serverruntime"
@@ -51,11 +55,18 @@ Environment variables:
 Port resolution (lowest to highest):
   default %[1]d < 'port:' in ~/.config/grid/config.yaml < GRID_PORT
 
+Exit status:
+  0   Clean shutdown (also an unusable state.db under launchd, which would
+      otherwise restart gridd forever)
+  1   Startup or server error; a restart may help
+  2   Usage error
+  %[2]d  state.db is damaged or has another schema version; a restart cannot help
+
 Notes:
   gridd runs strictly in the foreground and serves the HTTP/WebSocket API
   without embedding or serving the browser UI. For the transition browser UI
   entrypoint (with /mcp), use 'grid serve'.
-`, portpolicy.DaemonDefault)
+`, portpolicy.DaemonDefault, autostart.GriddExitStoreUnusable)
 }
 
 func mergeRuntimeHooks(extra serverboot.Hooks) serverboot.Hooks {
@@ -136,7 +147,10 @@ func runArgs(ctx context.Context, args []string, stdout, stderr io.Writer, bindA
 		Hooks:            mergeRuntimeHooks(hooks),
 	}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "gridd: %v\n", err)
-		return 1
+		if gridpages.IsUnusableStoreError(err) {
+			_, _ = fmt.Fprintf(stderr, "gridd: restarting will not help; run `%s daemon supervise diagnose` for recovery steps\n", buildid.Current().BinaryName)
+		}
+		return autostart.GriddExitCode(err, runtime.GOOS, os.Getppid())
 	}
 	return 0
 }

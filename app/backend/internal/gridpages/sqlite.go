@@ -1041,6 +1041,35 @@ func isSQLiteUniqueConstraint(err error) bool {
 		strings.Contains(msg, "PRIMARY KEY constraint failed")
 }
 
+func isCorruptSQLiteCode(code int) bool {
+	primary := code & 0xff
+	return primary == sqlite3.SQLITE_CORRUPT ||
+		primary == sqlite3.SQLITE_NOTADB ||
+		primary == sqlite3.SQLITE_FORMAT
+}
+
+// IsUnusableStoreError reports whether err, returned while opening state.db,
+// will recur on every retry: the file has another schema version or is damaged.
+// CorruptError also wraps failed reads, so timeouts, lock contention and I/O
+// errors inside one are not treated as damage.
+func IsUnusableStoreError(err error) bool {
+	if errors.Is(err, ErrIncompatibleSchema) {
+		return true
+	}
+	var corrupt *CorruptError
+	if !errors.As(err, &corrupt) {
+		return false
+	}
+	if errors.Is(corrupt.Err, context.DeadlineExceeded) || errors.Is(corrupt.Err, context.Canceled) {
+		return false
+	}
+	var se *sqlite.Error
+	if errors.As(corrupt.Err, &se) {
+		return isCorruptSQLiteCode(se.Code())
+	}
+	return true
+}
+
 func wrapSQLiteErr(dbPath string, err error) error {
 	if err == nil {
 		return nil
@@ -1072,13 +1101,8 @@ func wrapSQLiteErr(dbPath string, err error) error {
 	}
 
 	var se *sqlite.Error
-	if errors.As(err, &se) {
-		primary := se.Code() & 0xff
-		if primary == sqlite3.SQLITE_CORRUPT ||
-			primary == sqlite3.SQLITE_NOTADB ||
-			primary == sqlite3.SQLITE_FORMAT {
-			return &CorruptError{Path: dbPath, Err: err}
-		}
+	if errors.As(err, &se) && isCorruptSQLiteCode(se.Code()) {
+		return &CorruptError{Path: dbPath, Err: err}
 	}
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "file is not a database") ||
