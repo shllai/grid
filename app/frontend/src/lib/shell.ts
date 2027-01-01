@@ -15,8 +15,10 @@
 
 import { getHealth, type HealthResponse } from "@/api/client";
 import { getActiveHostConnection } from "@/lib/host-connection";
+import type { HostTransportFailureClass } from "@/lib/host-workflows";
 import { parseSettingsTab, type SettingsTab } from "@/lib/settings-address";
 import { planRoutePath } from "@/lib/plan-address";
+import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-signal";
 import type { TerminalLinkClassification } from "@/lib/terminal-links";
 import type { AppZoomStep } from "./app-zoom";
 import { parseStripPrefs, type StripEffect, type StripPrefs, type StoredStripMotion } from "./shell-strip";
@@ -1544,7 +1546,22 @@ export interface ShellHostCheckResult {
   autoSwitched?: boolean;
   previousUrl?: string;
   idConflict?: HostIdConflictInfo;
+  failureClass?: HostTransportFailureClass;
   error?: string;
+}
+
+const VALID_TRANSPORT_FAILURE_CLASSES = new Set<string>([
+  "local_transport_unavailable",
+  "local_tailnet_disabled",
+  "local_tailnet_not_ready",
+  "destination_not_approved",
+  "remote_peer_unreachable",
+  "tls_certificate_error",
+  "unknown",
+]);
+
+function isHostTransportFailureClass(value: unknown): value is HostTransportFailureClass {
+  return typeof value === "string" && VALID_TRANSPORT_FAILURE_CLASSES.has(value);
 }
 
 function isHostIdConflictInfo(value: unknown): value is HostIdConflictInfo {
@@ -1583,6 +1600,7 @@ function isShellHostCheckResult(value: unknown): value is ShellHostCheckResult {
     (!("autoSwitched" in value) || value.autoSwitched === undefined || typeof value.autoSwitched === "boolean") &&
     (!("previousUrl" in value) || value.previousUrl === undefined || typeof value.previousUrl === "string") &&
     (!("idConflict" in value) || value.idConflict === undefined || isHostIdConflictInfo(value.idConflict)) &&
+    (!("failureClass" in value) || value.failureClass === undefined || isHostTransportFailureClass(value.failureClass)) &&
     (!("error" in value) || value.error === undefined || typeof value.error === "string")
   );
 }
@@ -2422,6 +2440,89 @@ export function restartShellLocalDaemon(): Promise<{ ok: true } | { ok: false; e
 
 export function stopShellLocalDaemon(): Promise<{ ok: true } | { ok: false; error: string }> {
   return runShellLocalDaemonVerb("stop");
+}
+
+// ── Local Tailnet status & controls (this computer, even in remote views) ──
+
+export interface ShellLocalTailnetSnapshot {
+  localDaemon: ShellLocalDaemonStatus | null;
+  transportAvailable: boolean;
+  tailscale: TailscaleSignal | null;
+}
+
+export function canQueryShellLocalTailnet(): boolean {
+  return typeof bridgeGroup("tailscale")?.localStatus === "function";
+}
+
+function parseLocalTailnetSnapshot(raw: unknown): ShellLocalTailnetSnapshot | null {
+  if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const rawDaemon = rec.localDaemon;
+  const localDaemon =
+    typeof rawDaemon === "object" &&
+    rawDaemon !== null &&
+    "installed" in rawDaemon &&
+    typeof (rawDaemon as Record<string, unknown>).installed === "boolean"
+      ? (rawDaemon as ShellLocalDaemonStatus)
+      : null;
+  const transportAvailable = rec.transportAvailable === true;
+  const tailscale =
+    rec.tailscale !== null && rec.tailscale !== undefined && typeof rec.tailscale === "object"
+      ? narrowTailscaleSignal(rec.tailscale)
+      : null;
+  return { localDaemon, transportAvailable, tailscale };
+}
+
+export async function getShellLocalTailnetStatus(): Promise<ShellLocalTailnetSnapshot | null> {
+  const fn = bridgeGroup("tailscale")?.localStatus;
+  if (typeof fn !== "function") return null;
+  try {
+    return parseLocalTailnetSnapshot(await fn());
+  } catch {
+    return null;
+  }
+}
+
+export async function setShellLocalTailnetEnabled(
+  enabled: boolean,
+): Promise<({ ok: true } & ShellLocalTailnetSnapshot) | { ok: false; error: string }> {
+  const fn = bridgeGroup("tailscale")?.localEnable;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "Local Tailscale controls unavailable" };
+  }
+  try {
+    const raw: unknown = await fn(enabled);
+    const parsed = parseLocalTailnetSnapshot(raw);
+    if (parsed) return { ok: true, ...parsed };
+    if (typeof raw === "object" && raw !== null && "error" in raw && typeof raw.error === "string") {
+      return { ok: false, error: raw.error };
+    }
+  } catch {
+    return { ok: false, error: "Failed to contact local Grid server" };
+  }
+  return { ok: false, error: "Failed to update local Tailscale setting" };
+}
+
+export async function retryShellLocalTailnet(): Promise<
+  ({ ok: true } & ShellLocalTailnetSnapshot) | { ok: false; error: string }
+> {
+  const fn = bridgeGroup("tailscale")?.localRetry;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "Local Tailscale retry unavailable" };
+  }
+  try {
+    const raw: unknown = await fn();
+    const parsed = parseLocalTailnetSnapshot(raw);
+    if (parsed) return { ok: true, ...parsed };
+    if (typeof raw === "object" && raw !== null && "error" in raw && typeof raw.error === "string") {
+      return { ok: false, error: raw.error };
+    }
+  } catch {
+    return { ok: false, error: "Failed to contact local Grid server" };
+  }
+  return { ok: false, error: "Failed to retry local Tailscale" };
 }
 
 export type PlanLinkClassification = Extract<TerminalLinkClassification, { kind: "plan" }>;

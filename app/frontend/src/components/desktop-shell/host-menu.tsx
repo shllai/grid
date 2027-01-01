@@ -342,8 +342,8 @@ export function HostMenu({
           }
         }
         // The roving set spans the host rows PLUS the footer actions
-        // (`+ Add Host…` when available, plus `Edit Hosts` always).
-        const count = hostCount + (canAdd ? 2 : 1);
+        // (`+ Add Host…` and `Link New Host…` when available, plus `Edit Hosts` always).
+        const count = hostCount + (canAdd ? 3 : 1);
         setFocusedIndex((prev) => {
           const next = (prev + delta + count) % count;
           itemRefs.current[next]?.focus();
@@ -381,7 +381,7 @@ export function HostMenu({
     const prevHostCount = prevHostCountRef.current;
     prevHostCountRef.current = rows.length;
     if (rows.length === 0) return;
-    const itemCount = rows.length + (canAdd ? 2 : 1);
+    const itemCount = rows.length + (canAdd ? 3 : 1);
     setFocusedIndex((prev) => {
       let clamped = prev;
       if (rows.length < prevHostCount && prev >= 0 && prev < prevHostCount && prev >= rows.length) {
@@ -396,10 +396,17 @@ export function HostMenu({
   }, [rows.length, canAdd]);
 
   // Add Host footer: close the menu and open Settings → Hosts with the Add
-  // host form expanded (the unified Add/Link host surface).
+  // existing host form expanded.
   const openAddHost = useCallback(() => {
     onClose(false);
     openSettings(SETTINGS_PLACES.addHost);
+  }, [onClose, openSettings]);
+
+  // Link New Host footer: close the menu and open Settings → Hosts with the
+  // Link new host workflow expanded.
+  const openLinkHost = useCallback(() => {
+    onClose(false);
+    openSettings(SETTINGS_PLACES.linkHost);
   }, [onClose, openSettings]);
 
   // Edit Hosts footer: close the menu and open Settings → Hosts.
@@ -408,7 +415,8 @@ export function HostMenu({
     openSettings(SETTINGS_PLACES.hosts);
   }, [onClose, openSettings]);
 
-  const editHostsIndex = rows.length + (canAdd ? 1 : 0);
+  const linkHostIndex = rows.length + 1;
+  const editHostsIndex = rows.length + (canAdd ? 2 : 0);
   return (
     // Anchored under the opener inside the strip (which clips nothing below
     // it); both dialogs render inside the container so their backdrop
@@ -592,21 +600,38 @@ export function HostMenu({
               ))}
               <div className="mt-1 border-t border-border pt-1">
                 {canAdd && (
-                  <button
-                    ref={(el) => {
-                      itemRefs.current[rows.length] = el;
-                    }}
-                    type="button"
-                    role="menuitem"
-                    tabIndex={focusedIndex === rows.length ? 0 : -1}
-                    onClick={openAddHost}
-                    className="flex w-full items-center gap-1.5 min-h-[28px] coarse:min-h-[40px] px-2.5 py-1.5 text-left text-xs text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary"
-                  >
-                    <span aria-hidden="true" className="w-3 shrink-0 text-center">
-                      +
-                    </span>
-                    <span className="min-w-0 truncate">Add Host…</span>
-                  </button>
+                  <>
+                    <button
+                      ref={(el) => {
+                        itemRefs.current[rows.length] = el;
+                      }}
+                      type="button"
+                      role="menuitem"
+                      tabIndex={focusedIndex === rows.length ? 0 : -1}
+                      onClick={openAddHost}
+                      className="flex w-full items-center gap-1.5 min-h-[28px] coarse:min-h-[40px] px-2.5 py-1.5 text-left text-xs text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary"
+                    >
+                      <span aria-hidden="true" className="w-3 shrink-0 text-center">
+                        +
+                      </span>
+                      <span className="min-w-0 truncate">Add Host…</span>
+                    </button>
+                    <button
+                      ref={(el) => {
+                        itemRefs.current[linkHostIndex] = el;
+                      }}
+                      type="button"
+                      role="menuitem"
+                      tabIndex={focusedIndex === linkHostIndex ? 0 : -1}
+                      onClick={openLinkHost}
+                      className="flex w-full items-center gap-1.5 min-h-[28px] coarse:min-h-[40px] px-2.5 py-1.5 text-left text-xs text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary"
+                    >
+                      <span aria-hidden="true" className="w-3 shrink-0 text-center">
+                        ⇄
+                      </span>
+                      <span className="min-w-0 truncate">Link New Host…</span>
+                    </button>
+                  </>
                 )}
                 <button
                   ref={(el) => {

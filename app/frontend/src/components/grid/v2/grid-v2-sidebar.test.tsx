@@ -10,6 +10,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
 import { GridV2WorkspaceProvider } from "@/contexts/grid-v2-workspace-context";
+import { SettingsDialogContext } from "@/contexts/settings-dialog-context";
+import { SETTINGS_PLACES } from "@/lib/settings-address";
 import {
   GRID_TAB_DRAG_MIME,
   clearActiveGridTabDrag,
@@ -781,5 +783,38 @@ describe("GridV2Sidebar", () => {
         pageCountBeforeMenu + 1,
       ),
     );
+  });
+
+  it("surfaces Link new host and Add existing host in the sidebar and routes to Settings -> Hosts workflows", async () => {
+    const openSettings = vi.fn();
+    const onDestinationSelected = vi.fn();
+    render(
+      <SettingsDialogContext.Provider
+        value={{
+          isOpen: false,
+          activeTab: "general",
+          address: SETTINGS_PLACES.general,
+          serializedAddress: "general",
+          arrival: 0,
+          quietAddress: { current: undefined },
+          cancelArrivalRef: { current: null },
+          openSettings,
+          closeSettings: vi.fn(),
+          setActiveTab: vi.fn(),
+        }}
+      >
+        <GridV2WorkspaceProvider hosts={[HOST_A]}>
+          <GridV2Sidebar onDestinationSelected={onDestinationSelected} />
+        </GridV2WorkspaceProvider>
+      </SettingsDialogContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByTestId("sidebar-link-new-host"));
+    expect(openSettings).toHaveBeenCalledWith(SETTINGS_PLACES.linkHost);
+    expect(onDestinationSelected).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("sidebar-add-existing-host"));
+    expect(openSettings).toHaveBeenCalledWith(SETTINGS_PLACES.addHost);
+    expect(onDestinationSelected).toHaveBeenCalledTimes(2);
   });
 });

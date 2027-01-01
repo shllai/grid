@@ -348,7 +348,7 @@ function applyShellBrand(els: WelcomeElements, brand: ShellBrand): void {
   if (titleEl) titleEl.textContent = brand.productName;
   const taglineProductEl = document.getElementById("tagline-product");
   if (taglineProductEl) taglineProductEl.textContent = brand.productName;
-  els.urlInput.placeholder = `http://100.101.2.3:${brand.defaultPort}`;
+  els.urlInput.placeholder = "https://grid-host.tail1234.ts.net";
 }
 
 function getRecoverElements(): RecoverElements | null {

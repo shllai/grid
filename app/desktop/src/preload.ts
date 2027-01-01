@@ -224,6 +224,10 @@ contextBridge.exposeInMainWorld("gridShell", {
         "tailscale:expect-rename",
         hostId !== undefined ? { expectedOrigin, hostId } : expectedOrigin,
       ),
+    localStatus: (): Promise<unknown> => ipcRenderer.invoke("tailscale:local-status"),
+    localEnable: (enabled: boolean): Promise<unknown> =>
+      ipcRenderer.invoke("tailscale:local-enable", enabled),
+    localRetry: (): Promise<unknown> => ipcRenderer.invoke("tailscale:local-retry"),
   },
   hosts: {
     list: (): Promise<unknown> => ipcRenderer.invoke("hosts:list"),

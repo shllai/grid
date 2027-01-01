@@ -739,12 +739,12 @@ describe("SettingsDialog", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
-  it("commits the instance name through the self row Edit modal (empty clears)", async () => {
+  it("commits the instance name through This computer Rename modal (empty clears)", async () => {
     const value = makeInstanceName({ instanceName: "old-name", displayName: "old-name" });
     renderDialog(value, "hosts");
-    const selfRow = screen.getByTestId("self-host-row");
-    fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-    const editDialog = screen.getByRole("dialog", { name: "Edit host" });
+    const thisComputer = screen.getByRole("region", { name: /^This computer/ });
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+    const editDialog = screen.getByRole("dialog", { name: "Rename this computer" });
     const input = within(editDialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     expect(input.value).toBe("old-name");
 
@@ -752,8 +752,8 @@ describe("SettingsDialog", () => {
     fireEvent.click(within(editDialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(value.setInstanceName).toHaveBeenCalledWith("my-box"));
 
-    fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-    const editDialog2 = screen.getByRole("dialog", { name: "Edit host" });
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+    const editDialog2 = screen.getByRole("dialog", { name: "Rename this computer" });
     const input2 = within(editDialog2).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     fireEvent.change(input2, { target: { value: "" } });
     fireEvent.click(within(editDialog2).getByRole("button", { name: "Save" }));
@@ -842,11 +842,11 @@ describe("SettingsDialog", () => {
     expect(toggle).toHaveAttribute("aria-checked", "false");
   });
 
-  it("the self Edit modal Name placeholder is the real hostname (the unset fallback)", () => {
+  it("the Rename modal Name placeholder is the real hostname (the unset fallback)", () => {
     renderDialog(undefined, "hosts");
-    const selfRow = screen.getByTestId("self-host-row");
-    fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-    const editDialog = screen.getByRole("dialog", { name: "Edit host" });
+    const thisComputer = screen.getByRole("region", { name: /^This computer/ });
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+    const editDialog = screen.getByRole("dialog", { name: "Rename this computer" });
     const input = within(editDialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     expect(input.placeholder).toBe("mac-mini");
   });
@@ -1584,10 +1584,10 @@ describe("SettingsDialog", () => {
       renderDialogLiveName("hosts");
       await waitFor(() => expect(getSettingsEntries).toHaveBeenCalled());
 
-      // Edit from the self row Edit modal — the seam's context-routed write.
-      const selfRow = screen.getByTestId("self-host-row");
-      fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-      const editDialog = screen.getByRole("dialog", { name: "Edit host" });
+      // Edit from the This computer Rename modal — the seam's context-routed write.
+      const thisComputer = screen.getByRole("region", { name: /^This computer/ });
+      fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+      const editDialog = screen.getByRole("dialog", { name: "Rename this computer" });
       const input = within(editDialog).getByRole("textbox", { name: "Name" });
       fireEvent.change(input, { target: { value: "my-box" } });
       fireEvent.click(within(editDialog).getByRole("button", { name: "Save" }));

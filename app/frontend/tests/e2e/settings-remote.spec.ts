@@ -129,19 +129,16 @@ test.describe("Settings → Hosts tab", () => {
     const sectionLabels = await panel.locator(":scope > section").evaluateAll((els) =>
       els.map((el) => el.getAttribute("aria-label")),
     );
-    expect(sectionLabels[0]).toBe("Hosts");
-    expect(sectionLabels[1]).toMatch(/^This host/);
+    expect(sectionLabels[0]).toMatch(/^This computer/);
+    expect(sectionLabels[1]).toBe("Other hosts");
     expect(sectionLabels[2]).toBe("Connections");
 
-    const hostsSection = panel.getByRole("region", { name: "Hosts" });
-    await expect(hostsSection.getByTestId("self-host-row")).toBeVisible();
-    await expect(hostsSection.getByTestId("self-host-row")).toContainText("THIS HOST");
-
-    const thisHost = panel.getByRole("region", { name: /^This host/ });
-    await expect(thisHost.getByLabel("SSH host")).toBeVisible();
+    const thisComputer = panel.getByRole("region", { name: /^This computer/ });
+    await expect(thisComputer.getByLabel("SSH host")).toBeVisible();
 
     const connections = panel.getByRole("region", { name: "Connections" });
     await expect(connections.getByTestId("settings-mcp-endpoint")).toBeVisible();
+    await expect(connections).not.toContainText(/\bssh\b|\bxk\b/i);
     await expect(connections.getByTestId("settings-openai-mcp-disclosure")).toHaveAttribute("aria-expanded", "false");
 
     await dialog.getByRole("tab", { name: "General" }).click();
@@ -194,37 +191,50 @@ test.describe("Settings → Hosts tab", () => {
     emitTailscale({
       state: "waiting_cert",
       enabled: true,
-      desiredHostname: "hk-loom2",
-      fqdn: "hk-loom2.tail1234.ts.net",
+      canReachHosts: true,
+      canReceiveLinks: false,
+      desiredHostname: "grid-loom2",
+      fqdn: "grid-loom2.tail1234.ts.net",
       canonicalUrl: "",
     });
-    await expect(dialog.getByText("Provisioning HTTPS certificate…")).toBeVisible();
+    await expect(dialog.getByTestId("tailscale-waiting-cert-note")).toContainText("Provisioning HTTPS certificate…");
+    await expect(dialog.getByTestId("capability-reach-hosts")).toContainText("Ready");
+    await expect(dialog.getByTestId("capability-receive-links")).toContainText("Waiting for HTTPS cert");
     await expect(dialog.getByTestId("remote-canonical-url")).toHaveCount(0);
 
     const paletteInputClosedUrl = await openPalette(page);
     await paletteInputClosedUrl.fill("Settings: Hosts");
     await expect(page.getByRole("option", { name: "Settings: Hosts" })).toBeVisible();
+    await paletteInputClosedUrl.fill("Host: Link new host");
+    await expect(page.getByRole("option", { name: /Host: Link new host/ })).toBeVisible();
+    await paletteInputClosedUrl.fill("Host: Add existing host");
+    await expect(page.getByRole("option", { name: /Host: Add existing host/ })).toBeVisible();
     await paletteInputClosedUrl.fill("Remote: Copy");
-    await expect(page.getByRole("option", { name: "Remote: Copy canonical URL" })).toHaveCount(0);
+    await expect(page.getByRole("option", { name: /Remote: Copy canonical URL/ })).toHaveCount(0);
     await page.keyboard.press("Escape");
 
     emitTailscale({
       state: "ready",
       enabled: true,
-      desiredHostname: "hk-loom2",
-      fqdn: "hk-loom2.tail1234.ts.net",
+      canReachHosts: true,
+      canReceiveLinks: true,
+      desiredHostname: "grid-loom2",
+      fqdn: "grid-loom2.tail1234.ts.net",
       account: "alice@example.com",
       tailnet: "tail1234.ts.net",
-      canonicalUrl: "https://hk-loom2.tail1234.ts.net",
+      canonicalUrl: "https://grid-loom2.tail1234.ts.net",
     });
     const strip = dialog.getByTestId("tailscale-progress-strip");
-    await expect(strip.getByTestId("remote-canonical-url")).toHaveText("https://hk-loom2.tail1234.ts.net");
+    await expect(strip.getByTestId("remote-canonical-url")).toHaveText("https://grid-loom2.tail1234.ts.net");
+    await expect(strip.getByRole("button", { name: "Copy address" })).toBeVisible();
+    await expect(dialog.getByTestId("capability-reach-hosts")).toContainText("Ready");
+    await expect(dialog.getByTestId("capability-receive-links")).toContainText("Ready");
     await expect(dialog.getByTestId("remote-mcp-endpoint")).toHaveCount(0);
-    await expect(dialog.getByTestId("settings-mcp-endpoint")).toHaveText("https://hk-loom2.tail1234.ts.net/mcp");
+    await expect(dialog.getByTestId("settings-mcp-endpoint")).toHaveText("https://grid-loom2.tail1234.ts.net/mcp");
 
     const paletteInputReady = await openPalette(page);
     await paletteInputReady.fill("Remote: Copy");
-    await expect(page.getByRole("option", { name: "Remote: Copy canonical URL" })).toBeVisible();
+    await expect(page.getByRole("option", { name: /Remote: Copy canonical URL/ })).toBeVisible();
   });
 
   /**
@@ -295,9 +305,11 @@ test.describe("Settings → Hosts tab", () => {
     await expect(dialog.getByRole("button", { name: "Add via SSH" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Link new host" })).toBeVisible();
 
-    await dialog.getByRole("button", { name: "+ Add host" }).click();
+    await dialog.getByRole("button", { name: "Add existing host" }).click();
     await expect(dialog.getByTestId("add-host-form")).toContainText(/grid whoami/);
-    await dialog.getByLabel("Host URL").fill(remoteOrigin);
+    await expect(dialog.getByTestId("add-host-form")).not.toContainText(/\bssh\b|\bxk\b/i);
+    // Enter bare *.ts.net name and verify normalization to https://.
+    await dialog.getByLabel("Host address").fill("loom-2.tail1234.ts.net");
 
     const preview = dialog.getByTestId("add-host-probe-preview");
     await expect(preview).toBeVisible({ timeout: 10_000 });
@@ -308,15 +320,23 @@ test.describe("Settings → Hosts tab", () => {
     await expect(row).toBeVisible({ timeout: 10_000 });
     await expect(row.getByLabel("Reachable")).toBeVisible({ timeout: 10_000 });
 
-    // Single URL + single Copy button + Switch to Host + Edit URL (read-only name).
+    // Single URL + single Copy address button + Open Workspace + Edit URL (read-only name).
     await expect(row.getByTestId("other-host-canonical-loom-2")).toHaveCount(0);
     await expect(row.getByRole("button", { name: /^Copy/ })).toHaveCount(1);
-    await expect(row.getByRole("button", { name: "Copy URL for loom-2" })).toBeVisible();
-    await expect(row.getByRole("link", { name: "Switch to Host" })).toHaveAttribute("href", remoteOrigin);
+    await expect(row.getByRole("button", { name: "Copy address for loom-2" })).toBeVisible();
+    await expect(row.getByRole("link", { name: "Open Workspace" })).toHaveAttribute("href", remoteOrigin);
     await row.getByRole("button", { name: "Edit URL" }).click();
     const editUrlDialog = page.getByRole("dialog", { name: "Edit host URL" });
     await expect(editUrlDialog.getByRole("textbox", { name: "Name" })).toBeDisabled();
     await editUrlDialog.getByRole("button", { name: "Cancel" }).click();
+
+    // Repeat add preserves existing identity without duplicates and offers Open Workspace.
+    await dialog.getByRole("button", { name: "Add existing host" }).click();
+    await dialog.getByLabel("Host address").fill("loom-2.tail1234.ts.net");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByTestId("add-host-repeat-notice")).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByTestId("other-host-row-loom-2")).toHaveCount(1);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
 
     await row.getByRole("button", { name: "Remove" }).click();
     await row.getByRole("button", { name: "Confirm remove" }).click();
@@ -379,32 +399,40 @@ test.describe("Settings → Hosts tab", () => {
     await expect(gate).toBeVisible();
     await expect(panel.getByTestId("link-host-command")).toHaveCount(0);
 
-    await gate.getByRole("button", { name: "Enable Built-in Tailscale" }).click();
+    await gate.getByTestId("link-host-enable-tailscale").click();
     await expect.poll(() => postedEnable).toBe(true);
 
     emitTailscale({
       state: "waiting_cert",
       enabled: true,
-      desiredHostname: "hk-loom2",
-      fqdn: "hk-loom2.tail1234.ts.net",
+      canReachHosts: true,
+      canReceiveLinks: false,
+      desiredHostname: "grid-loom2",
+      fqdn: "grid-loom2.tail1234.ts.net",
       canonicalUrl: "",
     });
-    await expect(gate).toContainText("Finish setting up Built-in Tailscale above");
+    await expect(gate).toContainText("Waiting for HTTPS certificate on this computer");
+    await expect(gate).toContainText("This computer can reach other hosts now");
+    await expect(gate.getByTestId("link-host-switch-to-add")).toBeVisible();
 
     emitTailscale({
       state: "ready",
       enabled: true,
-      desiredHostname: "hk-loom2",
-      fqdn: "hk-loom2.tail1234.ts.net",
-      canonicalUrl: "https://hk-loom2.tail1234.ts.net",
+      canReachHosts: true,
+      canReceiveLinks: true,
+      desiredHostname: "grid-loom2",
+      fqdn: "grid-loom2.tail1234.ts.net",
+      canonicalUrl: "https://grid-loom2.tail1234.ts.net",
     });
     await expect(panel.getByTestId("link-host-tailscale-gate")).toHaveCount(0);
 
     const cmd = panel.getByTestId("link-host-command");
-    await expect(cmd).toHaveText("curl -fsSL https://shll.ai/link | sh -s -- hk-loom2.tail1234.ts.net");
+    await expect(cmd).toHaveText("curl -fsSL https://grid.hexokit.com/link | sh -s -- grid-loom2.tail1234.ts.net");
+    await expect(panel).not.toContainText(/\bxk\b|shll\.ai\/link/i);
 
-    await panel.getByRole("button", { name: "Already installed" }).click();
-    await expect(cmd).toHaveText("xk hosts link hk-loom2.tail1234.ts.net");
+    // Unavailable callback manual fallback expands and transitions to Add existing host.
+    await panel.getByRole("button", { name: /Callback failed/ }).click();
+    await expect(panel.getByTestId("link-host-fallback")).toContainText("grid hosts add <url>");
 
     await expect(dialog.getByRole("button", { name: "Owner only" })).toHaveAttribute("aria-pressed", "true");
     await expect(dialog.getByRole("button", { name: "Tailnet ACLs" })).toHaveAttribute("aria-pressed", "false");
@@ -586,7 +614,7 @@ test.describe("Settings → Hosts tab", () => {
     await expect(dialog.getByTestId("settings-mcp-endpoint")).toHaveText("https://hk-mobile.tail1234.ts.net/mcp");
     await expect(dialog.getByTestId("remote-mcp-endpoint")).toHaveCount(0);
 
-    await dialog.getByRole("button", { name: "+ Add host" }).click();
+    await dialog.getByRole("button", { name: "Add existing host" }).click();
     await expect(dialog.getByTestId("add-host-form")).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
@@ -689,20 +717,22 @@ test.describe("Settings → Hosts tab", () => {
     await expect(dialog.getByRole("group", { name: "Access control" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: /Advanced Tailscale/ })).toHaveCount(0);
 
-    const thisHost = dialog.getByRole("region", { name: /^This host/ });
-    await thisHost.getByRole("button", { name: "Rename" }).click();
-    const editDialog = page.getByRole("dialog", { name: "Edit host" });
+    const thisComputer = dialog.getByRole("region", { name: /^This computer/ });
+    await thisComputer.getByRole("button", { name: "Rename" }).click();
+    const editDialog = page.getByRole("dialog", { name: "Rename this computer" });
     await expect(editDialog).toBeVisible();
     await editDialog.getByRole("button", { name: "Cancel" }).click();
 
     emitTailscale({
       state: "ready",
       enabled: true,
-      desiredHostname: "hk-aws-02",
-      assignedHostname: "hk-aws-02",
-      fqdn: "hk-aws-02.bat-ordinal.ts.net",
+      canReachHosts: true,
+      canReceiveLinks: true,
+      desiredHostname: "grid-aws-02",
+      assignedHostname: "grid-aws-02",
+      fqdn: "grid-aws-02.bat-ordinal.ts.net",
       tailnet: "bat-ordinal.ts.net",
-      canonicalUrl: "https://hk-aws-02.bat-ordinal.ts.net",
+      canonicalUrl: "https://grid-aws-02.bat-ordinal.ts.net",
     });
 
     await dialog.getByRole("button", { name: /Advanced Tailscale/ }).click();
@@ -713,8 +743,30 @@ test.describe("Settings → Hosts tab", () => {
     await expect(dialog.getByTestId("tailscale-prefix-warning")).toBeVisible();
     expect(renameCalls).toEqual([]);
 
-    await nodeInput.fill("hk-build-02");
+    await nodeInput.fill("grid-build-02");
     await dialog.getByRole("button", { name: "Rename & reconnect" }).click();
-    await expect.poll(() => renameCalls).toEqual(["hk-build-02"]);
+    await expect.poll(() => renameCalls).toEqual(["grid-build-02"]);
+  });
+
+  test("keyboard palette and sidebar discover Link new host and Add existing host directly", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    // Sidebar actions open Link new host and Add existing host directly.
+    await page.getByTestId("sidebar-link-new-host").click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect(dialog.getByTestId("link-host-panel")).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("sidebar-add-existing-host").click();
+    await expect(dialog.getByTestId("add-host-form")).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+
+    // Keyboard palette discovers Host: Link new host and Host: Add existing host.
+    const paletteInput = await openPalette(page);
+    await paletteInput.fill("Host: Link new host");
+    await page.getByRole("option", { name: /Host: Link new host/ }).click();
+    await expect(dialog.getByTestId("link-host-panel")).toBeVisible({ timeout: 10_000 });
   });
 });

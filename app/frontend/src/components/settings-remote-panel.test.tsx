@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { ToastProvider } from "@/components/toast";
 import { SettingsScopeProvider } from "@/components/settings-scope-mark";
@@ -261,9 +261,13 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
       },
       {
         state: "waiting_cert",
-        extra: { enabled: true, fqdn: "hk-loom.tail1234.ts.net", canonicalUrl: "" },
+        extra: { enabled: true, canReachHosts: true, canReceiveLinks: false, fqdn: "grid-loom.tail1234.ts.net", canonicalUrl: "" },
         assert: () => {
-          expect(screen.getByText("Provisioning HTTPS certificate…")).toBeInTheDocument();
+          expect(screen.getByTestId("tailscale-waiting-cert-note")).toHaveTextContent(
+            "Provisioning HTTPS certificate…",
+          );
+          expect(screen.getByTestId("capability-reach-hosts")).toHaveTextContent("Ready");
+          expect(screen.getByTestId("capability-receive-links")).toHaveTextContent("Waiting for HTTPS cert");
           expect(screen.queryByTestId("remote-canonical-url")).not.toBeInTheDocument();
           expect(screen.queryByTestId("remote-mcp-endpoint")).not.toBeInTheDocument();
         },
@@ -319,16 +323,21 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
     }
   });
 
-  it("shows coexistence banner when disabled and hostTailscaleServeUrl is set", () => {
+  it("distinguishes outbound connectivity from callback readiness in This computer diagnostics", () => {
     renderPanel({
       tailscale: makeStatus({
-        state: "off",
-        enabled: false,
-        hostTailscaleServeUrl: "https://loom.tail1234.ts.net",
+        state: "waiting_cert",
+        enabled: true,
+        canReachHosts: true,
+        canReceiveLinks: false,
+        fqdn: "grid-loom.tail1234.ts.net",
+        canonicalUrl: "",
       }),
     });
-    const banner = screen.getByTestId("tailscale-coexistence-banner");
-    expect(banner).toHaveTextContent("https://loom.tail1234.ts.net");
+    expect(screen.getByTestId("capability-reach-hosts")).toHaveTextContent("Can reach other hosts");
+    expect(screen.getByTestId("capability-reach-hosts")).toHaveTextContent("Ready");
+    expect(screen.getByTestId("capability-receive-links")).toHaveTextContent("This computer can receive links");
+    expect(screen.getByTestId("capability-receive-links")).toHaveTextContent("Waiting for HTTPS cert");
   });
 
   it("moves Tailnet node name into Advanced Tailscale with explicit Change confirmation, blur-does-not-commit, hk- prefix warning, and Desktop Shell handoff", async () => {
@@ -570,7 +579,7 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
     expect(registry.syncEntryValue).toHaveBeenCalledWith("tailscale.enabled", false);
   });
 
-  it("omits empty ScopeRow wrapper when needs_login has no safe http/https authUrl", () => {
+  it("never renders unsafe javascript: authUrl in needs_login while still explaining login + cert readiness", () => {
     renderPanel({
       tailscale: makeStatus({
         state: "needs_login",
@@ -578,8 +587,10 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
         authUrl: "javascript:alert(1)",
       }),
     });
-    expect(screen.queryByTestId("tailscale-login-card")).not.toBeInTheDocument();
-    const thisHostRegion = screen.getByRole("region", { name: /^This host/ });
+    const card = screen.getByTestId("tailscale-login-card");
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+    expect(card).toHaveTextContent("Signing in alone does not make an HTTPS endpoint ready");
+    const thisHostRegion = screen.getByRole("region", { name: /^This computer/ });
     for (const row of thisHostRegion.querySelectorAll("[data-setting-scope]")) {
       expect(row.textContent?.trim() ?? "").not.toBe("");
     }
@@ -631,9 +642,9 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders Host color inside This host with host scope", () => {
+  it("renders Host color inside This computer with host scope", () => {
     renderPanel();
-    const thisHost = screen.getByRole("region", { name: /^This host/ });
+    const thisHost = screen.getByRole("region", { name: /^This computer/ });
     const grid = within(thisHost).getByRole("radiogroup", { name: "Host color" });
     expect(grid.closest("[data-setting-scope]")).toHaveAttribute("data-setting-scope", "host");
     expect(within(thisHost).getByText("instance_color")).toBeInTheDocument();
@@ -658,16 +669,17 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     renderPanel({ surface: "browser", tailscale: makeStatus() });
     await waitFor(() => expect(getHosts).toHaveBeenCalledTimes(1));
 
-    const otherHostsSection = screen.getByRole("region", { name: "Hosts" });
+    const otherHostsSection = screen.getByRole("region", { name: "Other hosts" });
     expect(within(otherHostsSection).getByRole("img", { name: /Stored on loom/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add existing host" }));
     expect(screen.getByTestId("add-host-form")).toHaveTextContent(/grid whoami/);
-    fireEvent.change(screen.getByLabelText("Host URL"), {
-      target: { value: "https://hk-box2.tail1234.ts.net" },
+    expect(screen.getByTestId("add-host-form")).not.toHaveTextContent(/\bxk\b/i);
+    fireEvent.change(screen.getByLabelText("Host address"), {
+      target: { value: "grid-box2.tail1234.ts.net" },
     });
 
-    await waitFor(() => expect(probeRemoteHealth).toHaveBeenCalledWith("https://hk-box2.tail1234.ts.net", expect.any(AbortSignal)), {
+    await waitFor(() => expect(probeRemoteHealth).toHaveBeenCalledWith("https://grid-box2.tail1234.ts.net", expect.any(AbortSignal)), {
       timeout: 2_000,
     });
     const preview = await screen.findByTestId("add-host-probe-preview");
@@ -676,12 +688,12 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(addHost).toHaveBeenCalledWith({ url: "https://hk-box2.tail1234.ts.net" }),
+      expect(addHost).toHaveBeenCalledWith({ url: "https://grid-box2.tail1234.ts.net" }),
     );
     await waitFor(() => expect(screen.getByTestId("other-host-row-box2")).toBeInTheDocument());
   });
 
-  it("derives short label before first dot in + Add host placeholder and probe preview when peer has no instanceName", async () => {
+  it("derives short label before first dot in Add existing host placeholder and probe preview when peer has no instanceName", async () => {
     vi.mocked(probeRemoteHealth).mockResolvedValueOnce({
       status: "ok",
       hostname: "dev-ws-sahil-04.asia-south1-a.c.dev2-k8s.internal",
@@ -690,9 +702,9 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     });
 
     renderPanel({ surface: "browser", tailscale: makeStatus() });
-    fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
-    fireEvent.change(screen.getByLabelText("Host URL"), {
-      target: { value: "https://hk-dev-ws-sahil-04.bat-ordinal.ts.net" },
+    fireEvent.click(screen.getByRole("button", { name: "Add existing host" }));
+    fireEvent.change(screen.getByLabelText("Host address"), {
+      target: { value: "https://grid-dev-ws-sahil-04.bat-ordinal.ts.net" },
     });
 
     const preview = await screen.findByTestId("add-host-probe-preview");
@@ -702,19 +714,21 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(screen.getByLabelText("Name (optional)")).toHaveAttribute("placeholder", "dev-ws-sahil-04");
   });
 
-  it("shows unreachable fallback in + Add host and surfaces save error inline", async () => {
+  it("shows unreachable fallback, Set up Grid Tailscale prompt, and offline save in Add existing host", async () => {
     vi.mocked(probeRemoteHealth).mockRejectedValue(new Error("connect ECONNREFUSED"));
-    vi.mocked(addHost).mockRejectedValueOnce(new Error("provide a name to add while offline"));
+    vi.mocked(addHost).mockRejectedValueOnce(new Error("save offline failed"));
 
-    renderPanel({ surface: "browser", tailscale: makeStatus() });
-    fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
-    fireEvent.change(screen.getByLabelText("Host URL"), {
-      target: { value: "https://hk-offline.tail1234.ts.net" },
+    renderPanel({ surface: "browser", tailscale: makeStatus({ state: "off", enabled: false }) });
+    fireEvent.click(screen.getByRole("button", { name: "Add existing host" }));
+    fireEvent.change(screen.getByLabelText("Host address"), {
+      target: { value: "grid-offline.tail1234.ts.net" },
     });
 
-    expect(await screen.findByTestId("add-host-probe-unreachable")).toHaveTextContent("connect ECONNREFUSED");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("provide a name to add while offline");
+    const unreachable = await screen.findByTestId("add-host-probe-unreachable");
+    expect(unreachable).toHaveTextContent("connect ECONNREFUSED");
+    expect(within(unreachable).getByTestId("add-host-setup-tailscale")).toHaveTextContent("Set up Grid Tailscale");
+    fireEvent.click(screen.getByRole("button", { name: "Save offline" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("save offline failed");
   });
 
   it("renders browser host list with single URL, single Copy, reachability, opt-in drift Use this URL, Configure host, and Remove", async () => {
@@ -764,17 +778,17 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     // Strictly one URL and one Copy button per row (no duplicate canonicalUrl line).
     expect(within(corpRow).queryByTestId("other-host-canonical-corp")).not.toBeInTheDocument();
     expect(within(corpRow).queryByRole("button", { name: "Copy canonical URL for corp" })).not.toBeInTheDocument();
-    expect(within(corpRow).getByRole("button", { name: "Copy URL for corp" })).toBeInTheDocument();
+    expect(within(corpRow).getByRole("button", { name: "Copy address for corp" })).toBeInTheDocument();
 
     const driftEl = within(corpRow).getByTestId("host-drift-corp");
     expect(driftEl).toHaveTextContent("Canonical URL: https://hk-corp.tail1234.ts.net");
     expect(within(driftEl).getByRole("button", { name: "Use this URL" })).toBeInTheDocument();
-    expect(within(corpRow).getByRole("link", { name: "Switch to Host" })).toHaveAttribute(
+    expect(within(corpRow).getByRole("link", { name: "Open Workspace" })).toHaveAttribute(
       "href",
       "https://rk.company.com",
     );
 
-    fireEvent.click(within(corpRow).getByRole("button", { name: "Copy URL for corp" }));
+    fireEvent.click(within(corpRow).getByRole("button", { name: "Copy address for corp" }));
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("https://rk.company.com"));
 
     // Opt-in Use this URL failure shows inline row error, then retry succeeds and refreshes.
@@ -881,14 +895,14 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     const remoteRow = await screen.findByTestId("other-host-row-Loom 2");
     expect(within(remoteRow).getByText("tailnet")).toBeInTheDocument();
 
-    const otherHostsSection = screen.getByRole("region", { name: "Hosts in this app" });
+    const otherHostsSection = screen.getByRole("region", { name: "Other hosts" });
     expect(within(otherHostsSection).getByRole("img", { name: /Stored in Grid Desktop/ })).toBeInTheDocument();
 
     // Local shell host must NOT render Peers subsection.
     expect(screen.queryByTestId("remote-host-peers")).not.toBeInTheDocument();
 
-    // Clicking Switch to Host switches directly via servers.switch.
-    fireEvent.click(within(remoteRow).getByRole("button", { name: "Switch to Host" }));
+    // Clicking Open Workspace switches directly via servers.switch.
+    fireEvent.click(within(remoteRow).getByRole("button", { name: "Open Workspace" }));
     await waitFor(() => expect(switchFn).toHaveBeenCalledWith("remote-id"));
 
     fireEvent.click(within(remoteRow).getByRole("button", { name: "Remove" }));
@@ -920,11 +934,10 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
 
     renderPanel({ surface: "shell", hostName: "MacBook", tailscale: makeStatus() });
     await waitFor(() => expect(listFn).toHaveBeenCalled());
-    await screen.findByTestId("self-host-row");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
-    fireEvent.change(screen.getByLabelText("Host URL"), {
-      target: { value: "https://hk-box3.tail1234.ts.net" },
+    fireEvent.click(screen.getByRole("button", { name: "Add existing host" }));
+    fireEvent.change(screen.getByLabelText("Host address"), {
+      target: { value: "https://grid-box3.tail1234.ts.net" },
     });
     fireEvent.change(screen.getByLabelText("Name (optional)"), {
       target: { value: "Box 3" },
@@ -934,11 +947,11 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach /api/health");
     expect(screen.getByTestId("add-host-form")).toBeInTheDocument();
-    expect(screen.getByLabelText("Host URL")).toHaveValue("https://hk-box3.tail1234.ts.net");
+    expect(screen.getByLabelText("Host address")).toHaveValue("https://grid-box3.tail1234.ts.net");
 
     // Second attempt succeeds -> refreshes shell servers, renders new row, and closes form.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(addDirectFn).toHaveBeenLastCalledWith("Box 3", "https://hk-box3.tail1234.ts.net"));
+    await waitFor(() => expect(addDirectFn).toHaveBeenLastCalledWith("Box 3", "https://grid-box3.tail1234.ts.net"));
     expect(await screen.findByTestId("other-host-row-Box 3")).toBeInTheDocument();
     expect(screen.queryByTestId("add-host-form")).not.toBeInTheDocument();
   });
@@ -1126,9 +1139,9 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(within(lanRow).getByLabelText("Unreachable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check reachability" })).toBeInTheDocument();
 
-    // Add host probes through main-process gridShell.hosts.probe (not fetch probeRemoteHealth).
-    fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
-    fireEvent.change(screen.getByLabelText("Host URL"), {
+    // Add existing host probes through main-process gridShell.hosts.probe (not fetch probeRemoteHealth).
+    fireEvent.click(screen.getByRole("button", { name: "Add existing host" }));
+    fireEvent.change(screen.getByLabelText("Host address"), {
       target: { value: "https://hk-box3.tail1234.ts.net" },
     });
     await waitFor(() => expect(probeFn).toHaveBeenCalledWith("https://hk-box3.tail1234.ts.net"), {
@@ -1146,7 +1159,9 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     // Explicit name + offline warning succeeds and shows status banner.
     fireEvent.change(screen.getByLabelText("Name (optional)"), { target: { value: "box3" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Added offline — timeout");
+    await waitFor(() =>
+      expect(screen.getByText("Added offline — timeout")).toBeInTheDocument(),
+    );
     expect(await screen.findByTestId("other-host-row-box3")).toBeInTheDocument();
 
     // Remove deletes via gridShell.hosts.remove.
@@ -1232,16 +1247,15 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     });
 
     renderPanel({ surface: "shell", hostName: "loom2", tailscale: makeStatus() });
-    const macRow = await screen.findByTestId("other-host-row-macbook");
-    // Strictly one URL and one Copy button on macbook row (no duplicate canonicalUrl line).
-    expect(within(macRow).queryByTestId("other-host-canonical-macbook")).not.toBeInTheDocument();
-    expect(within(macRow).queryByRole("button", { name: "Copy canonical URL for macbook" })).not.toBeInTheDocument();
-    expect(within(macRow).getByText("http://127.0.0.1:6123")).toBeInTheDocument();
-    fireEvent.click(within(macRow).getByRole("button", { name: "Copy URL for macbook" }));
-    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("http://127.0.0.1:6123"));
-
-    // Switch to Host invokes hosts.switch(id).
-    fireEvent.click(within(macRow).getByRole("button", { name: "Switch to Host" }));
+    // Local macbook stays under "This computer" above "Other hosts" even when viewing remote loom2!
+    const thisComputer = await screen.findByRole("region", { name: "This computer (macbook)" });
+    expect(within(thisComputer).getByTestId("this-computer-remote-view-banner")).toHaveTextContent(
+      "Currently viewing loom2",
+    );
+    expect(within(thisComputer).getByTestId("remote-canonical-url")).toHaveTextContent(
+      "https://hk-macbook.tail1234.ts.net",
+    );
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Open local Workspace" }));
     await waitFor(() => expect(switchFn).toHaveBeenCalledWith("local-mac"));
 
     // Custom-domain drift in Desktop Shell invokes hosts.setUrl(id, canonicalUrl).
@@ -1325,13 +1339,15 @@ describe("SettingsRemotePanel — Link new host", () => {
     expect(screen.getByTestId("link-host-tailscale-gate")).toBeInTheDocument();
   });
 
-  it("shows copyable Run on remote machine command variants when canonicalUrl is ready", async () => {
+  it("shows single copyable https://grid.hexokit.com/link command when canonicalUrl is ready (no xk/shll.ai/SSH copy)", async () => {
     renderPanel({
       surface: "browser",
       tailscale: makeStatus({
         state: "ready",
         enabled: true,
-        canonicalUrl: "https://hk-loom2.tail1234.ts.net",
+        canReachHosts: true,
+        canReceiveLinks: true,
+        canonicalUrl: "https://grid-loom2.tail1234.ts.net",
       }),
     });
     await waitFor(() => expect(getHosts).toHaveBeenCalledTimes(1));
@@ -1342,18 +1358,19 @@ describe("SettingsRemotePanel — Link new host", () => {
     expect(within(panel).queryByTestId("link-host-tab-ssh")).not.toBeInTheDocument();
     expect(within(panel).queryByTestId("add-ssh-host-form")).not.toBeInTheDocument();
     expect(within(panel).queryByTestId("link-host-tailscale-gate")).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Already installed" })).not.toBeInTheDocument();
 
-    const newMachineCmd = "curl -fsSL https://shll.ai/link | sh -s -- hk-loom2.tail1234.ts.net";
+    const singleCmd = "curl -fsSL https://grid.hexokit.com/link | sh -s -- grid-loom2.tail1234.ts.net";
     const cmdEl = within(panel).getByTestId("link-host-command");
-    expect(cmdEl).toHaveTextContent(newMachineCmd);
+    expect(cmdEl).toHaveTextContent(singleCmd);
+    expect(panel).not.toHaveTextContent(/\bxk\b|shll\.ai\/link/i);
 
     fireEvent.click(within(panel).getByRole("button", { name: "Copy command" }));
-    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(newMachineCmd));
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(singleCmd));
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Already installed" }));
-    expect(within(panel).getByTestId("link-host-command")).toHaveTextContent(
-      "xk hosts link hk-loom2.tail1234.ts.net",
-    );
+    // Manual fallback guidance & direct transition to Add existing host.
+    fireEvent.click(within(panel).getByRole("button", { name: /Callback failed/ }));
+    expect(within(panel).getByTestId("link-host-fallback")).toHaveTextContent("grid hosts add <url>");
 
     fireEvent.click(within(panel).getByRole("button", { name: "Done" }));
     expect(screen.queryByTestId("link-host-panel")).not.toBeInTheDocument();
@@ -1390,19 +1407,27 @@ describe("SettingsRemotePanel — Link new host", () => {
 
     const gate = within(panel).getByTestId("link-host-tailscale-gate");
     expect(within(panel).queryByTestId("link-host-command")).not.toBeInTheDocument();
-    expect(gate).toHaveTextContent("Enable Built-in Tailscale on this host to generate an auto-link command.");
+    expect(gate).toHaveTextContent("Enable Grid Tailscale on this computer to get a reachable HTTPS address");
+    // Add existing host remains directly accessible from the gate.
+    expect(within(gate).getByTestId("link-host-switch-to-add")).toBeInTheDocument();
 
-    fireEvent.click(within(gate).getByRole("button", { name: "Enable Built-in Tailscale" }));
+    fireEvent.click(within(gate).getByTestId("link-host-enable-tailscale"));
     await waitFor(() => expect(registry.commitSetting).toHaveBeenCalledWith("tailscale.enabled", true));
 
-    // Once tailscale.enabled is true (still waiting for cert), shows finish-setup copy without Enable button.
+    // Once tailscale.enabled is true (still waiting for cert), distinguishes outbound vs callback readiness.
     rerender(
       <ThemeProvider>
         <ToastProvider>
           <TipGroup>
             <StandaloneSessionContextProvider
               value={{}}
-              tailscale={makeStatus({ state: "waiting_cert", enabled: true, canonicalUrl: "" })}
+              tailscale={makeStatus({
+                state: "waiting_cert",
+                enabled: true,
+                canReachHosts: true,
+                canReceiveLinks: false,
+                canonicalUrl: "",
+              })}
             >
               <SettingsScopeProvider surface="browser" hostName="loom" appAvailable={false}>
                 <InstanceAccentValueProvider value={DEFAULT_ACCENT}>
@@ -1415,10 +1440,11 @@ describe("SettingsRemotePanel — Link new host", () => {
       </ThemeProvider>,
     );
     const gateWaiting = screen.getByTestId("link-host-tailscale-gate");
-    expect(gateWaiting).toHaveTextContent("Finish setting up Built-in Tailscale above to generate an auto-link command.");
-    expect(within(gateWaiting).queryByRole("button", { name: "Enable Built-in Tailscale" })).not.toBeInTheDocument();
+    expect(gateWaiting).toHaveTextContent("Waiting for HTTPS certificate on this computer");
+    expect(gateWaiting).toHaveTextContent("This computer can reach other hosts now");
+    expect(within(gateWaiting).queryByTestId("link-host-enable-tailscale")).not.toBeInTheDocument();
 
-    // Once canonicalUrl arrives, unlocks the copyable command automatically.
+    // Once canonicalUrl arrives and canReceiveLinks is true, unlocks the single copyable command automatically.
     rerender(
       <ThemeProvider>
         <ToastProvider>
@@ -1428,7 +1454,9 @@ describe("SettingsRemotePanel — Link new host", () => {
               tailscale={makeStatus({
                 state: "ready",
                 enabled: true,
-                canonicalUrl: "https://hk-loom.tail1234.ts.net",
+                canReachHosts: true,
+                canReceiveLinks: true,
+                canonicalUrl: "https://grid-loom.tail1234.ts.net",
               })}
             >
               <SettingsScopeProvider surface="browser" hostName="loom" appAvailable={false}>
@@ -1443,7 +1471,7 @@ describe("SettingsRemotePanel — Link new host", () => {
     );
     expect(screen.queryByTestId("link-host-tailscale-gate")).not.toBeInTheDocument();
     expect(screen.getByTestId("link-host-command")).toHaveTextContent(
-      "curl -fsSL https://shll.ai/link | sh -s -- hk-loom.tail1234.ts.net",
+      "curl -fsSL https://grid.hexokit.com/link | sh -s -- grid-loom.tail1234.ts.net",
     );
   });
 
@@ -1452,8 +1480,8 @@ describe("SettingsRemotePanel — Link new host", () => {
       {
         id: "remote-self",
         name: "loom2",
-        url: "https://hk-loom2.tail1234.ts.net",
-        canonicalUrl: "https://hk-loom2.tail1234.ts.net",
+        url: "https://grid-loom2.tail1234.ts.net",
+        canonicalUrl: "https://grid-loom2.tail1234.ts.net",
         active: true,
         current: true,
       },
@@ -1480,14 +1508,16 @@ describe("SettingsRemotePanel — Link new host", () => {
       },
     };
 
-    // Even when the viewed remote host has a ready canonicalUrl, local macbook has none -> gated without Enable button.
+    // Even when the viewed remote host has a ready canonicalUrl, local macbook has none -> gated.
     renderPanel({
       surface: "shell",
       hostName: "loom2",
       tailscale: makeStatus({
         state: "ready",
         enabled: true,
-        canonicalUrl: "https://hk-loom2.tail1234.ts.net",
+        canReachHosts: true,
+        canReceiveLinks: true,
+        canonicalUrl: "https://grid-loom2.tail1234.ts.net",
       }),
     });
 
@@ -1497,11 +1527,10 @@ describe("SettingsRemotePanel — Link new host", () => {
     expect(within(panel).queryByTestId("link-host-tab-ssh")).not.toBeInTheDocument();
 
     const gate = within(panel).getByTestId("link-host-tailscale-gate");
-    expect(gate).toHaveTextContent(
-      "Auto-link requires Built-in Tailscale on this computer. Switch to your local host to enable it, or add a host URL with + Add host.",
-    );
+    expect(gate).toHaveTextContent("Link new host requires an active HTTPS endpoint on this computer");
+    expect(gate).toHaveTextContent("Add existing host");
     expect(gate).not.toHaveTextContent("Run over SSH");
-    expect(within(gate).queryByRole("button", { name: "Enable Built-in Tailscale" })).not.toBeInTheDocument();
+    expect(within(gate).queryByTestId("link-host-enable-tailscale")).not.toBeInTheDocument();
   });
 
   it("refreshes browser and local Desktop Shell host lists automatically when hostsGen increments", async () => {
@@ -1597,8 +1626,8 @@ describe("SettingsRemotePanel — Link new host", () => {
   });
 });
 
-describe("SettingsRemotePanel — Self row, section order, inline swatch picker, Edit / Edit URL, and addHost deep link", () => {
-  it("renders sections in order (Hosts → This host with SSH host last → Connections) and shows raw hostname hint", () => {
+describe("SettingsRemotePanel — This computer above Other hosts, remote view, rename/recolor, deep links, and outage diagnostics", () => {
+  it("renders sections in order (This computer → Other hosts → Connections) and shows raw hostname hint", () => {
     renderPanel({
       surface: "browser",
       hostName: "loom",
@@ -1612,23 +1641,27 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
     const panel = screen.getByTestId("settings-remote-panel");
     const sections = within(panel).getAllByRole("region");
     expect(sections.map((s) => s.getAttribute("aria-label"))).toEqual([
-      "Hosts",
-      "This host (My Loom)",
+      "This computer (My Loom)",
+      "Other hosts",
       "Connections",
     ]);
-    const thisHost = sections[1];
-    expect(within(thisHost).getByText("loom-box.local")).toBeInTheDocument();
-    const sshInput = within(thisHost).getByLabelText("SSH host");
-    const allAnchorEls = Array.from(thisHost.querySelectorAll("[data-settings-anchor], .settings-scope-row"));
+    const thisComputer = sections[0];
+    expect(within(thisComputer).getByText("loom-box.local")).toBeInTheDocument();
+    const sshInput = within(thisComputer).getByLabelText("SSH host");
+    const allAnchorEls = Array.from(thisComputer.querySelectorAll("[data-settings-anchor], .settings-scope-row"));
     expect(allAnchorEls[allAnchorEls.length - 1]).toContainElement(sshInput);
 
-    // Option A: Rename button in This host header opens the THIS HOST card Edit dialog.
-    expect(screen.queryByRole("dialog", { name: "Edit host" })).not.toBeInTheDocument();
-    fireEvent.click(within(thisHost).getByRole("button", { name: "Rename" }));
-    expect(screen.getByRole("dialog", { name: "Edit host" })).toBeInTheDocument();
+    // Rename button in This computer header opens the Rename this computer dialog.
+    expect(screen.queryByRole("dialog", { name: "Rename this computer" })).not.toBeInTheDocument();
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+    expect(screen.getByRole("dialog", { name: "Rename this computer" })).toBeInTheDocument();
+
+    // Connections MCP row has zero SSH / xk copy.
+    const connections = sections[2];
+    expect(connections).not.toHaveTextContent(/\bssh\b|\bxk\b/i);
   });
 
-  it("renders short default label on self row, This host heading, and self Edit placeholder while preserving rawHostname when instanceName is unset", () => {
+  it("renders short default label on This computer heading and Rename placeholder while preserving rawHostname when instanceName is unset", () => {
     const fqdn = "dev-ws-sahil-04.asia-south1-a.c.dev2-k8s.internal";
     renderPanel({
       surface: "browser",
@@ -1644,28 +1677,24 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
     const panel = screen.getByTestId("settings-remote-panel");
     const sections = within(panel).getAllByRole("region");
     expect(sections.map((s) => s.getAttribute("aria-label"))).toEqual([
-      "Hosts",
-      "This host (dev-ws-sahil-04)",
+      "This computer (dev-ws-sahil-04)",
+      "Other hosts",
       "Connections",
     ]);
 
-    const selfRow = screen.getByTestId("self-host-row");
-    expect(within(selfRow).getByText("dev-ws-sahil-04")).toBeInTheDocument();
-    expect(within(selfRow).queryByText(fqdn)).not.toBeInTheDocument();
+    const thisComputer = sections[0];
+    expect(within(thisComputer).getByText(fqdn)).toBeInTheDocument();
 
-    const thisHost = sections[1];
-    expect(within(thisHost).getByText(fqdn)).toBeInTheDocument();
-
-    fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-    const editDialog = screen.getByRole("dialog", { name: "Edit host" });
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+    const editDialog = screen.getByRole("dialog", { name: "Rename this computer" });
     expect(within(editDialog).getByLabelText("Name")).toHaveAttribute("placeholder", "dev-ws-sahil-04");
   });
 
-  it("includes self row in shell and browser, supports inline HostSwatchPopover, self Edit, and non-self Edit URL", async () => {
+  it("renames and recolors through the owning host (local and remote views) and keeps non-owning Edit URL read-only for Name", async () => {
     const setColor = vi.fn();
     const setInstanceName = vi.fn();
     const renameFn = vi.fn().mockResolvedValue({ ok: true });
-    const setUrlFn = vi.fn().mockResolvedValue({ ok: true, url: "https://hk-loom2-v2.tail1234.ts.net" });
+    const setUrlFn = vi.fn().mockResolvedValue({ ok: true, url: "https://grid-loom2-v2.tail1234.ts.net" });
     window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
@@ -1674,7 +1703,7 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
           ok: true,
           servers: [
             { id: "self-id", name: "macbook", url: "http://127.0.0.1:6123", active: true, current: true },
-            { id: "peer-id", name: "loom2", url: "https://hk-loom2.tail1234.ts.net", active: false, current: false },
+            { id: "peer-id", name: "loom2", url: "https://grid-loom2.tail1234.ts.net", active: false, current: false },
           ],
         }),
         switch: vi.fn().mockResolvedValue({ ok: true }),
@@ -1685,7 +1714,7 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
           ok: true,
           hosts: [
             { id: "self-id", name: "macbook", url: "http://127.0.0.1:6123", active: true, current: true },
-            { id: "peer-id", name: "loom2", url: "https://hk-loom2.tail1234.ts.net", active: false, current: false },
+            { id: "peer-id", name: "loom2", url: "https://grid-loom2.tail1234.ts.net", active: false, current: false },
           ],
         }),
         add: vi.fn(),
@@ -1717,19 +1746,15 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
       },
     });
 
-    const selfRow = await screen.findByTestId("self-host-row");
-    expect(within(selfRow).getByText("THIS HOST")).toBeInTheDocument();
-    expect(within(selfRow).queryByRole("button", { name: "Switch to Host" })).not.toBeInTheDocument();
+    const thisComputer = await screen.findByRole("region", { name: "This computer (Mac Studio)" });
 
-    // Click self color square -> HostSwatchPopover opens and selects color.
-    fireEvent.click(within(selfRow).getByTestId("self-host-color-square"));
-    const picker = await screen.findByRole("group", { name: "Host color picker" });
-    fireEvent.click(within(picker).getAllByRole("radio")[2]);
+    // Recolor through the owning host's HostColorControl.
+    fireEvent.click(within(thisComputer).getAllByRole("radio")[2]);
     expect(setColor).toHaveBeenCalled();
 
-    // Edit on self updates instance_name and syncs shell registration label.
-    fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-    const editSelfDialog = screen.getByRole("dialog", { name: "Edit host" });
+    // Rename through the owning host updates instance_name and syncs shell registration label.
+    fireEvent.click(within(thisComputer).getByRole("button", { name: "Rename" }));
+    const editSelfDialog = screen.getByRole("dialog", { name: "Rename this computer" });
     fireEvent.change(within(editSelfDialog).getByRole("textbox", { name: "Name" }), {
       target: { value: "Mac Mini" },
     });
@@ -1737,20 +1762,20 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
     await waitFor(() => expect(setInstanceName).toHaveBeenCalledWith("Mac Mini"));
     await waitFor(() => expect(renameFn).toHaveBeenCalledWith("self-id", "Mac Mini"));
 
-    // Edit URL on non-self keeps Name disabled with ownership guidance and updates URL only.
+    // Edit URL on non-owning remote host keeps Name disabled with ownership guidance and updates URL only.
     const peerRow = await screen.findByTestId("other-host-row-loom2");
     fireEvent.click(within(peerRow).getByRole("button", { name: "Edit URL" }));
     const editPeerDialog = screen.getByRole("dialog", { name: "Edit host URL" });
     expect(within(editPeerDialog).getByRole("textbox", { name: "Name" })).toBeDisabled();
-    expect(editPeerDialog).toHaveTextContent("Owned by loom2 — switch to that host to rename it.");
+    expect(editPeerDialog).toHaveTextContent("Owned by loom2 — open that host to rename or recolor it.");
     fireEvent.change(within(editPeerDialog).getByRole("textbox", { name: "URL" }), {
-      target: { value: "https://hk-loom2-v2.tail1234.ts.net" },
+      target: { value: "https://grid-loom2-v2.tail1234.ts.net" },
     });
     fireEvent.click(within(editPeerDialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(setUrlFn).toHaveBeenCalledWith("peer-id", "https://hk-loom2-v2.tail1234.ts.net"));
+    await waitFor(() => expect(setUrlFn).toHaveBeenCalledWith("peer-id", "https://grid-loom2-v2.tail1234.ts.net"));
   });
 
-  it("auto-expands + Add host when arriving at SETTINGS_PLACES.addHost and keeps self row read-only URL in browser", () => {
+  it("auto-expands Add existing host on SETTINGS_PLACES.addHost and Link new host on SETTINGS_PLACES.linkHost", () => {
     renderPanel({
       surface: "browser",
       hostName: "loom",
@@ -1758,14 +1783,275 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
       arrival: 1,
     });
     expect(screen.getByTestId("add-host-form")).toBeInTheDocument();
+    cleanup();
 
-    const selfRow = screen.getByTestId("self-host-row");
-    expect(within(selfRow).getByText("THIS HOST")).toBeInTheDocument();
-    expect(within(selfRow).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
-    fireEvent.click(within(selfRow).getByRole("button", { name: "Edit" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit host" });
-    expect(within(dialog).getByRole("textbox", { name: "URL" })).toBeDisabled();
-    expect(dialog).toHaveTextContent("Current browser origin");
+    renderPanel({
+      surface: "browser",
+      hostName: "loom",
+      address: SETTINGS_PLACES.linkHost,
+      arrival: 2,
+    });
+    expect(screen.getByTestId("link-host-panel")).toBeInTheDocument();
+  });
+
+  it("puts This computer above Other hosts in a remote view, offers local gridd setup, and distinguishes local outage vs offline VM", async () => {
+    const startDaemon = vi.fn().mockResolvedValue({ ok: true });
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      localDaemon: {
+        status: vi.fn().mockResolvedValue({
+          ok: true,
+          status: { installed: true, state: "stopped", version: "4.0.0", origin: "http://127.0.0.1:6133" },
+        }),
+        start: startDaemon,
+        restart: vi.fn().mockResolvedValue({ ok: true }),
+        stop: vi.fn().mockResolvedValue({ ok: true }),
+      },
+      tailscale: {
+        expectRename: vi.fn(),
+        localStatus: vi.fn().mockResolvedValue({
+          ok: true,
+          localDaemon: { installed: true, state: "stopped", version: "4.0.0", origin: "http://127.0.0.1:6133" },
+          transportAvailable: false,
+          tailscale: null,
+        }),
+        localEnable: vi.fn().mockResolvedValue({ ok: true }),
+        localRetry: vi.fn().mockResolvedValue({ ok: true }),
+      },
+      hosts: {
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          hosts: [
+            { id: "remote-1", name: "Build VM", url: "https://grid-build.tail1234.ts.net", active: true, current: true },
+            { id: "remote-2", name: "GPU VM", url: "https://grid-gpu.tail1234.ts.net", active: false, current: false },
+          ],
+        }),
+        add: vi.fn(),
+        remove: vi.fn().mockResolvedValue({ ok: true }),
+        switch: vi.fn().mockResolvedValue({ ok: true }),
+        probe: vi.fn(),
+        check: vi.fn().mockResolvedValue({
+          ok: true,
+          results: [
+            {
+              id: "remote-1",
+              name: "Build VM",
+              url: "https://grid-build.tail1234.ts.net",
+              reachable: false,
+              failureClass: "local_transport_unavailable",
+              error: "transport_unavailable",
+            },
+            {
+              id: "remote-2",
+              name: "GPU VM",
+              url: "https://grid-gpu.tail1234.ts.net",
+              reachable: false,
+              failureClass: "local_transport_unavailable",
+              error: "transport_unavailable",
+            },
+          ],
+        }),
+        onChanged: () => () => {},
+      },
+    };
+
+    renderPanel({ surface: "shell", hostName: "Build VM", tailscale: makeStatus() });
+    const panel = screen.getByTestId("settings-remote-panel");
+
+    // This computer is FIRST, Other hosts SECOND, Viewing host THIRD, Connections FOURTH.
+    await waitFor(() => {
+      const labels = within(panel).getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+      expect(labels[0]).toMatch(/^This computer/);
+      expect(labels[1]).toBe("Other hosts");
+      expect(labels[2]).toBe("Viewing host (Build VM)");
+      expect(labels[3]).toBe("Connections");
+    });
+
+    // Stopped local gridd offers Start local server under This computer and shows ONE local outage banner.
+    expect(await screen.findByTestId("this-computer-start-gridd")).toBeInTheDocument();
+    const outageBanner = await screen.findByTestId("local-tailnet-outage-banner");
+    expect(outageBanner).toHaveAttribute("data-outage-kind", "local_gridd_stopped");
+    expect(outageBanner).toHaveTextContent("Local Grid service is stopped");
+
+    fireEvent.click(screen.getByTestId("this-computer-start-gridd"));
+    await waitFor(() => expect(startDaemon).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows isolated offline VM error without blaming local connectivity when local gridd & Tailscale are ready", async () => {
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      tailscale: {
+        expectRename: vi.fn(),
+        localStatus: vi.fn().mockResolvedValue({
+          ok: true,
+          localDaemon: { installed: true, state: "running", version: "4.0.0", origin: "http://127.0.0.1:6133", hostname: "macbook", sessions: 0 },
+          transportAvailable: true,
+          tailscale: {
+            state: "ready",
+            enabled: true,
+            canReachHosts: true,
+            canReceiveLinks: true,
+            canonicalUrl: "https://grid-macbook.tail1234.ts.net",
+          },
+        }),
+        localEnable: vi.fn(),
+        localRetry: vi.fn(),
+      },
+      hosts: {
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          hosts: [
+            { id: "local", name: "macbook", url: "http://127.0.0.1:6133", active: true, current: true },
+            { id: "vm-up", name: "Build VM", url: "https://grid-build.tail1234.ts.net", active: false, current: false },
+            { id: "vm-down", name: "Sleeping VM", url: "https://grid-sleep.tail1234.ts.net", active: false, current: false },
+          ],
+        }),
+        add: vi.fn(),
+        remove: vi.fn().mockResolvedValue({ ok: true }),
+        switch: vi.fn().mockResolvedValue({ ok: true }),
+        probe: vi.fn(),
+        check: vi.fn().mockResolvedValue({
+          ok: true,
+          results: [
+            { id: "vm-up", name: "Build VM", url: "https://grid-build.tail1234.ts.net", reachable: true, latencyMs: 22 },
+            {
+              id: "vm-down",
+              name: "Sleeping VM",
+              url: "https://grid-sleep.tail1234.ts.net",
+              reachable: false,
+              failureClass: "remote_peer_unreachable",
+              error: "tailnet_dial_failed",
+            },
+          ],
+        }),
+        onChanged: () => () => {},
+      },
+    };
+
+    renderPanel({
+      surface: "shell",
+      hostName: "macbook",
+      tailscale: makeStatus({
+        state: "ready",
+        enabled: true,
+        canReachHosts: true,
+        canReceiveLinks: true,
+        canonicalUrl: "https://grid-macbook.tail1234.ts.net",
+      }),
+    });
+
+    const sleepRow = await screen.findByTestId("other-host-row-Sleeping VM");
+    expect(within(sleepRow).getByTestId("host-offline-reason-Sleeping VM")).toHaveTextContent(
+      "Host offline or unreachable",
+    );
+    expect(screen.queryByTestId("local-tailnet-outage-banner")).not.toBeInTheDocument();
+  });
+
+  it("detects automatic registration inside Link new host and offers Open Workspace", async () => {
+    const switchFn = vi.fn().mockResolvedValue({ ok: true });
+    const shellList: ShellServer[] = [
+      { id: "local", name: "macbook", url: "http://127.0.0.1:6133", active: true, current: true },
+    ];
+    let onChangedCb: (() => void) | null = null;
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      hosts: {
+        list: vi.fn().mockImplementation(async () => ({ ok: true, hosts: [...shellList] })),
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: switchFn,
+        probe: vi.fn(),
+        check: vi.fn().mockImplementation(async () => ({
+          ok: true,
+          results: shellList
+            .filter((h) => h.id !== "local")
+            .map((h) => ({ id: h.id, name: h.name, url: h.url, reachable: true, latencyMs: 18 })),
+        })),
+        onChanged: (cb: () => void) => {
+          onChangedCb = cb;
+          return () => {};
+        },
+      },
+    };
+
+    renderPanel({
+      surface: "shell",
+      hostName: "macbook",
+      tailscale: makeStatus({
+        state: "ready",
+        enabled: true,
+        canReachHosts: true,
+        canReceiveLinks: true,
+        canonicalUrl: "https://grid-macbook.tail1234.ts.net",
+      }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Link new host" }));
+    expect(screen.getByTestId("link-host-command")).toHaveTextContent(
+      "curl -fsSL https://grid.hexokit.com/link | sh -s -- grid-macbook.tail1234.ts.net",
+    );
+
+    // Remote machine registers back -> hosts:changed fires -> linked card + Open Workspace appears!
+    shellList.push({
+      id: "host_newvm1234567",
+      hostId: "host_newvm1234567",
+      verified: true,
+      name: "New VM",
+      url: "https://grid-newvm.tail1234.ts.net",
+      active: false,
+      current: false,
+    });
+    act(() => {
+      onChangedCb?.();
+    });
+
+    const linkedCard = await screen.findByTestId("link-host-linked-card");
+    expect(linkedCard).toHaveTextContent("Host registered automatically");
+    expect(linkedCard).toHaveTextContent("New VM");
+    fireEvent.click(within(linkedCard).getByTestId("link-host-open-workspace"));
+    await waitFor(() => expect(switchFn).toHaveBeenCalledWith("host_newvm1234567"));
+  });
+
+  it("handles repeat add cleanly without duplicates and offers Open Workspace", async () => {
+    vi.mocked(getHosts).mockResolvedValue({
+      self: { hostname: "loom", os: "linux" },
+      hosts: [
+        {
+          hostId: "host_repeat123456",
+          name: "Build VM",
+          url: "https://grid-build.tail1234.ts.net",
+          transport: "tailnet",
+          verified: true,
+        },
+      ],
+    });
+    vi.mocked(addHost).mockResolvedValueOnce({
+      host: {
+        hostId: "host_repeat123456",
+        name: "Build VM",
+        url: "https://grid-build.tail1234.ts.net",
+        transport: "tailnet",
+        verified: true,
+      },
+      probed: true,
+      existing: true,
+    });
+
+    renderPanel({ surface: "browser", tailscale: makeStatus() });
+    await screen.findByTestId("other-host-row-Build VM");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add existing host" }));
+    fireEvent.change(screen.getByLabelText("Host address"), {
+      target: { value: "grid-build.tail1234.ts.net" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const repeatNotice = await screen.findByTestId("add-host-repeat-notice");
+    expect(repeatNotice).toHaveTextContent("Already registered as Build VM");
+    expect(within(repeatNotice).getByTestId("add-host-repeat-open")).toHaveTextContent("Open Workspace");
   });
 
   it("shows retired SSH notice with Add HTTPS address and handles host ID conflict replacement in shell mode", async () => {
@@ -1840,7 +2126,7 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
     // Clicking "Add HTTPS address" opens AddHostForm prefilled with suggestedUrl and no SSH tab.
     fireEvent.click(within(notice).getByRole("button", { name: "Add HTTPS address" }));
     expect(screen.queryByRole("tab", { name: "SSH Tunnel" })).toBeNull();
-    expect((screen.getByLabelText("Host URL") as HTMLInputElement).value).toBe(
+    expect((screen.getByLabelText("Host address") as HTMLInputElement).value).toBe(
       "https://gpu.tail1234.ts.net",
     );
 

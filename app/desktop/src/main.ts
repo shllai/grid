@@ -112,10 +112,12 @@ import {
   type HealthApiVersion,
 } from "./api-version";
 import {
+  classifyTransportError,
   hostSessionPartitionName,
   loadTransportDescriptor,
   tailnetSessionProxyConfig,
   type TransportDescriptor,
+  type TransportFailureClass,
 } from "./tailnet-transport";
 import {
   buildTransportApproveRequest,
@@ -5890,12 +5892,14 @@ function registerIpcHandlers(): void {
     const results = await mapWithConcurrency(targets, HOSTS_CHECK_CONCURRENCY, async (host) => {
       const ping = await pingServer(host.url, HEALTH_TIMEOUT_MS, { hostId: host.id });
       if (!ping.ok) {
+        const failureClass: TransportFailureClass = classifyTransportError(ping.error);
         return {
           id: host.id,
           name: host.name,
           url: host.url,
           reachable: false,
           ...(host.hostId ? { hostId: host.hostId, verified: true } : { verified: false }),
+          failureClass,
           error: ping.error,
         };
       }
@@ -6263,6 +6267,122 @@ function registerIpcHandlers(): void {
     const win = senderWindow(event);
     if (!win) return { ok: false, error: "No window" };
     return confirmAndStopDaemon(win);
+  });
+
+  // tailscale:local-* — Query and manage THIS computer's local gridd Tailscale
+  // node even when viewing a remote host or starting offline. Communicates
+  // strictly with verified loopback local gridd using API v2 headers.
+  async function resolveLocalGriddOrigin(): Promise<{
+    localDaemon: DaemonStatus | null;
+    origin: string | null;
+    transportAvailable: boolean;
+  }> {
+    let transportAvailable = false;
+    let descriptorOrigin: string | null = null;
+    try {
+      const desc = loadTransportDescriptor();
+      if (desc !== null) {
+        transportAvailable = true;
+        descriptorOrigin = desc.daemonOrigin ?? null;
+      }
+    } catch {
+      transportAvailable = false;
+    }
+    const probe = await probeDaemonStatus();
+    const localDaemon = probe.ok ? probe.status : null;
+    if (localDaemon && localDaemon.installed && localDaemon.state === "running" && isLoopbackOrigin(localDaemon.origin)) {
+      return { localDaemon, origin: localDaemon.origin, transportAvailable };
+    }
+    if (descriptorOrigin && isLoopbackOrigin(descriptorOrigin)) {
+      return { localDaemon, origin: descriptorOrigin, transportAvailable };
+    }
+    return { localDaemon, origin: null, transportAvailable };
+  }
+
+  async function fetchLocalLoopbackJson(
+    origin: string,
+    path: string,
+    init?: { method?: string; body?: string },
+  ): Promise<Record<string, unknown> | null> {
+    if (!isLoopbackOrigin(origin)) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch(`${origin}${path}`, {
+        method: init?.method ?? "GET",
+        headers: {
+          Accept: "application/json",
+          [GRID_API_VERSION_HEADER]: String(GRID_CLIENT_API_CURRENT),
+          ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(init?.body ? { body: init.body } : {}),
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data: unknown = await res.json();
+      return typeof data === "object" && data !== null && !Array.isArray(data)
+        ? (data as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  ipcMain.handle("tailscale:local-status", async (event) => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    const { localDaemon, origin, transportAvailable } = await resolveLocalGriddOrigin();
+    const tailscale = origin ? await fetchLocalLoopbackJson(origin, "/api/tailscale/status") : null;
+    return {
+      ok: true,
+      localDaemon,
+      transportAvailable,
+      tailscale,
+    };
+  });
+
+  ipcMain.handle("tailscale:local-enable", async (event, enabled: unknown) => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    if (typeof enabled !== "boolean") return { ok: false, error: "Invalid request" };
+    const { localDaemon, origin, transportAvailable } = await resolveLocalGriddOrigin();
+    if (!origin) {
+      return {
+        ok: false,
+        error: "Local Grid server is not running on this computer",
+        localDaemon,
+        transportAvailable,
+      };
+    }
+    const patched = await fetchLocalLoopbackJson(origin, "/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ "tailscale.enabled": enabled }),
+    });
+    if (!patched) {
+      return { ok: false, error: "Failed to update Tailscale setting on local gridd" };
+    }
+    const tailscale = await fetchLocalLoopbackJson(origin, "/api/tailscale/status");
+    return { ok: true, localDaemon, transportAvailable, tailscale };
+  });
+
+  ipcMain.handle("tailscale:local-retry", async (event) => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    const { localDaemon, origin, transportAvailable } = await resolveLocalGriddOrigin();
+    if (!origin) {
+      return {
+        ok: false,
+        error: "Local Grid server is not running on this computer",
+        localDaemon,
+        transportAvailable,
+      };
+    }
+    const tailscale = await fetchLocalLoopbackJson(origin, "/api/tailscale/retry", {
+      method: "POST",
+    });
+    if (!tailscale) {
+      return { ok: false, error: "Failed to retry Tailscale on local gridd" };
+    }
+    return { ok: true, localDaemon, transportAvailable, tailscale };
   });
 
   ipcMain.handle("updates:check", async (event) => {

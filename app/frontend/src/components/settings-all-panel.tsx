@@ -334,7 +334,15 @@ function RegistryRow({ entry, registry }: { entry: SettingsEntry; registry: Sett
 
 /** A Copy button for a fixed value: writes it via `copyToClipboard` and
  *  flips its text to "Copied" for 1.5 s (the timer is cleared on unmount). */
-export function CopyValueButton({ value, label }: { value: string; label: string }) {
+export function CopyValueButton({
+  value,
+  label,
+  text = "Copy",
+}: {
+  value: string;
+  label: string;
+  text?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -358,7 +366,7 @@ export function CopyValueButton({ value, label }: { value: string; label: string
         }}
         className={settingsButtonClass}
       >
-        {copied ? "Copied" : "Copy"}
+        {copied ? "Copied" : text}
       </button>
     </Tip>
   );

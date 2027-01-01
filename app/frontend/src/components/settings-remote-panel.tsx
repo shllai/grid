@@ -5,10 +5,12 @@ import {
   getHosts,
   getTailscaleStatus,
   normalizeRemoteOrigin,
+  postTailscaleRetry,
   removeHost,
   type HostCheckResult,
   type HostListEntry,
 } from "@/api/client";
+import { HostFormDialog } from "@/components/host-form-dialog";
 import { CopyValueButton } from "@/components/settings-all-panel";
 import { LinearAuthSettingsCard } from "@/components/settings-linear-auth";
 import { OpenAIMCPDisclosure } from "@/components/settings-openai-mcp";
@@ -28,21 +30,36 @@ import { useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { shortHostLabel } from "@/lib/host-label";
 import { useHostsGen, useTailscale } from "@/contexts/session-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { getActiveHostConnection } from "@/lib/host-connection";
+import {
+  classifyLocalOutage,
+  defaultTailnetNodeName,
+  isTailnetHostAddress,
+} from "@/lib/host-workflows";
 import { mcpEndpointUrl } from "@/lib/mcp-endpoint";
 import { SETTINGS_PLACES, type SettingsAddress } from "@/lib/settings-address";
 import {
+  canControlShellLocalDaemon,
+  canQueryShellLocalTailnet,
   canRenameShellHost,
   canUseShellHosts,
   checkShellHosts,
+  getShellLocalDaemonStatus,
+  getShellLocalTailnetStatus,
   listShellHostsEnvelope,
   listShellServers,
   onShellHostsChanged,
   onShellServersChanged,
   renameShellHost,
+  restartShellLocalDaemon,
+  retryShellLocalTailnet,
   setShellHostIdentity,
+  setShellLocalTailnetEnabled,
+  startShellLocalDaemon,
+  switchShellHostEntry,
+  switchShellServer,
   type RetiredSshHostNotice,
   type ShellHostCheckResult,
+  type ShellLocalDaemonStatus,
   type ShellServer,
 } from "@/lib/shell";
 import { hostReach, isSelfHost } from "@/lib/shell-strip";
@@ -55,7 +72,7 @@ function McpEndpointRow({ canonicalUrl }: { canonicalUrl?: string }) {
   return (
     <PreferenceRow
       label="MCP endpoint"
-      sublabel="For MCP clients on your tailnet (Claude Code, Codex). Claude Desktop uses ssh <host> xk mcp instead."
+      sublabel="For MCP clients on your tailnet (Claude Code, Codex)."
       scope="host"
       anchor={SETTINGS_PLACES.mcp}
     >
@@ -77,19 +94,19 @@ function tryNormalizeOrigin(url: string): string | null {
   }
 }
 
-function defaultOffStatus(hostName: string, registry: RemoteRegistrySlice): TailscaleSignal {
-  const regEnabled = registry.settingValue("tailscale.enabled");
-  const regHostname = registry.settingValue("tailscale.hostname");
-  const regAllow = registry.settingValue("tailscale.allow_tailnet_members");
+function defaultOffStatus(hostName: string, registry?: RemoteRegistrySlice): TailscaleSignal {
+  const regEnabled = registry?.settingValue("tailscale.enabled");
+  const regHostname = registry?.settingValue("tailscale.hostname");
+  const regAllow = registry?.settingValue("tailscale.allow_tailnet_members");
   const desired =
     typeof regHostname === "string" && regHostname !== ""
       ? regHostname
-      : hostName
-        ? `hk-${hostName}`
-        : "";
+      : defaultTailnetNodeName(hostName);
   return narrowTailscaleSignal({
     state: "off",
     enabled: regEnabled === true,
+    canReachHosts: false,
+    canReceiveLinks: false,
     desiredHostname: desired,
     allowTailnetMembers: regAllow === true,
   });
@@ -105,15 +122,22 @@ export function SettingsRemotePanel({
   arrival?: number;
 }) {
   const { surface, hostName } = useSettingsScope();
-  const { address: dialogAddress, arrival: dialogArrival } = useSettingsDialog();
+  const { address: dialogAddress, arrival: dialogArrival, closeSettings, openSettings } = useSettingsDialog();
   const instanceNameCtx = useOptionalInstanceName();
   const instanceAccentCtx = useOptionalInstanceAccent();
   const effectiveAddress = address ?? dialogAddress;
   const effectiveArrival = arrival ?? dialogArrival;
-  const autoOpenAdd =
+  const autoOpenMode: "none" | "add" | "link" =
     effectiveAddress.tab === SETTINGS_PLACES.addHost.tab &&
     effectiveAddress.section === SETTINGS_PLACES.addHost.section &&
-    effectiveAddress.item === SETTINGS_PLACES.addHost.item;
+    effectiveAddress.item === SETTINGS_PLACES.addHost.item
+      ? "add"
+      : effectiveAddress.tab === SETTINGS_PLACES.linkHost.tab &&
+          effectiveAddress.section === SETTINGS_PLACES.linkHost.section &&
+          effectiveAddress.item === SETTINGS_PLACES.linkHost.item
+        ? "link"
+        : "none";
+
   const effectiveDisplayName = instanceNameCtx?.displayName || shortHostLabel(hostName);
   const effectiveHostname = shortHostLabel(instanceNameCtx?.hostname || hostName);
   const regInstanceName = registry.settingValue("instance_name");
@@ -144,7 +168,7 @@ export function SettingsRemotePanel({
     };
   }, [socketStatus]);
 
-  const status = optimisticStatus ?? socketStatus ?? seededStatus ?? defaultOffStatus(hostName, registry);
+  const viewedHostStatus = optimisticStatus ?? socketStatus ?? seededStatus ?? defaultOffStatus(hostName, registry);
 
   const [shellServers, setShellServers] = useState<ShellServer[]>([]);
   const [retiredSshHosts, setRetiredSshHosts] = useState<RetiredSshHostNotice[]>([]);
@@ -152,6 +176,36 @@ export function SettingsRemotePanel({
   const [shellYamlError, setShellYamlError] = useState<string>("");
   const [shellChecksById, setShellChecksById] = useState<Record<string, ShellHostCheckResult>>({});
   const useShellHostsBridge = surface === "shell" && canUseShellHosts();
+
+  // Local computer's gridd + embedded Tailscale status (used in shell mode even
+  // when viewing a remote host so "This computer" is always accurate).
+  const [localDaemon, setLocalDaemon] = useState<ShellLocalDaemonStatus | null>(null);
+  const [localTransportAvailable, setLocalTransportAvailable] = useState<boolean | null>(null);
+  const [localTailscaleOverride, setLocalTailscaleOverride] = useState<TailscaleSignal | null>(null);
+  const [localDaemonBusy, setLocalDaemonBusy] = useState(false);
+  const [localDaemonError, setLocalDaemonError] = useState("");
+
+  const refreshLocalComputerStatus = useCallback(async () => {
+    if (surface !== "shell") return;
+    if (canQueryShellLocalTailnet()) {
+      const snap = await getShellLocalTailnetStatus();
+      if (snap) {
+        if (snap.localDaemon) setLocalDaemon(snap.localDaemon);
+        setLocalTransportAvailable(snap.transportAvailable);
+        setLocalTailscaleOverride(snap.tailscale);
+        return;
+      }
+    }
+    if (canControlShellLocalDaemon()) {
+      const st = await getShellLocalDaemonStatus();
+      if (st) setLocalDaemon(st);
+    }
+  }, [surface]);
+
+  useEffect(() => {
+    if (surface !== "shell") return;
+    void refreshLocalComputerStatus();
+  }, [surface, refreshLocalComputerStatus]);
 
   const applyShellHostsList = useCallback(async () => {
     if (canUseShellHosts()) {
@@ -167,6 +221,8 @@ export function SettingsRemotePanel({
     const list = await listShellServers();
     if (list) setShellServers(list);
   }, []);
+
+  const [checking, setChecking] = useState(false);
 
   const runShellReachabilityCheck = useCallback(async () => {
     if (!canUseShellHosts()) return;
@@ -184,10 +240,11 @@ export function SettingsRemotePanel({
 
   const refreshShellServers = useCallback(async () => {
     await applyShellHostsList();
+    void refreshLocalComputerStatus();
     if (canUseShellHosts()) {
       void runShellReachabilityCheck();
     }
-  }, [applyShellHostsList, runShellReachabilityCheck]);
+  }, [applyShellHostsList, refreshLocalComputerStatus, runShellReachabilityCheck]);
 
   useEffect(() => {
     if (surface !== "shell") return;
@@ -207,6 +264,7 @@ export function SettingsRemotePanel({
           if (!cancelled && list) setShellServers(list);
         });
       }
+      void refreshLocalComputerStatus();
     };
     syncList();
     if (canUseShellHosts()) {
@@ -219,7 +277,7 @@ export function SettingsRemotePanel({
       cancelled = true;
       unsubscribe();
     };
-  }, [surface, runShellReachabilityCheck]);
+  }, [surface, runShellReachabilityCheck, refreshLocalComputerStatus]);
 
   const currentShellServer = useMemo(
     () => (surface === "shell" ? shellServers.find(isSelfHost) ?? null : null),
@@ -229,25 +287,64 @@ export function SettingsRemotePanel({
     surface === "shell" &&
     currentShellServer !== null &&
     hostReach(currentShellServer.url).kind !== "local";
-  const localShellServer = useMemo(
-    () =>
-      surface === "shell"
-        ? shellServers.find((s) => hostReach(s.url).kind === "local") ?? null
-        : null,
-    [surface, shellServers],
-  );
-  const linkTargetCanonicalUrl =
-    surface === "shell" && isRemoteShellHost
-      ? localShellServer?.canonicalUrl ?? ""
-      : status.canonicalUrl;
-  const canEnableTailscaleOnTarget = surface === "browser" || !isRemoteShellHost;
-  const tailscaleEnabled = status.enabled || registry.settingValue("tailscale.enabled") === true;
+  const localShellServer = useMemo(() => {
+    if (surface !== "shell") return null;
+    if (currentShellServer && hostReach(currentShellServer.url).kind === "local") {
+      return currentShellServer;
+    }
+    return shellServers.find((s) => hostReach(s.url).kind === "local") ?? null;
+  }, [surface, currentShellServer, shellServers]);
+
+  // Resolve the Tailscale signal that describes THIS computer (not a remote host).
+  const thisComputerName = useMemo(() => {
+    if (!isRemoteShellHost) return effectiveDisplayName;
+    if (localShellServer?.name) return localShellServer.name;
+    if (localDaemon && localDaemon.installed && localDaemon.state === "running" && localDaemon.hostname) {
+      return shortHostLabel(localDaemon.hostname);
+    }
+    return "";
+  }, [isRemoteShellHost, effectiveDisplayName, localShellServer, localDaemon]);
+
+  const thisComputerStatus: TailscaleSignal = useMemo(() => {
+    if (!isRemoteShellHost) {
+      return viewedHostStatus;
+    }
+    if (localTailscaleOverride !== null) {
+      return localTailscaleOverride;
+    }
+    if (localShellServer?.canonicalUrl) {
+      return narrowTailscaleSignal({
+        state: "ready",
+        enabled: true,
+        canReachHosts: true,
+        canReceiveLinks: true,
+        canonicalUrl: localShellServer.canonicalUrl,
+        url: localShellServer.canonicalUrl,
+      });
+    }
+    return defaultOffStatus(thisComputerName || "local");
+  }, [isRemoteShellHost, viewedHostStatus, localTailscaleOverride, localShellServer, thisComputerName]);
+
+  const linkTargetCanonicalUrl = thisComputerStatus.canonicalUrl;
+  const canReceiveLinks =
+    thisComputerStatus.canReceiveLinks &&
+    linkTargetCanonicalUrl !== "" &&
+    !(localDaemon && (!localDaemon.installed || localDaemon.state !== "running"));
+  const localCanReachHosts =
+    thisComputerStatus.canReachHosts &&
+    !(localDaemon && (!localDaemon.installed || localDaemon.state !== "running"));
+  const canEnableTailscaleOnTarget =
+    !isRemoteShellHost ||
+    (canQueryShellLocalTailnet() &&
+      !(localDaemon && (!localDaemon.installed || localDaemon.state !== "running")));
+  const thisComputerTailscaleEnabled =
+    thisComputerStatus.enabled ||
+    (!isRemoteShellHost && registry.settingValue("tailscale.enabled") === true);
 
   const [hostEntries, setHostEntries] = useState<HostListEntry[]>([]);
   const [hostsLoading, setHostsLoading] = useState(false);
   const [hostsError, setHostsError] = useState("");
   const [checksByName, setChecksByName] = useState<Record<string, HostCheckResult>>({});
-  const [checking, setChecking] = useState(false);
 
   const runReachabilityCheck = useCallback(async () => {
     if (surface === "shell") {
@@ -340,87 +437,100 @@ export function SettingsRemotePanel({
 
   const otherHosts = useMemo<OtherHostItem[]>(() => {
     if (surface === "shell") {
-      return shellServers.map((s) => {
-        const self = isSelfHost(s);
-        const rawTransport = deriveShellTransport(s.url);
-        const checkTransport: "http" | "https" | "tailnet" =
-          rawTransport === "local" ? "http" : rawTransport;
-        const check = shellChecksById[s.id];
-        return {
-          id: s.id,
-          name: self ? (instanceNameCtx?.displayName || s.name) : s.name,
-          url: s.url,
-          canonicalUrl: s.canonicalUrl,
-          verified: s.verified,
-          isDefault: s.isDefault,
-          transport: rawTransport,
-          accentColor: self ? (instanceAccentCtx?.color ?? s.accentColor) : s.accentColor,
-          isSelf: self,
-          ...(check
-            ? {
-                check: {
-                  name: check.name,
-                  url: check.url,
-                  transport: checkTransport,
-                  reachable: check.reachable,
-                  latencyMs: check.latencyMs,
-                  version: check.version,
-                  canonicalUrl: check.canonicalUrl,
-                  drift: check.drift ?? false,
-                  ...(check.autoSwitched !== undefined ? { autoSwitched: check.autoSwitched } : {}),
-                  ...(check.previousUrl !== undefined ? { previousUrl: check.previousUrl } : {}),
-                  ...(check.idConflict !== undefined ? { idConflict: check.idConflict } : {}),
-                  error: check.error,
-                },
-              }
-            : {}),
-        };
-      });
+      const localSectionId = localShellServer?.id ?? null;
+      return shellServers
+        .filter((s) => s.id !== localSectionId)
+        .map((s) => {
+          const self = isSelfHost(s);
+          const rawTransport = deriveShellTransport(s.url);
+          const checkTransport: "http" | "https" | "tailnet" =
+            rawTransport === "local" ? "http" : rawTransport;
+          const check = shellChecksById[s.id];
+          return {
+            id: s.id,
+            name: self ? (instanceNameCtx?.displayName || s.name) : s.name,
+            url: s.url,
+            canonicalUrl: s.canonicalUrl,
+            hostId: s.hostId,
+            verified: s.verified,
+            isDefault: s.isDefault,
+            transport: rawTransport,
+            accentColor: self ? (instanceAccentCtx?.color ?? s.accentColor) : s.accentColor,
+            isSelf: self,
+            ...(check
+              ? {
+                  check: {
+                    name: check.name,
+                    url: check.url,
+                    transport: checkTransport,
+                    reachable: check.reachable,
+                    latencyMs: check.latencyMs,
+                    version: check.version,
+                    canonicalUrl: check.canonicalUrl,
+                    drift: check.drift ?? false,
+                    ...(check.autoSwitched !== undefined ? { autoSwitched: check.autoSwitched } : {}),
+                    ...(check.previousUrl !== undefined ? { previousUrl: check.previousUrl } : {}),
+                    ...(check.idConflict !== undefined ? { idConflict: check.idConflict } : {}),
+                    ...(check.failureClass !== undefined ? { failureClass: check.failureClass } : {}),
+                    error: check.error,
+                  },
+                }
+              : {}),
+          };
+        });
     }
-    const conn = getActiveHostConnection();
-    const selfOrigin =
-      conn.mode === "bundled" && conn.origin
-        ? conn.origin
-        : typeof window !== "undefined"
-          ? window.location.origin
-          : "";
-    const selfTransport = deriveShellTransport(selfOrigin);
-    const selfItem: OtherHostItem = {
-      id: "__self__",
-      name: effectiveDisplayName || "this host",
-      url: selfOrigin,
-      transport: selfTransport,
-      accentColor: instanceAccentCtx?.color ?? undefined,
-      isSelf: true,
-      check: {
-        name: effectiveDisplayName || "this host",
-        url: selfOrigin,
-        transport: selfTransport === "local" ? "http" : selfTransport,
-        reachable: true,
-        drift: false,
-      },
-    };
-    return [
-      selfItem,
-      ...hostEntries.map((entry) => ({
-        id: entry.name,
-        name: entry.name,
-        url: entry.url,
-        ...(entry.canonicalUrl ? { canonicalUrl: entry.canonicalUrl } : {}),
-        transport: entry.transport,
-        check: checksByName[entry.name],
-      })),
-    ];
+    return hostEntries.map((entry) => ({
+      id: entry.hostId || entry.name || entry.url,
+      name: entry.name,
+      url: entry.url,
+      ...(entry.canonicalUrl ? { canonicalUrl: entry.canonicalUrl } : {}),
+      ...(entry.hostId ? { hostId: entry.hostId } : {}),
+      ...(entry.verified !== undefined ? { verified: entry.verified } : {}),
+      ...(entry.default !== undefined ? { isDefault: entry.default } : {}),
+      ...(entry.instanceColor ? { accentColor: entry.instanceColor } : {}),
+      transport: entry.transport,
+      check: checksByName[entry.name],
+    }));
   }, [
     surface,
     shellServers,
+    localShellServer?.id,
     shellChecksById,
     instanceNameCtx?.displayName,
     instanceAccentCtx?.color,
-    effectiveDisplayName,
     hostEntries,
     checksByName,
   ]);
+
+  const localOutage = useMemo(() => {
+    const hasTailnetHosts = otherHosts.some(
+      (h) => h.transport === "tailnet" || isTailnetHostAddress(h.url),
+    );
+    const failureClasses = otherHosts
+      .filter((h) => h.check && !h.check.reachable)
+      .map((h) => h.check?.failureClass);
+    const anyTailnetUnreachable = otherHosts.some(
+      (h) =>
+        (h.transport === "tailnet" || isTailnetHostAddress(h.url)) &&
+        h.check &&
+        !h.check.reachable,
+    );
+    // Only surface a local outage banner if local gridd/transport is actually
+    // unhealthy OR Tailscale is off/not ready while tailnet hosts exist and
+    // are failing (or local gridd itself is missing/stopped/wedged).
+    const localDaemonUnhealthy =
+      localDaemon !== null && (!localDaemon.installed || localDaemon.state !== "running");
+    if (!localDaemonUnhealthy && !anyTailnetUnreachable && localTransportAvailable !== false) {
+      return null;
+    }
+    return classifyLocalOutage({
+      localDaemon,
+      tailscale: thisComputerStatus,
+      transportAvailable: localTransportAvailable,
+      hasTailnetHosts,
+      failureClasses,
+    });
+  }, [otherHosts, localDaemon, thisComputerStatus, localTransportAvailable]);
 
   const [selfEditOpen, setSelfEditOpen] = useState(false);
 
@@ -439,7 +549,7 @@ export function SettingsRemotePanel({
             displayName: nextLabel,
             hasInstanceName: true,
           });
-          if (!synced && canRenameShellHost()) {
+          if (!synced && canRenameShellHost() && id) {
             await renameShellHost(id, nextLabel);
           }
         }
@@ -448,8 +558,118 @@ export function SettingsRemotePanel({
     [instanceNameCtx, registry, surface, effectiveHostname, hostName],
   );
 
+  const handleToggleThisComputerTailscale = useCallback(
+    async (on: boolean) => {
+      if (isRemoteShellHost) {
+        const res = await setShellLocalTailnetEnabled(on);
+        if (!res.ok) throw new Error(res.error);
+        if (res.localDaemon) setLocalDaemon(res.localDaemon);
+        setLocalTransportAvailable(res.transportAvailable);
+        if (res.tailscale) setLocalTailscaleOverride(res.tailscale);
+        return;
+      }
+      await registry.commitSetting("tailscale.enabled", on);
+    },
+    [isRemoteShellHost, registry],
+  );
+
+  const handleRetryThisComputerTailscale = useCallback(async (): Promise<TailscaleSignal | null> => {
+    if (isRemoteShellHost) {
+      const res = await retryShellLocalTailnet();
+      if (!res.ok) throw new Error(res.error);
+      if (res.localDaemon) setLocalDaemon(res.localDaemon);
+      setLocalTransportAvailable(res.transportAvailable);
+      if (res.tailscale) setLocalTailscaleOverride(res.tailscale);
+      return res.tailscale;
+    }
+    const next = await postTailscaleRetry();
+    setOptimisticStatus(next);
+    return next;
+  }, [isRemoteShellHost]);
+
+  const handleStartLocalDaemon = useCallback(async () => {
+    if (localDaemonBusy) return;
+    setLocalDaemonBusy(true);
+    setLocalDaemonError("");
+    try {
+      const res = await startShellLocalDaemon();
+      if (!res.ok) setLocalDaemonError(res.error);
+      await refreshLocalComputerStatus();
+      await refreshShellServers();
+    } finally {
+      setLocalDaemonBusy(false);
+    }
+  }, [localDaemonBusy, refreshLocalComputerStatus, refreshShellServers]);
+
+  const handleRestartLocalDaemon = useCallback(async () => {
+    if (localDaemonBusy) return;
+    setLocalDaemonBusy(true);
+    setLocalDaemonError("");
+    try {
+      const res = await restartShellLocalDaemon();
+      if (!res.ok) setLocalDaemonError(res.error);
+      await refreshLocalComputerStatus();
+      await refreshShellServers();
+    } finally {
+      setLocalDaemonBusy(false);
+    }
+  }, [localDaemonBusy, refreshLocalComputerStatus, refreshShellServers]);
+
+  const handleOpenWorkspace = useCallback(
+    (host: OtherHostItem) => {
+      if (surface === "shell") {
+        const switchPromise = useShellHostsBridge
+          ? switchShellHostEntry(host.id)
+          : switchShellServer(host.id);
+        void switchPromise.then((ok) => {
+          if (ok) closeSettings();
+        });
+        return;
+      }
+      const safe = host.url && /^https?:\/\//i.test(host.url) ? host.url : null;
+      if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+    },
+    [surface, useShellHostsBridge, closeSettings],
+  );
+
+  const handleSwitchToLocal = useCallback(() => {
+    if (!localShellServer) return;
+    const switchPromise = useShellHostsBridge
+      ? switchShellHostEntry(localShellServer.id)
+      : switchShellServer(localShellServer.id);
+    void switchPromise.then((ok) => {
+      if (ok) closeSettings();
+    });
+  }, [localShellServer, useShellHostsBridge, closeSettings]);
+
   return (
     <div data-testid="settings-remote-panel" className="space-y-4">
+      <SettingsRemoteThisHost
+        mode="this-computer"
+        hostName={thisComputerName}
+        rawHostname={!isRemoteShellHost ? instanceNameCtx?.hostname : undefined}
+        viewingRemoteName={isRemoteShellHost ? effectiveDisplayName : undefined}
+        onSwitchToLocal={isRemoteShellHost && localShellServer ? handleSwitchToLocal : undefined}
+        localDaemon={surface === "shell" ? localDaemon : null}
+        localDaemonBusy={localDaemonBusy}
+        localDaemonError={localDaemonError}
+        onStartLocalDaemon={canControlShellLocalDaemon() ? handleStartLocalDaemon : undefined}
+        onRestartLocalDaemon={canControlShellLocalDaemon() ? handleRestartLocalDaemon : undefined}
+        onToggleTailscale={isRemoteShellHost && canQueryShellLocalTailnet() ? handleToggleThisComputerTailscale : undefined}
+        onRetryTailscale={isRemoteShellHost && canQueryShellLocalTailnet() ? handleRetryThisComputerTailscale : undefined}
+        status={thisComputerStatus}
+        registry={registry}
+        onStatusUpdate={isRemoteShellHost ? setLocalTailscaleOverride : setOptimisticStatus}
+        onRequestRenameSelf={!isRemoteShellHost ? () => setSelfEditOpen(true) : undefined}
+        showPeers={false}
+        remotePeers={[]}
+        peersLoading={false}
+        peersError=""
+        shareCandidates={[]}
+        onRemovePeer={async () => {}}
+        onSharePeer={async () => {}}
+      />
+
       <SettingsRemoteOtherHosts
         scope={surface === "shell" ? "app" : "host"}
         surface={surface}
@@ -461,17 +681,28 @@ export function SettingsRemotePanel({
         checking={checking}
         canCheckReachability={surface === "browser" || useShellHostsBridge}
         linkTargetCanonicalUrl={linkTargetCanonicalUrl}
+        canReceiveLinks={canReceiveLinks}
+        localCanReachHosts={localCanReachHosts}
+        localTailscaleStatus={thisComputerStatus}
+        localDaemon={surface === "shell" ? localDaemon : null}
+        localDaemonBusy={localDaemonBusy}
+        localOutage={localOutage}
         canEnableTailscaleOnTarget={canEnableTailscaleOnTarget}
-        tailscaleEnabled={tailscaleEnabled}
+        tailscaleEnabled={thisComputerTailscaleEnabled}
         selfInstanceName={effectiveInstanceName}
         selfHostname={effectiveHostname}
-        selfEditOpen={selfEditOpen}
-        onSelfEditOpenChange={setSelfEditOpen}
-        autoOpenAdd={autoOpenAdd}
+        selfEditOpen={isRemoteShellHost ? selfEditOpen : false}
+        onSelfEditOpenChange={isRemoteShellHost ? setSelfEditOpen : undefined}
+        autoOpenMode={autoOpenMode}
         arrival={effectiveArrival}
-        onEnableTailscale={async () => {
-          await registry.commitSetting("tailscale.enabled", true);
+        onEnableTailscale={() => handleToggleThisComputerTailscale(true)}
+        onRetryLocalTailscale={async () => {
+          await handleRetryThisComputerTailscale();
         }}
+        onStartLocalDaemon={canControlShellLocalDaemon() ? handleStartLocalDaemon : undefined}
+        onRestartLocalDaemon={canControlShellLocalDaemon() ? handleRestartLocalDaemon : undefined}
+        onSetupTailscaleRequested={() => openSettings(SETTINGS_PLACES.hostsThisHost)}
+        onOpenWorkspace={handleOpenWorkspace}
         onSelectSelfColor={(color) => instanceAccentCtx?.setColor(color)}
         onRenameSelf={handleRenameSelf}
         onCheckAll={() => void runReachabilityCheck()}
@@ -486,34 +717,62 @@ export function SettingsRemotePanel({
         onRemovedBrowserHost={loadHostEntries}
         onShellHostsRefresh={refreshShellServers}
       />
-      <SettingsRemoteThisHost
-        hostName={effectiveDisplayName}
-        rawHostname={instanceNameCtx?.hostname}
-        status={status}
-        registry={registry}
-        onStatusUpdate={setOptimisticStatus}
-        onRequestRenameSelf={() => setSelfEditOpen(true)}
-        showPeers={isRemoteShellHost}
-        remotePeers={hostEntries}
-        peersLoading={hostsLoading}
-        peersError={hostsError}
-        shareCandidates={shareCandidates}
-        onRemovePeer={async (name) => {
-          await removeHost(name);
-          await loadHostEntries();
-        }}
-        onSharePeer={async (server) => {
-          const targetUrl =
-            hostReach(server.url).kind === "local" && server.canonicalUrl
-              ? server.canonicalUrl
-              : server.url;
-          const origin = normalizeRemoteOrigin(targetUrl);
-          await addHost({ url: origin, name: server.name });
-          await loadHostEntries();
-        }}
-      />
+
+      {isRemoteShellHost && (
+        <SettingsRemoteThisHost
+          mode="viewing-remote"
+          hostName={effectiveDisplayName}
+          rawHostname={instanceNameCtx?.hostname}
+          status={viewedHostStatus}
+          registry={registry}
+          onStatusUpdate={setOptimisticStatus}
+          onRequestRenameSelf={() => setSelfEditOpen(true)}
+          showPeers={true}
+          remotePeers={hostEntries}
+          peersLoading={hostsLoading}
+          peersError={hostsError}
+          shareCandidates={shareCandidates}
+          onRemovePeer={async (name) => {
+            await removeHost(name);
+            await loadHostEntries();
+          }}
+          onSharePeer={async (server) => {
+            const targetUrl =
+              hostReach(server.url).kind === "local" && server.canonicalUrl
+                ? server.canonicalUrl
+                : server.url;
+            const origin = normalizeRemoteOrigin(targetUrl);
+            await addHost({ url: origin, name: server.name });
+            await loadHostEntries();
+          }}
+        />
+      )}
+
+      {!isRemoteShellHost && selfEditOpen && (
+        <HostFormDialog
+          mode="edit"
+          title="Rename this computer"
+          initialName={effectiveInstanceName ?? ""}
+          initialUrl={localShellServer?.url ?? (typeof window !== "undefined" ? window.location.origin : "")}
+          nameEditable={true}
+          namePlaceholder={effectiveHostname || effectiveDisplayName}
+          nameHint="Owned by this host. Empty uses the hostname. Does not rename your Tailscale node."
+          urlEnabled={false}
+          urlDisabledHint="Local host address is discovered automatically"
+          submitLabel="Save"
+          onSubmit={async ({ name }) => {
+            const trimmed = name.trim();
+            await handleRenameSelf(localShellServer?.id ?? "__self__", trimmed === "" ? null : trimmed);
+            if (surface === "shell") await refreshShellServers();
+            setSelfEditOpen(false);
+            return null;
+          }}
+          onCancel={() => setSelfEditOpen(false)}
+        />
+      )}
+
       <SettingsTopic label="Connections">
-        <McpEndpointRow canonicalUrl={status.canonicalUrl} />
+        <McpEndpointRow canonicalUrl={viewedHostStatus.canonicalUrl} />
         <LinearAuthSettingsCard registry={registry} />
         <OpenAIMCPDisclosure
           registry={registry}

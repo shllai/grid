@@ -25,6 +25,7 @@ export const SETTINGS_PLACES = {
   hosts: { tab: "hosts" },
   hostsList: { tab: "hosts", section: "list" },
   addHost: { tab: "hosts", section: "list", item: "add" },
+  linkHost: { tab: "hosts", section: "list", item: "link" },
   hostsThisHost: { tab: "hosts", section: "this-host" },
   mcp: { tab: "hosts", section: "mcp" },
   linear: { tab: "hosts", section: "linear" },
