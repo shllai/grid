@@ -14,7 +14,9 @@ import {
   reorderGridV2Pages,
 } from "@/api/grid-v2-client";
 import { CreateWorkspaceDialog } from "@/components/create-workspace-dialog";
+import type { PaletteAction } from "@/components/command-palette";
 import { controlClass } from "@/components/control";
+import { GridV2ClientTabPane } from "@/components/grid/v2/grid-v2-client-tab-pane";
 import { GridV2Sidebar } from "@/components/grid/v2/grid-v2-sidebar";
 import { HostMetrics } from "@/components/host-metrics";
 import { SectionHeading } from "@/components/section-heading";
@@ -23,7 +25,9 @@ import { StatusBar } from "@/components/status-bar";
 import { SystemCard } from "@/components/system-card";
 import { useToast } from "@/components/toast";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
+import { useOptionalClientTabs } from "@/contexts/client-tabs-context";
 import { useInstanceName } from "@/contexts/instance-name-context";
+import { useRegisterOptionalPaletteActions } from "@/contexts/palette-actions-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useHostMetrics, useHostServices, useSessionContext } from "@/contexts/session-context";
 import { useRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
@@ -36,6 +40,7 @@ import {
   resolvePageDisplayTitle,
   resolveTabDisplayTitle,
 } from "@/lib/grid-v2-display-name";
+import { useHostConnection } from "@/lib/host-connection";
 import { shortHostLabel } from "@/lib/host-label";
 import { displayVersion } from "@/lib/palette/version";
 import {
@@ -66,6 +71,10 @@ export function HostOverviewPage() {
   } = useSessionContext();
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
+  const hostConn = useHostConnection();
+  const clientTabs = useOptionalClientTabs();
+  const bundledNotConnected =
+    hostConn.mode === "bundled" && hostConn.status !== "connected";
   const createWorkspace = useCreateWorkspace();
   const cloneHopWorkspace = useCloneHopWorkspace();
 
@@ -74,13 +83,19 @@ export function HostOverviewPage() {
   }, [attachServer]);
 
   const daemonConnected = isConnectedByServer.get(DAEMON_SERVER) ?? true;
-  const hostConnected = daemonServers.length === 0 || daemonConnected;
+  const hostConnected =
+    !bundledNotConnected && (daemonServers.length === 0 || daemonConnected);
 
   const [hostData, setHostData] = useState<ReconciledWorkspaceV2 | null>(null);
   const [hostLoaded, setHostLoaded] = useState(false);
   const [mutating, setMutating] = useState(false);
 
   const loadHost = useCallback(async () => {
+    if (bundledNotConnected) {
+      setHostData(null);
+      setHostLoaded(true);
+      return;
+    }
     try {
       const next = await fetchGridV2Workspace();
       setHostData(next);
@@ -89,11 +104,46 @@ export function HostOverviewPage() {
     } finally {
       setHostLoaded(true);
     }
-  }, []);
+  }, [bundledNotConnected]);
 
   useEffect(() => {
     void loadHost();
-  }, [loadHost]);
+  }, [loadHost, hostConn.origin, hostConn.hostId]);
+
+  const autoBundledTabIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!clientTabs || hostConn.mode !== "bundled") return;
+    if (hostConn.status === "connected") {
+      if (autoBundledTabIdRef.current) {
+        clientTabs.closeClientTab(autoBundledTabIdRef.current);
+        autoBundledTabIdRef.current = null;
+      }
+      return;
+    }
+    const isZeroHostOffline =
+      hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin;
+    if (isZeroHostOffline) {
+      const opened = clientTabs.openClientTab({ kind: "welcome" });
+      autoBundledTabIdRef.current = opened.id;
+    } else {
+      const hKey = hostConn.hostId ?? hostConn.origin ?? "bundled";
+      const opened = clientTabs.openClientTab({
+        kind: "host-recovery",
+        hostKey: hKey,
+        hostId: hostConn.durableHostId ?? hostConn.hostId,
+        hostName: hostConn.name ?? hostConn.hostId ?? "Host",
+      });
+      autoBundledTabIdRef.current = opened.id;
+    }
+  }, [
+    clientTabs,
+    hostConn.mode,
+    hostConn.status,
+    hostConn.hostId,
+    hostConn.durableHostId,
+    hostConn.origin,
+    hostConn.name,
+  ]);
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [hopData, setHopData] = useState<HopReposResponse>({ status: "missing", repos: [] });
@@ -103,6 +153,7 @@ export function HostOverviewPage() {
   const [hopScanPreview, setHopScanPreview] = useState<string | null>(null);
   const [hopFilter, setHopFilter] = useState("");
   useEffect(() => {
+    if (bundledNotConnected) return;
     let cancelled = false;
     void getHopRepos()
       .then((res) => {
@@ -112,7 +163,7 @@ export function HostOverviewPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bundledNotConnected]);
 
   const gridPages: PageV2[] = useMemo(() => {
     const ws = hostData?.workspace;
@@ -177,7 +228,9 @@ export function HostOverviewPage() {
   }, [hostServices]);
 
   const planQueue = usePlanQueue();
-  const standalonePlans = usePlanList(planQueue === null, { includeUnbound: true });
+  const standalonePlans = usePlanList(planQueue === null && !bundledNotConnected, {
+    includeUnbound: true,
+  });
   const plans = (planQueue ? (planQueue.plans ?? planQueue.boundPlans) : standalonePlans.plans) ?? [];
   const boundPlanCount = plans.filter((p) => p.workspaces.length > 0).length;
   const unboundPlanCount = plans.length - boundPlanCount;
@@ -378,6 +431,54 @@ export function HostOverviewPage() {
 
   const { isDragging: sidebarResizing, sidebarResizeHandle } = useSidebarResize();
 
+  const hostOverviewPaletteActions = useMemo<PaletteAction[]>(() => {
+    if (!clientTabs) return [];
+    const actions: PaletteAction[] = [
+      {
+        id: "client-tab-open-welcome",
+        label: "Open Welcome Tab",
+        description: "Open ephemeral client-local Welcome tab",
+        onSelect: () => clientTabs.openClientTab({ kind: "welcome" }),
+      },
+      {
+        id: "grid-v2-open-settings-tab",
+        label: "Open Settings Tab",
+        description: "Open ephemeral client-local Settings tab",
+        onSelect: () =>
+          clientTabs.openClientTab({ kind: "settings", settingsSection: "general" }),
+      },
+      {
+        id: "client-tab-open-host-overview",
+        label: "Open Host Overview Tab",
+        description: "Open ephemeral client-local Host Overview tab",
+        onSelect: () =>
+          clientTabs.openClientTab({
+            kind: "host-overview",
+            hostKey: hostData?.workspace?.host_id ?? hostConn.hostId ?? undefined,
+            hostId: hostData?.workspace?.host_id ?? hostConn.hostId ?? null,
+            hostName: hostData?.workspace?.name ?? hostConn.name ?? undefined,
+          }),
+      },
+    ];
+    if (clientTabs.activeClientTab) {
+      const ct = clientTabs.activeClientTab;
+      actions.push({
+        id: "client-tab-close-active",
+        label: "Close Client Tab",
+        description: ct.title,
+        onSelect: () => clientTabs.closeClientTab(ct.id),
+      });
+    }
+    return actions;
+  }, [
+    clientTabs,
+    hostConn.hostId,
+    hostConn.name,
+    hostData?.workspace?.host_id,
+    hostData?.workspace?.name,
+  ]);
+  useRegisterOptionalPaletteActions(hostOverviewPaletteActions);
+
   const sidebarElement = (
     <GridV2Sidebar
       workspaceData={hostData}
@@ -392,10 +493,14 @@ export function HostOverviewPage() {
       onOpenWorkspace={(hostId) =>
         void navigate({ to: "/workspace/$workspace", params: { workspace: hostId } })
       }
+      onOpenWelcome={
+        clientTabs ? () => clientTabs.openClientTab({ kind: "welcome" }) : undefined
+      }
     />
   );
 
   const engineReachable = Boolean(hostData?.engine?.reachable);
+  const showingClientTab = Boolean(clientTabs?.activeClientTab);
 
   return (
     <div className="h-full bg-bg-chrome text-text-primary">
@@ -422,7 +527,12 @@ export function HostOverviewPage() {
               : "bg-bg-chrome"
           }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
         >
-          <div className="flex-1 min-h-0 overflow-y-auto pt-6 px-4 sm:px-6 pb-6">
+          {showingClientTab ? (
+            <div className="flex-1 min-h-0 min-w-0 p-2 flex flex-col">
+              <GridV2ClientTabPane canSplitBeside={false} />
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 overflow-y-auto pt-6 px-4 sm:px-6 pb-6">
             <SectionHeading label="Host Overview" className="mb-4" />
 
             {/* 1. PAGES (Grid Pages v2) */}
@@ -833,7 +943,8 @@ export function HostOverviewPage() {
                 Grid {displayVersion(daemonVersion)}
               </div>
             )}
-          </div>
+            </div>
+          )}
         </div>
       </Shell>
 

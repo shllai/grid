@@ -27,6 +27,7 @@ import {
 import { GearIcon, PlusIcon } from "@/components/sidebar/icons";
 import { PlansSection } from "@/components/sidebar/plans-section";
 import { useOptionalToast } from "@/components/toast";
+import { useOptionalClientTabs } from "@/contexts/client-tabs-context";
 import {
   formatHostStatusLabel,
   isLoopbackHostConnection,
@@ -35,6 +36,7 @@ import {
 } from "@/contexts/grid-v2-workspace-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
+import { useHostConnection } from "@/lib/host-connection";
 import {
   resolvePageDisplayTitle,
   resolveTabDisplayTitle,
@@ -158,6 +160,25 @@ function HardDriveIcon({ size = 13, className = "" }: { size?: number; className
   );
 }
 
+function SparklesIcon({ size = 13, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+    </svg>
+  );
+}
+
 function hostStatusDotClass(entry: GridV2HostEntry): string {
   if (entry.available) return "bg-accent-green";
   switch (entry.status) {
@@ -183,6 +204,7 @@ export interface GridV2SidebarProps {
   onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (hostId: string) => void;
   onOpenHostOverview?: () => void;
+  onOpenWelcome?: () => void;
   onOpenSettings?: () => void;
   onDestinationSelected?: () => void;
   onSidebarResizeStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
@@ -199,12 +221,15 @@ export function GridV2Sidebar({
   onOpenPlanQueue,
   onOpenWorkspace,
   onOpenHostOverview,
+  onOpenWelcome,
   onOpenSettings,
   onDestinationSelected,
   onSidebarResizeStart,
   className = "",
 }: GridV2SidebarProps) {
   const ctx = useOptionalGridV2Workspace();
+  const clientTabs = useOptionalClientTabs();
+  const hostConn = useHostConnection();
   const canMutate = Boolean(ctx);
   const planQueue = usePlanQueue();
   const toast = useOptionalToast();
@@ -215,6 +240,37 @@ export function GridV2Sidebar({
   const fallbackHosts = useMemo<GridV2HostEntry[]>(() => {
     if (!propWorkspaceData && ctx) return ctx.hosts;
     const ws = propWorkspaceData?.workspace ?? null;
+    if (!ws && hostConn.mode === "bundled") {
+      if (hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin) {
+        return [];
+      }
+      if (hostConn.status !== "connected") {
+        const key = hostConn.hostId ?? hostConn.origin ?? "bundled";
+        return [
+          {
+            hostKey: key,
+            hostId: hostConn.durableHostId ?? hostConn.hostId,
+            name: hostConn.name ?? hostConn.hostId ?? "Host",
+            connection: hostConn,
+            status: hostConn.status,
+            available: false,
+            isLocal: isLoopbackHostConnection(hostConn),
+            latencyMs: null,
+            loading: hostConn.status === "connecting",
+            mutating: false,
+            error: hostConn.error
+              ? { kind: "request_error", message: hostConn.error }
+              : null,
+            engine: null,
+            workspaceData: null,
+            workspace: null,
+            selection: { visible_tab_ids: [] },
+            pages: [],
+            reconciledTabs: {},
+          },
+        ];
+      }
+    }
     const key = ws?.host_id ?? "default";
     const sel =
       propWorkspaceData?.selection ??
@@ -257,7 +313,7 @@ export function GridV2Sidebar({
         reconciledTabs: propWorkspaceData?.tabs ?? {},
       },
     ];
-  }, [propWorkspaceData, ctx, propMutating]);
+  }, [propWorkspaceData, ctx, propMutating, hostConn]);
 
   const hosts = ctx?.hosts ?? fallbackHosts;
   const activeHostKey = ctx?.hostKey ?? hosts[0]?.hostKey ?? "";
@@ -692,6 +748,14 @@ export function GridV2Sidebar({
 
       {/* Scrollable Workspaces + Plans rail */}
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-2">
+        {hostModels.length === 0 && (
+          <div
+            data-testid="grid-v2-sidebar-zero-hosts"
+            className="rounded border border-dashed border-border/70 bg-bg-inset/50 px-2.5 py-2 text-[11px] text-text-secondary"
+          >
+            No hosts connected
+          </div>
+        )}
         {hostModels.map(({ entry, models }) => {
           const isActiveHost = entry.hostKey === activeHostKey;
           const folded = isHostFolded(entry.hostKey);
@@ -705,9 +769,16 @@ export function GridV2Sidebar({
           const isNewPageRowDropOver = dropOverKey === newPageRowDropKey;
           const isNewPageSpaceDropOver = dropOverKey === newPageSpaceDropKey;
 
+          const unfocusNonSplitClientTab = () => {
+            if (clientTabs && !clientTabs.splitBeside && clientTabs.activeClientTabId !== null) {
+              clientTabs.focusClientTab(null);
+            }
+          };
+
           const callbacks: SidebarRowCallbacks = {
             onSelectPage: (pageId) => {
               expandPage(entry.hostKey, pageId);
+              unfocusNonSplitClientTab();
               if (ctx) {
                 void ctx.selectHostPage(entry.hostKey, pageId);
               } else if (propOnSelectPage) {
@@ -720,6 +791,7 @@ export function GridV2Sidebar({
               onDestinationSelected?.();
             },
             onSelectTab: (tabId) => {
+              unfocusNonSplitClientTab();
               if (ctx) {
                 void ctx.selectHostTab(entry.hostKey, tabId);
               } else if (propOnSelectPage) {
@@ -851,7 +923,10 @@ export function GridV2Sidebar({
                   type="button"
                   data-testid={`grid-v2-host-btn-${entry.hostKey}`}
                   aria-pressed={isActiveHost}
-                  onClick={() => ctx?.selectHost(entry.hostKey)}
+                  onClick={() => {
+                    unfocusNonSplitClientTab();
+                    ctx?.selectHost(entry.hostKey);
+                  }}
                   className="flex items-center gap-1.5 flex-1 min-w-0 text-left py-1 pr-1"
                 >
                   {entry.isLocal ? (
@@ -1068,10 +1143,28 @@ export function GridV2Sidebar({
         )}
         <button
           type="button"
+          data-testid="grid-v2-nav-welcome"
+          onClick={() => {
+            if (onOpenWelcome) {
+              onOpenWelcome();
+            } else if (clientTabs) {
+              clientTabs.openClientTab({ kind: "welcome" });
+            }
+            onDestinationSelected?.();
+          }}
+          className="w-full flex items-center gap-2 rounded px-2 py-1 min-h-[26px] coarse:min-h-[36px] text-left text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised transition-colors"
+        >
+          <SparklesIcon size={13} className="shrink-0" />
+          <span className="truncate">Welcome</span>
+        </button>
+        <button
+          type="button"
           data-testid="grid-v2-nav-settings"
           onClick={() => {
             if (onOpenSettings) {
               onOpenSettings();
+            } else if (clientTabs && (!hosts.length || !hosts.some((h) => h.available))) {
+              clientTabs.openClientTab({ kind: "settings", settingsSection: "general" });
             } else {
               openSettings(SETTINGS_PLACES.general);
             }

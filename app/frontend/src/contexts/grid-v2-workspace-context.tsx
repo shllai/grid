@@ -294,6 +294,20 @@ function emptySlice(): HostWorkspaceSlice {
 
 const EMPTY_SELECTION: WorkspaceSelection = { visible_tab_ids: [] };
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const ZERO_HOST_CONNECTION: HostConnection = {
+  hostId: null,
+  durableHostId: null,
+  name: null,
+  origin: "",
+  wsOrigin: "",
+  canonicalUrl: null,
+  mode: "bundled",
+  negotiatedApiVersion: null,
+  health: null,
+  status: "offline",
+  error: null,
+  errorCode: null,
+};
 
 export function isLoopbackHostConnection(conn: HostConnection): boolean {
   const rawOrigin = conn.origin?.trim() || "";
@@ -612,14 +626,29 @@ export function GridV2WorkspaceProvider({
     });
   }, [inShell, shellHosts?.servers, activeConn]);
 
+  const isZeroHostMode =
+    (hostsProp !== undefined && hostsProp.length === 0) ||
+    (hostsProp === undefined &&
+      !connectionOverride &&
+      shellConnections.length === 0 &&
+      activeConn.mode === "bundled" &&
+      activeConn.status === "offline" &&
+      !activeConn.hostId &&
+      !activeConn.origin);
+
   const baseHosts = useMemo<HostConnection[]>(() => {
+    if (isZeroHostMode) return [];
     if (hostsProp && hostsProp.length > 0) return hostsProp;
     if (shellConnections.length > 0) return shellConnections;
     return [connectionOverride ?? activeConn];
-  }, [hostsProp, shellConnections, connectionOverride, activeConn]);
+  }, [isZeroHostMode, hostsProp, shellConnections, connectionOverride, activeConn]);
 
   const [internalHostKey, setInternalHostKey] = useState<string>(() =>
-    hostKeyForConnection(connectionOverride ?? baseHosts[0] ?? activeConn),
+    hostKeyForConnection(
+      isZeroHostMode
+        ? ZERO_HOST_CONNECTION
+        : (connectionOverride ?? baseHosts[0] ?? activeConn),
+    ),
   );
 
   // Sync internal host key if baseHosts shifts and current key disappears.
@@ -632,6 +661,7 @@ export function GridV2WorkspaceProvider({
   }, [baseHosts, connectionOverride, internalHostKey]);
 
   const conn = useMemo<HostConnection>(() => {
+    if (isZeroHostMode) return ZERO_HOST_CONNECTION;
     if (connectionOverride) return connectionOverride;
     if (hostsProp && hostsProp.length > 0) {
       return (
@@ -639,16 +669,17 @@ export function GridV2WorkspaceProvider({
       );
     }
     return activeConn;
-  }, [connectionOverride, hostsProp, internalHostKey, activeConn]);
+  }, [isZeroHostMode, connectionOverride, hostsProp, internalHostKey, activeConn]);
 
   const registeredHosts = useMemo<HostConnection[]>(() => {
+    if (isZeroHostMode) return [];
     const list = [...baseHosts];
     const activeKey = hostKeyForConnection(conn);
     if (!list.some((h) => hostKeyForConnection(h) === activeKey)) {
       list.unshift(conn);
     }
     return list;
-  }, [baseHosts, conn]);
+  }, [isZeroHostMode, baseHosts, conn]);
 
   const hostKey = hostKeyForConnection(conn);
   const hostReady = isConnReadyForFetch(conn);
@@ -2310,7 +2341,7 @@ export function GridV2WorkspaceProvider({
       workspaceData,
       workspace,
       engine: workspaceData?.engine ?? null,
-      loading: currentSlice.loading,
+      loading: isZeroHostMode ? false : currentSlice.loading,
       mutating: currentSlice.mutatingCount > 0,
       error: currentSlice.error,
       lastSyncNotice: currentSlice.lastSyncNotice,

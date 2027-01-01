@@ -24,7 +24,6 @@ import {
   canAddShellHostDirect,
   canConfirmedRemoveShellHost,
   canControlShellLocalDaemon,
-  canOpenShellDeepLink,
   canQueryShellLocalTailnet,
   canRemoveShellHost,
   canSetShellHostEntryUrl,
@@ -112,7 +111,6 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [openLinkOpen, setOpenLinkOpen] = useState(false);
   const localTransport = useLocalTransportStatus();
-  const canOpenLink = canOpenShellDeepLink();
 
   const canAddDirect = canAddShellHostDirect() || canUseShellHosts();
   const useShellHosts = canUseShellHosts();
@@ -787,27 +785,6 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                 Remove Host
               </Control>
             )}
-            {canOpenLink && (
-              <Control
-                data-testid="bundled-open-link-trigger"
-                onClick={() => setOpenLinkOpen(true)}
-                variant="chip"
-              >
-                Open link in Grid
-              </Control>
-            )}
-          </div>
-        )}
-
-        {hostConn.status === "offline" && canOpenLink && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Control
-              data-testid="bundled-open-link-trigger"
-              onClick={() => setOpenLinkOpen(true)}
-              variant="chip"
-            >
-              Open link in Grid
-            </Control>
           </div>
         )}
 

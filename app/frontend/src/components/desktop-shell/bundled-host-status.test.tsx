@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BundledHostStatus } from "./bundled-host-status";
 import {
   clearAllHostAuthTokensForTest,
@@ -562,5 +562,45 @@ describe("BundledHostStatus", () => {
     const alert = controls.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("Grid server cannot open its saved workspace");
     expect(alert?.textContent).toContain("Move state.db to a backup folder");
+  });
+
+  it("never promotes Open link in Grid as a startup hero button while keeping File-menu prompt IPC wired", async () => {
+    let openPromptCb: (() => void) | null = null;
+    (window as { gridShell?: unknown }).gridShell = {
+      version: "4.1.0",
+      platform: "darwin",
+      deeplink: {
+        open: vi.fn(),
+        onError: () => () => {},
+        onPromptOpen: (cb: () => void) => {
+          openPromptCb = cb;
+          return () => {
+            openPromptCb = null;
+          };
+        },
+      },
+    };
+
+    render(
+      <BundledHostStatus
+        hostConn={makeConn({
+          hostId: null,
+          name: null,
+          origin: "",
+          status: "offline",
+          error: null,
+          errorCode: null,
+        })}
+      />,
+    );
+
+    expect(screen.queryByTestId("bundled-open-link-trigger")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open link in Grid" })).toBeNull();
+
+    // Desktop File menu IPC still opens OpenLinkDialog cleanly
+    act(() => {
+      openPromptCb?.();
+    });
+    expect(await screen.findByTestId("open-link-dialog")).toBeInTheDocument();
   });
 });

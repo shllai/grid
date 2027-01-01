@@ -29,6 +29,7 @@ import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-wor
 import type { PaletteAction } from "@/components/command-palette";
 import { HELP_URL } from "@/components/global-chrome";
 import { HELP_TOPICS, helpTopicActionId, helpTopicPaletteLabel, openHelpTopic } from "@/lib/help-topics";
+import { useHostConnection } from "@/lib/host-connection";
 import { withShortcutHints } from "@/lib/keybindings";
 import { canChangeShellZoom, canCloseShellWindow, canNewShellWindow, canUseShellPrefs, changeShellZoom, closeShellWindow, isShell, listShellServers, newShellWindow, switchShellServer } from "@/lib/shell";
 import { focusSidebarCurrentRow } from "@/lib/sidebar-events";
@@ -114,12 +115,14 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const { addToast } = useToast();
   const { openNewSheet } = useNewSheet();
   const { byAction: bindingByAction, host: bindingHost } = useKeybindings();
+  const hostConn = useHostConnection();
+  const hostReady = hostConn.mode !== "bundled" || hostConn.status === "connected";
   const [hopData, setHopData] = useState<HopReposResponse>({ status: "missing", repos: [] });
   const [gridHostId, setGridHostId] = useState<string>("");
   const [gridPages, setGridPages] = useState<PageV2[]>([]);
 
   useEffect(() => {
-    if (typeof getHopRepos !== "function") return;
+    if (!hostReady || typeof getHopRepos !== "function") return;
     let cancelled = false;
     void getHopRepos()
       .then((res) => {
@@ -129,10 +132,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     return () => {
       cancelled = true;
     };
-  }, [paletteOpen]);
+  }, [paletteOpen, hostReady]);
 
   useEffect(() => {
-    if (typeof fetchGridV2Workspace !== "function") return;
+    if (!hostReady || typeof fetchGridV2Workspace !== "function") return;
     let cancelled = false;
     void fetchGridV2Workspace()
       .then((res) => {
@@ -149,7 +152,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     return () => {
       cancelled = true;
     };
-  }, [paletteOpen]);
+  }, [paletteOpen, hostReady]);
 
   let workspaceParam: string | undefined;
   let planParam: string | undefined;

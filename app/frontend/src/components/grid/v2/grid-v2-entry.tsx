@@ -21,6 +21,11 @@ import {
   useOptionalChromeState,
 } from "@/contexts/chrome-context";
 import {
+  ClientTabsProvider,
+  useClientTabs,
+  useOptionalClientTabs,
+} from "@/contexts/client-tabs-context";
+import {
   GridV2WorkspaceProvider,
   formatHostStatusLabel,
   useGridV2Workspace,
@@ -47,7 +52,11 @@ import {
   triggerGridV2TabExport,
 } from "@/lib/grid-v2-tab-actions";
 import { resolvePlanSlugFromProjectRef } from "@/lib/grid-v2-view-adapters";
-import { useLocalTransportStatus, type HostConnection } from "@/lib/host-connection";
+import {
+  useHostConnection,
+  useLocalTransportStatus,
+  type HostConnection,
+} from "@/lib/host-connection";
 import {
   onShellDeepLinkError,
   onShellDeepLinkPromptOpen,
@@ -71,6 +80,7 @@ import {
   type TabKind,
   type TabMoveTarget,
 } from "@/types/grid-v2";
+import { GridV2ClientTabPane } from "./grid-v2-client-tab-pane";
 import { GridV2CloseConfirmDialog } from "./grid-v2-close-confirm-dialog";
 import { GridV2Footer } from "./grid-v2-footer";
 import {
@@ -149,8 +159,12 @@ function defaultSpecForKind(kind: Exclude<TabKind, "plan">): NewTabSpec {
 function EnsureStandaloneProviders({ children }: { children: React.ReactNode }) {
   const hasChrome = useOptionalChromeState() !== null;
   const hasToast = useOptionalToast() !== null;
+  const hasClientTabs = useOptionalClientTabs() !== null;
 
   let content = children;
+  if (!hasClientTabs) {
+    content = <ClientTabsProvider>{content}</ClientTabsProvider>;
+  }
   if (!hasChrome) {
     content = <ChromeProvider>{content}</ChromeProvider>;
   }
@@ -169,18 +183,22 @@ interface TabResolveErrorState {
 
 function GridV2InnerShell({
   liveViews = false,
+  hasExplicitHosts = false,
   initialTabId,
   initialTargetUrl,
   onOpenWorkspace,
   onOpenHostOverview,
 }: {
   liveViews?: boolean;
+  hasExplicitHosts?: boolean;
   initialTabId?: string;
   initialTargetUrl?: string;
   onOpenWorkspace?: (targetHostId: string) => void;
   onOpenHostOverview?: () => void;
 }) {
   const ctx = useGridV2Workspace();
+  const clientTabs = useClientTabs();
+  const hostConn = useHostConnection();
   const {
     hostKey,
     hostId,
@@ -262,6 +280,59 @@ function GridV2InnerShell({
     () => hosts.find((h) => h.hostKey === hostKey) ?? hosts[0],
     [hosts, hostKey],
   );
+
+  // Auto-open ephemeral Welcome client tab on zero-host mount (ref-guarded so
+  // explicitly closing Welcome never forces a reopen loop).
+  const autoOpenedZeroHostsRef = useRef(false);
+  useEffect(() => {
+    if (hosts.length === 0) {
+      if (!autoOpenedZeroHostsRef.current && clientTabs.tabs.length === 0) {
+        autoOpenedZeroHostsRef.current = true;
+        clientTabs.openClientTab({ kind: "welcome" });
+      }
+    } else {
+      autoOpenedZeroHostsRef.current = false;
+    }
+  }, [hosts.length, clientTabs]);
+
+  // In bundled Electron mode (without explicit harness host overrides), open a
+  // non-blocking client-local Welcome or Host Recovery tab while the active
+  // host is offline/errored and close it automatically upon reconnect.
+  const autoBundledTabIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (hasExplicitHosts || hostConn.mode !== "bundled") return;
+    if (hostConn.status === "connected") {
+      if (autoBundledTabIdRef.current) {
+        clientTabs.closeClientTab(autoBundledTabIdRef.current);
+        autoBundledTabIdRef.current = null;
+      }
+      return;
+    }
+    const isZeroHostOffline =
+      hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin;
+    if (isZeroHostOffline) {
+      const opened = clientTabs.openClientTab({ kind: "welcome" });
+      autoBundledTabIdRef.current = opened.id;
+    } else {
+      const hKey = hostConn.hostId ?? hostConn.origin ?? "bundled";
+      const opened = clientTabs.openClientTab({
+        kind: "host-recovery",
+        hostKey: hKey,
+        hostId: hostConn.durableHostId ?? hostConn.hostId,
+        hostName: hostConn.name ?? hostConn.hostId ?? "Host",
+      });
+      autoBundledTabIdRef.current = opened.id;
+    }
+  }, [
+    hasExplicitHosts,
+    hostConn.mode,
+    hostConn.status,
+    hostConn.hostId,
+    hostConn.durableHostId,
+    hostConn.origin,
+    hostConn.name,
+    clientTabs,
+  ]);
 
   // Resolve and focus initial `/tab_<12>` or canonical HTTPS URL without falling back on error.
   useEffect(() => {
@@ -457,16 +528,44 @@ function GridV2InnerShell({
     [handleOpenPlanTabBySlug, planQueue],
   );
 
+  const handleOpenWelcomeTab = useCallback(() => {
+    clientTabs.openClientTab({ kind: "welcome" });
+  }, [clientTabs]);
+
+  const handleOpenClientSettingsTab = useCallback(
+    (section: string = "general") => {
+      clientTabs.openClientTab({ kind: "settings", settingsSection: section });
+    },
+    [clientTabs],
+  );
+
+  const handleOpenClientHostOverviewTab = useCallback(() => {
+    clientTabs.openClientTab({
+      kind: "host-overview",
+      hostKey: activeHostEntry?.hostKey,
+      hostId: activeHostEntry?.hostId,
+      hostName: activeHostEntry?.name,
+    });
+  }, [activeHostEntry?.hostId, activeHostEntry?.hostKey, activeHostEntry?.name, clientTabs]);
+
   const handleOpenSettingsTab = useCallback(
     (section: string = "general") => {
-      if (workspace && selectedPage) {
+      // With 0 hosts or an offline/unavailable host, always open the ephemeral
+      // client-local Settings tab with zero backend writes.
+      if (hosts.length === 0 || !workspace || activeHostEntry?.available === false) {
+        clientTabs.openClientTab({ kind: "settings", settingsSection: section });
+        return;
+      }
+      if (selectedPage) {
         const existingId = allTabIds(selectedPage.layout).find(
           (tid) => workspace.tabs[tid]?.kind === "settings",
         );
         if (existingId) {
+          if (!clientTabs.splitBeside) clientTabs.focusClientTab(null);
           void ctx.selectTab(existingId);
           return;
         }
+        if (!clientTabs.splitBeside) clientTabs.focusClientTab(null);
         void ctx.createFocusedTab(
           selectedPage.id,
           { kind: "settings", title: "Settings", settings: { section } },
@@ -474,12 +573,13 @@ function GridV2InnerShell({
         );
         return;
       }
+      if (!clientTabs.splitBeside) clientTabs.focusClientTab(null);
       void ctx.createSoloPage(
         { kind: "settings", title: "Settings", settings: { section } },
         { select: true },
       );
     },
-    [ctx, selectedPage, workspace],
+    [activeHostEntry?.available, clientTabs, ctx, hosts.length, selectedPage, workspace],
   );
 
   const handleCreateTabInFocusedOrTopLeft = useCallback(
@@ -760,6 +860,12 @@ function GridV2InnerShell({
           return;
         case "smart-close-surface":
         case "terminate-surface":
+          if (clientTabs.activeClientTab && !clientTabs.splitBeside) {
+            e.preventDefault();
+            e.stopPropagation();
+            clientTabs.closeClientTab(clientTabs.activeClientTab.id);
+            return;
+          }
           if (!focusedTab) return;
           e.preventDefault();
           e.stopPropagation();
@@ -852,6 +958,7 @@ function GridV2InnerShell({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
     bindings,
+    clientTabs,
     ctx,
     focusedTab,
     handleCreateTabInFocusedOrTopLeft,
@@ -881,33 +988,79 @@ function GridV2InnerShell({
   }, [focusedTab]);
 
   const focusedAddress = focusedTab ? ctx.getTabAddress(focusedTab.id) : null;
+  const hasVisibleHostPage = Boolean(
+    workspace && selectedPage && activeHostEntry?.available !== false,
+  );
+  const clientTabOccludesHostTab = Boolean(
+    clientTabs.activeClientTab && !clientTabs.splitBeside,
+  );
 
   // Command Palette action registration (Constitution Principle V).
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const actions: PaletteAction[] = [
       {
-        id: "grid-v2-new-tab",
-        label: "New Tab",
-        description: "in active Pane",
-        shortcut: chordHintFor("create-window", bindings, keybindingHost.platform),
-        onSelect: () => handleCreateTabInFocusedOrTopLeft("terminal"),
-      },
-      {
-        id: "grid-v2-open-plan-tab",
-        label: "Open Plan Tab",
-        description: "open a first-class Plan DAG/List Tab",
-        onSelect: () => setPlanPickerTarget({ open: true, anchorTabId: null }),
+        id: "client-tab-open-welcome",
+        label: "Open Welcome Tab",
+        description: "Open ephemeral client-local Welcome tab",
+        onSelect: handleOpenWelcomeTab,
       },
       {
         id: "grid-v2-open-settings-tab",
         label: "Open Settings Tab",
-        description: "open or focus inline Settings Tab",
+        description: "Open ephemeral client-local Settings tab",
         shortcut: chordHintFor("settings-open", bindings, keybindingHost.platform),
-        onSelect: () => handleOpenSettingsTab("general"),
+        onSelect: () => handleOpenClientSettingsTab("general"),
+      },
+      {
+        id: "client-tab-open-host-overview",
+        label: "Open Host Overview Tab",
+        description: activeHostEntry
+          ? `${activeHostEntry.name} · Host (client-local)`
+          : "Open ephemeral client-local Host Overview tab",
+        onSelect: handleOpenClientHostOverviewTab,
       },
     ];
 
-    if (focusedTab) {
+    if (clientTabs.activeClientTab) {
+      const activeCt = clientTabs.activeClientTab;
+      if (hasVisibleHostPage) {
+        actions.push({
+          id: "client-tab-toggle-split",
+          label: clientTabs.splitBeside
+            ? "Dock Client Tab in Active Pane"
+            : "Split Client Tab Beside Active Pane",
+          description: activeCt.title,
+          onSelect: () => clientTabs.setSplitBeside(!clientTabs.splitBeside),
+        });
+      }
+      actions.push({
+        id: "client-tab-close-active",
+        label: "Close Client Tab",
+        description: activeCt.title,
+        shortcut: chordHintFor("kill-window", bindings, keybindingHost.platform),
+        onSelect: () => clientTabs.closeClientTab(activeCt.id),
+      });
+    }
+
+    if (activeHostEntry?.available) {
+      actions.push(
+        {
+          id: "grid-v2-new-tab",
+          label: "New Tab",
+          description: "in active Pane",
+          shortcut: chordHintFor("create-window", bindings, keybindingHost.platform),
+          onSelect: () => handleCreateTabInFocusedOrTopLeft("terminal"),
+        },
+        {
+          id: "grid-v2-open-plan-tab",
+          label: "Open Plan Tab",
+          description: "open a first-class Plan DAG/List Tab",
+          onSelect: () => setPlanPickerTarget({ open: true, anchorTabId: null }),
+        },
+      );
+    }
+
+    if (focusedTab && !clientTabOccludesHostTab) {
       if (focusedTab.kind === "terminal" && workspace) {
         const isHostOp = workspace.host_operator_tab_id === focusedTab.id;
         actions.push(
@@ -1138,7 +1291,10 @@ function GridV2InnerShell({
 
     return actions;
   }, [
+    activeHostEntry,
     bindings,
+    clientTabOccludesHostTab,
+    clientTabs,
     ctx,
     focusedAddress,
     focusedTab,
@@ -1149,7 +1305,10 @@ function GridV2InnerShell({
     handleClearPlanOperator,
     handleCreateTabInFocusedOrTopLeft,
     handleExportTab,
-    handleOpenSettingsTab,
+    handleOpenClientHostOverviewTab,
+    handleOpenClientSettingsTab,
+    handleOpenWelcomeTab,
+    hasVisibleHostPage,
     keybindingHost.platform,
     maximizedTabId,
     planQueue?.detail,
@@ -1167,6 +1326,7 @@ function GridV2InnerShell({
       onOpenPlanQueue={handleOpenPlanQueueTabBySlug}
       onOpenWorkspace={onOpenWorkspace}
       onOpenHostOverview={onOpenHostOverview}
+      onOpenWelcome={handleOpenWelcomeTab}
       onOpenSettings={() => handleOpenSettingsTab("general")}
       onDestinationSelected={handleDestinationSelected}
       className="h-full"
@@ -1180,6 +1340,8 @@ function GridV2InnerShell({
       data-selected-page-id={selection.selected_page_id ?? ""}
       data-focused-tab-id={selection.focused_tab_id ?? ""}
       data-visible-tab-ids={selection.visible_tab_ids.join(",")}
+      data-active-client-tab-id={clientTabs.activeClientTabId ?? ""}
+      data-client-tab-split={String(clientTabs.splitBeside)}
       className="h-full w-full min-h-0 flex flex-col bg-bg-chrome text-text-primary font-mono"
     >
       <div className="flex-1 min-h-0">
@@ -1310,33 +1472,7 @@ function GridV2InnerShell({
                     Return to Workspace
                   </button>
                 </div>
-              ) : activeHostEntry && !activeHostEntry.available ? (
-                <div
-                  data-testid="grid-v2-host-offline-stage"
-                  className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-secondary"
-                >
-                  <div className="text-sm font-semibold text-text-primary">
-                    {activeHostEntry.name} · {formatHostStatusLabel(activeHostEntry)}
-                  </div>
-                  <div>
-                    {activeHostEntry.connection.error ||
-                      activeHostEntry.error?.message ||
-                      "Host is currently unavailable. Actions stay scoped to this host."}
-                  </div>
-                  {initialTabId && (
-                    <div className="text-[11px] text-text-muted">
-                      Cannot resolve {initialTabId} while host is offline.
-                    </div>
-                  )}
-                </div>
-              ) : (loading && !workspace) || resolvingTarget ? (
-                <div
-                  data-testid="grid-v2-loading"
-                  className="flex-1 flex items-center justify-center text-xs text-text-muted"
-                >
-                  {resolvingTarget ? "Resolving canonical Tab link…" : "Loading Grid Pages workspace…"}
-                </div>
-              ) : workspace && selectedPage ? (
+              ) : hasVisibleHostPage && workspace && selectedPage ? (
                 <GridV2Stage
                   page={selectedPage}
                   workspace={workspace}
@@ -1366,6 +1502,81 @@ function GridV2InnerShell({
                   onAssignPlanOperator={handleAssignPlanOperator}
                   onClearPlanOperator={handleClearPlanOperator}
                 />
+              ) : clientTabs.activeClientTab ? (
+                <div className="flex-1 min-h-0 min-w-0 p-2 flex flex-col">
+                  <GridV2ClientTabPane canSplitBeside={false} />
+                </div>
+              ) : hosts.length === 0 ? (
+                <div
+                  data-testid="grid-v2-zero-hosts-empty"
+                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-xs text-text-secondary"
+                >
+                  <div className="text-sm font-semibold text-text-primary">
+                    No hosts connected
+                  </div>
+                  <div className="max-w-md">
+                    Connect a host from the sidebar or open Welcome / Settings to get started.
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="grid-v2-zero-hosts-open-welcome"
+                      onClick={handleOpenWelcomeTab}
+                      className="rounded border border-border px-3 py-1 text-xs text-text-primary hover:bg-bg-hover"
+                    >
+                      Open Welcome
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="grid-v2-zero-hosts-open-settings"
+                      onClick={() => handleOpenClientSettingsTab("general")}
+                      className="rounded border border-border px-3 py-1 text-xs text-text-primary hover:bg-bg-hover"
+                    >
+                      Open Settings
+                    </button>
+                  </div>
+                </div>
+              ) : activeHostEntry && !activeHostEntry.available ? (
+                <div
+                  data-testid="grid-v2-host-offline-stage"
+                  className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-secondary"
+                >
+                  <div className="text-sm font-semibold text-text-primary">
+                    {activeHostEntry.name} · {formatHostStatusLabel(activeHostEntry)}
+                  </div>
+                  <div>
+                    {activeHostEntry.connection.error ||
+                      activeHostEntry.error?.message ||
+                      "Host is currently unavailable. Actions stay scoped to this host."}
+                  </div>
+                  {initialTabId && (
+                    <div className="text-[11px] text-text-muted">
+                      Cannot resolve {initialTabId} while host is offline.
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="grid-v2-open-host-recovery"
+                    onClick={() =>
+                      clientTabs.openClientTab({
+                        kind: "host-recovery",
+                        hostKey: activeHostEntry.hostKey,
+                        hostId: activeHostEntry.hostId,
+                        hostName: activeHostEntry.name,
+                      })
+                    }
+                    className="mt-1 rounded border border-border px-3 py-1 text-xs text-text-primary hover:bg-bg-hover"
+                  >
+                    Open Recovery
+                  </button>
+                </div>
+              ) : (loading && !workspace) || resolvingTarget ? (
+                <div
+                  data-testid="grid-v2-loading"
+                  className="flex-1 flex items-center justify-center text-xs text-text-muted"
+                >
+                  {resolvingTarget ? "Resolving canonical Tab link…" : "Loading Grid Pages workspace…"}
+                </div>
               ) : (
                 <div
                   data-testid="grid-v2-empty"
@@ -1376,7 +1587,7 @@ function GridV2InnerShell({
               )}
             </div>
 
-            {activeHostEntry?.available !== false && !tabResolveError && workspace && selectedPage && (
+            {hasVisibleHostPage && !tabResolveError && !clientTabOccludesHostTab && (
               <GridV2PageCompose />
             )}
 
@@ -1421,10 +1632,12 @@ function GridV2InnerShell({
 
 function LiveRouterInnerShell({
   liveViews,
+  hasExplicitHosts,
   initialTabId,
   initialTargetUrl,
 }: {
   liveViews: boolean;
+  hasExplicitHosts?: boolean;
   initialTabId?: string;
   initialTargetUrl?: string;
 }) {
@@ -1434,6 +1647,7 @@ function LiveRouterInnerShell({
   return (
     <GridV2InnerShell
       liveViews={liveViews}
+      hasExplicitHosts={hasExplicitHosts}
       initialTabId={initialTabId}
       initialTargetUrl={initialTargetUrl}
       onOpenWorkspace={(targetHostId) =>
@@ -1477,7 +1691,8 @@ export function GridV2ShellEntry({
     return connection;
   }, [hosts, selectedHostId, connection]);
 
-  const effectiveLiveViews = liveViews ?? (!hosts || hosts.length === 0);
+  const hasExplicitHosts = hosts !== undefined;
+  const effectiveLiveViews = liveViews ?? !hasExplicitHosts;
 
   return (
     <EnsureStandaloneProviders>
@@ -1489,12 +1704,14 @@ export function GridV2ShellEntry({
         {effectiveLiveViews ? (
           <LiveRouterInnerShell
             liveViews={effectiveLiveViews}
+            hasExplicitHosts={hasExplicitHosts}
             initialTabId={initialTabId}
             initialTargetUrl={initialTargetUrl}
           />
         ) : (
           <GridV2InnerShell
             liveViews={false}
+            hasExplicitHosts={hasExplicitHosts}
             initialTabId={initialTabId}
             initialTargetUrl={initialTargetUrl}
           />
@@ -1555,5 +1772,15 @@ export const DEFAULT_HARNESS_HOSTS: HostConnection[] = [
  * Chromium independently of the live v1 server.
  */
 export function GridV2HarnessPage() {
-  return <GridV2ShellEntry hosts={DEFAULT_HARNESS_HOSTS} />;
+  const hostsMode =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("hosts")
+      : null;
+  const harnessHosts =
+    hostsMode === "0"
+      ? []
+      : hostsMode === "offline"
+        ? [DEFAULT_HARNESS_HOSTS[2]]
+        : DEFAULT_HARNESS_HOSTS;
+  return <GridV2ShellEntry hosts={harnessHosts} />;
 }
