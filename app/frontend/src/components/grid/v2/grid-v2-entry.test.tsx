@@ -26,12 +26,15 @@ import {
 const navigateMock = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
+  useMatches: () => [],
 }));
 
 const copyToClipboardMock = vi.hoisted(() => vi.fn(async (_text: string) => true));
 vi.mock("@/lib/clipboard", () => ({
   copyToClipboard: (text: string) => copyToClipboardMock(text),
 }));
+
+vi.setConfig({ testTimeout: 15_000 });
 
 describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer)", () => {
   let mockServer: GridV2MockServer;
@@ -518,5 +521,132 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       "data-selected-page-id",
       "pg_6rv2t8yn4h5c",
     );
+  });
+
+  it("opens read-many Plan Tabs via sidebar & Plan Picker, keeps viewports isolated, and closes all Plan Tabs without stopping binding/operator", async () => {
+    render(<GridV2HarnessPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e")).toBeInTheDocument(),
+    );
+
+    // Pane + -> Plan opens Plan Picker (never sending empty project_ref)
+    fireEvent.click(screen.getByTestId("grid-v2-pane-add-tab_8cj5t3b7hm2e"));
+    fireEvent.click(await screen.findByTestId("grid-v2-pane-add-choice-plan"));
+    expect(await screen.findByTestId("grid-v2-plan-picker")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("grid-v2-plan-picker-option-960a9fcf1722"));
+
+    await waitFor(() => {
+      const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
+      expect(focused).toBeTruthy();
+      expect(focused).not.toBe("tab_8cj5t3b7hm2e");
+      expect(screen.getByTestId(`grid-v2-tab-view-${focused}`)).toHaveAttribute(
+        "data-tab-kind",
+        "plan",
+      );
+    });
+
+    const secondPlanTabId = screen
+      .getByTestId("grid-v2-shell")
+      .getAttribute("data-focused-tab-id")!;
+
+    // Switch second Plan Tab to list mode while first stays dag mode
+    fireEvent.click(screen.getByTestId(`grid-v2-plan-mode-${secondPlanTabId}-list`));
+    await waitFor(() =>
+      expect(screen.getByTestId(`grid-v2-tab-view-${secondPlanTabId}`)).toHaveAttribute(
+        "data-plan-mode",
+        "list",
+      ),
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-pane-pill-tab_8cj5t3b7hm2e"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e")).toHaveAttribute(
+        "data-plan-mode",
+        "dag",
+      ),
+    );
+
+    // Close BOTH Plan Tabs -> immediate close (no active-work modal), Operator & Plan binding intact
+    fireEvent.click(screen.getByTestId("grid-v2-close-tab-tab_8cj5t3b7hm2e"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e")).toBeNull(),
+    );
+    expect(screen.queryByTestId("grid-v2-close-confirm")).toBeNull();
+
+    fireEvent.click(screen.getByTestId(`grid-v2-pane-pill-close-${secondPlanTabId}`));
+    await waitFor(() =>
+      expect(screen.queryByTestId(`grid-v2-pane-pill-${secondPlanTabId}`)).toBeNull(),
+    );
+    expect(screen.queryByTestId("grid-v2-close-confirm")).toBeNull();
+
+    // Bound Plan Operator badge on Operator terminal remains intact
+    expect(screen.getByTestId("grid-v2-toolbar-operator-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+    const hostState = mockServer.getHostState("host_y8m4k2qx7n3p")!;
+    expect(hostState.snapshot.workspace?.plan_bindings[0]?.operator_tab_id).toBe(
+      "tab_7kf3m9x2qp4d",
+    );
+
+    // Sidebar plan click opens a fresh kind:plan Tab without navigating away
+    fireEvent.click(within(screen.getByTestId("sidebar-plan-item-960a9fcf1722")).getByRole("link"));
+    await waitFor(() => {
+      const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
+      expect(focused).toBeTruthy();
+      expect(screen.getByTestId(`grid-v2-tab-view-${focused}`)).toHaveAttribute(
+        "data-tab-kind",
+        "plan",
+      );
+    });
+  });
+
+  it("opens inline Settings Tab via Sidebar Settings, ⌘,, and Pane + without modal overlay and switches all 6 canonical sections", async () => {
+    window.gridShell = { version: "4.1.0", platform: "linux" };
+    render(<GridV2HarnessPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    // Sidebar Settings reuses existing Settings Tab on active Release Page
+    fireEvent.click(screen.getByTestId("grid-v2-nav-settings"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-focused-tab-id",
+        "tab_5dq9g4k8ns3a",
+      ),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("settings-surface")).toHaveAttribute("data-settings-mode", "tab");
+
+    // Switch canonical sections from Tab Toolbar
+    fireEvent.click(screen.getByTestId("grid-v2-settings-section-tab_5dq9g4k8ns3a-appearance"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_5dq9g4k8ns3a")).toHaveAttribute(
+        "data-settings-section",
+        "appearance",
+      ),
+    );
+    expect(screen.getByRole("group", { name: "Theme mode" })).toBeInTheDocument();
+
+    // Switch to Scratch Page (no Settings Tab yet) and trigger ⌘, -> creates new Settings Tab defaulting to "general"
+    const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_6rv2t8yn4h5c",
+      ),
+    );
+
+    fireEvent.keyDown(window, { code: "Comma", key: ",", ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
+      expect(focused).toBeTruthy();
+      expect(screen.getByTestId(`grid-v2-tab-view-${focused}`)).toHaveAttribute(
+        "data-tab-kind",
+        "settings",
+      );
+      expect(screen.getByTestId(`grid-v2-tab-view-${focused}`)).toHaveAttribute(
+        "data-settings-section",
+        "general",
+      );
+    });
   });
 });

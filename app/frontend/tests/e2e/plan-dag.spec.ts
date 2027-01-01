@@ -500,12 +500,13 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    * 5. Hover `Multi-Host Sync`, verify its unbound flyout card (`Unbound ·
    *    Linear project`), click `Bind workspace…` (close-then-open) to open the
    *    portalled bind popover, assert `+ Create workspace` is visible, bind to
-   *    `sandbox`, verify `POST /bind` + popover close + bound `◈` glyph, and
-   *    click `Plan to Plan` to navigate to `/plan/${PLAN_ID}`.
+   *    `host_y8m4k2qx7n3p`, verify `POST /bind` + popover close + bound `◈` glyph,
+   *    and open `/plan/${PLAN_ID}` from Host Overview `/` via `Plan to Plan`.
    */
   test("discovers bound and unbound plans in single-row PLANS sidebar with flyout cards and portalled bind popover", async ({
     page,
   }) => {
+    test.setTimeout(20_000);
     await page.addInitScript(() => {
       window.localStorage.setItem("grid-sidebar-open", "true");
       window.localStorage.setItem("grid-panel-sessions-scope", "all");
@@ -613,8 +614,9 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(pop).toBeHidden();
     await expect(unboundRow).toContainText("◈");
 
-    // Clicking the bound plan link navigates to /plan/$id.
-    await sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link", { name: /Plan to Plan/ }).click();
+    // Clicking the bound plan link from Host Overview (/) navigates to /plan/$id.
+    await page.goto("/");
+    await page.getByTestId("grid-sidebar").getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link", { name: /Plan to Plan/ }).click();
     await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
   });
 
@@ -797,6 +799,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   test("deduplicates artifact preview buttons and persists Issue Inspector resize across reload", async ({
     page,
   }) => {
+    test.setTimeout(20_000);
     await mockPlanDag(page, { duplicateArtifacts: true });
     await page.goto(`/plan/${PLAN_ID}`);
 

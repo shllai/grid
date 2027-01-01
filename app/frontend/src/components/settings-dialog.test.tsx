@@ -8,11 +8,11 @@ import { InstanceAccentValueProvider, type InstanceAccent } from "@/contexts/ins
 import { InstanceNameValueProvider, type InstanceName } from "@/contexts/instance-name-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
-import { registrySettingAddress, type SettingsAddressInput } from "@/lib/settings-address";
+import { registrySettingAddress, parseSettingsAddress, type SettingsAddressInput } from "@/lib/settings-address";
 import { commitTelemetryPreference } from "@/lib/palette/telemetry";
 import { hostColorCell } from "@/lib/host-colors";
 import { _resetForTests as resetOverlayPresence } from "@/lib/overlay-presence";
-import { SettingsDialog } from "./settings-dialog";
+import { SettingsDialog, SettingsSurface } from "./settings-dialog";
 
 // Mock the API client module so no real HTTP calls happen in tests.
 vi.mock("@/api/client", async (importOriginal) => {
@@ -1627,6 +1627,46 @@ describe("SettingsDialog", () => {
       // No optimistic update survived the rejection.
       expect(toggle).toHaveAttribute("aria-checked", "false");
       await waitFor(() => expect(toggle).not.toBeDisabled());
+    });
+  });
+
+  describe("SettingsSurface inline Tab mode parity", () => {
+    it("mounts inline without role=dialog, hides inner tablist when requested, and shares registry writes and in-Tab navigation", async () => {
+      vi.mocked(getSettingsEntries).mockResolvedValue([
+        registryEntry("auto_name", "bool", false),
+      ]);
+      const onNavigateAddress = vi.fn();
+
+      render(
+        <ThemeProvider>
+          <ToastProvider>
+            <ChromeProvider>
+              <InstanceAccentValueProvider value={NULL_ACCENT}>
+                <InstanceNameValueProvider value={makeInstanceName()}>
+                  <TestSettingsDialogProvider>
+                    <SettingsSurface
+                      mode="tab"
+                      hideTabList
+                      address={parseSettingsAddress("general")}
+                      onNavigateAddress={onNavigateAddress}
+                    />
+                  </TestSettingsDialogProvider>
+                </InstanceNameValueProvider>
+              </InstanceAccentValueProvider>
+            </ChromeProvider>
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("tablist", { name: "Settings sections" })).toBeNull();
+      const surface = screen.getByTestId("settings-surface");
+      expect(surface).toHaveAttribute("data-settings-mode", "tab");
+
+      const toggle = await screen.findByRole("switch", { name: "Auto-name tabs" });
+      fireEvent.click(toggle);
+      await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ auto_name: true }));
+      expect(onNavigateAddress).not.toHaveBeenCalled();
     });
   });
 });

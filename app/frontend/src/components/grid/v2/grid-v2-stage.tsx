@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { GridTerminalExportHandle } from "@/components/grid-terminal/grid-terminal";
+import type { DagZoomCommand } from "@/components/plan/dag-canvas";
 import { useOptionalToast } from "@/components/toast";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import {
@@ -36,6 +37,7 @@ import {
   type LayoutNodeV2,
   type LayoutPaneNode,
   type PageV2,
+  type PlanTabViewport,
   type ReconciledTabV2,
   type SplitDir,
   type TabKind,
@@ -44,6 +46,7 @@ import {
   type WorkspaceSelection,
 } from "@/types/grid-v2";
 import { GridV2PaneTabBar } from "./grid-v2-pane-tab-bar";
+import type { PlanTabSummary } from "./grid-v2-plan-tab-view";
 import { GridV2TabToolbar } from "./grid-v2-tab-toolbar";
 import { GridV2TabView } from "./grid-v2-tab-view";
 
@@ -67,6 +70,7 @@ export interface GridV2StageProps {
   onUpdateWebviewUrl?: (tabId: string, url: string) => void;
   onUpdateSettingsSection?: (tabId: string, section: string) => void;
   onUpdatePlanMode?: (tabId: string, mode: "dag" | "list") => void;
+  onUpdatePlanViewport?: (tabId: string, viewport: PlanTabViewport) => void;
   onAssignHostOperator?: (tabId: string) => void;
   onClearHostOperator?: () => void;
   onAssignPlanOperator?: (planKey: string, tabId: string) => void;
@@ -197,6 +201,7 @@ export function GridV2Stage({
   onUpdateWebviewUrl,
   onUpdateSettingsSection,
   onUpdatePlanMode,
+  onUpdatePlanViewport,
   onAssignHostOperator,
   onClearHostOperator,
   onAssignPlanOperator,
@@ -218,6 +223,44 @@ export function GridV2Stage({
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<PageDropTarget | null>(null);
   const [stageRectForPreview, setStageRectForPreview] = useState<PageRect | null>(null);
+  const [planSummaries, setPlanSummaries] = useState<Record<string, PlanTabSummary>>({});
+  const [planZoomCommands, setPlanZoomCommands] = useState<Record<string, DagZoomCommand>>({});
+  const zoomSeqRef = useRef(0);
+
+  const handlePlanSummaryChange = useCallback(
+    (tabId: string, summary: PlanTabSummary | null) => {
+      setPlanSummaries((prev) => {
+        if (summary === null) {
+          if (!(tabId in prev)) return prev;
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        }
+        const cur = prev[tabId];
+        if (
+          cur &&
+          cur.done === summary.done &&
+          cur.total === summary.total &&
+          cur.zoom === summary.zoom
+        ) {
+          return prev;
+        }
+        return { ...prev, [tabId]: summary };
+      });
+    },
+    [],
+  );
+
+  const handlePlanZoomAction = useCallback(
+    (tabId: string, cmd: { delta?: number; fit?: boolean }) => {
+      const id = ++zoomSeqRef.current;
+      setPlanZoomCommands((prev) => ({
+        ...prev,
+        [tabId]: { id, ...cmd },
+      }));
+    },
+    [],
+  );
 
   useEffect(() => {
     setPreviewWeightsMap({});
@@ -491,6 +534,9 @@ export function GridV2Stage({
             onUpdateWebviewUrl={onUpdateWebviewUrl}
             onUpdateSettingsSection={onUpdateSettingsSection}
             onUpdatePlanMode={onUpdatePlanMode}
+            onUpdatePlanViewport={onUpdatePlanViewport}
+            onPlanZoomAction={(cmd) => handlePlanZoomAction(activeTab.id, cmd)}
+            planSummary={planSummaries[activeTab.id] ?? null}
             onDragStartTab={(tid) => setDraggingTabId(tid)}
             onDragEndTab={() => {
               clearActiveGridTabDrag();
@@ -509,10 +555,15 @@ export function GridV2Stage({
               selection={selection}
               liveViews={liveViews}
               findOpen={findOpenTabId === activeTab.id}
+              planZoomCommand={planZoomCommands[activeTab.id] ?? null}
               onFindOpenChange={onFindOpenChange}
               onRegisterExportHandle={onRegisterExportHandle}
               onFocusTab={onSelectTab}
+              onSelectTab={onSelectTab}
               onRespawnTab={onRespawnTab}
+              onUpdatePlanViewport={onUpdatePlanViewport}
+              onPlanSummaryChange={handlePlanSummaryChange}
+              onUpdateSettingsSection={onUpdateSettingsSection}
             />
           ) : (
             <div className="p-3 text-xs text-text-muted font-mono">Empty pane</div>

@@ -16,8 +16,18 @@ import { isSelfHost } from "@/lib/shell-strip";
 import { deriveUIColors } from "@/themes";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
+function useSafeInstanceAccent() {
+  try {
+    return useInstanceAccent();
+  } catch {
+    return null;
+  }
+}
+
 export function HostColorControl() {
-  const { color, setColor } = useInstanceAccent();
+  const accent = useSafeInstanceAccent();
+  const color = accent?.color ?? null;
+  const setColor = accent?.setColor ?? (() => {});
   const { theme } = useTheme();
   const shellServers = useShellServers();
   const shell = isShell();

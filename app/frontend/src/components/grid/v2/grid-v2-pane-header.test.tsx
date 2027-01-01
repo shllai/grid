@@ -414,4 +414,95 @@ describe("GridV2 Pane Tab Bar & Tab Toolbar", () => {
     fireEvent.click(await screen.findByTestId("grid-v2-plan-operator-option-tab_9fx2r6m3vw7b"));
     expect(onAssignPlanOperator).toHaveBeenCalledWith("shllai:960a9fcf1722", "tab_9fx2r6m3vw7b");
   });
+
+  it("projects Plan zoom/fit, progress, bucket/canceled filter popover, and canonical 6-tab Settings sections in GridV2TabToolbar", async () => {
+    const doc = withOrigin.workspace!;
+    const rec = withOrigin.tabs!;
+    const onPlanZoomAction = vi.fn();
+    const onUpdatePlanViewport = vi.fn();
+    const onUpdateSettingsSection = vi.fn();
+
+    render(
+      <ToastProvider>
+        <div>
+          <GridV2TabToolbar
+            tab={doc.tabs["tab_8cj5t3b7hm2e"]}
+            reconciled={rec["tab_8cj5t3b7hm2e"]}
+            workspace={doc}
+            selection={withOrigin.selection}
+            isSolo={false}
+            paneCount={2}
+            paneWidth={640}
+            isMaximized={false}
+            planSummary={{ done: 2, total: 5, zoom: 1.15 }}
+            onPlanZoomAction={onPlanZoomAction}
+            onUpdatePlanViewport={onUpdatePlanViewport}
+            onSplitTab={vi.fn()}
+            onCloseTab={vi.fn()}
+            onToggleMaximize={vi.fn()}
+            onCreateTabInPane={vi.fn()}
+            onRenameTab={vi.fn()}
+            onMoveTabToPage={vi.fn()}
+            onMoveTabToNewPage={vi.fn()}
+          />
+          <GridV2TabToolbar
+            tab={doc.tabs["tab_5dq9g4k8ns3a"]}
+            reconciled={rec["tab_5dq9g4k8ns3a"]}
+            workspace={doc}
+            selection={withOrigin.selection}
+            isSolo={false}
+            paneCount={2}
+            paneWidth={640}
+            isMaximized={false}
+            onSplitTab={vi.fn()}
+            onCloseTab={vi.fn()}
+            onToggleMaximize={vi.fn()}
+            onCreateTabInPane={vi.fn()}
+            onRenameTab={vi.fn()}
+            onMoveTabToPage={vi.fn()}
+            onMoveTabToNewPage={vi.fn()}
+            onUpdateSettingsSection={onUpdateSettingsSection}
+          />
+        </div>
+      </ToastProvider>,
+    );
+
+    expect(screen.getByTestId("grid-v2-plan-progress-tab_8cj5t3b7hm2e")).toHaveTextContent("2/5");
+    expect(screen.getByTestId("grid-v2-plan-zoom-pct-tab_8cj5t3b7hm2e")).toHaveTextContent("115%");
+
+    fireEvent.click(screen.getByTestId("grid-v2-plan-zoom-in-tab_8cj5t3b7hm2e"));
+    expect(onPlanZoomAction).toHaveBeenLastCalledWith({ delta: 0.1 });
+    fireEvent.click(screen.getByTestId("grid-v2-plan-zoom-out-tab_8cj5t3b7hm2e"));
+    expect(onPlanZoomAction).toHaveBeenLastCalledWith({ delta: -0.1 });
+    fireEvent.click(screen.getByTestId("grid-v2-plan-zoom-fit-tab_8cj5t3b7hm2e"));
+    expect(onPlanZoomAction).toHaveBeenLastCalledWith({ fit: true });
+
+    // Filter popover updates bucket & Show canceled
+    fireEvent.click(screen.getByTestId("grid-v2-plan-filter-btn-tab_8cj5t3b7hm2e"));
+    fireEvent.click(
+      await screen.findByTestId("grid-v2-plan-filter-bucket-tab_8cj5t3b7hm2e-HITL_ACTIONABLE"),
+    );
+    expect(onUpdatePlanViewport).toHaveBeenLastCalledWith(
+      "tab_8cj5t3b7hm2e",
+      expect.objectContaining({
+        filters: expect.objectContaining({ bucket: "HITL_ACTIONABLE" }),
+      }),
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-plan-filter-canceled-tab_8cj5t3b7hm2e"));
+    expect(onUpdatePlanViewport).toHaveBeenLastCalledWith(
+      "tab_8cj5t3b7hm2e",
+      expect.objectContaining({
+        filters: expect.objectContaining({ show_canceled: "true" }),
+      }),
+    );
+
+    // Canonical 6-tab Settings buttons
+    for (const sec of ["general", "appearance", "agents", "hosts", "shortcuts", "all"]) {
+      expect(
+        screen.getByTestId(`grid-v2-settings-section-tab_5dq9g4k8ns3a-${sec}`),
+      ).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByTestId("grid-v2-settings-section-tab_5dq9g4k8ns3a-appearance"));
+    expect(onUpdateSettingsSection).toHaveBeenCalledWith("tab_5dq9g4k8ns3a", "appearance");
+  });
 });

@@ -178,6 +178,7 @@ export interface GridV2SidebarProps {
   onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (hostId: string) => void;
   onOpenHostOverview?: () => void;
+  onOpenSettings?: () => void;
   onDestinationSelected?: () => void;
   onSidebarResizeStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
   className?: string;
@@ -193,6 +194,7 @@ export function GridV2Sidebar({
   onOpenPlanQueue,
   onOpenWorkspace,
   onOpenHostOverview,
+  onOpenSettings,
   onDestinationSelected,
   onSidebarResizeStart,
   className = "",
@@ -993,7 +995,11 @@ export function GridV2Sidebar({
           type="button"
           data-testid="grid-v2-nav-settings"
           onClick={() => {
-            openSettings(SETTINGS_PLACES.general);
+            if (onOpenSettings) {
+              onOpenSettings();
+            } else {
+              openSettings(SETTINGS_PLACES.general);
+            }
             onDestinationSelected?.();
           }}
           className="w-full flex items-center justify-between gap-2 rounded px-2 py-1 min-h-[26px] coarse:min-h-[36px] text-left text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised transition-colors"

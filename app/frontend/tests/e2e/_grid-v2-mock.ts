@@ -81,5 +81,15 @@ export async function installGridV2RouteMock(
 
   await page.route(`${V2_HOST_A_ORIGIN}/api/**`, handleRoute);
   await page.route(`${V2_HOST_B_ORIGIN}/api/**`, handleRoute);
+  await page.route("**/api/settings*", handleRoute);
+  await page.route("**/api/plans*", handleRoute);
+  await page.route("**/api/plans/**", handleRoute);
+  await page.route("**/api/daemon/autostart", handleRoute);
+  await page.route("**/api/hosts", handleRoute);
+  await page.route("**/api/hosts/**", handleRoute);
+  await page.route("**/api/linear/auth/status", handleRoute);
+  await page.route("**/api/tailscale/status", handleRoute);
+  await page.route("**/api/gig/**", handleRoute);
+  await page.route("**/api/fab-config", handleRoute);
   return server;
 }

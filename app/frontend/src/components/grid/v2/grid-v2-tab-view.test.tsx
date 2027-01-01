@@ -1,10 +1,15 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
 import type { GridTerminalMux } from "@/lib/gmux/grid-mux";
 import type { HostConnection } from "@/lib/host-connection";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import { GridV2TabView } from "./grid-v2-tab-view";
+
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => vi.fn(),
+  useMatches: () => [],
+}));
 
 const capturedMuxes: GridTerminalMux[] = [];
 const capturedFocusRequests: Array<(() => void) | undefined> = [];
@@ -124,5 +129,47 @@ describe("GridV2TabView live terminal stability", () => {
     fireEvent.mouseDown(viewEl);
     expect(onFocusB).toHaveBeenCalledWith("tab_7kf3m9x2qp4d");
     expect(onFocusA).not.toHaveBeenCalled();
+  });
+
+  it("renders GridV2PlanTabView for kind:plan and inline SettingsSurface (no role=dialog) for kind:settings", async () => {
+    const doc = withOrigin.workspace!;
+    const planTab = doc.tabs["tab_8cj5t3b7hm2e"];
+    const settingsTab = doc.tabs["tab_5dq9g4k8ns3a"];
+    const onUpdateSettingsSection = vi.fn();
+
+    render(
+      <div>
+        <GridV2TabView
+          tab={planTab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          onFocusTab={vi.fn()}
+        />
+        <GridV2TabView
+          tab={settingsTab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          onFocusTab={vi.fn()}
+          onUpdateSettingsSection={onUpdateSettingsSection}
+        />
+      </div>,
+    );
+
+    expect(screen.getByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e")).toHaveAttribute(
+      "data-tab-kind",
+      "plan",
+    );
+    expect(screen.getByTestId("dag-viewport")).toBeInTheDocument();
+
+    const settingsView = screen.getByTestId("grid-v2-tab-view-tab_5dq9g4k8ns3a");
+    expect(settingsView).toHaveAttribute("data-tab-kind", "settings");
+    expect(settingsView).toHaveAttribute("data-settings-section", "hosts");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("settings-surface")).toHaveAttribute("data-settings-mode", "tab");
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-remote-panel")).toBeInTheDocument(),
+    );
   });
 });
