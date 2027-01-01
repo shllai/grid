@@ -479,9 +479,9 @@ test.describe("Settings dialog", () => {
     await expectDialogOpen(page);
     await page.getByRole("tab", { name: "Hosts" }).click();
 
-    const selfRow = page.getByTestId("self-host-row");
-    await selfRow.getByRole("button", { name: "Edit" }).click();
-    const editDialog = page.getByRole("dialog", { name: "Edit host" });
+    const thisComputer = page.getByRole("region", { name: /^This computer/ });
+    await thisComputer.getByRole("button", { name: "Rename" }).click();
+    const editDialog = page.getByRole("dialog", { name: "Rename this computer" });
     await editDialog.getByRole("textbox", { name: "Name" }).fill(TEST_INSTANCE_NAME);
     await editDialog.getByRole("button", { name: "Save" }).click();
 
@@ -504,8 +504,8 @@ test.describe("Settings dialog", () => {
     ).toBeVisible({ timeout: 5_000 });
 
     // Clearing the field clears the setting.
-    await selfRow.getByRole("button", { name: "Edit" }).click();
-    const editDialog2 = page.getByRole("dialog", { name: "Edit host" });
+    await thisComputer.getByRole("button", { name: "Rename" }).click();
+    const editDialog2 = page.getByRole("dialog", { name: "Rename this computer" });
     await editDialog2.getByRole("textbox", { name: "Name" }).fill("");
     await editDialog2.getByRole("button", { name: "Save" }).click();
     await expect
@@ -1024,14 +1024,8 @@ test.describe("Settings dialog", () => {
 
     await selectPaletteEntry(page, "Settings: Hosts");
     await expect(dialog).toBeVisible();
-    await dialog.getByTestId("self-host-color-square").click();
-    const swatchPopover = dialog.getByRole("group", { name: "Host color picker" });
-    await expect(swatchPopover).toBeVisible();
-    await swatchPopover.getByRole("button", { name: "More in Settings", exact: true }).click();
-    await expect(swatchPopover).toHaveCount(0);
-    await expect.poll(() => new URL(page.url()).searchParams.get(SETTINGS_SEARCH_KEY)).toBe(
-      serializeSettingsAddress(SETTINGS_PLACES.hostColor),
-    );
+    const thisComputer = dialog.getByRole("region", { name: /^This computer/ });
+    await expect(thisComputer.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
     await dialog.getByRole("button", { name: "Close settings" }).click();
     await expect(dialog).toHaveCount(0);
 
