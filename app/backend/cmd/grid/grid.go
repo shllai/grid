@@ -244,8 +244,10 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 						Name:   hostsFile.DisplayName(*h),
 						Origin: h.URL,
 					},
-					HTTPClient:     gridHTTPClientFn(),
-					RequestTimeout: gridClientTimeoutFn(),
+					HTTPClient:      gridHTTPClientFn(),
+					TransportClient: cliTransportClientFn(),
+					TLSClientConfig: cliTLSConfigFn(),
+					RequestTimeout:  gridClientTimeoutFn(),
 				}), nil
 			}
 		}
@@ -261,8 +263,10 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 					Name:   "local",
 					Origin: localOrigin,
 				},
-				HTTPClient:     gridHTTPClientFn(),
-				RequestTimeout: gridClientTimeoutFn(),
+				HTTPClient:      gridHTTPClientFn(),
+				TransportClient: cliTransportClientFn(),
+				TLSClientConfig: cliTLSConfigFn(),
+				RequestTimeout:  gridClientTimeoutFn(),
 			})
 			if ws, werr := localClient.GetWorkspace(cmdContext(cmd)); werr == nil && ws.Workspace != nil && ws.Workspace.CanonicalOrigin == parsedOrigin {
 				return parsedTabID, localClient, nil

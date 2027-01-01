@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"grid/internal/gridclient"
 	"grid/internal/hosts"
 	"grid/internal/mcp"
 	"grid/internal/mcpclient"
@@ -134,12 +135,12 @@ func mcpExampleURL(raw string) string {
 func mcpHostError(host mcpHost, err error) envelopeError {
 	doc := envelopeError{Code: envelopeCodeForErr(err), Message: err.Error()}
 	if host.kind == mcpHostDirect && doc.Code == envelopeCodeUsage {
-		doc.Hint = "xk hosts list"
+		doc.Hint = "grid hosts list"
 	}
 	return doc
 }
 
-const mcpEndpointHint = "xk url --mcp on that machine prints its endpoint"
+const mcpEndpointHint = "grid url --mcp on that machine prints its endpoint"
 
 func mcpClientError(host mcpHost, rawHost string, err error) envelopeError {
 	var unreachable *mcpclient.UnreachableError
@@ -154,6 +155,17 @@ func mcpClientError(host mcpHost, rawHost string, err error) envelopeError {
 		if errors.As(cause, &urlErr) {
 			cause = urlErr.Err
 		}
+		origin := strings.TrimSuffix(unreachable.Endpoint, mcp.HTTPRoutePath)
+		label := host.hostName
+		if label == "" {
+			label = origin
+		}
+		if _, code, msg, remedy, ok := gridclient.FormatTransportError(cause, label, origin); ok {
+			doc.Message = msg
+			doc.Hint = remedy
+			doc.Reason = code
+			return doc
+		}
 		doc.Message = fmt.Sprintf("mcp: no answer from %s (%v)", unreachable.Endpoint, cause)
 		doc.Hint = mcpUnreachableHint(host)
 		doc.Reason = "unreachable"
@@ -167,7 +179,7 @@ func mcpClientError(host mcpHost, rawHost string, err error) envelopeError {
 	case errors.As(err, &unknown):
 		doc.Code = envelopeCodeUsage
 		doc.Message = unknown.Message
-		doc.Hint = "xk mcp tools"
+		doc.Hint = "grid mcp tools"
 		if rawHost != "" {
 			doc.Hint += " --host " + rawHost
 		}
@@ -183,11 +195,11 @@ func mcpClientError(host mcpHost, rawHost string, err error) envelopeError {
 func mcpUnreachableHint(host mcpHost) string {
 	switch host.kind {
 	case mcpHostDirect:
-		return "check that the host is online and reachable (xk hosts check " + host.hostName + ")"
+		return "check that the host is online and reachable (grid hosts check " + host.hostName + ")"
 	case mcpHostURL:
-		return "check the address, and that xk serve is running there (" + mcpEndpointHint + ")"
+		return "check the address, and that gridd/grid serve is running there (" + mcpEndpointHint + ")"
 	case mcpHostLocal:
-		return "is xk serve running? (xk daemon status)"
+		return "is gridd running? (grid daemon status)"
 	}
 	return ""
 }

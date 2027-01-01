@@ -153,12 +153,10 @@ var (
 )
 
 func defaultFleetHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	hc := effectiveHostsHTTPClient()
+	copyClient := *hc
+	copyClient.Timeout = timeout
+	return &copyClient
 }
 
 func defaultFleetMCPCall(ctx context.Context, endpoint, tool string, input json.RawMessage, timeout time.Duration) (mcpclient.Result, error) {
@@ -167,7 +165,7 @@ func defaultFleetMCPCall(ctx context.Context, endpoint, tool string, input json.
 	client := mcpclient.Client{
 		Endpoint:   endpoint,
 		Version:    displayVersion(),
-		HTTPClient: hostsHTTPClientFn(),
+		HTTPClient: effectiveHostsHTTPClient(),
 		Timeout:    timeout,
 	}
 	return client.CallTool(ctx, tool, input)

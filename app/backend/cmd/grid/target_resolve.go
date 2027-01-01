@@ -361,7 +361,7 @@ func resolveHostShortTarget(ctx context.Context, out resolvedCLITarget, cache *t
 }
 
 func unknownHostAliasErr(raw string, hStore hosts.File) error {
-	return usageError(fmt.Errorf("unknown host %q — %s (run 'xk hosts list' to inspect)", raw, registeredHostsSummary(hStore)))
+	return usageError(fmt.Errorf("unknown host %q — %s (run 'grid hosts list' to inspect)", raw, registeredHostsSummary(hStore)))
 }
 
 func keepsRemoteWebSlot(cmd *cobra.Command) bool {
@@ -629,7 +629,7 @@ func dispatchRemoteTarget(cmd *cobra.Command, args []string, targetIdx int, tabO
 		return writeMCPError(sink, userJSON, remoteTargetInvocationError(row, res.HostLabel, err))
 	}
 
-	client := mcpclient.Client{Endpoint: res.Endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
+	client := mcpclient.Client{Endpoint: res.Endpoint, Version: displayVersion(), HTTPClient: effectiveHostsHTTPClient()}
 	reply, err := client.CallTool(cmdContext(cmd), row.Tool, input)
 	if err != nil {
 		return writeMCPError(sink, userJSON, mcpClientError(host, res.HostLabel, err))

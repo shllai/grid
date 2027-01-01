@@ -808,7 +808,7 @@ func TestHostsLinkEndpoint(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     http.Header{"Content-Type": []string{"application/json"}},
-						Body:       io.NopCloser(strings.NewReader(`{"status":"ok","host_id":"host_aaaaaaaaaaaa","hostname":"hk-a.tail1234.ts.net","instanceName":"Loom A","canonicalUrl":"https://hk-a.tail1234.ts.net"}`)),
+						Body:       io.NopCloser(strings.NewReader(`{"status":"ok","host_id":"host_aaaaaaaaaaaa","hostname":"hk-a.tail1234.ts.net","instanceName":"Loom A","canonicalUrl":"https://hk-a.tail1234.ts.net","api":{"current":2,"min":2,"max":2,"header":"X-Grid-Api-Version"}}`)),
 					}, nil
 				}
 				return nil, fmt.Errorf("unexpected URL %s", r.URL.String())
@@ -939,7 +939,7 @@ func TestHostsLinkEndpoint(t *testing.T) {
 		if doc403.Code != hosts.LinkFailurePeerForbidden ||
 			doc403.SelfURL != "https://hk-b.tail1234.ts.net" ||
 			doc403.PeerURL != "https://hk-a.tail1234.ts.net" ||
-			doc403.FallbackCommand != "xk hosts add https://hk-b.tail1234.ts.net --name box-b" ||
+			doc403.FallbackCommand != "grid hosts add https://hk-b.tail1234.ts.net" ||
 			doc403.Hint == "" ||
 			!strings.Contains(doc403.Error, peerErrMsg) ||
 			!strings.Contains(doc403.Error, peerErrHint) {
@@ -972,7 +972,7 @@ func TestHostsLinkEndpoint(t *testing.T) {
 		if doc502.Code != hosts.LinkFailurePeerUnreachable ||
 			doc502.SelfURL != "https://hk-b.tail1234.ts.net" ||
 			doc502.PeerURL != "https://unreachable.tail1234.ts.net" ||
-			doc502.FallbackCommand != "xk hosts add https://hk-b.tail1234.ts.net" ||
+			doc502.FallbackCommand != "grid hosts add https://hk-b.tail1234.ts.net" ||
 			doc502.Hint == "" ||
 			!strings.Contains(doc502.Error, "could not reach") {
 			t.Errorf("unreachable peer structured body = %+v", doc502)
@@ -983,7 +983,7 @@ func TestHostsLinkEndpoint(t *testing.T) {
 		if err := json.Unmarshal(rec502Named.Body.Bytes(), &doc502Named); err != nil {
 			t.Fatalf("decode unreachable named response: %v", err)
 		}
-		if doc502Named.FallbackCommand != "xk hosts add https://hk-b.tail1234.ts.net --name ws-05" {
+		if doc502Named.FallbackCommand != "grid hosts add https://hk-b.tail1234.ts.net" {
 			t.Errorf("unreachable named fallbackCommand = %q", doc502Named.FallbackCommand)
 		}
 	})

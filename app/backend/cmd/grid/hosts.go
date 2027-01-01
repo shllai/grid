@@ -21,6 +21,7 @@ import (
 	"grid/internal/daemon/autostart"
 	"grid/internal/gridv2"
 	"grid/internal/hosts"
+	"grid/internal/tailnet"
 
 	"github.com/spf13/cobra"
 )
@@ -43,6 +44,22 @@ const (
 )
 
 func defaultHostsLinkDaemonStart(ctx context.Context, localOrigin string) error {
+	if b, err := superviseBackendFn(); err == nil {
+		startCtx, cancel := context.WithTimeout(ctx, hostsLinkDaemonStartTimeout)
+		defer cancel()
+		if st, stErr := b.Status(startCtx); stErr == nil {
+			if st.Registered && !st.Stale {
+				if err := b.Start(startCtx); err != nil {
+					return fmt.Errorf("start supervised local gridd: %w", err)
+				}
+				return waitForLocalDaemonHealth(ctx, localOrigin)
+			}
+			if _, err := b.Install(startCtx, autostart.SuperviseInstallOptions{Now: true}); err != nil {
+				return fmt.Errorf("install and start supervised local gridd: %w", err)
+			}
+			return waitForLocalDaemonHealth(ctx, localOrigin)
+		}
+	}
 	selfExe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
@@ -83,7 +100,7 @@ func waitForLocalDaemonHealth(ctx context.Context, localOrigin string) error {
 func defaultHostsLinkAutostart(ctx context.Context) error {
 	autoCtx, cancel := context.WithTimeout(ctx, hostsLinkAutostartTimeout)
 	defer cancel()
-	b, err := autostartBackendFn()
+	b, err := superviseBackendFn()
 	if err != nil {
 		return err
 	}
@@ -91,17 +108,17 @@ func defaultHostsLinkAutostart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if st.IsActive() {
+	if st.Registered && !st.Stale {
 		return nil
 	}
-	_, err = b.On(autoCtx, autostart.OnOptions{Now: false})
+	_, err = b.Install(autoCtx, autostart.SuperviseInstallOptions{Now: false})
 	return err
 }
 
 func defaultSelfHealth(ctx context.Context, localOrigin string) (hosts.HealthInfo, bool) {
 	shortCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	info, _, err := hosts.Probe(shortCtx, hostsHTTPClientFn(), localOrigin)
+	info, _, err := hosts.Probe(shortCtx, effectiveHostsHTTPClient(), localOrigin)
 	if err != nil {
 		return hosts.HealthInfo{}, false
 	}
@@ -397,15 +414,27 @@ func runHostsAdd(cmd *cobra.Command, args []string) error {
 			return fail(err)
 		}
 	} else {
-		res, probeErr := hosts.ProbeAndVerifyCanonical(ctx, hostsHTTPClientFn(), origin)
+		beforeProbe := cliTailnetApproveHook(tailnet.ApprovalPurposeHealthVerify)
+		res, probeErr := hosts.ProbeAndVerifyCanonicalWithHook(ctx, effectiveHostsHTTPClient(), origin, beforeProbe)
 		if probeErr != nil {
 			if errors.Is(probeErr, hosts.ErrIdentityMismatch) || errors.Is(probeErr, hosts.ErrMissingHostID) {
 				return fail(probeErr)
 			}
+			formattedErr := formatHostProbeError(origin, probeErr)
+			if errors.Is(probeErr, hosts.ErrIncompatiblePeer) {
+				return fail(formattedErr)
+			}
 			if !allowOffline {
+				if formattedErr != probeErr {
+					return fail(fmt.Errorf("%v (pass --offline or --no-probe to save unverified)", formattedErr))
+				}
 				return fail(fmt.Errorf("could not reach %s/api/health (%v) — pass --offline or --no-probe to save unverified", origin, probeErr))
 			}
-			warning = fmt.Sprintf("could not reach %s/api/health (%v); saved unverified", origin, probeErr)
+			if formattedErr != probeErr {
+				warning = fmt.Sprintf("%v; saved unverified", formattedErr)
+			} else {
+				warning = fmt.Sprintf("could not reach %s/api/health (%v); saved unverified", origin, probeErr)
+			}
 			sink.Notef("Warning: %s\n", warning)
 			saved, existing, err = hosts.AddOffline(path, origin)
 			if err != nil {
@@ -822,7 +851,13 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	results := hosts.CheckAndRefresh(ctx, hostsHTTPClientFn(), hPath, targets, hosts.DefaultCheckConcurrency)
+	beforeCanon := cliTailnetApproveHook(tailnet.ApprovalPurposeHealthVerify)
+	results := hosts.CheckAndRefreshWithHook(ctx, effectiveHostsHTTPClient(), hPath, targets, hosts.DefaultCheckConcurrency, beforeCanon)
+	for i := range results {
+		if rawErr := results[i].RawError(); rawErr != nil {
+			results[i].Error = formatHostProbeError(results[i].URL, rawErr).Error()
+		}
+	}
 
 	reachable := 0
 	unreachable := 0
@@ -947,9 +982,15 @@ func runHostsUpdateURL(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	if approve := cliTailnetApproveHook(tailnet.ApprovalPurposeHealthVerify); approve != nil {
+		if aerr := approve(ctx, newOrigin); aerr != nil {
+			return fail(formatHostProbeError(newOrigin, aerr))
+		}
+	}
+
 	updated, cache, err := hosts.VerifyAndUpdateURL(
 		ctx,
-		hostsHTTPClientFn(),
+		effectiveHostsHTTPClient(),
 		hPath,
 		*target,
 		newOrigin,
@@ -958,7 +999,7 @@ func runHostsUpdateURL(cmd *cobra.Command, args []string) error {
 		selfOrigins,
 	)
 	if err != nil {
-		return fail(err)
+		return fail(formatHostProbeError(newOrigin, err))
 	}
 
 	if jsonOn {
@@ -1009,8 +1050,12 @@ func runHostsReplaceIdentity(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	info, _, err := hosts.Probe(ctx, hostsHTTPClientFn(), target.URL)
+	info, _, err := hosts.Probe(ctx, effectiveHostsHTTPClient(), target.URL)
 	if err != nil {
+		formatted := formatHostProbeError(target.URL, err)
+		if formatted != err {
+			return fail(formatted)
+		}
 		return fail(fmt.Errorf("could not reach %s/api/health (%w)", target.URL, err))
 	}
 	actualID, err := info.VerifiedHostID()
@@ -1135,7 +1180,9 @@ func runHostsLink(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return failHostsLink(sink, jsonOn, err)
 	}
-	if strings.TrimSpace(st.CanonicalURL) == "" {
+	needsTailscale := strings.TrimSpace(st.CanonicalURL) == "" ||
+		(isTailnetOrigin(peerOrigin, st.Tailnet) && st.State != tailnet.StateReady && !st.CanReachHosts)
+	if needsTailscale {
 		if !st.Enabled {
 			sink.Notef("Enabling built-in Tailscale on this host...\n")
 			if err := tailscalePostJSON(ctx, localOrigin, "/api/settings", map[string]any{"tailscale.enabled": true}, nil); err != nil {
@@ -1148,7 +1195,7 @@ func runHostsLink(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := hostsLinkAutostartFn(ctx); err != nil {
-		sink.Notef("Note: could not enable daemon autostart (%v); run 'xk daemon autostart on' manually if needed.\n", err)
+		sink.Notef("Note: could not enable OS supervision for gridd (%v); run 'grid daemon supervise on' manually if needed.\n", err)
 	}
 
 	if err := linkPeerAndReport(ctx, sink, localOrigin, peerOrigin, explicitName, oneWay, jsonOn); err != nil {
@@ -1220,8 +1267,10 @@ func linkPeerAndReport(ctx context.Context, sink outputSink, localOrigin, peerOr
 	}
 	if res.Mutual {
 		sink.Notef("Linked %s (%s) <-> %s (%s)\n", res.SelfURL, res.SelfName, res.PeerURL, res.PeerName)
+	} else if oneWay {
+		sink.Notef("Linked %s (%s) -> %s (one-way)\n", res.SelfURL, res.SelfName, res.PeerURL)
 	} else {
-		sink.Notef("Linked %s (%s) -> %s\n", res.SelfURL, res.SelfName, res.PeerURL)
+		sink.Notef("Linked %s (%s) -> %s (reverse registration on this host needs attention)\n", res.SelfURL, res.SelfName, res.PeerURL)
 	}
 
 	if jsonOn {
@@ -1235,7 +1284,7 @@ func reportHostsLinkFallback(
 	sink outputSink,
 	code hosts.LinkFailureCode,
 	errDoc hostsLinkErrorDoc,
-	peerOrigin, explicitName string,
+	peerOrigin, _ string,
 	jsonOn bool,
 ) error {
 	selfURL := strings.TrimSpace(errDoc.SelfURL)
@@ -1245,11 +1294,11 @@ func reportHostsLinkFallback(
 	}
 	fallbackCmd := strings.TrimSpace(errDoc.FallbackCommand)
 	if fallbackCmd == "" {
-		fallbackCmd = hosts.FormatFallbackAddCommand(selfURL, explicitName)
+		fallbackCmd = hosts.FormatFallbackAddCommand(selfURL)
 	}
 
 	reason := formatHostsLinkNoAccessReason(code, peerURL, errDoc.Error)
-	sink.Notef("✓ HexoKit is ready on this host (%s).\n", selfURL)
+	sink.Notef("✓ Grid is ready on this host (%s).\n", selfURL)
 	sink.Notef("%s\n", reason)
 	if fallbackCmd != "" {
 		sink.Notef("\nFinish linking from the other machine:\n  %s\n", fallbackCmd)

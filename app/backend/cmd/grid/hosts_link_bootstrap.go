@@ -171,7 +171,7 @@ func runBootstrapParallelPhase(
 	sink.Notef("✓ Tailscale ready (%s).\n", canonicalURL)
 
 	if !installClosed {
-		sink.Notef("Finishing HexoKit toolkit install...\n")
+		sink.Notef("Finishing Grid install...\n")
 		streamLogUntilDone(sigCtx, sink.chatter, logPath, installDone)
 		<-installDone
 	}
@@ -244,7 +244,7 @@ func finalizeBootstrapHandoff(ctx context.Context, sink outputSink, opts hostsLi
 	}
 
 	if err := bootstrapAutostartFn(ctx, installedXK); err != nil {
-		sink.Notef("Note: could not enable daemon autostart (%v); run 'xk daemon autostart on' manually if needed.\n", err)
+		sink.Notef("Note: could not enable OS supervision for gridd (%v); run 'grid daemon supervise on' manually if needed.\n", err)
 	}
 
 	return linkPeerAndReport(ctx, sink, localOrigin, opts.peerOrigin, opts.explicitName, opts.oneWay, opts.jsonOn)
@@ -396,11 +396,12 @@ func defaultResolveInstalledXK() (string, error) {
 	var candidates []string
 	for _, dir := range dirs {
 		candidates = append(candidates,
+			filepath.Join(dir, "grid"),
 			filepath.Join(dir, "xk"),
 			filepath.Join(dir, "hexokit"),
 		)
 	}
-	for _, name := range []string{"xk", "hexokit"} {
+	for _, name := range []string{"grid", "xk", "hexokit"} {
 		if p, err := bootstrapLookPathFn(name); err == nil && p != "" {
 			candidates = append(candidates, p)
 		}
@@ -423,7 +424,7 @@ func defaultResolveInstalledXK() (string, error) {
 			return cand, nil
 		}
 	}
-	return "", errors.New("installed xk binary not found in standard bin directories or PATH")
+	return "", errors.New("installed grid binary not found in standard bin directories or PATH")
 }
 
 func isAcceptedInstalledXK(cand, selfRaw, selfResolved, tmpRaw, tmpResolved string) bool {
@@ -455,11 +456,11 @@ func defaultBootstrapDaemonStart(ctx context.Context, installedXK, localOrigin s
 	return startLocalDaemonWithBin(ctx, installedXK, localOrigin)
 }
 
-func defaultBootstrapAutostart(ctx context.Context, installedXK string) error {
+func defaultBootstrapAutostart(ctx context.Context, installedGrid string) error {
 	autoCtx, cancel := context.WithTimeout(ctx, hostsLinkAutostartTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(autoCtx, installedXK, "daemon", "autostart", "on")
+	cmd := exec.CommandContext(autoCtx, installedGrid, "daemon", "supervise", "on")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		trimmed := strings.TrimSpace(string(out))

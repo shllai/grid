@@ -178,7 +178,7 @@ func TestMCPUnknownHostExamples(t *testing.T) {
 				t.Fatalf("resolveMCPHost(%q) = %v, want usage error", raw, err)
 			}
 			doc := mcpHostError(host, err)
-			if !strings.Contains(doc.Message, "registered hosts:") || doc.Hint != "xk hosts list" {
+			if !strings.Contains(doc.Message, "registered hosts:") || doc.Hint != "grid hosts list" {
 				t.Fatalf("unknown host diagnostic = %+v", doc)
 			}
 		})
@@ -205,11 +205,11 @@ func TestMCPClientErrorDocs(t *testing.T) {
 	}{
 		{directHost, &mcpclient.UnreachableError{Endpoint: endpoint, Err: cause}, envelopeError{
 			Code: "operational", Message: "mcp: no answer from " + endpoint + " (test cause)",
-			Hint: "check that the host is online and reachable (xk hosts check loom2)", Reason: "unreachable",
+			Hint: "check that the host is online and reachable (grid hosts check loom2)", Reason: "unreachable",
 		}},
 		{urlHost, &mcpclient.UnreachableError{Endpoint: endpoint, Err: cause}, envelopeError{
 			Code: "operational", Message: "mcp: no answer from " + endpoint + " (test cause)",
-			Hint: "check the address, and that xk serve is running there (xk url --mcp on that machine prints its endpoint)", Reason: "unreachable",
+			Hint: "check the address, and that gridd/grid serve is running there (grid url --mcp on that machine prints its endpoint)", Reason: "unreachable",
 		}},
 		{directHost, &mcpclient.TimeoutError{Endpoint: endpoint, Tool: "status", After: mcpclient.CallTimeout, Err: cause}, envelopeError{
 			Code: "operational", Message: "mcp: status on " + endpoint + " did not answer within 50s", Reason: "timeout",
@@ -219,10 +219,10 @@ func TestMCPClientErrorDocs(t *testing.T) {
 		}},
 		{directHost, &mcpclient.ProtocolError{Endpoint: endpoint, Err: cause}, envelopeError{
 			Code: "operational", Message: "mcp: " + endpoint + " did not answer as an MCP server: test cause",
-			Hint: "xk url --mcp on that machine prints its endpoint",
+			Hint: "grid url --mcp on that machine prints its endpoint",
 		}},
 		{directHost, &mcpclient.UnknownToolError{Endpoint: endpoint, Message: `unknown tool "nope"`, Err: cause}, envelopeError{
-			Code: "usage", Message: `unknown tool "nope"`, Hint: "xk mcp tools",
+			Code: "usage", Message: `unknown tool "nope"`, Hint: "grid mcp tools",
 		}},
 	}
 	for _, tt := range tests {
