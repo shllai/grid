@@ -109,15 +109,15 @@ import {
   GRID_CLIENT_API_CURRENT,
   checkServerApiCompatibility,
   classifyTlsCertificateError,
-  GRID_API_VERSION_HEADER,
-  GRID_CLIENT_API_CURRENT,
   type HealthApiVersion,
 } from "./api-version";
 import {
+  classifyTransportError,
   hostSessionPartitionName,
   loadTransportDescriptor,
   tailnetSessionProxyConfig,
   type TransportDescriptor,
+  type TransportFailureClass,
 } from "./tailnet-transport";
 import {
   buildTransportApproveRequest,
@@ -210,11 +210,6 @@ import {
   resolveDeepLinkOutcome,
   type DeepLinkOutcome,
 } from "./deep-link";
-import {
-  classifyTransportError,
-  loadTransportDescriptor,
-  type TransportFailureClass,
-} from "./tailnet-transport";
 import {
   guestNavigationAction,
   isEditorDeeplink,
