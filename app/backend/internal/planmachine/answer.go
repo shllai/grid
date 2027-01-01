@@ -160,10 +160,11 @@ func MoveIssue(ctx context.Context, client IssueMover, issue linear.Issue, state
 	return err
 }
 
-// checkAnswerable limits answers to human-owned kinds: an AI kind completes
-// only on its own evidence, such as a merged PR.
+// checkAnswerable limits answers to human-owned issues: non-human execution
+// modes complete only on their own verified evidence.
 func checkAnswerable(issue linear.Issue) error {
-	if issue.Kind != linear.KindDecision && issue.Kind != linear.KindGate {
+	effMode, _ := linear.ResolveExecutionMode(issue, linear.ProjectPolicy{})
+	if effMode != linear.ExecutionModeHuman {
 		return &NotAnswerableError{Key: issue.Identifier}
 	}
 	switch issue.CanonicalState {

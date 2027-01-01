@@ -40,19 +40,27 @@ type PRInfo struct {
 type ActionKind string
 
 const (
-	ActionRepairClaim  ActionKind = "repair_claim"
-	ActionMarkInReview ActionKind = "mark_in_review"
-	ActionAutoMerge    ActionKind = "auto_merge"
-	ActionMarkDone     ActionKind = "mark_done"
-	ActionPromoteHITL  ActionKind = "promote_hitl"
-	ActionFailClosed   ActionKind = "fail_closed"
-	ActionEscalate     ActionKind = "escalate"
-	ActionDriftPause   ActionKind = "drift_pause"
-	ActionDispatch      ActionKind = "dispatch"
-	ActionNotifyHITL    ActionKind = "notify_hitl"
-	ActionPlanComplete  ActionKind = "plan_complete"
-	ActionProjectStatus ActionKind = "project_status"
+	ActionRepairClaim            ActionKind = "repair_claim"
+	ActionReconcileOperatorClaim ActionKind = "reconcile_operator_claim"
+	ActionMarkInReview           ActionKind = "mark_in_review"
+	ActionAutoMerge              ActionKind = "auto_merge"
+	ActionMarkDone               ActionKind = "mark_done"
+	ActionPromoteHITL            ActionKind = "promote_hitl"
+	ActionFailClosed             ActionKind = "fail_closed"
+	ActionEscalate               ActionKind = "escalate"
+	ActionDriftPause             ActionKind = "drift_pause"
+	ActionDispatch               ActionKind = "dispatch"
+	ActionNotifyHITL             ActionKind = "notify_hitl"
+	ActionPlanComplete           ActionKind = "plan_complete"
+	ActionProjectStatus          ActionKind = "project_status"
 )
+
+// PlanOperatorSnapshot reports the plan's assigned Plan Operator Tab and
+// whether that Tab is currently busy.
+type PlanOperatorSnapshot struct {
+	TabID string `json:"tab_id,omitempty"`
+	Busy  bool   `json:"busy,omitempty"`
+}
 
 // DriftCommentPrefix begins every Plan Machine upstream-drift pause comment so
 // ClearQueue can distinguish drift pauses from generic stuck-agent escalations.
@@ -91,6 +99,7 @@ type TickResult struct {
 	Changed         bool                   `json:"changed"`
 	Actions         []Action               `json:"actions"`
 	WaitingCapacity []string               `json:"waiting_capacity,omitempty"`
+	QueuedOperator  []string               `json:"queued_operator,omitempty"`
 	Warnings        []string               `json:"warnings,omitempty"`
 	HITLQuiescent   bool                   `json:"hitl_quiescent"`
 	PlanComplete    bool                   `json:"plan_complete"`

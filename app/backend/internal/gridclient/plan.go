@@ -7,6 +7,7 @@ import (
 
 	"grid/internal/gridv2"
 	"grid/internal/linear"
+	"grid/internal/operator"
 	"grid/internal/planmachine"
 )
 
@@ -81,34 +82,50 @@ type PlanPRView struct {
 	Review  string `json:"review"`
 }
 
+// PlanOperatorClaimView describes an Operator claim/report attached to an issue.
+type PlanOperatorClaimView struct {
+	OperatorTabID  string                        `json:"operator_tab_id,omitempty"`
+	AttemptSeq     int                           `json:"attempt_seq,omitempty"`
+	ClaimedAt      string                        `json:"claimed_at,omitempty"`
+	ReleasedAt     string                        `json:"released_at,omitempty"`
+	ReleasedReason string                        `json:"released_reason,omitempty"`
+	ReportStatus   operator.OperatorReportStatus `json:"report_status,omitempty"`
+	ReportEvidence string                        `json:"report_evidence,omitempty"`
+	MissingChecks  []string                      `json:"missing_checks,omitempty"`
+	ReportedAt     string                        `json:"reported_at,omitempty"`
+}
+
 // PlanIssueView describes one issue on GET /api/plans/{id}.
 type PlanIssueView struct {
-	Identifier       string               `json:"identifier"`
-	Title            string               `json:"title"`
-	URL              string               `json:"url"`
-	Description      string               `json:"description"`
-	Kind             string               `json:"kind"`
-	Actor            string               `json:"actor"`
-	Repo             string               `json:"repo"`
-	Mode             string               `json:"mode,omitempty"`
-	MilestoneID      string               `json:"milestone_id,omitempty"`
-	MilestoneName    string               `json:"milestone_name,omitempty"`
-	ParentKey        string               `json:"parent_key,omitempty"`
-	HasSubIssues     bool                 `json:"has_sub_issues,omitempty"`
-	CanonicalState   string               `json:"canonical_state"`
-	Bucket           linear.Bucket        `json:"bucket"`
-	UnlockCount      int                  `json:"unlock_count"`
-	Reason           string               `json:"reason"`
-	Explanation      linear.Explanation   `json:"explanation"`
-	Blocks           []string             `json:"blocks"`
-	BlockedBy        []string             `json:"blocked_by"`
-	Related          []string             `json:"related,omitempty"`
-	UnmetBlockers    []string             `json:"unmet_blockers"`
-	CanceledBlockers []string             `json:"canceled_blockers"`
-	Result           *linear.ResultRecord          `json:"result"`
-	Tabs             []PlanTabView                 `json:"tabs"`
-	PR               *PlanPRView                   `json:"pr"`
-	RepoRecovery     *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
+	Identifier          string                        `json:"identifier"`
+	Title               string                        `json:"title"`
+	URL                 string                        `json:"url"`
+	Description         string                        `json:"description"`
+	Kind                string                        `json:"kind"`
+	ExecutionMode       linear.ExecutionMode          `json:"execution_mode,omitempty"`
+	ExecutionModeSource linear.ExecutionModeSource    `json:"execution_mode_source,omitempty"`
+	Actor               string                        `json:"actor"`
+	Repo                string                        `json:"repo"`
+	Mode                string                        `json:"mode,omitempty"`
+	MilestoneID         string                        `json:"milestone_id,omitempty"`
+	MilestoneName       string                        `json:"milestone_name,omitempty"`
+	ParentKey           string                        `json:"parent_key,omitempty"`
+	HasSubIssues        bool                          `json:"has_sub_issues,omitempty"`
+	CanonicalState      string                        `json:"canonical_state"`
+	Bucket              linear.Bucket                 `json:"bucket"`
+	UnlockCount         int                           `json:"unlock_count"`
+	Reason              string                        `json:"reason"`
+	Explanation         linear.Explanation            `json:"explanation"`
+	Blocks              []string                      `json:"blocks"`
+	BlockedBy           []string                      `json:"blocked_by"`
+	Related             []string                      `json:"related,omitempty"`
+	UnmetBlockers       []string                      `json:"unmet_blockers"`
+	CanceledBlockers    []string                      `json:"canceled_blockers"`
+	Result              *linear.ResultRecord          `json:"result"`
+	Tabs                []PlanTabView                 `json:"tabs"`
+	PR                  *PlanPRView                   `json:"pr"`
+	OperatorClaim       *PlanOperatorClaimView        `json:"operator_claim,omitempty"`
+	RepoRecovery        *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
 }
 
 // PlanExecutionHostOption describes an execution host option in GET /api/plans/{id}.
@@ -299,6 +316,7 @@ type PlanTickRequest struct {
 type PlanProposeRequest struct {
 	Title     string   `json:"title"`
 	Kind      string   `json:"kind,omitempty"`
+	Mode      string   `json:"mode,omitempty"`
 	Repo      string   `json:"repo,omitempty"`
 	Parent    string   `json:"parent,omitempty"`
 	Desc      string   `json:"desc,omitempty"`
@@ -319,10 +337,53 @@ type PlanProposeResponse struct {
 type PlanIssueCreateRequest struct {
 	Title  string `json:"title"`
 	Kind   string `json:"kind,omitempty"`
+	Mode   string `json:"mode,omitempty"`
 	Repo   string `json:"repo,omitempty"`
 	State  string `json:"state,omitempty"`
 	Parent string `json:"parent,omitempty"`
 	Desc   string `json:"desc,omitempty"`
+}
+
+// PlanClaimRequest configures POST /api/plans/{id}/issues/{key}/claim.
+type PlanClaimRequest struct {
+	TabID string `json:"tab_id,omitempty"`
+	OpID  string `json:"op_id,omitempty"`
+}
+
+// PlanClaimResponse is the POST /api/plans/{id}/issues/{key}/claim response.
+type PlanClaimResponse struct {
+	planmachine.ClaimOperatorResult
+	OpID             string     `json:"op_id,omitempty"`
+	IdempotentReplay bool       `json:"idempotent_replay,omitempty"`
+	Woke             []PlanWake `json:"woke"`
+	Unreadable       []string   `json:"unreadable"`
+}
+
+// PlanReportRequest configures POST /api/plans/{id}/issues/{key}/report.
+type PlanReportRequest struct {
+	Status        string   `json:"status"`
+	Evidence      string   `json:"evidence,omitempty"`
+	MissingChecks []string `json:"missing_checks,omitempty"`
+	TabID         string   `json:"tab_id,omitempty"`
+	OpID          string   `json:"op_id,omitempty"`
+}
+
+// PlanReportResponse is the POST /api/plans/{id}/issues/{key}/report response.
+type PlanReportResponse struct {
+	planmachine.ReportOperatorResult
+	OpID             string     `json:"op_id,omitempty"`
+	IdempotentReplay bool       `json:"idempotent_replay,omitempty"`
+	Woke             []PlanWake `json:"woke"`
+	Unreadable       []string   `json:"unreadable"`
+}
+
+// PlanIssueModeResponse is the POST /api/plans/{id}/issues/{key}/mode response.
+type PlanIssueModeResponse struct {
+	Issue         string               `json:"issue"`
+	ExecutionMode linear.ExecutionMode `json:"execution_mode"`
+	Labels        []string             `json:"labels,omitempty"`
+	Woke          []PlanWake           `json:"woke"`
+	Unreadable    []string             `json:"unreadable"`
 }
 
 func planQuerySuffix(account string, extra ...string) string {
@@ -502,6 +563,49 @@ func (c *Client) ProposePlanIssue(ctx context.Context, id string, req PlanPropos
 func (c *Client) CreatePlanIssue(ctx context.Context, id string, req PlanIssueCreateRequest, account string) (linear.Issue, error) {
 	var out linear.Issue
 	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/create"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// ClaimPlanIssue calls POST /api/plans/{id}/issues/{key}/claim.
+func (c *Client) ClaimPlanIssue(ctx context.Context, id, key string, req PlanClaimRequest, account string) (PlanClaimResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	if req.OpID == "" {
+		if opID, err := gridv2.NewOpID(); err == nil {
+			req.OpID = opID
+		}
+	}
+	var out PlanClaimResponse
+	path := "/api/plans/" + url.PathEscape(id) + "/issues/" + url.PathEscape(key) + "/claim" + planQuerySuffix(account)
+	err := c.doIdempotentPost(ctx, path, req.OpID, DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// ReportPlanIssue calls POST /api/plans/{id}/issues/{key}/report.
+func (c *Client) ReportPlanIssue(ctx context.Context, id, key string, req PlanReportRequest, account string) (PlanReportResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	if req.OpID == "" {
+		if opID, err := gridv2.NewOpID(); err == nil {
+			req.OpID = opID
+		}
+	}
+	var out PlanReportResponse
+	path := "/api/plans/" + url.PathEscape(id) + "/issues/" + url.PathEscape(key) + "/report" + planQuerySuffix(account)
+	err := c.doIdempotentPost(ctx, path, req.OpID, DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// SetPlanIssueMode calls POST /api/plans/{id}/issues/{key}/mode.
+func (c *Client) SetPlanIssueMode(ctx context.Context, id, key, mode, account string) (PlanIssueModeResponse, error) {
+	if id == "" {
+		id = "_"
+	}
+	var out PlanIssueModeResponse
+	path := "/api/plans/" + url.PathEscape(id) + "/issues/" + url.PathEscape(key) + "/mode" + planQuerySuffix(account)
+	err := c.doPost(ctx, path, DeadlinePlanWrite, map[string]string{"mode": mode}, &out)
 	return out, err
 }
 

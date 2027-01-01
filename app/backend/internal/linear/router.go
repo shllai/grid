@@ -47,6 +47,7 @@ type RouterClient interface {
 	ListProjectMilestones(ctx context.Context, projectIDOrSlug string) (Project, []ProjectMilestone, error)
 	CreateProjectMilestone(ctx context.Context, in CreateProjectMilestoneInput) (ProjectMilestone, error)
 	UpdateIssueMilestone(ctx context.Context, issueID string, milestoneID *string) (Issue, error)
+	UpdateIssueLabels(ctx context.Context, issueID string, labelIDs []string) (Issue, error)
 	CreateBlockRelation(ctx context.Context, issueID, relatedIssueID string) (string, error)
 	CreateRelatedRelation(ctx context.Context, issueID, relatedIssueID string) (string, error)
 	CreateDuplicateRelation(ctx context.Context, issueID, relatedIssueID string) (string, error)
@@ -1015,6 +1016,10 @@ func (c *RoutedAccountClient) CreateProjectMilestone(ctx context.Context, in Cre
 
 func (c *RoutedAccountClient) UpdateIssueMilestone(ctx context.Context, issueID string, milestoneID *string) (Issue, error) {
 	return c.raw.UpdateIssueMilestone(ctx, issueID, milestoneID)
+}
+
+func (c *RoutedAccountClient) UpdateIssueLabels(ctx context.Context, issueID string, labelIDs []string) (Issue, error) {
+	return c.raw.UpdateIssueLabels(ctx, issueID, labelIDs)
 }
 
 func (c *RoutedAccountClient) CreateBlockRelation(ctx context.Context, issueID, relatedIssueID string) (string, error) {

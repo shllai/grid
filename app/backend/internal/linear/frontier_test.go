@@ -333,3 +333,83 @@ func TestComputeFrontier_RelatedLinksStrictlyIsolated(t *testing.T) {
 		t.Fatalf("canceled related issue must not trigger fail-closed HumanFrontier, got %+v", f.HumanFrontier)
 	}
 }
+
+func TestComputeFrontier_FiveModesAndUnsetModeHold(t *testing.T) {
+	// 1. Without default_mode: unlabeled issue lands in HumanFrontier with "Choose execution mode".
+	gUnset := &PlanGraph{
+		Project: Project{Policy: ProjectPolicy{Authority: AuthorityDeliver, MergeMode: MergeModeMergeAuto, ReviewCap: 2, DefaultRepo: "grid"}},
+		Issues: []Issue{
+			{Identifier: "SHL-1", CanonicalState: StateReady}, // completely unlabeled
+			{Identifier: "SHL-2", CanonicalState: StateReady, ExecutionMode: ExecutionModeHuman},
+			{Identifier: "SHL-3", CanonicalState: StateReady, ExecutionMode: ExecutionModeFab, Repo: "grid"},
+			{Identifier: "SHL-4", CanonicalState: StateReady, ExecutionMode: ExecutionModeCode, Repo: "grid"},
+			{Identifier: "SHL-5", CanonicalState: StateReady, ExecutionMode: ExecutionModeAgent},
+			{Identifier: "SHL-6", CanonicalState: StateReady, ExecutionMode: ExecutionModeOperator},
+		},
+	}
+	f := ComputeFrontier(gUnset)
+	human := map[string]ClassifiedIssue{}
+	for _, ci := range f.HumanFrontier {
+		human[ci.Issue.Identifier] = ci
+	}
+	if ci, ok := human["SHL-1"]; !ok || ci.Reason != "Choose execution mode" || ci.Explanation.Why != "Choose execution mode" || ci.EffectiveMode != "" || ci.ModeSource != ExecutionModeSourceUnset {
+		t.Fatalf("expected SHL-1 unset hold in HumanFrontier, got %+v", human["SHL-1"])
+	}
+	if ci, ok := human["SHL-2"]; !ok || ci.EffectiveMode != ExecutionModeHuman || ci.ModeSource != ExecutionModeSourceIssue {
+		t.Fatalf("expected SHL-2 explicit human in HumanFrontier, got %+v", human["SHL-2"])
+	}
+	ai := map[string]ClassifiedIssue{}
+	for _, ci := range f.AIFrontier {
+		ai[ci.Issue.Identifier] = ci
+	}
+	for _, k := range []string{"SHL-3", "SHL-4", "SHL-5", "SHL-6"} {
+		if _, ok := ai[k]; !ok {
+			t.Fatalf("expected %s in AIFrontier, got %+v", k, f.AIFrontier)
+		}
+	}
+	if _, ok := ai["SHL-1"]; ok {
+		t.Fatal("unset-mode SHL-1 must never appear in AIFrontier")
+	}
+
+	// 2. With default_mode: code under authority: explore -> unlabeled defaults to code (held by explore),
+	// explicit human stays human, explicit agent still enters AIFrontier.
+	gExplore := &PlanGraph{
+		Project: Project{Policy: ProjectPolicy{Authority: AuthorityExplore, MergeMode: MergeModeMergeAuto, DefaultMode: ExecutionModeCode}},
+		Issues: []Issue{
+			{Identifier: "SHL-10", CanonicalState: StateReady},
+			{Identifier: "SHL-11", CanonicalState: StateReady, ExecutionMode: ExecutionModeHuman},
+			{Identifier: "SHL-12", CanonicalState: StateReady, ExecutionMode: ExecutionModeAgent},
+		},
+	}
+	fExplore := ComputeFrontier(gExplore)
+	if len(fExplore.AIFrontier) != 1 || fExplore.AIFrontier[0].Issue.Identifier != "SHL-12" {
+		t.Fatalf("expected only agent SHL-12 in AIFrontier under explore, got %+v", fExplore.AIFrontier)
+	}
+	if len(fExplore.HumanFrontier) != 2 {
+		t.Fatalf("expected SHL-10 (explore hold) and SHL-11 (human) in HumanFrontier, got %+v", fExplore.HumanFrontier)
+	}
+	for _, ci := range fExplore.HumanFrontier {
+		if ci.Issue.Identifier == "SHL-10" && (ci.EffectiveMode != ExecutionModeCode || ci.ModeSource != ExecutionModeSourcePlanDefault) {
+			t.Fatalf("SHL-10 should resolve to code via plan_default, got %+v", ci)
+		}
+		if ci.Issue.Identifier == "SHL-11" && (ci.EffectiveMode != ExecutionModeHuman || ci.ModeSource != ExecutionModeSourceIssue) {
+			t.Fatalf("SHL-11 must preserve explicit human over default_mode, got %+v", ci)
+		}
+	}
+
+	// 3. Shared PR stacking between exec:fab and exec:code without kind:build.
+	gStack := &PlanGraph{
+		Project: Project{Policy: ProjectPolicy{Authority: AuthorityBuild, MergeMode: MergeModeStackedPRs, DefaultRepo: "grid"}},
+		Issues: []Issue{
+			{Identifier: "SHL-20", CanonicalState: StateInProgress, ExecutionMode: ExecutionModeCode, Repo: "grid", Blocks: []string{"SHL-21"}},
+			{Identifier: "SHL-21", CanonicalState: StateReady, ExecutionMode: ExecutionModeFab, Repo: "grid", BlockedBy: []string{"SHL-20"}},
+		},
+	}
+	fStack := ComputeFrontierWithOptions(gStack, FrontierOptions{OpenPRKeys: map[string]bool{"SHL-20": true}})
+	if len(fStack.InReview) != 1 || fStack.InReview[0].Issue.Identifier != "SHL-20" {
+		t.Fatalf("expected exec:code SHL-20 in InReview, got %+v", fStack.InReview)
+	}
+	if len(fStack.AIFrontier) != 1 || fStack.AIFrontier[0].Issue.Identifier != "SHL-21" {
+		t.Fatalf("expected stacked exec:fab SHL-21 in AIFrontier, got %+v", fStack.AIFrontier)
+	}
+}

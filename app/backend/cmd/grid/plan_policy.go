@@ -19,7 +19,7 @@ type planPolicyCLIReceipt struct {
 
 func newPlanPolicyCmd() *cobra.Command {
 	var flags planFlags
-	var authority, mergeMode, defaultRepo, ownerHost, baseBranch string
+	var authority, mergeMode, defaultRepo, ownerHost, baseBranch, defaultMode string
 	var reviewCap int
 
 	cmd := &cobra.Command{
@@ -62,6 +62,16 @@ func newPlanPolicyCmd() *cobra.Command {
 				patch.BaseBranch = &baseBranch
 				mutating = true
 			}
+			if cmd.Flags().Changed("default-mode") {
+				patch.DefaultMode = &defaultMode
+				mutating = true
+			}
+
+			if mutating {
+				if err := patch.Validate(); err != nil {
+					return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
+				}
+			}
 
 			client, slug, _, err := resolvePlanTargetWithClient(cmd, argRef, flags.server, flags.workspace, flags.account, true)
 			if err != nil {
@@ -85,9 +95,6 @@ func newPlanPolicyCmd() *cobra.Command {
 				return nil
 			}
 
-			if err := patch.Validate(); err != nil {
-				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
-			}
 			resp, err := client.UpdatePlanPolicy(cmd.Context(), slug, patch, flags.account)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
@@ -112,6 +119,7 @@ func newPlanPolicyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&defaultRepo, "default-repo", "", "Set default_repo label (empty string clears it)")
 	cmd.Flags().StringVar(&ownerHost, "owner-host", "", "Set owner_host for single-owner tick fencing (empty string clears it)")
 	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Set base_branch target for build worktrees and PRs (empty string clears it)")
+	cmd.Flags().StringVar(&defaultMode, "default-mode", "", "Set default_mode for unlabeled issues (fab|code|agent|operator|human; empty string clears it)")
 	return cmd
 }
 
@@ -135,6 +143,11 @@ func renderPlanPolicyRead(sink outputSink, rec planPolicyCLIReceipt) {
 		base = "-"
 	}
 	sink.Dataf("  base_branch:  %s\n", base)
+	defMode := string(rec.Policy.DefaultMode)
+	if defMode == "" {
+		defMode = "-"
+	}
+	sink.Dataf("  default_mode: %s\n", defMode)
 }
 
 func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
@@ -144,6 +157,9 @@ func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
 	}
 	sink.Dataf("✓ %s policy updated (authority=%s · merge_mode=%s · review_cap=%d",
 		rec.ProjectSlug, rec.Policy.Authority, rec.Policy.MergeMode, rec.Policy.ReviewCap)
+	if rec.Policy.DefaultMode != "" {
+		sink.Dataf(" · default_mode=%s", rec.Policy.DefaultMode)
+	}
 	if rec.Policy.DefaultRepo != "" {
 		sink.Dataf(" · default_repo=%s", rec.Policy.DefaultRepo)
 	}

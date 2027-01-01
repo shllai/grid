@@ -33,13 +33,15 @@ type Explanation struct {
 // ClassifiedIssue pairs an Issue with its computed state-machine bucket and
 // downstream impact metrics.
 type ClassifiedIssue struct {
-	Issue            Issue       `json:"issue"`
-	Bucket           Bucket      `json:"bucket"`
-	UnlockCount      int         `json:"unlock_count"`
-	Reason           string      `json:"reason,omitempty"`
-	Explanation      Explanation `json:"explanation"`
-	UnmetBlockers    []string    `json:"unmet_blockers,omitempty"`
-	CanceledBlockers []string    `json:"canceled_blockers,omitempty"`
+	Issue            Issue               `json:"issue"`
+	EffectiveMode    ExecutionMode       `json:"execution_mode,omitempty"`
+	ModeSource       ExecutionModeSource `json:"execution_mode_source,omitempty"`
+	Bucket           Bucket              `json:"bucket"`
+	UnlockCount      int                 `json:"unlock_count"`
+	Reason           string              `json:"reason,omitempty"`
+	Explanation      Explanation         `json:"explanation"`
+	UnmetBlockers    []string            `json:"unmet_blockers,omitempty"`
+	CanceledBlockers []string            `json:"canceled_blockers,omitempty"`
 }
 
 // FrontierSummary partitions a PlanGraph into the deterministic Plan Machine
@@ -111,9 +113,12 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 	}
 
 	for _, iss := range g.Issues {
+		effMode, modeSource := ResolveExecutionMode(iss, policy)
 		ci := ClassifiedIssue{
-			Issue:       iss,
-			UnlockCount: unlockCounts[iss.Identifier],
+			Issue:         iss,
+			EffectiveMode: effMode,
+			ModeSource:    modeSource,
+			UnlockCount:   unlockCounts[iss.Identifier],
 		}
 
 		// Terminal states first.
@@ -217,6 +222,12 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 						Why:       "fail-closed by Plan Machine",
 						NextToRun: "remove canceled dependency edge or cancel this issue",
 					}
+				case AlertOperatorHold:
+					ci.Reason = "operator hold — missing checks"
+					ci.Explanation = Explanation{
+						Why:       "Plan Operator placed issue on hold",
+						NextToRun: "human reviews missing checks and retries (grid plan retry) or Operator re-reports",
+					}
 				case AlertEscalated:
 					ci.Reason = "escalated by Plan Machine"
 					ci.Explanation = Explanation{
@@ -227,7 +238,7 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 			case hasAttnLabel:
 				ci.Reason = "needs human attention (labeled)"
 				next := "human clears attention label or moves to Ready / Canceled"
-				if iss.Kind == KindDecision || iss.Kind == KindGate {
+				if effMode == ExecutionModeHuman {
 					next = "human answers (grid plan answer) or rejects (grid plan reject)"
 				}
 				ci.Explanation = Explanation{
@@ -237,8 +248,8 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 			default:
 				ci.Reason = "needs human input"
 				next := "human resolves blocker and moves to Ready (retry) or Canceled"
-				if iss.Kind == KindDecision || iss.Kind == KindGate {
-					next = "human answers (xk plan answer) or rejects (xk plan reject)"
+				if effMode == ExecutionModeHuman {
+					next = "human answers (grid plan answer) or rejects (grid plan reject)"
 				}
 				ci.Explanation = Explanation{
 					Why:       "needs human input",
@@ -249,7 +260,7 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 			continue
 		}
 
-		if IsEffectivelyInReview(iss, opts.OpenPRKeys) {
+		if IsEffectivelyInReviewForPolicy(iss, policy, opts.OpenPRKeys) {
 			ci.Bucket = BucketInReview
 			why := "PR open and under review"
 			if iss.CanonicalState != StateInReview {
@@ -269,13 +280,20 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 
 		if iss.CanonicalState == StateInProgress {
 			ci.Bucket = BucketAIRunning
-			next := "worker records ## Result and finishes"
-			if iss.Kind == KindBuild {
-				next = "worker opens PR and passes CI / merges"
-			}
-			ci.Explanation = Explanation{
-				Why:       "In Progress — AI worker active",
-				NextToRun: next,
+			if effMode == ExecutionModeOperator {
+				ci.Explanation = Explanation{
+					Why:       "In Progress — claimed by Plan Operator",
+					NextToRun: "Plan Operator runs grid plan report " + iss.Identifier + " --pass|--hold",
+				}
+			} else {
+				next := "worker records ## Result and finishes"
+				if IsPRProducingMode(effMode) {
+					next = "worker opens PR and passes CI / merges"
+				}
+				ci.Explanation = Explanation{
+					Why:       "In Progress — AI worker active",
+					NextToRun: next,
+				}
 			}
 			out.Running = append(out.Running, ci)
 			continue
@@ -298,48 +316,77 @@ func ComputeFrontierWithOptions(g *PlanGraph, opts FrontierOptions) FrontierSumm
 			continue
 		}
 
-		// All blockers satisfied.
-		if iss.Actor == ActorHuman {
+		// All blockers satisfied: classify deterministically by resolved ExecutionMode.
+		// Zero implicit fallback for unset mode!
+		//exhaustive:enforce
+		switch effMode {
+		case "":
 			ci.Bucket = BucketHITLActionable
-			ci.Reason = "unblocked " + iss.Kind + " (ready for human)"
+			ci.Reason = "Choose execution mode"
+			ci.Explanation = Explanation{
+				Why:       "Choose execution mode",
+				NextToRun: "choose an execution mode (fab, code, agent, operator, human) before dispatching",
+			}
+			out.HumanFrontier = append(out.HumanFrontier, ci)
+		case ExecutionModeHuman:
+			ci.Bucket = BucketHITLActionable
+			label := iss.Kind
+			if label == "" {
+				label = string(ExecutionModeHuman)
+			}
+			ci.Reason = "unblocked " + label + " (ready for human)"
 			var why, next string
 			switch iss.Kind {
 			case KindDecision:
 				why = "unblocked decision awaiting human choice"
-				next = "human answers via Clear Queue or xk plan answer"
+				next = "human answers via Clear Queue or grid plan answer"
 			case KindGate:
 				why = "unblocked gate awaiting human authorization"
-				next = "human approves (xk plan answer) or rejects (xk plan reject)"
+				next = "human approves (grid plan answer) or rejects (grid plan reject)"
 			default:
-				why = ci.Reason
-				next = "human clears via Clear Queue or xk plan answer"
+				why = "unblocked human task awaiting resolution"
+				next = "human resolves via Clear Queue or grid plan answer"
 			}
 			ci.Explanation = Explanation{
 				Why:       why,
 				NextToRun: next,
 			}
 			out.HumanFrontier = append(out.HumanFrontier, ci)
-			continue
-		}
-
-		if iss.Kind == KindBuild && policy.Authority == AuthorityExplore {
-			ci.Bucket = BucketHITLActionable
-			ci.Reason = "authority=explore blocks build dispatch"
-			ci.Explanation = Explanation{
-				Why:       "authority=explore forbids build dispatch",
-				NextToRun: "raise project authority to build/deliver or cancel",
+		case ExecutionModeFab, ExecutionModeCode:
+			if policy.Authority == AuthorityExplore {
+				ci.Bucket = BucketHITLActionable
+				ci.Reason = "authority=explore blocks " + string(effMode) + " dispatch"
+				ci.Explanation = Explanation{
+					Why:       "authority=explore forbids PR dispatch",
+					NextToRun: "raise project authority to build/deliver or cancel",
+				}
+				out.HumanFrontier = append(out.HumanFrontier, ci)
+				continue
 			}
-			out.HumanFrontier = append(out.HumanFrontier, ci)
-			continue
+			ci.Bucket = BucketAIReady
+			ci.Reason = "unblocked " + string(effMode)
+			ci.Explanation = Explanation{
+				Why:       "unblocked " + string(effMode) + " ready for dispatch",
+				NextToRun: "next plan tick dispatches an AI worker",
+			}
+			out.AIFrontier = append(out.AIFrontier, ci)
+		case ExecutionModeAgent:
+			ci.Bucket = BucketAIReady
+			ci.Reason = "unblocked agent"
+			ci.Explanation = Explanation{
+				Why:       "unblocked agent ready for dispatch",
+				NextToRun: "next plan tick dispatches an AI worker",
+			}
+			out.AIFrontier = append(out.AIFrontier, ci)
+		case ExecutionModeOperator:
+			ci.Bucket = BucketAIReady
+			ci.Reason = "unblocked operator"
+			ci.Explanation = Explanation{
+				Why:       "unblocked operator task queued for Plan Operator",
+				NextToRun: "Plan Operator accepts with grid plan claim " + iss.Identifier,
+			}
+			out.AIFrontier = append(out.AIFrontier, ci)
 		}
-
-		ci.Bucket = BucketAIReady
-		ci.Reason = "unblocked " + iss.Kind
-		ci.Explanation = Explanation{
-			Why:       "unblocked " + iss.Kind + " ready for dispatch",
-			NextToRun: "next plan tick dispatches an AI worker",
-		}
-		out.AIFrontier = append(out.AIFrontier, ci)
 	}
 
 	sortByImpact(out.HumanFrontier)
@@ -370,28 +417,37 @@ func IsAttentionFlagged(iss Issue) bool {
 }
 
 // IsEffectivelyInReview reports whether iss is in review — either in Linear's
-// In Review state or an unalerted build in In Progress with an open GitHub PR
-// (via iss.HasOpenPR or openPRKeys).
+// In Review state or an unalerted PR-producing issue in In Progress with an
+// open GitHub PR (via iss.HasOpenPR or openPRKeys).
 func IsEffectivelyInReview(iss Issue, openPRKeys map[string]bool) bool {
+	return IsEffectivelyInReviewForPolicy(iss, DefaultPolicy(), openPRKeys)
+}
+
+// IsEffectivelyInReviewForPolicy is like IsEffectivelyInReview, resolving
+// execution mode against policy (supporting plan default_mode).
+func IsEffectivelyInReviewForPolicy(iss Issue, policy ProjectPolicy, openPRKeys map[string]bool) bool {
 	if IsAttentionFlagged(iss) {
 		return false
 	}
 	if iss.CanonicalState == StateInReview {
 		return true
 	}
-	return iss.CanonicalState == StateInProgress && iss.Kind == KindBuild && (iss.HasOpenPR || openPRKeys[iss.Identifier])
+	effMode, _ := ResolveExecutionMode(iss, policy)
+	return iss.CanonicalState == StateInProgress && IsPRProducingMode(effMode) && (iss.HasOpenPR || openPRKeys[iss.Identifier])
 }
 
 func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy, opts FrontierOptions) bool {
 	if blocker.CanonicalState == StateDone {
 		return true
 	}
-	// Only same-repo build -> build under stacked-prs or cherry-pick-ladder
-	// may satisfy at In Review.
-	if blocker.Kind != KindBuild || dependent.Kind != KindBuild {
+	// Only same-repo PR-producing -> PR-producing under stacked-prs or
+	// cherry-pick-ladder may satisfy at In Review.
+	bMode, _ := ResolveExecutionMode(blocker, policy)
+	dMode, _ := ResolveExecutionMode(dependent, policy)
+	if !IsPRProducingMode(bMode) || !IsPRProducingMode(dMode) {
 		return false
 	}
-	if !IsEffectivelyInReview(blocker, opts.OpenPRKeys) {
+	if !IsEffectivelyInReviewForPolicy(blocker, policy, opts.OpenPRKeys) {
 		return false
 	}
 	bRepo := effectiveRepo(blocker, policy)
@@ -404,7 +460,8 @@ func blockerSatisfied(blocker, dependent Issue, policy ProjectPolicy, opts Front
 }
 
 func allSameRepoBuildStackable(dependent Issue, unmet []string, byKey map[string]Issue, policy ProjectPolicy) bool {
-	if dependent.Kind != KindBuild || len(unmet) == 0 {
+	dMode, _ := ResolveExecutionMode(dependent, policy)
+	if !IsPRProducingMode(dMode) || len(unmet) == 0 {
 		return false
 	}
 	mode := effectiveMergeMode(dependent, policy)
@@ -417,7 +474,11 @@ func allSameRepoBuildStackable(dependent Issue, unmet []string, byKey map[string
 	}
 	for _, bKey := range unmet {
 		b, ok := byKey[bKey]
-		if !ok || b.Kind != KindBuild {
+		if !ok {
+			return false
+		}
+		bMode, _ := ResolveExecutionMode(b, policy)
+		if !IsPRProducingMode(bMode) {
 			return false
 		}
 		bRepo := effectiveRepo(b, policy)

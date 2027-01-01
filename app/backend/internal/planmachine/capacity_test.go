@@ -79,3 +79,21 @@ func TestWaitingCapacityMatchesTick(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitingCapacity_FiveModesOperatorExemptFromWorkerAndReviewCaps(t *testing.T) {
+	f := linear.ComputeFrontier(&linear.PlanGraph{
+		Project: linear.Project{Policy: linear.ProjectPolicy{Authority: linear.AuthorityDeliver, ReviewCap: 1}},
+		Issues: []linear.Issue{
+			{Identifier: "SHL-1", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateInReview},
+			{Identifier: "SHL-2", ExecutionMode: linear.ExecutionModeOperator, CanonicalState: linear.StateInProgress},
+			{Identifier: "SHL-3", ExecutionMode: linear.ExecutionModeOperator, CanonicalState: linear.StateReady},
+			{Identifier: "SHL-4", ExecutionMode: linear.ExecutionModeFab, CanonicalState: linear.StateReady},
+			{Identifier: "SHL-5", ExecutionMode: linear.ExecutionModeAgent, CanonicalState: linear.StateReady},
+		},
+	})
+	held := WaitingCapacity(f, 1)
+	want := map[string]string{"SHL-4": "review_cap 1 reached"}
+	if !maps.Equal(held, want) {
+		t.Fatalf("WaitingCapacity = %v, want %v", held, want)
+	}
+}

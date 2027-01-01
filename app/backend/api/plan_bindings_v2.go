@@ -54,6 +54,14 @@ func WithPlanBindingsHandoff(fn func(ctx context.Context, req gridv2.SetPlanOper
 	}
 }
 
+// WithPlanBindingsTakeoverReconcile reconciles active operator claims held by
+// PreviousOperatorTabID when Plan Operator ownership changes or clears.
+func WithPlanBindingsTakeoverReconcile(fn func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp gridv2.PlanBindingMutationResp)) PlanBindingsHandlerOption {
+	return func(h *PlanBindingsHandler) {
+		h.onTakeoverReconcile = fn
+	}
+}
+
 // PlanBindingsHandler serves the Grid Pages API v2 multi-plan binding routes:
 //   - GET  /api/grid/plan-bindings
 //   - POST /api/grid/plan-bindings/bind
@@ -63,12 +71,13 @@ func WithPlanBindingsHandoff(fn func(ctx context.Context, req gridv2.SetPlanOper
 // It enforces X-Grid-Api-Version: 2 via gridv2.NegotiateAPIVersionRequest and
 // returns canonical gridv2.APIError envelopes on all errors.
 type PlanBindingsHandler struct {
-	svc       *planbindings.Service
-	svcFn     func() *planbindings.Service
-	onChanged func(planKey string)
-	onWake    func(planKey operator.PlanKey, reason string)
-	onHandoff func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp *gridv2.PlanBindingMutationResp)
-	router    chi.Router
+	svc                 *planbindings.Service
+	svcFn               func() *planbindings.Service
+	onChanged           func(planKey string)
+	onWake              func(planKey operator.PlanKey, reason string)
+	onTakeoverReconcile func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp gridv2.PlanBindingMutationResp)
+	onHandoff           func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp *gridv2.PlanBindingMutationResp)
+	router              chi.Router
 }
 
 func (h *PlanBindingsHandler) service() *planbindings.Service {
@@ -217,6 +226,9 @@ func (h *PlanBindingsHandler) handleSetOperator(w http.ResponseWriter, r *http.R
 		return
 	}
 	if !resp.IdempotentReplay {
+		if resp.PreviousOperatorTabID != "" && resp.PreviousOperatorTabID != req.OperatorTabID && h.onTakeoverReconcile != nil {
+			h.onTakeoverReconcile(r.Context(), req, resp)
+		}
 		if req.OperatorTabID != "" {
 			if h.onHandoff != nil {
 				h.onHandoff(r.Context(), req, &resp)
@@ -340,6 +352,19 @@ func (s *Server) RegisterPlanBindingsV2Routes(r chi.Router) {
 	h := NewPlanBindingsHandler(
 		nil,
 		WithPlanBindingsServiceFn(s.PlanBindingsService),
+		WithPlanBindingsTakeoverReconcile(func(_ context.Context, req gridv2.SetPlanOperatorReq, resp gridv2.PlanBindingMutationResp) {
+			statePath := s.operatorStatePathForHandoff()
+			if statePath == "" {
+				return
+			}
+			pk, err := planbindings.ParsePlanKey(resp.Binding.PlanKey)
+			if err != nil {
+				return
+			}
+			if _, rerr := operator.ReconcileOperatorTakeover(statePath, pk, resp.PreviousOperatorTabID, req.OperatorTabID, s.now); rerr != nil && s.logger != nil {
+				s.logger.Warn("plan operator takeover claim reconciliation failed", "plan", pk.String(), "err", rerr)
+			}
+		}),
 		WithPlanBindingsHandoff(func(ctx context.Context, req gridv2.SetPlanOperatorReq, resp *gridv2.PlanBindingMutationResp) {
 			resp.HandoffSummary = buildAndDeliverOperatorHandoff(ctx, s.getGridService(), s.operatorStatePathForHandoff(), operatorHandoffOpts{
 				Role:                  gridv2.OperatorRolePlan,

@@ -1,0 +1,12 @@
+# Explicit 5 execution modes (`fab|code|agent|operator|human`), claim/report CLI, and policy default_mode surface.
+grid plan claim --help
+grid plan report --help
+grid plan issue mode --help
+grid plan policy --help
+
+# Fail-closed CLI usage checks (exit 2) for invalid modes, missing --pass evidence, and missing --hold reason/checks.
+grid plan claim SHL-1 --tab invalid-tab 2>&1 || true
+grid plan report SHL-1 --pass 2>&1 || true
+grid plan report SHL-1 --hold 2>&1 || true
+grid plan issue mode SHL-1 bogus 2>&1 || true
+grid plan policy --default-mode bogus 2>&1 || true

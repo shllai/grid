@@ -137,6 +137,9 @@ func TestReconcileTabClose_WorkerOperatorAndDoneInvariants(t *testing.T) {
 	if shl2.OperatorTabID != "" {
 		t.Fatalf("SHL-2 OperatorTabID not released: %+v", shl2)
 	}
+	if shl2.ClaimReleasedReason != ClaimReleaseTabClosed || shl2.ClaimReleasedAt == "" {
+		t.Fatalf("SHL-2 missing ClaimReleasedAt/Reason: %+v", shl2)
+	}
 	if shl2.TabID != siblingTab || shl2.IsDone() || shl2.Interrupted {
 		t.Fatalf("SHL-2 worker binding or completion state corrupted by operator close: %+v", shl2)
 	}

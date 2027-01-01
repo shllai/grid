@@ -15,6 +15,7 @@ import {
   type BlockerCard,
   type BlockerOption,
   type PlanDetail,
+  type PlanExecutionMode,
   type PlanIssue,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
@@ -86,10 +87,22 @@ export function IssueInspector({
     (c) => c.key === issue.identifier,
   );
   const repoRecovery = issue.repo_recovery ?? card?.repo_recovery ?? null;
+  const effectiveMode: PlanExecutionMode | "" =
+    issue.execution_mode === "" || issue.execution_mode
+      ? issue.execution_mode
+      : issue.kind === "decision" || issue.kind === "gate"
+        ? "human"
+        : issue.kind === "build"
+          ? issue.mode === "plain"
+            ? "code"
+            : "fab"
+          : issue.kind === "research" || issue.kind === "prototype"
+            ? "agent"
+            : "";
   const canAnswer =
     !isContainer &&
     !isTerminal &&
-    (issue.kind === "decision" || isGate);
+    (effectiveMode === "human" || issue.kind === "decision" || isGate);
   const canReject =
     !isContainer &&
     !isTerminal &&
@@ -98,7 +111,8 @@ export function IssueInspector({
     Boolean(repoRecovery) ||
     (Boolean(card) &&
       (card?.actions.includes("retry") ||
-        (card?.type === "stuck_agent" && issue.actor === "ai")));
+        card?.type === "operator_hold" ||
+        (card?.type === "stuck_agent" && (issue.actor === "ai" || (effectiveMode !== "" && effectiveMode !== "human")))));
 
   const inlineOptions: BlockerOption[] = useMemo(() => {
     if (card && card.options.length > 0) return card.options;
@@ -503,9 +517,34 @@ export function IssueInspector({
 
       {/* Metadata chips */}
       <div className="flex flex-wrap items-center gap-1.5">
+        {effectiveMode ? (
+          <span
+            data-testid="inspector-execution-mode"
+            className="rounded-full border border-border bg-bg-inset px-2 py-0.5 font-mono text-[10px] font-semibold text-text-primary"
+          >
+            mode:{effectiveMode}
+          </span>
+        ) : (
+          <span
+            data-testid="inspector-execution-mode"
+            className="rounded-full border border-signal-yellow/60 bg-signal-yellow/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-signal-yellow"
+          >
+            Choose execution mode
+          </span>
+        )}
         {issue.kind && (
           <span className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${kindCls}`}>
             kind:{issue.kind}
+          </span>
+        )}
+        {issue.operator_claim && (
+          <span
+            data-testid="inspector-operator-claim"
+            className="rounded-full border border-signal-purple/50 bg-bg-inset px-2 py-0.5 font-mono text-[10px] text-signal-purple"
+          >
+            claim:{issue.operator_claim.operator_tab_id ?? `released(${issue.operator_claim.released_reason ?? "released"})`}
+            {issue.operator_claim.attempt_seq ? ` #${issue.operator_claim.attempt_seq}` : ""}
+            {issue.operator_claim.report_status ? ` · ${issue.operator_claim.report_status}` : ""}
           </span>
         )}
         <span className="rounded-full border border-border bg-bg-inset px-2 py-0.5 font-mono text-[10px] text-text-secondary">

@@ -14,6 +14,8 @@ export const TYPE_LABELS: Record<BlockerType, string> = {
   upstream_drift: "Upstream drift",
   canceled_edge: "Canceled dependency",
   scope_exception: "Scope exception",
+  choose_execution_mode: "Choose execution mode",
+  operator_hold: "Operator hold",
 };
 
 const PILL =

@@ -112,6 +112,29 @@ func TestRecordAnswerGateLeavesTheMapAlone(t *testing.T) {
 	}
 }
 
+func TestRecordAnswer_ExplicitHumanModeAcceptedAndNonHumanRejected(t *testing.T) {
+	f := newAnswerFake("")
+	f.issue.ExecutionMode = linear.ExecutionModeHuman
+	if _, err := RecordAnswer(context.Background(), f, "abc", "SHL-1", Answer{Result: "Verified by human"}); err != nil {
+		t.Fatalf("exec:human RecordAnswer failed: %v", err)
+	}
+	if f.issue.CanonicalState != linear.StateDone {
+		t.Fatalf("state = %q, want Done", f.issue.CanonicalState)
+	}
+
+	for _, mode := range []linear.ExecutionMode{linear.ExecutionModeFab, linear.ExecutionModeCode, linear.ExecutionModeAgent, linear.ExecutionModeOperator, ""} {
+		nonHuman := newAnswerFake("")
+		nonHuman.issue.ExecutionMode = mode
+		var refused *NotAnswerableError
+		if _, err := RecordAnswer(context.Background(), nonHuman, "abc", "SHL-1", testAnswer); !errors.As(err, &refused) {
+			t.Errorf("mode=%q err=%v, want *NotAnswerableError", mode, err)
+		}
+		if len(nonHuman.writes) != 0 {
+			t.Errorf("mode=%q wrote %v on refusal", mode, nonHuman.writes)
+		}
+	}
+}
+
 func TestRecordAnswerRefusals(t *testing.T) {
 	ctx := context.Background()
 	if _, err := RecordAnswer(ctx, newAnswerFake(linear.KindGate), "abc", "SHL-1", Answer{Result: "## Result\n\n"}); !errors.Is(err, ErrEmptyAnswer) {

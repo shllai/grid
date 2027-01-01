@@ -19,20 +19,30 @@ func AutopilotItemID(plan operator.PlanKey, issueKey string) string {
 }
 
 // IsPlainIssue reports whether iss should be enqueued with `plain: true`
-// (bypassing /fab-new). Research and prototype pieces always run plain so they
-// never incur fab intake/PR ceremony; build pieces run plain when `mode:plain`
-// is set or when the target repo does not contain a fab/ directory.
+// (bypassing /fab-new). Research/prototype/agent and code/`mode:plain` pieces
+// always run plain; fab pieces require fab/.
 func IsPlainIssue(iss linear.Issue, repoPath string, hasFab func(string) bool) bool {
-	if iss.Kind == linear.KindResearch || iss.Kind == linear.KindPrototype {
+	return IsPlainIssueForPolicy(iss, linear.ProjectPolicy{}, repoPath, hasFab)
+}
+
+// IsPlainIssueForPolicy resolves iss's execution mode against policy and
+// reports whether Autopilot should run it with `plain: true`.
+func IsPlainIssueForPolicy(iss linear.Issue, policy linear.ProjectPolicy, repoPath string, hasFab func(string) bool) bool {
+	effMode, _ := linear.ResolveExecutionMode(iss, policy)
+	//exhaustive:enforce
+	switch effMode {
+	case linear.ExecutionModeCode, linear.ExecutionModeAgent, linear.ExecutionModeOperator, linear.ExecutionModeHuman, "":
 		return true
+	case linear.ExecutionModeFab:
+		if iss.ExecutionMode == linear.ExecutionModeFab {
+			return false
+		}
+		if hasFab == nil || strings.TrimSpace(repoPath) == "" {
+			return true
+		}
+		return !hasFab(repoPath)
 	}
-	if iss.Mode == linear.MergeModePlain {
-		return true
-	}
-	if hasFab == nil || strings.TrimSpace(repoPath) == "" {
-		return true
-	}
-	return !hasFab(repoPath)
+	return true
 }
 
 // ExtractGoalSection extracts the `## Goal` (or legacy `## Destination`) prose
@@ -88,9 +98,10 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 	writeUpstreamResults(&b, iss, directUpstream(g, iss))
 
 	// 4. Completion & Handoff Rule
+	effMode, _ := linear.ResolveExecutionMode(iss, pol)
 	fmt.Fprintf(&b, "\n## Completion & Handoff Rule\n")
-	switch iss.Kind {
-	case linear.KindBuild:
+	switch {
+	case linear.IsPRProducingMode(effMode):
 		fmt.Fprintf(&b, "- Produce **1 scoped PR** referencing `%s` (e.g. include `(%s)` in the PR title and `Closes %s` in the PR body).\n",
 			iss.Identifier, iss.Identifier, iss.Identifier)
 		if ref := linear.ParseProjectRef(g.Project.URL); ref.OrgSlug != "" {
@@ -102,20 +113,23 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 			fmt.Fprintf(&b, "- Target base branch `%s`: open your PR against `%s` (e.g. `gh pr create --base %s`). Fab changes inherit `base_branch` from spawn (`fab status set-base-branch <change> %s`); PRs targeting any other branch will be escalated to Needs You.\n",
 				pol.BaseBranch, pol.BaseBranch, pol.BaseBranch, pol.BaseBranch)
 		}
+		if effMode == linear.ExecutionModeCode {
+			fmt.Fprintf(&b, "- Work directly on this branch without `/fab-new` pipeline ceremony.\n")
+		}
 		fmt.Fprintf(&b, "- If this work turns out to require multiple PRs or another repo, do NOT open untracked PRs: propose sub-issues in `Backlog` via `xk plan propose %s --parent %s ...` and escalate.\n",
 			g.Project.SlugID, iss.Identifier)
 		fmt.Fprintf(&b, "- Before finishing, record a concise (<10 lines) `## Result` handoff via `xk plan result %s \"<outcome, invariants, caveats>\"`.\n",
 			iss.Identifier)
-	case linear.KindPrototype:
+	case iss.Kind == linear.KindPrototype:
 		fmt.Fprintf(&b, "- Build a disposable prototype / interactive artifact (use `xk present <file>` if HTML). Do NOT open a code PR unless explicitly requested in the brief.\n")
 		fmt.Fprintf(&b, "- Record the artifact link, try instructions, and recommendation via `xk plan result %s -`, then exit cleanly.\n",
 			iss.Identifier)
-	default: // research
+	default: // agent / research
 		fmt.Fprintf(&b, "- Investigate and synthesize concrete findings, sources, and remaining uncertainties. Do NOT open a code PR.\n")
 		fmt.Fprintf(&b, "- Record your concise (<10 lines) findings via `xk plan result %s -`, then exit cleanly.\n",
 			iss.Identifier)
 	}
-	if iss.Kind != linear.KindBuild && blocksDecision(g, iss) {
+	if !linear.IsPRProducingMode(effMode) && blocksDecision(g, iss) {
 		fmt.Fprintf(&b, "- A human decides from your `## Result`: end it with an `## Options` list of the options you considered, one `- **Label** — detail` item each, then a `Recommendation: <Label>` line.\n")
 	}
 
@@ -124,7 +138,12 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 
 func writeIssueBrief(b *strings.Builder, iss linear.Issue) {
 	fmt.Fprintf(b, "\n## Issue Brief: %s — %s\n", iss.Identifier, iss.Title)
-	fmt.Fprintf(b, "- Kind: `%s`\n", iss.Kind)
+	if iss.ExecutionMode != "" {
+		fmt.Fprintf(b, "- Mode: `%s`\n", iss.ExecutionMode)
+	}
+	if iss.Kind != "" || iss.ExecutionMode == "" {
+		fmt.Fprintf(b, "- Kind: `%s`\n", iss.Kind)
+	}
 	if iss.Repo != "" {
 		fmt.Fprintf(b, "- Repo: `%s`\n", iss.Repo)
 	}
@@ -136,7 +155,7 @@ func writeIssueBrief(b *strings.Builder, iss linear.Issue) {
 	}
 }
 
-// blocksDecision reports whether a decision of the plan waits on iss.
+// blocksDecision reports whether a decision/human issue of the plan waits on iss.
 func blocksDecision(g *linear.PlanGraph, iss linear.Issue) bool {
 	return slices.ContainsFunc(g.Issues, func(it linear.Issue) bool {
 		return it.Kind == linear.KindDecision &&

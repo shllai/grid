@@ -356,6 +356,10 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func isRetryableExecutionMode(mode linear.ExecutionMode) bool {
+	return mode == linear.ExecutionModeFab || mode == linear.ExecutionModeCode || mode == linear.ExecutionModeAgent || mode == linear.ExecutionModeOperator
+}
+
 // --- POST /api/plans/{id}/issues/{key}/retry ---
 
 type planRetryBody struct {
@@ -494,8 +498,10 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	if ferr == nil {
 		iss = freshIss
 	}
-	if linear.ActorForKind(iss.Kind) != linear.ActorAI {
-		failOp(planErrorf(http.StatusConflict, "%s is %q (not an AI-owned issue); only build, research, or prototype issues can be retried", key, iss.Kind))
+	effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
+	if !isRetryableExecutionMode(effMode) {
+		modeLabel := cmp.Or(string(effMode), iss.Kind, "unset")
+		failOp(planErrorf(http.StatusConflict, "%s has execution mode %q; only fab, code, agent, or operator issues can be retried", key, modeLabel))
 		return
 	}
 	switch iss.CanonicalState {
@@ -719,8 +725,10 @@ func (s *Server) handlePlanCloneAndRetry(w http.ResponseWriter, r *http.Request)
 	if ferr == nil {
 		iss = freshIss
 	}
-	if linear.ActorForKind(iss.Kind) != linear.ActorAI {
-		failOp(planErrorf(http.StatusConflict, "%s is %q (not an AI-owned issue); only build, research, or prototype issues can be retried", key, iss.Kind))
+	effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
+	if !isRetryableExecutionMode(effMode) {
+		modeLabel := cmp.Or(string(effMode), iss.Kind, "unset")
+		failOp(planErrorf(http.StatusConflict, "%s has execution mode %q; only fab, code, agent, or operator issues can be retried", key, modeLabel))
 		return
 	}
 	switch iss.CanonicalState {
@@ -959,6 +967,7 @@ func (s *Server) handlePlanResult(w http.ResponseWriter, r *http.Request) {
 type planProposeBody struct {
 	Title     string   `json:"title"`
 	Kind      string   `json:"kind"`
+	Mode      string   `json:"mode,omitempty"`
 	Repo      string   `json:"repo"`
 	Parent    string   `json:"parent"`
 	Desc      string   `json:"desc"`
@@ -1066,6 +1075,19 @@ func (s *Server) handlePlanPropose(w http.ResponseWriter, r *http.Request) {
 			in.LabelIDs = append(in.LabelIDs, lID)
 		} else {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("label kind:%s not found on team %s", normKind, schema.TeamKey))
+			return
+		}
+	}
+	if modeRaw := strings.TrimSpace(body.Mode); modeRaw != "" {
+		em, merr := linear.ParseExecutionMode(modeRaw)
+		if merr != nil {
+			writeError(w, http.StatusBadRequest, merr.Error())
+			return
+		}
+		if lID, lok := schema.FindGroupedLabelID("exec", string(em)); lok {
+			in.LabelIDs = append(in.LabelIDs, lID)
+		} else {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("label exec:%s not found on team %s", em, schema.TeamKey))
 			return
 		}
 	}
@@ -1179,6 +1201,7 @@ func normalizePlanEdgeKeys(raw []string) ([]string, error) {
 type planIssueCreateBody struct {
 	Title  string `json:"title"`
 	Kind   string `json:"kind"`
+	Mode   string `json:"mode,omitempty"`
 	Repo   string `json:"repo"`
 	State  string `json:"state"`
 	Parent string `json:"parent"`
@@ -1253,6 +1276,19 @@ func (s *Server) handlePlanIssueCreate(w http.ResponseWriter, r *http.Request) {
 			in.LabelIDs = append(in.LabelIDs, lID)
 		} else {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("label kind:%s not found on team %s", kind, schema.TeamKey))
+			return
+		}
+	}
+	if modeRaw := strings.TrimSpace(body.Mode); modeRaw != "" {
+		em, merr := linear.ParseExecutionMode(modeRaw)
+		if merr != nil {
+			writeError(w, http.StatusBadRequest, merr.Error())
+			return
+		}
+		if lID, lok := schema.FindGroupedLabelID("exec", string(em)); lok {
+			in.LabelIDs = append(in.LabelIDs, lID)
+		} else {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("label exec:%s not found on team %s", em, schema.TeamKey))
 			return
 		}
 	}

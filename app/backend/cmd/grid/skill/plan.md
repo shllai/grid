@@ -10,7 +10,7 @@ command -v grid >/dev/null 2>&1 || exit 0
 
 A plan is one **Linear Project** bound onto a host's singleton Grid Pages v2 Workspace (`host_<12>`) via multi-plan `plan_bindings` (`--host <name>` targets any remote `gridd`; a desktop/CLI with no local daemon can manage plans on several hosts). Every active worker or charting tab is a `tab_<12>` linked to its issue (`plan_issue_links` + `Tab.PlanIssue`).
 
-- **Linear** owns canonical plan state (`Project.content`, Project Milestones, issues, `blocks` & `related` relations, built-in workflow states, `kind`/`repo`/`mode` labels, `## Result` & alert comments). External Linear edits always win.
+- **Linear** owns canonical plan state (`Project.content`, Project Milestones, issues, `blocks` & `related` relations, built-in workflow states, `exec`/`kind`/`repo`/`mode` labels, `## Result` & alert comments). External Linear edits always win.
 - **Selected host (`gridd`)** owns multi-plan `plan_bindings`, `plan_issue_links`, local `hop` repo resolution, the deterministic zero-LLM `grid plan tick` loop, Autopilot attempts (`plan:<org>:<slug>:<key>`), and pushes. Selecting an execution host makes its `gridd` sole coordinator and local executor for the whole plan, fenced by `## Policy owner_host`.
 - **GitHub** owns PR, CI, and merge truth. `grid plan tick` verifies PRs directly from GitHub and never trusts Linear state alone to prove code merged.
 
@@ -24,6 +24,7 @@ Keep `Project.content` compact (<2 KB) so every worker and chart tab can load it
 - **authority:** `explore` | `build` | `deliver`
 - **merge_mode:** `cherry-pick-ladder` | `stacked-prs` | `merge-auto` | `integration-branch` | `plain`
 - **review_cap:** `3`
+- **default_mode:** `fab` | `code` | `agent` | `operator` | `human`   # optional; omitted leaves unlabeled issues held as "Choose execution mode"
 - **default_repo:** `<hop-name>`
 - **owner_host:** `<host-name>`          # stamped by `bind` / execution-host; fences `tick` to one host
 - **base_branch:** `<branch>`            # optional target branch for build worktrees, PRs, and fail-closed base guard
@@ -38,27 +39,27 @@ Keep `Project.content` compact (<2 KB) so every worker and chart tab can load it
 - Consciously excluded work.
 ```
 
-Authority presets (set once per project; defaults: `authority: build`, `merge_mode: cherry-pick-ladder`, `review_cap: 3`):
-- `explore` — AI runs `research` and `prototype` only; every `build` requires human clearance.
-- `build` — AI also runs `build`, opens PRs, and fixes CI, but never auto-merges (`auto_merge: false`).
-- `deliver` — AI also squash-merges green non-draft PRs under `merge-auto` (or `integration-branch` when `base_branch` is set and matches the PR base; `auto_merge: true`); explicit `gate` issues still require human approval.
+Authority presets (set once per project; defaults: `authority: build`, `merge_mode: cherry-pick-ladder`, `review_cap: 3`, `default_mode` unset):
+- `explore` — AI runs `agent` (`research`/`prototype`) only; every PR-producing `fab`/`code` (`build`) issue requires human clearance.
+- `build` — AI also runs `fab`/`code`, opens PRs, and fixes CI, but never auto-merges (`auto_merge: false`).
+- `deliver` — AI also squash-merges green non-draft PRs under `merge-auto` (or `integration-branch` when `base_branch` is set and matches the PR base; `auto_merge: true`); explicit `human` (`gate`/`decision`) issues still require human approval.
 
 ## Drafting a new plan
 
-1. Verify Linear auth and provision the team's `kind` label group and the workspace-scoped `plan` project label (zero custom workflow states required):
+1. Verify Linear auth and provision the team's `exec` and `kind` label groups and the workspace-scoped `plan` project label (zero custom workflow states required):
    ```sh
    grid plan auth status --verify --json
    grid plan init --team <TEAM_KEY> --json
    ```
-2. Model every piece with one mutually-exclusive `kind` label (single actor, single completion rule):
+2. Model every piece with one explicit execution mode (`exec:<mode>` label, or legacy `kind:` compatibility mapping). Resolution order: (1) explicit issue `exec:<mode>` / `mode:<exec_mode>`, (2) explicit legacy `kind:` (`decision`/`gate`→`human`, `build`+`mode:plain`→`code`, `build`→`fab`, `research`/`prototype`→`agent`), (3) intentionally configured `## Policy default_mode`, (4) unset (`"Choose execution mode"` hold in Needs You, never dispatched). **Explicit `human` choices are always preserved**, even when `default_mode` is set.
 
-| `kind` | Actor | PR? | Done evidence (verified by `tick`) |
+| `exec` mode | Who works | PR? | Done evidence (`gridd` current-attempt `VerifyCompletionEvidence`) |
 |---|---|---|---|
-| `build` | AI | Yes (1 PR) | GitHub PR merged (`fab-kit` optional; `plain` if no `fab/` or `mode:plain`) |
-| `research` | AI | No (`plain`) | `## Result` comment via `grid plan result` and worker finished |
-| `prototype` | AI | No (`plain`) | `## Result` linking runnable artifact (`grid present`) and worker finished |
-| `decision` | Human | No | Human `## Result` + `## Decisions So Far` bullet + `Done` (or `reject` → `Canceled`) |
-| `gate` | Human | No | Human `Approve` (`## Result` + `Done`) or `Reject` (`## Result` + `Canceled`, fail-closed) |
+| `fab` | Worker running full Fab pipeline (`RunnerFab`; escalates if repo lacks `fab/`) | Yes (1 PR) | GitHub PR merged or eligible auto-merge (`deliver`, `merge_mode`, `base_branch`, green CI) |
+| `code` | Direct coding worker without Fab stages (`RunnerPlain`) | Yes (1 PR) | Same PR, `base_branch`, and merge checks |
+| `agent` | Non-PR AI worker (`research`/`prototype`, exempt from `review_cap`, allowed under `explore`) | No | Current-attempt `## Result` (`UpdatedAt >= DispatchedAt`) + finished worker + no drift/canceled blocker |
+| `operator` | Assigned Plan Operator Tab (`plan_bindings.operator_tab_id`); stays queued when absent/busy | No | Active unreleased claim (`grid plan claim <KEY>`) + `--pass` report (`grid plan report <KEY> --pass`) matching `AttemptSeq` with evidence |
+| `human` | Person resolving `decision`, `gate`, or `exec:human` task | No | Human resolution (`grid plan answer` / `reject` → `Canceled`); never auto-dispatched |
 
 3. Enforce **`1 build leaf = 1 repo = 1 PR`** and structure cleanly (`Milestone → Parent → Leaf`):
    - Group waves or tracks with native **Project Milestones** (structural grouping only). For multi-PR or multi-repo work, create a **Linear Parent Issue** (`CONTAINER` — never dispatched directly) and wire `kind:build` Sub-Issues under `--parent <PARENT_KEY>`, each targeting one repo (`--repo <hop-name>`, resolved locally via `hop`; registered uncloned repos auto-clone on the owner host).
@@ -68,7 +69,8 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
    ```sh
    grid plan project create --name "<name>" --team <TEAM_KEY> --authority build --dry-run --json
    grid plan milestone create <project-id> --name "Wave 1" --target-date <YYYY-MM-DD> --json
-   grid plan issue create <project-id> --title "<title>" --kind build --repo <repo> --state Ready --desc "<brief>" --json
+   grid plan issue create <project-id> --title "<title>" --mode fab --repo <repo> --state Ready --desc "<brief>" --json
+   grid plan issue mode <KEY> <fab|code|agent|operator|human> --json
    grid plan milestone assign <KEY> --milestone "Wave 1" --json
    grid plan issue block <BLOCKER_KEY> <BLOCKED_KEY> --json
    grid plan issue relate <KEY_A> <KEY_B> --json
@@ -97,7 +99,19 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
      grid plan map update <project-id> --decision <KEY> --gist "<one line>" --json
      grid plan issue state <KEY> Done --json
      ```
-   - **AI-owned (`build`, `research`, `prototype`): NEVER mark `Done`.** AI issues complete only on verified evidence (merged PR or `## Result` + finished worker).
+   - **Non-`human` modes (`fab`, `code`, `agent`, `operator`, unset): NEVER mark `Done`.** Non-`human` issues complete only on `gridd`-verified current-attempt evidence (merged/eligible PR, current-attempt `## Result` + finished worker, or active Operator claim + `--pass` evidence). Manual `Done` via `grid plan issue state` or Inspector is refused.
+
+## Plan Operator claim / report protocol & takeover reconciliation
+
+- Issues in `operator` mode never spawn an Autopilot worker Tab. When the assigned Plan Operator Tab is absent or busy, `tick` leaves the issue queued in `Ready`. Neither Tab exit nor idle state counts as completion.
+- The assigned Plan Operator Tab claims work, records passing evidence or holds missing checks:
+  ```sh
+  grid plan claim <KEY> [--project <project-id>] [--tab <tab_id>] [--op-id <op_id>] --json
+  grid plan report <KEY> --pass "<evidence>" [--project <project-id>] [--tab <tab_id>] [--op-id <op_id>] --json
+  grid plan report <KEY> --hold "<reason>" --missing "<check1,check2>" [--project <project-id>] [--tab <tab_id>] --json
+  ```
+- `--pass` writes the `## Result` comment and attempt report before running `VerifyCompletionEvidence` and moving Linear to `Done`. `--hold` posts an Operator Hold alert (`Needs You`) without setting `DoneAt`, keeping dependents blocked.
+- Plan Operator takeover (`POST /api/grid/plan-bindings/operator`) and Tab close (`ReconcileTabClose`) release active claims (`AttemptSeq` preserved so late reports from the demoted Tab fail closed), and `tick` returns released claims to reclaimable `Ready`.
 
 ## Fog graduation, missing-repo recovery & reconnect reconciliation
 
@@ -143,20 +157,23 @@ grid plan show <project-id> --json
 grid plan frontier <project-id> --json
 grid plan tick <project-id> [--dry-run] [--max-workers <n>] --json
 
-# Human clearing, Chart in Tab & live policy
+# Human clearing, Operator claim/report, Chart in Tab & live policy
 grid plan inbox <project-id> --json
 grid plan clear <project-id>
 grid plan answer <KEY> "<result>" [--option <n>] [--gist "<line>"] [--project <project-id>] --json
 grid plan reject <KEY> "<reason>" [--project <project-id>] --json
+grid plan claim <KEY> [--project <project-id>] [--tab <tab_id>] [--op-id <op_id>] --json
+grid plan report <KEY> (--pass | --hold) [evidence-or-reason] [--evidence <text>] [--missing <check>...] [--project <project-id>] [--tab <tab_id>] [--op-id <op_id>] --json
 grid plan retry <KEY> [--hint "<guidance>"] [--clone] [--clone-url <url>] [--group <g>] [--op-id <op_id>] [--project <project-id>] --json
 grid plan chart <KEY> [--project <project-id>] --json
-grid plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--default-repo <repo>] [--owner-host <host>] --json
+grid plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--default-mode <mode>] [--default-repo <repo>] [--owner-host <host>] --json
 
 # Handoff results, fog proposals & low-level graph edits
 grid plan result <KEY> "<summary>" --json
-grid plan propose <project-id> --title "<title>" [--kind <kind>] [--repo <repo>] [--parent <KEY>] [--desc "<text>"] [--blocks <KEY>] [--blocked-by <KEY>] --json
+grid plan propose <project-id> --title "<title>" [--mode <mode>] [--kind <kind>] [--repo <repo>] [--parent <KEY>] [--desc "<text>"] [--blocks <KEY>] [--blocked-by <KEY>] --json
 grid plan issue show <KEY> --json
-grid plan issue create <project-id> --title "<title>" [--kind <kind>] [--repo <repo>] [--state <state>] [--parent <KEY>] [--desc "<text>"] --json
+grid plan issue create <project-id> --title "<title>" [--mode <mode>] [--kind <kind>] [--repo <repo>] [--state <state>] [--parent <KEY>] [--desc "<text>"] --json
+grid plan issue mode <KEY> <fab|code|agent|operator|human> [--project <project-id>] --json
 grid plan issue state <KEY> <state> --json
 grid plan issue comment <KEY> "<text>" --json
 grid plan issue block <BLOCKER_KEY> <BLOCKED_KEY> --json

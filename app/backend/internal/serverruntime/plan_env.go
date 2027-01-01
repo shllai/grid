@@ -181,6 +181,26 @@ func BuildGridPlanMachineEnv(ctx context.Context, opts GridPlanEnvOptions) (plan
 			return ""
 		},
 		PR: planmachine.GHPRProbe{},
+		PlanOperator: func(oCtx context.Context, pk operator.PlanKey) (planmachine.PlanOperatorSnapshot, error) {
+			if opts.PlanBindings == nil {
+				return planmachine.PlanOperatorSnapshot{}, nil
+			}
+			b, ok, err := opts.PlanBindings.GetBinding(oCtx, pk.String())
+			if err != nil || !ok || strings.TrimSpace(b.OperatorTabID) == "" {
+				return planmachine.PlanOperatorSnapshot{}, err
+			}
+			snap := planmachine.PlanOperatorSnapshot{TabID: strings.TrimSpace(b.OperatorTabID)}
+			if rt, rerr := svc.ReconcileTab(oCtx, snap.TabID); rerr == nil {
+				if rt.Kind == gridv2.TabTerminal && rt.Terminal != nil {
+					if rt.Terminal.Agent != nil {
+						snap.Busy = rt.Terminal.Agent.State == "active" || rt.Terminal.Agent.State == "waiting"
+					} else {
+						snap.Busy = rt.Terminal.ActiveWork
+					}
+				}
+			}
+			return snap, nil
+		},
 		CheckDead: func(dCtx context.Context, itemID string) error {
 			return autopilot.CheckDead(dCtx, apEnv, itemID)
 		},

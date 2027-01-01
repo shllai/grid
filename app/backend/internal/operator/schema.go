@@ -139,6 +139,26 @@ func ParseStackStrategy(s string) (StackStrategy, error) {
 	}
 }
 
+// OperatorReportStatus is the closed set of Plan Operator report outcomes.
+type OperatorReportStatus string
+
+const (
+	OperatorReportPass OperatorReportStatus = "pass"
+	OperatorReportHold OperatorReportStatus = "hold"
+)
+
+// ParseOperatorReportStatus parses an OperatorReportStatus value from external input.
+func ParseOperatorReportStatus(raw string) (OperatorReportStatus, error) {
+	switch OperatorReportStatus(strings.ToLower(strings.TrimSpace(raw))) {
+	case OperatorReportPass:
+		return OperatorReportPass, nil
+	case OperatorReportHold:
+		return OperatorReportHold, nil
+	default:
+		return "", invalidf("invalid report_status %q (valid: pass, hold)", raw)
+	}
+}
+
 // Probe modes.
 const (
 	probePane  = "pane"
@@ -353,6 +373,17 @@ type Attempt struct {
 	BaseSHA         string                            `yaml:"base_sha,omitempty" json:"base_sha,omitempty"`
 	TabID           string                            `yaml:"tab_id,omitempty" json:"tab_id,omitempty"`
 	OperatorTabID   string                            `yaml:"operator_tab_id,omitempty" json:"operator_tab_id,omitempty"`
+	ExecutionMode       string               `yaml:"execution_mode,omitempty" json:"execution_mode,omitempty"`
+	AttemptSeq          int                  `yaml:"attempt_seq,omitempty" json:"attempt_seq,omitempty"`
+	DispatchedAt        string               `yaml:"dispatched_at,omitempty" json:"dispatched_at,omitempty"`
+	ClaimedAt           string               `yaml:"claimed_at,omitempty" json:"claimed_at,omitempty"`
+	ClaimReleasedAt     string               `yaml:"claim_released_at,omitempty" json:"claim_released_at,omitempty"`
+	ClaimReleasedReason string               `yaml:"claim_released_reason,omitempty" json:"claim_released_reason,omitempty"`
+	ReportStatus        OperatorReportStatus `yaml:"report_status,omitempty" json:"report_status,omitempty"`
+	ReportEvidence      string               `yaml:"report_evidence,omitempty" json:"report_evidence,omitempty"`
+	ReportMissingChecks []string             `yaml:"report_missing_checks,omitempty" json:"report_missing_checks,omitempty"`
+	ReportedAt          string               `yaml:"reported_at,omitempty" json:"reported_at,omitempty"`
+	ReportAttemptSeq    int                  `yaml:"report_attempt_seq,omitempty" json:"report_attempt_seq,omitempty"`
 	Pane            string                            `yaml:"pane,omitempty" json:"pane,omitempty"`
 	PanePID         int                               `yaml:"pane_pid,omitempty" json:"pane_pid,omitempty"`
 	Session         string                            `yaml:"session,omitempty" json:"session,omitempty"`
@@ -654,6 +685,17 @@ func ValidateAttempt(a Attempt) error {
 		if _, err := ParseStackStrategy(string(a.StackStrategy)); err != nil {
 			return err
 		}
+	}
+	if a.ReportStatus != "" {
+		if _, err := ParseOperatorReportStatus(string(a.ReportStatus)); err != nil {
+			return err
+		}
+	}
+	if a.AttemptSeq < 0 {
+		return invalidf("attempt_seq must be >= 0 (got %d)", a.AttemptSeq)
+	}
+	if a.ReportAttemptSeq < 0 {
+		return invalidf("report_attempt_seq must be >= 0 (got %d)", a.ReportAttemptSeq)
 	}
 	return nil
 }

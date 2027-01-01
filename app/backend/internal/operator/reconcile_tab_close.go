@@ -99,6 +99,8 @@ func ReconcileTabClose(statePath, tabID string, opts ReconcileTabCloseOptions) (
 			// 2. Operator claim reconciliation (separate from worker close).
 			if a.OperatorTabID == tabID {
 				a.OperatorTabID = ""
+				a.ClaimReleasedAt = nowStr
+				a.ClaimReleasedReason = ClaimReleaseTabClosed
 				a.UpdatedAt = nowStr
 				appendCappedNote(&a.Notes, Note{
 					At:   nowStr,

@@ -1278,13 +1278,19 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	if !decodePlanBody(w, r, &body, false) {
 		return
 	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+
+	if body.State == linear.StateDone {
+		s.refuseManualPlanDone(w, ctx, explicitOrg, rawID, key)
+		return
+	}
+
 	target, err := parsePlanTargetState(body.State)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := planContext(r, planWriteTimeout)
-	defer cancel()
 	if rawID == "_" {
 		accountKey, client, err := s.resolveIssueAccountClient(ctx, explicitOrg, "_", key)
 		if err != nil {
@@ -1325,6 +1331,57 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, planStateWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), planWakes: woke})
+}
+
+func (s *Server) refuseManualPlanDone(w http.ResponseWriter, ctx context.Context, explicitOrg, rawID, key string) {
+	var (
+		iss    linear.Issue
+		policy linear.ProjectPolicy
+	)
+	if rawID == "_" {
+		_, client, err := s.resolveIssueAccountClient(ctx, explicitOrg, "_", key)
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		iss, err = client.GetIssue(ctx, key)
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		if projRef := cmp.Or(iss.ProjectSlug, iss.ProjectID); projRef != "" {
+			if proj, perr := client.GetProject(ctx, projRef); perr == nil {
+				policy = proj.Policy
+			}
+		}
+	} else {
+		_, _, g, err := s.loadPlanAccount(ctx, explicitOrg, rawID)
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		iss, err = findPlanIssue(g, key)
+		if err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		policy = g.Project.Policy
+	}
+
+	effMode, _ := linear.ResolveExecutionMode(iss, policy)
+	//exhaustive:enforce
+	switch effMode {
+	case linear.ExecutionModeHuman:
+		writeError(w, http.StatusBadRequest, "Done is recorded with an answer: POST .../issues/{key}/answer")
+	case linear.ExecutionModeOperator:
+		writeErrorCode(w, http.StatusConflict, "manual_done_blocked", fmt.Sprintf("cannot manually mark %s Done (mode=operator): Plan Operator must use `grid plan report %s --pass` with evidence", iss.Identifier, iss.Identifier))
+	case linear.ExecutionModeFab, linear.ExecutionModeCode:
+		writeErrorCode(w, http.StatusConflict, "manual_done_blocked", fmt.Sprintf("cannot manually mark %s Done (mode=%s): gridd requires verified PR and merge evidence", iss.Identifier, effMode))
+	case linear.ExecutionModeAgent:
+		writeErrorCode(w, http.StatusConflict, "manual_done_blocked", fmt.Sprintf("cannot manually mark %s Done (mode=agent): gridd requires verified current-attempt ## Result and finished worker evidence", iss.Identifier))
+	case "":
+		writeErrorCode(w, http.StatusConflict, "manual_done_blocked", fmt.Sprintf("cannot manually mark %s Done: execution mode is unset (Choose execution mode)", iss.Identifier))
+	}
 }
 
 type planPolicyResponse struct {

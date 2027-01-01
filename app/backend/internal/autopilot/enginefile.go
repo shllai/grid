@@ -56,7 +56,20 @@ type QueueSnapshotItem struct {
 	EscalatedKeys   []string
 	PR              *operator.AttemptPR
 	PRTracked       string
-	UpstreamResults map[string]UpstreamResultSnapshot
+	UpstreamResults     map[string]UpstreamResultSnapshot
+	ExecutionMode       string
+	AttemptSeq          int
+	DispatchedAt        string
+	OperatorTabID       string
+	ClaimedAt           string
+	ClaimReleasedAt     string
+	ClaimReleasedReason string
+	ReportStatus        operator.OperatorReportStatus
+	ReportEvidence      string
+	ReportMissingChecks []string
+	ReportedAt          string
+	ReportAttemptSeq    int
+	AddedAt             string
 }
 
 // SnapshotQueue reads state.yaml read-only and returns Attempt summaries,
@@ -105,27 +118,40 @@ func snapshotQueueFiltered(statePath string, keep func(operator.Attempt) bool) (
 			}
 		}
 		out = append(out, QueueSnapshotItem{
-			ID:              a.ID,
-			Workspace:       a.Workspace,
-			PlanKey:         a.PlanKey,
-			IssueKey:        a.IssueKey,
-			Repo:            a.Repo,
-			Branch:          itemBranch(st, a),
-			Pane:            a.Pane,
-			Session:         a.Session,
-			Stage:           a.Stage,
-			Plain:           a.Plain,
-			Runner:          a.Runner,
-			Deliverable:     a.Deliverable,
-			NeedsCodeFrom:   append([]string(nil), a.NeedsCodeFrom...),
-			StackStrategy:   a.StackStrategy,
-			AutoMerge:       boolPtrCopy(a.AutoMerge),
-			Respawned:       a.Respawned,
-			Done:            a.DoneAt != nil && strings.TrimSpace(*a.DoneAt) != "",
-			EscalatedKeys:   keys,
-			PR:              a.PR,
-			PRTracked:       prTracked,
-			UpstreamResults: cloneUpstreamResults(a.UpstreamResults),
+			ID:                  a.ID,
+			Workspace:           a.Workspace,
+			PlanKey:             a.PlanKey,
+			IssueKey:            a.IssueKey,
+			Repo:                a.Repo,
+			Branch:              itemBranch(st, a),
+			Pane:                a.Pane,
+			Session:             a.Session,
+			Stage:               a.Stage,
+			Plain:               a.Plain,
+			Runner:              a.Runner,
+			Deliverable:         a.Deliverable,
+			NeedsCodeFrom:       append([]string(nil), a.NeedsCodeFrom...),
+			StackStrategy:       a.StackStrategy,
+			AutoMerge:           boolPtrCopy(a.AutoMerge),
+			Respawned:           a.Respawned,
+			Done:                a.DoneAt != nil && strings.TrimSpace(*a.DoneAt) != "",
+			EscalatedKeys:       keys,
+			PR:                  a.PR,
+			PRTracked:           prTracked,
+			UpstreamResults:     cloneUpstreamResults(a.UpstreamResults),
+			ExecutionMode:       a.ExecutionMode,
+			AttemptSeq:          a.AttemptSeq,
+			DispatchedAt:        a.DispatchedAt,
+			OperatorTabID:       a.OperatorTabID,
+			ClaimedAt:           a.ClaimedAt,
+			ClaimReleasedAt:     a.ClaimReleasedAt,
+			ClaimReleasedReason: a.ClaimReleasedReason,
+			ReportStatus:        a.ReportStatus,
+			ReportEvidence:      a.ReportEvidence,
+			ReportMissingChecks: append([]string(nil), a.ReportMissingChecks...),
+			ReportedAt:          a.ReportedAt,
+			ReportAttemptSeq:    a.ReportAttemptSeq,
+			AddedAt:             a.AddedAt,
 		})
 	}
 	return out, nil
