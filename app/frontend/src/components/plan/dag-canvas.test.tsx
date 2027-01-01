@@ -721,3 +721,116 @@ describe("DagCanvas interactions", () => {
     expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-100");
   });
 });
+
+describe("DagCanvas issue duration badges", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+  });
+
+  it("renders ticking elapsed for In Progress (started_at, dispatched_at fallback, retried), In Review, static took X for Done, and omits instant-Done / Backlog / Ready / Blocked / Canceled", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:00Z"));
+
+    const issues: PlanIssue[] = [
+      // In Progress with started_at (14m elapsed)
+      makeIssue("SHL-10", {
+        canonical_state: "In Progress",
+        bucket: "AI_RUNNING",
+        created_at: "2026-12-30T10:00:00Z",
+        started_at: "2026-12-30T11:46:00Z",
+        dispatched_at: "2026-12-30T11:46:00Z",
+      }),
+      // Retried / multi-attempt In Progress: total wall-clock elapsed uses started_at (2h 10m), not dispatched_at (5m)
+      makeIssue("SHL-11", {
+        canonical_state: "In Progress",
+        bucket: "AI_RUNNING",
+        created_at: "2026-12-30T09:00:00Z",
+        started_at: "2026-12-30T09:50:00Z",
+        dispatched_at: "2026-12-30T11:55:00Z",
+      }),
+      // In Progress without started_at: falls back to dispatched_at (45s)
+      makeIssue("SHL-12", {
+        canonical_state: "In Progress",
+        bucket: "AI_RUNNING",
+        dispatched_at: "2026-12-30T11:59:15Z",
+      }),
+      // In Review: continues showing elapsed since started_at (32m)
+      makeIssue("SHL-13", {
+        canonical_state: "In Review",
+        bucket: "IN_REVIEW",
+        started_at: "2026-12-30T11:28:00Z",
+        updated_at: "2026-12-30T11:50:00Z",
+      }),
+      // Done with started_at & completed_at: took 23m
+      makeIssue("SHL-14", {
+        canonical_state: "Done",
+        bucket: "DONE",
+        created_at: "2026-12-30T08:00:00Z",
+        started_at: "2026-12-30T10:00:00Z",
+        completed_at: "2026-12-30T10:23:00Z",
+      }),
+      // Instant-Done (null started_at): MUST omit took X (never falls back to completed_at - created_at)
+      makeIssue("SHL-15", {
+        canonical_state: "Done",
+        bucket: "DONE",
+        created_at: "2026-12-30T08:00:00Z",
+        completed_at: "2026-12-30T10:23:00Z",
+      }),
+      // Backlog / Ready / Blocked / Canceled: MUST omit duration badge
+      makeIssue("SHL-16", {
+        canonical_state: "Backlog",
+        bucket: "BACKLOG",
+        created_at: "2026-12-30T08:00:00Z",
+      }),
+      makeIssue("SHL-17", {
+        canonical_state: "Ready",
+        bucket: "AI_READY",
+        created_at: "2026-12-30T08:00:00Z",
+      }),
+      makeIssue("SHL-18", {
+        canonical_state: "Ready",
+        bucket: "BLOCKED",
+        created_at: "2026-12-30T08:00:00Z",
+        blocked_by: ["SHL-10"],
+        unmet_blockers: ["SHL-10"],
+      }),
+      makeIssue("SHL-19", {
+        canonical_state: "Canceled",
+        bucket: "CANCELED",
+        created_at: "2026-12-30T08:00:00Z",
+        started_at: "2026-12-30T09:00:00Z",
+        completed_at: "2026-12-30T09:30:00Z",
+      }),
+    ];
+
+    const layout = computeDagLayout(issues);
+    render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("dag-duration-badge-SHL-10")).toHaveTextContent("14m");
+    expect(screen.getByTestId("dag-duration-badge-SHL-11")).toHaveTextContent("2h 10m");
+    expect(screen.getByTestId("dag-duration-badge-SHL-12")).toHaveTextContent("45s");
+    expect(screen.getByTestId("dag-duration-badge-SHL-13")).toHaveTextContent("32m");
+    expect(screen.getByTestId("dag-duration-badge-SHL-14")).toHaveTextContent("took 23m");
+
+    expect(screen.queryByTestId("dag-duration-badge-SHL-15")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dag-duration-badge-SHL-16")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dag-duration-badge-SHL-17")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dag-duration-badge-SHL-18")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dag-duration-badge-SHL-19")).not.toBeInTheDocument();
+
+    // Advance clock by 20s -> ticking badges update via useNow while static Done badge stays fixed.
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByTestId("dag-duration-badge-SHL-12")).toHaveTextContent("1m");
+    expect(screen.getByTestId("dag-duration-badge-SHL-14")).toHaveTextContent("took 23m");
+  });
+});

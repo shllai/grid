@@ -7,6 +7,7 @@ import {
   milestoneSummaryTargetKey,
 } from "./dag-layout";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS } from "./plan-buckets";
+import { PlanCardDurationBadge } from "./plan-timing";
 
 export const MIN_SCALE = 0.45;
 export const MAX_SCALE = 1.5;
@@ -839,10 +840,17 @@ export function DagCanvas({
                       Superseded → {supersededBy}
                     </span>
                   ) : (
-                    <span
-                      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${bm.chipClass}`}
-                    >
-                      {bm.short}
+                    <span className="flex shrink-0 items-center gap-1">
+                      <PlanCardDurationBadge
+                        issue={iss}
+                        bucket={node.bucket}
+                        testId={`dag-duration-badge-${iss.identifier}`}
+                      />
+                      <span
+                        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${bm.chipClass}`}
+                      >
+                        {bm.short}
+                      </span>
                     </span>
                   )}
                 </div>

@@ -43,6 +43,7 @@ import { entryKey } from "@/store/window-store";
 import { DAEMON_SERVER } from "@/api/client";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS, normalizeBucket } from "./plan-buckets";
+import { IssueTimingSummary } from "./plan-timing";
 import {
   classifyPlanStateError,
   formatWorkerStillRunningNotice,
@@ -749,6 +750,9 @@ export function IssueInspector({
             ))}
         </div>
       )}
+
+      {/* Timing summary */}
+      <IssueTimingSummary issue={issue} bucket={bucket} />
 
       {/* Direct Single-Issue Linear State Control */}
       {!isContainer && (

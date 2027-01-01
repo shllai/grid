@@ -38,6 +38,9 @@ type fakeIssue struct {
 	blockedBy                                      []string
 	related                                        []string
 	comments                                       []string
+	createdAt                                      time.Time
+	startedAt                                      *time.Time
+	completedAt                                    *time.Time
 }
 
 type fakeExtraProject struct {
@@ -207,9 +210,14 @@ func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
 	if stateType == "" {
 		stateType = "unstarted"
 	}
+	createdAt := iss.createdAt
+	if createdAt.IsZero() {
+		createdAt = f.clock
+	}
 	return map[string]any{
 		"id": "iss-" + iss.key, "identifier": iss.key, "title": iss.title, "description": "About " + iss.title,
-		"url": "https://linear.app/x/issue/" + iss.key, "updatedAt": f.clock,
+		"url": "https://linear.app/x/issue/" + iss.key,
+		"createdAt": createdAt, "startedAt": iss.startedAt, "completedAt": iss.completedAt, "updatedAt": f.clock,
 		"team":             map[string]any{"id": "team-1", "key": "SHL"},
 		"state":            map[string]any{"id": "st-" + iss.state, "name": iss.state, "type": stateType},
 		"projectMilestone": milestone,

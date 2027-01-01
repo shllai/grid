@@ -359,6 +359,9 @@ type Issue struct {
 	DuplicateRelationIDs []RelationRef `json:"duplicate_relations,omitempty"`
 	Result               *ResultRecord `json:"result,omitempty"`
 	Comments             []Comment     `json:"comments,omitempty"`
+	CreatedAt            time.Time     `json:"created_at,omitzero"`
+	StartedAt            *time.Time    `json:"started_at,omitempty"`
+	CompletedAt          *time.Time    `json:"completed_at,omitempty"`
 	UpdatedAt            time.Time     `json:"updated_at"`
 }
 

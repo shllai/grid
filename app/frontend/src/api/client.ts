@@ -2789,7 +2789,11 @@ export interface PlanIssue {
   state_name?: string;
   canonical_state: string;
   superseded_by?: string;
+  created_at?: string;
+  started_at?: string;
+  completed_at?: string;
   updated_at?: string;
+  dispatched_at?: string;
   bucket?: PlanBucket | string;
   unlock_count?: number;
   reason?: string;
