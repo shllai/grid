@@ -596,6 +596,40 @@ test.describe("Settings dialog", () => {
     await expect
       .poll(() => pollSetting(page, "auto_name"), { timeout: 5_000 })
       .toBe(initial);
+
+    // Search plan.max_workers (live int setting, default 3, range 1-16):
+    // verify no restart badge, inline rejection on out-of-range, live update,
+    // and reset back to default.
+    await panel.getByRole("searchbox", { name: "Search settings" }).fill("plan.max_workers");
+    const maxWorkersRow = panel.getByTestId("setting-row-plan.max_workers");
+    await expect(maxWorkersRow).toBeVisible();
+    await expect(panel.getByTestId("restart-badge-plan.max_workers")).toHaveCount(0);
+    const maxWorkersInput = maxWorkersRow.getByLabel("plan.max_workers");
+    const initialMaxWorkers = Number((await pollSetting(page, "plan.max_workers")) ?? 3);
+    await expect(maxWorkersInput).toHaveValue(String(initialMaxWorkers));
+
+    // Out-of-range value rejects inline via backend 400 without mutating stored value.
+    await maxWorkersInput.fill("99");
+    await maxWorkersInput.press("Enter");
+    await expect(maxWorkersRow.getByRole("alert")).toContainText("1-16");
+    await expect
+      .poll(() => pollSetting(page, "plan.max_workers"), { timeout: 5_000 })
+      .toBe(initialMaxWorkers);
+
+    // Valid live update persists through GET /api/settings.
+    const nextMaxWorkers = initialMaxWorkers === 5 ? 4 : 5;
+    await maxWorkersInput.fill(String(nextMaxWorkers));
+    await maxWorkersInput.press("Enter");
+    await expect
+      .poll(() => pollSetting(page, "plan.max_workers"), { timeout: 5_000 })
+      .toBe(nextMaxWorkers);
+
+    // Restore initial value.
+    await maxWorkersInput.fill(String(initialMaxWorkers));
+    await maxWorkersInput.press("Enter");
+    await expect
+      .poll(() => pollSetting(page, "plan.max_workers"), { timeout: 5_000 })
+      .toBe(initialMaxWorkers);
   });
 
   /**

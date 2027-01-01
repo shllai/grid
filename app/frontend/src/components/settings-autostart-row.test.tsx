@@ -170,7 +170,7 @@ describe("DaemonAutostartRow", () => {
       commitError?: Error;
     }) {
       const [autorestore, setAutorestore] = useState(initialAutorestore);
-      const commitSpy = vi.fn(async (key: string, value: string | boolean | null) => {
+      const commitSpy = vi.fn(async (key: string, value: string | number | boolean | null) => {
         if (commitError) throw commitError;
         if (key === "daemon.autorestore") setAutorestore(value === true);
       });

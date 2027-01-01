@@ -97,3 +97,44 @@ func TestWaitingCapacity_FiveModesOperatorExemptFromWorkerAndReviewCaps(t *testi
 		t.Fatalf("WaitingCapacity = %v, want %v", held, want)
 	}
 }
+
+func TestDefaultMaxWorkersIsThree(t *testing.T) {
+	if DefaultMaxWorkers != 3 {
+		t.Fatalf("DefaultMaxWorkers = %d, want 3", DefaultMaxWorkers)
+	}
+	issues := []linear.Issue{
+		aiIssue("SHL-1", linear.KindResearch, linear.StateReady),
+		aiIssue("SHL-2", linear.KindResearch, linear.StateReady),
+		aiIssue("SHL-3", linear.KindResearch, linear.StateReady),
+		aiIssue("SHL-4", linear.KindResearch, linear.StateReady),
+	}
+	fl := newFakeLinear(linear.ProjectPolicy{Authority: linear.AuthorityBuild, ReviewCap: 10}, issues...)
+	g, err := fl.GetProjectGraph(context.Background(), "abc123def456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// maxWorkers == 0 falls back to DefaultMaxWorkers (3): 3 slots taken, 4th held.
+	held := WaitingCapacity(linear.ComputeFrontier(g), 0)
+	want := map[string]string{"SHL-4": "worker cap 3"}
+	if !maps.Equal(held, want) {
+		t.Fatalf("WaitingCapacity(..., 0) = %v, want %v", held, want)
+	}
+
+	// Dry-run Tick with unset MaxWorkers matches default cap 3.
+	res, err := Tick(context.Background(), Env{Linear: fl}, "abc123def456", TickOptions{DryRun: true})
+	if err != nil {
+		t.Fatalf("Tick default: %v", err)
+	}
+	if len(res.WaitingCapacity) != 1 || res.WaitingCapacity[0] != "SHL-4 (worker cap 3)" {
+		t.Fatalf("Tick default WaitingCapacity = %v, want [SHL-4 (worker cap 3)]", res.WaitingCapacity)
+	}
+
+	// Explicit MaxWorkers overrides the default for that tick.
+	resOverride, err := Tick(context.Background(), Env{Linear: fl}, "abc123def456", TickOptions{DryRun: true, MaxWorkers: 4})
+	if err != nil {
+		t.Fatalf("Tick override: %v", err)
+	}
+	if len(resOverride.WaitingCapacity) != 0 {
+		t.Fatalf("Tick override WaitingCapacity = %v, want empty", resOverride.WaitingCapacity)
+	}
+}

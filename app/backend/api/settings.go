@@ -107,6 +107,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	_, hasOpenAIMCPEnabled := patch["openai_mcp.enabled"]
 	_, hasInstanceName := patch["instance_name"]
 	_, hasCanonicalOrigin := patch[settings.CanonicalOriginKey]
+	_, hasPlanMaxWorkers := patch[settings.PlanMaxWorkersKey]
 	hasTailscale := false
 	for _, k := range []string{"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url"} {
 		if _, ok := patch[k]; ok {
@@ -219,6 +220,11 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 
 	if hasCanonicalOrigin {
 		_ = s.ApplyCanonicalOriginSettings(current)
+	}
+
+	if hasPlanMaxWorkers {
+		s.NotifyPlansChanged("")
+		s.notifyHostWake()
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

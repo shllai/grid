@@ -1473,6 +1473,61 @@ describe("SettingsDialog", () => {
       await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ ssh_host: null }));
     });
 
+    it("the int control (plan.max_workers) commits integers, resets to default on clear, tracks modified dot, and shows inline errors", async () => {
+      vi.mocked(getSettingsEntries).mockResolvedValue([
+        allEntry({
+          key: "plan.max_workers",
+          kind: "int",
+          default: "3",
+          category: "behavior",
+          live: true,
+          value: 3,
+        }),
+      ]);
+      renderDialog(makeInstanceName(), "all");
+      const row = await screen.findByTestId("setting-row-plan.max_workers");
+      const input = within(row).getByLabelText("plan.max_workers") as HTMLInputElement;
+
+      expect(input.value).toBe("3");
+      expect(screen.getByTestId("modified-plan.max_workers").className).toContain("bg-transparent");
+      expect(screen.queryByTestId("restart-badge-plan.max_workers")).not.toBeInTheDocument();
+
+      // Non-integer shows inline alert without posting.
+      fireEvent.change(input, { target: { value: "abc" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(within(row).getByRole("alert")).toHaveTextContent("whole number");
+      expect(postSettings).not.toHaveBeenCalled();
+
+      // Valid integer commits numeric payload and turns on modified dot.
+      fireEvent.change(input, { target: { value: "6" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ "plan.max_workers": 6 }));
+      await waitFor(() =>
+        expect(screen.getByTestId("modified-plan.max_workers").className).toContain("bg-accent"),
+      );
+      expect(input.value).toBe("6");
+
+      // Clearing resets to default via null and turns off modified dot.
+      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.blur(input);
+      await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ "plan.max_workers": null }));
+      await waitFor(() =>
+        expect(screen.getByTestId("modified-plan.max_workers").className).toContain("bg-transparent"),
+      );
+      expect(input.value).toBe("3");
+
+      // Backend 400 rejection renders inline and rolls back modified state.
+      vi.mocked(postSettings).mockRejectedValueOnce(
+        new Error("plan.max_workers: plan.max_workers must be an integer 1-16, got 99"),
+      );
+      fireEvent.change(input, { target: { value: "99" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(within(row).getByRole("alert")).toHaveTextContent("must be an integer 1-16"),
+      );
+      expect(screen.getByTestId("modified-plan.max_workers").className).toContain("bg-transparent");
+    });
+
     it("the modified dot tracks value-vs-default (a null unset scalar ≈ its empty default)", async () => {
       vi.mocked(getSettingsEntries).mockResolvedValue([
         allEntry({ key: "instance_color", kind: "color", default: "", value: "blue-2" }),

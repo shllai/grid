@@ -78,7 +78,7 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 		"instance_color", "ssh_host", "port", settings.CanonicalOriginKey,
 		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
-		"operator.merge_mode", "operator.max_concurrent_runs", "linear.oauth_client_id", "linear.oauth_redirect_uri", "tmux_conf",
+		"operator.merge_mode", "operator.max_concurrent_runs", settings.PlanMaxWorkersKey, "linear.oauth_client_id", "linear.oauth_redirect_uri", "tmux_conf",
 		"log_level", "server_colors", "server_flairs", "riff_presets", "operator.pr_hooks",
 	}
 	if len(entries) != len(wantKeys) {
@@ -137,6 +137,9 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 	}
 	if e := byKey["operator.merge_mode"]; e.Kind != "enum" || e.Default != "cherry-pick-ladder" || e.Value != "cherry-pick-ladder" || !e.UI || len(e.Options) != 4 {
 		t.Errorf("operator.merge_mode entry = %+v, want a UI enum defaulting to cherry-pick-ladder with 4 options", e)
+	}
+	if e := byKey[settings.PlanMaxWorkersKey]; e.Kind != "int" || e.Default != "3" || e.Value != float64(3) || e.Category != "behavior" || !e.UI || !e.Live {
+		t.Errorf("plan.max_workers entry = %+v, want live UI int defaulting to 3 in behavior", e)
 	}
 	if got := byKey["log_level"].Value; got != "info" {
 		t.Errorf("log_level.value = %v, want %q", got, "info")

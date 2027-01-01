@@ -406,7 +406,7 @@ describe("PlanPage", () => {
     expect(screen.getByTestId("plan-authority-badge")).toHaveTextContent("authority: build");
     expect(screen.getByTestId("plan-header-needs-you")).toHaveClass("text-signal-yellow");
     expect(screen.getByTestId("plan-capacity-pill")).toHaveTextContent(
-      "Workers 1/4 · Review Cap 1/2",
+      "Workers 1/3 · Review Cap 1/2",
     );
 
     // CONTAINER is excluded from the status filter strip; all 9 status buckets render in 3 tiers.
@@ -448,6 +448,19 @@ describe("PlanPage", () => {
     const cont = screen.getByTestId("container-frame-SHL-9");
     expect(cont).toHaveTextContent("1/2 sub-issues Done");
     expect(cont).toHaveClass("opacity-100");
+  });
+
+  it("renders configured detail.max_workers in the capacity pill", async () => {
+    mocks.getPlan.mockResolvedValue({
+      ...sampleDetail(),
+      max_workers: 6,
+    });
+    render(<PlanPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-capacity-pill")).toHaveTextContent(
+        "Workers 1/6 · Review Cap 1/2",
+      ),
+    );
   });
 
   it("hides zero-count buckets behind +N empty, preserves selected zero-count chip, and tones down Needs You (0)", async () => {

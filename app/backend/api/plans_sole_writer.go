@@ -342,9 +342,13 @@ func (s *Server) handlePlanTick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	maxWorkers := body.MaxWorkers
+	if maxWorkers == 0 {
+		maxWorkers = s.effectivePlanMaxWorkers()
+	}
 	res, err := planmachine.Tick(ctx, env, ref.SlugID, planmachine.TickOptions{
 		DryRun:     body.DryRun,
-		MaxWorkers: body.MaxWorkers,
+		MaxWorkers: maxWorkers,
 	})
 	if err != nil {
 		s.writePlanError(w, err)

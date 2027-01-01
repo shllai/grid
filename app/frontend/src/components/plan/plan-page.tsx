@@ -92,7 +92,7 @@ const STANDARD_MERGE_MODES: readonly PlanMergeMode[] = [
   "stacked-prs",
   "cherry-pick-ladder",
 ];
-const MAX_WORKERS = 4;
+const DEFAULT_MAX_WORKERS = 3;
 
 const AUTHORITY_CLASS: Record<string, string> = {
   explore: "border-signal-yellow/55 text-signal-yellow bg-bg-inset",
@@ -780,8 +780,13 @@ function PlanPageContent({ planId }: { planId: string }) {
 
   const authority = detail?.project.policy?.authority ?? "build";
   const baseBranch = detail?.project.policy?.base_branch?.trim() ?? "";
+  const maxWorkers =
+    typeof detail?.max_workers === "number" && detail.max_workers > 0
+      ? detail.max_workers
+      : DEFAULT_MAX_WORKERS;
   const reviewCap = detail?.project.policy?.review_cap ?? 3;
-  const capFull = reviewCap > 0 && openReviewPRs >= reviewCap;
+  const capFull =
+    counts.AI_RUNNING >= maxWorkers || (reviewCap > 0 && openReviewPRs >= reviewCap);
   const linearHref = detail ? safeHttpUrl(detail.project.url) : null;
   const needsYouCount = detail?.clear_queue.length ?? 0;
 
@@ -1324,7 +1329,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                             : "border-border text-text-secondary"
                         }`}
                       >
-                        Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
+                        Workers {counts.AI_RUNNING}/{maxWorkers} · Review Cap {openReviewPRs}/
                         {reviewCap}
                         {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
                         {detail.plan_complete ? " · Plan Complete" : ""}

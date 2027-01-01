@@ -708,7 +708,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	localBound := planWorkspaces(localBindings, g.Project)
-	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()))
+	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()), s.effectivePlanMaxWorkers())
 
 	orgSlug, _ := s.planOrgInfo(accountKey, g.Project.URL)
 	planRef := linear.FormatBindingRef(orgSlug, g.Project.SlugID)

@@ -52,6 +52,12 @@ function stringValue(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function intStringValue(value: unknown, fallback = ""): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string" && value !== "") return value;
+  return fallback;
+}
+
 function mapEntries(value: unknown): [string, unknown][] {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return [];
   return Object.entries(value);
@@ -69,6 +75,8 @@ function isModified(entry: SettingsEntry): boolean {
   switch (entry.kind) {
     case "bool":
       return (entry.value === true) !== (entry.default === "true");
+    case "int":
+      return intStringValue(entry.value, entry.default) !== entry.default;
     case "map":
       return mapEntries(entry.value).length > 0 || entry.default !== "{}";
     case "list":
@@ -188,6 +196,92 @@ export function TextEntryControl({
   );
 }
 
+/** Integer scalar control for `int` kinds (e.g. `plan.max_workers`): Enter/blur
+ *  commits an integer (or `null` when cleared to reset to default), Escape
+ *  cancels, and invalid or out-of-range values render inline (`role="alert"`). */
+function IntEntryControl({
+  entry,
+  value,
+  commit,
+}: {
+  entry: SettingsEntry;
+  value: unknown;
+  commit: (value: number | null) => Promise<void>;
+}) {
+  const displayValue = intStringValue(value, entry.default);
+  const [draft, setDraft] = useState(displayValue);
+  const [error, setError] = useState("");
+  const lastValueRef = useRef(displayValue);
+  useEffect(() => {
+    const previous = lastValueRef.current;
+    if (displayValue === previous) return;
+    lastValueRef.current = displayValue;
+    setDraft((current) => (current === previous ? displayValue : current));
+  }, [displayValue]);
+
+  const handleCommit = () => {
+    const trimmed = draft.trim();
+    if (trimmed === displayValue.trim()) {
+      setDraft(displayValue);
+      setError("");
+      return;
+    }
+    if (trimmed === "") {
+      commit(null)
+        .then(() => {
+          setError("");
+          setDraft(entry.default);
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof Error && err.message ? err.message : "Failed to save");
+        });
+      return;
+    }
+    if (!/^-?\d+$/.test(trimmed)) {
+      setError(`${entry.key} must be a whole number`);
+      return;
+    }
+    const parsed = Number(trimmed);
+    commit(parsed)
+      .then(() => {
+        setError("");
+        setDraft(String(parsed));
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error && err.message ? err.message : "Failed to save");
+      });
+  };
+
+  return (
+    <div>
+      <input
+        id={`setting-${entry.key}`}
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setError("");
+        }}
+        onBlur={handleCommit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            handleCommit();
+          } else if (e.key === "Escape" && draft !== displayValue) {
+            e.stopPropagation();
+            setDraft(displayValue);
+            setError("");
+          }
+        }}
+        placeholder={entry.default || "unset"}
+        className={textSettingInputClass}
+      />
+      <TextSettingError error={error} />
+    </div>
+  );
+}
+
 /** The color kind: the SwatchPopover control (a pick writes
  *  through the seam — the accent-context route repaints the top-bar stripe
  *  optimistically; the popover's Clear row clears). */
@@ -263,7 +357,7 @@ function ReadOnlySummary({ entry }: { entry: SettingsEntry }) {
  *  `kind` with guards — no casts. */
 function EntryControl({ entry, registry }: { entry: SettingsEntry; registry: SettingsRegistry }) {
   const value = registry.settingValue(entry.key);
-  const commit = (v: string | boolean | null) => registry.commitSetting(entry.key, v);
+  const commit = (v: string | number | boolean | null) => registry.commitSetting(entry.key, v);
 
   // The desktop picker's named-key override (no registry kind): the select + Other… reveal own the row.
   if (entry.key === "gui.wm") {
@@ -273,6 +367,8 @@ function EntryControl({ entry, registry }: { entry: SettingsEntry; registry: Set
   switch (entry.kind) {
     case "bool":
       return <BoolToggle id={`setting-${entry.key}`} label={entry.key} on={value === true} commit={commit} />;
+    case "int":
+      return <IntEntryControl entry={entry} value={value} commit={commit} />;
     case "enum": {
       const options = (entry.options ?? []).map((o) => ({ id: o, label: o }));
       const current = stringValue(value);

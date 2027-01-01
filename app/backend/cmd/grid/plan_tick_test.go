@@ -57,6 +57,9 @@ func TestPlanTickCLI_DryRunJSONHumanAndFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan tick human failed: %v (%s)", err, human)
 	}
+	if strings.Contains(gotBody, `"max_workers"`) {
+		t.Fatalf("omitting --max-workers must not send max_workers override, got body=%s", gotBody)
+	}
 	if !strings.Contains(human, "promote_hitl") || !strings.Contains(human, "HITL QUIESCENT") || !strings.Contains(human, "review_cap 3 reached") {
 		t.Fatalf("unexpected human output:\n%s", human)
 	}

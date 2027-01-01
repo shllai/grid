@@ -16,6 +16,7 @@ import (
 	"grid/internal/gridv2"
 	"grid/internal/hop"
 	"grid/internal/linear"
+	"grid/internal/planmachine"
 )
 
 func TestPlanSoleWriter_BindUnbindOwnerFencingAndExternalEdits(t *testing.T) {
@@ -518,6 +519,137 @@ func TestPlanSoleWriter_InFlightCrossScopeConflictAndFollower422(t *testing.T) {
 	}
 	if followerRec.Code != http.StatusUnprocessableEntity || !strings.Contains(followerRec.Body.String(), "clone_auth_failed") {
 		t.Fatalf("follower got %d: %s", followerRec.Code, followerRec.Body.String())
+	}
+}
+
+func TestPlanMaxWorkers_LiveSettingsUpdateReflectsInViewListAndTick(t *testing.T) {
+	rig := newGridPlanRig(t)
+
+	// Bind the plan to this host so GET /api/plans and POST /api/plans/{id}/tick work.
+	listed0, err := rig.pb.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rig.pb.Bind(t.Context(), gridv2.BindPlanReq{
+		ExpectedRev: listed0.Rev,
+		PlanKey:     "x:" + planSlug,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a graph with 4 Ready research issues (no repo override -> resolves to
+	// OperatorRoot) and high review_cap so worker cap alone gates WAITING_CAPACITY.
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Policy\n- authority: build\n- review_cap: 10\n"
+	rig.linear.issues = []*fakeIssue{
+		{key: "SHL-1", title: "Task 1", kind: "research", state: "Ready"},
+		{key: "SHL-2", title: "Task 2", kind: "research", state: "Ready"},
+		{key: "SHL-3", title: "Task 3", kind: "research", state: "Ready"},
+		{key: "SHL-4", title: "Task 4", kind: "research", state: "Ready"},
+	}
+	rig.linear.mu.Unlock()
+
+	getDetail := func() map[string]any {
+		t.Helper()
+		rec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET plan = %d: %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	getListCounts := func() map[string]any {
+		t.Helper()
+		rec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/plans = %d: %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out["plans"].([]any)[0].(map[string]any)["counts"].(map[string]any)
+	}
+	dryTick := func(body string) planmachine.TickResult {
+		t.Helper()
+		rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/tick", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST tick (%s) = %d: %s", body, rec.Code, rec.Body.String())
+		}
+		var out planmachine.TickResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// 1. Default plan.max_workers is 3: 3 AI_READY, 1 WAITING_CAPACITY (SHL-4).
+	detail := getDetail()
+	if detail["max_workers"] != float64(3) {
+		t.Fatalf("default detail.max_workers = %v, want 3", detail["max_workers"])
+	}
+	shl4 := detailIssue(t, detail, "SHL-4")
+	if shl4["bucket"] != "WAITING_CAPACITY" || shl4["reason"] != "worker cap 3" {
+		t.Fatalf("default SHL-4 = %v, want WAITING_CAPACITY (worker cap 3)", shl4)
+	}
+	if counts := getListCounts(); counts["waiting_capacity"] != float64(1) || counts["ai_ready"] != float64(3) {
+		t.Fatalf("default list counts = %v, want waiting_capacity=1 ai_ready=3", counts)
+	}
+	tickDefault := dryTick(`{"workspace":"` + rig.hostID + `","dry_run":true}`)
+	if len(tickDefault.WaitingCapacity) != 1 || tickDefault.WaitingCapacity[0] != "SHL-4 (worker cap 3)" {
+		t.Fatalf("default tick WaitingCapacity = %v, want [SHL-4 (worker cap 3)]", tickDefault.WaitingCapacity)
+	}
+
+	// 2. Reject invalid out-of-range plan.max_workers via POST /api/settings.
+	for _, bad := range []string{`{"plan.max_workers":0}`, `{"plan.max_workers":17}`, `{"plan.max_workers":-2}`, `{"plan.max_workers":"3"}`} {
+		rec := postJSON(t, rig.router, "/api/settings", bad)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /api/settings %s = %d, want 400 (body=%s)", bad, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 3. Live update plan.max_workers -> 1 via POST /api/settings (no restart).
+	// Verify WAITING_CAPACITY counts, detail.max_workers, and tick dispatch cap all reflect 1 immediately.
+	if rec := postJSON(t, rig.router, "/api/settings", `{"plan.max_workers":1}`); rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/settings max_workers=1 = %d: %s", rec.Code, rec.Body.String())
+	}
+	detail = getDetail()
+	if detail["max_workers"] != float64(1) {
+		t.Fatalf("updated detail.max_workers = %v, want 1", detail["max_workers"])
+	}
+	for _, key := range []string{"SHL-2", "SHL-3", "SHL-4"} {
+		iss := detailIssue(t, detail, key)
+		if iss["bucket"] != "WAITING_CAPACITY" || iss["reason"] != "worker cap 1" {
+			t.Fatalf("%s = %v, want WAITING_CAPACITY (worker cap 1)", key, iss)
+		}
+	}
+	if counts := getListCounts(); counts["waiting_capacity"] != float64(3) || counts["ai_ready"] != float64(1) {
+		t.Fatalf("updated list counts = %v, want waiting_capacity=3 ai_ready=1", counts)
+	}
+	tickOne := dryTick(`{"workspace":"` + rig.hostID + `","dry_run":true}`)
+	if len(tickOne.WaitingCapacity) != 3 {
+		t.Fatalf("tick with live setting=1 WaitingCapacity = %v, want 3 held", tickOne.WaitingCapacity)
+	}
+
+	// 4. Explicit max_workers > 0 in POST /api/plans/{id}/tick overrides the live setting for that tick.
+	tickOverride := dryTick(`{"workspace":"` + rig.hostID + `","dry_run":true,"max_workers":4}`)
+	if len(tickOverride.WaitingCapacity) != 0 {
+		t.Fatalf("tick with explicit max_workers=4 WaitingCapacity = %v, want 0 held", tickOverride.WaitingCapacity)
+	}
+
+	// 5. Live update plan.max_workers -> null resets to default 3.
+	if rec := postJSON(t, rig.router, "/api/settings", `{"plan.max_workers":null}`); rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/settings max_workers=null = %d: %s", rec.Code, rec.Body.String())
+	}
+	detail = getDetail()
+	if detail["max_workers"] != float64(3) {
+		t.Fatalf("reset detail.max_workers = %v, want 3", detail["max_workers"])
+	}
+	if counts := getListCounts(); counts["waiting_capacity"] != float64(1) || counts["ai_ready"] != float64(3) {
+		t.Fatalf("reset list counts = %v, want waiting_capacity=1 ai_ready=3", counts)
 	}
 }
 

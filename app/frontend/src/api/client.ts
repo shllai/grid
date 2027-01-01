@@ -2828,6 +2828,7 @@ export interface PlanDetail {
   team_states?: PlanWorkflowState[];
   workspaces: string[];
   execution_host?: PlanExecutionHost;
+  max_workers?: number;
   issues: PlanIssue[];
   human_queue?: string[];
   clear_queue: BlockerCard[];
