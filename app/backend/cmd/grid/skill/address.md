@@ -18,7 +18,7 @@ Grid Pages v2 uses a single public Tab identity across Grid.app, CLI, MCP, plans
 grid grid workspace show --json                                  # host_id, pages, tabs, plan_bindings
 grid grid page create --title "Release" --kind terminal --json   # creates a solo Page + Tab
 grid grid tab create --page pg_<12> --kind terminal --json       # lands in the Page's top-left Pane by default
-grid grid tab move tab_<12> --mode page_top_left --page pg_<12> --json
+grid grid tab move tab_<12> --mode page_top_left --page pg_<12> --json  # returns source_page_id, source_page_removed, target_page_id, tab
 grid grid tab close tab_<12> --json                              # closes Tab + cleans up plan bindings atomically
 grid grid resolve https://host.example.ts.net/tab_<12> --json    # resolves bare tab_<12> or canonical URL
 grid tab url tab_<12>                                            # prints https://<fqdn>[:port]/tab_<12> or bare tab_<12>

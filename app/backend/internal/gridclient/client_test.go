@@ -265,13 +265,20 @@ func TestClient_IdempotentPostReconciliationV2(t *testing.T) {
 		Rev:           12,
 		Name:          "Alpha Updated",
 	}
+	sourcePageID := "pg_2kx7m3pn8v4q"
 	pageDoc := gridv2.Page{ID: "pg_3mx8k4qp9w2d", Title: "Release"}
 	tabDoc := gridv2.Tab{ID: "tab_7kf3m9x2qp4d", PageID: pageDoc.ID, Kind: gridv2.TabWebview, Title: "Docs"}
 
 	receipts := map[string]any{
 		"op_update_ws": gridv2.WorkspaceMutationResp{Workspace: wsDoc},
 		"op_create_pg": gridv2.PageMutationResp{Workspace: wsDoc, Page: pageDoc},
-		"op_move_tab":  gridv2.TabMutationResp{Workspace: wsDoc, Page: pageDoc, Tab: tabDoc},
+		"op_move_tab": gridv2.MoveTabResp{
+			Workspace:         wsDoc,
+			SourcePageID:      sourcePageID,
+			SourcePageRemoved: true,
+			TargetPageID:      pageDoc.ID,
+			Tab:               tabDoc,
+		},
 		"op_close_tab": gridv2.CloseTabResp{Workspace: wsDoc, ClosedTabID: tabDoc.ID},
 		"op_empty":     nil,
 	}
@@ -336,7 +343,7 @@ func TestClient_IdempotentPostReconciliationV2(t *testing.T) {
 		OpID:        "op_move_tab",
 		Target:      gridv2.TabMoveTarget{Mode: gridv2.MoveNewPage},
 	})
-	if err != nil || !mv.IdempotentReplay || mv.Tab.ID != tabDoc.ID {
+	if err != nil || !mv.IdempotentReplay || mv.Tab.ID != tabDoc.ID || mv.SourcePageID != sourcePageID || !mv.SourcePageRemoved || mv.TargetPageID != pageDoc.ID {
 		t.Fatalf("MoveTab reconciled = (%+v, %v)", mv, err)
 	}
 
@@ -353,5 +360,115 @@ func TestClient_IdempotentPostReconciliationV2(t *testing.T) {
 		OpID:        "op_empty",
 	}); err == nil {
 		t.Fatal("expected error on empty committed receipt, got nil")
+	}
+}
+
+func TestClient_MoveTabDecodesMoveTabResp(t *testing.T) {
+	const (
+		hostID = "host_y8m4k2qx7n3p"
+		srcPG  = "pg_2kx7m3pn8v4q"
+		dstPG  = "pg_3mx8k4qp9w2d"
+		tabID  = "tab_7kf3m9x2qp4d"
+	)
+
+	cases := []struct {
+		name              string
+		opID              string
+		sourcePageRemoved bool
+		idempotentReplay  bool
+		rev               int64
+	}{
+		{name: "source_preserved", opID: "op_preserve", sourcePageRemoved: false, idempotentReplay: false, rev: 5},
+		{name: "source_removed", opID: "op_remove", sourcePageRemoved: true, idempotentReplay: false, rev: 6},
+		{name: "idempotent_replay", opID: "op_replay", sourcePageRemoved: true, idempotentReplay: true, rev: 6},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gridv2.PathHealth {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"api":    gridv2.CurrentAPIVersionInfo(),
+			})
+			return
+		}
+		if r.URL.Path != gridv2.TabMovePath(tabID) {
+			http.NotFound(w, r)
+			return
+		}
+		var req gridv2.MoveTabReq
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for _, tc := range cases {
+			if req.OpID == tc.opID {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"workspace": map[string]any{
+						"schema_version": gridv2.SchemaVersionCurrent,
+						"host_id":        hostID,
+						"rev":            tc.rev,
+					},
+					"source_page_id":      srcPG,
+					"source_page_removed": tc.sourcePageRemoved,
+					"target_page_id":      dstPG,
+					"tab": map[string]any{
+						"id":      tabID,
+						"page_id": dstPG,
+						"kind":    gridv2.TabWebview,
+						"title":   "Docs",
+					},
+					"selection": map[string]any{
+						"selected_page_id": dstPG,
+						"focused_tab_id":   tabID,
+						"visible_tab_ids":  []string{tabID},
+					},
+					"idempotent_replay": tc.idempotentReplay,
+				})
+				return
+			}
+		}
+		http.Error(w, "unknown op_id", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	client := New(Options{
+		Target: Target{Source: TargetSourceFlag, Name: "test-host", Origin: srv.URL},
+	})
+	if _, err := client.EnsureCompatible(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := client.MoveTab(t.Context(), tabID, gridv2.MoveTabReq{
+				ExpectedRev: tc.rev - 1,
+				OpID:        tc.opID,
+				Target:      gridv2.TabMoveTarget{Mode: gridv2.MovePageTopLeft, TargetPageID: dstPG},
+			})
+			if err != nil {
+				t.Fatalf("MoveTab(%s): %v", tc.name, err)
+			}
+			if got.SourcePageID != srcPG {
+				t.Fatalf("SourcePageID = %q, want %q", got.SourcePageID, srcPG)
+			}
+			if got.SourcePageRemoved != tc.sourcePageRemoved {
+				t.Fatalf("SourcePageRemoved = %v, want %v", got.SourcePageRemoved, tc.sourcePageRemoved)
+			}
+			if got.TargetPageID != dstPG {
+				t.Fatalf("TargetPageID = %q, want %q", got.TargetPageID, dstPG)
+			}
+			if got.Tab.ID != tabID || got.Tab.PageID != dstPG {
+				t.Fatalf("Tab = %+v, want id=%s page_id=%s", got.Tab, tabID, dstPG)
+			}
+			if got.Workspace.Rev != tc.rev {
+				t.Fatalf("Workspace.Rev = %d, want %d", got.Workspace.Rev, tc.rev)
+			}
+			if got.Selection.SelectedPageID != dstPG || got.Selection.FocusedTabID != tabID {
+				t.Fatalf("Selection = %+v, want selected_page_id=%s focused_tab_id=%s", got.Selection, dstPG, tabID)
+			}
+			if got.IdempotentReplay != tc.idempotentReplay {
+				t.Fatalf("IdempotentReplay = %v, want %v", got.IdempotentReplay, tc.idempotentReplay)
+			}
+		})
 	}
 }
