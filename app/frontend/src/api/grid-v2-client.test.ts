@@ -35,6 +35,7 @@ import {
   updateGridV2Page,
   updateGridV2Tab,
   updateGridV2Workspace,
+  uploadGridV2TabFile,
 } from "./grid-v2-client";
 import {
   resetActiveHostConnectionForTest,
@@ -444,5 +445,39 @@ describe("grid-v2-client (non-plan API v2 HTTP client)", () => {
     for (const forbidden of workspaceFixture.forbidden_private_keys) {
       expect(serialized).not.toContain(`"${forbidden}"`);
     }
+  });
+
+  it("uploads files via POST /api/grid/tabs/{tabId}/upload with X-Grid-Api-Version: 2 and rejects pane_ IDs", async () => {
+    const file = new File(["hello world"], "report.txt", { type: "text/plain" });
+    const res = await uploadGridV2TabFile("tab_7kf3m9x2qp4d", file, HOST_A_CONN);
+    expect(res.ok).toBe(true);
+    expect(res.path).toMatch(/report\.txt$/);
+
+    expect(mockServer.uploadedFiles).toHaveLength(1);
+    expect(mockServer.uploadedFiles[0]).toMatchObject({
+      hostId: "host_y8m4k2qx7n3p",
+      tab_id: "tab_7kf3m9x2qp4d",
+      filename: "report.txt",
+    });
+
+    const uploadReq = mockServer.requestLog.find((r) => r.path.endsWith("/upload"));
+    expect(uploadReq?.method).toBe("POST");
+    expect(uploadReq?.apiVersionHeader).toBe("2");
+
+    // Client-side validation rejects internal pane_ IDs before network
+    await expect(
+      uploadGridV2TabFile("pane_01ARZ3NDEKTSV4RRFFQ69G5FAV", file, HOST_A_CONN),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_request",
+    });
+
+    // Server rejects non-terminal tabs with 400
+    await expect(
+      uploadGridV2TabFile("tab_8cj5t3b7hm2e", file, HOST_A_CONN),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_request",
+    });
   });
 });

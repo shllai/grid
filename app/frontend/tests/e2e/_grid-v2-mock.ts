@@ -49,8 +49,17 @@ export async function installGridV2RouteMock(
     }
 
     let body: unknown;
+    const contentType = req.headers()["content-type"] ?? "";
     const rawPost = req.postData();
-    if (rawPost) {
+    if (contentType.includes("multipart/form-data")) {
+      const buf = req.postDataBuffer();
+      const textHead = buf ? buf.subarray(0, 4096).toString("utf8") : (rawPost ?? "");
+      const match = textHead.match(/filename="([^"]+)"/);
+      body = {
+        filename: match?.[1] ?? "upload",
+        size: buf?.length ?? rawPost?.length ?? 0,
+      };
+    } else if (rawPost) {
       try {
         body = JSON.parse(rawPost);
       } catch {

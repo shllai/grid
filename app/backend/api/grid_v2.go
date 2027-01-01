@@ -106,6 +106,7 @@ func (h *GridV2Handler) RegisterDataRoutes(r chi.Router) {
 	r.Post(gridv2.PathTabMove, h.handleMoveTab)
 	r.Post(gridv2.PathTabClose, h.handleCloseTab)
 	r.Post(gridv2.PathTabRespawn, h.handleRespawnTab)
+	r.Post(gridv2.PathTabUpload, h.handleUploadTab)
 
 	r.Get(gridv2.PathTerminals, h.handleListTerminals)
 	r.Post(gridv2.PathTerminalsCapture, h.handleCaptureTerminal)

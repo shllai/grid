@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -114,6 +115,27 @@ func (sv *Service) ReconcileTab(ctx context.Context, tabID string) (gridv2.Recon
 		snap = sv.probeHostMux(ctx, true)
 	}
 	return sv.reconcileTab(tab, binding, snap), nil
+}
+
+// ValidateTerminalTab verifies that tabID is a well-formed public tab_<12> ID
+// referencing an existing terminal Tab in the host workspace store.
+func (sv *Service) ValidateTerminalTab(ctx context.Context, tabID string) (gridv2.Tab, error) {
+	if err := gridv2.ValidateTabID(tabID); err != nil {
+		return gridv2.Tab{}, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	doc, err := sv.store.ReadWorkspace(ctx)
+	if err != nil {
+		return gridv2.Tab{}, err
+	}
+	tab, ok := doc.Tabs[tabID]
+	if !ok {
+		retired, _ := sv.store.IsIDRetired(ctx, gridv2.PublicIDTab, tabID)
+		return gridv2.Tab{}, &NotFoundError{Kind: gridv2.PublicIDTab, ID: tabID, Retired: retired}
+	}
+	if tab.Kind != gridv2.TabTerminal {
+		return gridv2.Tab{}, fmt.Errorf("%w: tab %s is a %s tab, not a terminal tab", ErrValidation, tabID, tab.Kind)
+	}
+	return tab, nil
 }
 
 // ListReconciledTerminals lists all reconciled terminal Tabs on the host in

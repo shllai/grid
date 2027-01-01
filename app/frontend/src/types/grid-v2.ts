@@ -127,6 +127,7 @@ export const GRID_V2_PATHS = {
   tabMove: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}/move`,
   tabClose: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}/close`,
   tabRespawn: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}/respawn`,
+  tabUpload: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}/upload`,
   terminals: "/api/grid/terminals",
   terminalsCapture: "/api/grid/terminals/capture",
   terminalsSend: "/api/grid/terminals/send",

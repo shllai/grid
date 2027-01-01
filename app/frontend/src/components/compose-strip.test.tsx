@@ -3148,4 +3148,124 @@ describe("ComposeStrip Escape hand-off", () => {
     expect(input().value).toBe("keep draft");
     expect(addToastMock).toHaveBeenCalledWith("read-only stream", "error");
   });
+
+  it("uploads via terminalAdapter.onUpload without SessionContext, accepts direct Files drops, opens attachment preview modal, and keeps × remove separate", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onUpload = vi.fn(async (files: File[]) =>
+      files.map((file) => ({
+        file,
+        path: `/state/grid/uploads/270101000000-${file.name}`,
+      })),
+    );
+
+    render(
+      <ChromeProvider>
+        <ComposeStrip
+          dockedInTile
+          terminalAdapter={{
+            draftKey: "grid-v2:host_a:tab_1",
+            targetId: "tab_1",
+            label: "Shell #1",
+            canUpload: true,
+            onUpload,
+            onSend,
+          }}
+        />
+      </ChromeProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Upload file" })).toBeEnabled();
+
+    // Direct Files drop onto ComposeStrip body
+    const noteFile = new File(["# Hello\nBody text"], "readme.md", { type: "text/markdown" });
+    const imgFile = new File(["png"], "snap.png", { type: "image/png" });
+    const bodyEl = input().parentElement as HTMLDivElement;
+
+    fireEvent.dragOver(bodyEl, {
+      dataTransfer: { types: ["Files"], files: [noteFile, imgFile], dropEffect: "none" },
+    });
+    expect(bodyEl).toHaveAttribute("data-file-drag-over", "true");
+
+    await act(async () => {
+      fireEvent.drop(bodyEl, {
+        dataTransfer: { types: ["Files"], files: [noteFile, imgFile] },
+      });
+    });
+
+    expect(bodyEl).not.toHaveAttribute("data-file-drag-over");
+    expect(onUpload).toHaveBeenCalledWith([noteFile, imgFile]);
+    expect(uploadFilesMock).not.toHaveBeenCalled();
+    expect(input().value).toBe(
+      "/state/grid/uploads/270101000000-readme.md\n/state/grid/uploads/270101000000-snap.png",
+    );
+
+    // Clicking an attachment chip opens the preview modal
+    fireEvent.click(screen.getByRole("button", { name: "Preview readme.md" }));
+    expect(screen.getByTestId("attachment-preview-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("attachment-preview-modal")).toHaveAttribute(
+      "data-preview-kind",
+      "markdown",
+    );
+
+    // Close preview modal
+    fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
+    expect(screen.queryByTestId("attachment-preview-modal")).toBeNull();
+
+    // Clicking the hover × remove button removes the attachment WITHOUT opening preview
+    fireEvent.click(screen.getByRole("button", { name: "Remove readme.md" }));
+    expect(screen.queryByTestId("attachment-preview-modal")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview readme.md" })).toBeNull();
+    expect(input().value).toBe("/state/grid/uploads/270101000000-snap.png");
+
+    // Clicking remaining image chip opens image preview modal
+    fireEvent.click(screen.getByRole("button", { name: "Preview snap.png" }));
+    expect(screen.getByTestId("attachment-preview-modal")).toHaveAttribute(
+      "data-preview-kind",
+      "image",
+    );
+  });
+
+  it("expands CollapsedTongue and uploads when Files are dropped directly onto it", async () => {
+    localStorage.setItem("grid-compose-strip", "false");
+    const onUpload = vi.fn(async (files: File[]) =>
+      files.map((file) => ({
+        file,
+        path: `/state/grid/uploads/270101000001-${file.name}`,
+      })),
+    );
+
+    render(
+      <ChromeProvider>
+        <ComposeStrip
+          dockedInTile
+          terminalAdapter={{
+            draftKey: "grid-v2:host_a:tab_2",
+            targetId: "tab_2",
+            label: "Shell #2",
+            canUpload: true,
+            onUpload,
+            onSend: vi.fn().mockResolvedValue(undefined),
+          }}
+        />
+      </ChromeProvider>,
+    );
+
+    const tongue = screen.getByTestId("compose-tongue");
+    const logFile = new File(["ok"], "app.log", { type: "text/plain" });
+    fireEvent.dragOver(tongue, {
+      dataTransfer: { types: ["Files"], files: [logFile], dropEffect: "none" },
+    });
+    expect(tongue).toHaveAttribute("data-file-drag-over", "true");
+
+    await act(async () => {
+      fireEvent.drop(tongue, {
+        dataTransfer: { types: ["Files"], files: [logFile] },
+      });
+    });
+
+    await waitFor(() => {
+      expect(onUpload).toHaveBeenCalledWith([logFile]);
+    });
+    expect(input().value).toContain("/state/grid/uploads/270101000001-app.log");
+  });
 });

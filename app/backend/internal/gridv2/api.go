@@ -38,6 +38,7 @@ const (
 	PathTabMove          = "/api/grid/tabs/{tabId}/move"
 	PathTabClose         = "/api/grid/tabs/{tabId}/close"
 	PathTabRespawn       = "/api/grid/tabs/{tabId}/respawn"
+	PathTabUpload        = "/api/grid/tabs/{tabId}/upload"
 
 	// Terminals (addressed strictly by public tab_<12>)
 	PathTerminals        = "/api/grid/terminals"
@@ -101,6 +102,11 @@ func TabClosePath(tabID string) string {
 // TabRespawnPath builds the concrete path for POST /api/grid/tabs/{tabId}/respawn.
 func TabRespawnPath(tabID string) string {
 	return "/api/grid/tabs/" + url.PathEscape(tabID) + "/respawn"
+}
+
+// TabUploadPath builds the concrete path for POST /api/grid/tabs/{tabId}/upload.
+func TabUploadPath(tabID string) string {
+	return "/api/grid/tabs/" + url.PathEscape(tabID) + "/upload"
 }
 
 // ErrorCode is the closed set of machine-readable API v2 error codes.

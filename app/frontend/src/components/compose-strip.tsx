@@ -36,6 +36,8 @@ import {
 } from "@/components/compose-tab-picker";
 import { LinkGlyph } from "@/components/top-bar-icons";
 import { WINDOW_DRAG_MIME } from "@/lib/drag-image";
+import { extractClipboardFiles, extractDroppedFiles, hasFileDragPayload } from "@/lib/file-drag";
+import { ComposeAttachmentPreviewModal } from "@/components/compose-attachment-preview-modal";
 import { useOptionalSessionContext } from "@/contexts/session-context";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { buildCanonicalTabUrl } from "@/lib/tab-ref";
@@ -43,6 +45,7 @@ import { buildCanonicalTabLinksForKeys } from "@/lib/palette/tab-link";
 import {
   COMPOSE_STRIP_ATTACH_EVENT,
   consumeComposeStripFocusOnOpen,
+  dispatchComposeStripAttach,
   drainComposeStripAttachments,
   registerComposeRecallOpener,
   registerComposeStripFocuser,
@@ -197,12 +200,16 @@ export type ComposeSelectionTarget = {
 export type ComposeTerminalAdapter = {
   /** Per-surface draft and sent-history store key. */
   draftKey: string;
+  /** Optional stable target ID (e.g. Grid v2 Tab ID) for matching targeted attach handoffs. */
+  targetId?: string;
   /** Visible target label shown on header/mobile placeholder. */
   label: string;
   /** Deliver composed text/intent; rejects on failure to keep the draft. */
   onSend: (text: string, mode: "submit" | "insert" | "enter") => Promise<void>;
   /** Whether file upload is enabled (default false for Grid terminals). */
   canUpload?: boolean;
+  /** Upload files directly through this adapter without tmux SessionContext / useFileUpload. */
+  onUpload?: (files: File[]) => Promise<ComposeAttachment[]>;
 };
 
 /** A stable, collision-resistant draft key for one frozen recipient set. */
@@ -331,19 +338,43 @@ function CollapsedTongue() {
   const { toggleComposeStrip } = useChromeDispatch();
   const coarsePointer = useCoarsePointer();
   const { bindings, host } = useKeybindings();
+  const [fileDragOver, setFileDragOver] = useState(false);
   const chord = coarsePointer ? undefined : chordHintFor("compose-toggle", bindings, host.platform);
   return (
     <TongueFrame>
       <button
         type="button"
         data-testid="compose-tongue"
+        data-file-drag-over={fileDragOver ? "true" : undefined}
         aria-label="Show compose strip"
         aria-expanded={false}
         // The click must not move focus to the button: the toggle mounts the
         // body, whose focus-on-open effect takes the textarea.
         onMouseDown={preventFocusSteal}
         onClick={toggleComposeStrip}
-        className="rk-glint flex w-full items-center gap-2 rounded text-xs leading-none text-text-secondary transition-colors hover:text-text-primary coarse:min-h-[40px]"
+        onDragOver={(e) => {
+          if (!hasFileDragPayload(e.dataTransfer)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          setFileDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setFileDragOver(false);
+        }}
+        onDrop={(e) => {
+          const dropped = extractDroppedFiles(e.dataTransfer);
+          if (dropped.length === 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setFileDragOver(false);
+          toggleComposeStrip();
+          dispatchComposeStripAttach(dropped);
+        }}
+        className={`rk-glint flex w-full items-center gap-2 rounded text-xs leading-none text-text-secondary transition-colors hover:text-text-primary coarse:min-h-[40px] ${
+          fileDragOver ? "ring-1 ring-accent bg-accent/10 text-text-primary" : ""
+        }`}
       >
         <span aria-hidden="true">a▏</span>
         <span>Compose</span>
@@ -437,6 +468,9 @@ function ComposeStripExpanded({
   const [tabMentionTrigger, setTabMentionTrigger] = useState<TabMentionTrigger | null>(null);
   const [tabPickerAnchor, setTabPickerAnchor] = useState<HTMLElement | null>(null);
   const [tabDragOver, setTabDragOver] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
+  const [adapterUploading, setAdapterUploading] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<ComposeAttachment | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -521,26 +555,33 @@ function ComposeStripExpanded({
   }, [draftKey, endRecall]);
 
   // A flyout never follows focus to a different target: its entries and anchor
-  // belong to the draft key that opened it.
+  // belong to the draft key that opened it. Same for attachment previews.
   useLayoutEffect(() => {
     setHistoryOpen(false);
+    setPreviewAttachment(null);
   }, [draftKey]);
 
   // Normal send target is read live at send time (reverses DD-6). Selection
-  // broadcast is the deliberate frozen-target exception. The upload hook stays
-  // scoped to the focused target's worktree and its controls are disabled in
-  // selection mode, where recipients may span unrelated worktrees/servers.
+  // broadcast is the deliberate frozen-target exception. Adapter targets (Grid
+  // v2 terminals) supply their own `onUpload` seam so they work without tmux
+  // `SessionContext` / `useFileUpload`; legacy tmux targets continue using
+  // `useFileUpload` scoped to the focused worktree.
   const hasTarget = isSelectionTarget || isAdapterTarget || focused !== null;
-  const canUpload = !isSelectionTarget && (isAdapterTarget ? Boolean(terminalAdapter.canUpload) : focused !== null);
+  const canUpload =
+    !isSelectionTarget &&
+    (isAdapterTarget
+      ? Boolean(terminalAdapter.canUpload && terminalAdapter.onUpload)
+      : focused !== null);
   const coarsePointer = useCoarsePointer();
-  const { uploadFiles, uploading } = useFileUpload(
+  const { uploadFiles, uploading: legacyUploading } = useFileUpload(
     focused?.session ?? "",
     focused?.windowId ?? "",
     // useFileUpload throws if server resolves empty; only call it meaningfully
-    // when a target exists. When `focused === null` we pass a sentinel that is
-    // never used (the strip is disabled and cannot upload).
+    // when a legacy tmux target exists. Adapter targets route through
+    // `terminalAdapter.onUpload` instead.
     focused?.server ?? "no-target",
   );
+  const uploading = isAdapterTarget ? adapterUploading : legacyUploading;
 
   // Resolve a human-readable window name for the target label, layered:
   // window-store name (live — tracks renames) → the name the registrant knew
@@ -1007,51 +1048,75 @@ function ComposeStripExpanded({
     [tabPickerMode, tabMentionTrigger, insertUrlTextAtRange, closeTabPicker],
   );
 
-  const handleTabDragOver = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes(WINDOW_DRAG_MIME)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    setTabDragOver(true);
-  }, []);
+  const handleUploadRef = useRef<(list: FileList | File[]) => Promise<void>>(async () => {});
+
+  const handleTabDragOver = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (e.dataTransfer.types.includes(WINDOW_DRAG_MIME)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setTabDragOver(true);
+        return;
+      }
+      if (canUpload && hasFileDragPayload(e.dataTransfer)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        setFileDragOver(true);
+      }
+    },
+    [canUpload],
+  );
 
   const handleTabDragLeave = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
     setTabDragOver(false);
+    setFileDragOver(false);
   }, []);
 
   const handleTabDrop = useCallback(
     (e: ReactDragEvent<HTMLDivElement>) => {
-      if (!e.dataTransfer.types.includes(WINDOW_DRAG_MIME)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setTabDragOver(false);
-      let raw: unknown;
-      try {
-        raw = JSON.parse(e.dataTransfer.getData("application/json"));
-      } catch {
+      if (e.dataTransfer.types.includes(WINDOW_DRAG_MIME)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTabDragOver(false);
+        let raw: unknown;
+        try {
+          raw = JSON.parse(e.dataTransfer.getData("application/json"));
+        } catch {
+          return;
+        }
+        if (!raw || typeof raw !== "object") return;
+        const payload = raw as { server?: unknown; windowId?: unknown; keys?: unknown };
+        let inserted = "";
+        if (Array.isArray(payload.keys)) {
+          const validKeys = payload.keys.filter((k): k is string => typeof k === "string");
+          const urls = buildCanonicalTabLinksForKeys(validKeys, tabLinkCtx);
+          if (urls.length > 0) inserted = urls.join(urls.length >= 2 ? "\n" : " ");
+        }
+        if (!inserted && typeof payload.server === "string" && typeof payload.windowId === "string") {
+          inserted =
+            buildCanonicalTabUrl({
+              canonicalUrl: tabLinkCtx.canonicalUrl,
+              windowOrigin: tabLinkCtx.windowOrigin,
+              server: payload.server,
+              windowId: payload.windowId,
+            }) ?? "";
+        }
+        if (!inserted) return;
+        insertUrlTextAtRange(inserted);
         return;
       }
-      if (!raw || typeof raw !== "object") return;
-      const payload = raw as { server?: unknown; windowId?: unknown; keys?: unknown };
-      let inserted = "";
-      if (Array.isArray(payload.keys)) {
-        const validKeys = payload.keys.filter((k): k is string => typeof k === "string");
-        const urls = buildCanonicalTabLinksForKeys(validKeys, tabLinkCtx);
-        if (urls.length > 0) inserted = urls.join(urls.length >= 2 ? "\n" : " ");
+      if (canUpload && hasFileDragPayload(e.dataTransfer)) {
+        const dropped = extractDroppedFiles(e.dataTransfer);
+        setFileDragOver(false);
+        if (dropped.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void handleUploadRef.current(dropped);
       }
-      if (!inserted && typeof payload.server === "string" && typeof payload.windowId === "string") {
-        inserted =
-          buildCanonicalTabUrl({
-            canonicalUrl: tabLinkCtx.canonicalUrl,
-            windowOrigin: tabLinkCtx.windowOrigin,
-            server: payload.server,
-            windowId: payload.windowId,
-          }) ?? "";
-      }
-      if (!inserted) return;
-      insertUrlTextAtRange(inserted);
     },
-    [tabLinkCtx, insertUrlTextAtRange],
+    [canUpload, tabLinkCtx, insertUrlTextAtRange],
   );
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -1156,41 +1221,63 @@ function ComposeStripExpanded({
     send(action);
   };
 
-  // File uploads through the strip's own 📎 button.
+  // File uploads through the strip's own 📎 button, drag-drop, or paste.
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const adapterTargetId = isAdapterTarget ? terminalAdapter.targetId : undefined;
   const handleUpload = useCallback(
     async (list: FileList | File[]) => {
       const arr = Array.from(list);
-      if (!canUpload || arr.length === 0) return;
-      const results = await uploadFiles(arr);
+      const targetDraftKey = draftKey;
+      if (!canUpload || targetDraftKey === null || arr.length === 0) return;
+      let results: ComposeAttachment[];
+      if (isAdapterTarget && terminalAdapter?.onUpload) {
+        setAdapterUploading(true);
+        try {
+          results = await terminalAdapter.onUpload(arr);
+        } catch (err: unknown) {
+          const message =
+            err instanceof Error && err.message
+              ? err.message
+              : "File upload failed.";
+          addToast(message, "error");
+          return;
+        } finally {
+          setAdapterUploading(false);
+        }
+      } else {
+        results = await uploadFiles(arr);
+      }
       if (results.length === 0) return;
       // Appending path lines is a text mutation exactly like typing, so it ends
       // any recall walk. Leaving the walk armed would orphan the attachment:
       // the next arrow overwrites the text (dropping the path line) while the
       // `File` and its preview stay mounted, leaving a chip with no path.
       endRecall();
-      setFiles((prev) => [...prev, ...results]);
-      setText((current) => {
+      setComposeAttachments(targetDraftKey, (prev) => [...prev, ...results]);
+      setComposeText(targetDraftKey, (current) => {
         const paths = results.map((u) => u.path).join("\n");
         if (current === "") return paths;
         return current.endsWith("\n") ? current + paths : current + "\n" + paths;
       });
     },
-    [canUpload, uploadFiles, setFiles, setText, endRecall],
+    [canUpload, draftKey, isAdapterTarget, terminalAdapter, uploadFiles, endRecall, addToast],
   );
+  handleUploadRef.current = handleUpload;
 
   // Drain files handed off from the terminal's drag-drop / paste gestures
   // (via `dispatchComposeStripAttach`). Drain both on the attach event and on
-  // mount (the strip may have just been enabled, mounting after the dispatch).
+  // mount / target change (when a drop targeted a different visible terminal
+  // pane, `GridV2PageCompose` updates `targetId` first and this effect drains
+  // once the matching target is active).
   useEffect(() => {
     function drain() {
-      const files = drainComposeStripAttachments();
-      if (files.length > 0) void handleUpload(files);
+      const queued = drainComposeStripAttachments(adapterTargetId);
+      if (queued.length > 0) void handleUpload(queued);
     }
     drain();
     document.addEventListener(COMPOSE_STRIP_ATTACH_EVENT, drain);
     return () => document.removeEventListener(COMPOSE_STRIP_ATTACH_EVENT, drain);
-  }, [handleUpload]);
+  }, [handleUpload, adapterTargetId]);
 
   // Register the strip's textarea focuser so the touch ⌨ keyboard button can
   // focus this real input (the IME surface xterm's canvas lacks) without reaching
@@ -1285,6 +1372,7 @@ function ComposeStripExpanded({
         return lines.join("\n");
       });
       setFiles((prev) => prev.filter((_, i) => i !== index));
+      setPreviewAttachment((curr) => (curr === target ? null : curr));
     },
     [draftKey, setText, setFiles, endRecall],
   );
@@ -1363,6 +1451,13 @@ function ComposeStripExpanded({
       onClick={(e) => {
         const el = e.currentTarget;
         syncMentionTrigger(el.value, el.selectionStart ?? el.value.length);
+      }}
+      onPaste={(e) => {
+        if (!canUpload) return;
+        const pasted = extractClipboardFiles(e.clipboardData);
+        if (pasted.length === 0) return;
+        e.preventDefault();
+        void handleUpload(pasted);
       }}
       onKeyDown={onKeyDown}
       // Publish focus for the bottom bar's coarse-pointer hide (the
@@ -1639,30 +1734,42 @@ function ComposeStripExpanded({
   // never render in compact form: attachments force the card on both
   // pointers, so this row and the compact state are mutually exclusive.
   const previewsEl = (
-    <div key="previews" className="flex w-full gap-1.5 overflow-x-auto" data-testid="compose-strip-previews">
+    <div key="previews" className="flex w-full gap-1.5 overflow-x-auto pt-1.5" data-testid="compose-strip-previews">
       {files.map((uf, i) => {
         const isImage = uf.file.type.startsWith("image/");
         return (
           <div key={`${uf.path}-${i}`} className="relative shrink-0 group">
-            {isImage ? (
-              <img
-                src={getBlobUrl(uf.file)}
-                alt={uf.file.name}
-                className="h-[40px] w-auto rounded border border-border object-cover"
-              />
-            ) : (
-              <div className="h-[40px] px-2 flex items-center rounded border border-border bg-bg-primary">
-                <span className="text-[10px] text-text-secondary max-w-[80px] truncate">
-                  {uf.file.name}
-                </span>
-              </div>
-            )}
+            <button
+              type="button"
+              aria-label={`Preview ${uf.file.name}`}
+              data-testid={`compose-attachment-chip-${i}`}
+              onMouseDown={preventFocusSteal}
+              onClick={() => setPreviewAttachment(uf)}
+              className="block rounded border border-border overflow-hidden hover:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent cursor-pointer transition-colors"
+            >
+              {isImage ? (
+                <img
+                  src={getBlobUrl(uf.file)}
+                  alt={uf.file.name}
+                  className="h-[40px] w-auto object-cover block"
+                />
+              ) : (
+                <div className="h-[40px] px-2 flex items-center bg-bg-primary">
+                  <span className="text-[10px] text-text-secondary max-w-[100px] truncate">
+                    {uf.file.name}
+                  </span>
+                </div>
+              )}
+            </button>
             <button
               type="button"
               aria-label={`Remove ${uf.file.name}`}
               onMouseDown={preventFocusSteal}
-              onClick={() => removeFile(i)}
-              className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-bg-primary border border-border text-text-secondary text-[10px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-red-500 hover:border-red-500 transition-all"
+              onClick={(e) => {
+                e.stopPropagation();
+                removeFile(i);
+              }}
+              className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-bg-primary border border-border text-text-secondary text-[10px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 coarse:opacity-100 focus-visible:opacity-100 hover:text-red-500 hover:border-red-500 transition-all"
             >
               ×
             </button>
@@ -1734,16 +1841,19 @@ function ComposeStripExpanded({
         key="body"
         data-testid={isCard ? "compose-strip-card" : undefined}
         data-tab-drag-over={tabDragOver ? "true" : undefined}
+        data-file-drag-over={fileDragOver ? "true" : undefined}
         onDragOver={handleTabDragOver}
         onDragLeave={handleTabDragLeave}
         onDrop={handleTabDrop}
         className={
           isCard
             ? `flex flex-wrap items-center gap-1.5 rounded border bg-bg-card px-1.5 py-1 focus-within:border-accent-green ${
-                tabDragOver ? "border-accent-green ring-1 ring-accent-green/40" : "border-border"
+                tabDragOver || fileDragOver
+                  ? "border-accent-green ring-1 ring-accent-green/40"
+                  : "border-border"
               }`
             : `flex items-center gap-1.5 rounded ${
-                tabDragOver ? "ring-1 ring-accent-green bg-accent-green/5" : ""
+                tabDragOver || fileDragOver ? "ring-1 ring-accent-green bg-accent-green/5" : ""
               }`
         }
       >
@@ -1793,6 +1903,12 @@ function ComposeStripExpanded({
           entries={sentHistory}
           onSelect={selectHistoryEntry}
           onClose={closeHistory}
+        />
+      )}
+      {previewAttachment && (
+        <ComposeAttachmentPreviewModal
+          attachment={previewAttachment}
+          onClose={() => setPreviewAttachment(null)}
         />
       )}
     </div>
