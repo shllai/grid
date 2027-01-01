@@ -82,6 +82,7 @@ type fleetPlan struct {
 }
 
 type fleetHost struct {
+	HostID        string          `json:"host_id,omitempty"`
 	Name          string          `json:"name"`
 	Self          bool            `json:"self"`
 	URL           string          `json:"url,omitempty"`
@@ -164,9 +165,10 @@ func defaultFleetMCPCall(ctx context.Context, endpoint, tool string, input json.
 	// Omit HTTPClient so mcpclient.Client owns Timeout, ConnectTimeout, and
 	// redirect rejection, preserving errMethodDeadline -> *mcpclient.TimeoutError.
 	client := mcpclient.Client{
-		Endpoint: endpoint,
-		Version:  displayVersion(),
-		Timeout:  timeout,
+		Endpoint:   endpoint,
+		Version:    displayVersion(),
+		HTTPClient: hostsHTTPClientFn(),
+		Timeout:    timeout,
 	}
 	return client.CallTool(ctx, tool, input)
 }
@@ -248,15 +250,22 @@ func runOperatorFleet(cmd *cobra.Command, timeout time.Duration, asJSON bool) er
 		return fail(fmt.Errorf("load hosts.yaml: %w", err))
 	}
 
-	var peers []hosts.Host
+	type fleetPeer struct {
+		host hosts.Host
+		name string
+	}
+	var peers []fleetPeer
 	for _, h := range hFile.Hosts {
-		if hosts.IsSelf(h.URL, h.CanonicalURL, selfID.canonicalURL, selfID.selfOrigins) {
+		if hosts.IsSelf(h.URL, "", selfID.canonicalURL, selfID.selfOrigins) {
 			continue
 		}
-		peers = append(peers, h)
+		peers = append(peers, fleetPeer{host: h, name: hFile.DisplayName(h)})
 	}
-	slices.SortFunc(peers, func(a, b hosts.Host) int {
-		return strings.Compare(a.Name, b.Name)
+	slices.SortFunc(peers, func(a, b fleetPeer) int {
+		if c := strings.Compare(a.name, b.name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.host.URL, b.host.URL)
 	})
 
 	results := make([]fleetHost, 1+len(peers))
@@ -275,11 +284,11 @@ func runOperatorFleet(cmd *cobra.Command, timeout time.Duration, asJSON bool) er
 	// Slots 1..N: hosts.yaml peers over /mcp + best-effort /api/plans.
 	for i, peer := range peers {
 		wg.Add(1)
-		go func(slot int, p hosts.Host) {
+		go func(slot int, p fleetPeer) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[slot] = sweepPeerHost(parent, p, timeout)
+			results[slot] = sweepPeerHost(parent, p.host, p.name, timeout)
 		}(i+1, peer)
 	}
 	wg.Wait()
@@ -325,12 +334,13 @@ func sweepSelfHost(ctx context.Context, name, localOrigin, displayOrigin string,
 	return h
 }
 
-func sweepPeerHost(ctx context.Context, peer hosts.Host, timeout time.Duration) fleetHost {
+func sweepPeerHost(ctx context.Context, peer hosts.Host, displayName string, timeout time.Duration) fleetHost {
 	start := fleetNowFn()
 	wallDeadline := time.Now().Add(timeout)
-	displayOrigin := cmp.Or(peer.CanonicalURL, peer.URL)
+	displayOrigin := peer.URL
 	h := fleetHost{
-		Name:       peer.Name,
+		HostID:     peer.HostID,
+		Name:       displayName,
 		Self:       false,
 		URL:        displayOrigin,
 		Status:     fleetHostOK,

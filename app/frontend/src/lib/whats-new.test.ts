@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchWhatsNew, isPostID, isReleasePostID, loadAmbientWhatsNew, watchAmbientWhatsNew, parseWhatsNewList, WELCOME_POST_ID,
-  WHATS_NEW_BASE,
+  WHATS_NEW_BASE, whatsNewPostURL,
 } from "./whats-new";
 
 const post = { id: "3.1-b", title: "A post", teaser: "More", thumb: false };
@@ -14,6 +14,12 @@ afterEach(() => {
 });
 
 describe("what's-new feed", () => {
+  it("defaults archive, feed, and post URLs to https://grid.hexokit.com/release/", () => {
+    expect(WHATS_NEW_BASE).toBe("https://grid.hexokit.com/release/");
+    expect(whatsNewPostURL("3.27")).toBe("https://grid.hexokit.com/release/3.27/");
+    expect(whatsNewPostURL(WELCOME_POST_ID)).toBe("https://grid.hexokit.com/release/welcome/");
+  });
+
   it("accepts schema 1, strips unknown fields, and bounds text by code point", () => {
     expect(parseWhatsNewList({
       ...list,

@@ -122,8 +122,8 @@ func runTargetCmd(t *testing.T, stdin string, args ...string) (string, string, e
 
 func TestResolveCLITargetIsSelfAndAliases(t *testing.T) {
 	useMCPHosts(t,
-		hosts.Host{Name: "peer", URL: "https://hk-peer.tail1234.ts.net"},
-		hosts.Host{Name: "selfhost", URL: "http://127.0.0.1:6124", CanonicalURL: "https://hk-loom2.tail1234.ts.net"},
+		testHostSeed{Name: "peer", URL: "https://hk-peer.tail1234.ts.net", HostID: "host_111111111111"},
+		testHostSeed{Name: "selfhost", URL: "https://hk-loom2.tail1234.ts.net", HostID: "host_222222222222"},
 	)
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{
 		Status:       "ok",
@@ -219,7 +219,7 @@ func TestTargetResolveOfflineDaemonFallback(t *testing.T) {
 
 func TestRemoteMCPDispatchVerbsHumanAndJSON(t *testing.T) {
 	remoteURL, hits := serveRemoteTargetMCP(t)
-	useMCPHosts(t, hosts.Host{Name: "peer", URL: remoteURL})
+	useMCPHosts(t, testHostSeed{Name: "peer", URL: remoteURL, HostID: "host_111111111111"})
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{}, false, "loom2", "")
 
 	tests := []struct {
@@ -427,8 +427,8 @@ func TestTargetFlagConflictsAndErrorsExit2BeforeIO(t *testing.T) {
 	remoteURL, hits := serveRemoteTargetMCP(t)
 	otherURL, otherHits := serveRemoteTargetMCP(t)
 	useMCPHosts(t,
-		hosts.Host{Name: "peer", URL: remoteURL},
-		hosts.Host{Name: "other", URL: otherURL},
+		testHostSeed{Name: "peer", URL: remoteURL, HostID: "host_111111111111"},
+		testHostSeed{Name: "other", URL: otherURL, HostID: "host_222222222222"},
 	)
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{
 		Status:       "ok",
@@ -534,9 +534,10 @@ func TestTargetFlagConflictsAndErrorsExit2BeforeIO(t *testing.T) {
 	}
 
 	// Compatible --host + URL and --host + workspace short dispatch cleanly.
+	const peerOrigin = "https://peer.tail1234.ts.net"
 	for _, args := range [][]string{
-		{"mux", "send", "--host", "peer", remoteURL + "/hexokit/12#%7", "hi", "--json"},
-		{"mux", "send", "--host", "peer", remoteURL + "/hexokit/12#tty", "hi", "--json"},
+		{"mux", "send", "--host", "peer", peerOrigin + "/hexokit/12#%7", "hi", "--json"},
+		{"mux", "send", "--host", "peer", peerOrigin + "/hexokit/12#tty", "hi", "--json"},
 		{"mux", "send", "--host", "peer", "hexokit/@12/tty", "hi", "--json"},
 		{"mux", "send", "--host", "peer", "hexokit/@12", "hi", "--json"},
 	} {
@@ -556,14 +557,14 @@ func TestTargetFlagConflictsAndErrorsExit2BeforeIO(t *testing.T) {
 	// Compatible --host dispatch for window-scoped tab verbs (strips #code / #web/2 to @12)
 	// and slot-bearing tab web verbs (preserves @12/web/2).
 	for _, args := range [][]string{
-		{"tab", "show", "--host", "peer", remoteURL + "/hexokit/12#code", "--json"},
+		{"tab", "show", "--host", "peer", peerOrigin + "/hexokit/12#code", "--json"},
 		{"tab", "layout", "--host", "peer", "hexokit/@12/web/2", "--json"},
-		{"tab", "code", "set", "--host", "peer", remoteURL + "/hexokit/12#code", "/remote/work", "--json"},
-		{"tab", "web", "ls", "--host", "peer", remoteURL + "/hexokit/12#web/2", "--json"},
-		{"tab", "web", "add", "--host", "peer", remoteURL + "/hexokit/12#web/2", "http://127.0.0.1:3000", "--json"},
-		{"tab", "web", "select", "--host", "peer", remoteURL + "/hexokit/12#web/2", "--json"},
+		{"tab", "code", "set", "--host", "peer", peerOrigin + "/hexokit/12#code", "/remote/work", "--json"},
+		{"tab", "web", "ls", "--host", "peer", peerOrigin + "/hexokit/12#web/2", "--json"},
+		{"tab", "web", "add", "--host", "peer", peerOrigin + "/hexokit/12#web/2", "http://127.0.0.1:3000", "--json"},
+		{"tab", "web", "select", "--host", "peer", peerOrigin + "/hexokit/12#web/2", "--json"},
 		{"tab", "web", "rm", "--host", "peer", "hexokit/@12/web/2", "--json"},
-		{"tab", "web", "mv", "--host", "peer", remoteURL + "/hexokit/12#web/2", "1", "--json"},
+		{"tab", "web", "mv", "--host", "peer", peerOrigin + "/hexokit/12#web/2", "1", "--json"},
 	} {
 		stdout, stderr, err := runTargetCmd(t, "", args...)
 		if err != nil {
@@ -590,7 +591,7 @@ func TestTargetResolveMCPToolChildNoPivot(t *testing.T) {
 	}
 
 	remoteURL, hits := serveRemoteTargetMCP(t)
-	useMCPHosts(t, hosts.Host{Name: "peer", URL: remoteURL})
+	useMCPHosts(t, testHostSeed{Name: "peer", URL: remoteURL, HostID: "host_111111111111"})
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{
 		Status:       "ok",
 		Hostname:     "loom2",
@@ -686,7 +687,7 @@ func TestTabWebAdd1ArgRemainsOwnTabWebTarget(t *testing.T) {
 
 func TestTabLayout1ArgDisambiguatesRefVsExpr(t *testing.T) {
 	remoteURL, hits := serveRemoteTargetMCP(t)
-	useMCPHosts(t, hosts.Host{Name: "peer", URL: remoteURL})
+	useMCPHosts(t, testHostSeed{Name: "peer", URL: remoteURL, HostID: "host_111111111111"})
 	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{}, false, "loom2", "")
 
 	// 1-arg ref reads remotely.

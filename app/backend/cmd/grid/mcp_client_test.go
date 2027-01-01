@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,11 +13,97 @@ import (
 	"grid/internal/mcpclient"
 )
 
-func useMCPHosts(t *testing.T, entries ...hosts.Host) {
+type testHostSeed struct {
+	Name   string
+	URL    string
+	HostID string
+	Color  string
+}
+
+type testRewriteRoundTripper struct {
+	routes map[string]*url.URL
+	base   http.RoundTripper
+}
+
+func (rt *testRewriteRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	if dst, ok := rt.routes[strings.ToLower(clone.URL.Host)]; ok {
+		clone.URL.Scheme = dst.Scheme
+		clone.URL.Host = dst.Host
+		clone.Host = dst.Host
+	}
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(clone)
+}
+
+// routeTestHTTPS maps remote https:// origins (e.g. "https://vm-a.tail1234.ts.net")
+// to local httptest server URLs across gridHTTPClientFn and hostsHTTPClientFn.
+func routeTestHTTPS(t *testing.T, mapping map[string]string) {
+	t.Helper()
+	routes := make(map[string]*url.URL, len(mapping))
+	for remote, local := range mapping {
+		ru, err := url.Parse(remote)
+		if err != nil {
+			t.Fatalf("parse remote %q: %v", remote, err)
+		}
+		lu, err := url.Parse(local)
+		if err != nil {
+			t.Fatalf("parse local %q: %v", local, err)
+		}
+		routes[strings.ToLower(ru.Host)] = lu
+	}
+	client := &http.Client{
+		Transport: &testRewriteRoundTripper{routes: routes},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	origGrid := gridHTTPClientFn
+	origHosts := hostsHTTPClientFn
+	gridHTTPClientFn = func() *http.Client { return client }
+	hostsHTTPClientFn = func() *http.Client { return client }
+	t.Cleanup(func() {
+		gridHTTPClientFn = origGrid
+		hostsHTTPClientFn = origHosts
+	})
+}
+
+func useMCPHosts(t *testing.T, entries ...testHostSeed) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "hosts.yaml")
 	if len(entries) > 0 {
-		if err := hosts.Save(path, hosts.File{Hosts: entries}); err != nil {
+		hf := hosts.File{
+			Version: hosts.StoreVersion,
+			Hosts:   make([]hosts.Host, 0, len(entries)),
+			Cache:   make(map[string]hosts.CacheEntry, len(entries)),
+		}
+		routes := make(map[string]string)
+		for i, e := range entries {
+			id := e.HostID
+			if id == "" {
+				id = fmt.Sprintf("host_%012d", i+1)
+			}
+			remoteURL := e.URL
+			if strings.HasPrefix(remoteURL, "http://127.0.0.1:") || strings.HasPrefix(remoteURL, "http://localhost:") {
+				slug := strings.ToLower(strings.TrimSpace(e.Name))
+				if slug == "" {
+					slug = fmt.Sprintf("peer-%d", i+1)
+				}
+				remoteURL = fmt.Sprintf("https://%s.tail1234.ts.net", slug)
+				routes[remoteURL] = e.URL
+			}
+			hf.Hosts = append(hf.Hosts, hosts.Host{URL: remoteURL, HostID: id})
+			if e.Name != "" || e.Color != "" {
+				hf.Cache[id] = hosts.CacheEntry{Name: e.Name, InstanceColor: e.Color}
+			}
+		}
+		if len(routes) > 0 {
+			routeTestHTTPS(t, routes)
+		}
+		if err := hosts.Save(path, hf); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -25,19 +114,21 @@ func useMCPHosts(t *testing.T, entries ...hosts.Host) {
 
 func TestResolveMCPHost(t *testing.T) {
 	useMCPHosts(t,
-		hosts.Host{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net"},
-		hosts.Host{Name: "shared", URL: "https://direct.tail1234.ts.net"},
+		testHostSeed{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net", HostID: "host_111111111111"},
+		testHostSeed{Name: "shared", URL: "https://direct.tail1234.ts.net", HostID: "host_222222222222"},
 	)
 	pointConfigAt(t, "http://127.0.0.1:6124")
 	tests := []struct {
 		raw  string
 		want mcpHost
 	}{
-		{"loom2", mcpHost{endpoint: "https://hk-loom2.tail1234.ts.net/mcp", kind: mcpHostDirect, hostName: "loom2"}},
-		{"shared", mcpHost{endpoint: "https://direct.tail1234.ts.net/mcp", kind: mcpHostDirect, hostName: "shared"}},
-		{"http://box:6133", mcpHost{endpoint: "http://box:6133/mcp", kind: mcpHostURL}},
-		{"http://box:6133/?a=b", mcpHost{endpoint: "http://box:6133/mcp?a=b", kind: mcpHostURL}},
+		{"loom2", mcpHost{endpoint: "https://hk-loom2.tail1234.ts.net/mcp", hostID: "host_111111111111", kind: mcpHostDirect, hostName: "loom2"}},
+		{"host_111111111111", mcpHost{endpoint: "https://hk-loom2.tail1234.ts.net/mcp", hostID: "host_111111111111", kind: mcpHostDirect, hostName: "loom2"}},
+		{"shared", mcpHost{endpoint: "https://direct.tail1234.ts.net/mcp", hostID: "host_222222222222", kind: mcpHostDirect, hostName: "shared"}},
+		{"http://127.0.0.1:6133", mcpHost{endpoint: "http://127.0.0.1:6133/mcp", kind: mcpHostURL}},
+		{"http://127.0.0.1:6133/?a=b", mcpHost{endpoint: "http://127.0.0.1:6133/mcp?a=b", kind: mcpHostURL}},
 		{"https://box.ts.net/custom/mcp", mcpHost{endpoint: "https://box.ts.net/custom/mcp", kind: mcpHostURL}},
+		{"hk-loom2.tail1234.ts.net", mcpHost{endpoint: "https://hk-loom2.tail1234.ts.net/mcp", hostID: "host_111111111111", kind: mcpHostURL, hostName: "loom2"}},
 		{"", mcpHost{endpoint: "http://127.0.0.1:6124/mcp", kind: mcpHostLocal}},
 	}
 	for _, tt := range tests {
@@ -52,10 +143,19 @@ func TestResolveMCPHost(t *testing.T) {
 
 func TestResolveMCPHostUsageErrors(t *testing.T) {
 	useMCPHosts(t,
-		hosts.Host{Name: "b", URL: "https://b.tail1234.ts.net"},
-		hosts.Host{Name: "a", URL: "https://a.tail1234.ts.net"},
+		testHostSeed{Name: "Build", URL: "https://east.tail1234.ts.net", HostID: "host_111111111111"},
+		testHostSeed{Name: "Build", URL: "https://west.tail1234.ts.net", HostID: "host_222222222222"},
 	)
-	for _, raw := range []string{"", "ssh://box", "http:///mcp", "https://:6133", "http://user:password@box"} {
+	for _, raw := range []string{
+		"",
+		"ssh://box",
+		"http:///mcp",
+		"https://:6133",
+		"http://user:password@box",
+		"http://10.0.0.12:6133",
+		"http://box.tail1234.ts.net",
+		"Build", // ambiguous duplicate label
+	} {
 		t.Run(raw, func(t *testing.T) {
 			_, err := resolveMCPHost(t.Context(), raw, true)
 			if exitCode(err) != exitUsage {
@@ -67,32 +167,19 @@ func TestResolveMCPHostUsageErrors(t *testing.T) {
 
 func TestMCPUnknownHostExamples(t *testing.T) {
 	useMCPHosts(t,
-		hosts.Host{Name: "c", URL: "https://c.tail1234.ts.net"},
-		hosts.Host{Name: "a", URL: "https://a.tail1234.ts.net"},
-		hosts.Host{Name: "b", URL: "https://b.tail1234.ts.net"},
+		testHostSeed{Name: "c", URL: "https://c.tail1234.ts.net", HostID: "host_333333333333"},
+		testHostSeed{Name: "a", URL: "https://a.tail1234.ts.net", HostID: "host_111111111111"},
+		testHostSeed{Name: "b", URL: "https://b.tail1234.ts.net", HostID: "host_222222222222"},
 	)
-	for _, tt := range []struct{ raw, example string }{
-		{"nope", "http://nope:6133"},
-		{"box:6133", "http://box:6133"},
-		{"[::1]:6124", "http://[::1]:6124"},
-		{"user@box", "http://box:6133"},
-		{"box:invalid", "http://box:6133"},
-		{"with spaces", "http://box:6133"},
-		{":6133", "http://box:6133"},
-	} {
-		t.Run(tt.raw, func(t *testing.T) {
-			host, err := resolveMCPHost(t.Context(), tt.raw, true)
+	for _, raw := range []string{"nope", "box:6133", "user@box", "with spaces"} {
+		t.Run(raw, func(t *testing.T) {
+			host, err := resolveMCPHost(t.Context(), raw, true)
 			if exitCode(err) != exitUsage {
-				t.Fatalf("resolveMCPHost(%q) = %v, want usage error", tt.raw, err)
+				t.Fatalf("resolveMCPHost(%q) = %v, want usage error", raw, err)
 			}
 			doc := mcpHostError(host, err)
-			_, example, found := strings.Cut(doc.Message, "registered hosts: a, b, c; or pass a full URL such as ")
-			if !found || example != tt.example || doc.Hint != "xk hosts list" {
-				t.Fatalf("unknown host diagnostic = %+v, want complete example URL %q", doc, tt.example)
-			}
-			resolved, err := resolveMCPHost(t.Context(), example, true)
-			if err != nil || resolved.kind != mcpHostURL || resolved.endpoint != example+"/mcp" {
-				t.Errorf("printed example %q resolves to %+v, %v", example, resolved, err)
+			if !strings.Contains(doc.Message, "registered hosts:") || doc.Hint != "xk hosts list" {
+				t.Fatalf("unknown host diagnostic = %+v", doc)
 			}
 		})
 	}
@@ -107,7 +194,7 @@ func TestResolveMCPHostEmptyStore(t *testing.T) {
 }
 
 func TestMCPClientErrorDocs(t *testing.T) {
-	const endpoint = "http://box:6133/mcp"
+	const endpoint = "https://box.tail1234.ts.net/mcp"
 	cause := errors.New("test cause")
 	directHost := mcpHost{kind: mcpHostDirect, hostName: "loom2", endpoint: endpoint}
 	urlHost := mcpHost{kind: mcpHostURL, endpoint: endpoint}

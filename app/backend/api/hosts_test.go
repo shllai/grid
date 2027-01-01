@@ -61,7 +61,10 @@ func TestHostsListEndpoint(t *testing.T) {
 
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net", CanonicalURL: "https://hk-loom2.tail1234.ts.net"},
+			{URL: "https://hk-loom2.tail1234.ts.net", HostID: "host_222222222222"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			"host_222222222222": {Name: "loom2", InstanceColor: "teal-2"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -101,25 +104,51 @@ func TestHostsListEndpoint_EmptyReturnsNonNullArray(t *testing.T) {
 }
 
 func TestHostsAddEndpoint(t *testing.T) {
-	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2.tail1234.ts.net",
-			"instanceName": "Loom 2",
-			"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-			"version":      "v3.25.0",
-		})
-	}))
-	defer peer.Close()
+	const peerHostID = "host_222222222222"
+	const imposterHostID = "host_999999999999"
 
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := dead.URL
-	dead.Close()
+	t.Run("probed add, idempotent re-add, identity mismatch, and host_id collision", func(t *testing.T) {
+		_, s, hostsPath := newTestHostsServer(t)
+		currentPeerID := peerHostID
+		s.hostsHTTPClient = &http.Client{
+			Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Host {
+				case "hk-loom2.tail1234.ts.net", "alias-loom2.example.com":
+					body, _ := json.Marshal(map[string]any{
+						"status":        "ok",
+						"host_id":       currentPeerID,
+						"hostname":      "loom2.tail1234.ts.net",
+						"instanceName":  "Loom 2",
+						"instanceColor": "teal-2",
+						"canonicalUrl":  "https://hk-loom2.tail1234.ts.net",
+						"version":       "v4.0.0",
+					})
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(bytes.NewReader(body)),
+					}, nil
+				case "other-same-id.tail1234.ts.net":
+					body, _ := json.Marshal(map[string]any{
+						"status":       "ok",
+						"host_id":      peerHostID,
+						"hostname":     "other",
+						"instanceName": "Other",
+					})
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(bytes.NewReader(body)),
+					}, nil
+				default:
+					return nil, errors.New("unreachable")
+				}
+			}),
+		}
+		router := s.buildRouter()
 
-	t.Run("probed add and idempotent re-add", func(t *testing.T) {
-		router, _, hostsPath := newTestHostsServer(t)
-
-		rec := doJSONPost(router, "/api/hosts/add", `{"url":"`+peer.URL+`/extra"}`)
+		// Verified add via alias adopts canonical HTTPS URL after verifying same host_id.
+		rec := doJSONPost(router, "/api/hosts/add", `{"url":"https://alias-loom2.example.com/extra"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("add status = %d, body = %s", rec.Code, rec.Body.String())
 		}
@@ -127,12 +156,12 @@ func TestHostsAddEndpoint(t *testing.T) {
 		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 			t.Fatal(err)
 		}
-		if !resp.Probed || resp.Existing || resp.Host.Name != "loom-2" || resp.Host.CanonicalURL != "https://hk-loom2.tail1234.ts.net" {
+		if !resp.Probed || resp.Existing || !resp.Host.Verified || resp.Host.HostID != peerHostID || resp.Host.Name != "Loom 2" || resp.Host.URL != "https://hk-loom2.tail1234.ts.net" {
 			t.Errorf("add resp = %+v", resp)
 		}
 
-		// Idempotent re-add with matching URL.
-		rec2 := doJSONPost(router, "/api/hosts/add", `{"url":"`+peer.URL+`"}`)
+		// Idempotent re-add with matching URL and same host_id.
+		rec2 := doJSONPost(router, "/api/hosts/add", `{"url":"https://hk-loom2.tail1234.ts.net"}`)
 		if rec2.Code != http.StatusOK {
 			t.Fatalf("re-add status = %d, body = %s", rec2.Code, rec2.Body.String())
 		}
@@ -140,30 +169,36 @@ func TestHostsAddEndpoint(t *testing.T) {
 		if err := json.NewDecoder(rec2.Body).Decode(&resp2); err != nil {
 			t.Fatal(err)
 		}
-		if !resp2.Existing || resp2.Host.Name != "loom-2" {
+		if !resp2.Existing || resp2.Host.HostID != peerHostID {
 			t.Errorf("re-add resp = %+v, want existing=true", resp2)
 		}
 
-		// Conflicting rename of existing URL -> 409.
-		recConflict := doJSONPost(router, "/api/hosts/add", `{"url":"`+peer.URL+`","name":"other"}`)
-		if recConflict.Code != http.StatusConflict {
-			t.Errorf("rename conflict status = %d, want 409", recConflict.Code)
+		// Same host_id at a different URL -> 409 host_id collision.
+		recIDDup := doJSONPost(router, "/api/hosts/add", `{"url":"https://other-same-id.tail1234.ts.net"}`)
+		if recIDDup.Code != http.StatusConflict {
+			t.Errorf("host_id collision status = %d, want 409 (body=%s)", recIDDup.Code, recIDDup.Body.String())
 		}
 
-		// Name collision with different URL -> 409.
-		recNameDup := doJSONPost(router, "/api/hosts/add", `{"url":"https://other.ts.net","name":"loom-2","noProbe":true}`)
-		if recNameDup.Code != http.StatusConflict {
-			t.Errorf("name collision status = %d, want 409", recNameDup.Code)
+		// Identity mismatch at existing URL -> 409, never silently replaced.
+		currentPeerID = imposterHostID
+		recMismatch := doJSONPost(router, "/api/hosts/add", `{"url":"https://hk-loom2.tail1234.ts.net"}`)
+		if recMismatch.Code != http.StatusConflict {
+			t.Errorf("identity mismatch status = %d, want 409 (body=%s)", recMismatch.Code, recMismatch.Body.String())
 		}
 
 		loaded, err := hosts.Load(hostsPath)
-		if err != nil || len(loaded.Hosts) != 1 {
+		if err != nil || len(loaded.Hosts) != 1 || loaded.Hosts[0].HostID != peerHostID {
 			t.Errorf("persisted hosts = %+v, err=%v", loaded.Hosts, err)
 		}
 	})
 
-	t.Run("validation, offline, noProbe, and self-dedupe", func(t *testing.T) {
+	t.Run("validation, offline, noProbe, remote HTTP rejection, and self-dedupe", func(t *testing.T) {
 		_, s, hostsPath := newTestHostsServer(t)
+		s.hostsHTTPClient = &http.Client{
+			Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return nil, errors.New("connection refused")
+			}),
+		}
 		s.SetTailnet(&mockTailnetController{
 			status: tailnet.Status{
 				State:        tailnet.StateReady,
@@ -181,11 +216,11 @@ func TestHostsAddEndpoint(t *testing.T) {
 		}{
 			{"malformed json", "{", http.StatusBadRequest},
 			{"invalid url", `{"url":"ssh://box"}`, http.StatusBadRequest},
-			{"invalid name", `{"url":"https://box.ts.net","name":"-bad","noProbe":true}`, http.StatusBadRequest},
-			{"noProbe without name", `{"url":"https://box.ts.net","noProbe":true}`, http.StatusBadRequest},
-			{"offline without name", `{"url":"` + deadURL + `"}`, http.StatusBadGateway},
-			{"self by canonical", `{"url":"https://hk-loom1.tail1234.ts.net","name":"self","noProbe":true}`, http.StatusConflict},
-			{"self by loopback", `{"url":"http://127.0.0.1:6123","name":"self","noProbe":true}`, http.StatusConflict},
+			{"remote http rejected", `{"url":"http://10.0.0.12:6133","noProbe":true}`, http.StatusBadRequest},
+			{"loopback http rejected", `{"url":"http://127.0.0.1:6123","noProbe":true}`, http.StatusBadRequest},
+			{"credentials rejected", `{"url":"https://user:pass@box.tail1234.ts.net","noProbe":true}`, http.StatusBadRequest},
+			{"offline without offline flag", `{"url":"https://offline.tail1234.ts.net"}`, http.StatusBadGateway},
+			{"self by canonical", `{"url":"https://hk-loom1.tail1234.ts.net","noProbe":true}`, http.StatusConflict},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				rec := doJSONPost(router, "/api/hosts/add", tc.body)
@@ -195,21 +230,21 @@ func TestHostsAddEndpoint(t *testing.T) {
 			})
 		}
 
-		// Offline with explicit name succeeds with warning.
-		rec := doJSONPost(router, "/api/hosts/add", `{"url":"`+deadURL+`","name":"offline-box"}`)
+		// Offline add with noProbe saves unverified entry without needing a name.
+		rec := doJSONPost(router, "/api/hosts/add", `{"url":"offline-box.tail1234.ts.net","noProbe":true}`)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("offline with name status = %d, body = %s", rec.Code, rec.Body.String())
+			t.Fatalf("offline noProbe status = %d, body = %s", rec.Code, rec.Body.String())
 		}
 		var resp hostsAddResponse
 		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 			t.Fatal(err)
 		}
-		if resp.Probed || resp.Warning == "" || resp.Host.Name != "offline-box" {
+		if resp.Probed || resp.Host.Verified || resp.Host.HostID != "" || resp.Host.URL != "https://offline-box.tail1234.ts.net" {
 			t.Errorf("offline resp = %+v", resp)
 		}
 
 		loaded, err := hosts.Load(hostsPath)
-		if err != nil || len(loaded.Hosts) != 1 || loaded.Hosts[0].Name != "offline-box" {
+		if err != nil || len(loaded.Hosts) != 1 || loaded.Hosts[0].HostID != "" || loaded.Hosts[0].URL != "https://offline-box.tail1234.ts.net" {
 			t.Errorf("persisted hosts = %+v, err=%v", loaded.Hosts, err)
 		}
 	})
@@ -218,7 +253,13 @@ func TestHostsAddEndpoint(t *testing.T) {
 func TestHostsRemoveEndpoint(t *testing.T) {
 	router, _, hostsPath := newTestHostsServer(t)
 	if err := hosts.Save(hostsPath, hosts.File{
-		Hosts: []hosts.Host{{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net"}},
+		DefaultHost: "host_222222222222",
+		Hosts: []hosts.Host{
+			{URL: "https://hk-loom2.tail1234.ts.net", HostID: "host_222222222222"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			"host_222222222222": {Name: "loom2"},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +267,8 @@ func TestHostsRemoveEndpoint(t *testing.T) {
 	if rec := doJSONPost(router, "/api/hosts/remove", "{"); rec.Code != http.StatusBadRequest {
 		t.Errorf("malformed status = %d, want 400", rec.Code)
 	}
-	if rec := doJSONPost(router, "/api/hosts/remove", `{"name":"-bad"}`); rec.Code != http.StatusBadRequest {
-		t.Errorf("invalid name status = %d, want 400", rec.Code)
+	if rec := doJSONPost(router, "/api/hosts/remove", `{}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty selector status = %d, want 400", rec.Code)
 	}
 	if rec := doJSONPost(router, "/api/hosts/remove", `{"name":"ghost"}`); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown status = %d, want 404", rec.Code)
@@ -238,26 +279,35 @@ func TestHostsRemoveEndpoint(t *testing.T) {
 		t.Fatalf("remove status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	loaded, err := hosts.Load(hostsPath)
-	if err != nil || len(loaded.Hosts) != 0 {
-		t.Errorf("hosts after remove = %+v, err=%v", loaded.Hosts, err)
+	if err != nil || len(loaded.Hosts) != 0 || loaded.DefaultHost != "" || len(loaded.Cache) != 0 {
+		t.Errorf("hosts after remove = %+v, err=%v", loaded, err)
 	}
 }
 
 func TestHostsCheckEndpoint(t *testing.T) {
-	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2",
-			"version":      "v3.25.0",
-			"canonicalUrl": "https://hk-loom2-new.tail1234.ts.net",
-		})
-	}))
-	defer peer.Close()
+	_, s, hostsPath := newTestHostsServer(t)
+	const idLoom2 = "host_222222222222"
+	s.hostsHTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "hk-loom2.tail1234.ts.net" {
+				body := `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"loom2","version":"v4.0.0","canonicalUrl":"https://corp-new.example.com"}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			}
+			return nil, errors.New("unexpected")
+		}),
+	}
+	router := s.buildRouter()
 
-	router, _, hostsPath := newTestHostsServer(t)
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: peer.URL, CanonicalURL: "https://hk-loom2.tail1234.ts.net"},
+			{URL: "https://hk-loom2.tail1234.ts.net", HostID: idLoom2},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			idLoom2: {Name: "loom2"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -274,7 +324,7 @@ func TestHostsCheckEndpoint(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Results) != 1 || !got.Results[0].Reachable || !got.Results[0].Drift || got.Results[0].Version != "v3.25.0" {
+	if len(got.Results) != 1 || !got.Results[0].Reachable || !got.Results[0].Verified || !got.Results[0].Drift || got.Results[0].Version != "v4.0.0" {
 		t.Errorf("check all results = %+v", got.Results)
 	}
 
@@ -294,14 +344,15 @@ func (f apiRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 func TestHostsCheckEndpoint_AutoSwitch(t *testing.T) {
 	_, s, hostsPath := newTestHostsServer(t)
+	const idLoom2 = "host_222222222222"
 	s.hostsHTTPClient = &http.Client{
 		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			var body string
 			switch r.URL.Host {
 			case "loom2.tail1234.ts.net":
-				body = `{"status":"ok","hostname":"loom2","version":"v3.26.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
+				body = `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"loom2","version":"v4.0.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
 			case "hk-loom2.tail1234.ts.net":
-				body = `{"status":"ok","hostname":"hk-loom2","version":"v3.26.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
+				body = `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"hk-loom2","version":"v4.0.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
 			default:
 				return nil, fmt.Errorf("unexpected host %s", r.URL.Host)
 			}
@@ -316,7 +367,7 @@ func TestHostsCheckEndpoint_AutoSwitch(t *testing.T) {
 
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
+			{URL: "https://loom2.tail1234.ts.net", HostID: idLoom2},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -347,18 +398,11 @@ func TestHostsCheckEndpoint_AutoSwitch(t *testing.T) {
 }
 
 func TestHostsUpdateURLEndpoint(t *testing.T) {
-	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "corp",
-			"canonicalUrl": "https://hk-corp.tail1234.ts.net",
-		})
-	}))
-	defer peer.Close()
-
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := dead.URL
-	dead.Close()
+	const (
+		idCorp     = "host_111111111111"
+		idOther    = "host_222222222222"
+		idImposter = "host_999999999999"
+	)
 
 	_, s, hostsPath := newTestHostsServer(t)
 	s.SetTailnet(&mockTailnetController{
@@ -369,62 +413,71 @@ func TestHostsUpdateURLEndpoint(t *testing.T) {
 		},
 	})
 	s.listenPort = 6123
+	s.hostsHTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Host {
+			case "corp-new.example.com":
+				body := `{"status":"ok","host_id":"` + idCorp + `","hostname":"corp","instanceName":"Corp","instanceColor":"blue-3"}`
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			case "imposter.example.com":
+				body := `{"status":"ok","host_id":"` + idImposter + `","hostname":"imposter"}`
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			case "other.tail1234.ts.net":
+				body := `{"status":"ok","host_id":"` + idCorp + `","hostname":"corp"}`
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			case "self-alias.example.com":
+				body := `{"status":"ok","host_id":"` + idCorp + `","hostname":"self","canonicalUrl":"https://hk-self.tail1234.ts.net"}`
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			default:
+				return nil, errors.New("unreachable")
+			}
+		}),
+	}
 	router := s.buildRouter()
 
 	if err := hosts.Save(hostsPath, hosts.File{
+		DefaultHost: idCorp,
 		Hosts: []hosts.Host{
-			{Name: "corp", URL: "https://rk.company.com"},
-			{Name: "other", URL: "https://other.tail1234.ts.net"},
+			{URL: "https://rk.company.com", HostID: idCorp},
+			{URL: "https://other.tail1234.ts.net", HostID: idOther},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			idCorp:  {Name: "Corp"},
+			idOther: {Name: "Other"},
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 400 invalid inputs.
-	for _, body := range []string{"{", `{"name":"-bad","url":"https://a.ts.net"}`, `{"name":"corp","url":"ssh://bad"}`} {
+	// 400 invalid inputs (malformed, remote HTTP, loopback).
+	for _, body := range []string{"{", `{"url":"https://a.ts.net"}`, `{"hostId":"` + idCorp + `","url":"http://10.0.0.5:6133"}`, `{"hostId":"` + idCorp + `","url":"ssh://bad"}`} {
 		if rec := doJSONPost(router, "/api/hosts/update-url", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s -> %d, want 400", body, rec.Code)
 		}
 	}
 	// 404 unknown host.
-	if rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"ghost","url":"`+peer.URL+`"}`); rec.Code != http.StatusNotFound {
+	if rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"ghost","url":"https://corp-new.example.com"}`); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown -> %d, want 404", rec.Code)
 	}
 	// 502 unreachable target without mutating disk.
-	if rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"corp","url":"`+deadURL+`"}`); rec.Code != http.StatusBadGateway {
+	if rec := doJSONPost(router, "/api/hosts/update-url", `{"hostId":"`+idCorp+`","url":"https://dead.example.com"}`); rec.Code != http.StatusBadGateway {
 		t.Errorf("unreachable -> %d, want 502", rec.Code)
 	}
+	// 409 identity mismatch!
+	if rec := doJSONPost(router, "/api/hosts/update-url", `{"hostId":"`+idCorp+`","url":"https://imposter.example.com"}`); rec.Code != http.StatusConflict {
+		t.Errorf("identity mismatch -> %d, want 409", rec.Code)
+	}
 	// 409 self target.
-	selfPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "self",
-			"canonicalUrl": "https://hk-self.tail1234.ts.net",
-		})
-	}))
-	defer selfPeer.Close()
-	if rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"corp","url":"`+selfPeer.URL+`"}`); rec.Code != http.StatusConflict {
+	if rec := doJSONPost(router, "/api/hosts/update-url", `{"hostId":"`+idCorp+`","url":"https://self-alias.example.com"}`); rec.Code != http.StatusConflict {
 		t.Errorf("self -> %d, want 409", rec.Code)
 	}
-	// 409 collision with another entry.
-	otherPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "hostname": "other"})
-	}))
-	defer otherPeer.Close()
-	if err := hosts.Save(hostsPath, hosts.File{
-		Hosts: []hosts.Host{
-			{Name: "corp", URL: "https://rk.company.com"},
-			{Name: "other", URL: otherPeer.URL},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"corp","url":"`+otherPeer.URL+`"}`); rec.Code != http.StatusConflict {
+	// 409 URL collision with another entry.
+	if rec := doJSONPost(router, "/api/hosts/update-url", `{"hostId":"`+idCorp+`","url":"https://other.tail1234.ts.net"}`); rec.Code != http.StatusConflict {
 		t.Errorf("collision -> %d, want 409", rec.Code)
 	}
 
-	// 200 OK updates url and canonical_url in place.
-	rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"corp","url":"`+peer.URL+`/extra"}`)
+	// 200 OK updates url in place preserving host_id, default_host, and order.
+	rec := doJSONPost(router, "/api/hosts/update-url", `{"hostId":"`+idCorp+`","url":"https://corp-new.example.com/extra"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("valid update -> %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -434,15 +487,15 @@ func TestHostsUpdateURLEndpoint(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.Host.Name != "corp" || resp.Host.URL != peer.URL || resp.Host.CanonicalURL != "https://hk-corp.tail1234.ts.net" {
+	if resp.Host.HostID != idCorp || resp.Host.URL != "https://corp-new.example.com" || resp.Host.Name != "Corp" {
 		t.Errorf("updated host = %+v", resp.Host)
 	}
 	loaded, err := hosts.Load(hostsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Hosts[0].Name != "corp" || loaded.Hosts[0].URL != peer.URL || loaded.Hosts[0].CanonicalURL != "https://hk-corp.tail1234.ts.net" || loaded.Hosts[1].Name != "other" {
-		t.Errorf("persisted hosts = %+v", loaded.Hosts)
+	if loaded.DefaultHost != idCorp || loaded.Hosts[0].URL != "https://corp-new.example.com" || loaded.Hosts[1].HostID != idOther {
+		t.Errorf("persisted hosts = %+v", loaded)
 	}
 }
 
@@ -548,16 +601,22 @@ func TestHostsClient_RoutesTsnetAndRespectsTestSeam(t *testing.T) {
 }
 
 func TestHostsMutationsEmitHostsEvent(t *testing.T) {
-	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2",
-			"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-		})
-	}))
-	defer peer.Close()
-
+	const idLoom2 = "host_222222222222"
 	_, s, _ := newTestHostsServer(t)
+	s.hostsHTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Host {
+			case "hk-loom2.tail1234.ts.net":
+				body := `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"loom2","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			case "hk-loom2-v2.tail1234.ts.net":
+				body := `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"loom2","canonicalUrl":"https://hk-loom2-v2.tail1234.ts.net"}`
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			default:
+				return nil, errors.New("unexpected")
+			}
+		}),
+	}
 	s.initSSEHub()
 	conn := newTestStateConn(s.sseHub, "hosts-mut-c", 16)
 	s.sseHub.replayGlobalSlots(conn)
@@ -581,7 +640,7 @@ func TestHostsMutationsEmitHostsEvent(t *testing.T) {
 	}
 
 	// Add -> emits gen 1.
-	if rec := doJSONPost(router, "/api/hosts/add", `{"url":"`+peer.URL+`"}`); rec.Code != http.StatusOK {
+	if rec := doJSONPost(router, "/api/hosts/add", `{"url":"https://hk-loom2.tail1234.ts.net"}`); rec.Code != http.StatusOK {
 		t.Fatalf("add -> %d %s", rec.Code, rec.Body.String())
 	}
 	if gens := countHostsEvents(); len(gens) != 1 || gens[0] != 1 {
@@ -589,7 +648,7 @@ func TestHostsMutationsEmitHostsEvent(t *testing.T) {
 	}
 
 	// No-op idempotent re-add -> emits nothing.
-	if rec := doJSONPost(router, "/api/hosts/add", `{"url":"`+peer.URL+`"}`); rec.Code != http.StatusOK {
+	if rec := doJSONPost(router, "/api/hosts/add", `{"url":"https://hk-loom2.tail1234.ts.net"}`); rec.Code != http.StatusOK {
 		t.Fatalf("re-add -> %d", rec.Code)
 	}
 	if gens := countHostsEvents(); len(gens) != 0 {
@@ -597,15 +656,7 @@ func TestHostsMutationsEmitHostsEvent(t *testing.T) {
 	}
 
 	// Update URL -> emits gen 2.
-	peer2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2",
-			"canonicalUrl": "https://hk-loom2-v2.tail1234.ts.net",
-		})
-	}))
-	defer peer2.Close()
-	if rec := doJSONPost(router, "/api/hosts/update-url", `{"name":"loom2","url":"`+peer2.URL+`"}`); rec.Code != http.StatusOK {
+	if rec := doJSONPost(router, "/api/hosts/update-url", `{"hostId":"`+idLoom2+`","url":"https://hk-loom2-v2.tail1234.ts.net"}`); rec.Code != http.StatusOK {
 		t.Fatalf("update-url -> %d %s", rec.Code, rec.Body.String())
 	}
 	if gens := countHostsEvents(); len(gens) != 1 || gens[0] != 2 {
@@ -613,7 +664,7 @@ func TestHostsMutationsEmitHostsEvent(t *testing.T) {
 	}
 
 	// Remove -> emits gen 3.
-	if rec := doJSONPost(router, "/api/hosts/remove", `{"name":"loom2"}`); rec.Code != http.StatusOK {
+	if rec := doJSONPost(router, "/api/hosts/remove", `{"hostId":"`+idLoom2+`"}`); rec.Code != http.StatusOK {
 		t.Fatalf("remove -> %d", rec.Code)
 	}
 	if gens := countHostsEvents(); len(gens) != 1 || gens[0] != 3 {
@@ -734,7 +785,7 @@ func TestHostsLinkEndpoint(t *testing.T) {
 						selfName = "b"
 					}
 					respBody, _ := json.Marshal(hostsAddResponse{
-						Host:     hostListEntry{Name: selfName, URL: reqBody.URL, CanonicalURL: reqBody.URL, Transport: hosts.TransportTailnet},
+						Host:     hostListEntry{HostID: "host_bbbbbbbbbbbb", Name: selfName, URL: reqBody.URL, Transport: hosts.TransportTailnet, Verified: true},
 						Probed:   true,
 						Existing: peerExisting,
 					})
@@ -749,7 +800,7 @@ func TestHostsLinkEndpoint(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     http.Header{"Content-Type": []string{"application/json"}},
-						Body:       io.NopCloser(strings.NewReader(`{"status":"ok","hostname":"hk-a.tail1234.ts.net","instanceName":"Loom A","canonicalUrl":"https://hk-a.tail1234.ts.net"}`)),
+						Body:       io.NopCloser(strings.NewReader(`{"status":"ok","host_id":"host_aaaaaaaaaaaa","hostname":"hk-a.tail1234.ts.net","instanceName":"Loom A","canonicalUrl":"https://hk-a.tail1234.ts.net"}`)),
 					}, nil
 				}
 				return nil, fmt.Errorf("unexpected URL %s", r.URL.String())
@@ -767,12 +818,12 @@ func TestHostsLinkEndpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 		if res.SelfURL != "https://hk-b.tail1234.ts.net" || res.SelfName != "b" ||
-			res.PeerURL != "https://hk-a.tail1234.ts.net" || res.PeerName != "loom-a" ||
+			res.PeerURL != "https://hk-a.tail1234.ts.net" || res.PeerName != "Loom A" ||
 			!res.Mutual || res.ExistingOnPeer || res.ExistingLocally {
 			t.Errorf("link res = %+v", res)
 		}
 		loaded, err := hosts.Load(hostsPath)
-		if err != nil || len(loaded.Hosts) != 1 || loaded.Hosts[0].Name != "loom-a" {
+		if err != nil || len(loaded.Hosts) != 1 || loaded.Hosts[0].HostID != "host_aaaaaaaaaaaa" {
 			t.Errorf("hosts.yaml = %+v, err=%v", loaded.Hosts, err)
 		}
 		sawHostsEvent := false
@@ -814,9 +865,9 @@ func TestHostsLinkEndpoint(t *testing.T) {
 			t.Errorf("one-way mutated local hosts.yaml: %+v", loadedOW.Hosts)
 		}
 
-		// 4. Non-fatal local registration failure (name collision) returns 200 with warning.
+		// 4. Non-fatal local registration failure (host_id collision) returns 200 with warning.
 		if err := hosts.Save(hostsPath, hosts.File{
-			Hosts: []hosts.Host{{Name: "loom-a", URL: "https://other.tail1234.ts.net"}},
+			Hosts: []hosts.Host{{URL: "https://other.tail1234.ts.net", HostID: "host_aaaaaaaaaaaa"}},
 		}); err != nil {
 			t.Fatal(err)
 		}

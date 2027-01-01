@@ -160,8 +160,8 @@ func lookupHostAlias(hostsPath, fqdn string) string {
 		return ""
 	}
 	for _, h := range hf.Hosts {
-		if normalizedURLHost(h.URL) == target || normalizedURLHost(h.CanonicalURL) == target {
-			return h.Name
+		if normalizedURLHost(h.URL) == target {
+			return hf.DisplayName(h)
 		}
 	}
 	return ""

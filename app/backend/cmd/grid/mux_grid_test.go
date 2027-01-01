@@ -72,13 +72,23 @@ func TestMuxGridSendCapturePanesKillViaHostAPIV2(t *testing.T) {
 	}
 	tab2ID := p2.Tab.ID
 
-	// Configure default_host -> ts.URL with its registered canonical_url.
+	// Configure default_host -> https://grid.example.org routed to ts.URL.
+	hostID, err := svc.HostID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeTestHTTPS(t, map[string]string{
+		"https://grid.example.org": ts.URL,
+	})
 	configDir := t.TempDir()
 	t.Setenv("GRID_CONFIG_DIR", configDir)
 	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
-		DefaultHost: "vm-mux",
+		DefaultHost: hostID,
 		Hosts: []hosts.Host{
-			{Name: "vm-mux", URL: ts.URL, CanonicalURL: "https://grid.example.org"},
+			{URL: "https://grid.example.org", HostID: hostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			hostID: {Name: "vm-mux"},
 		},
 	}); err != nil {
 		t.Fatal(err)

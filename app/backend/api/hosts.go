@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -24,29 +25,37 @@ const (
 )
 
 type hostSelfResponse struct {
-	Hostname     string `json:"hostname"`
-	InstanceName string `json:"instanceName,omitempty"`
-	CanonicalURL string `json:"canonicalUrl,omitempty"`
-	Version      string `json:"version,omitempty"`
-	OS           string `json:"os"`
+	HostID        string `json:"hostId,omitempty"`
+	Hostname      string `json:"hostname"`
+	InstanceName  string `json:"instanceName,omitempty"`
+	InstanceColor string `json:"instanceColor,omitempty"`
+	CanonicalURL  string `json:"canonicalUrl,omitempty"`
+	Version       string `json:"version,omitempty"`
+	OS            string `json:"os"`
 }
 
 type hostListEntry struct {
-	Name         string          `json:"name"`
-	URL          string          `json:"url"`
-	CanonicalURL string          `json:"canonicalUrl,omitempty"`
-	Transport    hosts.Transport `json:"transport"`
+	HostID        string          `json:"hostId,omitempty"`
+	Name          string          `json:"name"`
+	InstanceColor string          `json:"instanceColor,omitempty"`
+	URL           string          `json:"url"`
+	Transport     hosts.Transport `json:"transport"`
+	Verified      bool            `json:"verified"`
+	Default       bool            `json:"default,omitempty"`
 }
 
 type hostsListResponse struct {
-	Self  hostSelfResponse `json:"self"`
-	Hosts []hostListEntry  `json:"hosts"`
+	Self         hostSelfResponse    `json:"self"`
+	DefaultHost  string              `json:"defaultHost,omitempty"`
+	Hosts        []hostListEntry     `json:"hosts"`
+	LegacyIssues []hosts.LegacyIssue `json:"legacyIssues,omitempty"`
 }
 
 type hostsAddRequest struct {
 	URL     string `json:"url"`
-	Name    string `json:"name"`
+	Name    string `json:"name,omitempty"`
 	NoProbe bool   `json:"noProbe"`
+	Offline bool   `json:"offline"`
 }
 
 type hostsAddResponse struct {
@@ -57,17 +66,22 @@ type hostsAddResponse struct {
 }
 
 type hostsRemoveRequest struct {
-	Name string `json:"name"`
+	HostID string `json:"hostId,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 type hostsCheckRequest struct {
-	Name  string   `json:"name"`
-	Names []string `json:"names"`
+	HostID string   `json:"hostId,omitempty"`
+	Name   string   `json:"name,omitempty"`
+	Names  []string `json:"names,omitempty"`
 }
 
 type hostsUpdateURLRequest struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	HostID     string `json:"hostId,omitempty"`
+	CurrentURL string `json:"currentUrl,omitempty"`
+	Name       string `json:"name,omitempty"`
+	URL        string `json:"url"`
 }
 
 type hostsLinkRequest struct {
@@ -127,6 +141,15 @@ func (s *Server) hostsPath() (string, error) {
 	return hosts.DefaultPath()
 }
 
+func (s *Server) selfHostID(ctx context.Context) string {
+	if sv := s.healthGridService(); sv != nil {
+		if id, err := sv.HostID(ctx); err == nil {
+			return id
+		}
+	}
+	return ""
+}
+
 func (s *Server) selfOrigins() []string {
 	if s.listenPort <= 0 {
 		return nil
@@ -154,12 +177,15 @@ func (s *Server) webTargetOrigins(r *http.Request) []string {
 	return origins
 }
 
-func toHostListEntry(h hosts.Host) hostListEntry {
+func toHostListEntry(hf hosts.File, h hosts.Host) hostListEntry {
 	return hostListEntry{
-		Name:         h.Name,
-		URL:          h.URL,
-		CanonicalURL: h.CanonicalURL,
-		Transport:    hosts.ClassifyTransport(h.URL),
+		HostID:        h.HostID,
+		Name:          hf.DisplayName(h),
+		InstanceColor: hf.DisplayColor(h),
+		URL:           h.URL,
+		Transport:     hosts.ClassifyTransport(h.URL),
+		Verified:      h.Verified(),
+		Default:       hf.DefaultHost != "" && h.HostID == hf.DefaultHost,
 	}
 }
 
@@ -177,27 +203,25 @@ func (s *Server) handleHostsList(w http.ResponseWriter, r *http.Request) {
 
 	entries := make([]hostListEntry, 0, len(hf.Hosts))
 	for _, h := range hf.Hosts {
-		entries = append(entries, toHostListEntry(h))
+		entries = append(entries, toHostListEntry(hf, h))
 	}
 
 	stored := settings.Load()
 	writeJSON(w, http.StatusOK, hostsListResponse{
 		Self: hostSelfResponse{
-			Hostname:     s.hostname,
-			InstanceName: stored.InstanceName,
-			CanonicalURL: s.canonicalURL(),
-			Version:      s.version,
-			OS:           runtime.GOOS,
+			HostID:        s.selfHostID(r.Context()),
+			Hostname:      s.hostname,
+			InstanceName:  stored.InstanceName,
+			InstanceColor: stored.InstanceColor,
+			CanonicalURL:  s.canonicalURL(),
+			Version:       s.version,
+			OS:            runtime.GOOS,
 		},
-		Hosts: entries,
+		DefaultHost:  hf.DefaultHost,
+		Hosts:        entries,
+		LegacyIssues: hf.LegacyIssues,
 	})
 }
-
-type hostConflictError struct {
-	msg string
-}
-
-func (e hostConflictError) Error() string { return e.msg }
 
 type hostHTTPError struct {
 	status int
@@ -222,42 +246,15 @@ type hostLinkFallbackError struct {
 
 func (e *hostLinkFallbackError) Error() string { return e.body.Error }
 
-func (s *Server) upsertHost(ctx context.Context, origin, explicitName string, noProbe bool) (hostsAddResponse, error) {
-	name := explicitName
+func (s *Server) upsertHost(ctx context.Context, rawOrigin string, noProbe, allowOffline bool) (hostsAddResponse, error) {
+	origin, err := hosts.NormalizeRemoteOrigin(rawOrigin)
+	if err != nil {
+		return hostsAddResponse{}, &hostHTTPError{http.StatusBadRequest, err.Error()}
+	}
 	selfCanonical := s.canonicalURL()
 	selfOrigins := s.selfOrigins()
-	client := s.hostsClient()
-
-	var (
-		probed          bool
-		remoteCanonical string
-		warning         string
-	)
-	if !noProbe {
-		info, _, probeErr := hosts.Probe(ctx, client, origin)
-		if probeErr == nil {
-			probed = true
-			remoteCanonical = info.CanonicalURL
-			if hosts.IsSelf(origin, remoteCanonical, selfCanonical, selfOrigins) {
-				return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, fmt.Sprintf("refusing to add this host (%s) to itself", origin)}
-			}
-			if name == "" {
-				derived, derr := hosts.DeriveName(info)
-				if derr != nil {
-					return hostsAddResponse{}, &hostHTTPError{http.StatusBadRequest, derr.Error()}
-				}
-				name = derived
-			}
-		} else {
-			if name == "" {
-				return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("could not reach %s/api/health (%v); provide a name to add while offline", origin, probeErr)}
-			}
-			if hosts.IsSelf(origin, "", selfCanonical, selfOrigins) {
-				return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, fmt.Sprintf("refusing to add this host (%s) to itself", origin)}
-			}
-			warning = fmt.Sprintf("could not reach %s/api/health (%v); saved without probing", origin, probeErr)
-		}
-	} else if hosts.IsSelf(origin, "", selfCanonical, selfOrigins) {
+	selfID := s.selfHostID(ctx)
+	if hosts.IsSelf(origin, "", selfCanonical, selfOrigins) {
 		return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, fmt.Sprintf("refusing to add this host (%s) to itself", origin)}
 	}
 
@@ -266,60 +263,73 @@ func (s *Server) upsertHost(ctx context.Context, origin, explicitName string, no
 		return hostsAddResponse{}, &hostHTTPError{http.StatusInternalServerError, err.Error()}
 	}
 
-	var (
-		saved    hosts.Host
-		existing bool
-		changed  bool
-	)
-	_, err = hosts.Update(hPath, func(f *hosts.File) (bool, error) {
-		match := f.FindByURL(origin)
-		if match == nil && remoteCanonical != "" {
-			match = f.FindByURL(remoteCanonical)
+	if noProbe {
+		saved, existing, err := hosts.AddOffline(hPath, origin)
+		if err != nil {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusInternalServerError, err.Error()}
 		}
-		if match != nil {
-			if explicitName != "" && explicitName != match.Name {
-				return false, hostConflictError{fmt.Sprintf("host %s is already registered as %q", origin, match.Name)}
-			}
-			existing = true
-			if remoteCanonical != "" && match.CanonicalURL != remoteCanonical {
-				match.CanonicalURL = remoteCanonical
-				saved = *match
-				changed = true
-				return true, nil
-			}
-			saved = *match
-			return false, nil
+		if !existing {
+			s.NotifyHostsChanged()
 		}
-		if f.FindByName(name) != nil {
-			return false, hostConflictError{fmt.Sprintf("a host named %q already exists", name)}
-		}
-		entry := hosts.Host{
-			Name:         name,
-			URL:          origin,
-			CanonicalURL: remoteCanonical,
-		}
-		f.Hosts = append(f.Hosts, entry)
-		saved = entry
-		changed = true
-		return true, nil
-	})
-	if err != nil {
-		var conflict hostConflictError
-		if errors.As(err, &conflict) {
-			return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, conflict.msg}
-		}
-		return hostsAddResponse{}, &hostHTTPError{http.StatusInternalServerError, err.Error()}
+		hf, _ := hosts.Load(hPath)
+		return hostsAddResponse{
+			Host:     toHostListEntry(hf, saved),
+			Probed:   false,
+			Existing: existing,
+		}, nil
 	}
 
-	if changed {
+	probed, probeErr := hosts.ProbeAndVerifyCanonical(ctx, s.hostsClient(), origin)
+	if probeErr != nil {
+		if errors.Is(probeErr, hosts.ErrIdentityMismatch) {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, probeErr.Error()}
+		}
+		if errors.Is(probeErr, hosts.ErrMissingHostID) {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, probeErr.Error()}
+		}
+		if !allowOffline {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusBadGateway, fmt.Sprintf("could not reach %s/api/health (%v); pass offline=true or noProbe=true to save unverified", origin, probeErr)}
+		}
+		saved, existing, err := hosts.AddOffline(hPath, origin)
+		if err != nil {
+			return hostsAddResponse{}, &hostHTTPError{http.StatusInternalServerError, err.Error()}
+		}
+		if !existing {
+			s.NotifyHostsChanged()
+		}
+		hf, _ := hosts.Load(hPath)
+		return hostsAddResponse{
+			Host:     toHostListEntry(hf, saved),
+			Probed:   false,
+			Existing: existing,
+			Warning:  fmt.Sprintf("could not reach %s/api/health (%v); saved unverified", origin, probeErr),
+		}, nil
+	}
+
+	if (selfID != "" && probed.HostID == selfID) || hosts.IsSelf(probed.Origin, probed.Health.CanonicalURL, selfCanonical, selfOrigins) {
+		return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, fmt.Sprintf("refusing to add this host (%s) to itself", probed.Origin)}
+	}
+
+	beforeBytes, _ := os.ReadFile(hPath)
+	saved, existing, err := hosts.UpsertVerified(hPath, probed.Origin, probed.HostID, probed.Cache)
+	if err != nil {
+		switch {
+		case errors.Is(err, hosts.ErrIdentityMismatch), errors.Is(err, hosts.ErrHostIDCollision), errors.Is(err, hosts.ErrURLCollision):
+			return hostsAddResponse{}, &hostHTTPError{http.StatusConflict, err.Error()}
+		default:
+			return hostsAddResponse{}, &hostHTTPError{http.StatusInternalServerError, err.Error()}
+		}
+	}
+	afterBytes, _ := os.ReadFile(hPath)
+	if !bytes.Equal(beforeBytes, afterBytes) {
 		s.NotifyHostsChanged()
 	}
 
+	hf, _ := hosts.Load(hPath)
 	return hostsAddResponse{
-		Host:     toHostListEntry(saved),
-		Probed:   probed,
+		Host:     toHostListEntry(hf, saved),
+		Probed:   true,
 		Existing: existing,
-		Warning:  warning,
 	}, nil
 }
 
@@ -330,24 +340,7 @@ func (s *Server) handleHostsAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	origin, err := hosts.NormalizeOrigin(req.URL)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name != "" {
-		if msg := hosts.ValidateName(name); msg != "" {
-			writeError(w, http.StatusBadRequest, msg)
-			return
-		}
-	}
-	if req.NoProbe && name == "" {
-		writeError(w, http.StatusBadRequest, "noProbe requires a host name")
-		return
-	}
-
-	resp, err := s.upsertHost(r.Context(), origin, name, req.NoProbe)
+	resp, err := s.upsertHost(r.Context(), req.URL, req.NoProbe, req.Offline)
 	if err != nil {
 		var httpErr *hostHTTPError
 		if errors.As(err, &httpErr) {
@@ -361,15 +354,24 @@ func (s *Server) handleHostsAdd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
 func (s *Server) handleHostsRemove(w http.ResponseWriter, r *http.Request) {
 	var req hostsRemoveRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if msg := hosts.ValidateName(name); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	selector := firstNonEmpty(req.HostID, req.URL, req.Name)
+	if selector == "" {
+		writeError(w, http.StatusBadRequest, "hostId, url, or name is required")
 		return
 	}
 
@@ -379,9 +381,35 @@ func (s *Server) handleHostsRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var removedHost hosts.Host
+	var removedName string
 	removed := false
 	_, err = hosts.Update(hPath, func(f *hosts.File) (bool, error) {
-		next, ok := f.Remove(name)
+		target, rerr := f.ResolveForManagement(selector)
+		if errors.Is(rerr, hosts.ErrUnverifiedHost) && req.HostID == "" && req.URL == "" {
+			var matches []*hosts.Host
+			for i := range f.Hosts {
+				h := &f.Hosts[i]
+				if !h.Verified() && strings.EqualFold(f.DisplayName(*h), selector) {
+					matches = append(matches, h)
+				}
+			}
+			if len(matches) == 1 {
+				target, rerr = matches[0], nil
+			}
+		}
+		if rerr != nil {
+			return false, rerr
+		}
+		removedHost = *target
+		removedName = f.DisplayName(*target)
+		var next hosts.File
+		var ok bool
+		if target.HostID != "" {
+			next, ok = f.RemoveByID(target.HostID)
+		} else {
+			next, ok = f.RemoveByURL(target.URL)
+		}
 		if !ok {
 			return false, nil
 		}
@@ -390,18 +418,29 @@ func (s *Server) handleHostsRemove(w http.ResponseWriter, r *http.Request) {
 		return true, nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		switch {
+		case errors.Is(err, hosts.ErrHostNotFound):
+			writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", selector))
+		case errors.Is(err, hosts.ErrAmbiguousHost):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, hosts.ErrUnverifiedHost):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 	if !removed {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", name))
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", selector))
 		return
 	}
 
 	s.NotifyHostsChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"removed": true,
-		"name":    name,
+		"hostId":  removedHost.HostID,
+		"url":     removedHost.URL,
+		"name":    removedName,
 	})
 }
 
@@ -413,6 +452,9 @@ func (s *Server) handleHostsCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var requested []string
+	if id := strings.TrimSpace(req.HostID); id != "" {
+		requested = append(requested, id)
+	}
 	if name := strings.TrimSpace(req.Name); name != "" {
 		requested = append(requested, name)
 	}
@@ -441,32 +483,36 @@ func (s *Server) handleHostsCheck(w http.ResponseWriter, r *http.Request) {
 		targets = make([]hosts.CheckTarget, 0, len(hf.Hosts))
 		for _, h := range hf.Hosts {
 			targets = append(targets, hosts.CheckTarget{
-				Name:         h.Name,
-				URL:          h.URL,
-				CanonicalURL: h.CanonicalURL,
-				Transport:    hosts.ClassifyTransport(h.URL),
+				HostID:    h.HostID,
+				Name:      hf.DisplayName(h),
+				URL:       h.URL,
+				Transport: hosts.ClassifyTransport(h.URL),
 			})
 		}
 	} else {
 		targets = make([]hosts.CheckTarget, 0, len(requested))
-		for _, name := range requested {
-			if h := hf.FindByName(name); h != nil {
-				targets = append(targets, hosts.CheckTarget{
-					Name:         h.Name,
-					URL:          h.URL,
-					CanonicalURL: h.CanonicalURL,
-					Transport:    hosts.ClassifyTransport(h.URL),
-				})
-				continue
+		for _, sel := range requested {
+			h, rerr := hf.ResolveForManagement(sel)
+			if rerr != nil {
+				if errors.Is(rerr, hosts.ErrAmbiguousHost) {
+					writeError(w, http.StatusConflict, rerr.Error())
+				} else {
+					writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", sel))
+				}
+				return
 			}
-			writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", name))
-			return
+			targets = append(targets, hosts.CheckTarget{
+				HostID:    h.HostID,
+				Name:      hf.DisplayName(*h),
+				URL:       h.URL,
+				Transport: hosts.ClassifyTransport(h.URL),
+			})
 		}
 	}
 
-	results := hosts.CheckAndAutoSwitch(r.Context(), s.hostsClient(), hPath, targets, hosts.DefaultCheckConcurrency)
+	results := hosts.CheckAndRefresh(r.Context(), s.hostsClient(), hPath, targets, hosts.DefaultCheckConcurrency)
 	for i, res := range results {
-		if res.AutoSwitched || res.Name != targets[i].Name {
+		if res.AutoSwitched || res.HostID != targets[i].HostID || res.Name != targets[i].Name {
 			s.NotifyHostsChanged()
 			break
 		}
@@ -482,13 +528,12 @@ func (s *Server) handleHostsUpdateURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if msg := hosts.ValidateName(name); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	selector := firstNonEmpty(req.HostID, req.CurrentURL, req.Name)
+	if selector == "" {
+		writeError(w, http.StatusBadRequest, "hostId, currentUrl, or name is required")
 		return
 	}
-	origin, err := hosts.NormalizeOrigin(req.URL)
-	if err != nil {
+	if _, err := hosts.NormalizeRemoteOrigin(req.URL); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -503,41 +548,47 @@ func (s *Server) handleHostsUpdateURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if hf.FindByName(name) == nil {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", name))
+	target, rerr := hf.ResolveForManagement(selector)
+	if rerr != nil {
+		switch {
+		case errors.Is(rerr, hosts.ErrAmbiguousHost):
+			writeError(w, http.StatusConflict, rerr.Error())
+		default:
+			writeError(w, http.StatusNotFound, fmt.Sprintf("unknown host %q", selector))
+		}
 		return
 	}
 
-	info, _, probeErr := hosts.Probe(r.Context(), s.hostsClient(), origin)
-	if probeErr != nil {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("could not reach %s/api/health (%v)", origin, probeErr))
-		return
-	}
-	if hosts.IsSelf(origin, info.CanonicalURL, s.canonicalURL(), s.selfOrigins()) {
-		writeError(w, http.StatusConflict, fmt.Sprintf("refusing to point host %q to this host (%s)", name, origin))
-		return
-	}
-
-	canonical := info.CanonicalURL
-	if canonical == "" {
-		canonical = origin
-	}
-	updated, err := hosts.UpdateURL(hPath, name, origin, canonical)
+	updated, _, err := hosts.VerifyAndUpdateURL(
+		r.Context(),
+		s.hostsClient(),
+		hPath,
+		*target,
+		req.URL,
+		s.selfHostID(r.Context()),
+		s.canonicalURL(),
+		s.selfOrigins(),
+	)
 	if err != nil {
 		switch {
-		case errors.Is(err, hosts.ErrURLCollision):
+		case errors.Is(err, hosts.ErrIdentityMismatch), errors.Is(err, hosts.ErrURLCollision), errors.Is(err, hosts.ErrUnverifiedHost):
 			writeError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, hosts.ErrHostNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 		default:
-			writeError(w, http.StatusInternalServerError, err.Error())
+			if strings.Contains(err.Error(), "refusing to point host") {
+				writeError(w, http.StatusConflict, err.Error())
+			} else {
+				writeError(w, http.StatusBadGateway, err.Error())
+			}
 		}
 		return
 	}
 
 	s.NotifyHostsChanged()
+	reloaded, _ := hosts.Load(hPath)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"host": toHostListEntry(updated),
+		"host": toHostListEntry(reloaded, updated),
 	})
 }
 
@@ -603,7 +654,7 @@ func (s *Server) handleHostsLink(w http.ResponseWriter, r *http.Request) {
 		existingLocally bool
 	)
 	if !req.OneWay {
-		localRes, localErr := s.upsertHost(r.Context(), peerOrigin, "", false)
+		localRes, localErr := s.upsertHost(r.Context(), peerOrigin, false, false)
 		if localErr != nil {
 			warnings = append(warnings, fmt.Sprintf("registered this host on %s, but local registration failed: %s", peerOrigin, localErr.Error()))
 		} else {

@@ -102,9 +102,14 @@ test-feedback:
 test:
     @scripts/test-all.sh
 
-# Run the release reminder and latest-release-tag checks
+# Run the release reminder, latest-release-tag, link bootstrap, and Pages staging checks
 test-release:
     node scripts/run-check.mjs scripts/test-release-suite.sh
+
+# Test the Grid /link bootstrap script and Pages staging gate
+test-pages:
+    node scripts/run-check.mjs scripts/test-link.sh
+    node scripts/run-check.mjs scripts/test-stage-pages.sh
 
 # Test the pinned shllai/tmux fetcher verification tests
 test-pinned-tmux:

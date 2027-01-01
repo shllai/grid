@@ -512,6 +512,12 @@ process.exit(1);
     activeCleanups.push(updateStub.close);
 
     const profile = newTempDir("grid-sync-profile-");
+    const cliEnv = {
+      ...process.env,
+      HOME: profile,
+      GRID_CONFIG_DIR: profile,
+      XDG_CONFIG_HOME: profile,
+    };
     const defaultHostId = "host_y8m4k2qx7n3p";
     const syncIds = seedBundledHostsFile(
       profile,
@@ -574,17 +580,15 @@ process.exit(1);
     });
 
     // Browsing legacy-box in Desktop must NOT retarget CLI default_host away from defaultHostId.
-    const yamlAfterSwitch = readFileSync(join(profile, "hosts.yaml"), "utf8");
-    expect(yamlAfterSwitch).toContain(`default_host: ${defaultHostId}`);
+    const defaultOut = execFileSync(gridBin, ["hosts", "default"], { env: cliEnv, encoding: "utf8" });
+    expect(defaultOut).toContain(defaultHostId);
 
-    // Concurrent two-way add under shared .wlock preserves all entries & default_host.
-    const hostsYamlModule = join(__dirname, "..", "..", "dist", "hosts-yaml.js");
+    // Concurrent two-way v2 add from real Go `grid hosts` CLI and Desktop Shell under shared `.wlock`.
     const yamlPath = join(profile, "hosts.yaml");
     await Promise.all([
-      execFileAsync(process.execPath, [
-        "-e",
-        `const { mutateHostsYaml } = require(${JSON.stringify(hostsYamlModule)}); const r = mutateHostsYaml(${JSON.stringify(yamlPath)}, (f) => { f.hosts.push({ url: "https://cli-concurrent.tail1234.ts.net" }); return true; }); if (!r.ok) process.exit(1);`,
-      ]),
+      execFileAsync(gridBin, ["hosts", "add", "https://cli-concurrent.tail1234.ts.net", "--no-probe"], {
+        env: cliEnv,
+      }),
       page.evaluate(async () => {
         await (window as {
           gridShell: { hosts: { add: (p: { name: string; url: string }) => Promise<unknown> } };

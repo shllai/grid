@@ -1,0 +1,8 @@
+version: 1
+default_host: vm-prod
+hosts:
+  - name: vm-prod
+    url: https://vm-prod.tail1234.ts.net
+    canonical_url: https://vm-prod.tail1234.ts.net
+  - name: vm-stage
+    url: http://100.64.0.20:6133
