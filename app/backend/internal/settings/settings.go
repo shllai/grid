@@ -181,6 +181,9 @@ type Settings struct {
 	// can execute concurrently across all workspaces on this host (1..16,
 	// default 3).
 	OperatorMaxConcurrentRuns int
+	// PlanMaxWorkers bounds how many Plan Machine AI worker tabs can execute
+	// concurrently on this host (1..16, default 3).
+	PlanMaxWorkers int
 	// LinearOAuthClientID configures a custom Linear OAuth 2.0 application
 	// client_id (for org-private Linear OAuth apps). Empty uses Grid's
 	// built-in public PKCE app. Overridden by LINEAR_OAUTH_CLIENT_ID and
@@ -206,6 +209,15 @@ func (s Settings) EffectiveOperatorMaxConcurrentRuns() int {
 	return DefaultOperatorMaxConcurrentRuns
 }
 
+// EffectivePlanMaxWorkers returns the configured host Plan Machine worker
+// concurrency cap, clamping invalid/zero values to DefaultPlanMaxWorkers.
+func (s Settings) EffectivePlanMaxWorkers() int {
+	if s.PlanMaxWorkers >= MinPlanMaxWorkers && s.PlanMaxWorkers <= MaxPlanMaxWorkers {
+		return s.PlanMaxWorkers
+	}
+	return DefaultPlanMaxWorkers
+}
+
 // TailscaleConfig projects the tailscale.* settings into the leaf tailnet
 // package's Config struct.
 func (s Settings) TailscaleConfig() tailnet.Config {
@@ -229,6 +241,7 @@ func Default() Settings {
 
 		OperatorMergeMode:         DefaultOperatorMergeMode,
 		OperatorMaxConcurrentRuns: DefaultOperatorMaxConcurrentRuns,
+		PlanMaxWorkers:            DefaultPlanMaxWorkers,
 	}
 }
 
@@ -254,6 +267,16 @@ const (
 	DefaultOperatorMaxConcurrentRuns = 3
 	MinOperatorMaxConcurrentRuns     = 1
 	MaxOperatorMaxConcurrentRuns     = 16
+)
+
+// PlanMaxWorkersKey is the registry key for Plan Machine's parallel worker cap.
+const PlanMaxWorkersKey = "plan.max_workers"
+
+// Host-level Plan Machine worker concurrency bounds.
+const (
+	DefaultPlanMaxWorkers = 3
+	MinPlanMaxWorkers     = 1
+	MaxPlanMaxWorkers     = 16
 )
 
 // OperatorMergeModes is the closed set of operator.merge_mode values. It
@@ -908,6 +931,40 @@ var registry = []registryEntry{
 				return fmt.Errorf("operator.max_concurrent_runs must be an integer %d-%d, got %d", MinOperatorMaxConcurrentRuns, MaxOperatorMaxConcurrentRuns, n)
 			}
 			s.OperatorMaxConcurrentRuns = n
+			return nil
+		},
+	},
+	{
+		key: PlanMaxWorkersKey, kind: "int", def: strconv.Itoa(DefaultPlanMaxWorkers),
+		desc:     "Maximum concurrent Plan Machine AI worker tabs on this host (1-16).",
+		category: "behavior", ui: true, live: true,
+		parse: func(s *Settings, value string) {
+			if n, err := strconv.Atoi(strings.TrimSpace(strings.Trim(value, "\""))); err == nil && n >= MinPlanMaxWorkers && n <= MaxPlanMaxWorkers {
+				s.PlanMaxWorkers = n
+			}
+		},
+		serialize: func(s *Settings) string {
+			if s.PlanMaxWorkers != 0 && s.PlanMaxWorkers != DefaultPlanMaxWorkers {
+				return PlanMaxWorkersKey + ": " + strconv.Itoa(s.PlanMaxWorkers) + "\n"
+			}
+			return ""
+		},
+		read: func(s *Settings) any {
+			return s.EffectivePlanMaxWorkers()
+		},
+		apply: func(s *Settings, raw json.RawMessage) error {
+			if jsonNull(raw) {
+				s.PlanMaxWorkers = DefaultPlanMaxWorkers
+				return nil
+			}
+			var n int
+			if err := json.Unmarshal(raw, &n); err != nil {
+				return fmt.Errorf("%s must be an integer %d-%d or null: %w", PlanMaxWorkersKey, MinPlanMaxWorkers, MaxPlanMaxWorkers, err)
+			}
+			if n < MinPlanMaxWorkers || n > MaxPlanMaxWorkers {
+				return fmt.Errorf("%s must be an integer %d-%d, got %d", PlanMaxWorkersKey, MinPlanMaxWorkers, MaxPlanMaxWorkers, n)
+			}
+			s.PlanMaxWorkers = n
 			return nil
 		},
 	},

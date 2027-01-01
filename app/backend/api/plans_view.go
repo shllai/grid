@@ -22,6 +22,7 @@ import (
 	"grid/internal/operator"
 	"grid/internal/planmachine"
 	"grid/internal/prstatus"
+	"grid/internal/settings"
 	"grid/internal/tmux"
 )
 
@@ -171,6 +172,7 @@ type planDetail struct {
 	TeamStates    []linear.WorkflowState    `json:"team_states,omitempty"`
 	Workspaces    []string                  `json:"workspaces"`
 	ExecutionHost *planExecutionHostView    `json:"execution_host,omitempty"`
+	MaxWorkers    int                       `json:"max_workers"`
 	Issues        []planIssueView           `json:"issues"`
 	HumanQueue    []string                  `json:"human_queue"`
 	// ClearQueue is HumanQueue as cards, in the same order.
@@ -191,7 +193,11 @@ type planBoard struct {
 	held     int
 }
 
-func classifyPlanWithPRs(g *linear.PlanGraph, openPRKeys map[string]bool) planBoard {
+func (s *Server) effectivePlanMaxWorkers() int {
+	return settings.Load().EffectivePlanMaxWorkers()
+}
+
+func classifyPlanWithPRs(g *linear.PlanGraph, openPRKeys map[string]bool, maxWorkers int) planBoard {
 	f := linear.ComputeFrontierWithOptions(g, linear.FrontierOptions{OpenPRKeys: openPRKeys})
 	board := planBoard{frontier: f, byKey: map[string]linear.ClassifiedIssue{}}
 	for _, bucket := range [][]linear.ClassifiedIssue{
@@ -201,7 +207,7 @@ func classifyPlanWithPRs(g *linear.PlanGraph, openPRKeys map[string]bool) planBo
 			board.byKey[ci.Issue.Identifier] = ci
 		}
 	}
-	for key, reason := range planmachine.WaitingCapacity(f, 0) {
+	for key, reason := range planmachine.WaitingCapacity(f, maxWorkers) {
 		ci := board.byKey[key]
 		ci.Bucket = linear.BucketWaitingCapacity
 		ci.Reason = reason
@@ -444,7 +450,7 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 		_, row.Error = planErrorStatus(err)
 		return row
 	}
-	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()))
+	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()), s.effectivePlanMaxWorkers())
 	row.SlugID = cmp.Or(g.Project.SlugID, slug)
 	row.Name = cmp.Or(g.Project.Name, row.Name)
 	row.URL = cmp.Or(g.Project.URL, row.URL)
@@ -476,7 +482,7 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, b
 		_, row.Error = planErrorStatus(err)
 		return ""
 	}
-	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()))
+	board := classifyPlanWithPRs(g, openPRKeysFromSource(g, s.planPRs()), s.effectivePlanMaxWorkers())
 	row.SlugID = g.Project.SlugID
 	row.OrgSlug, row.OrgName = s.planOrgInfo(accountKey, g.Project.URL)
 	row.Workspaces = planWorkspacesForSummaryByRef(byRef, linear.ProjectSummary{
@@ -664,7 +670,8 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	}
 	attemptsByKey := s.planAttemptsByKey(ctx, accountKey, g.Project, workspaces)
 	claimsByKey := claimsFromAttempts(attemptsByKey)
-	board := classifyPlanWithPRs(g, openPRKeys)
+	maxWorkers := s.effectivePlanMaxWorkers()
+	board := classifyPlanWithPRs(g, openPRKeys, maxWorkers)
 	p := g.Project
 	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
 	teamStates := s.planTeamStates(ctx, accountKey, g)
@@ -684,6 +691,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		TeamStates:       teamStates,
 		Workspaces:       workspaces,
 		ExecutionHost:    s.buildPlanExecutionHostView(accountKey, g, board, workspaces),
+		MaxWorkers:       maxWorkers,
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
 		HumanQueue:       []string{},
 		ClearQueue:       planmachine.ClearQueueForFrontier(g, board.frontier),

@@ -14,7 +14,7 @@ import (
 
 // DefaultMaxWorkers bounds concurrent AI tabs per bound workspace when
 // TickOptions.MaxWorkers is unset.
-const DefaultMaxWorkers = 4
+const DefaultMaxWorkers = 3
 
 // PRState is the GitHub pull-request lifecycle state verified directly via gh.
 type PRState string

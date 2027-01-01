@@ -62,7 +62,7 @@ Linear or spawning any workspace tabs.`,
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview state transitions and dispatches without mutating Linear or spawning tabs")
-	cmd.Flags().IntVar(&maxWorkers, "max-workers", planmachine.DefaultMaxWorkers, "Maximum concurrent AI tabs in this workspace")
+	cmd.Flags().IntVar(&maxWorkers, "max-workers", 0, "Override maximum concurrent AI tabs for this tick (default: host plan.max_workers setting)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }

@@ -191,9 +191,10 @@ type PlanLinkResponse struct {
 type PlanDetailResponse struct {
 	Project          PlanProjectView           `json:"project"`
 	Milestones       []linear.ProjectMilestone `json:"milestones,omitempty"`
-	Workspaces       []string                  `json:"workspaces"`
-	ExecutionHost    *PlanExecutionHostView    `json:"execution_host,omitempty"`
-	Issues           []PlanIssueView           `json:"issues"`
+	Workspaces       []string                      `json:"workspaces"`
+	ExecutionHost    *PlanExecutionHostView        `json:"execution_host,omitempty"`
+	MaxWorkers       int                           `json:"max_workers,omitempty"`
+	Issues           []PlanIssueView               `json:"issues"`
 	HumanQueue       []string                      `json:"human_queue"`
 	ClearQueue       []planmachine.BlockerCard     `json:"clear_queue"`
 	QuietSummary     *planmachine.PlanQuietSummary `json:"quiet_summary,omitempty"`

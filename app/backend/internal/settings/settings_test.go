@@ -514,6 +514,7 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 		"tailscale.control_url":           registryValueFixture(`"https://hs.example.com"`, ptr("https://hs.example.com"), `"https://hs2.example.com"`, ptr("https://hs2.example.com"), (*string)(nil)),
 		"operator.merge_mode":           registryValueFixture(`"merge-auto"`, ptr("merge-auto"), `"stacked-prs"`, ptr("stacked-prs"), ptr("cherry-pick-ladder")),
 		"operator.max_concurrent_runs": registryValueFixture(`5`, 5, `1`, 1, DefaultOperatorMaxConcurrentRuns),
+		PlanMaxWorkersKey:              registryValueFixture(`5`, 5, `1`, 1, DefaultPlanMaxWorkers),
 		"tmux_conf":               registryValueFixture(`"/my/tmux.conf"`, ptr("/my/tmux.conf"), `"/other/tmux.conf"`, ptr("/other/tmux.conf"), (*string)(nil)),
 		"log_level":               registryValueFixture(`"debug"`, ptr("debug"), `"info"`, ptr("info"), ptr("info")),
 		"server_colors": stringValueFixture("6", "1+3", func(v *string) error {
@@ -1557,6 +1558,63 @@ func TestOperatorMaxConcurrentRuns(t *testing.T) {
 		}
 		if err := ApplyValue(&s, "operator.max_concurrent_runs", json.RawMessage(`null`)); err != nil || s.OperatorMaxConcurrentRuns != 3 {
 			t.Fatalf("apply null: err=%v val=%d", err, s.OperatorMaxConcurrentRuns)
+		}
+	})
+}
+
+func TestPlanMaxWorkers(t *testing.T) {
+	t.Run("absent key defaults to 3 and serializes to nothing", func(t *testing.T) {
+		s := parse("")
+		if s.PlanMaxWorkers != DefaultPlanMaxWorkers || s.EffectivePlanMaxWorkers() != 3 {
+			t.Fatalf("default = %d (effective=%d), want 3", s.PlanMaxWorkers, s.EffectivePlanMaxWorkers())
+		}
+		if got := serialize(s); strings.Contains(got, PlanMaxWorkersKey) {
+			t.Fatalf("default serialized: %q", got)
+		}
+	})
+	t.Run("effective clamps out-of-range and zero to default", func(t *testing.T) {
+		for _, v := range []int{-5, 0, 17, 99} {
+			s := Settings{PlanMaxWorkers: v}
+			if got := s.EffectivePlanMaxWorkers(); got != DefaultPlanMaxWorkers {
+				t.Errorf("Settings{PlanMaxWorkers:%d}.EffectivePlanMaxWorkers() = %d, want %d", v, got, DefaultPlanMaxWorkers)
+			}
+		}
+		for _, v := range []int{1, 3, 8, 16} {
+			s := Settings{PlanMaxWorkers: v}
+			if got := s.EffectivePlanMaxWorkers(); got != v {
+				t.Errorf("Settings{PlanMaxWorkers:%d}.EffectivePlanMaxWorkers() = %d, want %d", v, got, v)
+			}
+		}
+	})
+	t.Run("out-of-range or invalid parse keeps default", func(t *testing.T) {
+		for _, raw := range []string{"plan.max_workers: 0\n", "plan.max_workers: 17\n", "plan.max_workers: abc\n"} {
+			if got := parse(raw).PlanMaxWorkers; got != DefaultPlanMaxWorkers {
+				t.Errorf("parse(%q) = %d, want %d", raw, got, DefaultPlanMaxWorkers)
+			}
+		}
+	})
+	t.Run("non-default value round-trips", func(t *testing.T) {
+		s := Default()
+		s.PlanMaxWorkers = 6
+		if got := parse(serialize(s)).PlanMaxWorkers; got != 6 {
+			t.Fatalf("round trip = %d, want 6", got)
+		}
+	})
+	t.Run("apply validates 1..16 and null resets to 3", func(t *testing.T) {
+		s := Default()
+		if err := ApplyValue(&s, PlanMaxWorkersKey, json.RawMessage(`16`)); err != nil || s.PlanMaxWorkers != 16 {
+			t.Fatalf("apply 16: err=%v val=%d", err, s.PlanMaxWorkers)
+		}
+		for _, bad := range []string{`0`, `17`, `-1`, `"3"`, `3.5`} {
+			if err := ApplyValue(&s, PlanMaxWorkersKey, json.RawMessage(bad)); err == nil {
+				t.Errorf("apply %s succeeded, want error", bad)
+			}
+		}
+		if s.PlanMaxWorkers != 16 {
+			t.Fatalf("rejected apply mutated value to %d", s.PlanMaxWorkers)
+		}
+		if err := ApplyValue(&s, PlanMaxWorkersKey, json.RawMessage(`null`)); err != nil || s.PlanMaxWorkers != 3 {
+			t.Fatalf("apply null: err=%v val=%d", err, s.PlanMaxWorkers)
 		}
 	})
 }

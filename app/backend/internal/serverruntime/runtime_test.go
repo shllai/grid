@@ -14,7 +14,10 @@ import (
 	"grid/internal/gridv2"
 	"grid/internal/linear"
 	"grid/internal/operator"
+	"grid/internal/operatorloop"
 	"grid/internal/planbindings"
+	"grid/internal/planmachine"
+	"grid/internal/settings"
 	"grid/internal/snapshot"
 )
 
@@ -176,5 +179,79 @@ func TestGridSnapshotPanesCarriesWindowIDAndAgentStateEpoch(t *testing.T) {
 	}
 	if p.WindowID != created.Tab.ID || p.AgentState != "idle" || p.AgentStateEpoch != epoch {
 		t.Fatalf("PaneInfo = %+v, want WindowID=%s AgentState=idle AgentStateEpoch=%d", p, created.Tab.ID, epoch)
+	}
+}
+
+func TestRunPlanTickReadsLivePlanMaxWorkersSetting(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(settings.ConfigDirEnv, "")
+
+	tmp := t.TempDir()
+	store := gridpages.NewIntegratedStore(filepath.Join(tmp, "grid"), gridpages.StoreOptions{DefaultName: "LiveCap"})
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx := context.Background()
+	wsDoc, err := store.ReadWorkspace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := planbindings.NewService(gridpages.NewPlanBindingsCoordinator(store))
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
+
+	rt := New(Options{
+		StatePathFn:    func() (string, error) { return filepath.Join(tmp, "operator", "state.yaml"), nil },
+		HostWakePathFn: func() (string, error) { return filepath.Join(tmp, "operator", "host.wake"), nil },
+	})
+	rt.AttachServer(ctx, &fakeServerBridge{svc: svc, pb: pb, origin: "https://grid.example.org"})
+	rt.resolvePlanLinearFn = func(context.Context, string, string) (planmachine.LinearClient, error) {
+		return nil, nil
+	}
+
+	var seenMaxWorkers []int
+	rt.planTickFn = func(_ context.Context, _ planmachine.Env, _ string, opts planmachine.TickOptions) (planmachine.TickResult, error) {
+		seenMaxWorkers = append(seenMaxWorkers, opts.MaxWorkers)
+		return planmachine.TickResult{}, nil
+	}
+
+	target := operatorloop.PlanTarget{
+		Workspace: wsDoc.HostID,
+		PlanKey:   operator.PlanKey{Org: "shllai", Project: "proj-1"},
+	}
+
+	// Default config.yaml absent -> reads default plan.max_workers (3).
+	if _, err := rt.RunPlanTick(ctx, target, "timer"); err != nil {
+		t.Fatalf("RunPlanTick default: %v", err)
+	}
+
+	// Live update config.yaml via settings.Update without recreating Runtime.
+	if err := settings.Update(func(s *settings.Settings) (bool, error) {
+		s.PlanMaxWorkers = 6
+		return true, nil
+	}); err != nil {
+		t.Fatalf("settings.Update(6): %v", err)
+	}
+	if _, err := rt.RunPlanTick(ctx, target, "wake"); err != nil {
+		t.Fatalf("RunPlanTick after live update to 6: %v", err)
+	}
+
+	// Live lower to 1.
+	if err := settings.Update(func(s *settings.Settings) (bool, error) {
+		s.PlanMaxWorkers = 1
+		return true, nil
+	}); err != nil {
+		t.Fatalf("settings.Update(1): %v", err)
+	}
+	if _, err := rt.RunPlanTick(ctx, target, "wake"); err != nil {
+		t.Fatalf("RunPlanTick after live update to 1: %v", err)
+	}
+
+	want := []int{3, 6, 1}
+	if len(seenMaxWorkers) != len(want) {
+		t.Fatalf("seenMaxWorkers = %v, want %v", seenMaxWorkers, want)
+	}
+	for i := range want {
+		if seenMaxWorkers[i] != want[i] {
+			t.Fatalf("seenMaxWorkers[%d] = %d, want %d (all=%v)", i, seenMaxWorkers[i], want[i], seenMaxWorkers)
+		}
 	}
 }

@@ -43,9 +43,10 @@ type Options struct {
 	StatePathFn      func() (string, error)
 	CronDirFn        func() (string, error)
 	HostWakePathFn   func() (string, error)
-	MergeModeSetting func() string
-	AccountStoreFn   func() (*linear.AccountStore, error)
-	PlanBindings     *planbindings.Service
+	MergeModeSetting  func() string
+	MaxWorkersSetting func() int
+	AccountStoreFn    func() (*linear.AccountStore, error)
+	PlanBindings      *planbindings.Service
 }
 
 // Runtime coordinates the server's singleton schedulers and Plan Machine /
@@ -60,6 +61,10 @@ type Runtime struct {
 	planNotifyDedupe *planmachine.NotifyDedupe
 	planTickGates    sync.Map
 	respawnHooks     *cronRespawnHooks
+
+	// Test seams (default nil -> production implementations).
+	resolvePlanLinearFn func(ctx context.Context, explicitOrg, projectRef string) (planmachine.LinearClient, error)
+	planTickFn          func(ctx context.Context, env planmachine.Env, projectRef string, opts planmachine.TickOptions) (planmachine.TickResult, error)
 }
 
 // New constructs a Runtime with production defaults for omitted options.
@@ -78,6 +83,9 @@ func New(opts Options) *Runtime {
 	}
 	if opts.MergeModeSetting == nil {
 		opts.MergeModeSetting = func() string { return settings.Load().OperatorMergeMode }
+	}
+	if opts.MaxWorkersSetting == nil {
+		opts.MaxWorkersSetting = func() int { return settings.Load().EffectivePlanMaxWorkers() }
 	}
 	if opts.AccountStoreFn == nil {
 		opts.AccountStoreFn = func() (*linear.AccountStore, error) {

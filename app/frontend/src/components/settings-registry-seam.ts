@@ -108,7 +108,7 @@ export function useSettingsRegistry(options?: {
   );
 
   const commitSetting = useCallback(
-    async (key: string, value: string | boolean | null): Promise<void> => {
+    async (key: string, value: string | number | boolean | null): Promise<void> => {
       switch (key) {
         case "instance_color": {
           // setColor returns void (optimistic, failure toasts) — resolve
@@ -172,10 +172,15 @@ export function useSettingsRegistry(options?: {
           // Draft-less controls (toggle, select) must not snap back during
           // the round trip: apply optimistically, roll back on rejection.
           let prev: unknown = null;
-          committedRef.current.set(key, value);
           setEntries((cur) => {
-            prev = cur.find((e) => e.key === key)?.value ?? null;
-            return cur.map((e) => (e.key === key ? { ...e, value } : e));
+            const existing = cur.find((e) => e.key === key);
+            prev = existing?.value ?? null;
+            const optimistic =
+              value === null && existing?.kind === "int" && /^-?\d+$/.test(existing.default)
+                ? Number(existing.default)
+                : value;
+            committedRef.current.set(key, optimistic);
+            return cur.map((e) => (e.key === key ? { ...e, value: optimistic } : e));
           });
           try {
             await postSettings({ [key]: value });

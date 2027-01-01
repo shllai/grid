@@ -216,7 +216,11 @@ func (r *Runtime) RunPlanTick(ctx context.Context, target operatorloop.PlanTarge
 	}
 	defer unlock()
 
-	linearClient, err := r.resolvePlanLinearClient(ctx, plan.Org, plan.Project)
+	resolveLinear := r.resolvePlanLinearClient
+	if r.resolvePlanLinearFn != nil {
+		resolveLinear = r.resolvePlanLinearFn
+	}
+	linearClient, err := resolveLinear(ctx, plan.Org, plan.Project)
 	if err != nil {
 		slog.Warn("plan machine tick skipped", "server", server, "plan", plan.String(), "err", err)
 		return false, err
@@ -249,7 +253,17 @@ func (r *Runtime) RunPlanTick(ctx context.Context, target operatorloop.PlanTarge
 		return false, err
 	}
 
-	res, err := planmachine.Tick(ctx, env, plan.Project, planmachine.TickOptions{})
+	maxWorkers := 0
+	if r.opts.MaxWorkersSetting != nil {
+		maxWorkers = r.opts.MaxWorkersSetting()
+	}
+	tickFn := planmachine.Tick
+	if r.planTickFn != nil {
+		tickFn = r.planTickFn
+	}
+	res, err := tickFn(ctx, env, plan.Project, planmachine.TickOptions{
+		MaxWorkers: maxWorkers,
+	})
 	if err != nil {
 		slog.Warn("plan machine tick failed", "server", server, "plan", plan.String(), "err", err)
 		return false, err
