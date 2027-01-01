@@ -133,8 +133,11 @@ import {
   rkCandidatePaths,
   rkInvocationErrorMessage,
   shllBinDir,
+  type SuperviseDiagnoseReport,
   superviseActionArgs,
   superviseInstallNowArgs,
+  unusableStoreError,
+  waitForServerStart,
 } from "./local-daemon";
 import { badgePng, overlayDescription } from "./badge";
 import { guestLoadingForRelay, nextGuestLoading, type GuestLoading } from "./guest-loading";
@@ -3111,9 +3114,11 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
 
     const ping = await pingServer(origin);
     if (!ping.ok) {
-      const diagRun = await runRk(["daemon", "supervise", "diagnose", "--json"], GRID_QUERY_TIMEOUT_MS);
-      const diag = diagRun.ok ? parseSuperviseDiagnose(diagRun.stdout) : null;
+      const diag = await diagnoseSupervisedServer();
+      // While a restart-looping gridd is between crashes the service manager can
+      // call it running; the store verdict is the real cause, not a wedge.
       const state =
+        unusableStoreError(diag) === null &&
         supStatus.registered && (supStatus.active === "running" || supStatus.active === "activating")
           ? "wedged"
           : "stopped";
@@ -3190,20 +3195,26 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
   };
 }
 
-/** Poll `/api/health` until it answers or the start-wait cap elapses. */
-async function waitForHealth(origin: string): Promise<PingResult> {
-  const deadline = Date.now() + DAEMON_START_WAIT_MS;
-  for (;;) {
-    const ping = await pingServer(origin);
-    if (ping.ok) return ping;
-    if (Date.now() >= deadline) {
-      return {
-        ok: false,
-        error: `Daemon started but ${origin} did not answer within ${DAEMON_START_WAIT_MS / 1000}s`,
-      };
-    }
-    await delay(DAEMON_START_POLL_MS);
-  }
+/** Offline diagnosis of supervised gridd; null when the CLI cannot provide one. */
+async function diagnoseSupervisedServer(): Promise<SuperviseDiagnoseReport | null> {
+  const run = await runRk(["daemon", "supervise", "diagnose", "--json"], GRID_QUERY_TIMEOUT_MS);
+  return run.ok ? parseSuperviseDiagnose(run.stdout) : null;
+}
+
+/**
+ * Poll `/api/health` until it answers, the start-wait cap elapses, or (for
+ * supervised gridd) its store turns out to be one it can never open.
+ */
+function waitForHealth(origin: string, supervised: boolean): Promise<PingResult> {
+  return waitForServerStart<PingResult>({
+    ping: () => pingServer(origin),
+    diagnose: supervised ? diagnoseSupervisedServer : async () => null,
+    delay,
+    now: Date.now,
+    pollMs: DAEMON_START_POLL_MS,
+    timeoutMs: DAEMON_START_WAIT_MS,
+    timeoutError: `Daemon started but ${origin} did not answer within ${DAEMON_START_WAIT_MS / 1000}s`,
+  });
 }
 
 /**
@@ -3306,6 +3317,8 @@ async function startAndConnectLocal(
     if (!probe.ok) return probe;
     const status = probe.status;
     if (!status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
+    const storeError = unusableStoreError(status);
+    if (storeError !== null) return { ok: false, error: storeError };
     if (status.state === "wedged") return showWedgedDaemonDialog(win, status.origin);
     let hostname: string;
     let canonicalUrl: string | undefined;
@@ -3328,7 +3341,7 @@ async function startAndConnectLocal(
       const started = await runRk(args, GRID_DAEMON_TIMEOUT_MS);
       const alreadyRunning = !started.ok && isDaemonAlreadyRunning(started.error);
       if (!started.ok && !alreadyRunning) return { ok: false, error: started.error };
-      const ping = await waitForHealth(status.origin);
+      const ping = await waitForHealth(status.origin, status.mode === "supervised");
       if (!ping.ok) {
         if (alreadyRunning) return showWedgedDaemonDialog(win, status.origin);
         return ping;
@@ -3357,6 +3370,8 @@ async function restartAndConnectLocal(
     const probe = await probeDaemonStatus();
     if (!probe.ok) return probe;
     if (!probe.status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
+    const storeError = unusableStoreError(probe.status);
+    if (storeError !== null) return { ok: false, error: storeError };
     const args =
       probe.status.mode === "supervised"
         ? probe.status.supervisorRegistered
@@ -3365,7 +3380,7 @@ async function restartAndConnectLocal(
         : await daemonActionRkArgs(full ? "restart-full" : "restart");
     const restarted = await runRk(args, GRID_DAEMON_RESTART_TIMEOUT_MS);
     if (!restarted.ok) return { ok: false, error: restarted.error };
-    const ping = await waitForHealth(probe.status.origin);
+    const ping = await waitForHealth(probe.status.origin, probe.status.mode === "supervised");
     if (!ping.ok) return ping;
     return connectLocalHost(
       win,

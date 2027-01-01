@@ -24,6 +24,9 @@ import {
   shllBinDir,
   superviseActionArgs,
   superviseInstallNowArgs,
+  unusableStoreError,
+  waitForServerStart,
+  type SuperviseDiagnoseReport,
 } from "./local-daemon";
 
 const SHLL_BIN = "/Users/me/.local/share/shll/bin";
@@ -450,6 +453,76 @@ test("parseSuperviseStatus, parseSuperviseDiagnose, and superviseActionArgs hand
   });
   assert.equal(supervisedMenu.statusLabel, "○ stopped (terminals alive) · supervised · v0.2.0");
   assert.equal(supervisedMenu.start.enabled, true);
+});
+
+const STORE_SUMMARY = "Grid server cannot start: the saved workspace is from an older, incompatible Grid";
+const STORE_HINT = "stop the server, move state.db to a backup folder, then start again";
+
+function diagnosis(classification: string): SuperviseDiagnoseReport {
+  const report = parseSuperviseDiagnose(JSON.stringify({
+    ok: true,
+    result: { classification, summary: STORE_SUMMARY, recovery_hint: STORE_HINT },
+  }));
+  assert.ok(report);
+  return report;
+}
+
+/** Drives waitForServerStart on a fake clock that only `delay` advances. */
+async function startWait(
+  pings: boolean[],
+  verdicts: (string | null)[],
+): Promise<{ result: { ok: boolean; error?: string }; waitedMs: number }> {
+  let clock = 0;
+  let poll = 0;
+  const at = <T>(values: T[], index: number): T | undefined => values[Math.min(index, values.length - 1)];
+  const result = await waitForServerStart<{ ok: boolean; error?: string }>({
+    ping: async () => ({ ok: at(pings, poll) === true }),
+    diagnose: async () => {
+      const verdict = at(verdicts, poll);
+      return verdict ? diagnosis(verdict) : null;
+    },
+    delay: async (ms) => {
+      clock += ms;
+      poll += 1;
+    },
+    now: () => clock,
+    pollMs: 1000,
+    timeoutMs: 30_000,
+    timeoutError: "timed out",
+  });
+  return { result, waitedMs: clock };
+}
+
+test("unusableStoreError carries the cause and recovery only for store verdicts", () => {
+  for (const verdict of ["store_incompatible", "store_corrupt"]) {
+    assert.equal(unusableStoreError(diagnosis(verdict)), `${STORE_SUMMARY}\n${STORE_HINT}`);
+    assert.equal(
+      daemonMenuModel({ state: "stopped", version: "0.2.0", action: null, classification: verdict }).statusLabel,
+      "○ stopped (can't open saved workspace) · v0.2.0",
+    );
+  }
+  assert.equal(unusableStoreError(diagnosis("idle")), null);
+  assert.equal(unusableStoreError({}), null);
+  assert.equal(unusableStoreError(null), null);
+});
+
+test("waitForServerStart fails with the store cause well before the timeout", async () => {
+  const { result, waitedMs } = await startWait([false], ["store_incompatible"]);
+  assert.deepEqual(result, { ok: false, error: `${STORE_SUMMARY}\n${STORE_HINT}` });
+  assert.equal(waitedMs, 1000);
+});
+
+test("waitForServerStart ignores a single store verdict during a first start", async () => {
+  const { result } = await startWait([false, false, true], ["store_incompatible", "idle"]);
+  assert.equal(result.ok, true);
+});
+
+test("waitForServerStart keeps the full timeout for older CLIs and other verdicts", async () => {
+  for (const verdict of [null, "idle"]) {
+    const { result, waitedMs } = await startWait([false], [verdict]);
+    assert.deepEqual(result, { ok: false, error: "timed out" });
+    assert.equal(waitedMs, 30_000);
+  }
 });
 
 test("daemonMenuModel overlays each in-flight action and disables every item", () => {

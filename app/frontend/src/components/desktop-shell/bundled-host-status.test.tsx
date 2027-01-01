@@ -203,6 +203,51 @@ describe("BundledHostStatus", () => {
     expect(screen.queryByTestId("bundled-local-server-controls")).toBeNull();
   });
 
+  it("shows why the local store blocks gridd, once, before and after a failed Start", async () => {
+    const summary = "Grid server cannot start: the saved workspace is from an older, incompatible Grid";
+    const recoveryHint = "move /state/grid/state.db to a backup folder, then start again";
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      hosts: {
+        list: vi.fn().mockResolvedValue({ ok: true, hosts: [] }),
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+      },
+      localDaemon: {
+        status: vi.fn().mockResolvedValue({
+          ok: true,
+          status: {
+            installed: true,
+            mode: "supervised",
+            state: "stopped",
+            version: "0.2.0",
+            origin: "http://127.0.0.1:6133",
+            classification: "store_incompatible",
+            summary,
+            recoveryHint,
+          },
+        }),
+        start: vi.fn().mockResolvedValue({ ok: false, error: `${summary}\n${recoveryHint}` }),
+        restart: vi.fn(),
+        stop: vi.fn(),
+      },
+    };
+
+    render(<BundledHostStatus hostConn={makeConn({ origin: "http://127.0.0.1:6133", status: "disconnected" })} />);
+    const controls = await screen.findByTestId("bundled-local-server-controls");
+    expect(controls).toHaveTextContent(summary);
+    expect(controls).toHaveTextContent(recoveryHint);
+
+    fireEvent.click(screen.getByTestId("bundled-local-start"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(summary);
+    expect(controls.textContent?.split(summary)).toHaveLength(2);
+    expect(controls.textContent?.split(recoveryHint)).toHaveLength(2);
+  });
+
   it("allows confirmed host removal and reconnect tunnel on disconnected SSH hosts", async () => {
     const reconnectTunnel = vi.fn().mockResolvedValue({ ok: true });
     const removeConfirmed = vi.fn().mockResolvedValue({ ok: true });

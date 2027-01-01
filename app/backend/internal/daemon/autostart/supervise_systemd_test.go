@@ -64,6 +64,7 @@ func TestSuperviseSystemd_RenderUnitGolden(t *testing.T) {
 		"KillMode=process",
 		"Restart=on-failure",
 		"RestartSec=2s",
+		"RestartPreventExitStatus=78",
 		"TimeoutStopSec=15s",
 		"StartLimitIntervalSec=60s",
 		"StartLimitBurst=5",

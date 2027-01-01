@@ -653,14 +653,14 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
               {localDaemon.version ? ` · v${localDaemon.version}` : ""}
               {localDaemon.classification ? ` · ${localDaemon.classification}` : ""}
             </div>
-            {localDaemon.summary && (
-              <p className="mt-1 text-[11px] text-text-muted">{localDaemon.summary}</p>
+            {localDaemon.summary && !localError?.includes(localDaemon.summary) && (
+              <p className="mt-1 break-words text-[11px] text-text-muted">{localDaemon.summary}</p>
             )}
-            {localDaemon.recoveryHint && (
-              <p className="mt-1 text-[11px] text-text-muted">{localDaemon.recoveryHint}</p>
+            {localDaemon.recoveryHint && !localError?.includes(localDaemon.recoveryHint) && (
+              <p className="mt-1 break-words text-[11px] text-text-muted">{localDaemon.recoveryHint}</p>
             )}
             {localError && (
-              <div role="alert" className="mt-1 text-xs text-status-error">
+              <div role="alert" className="mt-1 whitespace-pre-line break-words text-xs text-status-error">
                 {localError}
               </div>
             )}

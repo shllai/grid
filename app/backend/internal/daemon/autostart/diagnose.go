@@ -42,6 +42,8 @@ const (
 	DiagServerUpEngineLost     DiagnosticClassification = "server_up_engine_lost"
 	DiagBothDown               DiagnosticClassification = "both_down"
 	DiagIdle                   DiagnosticClassification = "idle"
+	DiagStoreIncompatible      DiagnosticClassification = "store_incompatible"
+	DiagStoreCorrupt           DiagnosticClassification = "store_corrupt"
 )
 
 // String returns the canonical wire string.
@@ -58,6 +60,10 @@ func (c DiagnosticClassification) String() string {
 		return "both_down"
 	case DiagIdle:
 		return "idle"
+	case DiagStoreIncompatible:
+		return "store_incompatible"
+	case DiagStoreCorrupt:
+		return "store_corrupt"
 	}
 	return string(c)
 }
@@ -75,6 +81,10 @@ func ParseDiagnosticClassification(s string) (DiagnosticClassification, error) {
 		return DiagBothDown, nil
 	case string(DiagIdle):
 		return DiagIdle, nil
+	case string(DiagStoreIncompatible):
+		return DiagStoreIncompatible, nil
+	case string(DiagStoreCorrupt):
+		return DiagStoreCorrupt, nil
 	default:
 		return "", fmt.Errorf("autostart: invalid diagnostic classification %q", s)
 	}
@@ -267,6 +277,13 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	report.HostID = hostID
 	report.StoreState = storeState
 	report.StoreError = storeErr
+	var unusableStore error
+	if !report.Server.HTTPHealthy {
+		unusableStore = probeUnusableStore(ctx, opts.GridDir)
+	}
+	if unusableStore != nil {
+		markSupervisorFailed(report.Server.Supervisor)
+	}
 
 	// 3. Probe the single host gmuxd engine over HMXP (read-only, never spawning).
 	muxMgr := gridpages.NewMuxManager(opts.MuxDir, "")
@@ -313,8 +330,77 @@ func DiagnoseHost(ctx context.Context, opts DiagnoseOptions) (DiagnoseReport, er
 	}
 
 	// 6. Verdict classification & recovery guidance.
-	report.Classification, report.Summary, report.RecoveryHint = classifyDiagnosis(report.Server, report.Engine)
+	if unusableStore != nil {
+		report.Classification, report.Summary, report.RecoveryHint = classifyUnusableStore(unusableStore, opts.GridDir, report.Server, report.Engine)
+	} else {
+		report.Classification, report.Summary, report.RecoveryHint = classifyDiagnosis(report.Server, report.Engine)
+	}
 	return report, nil
+}
+
+// probeUnusableStore repeats, read-only, the store check gridd makes at startup
+// and returns its error only when retrying gridd cannot succeed.
+func probeUnusableStore(ctx context.Context, gridDir string) error {
+	if gridDir == "" {
+		return nil
+	}
+	store := gridpages.OpenReadOnlyStore(gridDir, gridpages.StoreOptions{})
+	defer func() { _ = store.Close() }()
+	if _, err := store.HostID(ctx); gridpages.IsUnusableStoreError(err) {
+		return err
+	}
+	return nil
+}
+
+// markSupervisorFailed corrects the supervisor's view of a gridd that gave up on
+// state.db: under launchd that exit is 0, which otherwise reads as a clean stop.
+// A job that has not run since it was loaded keeps its own status.
+func markSupervisorFailed(st *SuperviseStatus) {
+	if st == nil || !st.Registered || st.LastExitCode == nil {
+		return
+	}
+	st.Active = SuperviseActiveFailed
+	st.LastResult = SuperviseActiveFailed
+}
+
+func superviseRecoveryCommand(srv DiagnoseServerReport, verb string) string {
+	bin := buildid.Current().BinaryName
+	if srv.Supervisor != nil && srv.Supervisor.Registered {
+		return bin + " daemon supervise " + verb
+	}
+	return bin + " daemon " + verb
+}
+
+// classifyUnusableStore explains a state.db that gridd refuses to open. Recovery
+// keeps the file: moving it aside is the user's decision and never automatic.
+func classifyUnusableStore(err error, gridDir string, srv DiagnoseServerReport, eng DiagnoseEngineReport) (DiagnosticClassification, string, string) {
+	dbPath := filepath.Join(gridDir, "state.db")
+	startCmd := superviseRecoveryCommand(srv, "start")
+	moveAside := fmt.Sprintf("stop the server with `%s`, move %s (and state.db-wal and state.db-shm, if present) together to a backup folder, then run `%s`; Grid starts with an empty workspace",
+		superviseRecoveryCommand(srv, "stop"), dbPath, startCmd)
+	alive := ""
+	if eng.Status == gridv2.EngineRunning {
+		alive = fmt.Sprintf("; host gmuxd engine and %d terminal(s) remain alive", len(eng.Terminals))
+	}
+
+	var schema *gridpages.IncompatibleSchemaError
+	if !errors.As(err, &schema) {
+		return DiagStoreCorrupt,
+			fmt.Sprintf("Grid server cannot start: the saved workspace is damaged (%v)%s", err, alive),
+			"to keep the damaged file and start again, " + moveAside
+	}
+	if schema.StoredVersion > schema.SupportedVersion {
+		return DiagStoreIncompatible,
+			fmt.Sprintf("Grid server cannot start: the saved workspace was written by a newer Grid (store schema v%d; this version supports v%d)%s", schema.StoredVersion, schema.SupportedVersion, alive),
+			fmt.Sprintf("upgrade Grid with `%s update`, then run `%s`", buildid.Current().BinaryName, startCmd)
+	}
+	origin := fmt.Sprintf("is from an older, incompatible Grid (store schema v%d", schema.StoredVersion)
+	if schema.StoredVersion <= 0 {
+		origin = "is not in a format this Grid recognizes (no store schema version"
+	}
+	return DiagStoreIncompatible,
+		fmt.Sprintf("Grid server cannot start: the saved workspace %s; this version needs v%d)%s", origin, schema.SupportedVersion, alive),
+		"the old workspace cannot be migrated. To keep it as a backup and start again, " + moveAside
 }
 
 func inspectStoreReadOnly(ctx context.Context, gridDir string) (expectedActive bool, owners map[uint64]diagTerminalOwner, hostID string, storeState string, storeErr string) {
@@ -387,11 +473,7 @@ func classifyDiagnosis(srv DiagnoseServerReport, eng DiagnoseEngineReport) (Diag
 		// Cleanly idle / not yet spawned.
 	}
 
-	bin := buildid.Current().BinaryName
-	recoverServerCmd := bin + " daemon start"
-	if srv.Supervisor != nil && srv.Supervisor.Registered {
-		recoverServerCmd = bin + " daemon supervise start"
-	}
+	recoverServerCmd := superviseRecoveryCommand(srv, "start")
 
 	if srv.Running {
 		if engineLost {
