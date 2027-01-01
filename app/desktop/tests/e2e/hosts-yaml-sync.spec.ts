@@ -245,6 +245,9 @@ test("Switch to Host keeps workspace while hosts.configure lands on ?settings=ho
       .click();
 
     const pageB = await pageByOrigin(app, b, READY_TIMEOUT);
+    await expect(pageB.getByRole("button", { name: "Open settings" })).toBeVisible({
+      timeout: READY_TIMEOUT,
+    });
     await expect(pageB.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
 
     // Warm view configure: switch back to A, then call hosts.configure(LOCAL_B_ID) -> opens Settings on warm B without reloading.
