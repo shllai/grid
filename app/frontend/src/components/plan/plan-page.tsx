@@ -557,6 +557,50 @@ function PlanPageContent({ planId }: { planId: string }) {
     setRetargetOpen(true);
   }, []);
 
+  const handleQuietAction = useCallback(
+    (kind: QuietActionKind, targetKey?: string) => {
+      switch (kind) {
+        case "resume_dispatch":
+          handleTogglePause();
+          return;
+        case "promote_authority":
+          setAuthorityOpen(true);
+          return;
+        case "open_needs_you":
+          if (targetKey) handleSelectIssue(targetKey);
+          openQueue(targetKey);
+          return;
+        case "assign_operator":
+          setDesktopTab("operator");
+          setMobileTab("operator");
+          setOperatorFocusSignal((n) => n + 1);
+          return;
+        case "bind_host": {
+          const selectEl =
+            document.querySelector<HTMLSelectElement>(
+              '[data-testid="plan-execution-host-select"]',
+            ) ??
+            document.querySelector<HTMLSelectElement>(
+              '[data-testid="mobile-plan-execution-host-select"]',
+            );
+          if (selectEl) {
+            selectEl.focus();
+          }
+          addToast("Select an execution host from the Execution host menu.");
+          return;
+        }
+        case "review_old_base_prs":
+        case "promote_backlog":
+        case "inspect_issue":
+          if (targetKey) handleSelectIssue(targetKey);
+          return;
+        case "none":
+          return;
+      }
+    },
+    [addToast, handleSelectIssue, handleTogglePause, openQueue],
+  );
+
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
   const queueOpen = planQueue?.isOpen ?? false;
   const paletteActions = useMemo(
@@ -835,19 +879,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                 onOpenRetarget={handleOpenRetarget}
                 onOpenAuthority={() => setAuthorityOpen(true)}
                 onOpenBaseBranch={() => setBaseBranchOpen(true)}
-                onQuietAction={(kind: QuietActionKind, targetKey?: string) => {
-                  if (kind === "resume_dispatch") handleTogglePause();
-                  else if (kind === "promote_authority") setAuthorityOpen(true);
-                  else if (kind === "open_needs_you") {
-                    if (targetKey) handleSelectIssue(targetKey);
-                    openQueue(targetKey);
-                  } else if (kind === "assign_operator") {
-                    setMobileTab("operator");
-                    setOperatorFocusSignal((n) => n + 1);
-                  } else if (targetKey) {
-                    handleSelectIssue(targetKey);
-                  }
-                }}
+                onQuietAction={handleQuietAction}
                 onDiscussWithOperator={handleDiscussIssue}
                 onPreviewArtifact={setPreviewArtifact}
                 tab={mobileTab}
@@ -1113,19 +1145,7 @@ function PlanPageContent({ planId }: { planId: string }) {
               <PlanQuietBanner
                 summary={detail.quiet_summary}
                 isDisconnected={isDisconnected}
-                onAction={(kind, targetKey) => {
-                  if (kind === "resume_dispatch") handleTogglePause();
-                  else if (kind === "promote_authority") setAuthorityOpen(true);
-                  else if (kind === "open_needs_you") {
-                    if (targetKey) handleSelectIssue(targetKey);
-                    openQueue(targetKey);
-                  } else if (kind === "assign_operator") {
-                    setDesktopTab("operator");
-                    setOperatorFocusSignal((n) => n + 1);
-                  } else if (targetKey) {
-                    handleSelectIssue(targetKey);
-                  }
-                }}
+                onAction={handleQuietAction}
               />
 
               {isDisconnected && (

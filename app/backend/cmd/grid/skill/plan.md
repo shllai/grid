@@ -173,7 +173,7 @@ grid plan retry <KEY> [--worktree-mode <resume|fresh>] [--hint "<guidance>"] [--
 grid plan worktree cleanup <KEY> [--project <project-id>] [--op-id <op_id>] --json
 grid plan preflight <KEY> [--project <project-id>] --json
 grid plan chart <KEY> [--project <project-id>] --json
-grid plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--base-branch <branch>] [--default-mode <mode>] [--default-repo <repo>] [--owner-host <host>] [--preview|--dry-run] --json
+grid plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--base-branch <branch>] [--default-mode <mode>] [--default-repo <repo>] [--owner-host <host>] [--preview] [--dry-run] --json
 
 # Handoff results, fog proposals & low-level graph edits
 grid plan result <KEY> "<summary>" --json

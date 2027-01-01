@@ -181,22 +181,22 @@ All new backend behavior SHALL have Go `-race` unit/API tests (`just test-backen
 - [x] T004 Add `app/backend/internal/planmachine/policy_preview.go` (`PreviewPolicy`, `PolicyPreviewResult`, `MergePreviewItem`, `OldBasePRPreview`) reusing `VerifyCompletionEvidence` / `canAutoMergePR` / `canAutoReadyDraftPR` and add unit tests in `app/backend/internal/planmachine/policy_preview_test.go` <!-- R2 -->
 - [x] T005 Implement forward-only `DispatchedBase` snapshotting and `BlockerBaseBranchMismatch` (`BaseBranchMismatchView`, `BaseBranchMismatchCommentPrefix`) across `app/backend/internal/planmachine/{blocker,evidence,tick,types}.go` (updating all `//exhaustive:enforce` switches) with unit tests <!-- R3 -->
 - [x] T006 Implement `app/backend/internal/planmachine/preflight.go` (`PreflightStatus`, `WorktreeInitSource`, `EvaluateLaunchPreflight`, static `.envrc` `WORKTREE_INIT_SCRIPT` parser, Fab-vs-non-Fab mismatch checks for SHL-134) and wire the pre-dispatch preflight gate in `app/backend/internal/planmachine/tick.go`, plus unit tests in `app/backend/internal/planmachine/preflight_test.go` <!-- R7 -->
-- [x] T007 Update `app/backend/internal/autopilot/{rm,spawn,rules,reconcile}.go` and `app/backend/internal/serverruntime/plan_env.go` for default worktree retention (`RemoveRetryable` returning `Leftover`), `GridPlanSpawner` stripping leaked host-env `WORKTREE_INIT_SCRIPT` on non-Fab repos and decoding exit-7 `WtCreateError` kept worktrees, and preserving `Attempt.LaunchError` separately from `Attempt.RetryError`, with unit tests <!-- R4, R7, R8 -->
+- [x] T007 Update `app/backend/internal/autopilot/{rm,spawn,rules,reconcile}.go` and `app/backend/internal/serverruntime/plan_env.go` for default worktree retention (`RemoveRetryable` returning `Leftover`), `GridPlanSpawner` stripping leaked host-env `WORKTREE_INIT_SCRIPT` on non-Fab repos and decoding exit-7 `WtCreateError` kept worktrees, and preserving `Attempt.LaunchError` separately from `Attempt.RetryError`, with unit tests <!-- R4, R7, R8 --> <!-- rework: strip host-env Fab WORKTREE_INIT_SCRIPT on non-Fab repos even when .envrc sets a non-Fab script; reuse riff receipt decoding helper if practical -->
 - [x] T008 Add `app/backend/internal/planmachine/worktree.go` (`RetryWorktreeMode`, `ParseRetryWorktreeMode`, `PlanWorktreeView`, `BuildWorktreeView`, `SafeCleanupWorktree` reusing `DefaultInspectWorktree` and bounded `wt delete --non-interactive`) and `app/backend/internal/planmachine/quiet.go` (`QuietPlanState`, `QuietActionKind`, `PlanQuietSummary`, `ComputeQuietSummary`) with unit tests <!-- R4, R5, R6, R9 -->
 
 ### Phase 3: Backend API & CLI Integration
 
-- [x] T009 Wire `POST /api/plans/{id}/policy/preview`, `POST /api/plans/{id}/issues/{key}/worktree/cleanup`, and `POST /api/plans/{id}/issues/{key}/preflight` in `app/backend/api/router.go` and `app/backend/api/plans_policy_preflight.go`; extend `POST /api/plans/{id}/issues/{key}/retry` in `app/backend/api/plans_sole_writer.go` (`worktree_mode: resume|fresh`, `409 worktree_protected`, `launch_error`/`retry_error` separation); extend `GET /api/plans/{id}` in `app/backend/api/plans_view.go` (`pr.base_ref_name`, `pr.base_mismatch`, `dispatched_base`, `base_branch_mismatch`, `worktree`, `preflight`, `launch_error`, `retry_error`, `quiet_summary`), with API tests in `app/backend/api/plans_policy_preflight_test.go` <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9 -->
+- [x] T009 Wire `POST /api/plans/{id}/policy/preview`, `POST /api/plans/{id}/issues/{key}/worktree/cleanup`, and `POST /api/plans/{id}/issues/{key}/preflight` in `app/backend/api/router.go` and `app/backend/api/plans_policy_preflight.go`; extend `POST /api/plans/{id}/issues/{key}/retry` in `app/backend/api/plans_sole_writer.go` (`worktree_mode: resume|fresh`, `409 worktree_protected`, `launch_error`/`retry_error` separation); extend `GET /api/plans/{id}` in `app/backend/api/plans_view.go` (`pr.base_ref_name`, `pr.base_mismatch`, `dispatched_base`, `base_branch_mismatch`, `worktree`, `preflight`, `launch_error`, `retry_error`, `quiet_summary`), with API tests in `app/backend/api/plans_policy_preflight_test.go` <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9 --> <!-- rework: gate prView.BaseMismatch & view.BaseBranchMismatch on isOpenPRState(prView.State); return structured 409 worktree_protected for singleflight followers in plans_idempotency.go -->
 - [x] T010 Extend `app/backend/internal/gridclient/` and `app/backend/cmd/grid/{plan_policy,plan_retry,plan_worktree,plan_preflight,plan}.go` for `grid plan policy --preview`, `grid plan retry --worktree-mode`, `grid plan worktree cleanup`, `grid plan preflight`, and `quiet_summary` in `grid plan show`, with CLI tests <!-- R2, R5, R6, R7, R9 -->
 
 ### Phase 4: Frontend Implementation & E2E / Docs
 
 - [x] T011 Add API client methods and TypeScript types (`previewPlanPolicy`, `cleanupPlanIssueWorktree`, `preflightPlanIssue`, `worktree_mode` on `retryPlanIssue`, extended `PlanDetail` / `PlanIssue` / `PlanPR`) in `app/frontend/src/api/client.ts` with tests in `app/frontend/src/api/client.plans.test.ts` <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9 -->
-- [x] T012 [P] Build `app/frontend/src/components/plan/plan-authority-modal.tsx`, `app/frontend/src/components/plan/plan-base-branch-modal.tsx`, and `app/frontend/src/components/plan/plan-quiet-banner.tsx` with colocated Vitest unit tests <!-- R10, R12 -->
-- [x] T013 Integrate direct `auth:` / `base:` controls, modals, quiet-plan banner, and Command Palette registrations across `app/frontend/src/components/grid/v2/{grid-v2-tab-toolbar,grid-v2-plan-tab-view,grid-v2-entry}.tsx`, `app/frontend/src/components/plan/{plan-page,mobile-plan-view}.tsx`, and `app/frontend/src/lib/palette/plan.ts`, updating unit tests <!-- R10, R12 -->
+- [x] T012 [P] Build `app/frontend/src/components/plan/plan-authority-modal.tsx`, `app/frontend/src/components/plan/plan-base-branch-modal.tsx`, and `app/frontend/src/components/plan/plan-quiet-banner.tsx` with colocated Vitest unit tests <!-- R10, R12 --> <!-- rework: deduplicate double loadDeliverPreview on mount when currentAuthority === deliver and add stale-response cancellation guard -->
+- [x] T013 Integrate direct `auth:` / `base:` controls, modals, quiet-plan banner, and Command Palette registrations across `app/frontend/src/components/grid/v2/{grid-v2-tab-toolbar,grid-v2-plan-tab-view,grid-v2-entry}.tsx`, `app/frontend/src/components/plan/{plan-page,mobile-plan-view}.tsx`, and `app/frontend/src/lib/palette/plan.ts`, updating unit tests <!-- R10, R12 --> <!-- rework: handle bind_host and assign_operator in PlanQuietBanner onAction callbacks in grid-v2-plan-tab-view.tsx and plan-page.tsx so banner buttons are never no-ops -->
 - [x] T014 Update `app/frontend/src/components/plan/issue-inspector.tsx` (plus old-base PR indicators in `dag-canvas.tsx` / `plan-buckets.tsx`) with Worktree & Recovery (**Resume / Fresh worktree / Safe cleanup**), Launch Preflight (+ **Re-check preflight**), separated **Original launch failure** vs **Latest retry error** blocks, and Old-base PR decision callout, updating `issue-inspector.test.tsx` <!-- R11 -->
-- [x] T015 Update `docs/specs/plan-to-plan/spec-plan-machine.md`, `app/backend/cmd/grid/skill/plan.md`, and byte-identical `docs/site/skill/plan.md` with authority, base, worktree, and preflight behavior <!-- R13 -->
-- [x] T016 Add Playwright E2E spec `app/frontend/tests/e2e/plan-policy-preflight.spec.ts` (with Constitution § Test Intent Comments) and demo spec `app/frontend/tests/demo/plan-policy-preflight.demo.ts` (and CLI demo `app/backend/tests/demo/plan-policy-preflight.demo` if applicable), then run `just lint`, `just test-backend-race`, `just test-frontend`, and `just test-e2e plan-policy-preflight` <!-- R14 -->
+- [x] T015 Update `docs/specs/plan-to-plan/spec-plan-machine.md`, `app/backend/cmd/grid/skill/plan.md`, and byte-identical `docs/site/skill/plan.md` with authority, base, worktree, and preflight behavior <!-- R13 --> <!-- rework: fix [--preview|--dry-run] -> [--preview] [--dry-run] in both skill/plan.md files so TestSkillTopicCommandsResolve/plan passes -->
+- [x] T016 Add Playwright E2E spec `app/frontend/tests/e2e/plan-policy-preflight.spec.ts` (with Constitution § Test Intent Comments) and demo spec `app/frontend/tests/demo/plan-policy-preflight.demo.ts` (and CLI demo `app/backend/tests/demo/plan-policy-preflight.demo` if applicable), then run `just lint`, `just test-backend-race`, `just test-frontend`, and `just test-e2e plan-policy-preflight` <!-- R14 --> <!-- rework: verify TestSkillTopicCommandsResolve/plan + all affected backend-race, frontend, lint, and E2E tests pass -->
 
 ## Execution Order
 
@@ -210,54 +210,58 @@ All new backend behavior SHALL have Go `-race` unit/API tests (`just test-backen
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `prstatus.PRStatus` captures `baseRefName` from the batched GraphQL query and `GET /api/plans/{id}` exposes `pr.base_ref_name`, `pr.base_mismatch`, and `pr.expected_base_branch`.
-- [ ] A-002 R2: `POST /api/plans/{id}/policy/preview` and `grid plan policy --preview` return accurate read-only `authority_preview` (`eligible_immediate_merges`, `ineligible_open_prs`, `backlog_unchanged_count`, `release_authorization_note`) and `base_branch_preview` (`old_base_open_prs`, `in_flight_workers_unchanged`) without mutating Linear.
-- [ ] A-003 R3: `planmachine.Tick` snapshots `DispatchedBase` on `Attempt`, flags open PRs targeting an old base via `BlockerBaseBranchMismatch` (`BaseBranchMismatchView` + idempotent Linear alert) without silently retargeting or auto-merging them, and leaves in-flight workers on their snapshotted base untouched.
-- [ ] A-004 R4: Worker worktrees are retained by default after completion/exit/failure, `RemoveRetryable` returns `Leftover`, `GridPlanSpawner` decodes exit-7 `WtCreateError` kept worktrees, and `GET /api/plans/{id}` surfaces `PlanWorktreeView` with accurate `can_safe_cleanup` and `cleanup_blocked_reason`.
-- [ ] A-005 R5: `POST /api/plans/{id}/issues/{key}/worktree/cleanup` and `grid plan worktree cleanup` refuse protected worktrees (`409 worktree_protected`) and cleanly delete unoccupied clean worktrees via `wt delete --non-interactive`.
-- [ ] A-006 R6: `POST /api/plans/{id}/issues/{key}/retry` and `grid plan retry --worktree-mode` support `resume` (reuse retained worktree) and `fresh` (guard dirty/unpushed with `409 worktree_protected`, clean-delete & recreate when clean).
-- [ ] A-007 R7: `EvaluateLaunchPreflight` (`POST .../preflight`, `grid plan preflight`, `planIssueView.preflight`, and `Tick` pre-dispatch gate) resolves repo, base, mode, and `WORKTREE_INIT_SCRIPT` (statically parsed from `.envrc` + daemon env), catches Fab-vs-non-Fab mismatches (SHL-134), and strips leaked host-env `WORKTREE_INIT_SCRIPT` in `GridPlanSpawner` for non-Fab repos.
-- [ ] A-008 R8: `Attempt.LaunchError` and `Attempt.RetryError` are stored and exposed independently so retry failures never overwrite or hide the original launch failure.
-- [ ] A-009 R9: `ComputeQuietSummary` deterministically derives `quiet_summary` (`state`, `why`, `next_action`, `next_action_kind`) on `GET /api/plans/{id}` and `grid plan show`.
-- [ ] A-010 R10: Plan Tab Toolbar (`GridV2TabToolbar`), `PlanPage`, `MobilePlanView`, and Command Palette expose direct `authority` (`PlanAuthorityModal` with `deliver` merge confirmation preview) and forward-only `base_branch` (`PlanBaseBranchModal`) controls.
-- [ ] A-011 R11: `IssueInspector` displays Worktree & Recovery (**Resume / Fresh worktree / Safe cleanup**), Launch Preflight (+ **Re-check preflight**), separated **Original launch failure** vs **Latest retry error** blocks, and Old-base PR decision callouts.
-- [ ] A-012 R12: `PlanQuietBanner` renders a compact single-line *"Why the plan is quiet / Next action"* bar under the Plan Tab Toolbar with working quick-action triggers.
-- [ ] A-013 R13: `docs/specs/plan-to-plan/spec-plan-machine.md` and byte-identical `app/backend/cmd/grid/skill/plan.md` & `docs/site/skill/plan.md` document authority, base, worktree, and preflight behavior.
+- [x] A-001 R1: `prstatus.PRStatus` captures `baseRefName` from the batched GraphQL query and `GET /api/plans/{id}` exposes `pr.base_ref_name`, `pr.base_mismatch`, and `pr.expected_base_branch`.
+- [x] A-002 R2: `POST /api/plans/{id}/policy/preview` and `grid plan policy --preview` return accurate read-only `authority_preview` (`eligible_immediate_merges`, `ineligible_open_prs`, `backlog_unchanged_count`, `release_authorization_note`) and `base_branch_preview` (`old_base_open_prs`, `in_flight_workers_unchanged`) without mutating Linear.
+- [x] A-003 R3: `planmachine.Tick` snapshots `DispatchedBase` on `Attempt`, flags open PRs targeting an old base via `BlockerBaseBranchMismatch` (`BaseBranchMismatchView` + idempotent Linear alert) without silently retargeting or auto-merging them, and leaves in-flight workers on their snapshotted base untouched.
+- [x] A-004 R4: Worker worktrees are retained by default after completion/exit/failure, `RemoveRetryable` returns `Leftover`, `GridPlanSpawner` decodes exit-7 `WtCreateError` kept worktrees, and `GET /api/plans/{id}` surfaces `PlanWorktreeView` with accurate `can_safe_cleanup` and `cleanup_blocked_reason`.
+- [x] A-005 R5: `POST /api/plans/{id}/issues/{key}/worktree/cleanup` and `grid plan worktree cleanup` refuse protected worktrees (`409 worktree_protected`) and cleanly delete unoccupied clean worktrees via `wt delete --non-interactive`.
+- [x] A-006 R6: `POST /api/plans/{id}/issues/{key}/retry` and `grid plan retry --worktree-mode` support `resume` (reuse retained worktree) and `fresh` (guard dirty/unpushed with `409 worktree_protected`, clean-delete & recreate when clean).
+- [x] A-007 R7: `EvaluateLaunchPreflight` (`POST .../preflight`, `grid plan preflight`, `planIssueView.preflight`, and `Tick` pre-dispatch gate) resolves repo, base, mode, and `WORKTREE_INIT_SCRIPT` (statically parsed from `.envrc` + daemon env), catches Fab-vs-non-Fab mismatches (SHL-134), and strips leaked host-env `WORKTREE_INIT_SCRIPT` in `GridPlanSpawner` for non-Fab repos.
+- [x] A-008 R8: `Attempt.LaunchError` and `Attempt.RetryError` are stored and exposed independently so retry failures never overwrite or hide the original launch failure.
+- [x] A-009 R9: `ComputeQuietSummary` deterministically derives `quiet_summary` (`state`, `why`, `next_action`, `next_action_kind`) on `GET /api/plans/{id}` and `grid plan show`.
+- [x] A-010 R10: Plan Tab Toolbar (`GridV2TabToolbar`), `PlanPage`, `MobilePlanView`, and Command Palette expose direct `authority` (`PlanAuthorityModal` with `deliver` merge confirmation preview) and forward-only `base_branch` (`PlanBaseBranchModal`) controls.
+- [x] A-011 R11: `IssueInspector` displays Worktree & Recovery (**Resume / Fresh worktree / Safe cleanup**), Launch Preflight (+ **Re-check preflight**), separated **Original launch failure** vs **Latest retry error** blocks, and Old-base PR decision callouts.
+- [x] A-012 R12: `PlanQuietBanner` renders a compact single-line *"Why the plan is quiet / Next action"* bar under the Plan Tab Toolbar with working quick-action triggers.
+- [x] A-013 R13: `docs/specs/plan-to-plan/spec-plan-machine.md` and byte-identical `app/backend/cmd/grid/skill/plan.md` & `docs/site/skill/plan.md` document authority, base, worktree, and preflight behavior.
 
 ### Behavioral Correctness
 
-- [ ] A-014 R3: Promoting `authority` to `deliver` never auto-merges or auto-readies an open PR whose `base_ref_name` mismatches `policy.BaseBranch`, and changing `base_branch` never interrupts running workers or retargets open PRs on GitHub.
-- [ ] A-015 R7: Dispatching a non-Fab repo when `gridd`'s host environment carries `WORKTREE_INIT_SCRIPT="fab sync"` succeeds cleanly without running `fab sync`, whereas a non-Fab repo whose own `.envrc` sets `WORKTREE_INIT_SCRIPT="fab sync"` fails preflight before creating a worktree.
+- [x] A-014 R3: Promoting `authority` to `deliver` never auto-merges or auto-readies an open PR whose `base_ref_name` mismatches `policy.BaseBranch`, and changing `base_branch` never interrupts running workers or retargets open PRs on GitHub.
+- [x] A-015 R7: Dispatching a non-Fab repo when `gridd`'s host environment carries `WORKTREE_INIT_SCRIPT="fab sync"` succeeds cleanly without running `fab sync`, whereas a non-Fab repo whose own `.envrc` sets `WORKTREE_INIT_SCRIPT="fab sync"` fails preflight before creating a worktree.
 
 ### Scenario Coverage
 
-- [ ] A-016 R14: Backend Go `-race` tests pass across `internal/{prstatus,operator,autopilot,serverruntime,planmachine,gridclient}`, `api`, and `cmd/grid`.
-- [ ] A-017 R14: Frontend `tsc --noEmit` and Vitest unit tests pass covering `PlanAuthorityModal`, `PlanBaseBranchModal`, `PlanQuietBanner`, `IssueInspector`, `GridV2TabToolbar`, `GridV2PlanTabView`, `PlanPage`, and `client.ts`.
-- [ ] A-018 R14: Playwright E2E spec `app/frontend/tests/e2e/plan-policy-preflight.spec.ts` (with complete Constitution § Test Intent Comments) passes on the isolated rig via `just test-e2e plan-policy-preflight`.
+- [x] A-016 R14: Backend Go `-race` tests pass across `internal/{prstatus,operator,autopilot,serverruntime,planmachine,gridclient}`, `api`, and `cmd/grid`.
+- [x] A-017 R14: Frontend `tsc --noEmit` and Vitest unit tests pass covering `PlanAuthorityModal`, `PlanBaseBranchModal`, `PlanQuietBanner`, `IssueInspector`, `GridV2TabToolbar`, `GridV2PlanTabView`, `PlanPage`, and `client.ts`.
+- [x] A-018 R14: Playwright E2E spec `app/frontend/tests/e2e/plan-policy-preflight.spec.ts` (with complete Constitution § Test Intent Comments) passes on the isolated rig via `just test-e2e plan-policy-preflight`.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-019 R5: Safe cleanup and Fresh worktree retry reject worktrees with any single modified file, untracked file, unpushed commit, unreadable git status, or live occupying pane with HTTP `409 worktree_protected` and zero data loss.
-- [ ] A-020 R8: Repeated failed retries update only `retry_error` while keeping the original `launch_error` verbatim until a new worker attaches or the issue completes.
-- [ ] A-021 R10: Offline/disconnected Plan views disable authority, base_branch, cleanup, retry, and preflight mutations gracefully without crashing.
+- [x] A-019 R5: Safe cleanup and Fresh worktree retry reject worktrees with any single modified file, untracked file, unpushed commit, unreadable git status, or live occupying pane with HTTP `409 worktree_protected` and zero data loss.
+- [x] A-020 R8: Repeated failed retries update only `retry_error` while keeping the original `launch_error` verbatim until a new worker attaches or the issue completes.
+- [x] A-021 R10: Offline/disconnected Plan views disable authority, base_branch, cleanup, retry, and preflight mutations gracefully without crashing.
 
 ### Code Quality
 
-- [ ] A-022 Pattern consistency: New Go closed sets use named types, constants, `Parse*` functions, and `//exhaustive:enforce` switches passing `just lint` with 0 issues.
-- [ ] A-023 No unnecessary duplication: Worktree inspection reuses `planmachine.DefaultInspectWorktree`, worktree deletion uses `wt delete --non-interactive`, and policy preview reuses `VerifyCompletionEvidence` / `canAutoMergePR` / `canAutoReadyDraftPR`.
-- [ ] A-024 Uniform HTTP verbs: Every new mutating or preview endpoint under `/api/plans/*` uses `POST` (Constitution IX).
-- [ ] A-025 Keyboard-first: New toolbar actions (`Change Plan Authority…`, `Edit Plan Base Branch…`) are registered in the Command Palette (Constitution V).
-- [ ] A-026 Test intent comments: Every `test()` in `app/frontend/tests/e2e/plan-policy-preflight.spec.ts` carries a JSDoc block with **Proves:** and **Steps:** plus a file-header setup comment.
+- [x] A-022 Pattern consistency: New Go closed sets use named types, constants, `Parse*` functions, and `//exhaustive:enforce` switches passing `just lint` with 0 issues.
+- [x] A-023 No unnecessary duplication: Worktree inspection reuses `planmachine.DefaultInspectWorktree`, worktree deletion uses `wt delete --non-interactive`, and policy preview reuses `VerifyCompletionEvidence` / `canAutoMergePR` / `canAutoReadyDraftPR`.
+- [x] A-024 Uniform HTTP verbs: Every new mutating or preview endpoint under `/api/plans/*` uses `POST` (Constitution IX).
+- [x] A-025 Keyboard-first: New toolbar actions (`Change Plan Authority…`, `Edit Plan Base Branch…`) are registered in the Command Palette (Constitution V).
+- [x] A-026 Test intent comments: Every `test()` in `app/frontend/tests/e2e/plan-policy-preflight.spec.ts` carries a JSDoc block with **Proves:** and **Steps:** plus a file-header setup comment.
 
 ### Security
 
-- [ ] A-027 R5, R7: All Go subprocess calls (`git`, `wt`, `gh`) use `exec.CommandContext` with explicit argument slices and timeouts, `.envrc` is parsed statically with zero shell execution, and stderr/URL diagnostics pass through `RedactRepoCredentials` (Constitution I).
+- [x] A-027 R5, R7: All Go subprocess calls (`git`, `wt`, `gh`) use `exec.CommandContext` with explicit argument slices and timeouts, `.envrc` is parsed statically with zero shell execution, and stderr/URL diagnostics pass through `RedactRepoCredentials` (Constitution I).
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 

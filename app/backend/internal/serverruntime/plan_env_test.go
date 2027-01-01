@@ -35,14 +35,28 @@ func TestBuildWtCreateEnv_StripsLeakedHostInitForNonFabRepo(t *testing.T) {
 		}
 	})
 
-	t.Run("keeps WORKTREE_INIT_SCRIPT when non-fab repo defines its own .envrc script", func(t *testing.T) {
+	t.Run("strips host WORKTREE_INIT_SCRIPT invoking fab even when non-fab repo defines its own non-fab .envrc script", func(t *testing.T) {
 		repo := t.TempDir()
 		if err := os.WriteFile(filepath.Join(repo, ".envrc"), []byte("export WORKTREE_INIT_SCRIPT=\"pnpm install\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		env := BuildWtCreateEnv(base, repo, false)
-		if !slices.Contains(env, "WORKTREE_INIT_SCRIPT=fab sync") {
-			t.Fatalf("expected base env preserved when repo .envrc defines its own script, got %v", env)
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "WORKTREE_INIT_SCRIPT=") {
+				t.Fatalf("expected fab-invoking host WORKTREE_INIT_SCRIPT to be stripped, got %q", kv)
+			}
+		}
+	})
+
+	t.Run("keeps non-fab host WORKTREE_INIT_SCRIPT when non-fab repo defines its own .envrc script", func(t *testing.T) {
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, ".envrc"), []byte("export WORKTREE_INIT_SCRIPT=\"pnpm install\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		nonFabBase := []string{"PATH=/usr/bin", "WORKTREE_INIT_SCRIPT=pnpm install", "HOME=/tmp/home"}
+		env := BuildWtCreateEnv(nonFabBase, repo, false)
+		if !slices.Contains(env, "WORKTREE_INIT_SCRIPT=pnpm install") {
+			t.Fatalf("expected non-fab WORKTREE_INIT_SCRIPT preserved, got %v", env)
 		}
 	})
 }

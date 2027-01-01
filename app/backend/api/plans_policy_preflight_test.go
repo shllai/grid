@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"grid/internal/autopilot"
 	"grid/internal/gridv2"
@@ -321,5 +323,215 @@ func TestPlanPolicyPreflight_PreviewWorktreeCleanupRetryAndGet(t *testing.T) {
 	items, _ = autopilot.SnapshotPlanQueue(statePath, pk)
 	if items[0].Worktree != "" {
 		t.Fatalf("expected cleared worktree pointer after fresh retry: %+v", items[0])
+	}
+}
+
+func TestPlanPolicyPreflight_ClosedAndMergedPRsNeverFlaggedAsOldBase(t *testing.T) {
+	rig := newGridPlanRig(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.hostID+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("bind = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Goal\nOld PR state check.\n\n## Policy\n- authority: build\n- merge_mode: merge-auto\n- base_branch: main\n"
+	for _, iss := range rig.linear.issues {
+		switch iss.key {
+		case "SHL-1":
+			iss.state = linear.StateDone
+			iss.kind = linear.KindBuild
+			iss.mode = string(linear.ExecutionModeCode)
+		case "SHL-2":
+			iss.state = linear.StateInReview
+			iss.kind = linear.KindBuild
+			iss.mode = string(linear.ExecutionModeCode)
+		}
+	}
+	rig.linear.mu.Unlock()
+
+	mergedOld := prstatus.PRStatus{
+		Number:      201,
+		URL:         "https://github.com/o/r/pull/201",
+		State:       "merged",
+		Checks:      "pass",
+		BaseRefName: "release/v0.1",
+	}
+	closedOld := prstatus.PRStatus{
+		Number:      202,
+		URL:         "https://github.com/o/r/pull/202",
+		State:       "closed",
+		Checks:      "fail",
+		BaseRefName: "release/v0.1",
+	}
+	rig.srv.plans.prs = stubPRSource{
+		byKey: map[string]prstatus.PRStatus{"SHL-1": mergedOld, "SHL-2": closedOld},
+		snap:  map[string]prstatus.PRStatus{mergedOld.URL: mergedOld, closedOld.URL: closedOld},
+	}
+
+	getRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET plan = %d: %s", getRec.Code, getRec.Body.String())
+	}
+	var detail planDetail
+	if err := json.Unmarshal(getRec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	for _, iv := range detail.Issues {
+		if iv.Identifier == "SHL-1" || iv.Identifier == "SHL-2" {
+			if iv.PR == nil {
+				t.Fatalf("%s missing PR view", iv.Identifier)
+			}
+			if iv.PR.BaseMismatch || iv.BaseBranchMismatch != nil {
+				t.Fatalf("%s (%s PR) must NOT set BaseMismatch or BaseBranchMismatch: pr=%+v mismatch=%+v", iv.Identifier, iv.PR.State, iv.PR, iv.BaseBranchMismatch)
+			}
+		}
+	}
+}
+
+func TestPlanPolicyPreflight_ConcurrentSingleflightFollowersReceive409WorktreeProtected(t *testing.T) {
+	rig := newGridPlanRig(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/bind", `{"server":"`+rig.hostID+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("bind = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rig.linear.mu.Lock()
+	for _, iss := range rig.linear.issues {
+		if iss.key == "SHL-2" {
+			iss.state = linear.StateInReview
+			iss.kind = linear.KindBuild
+			iss.mode = string(linear.ExecutionModeCode)
+		}
+	}
+	rig.linear.mu.Unlock()
+
+	pk := operator.PlanKey{Org: "x", Project: planSlug}
+	statePath, err := operator.HostStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtDir := filepath.Join(t.TempDir(), "plan-x_"+planSlug+"_shl-2")
+	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := operator.Mutate(statePath, func(st *operator.State) error {
+		st.Attempts = append(st.Attempts, operator.Attempt{
+			ID:         planmachine.AutopilotItemID(pk, "SHL-2"),
+			Workspace:  rig.hostID,
+			PlanKey:    pk,
+			IssueKey:   "SHL-2",
+			Worktree:   wtDir,
+			Branch:     "plan-x_" + planSlug + "_shl-2",
+			AttemptSeq: 1,
+			LaunchError: &operator.AttemptError{
+				Code:       "worktree_init_failed",
+				Phase:      operator.LaunchErrorPhaseWorktreeInit,
+				Message:    "wt init exited 7",
+				OccurredAt: "2027-01-01T00:00:00Z",
+			},
+			Escalated: map[string]interface{}{},
+			AddedAt:   "2027-01-01T00:00:00Z",
+			UpdatedAt: "2027-01-01T00:00:00Z",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var inspectOnce sync.Once
+	rig.srv.plans.inspectWorktree = func(_ context.Context, path string) planmachine.RetargetWorktreeStatus {
+		inspectOnce.Do(func() {
+			close(entered)
+			<-release
+		})
+		return planmachine.RetargetWorktreeStatus{
+			Path:          path,
+			Exists:        true,
+			Dirty:         true,
+			ModifiedCount: 1,
+		}
+	}
+
+	opID, _ := gridv2.NewOpID()
+	var (
+		wg  sync.WaitGroup
+		r1  int
+		r2  int
+		b1  string
+		b2  string
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"worktree_mode":"fresh","op_id":"`+opID+`"}`)
+		r1, b1 = rec.Code, rec.Body.String()
+	}()
+	<-entered
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/retry", `{"worktree_mode":"fresh","op_id":"`+opID+`"}`)
+		r2, b2 = rec.Code, rec.Body.String()
+	}()
+	// Give follower goroutine a moment to register on opFlights before releasing leader.
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if r1 != http.StatusConflict || !strings.Contains(b1, "worktree_protected") {
+		t.Fatalf("leader got %d: %s", r1, b1)
+	}
+	if r2 != http.StatusConflict || !strings.Contains(b2, "worktree_protected") || !strings.Contains(b2, "worktree_init_failed") {
+		t.Fatalf("follower got %d (want 409 worktree_protected + launch_error): %s", r2, b2)
+	}
+
+	// Same singleflight 409 check for worktree/cleanup.
+	entered2 := make(chan struct{})
+	release2 := make(chan struct{})
+	var inspectOnce2 sync.Once
+	rig.srv.plans.inspectWorktree = func(_ context.Context, path string) planmachine.RetargetWorktreeStatus {
+		inspectOnce2.Do(func() {
+			close(entered2)
+			<-release2
+		})
+		return planmachine.RetargetWorktreeStatus{
+			Path:          path,
+			Exists:        true,
+			Dirty:         true,
+			ModifiedCount: 1,
+		}
+	}
+	cleanupOpID, _ := gridv2.NewOpID()
+	var (
+		wg2 sync.WaitGroup
+		c1  int
+		c2  int
+		cb1 string
+		cb2 string
+	)
+	wg2.Add(1)
+	go func() {
+		defer wg2.Done()
+		rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/worktree/cleanup", `{"op_id":"`+cleanupOpID+`"}`)
+		c1, cb1 = rec.Code, rec.Body.String()
+	}()
+	<-entered2
+	wg2.Add(1)
+	go func() {
+		defer wg2.Done()
+		rec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/"+planSlug+"/issues/SHL-2/worktree/cleanup", `{"op_id":"`+cleanupOpID+`"}`)
+		c2, cb2 = rec.Code, rec.Body.String()
+	}()
+	time.Sleep(30 * time.Millisecond)
+	close(release2)
+	wg2.Wait()
+
+	if c1 != http.StatusConflict || !strings.Contains(cb1, "worktree_protected") {
+		t.Fatalf("cleanup leader got %d: %s", c1, cb1)
+	}
+	if c2 != http.StatusConflict || !strings.Contains(cb2, "worktree_protected") {
+		t.Fatalf("cleanup follower got %d (want 409 worktree_protected): %s", c2, cb2)
 	}
 }

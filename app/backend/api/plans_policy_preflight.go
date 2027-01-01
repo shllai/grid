@@ -719,13 +719,18 @@ func (s *Server) handlePlanWorktreeCleanup(w http.ResponseWriter, r *http.Reques
 	if cerr != nil {
 		var prot *planmachine.WorktreeProtectedError
 		if errors.As(cerr, &prot) {
-			exec.abort(prot)
-			writeJSON(w, http.StatusConflict, map[string]any{
+			payload := map[string]any{
 				"code":     "worktree_protected",
 				"error":    prot.Error(),
 				"issue":    iss.Identifier,
 				"worktree": prot.Worktree,
+			}
+			exec.abort(&planStructuredError{
+				status:  http.StatusConflict,
+				payload: payload,
+				err:     prot,
 			})
+			writeJSON(w, http.StatusConflict, payload)
 			return
 		}
 		failOp(planErrorf(http.StatusInternalServerError, "%v", cerr))

@@ -646,7 +646,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	for _, iss := range g.Issues {
 		effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
 		prView := planIssuePRForMode(iss.Identifier, effMode, tabs[iss.Identifier], prs, snapshot)
-		if prView != nil && g.Project.Policy.BaseBranch != "" && prView.BaseRefName != "" && prView.BaseRefName != g.Project.Policy.BaseBranch {
+		if prView != nil && isOpenPRState(prView.State) && g.Project.Policy.BaseBranch != "" && prView.BaseRefName != "" && prView.BaseRefName != g.Project.Policy.BaseBranch {
 			prView.BaseMismatch = true
 			prView.ExpectedBaseBranch = g.Project.Policy.BaseBranch
 		}
@@ -710,7 +710,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 			view.LaunchError = operator.CloneAttemptError(att.LaunchError)
 			view.RetryError = operator.CloneAttemptError(att.RetryError)
 		}
-		if view.PR != nil && view.PR.BaseMismatch {
+		if view.PR != nil && isOpenPRState(view.PR.State) && view.PR.BaseMismatch {
 			view.BaseBranchMismatch = planmachine.BuildBaseBranchMismatchView(
 				view.PR.Number,
 				view.PR.URL,

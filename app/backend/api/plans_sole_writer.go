@@ -544,7 +544,6 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 	if liveTabID, _ := s.reconcilePlanIssueBeforeRetry(ctx, accountKey, g, iss.Identifier); liveTabID != "" {
 		msg := fmt.Sprintf("%s already has a live worker (%s); focus it instead of launching a duplicate", iss.Identifier, liveTabID)
 		launchErr, retryErr := recordRetryFailure("attempt_already_running", msg)
-		exec.abort(errors.New(msg))
 		payload := map[string]any{
 			"code":        "attempt_already_running",
 			"error":       msg,
@@ -554,6 +553,11 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 		if launchErr != nil {
 			payload["launch_error"] = launchErr
 		}
+		exec.abort(&planStructuredError{
+			status:  http.StatusConflict,
+			payload: payload,
+			err:     errors.New(msg),
+		})
 		writeJSON(w, http.StatusConflict, payload)
 		return
 	}
@@ -584,7 +588,6 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 			var prot *planmachine.WorktreeProtectedError
 			if errors.As(cerr, &prot) {
 				launchErr, retryErr := recordRetryFailure("worktree_protected", prot.Error())
-				exec.abort(prot)
 				payload := map[string]any{
 					"code":        "worktree_protected",
 					"error":       prot.Error(),
@@ -595,6 +598,11 @@ func (s *Server) handlePlanRetry(w http.ResponseWriter, r *http.Request) {
 				if launchErr != nil {
 					payload["launch_error"] = launchErr
 				}
+				exec.abort(&planStructuredError{
+					status:  http.StatusConflict,
+					payload: payload,
+					err:     prot,
+				})
 				writeJSON(w, http.StatusConflict, payload)
 				return
 			}

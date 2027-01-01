@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   previewPlanPolicy,
   updatePlanPolicy,
@@ -73,22 +73,6 @@ export function PlanAuthorityModal({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const loadDeliverPreview = useCallback(() => {
-    if (!slug) return;
-    setPreviewLoading(true);
-    setPreviewError(null);
-    void previewPlanPolicy(slug, { authority: "deliver" })
-      .then((res) => {
-        setPreview(res);
-      })
-      .catch((err: unknown) => {
-        setPreviewError(classifyPlanStateError(err).message);
-      })
-      .finally(() => {
-        setPreviewLoading(false);
-      });
-  }, [slug]);
-
   useEffect(() => {
     if (!open) return;
     setSelected(normalizedCur);
@@ -96,17 +80,30 @@ export function PlanAuthorityModal({
     setPreviewError(null);
     setSaveError(null);
     setSaving(false);
-    if (normalizedCur === "deliver") {
-      loadDeliverPreview();
-    }
-  }, [open, normalizedCur, loadDeliverPreview]);
+  }, [open, normalizedCur]);
 
   useEffect(() => {
-    if (!open) return;
-    if (selected === "deliver") {
-      loadDeliverPreview();
+    if (!open || selected !== "deliver" || !slug) {
+      setPreviewLoading(false);
+      return;
     }
-  }, [open, selected, loadDeliverPreview]);
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    void previewPlanPolicy(slug, { authority: "deliver" })
+      .then((res) => {
+        if (!cancelled) setPreview(res);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setPreviewError(classifyPlanStateError(err).message);
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selected, slug]);
 
   if (!open) return null;
 

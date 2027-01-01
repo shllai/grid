@@ -822,11 +822,11 @@ func buildWtCreateArgs(spec EffectiveSpec, passthrough []string) []string {
 	return argv
 }
 
-// wtCreated is the decoded `wt create --json` result: the worktree's path and
-// name, its branch, the base it was cut from and that base's pinned SHA, the
-// create mode, and the init outcome. Branch, BaseRef and BaseSHA are "" where
-// the receipt carries null.
-type wtCreated struct {
+// WtCreateReceipt is the decoded `wt create --json` result: the worktree's path
+// and name, its branch, the base it was cut from and that base's pinned SHA,
+// the create mode, and the init outcome. Branch, BaseRef and BaseSHA are ""
+// where the receipt carries null.
+type WtCreateReceipt struct {
 	Path    string
 	Name    string
 	Branch  string
@@ -836,11 +836,16 @@ type wtCreated struct {
 	Init    string
 }
 
+type wtCreated = WtCreateReceipt
+
+// ErrWtCreateReceiptDecode indicates stdout could not be decoded as a wt receipt.
+var ErrWtCreateReceiptDecode = errors.New("invalid wt create receipt")
+
 // wtReceipt mirrors wt's one-line `--json` document: `ok` is true exactly when
 // wt exited 0, and `error.code` is the process exit code. A failed create after
 // the worktree exists (init failure, exit 7) also carries `result`.
 type wtReceipt struct {
-	OK     bool `json:"ok"`
+	OK     *bool `json:"ok"`
 	Result *struct {
 		Path    string  `json:"path"`
 		Name    string  `json:"name"`
@@ -854,23 +859,77 @@ type wtReceipt struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
+	Path    string `json:"path"`
+	Branch  string `json:"branch"`
+	BaseSHA string `json:"base_sha"`
 }
 
-func (r wtReceipt) created() *wtCreated {
-	if r.Result == nil {
-		return nil
-	}
+func (r wtReceipt) created() *WtCreateReceipt {
 	deref := func(p *string) string {
 		if p == nil {
 			return ""
 		}
 		return *p
 	}
-	res := r.Result
-	return &wtCreated{
-		Path: res.Path, Name: res.Name, Branch: deref(res.Branch), BaseRef: deref(res.BaseRef),
-		BaseSHA: deref(res.BaseSHA), Mode: res.Mode, Init: res.Init,
+	if r.Result != nil {
+		res := r.Result
+		return &WtCreateReceipt{
+			Path: res.Path, Name: res.Name, Branch: deref(res.Branch), BaseRef: deref(res.BaseRef),
+			BaseSHA: deref(res.BaseSHA), Mode: res.Mode, Init: res.Init,
+		}
 	}
+	if r.Path != "" {
+		return &WtCreateReceipt{Path: r.Path, Branch: r.Branch, BaseSHA: r.BaseSHA}
+	}
+	return nil
+}
+
+// DecodeWtCreateReceipt parses `wt create --json` stdout/stderr + runErr into
+// WtCreateReceipt or *WtCreateError (preserving Kept on exit-7 init failures).
+func DecodeWtCreateReceipt(stdout, stderr []byte, runErr error, allowFlat bool) (WtCreateReceipt, error) {
+	trimmed := bytes.TrimSpace(stdout)
+	if len(trimmed) == 0 {
+		return WtCreateReceipt{}, fmt.Errorf("%w: empty stdout", ErrWtCreateReceiptDecode)
+	}
+	var receipt wtReceipt
+	if decodeErr := json.Unmarshal(trimmed, &receipt); decodeErr != nil {
+		return WtCreateReceipt{}, fmt.Errorf("%w: %v", ErrWtCreateReceiptDecode, decodeErr)
+	}
+	isFailure := receipt.Error != nil || runErr != nil
+	if receipt.OK != nil {
+		if !*receipt.OK {
+			isFailure = true
+		}
+	} else if !allowFlat || (receipt.Path == "" && receipt.Result == nil) {
+		isFailure = true
+	}
+	if isFailure {
+		werr := &WtCreateError{Code: exitCodeOf(runErr), stderr: string(stderr)}
+		if receipt.Error != nil {
+			if receipt.Error.Code != 0 {
+				werr.Code = receipt.Error.Code
+			}
+			werr.Message = receipt.Error.Message
+		}
+		if werr.Message == "" {
+			if tail := strings.TrimSpace(string(stderr)); tail != "" && runErr != nil {
+				werr.Message = tail
+			} else if runErr != nil {
+				werr.Message = fmt.Sprintf("%v", runErr)
+			} else {
+				werr.Message = "wt create failed"
+			}
+		}
+		if kept := receipt.created(); kept != nil && kept.Path != "" {
+			werr.Kept = &KeptWorktree{Path: kept.Path, Name: kept.Name, Init: kept.Init}
+		}
+		return WtCreateReceipt{}, werr
+	}
+	created := receipt.created()
+	if created == nil {
+		return WtCreateReceipt{}, nil
+	}
+	return *created, nil
 }
 
 // WtCreateError is a `wt create` that reported failure in its receipt. Code is
@@ -939,33 +998,23 @@ func runWtCreate(parent context.Context, spec EffectiveSpec, passthrough []strin
 	}
 	res, runErr := stdioexec.DefaultPool.Run(parent, call)
 
-	var receipt wtReceipt
-	if decodeErr := json.Unmarshal(bytes.TrimSpace(res.Stdout), &receipt); decodeErr != nil {
-		if runErr != nil {
-			return wtCreated{}, SubprocessErr("xk riff: wt create failed: %v\n%s", runErr, strings.TrimSpace(string(res.Stderr)))
+	created, err := DecodeWtCreateReceipt(res.Stdout, res.Stderr, runErr, false)
+	if err != nil {
+		if errors.Is(err, ErrWtCreateReceiptDecode) {
+			if runErr != nil {
+				return wtCreated{}, SubprocessErr("xk riff: wt create failed: %v\n%s", runErr, strings.TrimSpace(string(res.Stderr)))
+			}
+			return wtCreated{}, SubprocessErr("xk riff: wt create printed no receipt: %v\n%s", err, strings.TrimSpace(string(res.Stderr)))
 		}
-		return wtCreated{}, SubprocessErr("xk riff: wt create printed no receipt: %v\n%s", decodeErr, strings.TrimSpace(string(res.Stderr)))
+		return wtCreated{}, err
 	}
-	if !receipt.OK || runErr != nil {
-		werr := &WtCreateError{Code: exitCodeOf(runErr), stderr: string(res.Stderr)}
-		if receipt.Error != nil {
-			werr.Code, werr.Message = receipt.Error.Code, receipt.Error.Message
-		} else {
-			werr.Message = fmt.Sprintf("%v", runErr)
-		}
-		if kept := receipt.created(); kept != nil && kept.Path != "" {
-			werr.Kept = &KeptWorktree{Path: kept.Path, Name: kept.Name, Init: kept.Init}
-		}
-		return wtCreated{}, werr
-	}
-	created := receipt.created()
-	if created == nil || created.Path == "" {
+	if created.Path == "" {
 		return wtCreated{}, SubprocessErr("xk riff: wt create receipt carries no worktree path\n%s", strings.TrimSpace(string(res.Stderr)))
 	}
 	if info, err := os.Stat(created.Path); err != nil || !info.IsDir() {
 		return wtCreated{}, SubprocessErr("xk riff: worktree path %q does not exist or is not a directory", created.Path)
 	}
-	return *created, nil
+	return created, nil
 }
 
 // exitCodeOf is the process exit code of a failed command, or ExitSubprocess

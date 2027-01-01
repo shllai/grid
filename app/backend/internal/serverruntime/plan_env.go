@@ -1,13 +1,10 @@
 package serverruntime
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -519,19 +516,24 @@ func (s GridPlanSpawner) runOrDefault() autopilot.Runner {
 }
 
 // BuildWtCreateEnv prepares the subprocess environment for `wt create`.
-// When target repo is non-Fab and does not define WORKTREE_INIT_SCRIPT in its
-// own .envrc, any inherited host-env WORKTREE_INIT_SCRIPT is stripped so a
-// daemon-inherited direnv setting (e.g. "fab sync") cannot fail wt init (SHL-134).
+// When target repo is non-Fab, any inherited host-env WORKTREE_INIT_SCRIPT is
+// stripped whenever the repo does not define WORKTREE_INIT_SCRIPT in its own
+// .envrc OR when the inherited host-env script invokes `fab` (preventing
+// leaked daemon direnv settings such as "fab sync" from failing wt init,
+// even when .envrc defines its own non-Fab script — SHL-134).
 func BuildWtCreateEnv(baseEnv []string, repoPath string, hasFab bool) []string {
-	stripHostInit := false
+	repoDefinesInit := false
 	if !hasFab {
-		_, repoDefinesInit := planmachine.ResolveRepoWorktreeInitScript(repoPath)
-		stripHostInit = !repoDefinesInit
+		_, repoDefinesInit = planmachine.ResolveRepoWorktreeInitScript(repoPath)
 	}
 	out := make([]string, 0, len(baseEnv)+3)
 	for _, kv := range baseEnv {
-		if stripHostInit && strings.HasPrefix(kv, "WORKTREE_INIT_SCRIPT=") {
-			continue
+		if !hasFab {
+			if val, isInit := strings.CutPrefix(kv, "WORKTREE_INIT_SCRIPT="); isInit {
+				if !repoDefinesInit || planmachine.ScriptInvokesFab(val) {
+					continue
+				}
+			}
 		}
 		out = append(out, kv)
 	}
@@ -543,127 +545,21 @@ func BuildWtCreateEnv(baseEnv []string, repoPath string, hasFab bool) []string {
 	return out
 }
 
-type wtCreateParsed struct {
-	Path    string
-	Branch  string
-	BaseSHA string
-}
-
-func decodeWtCreateResult(out, stderr string, runErr error) (wtCreateParsed, error) {
-	trimmed := bytes.TrimSpace([]byte(out))
-	var receipt struct {
-		OK     *bool `json:"ok"`
-		Result *struct {
-			Path    string  `json:"path"`
-			Name    string  `json:"name"`
-			Branch  *string `json:"branch"`
-			BaseSHA *string `json:"base_sha"`
-			Init    string  `json:"init"`
-		} `json:"result"`
-		Error *struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-		Path    string `json:"path"`
-		Branch  string `json:"branch"`
-		BaseSHA string `json:"base_sha"`
+func decodeWtCreateResult(out, stderr string, runErr error) (riff.WtCreateReceipt, error) {
+	rec, err := riff.DecodeWtCreateReceipt([]byte(out), []byte(stderr), runErr, true)
+	if err == nil {
+		return rec, nil
 	}
-	if len(trimmed) == 0 {
+	if errors.Is(err, riff.ErrWtCreateReceiptDecode) {
 		if runErr != nil {
 			if msg := strings.TrimSpace(stderr); msg != "" {
-				return wtCreateParsed{}, fmt.Errorf("%s: %w", msg, runErr)
+				return riff.WtCreateReceipt{}, fmt.Errorf("%s: %w", msg, runErr)
 			}
-			return wtCreateParsed{}, runErr
+			return riff.WtCreateReceipt{}, runErr
 		}
-		return wtCreateParsed{}, errors.New("parse wt create receipt: empty stdout")
+		return riff.WtCreateReceipt{}, fmt.Errorf("%w (out=%q)", err, out)
 	}
-	if uerr := json.Unmarshal(trimmed, &receipt); uerr != nil {
-		if runErr != nil {
-			if msg := strings.TrimSpace(stderr); msg != "" {
-				return wtCreateParsed{}, fmt.Errorf("%s: %w", msg, runErr)
-			}
-			return wtCreateParsed{}, runErr
-		}
-		return wtCreateParsed{}, fmt.Errorf("parse wt create receipt: %w (out=%q)", uerr, out)
-	}
-
-	deref := func(p *string) string {
-		if p == nil {
-			return ""
-		}
-		return *p
-	}
-
-	// Support both standard wt receipt (`ok: true, result: {...}`) and flat
-	// test/legacy receipt (`path`, `branch`, `base_sha` without `ok` wrapper).
-	isFailure := receipt.Error != nil || runErr != nil
-	if receipt.OK != nil {
-		if !*receipt.OK {
-			isFailure = true
-		}
-	} else if receipt.Path == "" && receipt.Result == nil {
-		isFailure = true
-	}
-	if isFailure {
-		code := wtCreateExitCode(runErr)
-		msg := ""
-		if receipt.Error != nil {
-			if receipt.Error.Code != 0 {
-				code = receipt.Error.Code
-			}
-			msg = receipt.Error.Message
-		}
-		if msg == "" {
-			if strings.TrimSpace(stderr) != "" {
-				msg = strings.TrimSpace(stderr)
-			} else if runErr != nil {
-				msg = runErr.Error()
-			} else {
-				msg = "wt create failed"
-			}
-		}
-		werr := &riff.WtCreateError{
-			Code:    code,
-			Message: msg,
-		}
-		if receipt.Result != nil && receipt.Result.Path != "" {
-			werr.Kept = &riff.KeptWorktree{
-				Path: receipt.Result.Path,
-				Name: receipt.Result.Name,
-				Init: receipt.Result.Init,
-			}
-		} else if receipt.Path != "" {
-			werr.Kept = &riff.KeptWorktree{
-				Path: receipt.Path,
-			}
-		}
-		return wtCreateParsed{}, werr
-	}
-
-	if receipt.Result != nil && receipt.Result.Path != "" {
-		return wtCreateParsed{
-			Path:    receipt.Result.Path,
-			Branch:  deref(receipt.Result.Branch),
-			BaseSHA: deref(receipt.Result.BaseSHA),
-		}, nil
-	}
-	return wtCreateParsed{
-		Path:    receipt.Path,
-		Branch:  receipt.Branch,
-		BaseSHA: receipt.BaseSHA,
-	}, nil
-}
-
-func wtCreateExitCode(err error) int {
-	var sErr *stdioexec.ExitError
-	if errors.As(err, &sErr) {
-		return sErr.ExitCode
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return riff.ExitSubprocess
+	return riff.WtCreateReceipt{}, err
 }
 
 // ResolvePlanQueueGroup derives the group tag from the first entry's repo basename.

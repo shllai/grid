@@ -593,24 +593,45 @@ export function GridV2PlanTabView({
 
   const handleQuietAction = useCallback(
     (kind: QuietActionKind, targetIssueKey?: string) => {
-      if (kind === "resume_dispatch") {
-        handleTogglePause();
-        return;
-      }
-      if (kind === "promote_authority") {
-        setAuthorityOpen(true);
-        return;
-      }
-      if (kind === "open_needs_you") {
-        if (targetIssueKey) handleSelectIssue(targetIssueKey);
-        handleOpenClearQueue(targetIssueKey);
-        return;
-      }
-      if (targetIssueKey) {
-        handleSelectIssue(targetIssueKey);
+      switch (kind) {
+        case "resume_dispatch":
+          handleTogglePause();
+          return;
+        case "promote_authority":
+          setAuthorityOpen(true);
+          return;
+        case "open_needs_you":
+          if (targetIssueKey) handleSelectIssue(targetIssueKey);
+          handleOpenClearQueue(targetIssueKey);
+          return;
+        case "assign_operator": {
+          const pill = document.querySelector<HTMLElement>(
+            `[data-testid="grid-v2-plan-operator-pill-${tab.id}"]`,
+          );
+          if (pill) {
+            pill.focus();
+            pill.click();
+          } else {
+            toast?.addToast("Assign a Plan Operator Tab from the toolbar OP pill.", "info");
+          }
+          return;
+        }
+        case "bind_host":
+          toast?.addToast(
+            "No execution host bound — select an execution host from the Plans sidebar or Execution Host menu.",
+            "info",
+          );
+          return;
+        case "review_old_base_prs":
+        case "promote_backlog":
+        case "inspect_issue":
+          if (targetIssueKey) handleSelectIssue(targetIssueKey);
+          return;
+        case "none":
+          return;
       }
     },
-    [handleOpenClearQueue, handleSelectIssue, handleTogglePause],
+    [handleOpenClearQueue, handleSelectIssue, handleTogglePause, tab.id, toast],
   );
 
   const handleDiscussIssue = useCallback(
