@@ -72,10 +72,10 @@ import {
   WebContentsView,
 } from "electron";
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, type FSWatcher, watch as fsWatch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -182,12 +182,6 @@ import {
   type DeepLinkOutcome,
 } from "./deep-link";
 import {
-  type SshTunnelConfig,
-  SshTunnelManager,
-  type SshTunnelStatus,
-  validateSshTunnelConfig,
-} from "./ssh-tunnel";
-import {
   guestNavigationAction,
   isEditorDeeplink,
   isHttpUrl,
@@ -198,33 +192,37 @@ import {
 } from "./window-open";
 import {
   addHost,
-  addSshHost,
   canAutoSwitchHostUrl,
+  dismissRetiredSshHost,
   findHostByIdentity,
   findHostByOrigin,
   HostEntry,
+  type HostIdConflict,
   HostInfo,
   HostList,
   hostInfos,
-  isHostAccentHex,
   loadHosts,
   mergeSettingsTabIntoRoute,
   migrateHostUrl,
   moveHost,
   normalizeOrigin,
+  reconcileHostHealth,
   refreshCachedHostName,
   removeHost,
+  replaceHostIdentity,
   resolveActiveHost,
+  type RetiredSshHostNotice,
   setActiveHost,
   setHostAccentColor,
   setHostCanonicalUrl,
   setHostLastPath,
   setHostName,
-  setHostSshTunnel,
   setHostUrl,
   syncHostsWithYaml,
 } from "./hosts";
+import { isValidInstanceColor } from "./host-colors";
 import {
+  isValidHostId,
   normalizeStrictOrigin,
   resolveHostsYamlPath as resolveSharedHostsYamlPath,
   shortHostLabel,
@@ -653,6 +651,7 @@ type PingResult =
   | {
       ok: true;
       origin: string;
+      hostId?: string;
       hostname: string;
       instanceName?: string;
       canonicalUrl?: string;
@@ -682,24 +681,34 @@ type ServersListResult =
   | { ok: false; error: string };
 
 type HostsListResult =
-  | { ok: true; hosts: HostInfo[] }
+  | {
+      ok: true;
+      hosts: HostInfo[];
+      retiredSshHosts?: RetiredSshHostNotice[];
+      legacyReviews?: string[];
+      yamlError?: string;
+    }
   | { ok: false; error: string };
 
 type HostsAddResult =
   | { ok: true; host: HostInfo; warning?: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; conflict?: HostIdConflict };
 
 interface HostCheckEntry {
   id: string;
   name: string;
   url: string;
   reachable: boolean;
+  hostId?: string;
+  verified?: boolean;
   latencyMs?: number;
   version?: string;
   canonicalUrl?: string;
+  instanceColor?: string;
   drift?: boolean;
   autoSwitched?: boolean;
   previousUrl?: string;
+  idConflict?: HostIdConflict;
   error?: string;
 }
 
@@ -709,7 +718,7 @@ type HostsCheckResult =
 
 type HostsSetUrlResult =
   | { ok: true; url: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; conflict?: HostIdConflict };
 
 /** `web:mode` envelope — the per-host web-tile load mode for the SPA. */
 type WebModeResult =
@@ -875,29 +884,89 @@ function routeForView(win: BrowserWindow, hostId: string): string {
 }
 
 let reconcilingHostsYaml = false;
+let lastSyncedHostsList: HostList | null = null;
+let hostsYamlWatcher: FSWatcher | null = null;
+let hostsYamlWatchDir: string | null = null;
+let hostsYamlWatchDebounce: ReturnType<typeof setTimeout> | null = null;
+
+const HOSTS_YAML_WATCH_DEBOUNCE_MS = 100;
+
+function stopHostsYamlWatcher(): void {
+  if (hostsYamlWatchDebounce !== null) {
+    clearTimeout(hostsYamlWatchDebounce);
+    hostsYamlWatchDebounce = null;
+  }
+  if (hostsYamlWatcher !== null) {
+    try {
+      hostsYamlWatcher.close();
+    } catch {
+      // ignore close errors during teardown
+    }
+    hostsYamlWatcher = null;
+    hostsYamlWatchDir = null;
+  }
+}
 
 /**
- * Reconcile `<userData>/hosts.json` with `~/.config/hexokit/hosts.yaml`
- * (refresh-on-focus + demand sync, no `fs.watch`). Fails soft on corrupt
- * `hosts.yaml` without disturbing live views or menus.
+ * Watch `dirname(hosts.yaml)` so edits from `grid hosts` CLI or local `gridd`
+ * (`POST /api/hosts/add`) are detected while Grid.app is open, including across
+ * atomic temp-file + rename replacements. Fails soft on platforms/dirs where
+ * watching is unavailable (focus + demand reconciliation remain active).
+ */
+function ensureHostsYamlWatcher(): void {
+  const yamlPath = resolveHostsYamlPath();
+  const dir = dirname(yamlPath);
+  const fileName = basename(yamlPath);
+  if (hostsYamlWatcher !== null && hostsYamlWatchDir === dir) return;
+  stopHostsYamlWatcher();
+  if (!existsSync(dir)) return;
+  try {
+    const watcher = fsWatch(dir, (_eventType, changedName) => {
+      if (changedName !== null && changedName !== "" && String(changedName) !== fileName) {
+        return;
+      }
+      if (hostsYamlWatchDebounce !== null) clearTimeout(hostsYamlWatchDebounce);
+      hostsYamlWatchDebounce = setTimeout(() => {
+        hostsYamlWatchDebounce = null;
+        reconcileHostsYaml();
+      }, HOSTS_YAML_WATCH_DEBOUNCE_MS);
+    });
+    watcher.on("error", () => {
+      stopHostsYamlWatcher();
+    });
+    hostsYamlWatcher = watcher;
+    hostsYamlWatchDir = dir;
+  } catch {
+    // Fail soft — focus and demand reconciliation still run.
+  }
+}
+
+/**
+ * Reconcile desktop host state with `~/.config/grid/hosts.yaml` (startup,
+ * debounced `fs.watch`, window focus, and demand). Fails soft on corrupt or
+ * unsupported `hosts.yaml` without disturbing live views or menus.
  */
 function reconcileHostsYaml(): void {
   if (reconcilingHostsYaml) return;
   reconcilingHostsYaml = true;
   try {
-    const res = syncHostsWithYaml(userDataDir(), resolveHostsYamlPath());
+    const yamlPath = resolveHostsYamlPath();
+    const res = syncHostsWithYaml(userDataDir(), yamlPath, lastSyncedHostsList);
     invalidateHostsCache();
+    ensureHostsYamlWatcher();
     if (res.yamlError !== undefined) {
       console.warn(`hosts.yaml reconciliation skipped: ${res.yamlError}`);
       return;
     }
+    lastSyncedHostsList = res.list;
     for (const id of res.removedIds) {
       cancelTailscaleRenameWatcher(id);
       closeHostProxyListener(id);
       destroyHostViews(id);
     }
-    if (res.changed) {
+    if (res.changed || res.removedIds.length > 0) {
       rebuildMenu();
+      notifyServersChanged();
     }
   } finally {
     reconcilingHostsYaml = false;
@@ -1271,51 +1340,74 @@ function syncActiveViewBounds(win: BrowserWindow): void {
 
 interface ViewHost {
   id: string;
+  hostId?: string;
+  verified?: boolean;
   name: string;
   url: string;
   canonicalUrl?: string;
   lastPath?: string;
-  sshTunnel?: SshTunnelConfig;
 }
 
 /**
  * Strictly in-memory per-host bearer tokens for HTTP 401 login recovery.
- * Never persisted to hosts.yaml, hosts.json, prefs.json, or localStorage,
+ * Never persisted to hosts.yaml, prefs.json, or localStorage,
  * and never sent to any other host origin or web-tile guest partition.
  */
 const hostAuthTokens = new Map<string, string>();
 
 function notifyBoundHostBindingChanged(hostId: string): void {
   const host = hostForView(hostId);
-  const tunnelStatus = host?.sshTunnel ? sshTunnelManager.getStatus(hostId) : undefined;
-  const effectiveOrigin = host?.sshTunnel ? tunnelStatus?.localOrigin ?? null : host?.url ?? null;
+  const effectiveOrigin = host?.url ?? null;
   for (const entry of views.entries) {
     if (entry.hostId === hostId && !entry.handle.webContents.isDestroyed()) {
       entry.handle.webContents.send("host:binding-changed", {
         hostId,
+        name: host?.name ?? null,
         origin: effectiveOrigin,
         canonicalUrl: host?.canonicalUrl,
-        ...(host?.sshTunnel ? { sshTunnel: host.sshTunnel, tunnelStatus } : {}),
+        ...(host?.hostId ? { verifiedHostId: host.hostId, verified: true } : { verified: false }),
       });
     }
   }
 }
 
-const sshTunnelManager = new SshTunnelManager({
-  onStatusChange: (status: SshTunnelStatus) => {
-    if (status.hostId.startsWith("__probe__")) return;
-    invalidateHostsCache();
-    notifyBoundHostBindingChanged(status.hostId);
-    notifyServersChanged();
-  },
-});
-
-async function ensureHostTunnelConnected(hostId: string, cfg: SshTunnelConfig): Promise<SshTunnelStatus> {
-  const current = sshTunnelManager.getStatus(hostId);
-  if (current.state === "connected" && current.localOrigin) {
-    return current;
+/**
+ * Migrate in-memory view/token/proxy state when a host entry promotes from an
+ * unverified/local key to a durable `host_<12>` ID (or replaces its identity).
+ */
+function rekeyLiveHostState(oldId: string, newId: string): void {
+  if (oldId === newId) return;
+  const token = hostAuthTokens.get(oldId);
+  if (token !== undefined) {
+    hostAuthTokens.set(newId, token);
+    hostAuthTokens.delete(oldId);
   }
-  return sshTunnelManager.connect(hostId, cfg);
+  const proxyState = hostProxyStates.get(oldId);
+  if (proxyState !== undefined) {
+    hostProxyStates.set(newId, proxyState);
+    hostProxyStates.delete(oldId);
+  }
+  const listener = hostProxyListeners.get(oldId);
+  if (listener !== undefined) {
+    hostProxyListeners.set(newId, listener);
+    hostProxyListeners.delete(oldId);
+  }
+  views = {
+    entries: views.entries.map((e) => (e.hostId === oldId ? { ...e, hostId: newId } : e)),
+    active: views.active.map((a) => (a.hostId === oldId ? { ...a, hostId: newId } : a)),
+  };
+  webViews = {
+    entries: webViews.entries.map((e) => (e.hostId === oldId ? { ...e, hostId: newId } : e)),
+    parked: webViews.parked.map((e) => (e.hostId === oldId ? { ...e, hostId: newId } : e)),
+  };
+  for (const [winId, pop] of popouts.entries()) {
+    if (pop.hostId === oldId) {
+      popouts.set(winId, { ...pop, hostId: newId });
+    }
+  }
+  invalidateHostsCache();
+  lastSyncedHostsList = loadHosts(userDataDir(), resolveHostsYamlPath());
+  notifyBoundHostBindingChanged(newId);
 }
 
 let cachedHostsList: HostList | null = null;
@@ -1326,30 +1418,25 @@ function invalidateHostsCache(): void {
 
 function getCachedHostsList(): HostList {
   if (cachedHostsList === null) {
-    cachedHostsList = loadHosts(userDataDir());
+    cachedHostsList = loadHosts(userDataDir(), resolveHostsYamlPath());
   }
   return cachedHostsList;
 }
 
 function toViewHost(host: HostEntry): ViewHost {
-  const effectiveUrl = host.sshTunnel
-    ? (sshTunnelManager.getStatus(host.id).localOrigin ?? host.url)
-    : host.url;
   return {
     id: host.id,
+    ...(host.hostId ? { hostId: host.hostId } : {}),
+    ...(host.verified !== undefined ? { verified: host.verified } : {}),
     name: host.name,
-    url: effectiveUrl,
+    url: host.url,
     ...(host.canonicalUrl ? { canonicalUrl: host.canonicalUrl } : {}),
     ...(host.lastPath ? { lastPath: host.lastPath } : {}),
-    ...(host.sshTunnel ? { sshTunnel: host.sshTunnel } : {}),
   };
 }
 
 function effectiveOutboundOriginForViewHost(host: HostEntry | ViewHost | null): string | null {
   if (!host) return null;
-  if (host.sshTunnel) {
-    return sshTunnelManager.getStatus(host.id).localOrigin;
-  }
   return host.url;
 }
 
@@ -1933,9 +2020,12 @@ function attachHostView(
   win: BrowserWindow,
   host: {
     id: string;
+    hostId?: string;
+    verified?: boolean;
+    name?: string;
     url: string;
+    canonicalUrl?: string;
     lastPath?: string;
-    sshTunnel?: SshTunnelConfig;
   },
   route?: string,
   options?: { openSettingsTab?: string; navigatePath?: string },
@@ -2010,18 +2100,14 @@ function attachHostView(
   blankWelcomeUnderlay(win);
   setWindowTitle(win);
   if (bundledUiEnabled && !entry.handle.webContents.isDestroyed()) {
-    const tunnelStatus = host.sshTunnel ? sshTunnelManager.getStatus(host.id) : undefined;
-    const effectiveOrigin = host.sshTunnel
-      ? (tunnelStatus?.localOrigin ?? null)
-      : (host.id === OFFLINE_HOST_ID ? null : host.url);
+    const effectiveOrigin = host.id === OFFLINE_HOST_ID ? null : host.url;
     entry.handle.webContents.send("host:binding-changed", {
       hostId: host.id,
+      ...(host.name ? { name: host.name } : {}),
       origin: effectiveOrigin,
-      ...(host.sshTunnel ? { sshTunnel: host.sshTunnel, tunnelStatus } : {}),
+      ...(host.canonicalUrl ? { canonicalUrl: host.canonicalUrl } : {}),
+      ...(host.hostId ? { verifiedHostId: host.hostId, verified: true } : { verified: false }),
     });
-  }
-  if (host.sshTunnel) {
-    void ensureHostTunnelConnected(host.id, host.sshTunnel);
   }
   // A warm flip shows a view whose SPA is already running: tell it which host
   // it replaced so its strip can slide the light from that square. A view
@@ -2580,25 +2666,22 @@ async function tryAutoSwitchHostUrl(
     normCanon.origin,
     resolveHostsYamlPath(),
     probe.canonicalUrl ?? normCanon.origin,
+    probe.hostId,
   );
   if (!migrated.ok || !migrated.changed) {
     return { switched: false, url: latest.url };
   }
   invalidateHostsCache();
-  if (!views.entries.some((e) => e.hostId === latest.id)) {
-    hostProxyStates.delete(latest.id);
-    closeHostProxyListener(latest.id);
+  lastSyncedHostsList = migrated.list;
+  if (migrated.host.id !== latest.id) {
+    rekeyLiveHostState(latest.id, migrated.host.id);
+  }
+  if (!views.entries.some((e) => e.hostId === migrated.host.id)) {
+    hostProxyStates.delete(migrated.host.id);
+    closeHostProxyListener(migrated.host.id);
   }
   if (bundledUiEnabled) {
-    for (const entry of views.entries) {
-      if (entry.hostId === latest.id && !entry.handle.webContents.isDestroyed()) {
-        entry.handle.webContents.send("host:binding-changed", {
-          hostId: latest.id,
-          origin: migrated.host.url,
-          canonicalUrl: migrated.host.canonicalUrl,
-        });
-      }
-    }
+    notifyBoundHostBindingChanged(migrated.host.id);
   }
   rebuildMenu();
   return { switched: true, url: migrated.host.url, previousUrl: latest.url };
@@ -2620,19 +2703,24 @@ function startTailscaleRenameHandoff(hostId: string, expectedOrigin: string): vo
 
   void (async () => {
     try {
+      let probedHostId: string | undefined;
       const outcome = await runTailscaleRenamePoll({
         signal: controller.signal,
         probe: async () => {
           if (controller.signal.aborted) return { ok: false };
           const ping = await pingServer(expectedOrigin, HEALTH_TIMEOUT_MS);
-          return ping.ok
-            ? { ok: true, canonicalUrl: ping.canonicalUrl }
-            : { ok: false };
+          if (ping.ok) {
+            probedHostId = ping.hostId;
+            return { ok: true, canonicalUrl: ping.canonicalUrl };
+          }
+          return { ok: false };
         },
       });
       if (!outcome.ok || controller.signal.aborted) return;
 
-      const existing = loadHosts(userDataDir()).hosts.find((h) => h.id === hostId);
+      const existing = loadHosts(userDataDir(), resolveHostsYamlPath()).hosts.find(
+        (h) => h.id === hostId,
+      );
       if (!existing || !shouldStartTailscaleRenameHandoff(existing, expectedOrigin)) return;
       const previousUrl = existing.url;
 
@@ -2642,9 +2730,11 @@ function startTailscaleRenameHandoff(hostId: string, expectedOrigin: string): vo
         expectedOrigin,
         resolveHostsYamlPath(),
         outcome.canonicalUrl ?? expectedOrigin,
+        probedHostId,
       );
       if (!migrated.ok) return;
       invalidateHostsCache();
+      lastSyncedHostsList = migrated.list;
 
       hostProxyStates.delete(hostId);
       closeHostProxyListener(hostId);
@@ -2816,13 +2906,14 @@ function rebuildMenu(): void {
  * unknown id is the store's no-op convention.
  */
 function removeHostEverywhere(id: string): void {
-  const list = loadHosts(userDataDir());
+  const list = loadHosts(userDataDir(), resolveHostsYamlPath());
   const entry = list.hosts.find((h) => h.id === id);
   if (!entry) return;
   cancelTailscaleRenameWatcher(id);
   hostAuthTokens.delete(id);
-  void sshTunnelManager.stop(id);
-  removeHost(userDataDir(), id, resolveHostsYamlPath());
+  const next = removeHost(userDataDir(), id, resolveHostsYamlPath());
+  invalidateHostsCache();
+  lastSyncedHostsList = next;
   closeHostProxyListener(id); // the loopback listener dies with its host entry
   destroyHostViews(id); // the views die with their host entry — in every window
   rebuildMenu();
@@ -2856,6 +2947,7 @@ async function confirmAndRemoveHost(id: string, parent?: BrowserWindow | null): 
 // ─── Health ping (main process — renderer stays sandboxed) ────────────────
 
 interface ParsedHealth {
+  hostId?: string;
   hostname: string;
   instanceName?: string;
   canonicalUrl?: string;
@@ -2868,25 +2960,76 @@ interface ParsedHealth {
 function parseHealthBody(body: unknown): ParsedHealth | null {
   if (typeof body !== "object" || body === null) return null;
   if (!("status" in body) || body.status !== "ok") return null;
-  const hostname =
-    "hostname" in body && typeof body.hostname === "string" ? body.hostname : "";
-  const out: ParsedHealth = { hostname };
-  if ("instanceName" in body && typeof body.instanceName === "string") {
-    const trimmed = body.instanceName.trim();
+  const hostObj =
+    "host" in body && typeof body.host === "object" && body.host !== null
+      ? (body.host as Record<string, unknown>)
+      : null;
+
+  const rawHostname =
+    "hostname" in body && typeof body.hostname === "string"
+      ? body.hostname
+      : hostObj && typeof hostObj.hostname === "string"
+        ? hostObj.hostname
+        : "";
+  const out: ParsedHealth = { hostname: rawHostname };
+
+  const rawHostId =
+    "host_id" in body && typeof body.host_id === "string"
+      ? body.host_id
+      : hostObj && typeof hostObj.id === "string"
+        ? hostObj.id
+        : undefined;
+  if (rawHostId && isValidHostId(rawHostId)) {
+    out.hostId = rawHostId;
+  }
+
+  const rawInstanceName =
+    "instanceName" in body && typeof body.instanceName === "string"
+      ? body.instanceName
+      : hostObj && typeof hostObj.instanceName === "string"
+        ? hostObj.instanceName
+        : undefined;
+  if (rawInstanceName !== undefined) {
+    const trimmed = rawInstanceName.trim();
     if (trimmed !== "") out.instanceName = trimmed;
   }
-  if ("canonicalUrl" in body && typeof body.canonicalUrl === "string") {
-    const norm = normalizeStrictOrigin(body.canonicalUrl);
+
+  const rawCanonical =
+    "canonicalUrl" in body && typeof body.canonicalUrl === "string"
+      ? body.canonicalUrl
+      : "canonical_url" in body && typeof body.canonical_url === "string"
+        ? body.canonical_url
+        : hostObj && typeof hostObj.canonicalUrl === "string"
+          ? hostObj.canonicalUrl
+          : hostObj && typeof hostObj.canonical_url === "string"
+            ? hostObj.canonical_url
+            : undefined;
+  if (rawCanonical !== undefined) {
+    const norm = normalizeStrictOrigin(rawCanonical);
     if (norm.ok) out.canonicalUrl = norm.origin;
   }
-  if ("instanceColor" in body && typeof body.instanceColor === "string") {
-    if (isHostAccentHex(body.instanceColor)) out.instanceColor = body.instanceColor;
+
+  const rawColor =
+    "instanceColor" in body && typeof body.instanceColor === "string"
+      ? body.instanceColor
+      : hostObj && typeof hostObj.instanceColor === "string"
+        ? hostObj.instanceColor
+        : undefined;
+  if (rawColor !== undefined && isValidInstanceColor(rawColor)) {
+    out.instanceColor = rawColor.trim();
   }
+
   if ("version" in body && typeof body.version === "string" && body.version !== "") {
     out.version = body.version;
   }
-  if ("os" in body && typeof body.os === "string" && body.os !== "") {
-    out.os = body.os;
+  const rawOs =
+    "os" in body && typeof body.os === "string" && body.os !== ""
+      ? body.os
+      : hostObj && typeof hostObj.os === "string" && hostObj.os !== ""
+        ? hostObj.os
+        : undefined;
+  if (rawOs !== undefined) {
+    out.os = rawOs;
   }
   if ("api" in body && typeof body.api === "object" && body.api !== null) {
     const apiObj = body.api as Record<string, unknown>;
@@ -2956,6 +3099,7 @@ async function pingServer(
   return {
     ok: true,
     origin,
+    ...(health.hostId !== undefined ? { hostId: health.hostId } : {}),
     hostname: health.hostname,
     ...(health.instanceName !== undefined ? { instanceName: health.instanceName } : {}),
     ...(health.canonicalUrl !== undefined ? { canonicalUrl: health.canonicalUrl } : {}),
@@ -3236,22 +3380,45 @@ function connectLocalHost(
   hostname: string,
   canonicalUrl?: string,
   accentColor?: string,
+  hostId?: string,
 ): IpcResult {
-  const existing = findHostByIdentity(loadHosts(userDataDir()), origin, canonicalUrl);
+  const existing = findHostByIdentity(
+    loadHosts(userDataDir(), resolveHostsYamlPath()),
+    origin,
+    canonicalUrl,
+    hostId,
+  );
   if (existing) {
-    if (canonicalUrl && existing.canonicalUrl !== canonicalUrl) {
-      setHostCanonicalUrl(userDataDir(), existing.id, canonicalUrl, resolveHostsYamlPath());
+    const reconciled = reconcileHostHealth(
+      userDataDir(),
+      existing.id,
+      {
+        hostId,
+        hostname,
+        instanceName: hostname,
+        instanceColor: accentColor,
+        canonicalUrl,
+      },
+      resolveHostsYamlPath(),
+    );
+    const targetId = reconciled.ok ? reconciled.id : existing.id;
+    if (reconciled.ok && reconciled.promotedFrom) {
+      rekeyLiveHostState(reconciled.promotedFrom, reconciled.id);
     }
-    const switched = switchToHost(win, existing.id);
-    if (switched.ok) reloadFailedView(win.id, existing);
+    const targetHost = reconciled.ok ? reconciled.host : existing;
+    const switched = switchToHost(win, targetId);
+    if (switched.ok) reloadFailedView(win.id, targetHost);
     return switched;
   }
   const added = addHost(userDataDir(), hostname, origin, {
+    hostId,
     canonicalUrl,
-    accentColor,
+    instanceColor: accentColor,
     yamlPath: resolveHostsYamlPath(),
   });
   if (!added.ok) return added;
+  invalidateHostsCache();
+  lastSyncedHostsList = added.list;
   return switchToHost(win, added.host.id); // attaches the fresh view + rebuilds the menu
 }
 
@@ -3271,7 +3438,7 @@ async function showWedgedDaemonDialog(
     defaultId: 1,
     cancelId: 1,
     message: `The ${PRODUCT_NAME} daemon reports running but isn't answering on ${origin}`,
-    detail: "Restarting briefly interrupts local SSH tunnels; they reconnect automatically.",
+    detail: "Restarting briefly interrupts local connections; they reconnect automatically.",
   });
   if (response !== 0) return { ok: true, outcome: "declined" };
   return restartAndConnectLocal(win, true, true);
@@ -3309,8 +3476,9 @@ async function startAndConnectLocal(
     hostname: string,
     canonicalUrl?: string,
     accentColor?: string,
-  ) => IpcResult | Promise<IpcResult> = (origin, hostname, canonicalUrl, accentColor) =>
-    connectLocalHost(win, origin, hostname, canonicalUrl, accentColor),
+    hostId?: string,
+  ) => IpcResult | Promise<IpcResult> = (origin, hostname, canonicalUrl, accentColor, hostId) =>
+    connectLocalHost(win, origin, hostname, canonicalUrl, accentColor, hostId),
 ): Promise<DaemonActionResult> {
   return runDaemonAction("start", async () => {
     const probe = await probeDaemonStatus();
@@ -3323,6 +3491,7 @@ async function startAndConnectLocal(
     let hostname: string;
     let canonicalUrl: string | undefined;
     let accentColor: string | undefined;
+    let hostId: string | undefined;
     if (status.state === "running") {
       hostname = shortHostLabel(status.hostname);
       const health = await pingServer(status.origin);
@@ -3330,6 +3499,7 @@ async function startAndConnectLocal(
         hostname = health.instanceName || shortHostLabel(health.hostname) || hostname;
         canonicalUrl = health.canonicalUrl;
         accentColor = health.instanceColor;
+        hostId = health.hostId;
       }
     } else {
       const args =
@@ -3349,8 +3519,9 @@ async function startAndConnectLocal(
       hostname = ping.instanceName || shortHostLabel(ping.hostname);
       canonicalUrl = ping.canonicalUrl;
       accentColor = ping.instanceColor;
+      hostId = ping.hostId;
     }
-    return await connect(status.origin, hostname, canonicalUrl, accentColor);
+    return await connect(status.origin, hostname, canonicalUrl, accentColor, hostId);
   });
 }
 
@@ -3388,6 +3559,7 @@ async function restartAndConnectLocal(
       ping.instanceName || shortHostLabel(ping.hostname),
       ping.canonicalUrl,
       ping.instanceColor,
+      ping.hostId,
     );
   }, replaceAction);
 }
@@ -3695,7 +3867,13 @@ function isHostsMutationSender(event: IpcMainInvokeEvent): boolean {
 
 function parseAddPayload(
   value: unknown,
-): { name: string; url: string; canonicalUrl?: string; nameOverride?: boolean } | null {
+): {
+  name: string;
+  url: string;
+  canonicalUrl?: string;
+  hostId?: string;
+  instanceColor?: string;
+} | null {
   if (typeof value !== "object" || value === null) return null;
   if (!("url" in value) || typeof value.url !== "string") return null;
   const name = "name" in value && typeof value.name === "string" ? value.name : "";
@@ -3704,12 +3882,24 @@ function parseAddPayload(
     const norm = normalizeStrictOrigin(value.canonicalUrl);
     if (norm.ok) canonicalUrl = norm.origin;
   }
-  const nameOverride = "nameOverride" in value && value.nameOverride === true;
+  let hostId: string | undefined;
+  if ("hostId" in value && typeof value.hostId === "string" && isValidHostId(value.hostId)) {
+    hostId = value.hostId;
+  }
+  let instanceColor: string | undefined;
+  if (
+    "instanceColor" in value &&
+    typeof value.instanceColor === "string" &&
+    isValidInstanceColor(value.instanceColor)
+  ) {
+    instanceColor = value.instanceColor.trim();
+  }
   return {
     name,
     url: value.url,
     ...(canonicalUrl !== undefined ? { canonicalUrl } : {}),
-    ...(nameOverride ? { nameOverride: true } : {}),
+    ...(hostId !== undefined ? { hostId } : {}),
+    ...(instanceColor !== undefined ? { instanceColor } : {}),
   };
 }
 
@@ -3746,17 +3936,15 @@ function duplicateIdentityError(existing: HostEntry): string {
   return `Already registered as "${existing.name}" (${existing.url})`;
 }
 
-function buildHostInfosForSender(senderId: number): Array<HostInfo & { tunnelStatus?: SshTunnelStatus }> {
+function buildHostInfosForSender(senderId: number): HostInfo[] {
   const asker = findViewByWebContentsId(views, senderId);
-  return hostInfos(loadHosts(userDataDir())).map((info) => {
+  return hostInfos(loadHosts(userDataDir(), resolveHostsYamlPath())).map((info) => {
     const max = views.entries
       .filter((e) => e.hostId === info.id)
       .reduce((best, e) => Math.max(best, e.badgeCount), 0);
     const report = hostNameplate(views, info.id);
-    const tunnelStatus = info.sshTunnel ? sshTunnelManager.getStatus(info.id) : undefined;
     return {
       ...info,
-      ...(tunnelStatus ? { tunnelStatus } : {}),
       ...(max > 0 ? { waiting: max } : {}),
       ...(report ?? {}),
       ...(asker ? { current: asker.hostId === info.id } : {}),
@@ -3963,17 +4151,14 @@ function registerIpcHandlers(): void {
       };
     }
     const host = hostForView(entry.hostId);
-    const tunnelStatus = host?.sshTunnel ? sshTunnelManager.getStatus(entry.hostId) : undefined;
-    const effectiveOrigin = host?.sshTunnel
-      ? (tunnelStatus?.localOrigin ?? null)
-      : (host?.url ?? null);
+    const effectiveOrigin = host?.url ?? null;
     return {
       mode,
       hostId: entry.hostId,
       name: host?.name ?? null,
       origin: effectiveOrigin,
       ...(host?.canonicalUrl ? { canonicalUrl: host.canonicalUrl } : {}),
-      ...(host?.sshTunnel ? { sshTunnel: host.sshTunnel, tunnelStatus } : {}),
+      ...(host?.hostId ? { verifiedHostId: host.hostId, verified: true } : { verified: false }),
     };
   });
 
@@ -4021,17 +4206,22 @@ function registerIpcHandlers(): void {
     if (!normalized.ok) return normalized;
     reconcileHostsYaml();
     const existing = findHostByIdentity(
-      loadHosts(userDataDir()),
+      loadHosts(userDataDir(), resolveHostsYamlPath()),
       normalized.origin,
       parsed.canonicalUrl,
+      parsed.hostId,
     );
     if (existing) return { ok: false, error: duplicateIdentityError(existing) };
     const result = addHost(userDataDir(), parsed.name, normalized.origin, {
+      hostId: parsed.hostId,
       canonicalUrl: parsed.canonicalUrl,
-      ...(parsed.nameOverride ? { nameOverride: true } : {}),
+      instanceColor: parsed.instanceColor,
       yamlPath: resolveHostsYamlPath(),
     });
     if (!result.ok) return result;
+    invalidateHostsCache();
+    lastSyncedHostsList = result.list;
+    ensureHostsYamlWatcher();
     return switchToHost(win, result.host.id); // attaches the fresh view + rebuilds the menu
   });
 
@@ -4260,14 +4450,18 @@ function registerIpcHandlers(): void {
     const normalized = normalizeOrigin(parsed.url);
     if (!normalized.ok) return normalized;
     reconcileHostsYaml();
-    const preMatch = findHostByIdentity(loadHosts(userDataDir()), normalized.origin);
+    const preMatch = findHostByIdentity(
+      loadHosts(userDataDir(), resolveHostsYamlPath()),
+      normalized.origin,
+    );
     if (preMatch) return { ok: false, error: duplicateIdentityError(preMatch) };
     const ping = await pingServer(normalized.origin);
     if (!ping.ok) return { ok: false, error: ping.error };
     const postMatch = findHostByIdentity(
-      loadHosts(userDataDir()),
+      loadHosts(userDataDir(), resolveHostsYamlPath()),
       normalized.origin,
       ping.canonicalUrl,
+      ping.hostId,
     );
     if (postMatch) return { ok: false, error: duplicateIdentityError(postMatch) };
     const added = addHost(
@@ -4275,12 +4469,16 @@ function registerIpcHandlers(): void {
       parsed.name.trim() || ping.instanceName || shortHostLabel(ping.hostname),
       normalized.origin,
       {
+        hostId: ping.hostId,
         canonicalUrl: ping.canonicalUrl,
-        accentColor: ping.instanceColor,
+        instanceColor: ping.instanceColor,
         yamlPath: resolveHostsYamlPath(),
       },
     );
     if (!added.ok) return added;
+    invalidateHostsCache();
+    lastSyncedHostsList = added.list;
+    ensureHostsYamlWatcher();
     return switchToHost(win, added.host.id); // attaches the fresh view + rebuilds the menu
   });
 
@@ -4334,9 +4532,9 @@ function registerIpcHandlers(): void {
     if (!isHostsMutationSender(event)) return { ok: false, error: "Not allowed" };
     const parsed = parseRenamePayload(payload);
     if (!parsed) return { ok: false, error: "Invalid request" };
-    setHostName(userDataDir(), parsed.id, parsed.name, resolveHostsYamlPath(), {
-      clearNameOverride: true,
-    });
+    const next = setHostName(userDataDir(), parsed.id, parsed.name, resolveHostsYamlPath());
+    invalidateHostsCache();
+    lastSyncedHostsList = next;
     rebuildMenu();
     return { ok: true };
   });
@@ -4610,13 +4808,24 @@ function registerIpcHandlers(): void {
     return { ok: true };
   });
 
-  // hosts:* — Settings → Remote → Other hosts (`scope="app"` in Desktop Shell).
-  // Reads and mutates THIS computer's host list (`hosts.yaml` + `hosts.json`)
+  // hosts:* — Settings → Hosts (`scope="app"` in Desktop Shell).
+  // Reads and mutates THIS computer's shared `hosts.yaml` + `prefs.json`
   // from main process with CORS-free /api/health probing and non-switching add.
   ipcMain.handle("hosts:list", (event): HostsListResult => {
     if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
     reconcileHostsYaml();
-    return { ok: true, hosts: buildHostInfosForSender(event.sender.id) };
+    const list = loadHosts(userDataDir(), resolveHostsYamlPath());
+    return {
+      ok: true,
+      hosts: buildHostInfosForSender(event.sender.id),
+      ...(list.retiredSshHosts && list.retiredSshHosts.length > 0
+        ? { retiredSshHosts: list.retiredSshHosts }
+        : {}),
+      ...(list.legacyReviews && list.legacyReviews.length > 0
+        ? { legacyReviews: list.legacyReviews }
+        : {}),
+      ...(list.yamlError ? { yamlError: list.yamlError } : {}),
+    };
   });
 
   ipcMain.handle("hosts:add", async (event, payload: unknown): Promise<HostsAddResult> => {
@@ -4627,29 +4836,33 @@ function registerIpcHandlers(): void {
     if (!normalized.ok) return normalized;
 
     reconcileHostsYaml();
-    const preMatch = findHostByIdentity(loadHosts(userDataDir()), normalized.origin);
+    const currentList = loadHosts(userDataDir(), resolveHostsYamlPath());
+    const preMatch = findHostByIdentity(currentList, normalized.origin);
     if (preMatch) return { ok: false, error: duplicateIdentityError(preMatch) };
 
     const ping = await pingServer(normalized.origin, HEALTH_TIMEOUT_MS);
     if (ping.ok) {
       const postMatch = findHostByIdentity(
-        loadHosts(userDataDir()),
+        loadHosts(userDataDir(), resolveHostsYamlPath()),
         normalized.origin,
         ping.canonicalUrl,
+        ping.hostId,
       );
       if (postMatch) return { ok: false, error: duplicateIdentityError(postMatch) };
 
       const derivedName = ping.instanceName || shortHostLabel(ping.hostname);
       const displayName = parsed.name || derivedName || normalized.origin;
-      const nameOverride = parsed.name !== "" && parsed.name !== derivedName;
       const added = addHost(userDataDir(), displayName, normalized.origin, {
+        hostId: ping.hostId,
         canonicalUrl: ping.canonicalUrl,
-        accentColor: ping.instanceColor,
-        ...(nameOverride ? { nameOverride: true } : {}),
+        instanceColor: ping.instanceColor,
         setActive: parsed.switchToHost,
         yamlPath: resolveHostsYamlPath(),
       });
       if (!added.ok) return added;
+      invalidateHostsCache();
+      lastSyncedHostsList = added.list;
+      ensureHostsYamlWatcher();
       rebuildMenu();
       if (parsed.switchToHost) {
         const win = senderWindow(event);
@@ -4668,19 +4881,15 @@ function registerIpcHandlers(): void {
       return { ok: false, error: ping.error };
     }
 
-    if (parsed.name === "") {
-      return {
-        ok: false,
-        error: `${ping.error} — provide a Name to save while offline`,
-      };
-    }
-
+    // Either client can save an address offline (missing host_id = unverified).
     const added = addHost(userDataDir(), parsed.name, normalized.origin, {
-      nameOverride: true,
       setActive: parsed.switchToHost,
       yamlPath: resolveHostsYamlPath(),
     });
     if (!added.ok) return added;
+    invalidateHostsCache();
+    lastSyncedHostsList = added.list;
+    ensureHostsYamlWatcher();
     rebuildMenu();
     if (parsed.switchToHost) {
       const win = senderWindow(event);
@@ -4695,7 +4904,7 @@ function registerIpcHandlers(): void {
     return {
       ok: true,
       host: info,
-      warning: `Added offline — ${ping.error}`,
+      warning: `Added offline (unverified) — ${ping.error}`,
     };
   });
 
@@ -4748,7 +4957,9 @@ function registerIpcHandlers(): void {
     if (!normalized.ok) return normalized;
 
     reconcileHostsYaml();
-    const existing = loadHosts(userDataDir()).hosts.find((h) => h.id === parsed.id);
+    const existing = loadHosts(userDataDir(), resolveHostsYamlPath()).hosts.find(
+      (h) => h.id === parsed.id,
+    );
     if (!existing) return { ok: false, error: "Unknown host" };
 
     const ping = await pingServer(normalized.origin, HEALTH_TIMEOUT_MS);
@@ -4760,12 +4971,18 @@ function registerIpcHandlers(): void {
       normalized.origin,
       resolveHostsYamlPath(),
       ping.canonicalUrl ?? normalized.origin,
+      ping.hostId,
     );
     if (!migrated.ok) return migrated;
 
-    if (!views.entries.some((e) => e.hostId === existing.id)) {
-      hostProxyStates.delete(existing.id);
-      closeHostProxyListener(existing.id);
+    invalidateHostsCache();
+    lastSyncedHostsList = migrated.list;
+    if (migrated.host.id !== existing.id) {
+      rekeyLiveHostState(existing.id, migrated.host.id);
+    }
+    if (!views.entries.some((e) => e.hostId === migrated.host.id)) {
+      hostProxyStates.delete(migrated.host.id);
+      closeHostProxyListener(migrated.host.id);
     }
     rebuildMenu();
     return { ok: true, url: migrated.host.url };
@@ -4785,216 +5002,142 @@ function registerIpcHandlers(): void {
     if (filterIds === null) return { ok: false, error: "Invalid request" };
     reconcileHostsYaml();
     const idSet = filterIds !== undefined ? new Set(filterIds) : null;
-    const targets = loadHosts(userDataDir()).hosts.filter(
+    const targets = loadHosts(userDataDir(), resolveHostsYamlPath()).hosts.filter(
       (h) => idSet === null || idSet.has(h.id),
     );
-    let nameRefreshed = false;
+    let registryUpdated = false;
     const results = await mapWithConcurrency(targets, HOSTS_CHECK_CONCURRENCY, async (host) => {
-      let checkUrl = host.url;
-      if (host.sshTunnel) {
-        const live = sshTunnelManager.getStatus(host.id);
-        if (live.state === "connected" && live.localOrigin) {
-          checkUrl = live.localOrigin;
-        } else {
-          const tested = await sshTunnelManager.testConnection(host.sshTunnel);
-          if (!tested.ok) {
-            return {
-              id: host.id,
-              name: host.name,
-              url: host.url,
-              reachable: false,
-              error: tested.error,
-            };
-          }
-          return {
-            id: host.id,
-            name: host.name,
-            url: host.url,
-            reachable: true,
-            latencyMs: tested.latencyMs,
-            ...(tested.version !== undefined ? { version: tested.version } : {}),
-            ...(tested.canonicalUrl !== undefined ? { canonicalUrl: tested.canonicalUrl } : {}),
-          };
-        }
-      }
-      const ping = await pingServer(checkUrl, HEALTH_TIMEOUT_MS);
+      const ping = await pingServer(host.url, HEALTH_TIMEOUT_MS);
       if (!ping.ok) {
         return {
           id: host.id,
           name: host.name,
           url: host.url,
           reachable: false,
+          ...(host.hostId ? { hostId: host.hostId, verified: true } : { verified: false }),
           error: ping.error,
         };
       }
-      let currentName = host.name;
-      const reportedName = ping.instanceName || shortHostLabel(ping.hostname);
-      if (reportedName) {
-        const refreshed = refreshCachedHostName(
-          userDataDir(),
-          host.id,
-          reportedName,
-          resolveHostsYamlPath(),
-          { forceInstanceName: Boolean(ping.instanceName) },
-        );
-        if (refreshed.changed) {
-          currentName = refreshed.name;
-          nameRefreshed = true;
-        }
+
+      // Verify identity and refresh cached name + instance_color (including clears!).
+      const reconciled = reconcileHostHealth(
+        userDataDir(),
+        host.id,
+        {
+          hostId: ping.hostId,
+          hostname: ping.hostname,
+          instanceName: ping.instanceName,
+          instanceColor: ping.instanceColor,
+          canonicalUrl: host.isLocal ? (ping.canonicalUrl ?? "") : ping.canonicalUrl,
+        },
+        resolveHostsYamlPath(),
+      );
+      if (!reconciled.ok) {
+        return {
+          id: host.id,
+          name: host.name,
+          url: host.url,
+          reachable: false,
+          ...(host.hostId ? { hostId: host.hostId, verified: true } : { verified: false }),
+          idConflict: reconciled.conflict,
+          error: reconciled.error,
+        };
       }
-      if (!host.sshTunnel && ping.canonicalUrl && canAutoSwitchHostUrl(host, ping.canonicalUrl)) {
-        const switched = await tryAutoSwitchHostUrl(host.id, ping.canonicalUrl);
+      if (reconciled.changed) {
+        registryUpdated = true;
+      }
+      if (reconciled.promotedFrom) {
+        rekeyLiveHostState(reconciled.promotedFrom, reconciled.id);
+      }
+
+      const activeEntry = reconciled.host;
+      if (ping.canonicalUrl && canAutoSwitchHostUrl(activeEntry, ping.canonicalUrl)) {
+        const switched = await tryAutoSwitchHostUrl(activeEntry.id, ping.canonicalUrl);
         if (switched.switched) {
           return {
-            id: host.id,
-            name: currentName,
+            id: activeEntry.id,
+            name: activeEntry.name,
             url: switched.url,
             reachable: true,
+            ...(activeEntry.hostId ? { hostId: activeEntry.hostId, verified: true } : { verified: false }),
             latencyMs: ping.latencyMs,
             ...(ping.version !== undefined ? { version: ping.version } : {}),
             canonicalUrl: ping.canonicalUrl,
+            ...(activeEntry.instanceColor !== undefined ? { instanceColor: activeEntry.instanceColor } : {}),
             autoSwitched: true,
             ...(switched.previousUrl !== undefined ? { previousUrl: switched.previousUrl } : {}),
           };
         }
       }
+
       const drift =
         ping.canonicalUrl !== undefined &&
-        (isLoopbackOrigin(host.url)
-          ? host.canonicalUrl !== undefined && ping.canonicalUrl !== host.canonicalUrl
-          : ping.canonicalUrl !== host.url ||
-            (host.canonicalUrl !== undefined && ping.canonicalUrl !== host.canonicalUrl));
+        (isLoopbackOrigin(activeEntry.url)
+          ? activeEntry.canonicalUrl !== undefined && ping.canonicalUrl !== activeEntry.canonicalUrl
+          : ping.canonicalUrl !== activeEntry.url);
       return {
-        id: host.id,
-        name: currentName,
-        url: host.url,
+        id: activeEntry.id,
+        name: activeEntry.name,
+        url: activeEntry.url,
         reachable: true,
+        ...(activeEntry.hostId ? { hostId: activeEntry.hostId, verified: true } : { verified: false }),
         latencyMs: ping.latencyMs,
         ...(ping.version !== undefined ? { version: ping.version } : {}),
         ...(ping.canonicalUrl !== undefined ? { canonicalUrl: ping.canonicalUrl } : {}),
+        ...(activeEntry.instanceColor !== undefined ? { instanceColor: activeEntry.instanceColor } : {}),
         ...(drift ? { drift: true } : {}),
       };
     });
-    if (nameRefreshed) {
+    if (registryUpdated) {
+      invalidateHostsCache();
+      lastSyncedHostsList = loadHosts(userDataDir(), resolveHostsYamlPath());
       rebuildMenu();
+      notifyServersChanged();
     }
     return { ok: true, results };
   });
 
-  ipcMain.handle("hosts:test-ssh", async (event, rawTunnel: unknown) => {
-    if (!isHostsSender(event) && !isWelcomeSender(event)) {
-      return { ok: false, error: "Not allowed" };
-    }
-    const validated = validateSshTunnelConfig(rawTunnel);
-    if (!validated.ok) return validated;
-    return sshTunnelManager.testConnection(validated.config);
-  });
-
-  ipcMain.handle("hosts:add-ssh", async (event, payload: unknown) => {
-    if (!isHostsSender(event) && !isWelcomeSender(event)) {
-      return { ok: false, error: "Not allowed" };
-    }
-    if (typeof payload !== "object" || payload === null) {
-      return { ok: false, error: "Invalid request" };
-    }
-    const obj = payload as Record<string, unknown>;
-    const validated = validateSshTunnelConfig(obj.sshTunnel);
-    if (!validated.ok) return validated;
-    const rawName = typeof obj.name === "string" ? obj.name.trim() : "";
-    const switchTo = obj.switchToHost === true;
-
-    const testRes = await sshTunnelManager.testConnection(validated.config);
-    if (!testRes.ok && rawName === "") {
-      return {
-        ok: false,
-        error: `${testRes.error ?? "SSH tunnel test failed"} — provide a Name to save while offline`,
-        errorCode: testRes.errorCode,
-      };
-    }
-
-    const derivedName = testRes.ok
-      ? testRes.instanceName || shortHostLabel(validated.config.target.split("@").pop() ?? validated.config.target)
-      : "";
-    const displayName = rawName || derivedName || validated.config.target;
-    const nameOverride = rawName !== "" && rawName !== derivedName;
-
-    const added = addSshHost(userDataDir(), displayName, validated.config, {
-      canonicalUrl: testRes.canonicalUrl,
-      accentColor: testRes.instanceColor,
-      ...(nameOverride ? { nameOverride: true } : {}),
-      setActive: switchTo,
-    });
-    if (!added.ok) return added;
-    rebuildMenu();
-
-    let tunnelStatus = sshTunnelManager.getStatus(added.host.id);
-    if (testRes.ok || switchTo) {
-      tunnelStatus = await sshTunnelManager.connect(added.host.id, validated.config);
-    }
-    if (switchTo) {
-      const win = senderWindow(event);
-      if (win) switchToHost(win, added.host.id);
-    }
-    const info = hostInfos(added.list).find((h) => h.id === added.host.id) ?? {
-      id: added.host.id,
-      name: added.host.name,
-      url: added.host.url,
-      active: added.list.activeId === added.host.id,
-      sshTunnel: added.host.sshTunnel,
-    };
-    return {
-      ok: true,
-      host: { ...info, tunnelStatus },
-      ...(testRes.ok ? {} : { warning: `Added offline — ${testRes.error}` }),
-    };
-  });
-
-  ipcMain.handle("hosts:update-ssh", async (event, payload: unknown) => {
+  ipcMain.handle("hosts:replace-identity", async (event, id: unknown) => {
     if (!isHostsMutationSender(event)) return { ok: false, error: "Not allowed" };
-    if (typeof payload !== "object" || payload === null) {
+    if (typeof id !== "string" || id === "") return { ok: false, error: "Invalid request" };
+    reconcileHostsYaml();
+    const existing = loadHosts(userDataDir(), resolveHostsYamlPath()).hosts.find(
+      (h) => h.id === id,
+    );
+    if (!existing) return { ok: false, error: "Unknown host" };
+    const ping = await pingServer(existing.url, HEALTH_TIMEOUT_MS);
+    if (!ping.ok) return { ok: false, error: ping.error };
+    if (!ping.hostId) return { ok: false, error: "Target host did not report a durable host_id" };
+    const replaced = replaceHostIdentity(
+      userDataDir(),
+      existing.id,
+      {
+        hostId: ping.hostId,
+        hostname: ping.hostname,
+        instanceName: ping.instanceName,
+        instanceColor: ping.instanceColor,
+        canonicalUrl: ping.canonicalUrl,
+      },
+      resolveHostsYamlPath(),
+    );
+    if (!replaced.ok) return replaced;
+    rekeyLiveHostState(replaced.previousId, replaced.host.id);
+    rebuildMenu();
+    notifyServersChanged();
+    const info = hostInfos(replaced.list).find((h) => h.id === replaced.host.id);
+    return { ok: true, host: info };
+  });
+
+  ipcMain.handle("hosts:dismiss-retired-ssh", (event, target?: unknown): IpcResult => {
+    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+    if (target !== undefined && typeof target !== "string") {
       return { ok: false, error: "Invalid request" };
     }
-    const obj = payload as Record<string, unknown>;
-    if (typeof obj.id !== "string") return { ok: false, error: "Invalid request" };
-    const updated = setHostSshTunnel(userDataDir(), obj.id, obj.sshTunnel, resolveHostsYamlPath());
-    if (!updated.ok) return updated;
-
-    hostProxyStates.delete(obj.id);
-    closeHostProxyListener(obj.id);
-    rebuildMenu();
-    const status = await sshTunnelManager.reconnect(obj.id, updated.host.sshTunnel!);
-    notifyBoundHostBindingChanged(obj.id);
-    return { ok: true, status };
-  });
-
-  ipcMain.handle("hosts:reconnect-tunnel", async (event, id: unknown) => {
-    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (typeof id !== "string") return { ok: false, error: "Invalid request" };
-    const entry = loadHosts(userDataDir()).hosts.find((h) => h.id === id);
-    if (!entry || !entry.sshTunnel) {
-      return { ok: false, error: "Host does not use an SSH tunnel" };
-    }
-    hostProxyStates.delete(id);
-    closeHostProxyListener(id);
-    const status = await sshTunnelManager.reconnect(id, entry.sshTunnel);
-    notifyBoundHostBindingChanged(id);
-    if (status.state !== "connected") {
-      return {
-        ok: false,
-        error: status.lastError ?? "Failed to reconnect SSH tunnel",
-        errorCode: status.errorCode,
-        status,
-      };
-    }
-    return { ok: true, status };
-  });
-
-  ipcMain.handle("hosts:tunnel-status", (event, id?: unknown) => {
-    if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
-    if (typeof id === "string") {
-      return { ok: true, status: sshTunnelManager.getStatus(id) };
-    }
-    return { ok: true, statuses: sshTunnelManager.listStatuses() };
+    const next = dismissRetiredSshHost(userDataDir(), target, resolveHostsYamlPath());
+    invalidateHostsCache();
+    lastSyncedHostsList = next;
+    notifyServersChanged();
+    return { ok: true };
   });
 
   ipcMain.handle("local-daemon:status", async (event): Promise<DaemonStatusResult> => {
@@ -5148,7 +5291,7 @@ function registerIpcHandlers(): void {
       hex = (payload as { hex: unknown }).hex;
       hostId = payloadFieldHostId(payload);
     }
-    if (typeof hex !== "string" || !isHostAccentHex(hex)) {
+    if (typeof hex !== "string" || (hex.trim() !== "" && !isValidInstanceColor(hex))) {
       return { ok: false, error: "Invalid request" };
     }
     const resolved = resolveSenderHostView(event, hostId);
@@ -5159,7 +5302,9 @@ function registerIpcHandlers(): void {
       return { ok: false, error: resolved.error };
     }
     const entry = resolved.entry;
-    setHostAccentColor(userDataDir(), entry.hostId, hex);
+    const next = setHostAccentColor(userDataDir(), entry.hostId, hex.trim(), resolveHostsYamlPath());
+    invalidateHostsCache();
+    lastSyncedHostsList = next;
     rawAccentReported.set(viewKey(entry.windowId, entry.hostId), true);
     notifyServersChanged(); // the host's square repaints in every strip
     return { ok: true };
@@ -5253,22 +5398,14 @@ function registerIpcHandlers(): void {
     }
     // setProxy is async — settle the host session's proxy config BEFORE the
     // guest's first loadURL, so no guest ever loads unproxied.
-    let resolvedViewHost = viewHost;
-    if (viewHost.sshTunnel) {
-      const tunnelStatus = await ensureHostTunnelConnected(viewHost.id, viewHost.sshTunnel);
-      if (tunnelStatus.state !== "connected" || !tunnelStatus.localOrigin) {
-        return { ok: false, error: tunnelStatus.lastError ?? "SSH tunnel not connected" };
-      }
-      resolvedViewHost = { ...viewHost, url: tunnelStatus.localOrigin };
-    }
-    await ensureHostProxy(resolvedViewHost);
+    await ensureHostProxy(viewHost);
     // The await opened a race window: the window may be gone now, and a
     // concurrent create for this tab may have landed while we probed — the
     // replace check above predates the await, so repeat it.
     if (win.isDestroyed()) return { ok: false, error: "No host view" };
     const raced = findWebViewBySender(webViews, event.sender.id, parsed.tabKey);
     if (raced) destroyWebView(raced);
-    createWebView(win, host, resolvedViewHost, parsed.tabKey, parsed.url, parsed.identity);
+    createWebView(win, host, viewHost, parsed.tabKey, parsed.url, parsed.identity);
     return { ok: true };
   });
 
@@ -5283,15 +5420,7 @@ function registerIpcHandlers(): void {
     if (!host) return { ok: false, error: "No host view" };
     const viewHost = hostForView(host.hostId);
     if (!viewHost) return { ok: false, error: "No host view" };
-    let resolvedViewHost = viewHost;
-    if (viewHost.sshTunnel) {
-      const tunnelStatus = await ensureHostTunnelConnected(viewHost.id, viewHost.sshTunnel);
-      if (tunnelStatus.state !== "connected" || !tunnelStatus.localOrigin) {
-        return { ok: true, mode: "legacy" };
-      }
-      resolvedViewHost = { ...viewHost, url: tunnelStatus.localOrigin };
-    }
-    const mode = await ensureHostProxy(resolvedViewHost);
+    const mode = await ensureHostProxy(viewHost);
     return { ok: true, mode };
   });
 
@@ -5959,22 +6088,14 @@ void app.whenReady().then(() => {
   });
 });
 
-let tunnelsStoppedForQuit = false;
-
-app.on("before-quit", (event) => {
+app.on("before-quit", () => {
   // The next per-window 'close' handlers keep their records (the whole set
   // restores next launch) instead of dropping them one by one.
   quitting = true;
+  stopHostsYamlWatcher();
   for (const hostId of [...pendingTailscaleRenames.keys()]) cancelTailscaleRenameWatcher(hostId);
   for (const hostId of [...hostProxyListeners.keys()]) closeHostProxyListener(hostId);
   hostAuthTokens.clear();
-  if (!tunnelsStoppedForQuit && sshTunnelManager.listStatuses().length > 0) {
-    event.preventDefault();
-    tunnelsStoppedForQuit = true;
-    void sshTunnelManager.stopAll().finally(() => {
-      app.quit();
-    });
-  }
 });
 
 app.on("window-all-closed", () => {

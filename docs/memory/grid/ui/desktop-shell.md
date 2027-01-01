@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Local UI delivery, Electron IPC and request boundaries, direct and SSH hosts, guest partitions, deep links and desktop recovery."
+description: "Local UI delivery, Electron IPC and request boundaries, shared hosts.yaml v2 registry, prefs.json viewer state, guest partitions, deep links and desktop recovery."
 ---
 # Electron host isolation
 
@@ -17,13 +17,13 @@ The trusted UI can start while every host is unavailable. `preload.ts` exposes `
 - The bundled document's CSP permits the frame schemes needed by editors and previews. Main-process `webRequest` filtering checks destinations against the individual view's host and canonical origin. Use host-resolved URLs for code-server, presented artifacts, files, proxies and GUI streams.
 - The scoped WebSocket exception strips `Origin` and `Sec-Fetch-Site` only on bound connections to `/ws/state`, `/ws/grid/terminals`, `/ws/terminals` and GUI paths. `/ws/tunnel`, unrelated origins and guest partitions stay outside that exception. The server still validates browser origins.
 - A web tile runs in a separate `WebContentsView` without the trusted preload. Its persistent session partition is `persist:rk-web:<host.id>`. The partition name is a storage key. Cookies stay separate from the shell and other hosts. `web-views.ts` manages guest visibility and lifetime as bounds, occlusion and owner windows change.
-- A renderer authentication token lives in memory for its host. Neither the direct registry nor SSH definitions hold bearer tokens.
+- A renderer authentication token lives in memory for its host. Neither `hosts.yaml` nor `prefs.json` holds bearer tokens.
 
 ## Connections and navigation
 
-`hosts-yaml.ts` shares direct origins and the CLI default with the Go registry. Cooperating writers serialize updates via a `.wlock` directory. Selecting a view is a window operation and leaves that default intact.
+`hosts-yaml.ts` and `hosts.ts` share `~/.config/grid/hosts.yaml` (schema version 2: `hosts: [{ url, host_id? }]`, verified `default_host`, optional `cache` by `host_<12>`) with the Go registry. Cooperating writers serialize updates via a `.wlock` directory and atomic rename; unsupported versions (e.g. `version: 3`), corrupt files, and legacy v1 files with unresolved defaults are never silently overwritten. `main.ts` watches the parent directory of `hosts.yaml` (plus focus and startup reconciliation) to detect CLI and local `gridd` edits while open and on next launch.
 
-`ssh-tunnel.ts` owns the desktop-only OpenSSH process. Definitions in `hosts.json` include the target, remote service port and optional SSH port and identity file. The launcher uses an argument vector and batch mode. Inspect tunnel status and local origin before diagnosing HTTP errors. `tunnel-proxy.ts` handles guest traffic for a remote host. Quitting the app tears down desktop connections while the remote server and terminal engines continue running.
+Electron's duplicate `hosts.json` store and desktop SSH tunnel management (`ssh-tunnel.ts`, SSH subprocesses, SSH IPC/preload APIs, and SSH onboarding forms) are retired. Viewer choices (active host, sidebar order, per-host `lastPaths`), local loopback host discovery, and one-time retired SSH host notices live in `<userData>/prefs.json`. Verified state is keyed by durable `host_<12>` IDs; unverified offline entries use a deterministic `unverified:<url>` key until `/api/health` verification promotes them. Mismatched `host_id` responses stop connection (`id_conflict` / `host_id_mismatch`) until the user confirms `hosts:replace-identity`. Legacy SSH-only records in `hosts.json` never become localhost registrations and surface an **Add HTTPS address** path for former SSH users. `tunnel-proxy.ts` and `web-proxy.ts` remain for WebSocket-backed web tile guest routing, and `ssh_host` remains for editor deeplinks. Selecting a view is a window operation and leaves the CLI `default_host` intact. Quitting the app tears down desktop connections while remote servers and terminal engines continue running.
 
 `deep-link.ts` (`resolveDeepLinkOutcome`) and `window-open.ts` (`parseCanonicalTabUrl`, `resolveHostTabDeeplink`) strictly validate canonical HTTPS Tab URLs (`https://<fqdn>[:port]/tab_<12>`) and `grid://open?url=<percent-encoded-canonical-HTTPS-URL>` payloads (requiring a single `url` query parameter with no fragment, path, credentials, IP literal, short hostname, `/_grid/` prefix, or arbitrary redirect target) alongside `grid://host/…` SPA routes (261231-zt4b-https-tab-links-handoff-cleanup). Origin lookup matches registered hosts via `findHostByIdentity` with zero active-host fallback:
 
@@ -35,7 +35,7 @@ The trusted UI can start while every host is unavailable. `preload.ts` exposes `
 
 ## Verification
 
-Use the Electron-free tests for `bundled-ui`, `deep-link`, `window-open`, `hosts-yaml`, `ssh-tunnel`, and `grid-v2-bridge` to exercise path traversal, origin matching, strict `grid://open` revalidation, host persistence, launch arguments, and API v2 host-scoped Page/Tab IPC isolation. `just demo bundled-ui-two-hosts` and `just test-desktop-e2e tab-link-handoff` cover offline start, two independently bound servers, cross-host `grid://open` handoff with `401` auth retention, and visible unregistered-origin errors. Test switch, reconnect and credential failure with overlapping workspace names so wrong-host routing is observable.
+Use the Electron-free tests for `bundled-ui`, `deep-link`, `window-open`, `hosts-yaml`, `hosts`, `prefs`, and `grid-v2-bridge` to exercise path traversal, origin matching, strict `grid://open` revalidation, v2 registry parsing/locking, legacy SSH retirement, ID conflict handling, local deduplication, cache refresh/clear, and API v2 host-scoped Page/Tab IPC isolation. `just test-desktop-e2e registry-v2-cutover`, `bundled-ui-two-hosts`, `bundled-recovery-and-sync`, `bundled-navigation-resources`, and `tab-link-handoff` cover offline start, live `hosts.yaml` watch sync, ID conflict recovery, retired SSH migration notice, two independently bound servers, cross-host `grid://open` handoff with `401` auth retention, and visible unregistered-origin errors. Test switch, reconnect and credential failure with overlapping workspace names so wrong-host routing is observable.
 
 ## Grid Pages API v2 desktop bridge
 

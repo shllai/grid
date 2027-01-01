@@ -290,7 +290,6 @@ const EMPTY_SELECTION: WorkspaceSelection = { visible_tab_ids: [] };
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 export function isLoopbackHostConnection(conn: HostConnection): boolean {
-  if (conn.sshTunnel) return false;
   const rawOrigin = conn.origin?.trim() || "";
   if (!rawOrigin) {
     if (typeof window !== "undefined" && window.location) {
@@ -583,13 +582,11 @@ export function GridV2WorkspaceProvider({
       const origin = srv.url.replace(/\/+$/, "");
       const base: HostConnection = {
         hostId: srv.id,
-        durableHostId: srv.id,
+        durableHostId: srv.hostId ?? srv.id,
         name: srv.name,
         origin,
         wsOrigin: toWsOrigin(origin),
         canonicalUrl: srv.canonicalUrl ?? null,
-        sshTunnel: srv.sshTunnel ?? null,
-        tunnelStatus: srv.tunnelStatus ?? null,
         mode: "bundled",
         negotiatedApiVersion: 2,
         health: null,

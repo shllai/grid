@@ -1,1278 +1,699 @@
-/**
- * node:test suite for the host-list store (run via `pnpm run test` after
- * compile — Node's built-in runner keeps app/desktop at exactly three
- * devDependencies). Compiled output is excluded from packaging via the
- * electron-builder `files` pattern.
- */
 import assert from "node:assert/strict";
-import test from "node:test";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 import {
   addHost,
-  addSshHost,
   canAutoSwitchHostUrl,
+  dismissRetiredSshHost,
   findHostByIdentity,
   findHostByOrigin,
-  findHostBySshTunnel,
   hostInfos,
-  isDirectRemoteEntry,
   isHostAccentHex,
   isTsnetOrigin,
   loadHosts,
+  localHostKey,
   mergeSettingsTabIntoRoute,
   migrateHostUrl,
   moveHost,
   normalizeOrigin,
+  reconcileHostHealth,
   refreshCachedHostName,
   removeHost,
+  replaceHostIdentity,
   resolveActiveHost,
-  saveHosts,
   setActiveHost,
   setHostAccentColor,
   setHostCanonicalUrl,
   setHostLastPath,
   setHostName,
-  setHostSshTunnel,
   setHostUrl,
   syncHostsWithYaml,
+  unverifiedHostKey,
 } from "./hosts";
 import { loadHostsYaml, saveHostsYaml } from "./hosts-yaml";
+import { loadPrefs } from "./prefs";
 
-function tmpDataDir(): string {
-  return mkdtempSync(join(tmpdir(), "rk-desktop-hosts-"));
+function makeRig(): { dir: string; yamlPath: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "grid-desktop-hosts-"));
+  const yamlPath = join(dir, "hosts.yaml");
+  return {
+    dir,
+    yamlPath,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
 }
 
-test("normalizeOrigin strips path/query and lowercases scheme+host", () => {
-  const result = normalizeOrigin("HTTP://Host:3000/some/path?x=1");
-  assert.deepEqual(result, { ok: true, origin: "http://host:3000" });
-});
+const HOST_A = "host_y8m4k2qx7n3p";
+const HOST_B = "host_0123456789ab";
+const HOST_C = "host_9876543210cd";
+const HOST_LOCAL = "host_abcdef012345";
 
-test("normalizeOrigin accepts https and preserves explicit ports", () => {
-  const result = normalizeOrigin("https://100.101.2.3:8443");
-  assert.deepEqual(result, { ok: true, origin: "https://100.101.2.3:8443" });
-});
-
-test("normalizeOrigin rejects non-http(s) schemes", () => {
-  const result = normalizeOrigin("ftp://host");
-  assert.equal(result.ok, false);
-});
-
-test("normalizeOrigin rejects garbage input", () => {
-  const result = normalizeOrigin("not a url");
-  assert.equal(result.ok, false);
-});
-
-test("loadHosts returns an empty list for a missing file", () => {
-  const dir = tmpDataDir();
-  assert.deepEqual(loadHosts(dir), { version: 1, activeId: null, hosts: [] });
-});
-
-test("loadHosts returns an empty list for corrupt JSON", () => {
-  const dir = tmpDataDir();
-  writeFileSync(join(dir, "hosts.json"), "{ not json !!", "utf8");
-  assert.deepEqual(loadHosts(dir), { version: 1, activeId: null, hosts: [] });
-});
-
-test("loadHosts returns an empty list for wrong-shape JSON", () => {
-  const dir = tmpDataDir();
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify({ version: 2, hosts: "nope" }), "utf8");
-  assert.deepEqual(loadHosts(dir), { version: 1, activeId: null, hosts: [] });
-});
-
-test("loadHosts never reads the pre-rename servers.json (no migration, no fallback)", () => {
-  const dir = tmpDataDir();
-  const legacy = {
-    version: 1,
-    activeId: "s1",
-    servers: [{ id: "s1", name: "one", url: "http://one:1" }],
-  };
-  writeFileSync(join(dir, "servers.json"), JSON.stringify(legacy), "utf8");
-  const before = readFileSync(join(dir, "servers.json"), "utf8");
-  assert.deepEqual(loadHosts(dir), { version: 1, activeId: null, hosts: [] });
-  // The old file is left on disk untouched — never read, never deleted.
-  assert.equal(readFileSync(join(dir, "servers.json"), "utf8"), before);
-});
-
-test("addHost normalizes, persists, sets active, and round-trips through load", () => {
-  const dir = tmpDataDir();
-  const result = addHost(dir, "studio-mac", "http://100.101.2.3:3000/dashboard");
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.equal(result.host.url, "http://100.101.2.3:3000");
-  assert.equal(result.list.activeId, result.host.id);
-
-  const loaded = loadHosts(dir);
-  assert.deepEqual(loaded, result.list);
-});
-
-test("addHost with an invalid URL persists nothing", () => {
-  const dir = tmpDataDir();
-  const result = addHost(dir, "bad", "ftp://host");
-  assert.equal(result.ok, false);
-  assert.deepEqual(loadHosts(dir), { version: 1, activeId: null, hosts: [] });
-});
-
-test("addHost falls back to the origin as display name when name is blank", () => {
-  const dir = tmpDataDir();
-  const result = addHost(dir, "   ", "http://localhost:3000");
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.equal(result.host.name, "http://localhost:3000");
-});
-
-test("saveHosts writes atomically to hosts.json and leaves no tmp files behind", () => {
-  const dir = tmpDataDir();
-  saveHosts(dir, { version: 1, activeId: null, hosts: [] });
-  assert.deepEqual(readdirSync(dir), ["hosts.json"]);
-  const raw: unknown = JSON.parse(readFileSync(join(dir, "hosts.json"), "utf8"));
-  assert.deepEqual(raw, { version: 1, activeId: null, hosts: [] });
-});
-
-test("removeHost of the active entry activates the first remaining", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-
-  const next = removeHost(dir, b.host.id); // b was active (added last)
-  assert.equal(next.activeId, a.host.id);
-  assert.equal(next.hosts.length, 1);
-});
-
-test("removeHost of the last entry empties the list (welcome route)", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const next = removeHost(dir, a.host.id);
-  assert.deepEqual(next, { version: 1, activeId: null, hosts: [] });
-});
-
-test("setActiveHost switches active; unknown ids are a no-op", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-
-  assert.equal(setActiveHost(dir, a.host.id).activeId, a.host.id);
-  assert.equal(setActiveHost(dir, "nope").activeId, a.host.id);
-});
-
-test("loadHosts keeps a pre-lastPath file unchanged (no field added, no entry dropped)", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "h1",
-    hosts: [{ id: "h1", name: "one", url: "http://one:1" }],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  assert.deepEqual(loadHosts(dir), stored);
-});
-
-test("loadHosts keeps a string lastPath", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "h1",
-    hosts: [{ id: "h1", name: "one", url: "http://one:1", lastPath: "/board/main" }],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  assert.deepEqual(loadHosts(dir), stored);
-});
-
-test("loadHosts drops a wrong-typed lastPath but keeps the entry and the list", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "h1",
-    hosts: [
-      { id: "h1", name: "one", url: "http://one:1", lastPath: 42 },
-      { id: "h2", name: "two", url: "http://two:2", lastPath: "/w" },
-    ],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  assert.deepEqual(loadHosts(dir), {
-    version: 1,
-    activeId: "h1",
-    hosts: [
-      { id: "h1", name: "one", url: "http://one:1" },
-      { id: "h2", name: "two", url: "http://two:2", lastPath: "/w" },
-    ],
+test("normalizeOrigin normalizes URLs, expands bare *.ts.net to HTTPS, and rejects unsafe inputs", () => {
+  assert.deepEqual(normalizeOrigin("https://Build.Tail1234.ts.net:443/tab_123?x=1"), {
+    ok: true,
+    origin: "https://build.tail1234.ts.net",
   });
-});
-
-test("setHostLastPath sets, overwrites, and round-trips through load", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  setHostLastPath(dir, a.host.id, "/s1/w1");
-  const next = setHostLastPath(dir, a.host.id, "/board/b?x=1");
-  assert.equal(next.hosts[0].lastPath, "/board/b?x=1");
-  assert.deepEqual(loadHosts(dir), next);
-  assert.deepEqual(loadHosts(dir).hosts[0], {
-    id: a.host.id,
-    name: "a",
-    url: "http://a:1",
-    lastPath: "/board/b?x=1",
+  assert.deepEqual(normalizeOrigin("grid-build.tail1234.ts.net"), {
+    ok: true,
+    origin: "https://grid-build.tail1234.ts.net",
   });
+  assert.equal(normalizeOrigin("ftp://example.com").ok, false);
+  assert.equal(normalizeOrigin("https://user:pass@build.tail1234.ts.net").ok, false);
+  assert.equal(normalizeOrigin("garbage").ok, false);
 });
 
-test("setHostLastPath with an unknown id writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
+test("zero writes to hosts.json across all host registry mutations", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    const added = addHost(dir, "Build", "https://grid-build.tail1234.ts.net", {
+      hostId: HOST_A,
+      instanceColor: "blue-3",
+      yamlPath,
+    });
+    assert.equal(added.ok, true);
+    if (!added.ok) return;
+    assert.equal(added.host.id, HOST_A);
+    assert.equal(added.host.verified, true);
+    assert.equal(added.host.accentColor, "#1289e7");
+    assert.equal(added.host.instanceColor, "blue-3");
 
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  const result = setHostLastPath(dir, "nope", "/x");
-  assert.deepEqual(result, a.list);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
+    setHostLastPath(dir, HOST_A, "/workspace/ws1", yamlPath);
+    setHostName(dir, HOST_A, "Build Primary", yamlPath);
+    setHostAccentColor(dir, HOST_A, "green-3", yamlPath);
 
-test("setHostLastPath with an unchanged value writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
+    // Local loopback entry goes to prefs.json, never hosts.yaml or hosts.json.
+    const localAdded = addHost(dir, "My Mac", "http://127.0.0.1:6133", {
+      hostId: HOST_LOCAL,
+      yamlPath,
+    });
+    assert.equal(localAdded.ok, true);
+    moveHost(dir, HOST_A, 1, yamlPath);
+    setActiveHost(dir, HOST_A, yamlPath);
 
-  const first = setHostLastPath(dir, a.host.id, "/w");
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  const again = setHostLastPath(dir, a.host.id, "/w");
-  assert.deepEqual(again, first);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
+    assert.equal(existsSync(join(dir, "hosts.json")), false, "hosts.json must never be written");
+    assert.equal(existsSync(join(dir, "prefs.json")), true, "viewer choices live in prefs.json");
+    assert.equal(existsSync(yamlPath), true, "remote registrations live in hosts.yaml");
 
-test("setHostUrl re-points the origin, drops lastPath, and round-trips", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-  setHostLastPath(dir, a.host.id, "/w");
+    const yamlLoaded = loadHostsYaml(yamlPath);
+    assert.equal(yamlLoaded.ok, true);
+    if (yamlLoaded.ok) {
+      assert.equal(yamlLoaded.file.hosts.length, 1);
+      assert.equal(yamlLoaded.file.hosts[0].url, "https://grid-build.tail1234.ts.net");
+      assert.equal(yamlLoaded.file.hosts[0].host_id, HOST_A);
+      assert.equal(yamlLoaded.file.cache?.[HOST_A]?.name, "Build Primary");
+      assert.equal(yamlLoaded.file.cache?.[HOST_A]?.instance_color, "green-3");
+    }
 
-  const next = setHostUrl(dir, a.host.id, "http://new:4100");
-  assert.equal(next.hosts[0].url, "http://new:4100");
-  assert.equal("lastPath" in next.hosts[0], false);
-  assert.deepEqual(loadHosts(dir), next);
-});
-
-test("setHostUrl leaves other fields, other entries, and the list order untouched", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-  setHostAccentColor(dir, a.host.id, "#ff0044");
-
-  const before = loadHosts(dir);
-  const next = setHostUrl(dir, a.host.id, "http://new:4100");
-  assert.deepEqual(next.hosts, [
-    { ...before.hosts[0], url: "http://new:4100" },
-    before.hosts[1],
-  ]);
-  assert.equal(next.activeId, before.activeId);
-});
-
-test("setHostUrl with an unknown id or the unchanged origin writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  assert.deepEqual(setHostUrl(dir, "nope", "http://x:1"), a.list);
-  assert.deepEqual(setHostUrl(dir, a.host.id, "http://a:1"), a.list);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("setHostName renames, trims, and round-trips through load", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const next = setHostName(dir, a.host.id, "  studio  ");
-  assert.equal(next.hosts[0].name, "studio");
-  assert.deepEqual(loadHosts(dir), next);
-});
-
-test("setHostName leaves every other field and the list order untouched", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-  setHostLastPath(dir, a.host.id, "/w");
-  setHostAccentColor(dir, a.host.id, "#ff0044");
-
-  const before = loadHosts(dir);
-  const next = setHostName(dir, a.host.id, "renamed");
-  assert.deepEqual(next.hosts, [
-    { ...before.hosts[0], name: "renamed" },
-    before.hosts[1],
-  ]);
-  assert.equal(next.activeId, before.activeId);
-});
-
-test("setHostName with an unknown id writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  const result = setHostName(dir, "nope", "x");
-  assert.deepEqual(result, a.list);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("setHostName with the unchanged name writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  const again = setHostName(dir, a.host.id, " a ");
-  assert.deepEqual(again, a.list);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("setHostName with an empty or whitespace-only name keeps the current name", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  assert.deepEqual(setHostName(dir, a.host.id, ""), a.list);
-  assert.deepEqual(setHostName(dir, a.host.id, "   "), a.list);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("findHostByOrigin prefers the active entry among same-origin duplicates", () => {
-  const first = { id: "h1", name: "one", url: "http://a:1" };
-  const second = { id: "h2", name: "two", url: "http://a:1" };
-  assert.equal(
-    findHostByOrigin({ version: 1, activeId: "h2", hosts: [first, second] }, "http://a:1"),
-    second,
-  );
-});
-
-test("findHostByOrigin falls back to the first match when the active entry has another origin", () => {
-  const first = { id: "h1", name: "one", url: "http://a:1" };
-  const second = { id: "h2", name: "two", url: "http://a:1" };
-  const other = { id: "h3", name: "three", url: "http://b:2" };
-  assert.equal(
-    findHostByOrigin(
-      { version: 1, activeId: "h3", hosts: [first, second, other] },
-      "http://a:1",
-    ),
-    first,
-  );
-});
-
-test("findHostByOrigin returns null when no entry matches the origin", () => {
-  const one = { id: "h1", name: "one", url: "http://a:1" };
-  assert.equal(
-    findHostByOrigin({ version: 1, activeId: "h1", hosts: [one] }, "http://b:2"),
-    null,
-  );
-});
-
-test("resolveActiveHost: active entry, dangling-id fallback to first, null when empty", () => {
-  const one = { id: "h1", name: "one", url: "http://one:1" };
-  const two = { id: "h2", name: "two", url: "http://two:2" };
-  assert.equal(
-    resolveActiveHost({ version: 1, activeId: "h2", hosts: [one, two] }),
-    two,
-  );
-  assert.equal(
-    resolveActiveHost({ version: 1, activeId: "gone", hosts: [one, two] }),
-    one,
-  );
-  assert.equal(resolveActiveHost({ version: 1, activeId: null, hosts: [] }), null);
-});
-
-test("hostInfos flags the active entry", () => {
-  const one = { id: "h1", name: "one", url: "http://one:1" };
-  const two = { id: "h2", name: "two", url: "http://two:2" };
-  assert.deepEqual(hostInfos({ version: 1, activeId: "h2", hosts: [one, two] }), [
-    { id: "h1", name: "one", url: "http://one:1", active: false },
-    { id: "h2", name: "two", url: "http://two:2", active: true },
-  ]);
-});
-
-test("hostInfos marks the first host active when activeId dangles", () => {
-  const one = { id: "h1", name: "one", url: "http://one:1" };
-  const two = { id: "h2", name: "two", url: "http://two:2" };
-  const infos = hostInfos({ version: 1, activeId: "gone", hosts: [one, two] });
-  assert.deepEqual(
-    infos.map((h) => h.active),
-    [true, false],
-  );
-});
-
-test("hostInfos of an empty list is empty", () => {
-  assert.deepEqual(hostInfos({ version: 1, activeId: null, hosts: [] }), []);
-});
-
-test("loadHosts silently drops legacy remote-tagged SSH tunnel entries and falls back activeId", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "old",
-    hosts: [
-      { id: "local", name: "mac", url: "http://127.0.0.1:6123" },
-      { id: "old", name: "box", url: "http://127.0.0.1:3100", remote: "box" },
-      { id: "peer", name: "loom2", url: "https://hk-loom2.tail1234.ts.net" },
-    ],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  const loaded = loadHosts(dir);
-  assert.deepEqual(loaded, {
-    version: 1,
-    activeId: "local",
-    hosts: [
-      { id: "local", name: "mac", url: "http://127.0.0.1:6123" },
-      { id: "peer", name: "loom2", url: "https://hk-loom2.tail1234.ts.net" },
-    ],
-  });
-});
-
-test("loadHosts clears activeId to null when all entries were legacy remote-tagged", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "old",
-    hosts: [{ id: "old", name: "box", url: "http://127.0.0.1:3100", remote: "box" }],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  assert.deepEqual(loadHosts(dir), { version: 1, activeId: null, hosts: [] });
-});
-
-test("loadHosts ignores wrong-typed or empty remote field without dropping entry", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "a",
-    hosts: [
-      { id: "a", name: "bad", url: "http://h:1", remote: 42 },
-      { id: "b", name: "empty", url: "http://h:2", remote: "   " },
-    ],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  const loaded = loadHosts(dir);
-  assert.equal(loaded.hosts.length, 2);
-  assert.equal("remote" in loaded.hosts[0], false);
-  assert.equal("remote" in loaded.hosts[1], false);
-});
-
-test("loadHosts keeps a pre-remote file unchanged (schema still version 1)", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "a",
-    hosts: [{ id: "a", name: "old", url: "http://h:1" }],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  const loaded = loadHosts(dir);
-  assert.equal(loaded.version, 1);
-  assert.equal(loaded.hosts.length, 1);
-});
-
-test("loadHosts keeps a string accentColor and drops a wrong-typed one (schema still version 1)", () => {
-  const dir = tmpDataDir();
-  const stored = {
-    version: 1,
-    activeId: "a",
-    hosts: [
-      { id: "a", name: "bad", url: "http://h:1", accentColor: 42 },
-      { id: "b", name: "good", url: "http://h:2", accentColor: "#8b7ff0" },
-      { id: "c", name: "plain", url: "http://h:3" },
-    ],
-  };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify(stored), "utf8");
-  const loaded = loadHosts(dir);
-  assert.equal(loaded.version, 1);
-  assert.equal(loaded.hosts.length, 3);
-  assert.equal("accentColor" in loaded.hosts[0], false);
-  assert.equal(loaded.hosts[1].accentColor, "#8b7ff0");
-  assert.equal("accentColor" in loaded.hosts[2], false);
-});
-
-test("setHostAccentColor sets, overwrites, and round-trips through load", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-
-  setHostAccentColor(dir, a.host.id, "#8b7ff0");
-  const next = setHostAccentColor(dir, a.host.id, "#4a4468");
-  assert.equal(next.hosts[0].accentColor, "#4a4468");
-  // Only the target entry is patched.
-  assert.equal("accentColor" in next.hosts[1], false);
-  assert.deepEqual(loadHosts(dir), next);
-});
-
-test("setHostAccentColor with an unknown id writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  const result = setHostAccentColor(dir, "nope", "#8b7ff0");
-  assert.deepEqual(result, a.list);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("setHostAccentColor with an unchanged value writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-
-  const first = setHostAccentColor(dir, a.host.id, "#8b7ff0");
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  const again = setHostAccentColor(dir, a.host.id, "#8b7ff0");
-  assert.deepEqual(again, first);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("moveHost reorders by id and leaves activeId untouched", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  assert.equal(a.ok, true);
-  if (!a.ok) return;
-  const b = addHost(dir, "b", "http://b:2");
-  const c = addHost(dir, "c", "http://c:3");
-  assert.equal(b.ok && c.ok, true);
-  if (!b.ok || !c.ok) return;
-
-  const next = moveHost(dir, c.host.id, 0);
-  assert.deepEqual(
-    next.hosts.map((h) => h.id),
-    [c.host.id, a.host.id, b.host.id],
-  );
-  assert.equal(next.activeId, c.host.id); // c was active (added last)
-  assert.deepEqual(loadHosts(dir), next);
-});
-
-test("moveHost clamps an out-of-range target index", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  const c = addHost(dir, "c", "http://c:3");
-  assert.equal(a.ok && b.ok && c.ok, true);
-  if (!a.ok || !b.ok || !c.ok) return;
-
-  const next = moveHost(dir, a.host.id, 5);
-  assert.deepEqual(
-    next.hosts.map((h) => h.id),
-    [b.host.id, c.host.id, a.host.id],
-  );
-});
-
-test("moveHost with an unknown id or a same-index move writes nothing", () => {
-  const dir = tmpDataDir();
-  const a = addHost(dir, "a", "http://a:1");
-  const b = addHost(dir, "b", "http://b:2");
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-
-  const before = readFileSync(join(dir, "hosts.json"), "utf8");
-  assert.deepEqual(moveHost(dir, "nope", 0).hosts, b.list.hosts);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-  assert.deepEqual(moveHost(dir, a.host.id, 0).hosts, b.list.hosts);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), before);
-});
-
-test("isHostAccentHex accepts exactly the strict #RGB/#RRGGBB/#RRGGBBAA shapes", () => {
-  for (const good of ["#fff", "#8b7ff0", "#8B7FF0", "#8b7ff0cc"]) {
-    assert.equal(isHostAccentHex(good), true, good);
-  }
-  for (const bad of [
-    "",
-    "8b7ff0",
-    "#8b7f",
-    "#8b7ff", // 5 digits
-    "#8b7ff0c", // 7 digits
-    "#gggggg",
-    " #8b7ff0",
-    "#8b7ff0 ",
-    "javascript:alert(1)",
-    "rgb(1,2,3)",
-  ]) {
-    assert.equal(isHostAccentHex(bad), false, bad);
+    const prefs = loadPrefs(dir);
+    assert.equal(prefs.hosts?.activeKey, HOST_A);
+    assert.equal(prefs.hosts?.lastPaths[HOST_A], "/workspace/ws1");
+    assert.deepEqual(prefs.hosts?.order, [HOST_LOCAL, HOST_A]);
+  } finally {
+    cleanup();
   }
 });
 
-test("hostInfos carries accentColor when the entry has one (and never fills waiting)", () => {
-  const colored = { id: "h1", name: "one", url: "http://one:1", accentColor: "#8b7ff0" };
-  const plain = { id: "h2", name: "two", url: "http://two:2" };
-  const infos = hostInfos({ version: 1, activeId: "h1", hosts: [colored, plain] });
-  assert.deepEqual(infos, [
-    { id: "h1", name: "one", url: "http://one:1", active: true, accentColor: "#8b7ff0" },
-    { id: "h2", name: "two", url: "http://two:2", active: false },
-  ]);
-  for (const info of infos) assert.equal("waiting" in info, false);
+test("offline edits: unverified entry lacks host_id and promotes cleanly to host_<12> on verification", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    // Offline add: no host_id yet -> unverified key.
+    const added = addHost(dir, "Build Offline", "https://grid-build.tail1234.ts.net", { yamlPath });
+    assert.equal(added.ok, true);
+    if (!added.ok) return;
+    const unverifiedId = unverifiedHostKey("https://grid-build.tail1234.ts.net");
+    assert.equal(added.host.id, unverifiedId);
+    assert.equal(added.host.verified, false);
+    assert.equal(added.host.name, "Build Offline");
+
+    setHostLastPath(dir, unverifiedId, "/workspace/offline-ws", yamlPath);
+
+    // Offline URL edit keeps unverified state and migrates prefs key.
+    const afterUrlEdit = setHostUrl(dir, unverifiedId, "https://grid-build-2.tail1234.ts.net", yamlPath);
+    const editedKey = unverifiedHostKey("https://grid-build-2.tail1234.ts.net");
+    assert.equal(afterUrlEdit.hosts[0].id, editedKey);
+    assert.equal(afterUrlEdit.activeId, editedKey);
+    assert.equal(afterUrlEdit.hosts[0].lastPath, undefined); // dropped on URL change
+
+    setHostLastPath(dir, editedKey, "/plan/alpha", yamlPath);
+
+    // Online verification via /api/health promotes unverified key -> durable host_<12>.
+    const verified = reconcileHostHealth(
+      dir,
+      editedKey,
+      {
+        hostId: HOST_A,
+        hostname: "build-vm.internal",
+        instanceName: "Build",
+        instanceColor: "blue-3",
+      },
+      yamlPath,
+    );
+    assert.equal(verified.ok, true);
+    if (!verified.ok) return;
+    assert.equal(verified.id, HOST_A);
+    assert.equal(verified.promotedFrom, editedKey);
+    assert.equal(verified.host.verified, true);
+    assert.equal(verified.host.name, "Build");
+    assert.equal(verified.host.instanceColor, "blue-3");
+    assert.equal(verified.host.accentColor, "#1289e7");
+    assert.equal(verified.host.lastPath, "/plan/alpha");
+    assert.equal(verified.list.activeId, HOST_A);
+
+    const yamlLoaded = loadHostsYaml(yamlPath);
+    assert.equal(yamlLoaded.ok, true);
+    if (yamlLoaded.ok) {
+      assert.equal(yamlLoaded.file.hosts[0].host_id, HOST_A);
+      assert.deepEqual(yamlLoaded.file.cache?.[HOST_A], {
+        name: "Build",
+        instance_color: "blue-3",
+      });
+    }
+  } finally {
+    cleanup();
+  }
 });
 
-test("tolerant parse for canonicalUrl and hostsYamlSeeded + hostInfos projection of canonicalUrl", () => {
-  const dir = tmpDataDir();
-  saveHosts(dir, {
-    version: 1,
-    activeId: "h1",
-    hostsYamlSeeded: true,
-    hosts: [
-      {
-        id: "h1",
-        name: "mac",
-        url: "http://127.0.0.1:6123",
-        canonicalUrl: "https://hk-mac.tail1234.ts.net",
-      },
-    ],
-  });
-  const loaded = loadHosts(dir);
-  assert.equal(loaded.hostsYamlSeeded, true);
-  assert.equal(loaded.hosts[0].canonicalUrl, "https://hk-mac.tail1234.ts.net");
-  assert.deepEqual(hostInfos(loaded), [
-    {
-      id: "h1",
-      name: "mac",
-      url: "http://127.0.0.1:6123",
-      active: true,
-      canonicalUrl: "https://hk-mac.tail1234.ts.net",
-    },
-  ]);
-
-  // Wrong types for optional fields are dropped without failing the file.
-  writeFileSync(
-    join(dir, "hosts.json"),
-    JSON.stringify({
-      version: 1,
-      activeId: "h1",
-      hostsYamlSeeded: "yes",
-      hosts: [{ id: "h1", name: "mac", url: "http://127.0.0.1:6123", canonicalUrl: 123 }],
-    }),
-    "utf8",
-  );
-  const tolerated = loadHosts(dir);
-  assert.equal("hostsYamlSeeded" in tolerated, false);
-  assert.equal("canonicalUrl" in tolerated.hosts[0], false);
-});
-
-test("isDirectRemoteEntry excludes loopback entries", () => {
-  assert.equal(
-    isDirectRemoteEntry({ id: "1", name: "local", url: "http://127.0.0.1:6123" }),
-    false,
-  );
-  assert.equal(
-    isDirectRemoteEntry({ id: "2", name: "local2", url: "http://localhost:6123" }),
-    false,
-  );
-  assert.equal(
-    isDirectRemoteEntry({ id: "3", name: "local6", url: "http://[::1]:6123" }),
-    false,
-  );
-  assert.equal(
-    isDirectRemoteEntry({ id: "5", name: "peer", url: "https://hk-loom2.tail1234.ts.net" }),
-    true,
-  );
-});
-
-test("findHostByIdentity matches origin or canonicalUrl across stored url and canonicalUrl", () => {
-  const local = {
-    id: "local-1",
-    name: "macbook",
-    url: "http://127.0.0.1:6123",
-    canonicalUrl: "https://hk-macbook.tail1234.ts.net",
-  };
-  const peer = {
-    id: "peer-1",
-    name: "loom2",
-    url: "https://hk-loom2.tail1234.ts.net",
-  };
-  const list = { version: 1 as const, activeId: "local-1", hosts: [local, peer] };
-
-  assert.equal(findHostByIdentity(list, "HTTPS://HK-MACBOOK.tail1234.ts.net:443/"), local);
-  assert.equal(
-    findHostByIdentity(list, "http://10.0.0.5:6123", "https://hk-macbook.tail1234.ts.net"),
-    local,
-  );
-  assert.equal(findHostByIdentity(list, "https://hk-loom2.tail1234.ts.net"), peer);
-  assert.equal(findHostByIdentity(list, "https://hk-other.tail1234.ts.net"), null);
-});
-
-test("syncHostsWithYaml first-launch upgrade seed preserves loopback, metadata, and merges canonicalUrl", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-  saveHosts(dir, {
-    version: 1,
-    activeId: "direct-1",
-    hosts: [
-      {
-        id: "local-1",
-        name: "macbook",
-        url: "http://127.0.0.1:6123",
-        canonicalUrl: "https://hk-macbook.tail1234.ts.net",
-      },
-      {
-        id: "direct-1",
-        name: "Loom 2",
-        url: "https://hk-loom2.tail1234.ts.net",
-        lastPath: "/work/@1",
-        accentColor: "#8b7ff0",
-      },
-    ],
-  });
-  saveHostsYaml(yamlPath, {
-    version: 1,
-    hosts: [
-      {
-        name: "self-dup",
-        url: "https://hk-macbook.tail1234.ts.net",
-      },
-      {
-        name: "box3",
-        url: "https://hk-box3.tail1234.ts.net",
-        canonical_url: "https://hk-box3.tail1234.ts.net",
-      },
-    ],
-  });
-
-  const synced = syncHostsWithYaml(dir, yamlPath);
-  assert.equal(synced.yamlError, undefined);
-  assert.equal(synced.changed, true);
-  assert.deepEqual(synced.removedIds, []);
-  assert.equal(synced.list.hostsYamlSeeded, true);
-  assert.equal(synced.list.activeId, "direct-1");
-
-  // Loopback, direct-1 (with metadata), and imported box3 — self-dup skipped.
-  assert.equal(synced.list.hosts.length, 3);
-  assert.equal(synced.list.hosts[0].id, "local-1");
-  assert.deepEqual(synced.list.hosts[1], {
-    id: "direct-1",
-    name: "Loom 2",
-    url: "https://hk-loom2.tail1234.ts.net",
-    lastPath: "/work/@1",
-    accentColor: "#8b7ff0",
-  });
-  assert.equal(synced.list.hosts[2].name, "box3");
-  assert.equal(synced.list.hosts[2].url, "https://hk-box3.tail1234.ts.net");
-  assert.equal(synced.list.hosts[2].canonicalUrl, "https://hk-box3.tail1234.ts.net");
-
-  // hosts.yaml gained loom-2 (sanitized) and never gained loopback entries.
-  const yamlAfter = loadHostsYaml(yamlPath);
-  assert.equal(yamlAfter.ok, true);
-  if (!yamlAfter.ok) return;
-  assert.deepEqual(yamlAfter.file.hosts, [
-    { name: "self-dup", url: "https://hk-macbook.tail1234.ts.net" },
-    {
-      name: "box3",
-      url: "https://hk-box3.tail1234.ts.net",
-      canonical_url: "https://hk-box3.tail1234.ts.net",
-    },
-    { name: "loom-2", url: "https://hk-loom2.tail1234.ts.net" },
-  ]);
-});
-
-test("syncHostsWithYaml subsequent sync reconciles external rename, URL update via canonical_url, add, and remove", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-  saveHosts(dir, {
-    version: 1,
-    activeId: "u1",
-    hostsYamlSeeded: true,
-    hosts: [
-      {
-        id: "local-1",
-        name: "mac",
-        url: "http://127.0.0.1:6123",
-        canonicalUrl: "https://hk-mac.tail1234.ts.net",
-      },
-      {
-        id: "u1",
-        name: "loom2",
-        url: "https://hk-loom2.tail1234.ts.net",
-        lastPath: "/work/@1",
-        accentColor: "#8b7ff0",
-        canonicalUrl: "https://hk-loom2.tail1234.ts.net",
-      },
-      {
-        id: "u2",
-        name: "gone",
-        url: "https://hk-gone.tail1234.ts.net",
-      },
-      {
-        id: "u3",
-        name: "moved",
-        url: "http://100.100.1.2:6123",
-        lastPath: "/old",
-        accentColor: "#22c55e",
-        canonicalUrl: "https://hk-moved.tail1234.ts.net",
-      },
-    ],
-  });
-  saveHostsYaml(yamlPath, {
-    version: 1,
-    hosts: [
-      {
-        name: "buildbox",
-        url: "https://hk-loom2.tail1234.ts.net",
-        canonical_url: "https://hk-loom2.tail1234.ts.net",
-      },
-      {
-        name: "moved_renamed",
-        url: "https://hk-moved.tail1234.ts.net",
-        canonical_url: "https://hk-moved.tail1234.ts.net",
-      },
-      {
-        name: "fresh",
-        url: "https://hk-fresh.tail1234.ts.net",
-      },
-      {
-        name: "self-ts",
-        url: "https://hk-mac.tail1234.ts.net",
-      },
-    ],
-  });
-
-  const res = syncHostsWithYaml(dir, yamlPath);
-  assert.equal(res.changed, true);
-  assert.deepEqual(res.removedIds, ["u2"]);
-  assert.equal(res.list.activeId, "u1");
-  assert.equal(res.list.hosts.length, 4);
-
-  // u1 renamed in place keeping id, accentColor, and lastPath.
-  assert.deepEqual(res.list.hosts[1], {
-    id: "u1",
-    name: "buildbox",
-    url: "https://hk-loom2.tail1234.ts.net",
-    lastPath: "/work/@1",
-    accentColor: "#8b7ff0",
-    canonicalUrl: "https://hk-loom2.tail1234.ts.net",
-  });
-  // u3 matched via canonical_url fallback: keeps id, accentColor, and lastPath, updates url/name.
-  assert.deepEqual(res.list.hosts[2], {
-    id: "u3",
-    name: "moved_renamed",
-    url: "https://hk-moved.tail1234.ts.net",
-    lastPath: "/old",
-    accentColor: "#22c55e",
-    canonicalUrl: "https://hk-moved.tail1234.ts.net",
-  });
-  // fresh appended; self-ts skipped.
-  assert.equal(res.list.hosts[3].name, "fresh");
-  assert.equal(res.list.hosts[3].url, "https://hk-fresh.tail1234.ts.net");
-});
-
-test("syncHostsWithYaml fails soft on corrupt hosts.yaml and suppresses no-op writes", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-  saveHostsYaml(yamlPath, {
-    version: 1,
-    hosts: [{ name: "loom2", url: "https://hk-loom2.tail1234.ts.net" }],
-  });
-  saveHosts(dir, {
-    version: 1,
-    activeId: "u1",
-    hostsYamlSeeded: true,
-    hosts: [{ id: "u1", name: "loom2", url: "https://hk-loom2.tail1234.ts.net" }],
-  });
-
-  // No-op sync: hosts.json must not be rewritten (verify via sentinel whitespace).
-  const beforeJson = readFileSync(join(dir, "hosts.json"), "utf8") + "   \n";
-  writeFileSync(join(dir, "hosts.json"), beforeJson, "utf8");
-  const noop = syncHostsWithYaml(dir, yamlPath);
-  assert.equal(noop.changed, false);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), beforeJson);
-
-  // Corrupt YAML: fail soft and leave both files untouched.
-  const corruptYaml = "version: 2\nhosts: []\n";
-  writeFileSync(yamlPath, corruptYaml, "utf8");
-  const bad = syncHostsWithYaml(dir, yamlPath);
-  assert.equal(bad.changed, false);
-  assert.deepEqual(bad.removedIds, []);
-  assert.equal(typeof bad.yamlError, "string");
-  assert.equal(readFileSync(yamlPath, "utf8"), corruptYaml);
-  assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), beforeJson);
-});
-
-test("addHost, removeHost, setHostName, setHostUrl, and setHostCanonicalUrl align with hosts.yaml", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-
-  // Loopback entry stays out of hosts.yaml.
-  const local = addHost(dir, "mac", "http://127.0.0.1:6123", {
-    canonicalUrl: "https://hk-mac.tail1234.ts.net",
-    yamlPath,
-  });
-  assert.equal(local.ok, true);
-  if (!local.ok) return;
-
-  // Direct remote writes to hosts.yaml with setActive: false preserving activeId.
-  const peer = addHost(dir, "Loom 2", "https://hk-loom2.tail1234.ts.net", {
-    canonicalUrl: "https://hk-loom2.tail1234.ts.net",
-    accentColor: "#8b7ff0",
-    setActive: false,
-    yamlPath,
-  });
-  assert.equal(peer.ok, true);
-  if (!peer.ok) return;
-  assert.equal(peer.list.activeId, local.host.id);
-
-  let y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok, true);
-  if (!y.ok) return;
-  assert.deepEqual(y.file.hosts, [
-    {
-      name: "loom-2",
-      url: "https://hk-loom2.tail1234.ts.net",
-      canonical_url: "https://hk-loom2.tail1234.ts.net",
-    },
-  ]);
-
-  setHostName(dir, peer.host.id, "box2", yamlPath);
-  setHostCanonicalUrl(dir, peer.host.id, "", yamlPath);
-  setHostUrl(dir, peer.host.id, "https://hk-box2.tail1234.ts.net", yamlPath);
-  y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok, true);
-  if (!y.ok) return;
-  assert.deepEqual(y.file.hosts, [
-    { name: "box2", url: "https://hk-box2.tail1234.ts.net" },
-  ]);
-
-  setHostCanonicalUrl(dir, local.host.id, "https://hk-mac-2.tail1234.ts.net", yamlPath);
-  assert.equal(
-    loadHosts(dir).hosts.find((h) => h.id === local.host.id)?.canonicalUrl,
-    "https://hk-mac-2.tail1234.ts.net",
-  );
-
-  removeHost(dir, peer.host.id, yamlPath);
-  y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok, true);
-  if (!y.ok) return;
-  assert.deepEqual(y.file.hosts, []);
-});
-
-test("isTsnetOrigin and canAutoSwitchHostUrl enforce strict *.ts.net eligibility", () => {
-  assert.equal(isTsnetOrigin("https://loom2.tail1234.ts.net"), true);
-  assert.equal(isTsnetOrigin("HTTPS://HK-LOOM2.TAIL1234.TS.NET:443/api"), true);
-  assert.equal(isTsnetOrigin("https://ts.net"), false);
-  assert.equal(isTsnetOrigin("https://rk.company.com"), false);
-  assert.equal(isTsnetOrigin("http://127.0.0.1:6123"), false);
-
-  const tsEntry = { id: "1", name: "loom2", url: "https://loom2.tail1234.ts.net" };
-  assert.equal(canAutoSwitchHostUrl(tsEntry, "https://hk-loom2.tail1234.ts.net"), true);
-  assert.equal(canAutoSwitchHostUrl(tsEntry, "HTTPS://LOOM2.tail1234.ts.net:443"), false);
-  assert.equal(canAutoSwitchHostUrl(tsEntry, "https://rk.company.com"), false);
-  assert.equal(canAutoSwitchHostUrl(tsEntry, undefined), false);
-
-  assert.equal(
-    canAutoSwitchHostUrl(
-      { id: "2", name: "local", url: "http://127.0.0.1:6123" },
-      "https://hk-mac.tail1234.ts.net",
-    ),
-    false,
-  );
-  assert.equal(
-    canAutoSwitchHostUrl(
-      { id: "4", name: "corp", url: "https://rk.company.com" },
-      "https://hk-corp.tail1234.ts.net",
-    ),
-    false,
-  );
-});
-
-test("migrateHostUrl updates url and canonicalUrl in place, preserves metadata and order, and rejects collisions", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-  const a = addHost(dir, "alpha", "https://alpha.tail1234.ts.net", {
-    canonicalUrl: "https://alpha.tail1234.ts.net",
-    yamlPath,
-  });
-  const b = addHost(dir, "loom2", "https://loom2.tail1234.ts.net", {
-    canonicalUrl: "https://loom2.tail1234.ts.net",
-    accentColor: "#8b7ff0",
-    yamlPath,
-  });
-  assert.equal(a.ok && b.ok, true);
-  if (!a.ok || !b.ok) return;
-  setHostLastPath(dir, b.host.id, "/work/@3");
-
-  const migrated = migrateHostUrl(
-    dir,
-    b.host.id,
-    "HTTPS://HK-LOOM2.tail1234.ts.net:443/extra",
-    yamlPath,
-  );
-  assert.equal(migrated.ok, true);
-  if (!migrated.ok) return;
-  assert.equal(migrated.changed, true);
-  assert.deepEqual(migrated.host, {
-    id: b.host.id,
-    name: "loom2",
-    url: "https://hk-loom2.tail1234.ts.net",
-    canonicalUrl: "https://hk-loom2.tail1234.ts.net",
-    lastPath: "/work/@3",
-    accentColor: "#8b7ff0",
-  });
-  assert.deepEqual(
-    migrated.list.hosts.map((h) => h.id),
-    [a.host.id, b.host.id],
-  );
-
-  const yamlLoaded = loadHostsYaml(yamlPath);
-  assert.equal(yamlLoaded.ok, true);
-  if (!yamlLoaded.ok) return;
-  assert.deepEqual(yamlLoaded.file.hosts[1], {
-    name: "loom2",
-    url: "https://hk-loom2.tail1234.ts.net",
-    canonical_url: "https://hk-loom2.tail1234.ts.net",
-  });
-
-  // Collision against alpha fails without mutating hosts.json or hosts.yaml.
-  const collision = migrateHostUrl(
-    dir,
-    b.host.id,
-    "https://alpha.tail1234.ts.net",
-    yamlPath,
-  );
-  assert.equal(collision.ok, false);
-  assert.equal(loadHosts(dir).hosts[1].url, "https://hk-loom2.tail1234.ts.net");
-});
-
-test("mergeSettingsTabIntoRoute preserves pathname and search params while setting settings tab", () => {
-  assert.equal(mergeSettingsTabIntoRoute(undefined, "hosts"), "/?settings=hosts");
-  assert.equal(mergeSettingsTabIntoRoute("", "hosts"), "/?settings=hosts");
-  assert.equal(mergeSettingsTabIntoRoute("/", "hosts"), "/?settings=hosts");
-  assert.equal(mergeSettingsTabIntoRoute("/work/@3", "hosts"), "/work/@3?settings=hosts");
-  assert.equal(
-    mergeSettingsTabIntoRoute("/work/@3?layout=split&settings=general", "hosts"),
-    "/work/@3?layout=split&settings=hosts",
-  );
-  assert.equal(mergeSettingsTabIntoRoute("//evil.com/path", "hosts"), "/?settings=hosts");
-});
-
-test("refreshCachedHostName updates hosts.json and hosts.yaml when changed and skips on collision", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-  const alpha = addHost(dir, "alpha", "https://alpha.tail1234.ts.net", { yamlPath });
-  const peer = addHost(dir, "old-name", "https://loom2.tail1234.ts.net", { yamlPath });
-  const local = addHost(dir, "macbook", "http://127.0.0.1:6123", { yamlPath });
-  assert.equal(alpha.ok && peer.ok && local.ok, true);
-  if (!alpha.ok || !peer.ok || !local.ok) return;
-
-  // Unambiguous direct-remote rename updates both hosts.yaml and hosts.json.
-  const renamed = refreshCachedHostName(dir, peer.host.id, "New Name", yamlPath);
-  assert.equal(renamed.changed, true);
-  assert.equal(renamed.name, "new-name");
-  assert.equal(loadHosts(dir).hosts[1].name, "new-name");
-  const yamlAfter = loadHostsYaml(yamlPath);
-  assert.equal(yamlAfter.ok, true);
-  if (!yamlAfter.ok) return;
-  assert.deepEqual(
-    yamlAfter.file.hosts.map((h) => h.name),
-    ["alpha", "new-name"],
-  );
-
-  // Collision against existing "alpha" preserves "new-name" untouched.
-  const collided = refreshCachedHostName(dir, peer.host.id, "Alpha", yamlPath);
-  assert.equal(collided.changed, false);
-  assert.equal(collided.name, "new-name");
-  assert.equal(loadHosts(dir).hosts[1].name, "new-name");
-
-  // Loopback host refreshes in hosts.json without entering hosts.yaml.
-  const localRenamed = refreshCachedHostName(dir, local.host.id, "Mac Studio", yamlPath);
-  assert.equal(localRenamed.changed, true);
-  assert.equal(localRenamed.name, "Mac Studio");
-  assert.equal(loadHosts(dir).hosts[2].name, "Mac Studio");
-});
-
-test("nameOverride persists tolerantly in hosts.json, guards OS-hostname refresh, and yields to forceInstanceName", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-
-  // Auto-derived host (no nameOverride) updates from ip-10-12-4-88 -> aws-02.
-  const autoHost = addHost(dir, "ip-10-12-4-88", "https://hk-aws-02.tail1234.ts.net", {
-    yamlPath,
-  });
-  // Manually aliased host (nameOverride: true) stays pinned across OS hostname updates.
-  const customHost = addHost(dir, "my-box", "https://hk-aws-03.tail1234.ts.net", {
-    nameOverride: true,
-    yamlPath,
-  });
-  assert.equal(autoHost.ok && customHost.ok, true);
-  if (!autoHost.ok || !customHost.ok) return;
-
-  assert.equal(loadHosts(dir).hosts[0].nameOverride, undefined);
-  assert.equal(loadHosts(dir).hosts[1].nameOverride, true);
-
-  const autoRefreshed = refreshCachedHostName(dir, autoHost.host.id, "aws-02", yamlPath);
-  assert.equal(autoRefreshed.changed, true);
-  assert.equal(autoRefreshed.name, "aws-02");
-  assert.equal(loadHosts(dir).hosts[0].name, "aws-02");
-
-  // OS hostname update without forceInstanceName does not overwrite manual alias.
-  const customSkipped = refreshCachedHostName(dir, customHost.host.id, "aws-03", yamlPath);
-  assert.equal(customSkipped.changed, false);
-  assert.equal(customSkipped.name, "my-box");
-  assert.equal(loadHosts(dir).hosts[1].name, "my-box");
-
-  // Explicit instance_name (forceInstanceName: true) overrides manual alias and clears nameOverride.
-  const customForced = refreshCachedHostName(dir, customHost.host.id, "Build 03", yamlPath, {
-    forceInstanceName: true,
-  });
-  assert.equal(customForced.changed, true);
-  assert.equal(customForced.name, "build-03");
-  assert.equal(loadHosts(dir).hosts[1].name, "build-03");
-  assert.equal(loadHosts(dir).hosts[1].nameOverride, undefined);
-
-  // Tolerant parse drops wrong-typed or false nameOverride without failing file.
-  writeFileSync(
-    join(dir, "hosts.json"),
-    JSON.stringify({
-      version: 1,
-      activeId: autoHost.host.id,
+test("no cache: deleting cache from hosts.yaml keeps registrations, identity checks, default_host, and viewer prefs intact", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    saveHostsYaml(yamlPath, {
+      version: 2,
       hosts: [
-        { id: "h1", name: "one", url: "https://one.tail1234.ts.net", nameOverride: "yes" },
-        { id: "h2", name: "two", url: "https://two.tail1234.ts.net", nameOverride: false },
-        { id: "h3", name: "three", url: "https://three.tail1234.ts.net", nameOverride: true },
+        { url: "https://grid-build.tail1234.ts.net", host_id: HOST_A },
+        { url: "https://grid-stage.tail1234.ts.net", host_id: HOST_B },
       ],
-    }),
-    "utf8",
-  );
-  const parsed = loadHosts(dir);
-  assert.equal("nameOverride" in parsed.hosts[0], false);
-  assert.equal("nameOverride" in parsed.hosts[1], false);
-  assert.equal(parsed.hosts[2].nameOverride, true);
+      default_host: HOST_A,
+    });
+    setActiveHost(dir, HOST_B, yamlPath);
+    setHostLastPath(dir, HOST_B, "/workspace/stage", yamlPath);
 
-  // setHostName does not lock nameOverride and clears it when requested.
-  const renamed = setHostName(dir, "h3", "three-new", undefined, { clearNameOverride: true });
-  assert.equal(renamed.hosts[2].name, "three-new");
-  assert.equal("nameOverride" in renamed.hosts[2], false);
-});
-
-test("desktop window switches (setActiveHost) and host mutations preserve CLI default_host properly", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
-  saveHostsYaml(yamlPath, {
-    version: 1,
-    default_host: "vm-a",
-    hosts: [
-      { id: undefined as never, name: "vm-a", url: "https://vm-a.tail1234.ts.net", canonical_url: "https://vm-a.tail1234.ts.net" } as never,
-      { id: undefined as never, name: "vm-b", url: "https://vm-b.tail1234.ts.net", canonical_url: "https://vm-b.tail1234.ts.net" } as never,
-    ].map(({ name, url, canonical_url }) => ({ name, url, canonical_url })),
-  });
-
-  const synced = syncHostsWithYaml(dir, yamlPath);
-  assert.equal(synced.yamlError, undefined);
-  const vmA = synced.list.hosts.find((h) => h.name === "vm-a");
-  const vmB = synced.list.hosts.find((h) => h.name === "vm-b");
-  assert.ok(vmA && vmB);
-
-  // Switching active desktop window from vm-a to vm-b must NEVER modify default_host in hosts.yaml.
-  const yamlBeforeSwitch = readFileSync(yamlPath, "utf8");
-  setActiveHost(dir, vmA.id);
-  setActiveHost(dir, vmB.id);
-  assert.equal(readFileSync(yamlPath, "utf8"), yamlBeforeSwitch);
-  const yAfterSwitch = loadHostsYaml(yamlPath);
-  assert.equal(yAfterSwitch.ok && yAfterSwitch.file.default_host, "vm-a");
-
-  // Adding a third host preserves default_host: vm-a.
-  const vmC = addHost(dir, "vm-c", "http://10.0.0.3:6133", { setActive: false, yamlPath });
-  assert.equal(vmC.ok, true);
-  let y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok && y.file.default_host, "vm-a");
-
-  // Editing URL of vm-b preserves default_host: vm-a.
-  setHostUrl(dir, vmB.id, "https://vm-b2.tail1234.ts.net", yamlPath);
-  y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok && y.file.default_host, "vm-a");
-
-  // Renaming default host vm-a -> vm-prod syncs default_host to vm-prod.
-  setHostName(dir, vmA.id, "vm-prod", yamlPath);
-  y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok && y.file.default_host, "vm-prod");
-
-  // Removing non-default vm-b preserves default_host: vm-prod.
-  removeHost(dir, vmB.id, yamlPath);
-  y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok && y.file.default_host, "vm-prod");
-
-  // Removing default host vm-prod clears default_host.
-  removeHost(dir, vmA.id, yamlPath);
-  y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok, true);
-  if (y.ok) {
-    assert.equal(y.file.default_host, undefined);
+    const list = loadHosts(dir, yamlPath);
+    assert.equal(list.yamlError, undefined);
+    assert.equal(list.defaultHostId, HOST_A);
+    assert.equal(list.activeId, HOST_B);
+    assert.equal(list.hosts.length, 2);
+    assert.equal(list.hosts[0].id, HOST_A);
+    assert.equal(list.hosts[0].verified, true);
+    assert.equal(list.hosts[0].isDefault, true);
+    assert.equal(list.hosts[0].name, "grid-build"); // fallback label from origin
+    assert.equal(list.hosts[0].accentColor, undefined);
+    assert.equal(list.hosts[1].lastPath, "/workspace/stage");
+  } finally {
+    cleanup();
   }
 });
 
-test("SSH-tunneled hosts stay desktop-only in hosts.json, never enter hosts.yaml, and survive sync", () => {
-  const dir = tmpDataDir();
-  const yamlPath = join(dir, "config", "hosts.yaml");
+test("refreshing host health updates name and color including clears", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    addHost(dir, "Build", "https://grid-build.tail1234.ts.net", {
+      hostId: HOST_A,
+      instanceColor: "blue-3",
+      yamlPath,
+    });
 
-  const added = addSshHost(dir, "remote-vm", { target: "ubuntu@vm.example", remotePort: 6133, sshPort: 2222 });
-  assert.equal(added.ok, true);
-  if (!added.ok) return;
+    // Clear instanceColor and clear instanceName (falls back to shortHostLabel(hostname)).
+    const cleared = reconcileHostHealth(
+      dir,
+      HOST_A,
+      {
+        hostId: HOST_A,
+        hostname: "prod-vm-01.us-east1.internal",
+        instanceName: "",
+        instanceColor: "",
+      },
+      yamlPath,
+    );
+    assert.equal(cleared.ok, true);
+    if (!cleared.ok) return;
+    assert.equal(cleared.changed, true);
+    assert.equal(cleared.host.name, "prod-vm-01");
+    assert.equal(cleared.host.instanceColor, undefined);
+    assert.equal(cleared.host.accentColor, undefined);
 
-  assert.equal(isDirectRemoteEntry(added.host), false);
-  assert.deepEqual(added.host.sshTunnel, {
-    target: "ubuntu@vm.example",
-    remotePort: 6133,
-    sshPort: 2222,
-  });
+    const yamlAfter = loadHostsYaml(yamlPath);
+    assert.equal(yamlAfter.ok, true);
+    if (yamlAfter.ok) {
+      assert.deepEqual(yamlAfter.file.cache?.[HOST_A], { name: "prod-vm-01" });
+    }
 
-  // Duplicate SSH tunnel target+ports is rejected.
-  const dup = addSshHost(dir, "dup", { target: "ubuntu@vm.example", remotePort: 6133, sshPort: 2222 });
-  assert.equal(dup.ok, false);
+    // Re-set via setHostAccentColor and then clear with "".
+    const colored = setHostAccentColor(dir, HOST_A, "rose-2", yamlPath);
+    assert.equal(colored.hosts[0].accentColor, "#fc7a9d");
+    const clearedAgain = setHostAccentColor(dir, HOST_A, "", yamlPath);
+    assert.equal(clearedAgain.hosts[0].accentColor, undefined);
+    assert.equal(clearedAgain.hosts[0].instanceColor, undefined);
+  } finally {
+    cleanup();
+  }
+});
 
-  // Adding a local direct loopback host on 6133 does NOT collide with SSH-tunneled 6133.
-  const localDirect = addHost(dir, "local", "http://127.0.0.1:6133");
-  assert.equal(localDirect.ok, true);
-  assert.equal(findHostByIdentity(loadHosts(dir), "http://127.0.0.1:6133")?.id, localDirect.ok ? localDirect.host.id : "");
-  assert.equal(findHostBySshTunnel(loadHosts(dir), { target: "ubuntu@vm.example", remotePort: 6133, sshPort: 2222 })?.id, added.host.id);
+test("malformed and unsupported hosts.yaml files fail soft without overwriting disk and keep local host usable", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    addHost(dir, "This Mac", "http://127.0.0.1:6133", { hostId: HOST_LOCAL, yamlPath });
 
-  // Syncing with hosts.yaml never exports SSH-tunneled hosts and preserves them across sync.
-  saveHostsYaml(yamlPath, { version: 1, hosts: [{ name: "direct", url: "https://direct.ts.net" }] });
-  const synced = syncHostsWithYaml(dir, yamlPath);
-  assert.equal(synced.yamlError, undefined);
-  const sshAfterSync = synced.list.hosts.find((h) => h.id === added.host.id);
-  assert.ok(sshAfterSync?.sshTunnel);
-  const y = loadHostsYaml(yamlPath);
-  assert.equal(y.ok && y.file.hosts.length, 1);
+    const unsupported = "version: 3\nhosts:\n  - url: https://future.tail1234.ts.net\n";
+    writeFileSync(yamlPath, unsupported, "utf8");
 
-  // Update tunnel config preserves id and drops lastPath on endpoint change.
-  setHostLastPath(dir, added.host.id, "/workspace/ws_1");
-  const updated = setHostSshTunnel(dir, added.host.id, { target: "ubuntu@vm2.example", remotePort: 6134 });
-  assert.equal(updated.ok, true);
-  if (!updated.ok) return;
-  assert.equal(updated.host.sshTunnel?.target, "ubuntu@vm2.example");
-  assert.equal(updated.host.lastPath, undefined);
-  assert.equal(hostInfos(updated.list).find((i) => i.id === added.host.id)?.sshTunnel?.remotePort, 6134);
+    const loaded = loadHosts(dir, yamlPath);
+    assert.ok(loaded.yamlError?.includes("unsupported hosts.yaml version 3"));
+    assert.equal(loaded.hosts.length, 1);
+    assert.equal(loaded.hosts[0].id, HOST_LOCAL);
+    assert.equal(loaded.hosts[0].isLocal, true);
 
-  // Editing an SSH tunnel rejects collisions with another SSH-tunneled host.
-  const otherSsh = addSshHost(dir, "other-vm", { target: "ubuntu@vm3.example", remotePort: 6133 });
-  assert.equal(otherSsh.ok, true);
-  if (!otherSsh.ok) return;
-  const collide = setHostSshTunnel(dir, otherSsh.host.id, { target: "ubuntu@vm2.example", remotePort: 6134 });
-  assert.equal(collide.ok, false);
+    // Attempting to add a remote host refuses to clobber the unsupported file.
+    const addRes = addHost(dir, "Peer", "https://peer.tail1234.ts.net", { yamlPath });
+    assert.equal(addRes.ok, false);
+    assert.equal(readFileSync(yamlPath, "utf8"), unsupported);
 
-  // Converting a direct-remote host to SSH tunnel removes its stale entry from hosts.yaml.
-  const direct = synced.list.hosts.find((h) => h.name === "direct");
-  assert.ok(direct);
-  const converted = setHostSshTunnel(dir, direct.id, { target: "ubuntu@converted.example", remotePort: 6135 }, yamlPath);
-  assert.equal(converted.ok, true);
-  const yAfterConvert = loadHostsYaml(yamlPath);
-  assert.equal(yAfterConvert.ok && yAfterConvert.file.hosts.length, 0);
+    // Corrupt YAML likewise fails soft and stays untouched.
+    const corrupt = "version: 2\nhosts:\n  - url: https://a.tail1234.ts.net\n    password: nope\n";
+    writeFileSync(yamlPath, corrupt, "utf8");
+    const syncRes = syncHostsWithYaml(dir, yamlPath, loaded);
+    assert.ok(syncRes.yamlError);
+    assert.equal(readFileSync(yamlPath, "utf8"), corrupt);
+  } finally {
+    cleanup();
+  }
+});
+
+test("local deduplication collapses remote hosts.yaml entry matching local canonicalUrl or host_id into one loopback entry", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    addHost(dir, "My Mac", "http://localhost:6133", {
+      hostId: HOST_LOCAL,
+      canonicalUrl: "https://my-mac.tail1234.ts.net",
+      yamlPath,
+    });
+    saveHostsYaml(yamlPath, {
+      version: 2,
+      hosts: [
+        // Matches local host by canonicalUrl (even unverified) AND another by host_id.
+        { url: "https://my-mac.tail1234.ts.net", host_id: HOST_LOCAL },
+        { url: "https://peer.tail1234.ts.net", host_id: HOST_B },
+      ],
+      default_host: HOST_LOCAL,
+      cache: {
+        [HOST_B]: { name: "Peer", instance_color: "teal-3" },
+      },
+    });
+
+    const list = loadHosts(dir, yamlPath);
+    assert.equal(list.hosts.length, 2, "local host must appear exactly once");
+    const local = list.hosts.find((h) => h.isLocal);
+    assert.ok(local);
+    assert.equal(local.url, "http://localhost:6133", "local traffic must stay on loopback");
+    assert.equal(local.canonicalUrl, "https://my-mac.tail1234.ts.net");
+    assert.equal(local.isDefault, true);
+
+    // Attempting to add the local machine's HTTPS address as a remote host is rejected.
+    const dupAdd = addHost(dir, "Dup Mac", "https://my-mac.tail1234.ts.net", {
+      hostId: HOST_LOCAL,
+      yamlPath,
+    });
+    assert.equal(dupAdd.ok, false);
+    if (!dupAdd.ok) {
+      assert.equal(dupAdd.conflict?.reason, "matches_local");
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("ID conflicts: mismatched host_id stops without overwriting, blocks wrong-ID address changes, and supports explicit replacement", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    saveHostsYaml(yamlPath, {
+      version: 2,
+      hosts: [
+        { url: "https://grid-build.tail1234.ts.net", host_id: HOST_A },
+        { url: "https://grid-stage.tail1234.ts.net" },
+      ],
+      default_host: HOST_A,
+      cache: {
+        [HOST_A]: { name: "Build", instance_color: "blue-3" },
+      },
+    });
+
+    // 1. Address reports a DIFFERENT host_id -> STOP!
+    const mismatch = reconcileHostHealth(
+      dir,
+      HOST_A,
+      {
+        hostId: HOST_C,
+        hostname: "impostor",
+        instanceName: "Impostor",
+        instanceColor: "red-3",
+      },
+      yamlPath,
+    );
+    assert.equal(mismatch.ok, false);
+    if (!mismatch.ok) {
+      assert.equal(mismatch.conflict.reason, "mismatch");
+      assert.equal(mismatch.conflict.expectedHostId, HOST_A);
+      assert.equal(mismatch.conflict.reportedHostId, HOST_C);
+    }
+    // Verify hosts.yaml and cache were NOT touched.
+    const yamlAfterMismatch = loadHostsYaml(yamlPath);
+    assert.equal(yamlAfterMismatch.ok, true);
+    if (yamlAfterMismatch.ok) {
+      assert.equal(yamlAfterMismatch.file.hosts[0].host_id, HOST_A);
+      assert.equal(yamlAfterMismatch.file.default_host, HOST_A);
+      assert.equal(yamlAfterMismatch.file.cache?.[HOST_A]?.name, "Build");
+      assert.equal(yamlAfterMismatch.file.cache?.[HOST_C], undefined);
+    }
+
+    // 2. Unverified entry reporting an already-registered host_id -> duplicate conflict!
+    const dupVerify = reconcileHostHealth(
+      dir,
+      unverifiedHostKey("https://grid-stage.tail1234.ts.net"),
+      { hostId: HOST_A, hostname: "build-clone" },
+      yamlPath,
+    );
+    assert.equal(dupVerify.ok, false);
+    if (!dupVerify.ok) {
+      assert.equal(dupVerify.conflict.reason, "duplicate");
+      assert.equal(dupVerify.conflict.existingUrl, "https://grid-build.tail1234.ts.net");
+    }
+
+    // 3. Address change (migrateHostUrl) with mismatched host_id is rejected!
+    const badMigrate = migrateHostUrl(
+      dir,
+      HOST_A,
+      "https://grid-build-new.tail1234.ts.net",
+      yamlPath,
+      "https://grid-build-new.tail1234.ts.net",
+      HOST_C,
+    );
+    assert.equal(badMigrate.ok, false);
+    if (!badMigrate.ok) {
+      assert.equal(badMigrate.conflict?.reason, "mismatch");
+    }
+
+    // 4. Address change with SAME host_id succeeds and preserves default_host + cache!
+    const goodMigrate = migrateHostUrl(
+      dir,
+      HOST_A,
+      "https://grid-build-renamed.tail1234.ts.net",
+      yamlPath,
+      "https://grid-build-renamed.tail1234.ts.net",
+      HOST_A,
+    );
+    assert.equal(goodMigrate.ok, true);
+    if (goodMigrate.ok) {
+      assert.equal(goodMigrate.host.url, "https://grid-build-renamed.tail1234.ts.net");
+      assert.equal(goodMigrate.host.id, HOST_A);
+    }
+
+    // 5. Explicit user-confirmed identity replacement updates host_id and clears old default_host!
+    setActiveHost(dir, HOST_A, yamlPath);
+    setHostLastPath(dir, HOST_A, "/workspace/old", yamlPath);
+    const replaced = replaceHostIdentity(
+      dir,
+      HOST_A,
+      {
+        hostId: HOST_C,
+        hostname: "rebuilt-box",
+        instanceName: "Rebuilt",
+        instanceColor: "amber-2",
+      },
+      yamlPath,
+    );
+    assert.equal(replaced.ok, true);
+    if (!replaced.ok) return;
+    assert.equal(replaced.previousId, HOST_A);
+    assert.equal(replaced.host.id, HOST_C);
+    assert.equal(replaced.host.name, "Rebuilt");
+    assert.equal(replaced.list.activeId, HOST_C);
+    assert.equal(replaced.host.lastPath, "/workspace/old");
+
+    const yamlAfterReplace = loadHostsYaml(yamlPath);
+    assert.equal(yamlAfterReplace.ok, true);
+    if (yamlAfterReplace.ok) {
+      assert.equal(yamlAfterReplace.file.hosts[0].host_id, HOST_C);
+      assert.equal(yamlAfterReplace.file.default_host, undefined, "old default_host must be cleared");
+      assert.equal(yamlAfterReplace.file.cache?.[HOST_A], undefined);
+      assert.deepEqual(yamlAfterReplace.file.cache?.[HOST_C], {
+        name: "Rebuilt",
+        instance_color: "amber-2",
+      });
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("legacy SSH-only record in hosts.json NEVER becomes localhost and surfaces retiredSshHosts notice", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    const legacyJson = JSON.stringify({
+      version: 1,
+      activeId: "ssh-only-1",
+      hosts: [
+        {
+          id: "ssh-only-1",
+          name: "Prod GPU VM",
+          url: "http://127.0.0.1:6133",
+          sshTunnel: { target: "ubuntu@gpu-vm", remotePort: 6133 },
+          canonicalUrl: "https://gpu-vm.tail1234.ts.net",
+        },
+        {
+          id: "ssh-only-2",
+          name: "Bastion",
+          url: "http://127.0.0.1:6134",
+          sshTunnel: { target: "ops@bastion", remotePort: 6134, sshPort: 2222 },
+        },
+      ],
+    });
+    const legacyPath = join(dir, "hosts.json");
+    writeFileSync(legacyPath, legacyJson, "utf8");
+
+    const list = loadHosts(dir, yamlPath);
+    assert.equal(list.hosts.length, 0, "SSH-only records must NEVER become localhost or remote hosts");
+    assert.equal(list.activeId, null, "activeId must be null, never localhost");
+    assert.equal(existsSync(yamlPath), false, "hosts.yaml must not receive SSH records");
+    assert.equal(readFileSync(legacyPath, "utf8"), legacyJson, "hosts.json must never be written");
+
+    assert.deepEqual(list.retiredSshHosts, [
+      {
+        name: "Prod GPU VM",
+        target: "ubuntu@gpu-vm",
+        suggestedUrl: "https://gpu-vm.tail1234.ts.net",
+      },
+      {
+        name: "Bastion",
+        target: "ops@bastion",
+      },
+    ]);
+
+    // Dismissing one notice keeps the other; dismissing all clears the list.
+    const afterOne = dismissRetiredSshHost(dir, "ubuntu@gpu-vm", yamlPath);
+    assert.deepEqual(afterOne.retiredSshHosts, [{ name: "Bastion", target: "ops@bastion" }]);
+    const afterAll = dismissRetiredSshHost(dir, undefined, yamlPath);
+    assert.equal(afterAll.retiredSshHosts, undefined);
+  } finally {
+    cleanup();
+  }
+});
+
+test("legacy hosts.json upgrade preserves direct HTTPS entries, local loopback entries, and viewer choices without rewriting hosts.json", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    const legacyJson = JSON.stringify({
+      version: 1,
+      activeId: "legacy-remote",
+      hosts: [
+        {
+          id: "legacy-local",
+          name: "Studio Mac",
+          url: "http://127.0.0.1:6133",
+          lastPath: "/workspace/local-ws",
+          accentColor: "#1289e7",
+        },
+        {
+          id: "legacy-ssh",
+          name: "Old SSH",
+          url: "http://127.0.0.1:6133",
+          sshTunnel: { target: "dev@old-box", remotePort: 6133 },
+        },
+        {
+          id: "legacy-remote",
+          name: "Build VM",
+          url: "https://grid-build.tail1234.ts.net",
+          lastPath: "/plan/shl-226",
+        },
+      ],
+    });
+    writeFileSync(join(dir, "hosts.json"), legacyJson, "utf8");
+
+    const list = loadHosts(dir, yamlPath);
+    assert.equal(list.hosts.length, 2);
+    assert.equal(list.hosts[0].id, localHostKey("http://127.0.0.1:6133"));
+    assert.equal(list.hosts[0].isLocal, true);
+    assert.equal(list.hosts[0].lastPath, "/workspace/local-ws");
+    assert.equal(list.hosts[0].accentColor, "#1289e7");
+
+    const remoteKey = unverifiedHostKey("https://grid-build.tail1234.ts.net");
+    assert.equal(list.hosts[1].id, remoteKey);
+    assert.equal(list.hosts[1].verified, false);
+    assert.equal(list.hosts[1].name, "Build VM");
+    assert.equal(list.hosts[1].lastPath, "/plan/shl-226");
+    assert.equal(list.activeId, remoteKey, "viewer active selection preserved");
+    assert.deepEqual(list.retiredSshHosts, [{ name: "Old SSH", target: "dev@old-box" }]);
+    assert.equal(readFileSync(join(dir, "hosts.json"), "utf8"), legacyJson);
+
+    const yamlLoaded = loadHostsYaml(yamlPath);
+    assert.equal(yamlLoaded.ok, true);
+    if (yamlLoaded.ok) {
+      assert.deepEqual(yamlLoaded.file, {
+        version: 2,
+        hosts: [{ url: "https://grid-build.tail1234.ts.net" }],
+      });
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("CLI default_host is preserved across viewer switches/reorders and cleared when removing default host", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    saveHostsYaml(yamlPath, {
+      version: 2,
+      hosts: [
+        { url: "https://a.tail1234.ts.net", host_id: HOST_A },
+        { url: "https://b.tail1234.ts.net", host_id: HOST_B },
+      ],
+      default_host: HOST_A,
+      cache: {
+        [HOST_A]: { name: "Alpha", instance_color: "blue-3" },
+        [HOST_B]: { name: "Beta", instance_color: "green-3" },
+      },
+    });
+
+    setActiveHost(dir, HOST_B, yamlPath);
+    moveHost(dir, HOST_B, 0, yamlPath);
+    const afterViewer = loadHostsYaml(yamlPath);
+    assert.equal(afterViewer.ok, true);
+    if (afterViewer.ok) {
+      assert.equal(afterViewer.file.default_host, HOST_A, "viewer actions must never alter CLI default_host");
+    }
+
+    // Removing non-default preserves default_host.
+    removeHost(dir, HOST_B, yamlPath);
+    const afterRemoveB = loadHostsYaml(yamlPath);
+    assert.equal(afterRemoveB.ok, true);
+    if (afterRemoveB.ok) {
+      assert.equal(afterRemoveB.file.default_host, HOST_A);
+      assert.equal(afterRemoveB.file.cache?.[HOST_B], undefined);
+    }
+
+    // Removing default host clears default_host and prunes its cache.
+    const afterRemoveA = removeHost(dir, HOST_A, yamlPath);
+    assert.equal(afterRemoveA.hosts.length, 0);
+    assert.equal(afterRemoveA.activeId, null);
+    const yamlAfterRemoveA = loadHostsYaml(yamlPath);
+    assert.equal(yamlAfterRemoveA.ok, true);
+    if (yamlAfterRemoveA.ok) {
+      assert.equal(yamlAfterRemoveA.file.default_host, undefined);
+      assert.equal(yamlAfterRemoveA.file.cache, undefined);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("syncHostsWithYaml detects external CLI/server edits and removals cleanly", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    saveHostsYaml(yamlPath, {
+      version: 2,
+      hosts: [{ url: "https://a.tail1234.ts.net", host_id: HOST_A }],
+      cache: { [HOST_A]: { name: "Alpha", instance_color: "blue-3" } },
+    });
+    const before = loadHosts(dir, yamlPath);
+
+    // No-op sync reports changed: false.
+    const noop = syncHostsWithYaml(dir, yamlPath, before);
+    assert.equal(noop.changed, false);
+    assert.deepEqual(noop.removedIds, []);
+
+    // External CLI adds HOST_B and updates HOST_A cache.
+    saveHostsYaml(yamlPath, {
+      version: 2,
+      hosts: [
+        { url: "https://a.tail1234.ts.net", host_id: HOST_A },
+        { url: "https://b.tail1234.ts.net", host_id: HOST_B },
+      ],
+      cache: {
+        [HOST_A]: { name: "Alpha Renamed", instance_color: "violet-3" },
+        [HOST_B]: { name: "Beta" },
+      },
+    });
+    const addedSync = syncHostsWithYaml(dir, yamlPath, before);
+    assert.equal(addedSync.changed, true);
+    assert.deepEqual(addedSync.removedIds, []);
+    assert.equal(addedSync.list.hosts.length, 2);
+    assert.equal(addedSync.list.hosts[0].name, "Alpha Renamed");
+
+    // External CLI removes HOST_A.
+    saveHostsYaml(yamlPath, {
+      version: 2,
+      hosts: [{ url: "https://b.tail1234.ts.net", host_id: HOST_B }],
+      cache: { [HOST_B]: { name: "Beta" } },
+    });
+    const removedSync = syncHostsWithYaml(dir, yamlPath, addedSync.list);
+    assert.equal(removedSync.changed, true);
+    assert.deepEqual(removedSync.removedIds, [HOST_A]);
+    assert.equal(removedSync.list.hosts.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("utility helpers: hostInfos, resolveActiveHost, findHostByOrigin, findHostByIdentity, isTsnetOrigin, canAutoSwitchHostUrl, mergeSettingsTabIntoRoute", () => {
+  const { dir, yamlPath, cleanup } = makeRig();
+  try {
+    addHost(dir, "Local", "http://127.0.0.1:6133", {
+      hostId: HOST_LOCAL,
+      canonicalUrl: "https://local.tail1234.ts.net",
+      yamlPath,
+    });
+    addHost(dir, "Build", "https://build.tail1234.ts.net", {
+      hostId: HOST_A,
+      instanceColor: "blue-3",
+      yamlPath,
+    });
+    const list = loadHosts(dir, yamlPath);
+    assert.equal(resolveActiveHost(list)?.id, HOST_A);
+    assert.equal(findHostByOrigin(list, "http://127.0.0.1:6133")?.id, HOST_LOCAL);
+    assert.equal(findHostByIdentity(list, "https://local.tail1234.ts.net")?.id, HOST_LOCAL);
+    assert.equal(findHostByIdentity(list, "https://other.example.com", undefined, HOST_A)?.id, HOST_A);
+
+    const infos = hostInfos(list);
+    assert.equal(infos.length, 2);
+    assert.equal(infos[1].verified, true);
+    assert.equal(infos[1].hostId, HOST_A);
+    assert.equal(infos[1].accentColor, "#1289e7");
+
+    assert.equal(isHostAccentHex("#1289e7"), true);
+    assert.equal(isHostAccentHex("blue-3"), false);
+    assert.equal(isTsnetOrigin("https://build.tail1234.ts.net"), true);
+    assert.equal(isTsnetOrigin("https://ts.net"), false);
+    assert.equal(canAutoSwitchHostUrl(list.hosts[1], "https://build-2.tail1234.ts.net"), true);
+    assert.equal(canAutoSwitchHostUrl(list.hosts[0], "https://local-2.tail1234.ts.net"), false);
+    assert.equal(mergeSettingsTabIntoRoute("/workspace/a?foo=1", "hosts"), "/workspace/a?foo=1&settings=hosts");
+
+    const refreshed = refreshCachedHostName(dir, HOST_A, "Build Two", yamlPath);
+    assert.equal(refreshed.changed, true);
+    assert.equal(refreshed.name, "Build Two");
+
+    const clearedCanon = setHostCanonicalUrl(dir, HOST_LOCAL, "", yamlPath);
+    assert.equal(clearedCanon.hosts.find((h) => h.id === HOST_LOCAL)?.canonicalUrl, undefined);
+  } finally {
+    cleanup();
+  }
 });

@@ -14,11 +14,7 @@
  */
 
 import { getHealth, type HealthResponse } from "@/api/client";
-import {
-  getActiveHostConnection,
-  type ShellHostSshTunnel,
-  type ShellHostTunnelStatus,
-} from "@/lib/host-connection";
+import { getActiveHostConnection } from "@/lib/host-connection";
 import { parseSettingsTab, type SettingsTab } from "@/lib/settings-address";
 import { planRoutePath } from "@/lib/plan-address";
 import type { TerminalLinkClassification } from "@/lib/terminal-links";
@@ -32,15 +28,37 @@ export interface RunkitShell {
   platform: string;
 }
 
-/** A shell-registered rk server, as reported by the `servers:list` bridge call. */
+export interface RetiredSshHostNotice {
+  name: string;
+  target: string;
+  suggestedUrl?: string;
+}
+
+export interface HostIdConflictInfo {
+  url: string;
+  expectedHostId?: string;
+  reportedHostId: string;
+  existingHostId?: string;
+  existingUrl?: string;
+  reason: "mismatch" | "duplicate" | "matches_local";
+}
+
+/** A shell-registered Grid host, as reported by the `servers:list` / `hosts:list` bridge call. */
 export interface ShellServer {
   id: string;
   name: string;
   url: string;
   active: boolean;
-  /** The host's persisted instance accent color (newer shells; absent on
-   *  older shells and for never-visited hosts). */
+  /** Durable verified `host_<12>` when verified. */
+  hostId?: string;
+  /** True when `hostId` is verified; false for unverified offline entries. */
+  verified?: boolean;
+  /** True when this host is the CLI `default_host` in `hosts.yaml`. */
+  isDefault?: boolean;
+  /** The host's persisted instance accent hex (resolved from `instance_color`). */
   accentColor?: string;
+  /** Raw `instance_color` token (`blue-3` or `#…`), when known. */
+  instanceColor?: string;
   /** The host's cached waiting-agent count (newer shells; absent when the
    *  host has no live view or a zero count). */
   waiting?: number;
@@ -57,10 +75,6 @@ export interface ShellServer {
   current?: boolean;
   /** Canonical externally-reachable origin reported by the host, when known. */
   canonicalUrl?: string;
-  /** Present when this host connects via a desktop-owned OpenSSH tunnel. */
-  sshTunnel?: ShellHostSshTunnel;
-  /** Live SSH tunnel status reported by main process. */
-  tunnelStatus?: ShellHostTunnelStatus;
 }
 
 /** The bridge's `servers` group — thin IPC invokers resolving unknown shapes. */
@@ -135,15 +149,17 @@ function isShellServer(value: unknown): value is ShellServer {
     // Optional fields are strict-when-present: the response comes from our
     // own shell, which omits fields rather than mistyping them — absence is
     // always valid (older shells), a wrong-typed present field rejects.
+    (!("hostId" in value) || typeof value.hostId === "string") &&
+    (!("verified" in value) || typeof value.verified === "boolean") &&
+    (!("isDefault" in value) || typeof value.isDefault === "boolean") &&
     (!("accentColor" in value) || typeof value.accentColor === "string") &&
+    (!("instanceColor" in value) || typeof value.instanceColor === "string") &&
     (!("waiting" in value) || typeof value.waiting === "number") &&
     (!("machine" in value) || typeof value.machine === "string") &&
     (!("os" in value) || typeof value.os === "string") &&
     (!("agents" in value) || typeof value.agents === "number") &&
     (!("current" in value) || typeof value.current === "boolean") &&
-    (!("canonicalUrl" in value) || typeof value.canonicalUrl === "string") &&
-    (!("sshTunnel" in value) || (typeof value.sshTunnel === "object" && value.sshTunnel !== null)) &&
-    (!("tunnelStatus" in value) || (typeof value.tunnelStatus === "object" && value.tunnelStatus !== null))
+    (!("canonicalUrl" in value) || typeof value.canonicalUrl === "string")
   );
 }
 
@@ -859,8 +875,25 @@ function isHostsListOk(value: unknown): value is { ok: true; hosts: ShellServer[
   return Array.isArray(value.hosts) && value.hosts.every(isShellServer);
 }
 
-/** Read the shell's unified host list (`hosts.list`), or `null` on absence/failure. */
-export async function listShellHosts(): Promise<ShellServer[] | null> {
+export interface ShellHostsListEnvelope {
+  hosts: ShellServer[];
+  retiredSshHosts: RetiredSshHostNotice[];
+  legacyReviews: string[];
+  yamlError?: string;
+}
+
+function isRetiredSshNotice(value: unknown): value is RetiredSshHostNotice {
+  if (typeof value !== "object" || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.name === "string" &&
+    typeof obj.target === "string" &&
+    (obj.suggestedUrl === undefined || typeof obj.suggestedUrl === "string")
+  );
+}
+
+/** Read the shell's unified host list plus retired SSH / registry metadata. */
+export async function listShellHostsEnvelope(): Promise<ShellHostsListEnvelope | null> {
   const bridge = hostsBridge();
   if (!bridge) return null;
   let result: unknown;
@@ -869,7 +902,63 @@ export async function listShellHosts(): Promise<ShellServer[] | null> {
   } catch {
     return null;
   }
-  return isHostsListOk(result) ? result.hosts : null;
+  if (!isHostsListOk(result)) return null;
+  const rec = result as Record<string, unknown>;
+  const retiredSshHosts = Array.isArray(rec.retiredSshHosts)
+    ? rec.retiredSshHosts.filter(isRetiredSshNotice)
+    : [];
+  const legacyReviews = Array.isArray(rec.legacyReviews)
+    ? rec.legacyReviews.filter((r): r is string => typeof r === "string")
+    : [];
+  const yamlError = typeof rec.yamlError === "string" && rec.yamlError !== "" ? rec.yamlError : undefined;
+  return {
+    hosts: result.hosts,
+    retiredSshHosts,
+    legacyReviews,
+    ...(yamlError ? { yamlError } : {}),
+  };
+}
+
+/** Read the shell's unified host list (`hosts.list`), or `null` on absence/failure. */
+export async function listShellHosts(): Promise<ShellServer[] | null> {
+  const env = await listShellHostsEnvelope();
+  return env ? env.hosts : null;
+}
+
+/** Confirm replacement of a mismatched host_id (`hosts:replace-identity`). */
+export async function replaceShellHostIdentity(
+  id: string,
+): Promise<{ ok: true; host: ShellServer | null } | { ok: false; error: string }> {
+  const fn = bridgeGroup("hosts")?.replaceIdentity;
+  if (typeof fn !== "function") {
+    return { ok: false, error: "This desktop app does not support identity replacement" };
+  }
+  try {
+    const raw: unknown = await fn(id);
+    if (typeof raw === "object" && raw !== null && "ok" in raw) {
+      if (raw.ok === true) {
+        const host = "host" in raw && isShellServer(raw.host) ? raw.host : null;
+        return { ok: true, host };
+      }
+      if ("error" in raw && typeof raw.error === "string" && raw.error !== "") {
+        return { ok: false, error: raw.error };
+      }
+    }
+  } catch {
+    return { ok: false, error: "The desktop app did not answer" };
+  }
+  return { ok: false, error: "Could not replace host identity" };
+}
+
+/** Dismiss one (or all, when `target` is omitted) retired SSH host notice. */
+export async function dismissShellRetiredSshHost(target?: string): Promise<boolean> {
+  const fn = bridgeGroup("hosts")?.dismissRetiredSsh;
+  if (typeof fn !== "function") return false;
+  try {
+    return isOkResult(await fn(target));
+  } catch {
+    return false;
+  }
 }
 
 export type AddShellHostEntryResult =
@@ -1107,13 +1196,28 @@ export interface ShellHostCheckResult {
   name: string;
   url: string;
   reachable: boolean;
+  hostId?: string;
+  verified?: boolean;
   latencyMs?: number;
   version?: string;
   canonicalUrl?: string;
+  instanceColor?: string;
   drift?: boolean;
   autoSwitched?: boolean;
   previousUrl?: string;
+  idConflict?: HostIdConflictInfo;
   error?: string;
+}
+
+function isHostIdConflictInfo(value: unknown): value is HostIdConflictInfo {
+  if (typeof value !== "object" || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.url === "string" &&
+    typeof obj.reportedHostId === "string" &&
+    (obj.reason === "mismatch" || obj.reason === "duplicate" || obj.reason === "matches_local") &&
+    (obj.expectedHostId === undefined || typeof obj.expectedHostId === "string")
+  );
 }
 
 function isShellHostCheckResult(value: unknown): value is ShellHostCheckResult {
@@ -1131,12 +1235,16 @@ function isShellHostCheckResult(value: unknown): value is ShellHostCheckResult {
     return false;
   }
   return (
+    (!("hostId" in value) || value.hostId === undefined || typeof value.hostId === "string") &&
+    (!("verified" in value) || value.verified === undefined || typeof value.verified === "boolean") &&
     (!("latencyMs" in value) || value.latencyMs === undefined || typeof value.latencyMs === "number") &&
     (!("version" in value) || value.version === undefined || typeof value.version === "string") &&
     (!("canonicalUrl" in value) || value.canonicalUrl === undefined || typeof value.canonicalUrl === "string") &&
+    (!("instanceColor" in value) || value.instanceColor === undefined || typeof value.instanceColor === "string") &&
     (!("drift" in value) || value.drift === undefined || typeof value.drift === "boolean") &&
     (!("autoSwitched" in value) || value.autoSwitched === undefined || typeof value.autoSwitched === "boolean") &&
     (!("previousUrl" in value) || value.previousUrl === undefined || typeof value.previousUrl === "string") &&
+    (!("idConflict" in value) || value.idConflict === undefined || isHostIdConflictInfo(value.idConflict)) &&
     (!("error" in value) || value.error === undefined || typeof value.error === "string")
   );
 }
@@ -1890,26 +1998,7 @@ export function onShellPowerChanged(handler: (state: ShellPowerState) => void): 
   }
 }
 
-// ── SSH Tunnel & Local Daemon controls (SHL-175) ────────────────────────────
-
-export interface ShellSshTunnelInput {
-  target: string;
-  remotePort?: number;
-  sshPort?: number;
-  identityFile?: string;
-}
-
-export interface ShellSshTestResult {
-  ok: boolean;
-  error?: string;
-  errorCode?: string;
-  instanceName?: string;
-  instanceColor?: string;
-  canonicalUrl?: string;
-  version?: string;
-  os?: string;
-  latencyMs?: number;
-}
+// ── Local Daemon controls ───────────────────────────────────────────────────
 
 export type ShellLocalDaemonStatus =
   | { installed: false; mode?: "none"; classification?: string; summary?: string; recoveryHint?: string }
@@ -1937,106 +2026,6 @@ export type ShellLocalDaemonStatus =
       recoveryHint?: string;
       enginesRunning?: number;
     };
-
-export function canSshTunnelShellHosts(): boolean {
-  const hosts = bridgeGroup("hosts");
-  return (
-    typeof hosts?.addSsh === "function" &&
-    typeof hosts?.updateSsh === "function" &&
-    typeof hosts?.reconnectTunnel === "function" &&
-    typeof hosts?.testSsh === "function"
-  );
-}
-
-export async function testShellSshTunnel(
-  sshTunnel: ShellSshTunnelInput,
-): Promise<ShellSshTestResult> {
-  const fn = bridgeGroup("hosts")?.testSsh;
-  if (typeof fn !== "function") {
-    return { ok: false, error: "This desktop app does not support SSH tunnels" };
-  }
-  try {
-    const raw: unknown = await fn(sshTunnel);
-    if (typeof raw === "object" && raw !== null && "ok" in raw && typeof raw.ok === "boolean") {
-      return raw as ShellSshTestResult;
-    }
-  } catch {
-    return { ok: false, error: "The desktop app did not answer" };
-  }
-  return { ok: false, error: "Unexpected SSH test response" };
-}
-
-export async function addShellSshHost(payload: {
-  name?: string;
-  sshTunnel: ShellSshTunnelInput;
-  switchToHost?: boolean;
-}): Promise<AddShellHostEntryResult> {
-  const fn = bridgeGroup("hosts")?.addSsh;
-  if (typeof fn !== "function") {
-    return { ok: false, error: "This desktop app does not support SSH tunnels" };
-  }
-  let result: unknown;
-  try {
-    result = await fn(payload);
-  } catch {
-    return { ok: false, error: "The desktop app did not answer" };
-  }
-  if (typeof result === "object" && result !== null && "ok" in result) {
-    if (result.ok === true) {
-      const host = "host" in result && isShellServer(result.host) ? result.host : null;
-      const warning =
-        "warning" in result && typeof result.warning === "string" && result.warning !== ""
-          ? result.warning
-          : undefined;
-      return warning !== undefined ? { ok: true, host, warning } : { ok: true, host };
-    }
-    if ("error" in result && typeof result.error === "string" && result.error !== "") {
-      return { ok: false, error: result.error };
-    }
-  }
-  return { ok: false, error: "The desktop app could not add the SSH host" };
-}
-
-export async function updateShellSshHost(
-  id: string,
-  sshTunnel: ShellSshTunnelInput,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const fn = bridgeGroup("hosts")?.updateSsh;
-  if (typeof fn !== "function") {
-    return { ok: false, error: "This desktop app does not support SSH tunnels" };
-  }
-  try {
-    const raw: unknown = await fn({ id, sshTunnel });
-    if (typeof raw === "object" && raw !== null && "ok" in raw) {
-      if (raw.ok === true) return { ok: true };
-      if ("error" in raw && typeof raw.error === "string") return { ok: false, error: raw.error };
-    }
-  } catch {
-    return { ok: false, error: "The desktop app did not answer" };
-  }
-  return { ok: false, error: "Could not update SSH tunnel" };
-}
-
-export async function reconnectShellSshTunnel(
-  id: string,
-): Promise<{ ok: true } | { ok: false; error: string; errorCode?: string }> {
-  const fn = bridgeGroup("hosts")?.reconnectTunnel;
-  if (typeof fn !== "function") {
-    return { ok: false, error: "This desktop app does not support SSH tunnels" };
-  }
-  try {
-    const raw: unknown = await fn(id);
-    if (typeof raw === "object" && raw !== null && "ok" in raw) {
-      if (raw.ok === true) return { ok: true };
-      const error = "error" in raw && typeof raw.error === "string" ? raw.error : "Reconnect failed";
-      const errorCode = "errorCode" in raw && typeof raw.errorCode === "string" ? raw.errorCode : undefined;
-      return { ok: false, error, ...(errorCode ? { errorCode } : {}) };
-    }
-  } catch {
-    return { ok: false, error: "The desktop app did not answer" };
-  }
-  return { ok: false, error: "Reconnect failed" };
-}
 
 export function canControlShellLocalDaemon(): boolean {
   const ld = bridgeGroup("localDaemon");

@@ -232,15 +232,17 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     await selectSurfaceViaApi(daemonB.origin, wsB.workspaceId, wsB.tabId, wsB.surfaceId);
 
     const profile = newProfileDir();
-    seedBundledHostsFile(profile, "host-a", [
+    const ids = seedBundledHostsFile(profile, "host-a", [
       { id: "host-a", name: "Host A", url: daemonA.origin },
       { id: "host-b", name: "Host B", url: daemonB.origin },
     ]);
+    const hostAId = ids["host-a"];
+    const hostBId = ids["host-b"];
 
     const app = await launchBundled(profile);
     const winA = await waitForBundledPage(app, async (p) => {
       const binding = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
-      return binding.hostId === "host-a";
+      return binding.hostId === hostAId;
     });
     await winA.locator('[data-page-title="shared-ws"]').click();
     await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
@@ -260,11 +262,11 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
     const winB = await waitForBundledPage(app, async (p) => !beforeWin2.has(p));
     const beforeSwitchB = new Set(app.windows());
-    await winB.evaluate(() => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b"));
+    await winB.evaluate((idB) => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idB), hostBId);
     const winBBound = await waitForBundledPage(app, async (p) => {
       if (beforeSwitchB.has(p)) return false;
       const binding = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
-      return binding.hostId === "host-b";
+      return binding.hostId === hostBId;
     });
 
     await winBBound.locator('[data-page-title="shared-ws"]').click();
@@ -394,10 +396,11 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     const wsBefore = faultServer.getWsAttemptCount();
 
     const profile = newProfileDir();
-    seedBundledHostsFile(profile, "tls-bad", [
+    const faultIds = seedBundledHostsFile(profile, "tls-bad", [
       { id: "tls-bad", name: "Self-Signed Host", url: tlsServer.origin },
       { id: "ver-bad", name: "Version Fault Host", url: faultServer.origin },
     ]);
+    const verBadId = faultIds["ver-bad"];
 
     const app = await launchBundled(profile);
     const page = await findPage(app, (url) => url.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
@@ -412,10 +415,10 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     );
 
     // 2. Incompatible /api/health API version -> version_incompatible, zero WS upgrades
-    await page.evaluate(() => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("ver-bad"));
+    await page.evaluate((id) => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(id), verBadId);
     const verPage = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
-      return b.hostId === "ver-bad";
+      return b.hostId === verBadId;
     });
     await expect(verPage.getByTestId("bundled-version-error-title")).toBeVisible({
       timeout: READY_TIMEOUT,
@@ -472,15 +475,17 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     const wsB = await createGridWorkspaceViaApi(daemonB.origin, "shared-ws", "Shared", daemonB.homeDir);
 
     const profile = newProfileDir();
-    seedBundledHostsFile(profile, "host-a", [
+    const ids = seedBundledHostsFile(profile, "host-a", [
       { id: "host-a", name: "Host A", url: daemonA.origin },
       { id: "host-b", name: "Host B", url: daemonB.origin },
     ]);
+    const hostAId = ids["host-a"];
+    const hostBId = ids["host-b"];
 
     const app = await launchBundled(profile);
     const winA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
-      return b.hostId === "host-a";
+      return b.hostId === hostAId;
     });
     await winA.locator('[data-page-title="shared-ws"]').click();
     await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {
@@ -493,11 +498,11 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
     const win2Raw = await waitForBundledPage(app, async (p) => !beforeWin2.has(p));
     const beforeSwitchB = new Set(app.windows());
-    await win2Raw.evaluate(() => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b"));
+    await win2Raw.evaluate((idB) => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idB), hostBId);
     const winB = await waitForBundledPage(app, async (p) => {
       if (beforeSwitchB.has(p)) return false;
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
-      return b.hostId === "host-b";
+      return b.hostId === hostBId;
     });
     await winB.locator('[data-page-title="shared-ws"]').click();
     await expect(winB).toHaveURL(/\/workspace\/host_[0-9a-z]{12}(?:\/|$)/, {

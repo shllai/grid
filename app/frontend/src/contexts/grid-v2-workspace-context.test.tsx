@@ -367,7 +367,8 @@ describe("GridV2WorkspaceProvider", () => {
     expect(entryB.isLocal).toBe(true);
     expect(entryB.latencyMs).toBeNull();
     expect(formatHostStatusLabel(entryB)).toBe("Local");
-    expect(isLoopbackHostConnection({ ...HOST_B, sshTunnel: { target: "mac", remotePort: 6133 } })).toBe(false);
+    expect(isLoopbackHostConnection(HOST_B)).toBe(true);
+    expect(isLoopbackHostConnection(HOST_A)).toBe(false);
 
     expect(entryC.available).toBe(false);
     expect(entryC.status).toBe("offline");

@@ -82,22 +82,36 @@ describe("BundledHostStatus", () => {
     expect(setAuthToken).toHaveBeenCalledWith("h1", "my-secret-tok");
   });
 
-  it("supports SSH tunnel add form with prerequisites, test, and connect", async () => {
-    const testSsh = vi.fn().mockResolvedValue({ ok: true, instanceName: "remote-box", latencyMs: 12 });
-    const addSsh = vi.fn().mockResolvedValue({
+  it("shows retired SSH notice so former SSH users can add the HTTPS address and dismiss", async () => {
+    const add = vi.fn().mockResolvedValue({
       ok: true,
-      host: { id: "h-ssh", name: "remote-box", url: "http://127.0.0.1:6133", active: true },
+      host: {
+        id: "host_y8m4k2qx7n3p",
+        hostId: "host_y8m4k2qx7n3p",
+        verified: true,
+        name: "Prod GPU VM",
+        url: "https://gpu-vm.tail1234.ts.net",
+        active: true,
+      },
     });
+    const dismissRetiredSsh = vi.fn().mockResolvedValue({ ok: true });
     window.gridShell = {
       version: "1.0.0",
       platform: "darwin",
       hosts: {
-        list: vi.fn().mockResolvedValue({ ok: true, hosts: [] }),
-        add: vi.fn(),
-        addSsh,
-        updateSsh: vi.fn(),
-        reconnectTunnel: vi.fn(),
-        testSsh,
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          hosts: [],
+          retiredSshHosts: [
+            {
+              name: "Prod GPU VM",
+              target: "ubuntu@gpu-vm",
+              suggestedUrl: "https://gpu-vm.tail1234.ts.net",
+            },
+          ],
+        }),
+        add,
+        dismissRetiredSsh,
         remove: vi.fn(),
         switch: vi.fn(),
         probe: vi.fn(),
@@ -111,24 +125,29 @@ describe("BundledHostStatus", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("bundled-add-mode-ssh"));
-    expect(screen.getByTestId("bundled-ssh-prerequisites")).toBeInTheDocument();
+    // SSH tunnel tabs/forms are retired.
+    expect(screen.queryByTestId("bundled-add-mode-ssh")).toBeNull();
+    expect(await screen.findByTestId("bundled-retired-ssh-notice")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("SSH target"), { target: { value: "ubuntu@vm.internal" } });
-    fireEvent.change(screen.getByLabelText("Remote port"), { target: { value: "6133" } });
-    fireEvent.click(screen.getByTestId("bundled-test-ssh-btn"));
+    // Clicking "Add HTTPS address" pre-fills the URL and name in the Add Host form.
+    fireEvent.click(screen.getByTestId("retired-ssh-add-ubuntu@gpu-vm"));
+    expect((screen.getByLabelText("Host URL") as HTMLInputElement).value).toBe(
+      "https://gpu-vm.tail1234.ts.net",
+    );
+    expect((screen.getByLabelText("Host name") as HTMLInputElement).value).toBe("Prod GPU VM");
 
+    fireEvent.click(screen.getByTestId("bundled-add-direct-submit"));
     await waitFor(() => {
-      expect(screen.getByTestId("bundled-ssh-test-ok")).toHaveTextContent("remote-box");
-    });
-    expect(testSsh).toHaveBeenCalledWith({ target: "ubuntu@vm.internal", remotePort: 6133 });
-
-    fireEvent.click(screen.getByTestId("bundled-add-ssh-submit"));
-    await waitFor(() => {
-      expect(addSsh).toHaveBeenCalledWith({
-        sshTunnel: { target: "ubuntu@vm.internal", remotePort: 6133 },
+      expect(add).toHaveBeenCalledWith({
+        url: "https://gpu-vm.tail1234.ts.net",
+        name: "Prod GPU VM",
         switchToHost: true,
       });
+    });
+
+    fireEvent.click(screen.getByTestId("retired-ssh-dismiss-ubuntu@gpu-vm"));
+    await waitFor(() => {
+      expect(dismissRetiredSsh).toHaveBeenCalledWith("ubuntu@gpu-vm");
     });
   });
 
@@ -248,8 +267,18 @@ describe("BundledHostStatus", () => {
     expect(controls.textContent?.split(recoveryHint)).toHaveLength(2);
   });
 
-  it("allows confirmed host removal and reconnect tunnel on disconnected SSH hosts", async () => {
-    const reconnectTunnel = vi.fn().mockResolvedValue({ ok: true });
+  it("stops on id_conflict and offers explicit Replace Host Identity and confirmed removal", async () => {
+    const replaceIdentity = vi.fn().mockResolvedValue({
+      ok: true,
+      host: {
+        id: "host_9876543210cd",
+        hostId: "host_9876543210cd",
+        verified: true,
+        name: "Rebuilt",
+        url: "https://vm.tail1234.ts.net",
+        active: true,
+      },
+    });
     const removeConfirmed = vi.fn().mockResolvedValue({ ok: true });
     window.gridShell = {
       version: "1.0.0",
@@ -262,10 +291,7 @@ describe("BundledHostStatus", () => {
       hosts: {
         list: vi.fn().mockResolvedValue({ ok: true, hosts: [] }),
         add: vi.fn(),
-        addSsh: vi.fn(),
-        updateSsh: vi.fn(),
-        reconnectTunnel,
-        testSsh: vi.fn(),
+        replaceIdentity,
         remove: vi.fn(),
         switch: vi.fn(),
         probe: vi.fn(),
@@ -276,22 +302,27 @@ describe("BundledHostStatus", () => {
     render(
       <BundledHostStatus
         hostConn={makeConn({
-          sshTunnel: { target: "ubuntu@vm", remotePort: 6133 },
-          error: "Permission denied",
-          errorCode: "auth_failed",
+          hostId: "host_y8m4k2qx7n3p",
+          expectedHostId: "host_y8m4k2qx7n3p",
+          reportedHostId: "host_9876543210cd",
+          origin: "https://vm.tail1234.ts.net",
+          status: "id_conflict",
+          error: "Host reported different identity",
+          errorCode: "host_id_mismatch",
         })}
       />,
     );
 
-    fireEvent.click(screen.getByTestId("bundled-host-reconnect-tunnel"));
+    expect(screen.getByTestId("bundled-id-conflict-title")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bundled-host-replace-identity"));
     await waitFor(() => {
-      expect(reconnectTunnel).toHaveBeenCalledWith("h1");
+      expect(replaceIdentity).toHaveBeenCalledWith("host_y8m4k2qx7n3p");
     });
 
     fireEvent.click(screen.getByTestId("bundled-host-remove-toggle"));
     fireEvent.click(screen.getByTestId("bundled-host-remove-confirm"));
     await waitFor(() => {
-      expect(removeConfirmed).toHaveBeenCalledWith("h1");
+      expect(removeConfirmed).toHaveBeenCalledWith("host_y8m4k2qx7n3p");
     });
   });
 

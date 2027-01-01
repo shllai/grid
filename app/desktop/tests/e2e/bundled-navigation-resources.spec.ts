@@ -1,17 +1,9 @@
 /**
- * Packaged Electron UI navigation, resource routing, SSH tunnel, deep-link,
+ * Packaged Electron UI navigation, resource routing, deep-link,
  * popout, and post-exit VM persistence E2E suite.
- *
- * Shared setup:
- * - `beforeAll` / `afterAll` compile a throwaway `gridd` binary and start an
- *   isolated `guestStubA` HTTP server in a temp directory.
- * - `beforeEach` / `afterEach` provision isolated `mkdtemp` userData profiles,
- *   private `HOME` with ephemeral OpenSSH `sshd` / keys (falling back to a
- *   loopback `ssh` forwarder if `sshd` is unavailable), and isolated
- *   `IsolatedGridDaemon` instances torn down after each test.
  */
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -23,7 +15,6 @@ import {
   IsolatedGridDaemon,
   seedBundledHostsFile,
   selectSurfaceViaApi,
-  setupIsolatedSshFixture,
   startCodeServerStubOnPort,
   startGuestIsolationStub,
 } from "./_bundled-two-hosts";
@@ -125,34 +116,19 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", () => {
+test.describe("Bundled Desktop Navigation, Resources & Popouts", () => {
   /**
    * Proves: launching Grid.app with default bundled-UI activation and zero local
-   * `grid`/`gridd` binaries on PATH boots offline, connects to both a direct VM
-   * and an SSH-tunneled VM without local CLI invocations, routes guest tiles
-   * remotely, and leaves remote VM `gmuxd` terminal activity running after exit.
-   *
-   * Steps:
-   * 1. Start two isolated `gridd` daemons (`daemonDirect` and `daemonSsh`) plus
-   *    an isolated OpenSSH `sshd` fixture under a temp `HOME`.
-   * 2. Launch Electron with default bundled UI (`GRID_DESKTOP_BUNDLED_UI: ""`)
-   *    and a clean `PATH` containing no `grid`/`gridd` binaries; assert offline boot.
-   * 3. Connect `daemonDirect` from the offline form, then add & connect `daemonSsh`
-   *    from Settings via the SSH Tunnel form (verifying `hosts.yaml` omits the
-   *    tunneled entry while `hosts.json` retains `sshTunnel`).
-   * 4. Open `daemonSsh`'s terminal, emit `SSH_BEFORE_EXIT` and schedule
-   *    `sleep 0.8 && echo SSH_AFTER_RELAUNCH`, then close `Grid.app`.
-   * 5. Verify remote `gmuxd` PID remains alive after exit, relaunch `Grid.app`,
-   *    and confirm reconnect restores the SSH host workspace with `SSH_AFTER_RELAUNCH`.
+   * `grid`/`gridd` binaries on PATH boots offline, connects directly without
+   * local CLI invocations, and leaves remote VM `gmuxd` terminal activity
+   * running across app exit and relaunch.
    */
-  test("default bundled cold start without local CLI, direct + SSH tunnel VM access, and continued VM activity after exit", async () => {
+  test("default bundled cold start without local CLI, direct VM access, and continued VM activity after exit", async () => {
     test.setTimeout(90_000);
     const portDirect = await allocateFreePort();
-    const portSsh = await allocateFreePort();
     const daemonDirect = new IsolatedGridDaemon(griddBin, portDirect, "nav-direct");
-    const daemonSsh = new IsolatedGridDaemon(griddBin, portSsh, "nav-ssh");
-    activeDaemons.push(daemonDirect, daemonSsh);
-    await Promise.all([daemonDirect.start(), daemonSsh.start()]);
+    activeDaemons.push(daemonDirect);
+    await daemonDirect.start();
 
     const wsDirect = await createGridWorkspaceViaApi(
       daemonDirect.origin,
@@ -160,30 +136,18 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       "Direct VM",
       daemonDirect.homeDir,
     );
-    const wsSsh = await createGridWorkspaceViaApi(
-      daemonSsh.origin,
-      "ssh-ws",
-      "SSH VM",
-      daemonSsh.homeDir,
-    );
-
-    const sshHome = newTempDir("grid-ssh-home-");
-    const sshFix = await setupIsolatedSshFixture(sshHome);
-    activeCleanups.push(sshFix.close);
 
     const profile = newTempDir("grid-cleanmac-profile-");
     seedBundledHostsFile(profile, null, []);
-    const cleanPath = `${sshFix.binDir}:/usr/bin:/bin`;
+    const cleanPath = "/usr/bin:/bin";
 
     const emptyShllHome = newTempDir("grid-empty-shll-");
     let app = await launchShell(profile, {
       env: {
         GRID_DESKTOP_BUNDLED_UI: "",
         GRID_DESKTOP_SKIP_PROTOCOL_REGISTER: "1",
-        HOME: sshHome,
         SHLL_HOME: emptyShllHome,
         PATH: cleanPath,
-        SSH_AUTH_SOCK: "",
       },
     });
     activeApps.push(app);
@@ -212,66 +176,17 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     await expect(directPage.locator('[data-page-title="direct-ws"]')).toBeVisible({ timeout: READY_TIMEOUT });
     expect(wsDirect.workspaceId).toBeTruthy();
 
-    // Add SSH-tunneled VM via bridge (same IPC the SSH form calls).
-    const sshAddResult = await directPage.evaluate(
-      async (params) => {
-        const hostsApi = (window as {
-          gridShell: {
-            hosts: {
-              addSsh: (p: {
-                name: string;
-                sshTunnel: { target: string; remotePort: number; sshPort: number };
-                switchToHost: boolean;
-              }) => Promise<{ ok: boolean; error?: string; host?: { id: string } }>;
-            };
-          };
-        }).gridShell.hosts;
-        return hostsApi.addSsh({
-          name: "SSH VM",
-          sshTunnel: {
-            target: params.target,
-            remotePort: params.remotePort,
-            sshPort: params.sshPort,
-          },
-          switchToHost: true,
-        });
-      },
-      { target: sshFix.target, remotePort: daemonSsh.port, sshPort: sshFix.sshPort },
-    );
-    expect(sshAddResult.ok, sshAddResult.error).toBe(true);
-
-    // Verify SSH-tunneled host stayed desktop-only (never written to hosts.yaml).
-    const hostsYamlPath = join(profile, "hosts.yaml");
-    if (existsSync(hostsYamlPath)) {
-      const yamlText = readFileSync(hostsYamlPath, "utf8");
-      expect(yamlText).not.toContain("isolated-vm");
-      expect(yamlText).not.toContain(String(daemonSsh.port));
-    }
-
-    const sshPage = await waitForBundledPage(app, async (p) => {
-      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null; origin: string | null }> } } }).gridShell.host.get())) as { name: string | null; origin: string | null };
-      return b.name === "SSH VM" && typeof b.origin === "string" && b.origin.startsWith("http://127.0.0.1:");
-    });
-
-    await sshPage.locator('[data-page-title="ssh-ws"]').click();
-    const termSsh = sshPage.getByTestId(`grid-terminal-${wsSsh.surfaceId}`);
-    await expect(termSsh).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
-    await termSsh.click();
-    await sshPage.keyboard.type("echo SSH_BEFORE_EXIT && (sleep 0.8 && echo SSH_AFTER_RELAUNCH) &");
-    await sshPage.keyboard.press("Enter");
-    await expect(termSsh.getByTestId("grid-accessible-layer")).toContainText("SSH_BEFORE_EXIT", {
+    await directPage.locator('[data-page-title="direct-ws"]').click();
+    const termDirect = directPage.getByTestId(`grid-terminal-${wsDirect.surfaceId}`);
+    await expect(termDirect).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
+    await termDirect.click();
+    await directPage.keyboard.type("echo DIRECT_BEFORE_EXIT && (sleep 0.8 && echo DIRECT_AFTER_RELAUNCH) &");
+    await directPage.keyboard.press("Enter");
+    await expect(termDirect.getByTestId("grid-accessible-layer")).toContainText("DIRECT_BEFORE_EXIT", {
       timeout: READY_TIMEOUT,
     });
 
-    // Verify web:mode classifies SSH-tunneled host as remote ("proxy" or "legacy", never "direct").
-    const webModeRes = await sshPage.evaluate(async () => {
-      const binding = (await (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get()) as { hostId: string };
-      return (window as { gridShell: { web: { mode: (id: string) => Promise<{ ok: boolean; mode?: string }> } } }).gridShell.web.mode(binding.hostId);
-    });
-    expect(webModeRes.ok).toBe(true);
-    expect(webModeRes.mode).not.toBe("direct");
-
-    const muxPidBefore = readMuxPid(daemonSsh.stateDir);
+    const muxPidBefore = readMuxPid(daemonDirect.stateDir);
     expect(muxPidBefore).not.toBeNull();
     expect(isPidAlive(muxPidBefore!)).toBe(true);
 
@@ -281,30 +196,28 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     await new Promise((r) => setTimeout(r, 1200));
 
     // Remote VM gridd & gmuxd remain alive and unaffected after app exit.
-    const healthAfterQuit = await fetch(`${daemonSsh.origin}/api/health`);
+    const healthAfterQuit = await fetch(`${daemonDirect.origin}/api/health`);
     expect(healthAfterQuit.ok).toBe(true);
     expect(isPidAlive(muxPidBefore!)).toBe(true);
 
-    // Relaunch Grid.app and verify reconnect restores the selected SSH workspace + continued output.
+    // Relaunch Grid.app and verify reconnect restores the selected workspace + continued output.
     app = await launchShell(profile, {
       env: {
         GRID_DESKTOP_BUNDLED_UI: "",
         GRID_DESKTOP_SKIP_PROTOCOL_REGISTER: "1",
-        HOME: sshHome,
         SHLL_HOME: emptyShllHome,
         PATH: cleanPath,
-        SSH_AUTH_SOCK: "",
       },
     });
     activeApps.push(app);
 
     const relaunchedPage = await waitForBundledPage(app, async (p) => {
-      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null; origin: string | null }> } } }).gridShell.host.get())) as { name: string | null; origin: string | null };
-      return b.name === "SSH VM" && typeof b.origin === "string" && b.origin.startsWith("http://127.0.0.1:");
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ origin: string | null }> } } }).gridShell.host.get())) as { origin: string | null };
+      return b.origin === daemonDirect.origin;
     });
     await expect(relaunchedPage).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
-    const termAfter = relaunchedPage.getByTestId(`grid-terminal-${wsSsh.surfaceId}`);
-    await expect(termAfter.getByTestId("grid-accessible-layer")).toContainText("SSH_AFTER_RELAUNCH", {
+    const termAfter = relaunchedPage.getByTestId(`grid-terminal-${wsDirect.surfaceId}`);
+    await expect(termAfter.getByTestId("grid-accessible-layer")).toContainText("DIRECT_AFTER_RELAUNCH", {
       timeout: READY_TIMEOUT,
     });
   });
@@ -362,7 +275,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     await selectSurfaceViaApi(daemonA.origin, wsA.workspaceId, wsA.tabId, addCodeBody.tab.id);
 
     const profile = newTempDir("grid-res-profile-");
-    seedBundledHostsFile(profile, "host-a", [
+    const resIds = seedBundledHostsFile(profile, "host-a", [
       { id: "host-a", name: "Host A", url: daemonA.origin },
       { id: "host-b", name: "Host B", url: daemonB.origin },
     ]);
@@ -375,7 +288,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
 
     const page = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === resIds["host-a"];
     });
 
     await page.locator('[data-page-title="res-ws"]').click();
@@ -462,10 +375,12 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     const wsB = await createGridWorkspaceViaApi(daemonB.origin, "shared-ws", "Shared B", daemonB.homeDir);
 
     const profile = newTempDir("grid-pop-profile-");
-    seedBundledHostsFile(profile, "host-a", [
+    const popIds = seedBundledHostsFile(profile, "host-a", [
       { id: "host-a", name: "Host A", url: daemonA.origin },
       { id: "host-b", name: "Host B", url: daemonB.origin },
     ]);
+    const hostAId = popIds["host-a"];
+    const hostBId = popIds["host-b"];
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -475,14 +390,14 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
 
     const winA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === hostAId;
     });
 
     // Write app-wide preference and host-A scoped storage.
-    await winA.evaluate(async () => {
+    await winA.evaluate(async (idA) => {
       await (window as { gridShell: { prefs: { set: (k: string, v: unknown) => Promise<unknown> } } }).gridShell.prefs.set("viewer.terminalFontSize", 16);
-      localStorage.setItem("grid:host:host-a:grid-palette-mru", JSON.stringify(["action-only-a"]));
-    });
+      localStorage.setItem(`grid:host:${idA}:grid-palette-mru`, JSON.stringify(["action-only-a"]));
+    }, hostAId);
 
     // Navigate on Host A so history has >1 entry, then switch to Host B and back via deep link.
     await winA.locator('[data-page-title="shared-ws"]').click();
@@ -490,23 +405,23 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
       timeout: READY_TIMEOUT,
     });
 
-    await winA.evaluate(async () => {
-      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b");
-    });
+    await winA.evaluate(async (idB) => {
+      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idB);
+    }, hostBId);
 
     const winB = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-b";
+      return b.hostId === hostBId;
     });
 
     // App-wide pref follows to Host B; Host A MRU does not leak.
-    const hostBState = await winB.evaluate(async () => {
+    const hostBState = await winB.evaluate(async (idB) => {
       const prefs = (await (window as { gridShell: { prefs: { get: () => Promise<{ prefs: { viewer?: { terminalFontSize?: number } } }> } } }).gridShell.prefs.get()).prefs;
       return {
         fontSize: prefs.viewer?.terminalFontSize,
-        mruB: localStorage.getItem("grid:host:host-b:grid-palette-mru"),
+        mruB: localStorage.getItem(`grid:host:${idB}:grid-palette-mru`),
       };
-    });
+    }, hostBId);
     expect(hostBState.fontSize).toBe(16);
     expect(hostBState.mruB).toBeNull();
 
@@ -519,7 +434,7 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
 
     const returnedA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === hostAId;
     });
     await expect(returnedA).toHaveURL(new RegExp(`/workspace/${wsA.workspaceId}/${wsA.tabId}`), {
       timeout: READY_TIMEOUT,
@@ -527,22 +442,22 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
 
     await returnedA.evaluate((targetUrl) => {
       window.open(targetUrl, "_blank");
-    }, `grid://host/Host%20B/workspace/${wsB.workspaceId}`);
+    }, `grid://host/${encodeURIComponent(hostBId)}/workspace/${wsB.workspaceId}`);
     const jumpedB = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-b";
+      return b.hostId === hostBId;
     });
     await expect(jumpedB).toHaveURL(new RegExp(`/workspace/${wsB.workspaceId}(?:/|$)`), {
       timeout: READY_TIMEOUT,
     });
 
     // Return to Host A via hosts.openPath for the popout check below.
-    await jumpedB.evaluate(async (tabPath) => {
-      await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath("host-a", tabPath);
-    }, `/workspace/${wsA.workspaceId}/${wsA.tabId}`);
+    await jumpedB.evaluate(async ([idA, tabPath]) => {
+      await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath(idA, tabPath);
+    }, [hostAId, `/workspace/${wsA.workspaceId}/${wsA.tabId}`] as const);
     const readyA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === hostAId;
     });
     await expect(readyA).toHaveURL(new RegExp(`/workspace/${wsA.workspaceId}/${wsA.tabId}`), {
       timeout: READY_TIMEOUT,
@@ -551,15 +466,15 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
     // Pure-Grid popout route `/workspace/<hostId>/<tabId>?pop=web` opens & deduplicates.
     const popRoute = `/workspace/${wsA.workspaceId}/${wsA.tabId}?pop=web`;
     const pop1 = await readyA.evaluate(
-      async (route) =>
+      async ([route, idA]) =>
         (window as {
           gridShell: {
             windows: {
               popout: (p: { route: string; width: number; height: number; hostId: string }) => Promise<{ ok: boolean; windowId?: number }>;
             };
           };
-        }).gridShell.windows.popout({ route, width: 900, height: 650, hostId: "host-a" }),
-      popRoute,
+        }).gridShell.windows.popout({ route, width: 900, height: 650, hostId: idA }),
+      [popRoute, hostAId] as const,
     );
     expect(pop1.ok).toBe(true);
     expect(typeof pop1.windowId).toBe("number");
@@ -569,15 +484,15 @@ test.describe("Bundled Desktop Navigation, Resources, SSH Tunnels & Popouts", ()
 
     // Repeat popout call deduplicates to the exact same windowId.
     const pop2 = await readyA.evaluate(
-      async (route) =>
+      async ([route, idA]) =>
         (window as {
           gridShell: {
             windows: {
               popout: (p: { route: string; width: number; height: number; hostId: string }) => Promise<{ ok: boolean; windowId?: number }>;
             };
           };
-        }).gridShell.windows.popout({ route, width: 900, height: 650, hostId: "host-a" }),
-      popRoute,
+        }).gridShell.windows.popout({ route, width: 900, height: 650, hostId: idA }),
+      [popRoute, hostAId] as const,
     );
     expect(pop2.ok).toBe(true);
     expect(pop2.windowId).toBe(pop1.windowId);

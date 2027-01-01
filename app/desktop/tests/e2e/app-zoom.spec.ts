@@ -208,7 +208,7 @@ test("a first visit, reload and popout use the app level", async ({ shell }) => 
  * 3. Check that the welcome page returns to the app zoom.
  */
 test("the welcome page uses the same zoom preference", async ({ profile }) => {
-  rmSync(join(profile, "hosts.json"));
+  rmSync(join(profile, "prefs.json"), { force: true });
   const app = await launchShell(profile);
   try {
     const welcome = await findPage(app, (url) => url.endsWith("/welcome.html"), READY_TIMEOUT);

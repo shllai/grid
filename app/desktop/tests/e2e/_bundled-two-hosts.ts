@@ -398,19 +398,115 @@ export function seedBundledHostsFile(
     name: string;
     url: string;
     canonicalUrl?: string;
-    sshTunnel?: { target: string; remotePort: number; sshPort?: number };
+    instanceColor?: string;
   }>,
-): void {
+  opts?: { defaultHostId?: string },
+): Record<string, string> {
   mkdirSync(configHome, { recursive: true });
+  const hostIdRe = /^host_[0123456789abcdefghjkmnpqrstvwxyz]{12}$/;
+  const isLoopback = (raw: string): boolean => {
+    try {
+      const h = new URL(raw).hostname.toLowerCase();
+      return h === "localhost" || h === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(h);
+    } catch {
+      return false;
+    }
+  };
+
+  const localHosts: Array<{
+    url: string;
+    hostId?: string;
+    name?: string;
+    instanceColor?: string;
+    canonicalUrl?: string;
+  }> = [];
+  const yamlEntries: Array<{ url: string; host_id?: string }> = [];
+  const yamlCache: Record<string, { name?: string; instance_color?: string }> = {};
+  const unverifiedLabels: Record<string, string> = {};
+  const order: string[] = [];
+  const idMap: Record<string, string> = {};
+
+  for (const h of hosts) {
+    const origin = new URL(h.url).origin;
+    const validId = hostIdRe.test(h.id) ? h.id : undefined;
+    if (isLoopback(origin)) {
+      const key = validId ?? `local:${origin}`;
+      idMap[h.id] = key;
+      localHosts.push({
+        url: origin,
+        ...(validId ? { hostId: validId } : {}),
+        ...(h.name ? { name: h.name } : {}),
+        ...(h.instanceColor ? { instanceColor: h.instanceColor } : {}),
+        ...(h.canonicalUrl ? { canonicalUrl: h.canonicalUrl } : {}),
+      });
+      order.push(key);
+    } else if (origin.startsWith("https://")) {
+      const key = validId ?? `unverified:${origin}`;
+      idMap[h.id] = key;
+      yamlEntries.push({ url: origin, ...(validId ? { host_id: validId } : {}) });
+      if (validId && (h.name || h.instanceColor)) {
+        yamlCache[validId] = {
+          ...(h.name ? { name: h.name } : {}),
+          ...(h.instanceColor ? { instance_color: h.instanceColor } : {}),
+        };
+      } else if (!validId && h.name) {
+        unverifiedLabels[origin] = h.name;
+      }
+      order.push(key);
+    }
+  }
+
+  if (yamlEntries.length > 0 || opts?.defaultHostId) {
+    const lines = ["version: 2"];
+    if (yamlEntries.length === 0) {
+      lines.push("hosts: []");
+    } else {
+      lines.push("hosts:");
+      for (const e of yamlEntries) {
+        lines.push(`  - url: ${e.url}`);
+        if (e.host_id) lines.push(`    host_id: ${e.host_id}`);
+      }
+    }
+    if (opts?.defaultHostId) {
+      lines.push(`default_host: ${opts.defaultHostId}`);
+    }
+    const cacheKeys = Object.keys(yamlCache).sort();
+    if (cacheKeys.length > 0) {
+      lines.push("cache:");
+      for (const k of cacheKeys) {
+        lines.push(`  ${k}:`);
+        if (yamlCache[k].name) lines.push(`    name: ${JSON.stringify(yamlCache[k].name)}`);
+        if (yamlCache[k].instance_color) lines.push(`    instance_color: ${yamlCache[k].instance_color}`);
+      }
+    }
+    writeFileSync(join(configHome, "hosts.yaml"), `${lines.join("\n")}\n`, "utf8");
+  }
+
+  const mappedActive = activeId !== null ? (idMap[activeId] ?? null) : null;
   writeFileSync(
-    join(configHome, "hosts.json"),
-    JSON.stringify({
-      version: 1,
-      activeId,
-      hosts: hosts.map((h) => ({ ...h, nameOverride: true })),
-    }),
+    join(configHome, "prefs.json"),
+    JSON.stringify(
+      {
+        version: 1,
+        strip: { effect: "glow", motion: "slide", glint: true },
+        view: { zoomLevel: 0 },
+        ui: { bundledUi: true },
+        viewer: {},
+        hosts: {
+          activeKey: mappedActive,
+          order,
+          lastPaths: {},
+          localHosts,
+          migratedFromHostsJson: true,
+          ...(Object.keys(unverifiedLabels).length > 0 ? { unverifiedLabels } : {}),
+        },
+      },
+      null,
+      2,
+    ) + "\n",
     "utf8",
   );
+  return idMap;
 }
 
 export async function startCodeServerStubOnPort(port: number): Promise<{ close: () => Promise<void> }> {

@@ -1,17 +1,17 @@
 import { useEffect, useRef } from "react";
+import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { useHealthCanonicalUrl, useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { useTailscale } from "@/contexts/session-context";
 import { useHostConnection } from "@/lib/host-connection";
 import { shortHostLabel } from "@/lib/host-label";
-import { setShellCanonicalUrl, setShellHostIdentity } from "@/lib/shell";
+import { setShellAccent, setShellCanonicalUrl, setShellHostIdentity } from "@/lib/shell";
 
 /**
- * Desktop-shell host-identity & canonical-URL reporter: mirrors this host's
- * live canonical URL (`event: tailscale` when available, else `/api/health`)
- * over `canonicalUrl.set` AND its resolved display name (`instanceName ||
- * shortHostLabel(hostname)`) over `hostIdentity.set` so `hosts.json` and
- * `hosts.yaml` stay current for self/duplicate dedupe, remote renames,
- * cross-host copy, and `+ Share from this computer`.
+ * Desktop-shell host-identity, color & canonical-URL reporter: mirrors this
+ * host's live canonical URL (`event: tailscale` when available, else
+ * `/api/health`) over `canonicalUrl.set`, its resolved display name over
+ * `hostIdentity.set`, and its live `instance_color` (including clears) over
+ * `accent.set` so `hosts.yaml` cache and local host deduplication stay current.
  * Renders nothing; callers gate the mount on `isShell()`.
  */
 export function ShellCanonicalUrlReporter() {
@@ -19,8 +19,10 @@ export function ShellCanonicalUrlReporter() {
   const tailscaleSignal = useTailscale();
   const healthCanonicalUrl = useHealthCanonicalUrl();
   const instanceNameCtx = useOptionalInstanceName();
+  const instanceAccentCtx = useOptionalInstanceAccent();
   const lastReportedRef = useRef<string | null>(null);
   const lastReportedIdentityRef = useRef<string | null>(null);
+  const lastReportedColorRef = useRef<string | null>(null);
 
   const hostScope = hostConn.mode === "bundled" ? `${hostConn.hostId ?? ""}|${hostConn.origin}` : "viewer";
   const resolved = tailscaleSignal !== null || healthCanonicalUrl !== null;
@@ -44,7 +46,7 @@ export function ShellCanonicalUrlReporter() {
     instanceNameCtx?.instanceName && instanceNameCtx.instanceName.trim() !== "",
   );
   const identityKey =
-    resolvedDisplayName !== "" ? `${hasInstanceName ? "1" : "0"}:${resolvedDisplayName}` : null;
+    resolvedDisplayName !== "" ? `${hostScope}\0${hasInstanceName ? "1" : "0"}:${resolvedDisplayName}` : null;
 
   useEffect(() => {
     if (identityKey === null || resolvedDisplayName === "") return;
@@ -52,6 +54,17 @@ export function ShellCanonicalUrlReporter() {
     lastReportedIdentityRef.current = identityKey;
     void setShellHostIdentity({ displayName: resolvedDisplayName, hasInstanceName });
   }, [identityKey, resolvedDisplayName, hasInstanceName]);
+
+  const accentReady = instanceAccentCtx !== null && (instanceAccentCtx.color !== null || !instanceAccentCtx.isExplicit);
+  const accentColorValue = instanceAccentCtx?.color ?? "";
+  const colorKey = accentReady ? `${hostScope}\0${accentColorValue}` : null;
+
+  useEffect(() => {
+    if (colorKey === null || !instanceAccentCtx) return;
+    if (lastReportedColorRef.current === colorKey) return;
+    lastReportedColorRef.current = colorKey;
+    void setShellAccent(accentColorValue);
+  }, [colorKey, accentColorValue, instanceAccentCtx]);
 
   return null;
 }

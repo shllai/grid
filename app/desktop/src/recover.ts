@@ -38,8 +38,13 @@ const IPV4_LOOPBACK = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
 export function isLoopbackOrigin(origin: string): boolean {
   try {
-    const hostname = new URL(origin).hostname;
-    return hostname === "localhost" || IPV4_LOOPBACK.test(hostname) || hostname === "[::1]";
+    const hostname = new URL(origin).hostname.toLowerCase();
+    return (
+      hostname === "localhost" ||
+      hostname.endsWith(".localhost") ||
+      IPV4_LOOPBACK.test(hostname) ||
+      hostname === "[::1]"
+    );
   } catch {
     return false;
   }

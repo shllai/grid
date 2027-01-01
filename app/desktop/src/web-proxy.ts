@@ -26,9 +26,9 @@ import { isLoopbackOrigin } from "./recover";
 
 export type WebProxyMode = "direct" | "proxy" | "legacy";
 
-/** The per-host guest partition: keyed on the hosts.json id (a randomUUID,
- *  stable across setHostUrl), so two hosts serving the same
- *  loopback port never share a cookie/localStorage jar. */
+/** The per-host guest partition: keyed on the host id (durable host_<12>
+ *  once verified, or deterministic unverified/local key), so two hosts serving
+ *  the same loopback port never share a cookie/localStorage jar. */
 export function guestPartitionName(hostId: string): string {
   return `persist:rk-web:${hostId}`;
 }
@@ -40,14 +40,11 @@ export function guestPartitionName(hostId: string): string {
  * non-Windows loopback origin as this machine so stale ports get local help.
  */
 export function webProxyModeFor(
-  host: { url: string; sshTunnel?: unknown },
+  host: { url: string },
   localOrigin: string | null,
   probeOk: boolean,
   platform: string = process.platform,
 ): WebProxyMode {
-  if (host.sshTunnel !== undefined && host.sshTunnel !== null) {
-    return probeOk ? "proxy" : "legacy";
-  }
   if (localOrigin !== null && host.url === localOrigin) return "direct";
   if (localOrigin === null && platform !== "win32" && isLoopbackOrigin(host.url)) return "direct";
   return probeOk ? "proxy" : "legacy";
@@ -104,7 +101,7 @@ export interface HostProxySettleEffects {
  * mode is the derivation either way; only the apply is gated.
  */
 export async function settleHostProxy(
-  host: { url: string; sshTunnel?: unknown },
+  host: { url: string },
   localOrigin: string | null,
   effects: HostProxySettleEffects,
 ): Promise<WebProxyMode> {

@@ -662,7 +662,7 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     expect(within(otherHostsSection).getByRole("img", { name: /Stored on loom/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
-    expect(screen.getByTestId("add-host-form")).toHaveTextContent(/xk tailscale on or xk whoami/);
+    expect(screen.getByTestId("add-host-form")).toHaveTextContent(/grid whoami/);
     fireEvent.change(screen.getByLabelText("Host URL"), {
       target: { value: "https://hk-box2.tail1234.ts.net" },
     });
@@ -1766,5 +1766,94 @@ describe("SettingsRemotePanel — Self row, section order, inline swatch picker,
     const dialog = screen.getByRole("dialog", { name: "Edit host" });
     expect(within(dialog).getByRole("textbox", { name: "URL" })).toBeDisabled();
     expect(dialog).toHaveTextContent("Current browser origin");
+  });
+
+  it("shows retired SSH notice with Add HTTPS address and handles host ID conflict replacement in shell mode", async () => {
+    const replaceIdentity = vi.fn().mockResolvedValue({ ok: true });
+    const dismissRetiredSsh = vi.fn().mockResolvedValue({ ok: true });
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      hosts: {
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          hosts: [
+            {
+              id: "host_local123456",
+              hostId: "host_local123456",
+              verified: true,
+              name: "loom",
+              url: "http://127.0.0.1:6133",
+              active: true,
+              current: true,
+            },
+            {
+              id: "host_y8m4k2qx7n3p",
+              hostId: "host_y8m4k2qx7n3p",
+              verified: true,
+              name: "Build",
+              url: "https://build.tail1234.ts.net",
+              active: false,
+            },
+          ],
+          retiredSshHosts: [
+            {
+              name: "Old GPU",
+              target: "ubuntu@gpu",
+              suggestedUrl: "https://gpu.tail1234.ts.net",
+            },
+          ],
+        }),
+        add: vi.fn().mockResolvedValue({ ok: true }),
+        remove: vi.fn().mockResolvedValue({ ok: true }),
+        switch: vi.fn().mockResolvedValue({ ok: true }),
+        probe: vi.fn().mockResolvedValue({ ok: false, error: "offline" }),
+        check: vi.fn().mockResolvedValue({
+          ok: true,
+          results: [
+            {
+              id: "host_y8m4k2qx7n3p",
+              name: "Build",
+              url: "https://build.tail1234.ts.net",
+              reachable: false,
+              idConflict: {
+                url: "https://build.tail1234.ts.net",
+                expectedHostId: "host_y8m4k2qx7n3p",
+                reportedHostId: "host_9876543210cd",
+                reason: "mismatch",
+              },
+              error: "Host ID mismatch",
+            },
+          ],
+        }),
+        replaceIdentity,
+        dismissRetiredSsh,
+        onChanged: () => () => {},
+      },
+    };
+
+    renderPanel({ surface: "shell", hostName: "loom", tailscale: makeStatus() });
+
+    const notice = await screen.findByTestId("settings-retired-ssh-notice");
+    expect(notice).toHaveTextContent("ubuntu@gpu");
+
+    // Clicking "Add HTTPS address" opens AddHostForm prefilled with suggestedUrl and no SSH tab.
+    fireEvent.click(within(notice).getByRole("button", { name: "Add HTTPS address" }));
+    expect(screen.queryByRole("tab", { name: "SSH Tunnel" })).toBeNull();
+    expect((screen.getByLabelText("Host URL") as HTMLInputElement).value).toBe(
+      "https://gpu.tail1234.ts.net",
+    );
+
+    // Dismissing calls dismissRetiredSsh.
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(dismissRetiredSsh).toHaveBeenCalledWith("ubuntu@gpu"));
+
+    // ID conflict banner offers Confirm replacement.
+    const conflict = await screen.findByTestId("host-id-conflict-Build");
+    fireEvent.click(within(conflict).getByRole("button", { name: "Confirm replacement" }));
+    await waitFor(() => expect(replaceIdentity).toHaveBeenCalledWith("host_y8m4k2qx7n3p"));
+
+    // Editor link ssh_host setting is still preserved.
+    expect(screen.getByLabelText(/SSH host/i)).toBeInTheDocument();
   });
 });
