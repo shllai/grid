@@ -38,6 +38,8 @@ type ServiceOptions struct {
 	Viewers       ViewerLookup
 	TabCloseHook  TabCloseHook
 	Now           func() time.Time
+	// UserHomeDir optionally overrides os.UserHomeDir for isolated testing.
+	UserHomeDir func() (string, error)
 }
 
 // Service coordinates durable schema v3 Store transactions, lazy single-host
@@ -50,6 +52,7 @@ type Service struct {
 	tabCloseMu    sync.RWMutex
 	tabCloseHook  TabCloseHook
 	now           func() time.Time
+	userHomeDir   func() (string, error)
 
 	inFlightMu sync.Mutex
 	inFlight   map[string]int
@@ -61,6 +64,10 @@ func NewService(store *Store, mux MuxEngine, opts ServiceOptions) *Service {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	homeFn := opts.UserHomeDir
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
 	return &Service{
 		store:         store,
 		mux:           mux,
@@ -68,6 +75,7 @@ func NewService(store *Store, mux MuxEngine, opts ServiceOptions) *Service {
 		viewers:       opts.Viewers,
 		tabCloseHook:  opts.TabCloseHook,
 		now:           nowFn,
+		userHomeDir:   homeFn,
 		inFlight:      make(map[string]int),
 	}
 }
@@ -276,7 +284,7 @@ func (sv *Service) CreatePage(ctx context.Context, req gridv2.CreatePageReq) (gr
 		return gridv2.CreatePageResp{}, err
 	}
 
-	spawned, err := sv.spawnTerminal(ctx, req.Tab.Terminal, doc.DefaultCwd)
+	spawned, err := sv.spawnTerminal(ctx, doc, "", req.Tab.Terminal)
 	if err != nil {
 		return gridv2.CreatePageResp{}, err
 	}
@@ -343,7 +351,8 @@ func (sv *Service) CreateTab(ctx context.Context, req gridv2.CreateTabReq) (grid
 		return gridv2.TabMutationResp{}, err
 	}
 
-	spawned, err := sv.spawnTerminal(ctx, req.Tab.Terminal, doc.DefaultCwd)
+	sourceTabID := sourceTabIDForCreateTab(doc, req.Placement)
+	spawned, err := sv.spawnTerminal(ctx, doc, sourceTabID, req.Tab.Terminal)
 	if err != nil {
 		return gridv2.TabMutationResp{}, err
 	}
@@ -416,7 +425,7 @@ func (sv *Service) SplitTab(ctx context.Context, anchorTabID string, req gridv2.
 		return gridv2.TabMutationResp{}, err
 	}
 
-	spawned, err := sv.spawnTerminal(ctx, req.Tab.Terminal, doc.DefaultCwd)
+	spawned, err := sv.spawnTerminal(ctx, doc, anchorTabID, req.Tab.Terminal)
 	if err != nil {
 		return gridv2.TabMutationResp{}, err
 	}
@@ -651,6 +660,7 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 
 	// Try RespawnTerminal when the existing terminal_id is known to gmuxd (exited/restorable).
 	respawnedInPlace := false
+	sourceCwd := sv.describeTerminalCwd(rpcCtx, client, curBinding, false)
 	if curBinding.TerminalID != 0 {
 		if terms, lerr := client.ListTerminals(rpcCtx); lerr == nil {
 			for _, tm := range terms {
@@ -658,7 +668,10 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 					continue
 				}
 				if tm.State.Kind == gmux.TerminalStateExited || tm.State.Kind == gmux.TerminalStateRestorable {
-					argv, cwdPtr, envVars := buildSpawnParams(spawnSpec.Spawn, doc.DefaultCwd)
+					argv, cwdPtr, envVars, berr := buildSpawnParams(spawnSpec.Spawn, sourceCwd, doc.DefaultCwd, sv.homeDirFn())
+					if berr != nil {
+						return gridv2.TabMutationResp{}, berr
+					}
 					info, rerr := client.RespawnTerminal(rpcCtx, gmux.TerminalRespawnMsg{
 						Ref:  tm.Ref,
 						Argv: argv,
@@ -682,7 +695,10 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 
 	if !respawnedInPlace {
 		cols, rows := resolveDims(spawnSpec.Spawn)
-		argv, cwdPtr, envVars := buildSpawnParams(spawnSpec.Spawn, doc.DefaultCwd)
+		argv, cwdPtr, envVars, berr := buildSpawnParams(spawnSpec.Spawn, sourceCwd, doc.DefaultCwd, sv.homeDirFn())
+		if berr != nil {
+			return gridv2.TabMutationResp{}, berr
+		}
 		info, cerr := client.CreateTerminal(rpcCtx, gmux.TerminalCreateMsg{
 			Cols: cols,
 			Rows: rows,
@@ -1226,10 +1242,115 @@ func (sv *Service) KillTerminal(ctx context.Context, req KillTerminalReq) (KillT
 
 // --- Internal gmuxd helpers ---
 
-func (sv *Service) spawnTerminal(ctx context.Context, spec *gridv2.TerminalTabSpec, defaultCwd string) (TerminalBinding, error) {
+func (sv *Service) homeDirFn() func() (string, error) {
+	if sv != nil && sv.userHomeDir != nil {
+		return sv.userHomeDir
+	}
+	return os.UserHomeDir
+}
+
+func sourceTabIDForCreateTab(doc gridv2.WorkspaceDoc, placement gridv2.TabPlacement) string {
+	//exhaustive:enforce
+	switch placement.Mode {
+	case gridv2.PlacementSolo:
+		return ""
+	case gridv2.PlacementTabPane:
+		return placement.AnchorTabID
+	case gridv2.PlacementFocused:
+		pageID := placement.PageID
+		if pageID == "" {
+			pageID = doc.SelectedPageID
+		}
+		pg, ok := doc.Pages[pageID]
+		if !ok {
+			return ""
+		}
+		pane := gridv2.FindPaneByID(pg.Layout, pg.FocusedPaneID)
+		if pane == nil {
+			pane = gridv2.TopLeftPane(pg.Layout)
+		}
+		if pane != nil && pane.ActiveTabID != "" {
+			return pane.ActiveTabID
+		}
+		return pg.FocusedTabID
+	case gridv2.PlacementTopLeft:
+		pg, ok := doc.Pages[placement.PageID]
+		if !ok {
+			return ""
+		}
+		if pane := gridv2.TopLeftPane(pg.Layout); pane != nil {
+			return pane.ActiveTabID
+		}
+		return ""
+	}
+	return ""
+}
+
+func (sv *Service) describeTerminalCwd(
+	ctx context.Context,
+	client *gmux.Client,
+	binding TerminalBinding,
+	requireRunning bool,
+) string {
+	if client == nil || binding.TerminalID == 0 {
+		return ""
+	}
+	if !client.NegotiatedCapabilities().Contains(gmux.CapTerminalMetadata) {
+		return ""
+	}
+	det, err := client.DescribeTerminal(ctx, binding.TerminalID, nil)
+	if err != nil {
+		return ""
+	}
+	if binding.LastIncarnation > 0 && det.Info.Ref.Incarnation != binding.LastIncarnation {
+		return ""
+	}
+	if requireRunning && det.Info.State.Kind != gmux.TerminalStateRunning {
+		return ""
+	}
+	return strings.TrimSpace(det.Cwd)
+}
+
+func (sv *Service) spawnTerminal(
+	ctx context.Context,
+	doc gridv2.WorkspaceDoc,
+	sourceTabID string,
+	spec *gridv2.TerminalTabSpec,
+) (TerminalBinding, error) {
 	if sv.mux == nil {
 		return TerminalBinding{}, &EngineUnavailableError{Err: errors.New("gmux manager not configured")}
 	}
+
+	var sp *gridv2.TerminalSpawnSpec
+	if spec != nil {
+		sp = spec.Spawn
+	}
+
+	homeFn := sv.homeDirFn()
+	var requestedCwd string
+	if sp != nil {
+		requestedCwd = sp.Cwd
+	}
+	_, explicitValid := resolveValidDir(requestedCwd, homeFn)
+
+	var sourceBinding TerminalBinding
+	canQuerySource := false
+	if !explicitValid && sourceTabID != "" {
+		if tab, ok := doc.Tabs[sourceTabID]; ok && tab.Kind == gridv2.TabTerminal {
+			if b, kind, err := sv.store.ReadTabTerminalBinding(ctx, sourceTabID); err == nil && kind == gridv2.TabTerminal && b.TerminalID != 0 {
+				sourceBinding = b
+				canQuerySource = sv.mux.IsSocketPresent()
+			}
+		}
+	}
+
+	// Fail closed before lazily starting gmuxd if no valid working directory exists.
+	if !explicitValid && !canQuerySource {
+		if _, err := resolveSpawnCwd(requestedCwd, "", doc.DefaultCwd, homeFn); err != nil {
+			return TerminalBinding{}, err
+		}
+	}
+
 	rpcCtx, cancel := context.WithTimeout(ctx, serviceTimeout)
 	defer cancel()
 	client, err := sv.mux.EnsureRunning(rpcCtx)
@@ -1238,12 +1359,16 @@ func (sv *Service) spawnTerminal(ctx context.Context, spec *gridv2.TerminalTabSp
 	}
 	defer func() { _ = client.Close() }()
 
-	var sp *gridv2.TerminalSpawnSpec
-	if spec != nil {
-		sp = spec.Spawn
+	sourceCwd := ""
+	if canQuerySource {
+		sourceCwd = sv.describeTerminalCwd(rpcCtx, client, sourceBinding, true)
 	}
+
 	cols, rows := resolveDims(sp)
-	argv, cwdPtr, envVars := buildSpawnParams(sp, defaultCwd)
+	argv, cwdPtr, envVars, err := buildSpawnParams(sp, sourceCwd, doc.DefaultCwd, homeFn)
+	if err != nil {
+		return TerminalBinding{}, err
+	}
 
 	info, err := client.CreateTerminal(rpcCtx, gmux.TerminalCreateMsg{
 		Cols: cols,
@@ -1338,16 +1463,21 @@ func resolveDims(sp *gridv2.TerminalSpawnSpec) (uint16, uint16) {
 	return cols, rows
 }
 
-func buildSpawnParams(sp *gridv2.TerminalSpawnSpec, defaultCwd string) ([]string, *string, []gmux.EnvVar) {
+func buildSpawnParams(
+	sp *gridv2.TerminalSpawnSpec,
+	sourceCwd string,
+	defaultCwd string,
+	homeFn func() (string, error),
+) ([]string, *string, []gmux.EnvVar, error) {
 	var argv []string
-	var cwd string
+	var requestedCwd string
 	var envVars []gmux.EnvVar
 
 	if sp != nil {
 		if len(sp.Argv) > 0 {
 			argv = append([]string(nil), sp.Argv...)
 		}
-		cwd = expandCwd(strings.TrimSpace(sp.Cwd))
+		requestedCwd = sp.Cwd
 		if len(sp.Env) > 0 {
 			keys := make([]string, 0, len(sp.Env))
 			for k := range sp.Env {
@@ -1360,26 +1490,79 @@ func buildSpawnParams(sp *gridv2.TerminalSpawnSpec, defaultCwd string) ([]string
 			}
 		}
 	}
-	if cwd == "" && defaultCwd != "" {
-		cwd = expandCwd(strings.TrimSpace(defaultCwd))
+
+	cwd, err := resolveSpawnCwd(requestedCwd, sourceCwd, defaultCwd, homeFn)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	var cwdPtr *string
-	if cwd != "" {
-		cwdPtr = &cwd
-	}
-	return argv, cwdPtr, envVars
+	return argv, &cwd, envVars, nil
 }
 
-func expandCwd(raw string) string {
-	if raw == "~" || strings.HasPrefix(raw, "~/") {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if raw == "~" {
-				return home
-			}
-			return filepath.Join(home, raw[2:])
+func resolveSpawnCwd(
+	requestedCwd string,
+	sourceCwd string,
+	defaultCwd string,
+	homeFn func() (string, error),
+) (string, error) {
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	if dir, ok := resolveValidDir(requestedCwd, homeFn); ok {
+		return dir, nil
+	}
+	if dir, ok := resolveValidDir(sourceCwd, homeFn); ok {
+		return dir, nil
+	}
+	if dir, ok := resolveValidDir(defaultCwd, homeFn); ok {
+		return dir, nil
+	}
+	if home, err := homeFn(); err == nil {
+		if dir, ok := resolveValidDir(home, homeFn); ok {
+			return dir, nil
 		}
 	}
-	return raw
+	return "", fmt.Errorf("%w: no valid working directory available for terminal spawn", ErrValidation)
+}
+
+func resolveValidDir(raw string, homeFn func() (string, error)) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	expanded, ok := expandCwdWithHome(trimmed, homeFn)
+	if !ok || expanded == "" {
+		return "", false
+	}
+	cleaned := filepath.Clean(expanded)
+	if !filepath.IsAbs(cleaned) {
+		return "", false
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func expandCwdWithHome(raw string, homeFn func() (string, error)) (string, bool) {
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if homeFn == nil {
+			homeFn = os.UserHomeDir
+		}
+		home, err := homeFn()
+		if err != nil {
+			return "", false
+		}
+		home = strings.TrimSpace(home)
+		if home == "" {
+			return "", false
+		}
+		if raw == "~" {
+			return home, true
+		}
+		return filepath.Join(home, raw[2:]), true
+	}
+	return raw, true
 }
 
 func gridCellsToText(cells []gmux.Cell) string {
