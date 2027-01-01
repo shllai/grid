@@ -64,17 +64,17 @@ export function clampScale(scale: number): number {
 }
 
 export function normalizeWheelDelta(
-  deltaY: number,
+  delta: number,
   deltaMode: number,
-  pageHeight: number = DEFAULT_VIEWPORT_HEIGHT,
+  pageSize: number = DEFAULT_VIEWPORT_HEIGHT,
 ): number {
   if (deltaMode === DOM_DELTA_LINE) {
-    return deltaY * LINE_HEIGHT_PX;
+    return delta * LINE_HEIGHT_PX;
   }
   if (deltaMode === DOM_DELTA_PAGE) {
-    return deltaY * (pageHeight > 0 ? pageHeight : DEFAULT_VIEWPORT_HEIGHT);
+    return delta * (pageSize > 0 ? pageSize : DEFAULT_VIEWPORT_HEIGHT);
   }
-  return deltaY;
+  return delta;
 }
 
 export function computeWheelZoomScale(
@@ -222,25 +222,83 @@ export function DagCanvas({
     }
   }, [fitDag, layout.width, zoomByButton, zoomCommand]);
 
-  // Native non-passive listener so preventDefault() blocks browser pinch-zoom/scroll.
+  // Native non-passive listeners so preventDefault() blocks browser scroll,
+  // horizontal swipe back/forward navigation, and native page pinch-zoom.
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
 
     const onWheel = (e: WheelEvent) => {
       const rect = vp.getBoundingClientRect();
+      const pageWidth =
+        rect.width > 0 ? rect.width : vp.clientWidth || DEFAULT_VIEWPORT_WIDTH;
       const pageHeight =
         rect.height > 0 ? rect.height : vp.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
-      const normalizedDelta = normalizeWheelDelta(e.deltaY, e.deltaMode, pageHeight);
-      if (normalizedDelta === 0) return;
+
+      if (e.ctrlKey || e.metaKey) {
+        const normalizedDeltaY = normalizeWheelDelta(e.deltaY, e.deltaMode, pageHeight);
+        e.preventDefault();
+        if (normalizedDeltaY === 0) return;
+
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const prev = viewRef.current;
+        const nextScale = computeWheelZoomScale(prev.scale, normalizedDeltaY, true);
+        const next = zoomViewportAt(prev, nextScale, mx, my);
+        if (next !== prev) {
+          viewRef.current = next;
+          setView(next);
+          onViewportChangeRef.current?.(next, "wheel");
+        }
+        return;
+      }
+
+      const normalizedDeltaX = normalizeWheelDelta(e.deltaX, e.deltaMode, pageWidth);
+      const normalizedDeltaY = normalizeWheelDelta(e.deltaY, e.deltaMode, pageHeight);
+      if (normalizedDeltaX === 0 && normalizedDeltaY === 0) return;
 
       e.preventDefault();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const isPinch = e.ctrlKey || e.metaKey;
       const prev = viewRef.current;
-      const nextScale = computeWheelZoomScale(prev.scale, normalizedDelta, isPinch);
-      const next = zoomViewportAt(prev, nextScale, mx, my);
+      const next: DagViewportTransform = {
+        scale: prev.scale,
+        x: prev.x - normalizedDeltaX,
+        y: prev.y - normalizedDeltaY,
+      };
+      viewRef.current = next;
+      setView(next);
+      onViewportChangeRef.current?.(next, "pan");
+    };
+
+    // Safari reports trackpad pinch via non-standard gesture* events carrying
+    // a cumulative `scale` from gesturestart (Chromium/Electron/Firefox never
+    // emit these and use `wheel` with `ctrlKey: true` above).
+    let gestureBaseScale: number | null = null;
+
+    const onGestureStart = (rawEvent: Event) => {
+      rawEvent.preventDefault();
+      gestureBaseScale = viewRef.current.scale;
+    };
+
+    const onGestureChange = (rawEvent: Event) => {
+      rawEvent.preventDefault();
+      const ge = rawEvent as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (typeof ge.scale !== "number" || !Number.isFinite(ge.scale) || ge.scale <= 0) {
+        return;
+      }
+      const baseScale = gestureBaseScale ?? viewRef.current.scale;
+      const rect = vp.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : vp.clientWidth || DEFAULT_VIEWPORT_WIDTH;
+      const height = rect.height > 0 ? rect.height : vp.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const mx =
+        typeof ge.clientX === "number" && Number.isFinite(ge.clientX)
+          ? ge.clientX - rect.left
+          : width / 2;
+      const my =
+        typeof ge.clientY === "number" && Number.isFinite(ge.clientY)
+          ? ge.clientY - rect.top
+          : height / 2;
+      const prev = viewRef.current;
+      const next = zoomViewportAt(prev, baseScale * ge.scale, mx, my);
       if (next !== prev) {
         viewRef.current = next;
         setView(next);
@@ -248,8 +306,21 @@ export function DagCanvas({
       }
     };
 
+    const onGestureEnd = (rawEvent: Event) => {
+      rawEvent.preventDefault();
+      gestureBaseScale = null;
+    };
+
     vp.addEventListener("wheel", onWheel, { passive: false });
-    return () => vp.removeEventListener("wheel", onWheel);
+    vp.addEventListener("gesturestart", onGestureStart, { passive: false });
+    vp.addEventListener("gesturechange", onGestureChange, { passive: false });
+    vp.addEventListener("gestureend", onGestureEnd, { passive: false });
+    return () => {
+      vp.removeEventListener("wheel", onWheel);
+      vp.removeEventListener("gesturestart", onGestureStart);
+      vp.removeEventListener("gesturechange", onGestureChange);
+      vp.removeEventListener("gestureend", onGestureEnd);
+    };
   }, []);
 
   const visibleKeys = useMemo(() => {
@@ -354,7 +425,7 @@ export function DagCanvas({
       onPointerUp={stopDrag}
       onPointerCancel={stopDrag}
       onPointerLeave={stopDrag}
-      className={`relative ${compact ? "min-h-[200px]" : "min-h-[520px]"} flex-1 cursor-grab select-none overflow-hidden bg-bg-primary active:cursor-grabbing`}
+      className={`relative ${compact ? "min-h-[200px]" : "min-h-[520px]"} flex-1 cursor-grab select-none overflow-hidden overscroll-none bg-bg-primary active:cursor-grabbing`}
       style={{
         backgroundImage:
           "radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--color-border) 42%, transparent) 1px, transparent 0)",

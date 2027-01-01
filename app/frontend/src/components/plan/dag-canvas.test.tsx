@@ -144,14 +144,133 @@ describe("DagCanvas interactions", () => {
     cleanup();
   });
 
-  it("anchors wheel zoom at the mouse cursor, prevents default, and uses gentle delta steps", () => {
+  it("pans on unmodified two-finger wheel scroll (deltaX + deltaY), prevents default, normalizes deltaMode, and emits pan", () => {
     const layout = makeSampleLayout();
+    const onViewportChange = vi.fn();
     render(
       <DagCanvas
         layout={layout}
         selectedKey={null}
         filterBucket="ALL"
         onSelectIssue={vi.fn()}
+        onViewportChange={onViewportChange}
+      />,
+    );
+
+    const vp = screen.getByTestId("dag-viewport");
+    const canvas = screen.getByTestId("dag-canvas");
+    mockViewportRect(vp, { left: 100, top: 50, width: 800, height: 600 });
+
+    const before = parseCanvasTransform(canvas);
+
+    // Diagonal two-finger trackpad scroll pans by -deltaX / -deltaY without zooming
+    const diagEvent = new WheelEvent("wheel", {
+      deltaX: 24,
+      deltaY: -18,
+      deltaMode: 0,
+      clientX: 400,
+      clientY: 300,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      vp.dispatchEvent(diagEvent);
+    });
+    expect(diagEvent.defaultPrevented).toBe(true);
+
+    const afterDiag = parseCanvasTransform(canvas);
+    expect(afterDiag.scale).toBe(before.scale);
+    expect(afterDiag.x).toBeCloseTo(before.x - 24, 5);
+    expect(afterDiag.y).toBeCloseTo(before.y + 18, 5);
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      { scale: before.scale, x: before.x - 24, y: before.y + 18 },
+      "pan",
+    );
+
+    // Pure horizontal two-finger swipe pans horizontally and prevents browser back/forward navigation
+    const horizEvent = new WheelEvent("wheel", {
+      deltaX: -35,
+      deltaY: 0,
+      deltaMode: 0,
+      clientX: 400,
+      clientY: 300,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      vp.dispatchEvent(horizEvent);
+    });
+    expect(horizEvent.defaultPrevented).toBe(true);
+
+    const afterHoriz = parseCanvasTransform(canvas);
+    expect(afterHoriz.scale).toBe(before.scale);
+    expect(afterHoriz.x).toBeCloseTo(afterDiag.x + 35, 5);
+    expect(afterHoriz.y).toBeCloseTo(afterDiag.y, 5);
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      { scale: before.scale, x: afterDiag.x + 35, y: afterDiag.y },
+      "pan",
+    );
+
+    // Line mode (deltaMode = 1) normalizes both axes by LINE_HEIGHT_PX (16px)
+    const lineEvent = new WheelEvent("wheel", {
+      deltaX: 2,
+      deltaY: 3,
+      deltaMode: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      vp.dispatchEvent(lineEvent);
+    });
+    expect(lineEvent.defaultPrevented).toBe(true);
+    const afterLine = parseCanvasTransform(canvas);
+    expect(afterLine.scale).toBe(before.scale);
+    expect(afterLine.x).toBeCloseTo(afterHoriz.x - 32, 5);
+    expect(afterLine.y).toBeCloseTo(afterHoriz.y - 48, 5);
+
+    // Page mode (deltaMode = 2) normalizes X by viewport width (800) and Y by viewport height (600)
+    const pageEvent = new WheelEvent("wheel", {
+      deltaX: -0.25,
+      deltaY: 0.5,
+      deltaMode: 2,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      vp.dispatchEvent(pageEvent);
+    });
+    expect(pageEvent.defaultPrevented).toBe(true);
+    const afterPage = parseCanvasTransform(canvas);
+    expect(afterPage.scale).toBe(before.scale);
+    expect(afterPage.x).toBeCloseTo(afterLine.x + 200, 5);
+    expect(afterPage.y).toBeCloseTo(afterLine.y - 300, 5);
+
+    // Zero-delta wheel event is a no-op
+    onViewportChange.mockClear();
+    const zeroEvent = new WheelEvent("wheel", {
+      deltaX: 0,
+      deltaY: 0,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      vp.dispatchEvent(zeroEvent);
+    });
+    expect(zeroEvent.defaultPrevented).toBe(false);
+    expect(onViewportChange).not.toHaveBeenCalled();
+    expect(parseCanvasTransform(canvas)).toEqual(afterPage);
+  });
+
+  it("zooms around the mouse cursor on pinch (ctrlKey) and modifier (metaKey) wheel events", () => {
+    const layout = makeSampleLayout();
+    const onViewportChange = vi.fn();
+    render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+        onViewportChange={onViewportChange}
       />,
     );
 
@@ -167,59 +286,148 @@ describe("DagCanvas interactions", () => {
     const worldBeforeX = (mx - before.x) / before.scale;
     const worldBeforeY = (my - before.y) / before.scale;
 
-    // Small trackpad wheel-in tick (deltaY = -4)
-    const smallEvent = new WheelEvent("wheel", {
+    // Small trackpad pinch-in tick (ctrlKey: true, deltaY = -4)
+    const smallPinch = new WheelEvent("wheel", {
       deltaY: -4,
       deltaMode: 0,
+      ctrlKey: true,
       clientX,
       clientY,
       bubbles: true,
       cancelable: true,
     });
     act(() => {
-      vp.dispatchEvent(smallEvent);
+      vp.dispatchEvent(smallPinch);
     });
-    expect(smallEvent.defaultPrevented).toBe(true);
+    expect(smallPinch.defaultPrevented).toBe(true);
 
-    const afterSmall = parseCanvasTransform(canvas);
-    expect(afterSmall.scale).toBeGreaterThan(before.scale);
-    expect(afterSmall.scale - before.scale).toBeLessThan(0.01);
-    expect((mx - afterSmall.x) / afterSmall.scale).toBeCloseTo(worldBeforeX, 2);
-    expect((my - afterSmall.y) / afterSmall.scale).toBeCloseTo(worldBeforeY, 2);
+    const afterSmallPinch = parseCanvasTransform(canvas);
+    expect(afterSmallPinch.scale).toBeGreaterThan(before.scale);
+    expect(afterSmallPinch.scale - before.scale).toBeLessThan(0.02);
+    expect((mx - afterSmallPinch.x) / afterSmallPinch.scale).toBeCloseTo(worldBeforeX, 2);
+    expect((my - afterSmallPinch.y) / afterSmallPinch.scale).toBeCloseTo(worldBeforeY, 2);
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scale: expect.closeTo(afterSmallPinch.scale, 4) }),
+      "wheel",
+    );
 
-    // Stronger zoom-in followed by zoom-out keeps the same world point pinned
-    const biggerEvent = new WheelEvent("wheel", {
+    // Stronger ctrlKey pinch-in keeps the same world point pinned
+    const bigPinch = new WheelEvent("wheel", {
       deltaY: -80,
       deltaMode: 0,
+      ctrlKey: true,
       clientX,
       clientY,
       bubbles: true,
       cancelable: true,
     });
     act(() => {
-      vp.dispatchEvent(biggerEvent);
+      vp.dispatchEvent(bigPinch);
     });
+    expect(bigPinch.defaultPrevented).toBe(true);
 
-    const afterBig = parseCanvasTransform(canvas);
-    expect(afterBig.scale).toBeGreaterThan(afterSmall.scale);
-    expect(afterBig.x).not.toBeCloseTo(before.x, 1);
-    expect((mx - afterBig.x) / afterBig.scale).toBeCloseTo(worldBeforeX, 2);
-    expect((my - afterBig.y) / afterBig.scale).toBeCloseTo(worldBeforeY, 2);
+    const afterBigPinch = parseCanvasTransform(canvas);
+    expect(afterBigPinch.scale).toBeGreaterThan(afterSmallPinch.scale);
+    expect(afterBigPinch.x).not.toBeCloseTo(before.x, 1);
+    expect((mx - afterBigPinch.x) / afterBigPinch.scale).toBeCloseTo(worldBeforeX, 2);
+    expect((my - afterBigPinch.y) / afterBigPinch.scale).toBeCloseTo(worldBeforeY, 2);
 
-    // Pure horizontal scroll (deltaY === 0) does not zoom or preventDefault
-    const horizEvent = new WheelEvent("wheel", {
-      deltaX: 20,
+    // metaKey (Cmd+wheel) zooms out around the cursor and emits reason="wheel"
+    const metaZoomOut = new WheelEvent("wheel", {
+      deltaY: 40,
+      deltaMode: 0,
+      metaKey: true,
+      clientX,
+      clientY,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      vp.dispatchEvent(metaZoomOut);
+    });
+    expect(metaZoomOut.defaultPrevented).toBe(true);
+
+    const afterMeta = parseCanvasTransform(canvas);
+    expect(afterMeta.scale).toBeLessThan(afterBigPinch.scale);
+    expect((mx - afterMeta.x) / afterMeta.scale).toBeCloseTo(worldBeforeX, 2);
+    expect((my - afterMeta.y) / afterMeta.scale).toBeCloseTo(worldBeforeY, 2);
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scale: expect.closeTo(afterMeta.scale, 4) }),
+      "wheel",
+    );
+
+    // ctrlKey with deltaY === 0 still prevents browser zoom without mutating state
+    onViewportChange.mockClear();
+    const zeroPinch = new WheelEvent("wheel", {
+      deltaX: 10,
       deltaY: 0,
+      ctrlKey: true,
       clientX,
       clientY,
       bubbles: true,
       cancelable: true,
     });
     act(() => {
-      vp.dispatchEvent(horizEvent);
+      vp.dispatchEvent(zeroPinch);
     });
-    expect(horizEvent.defaultPrevented).toBe(false);
-    expect(parseCanvasTransform(canvas)).toEqual(afterBig);
+    expect(zeroPinch.defaultPrevented).toBe(true);
+    expect(onViewportChange).not.toHaveBeenCalled();
+    expect(parseCanvasTransform(canvas)).toEqual(afterMeta);
+  });
+
+  it("zooms around the cursor on Safari gesturestart/gesturechange/gestureend events", () => {
+    const layout = makeSampleLayout();
+    const onViewportChange = vi.fn();
+    render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+        onViewportChange={onViewportChange}
+      />,
+    );
+
+    const vp = screen.getByTestId("dag-viewport");
+    const canvas = screen.getByTestId("dag-canvas");
+    mockViewportRect(vp, { left: 100, top: 50, width: 800, height: 600 });
+
+    const before = parseCanvasTransform(canvas);
+    const clientX = 100 + 480;
+    const clientY = 50 + 300;
+    const mx = clientX - 100;
+    const my = clientY - 50;
+    const worldBeforeX = (mx - before.x) / before.scale;
+    const worldBeforeY = (my - before.y) / before.scale;
+
+    const startEvent = new Event("gesturestart", { bubbles: true, cancelable: true });
+    Object.assign(startEvent, { scale: 1, clientX, clientY });
+    act(() => {
+      vp.dispatchEvent(startEvent);
+    });
+    expect(startEvent.defaultPrevented).toBe(true);
+
+    const changeEvent = new Event("gesturechange", { bubbles: true, cancelable: true });
+    Object.assign(changeEvent, { scale: 1.25, clientX, clientY });
+    act(() => {
+      vp.dispatchEvent(changeEvent);
+    });
+    expect(changeEvent.defaultPrevented).toBe(true);
+
+    const afterGesture = parseCanvasTransform(canvas);
+    expect(afterGesture.scale).toBeCloseTo(Math.min(MAX_SCALE, before.scale * 1.25), 5);
+    expect((mx - afterGesture.x) / afterGesture.scale).toBeCloseTo(worldBeforeX, 2);
+    expect((my - afterGesture.y) / afterGesture.scale).toBeCloseTo(worldBeforeY, 2);
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scale: expect.closeTo(afterGesture.scale, 4) }),
+      "wheel",
+    );
+
+    const endEvent = new Event("gestureend", { bubbles: true, cancelable: true });
+    act(() => {
+      vp.dispatchEvent(endEvent);
+    });
+    expect(endEvent.defaultPrevented).toBe(true);
   });
 
   it("anchors + and - zoom buttons at the viewport center", () => {

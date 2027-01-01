@@ -880,29 +880,31 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   });
 
   /**
-   * Proves: desktop `DagCanvas` anchors wheel zoom at the cursor, scales
-   * smoothly and gently on small trackpad wheel deltas, anchors `+`/`−` button
-   * zoom at the viewport center, allows drag-panning from inside a `CONTAINER`
-   * frame body without selecting it, and restricts container selection to its
-   * title bar (`container-header-SHL-9`).
+   * Proves: desktop `DagCanvas` pans on unmodified two-finger wheel scroll
+   * (`deltaX` + `deltaY`) without changing scale, anchors trackpad pinch
+   * (`ctrlKey`) and modifier (`metaKey`) wheel zoom at the cursor, anchors
+   * `+`/`−` button zoom at the viewport center, allows drag-panning from inside
+   * a `CONTAINER` frame body without selecting it, and restricts container
+   * selection to its title bar (`container-header-SHL-9`).
    *
    * Steps:
    * 1. Open `/plan/573761b6c268` at `1280x800` and read initial `dag-canvas`
    *    transform `(x, y, scale)` and `dag-viewport` bounds.
-   * 2. Move the mouse to an off-origin point inside `dag-viewport` and fire a
-   *    small trackpad wheel event (`deltaY = -4`); assert scale increases by
-   *    far less than 6% and the world coordinate under the cursor stays pinned.
-   * 3. Fire a larger wheel zoom-in (`deltaY = -80`) at the same cursor point
-   *    and verify the world coordinate under the cursor remains pinned while
-   *    pan shifts away from top-left; click `+` and verify viewport center stays
-   *    pinned.
+   * 2. Move the mouse to an off-origin point inside `dag-viewport` and send an
+   *    unmodified two-finger wheel scroll (`deltaX = 36, deltaY = -24`); assert
+   *    `dag-canvas` pans by `(-36, +24)` while `scale` remains unchanged.
+   * 3. Dispatch a small trackpad pinch wheel event (`ctrlKey: true, deltaY = -4`)
+   *    and a larger pinch zoom-in (`ctrlKey: true, deltaY = -80`) at the cursor,
+   *    then a `metaKey: true` zoom-out (`deltaY = 30`); assert each zooms around
+   *    the cursor with the world coordinate pinned; click `+` and verify
+   *    viewport center stays pinned.
    * 4. Compute an empty interior point inside `container-frame-SHL-9` (below
    *    `container-header-SHL-9` and outside child cards), drag 70px right and
    *    35px down, and verify `dag-canvas` pans without selecting `SHL-9`.
    * 5. Click `container-header-SHL-9` and verify the Issue Inspector opens
    *    `SHL-9` (`Sub-Issues (1/2 Done)`).
    */
-  test("anchors wheel/button zoom smoothly and allows dragging from container body while selecting via title bar", async ({
+  test("pans on unmodified two-finger wheel, anchors pinch/button zoom smoothly, and allows container-body drag pan", async ({
     page,
   }) => {
     await mockPlanDag(page);
@@ -923,42 +925,95 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
         return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
       });
 
+    const dispatchModifierWheel = (opts: {
+      deltaY: number;
+      clientX: number;
+      clientY: number;
+      ctrlKey?: boolean;
+      metaKey?: boolean;
+    }) =>
+      viewport.evaluate((el, init) => {
+        const ev = new WheelEvent("wheel", {
+          deltaY: init.deltaY,
+          deltaMode: 0,
+          clientX: init.clientX,
+          clientY: init.clientY,
+          ctrlKey: Boolean(init.ctrlKey),
+          metaKey: Boolean(init.metaKey),
+          bubbles: true,
+          cancelable: true,
+        });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      }, opts);
+
     const vpBox = await viewport.boundingBox();
     expect(vpBox).not.toBeNull();
 
-    // 1–2. Small trackpad wheel tick at off-origin cursor keeps world point pinned with gentle scale step
-    const before = await readTransform();
+    // 1–2. Unmodified two-finger wheel scroll pans by (-deltaX, -deltaY) without zooming
+    const beforePan = await readTransform();
     const anchorX = vpBox!.x + vpBox!.width * 0.68;
     const anchorY = vpBox!.y + vpBox!.height * 0.62;
+    await page.mouse.move(anchorX, anchorY);
+    await page.mouse.wheel(36, -24);
+
+    await expect.poll(async () => (await readTransform()).x).toBeCloseTo(beforePan.x - 36, 1);
+    const afterWheelPan = await readTransform();
+    expect(afterWheelPan.y).toBeCloseTo(beforePan.y + 24, 1);
+    expect(afterWheelPan.scale).toBeCloseTo(beforePan.scale, 5);
+
+    // 3. Trackpad pinch (ctrlKey) and modifier (metaKey) wheel events zoom around cursor
     const mx = anchorX - vpBox!.x;
     const my = anchorY - vpBox!.y;
-    const worldBeforeX = (mx - before.x) / before.scale;
-    const worldBeforeY = (my - before.y) / before.scale;
+    const worldBeforeX = (mx - afterWheelPan.x) / afterWheelPan.scale;
+    const worldBeforeY = (my - afterWheelPan.y) / afterWheelPan.scale;
 
-    await page.mouse.move(anchorX, anchorY);
-    await page.mouse.wheel(0, -4);
+    const smallPrevented = await dispatchModifierWheel({
+      deltaY: -4,
+      clientX: anchorX,
+      clientY: anchorY,
+      ctrlKey: true,
+    });
+    expect(smallPrevented).toBe(true);
 
-    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(before.scale);
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterWheelPan.scale);
     const afterSmall = await readTransform();
-    expect(afterSmall.scale - before.scale).toBeLessThan(0.015);
+    expect(afterSmall.scale - afterWheelPan.scale).toBeLessThan(0.02);
     expect(Math.abs((mx - afterSmall.x) / afterSmall.scale - worldBeforeX)).toBeLessThan(0.5);
     expect(Math.abs((my - afterSmall.y) / afterSmall.scale - worldBeforeY)).toBeLessThan(0.5);
 
-    // 3. Larger wheel zoom keeps the same world point pinned and updates pan away from (0,0)
-    await page.mouse.wheel(0, -80);
+    const bigPrevented = await dispatchModifierWheel({
+      deltaY: -80,
+      clientX: anchorX,
+      clientY: anchorY,
+      ctrlKey: true,
+    });
+    expect(bigPrevented).toBe(true);
     await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterSmall.scale + 0.04);
     const afterBig = await readTransform();
-    expect(Math.abs(afterBig.x - before.x)).toBeGreaterThan(5);
+    expect(Math.abs(afterBig.x - afterWheelPan.x)).toBeGreaterThan(5);
     expect(Math.abs((mx - afterBig.x) / afterBig.scale - worldBeforeX)).toBeLessThan(0.5);
     expect(Math.abs((my - afterBig.y) / afterBig.scale - worldBeforeY)).toBeLessThan(0.5);
+
+    const metaPrevented = await dispatchModifierWheel({
+      deltaY: 30,
+      clientX: anchorX,
+      clientY: anchorY,
+      metaKey: true,
+    });
+    expect(metaPrevented).toBe(true);
+    await expect.poll(async () => (await readTransform()).scale).toBeLessThan(afterBig.scale - 0.02);
+    const afterMeta = await readTransform();
+    expect(Math.abs((mx - afterMeta.x) / afterMeta.scale - worldBeforeX)).toBeLessThan(0.5);
+    expect(Math.abs((my - afterMeta.y) / afterMeta.scale - worldBeforeY)).toBeLessThan(0.5);
 
     // + zoom button anchors around viewport center
     const cx = vpBox!.width / 2;
     const cy = vpBox!.height / 2;
-    const centerWorldX = (cx - afterBig.x) / afterBig.scale;
-    const centerWorldY = (cy - afterBig.y) / afterBig.scale;
+    const centerWorldX = (cx - afterMeta.x) / afterMeta.scale;
+    const centerWorldY = (cy - afterMeta.y) / afterMeta.scale;
     await page.getByRole("button", { name: "Zoom in" }).click();
-    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterBig.scale + 0.05);
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterMeta.scale + 0.05);
     const afterBtn = await readTransform();
     expect(Math.abs((cx - afterBtn.x) / afterBtn.scale - centerWorldX)).toBeLessThan(0.5);
     expect(Math.abs((cy - afterBtn.y) / afterBtn.scale - centerWorldY)).toBeLessThan(0.5);
