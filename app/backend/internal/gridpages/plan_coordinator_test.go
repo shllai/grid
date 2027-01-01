@@ -234,6 +234,10 @@ func TestIncompatibleSchema_RefusedWithoutMutationAndReportedByPreflight(t *test
 			if report.Status != gridpages.WriterPreflightIncompatibleSchema {
 				t.Fatalf("preflight status = %q, want %q", report.Status, gridpages.WriterPreflightIncompatibleSchema)
 			}
+			wantProblem, wantRemedy := gridpages.DescribeUnusableStore(err, dbPath, "grid daemon stop", "grid daemon start")
+			if len(report.Findings) != 1 || report.Findings[0].Detail != wantProblem || report.Findings[0].Remedy != wantRemedy {
+				t.Fatalf("findings = %+v, want detail %q and remedy %q", report.Findings, wantProblem, wantRemedy)
+			}
 
 			afterBytes, err := os.ReadFile(dbPath)
 			if err != nil {

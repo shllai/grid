@@ -180,6 +180,9 @@ func TestClient_APIV2NegotiationAnd426FailClosed(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Kind != ErrKindIncompatible || ce.StatusCode != http.StatusUpgradeRequired {
 		t.Fatalf("expected ErrKindIncompatible on 426, got %v", err)
 	}
+	if !strings.Contains(ce.Remedy, "grid doctor") {
+		t.Errorf("schema 426 remedy = %q, want a pointer to grid doctor", ce.Remedy)
+	}
 }
 
 func TestClient_RiffTimeoutReconciliationAndSendNeverReplay(t *testing.T) {

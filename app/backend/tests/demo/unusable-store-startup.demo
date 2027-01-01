@@ -9,11 +9,16 @@ GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid daemon supervise diagnose
 GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid daemon supervise diagnose --json | python3 -I -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(json.dumps({k: r.get(k) for k in ("classification","summary","recovery_hint","store_state")}, indent=2))'
 GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid daemon supervise status | grep -E '^(Verdict|Hint)'
 
+# grid doctor gives the same cause and recovery step.
+GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid doctor 2>&1 | grep 'sole-writer preflight'
+
 # A store from a newer Grid asks for an upgrade instead.
 python3 -I -c 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("UPDATE meta SET value = ?", ("99",)); db.commit()' "$XDG_STATE_HOME/grid/grid/state.db" && GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid daemon supervise diagnose | head -n 3
+GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid doctor 2>&1 | grep 'sole-writer preflight'
 
 # A damaged file gets its own verdict.
 echo 'this is not a SQLite database' > "$XDG_STATE_HOME/grid/grid/state.db" && GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid daemon supervise diagnose | head -n 3
+GRID_HOST=127.0.0.1 GRID_PORT="$DEMO_LINEAR_PORT" grid doctor 2>&1 | grep 'sole-writer preflight'
 
 # Documented exit statuses.
 gridd --help | sed -n '/^Exit status/,/^$/p'

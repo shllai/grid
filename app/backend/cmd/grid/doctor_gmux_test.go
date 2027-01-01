@@ -305,3 +305,32 @@ func TestDoctorGriddSupervisionRow(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorGriddSupervisionRow_UnusableStoreReadsAsFailed(t *testing.T) {
+	gridDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(gridDir, "state.db"), []byte(strings.Repeat("not a database ", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	muxDir := filepath.Join(t.TempDir(), "mux")
+	if err := os.MkdirAll(filepath.Join(muxDir, "ws_1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(muxDir, "ws_1", "gmux.sock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origGridDir := gridStoreDirFn
+	gridStoreDirFn = func() (string, error) { return gridDir, nil }
+	t.Cleanup(func() { gridStoreDirFn = origGridDir })
+	exit0 := 0
+	withFakeSupervisor(t, &fakeSupervisor{status: autostart.SuperviseStatus{
+		Platform: "darwin", Registered: true, Enabled: true, Active: autostart.SuperviseActiveStopped, StartsAt: autostart.StartsAtLogin, LastExitCode: &exit0,
+	}})
+
+	row := superviseCheck(defaultSuperviseStatus, func() (string, error) { return muxDir, nil })
+	if !row.OK || !row.Warn || !strings.HasPrefix(row.Note, "failed (login only)") {
+		t.Errorf("row = %+v, want a failed warning", row)
+	}
+	if !strings.Contains(row.Note, "grid daemon supervise diagnose") || strings.Contains(row.Note, "supervise start") {
+		t.Errorf("row must not suggest a start that cannot work: %q", row.Note)
+	}
+}

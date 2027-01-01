@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"grid/internal/apphome"
+	"grid/internal/buildid"
 	"grid/internal/cron"
 	"grid/internal/operator"
 )
@@ -190,40 +191,39 @@ func EvaluateWriterPreflight(ctx context.Context, opts WriterPreflightOptions) W
 		ro := OpenReadOnlyStore(gridDir, StoreOptions{})
 		meta, err := ro.ReadMetaInfo(ctx)
 		_ = ro.Close()
-		var incompatErr *IncompatibleSchemaError
-		switch {
-		case err == nil:
+		if err == nil {
 			hasDB = true
 			report.SchemaVersion = meta.SchemaVersion
 			soleWriterMeta = meta.SoleWriter
 			if meta.SchemaVersion != SchemaVersion {
-				incompatible = true
-				report.Findings = append(report.Findings, ObsoleteWriterFinding{
-					Kind:   ObsoleteWriterIncompatibleSchema,
-					Target: ro.DBPath(),
-					Detail: fmt.Sprintf("state.db is at schema_version %d (Grid Pages requires schema_version %d)", meta.SchemaVersion, SchemaVersion),
-					Remedy: "Grid Pages schema v3 is a clean break. Back up or remove state.db (and state.db-wal/state.db-shm) before starting gridd.",
-				})
+				err = &IncompatibleSchemaError{Path: ro.DBPath(), StoredVersion: meta.SchemaVersion, SupportedVersion: SchemaVersion}
 			}
-		case errors.As(err, &incompatErr):
+		}
+		var incompatErr *IncompatibleSchemaError
+		if errors.As(err, &incompatErr) {
 			hasDB = true
-			incompatible = true
 			report.SchemaVersion = incompatErr.StoredVersion
+		}
+		switch {
+		case err == nil, errors.Is(err, ErrNotFound), errors.Is(err, os.ErrNotExist):
+			// Readable v3, or no state.db yet: ready unless obsolete writers are active.
+		case IsUnusableStoreError(err):
+			incompatible = true
+			bin := buildid.Current().BinaryName
+			problem, recovery := DescribeUnusableStore(err, ro.DBPath(), bin+" daemon stop", bin+" daemon start")
 			report.Findings = append(report.Findings, ObsoleteWriterFinding{
 				Kind:   ObsoleteWriterIncompatibleSchema,
 				Target: ro.DBPath(),
-				Detail: fmt.Sprintf("state.db is at incompatible schema_version %d (Grid Pages requires schema_version %d)", incompatErr.StoredVersion, SchemaVersion),
-				Remedy: "Grid Pages schema v3 is a clean break. Back up or remove state.db (and state.db-wal/state.db-shm) before starting gridd.",
+				Detail: problem,
+				Remedy: recovery,
 			})
-		case errors.Is(err, ErrNotFound) || errors.Is(err, os.ErrNotExist):
-			// No state.db yet: ready for fresh v3 init unless obsolete writers are active.
 		default:
 			incompatible = true
 			report.Findings = append(report.Findings, ObsoleteWriterFinding{
 				Kind:   ObsoleteWriterIncompatibleSchema,
 				Target: ro.DBPath(),
 				Detail: fmt.Sprintf("failed to inspect state.db read-only: %v", err),
-				Remedy: "Inspect or remove corrupt/incompatible state.db before starting gridd.",
+				Remedy: fmt.Sprintf("run `%s daemon supervise diagnose` to see why state.db cannot be read", buildid.Current().BinaryName),
 			})
 		}
 	}

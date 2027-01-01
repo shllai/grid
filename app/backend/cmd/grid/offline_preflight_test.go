@@ -216,10 +216,14 @@ func TestDoctorSoleWriterPreflightMatrixAndJSON(t *testing.T) {
 				Status:                 gridpages.WriterPreflightIncompatibleSchema,
 				SchemaVersion:          2,
 				SupportedSchemaVersion: 3,
-				Findings:               []gridpages.ObsoleteWriterFinding{},
+				Findings: []gridpages.ObsoleteWriterFinding{{
+					Kind:   gridpages.ObsoleteWriterIncompatibleSchema,
+					Detail: "the saved workspace is from an older Grid",
+					Remedy: "move state.db to a backup folder",
+				}},
 			},
 			wantOK:   false,
-			wantText: "[FAIL] sole-writer preflight (incompatible_schema)",
+			wantText: "[FAIL] sole-writer preflight (incompatible_schema) — the saved workspace is from an older Grid — move state.db to a backup folder",
 		},
 	}
 
