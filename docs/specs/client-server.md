@@ -4,12 +4,12 @@
 
 ## Why two binaries and a desktop app?
 
-A VM should be able to run a plan with no display, browser bundle or laptop connection. A Mac should be able to control several such VMs without running a local server. Splitting the programs makes those installation and upgrade choices independent.
+A VM should be able to run a plan with no display, browser bundle or laptop connection. A Mac should be able to control several such VMs without running local workloads. Splitting the programs makes those installation and upgrade choices independent.
 
 | Install with `shll install …` | What runs here | Why |
 |---|---|---|
 | `grid` | CLI client only | People, scripts and agents can address a remote server. |
-| `grid-desktop` | Grid.app with its own UI | Can start offline, edit hosts and open direct connections or supported SSH tunnels without the CLI. |
+| `grid-desktop` | Grid.app with its own UI | Can start offline, edit hosts and connect to independently reachable HTTPS servers without the CLI or a local daemon. |
 | `gridd` | Headless service with matching CLI, code bridge assets and managed gmux dependency | The CLI supports local hooks and automation. Terminal work needs no desktop. |
 | `grid --all` | Both clients and the local work host | The same workstation can run local work and manage remote hosts. |
 
@@ -17,13 +17,15 @@ Both client profiles can coexist without the server. Neither pulls in gmux or tm
 
 ## Which frontend?
 
-**Grid.app is the primary desktop client.** Electron packages the React UI locally. The desktop and CLI are peers. Both use the host API for workspace operations, so the UI can operate without spawning a local CLI or proxying through a local daemon.
+**Grid.app is the primary desktop client.** Electron packages the React UI locally. The desktop and CLI are peers. Both use the selected server’s host API for workspace operations. The UI never needs to spawn a CLI. See [Tailscale ownership and local transport](hosts.md#local-access-and-tailscale) for private hosts.
 
 | Option considered | Benefit | Decision and cost |
 |---|---|---|
 | Serve the whole browser app from every VM | Open a URL on an arbitrary device with no client install | Declined as a deployment requirement. It couples UI updates to every server and makes the shell depend on host availability. We give up universal zero-install desktop access. |
 | Rewrite the desktop in native macOS views | Native controls and OS integration | Defer the rewrite. Electron preserves the existing renderer, editors and layout work across platforms at the cost of a bundled runtime and a privileged bridge to secure. |
-| Package the React client | One UI install, offline startup and independent connections to multiple hosts | Selected. The desktop owns windows, shortcuts, history, host selection, tunnels and recovery. A future **Grid Mobile** would be a separate client of the same service. |
+| Package the React client | One UI install, offline startup and independent connections to multiple hosts | Selected. The desktop owns windows, shortcuts, history, host selection and recovery. A future **Grid Mobile** would be a separate client of the same service. |
+
+[Connecting Grid hosts](hosts.md) distinguishes adding a reachable host from receiving automatic registration. Receiving automatic registration needs an inbound HTTPS endpoint. A client-only install can reach independent HTTPS origins directly. Tailnet connections require the local Grid service.
 
 Keep browser development and tests, optional filesystem UI serving via `grid serve` and [host resource routes](api.md). Removing mandatory SPA delivery leaves previews, editor assets, tunnels and clickable links usable. For [Grid Pages links](grid-pages/index.md#opening-a-link), a headless `gridd` serves a minimal browser launch page directly at the registered HTTPS origin. The internal `grid-app://ui/` origin loads trusted packaged code. Only the registered main frame for the bound host gets privileged IPC. Guest web content runs isolated without the preload. See [SHL-170](https://linear.app/shllai/issue/SHL-170), [SHL-173](https://linear.app/shllai/issue/SHL-173), [SHL-175](https://linear.app/shllai/issue/SHL-175) and [SHL-179](https://linear.app/shllai/issue/SHL-179).
 
@@ -31,7 +33,7 @@ Keep browser development and tests, optional filesystem UI serving via `grid ser
 
 `gridd` is the sole writer to the host's Grid store (`${XDG_STATE_HOME:-~/.local/state}/grid/grid/state.db`, SQLite WAL, schema v3). It holds the server lock before accepting writes and owns the Operator, Plan Bindings, and cron locks. A second service using the same state directory fails at startup. Incompatible database schema versions (such as pre-v3 `state.db` files) are refused read-only without mutating the file. `grid doctor` and `grid daemon supervise diagnose` give the recovery step: move an older or damaged store aside as a backup, or upgrade Grid for a newer one. A separate CLI writer or a scheduler inside every viewer would race layout changes and could launch duplicate workers.
 
-The service runs PlanTick, Autopilot, PR probes and cron locally for plans owned by that host (`owner_host` fencing) across multi-plan `plan_bindings` on the host's singleton `host_<12>` Workspace. Desktop (even with no local `gridd` running), CLI and MCP talk directly to the bound host's HTTP API for plan inspection, deliberate execution-host handoff, and recovery. Internal jobs call those operations directly to avoid a CLI-to-server loop. Local hooks can record transient observations while offline. Linear owns plan content and dependencies, GitHub owns PR and check evidence. [Plan execution](plan-to-plan/spec-plan-machine.md) describes how the service reconciles them. See [SHL-171](https://linear.app/shllai/issue/SHL-171) and [SHL-174](https://linear.app/shllai/issue/SHL-174).
+The service runs PlanTick, Autopilot, PR probes and cron locally for plans owned by that host (`owner_host` fencing) across multi-plan `plan_bindings` on the host's singleton `host_<12>` Workspace. Desktop, CLI and MCP use the bound host's HTTP API for plan inspection, deliberate execution-host handoff, and recovery. Internal jobs call those operations directly to avoid a CLI-to-server loop. Local hooks can record transient observations while offline. Linear owns plan content and dependencies, GitHub owns PR and check evidence. [Plan execution](plan-to-plan/spec-plan-machine.md) describes how the service reconciles them. See [SHL-171](https://linear.app/shllai/issue/SHL-171) and [SHL-174](https://linear.app/shllai/issue/SHL-174).
 
 ## Why keep gmux separate?
 

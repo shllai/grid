@@ -2,7 +2,7 @@
 
 A developer opens Grid.app on a Mac, starts a worker on a Linux VM and closes the laptop. The worker keeps running. Later the developer can inspect the same terminal from the CLI, or reopen the desktop and move the Tab beside its plan. Three choices make this possible.
 
-1. **The host owns the work.** Each client talks directly to the selected host's `gridd`. The server persists layout and runs the scheduler even with zero viewers.
+1. **The host owns the work.** Each client addresses the selected host's `gridd` over the [connection for that host](hosts.md#local-access-and-tailscale). The server persists layout and runs the scheduler even with zero viewers.
 2. **Terminals outlive the server.** An independent `gmuxd` owns the live processes. Restarting `gridd` reconnects to that engine.
 3. **A Tab has a durable address.** The host and `tab_id` identify the target. Moving it changes the layout without invalidating links, sends or Operator assignments.
 

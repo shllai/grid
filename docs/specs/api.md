@@ -4,12 +4,12 @@
 
 ## Resolve one host before acting
 
-Direct hosts live in `~/.config/grid/hosts.yaml` or `$GRID_CONFIG_DIR/hosts.yaml`. The [CLI registry](../../app/backend/internal/hosts/store.go) and [desktop reader](../../app/desktop/src/hosts-yaml.ts) share names, origins and `default_host`. Preserve other entries during offline edits. Keep credentials out of the file.
+The [shared registry](hosts.md#storage-and-identity) holds remote origins and the CLI default. Each server reports its own name, accent color and durable identity through `GET /api/health`. Resolve targets independently of viewer preferences and cached labels.
 
 | Request | Target |
 |---|---|
-| CLI host operation | Explicit `--host`, then `grid hosts default`, then local if neither is configured. Set with `grid hosts default <name>` or clear with `--clear`. |
-| Grid.app | The registered host of the view. Switching windows leaves the CLI default alone. The desktop can own its SSH tunnel. |
+| CLI host operation | Explicit `--host`, then `grid hosts default`, then local if neither is configured. Apply the [connection rules](hosts.md#local-access-and-tailscale) for the selected origin. Clear the default with `grid hosts default --clear`. |
+| Grid.app | The registered host of the view. Switching windows leaves the CLI default alone. |
 | Grid Pages link | Resolve [`https://<fqdn>[:port]/tab_<id>`](grid-pages/index.md#one-canonical-address) against the exact registered HTTPS origin. A local alias or the active host cannot override the link. |
 | Service control, local hooks and offline recovery | Local machine. |
 | MCP | Explicit scope and allowlisted operations. Never inherit an unrelated viewer's current selection. |
@@ -18,7 +18,7 @@ An offline, unknown, unauthorized or incompatible target must return a host-spec
 
 ## Connect and negotiate
 
-1. Bind HTTP and WebSocket traffic to that host. Use loopback locally and authenticated HTTPS/WSS or a trusted tunnel remotely. Preserve certificate and origin checks. Keep authentication per host, including recovery from HTTP 401.
+1. Bind HTTP and WebSocket traffic to that host. Use loopback locally and authenticated HTTPS/WSS remotely, normally over Tailscale. Preserve certificate and origin checks. Keep authentication per host, including recovery from HTTP 401.
 2. Read `GET /api/health`. Identify the host by durable `host_id` / `host.id` (`host_<12>`), independent of display name. Inspect `serverMode`, `schema_version` (`3`), API range (`2..2`), and `capabilities` — including request-derived execution-readiness probes (`hop`, `git`, `gh`, `wt`, `fab`, `linearAuth`) — before enabling optional operations. The API version is independent of package versions and HMXP framing.
 3. Use GET for reads and POST for mutations under `/api/`. Negotiate `X-Grid-Api-Version: 2` ([API v2](grid-pages/api-v2.md)). Malformed versions return 400 and missing (on write) or incompatible versions (`1`, `99`, etc.) fail with HTTP 426 (`incompatible_api_version`) with zero state mutation. Keep `GET /api/health` available for diagnosis. An incompatible store schema (non-v3 `state.db`) is refused read-only without modifying the database. A client must never bypass this by editing the store.
 4. Subscribe to `/ws/state` and `/ws/grid/terminals` for the selected host. Refresh snapshots and terminal ownership before accepting input after reconnect. An outage on one host leaves the other usable.
