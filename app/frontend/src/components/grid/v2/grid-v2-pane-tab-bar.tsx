@@ -16,6 +16,7 @@ import { HeadsetIcon } from "@/components/sidebar/icons";
 import { TileCloseGlyph } from "@/components/top-bar-icons";
 import { useOccludes } from "@/hooks/use-occludes";
 import { pinDragImage } from "@/lib/drag-image";
+import { resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
 import { tabKindMeta } from "@/lib/grid-v2-layout";
 import {
   clearActiveGridTabDrag,
@@ -169,6 +170,7 @@ export function GridV2PaneTabBar({
             (rec?.terminal?.agent?.state === "waiting" || rec?.terminal?.active_work),
         );
         const kindMeta = tabKindMeta(t.kind);
+        const tabTitle = resolveTabDisplayTitle(t, rec);
 
         return (
           <div
@@ -210,7 +212,7 @@ export function GridV2PaneTabBar({
                 onSelectTab(t.id);
               }
             }}
-            title={`${t.title} · Drag to move`}
+            title={`${tabTitle} · Drag to move`}
             className={`group inline-flex items-center gap-1.5 rounded px-2 text-[11px] font-mono max-w-[190px] min-w-0 shrink-0 cursor-pointer transition-colors ${controlClass({
               variant: "icon",
               box: "height",
@@ -224,7 +226,7 @@ export function GridV2PaneTabBar({
             <span aria-hidden="true" className="text-text-muted shrink-0">
               {kindMeta.glyph}
             </span>
-            <span className="truncate">{t.title}</span>
+            <span className="truncate">{tabTitle}</span>
             {operator && (
               <span
                 data-testid={`grid-v2-pane-pill-operator-${t.id}`}
@@ -251,8 +253,8 @@ export function GridV2PaneTabBar({
               type="button"
               data-pill-close="true"
               data-testid={`grid-v2-pane-pill-close-${t.id}`}
-              aria-label={`Close ${t.title}`}
-              title={`Close ${t.title}`}
+              aria-label={`Close ${tabTitle}`}
+              title={`Close ${tabTitle}`}
               draggable={false}
               onDragStart={(e) => {
                 e.preventDefault();

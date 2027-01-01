@@ -23,6 +23,12 @@ import {
   type OtherOpenPrSummary,
 } from "@/components/pr-status-model";
 import {
+  hasCustomPageTitle,
+  hasCustomTabTitle,
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
+import {
   computeTerminalStreamPosture,
   paneTabCountForTab,
   tabKindMeta,
@@ -474,11 +480,12 @@ export function gridV2TabToWindowInfo(
   index: number = 0,
   planIssueLookup?: GridV2PlanIssueLookup,
 ): WindowInfo {
+  const resolvedTitle = resolveTabDisplayTitle(tab, reconciled);
   if (tab.kind !== "terminal") {
     return {
       windowId: tab.id,
       index,
-      name: tab.title,
+      name: resolvedTitle,
       worktreePath: workspace.default_cwd ?? "",
       activity: "idle",
       isActiveWindow: isFocused,
@@ -537,7 +544,7 @@ export function gridV2TabToWindowInfo(
   return {
     windowId: tab.id,
     index,
-    name: tab.title,
+    name: resolvedTitle,
     worktreePath: cwd,
     activity: active ? "active" : "idle",
     isActiveWindow: isFocused,
@@ -568,6 +575,7 @@ export interface GridV2SidebarTabItem {
   kind: TabKind;
   kindGlyph: string;
   title: string;
+  hasCustomTitle: boolean;
   address: GridV2TabAddressView;
   isVisible: boolean;
   isFocused: boolean;
@@ -588,6 +596,7 @@ export interface GridV2SidebarTabItem {
 export interface GridV2SidebarPageModel {
   pageId: string;
   title: string;
+  hasCustomTitle: boolean;
   isSolo: boolean;
   isSelected: boolean;
   hasActiveWork: boolean;
@@ -716,7 +725,8 @@ export function gridV2PageToSidebarModel(
       pageId: page.id,
       kind: tab.kind,
       kindGlyph: tabKindMeta(tab.kind).glyph,
-      title: tab.title,
+      title: resolveTabDisplayTitle(tab, rec),
+      hasCustomTitle: hasCustomTabTitle(tab),
       address: gridV2TabAddressView(tab),
       isVisible,
       isFocused,
@@ -737,7 +747,8 @@ export function gridV2PageToSidebarModel(
 
   return {
     pageId: page.id,
-    title: page.title,
+    title: resolvePageDisplayTitle(page, workspace, reconciledTabs),
+    hasCustomTitle: hasCustomPageTitle(page),
     isSolo: isSoloPage(page),
     isSelected,
     hasActiveWork,
@@ -776,7 +787,7 @@ export function adaptGridV2TerminalView(
     tabId: tab.id,
     // Strictly addressed by public tab_<12> ID — never private mux_id / terminal_id.
     streamTarget: tab.id,
-    title: tab.title,
+    title: resolveTabDisplayTitle(tab, reconciled),
     liveState: term?.state ?? "loading",
     cwd: term?.cwd ?? tab.terminal?.spawn?.cwd ?? workspace.default_cwd ?? "",
     activeWork: Boolean(term?.active_work),
@@ -809,7 +820,7 @@ export function adaptGridV2WebviewView(
   const focused = visible && selection.focused_tab_id === tab.id;
   return {
     tabId: tab.id,
-    title: tab.title,
+    title: resolveTabDisplayTitle(tab, reconciled),
     url,
     isEmptyUrl: url.trim() === "",
     liveState: reconciled?.state ?? "ready",
@@ -938,7 +949,7 @@ export function adaptGridV2PlanView(
   const binding = findPlanBindingForProjectRef(workspace.plan_bindings, projectRef);
   return {
     tabId: tab.id,
-    title: tab.title,
+    title: resolveTabDisplayTitle(tab),
     projectRef,
     slugId,
     viewport,
@@ -967,7 +978,7 @@ export function adaptGridV2SettingsView(
   const address = parseSettingsAddress(tab.settings?.section ?? "general");
   return {
     tabId: tab.id,
-    title: tab.title,
+    title: resolveTabDisplayTitle(tab),
     section: address.tab,
     address,
     visible,

@@ -80,10 +80,22 @@ func buildAndDeliverOperatorHandoff(
 
 	if doc != nil {
 		if fromTab, ok := doc.Tabs[opts.PreviousOperatorTabID]; ok {
-			summary.FromTabTitle = fromTab.Title
+			var term *gridv2.ReconciledTerminal
+			if rec != nil {
+				if rt, rok := rec.Tabs[opts.PreviousOperatorTabID]; rok {
+					term = rt.Terminal
+				}
+			}
+			summary.FromTabTitle = gridv2.ResolveTabDisplayTitle(fromTab, term)
 		}
 		if toTab, ok := doc.Tabs[opts.OperatorTabID]; ok {
-			summary.ToTabTitle = toTab.Title
+			var term *gridv2.ReconciledTerminal
+			if rec != nil {
+				if rt, rok := rec.Tabs[opts.OperatorTabID]; rok {
+					term = rt.Terminal
+				}
+			}
+			summary.ToTabTitle = gridv2.ResolveTabDisplayTitle(toTab, term)
 		}
 		if opts.Role == gridv2.OperatorRoleHost && len(doc.PlanBindings) > 0 {
 			summary.BoundPlans = make([]string, 0, len(doc.PlanBindings))

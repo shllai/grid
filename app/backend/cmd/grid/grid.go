@@ -365,7 +365,8 @@ func newGridWorkspaceShowCmd() *cobra.Command {
 				fmt.Fprintln(w, "PAGE\tTITLE\tTABS\tFOCUSED")
 				for _, pgID := range ws.PageOrder {
 					pg := ws.Pages[pgID]
-					fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", pg.ID, pg.Title, len(gridv2.AllTabIDs(pg.Layout)), pg.FocusedTabID)
+					pgTitle := gridv2.ResolvePageDisplayTitle(pg, *ws, rec.Tabs)
+					fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", pg.ID, pgTitle, len(gridv2.AllTabIDs(pg.Layout)), pg.FocusedTabID)
 				}
 				_ = w.Flush()
 			}
@@ -545,7 +546,8 @@ func newGridPageListCmd() *cobra.Command {
 			w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
 			fmt.Fprintln(w, "PAGE\tTITLE\tTABS\tFOCUSED")
 			for _, pg := range pages {
-				fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", pg.ID, pg.Title, len(gridv2.AllTabIDs(pg.Layout)), pg.FocusedTabID)
+				pgTitle := gridv2.ResolvePageDisplayTitle(pg, *rec.Workspace, rec.Tabs)
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", pg.ID, pgTitle, len(gridv2.AllTabIDs(pg.Layout)), pg.FocusedTabID)
 			}
 			return w.Flush()
 		},

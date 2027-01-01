@@ -8,6 +8,7 @@
  */
 
 import workspaceFixture from "../../../../configs/fixtures/grid-v2/workspace.json" with { type: "json" };
+import { resolveTabDisplayTitle } from "../lib/grid-v2-display-name";
 import {
   GRID_V2_API_MAX,
   GRID_V2_API_MIN,
@@ -17,6 +18,7 @@ import {
   GRID_V2_SCHEMA_VERSION,
   allTabIds,
   deriveWorkspaceSelection,
+  findPaneById,
   findPaneByTab,
   isValidOpId,
   isValidPageId,
@@ -253,6 +255,13 @@ function reconcilePageFocus(page: PageV2): void {
     page.focused_tab_id = undefined;
     return;
   }
+  if (page.focused_pane_id) {
+    const fp = findPaneById(page.layout, page.focused_pane_id);
+    if (fp) {
+      page.focused_tab_id = fp.active_tab_id;
+      return;
+    }
+  }
   if (page.focused_tab_id) {
     const p = findPaneByTab(page.layout, page.focused_tab_id);
     if (p) {
@@ -273,15 +282,31 @@ function buildTabAndReconciled(
   now: string,
 ): { tab: TabV2; reconciled: ReconciledTabV2 } {
   const canonicalUrl = formatServerCanonicalUrl(doc.canonical_origin, tabId);
+  const explicitTitle = spec.title?.trim() ?? "";
   const title =
-    spec.title?.trim() ||
+    explicitTitle ||
     (spec.kind === "terminal"
-      ? "Terminal"
+      ? ""
       : spec.kind === "webview"
         ? "Webview"
         : spec.kind === "plan"
           ? "Plan"
           : "Settings");
+
+  const resolvedCwd =
+    spec.kind === "terminal"
+      ? spec.terminal?.spawn?.cwd ?? doc.default_cwd ?? "/tmp"
+      : undefined;
+  const terminalSpec =
+    spec.kind === "terminal"
+      ? {
+          ...(spec.terminal ? deepClone(spec.terminal) : {}),
+          spawn: {
+            ...(spec.terminal?.spawn ? deepClone(spec.terminal.spawn) : {}),
+            ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
+          },
+        }
+      : undefined;
 
   const tab: TabV2 = {
     id: tabId,
@@ -289,7 +314,7 @@ function buildTabAndReconciled(
     kind: spec.kind,
     title,
     ...(canonicalUrl ? { canonical_url: canonicalUrl } : {}),
-    ...(spec.terminal ? { terminal: deepClone(spec.terminal) } : {}),
+    ...(terminalSpec ? { terminal: terminalSpec } : {}),
     ...(spec.webview ? { webview: deepClone(spec.webview) } : {}),
     ...(spec.plan ? { plan: deepClone(spec.plan) } : {}),
     ...(spec.settings ? { settings: deepClone(spec.settings) } : {}),
@@ -316,7 +341,7 @@ function buildTabAndReconciled(
             state: "live",
             cols: spec.terminal?.spawn?.cols ?? 120,
             rows: spec.terminal?.spawn?.rows ?? 36,
-            cwd: spec.terminal?.spawn?.cwd ?? doc.default_cwd ?? "/tmp",
+            cwd: resolvedCwd,
             shell_pid: 42000,
             active_work: false,
           },
@@ -325,6 +350,7 @@ function buildTabAndReconciled(
           ...rest,
           state: "ready",
         };
+  reconciled.title = resolveTabDisplayTitle(tab, reconciled);
 
   return { tab, reconciled };
 }
@@ -1080,6 +1106,14 @@ export class GridV2MockServer {
     if (upperMethod === "GET" && pathname === "/api/grid/workspace") {
       if (state.snapshot.workspace) {
         state.snapshot.selection = deriveWorkspaceSelection(state.snapshot.workspace);
+        if (state.snapshot.tabs) {
+          for (const [tid, rec] of Object.entries(state.snapshot.tabs)) {
+            const tab = state.snapshot.workspace.tabs[tid];
+            if (tab) {
+              rec.title = resolveTabDisplayTitle(tab, rec);
+            }
+          }
+        }
       }
       return { status: 200, body: deepClone(state.snapshot) };
     }
@@ -1609,7 +1643,7 @@ export class GridV2MockServer {
       const { tab, reconciled } = buildTabAndReconciled(doc, pageId, tabId, req.tab, now);
       const page: PageV2 = {
         id: pageId,
-        title: req.title?.trim() || tab.title,
+        title: req.title?.trim() ?? "",
         focused_pane_id: paneId,
         focused_tab_id: tabId,
         layout: { type: "pane", id: paneId, active_tab_id: tabId, tab_ids: [tabId] },
@@ -1661,7 +1695,7 @@ export class GridV2MockServer {
         return this.error(404, { code: "not_found", error: `page ${pageId} not found` });
       }
       const req = rawBody as UpdatePageReqV2;
-      if (req.title !== undefined) page.title = req.title;
+      if (req.title !== undefined) page.title = req.title.trim();
       page.updated_at = new Date().toISOString();
       const resp: PageMutationRespV2 = {
         workspace: doc,
@@ -1761,7 +1795,7 @@ export class GridV2MockServer {
         const { tab, reconciled } = buildTabAndReconciled(doc, pageId, tabId, req.tab, now);
         const page: PageV2 = {
           id: pageId,
-          title: placement.page_title?.trim() || tab.title,
+          title: placement.page_title?.trim() ?? "",
           focused_pane_id: paneId,
           focused_tab_id: tabId,
           layout: { type: "pane", id: paneId, active_tab_id: tabId, tab_ids: [tabId] },
@@ -1859,7 +1893,7 @@ export class GridV2MockServer {
         return this.error(404, { code: "not_found", error: `tab ${tabId} not found`, tab_id: tabId });
       }
       const req = rawBody as UpdateTabReqV2;
-      if (req.title !== undefined) tab.title = req.title;
+      if (req.title !== undefined) tab.title = req.title.trim();
       if (req.tags !== undefined) tab.tags = [...req.tags];
       if (req.color !== undefined) tab.color = req.color;
       if (req.marker !== undefined) tab.marker = req.marker;
@@ -1984,7 +2018,7 @@ export class GridV2MockServer {
         const newPaneId = makePaneId(state.nextSeq++);
         targetPage = {
           id: newPageId,
-          title: target.page_title?.trim() || tab.title,
+          title: target.page_title?.trim() ?? "",
           focused_pane_id: newPaneId,
           focused_tab_id: tabId,
           layout: { type: "pane", id: newPaneId, active_tab_id: tabId, tab_ids: [tabId] },

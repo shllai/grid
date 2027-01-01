@@ -476,13 +476,11 @@ export function GridV2Stage({
 
   const handleMoveTabToNewPage = useCallback(
     (tabId: string) => {
-      const t = workspace.tabs[tabId];
       onMoveTab(tabId, {
         mode: "new_page",
-        page_title: t?.title ?? "Page",
       });
     },
-    [onMoveTab, workspace.tabs],
+    [onMoveTab],
   );
 
   const renderPane = (pane: LayoutPaneNode, path: number[]) => {
@@ -529,6 +527,7 @@ export function GridV2Stage({
           <GridV2TabToolbar
             tab={activeTab}
             reconciled={reconciledTabs[activeTab.id]}
+            reconciledTabs={reconciledTabs}
             workspace={workspace}
             selection={selection}
             isSolo={isSolo}

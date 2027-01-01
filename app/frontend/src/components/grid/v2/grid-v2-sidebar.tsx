@@ -36,6 +36,10 @@ import {
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import {
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
+import {
   clearActiveGridTabDrag,
   formatNewPageDropHint,
   hasGridTabDragPayload,
@@ -464,8 +468,12 @@ export function GridV2Sidebar({
           setDragNote(formatNewPageDropHint(targetHost.name));
         } else {
           const destPage = targetHost.workspace?.pages[target.targetPageId];
+          const destLabel =
+            destPage && targetHost.workspace
+              ? resolvePageDisplayTitle(destPage, targetHost.workspace, targetHost.reconciledTabs)
+              : null;
           setDragNote(
-            destPage ? `Move to ${destPage.title}` : `Move to Page on ${targetHost.name}`,
+            destLabel ? `Move to ${destLabel}` : `Move to Page on ${targetHost.name}`,
           );
         }
         return true;
@@ -496,8 +504,12 @@ export function GridV2Sidebar({
           setDragNote(formatNewPageDropHint(targetHost?.name ?? target.targetHostId));
         } else if (target.kind !== "new_page") {
           const destPage = targetHost?.workspace?.pages[target.targetPageId];
+          const destLabel =
+            destPage && targetHost?.workspace
+              ? resolvePageDisplayTitle(destPage, targetHost.workspace, targetHost.reconciledTabs)
+              : null;
           setDragNote(
-            destPage ? `Move to ${destPage.title}` : `Move to Page on ${targetHost?.name ?? ""}`,
+            destLabel ? `Move to ${destLabel}` : `Move to Page on ${targetHost?.name ?? ""}`,
           );
         }
         return true;
@@ -569,9 +581,16 @@ export function GridV2Sidebar({
           if (!outcome.ok) {
             showTimedNotice(outcome.error.message);
           } else {
-            const destName =
-              outcome.response.workspace.pages[outcome.response.target_page_id]?.title ?? "Page";
-            showTimedNotice(`Moved ${outcome.response.tab.title} to ${destName}`);
+            const movedWs = outcome.response.workspace;
+            const destPage = movedWs.pages[outcome.response.target_page_id];
+            const destName = destPage
+              ? resolvePageDisplayTitle(destPage, movedWs, targetHost?.reconciledTabs)
+              : "Page";
+            const tabName = resolveTabDisplayTitle(
+              outcome.response.tab,
+              targetHost?.reconciledTabs?.[outcome.response.tab.id],
+            );
+            showTimedNotice(`Moved ${tabName} to ${destName}`);
           }
         });
     },
@@ -646,7 +665,7 @@ export function GridV2Sidebar({
     });
   }, [hosts, planIssueLookup]);
 
-  const newTabSpecDefault: NewTabSpec = { kind: "terminal", title: "Top-Left Tab" };
+  const newTabSpecDefault: NewTabSpec = { kind: "terminal" };
 
   return (
     <nav
@@ -734,11 +753,10 @@ export function GridV2Sidebar({
                 focus: true,
               });
             },
-            onMoveTabToNewPage: (tabId, pageTitle) => {
+            onMoveTabToNewPage: (tabId) => {
               if (!ctx || !entry.available) return;
               const target: TabMoveTarget = {
                 mode: "new_page",
-                page_title: pageTitle,
               };
               void ctx.moveTabOnHost(entry.hostKey, tabId, entry.hostKey, target, {
                 focus: true,
@@ -882,7 +900,6 @@ export function GridV2Sidebar({
                       if (ctx) {
                         void ctx.createSoloPageOnHost(entry.hostKey, {
                           kind: "terminal",
-                          title: "New Solo",
                         });
                       } else if (propOnCreatePage) {
                         propOnCreatePage();

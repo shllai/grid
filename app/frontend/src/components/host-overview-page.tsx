@@ -32,6 +32,10 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { usePlanList } from "@/hooks/use-plan";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { abbreviateHomePath } from "@/lib/format";
+import {
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
 import { shortHostLabel } from "@/lib/host-label";
 import { displayVersion } from "@/lib/palette/version";
 import {
@@ -179,20 +183,31 @@ export function HostOverviewPage() {
   const unboundPlanCount = plans.length - boundPlanCount;
   const openingRef = useRef(false);
 
-  const pageNames = useMemo(() => gridPages.map((p) => p.title || p.id), [gridPages]);
+  const pageNames = useMemo(() => {
+    const ws = hostData?.workspace;
+    return gridPages.map((p) =>
+      ws ? resolvePageDisplayTitle(p, ws, hostData?.tabs) : p.title || p.id,
+    );
+  }, [gridPages, hostData?.tabs, hostData?.workspace]);
   const hopOpenMap = useMemo(() => {
     const rec: Record<string, ProjectSession[] | undefined> = {};
     const ws = hostData?.workspace;
     if (ws) {
       for (const tab of Object.values(ws.tabs)) {
-        const cwd = tab.terminal?.spawn?.cwd;
+        const cwd = hostData?.tabs?.[tab.id]?.terminal?.cwd ?? tab.terminal?.spawn?.cwd;
         if (cwd) {
-          rec[tab.id] = [{ name: tab.title, sessionPath: cwd, windows: [] }];
+          rec[tab.id] = [
+            {
+              name: resolveTabDisplayTitle(tab, hostData?.tabs?.[tab.id]),
+              sessionPath: cwd,
+              windows: [],
+            },
+          ];
         }
       }
     }
     return openWorkspacesByPath(rec, Object.keys(rec));
-  }, [hostData?.workspace]);
+  }, [hostData?.tabs, hostData?.workspace]);
 
   const filteredHopRepos = useMemo(() => {
     const q = hopFilter.trim().toLowerCase();
@@ -346,8 +361,7 @@ export function HostOverviewPage() {
       const rev = current.workspace?.rev ?? 1;
       const created = await createGridV2Page({
         expected_rev: rev,
-        title: "Terminal",
-        tab: { kind: "terminal", title: "Terminal", terminal: {} },
+        tab: { kind: "terminal", terminal: {} },
       });
       await loadHost();
       void navigate({
@@ -425,12 +439,15 @@ export function HostOverviewPage() {
                   const canDrag = gridPages.length >= 2;
                   const isDragSource = draggingId === pg.id;
                   const tabIds = allTabIds(pg.layout);
+                  const pgDisplayTitle = hostData?.workspace
+                    ? resolvePageDisplayTitle(pg, hostData.workspace, hostData?.tabs)
+                    : pg.title || pg.id;
                   return (
                     <button
                       key={pg.id}
                       type="button"
                       data-testid={`grid-page-card-${pg.id}`}
-                      data-page-title={pg.title}
+                      data-page-title={pgDisplayTitle}
                       draggable={canDrag}
                       onDragStart={(e) => {
                         if (!canDrag) {
@@ -461,7 +478,7 @@ export function HostOverviewPage() {
                       }`}
                     >
                       <div className="text-text-primary font-medium text-sm truncate pr-6">
-                        {pg.title || pg.id}
+                        {pgDisplayTitle}
                       </div>
                       <div className="text-text-secondary text-xs mt-1 font-mono flex items-center gap-1.5">
                         <span

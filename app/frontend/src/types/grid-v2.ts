@@ -952,6 +952,18 @@ export function findPaneByTab(root: LayoutNodeV2 | null, tabId: string): LayoutP
   return null;
 }
 
+export function findPaneById(root: LayoutNodeV2 | null, paneId: string): LayoutPaneNode | null {
+  if (!root || !paneId) return null;
+  if (root.type === "pane") {
+    return root.id === paneId ? root : null;
+  }
+  for (const child of root.children) {
+    const found = findPaneById(child, paneId);
+    if (found) return found;
+  }
+  return null;
+}
+
 export function isSoloPage(page: PageV2): boolean {
   return page.layout !== null && page.layout.type === "pane" && page.layout.tab_ids.length === 1;
 }

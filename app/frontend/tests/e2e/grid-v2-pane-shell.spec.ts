@@ -321,7 +321,7 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
    * via the target picker with independent per-target drafts.
    * Steps:
    * 1. Measure `grid-v2-page-compose` height while Operator terminal is focused, click sibling Plan Tab, and verify height and target remain identical.
-   * 2. Split Operator vertically to add a second visible terminal (`Split Terminal`), verify the target picker switches between both with independent drafts, and send to the selected target.
+   * 2. Split Operator vertically to add a second visible terminal (auto-named `grid` from its folder), verify the target picker switches between both with independent drafts, and send to the selected target.
    * 3. Switch the picker back to Operator and verify its unsent draft is preserved.
    */
   test("keeps ComposeStrip height stable across Plan focus and switches visible terminal targets", async ({
@@ -350,7 +350,7 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
     // Split a second visible terminal -> target picker switches targets and scopes drafts
     await page.getByTestId("grid-v2-split-v-tab_7kf3m9x2qp4d").click();
     await expect(page.getByTestId("grid-v2-compose-target-picker")).toContainText(
-      "Split Terminal",
+      "grid",
     );
     const splitTermId = await page
       .getByTestId("grid-v2-shell")

@@ -375,6 +375,7 @@ func (sv *Service) reconcileTab(tab gridv2.Tab, binding TerminalBinding, snap mu
 	case gridv2.TabSettings:
 		rt.State = gridv2.TabStateReady
 	}
+	rt.Title = gridv2.ResolveTabDisplayTitle(tab, rt.Terminal)
 	return rt
 }
 

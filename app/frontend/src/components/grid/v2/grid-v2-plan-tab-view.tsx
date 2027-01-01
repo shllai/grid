@@ -35,6 +35,7 @@ import { useOptionalToast } from "@/components/toast";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { usePlanDetail } from "@/hooks/use-plan";
 import { setComposeText } from "@/lib/compose-draft-store";
+import { resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
 import {
   adaptGridV2PlanView,
   gridV2TabAddressView,
@@ -641,7 +642,10 @@ export function GridV2PlanTabView({
       if (targetOpTabId && workspace.tabs[targetOpTabId]) {
         setComposeText(`grid-v2:${workspace.host_id}:${targetOpTabId}`, prompt);
         onSelectTab?.(targetOpTabId);
-        toast?.addToast(`Loaded prompt into ${workspace.tabs[targetOpTabId].title}`, "info");
+        toast?.addToast(
+          `Loaded prompt into ${resolveTabDisplayTitle(workspace.tabs[targetOpTabId])}`,
+          "info",
+        );
         return;
       }
       toast?.addToast("Assign a Plan or Host Operator terminal Tab to discuss", "info");

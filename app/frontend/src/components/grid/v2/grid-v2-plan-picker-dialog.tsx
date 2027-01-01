@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Dialog } from "@/components/dialog";
+import { resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { resolvePlanSlugFromProjectRef } from "@/lib/grid-v2-view-adapters";
 import type { WorkspaceDocV2 } from "@/types/grid-v2";
@@ -73,7 +74,7 @@ export function GridV2PlanPickerDialog({
         slugId: b.project_slug,
         title,
         bound: true,
-        operatorTitle: opTab?.title,
+        operatorTitle: opTab ? resolveTabDisplayTitle(opTab) : undefined,
         openViewCount: countOpenViews(b.plan_key, b.project_slug),
       });
     }

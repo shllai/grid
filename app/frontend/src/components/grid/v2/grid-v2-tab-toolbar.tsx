@@ -34,6 +34,10 @@ import {
 import { FolderGlyph } from "@/components/tty-header-telemetry";
 import { useOccludes } from "@/hooks/use-occludes";
 import { pinDragImage } from "@/lib/drag-image";
+import {
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
 import { tabKindMeta } from "@/lib/grid-v2-layout";
 import { copyGridV2TabId, copyGridV2TabLink } from "@/lib/grid-v2-tab-actions";
 import {
@@ -69,6 +73,7 @@ const PLAN_TOOLBAR_BUCKETS = [
 export interface GridV2TabToolbarProps {
   tab: TabV2;
   reconciled?: ReconciledTabV2;
+  reconciledTabs?: Record<string, ReconciledTabV2>;
   workspace: WorkspaceDocV2;
   selection: WorkspaceSelection;
   isSolo: boolean;
@@ -138,6 +143,7 @@ function GripDotsGlyph() {
 export function GridV2TabToolbar({
   tab,
   reconciled,
+  reconciledTabs,
   workspace,
   selection,
   isSolo,
@@ -190,8 +196,9 @@ export function GridV2TabToolbar({
   const [planOpMenuOpen, setPlanOpMenuOpen] = useState(false);
   const [planFilterOpen, setPlanFilterOpen] = useState(false);
   const [moveMenuExpanded, setMoveMenuExpanded] = useState(false);
+  const tabDisplayTitle = resolveTabDisplayTitle(tab, reconciled ?? reconciledTabs?.[tab.id]);
   const [renameOpen, setRenameOpen] = useState(false);
-  const [renameDraft, setRenameDraft] = useState(tab.title);
+  const [renameDraft, setRenameDraft] = useState(tabDisplayTitle);
 
   useEffect(() => {
     if (!overflowOpen) setMoveMenuExpanded(false);
@@ -347,7 +354,7 @@ export function GridV2TabToolbar({
                 clearActiveGridTabDrag();
                 onDragEndTab?.();
               }}
-              title={`Drag ${tab.title} to another Page`}
+              title={`Drag ${tabDisplayTitle} to another Page`}
               className={`inline-flex items-center gap-1.5 min-w-0 max-w-[260px] rounded px-1.5 cursor-grab active:cursor-grabbing hover:bg-bg-hover ${controlClass({
                 variant: "icon",
                 box: "height",
@@ -362,7 +369,7 @@ export function GridV2TabToolbar({
                 data-testid={`grid-v2-toolbar-title-${tab.id}`}
                 className="font-medium truncate text-text-primary"
               >
-                {tab.title}
+                {tabDisplayTitle}
               </span>
             </div>
           ) : (
@@ -907,7 +914,7 @@ export function GridV2TabToolbar({
                     aria-expanded={planOpMenuOpen}
                     title={
                       planOperatorTab
-                        ? `Plan Operator: ${planOperatorTab.title} (${planOperatorTab.id})`
+                        ? `Plan Operator: ${resolveTabDisplayTitle(planOperatorTab, reconciledTabs?.[planOperatorTab.id])} (${planOperatorTab.id})`
                         : "Assign Plan Operator Tab"
                     }
                     {...planOpInteractions.getReferenceProps()}
@@ -920,7 +927,9 @@ export function GridV2TabToolbar({
                   >
                     <HeadsetIcon />
                     <span className="truncate">
-                      {planOperatorTab ? `OP: ${planOperatorTab.title}` : "No Operator"}
+                      {planOperatorTab
+                        ? `OP: ${resolveTabDisplayTitle(planOperatorTab, reconciledTabs?.[planOperatorTab.id])}`
+                        : "No Operator"}
                     </span>
                     <span aria-hidden="true">▾</span>
                   </Control>
@@ -948,7 +957,11 @@ export function GridV2TabToolbar({
                             className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-accent hover:bg-bg-hover"
                           >
                             <span className="truncate">
-                              Focus {planOperatorTab.title}
+                              Focus{" "}
+                              {resolveTabDisplayTitle(
+                                planOperatorTab,
+                                reconciledTabs?.[planOperatorTab.id],
+                              )}
                             </span>
                             <span className="text-[10px] text-text-muted shrink-0">
                               {planOperatorTab.id}
@@ -962,6 +975,7 @@ export function GridV2TabToolbar({
                         ) : (
                           terminalTabs.map((t) => {
                             const isCurrent = planBinding.operator_tab_id === t.id;
+                            const tTitle = resolveTabDisplayTitle(t, reconciledTabs?.[t.id]);
                             return (
                               <button
                                 key={t.id}
@@ -977,7 +991,7 @@ export function GridV2TabToolbar({
                                 className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover disabled:opacity-50 disabled:cursor-default"
                               >
                                 <span className="truncate">
-                                  {isCurrent ? `✓ ${t.title}` : t.title}
+                                  {isCurrent ? `✓ ${tTitle}` : tTitle}
                                 </span>
                                 <span className="text-[10px] text-text-muted shrink-0">
                                   {isCurrent
@@ -1226,7 +1240,7 @@ export function GridV2TabToolbar({
                   data-testid={`grid-v2-menu-rename-${tab.id}`}
                   onClick={() => {
                     setOverflowOpen(false);
-                    setRenameDraft(tab.title);
+                    setRenameDraft(tabDisplayTitle);
                     setRenameOpen(true);
                   }}
                   className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
@@ -1264,7 +1278,7 @@ export function GridV2TabToolbar({
                         }}
                         className="flex w-full items-center rounded px-2 py-1 text-left text-[11px] text-text-secondary hover:text-text-primary hover:bg-bg-hover truncate"
                       >
-                        {pg.title}
+                        {resolvePageDisplayTitle(pg, workspace, reconciledTabs)}
                       </button>
                     ))}
                     <button
@@ -1622,8 +1636,8 @@ export function GridV2TabToolbar({
           <Control
             variant="icon"
             data-testid={`grid-v2-close-tab-${tab.id}`}
-            aria-label={`Close ${tab.title}`}
-            title={`Close ${tab.title}`}
+            aria-label={`Close ${tabDisplayTitle}`}
+            title={`Close ${tabDisplayTitle}`}
             onClick={() => onCloseTab(tab.id)}
             rest="border-border text-signal-red hover:border-signal-red hover:bg-bg-hover"
           >

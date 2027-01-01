@@ -205,7 +205,7 @@ export interface SidebarRowCallbacks {
   onRenamePage: (pageId: string, title: string) => void;
   onRenameTab: (tabId: string, title: string) => void;
   onMoveTabToPage: (tabId: string, targetPageId: string) => void;
-  onMoveTabToNewPage: (tabId: string, pageTitle: string) => void;
+  onMoveTabToNewPage: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onClosePage: (pageId: string) => void;
   onDragStartTab: (tabId: string, pageId: string) => void;
@@ -390,8 +390,10 @@ export function GridV2TabRow({
   callbacks,
 }: GridV2TabRowProps) {
   const toast = useOptionalToast();
+  const displayTitle = isSolo && pageModel.hasCustomTitle ? pageModel.title : item.title;
+  const isTitleCustom = isSolo && pageModel.hasCustomTitle ? true : item.hasCustomTitle;
   const [editing, setEditing] = useState(false);
-  const [draftTitle, setDraftTitle] = useState(item.title);
+  const [draftTitle, setDraftTitle] = useState(displayTitle);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moveSubmenuOpen, setMoveSubmenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -404,8 +406,8 @@ export function GridV2TabRow({
   const isUnread = useTabUnreadFlag(hostKey, item, isCurrent, dismissedUnreadKeys);
 
   useEffect(() => {
-    setDraftTitle(item.title);
-  }, [item.title]);
+    setDraftTitle(displayTitle);
+  }, [displayTitle]);
 
   useEffect(() => {
     if (editing) {
@@ -422,15 +424,25 @@ export function GridV2TabRow({
     editDoneRef.current = true;
     const trimmed = draftTitle.trim();
     setEditing(false);
-    if (!trimmed || trimmed === item.title) {
-      setDraftTitle(item.title);
+    if (!trimmed || (isTitleCustom && trimmed === displayTitle)) {
+      setDraftTitle(displayTitle);
       return;
     }
-    if (isSolo) {
+    if (isSolo && pageModel.hasCustomTitle) {
       callbacks.onRenamePage(pageModel.pageId, trimmed);
+    } else {
+      callbacks.onRenameTab(item.tabId, trimmed);
     }
-    callbacks.onRenameTab(item.tabId, trimmed);
-  }, [callbacks, draftTitle, isSolo, item.tabId, item.title, pageModel.pageId]);
+  }, [
+    callbacks,
+    displayTitle,
+    draftTitle,
+    isSolo,
+    isTitleCustom,
+    item.tabId,
+    pageModel.hasCustomTitle,
+    pageModel.pageId,
+  ]);
 
   const onEditKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -441,7 +453,7 @@ export function GridV2TabRow({
       e.preventDefault();
       e.stopPropagation();
       editDoneRef.current = true;
-      setDraftTitle(item.title);
+      setDraftTitle(displayTitle);
       setEditing(false);
     }
   };
@@ -492,7 +504,7 @@ export function GridV2TabRow({
         {
           key: "move:new",
           label: "+ New Page",
-          onSelect: () => callbacks.onMoveTabToNewPage(item.tabId, item.title),
+          onSelect: () => callbacks.onMoveTabToNewPage(item.tabId),
         },
       ];
     }
@@ -627,7 +639,7 @@ export function GridV2TabRow({
           <input
             ref={inputRef}
             type="text"
-            aria-label={`Rename ${item.title}`}
+            aria-label={`Rename ${displayTitle}`}
             data-testid={`grid-v2-rename-input-${item.tabId}`}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
@@ -642,7 +654,7 @@ export function GridV2TabRow({
           data-testid={selectTestId}
           data-tab-state={tabState}
           onClick={() => callbacks.onSelectTab(item.tabId)}
-          title={`${item.title}${isUnread ? " · unread" : ""}`}
+          title={`${displayTitle}${isUnread ? " · unread" : ""}`}
           className="flex items-center gap-1.5 flex-1 min-w-0 text-left py-1 pr-1 cursor-pointer"
         >
           <TabKindGlyph
@@ -656,7 +668,7 @@ export function GridV2TabRow({
               isUnread || isCurrent ? "font-semibold text-text-primary" : "font-normal"
             }`}
           >
-            {item.title}
+            {displayTitle}
           </span>
           {item.isOperator && (
             <span
@@ -735,7 +747,7 @@ export function GridV2TabRow({
             <button
               type="button"
               disabled={!hostAvailable}
-              title="Add Tab to top-left pane"
+              title="Add Tab"
               aria-label={`Add Tab to ${pageModel.title}`}
               data-testid={`grid-v2-page-add-top-left-${pageModel.pageId}`}
               onClick={(e) => {
@@ -750,7 +762,7 @@ export function GridV2TabRow({
           <button
             ref={moreBtnRef}
             type="button"
-            aria-label={`Actions for ${item.title}`}
+            aria-label={`Actions for ${displayTitle}`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             data-testid={`grid-v2-row-actions-btn-${item.tabId}`}
@@ -769,7 +781,7 @@ export function GridV2TabRow({
       {menuOpen && (
         <RowActionsMenu
           items={menuItems}
-          menuLabel={`Actions for ${item.title}`}
+          menuLabel={`Actions for ${displayTitle}`}
           anchorRef={moreBtnRef}
           onClose={() => {
             setMenuOpen(false);
@@ -853,12 +865,12 @@ export function GridV2PageGroup({
     editDoneRef.current = true;
     const trimmed = draftTitle.trim();
     setEditing(false);
-    if (!trimmed || trimmed === pageModel.title) {
+    if (!trimmed || (pageModel.hasCustomTitle && trimmed === pageModel.title)) {
       setDraftTitle(pageModel.title);
       return;
     }
     callbacks.onRenamePage(pageModel.pageId, trimmed);
-  }, [callbacks, draftTitle, pageModel.pageId, pageModel.title]);
+  }, [callbacks, draftTitle, pageModel.hasCustomTitle, pageModel.pageId, pageModel.title]);
 
   const isTabUnreadForRollup = useCallback(
     (tabId: string) => {
@@ -906,7 +918,7 @@ export function GridV2PageGroup({
     () => [
       {
         key: "add-top-left",
-        label: "+ Add Tab (top-left)",
+        label: "+ Add Tab",
         disabled: !hostAvailable,
         onSelect: () => callbacks.onAddTopLeftTab(pageModel.pageId),
       },
@@ -1074,7 +1086,7 @@ export function GridV2PageGroup({
             <button
               type="button"
               disabled={!hostAvailable}
-              title="Add Tab to top-left pane"
+              title="Add Tab"
               aria-label={`Add Tab to ${pageModel.title}`}
               data-testid={`grid-v2-page-add-top-left-${pageModel.pageId}`}
               onClick={(e) => {
