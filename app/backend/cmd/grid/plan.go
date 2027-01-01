@@ -18,6 +18,7 @@ import (
 	"grid/internal/gridclient"
 	"grid/internal/linear"
 	"grid/internal/mcp"
+	"grid/internal/planmachine"
 	"grid/internal/settings"
 	"grid/internal/validate"
 
@@ -297,6 +298,8 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanIssueCmd())
 	cmd.AddCommand(newPlanProposeCmd())
 	cmd.AddCommand(newPlanRetryCmd())
+	cmd.AddCommand(newPlanWorktreeCmd())
+	cmd.AddCommand(newPlanPreflightCmd())
 	cmd.AddCommand(newPlanPolicyCmd())
 	cmd.AddCommand(newPlanMapCmd())
 	return cmd
@@ -1268,8 +1271,9 @@ func newPlanUnbindCmd() *cobra.Command {
 // --- xk plan show ---
 
 type planShowResult struct {
-	Workspace string                 `json:"workspace,omitempty"`
-	Frontier  linear.FrontierSummary `json:"frontier"`
+	Workspace    string                        `json:"workspace,omitempty"`
+	Frontier     linear.FrontierSummary        `json:"frontier"`
+	QuietSummary *planmachine.PlanQuietSummary `json:"quiet_summary,omitempty"`
 }
 
 func frontierFromDetail(d gridclient.PlanDetailResponse) linear.FrontierSummary {
@@ -1369,11 +1373,11 @@ func newPlanShowCmd() *cobra.Command {
 					claims[iv.Identifier] = iv.OperatorClaim
 				}
 			}
-			res := planShowResult{Workspace: server, Frontier: f}
+			res := planShowResult{Workspace: server, Frontier: f, QuietSummary: detail.QuietSummary}
 			if asJSON {
 				return sink.Envelope(res, nil)
 			}
-			renderPlanShow(sink, f, claims)
+			renderPlanShow(sink, f, claims, detail.QuietSummary)
 			return nil
 		},
 	}
@@ -1419,10 +1423,18 @@ func formatOperatorClaimSummary(c *gridclient.PlanOperatorClaimView) string {
 	return " [operator: " + strings.Join(parts, " ") + "]"
 }
 
-func renderPlanShow(sink outputSink, f linear.FrontierSummary, claimsOpt ...map[string]*gridclient.PlanOperatorClaimView) {
-	var claims map[string]*gridclient.PlanOperatorClaimView
-	if len(claimsOpt) > 0 {
-		claims = claimsOpt[0]
+func renderPlanShow(sink outputSink, f linear.FrontierSummary, claimsOpt ...interface{}) {
+	var (
+		claims       map[string]*gridclient.PlanOperatorClaimView
+		quietSummary *planmachine.PlanQuietSummary
+	)
+	for _, opt := range claimsOpt {
+		switch v := opt.(type) {
+		case map[string]*gridclient.PlanOperatorClaimView:
+			claims = v
+		case *planmachine.PlanQuietSummary:
+			quietSummary = v
+		}
 	}
 	p := f.Project
 	sink.Dataf("%s (%s) — %s\n", p.Name, p.SlugID, p.URL)
@@ -1440,6 +1452,9 @@ func renderPlanShow(sink outputSink, f linear.FrontierSummary, claimsOpt ...map[
 		sink.Dataf(" · base_branch=%s", p.Policy.BaseBranch)
 	}
 	sink.Dataf("\n")
+	if quietSummary != nil && quietSummary.Why != "" {
+		sink.Dataf("Why: %s · Next: %s\n", quietSummary.Why, quietSummary.NextAction)
+	}
 	if f.PlanComplete {
 		sink.Dataf("Status: PLAN COMPLETE (%d done)\n", len(f.Done))
 	} else if f.HITLQuiescent {

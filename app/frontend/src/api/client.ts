@@ -49,10 +49,21 @@ export class ApiError extends Error {
     public readonly current_state?: string,
     public readonly current_canonical_state?: string,
     public readonly current_updated_at?: string,
+    public readonly worktree?: PlanWorktreeView,
+    public readonly launch_error?: PlanAttemptError,
+    public readonly retry_error?: PlanAttemptError,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+function isPlanWorktreeView(v: unknown): v is PlanWorktreeView {
+  return typeof v === "object" && v !== null && "exists" in v && typeof v.exists === "boolean";
+}
+
+function isPlanAttemptError(v: unknown): v is PlanAttemptError {
+  return typeof v === "object" && v !== null && "message" in v && typeof v.message === "string" && "occurred_at" in v && typeof v.occurred_at === "string";
 }
 
 /** Throw an error from a JSON error response, falling back to status text. */
@@ -69,6 +80,9 @@ export async function throwOnError(res: Response): Promise<never> {
   let currentState: string | undefined;
   let currentCanonicalState: string | undefined;
   let currentUpdatedAt: string | undefined;
+  let worktree: PlanWorktreeView | undefined;
+  let launchError: PlanAttemptError | undefined;
+  let retryError: PlanAttemptError | undefined;
   if (typeof data === "object" && data !== null) {
     if ("error" in data && typeof data.error === "string") message = data.error;
     if ("code" in data && typeof data.code === "string") code = data.code;
@@ -85,6 +99,15 @@ export async function throwOnError(res: Response): Promise<never> {
     if ("current_updated_at" in data && typeof data.current_updated_at === "string") {
       currentUpdatedAt = data.current_updated_at;
     }
+    if ("worktree" in data && isPlanWorktreeView(data.worktree)) {
+      worktree = data.worktree;
+    }
+    if ("launch_error" in data && isPlanAttemptError(data.launch_error)) {
+      launchError = data.launch_error;
+    }
+    if ("retry_error" in data && isPlanAttemptError(data.retry_error)) {
+      retryError = data.retry_error;
+    }
   }
   throw new ApiError(
     message,
@@ -99,6 +122,9 @@ export async function throwOnError(res: Response): Promise<never> {
     currentState,
     currentCanonicalState,
     currentUpdatedAt,
+    worktree,
+    launchError,
+    retryError,
   );
 }
 
@@ -2402,7 +2428,107 @@ export type BlockerType =
   | "canceled_edge"
   | "scope_exception"
   | "choose_execution_mode"
-  | "operator_hold";
+  | "operator_hold"
+  | "base_branch_mismatch";
+
+export interface PlanBaseBranchMismatch {
+  pr_number?: number;
+  pr_url?: string;
+  pr_base: string;
+  dispatched_base?: string;
+  policy_base: string;
+  message: string;
+  options?: string[];
+}
+
+export type LaunchErrorPhase =
+  | "preflight"
+  | "worktree_create"
+  | "worktree_init"
+  | "spawn"
+  | "retry";
+
+export interface PlanAttemptError {
+  code?: string;
+  phase?: LaunchErrorPhase | string;
+  message: string;
+  occurred_at: string;
+  attempt_seq?: number;
+  worktree_path?: string;
+  retry_mode?: string;
+}
+
+export interface PlanWorktreeView {
+  path?: string;
+  name?: string;
+  branch?: string;
+  exists: boolean;
+  retained: boolean;
+  live_worker: boolean;
+  dirty: boolean;
+  modified_count: number;
+  untracked_count: number;
+  unpushed_commits: number;
+  has_upstream: boolean;
+  sample_dirty_files?: string[];
+  can_safe_cleanup: boolean;
+  cleanup_blocked_reason?: string;
+  error?: string;
+}
+
+export type PreflightStatus = "ok" | "warning" | "error";
+export type WorktreeInitSource = "none" | "repo_envrc" | "host_env";
+
+export interface PreflightCheck {
+  code: string;
+  severity: PreflightStatus;
+  message: string;
+  remediation?: string;
+}
+
+export interface PlanLaunchPreflightView {
+  status: PreflightStatus;
+  code?: string;
+  message?: string;
+  remediation?: string;
+  repo_name?: string;
+  repo_path?: string;
+  repo_resolved: boolean;
+  repo_recovery?: RepoRecoveryView;
+  base_branch?: string;
+  base_source?: string;
+  execution_mode?: string;
+  execution_mode_source?: string;
+  has_fab: boolean;
+  worktree_init_script?: string;
+  worktree_init_source: WorktreeInitSource;
+  host_env_sanitized?: boolean;
+  checks?: PreflightCheck[];
+}
+
+export type QuietPlanState = "complete" | "paused" | "active" | "quiet";
+export type QuietActionKind =
+  | "none"
+  | "resume_dispatch"
+  | "open_needs_you"
+  | "promote_authority"
+  | "review_old_base_prs"
+  | "assign_operator"
+  | "bind_host"
+  | "promote_backlog"
+  | "inspect_issue";
+
+export interface PlanQuietSummary {
+  state: QuietPlanState;
+  why: string;
+  next_action: string;
+  next_action_kind: QuietActionKind;
+  target_issue_key?: string;
+  eligible_deliver_prs?: number;
+  old_base_prs?: number;
+}
+
+export type RetryWorktreeMode = "resume" | "fresh";
 
 export type PlanExecutionMode = "fab" | "code" | "agent" | "operator" | "human";
 
@@ -2476,6 +2602,7 @@ export interface BlockerCard {
   upstream: UpstreamResult[];
   actions: BlockerAction[];
   repo_recovery?: RepoRecoveryView;
+  base_branch_mismatch?: PlanBaseBranchMismatch;
 }
 
 export interface PlanCounts {
@@ -2614,6 +2741,9 @@ export interface PlanPR {
   is_draft?: boolean;
   checks?: string;
   review?: string;
+  base_ref_name?: string;
+  base_mismatch?: boolean;
+  expected_base_branch?: string;
 }
 
 export interface PlanTab {
@@ -2663,6 +2793,12 @@ export interface PlanIssue {
   pr: PlanPR | null;
   operator_claim?: PlanOperatorClaimView;
   repo_recovery?: RepoRecoveryView;
+  dispatched_base?: string;
+  base_branch_mismatch?: PlanBaseBranchMismatch;
+  worktree?: PlanWorktreeView;
+  preflight?: PlanLaunchPreflightView;
+  launch_error?: PlanAttemptError;
+  retry_error?: PlanAttemptError;
 }
 
 export interface PlanDetail {
@@ -2684,6 +2820,7 @@ export interface PlanDetail {
   issues: PlanIssue[];
   human_queue?: string[];
   clear_queue: BlockerCard[];
+  quiet_summary?: PlanQuietSummary;
   hitl_quiescent: boolean;
   plan_complete: boolean;
   fetched_at?: string;
@@ -2822,6 +2959,108 @@ export async function refreshPlan(slug: string): Promise<PlanDetail> {
   return res.json();
 }
 
+export interface PlanMergePreviewItem {
+  issue_key: string;
+  title: string;
+  pr_number: number;
+  pr_url: string;
+  base_ref_name?: string;
+  is_draft: boolean;
+  would_ready_draft: boolean;
+  checks?: string;
+  merge_mode: string;
+}
+
+export interface PlanIneligibleOpenPRPreview {
+  issue_key: string;
+  title?: string;
+  pr_number: number;
+  pr_url: string;
+  base_ref_name?: string;
+  is_draft?: boolean;
+  checks?: string;
+  reason: string;
+}
+
+export interface PlanInFlightWorkerPreview {
+  issue_key: string;
+  title: string;
+  dispatched_base?: string;
+  branch?: string;
+}
+
+export interface PlanOldBasePRPreview {
+  issue_key: string;
+  title: string;
+  pr_number: number;
+  pr_url: string;
+  pr_base: string;
+  dispatched_base?: string;
+  proposed_base: string;
+}
+
+export interface PlanPolicyPreview {
+  project_slug: string;
+  current_policy: PlanProjectPolicy;
+  proposed_policy: PlanProjectPolicy;
+  authority_preview: {
+    enabling_deliver: boolean;
+    eligible_immediate_merges: PlanMergePreviewItem[];
+    ineligible_open_prs: PlanIneligibleOpenPRPreview[];
+    backlog_unchanged_count: number;
+    release_authorization_note: string;
+  };
+  base_branch_preview: {
+    changing: boolean;
+    previous_base?: string;
+    proposed_base?: string;
+    forward_only_note: string;
+    in_flight_workers_unchanged: PlanInFlightWorkerPreview[];
+    old_base_open_prs: PlanOldBasePRPreview[];
+  };
+}
+
+export async function previewPlanPolicy(
+  slug: string,
+  patch: PlanPolicyPatch,
+): Promise<PlanPolicyPreview> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/policy/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export interface PlanWorktreeCleanupResponse {
+  issue: string;
+  removed: boolean;
+  path?: string;
+  name?: string;
+  branch?: string;
+  worktree: PlanWorktreeView;
+  op_id?: string;
+  idempotent_replay?: boolean;
+}
+
+export function cleanupPlanIssueWorktree(
+  slug: string,
+  key: string,
+  opts?: { op_id?: string },
+): Promise<PlanWorktreeCleanupResponse> {
+  return postPlanIssue<PlanWorktreeCleanupResponse>(slug, key, "worktree/cleanup", opts ?? {});
+}
+
+export interface PlanPreflightResponse {
+  issue: string;
+  preflight: PlanLaunchPreflightView;
+}
+
+export function preflightPlanIssue(slug: string, key: string): Promise<PlanPreflightResponse> {
+  return postPlanIssue<PlanPreflightResponse>(slug, key, "preflight", {});
+}
+
 export async function updatePlanPolicy(
   slug: string,
   patch: PlanPolicyPatch,
@@ -2851,6 +3090,7 @@ export async function updatePlanExecutionHost(
 export interface PlanRetryResponse extends PlanWakes {
   issue: string;
   state: string;
+  worktree_mode?: RetryWorktreeMode | string;
   hint_comment_id?: string;
   op_id?: string;
   idempotent_replay?: boolean;
@@ -2893,7 +3133,7 @@ export function getGridOpStatus(opId: string): Promise<OpLookupRespV2> {
 export function retryPlanIssue(
   slug: string,
   key: string,
-  opts?: { hint?: string; op_id?: string },
+  opts?: { hint?: string; worktree_mode?: RetryWorktreeMode; op_id?: string },
 ): Promise<PlanRetryResponse> {
   return postPlanIssue<PlanRetryResponse>(slug, key, "retry", opts ?? {});
 }

@@ -814,6 +814,14 @@ export function DagCanvas({
                       {prInfo.text}
                     </span>
                   )}
+                  {(iss.pr?.base_mismatch || iss.base_branch_mismatch) && (
+                    <span
+                      data-testid={`dag-old-base-badge-${iss.identifier}`}
+                      className="inline-flex items-center rounded border border-signal-yellow/60 bg-signal-yellow/15 px-1 py-0.5 font-mono text-[9px] font-semibold leading-none text-signal-yellow"
+                    >
+                      Old base
+                    </span>
+                  )}
                   {node.bucket === "HITL_ACTIONABLE" && (iss.unlock_count ?? 0) > 0 && (
                     <span className="ml-auto font-mono text-[9.5px] font-bold text-signal-yellow">
                       ⚡{iss.unlock_count}

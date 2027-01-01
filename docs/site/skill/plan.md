@@ -42,7 +42,12 @@ Keep `Project.content` compact (<2 KB) so every worker and chart tab can load it
 Authority presets (set once per project; defaults: `authority: build`, `merge_mode: cherry-pick-ladder`, `review_cap: 3`, `default_mode` unset):
 - `explore` — AI runs `agent` (`research`/`prototype`) only; every PR-producing `fab`/`code` (`build`) issue requires human clearance.
 - `build` — AI also runs `fab`/`code`, opens PRs, and fixes CI, but never auto-merges (`auto_merge: false`).
-- `deliver` — AI also squash-merges green non-draft PRs under `merge-auto` (or `integration-branch` when `base_branch` is set and matches the PR base; `auto_merge: true`); explicit `human` (`gate`/`decision`) issues still require human approval.
+- `deliver` — AI also squash-merges green non-draft PRs under `merge-auto` (or `integration-branch` when `base_branch` is set and matches the PR base; `auto_merge: true`); explicit `human` (`gate`/`decision`) issues still require human approval. Promoting to `deliver` via the toolbar modal or `grid plan policy --authority deliver --preview` previews eligible immediate merges while keeping release authorization separate. `base_branch` edits are forward-only: dispatched attempts snapshot `dispatched_base`, running workers continue undisturbed, and open PRs targeting an older base are flagged in `Needs You` (`base_branch_mismatch`) rather than silently retargeted or auto-merged.
+
+## Worktree retention, launch preflight & recovery
+
+- **Worktree retention & safe cleanup:** Worker worktrees stay on disk after completion, exit, or failure for inspection and follow-up. `grid plan retry --worktree-mode resume` reuses the retained worktree/branch, whereas `--worktree-mode fresh` or `grid plan worktree cleanup <KEY>` refuses with `409 worktree_protected` if uncommitted edits, untracked files, unpushed commits, or an active occupying tab exist (deleting clean unoccupied worktrees via `wt delete --non-interactive`).
+- **Launch preflight & error separation:** Before creating a worktree, `grid plan tick` and `grid plan preflight <KEY>` verify resolved repo, `base_branch`, `execution_mode`, `fab/` presence, and `WORKTREE_INIT_SCRIPT` (parsed statically from `.envrc` and daemon env). Non-Fab repos whose `.envrc` sets a Fab initializer fail preflight (`worktree_init_fab_mismatch`), while leaked host-env `WORKTREE_INIT_SCRIPT` is stripped automatically at spawn. Original `launch_error` is preserved separately from any subsequent `retry_error`, and `grid plan show` surfaces `quiet_summary` (`Why` / `Next`).
 
 ## Drafting a new plan
 
@@ -164,9 +169,11 @@ grid plan answer <KEY> "<result>" [--option <n>] [--gist "<line>"] [--project <p
 grid plan reject <KEY> "<reason>" [--project <project-id>] --json
 grid plan claim <KEY> [--project <project-id>] [--tab <tab_id>] [--op-id <op_id>] --json
 grid plan report <KEY> (--pass | --hold) [evidence-or-reason] [--evidence <text>] [--missing <check>...] [--project <project-id>] [--tab <tab_id>] [--op-id <op_id>] --json
-grid plan retry <KEY> [--hint "<guidance>"] [--clone] [--clone-url <url>] [--group <g>] [--op-id <op_id>] [--project <project-id>] --json
+grid plan retry <KEY> [--worktree-mode <resume|fresh>] [--hint "<guidance>"] [--clone] [--clone-url <url>] [--group <g>] [--op-id <op_id>] [--project <project-id>] --json
+grid plan worktree cleanup <KEY> [--project <project-id>] [--op-id <op_id>] --json
+grid plan preflight <KEY> [--project <project-id>] --json
 grid plan chart <KEY> [--project <project-id>] --json
-grid plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--default-mode <mode>] [--default-repo <repo>] [--owner-host <host>] --json
+grid plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--base-branch <branch>] [--default-mode <mode>] [--default-repo <repo>] [--owner-host <host>] [--preview|--dry-run] --json
 
 # Handoff results, fog proposals & low-level graph edits
 grid plan result <KEY> "<summary>" --json

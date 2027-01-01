@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   retryPlanIssue: vi.fn(),
   cloneAndRetryPlanIssue: vi.fn(),
+  cleanupPlanIssueWorktree: vi.fn(),
+  preflightPlanIssue: vi.fn(),
   getGridOpStatus: vi.fn(),
   movePlanIssue: vi.fn(),
 }));
@@ -19,6 +21,8 @@ vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   retryPlanIssue: mocks.retryPlanIssue,
   cloneAndRetryPlanIssue: mocks.cloneAndRetryPlanIssue,
+  cleanupPlanIssueWorktree: mocks.cleanupPlanIssueWorktree,
+  preflightPlanIssue: mocks.preflightPlanIssue,
   getGridOpStatus: mocks.getGridOpStatus,
   movePlanIssue: mocks.movePlanIssue,
 }));
@@ -518,5 +522,222 @@ describe("IssueInspector Milestone, Related links, Superseded & Direct State Con
     const permAlert = await screen.findByTestId("inspector-permission-alert");
     expect(permAlert).toHaveTextContent("Linear permission denied");
     expect(permAlert).toHaveTextContent("shllai");
+  });
+});
+
+describe("IssueInspector worktree retention, preflight, error separation & old-base PR", () => {
+  it("renders dirty worktree protection, separated launch vs retry errors, old-base PR callout, and preflight re-check", async () => {
+    const issue: PlanIssue = {
+      identifier: "SHL-194",
+      title: "Harden preflight",
+      url: "https://linear.app/shllai/issue/SHL-194",
+      kind: "build",
+      execution_mode: "code",
+      actor: "ai",
+      repo: "plain-repo",
+      canonical_state: "In Review",
+      bucket: "HITL_ACTIONABLE",
+      dispatched_base: "main",
+      tabs: [],
+      pr: {
+        number: 80,
+        url: "https://github.com/o/r/pull/80",
+        state: "open",
+        checks: "pass",
+        base_ref_name: "main",
+        base_mismatch: true,
+        expected_base_branch: "release/v0.2",
+      },
+      worktree: {
+        path: "/tmp/wt/plan-shl-194",
+        name: "plan-shl-194",
+        branch: "plan-shl-194",
+        exists: true,
+        retained: true,
+        live_worker: false,
+        dirty: true,
+        modified_count: 1,
+        untracked_count: 1,
+        unpushed_commits: 2,
+        has_upstream: true,
+        sample_dirty_files: ["M foo.ts", "?? temp.txt"],
+        can_safe_cleanup: false,
+        cleanup_blocked_reason: "Protected: 1 modified file, 1 untracked file, 2 unpushed commits",
+      },
+      preflight: {
+        status: "error",
+        code: "worktree_init_fab_mismatch",
+        message: "Repo .envrc invokes fab without fab/",
+        repo_name: "plain-repo",
+        repo_path: "/src/plain-repo",
+        repo_resolved: true,
+        base_branch: "release/v0.2",
+        execution_mode: "code",
+        has_fab: false,
+        worktree_init_script: "fab sync",
+        worktree_init_source: "repo_envrc",
+        checks: [
+          {
+            code: "worktree_init_fab_mismatch",
+            severity: "error",
+            message: "Repo .envrc invokes fab without fab/",
+            remediation: "Remove WORKTREE_INIT_SCRIPT from .envrc",
+          },
+        ],
+      },
+      launch_error: {
+        code: "worktree_init_failed",
+        phase: "worktree_init",
+        message: "wt init exited 7",
+        occurred_at: "2027-01-01T00:00:00Z",
+      },
+      retry_error: {
+        code: "worktree_protected",
+        phase: "retry",
+        message: "Protected: 1 modified file",
+        occurred_at: "2027-01-01T00:05:00Z",
+        retry_mode: "fresh",
+      },
+    };
+    const detail = makeDetail(issue);
+    detail.project.policy!.base_branch = "release/v0.2";
+
+    mocks.preflightPlanIssue.mockResolvedValueOnce({
+      issue: "SHL-194",
+      preflight: {
+        status: "ok",
+        repo_name: "plain-repo",
+        repo_path: "/src/plain-repo",
+        repo_resolved: true,
+        base_branch: "release/v0.2",
+        execution_mode: "code",
+        has_fab: false,
+        worktree_init_source: "none",
+        checks: [],
+      },
+    });
+    mocks.retryPlanIssue.mockResolvedValue({
+      issue: "SHL-194",
+      state: "Ready",
+      worktree_mode: "resume",
+      woke: [],
+      unreadable: [],
+    });
+
+    render(
+      <IssueInspector
+        detail={detail}
+        issue={issue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+        onMutated={vi.fn()}
+      />,
+    );
+
+    // 1. Old-base PR callout
+    const oldBase = screen.getByTestId("inspector-old-base-callout");
+    expect(oldBase).toHaveTextContent("base: main ≠ release/v0.2");
+    expect(oldBase).toHaveTextContent("Dispatched base snapshot: main");
+
+    // 2. Separated launch_error vs retry_error
+    expect(screen.getByTestId("inspector-launch-error")).toHaveTextContent("wt init exited 7");
+    expect(screen.getByTestId("inspector-retry-error")).toHaveTextContent("Protected: 1 modified file");
+
+    // 3. Worktree & Recovery section (dirty -> Fresh & Safe cleanup disabled, Resume enabled)
+    expect(screen.getByTestId("inspector-worktree-blocked-reason")).toHaveTextContent(
+      "1 modified file, 1 untracked file, 2 unpushed commits",
+    );
+    expect(screen.getByTestId("inspector-worktree-fresh-btn")).toBeDisabled();
+    expect(screen.getByTestId("inspector-worktree-cleanup-btn")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("inspector-worktree-resume-btn"));
+    await waitFor(() =>
+      expect(mocks.retryPlanIssue).toHaveBeenCalledWith(
+        "573761b6c268",
+        "SHL-194",
+        expect.objectContaining({ worktree_mode: "resume" }),
+      ),
+    );
+
+    // 4. Preflight mismatch & Re-check preflight button
+    expect(screen.getByTestId("inspector-preflight-status")).toHaveTextContent("error");
+    expect(screen.getByTestId("inspector-preflight-check-worktree_init_fab_mismatch")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("inspector-preflight-recheck-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("inspector-preflight-status")).toHaveTextContent("ok"),
+    );
+  });
+
+  it("enables Safe cleanup and Fresh worktree on clean retained worktree", async () => {
+    const issue: PlanIssue = {
+      identifier: "SHL-195",
+      title: "Clean worktree",
+      url: "https://linear.app/shllai/issue/SHL-195",
+      kind: "build",
+      execution_mode: "code",
+      actor: "ai",
+      repo: "grid",
+      canonical_state: "In Review",
+      bucket: "IN_REVIEW",
+      tabs: [],
+      pr: null,
+      worktree: {
+        path: "/tmp/wt/plan-shl-195",
+        name: "plan-shl-195",
+        branch: "plan-shl-195",
+        exists: true,
+        retained: true,
+        live_worker: false,
+        dirty: false,
+        modified_count: 0,
+        untracked_count: 0,
+        unpushed_commits: 0,
+        has_upstream: true,
+        can_safe_cleanup: true,
+      },
+    };
+    mocks.cleanupPlanIssueWorktree.mockResolvedValueOnce({
+      issue: "SHL-195",
+      removed: true,
+      path: "/tmp/wt/plan-shl-195",
+      name: "plan-shl-195",
+      branch: "plan-shl-195",
+      worktree: { ...issue.worktree!, exists: false, can_safe_cleanup: false },
+    });
+    mocks.retryPlanIssue.mockResolvedValueOnce({
+      issue: "SHL-195",
+      state: "Ready",
+      worktree_mode: "fresh",
+      woke: [],
+      unreadable: [],
+    });
+
+    const onMutated = vi.fn();
+    render(
+      <IssueInspector
+        detail={makeDetail(issue)}
+        issue={issue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+        onMutated={onMutated}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("inspector-worktree-fresh-btn"));
+    await waitFor(() =>
+      expect(mocks.retryPlanIssue).toHaveBeenCalledWith(
+        "573761b6c268",
+        "SHL-195",
+        expect.objectContaining({ worktree_mode: "fresh" }),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("inspector-worktree-cleanup-btn"));
+    await waitFor(() =>
+      expect(mocks.cleanupPlanIssueWorktree).toHaveBeenCalledWith(
+        "573761b6c268",
+        "SHL-195",
+        expect.objectContaining({ op_id: expect.any(String) }),
+      ),
+    );
   });
 });

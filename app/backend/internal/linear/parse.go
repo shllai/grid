@@ -451,8 +451,10 @@ func ParseAlertKind(raw string) (AlertKind, error) {
 		return AlertFailClosed, nil
 	case AlertOperatorHold:
 		return AlertOperatorHold, nil
+	case AlertBaseBranchMismatch:
+		return AlertBaseBranchMismatch, nil
 	default:
-		return "", fmt.Errorf("invalid alert kind %q (valid: escalated, drift, fail_closed, operator_hold)", raw)
+		return "", fmt.Errorf("invalid alert kind %q (valid: escalated, drift, fail_closed, operator_hold, base_branch_mismatch)", raw)
 	}
 }
 
@@ -490,6 +492,8 @@ func classifyLifecycleComment(body string) (kind AlertKind, isAlert, isClear boo
 		return AlertDrift, true, false
 	case strings.HasPrefix(trimmed, OperatorHoldCommentPrefix):
 		return AlertOperatorHold, true, false
+	case strings.HasPrefix(trimmed, BaseBranchMismatchCommentPrefix):
+		return AlertBaseBranchMismatch, true, false
 	case strings.HasPrefix(trimmed, EscalatedCommentPrefix):
 		return AlertEscalated, true, false
 	case strings.HasPrefix(trimmed, FailClosedCommentPrefix):

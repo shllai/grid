@@ -1,0 +1,26 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2027-01-01T03:29:24Z"}
+{"args":"SHL-194: Direct authority \u0026 forward-only base_branch controls, worktree retention \u0026 launch preflight","cmd":"fab-new","event":"command","ts":"2027-01-01T03:29:24Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2027-01-01T03:31:21Z"}
+{"action":"exit","duration_s":117,"event":"stage-transition","stage":"intake","state":"ready","ts":"2027-01-01T03:31:21Z"}
+{"cmd":"fab-fff","event":"command","ts":"2027-01-01T03:35:43Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2027-01-01T03:36:05Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"e5545ba3","rung":"pane","stage":"apply","ts":"2027-01-01T03:38:30Z"}
+{"action":"done","event":"task","task":"T001","ts":"2027-01-01T03:38:56Z"}
+{"action":"done","event":"task","task":"T002","ts":"2027-01-01T03:39:45Z"}
+{"action":"done","event":"task","task":"T003","ts":"2027-01-01T03:41:25Z"}
+{"action":"done","event":"task","task":"T004","ts":"2027-01-01T03:43:32Z"}
+{"action":"done","event":"task","task":"T005","ts":"2027-01-01T03:45:37Z"}
+{"action":"done","event":"task","task":"T006","ts":"2027-01-01T03:47:54Z"}
+{"action":"done","event":"task","task":"T007","ts":"2027-01-01T03:50:15Z"}
+{"action":"done","event":"task","task":"T008","ts":"2027-01-01T03:51:34Z"}
+{"action":"done","event":"task","task":"T009","ts":"2027-01-01T03:58:32Z"}
+{"action":"done","event":"task","task":"T010","ts":"2027-01-01T04:03:42Z"}
+{"action":"done","event":"task","task":"T011","ts":"2027-01-01T04:05:06Z"}
+{"action":"done","event":"task","task":"T012","ts":"2027-01-01T04:06:47Z"}
+{"action":"done","event":"task","task":"T013","ts":"2027-01-01T04:09:56Z"}
+{"action":"done","event":"task","task":"T014","ts":"2027-01-01T04:12:32Z"}
+{"action":"done","event":"task","task":"T015","ts":"2027-01-01T04:13:10Z"}
+{"action":"done","event":"task","task":"T016","ts":"2027-01-01T04:32:28Z"}
+{"action":"end","cli":"pi","duration_s":3245,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"e5545ba3","rung":"pane","stage":"apply","state":"done","ts":"2027-01-01T04:32:35Z"}
+{"action":"exit","driver":"fab-fff","duration_s":3411,"event":"stage-transition","stage":"apply","state":"done","ts":"2027-01-01T04:32:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2027-01-01T04:32:56Z"}

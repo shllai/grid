@@ -1084,11 +1084,11 @@ describe("PlanPage", () => {
     expect(screen.queryByText(/SHL-19 ·/)).toBeNull();
   });
 
-  it("shows base_branch badge in header and under Policy (Live) in PlanMapDrawer when set, and omits when unset", async () => {
-    // Unset by default: badge and drawer item omitted.
+  it("shows base_branch badge in header and under Policy (Live) in PlanMapDrawer when set, and shows default when unset", async () => {
+    // Unset by default: header button shows base: default, drawer omits base_branch line.
     const { unmount } = render(<PlanPage />);
     await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
-    expect(screen.queryByTestId("plan-base-branch-badge")).toBeNull();
+    expect(screen.getByTestId("plan-base-branch-badge")).toHaveTextContent("base: default");
     fireEvent.click(screen.getByRole("button", { name: "☰ Map" }));
     const drawerUnset = screen.getByTestId("plan-map-drawer");
     expect(within(drawerUnset).queryByText(/base_branch:/)).toBeNull();

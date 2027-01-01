@@ -74,12 +74,15 @@ type PlanTabView struct {
 
 // PlanPRView describes an attached PR on a plan issue.
 type PlanPRView struct {
-	Number  int    `json:"number"`
-	URL     string `json:"url"`
-	State   string `json:"state"`
-	IsDraft bool   `json:"is_draft"`
-	Checks  string `json:"checks"`
-	Review  string `json:"review"`
+	Number             int    `json:"number"`
+	URL                string `json:"url"`
+	State              string `json:"state"`
+	IsDraft            bool   `json:"is_draft"`
+	Checks             string `json:"checks"`
+	Review             string `json:"review"`
+	BaseRefName        string `json:"base_ref_name,omitempty"`
+	BaseMismatch       bool   `json:"base_mismatch,omitempty"`
+	ExpectedBaseBranch string `json:"expected_base_branch,omitempty"`
 }
 
 // PlanOperatorClaimView describes an Operator claim/report attached to an issue.
@@ -122,10 +125,16 @@ type PlanIssueView struct {
 	UnmetBlockers       []string                      `json:"unmet_blockers"`
 	CanceledBlockers    []string                      `json:"canceled_blockers"`
 	Result              *linear.ResultRecord          `json:"result"`
-	Tabs                []PlanTabView                 `json:"tabs"`
-	PR                  *PlanPRView                   `json:"pr"`
-	OperatorClaim       *PlanOperatorClaimView        `json:"operator_claim,omitempty"`
-	RepoRecovery        *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
+	Tabs                []PlanTabView                        `json:"tabs"`
+	PR                  *PlanPRView                          `json:"pr"`
+	OperatorClaim       *PlanOperatorClaimView               `json:"operator_claim,omitempty"`
+	RepoRecovery        *planmachine.RepoRecoveryView        `json:"repo_recovery,omitempty"`
+	DispatchedBase      string                               `json:"dispatched_base,omitempty"`
+	BaseBranchMismatch  *planmachine.BaseBranchMismatchView  `json:"base_branch_mismatch,omitempty"`
+	Worktree            *planmachine.PlanWorktreeView        `json:"worktree,omitempty"`
+	Preflight           *planmachine.PlanLaunchPreflightView `json:"preflight,omitempty"`
+	LaunchError         *operator.AttemptError               `json:"launch_error,omitempty"`
+	RetryError          *operator.AttemptError               `json:"retry_error,omitempty"`
 }
 
 // PlanExecutionHostOption describes an execution host option in GET /api/plans/{id}.
@@ -185,9 +194,10 @@ type PlanDetailResponse struct {
 	Workspaces       []string                  `json:"workspaces"`
 	ExecutionHost    *PlanExecutionHostView    `json:"execution_host,omitempty"`
 	Issues           []PlanIssueView           `json:"issues"`
-	HumanQueue       []string                  `json:"human_queue"`
-	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
-	HITLQuiescent    bool                      `json:"hitl_quiescent"`
+	HumanQueue       []string                      `json:"human_queue"`
+	ClearQueue       []planmachine.BlockerCard     `json:"clear_queue"`
+	QuietSummary     *planmachine.PlanQuietSummary `json:"quiet_summary,omitempty"`
+	HITLQuiescent    bool                          `json:"hitl_quiescent"`
 	PlanComplete     bool                      `json:"plan_complete"`
 	FetchedAt        time.Time                 `json:"fetched_at"`
 	Stale            bool                      `json:"stale,omitempty"`
@@ -240,14 +250,16 @@ type PlanStateResponse struct {
 
 // PlanRetryRequest configures POST /api/plans/{id}/issues/{key}/retry.
 type PlanRetryRequest struct {
-	Hint string `json:"hint,omitempty"`
-	OpID string `json:"op_id,omitempty"`
+	Hint         string `json:"hint,omitempty"`
+	WorktreeMode string `json:"worktree_mode,omitempty"`
+	OpID         string `json:"op_id,omitempty"`
 }
 
 // PlanRetryResponse is the POST /api/plans/{id}/issues/{key}/retry response.
 type PlanRetryResponse struct {
 	Issue            string     `json:"issue"`
 	State            string     `json:"state"`
+	WorktreeMode     string     `json:"worktree_mode,omitempty"`
 	HintCommentID    string     `json:"hint_comment_id,omitempty"`
 	OpID             string     `json:"op_id,omitempty"`
 	IdempotentReplay bool       `json:"idempotent_replay,omitempty"`
@@ -467,6 +479,50 @@ func (c *Client) UnbindPlan(ctx context.Context, workspace, account string) (Pla
 func (c *Client) UpdatePlanPolicy(ctx context.Context, id string, patch linear.PolicyPatch, account string) (PlanPolicyResponse, error) {
 	var out PlanPolicyResponse
 	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/policy"+planQuerySuffix(account), DeadlinePlanWrite, patch, &out)
+	return out, err
+}
+
+// PreviewPlanPolicy calls POST /api/plans/{id}/policy/preview (read-only).
+func (c *Client) PreviewPlanPolicy(ctx context.Context, id string, patch linear.PolicyPatch, account string) (planmachine.PolicyPreviewResult, error) {
+	var out planmachine.PolicyPreviewResult
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/policy/preview"+planQuerySuffix(account), DeadlinePlanRead, patch, &out)
+	return out, err
+}
+
+// PlanWorktreeCleanupRequest configures POST /api/plans/{id}/issues/{key}/worktree/cleanup.
+type PlanWorktreeCleanupRequest struct {
+	OpID string `json:"op_id,omitempty"`
+}
+
+// PlanWorktreeCleanupResponse is the POST /api/plans/{id}/issues/{key}/worktree/cleanup response.
+type PlanWorktreeCleanupResponse struct {
+	Issue            string                       `json:"issue"`
+	Removed          bool                         `json:"removed"`
+	Path             string                       `json:"path,omitempty"`
+	Name             string                       `json:"name,omitempty"`
+	Branch           string                       `json:"branch,omitempty"`
+	Worktree         planmachine.PlanWorktreeView `json:"worktree"`
+	OpID             string                       `json:"op_id,omitempty"`
+	IdempotentReplay bool                         `json:"idempotent_replay,omitempty"`
+}
+
+// CleanupPlanIssueWorktree calls POST /api/plans/{id}/issues/{key}/worktree/cleanup.
+func (c *Client) CleanupPlanIssueWorktree(ctx context.Context, id, key string, req PlanWorktreeCleanupRequest, account string) (PlanWorktreeCleanupResponse, error) {
+	var out PlanWorktreeCleanupResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/worktree/cleanup"+planQuerySuffix(account), DeadlinePlanWrite, req, &out)
+	return out, err
+}
+
+// PlanPreflightResponse is the POST /api/plans/{id}/issues/{key}/preflight response.
+type PlanPreflightResponse struct {
+	Issue     string                              `json:"issue"`
+	Preflight planmachine.PlanLaunchPreflightView `json:"preflight"`
+}
+
+// PreflightPlanIssue calls POST /api/plans/{id}/issues/{key}/preflight.
+func (c *Client) PreflightPlanIssue(ctx context.Context, id, key, account string) (PlanPreflightResponse, error) {
+	var out PlanPreflightResponse
+	err := c.doPost(ctx, "/api/plans/"+url.PathEscape(id)+"/issues/"+url.PathEscape(key)+"/preflight"+planQuerySuffix(account), DeadlinePlanRead, map[string]any{}, &out)
 	return out, err
 }
 

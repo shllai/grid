@@ -4,19 +4,24 @@ import {
   ApiError,
   answerPlanIssue,
   chartPlanIssue,
+  cleanupPlanIssueWorktree,
   cloneAndRetryPlanIssue,
   getGridOpStatus,
   isAmbiguousPlanOpError,
   movePlanIssue,
   newPlanOpId,
+  preflightPlanIssue,
   rejectPlanIssue,
   retryPlanIssue,
   safeHttpUrl,
   type BlockerCard,
   type BlockerOption,
+  type PlanAttemptError,
   type PlanDetail,
   type PlanExecutionMode,
   type PlanIssue,
+  type PlanLaunchPreflightView,
+  type RetryWorktreeMode,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
@@ -166,6 +171,11 @@ export function IssueInspector({
   const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
   const [stateError, setStateError] = useState<PlanStateMutationErrorInfo | null>(null);
   const [workerRunningNotice, setWorkerRunningNotice] = useState<string | null>(null);
+  const [preflightOverride, setPreflightOverride] = useState<PlanLaunchPreflightView | null>(null);
+  const [preflightBusy, setPreflightBusy] = useState(false);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [localLaunchError, setLocalLaunchError] = useState<PlanAttemptError | null>(null);
+  const [localRetryError, setLocalRetryError] = useState<PlanAttemptError | null>(null);
 
   const moreRef = useRef<HTMLDivElement>(null);
   const prevIssueIdRef = useRef(issue.identifier);
@@ -196,6 +206,11 @@ export function IssueInspector({
     setReconcileNotice(null);
     setStateError(null);
     setWorkerRunningNotice(null);
+    setPreflightOverride(null);
+    setPreflightBusy(false);
+    setCleanupBusy(false);
+    setLocalLaunchError(null);
+    setLocalRetryError(null);
     // Reset only when switching to another issue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [issue.identifier]);
@@ -309,21 +324,29 @@ export function IssueInspector({
     return err instanceof Error ? err.message : String(err);
   };
 
-  const handleIdempotentRetry = () => {
+  const handleIdempotentRetry = (worktreeMode: RetryWorktreeMode = "resume") => {
     if (busy || isDisconnected) return;
-    const sig = `retry:${detail.project.slug_id}:${issue.identifier}`;
+    const sig = `retry:${detail.project.slug_id}:${issue.identifier}:${worktreeMode}`;
     const opId =
       pendingOp && pendingOp.signature === sig ? pendingOp.opId : newPlanOpId();
     setPendingOp({ opId, signature: sig, kind: "retry", ambiguous: false });
     setReconcileNotice(null);
     setBusy(true);
     setActionError(null);
-    void retryPlanIssue(detail.project.slug_id, issue.identifier, { op_id: opId })
+    void retryPlanIssue(detail.project.slug_id, issue.identifier, {
+      worktree_mode: worktreeMode,
+      op_id: opId,
+    })
       .then(() => {
         setPendingOp(null);
+        setLocalRetryError(null);
         onMutated?.();
       })
       .catch((err: unknown) => {
+        if (err instanceof ApiError) {
+          if (err.launch_error) setLocalLaunchError(err.launch_error);
+          if (err.retry_error) setLocalRetryError(err.retry_error);
+        }
         if (isAmbiguousPlanOpError(err)) {
           setPendingOp({ opId, signature: sig, kind: "retry", ambiguous: true });
           setActionError(
@@ -335,6 +358,41 @@ export function IssueInspector({
         }
       })
       .finally(() => setBusy(false));
+  };
+
+  const handleSafeCleanup = () => {
+    if (cleanupBusy || busy || isDisconnected) return;
+    setCleanupBusy(true);
+    setActionError(null);
+    void cleanupPlanIssueWorktree(detail.project.slug_id, issue.identifier, {
+      op_id: newPlanOpId(),
+    })
+      .then((res) => {
+        setReconcileNotice(
+          res.removed
+            ? `Cleaned up worktree ${res.name || res.path || issue.identifier}.`
+            : "Retained worktree was already absent.",
+        );
+        onMutated?.();
+      })
+      .catch((err: unknown) => {
+        setActionError(formatRetryError(err));
+      })
+      .finally(() => setCleanupBusy(false));
+  };
+
+  const handleRecheckPreflight = () => {
+    if (preflightBusy || isDisconnected) return;
+    setPreflightBusy(true);
+    setActionError(null);
+    void preflightPlanIssue(detail.project.slug_id, issue.identifier)
+      .then((res) => {
+        setPreflightOverride(res.preflight);
+      })
+      .catch((err: unknown) => {
+        setActionError(formatRetryError(err));
+      })
+      .finally(() => setPreflightBusy(false));
   };
 
   const handleCloneAndRetry = () => {
@@ -955,7 +1013,7 @@ export function IssueInspector({
               <button
                 type="button"
                 disabled={busy || isDisconnected}
-                onClick={handleIdempotentRetry}
+                onClick={() => handleIdempotentRetry("resume")}
                 className={`${BTN} border-signal-blue/60 text-signal-blue disabled:opacity-45`}
               >
                 ↺ Retry → Ready
@@ -964,6 +1022,325 @@ export function IssueInspector({
           )}
         </div>
       )}
+
+      {/* Old-base PR flag & explicit decision callout */}
+      {(issue.pr?.base_mismatch || issue.base_branch_mismatch || card?.base_branch_mismatch) && (() => {
+        const mm = issue.base_branch_mismatch ?? card?.base_branch_mismatch;
+        const prBase = mm?.pr_base || issue.pr?.base_ref_name || "";
+        const policyBase =
+          mm?.policy_base ||
+          issue.pr?.expected_base_branch ||
+          detail.project.policy?.base_branch ||
+          "";
+        const dispBase = mm?.dispatched_base || issue.dispatched_base || "";
+        const prNum = mm?.pr_number || issue.pr?.number;
+        const prLink = safeHttpUrl(mm?.pr_url || issue.pr?.url || "");
+        return (
+          <div
+            data-testid="inspector-old-base-callout"
+            className="flex flex-col gap-1.5 rounded-md border border-signal-yellow/60 bg-signal-yellow/10 p-2.5 font-mono text-[11px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="font-bold text-signal-yellow">
+                Old-base PR flagged (never auto-merged or retargeted)
+              </span>
+              <span className="rounded border border-signal-yellow/60 bg-bg-primary px-1.5 py-0.5 text-[10px] text-signal-yellow">
+                base: {prBase} ≠ {policyBase}
+              </span>
+            </div>
+            <div className="text-[10.5px] text-text-primary space-y-0.5">
+              {prNum ? (
+                <div>
+                  PR:{" "}
+                  {prLink ? (
+                    <a
+                      href={prLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-signal-yellow hover:underline"
+                    >
+                      #{prNum} ↗
+                    </a>
+                  ) : (
+                    <span>#{prNum}</span>
+                  )}
+                </div>
+              ) : null}
+              {dispBase && (
+                <div className="text-text-secondary">
+                  Dispatched base snapshot: <code className="text-text-primary">{dispBase}</code>
+                </div>
+              )}
+              <div>
+                Current PR base: <code className="text-signal-yellow">{prBase}</code> · Plan base_branch:{" "}
+                <code className="text-text-primary">{policyBase}</code>
+              </div>
+            </div>
+            <p className="text-[10px] text-text-secondary">
+              Retarget the PR base branch on GitHub, merge manually into {prBase}, or retry with a fresh worktree against {policyBase}.
+            </p>
+          </div>
+        );
+      })()}
+
+      {/* Separated Original Launch Failure vs Latest Retry Error */}
+      {(issue.launch_error ?? localLaunchError) && (() => {
+        const le = issue.launch_error ?? localLaunchError!;
+        return (
+          <div
+            data-testid="inspector-launch-error"
+            className="flex flex-col gap-1 rounded-md border border-signal-red/60 bg-signal-red/10 p-2.5 font-mono text-[11px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <strong className="text-signal-red">Original launch failure</strong>
+              <span className="text-[10px] text-text-muted">
+                {le.phase ? `${le.phase}` : "launch"}
+                {le.code ? ` · ${le.code}` : ""}
+              </span>
+            </div>
+            <p className="text-[11px] text-text-primary break-words">{le.message}</p>
+            <span className="text-[10px] text-text-muted">{le.occurred_at}</span>
+          </div>
+        );
+      })()}
+
+      {(issue.retry_error ?? localRetryError) && (() => {
+        const re = issue.retry_error ?? localRetryError!;
+        return (
+          <div
+            data-testid="inspector-retry-error"
+            className="flex flex-col gap-1 rounded-md border border-signal-yellow/60 bg-signal-yellow/10 p-2.5 font-mono text-[11px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <strong className="text-signal-yellow">Latest retry error</strong>
+              <span className="text-[10px] text-text-muted">
+                {re.retry_mode ? `mode: ${re.retry_mode}` : "retry"}
+                {re.code ? ` · ${re.code}` : ""}
+              </span>
+            </div>
+            <p className="text-[11px] text-text-primary break-words">{re.message}</p>
+            <span className="text-[10px] text-text-muted">{re.occurred_at}</span>
+          </div>
+        );
+      })()}
+
+      {/* Retained Worktree & Recovery (Resume / Fresh worktree / Safe cleanup) */}
+      {issue.worktree?.exists && (() => {
+        const wt = issue.worktree;
+        const canRetryIssue =
+          !isContainer &&
+          !isTerminal &&
+          (effectiveMode === "fab" ||
+            effectiveMode === "code" ||
+            effectiveMode === "agent" ||
+            effectiveMode === "operator");
+        return (
+          <div
+            data-testid="inspector-worktree-section"
+            className="flex flex-col gap-2 rounded-md border border-border bg-bg-inset p-2.5 font-mono text-[11px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+                Worktree &amp; Recovery
+              </span>
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                {wt.live_worker && (
+                  <span className="rounded border border-cyan-400/50 bg-cyan-400/10 px-1.5 py-0.5 text-cyan-400">
+                    Live worker
+                  </span>
+                )}
+                {wt.can_safe_cleanup && (
+                  <span className="rounded border border-signal-green/50 bg-signal-green/10 px-1.5 py-0.5 text-signal-green">
+                    Clean
+                  </span>
+                )}
+                {wt.modified_count > 0 && (
+                  <span className="rounded border border-signal-yellow/50 bg-signal-yellow/10 px-1.5 py-0.5 text-signal-yellow">
+                    {wt.modified_count} modified
+                  </span>
+                )}
+                {wt.untracked_count > 0 && (
+                  <span className="rounded border border-signal-yellow/50 bg-signal-yellow/10 px-1.5 py-0.5 text-signal-yellow">
+                    {wt.untracked_count} untracked
+                  </span>
+                )}
+                {wt.unpushed_commits > 0 && (
+                  <span className="rounded border border-signal-yellow/50 bg-signal-yellow/10 px-1.5 py-0.5 text-signal-yellow">
+                    {wt.unpushed_commits} unpushed
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="text-[10.5px] text-text-secondary space-y-0.5">
+              {wt.path && (
+                <div className="truncate" title={wt.path}>
+                  path: <code className="text-text-primary">{wt.name || wt.path}</code>
+                </div>
+              )}
+              {wt.branch && (
+                <div className="truncate">
+                  branch: <code className="text-text-primary">{wt.branch}</code>
+                </div>
+              )}
+            </div>
+
+            {wt.sample_dirty_files && wt.sample_dirty_files.length > 0 && (
+              <ul className="border border-border bg-bg-primary px-2 py-1 text-[10px] text-text-secondary space-y-0.5">
+                {wt.sample_dirty_files.map((f) => (
+                  <li key={f} className="truncate">
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {wt.cleanup_blocked_reason && (
+              <p
+                data-testid="inspector-worktree-blocked-reason"
+                className="text-[10px] text-signal-yellow"
+              >
+                {wt.cleanup_blocked_reason}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canRetryIssue && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="inspector-worktree-resume-btn"
+                    disabled={busy || cleanupBusy || isDisconnected}
+                    onClick={() => handleIdempotentRetry("resume")}
+                    className={`${BTN} border-signal-blue/60 text-signal-blue disabled:opacity-45`}
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inspector-worktree-fresh-btn"
+                    disabled={busy || cleanupBusy || isDisconnected || !wt.can_safe_cleanup}
+                    title={
+                      wt.cleanup_blocked_reason ||
+                      "Delete clean retained worktree and recreate off base_branch"
+                    }
+                    onClick={() => handleIdempotentRetry("fresh")}
+                    className={`${BTN} border-accent/60 text-accent disabled:opacity-45`}
+                  >
+                    Fresh worktree
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                data-testid="inspector-worktree-cleanup-btn"
+                disabled={cleanupBusy || busy || isDisconnected || !wt.can_safe_cleanup}
+                title={wt.cleanup_blocked_reason || "Delete clean retained worktree"}
+                onClick={handleSafeCleanup}
+                className={`${BTN} border-border text-text-primary hover:border-signal-red/60 disabled:opacity-45`}
+              >
+                {cleanupBusy ? "Cleaning…" : "Safe cleanup"}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Launch Preflight */}
+      {(preflightOverride ?? issue.preflight) && (() => {
+        const pf = preflightOverride ?? issue.preflight!;
+        const statusCls =
+          pf.status === "error"
+            ? "border-signal-red/50 bg-signal-red/10 text-signal-red"
+            : pf.status === "warning"
+              ? "border-signal-yellow/50 bg-signal-yellow/10 text-signal-yellow"
+              : "border-signal-green/50 bg-signal-green/10 text-signal-green";
+        return (
+          <div
+            data-testid="inspector-preflight-section"
+            className="flex flex-col gap-2 rounded-md border border-border bg-bg-inset p-2.5 font-mono text-[11px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+                  Launch Preflight
+                </span>
+                <span
+                  data-testid="inspector-preflight-status"
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${statusCls}`}
+                >
+                  {pf.status}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="inspector-preflight-recheck-btn"
+                disabled={preflightBusy || isDisconnected}
+                onClick={handleRecheckPreflight}
+                className="rounded border border-border bg-bg-primary px-2 py-0.5 text-[10px] text-text-secondary hover:border-accent hover:text-text-primary disabled:opacity-45"
+              >
+                {preflightBusy ? "Checking…" : "Re-check preflight"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px]">
+              <div className="truncate">
+                <span className="text-text-muted">repo:</span>{" "}
+                <span className="text-text-primary" title={pf.repo_path || pf.repo_name}>
+                  {pf.repo_name || "-"}
+                </span>
+              </div>
+              <div className="truncate">
+                <span className="text-text-muted">base:</span>{" "}
+                <span className="text-text-primary">{pf.base_branch || "default"}</span>
+              </div>
+              <div className="truncate">
+                <span className="text-text-muted">mode:</span>{" "}
+                <span className="text-text-primary">{pf.execution_mode || "unset"}</span>
+              </div>
+              <div className="truncate">
+                <span className="text-text-muted">fab/:</span>{" "}
+                <span className="text-text-primary">{pf.has_fab ? "present" : "absent"}</span>
+              </div>
+              <div className="col-span-2 truncate">
+                <span className="text-text-muted">worktree init:</span>{" "}
+                <span className="text-text-primary">
+                  {pf.worktree_init_script || "none"}{" "}
+                  <span className="text-text-muted">({pf.worktree_init_source})</span>
+                </span>
+              </div>
+            </div>
+
+            {pf.checks &&
+              pf.checks.filter((c) => c.severity !== "ok").length > 0 && (
+                <div className="space-y-1">
+                  {pf.checks
+                    .filter((c) => c.severity !== "ok")
+                    .map((chk) => (
+                      <div
+                        key={chk.code}
+                        data-testid={`inspector-preflight-check-${chk.code}`}
+                        className={`rounded border px-2 py-1 text-[10.5px] ${
+                          chk.severity === "error"
+                            ? "border-signal-red/50 bg-signal-red/10 text-signal-red"
+                            : "border-signal-yellow/50 bg-signal-yellow/10 text-signal-yellow"
+                        }`}
+                      >
+                        <div>
+                          <strong>{chk.code}:</strong> {chk.message}
+                        </div>
+                        {chk.remediation && (
+                          <div className="text-[10px] text-text-secondary mt-0.5">
+                            {chk.remediation}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
+          </div>
+        );
+      })()}
 
       {/* Path 1: Decide now (inline composer or single non-duplicate trigger) */}
       {canAnswer && !rejectOpen && (

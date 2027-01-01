@@ -810,6 +810,25 @@ func TestViewerPRHeadRefOidFlowsIntoIndex(t *testing.T) {
 	if !strings.Contains(ghQuery, "headRefOid") {
 		t.Error("GraphQL query must select headRefOid")
 	}
+	if !strings.Contains(ghQuery, "baseRefName") {
+		t.Error("GraphQL query must select baseRefName")
+	}
+}
+
+func TestRefreshStoresBaseRefName(t *testing.T) {
+	c := newTestCollector(func(context.Context) ([]byte, error) {
+		node := `{"number":42,"url":"https://github.com/o/r/pull/42","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","baseRefName":"release/v0.1","headRefName":"feat-42","headRefOid":"deadbeef","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}`
+		return ghJSON(node), nil
+	})
+	c.refresh(context.Background())
+
+	got, ok := c.Snapshot()["https://github.com/o/r/pull/42"]
+	if !ok {
+		t.Fatal("PR #42 missing from snapshot")
+	}
+	if got.BaseRefName != "release/v0.1" {
+		t.Errorf("BaseRefName = %q, want release/v0.1", got.BaseRefName)
+	}
 }
 
 func TestOpenPRsForRepo(t *testing.T) {

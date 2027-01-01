@@ -967,6 +967,20 @@ function GridV2InnerShell({
                 }),
               );
             },
+            onEditAuthority: () => {
+              document.dispatchEvent(
+                new CustomEvent(PLAN_TAB_COMMAND_EVENT, {
+                  detail: { tabId: focusedTab.id, type: "edit_authority" },
+                }),
+              );
+            },
+            onEditBaseBranch: () => {
+              document.dispatchEvent(
+                new CustomEvent(PLAN_TAB_COMMAND_EVENT, {
+                  detail: { tabId: focusedTab.id, type: "edit_base_branch" },
+                }),
+              );
+            },
           }),
         );
       }

@@ -176,6 +176,9 @@ func TestBlockerParsers(t *testing.T) {
 	if got, err := ParseBlockerType("operator_hold"); err != nil || got != BlockerOperatorHold {
 		t.Fatalf("ParseBlockerType(operator_hold) = %q, %v", got, err)
 	}
+	if got, err := ParseBlockerType("base_branch_mismatch"); err != nil || got != BlockerBaseBranchMismatch {
+		t.Fatalf("ParseBlockerType(base_branch_mismatch) = %q, %v", got, err)
+	}
 }
 
 func TestClearQueue_FiveModesUnsetAndOperatorHold(t *testing.T) {
@@ -207,5 +210,28 @@ func TestClearQueue_FiveModesUnsetAndOperatorHold(t *testing.T) {
 	}
 	if c := byKey["SHL-4"]; c.Type != BlockerOperatorHold || !slices.Equal(c.Actions, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}) {
 		t.Fatalf("SHL-4 card = %+v", c)
+	}
+}
+
+func TestClearQueue_BaseBranchMismatchCard(t *testing.T) {
+	g := planGraph(linear.AuthorityDeliver,
+		linear.Issue{
+			ID: "1", Identifier: "SHL-180", Title: "Old base PR", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateInReview,
+			Comments: []linear.Comment{{
+				Body: BaseBranchMismatchCommentPrefix + " PR #80 (https://github.com/o/r/pull/80) targets `main`, while plan `base_branch` is now `release/v0.2`.\n- Dispatched base: `main`\n- PR base: `main`\n- Plan base_branch: `release/v0.2`",
+			}},
+		},
+	)
+	g.Project.Policy.BaseBranch = "release/v0.2"
+	cards := ClearQueue(g)
+	if len(cards) != 1 {
+		t.Fatalf("expected 1 card, got %d (%+v)", len(cards), cards)
+	}
+	c := cards[0]
+	if c.Type != BlockerBaseBranchMismatch || !slices.Equal(c.Actions, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}) {
+		t.Fatalf("unexpected card: %+v", c)
+	}
+	if c.BaseBranchMismatch == nil || c.BaseBranchMismatch.PRNumber != 80 || c.BaseBranchMismatch.PRBase != "main" || c.BaseBranchMismatch.DispatchedBase != "main" || c.BaseBranchMismatch.PolicyBase != "release/v0.2" {
+		t.Fatalf("BaseBranchMismatch = %+v", c.BaseBranchMismatch)
 	}
 }

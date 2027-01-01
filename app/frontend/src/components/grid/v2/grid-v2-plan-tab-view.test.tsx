@@ -206,4 +206,59 @@ describe("GridV2PlanTabView", () => {
       screen.getByTestId("grid-v2-plan-list-state-btn-tab_2pl9m4x6qr7v-SHL-188"),
     ).toHaveTextContent("→ Backlog");
   });
+
+  it("opens authority and base_branch modals from action commands and propagates summary", () => {
+    const doc = withOrigin.workspace!;
+    const tab = doc.tabs["tab_8cj5t3b7hm2e"];
+    const onPlanSummaryChange = vi.fn();
+
+    const { rerender } = render(
+      <ToastProvider>
+        <GridV2PlanTabView
+          tab={tab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          actionCommand={null}
+          onFocusTab={vi.fn()}
+          onPlanSummaryChange={onPlanSummaryChange}
+        />
+      </ToastProvider>,
+    );
+
+    expect(onPlanSummaryChange).toHaveBeenCalledWith(
+      tab.id,
+      expect.objectContaining({ authority: "build" }),
+    );
+
+    rerender(
+      <ToastProvider>
+        <GridV2PlanTabView
+          tab={tab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          actionCommand={{ id: 1, type: "edit_authority" }}
+          onFocusTab={vi.fn()}
+          onPlanSummaryChange={onPlanSummaryChange}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("plan-authority-modal")).toBeInTheDocument();
+
+    rerender(
+      <ToastProvider>
+        <GridV2PlanTabView
+          tab={tab}
+          workspace={doc}
+          selection={withOrigin.selection}
+          liveViews={false}
+          actionCommand={{ id: 2, type: "edit_base_branch" }}
+          onFocusTab={vi.fn()}
+          onPlanSummaryChange={onPlanSummaryChange}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("plan-base-branch-modal")).toBeInTheDocument();
+  });
 });

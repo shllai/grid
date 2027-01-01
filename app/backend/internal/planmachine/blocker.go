@@ -2,7 +2,9 @@ package planmachine
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"grid/internal/linear"
@@ -20,12 +22,13 @@ const (
 	BlockerScopeException      BlockerType = "scope_exception"
 	BlockerChooseExecutionMode BlockerType = "choose_execution_mode"
 	BlockerOperatorHold        BlockerType = "operator_hold"
+	BlockerBaseBranchMismatch  BlockerType = "base_branch_mismatch"
 )
 
 // ParseBlockerType accepts exactly the wire values.
 func ParseBlockerType(raw string) (BlockerType, error) {
 	switch t := BlockerType(raw); t {
-	case BlockerDecision, BlockerGate, BlockerStuckAgent, BlockerUpstreamDrift, BlockerCanceledEdge, BlockerScopeException, BlockerChooseExecutionMode, BlockerOperatorHold:
+	case BlockerDecision, BlockerGate, BlockerStuckAgent, BlockerUpstreamDrift, BlockerCanceledEdge, BlockerScopeException, BlockerChooseExecutionMode, BlockerOperatorHold, BlockerBaseBranchMismatch:
 		return t, nil
 	}
 	return "", fmt.Errorf("unknown blocker type %q", raw)
@@ -69,6 +72,7 @@ type BlockerCard struct {
 	Upstream            []UpstreamResult           `json:"upstream"`
 	Actions             []BlockerAction            `json:"actions"`
 	RepoRecovery        *RepoRecoveryView          `json:"repo_recovery,omitempty"`
+	BaseBranchMismatch  *BaseBranchMismatchView    `json:"base_branch_mismatch,omitempty"`
 }
 
 // Allows reports whether the card offers action.
@@ -135,8 +139,9 @@ func blockerCard(g *linear.PlanGraph, ci linear.ClassifiedIssue) BlockerCard {
 		Explanation:   ci.Explanation,
 		Question:      blockerQuestion(iss),
 		Options:       []BlockerOption{},
-		Upstream:      upstream,
-		RepoRecovery:  ExtractRepoRecovery(iss),
+		Upstream:           upstream,
+		RepoRecovery:       ExtractRepoRecovery(iss),
+		BaseBranchMismatch: extractBaseBranchMismatch(iss, g.Project.Policy),
 	}
 	card.Actions = blockerActions(card.Type, iss, effMode)
 	if card.Allows(BlockerAnswer) {
@@ -163,6 +168,8 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue, effMode
 		return BlockerScopeException
 	case hasOperatorHoldComment(iss.Comments):
 		return BlockerOperatorHold
+	case hasBaseBranchMismatchComment(iss.Comments):
+		return BlockerBaseBranchMismatch
 	case linear.IsRetryableMode(effMode) && hasLatestDriftComment(iss.Comments):
 		return BlockerUpstreamDrift
 	default:
@@ -173,6 +180,11 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue, effMode
 func hasOperatorHoldComment(comments []linear.Comment) bool {
 	kind, _ := linear.ActiveAlert(comments)
 	return kind == linear.AlertOperatorHold
+}
+
+func hasBaseBranchMismatchComment(comments []linear.Comment) bool {
+	kind, _ := linear.ActiveAlert(comments)
+	return kind == linear.AlertBaseBranchMismatch
 }
 
 func hasLatestDriftComment(comments []linear.Comment) bool {
@@ -189,6 +201,11 @@ func blockerActions(t BlockerType, iss linear.Issue, effMode linear.ExecutionMod
 		return []BlockerAction{BlockerAnswer, BlockerReject, BlockerChart}
 	case BlockerOperatorHold:
 		return []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}
+	case BlockerBaseBranchMismatch:
+		if !linear.IsRetryableMode(effMode) {
+			return []BlockerAction{BlockerCancel, BlockerChart}
+		}
+		return []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}
 	case BlockerStuckAgent, BlockerUpstreamDrift:
 		// Nothing dispatches an issue without an executable mode, so a retry would not run.
 		if !linear.IsRetryableMode(effMode) {
@@ -204,6 +221,43 @@ func blockerActions(t BlockerType, iss linear.Issue, effMode linear.ExecutionMod
 		return []BlockerAction{BlockerCancel, BlockerChart}
 	}
 	return []BlockerAction{BlockerChart}
+}
+
+var (
+	baseMismatchPRRe   = regexp.MustCompile(`PR #(\d+)\s*\((https?://[^)\s]+)\)`)
+	baseMismatchLineRe = regexp.MustCompile("(?m)^-\\s+(Dispatched base|PR base|Plan base_branch):\\s*`([^`]+)`")
+)
+
+func extractBaseBranchMismatch(iss linear.Issue, policy linear.ProjectPolicy) *BaseBranchMismatchView {
+	kind, cm := linear.ActiveAlert(iss.Comments)
+	if kind != linear.AlertBaseBranchMismatch || cm == nil {
+		return nil
+	}
+	var prNum int
+	var prURL, prBase, dispatchedBase string
+	policyBase := strings.TrimSpace(policy.BaseBranch)
+	if m := baseMismatchPRRe.FindStringSubmatch(cm.Body); len(m) == 3 {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			prNum = n
+		}
+		prURL = m[2]
+	}
+	for _, m := range baseMismatchLineRe.FindAllStringSubmatch(cm.Body, -1) {
+		if len(m) != 3 {
+			continue
+		}
+		switch m[1] {
+		case "Dispatched base":
+			dispatchedBase = m[2]
+		case "PR base":
+			prBase = m[2]
+		case "Plan base_branch":
+			if policyBase == "" {
+				policyBase = m[2]
+			}
+		}
+	}
+	return BuildBaseBranchMismatchView(prNum, prURL, prBase, dispatchedBase, policyBase)
 }
 
 func upstreamResults(deps []linear.Issue) []UpstreamResult {

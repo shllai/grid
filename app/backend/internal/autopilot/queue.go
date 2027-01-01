@@ -44,10 +44,11 @@ type Entry struct {
 	DependsOn     *[]string       `json:"depends_on,omitempty"`
 	NeedsCodeFrom []string        `json:"needs_code_from,omitempty"`
 	StackStrategy StackStrategy   `json:"stack_strategy,omitempty"`
-	AutoMerge     *bool           `json:"auto_merge,omitempty"`
-	StopStage     *string         `json:"stop_stage,omitempty"`
-	Paused        bool            `json:"paused,omitempty"`
-	Leftover      Leftover        `json:"-"`
+	AutoMerge      *bool           `json:"auto_merge,omitempty"`
+	StopStage      *string         `json:"stop_stage,omitempty"`
+	Paused         bool            `json:"paused,omitempty"`
+	DispatchedBase string          `json:"-"`
+	Leftover       Leftover        `json:"-"`
 	// UpstreamResults stores direct upstream ## Result SHA-256 snapshots at
 	// dispatch for Plan Machine drift detection.
 	UpstreamResults map[string]UpstreamResultSnapshot `json:"-"`
@@ -302,6 +303,7 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 			AutoMerge:       &am,
 			MergeMode:       mode,
 			Base:            en.Base,
+			DispatchedBase:  en.DispatchedBase,
 			StopStage:       stopStage,
 			ReuseWorktree:   en.Leftover.Worktree,
 			ReuseBranch:     en.Leftover.Branch,

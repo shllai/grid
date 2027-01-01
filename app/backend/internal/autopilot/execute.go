@@ -97,7 +97,11 @@ func (e *engine) recordDone(ctx context.Context, d Decision) error {
 	}
 	if !a.IsDone() && !a.DeferDoneUntilPRTerminal() {
 		now := e.env.now().UTC().Format(time.RFC3339)
-		if err := e.guarded(d.Item, d.fp, func(t *operator.Attempt) { t.DoneAt = &now }); err != nil {
+		if err := e.guarded(d.Item, d.fp, func(t *operator.Attempt) {
+			t.DoneAt = &now
+			t.LaunchError = nil
+			t.RetryError = nil
+		}); err != nil {
 			e.writeFailed(d.Item, "completion marker not written", err)
 			if errors.Is(err, errItemChanged) {
 				return nil

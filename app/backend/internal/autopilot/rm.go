@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	"grid/internal/operator"
 )
@@ -106,14 +107,12 @@ func dropAttempt(ctx context.Context, env Env, id string, checkOnly, allowDone b
 			if checkOnly {
 				return operator.ErrNoWrite
 			}
-			if !a.IsDone() {
-				left = Leftover{
-					Worktree: cmp.Or(a.Worktree, a.ReuseWorktree),
-					Branch:   cmp.Or(a.Branch, a.ReuseBranch),
-				}
-				if samePath(left.Worktree, a.FailedWorktree) {
-					left.Worktree = ""
-				}
+			left = Leftover{
+				Worktree: cmp.Or(a.Worktree, a.ReuseWorktree),
+				Branch:   cmp.Or(a.Branch, a.ReuseBranch),
+			}
+			if samePath(left.Worktree, a.FailedWorktree) {
+				left.Worktree = ""
 			}
 			st.Attempts = append(st.Attempts[:idx], st.Attempts[idx+1:]...)
 			return nil
@@ -189,6 +188,141 @@ func Resume(ctx context.Context, env Env, id string) (*StepResult, error) {
 		_, err := e.pass(ctx)
 		return e.res, err
 	})
+}
+
+// RecordLaunchError records attErr as Attempt.LaunchError when LaunchError
+// is unset (or creates a paused/escalated Attempt placeholder if no Attempt
+// exists yet, e.g. when preflight fails before Enqueue). Existing LaunchError
+// is never overwritten.
+func RecordLaunchError(ctx context.Context, env Env, id, repo, dispatchedBase string, attErr operator.AttemptError) error {
+	env = scopedEnvForAttemptID(env, id)
+	if env.DryRun || env.StatePath == "" {
+		return nil
+	}
+	res, err := passLocked(env, func() (*StepResult, error) {
+		e := newEngine(env)
+		ws := e.workspace()
+		now := operator.NowRFC3339()
+		if attErr.OccurredAt == "" {
+			attErr.OccurredAt = now
+		}
+		err := operator.Mutate(env.StatePath, func(st *operator.State) error {
+			idx := operator.IndexOfAttempt(st.Attempts, id)
+			if idx >= 0 {
+				cur := &st.Attempts[idx]
+				if cur.LaunchError == nil {
+					cp := attErr
+					cur.LaunchError = &cp
+					cur.UpdatedAt = now
+					return nil
+				}
+				return operator.ErrNoWrite
+			}
+			pk, key, ok := operator.ParseAttemptID(id)
+			if !ok {
+				return operatorInvalid("unknown autopilot item %s", id)
+			}
+			cp := attErr
+			esc := map[string]interface{}{}
+			if attErr.Message != "" {
+				esc[escalationKey(attErr.Message)] = now
+			}
+			st.Attempts = append(st.Attempts, operator.Attempt{
+				ID:             id,
+				Workspace:      ws,
+				PlanKey:        pk,
+				IssueKey:       key,
+				Repo:           cleanRepo(repo),
+				DispatchedBase: strings.TrimSpace(dispatchedBase),
+				Paused:         true,
+				Escalated:      esc,
+				LaunchError:    &cp,
+				AttemptSeq:     attErr.AttemptSeq,
+				AddedAt:        now,
+				UpdatedAt:      now,
+			})
+			return nil
+		})
+		return e.res, err
+	})
+	if err != nil {
+		return err
+	}
+	if res.Busy {
+		return ErrQueueBusy
+	}
+	return nil
+}
+
+// RecordRetryError records attErr on Attempt.RetryError without touching
+// Attempt.LaunchError. No-ops cleanly if id is not currently in state.yaml.
+func RecordRetryError(ctx context.Context, env Env, id string, attErr operator.AttemptError) error {
+	env = scopedEnvForAttemptID(env, id)
+	if env.DryRun || env.StatePath == "" {
+		return nil
+	}
+	res, err := passLocked(env, func() (*StepResult, error) {
+		e := newEngine(env)
+		now := operator.NowRFC3339()
+		if attErr.OccurredAt == "" {
+			attErr.OccurredAt = now
+		}
+		err := operator.Mutate(env.StatePath, func(st *operator.State) error {
+			idx := operator.IndexOfAttempt(st.Attempts, id)
+			if idx < 0 {
+				return operator.ErrNoWrite
+			}
+			cur := &st.Attempts[idx]
+			cp := attErr
+			cur.RetryError = &cp
+			cur.UpdatedAt = now
+			return nil
+		})
+		return e.res, err
+	})
+	if err != nil {
+		return err
+	}
+	if res.Busy {
+		return ErrQueueBusy
+	}
+	return nil
+}
+
+// ClearAttemptWorktreePointers clears retained worktree/branch pointers on an
+// Attempt after a safe cleanup without erasing LaunchError or RetryError.
+func ClearAttemptWorktreePointers(ctx context.Context, env Env, id string) error {
+	env = scopedEnvForAttemptID(env, id)
+	if env.DryRun || env.StatePath == "" {
+		return nil
+	}
+	res, err := passLocked(env, func() (*StepResult, error) {
+		e := newEngine(env)
+		now := operator.NowRFC3339()
+		err := operator.Mutate(env.StatePath, func(st *operator.State) error {
+			idx := operator.IndexOfAttempt(st.Attempts, id)
+			if idx < 0 {
+				return operator.ErrNoWrite
+			}
+			cur := &st.Attempts[idx]
+			cur.Worktree = ""
+			cur.ReuseWorktree = ""
+			cur.ReuseBranch = ""
+			cur.FailedWorktree = ""
+			cur.SpawningWorktree = ""
+			cur.SpawningBranch = ""
+			cur.UpdatedAt = now
+			return nil
+		})
+		return e.res, err
+	})
+	if err != nil {
+		return err
+	}
+	if res.Busy {
+		return ErrQueueBusy
+	}
+	return nil
 }
 
 // Pause holds an unspawned attempt until Resume clears it.
