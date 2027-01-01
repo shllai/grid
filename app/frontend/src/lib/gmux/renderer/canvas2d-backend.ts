@@ -188,6 +188,7 @@ export class Canvas2DBackend implements RendererBackend {
       const row = frame.rowsData[r];
       const y = r * ch;
       const sel = frame.getSelectionForRow?.(r) ?? null;
+      const hoveredLinkSpan = frame.getHoveredLinkForRow?.(r) ?? null;
       const matches = frame.getMatchesForRow?.(r) ?? null;
       const colCount = Math.min(frame.cols, row.cells.length);
       const isCursorRow = checkBlockCursor && cursorRow === r;
@@ -227,6 +228,9 @@ export class Canvas2DBackend implements RendererBackend {
         const attrs = style.attrs;
         const isBlockCursor = isCursorRow && cursorCol === c;
         const isSelected = sel !== null && c >= sel.startCol && c <= sel.endCol;
+        const isHoveredLink =
+          (frame.hoveredHyperlinkId !== 0 && style.hyperlinkId === frame.hoveredHyperlinkId) ||
+          (hoveredLinkSpan !== null && c >= hoveredLinkSpan.startCol && c <= hoveredLinkSpan.endCol);
 
         // Fast-path: completely empty default cell with no selection/match/cursor/underline.
         if (
@@ -237,7 +241,7 @@ export class Canvas2DBackend implements RendererBackend {
           !matches &&
           !isBlockCursor &&
           !reverseScreen &&
-          (frame.hoveredHyperlinkId === 0 || style.hyperlinkId !== frame.hoveredHyperlinkId)
+          !isHoveredLink
         ) {
           continue;
         }
@@ -303,8 +307,6 @@ export class Canvas2DBackend implements RendererBackend {
           ctx.fillRect(x, y, cw, ch);
         }
 
-        const isHoveredLink =
-          frame.hoveredHyperlinkId !== 0 && style.hyperlinkId === frame.hoveredHyperlinkId;
         const span = cell.width === CellWidth.Wide ? 2 : 1;
         const cellW = span * cw;
 

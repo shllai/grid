@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  useOptionalChromeDispatch,
+  useOptionalChromeState,
+} from "@/contexts/chrome-context";
 import { useTheme, useThemeActions } from "@/contexts/theme-context";
 import { evaluateIsMobile } from "@/hooks/use-is-mobile";
 import {
@@ -22,7 +26,7 @@ interface HarnessPane {
 function parseInitialConfig(): {
   panes: HarnessPane[];
   backend: PreferredBackend;
-  fontSize: number;
+  fontSizeOverride: number | null;
 } {
   const params =
     typeof window !== "undefined"
@@ -38,13 +42,12 @@ function parseInitialConfig(): {
     backendParam === "canvas2d"
       ? backendParam
       : "auto";
-  const fontParam = Number(params.get("fontSize"));
-  const fontSize =
+  const rawFontParam = params.get("fontSize");
+  const fontParam = rawFontParam !== null ? Number(rawFontParam) : Number.NaN;
+  const fontSizeOverride =
     Number.isFinite(fontParam) && fontParam >= 8 && fontParam <= 32
       ? fontParam
-      : evaluateIsMobile()
-        ? 11
-        : 13;
+      : null;
 
   const targets = rawTargets
     .split(",")
@@ -65,17 +68,21 @@ function parseInitialConfig(): {
     };
   });
 
-  return { panes, backend, fontSize };
+  return { panes, backend, fontSizeOverride };
 }
 
 export function GridTerminalHarnessPage() {
   const initial = parseInitialConfig();
   const { theme } = useTheme();
   const { setTheme } = useThemeActions();
+  const chromeState = useOptionalChromeState();
+  const chromeDispatch = useOptionalChromeDispatch();
 
   const [panes, setPanes] = useState<HarnessPane[]>(initial.panes);
   const [backend, setBackend] = useState<PreferredBackend>(initial.backend);
-  const [fontSize, setFontSize] = useState(initial.fontSize);
+  const [localFontSize, setLocalFontSize] = useState<number | null>(initial.fontSizeOverride);
+  const fontSize =
+    localFontSize ?? chromeState?.terminalFontSize ?? (evaluateIsMobile() ? 11 : 13);
   const [focusedPaneKey, setFocusedPaneKey] = useState<string>(
     initial.panes[0]?.key ?? "pane-1",
   );
@@ -160,7 +167,13 @@ export function GridTerminalHarnessPage() {
           <button
             type="button"
             data-testid="harness-font-dec"
-            onClick={() => setFontSize((s) => Math.max(8, s - 1))}
+            onClick={() => {
+              if (localFontSize === null && chromeDispatch) {
+                chromeDispatch.decreaseTerminalFont();
+              } else {
+                setLocalFontSize((s) => Math.max(8, (s ?? fontSize) - 1));
+              }
+            }}
             className="px-1.5 py-0.5 rounded border border-border bg-bg-card"
           >
             A-
@@ -169,7 +182,13 @@ export function GridTerminalHarnessPage() {
           <button
             type="button"
             data-testid="harness-font-inc"
-            onClick={() => setFontSize((s) => Math.min(24, s + 1))}
+            onClick={() => {
+              if (localFontSize === null && chromeDispatch) {
+                chromeDispatch.increaseTerminalFont();
+              } else {
+                setLocalFontSize((s) => Math.min(24, (s ?? fontSize) + 1));
+              }
+            }}
             className="px-1.5 py-0.5 rounded border border-border bg-bg-card"
           >
             A+
@@ -291,7 +310,7 @@ export function GridTerminalHarnessPage() {
                 readOnly={pane.readOnly}
                 takeOwnership={pane.takeOwnership}
                 preferredBackend={backend}
-                fontSize={fontSize}
+                fontSize={localFontSize ?? undefined}
                 focused={focusedPaneKey === pane.key}
                 findOpen={pane.findOpen}
                 onFindOpenChange={(open) =>

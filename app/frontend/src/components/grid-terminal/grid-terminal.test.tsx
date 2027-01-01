@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChromeProvider, useChromeState } from "@/contexts/chrome-context";
 import { ThemeProvider } from "@/contexts/theme-context";
+import { COARSE_POINTER_QUERY } from "@/hooks/use-coarse-pointer";
 import type {
   GridStreamCallbacks,
   GridStreamHandle,
@@ -15,6 +17,7 @@ import {
   DEFAULT_COLOR,
   Opcode,
   RowFlag,
+  TerminalMode,
   type GridCell,
   type GridRow,
   type GridSnapshotMsg,
@@ -23,10 +26,23 @@ import {
 } from "@/lib/gmux/types";
 import { GridRendererEngine } from "@/lib/gmux/renderer/engine";
 import type { PaneRenderFrame } from "@/lib/gmux/renderer/types-renderer";
+import {
+  TERMINAL_LINK_EVENT,
+  TERMINAL_LINK_HOVER_CLOSE_GRACE_MS,
+  TERMINAL_LINK_HOVER_OPEN_DELAY_MS,
+  TERMINAL_LINK_HOVER_RETARGET_DELAY_MS,
+  isTerminalLinkOpenDetail,
+  type TerminalLinkOpenDetail,
+} from "@/lib/terminal-links";
 import { ACCESSIBLE_SYNC_INTERVAL_MS } from "./accessible-layer";
 import { GridTerminal } from "./grid-terminal";
 
-function makeRow(text: string, cols = 20, hyperlinkId = 0): GridRow {
+function makeRow(
+  text: string,
+  cols = 20,
+  hyperlinkId = 0,
+  flags: number = RowFlag.None,
+): GridRow {
   const cells: GridCell[] = [];
   for (let i = 0; i < cols; i++) {
     const ch = i < text.length ? text.charCodeAt(i) : 0;
@@ -40,13 +56,30 @@ function makeRow(text: string, cols = 20, hyperlinkId = 0): GridRow {
         : DEFAULT_CELL_STYLE,
     });
   }
-  return { flags: RowFlag.None, cells };
+  return { flags, cells };
 }
 
-function makeSnapshot(lines: string[], cols = 20, rows = 4, hyperlinkId = 0): GridSnapshotMsg {
+function makeSnapshot(
+  lines: string[],
+  cols = 20,
+  rows = 4,
+  hyperlinkId = 0,
+  opts?: {
+    wrappedRows?: ReadonlySet<number>;
+    modes?: number;
+    scrollbackLines?: number;
+  },
+): GridSnapshotMsg {
   const rowsData: GridRow[] = [];
   for (let r = 0; r < rows; r++) {
-    rowsData.push(makeRow(lines[r] ?? "", cols, r === 0 ? hyperlinkId : 0));
+    rowsData.push(
+      makeRow(
+        lines[r] ?? "",
+        cols,
+        r === 0 ? hyperlinkId : 0,
+        opts?.wrappedRows?.has(r) ? RowFlag.Wrapped : RowFlag.None,
+      ),
+    );
   }
   return {
     opcode: Opcode.GridSnapshot,
@@ -56,11 +89,41 @@ function makeSnapshot(lines: string[], cols = 20, rows = 4, hyperlinkId = 0): Gr
     rows,
     screen: "normal",
     cursor: { col: 0, row: 0, visible: true, shape: "block", blinking: false },
-    modes: 0,
+    modes: opts?.modes ?? 0,
     title: "test-term",
-    scrollbackLines: 0,
+    scrollbackLines: opts?.scrollbackLines ?? 0,
     rowsData,
   };
+}
+
+function stubCoarsePointer(coarse: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockImplementation((query: string) => ({
+      matches: query === COARSE_POINTER_QUERY ? coarse : false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
+
+function mockViewportRect(vp: HTMLElement, width = 400, height = 200) {
+  vi.spyOn(vp, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    top: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    x: 0,
+    y: 0,
+    toJSON: () => {},
+  });
 }
 
 class FakeGridMux {
@@ -303,21 +366,18 @@ describe("<GridTerminal>", () => {
 
     // Hover and click unsafe OSC 8 link -> blocked, window.open never called
     const vp = screen.getByTestId("grid-terminal-viewport");
-    vi.spyOn(vp, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 400,
-      bottom: 200,
-      width: 400,
-      height: 200,
-      x: 0,
-      y: 0,
-      toJSON: () => {},
-    });
+    mockViewportRect(vp, 400, 200);
     fireEvent.mouseMove(vp, { clientX: 4, clientY: 4 });
-    expect(screen.getByTestId("grid-blocked-link-badge")).toBeInTheDocument();
     expect((capturedProvider as (() => PaneRenderFrame | null) | null)?.()?.hoveredHyperlinkId).toBe(77);
+    expect(screen.queryByTestId("grid-blocked-link-badge")).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+    });
+    expect(screen.getByTestId("grid-blocked-link-badge")).toBeInTheDocument();
+    // Activation happens on mouseup, not mousedown
     fireEvent.mouseDown(vp, { button: 0, clientX: 4, clientY: 4 });
+    expect(screen.queryByTestId("grid-blocked-link-toast")).not.toBeInTheDocument();
+    fireEvent.mouseUp(vp, { button: 0, clientX: 4, clientY: 4 });
     expect(screen.getByTestId("grid-blocked-link-toast")).toBeInTheDocument();
     expect(openSpy).not.toHaveBeenCalled();
 
@@ -613,5 +673,506 @@ describe("<GridTerminal>", () => {
     const resizesAfter = sub.inputs.filter((i) => i.op === "resize");
     expect(resizesAfter.length).toBe(2);
     expect(resizesAfter[1]).toEqual(resizesAfter[0]);
+  });
+
+  it("detects bare URLs (single-line and wrapped) and file paths, routes via dispatchTerminalLink, and enforces drag-cancel", () => {
+    stubCoarsePointer(false);
+    const fakeMux = new FakeGridMux();
+    const received: TerminalLinkOpenDetail[] = [];
+    const listener = (e: Event) => {
+      if (e instanceof CustomEvent && isTerminalLinkOpenDetail(e.detail)) {
+        received.push(e.detail);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener(TERMINAL_LINK_EVENT, listener);
+
+    let capturedProvider: (() => PaneRenderFrame | null) | null = null;
+    vi.spyOn(GridRendererEngine.prototype, "registerPane").mockImplementation((_id, provider) => {
+      capturedProvider = provider;
+      return () => {};
+    });
+    const copySpy = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: copySpy },
+    });
+
+    try {
+      render(
+        <ThemeProvider>
+          <GridTerminal
+            target="sfc_links"
+            fontSize={13}
+            mux={fakeMux as unknown as GridTerminalMux}
+          />
+        </ThemeProvider>,
+      );
+
+      const sub = fakeMux.subscriptions[0];
+      // Default fontSize=13 fallback metrics in jsdom: cellWidthCss=8, cellHeightCss=18
+      // Row 0: y=0..17, Row 1: y=18..35, Row 2: y=36..53, Row 3: y=54..71
+      act(() => {
+        sub.callbacks.onSubscribed?.({
+          op: "subscribed",
+          id: sub.handle.id,
+          target: "sfc_links",
+          priority: "high",
+          effectiveMaxFps: 60,
+          isOwner: true,
+        });
+        sub.callbacks.onSnapshot?.(
+          makeSnapshot(
+            [
+              "https://example.com/single",
+              "see https://example.com/wrapped/path/one",
+              "/two/three done",
+              "err src/foo.ts:42:10 ok",
+            ],
+            40,
+            4,
+            0,
+            { wrappedRows: new Set([1]) },
+          ),
+        );
+      });
+
+      const vp = screen.getByTestId("grid-terminal-viewport");
+      mockViewportRect(vp, 640, 200);
+
+      // 1. Single-line bare URL: hover sets canvas underline span + opens card after delay
+      fireEvent.mouseMove(vp, { clientX: 20, clientY: 4 });
+      const frame = (capturedProvider as (() => PaneRenderFrame | null) | null)?.();
+      expect(frame?.getHoveredLinkForRow?.(0)).toEqual({ startCol: 0, endCol: 25 });
+      expect(screen.queryByTestId("terminal-link-card")).not.toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+      expect(screen.getByTestId("terminal-link-open-internal").textContent).toBe("Web tile");
+
+      // Plain click activates on mouseup via TERMINAL_LINK_EVENT (internal mode)
+      fireEvent.mouseDown(vp, { button: 0, clientX: 20, clientY: 4 });
+      expect(received).toHaveLength(0);
+      fireEvent.mouseUp(vp, { button: 0, clientX: 21, clientY: 4 });
+      expect(received).toEqual([
+        {
+          kind: "url",
+          uri: "https://example.com/single",
+          mode: "internal",
+          server: "",
+          windowId: "sfc_links",
+        },
+      ]);
+
+      // 2. Wrapped bare URL clicked on row 2 (continuation row) with external modifier
+      const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+      fireEvent.mouseDown(vp, {
+        button: 0,
+        clientX: 16,
+        clientY: 42,
+        metaKey: isMac,
+        ctrlKey: !isMac,
+      });
+      fireEvent.mouseUp(vp, { button: 0, clientX: 16, clientY: 42 });
+      expect(received[1]).toEqual({
+        kind: "url",
+        uri: "https://example.com/wrapped/path/one/two/three",
+        mode: "external",
+        server: "",
+        windowId: "sfc_links",
+      });
+
+      // 3. File-path link (row 3): hover shows "Open in Code" without external button, click dispatches file detail
+      fireEvent.mouseMove(vp, { clientX: 50, clientY: 60 });
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+      });
+      expect(screen.getByTestId("terminal-link-open-internal").textContent).toBe("Open in Code");
+      expect(screen.queryByTestId("terminal-link-open-external")).toBeNull();
+      fireEvent.mouseDown(vp, { button: 0, clientX: 50, clientY: 60 });
+      fireEvent.mouseUp(vp, { button: 0, clientX: 50, clientY: 60 });
+      expect(received[2]).toEqual({
+        kind: "file",
+        uri: "src/foo.ts:42:10",
+        path: "src/foo.ts",
+        line: 42,
+        col: 10,
+        server: "",
+        windowId: "sfc_links",
+      });
+
+      // 4. Drag > TERMINAL_LINK_DRAG_THRESHOLD_PX over a link cancels activation and selects text instead
+      const countBeforeDrag = received.length;
+      fireEvent.mouseDown(vp, { button: 0, clientX: 4, clientY: 4 });
+      fireEvent.mouseMove(vp, { clientX: 60, clientY: 4 });
+      fireEvent.mouseUp(vp, { button: 0, clientX: 60, clientY: 4 });
+      expect(received).toHaveLength(countBeforeDrag);
+      fireEvent.keyDown(screen.getByTestId("grid-ime-input"), {
+        key: "c",
+        code: "KeyC",
+        ctrlKey: true,
+      });
+      expect(copySpy).toHaveBeenCalledWith("https://");
+    } finally {
+      window.removeEventListener(TERMINAL_LINK_EVENT, listener);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("bridges hover card close-grace and retarget hysteresis, and dismisses on wheel or Escape", () => {
+    stubCoarsePointer(false);
+    const fakeMux = new FakeGridMux();
+    try {
+      render(
+        <ThemeProvider>
+          <GridTerminal
+            target="sfc_hover"
+            fontSize={13}
+            mux={fakeMux as unknown as GridTerminalMux}
+          />
+        </ThemeProvider>,
+      );
+
+      const sub = fakeMux.subscriptions[0];
+      act(() => {
+        sub.callbacks.onSubscribed?.({
+          op: "subscribed",
+          id: sub.handle.id,
+          target: "sfc_hover",
+          priority: "high",
+          effectiveMaxFps: 60,
+          isOwner: true,
+        });
+        sub.callbacks.onSnapshot?.(
+          makeSnapshot(
+            ["https://one.example.com/a", "https://two.example.com/b", "plain text"],
+            40,
+            4,
+          ),
+        );
+      });
+
+      const vp = screen.getByTestId("grid-terminal-viewport");
+      mockViewportRect(vp, 640, 200);
+
+      // Hover Link 1 -> opens after TERMINAL_LINK_HOVER_OPEN_DELAY_MS
+      fireEvent.mouseMove(vp, { clientX: 16, clientY: 4 });
+      expect(screen.queryByTestId("terminal-link-card")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+
+      // Leaving Link 1 to plain text keeps card alive during close-grace so pointer can enter card
+      fireEvent.mouseMove(vp, { clientX: 16, clientY: 36 });
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_CLOSE_GRACE_MS - 30);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+
+      // Entering card cancels close timer
+      fireEvent.mouseEnter(screen.getByTestId("terminal-link-card"));
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_CLOSE_GRACE_MS + 50);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+
+      // Crossing Link 2 briefly does not immediately hijack open card; entering card keeps Link 1 open
+      fireEvent.mouseLeave(screen.getByTestId("terminal-link-card"));
+      fireEvent.mouseMove(vp, { clientX: 16, clientY: 24 });
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_RETARGET_DELAY_MS - 30);
+      });
+      fireEvent.mouseEnter(screen.getByTestId("terminal-link-card"));
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_RETARGET_DELAY_MS + 50);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+
+      // Dwelling on Link 2 for TERMINAL_LINK_HOVER_RETARGET_DELAY_MS retargets the card to Link 2
+      const received: TerminalLinkOpenDetail[] = [];
+      const linkListener = (ev: Event) => {
+        if (ev instanceof CustomEvent && isTerminalLinkOpenDetail(ev.detail)) {
+          received.push(ev.detail);
+          ev.preventDefault();
+        }
+      };
+      window.addEventListener(TERMINAL_LINK_EVENT, linkListener);
+      try {
+        fireEvent.mouseLeave(screen.getByTestId("terminal-link-card"));
+        fireEvent.mouseMove(vp, { clientX: 20, clientY: 24 });
+        act(() => {
+          vi.advanceTimersByTime(TERMINAL_LINK_HOVER_RETARGET_DELAY_MS);
+        });
+        expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("terminal-link-open-external"));
+        expect(screen.queryByTestId("terminal-link-card")).toBeNull();
+        expect(received).toEqual([
+          {
+            kind: "url",
+            uri: "https://two.example.com/b",
+            mode: "external",
+            server: "",
+            windowId: "sfc_hover",
+          },
+        ]);
+      } finally {
+        window.removeEventListener(TERMINAL_LINK_EVENT, linkListener);
+      }
+
+      // Hover Link 1 again -> modifier key keeps card open; wheel dismisses it
+      fireEvent.mouseMove(vp, { clientX: 16, clientY: 4 });
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", bubbles: true }));
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+      act(() => {
+        vp.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, bubbles: true, cancelable: true }));
+      });
+      expect(screen.queryByTestId("terminal-link-card")).toBeNull();
+
+      // Re-hover Link 1 -> Escape dismisses it
+      fireEvent.mouseMove(vp, { clientX: 16, clientY: 4 });
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+      });
+      expect(screen.getByTestId("terminal-link-card")).toBeInTheDocument();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(screen.queryByTestId("terminal-link-card")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens TerminalLinkBar on coarse-pointer tap and suppresses coarse contextmenu in capture phase", () => {
+    stubCoarsePointer(true);
+    const fakeMux = new FakeGridMux();
+    const received: TerminalLinkOpenDetail[] = [];
+    const listener = (e: Event) => {
+      if (e instanceof CustomEvent && isTerminalLinkOpenDetail(e.detail)) {
+        received.push(e.detail);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener(TERMINAL_LINK_EVENT, listener);
+
+    try {
+      render(
+        <ThemeProvider>
+          <GridTerminal
+            target="sfc_mobile"
+            fontSize={13}
+            mux={fakeMux as unknown as GridTerminalMux}
+          />
+        </ThemeProvider>,
+      );
+
+      const sub = fakeMux.subscriptions[0];
+      act(() => {
+        sub.callbacks.onSubscribed?.({
+          op: "subscribed",
+          id: sub.handle.id,
+          target: "sfc_mobile",
+          priority: "high",
+          effectiveMaxFps: 60,
+          isOwner: true,
+        });
+        sub.callbacks.onSnapshot?.(
+          makeSnapshot(["https://mobile.example.com", "src/mobile.ts:9"], 40, 4),
+        );
+      });
+
+      const vp = screen.getByTestId("grid-terminal-viewport");
+      mockViewportRect(vp, 400, 200);
+
+      // Coarse pointer hover does NOT show desktop TerminalLinkCard
+      fireEvent.mouseMove(vp, { clientX: 16, clientY: 4 });
+      act(() => {
+        vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS + 50);
+      });
+      expect(screen.queryByTestId("terminal-link-card")).toBeNull();
+
+      // Tapping bare URL opens TerminalLinkBar without immediately dispatching
+      fireEvent.mouseDown(vp, { button: 0, clientX: 16, clientY: 4 });
+      fireEvent.mouseUp(vp, { button: 0, clientX: 16, clientY: 4 });
+      expect(received).toHaveLength(0);
+      expect(screen.getByTestId("terminal-link-bar")).toBeInTheDocument();
+      expect(screen.getByTestId("terminal-link-bar-uri").textContent).toBe(
+        "https://mobile.example.com",
+      );
+
+      // Clicking primary button dispatches and dismisses bar
+      fireEvent.click(screen.getByTestId("terminal-link-bar-internal"));
+      expect(screen.queryByTestId("terminal-link-bar")).toBeNull();
+      expect(received).toEqual([
+        {
+          kind: "url",
+          uri: "https://mobile.example.com/",
+          mode: "internal",
+          server: "",
+          windowId: "sfc_mobile",
+        },
+      ]);
+
+      // Tapping file link directly (no prior mouseMove) opens TerminalLinkBar with "Open in Code"
+      fireEvent.mouseDown(vp, { button: 0, clientX: 20, clientY: 20 });
+      fireEvent.mouseUp(vp, { button: 0, clientX: 20, clientY: 20 });
+      expect(screen.getByTestId("terminal-link-bar-internal").textContent).toBe("Open in Code");
+      expect(screen.queryByTestId("terminal-link-bar-external")).toBeNull();
+
+      // Coarse-pointer contextmenu is suppressed in capture phase before reaching children
+      const child = document.createElement("div");
+      vp.appendChild(child);
+      const childCtx = vi.fn();
+      child.addEventListener("contextmenu", childCtx);
+      const ctxEv = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      act(() => {
+        child.dispatchEvent(ctxEv);
+      });
+      expect(childCtx).not.toHaveBeenCalled();
+      expect(ctxEv.defaultPrevented).toBe(true);
+
+      // On fine pointer, capture-phase contextmenu gate lets the event reach children
+      stubCoarsePointer(false);
+      const fineEv = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      act(() => {
+        child.dispatchEvent(fineEv);
+      });
+      expect(childCtx).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(TERMINAL_LINK_EVENT, listener);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("steps global terminalFontSize on Ctrl/Cmd+wheel and Safari pinch gesturechange, and translates mobile touch-to-scroll", () => {
+    localStorage.clear();
+    stubCoarsePointer(true);
+    const fakeMux = new FakeGridMux();
+
+    function FontProbe() {
+      const { terminalFontSize } = useChromeState();
+      return <div data-testid="probe-font-size">{terminalFontSize}</div>;
+    }
+
+    try {
+      render(
+        <ThemeProvider>
+          <ChromeProvider>
+            <FontProbe />
+            <GridTerminal
+              target="sfc_gestures"
+              mux={fakeMux as unknown as GridTerminalMux}
+            />
+          </ChromeProvider>
+        </ThemeProvider>,
+      );
+
+      const sub = fakeMux.subscriptions[0];
+      act(() => {
+        sub.callbacks.onSubscribed?.({
+          op: "subscribed",
+          id: sub.handle.id,
+          target: "sfc_gestures",
+          priority: "high",
+          effectiveMaxFps: 60,
+          isOwner: true,
+        });
+        sub.callbacks.onSnapshot?.(
+          makeSnapshot(["line0", "line1", "line2", "line3"], 40, 4, 0, {
+            scrollbackLines: 50,
+          }),
+        );
+      });
+
+      const vp = screen.getByTestId("grid-terminal-viewport");
+      mockViewportRect(vp, 400, 200);
+
+      const before = Number(screen.getByTestId("probe-font-size").textContent);
+
+      // Ctrl+wheel zooms in and out; plain wheel does not change font size
+      const wheelIn = new WheelEvent("wheel", {
+        deltaY: -60,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        vp.dispatchEvent(wheelIn);
+      });
+      expect(wheelIn.defaultPrevented).toBe(true);
+      expect(Number(screen.getByTestId("probe-font-size").textContent)).toBe(before + 1);
+
+      const wheelOut = new WheelEvent("wheel", {
+        deltaY: 60,
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        vp.dispatchEvent(wheelOut);
+      });
+      expect(wheelOut.defaultPrevented).toBe(true);
+      expect(Number(screen.getByTestId("probe-font-size").textContent)).toBe(before);
+
+      act(() => {
+        vp.dispatchEvent(
+          new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }),
+        );
+      });
+      expect(Number(screen.getByTestId("probe-font-size").textContent)).toBe(before);
+
+      // Safari gesturestart / gesturechange pinch zooms font size
+      act(() => {
+        vp.dispatchEvent(new Event("gesturestart", { bubbles: true, cancelable: true }));
+        const gIn = new Event("gesturechange", { bubbles: true, cancelable: true });
+        Object.defineProperty(gIn, "scale", { value: 1.25 });
+        vp.dispatchEvent(gIn);
+      });
+      expect(Number(screen.getByTestId("probe-font-size").textContent)).toBe(before + 2);
+
+      // Mobile single-finger touch-to-scroll into scrollback (swipe down = older)
+      const makeTouchEvent = (type: string, y: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "touches", { value: [{ clientY: y }] });
+        return ev;
+      };
+      act(() => {
+        vp.dispatchEvent(makeTouchEvent("touchstart", 100));
+        vp.dispatchEvent(makeTouchEvent("touchmove", 180));
+        vp.dispatchEvent(new Event("touchend", { bubbles: true }));
+      });
+      expect(screen.getByTestId("grid-jump-to-bottom")).toBeInTheDocument();
+
+      // When mouse tracking is enabled and at live bottom, touch-to-scroll emits inputMouse scrollUp/scrollDown
+      fireEvent.click(screen.getByTestId("grid-jump-to-bottom"));
+      act(() => {
+        sub.callbacks.onSnapshot?.(
+          makeSnapshot(["tui-row0", "tui-row1"], 40, 4, 0, {
+            modes: TerminalMode.MouseButtonEvent | TerminalMode.MouseSGRExt,
+            scrollbackLines: 0,
+          }),
+        );
+      });
+      sub.inputs.length = 0;
+      act(() => {
+        vp.dispatchEvent(makeTouchEvent("touchstart", 200));
+        vp.dispatchEvent(makeTouchEvent("touchmove", 140));
+        vp.dispatchEvent(new Event("touchend", { bubbles: true }));
+      });
+      expect(sub.inputs.some((i) => i.op === "inputMouse" && i.args[0] === "scrollDown")).toBe(
+        true,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      localStorage.clear();
+    }
   });
 });

@@ -28,6 +28,7 @@ export interface PaneRenderFrame {
   rowsData: readonly GridRow[];
   palette: ResolvedPalette;
   hoveredHyperlinkId: number;
+  getHoveredLinkForRow?: (viewportRow: number) => SelectionSpan | null;
   getSelectionForRow?: (viewportRow: number) => SelectionSpan | null;
   getMatchesForRow?: (viewportRow: number) => readonly SearchMatchSpan[];
 }
