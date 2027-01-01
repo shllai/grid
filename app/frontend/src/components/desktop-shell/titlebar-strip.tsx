@@ -19,6 +19,7 @@ import {
   stripLabelColor,
 } from "@/lib/shell-strip";
 import type { CssVarStyle, NameplateData } from "@/lib/shell-strip";
+import { useOccludingOpen } from "@/hooks/use-occludes";
 import { useStripPrefs } from "@/hooks/use-strip-prefs";
 import { Nameplate } from "./nameplate";
 import { ShellHostsProvider, useOptionalShellHosts, useShellHosts } from "./shell-hosts-context";
@@ -32,7 +33,7 @@ import { useHostNameplate } from "./use-host-nameplate";
  * across macOS, Linux/Windows, and Browser:
  *   Left (`leftRef`): `[SidebarToggle]` · `[‹ ›]`
  *   Nameplate: `[■] <name> ●` over `OS · Link · N agents`
- *   Center: flexible drag region
+ *   Center: flexible drag region (continues through the right slot's empty part)
  *   Right (`toolRef`): `[+ Tab ▾]` / `[+ Workspace]` · route tools · `[⋮]`
  */
 
@@ -54,9 +55,13 @@ function LeftSlot({ leftRef }: { leftRef?: Ref<HTMLDivElement> }) {
   return <div ref={leftRef} className="rk-shell-no-drag rk-strip-left-tools flex items-center gap-1.5 shrink-0 empty:hidden" />;
 }
 
+/** The slot is wider than its controls because the top bar's overflow fit
+ *  measures it, so its empty part drags the window. While an overlay is open
+ *  the whole slot takes clicks instead, so a click there dismisses it. */
 function ToolSlot({ toolRef }: { toolRef?: Ref<HTMLDivElement> }) {
+  const overlayOpen = useOccludingOpen();
   if (!toolRef) return null;
-  return <div ref={toolRef} className="rk-shell-no-drag rk-terminal-tools" />;
+  return <div ref={toolRef} className={`rk-terminal-tools${overlayOpen ? " rk-shell-no-drag" : ""}`} />;
 }
 
 export function BrowserHostStrip({

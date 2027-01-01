@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { acquire, type OverlayKind } from "@/lib/overlay-presence";
+import { useEffect, useSyncExternalStore } from "react";
+import { acquire, isOccludingOpen, subscribe, type OverlayKind } from "@/lib/overlay-presence";
 
 /**
  * Holds an overlay-presence registration of `kind` while `open` is true;
@@ -12,4 +12,9 @@ export function useOccludes(kind: OverlayKind, open: boolean): void {
     if (!open) return;
     return acquire(kind);
   }, [kind, open]);
+}
+
+/** True while any registered overlay (modal or transient) is open. */
+export function useOccludingOpen(): boolean {
+  return useSyncExternalStore(subscribe, isOccludingOpen, () => false);
 }

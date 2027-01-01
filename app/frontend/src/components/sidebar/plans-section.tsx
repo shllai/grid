@@ -263,7 +263,7 @@ function AnchoredPlanBindPopover({
         width: BIND_POPOVER_WIDTH,
         zIndex: 100,
       }}
-      className="flex flex-col gap-1 rounded-md border border-border bg-bg-card p-1.5 shadow-lg font-mono text-[11px]"
+      className="rk-shell-no-drag flex flex-col gap-1 rounded-md border border-border bg-bg-card p-1.5 shadow-lg font-mono text-[11px]"
     >
       <div className="truncate text-[10px] text-text-secondary">Bind &ldquo;{title}&rdquo;</div>
       {liveWorkspaces.length === 0 ? (
