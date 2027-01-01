@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
   IsolatedGridDaemon,
   seedBundledHostsFile,
@@ -123,9 +124,15 @@ base("default packaged Grid.app -> headless gridd -> restart gridd -> gmuxd term
     });
     await beat(win, 1000);
   } finally {
-    if (recorder) await recorder.stop().catch(() => {});
-    if (app) await app.close().catch(() => {});
-    await daemon.stop().catch(() => {});
+    let recorderErr: unknown;
+    try {
+      await recorder?.stop();
+    } catch (err) {
+      recorderErr = err;
+    }
+    await closeElectronApp(app).catch(() => {});
+    await daemon.destroy().catch(() => {});
     rmSync(profile, { recursive: true, force: true });
+    if (recorderErr) throw recorderErr;
   }
 });

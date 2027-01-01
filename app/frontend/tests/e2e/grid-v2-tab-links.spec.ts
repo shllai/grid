@@ -17,11 +17,15 @@
  */
 
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  allocateFreePort,
+  buildBackendBinary,
+  IsolatedGridDaemon,
+} from "../../../desktop/tests/e2e/_bundled-two-hosts";
 import { GridV2MockServer } from "../../src/test-utils/grid-v2-mock-server";
 import { openPalette } from "./_ready";
 import {
@@ -31,126 +35,7 @@ import {
   V2_HOST_B_ORIGIN,
 } from "./_grid-v2-mock";
 
-const REPO_ROOT = join(import.meta.dirname, "..", "..", "..", "..");
-const BACKEND_DIR = join(REPO_ROOT, "app", "backend");
 const V2_HEADERS = { "X-Grid-Api-Version": "2" };
-
-async function allocateFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("failed to allocate loopback port")));
-        return;
-      }
-      const { port } = addr;
-      srv.close((err) => {
-        if (err) reject(err);
-        else resolve(port);
-      });
-    });
-  });
-}
-
-class IsolatedHeadlessGridd {
-  readonly port: number;
-  readonly origin: string;
-  readonly rootDir: string;
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly homeDir: string;
-  readonly tmuxDir: string;
-  private proc: ChildProcess | null = null;
-
-  constructor(
-    private readonly binPath: string,
-    port: number,
-  ) {
-    this.port = port;
-    this.origin = `http://127.0.0.1:${port}`;
-    this.rootDir = mkdtempSync(join(tmpdir(), "grid-e2e-gridd-"));
-    this.stateDir = join(this.rootDir, "state");
-    this.configDir = join(this.rootDir, "config");
-    this.homeDir = join(this.rootDir, "home");
-    this.tmuxDir = join(this.rootDir, "tmux");
-    mkdirSync(this.stateDir, { recursive: true });
-    mkdirSync(this.configDir, { recursive: true });
-    mkdirSync(this.homeDir, { recursive: true });
-    mkdirSync(this.tmuxDir, { recursive: true });
-    writeFileSync(join(this.homeDir, ".zshrc"), "PS1='$ '\n", "utf8");
-  }
-
-  async start(timeoutMs = 15_000): Promise<void> {
-    if (this.proc) return;
-    const child = spawn(this.binPath, [], {
-      cwd: this.homeDir,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        HOME: this.homeDir,
-        XDG_STATE_HOME: this.stateDir,
-        XDG_CONFIG_HOME: this.configDir,
-        GRID_CONFIG_DIR: this.configDir,
-        GRID_HOST: "127.0.0.1",
-        GRID_PORT: String(this.port),
-        GRID_CODE_SERVER_PORT: String(this.port + 2),
-        TMUX_TMPDIR: this.tmuxDir,
-      },
-    });
-    this.proc = child;
-    let stderrTail = "";
-    let stdoutTail = "";
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-2000);
-    });
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdoutTail = (stdoutTail + chunk.toString("utf8")).slice(-2000);
-    });
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (child.exitCode !== null) {
-        throw new Error(`gridd exited early (${child.exitCode}): stdout=${stdoutTail} stderr=${stderrTail}`);
-      }
-      try {
-        const res = await fetch(`${this.origin}/api/health`);
-        if (res.ok) return;
-      } catch {
-        // retry until listening
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`gridd did not become healthy on ${this.origin}`);
-  }
-
-  async stop(): Promise<void> {
-    const child = this.proc;
-    this.proc = null;
-    if (!child || child.exitCode !== null) return;
-    child.kill("SIGTERM");
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
-        resolve();
-      }, 3_000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  }
-
-  async destroy(): Promise<void> {
-    await this.stop();
-    rmSync(this.rootDir, { recursive: true, force: true });
-  }
-}
 
 async function installSameAndMultiHostMock(page: Page): Promise<GridV2MockServer> {
   const server = new GridV2MockServer({ richHarness: true });
@@ -208,26 +93,17 @@ async function installSameAndMultiHostMock(page: Page): Promise<GridV2MockServer
 }
 
 let buildDir = "";
-let gridd: IsolatedHeadlessGridd | null = null;
+let gridd: IsolatedGridDaemon | null = null;
 
 test.describe("Canonical HTTPS Tab links, headless gridd handoff, and SPA routing", () => {
   test.beforeAll(async ({}, testInfo) => {
     testInfo.setTimeout(60_000);
     buildDir = mkdtempSync(join(tmpdir(), "grid-e2e-tab-links-bin-"));
-    const tmuxConfSrc = join(REPO_ROOT, "configs", "tmux", "default.conf");
-    const tmuxConfDst = join(BACKEND_DIR, "build", "tmux.conf");
-    if (!existsSync(tmuxConfDst)) {
-      mkdirSync(join(BACKEND_DIR, "build"), { recursive: true });
-      copyFileSync(tmuxConfSrc, tmuxConfDst);
-    }
-    const binPath = join(buildDir, "gridd");
-    execFileSync("go", ["build", "-o", binPath, "./cmd/gridd"], {
-      cwd: BACKEND_DIR,
-      timeout: 90_000,
-      stdio: "pipe",
-    });
+    const binPath = buildBackendBinary("gridd", buildDir);
     const port = await allocateFreePort();
-    gridd = new IsolatedHeadlessGridd(binPath, port);
+    gridd = new IsolatedGridDaemon(binPath, port, "fe-tab-links", [], {
+      GRID_CODE_SERVER_PORT: String(port + 2),
+    });
     await gridd.start();
     await gridd.stop();
     execFileSync(
@@ -243,6 +119,7 @@ test.describe("Canonical HTTPS Tab links, headless gridd handoff, and SPA routin
 
   test.afterAll(async () => {
     await gridd?.destroy().catch(() => {});
+    gridd = null;
     if (buildDir) rmSync(buildDir, { recursive: true, force: true });
   });
 

@@ -18,6 +18,7 @@ import {
   addWebSurfaceViaApi,
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
   IsolatedGridDaemon,
   seedBundledHostsFile,
@@ -38,7 +39,7 @@ let guestStub: Awaited<ReturnType<typeof startGuestIsolationStub>>;
 const activeProfiles: string[] = [];
 const activeApps: ElectronApplication[] = [];
 const activeDaemons: IsolatedGridDaemon[] = [];
-const activeCleanups: Array<() => Promise<void>> = [];
+const activeCleanups: Array<() => Promise<unknown> | unknown> = [];
 
 test.beforeAll(async () => {
   buildTmpDir = mkdtempSync(join(tmpdir(), "grid-nav-gridd-"));
@@ -54,11 +55,11 @@ test.afterAll(async () => {
 test.afterEach(async () => {
   while (activeApps.length > 0) {
     const app = activeApps.pop();
-    await app?.close().catch(() => {});
+    await closeElectronApp(app).catch(() => {});
   }
   while (activeCleanups.length > 0) {
     const fn = activeCleanups.pop();
-    await fn?.().catch(() => {});
+    await Promise.resolve(fn?.()).catch(() => {});
   }
   while (activeDaemons.length > 0) {
     const daemon = activeDaemons.pop();

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   IsolatedGridDaemon,
   seedBundledHostsFile,
 } from "../e2e/_bundled-two-hosts";
@@ -173,8 +174,11 @@ base("grid://open handoff cross-host with 401 auth retention and visible unregis
     await beat(winB, 900);
   } finally {
     await recorder?.stop().catch(() => {});
-    await app?.close().catch(() => {});
-    await Promise.all([daemonA.destroy(), daemonB.destroy()]).catch(() => {});
+    await closeElectronApp(app).catch(() => {});
+    await Promise.all([
+      daemonA.destroy().catch(() => {}),
+      daemonB.destroy().catch(() => {}),
+    ]);
     rmSync(profile, { recursive: true, force: true });
   }
 });

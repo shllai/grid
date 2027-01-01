@@ -19,6 +19,7 @@ import { join } from "node:path";
 import {
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   IsolatedGridDaemon,
   seedBundledHostsFile,
 } from "./_bundled-two-hosts";
@@ -46,7 +47,7 @@ test.afterAll(async () => {
 test.afterEach(async () => {
   while (activeApps.length > 0) {
     const app = activeApps.pop();
-    await app?.close().catch(() => {});
+    await closeElectronApp(app).catch(() => {});
   }
   while (activeDaemons.length > 0) {
     const daemon = activeDaemons.pop();

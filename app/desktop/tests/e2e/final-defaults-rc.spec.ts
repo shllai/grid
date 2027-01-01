@@ -14,13 +14,15 @@
  *   `gridd` PIDs so no live workspace or daemon is touched.
  */
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
+  createSupervisedGriddStub,
   IsolatedGridDaemon,
   seedBundledHostsFile,
 } from "./_bundled-two-hosts";
@@ -52,21 +54,13 @@ test.afterAll(() => {
 });
 
 test.afterEach(async () => {
+  while (activeApps.length > 0) {
+    const app = activeApps.pop();
+    await closeElectronApp(app).catch(() => {});
+  }
   while (activeCleanups.length > 0) {
     const fn = activeCleanups.pop();
     await Promise.resolve(fn?.()).catch(() => {});
-  }
-  while (activeApps.length > 0) {
-    const app = activeApps.pop();
-    if (app) {
-      await Promise.race([
-        app.close().catch(() => {}),
-        new Promise<void>((resolve) => setTimeout(() => {
-          try { app.process()?.kill("SIGKILL"); } catch {}
-          resolve();
-        }, 5000)),
-      ]);
-    }
   }
   while (activeDaemons.length > 0) {
     const daemon = activeDaemons.pop();
@@ -126,122 +120,12 @@ test.describe("final defaults release-candidate smoke", () => {
     const stubShllHome = newTempDir("grid-rc-shll-");
     const stubBinDir = join(stubShllHome, "bin");
     mkdirSync(stubBinDir, { recursive: true });
-    const pidFile = join(stubBinDir, "gridd.pid");
-    const regFile = join(stubBinDir, "registered");
-    const callsFile = join(stubBinDir, "calls.log");
-    const gridStubPath = join(stubBinDir, "grid");
-
-    writeFileSync(
-      gridStubPath,
-      `#!/usr/bin/env node
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + "\\n");
-const port = ${localPort};
-const pidFile = ${JSON.stringify(pidFile)};
-const regFile = ${JSON.stringify(regFile)};
-function isRegistered() { return fs.existsSync(regFile); }
-function isRunning() {
-  try {
-    const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
-    process.kill(pid, 0);
-    return true;
-  } catch { return false; }
-}
-function startGridd() {
-  const child = spawn(${JSON.stringify(griddBin)}, [], {
-    detached: true,
-    stdio: "ignore",
-    env: {
-      ...process.env,
-      HOME: ${JSON.stringify(localDaemon.homeDir)},
-      XDG_STATE_HOME: ${JSON.stringify(localDaemon.stateDir)},
-      XDG_CONFIG_HOME: ${JSON.stringify(localDaemon.configDir)},
-      GRID_CONFIG_DIR: ${JSON.stringify(localDaemon.configDir)},
-      GRID_HOST: "127.0.0.1",
-      GRID_PORT: String(port),
-      TMUX_TMPDIR: ${JSON.stringify(localDaemon.tmuxDir)}
-    }
-  });
-  fs.writeFileSync(pidFile, String(child.pid));
-  child.unref();
-}
-function stopGriddSync() {
-  try {
-    const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
-    if (Number.isInteger(pid) && pid > 1) {
-      process.kill(pid, "SIGTERM");
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        try {
-          process.kill(pid, 0);
-        } catch {
-          return;
-        }
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-      }
-      try { process.kill(pid, "SIGKILL"); } catch {}
-    }
-  } catch {}
-}
-if (args[0] === "--version") { console.log("grid version v0.2.0"); process.exit(0); }
-if (args[0] === "url") { console.log("http://127.0.0.1:" + port); process.exit(0); }
-if (args[0] === "daemon" && args[1] === "supervise") {
-  const sub = args[2];
-  if (sub === "status" || sub === "diagnose") {
-    const up = isRunning();
-    const reg = isRegistered();
-    console.log(JSON.stringify({
-      ok: true,
-      result: {
-        classification: up ? "healthy" : "idle",
-        summary: up ? "gridd is healthy" : "gridd is stopped",
-        server: {
-          running: up,
-          http_healthy: up,
-          host: "127.0.0.1",
-          port,
-          legacy_tmux_running: false,
-          supervisor_supported: true,
-          supervisor: { registered: reg, enabled: reg, active: up ? "running" : "stopped", pid: 0, stale: false }
-        },
-        engines: []
-      }
-    }));
-    process.exit(0);
-  }
-  if (sub === "on" && args.includes("--now")) {
-    fs.writeFileSync(regFile, "1");
-    if (!isRunning()) startGridd();
-    console.log(JSON.stringify({ ok: true, result: { name: "gridd.service", changed: true, started: true } }));
-    process.exit(0);
-  }
-  if (sub === "start") {
-    if (!isRunning()) startGridd();
-    console.log(JSON.stringify({ ok: true, result: { action: "start" } }));
-    process.exit(0);
-  }
-  if (sub === "restart") {
-    stopGriddSync();
-    startGridd();
-    console.log(JSON.stringify({ ok: true, result: { action: "restart" } }));
-    process.exit(0);
-  }
-}
-process.exit(1);
-`,
-      { encoding: "utf8", mode: 0o755 },
-    );
-    chmodSync(gridStubPath, 0o755);
-    activeCleanups.push(() => {
-      try {
-        const pid = Number(readFileSync(pidFile, "utf8").trim());
-        if (Number.isInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-      } catch {
-        // ignore
-      }
+    const stub = createSupervisedGriddStub(localDaemon, stubBinDir, {
+      initialRegistered: false,
+      stoppedClassification: "idle",
+      stoppedSummary: "gridd is stopped",
     });
+    const { pidFile, callsFile } = stub;
 
     const profile = newTempDir("grid-rc-profile-");
     seedBundledHostsFile(profile, "local-1", [

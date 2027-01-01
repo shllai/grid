@@ -25,6 +25,7 @@ import {
   addWebSurfaceViaApi,
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
   IsolatedGridDaemon,
   seedBundledHostsFile,
@@ -73,7 +74,7 @@ test.afterAll(async () => {
 test.afterEach(async () => {
   while (activeApps.length > 0) {
     const app = activeApps.pop();
-    await app?.close().catch(() => {});
+    await closeElectronApp(app).catch(() => {});
   }
   while (activeDaemons.length > 0) {
     const daemon = activeDaemons.pop();

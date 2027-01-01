@@ -8,45 +8,22 @@
  * Never touches live workspaces.
  */
 import { _electron } from "@playwright/test";
-import { execFileSync, spawn } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import net from "node:net";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  allocateFreePort,
+  buildBackendBinary,
+  closeElectronApp,
+  IsolatedGridDaemon,
+} from "./_fixture-lifecycle.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..", "..");
-const BACKEND_DIR = join(REPO_ROOT, "app", "backend");
 const DESKTOP_DIR = join(REPO_ROOT, "app", "desktop");
 
 const WARMUP_SAMPLES = 5;
 const LATENCY_SAMPLES = 40;
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-function allocateFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("failed to allocate port")));
-        return;
-      }
-      const { port } = addr;
-      srv.close((err) => (err ? reject(err) : resolve(port)));
-    });
-  });
-}
 
 function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
@@ -170,67 +147,21 @@ async function measureMode({ mode, flag, origin, wsSlug, tabId, surfaceId }) {
 
     return summarize(samples);
   } finally {
-    await app.close().catch(() => {});
+    await closeElectronApp(app).catch(() => {});
     rmSync(profile, { recursive: true, force: true });
   }
 }
 
 async function main() {
-  const rootTmp = mkdtempSync(join(tmpdir(), "grid-bench-desktop-"));
-  const stateDir = join(rootTmp, "state");
-  const configDir = join(rootTmp, "config");
-  const homeDir = join(rootTmp, "home");
-  const tmuxDir = join(rootTmp, "tmux");
-  mkdirSync(stateDir, { recursive: true });
-  mkdirSync(configDir, { recursive: true });
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(tmuxDir, { recursive: true });
-  writeFileSync(join(homeDir, ".zshrc"), "PS1='$ '\n", "utf8");
-  writeFileSync(join(homeDir, ".bashrc"), "PS1='$ '\n", "utf8");
-
-  const tmuxConfDst = join(BACKEND_DIR, "build", "tmux.conf");
-  if (!existsSync(tmuxConfDst)) {
-    mkdirSync(join(BACKEND_DIR, "build"), { recursive: true });
-    copyFileSync(join(REPO_ROOT, "configs", "tmux", "default.conf"), tmuxConfDst);
-  }
-
-  const gridBin = join(rootTmp, "grid");
-  execFileSync("go", ["build", "-o", gridBin, "./cmd/grid"], {
-    cwd: BACKEND_DIR,
-    timeout: 90_000,
-    stdio: "pipe",
-  });
-
-  const port = await allocateFreePort();
-  const origin = `http://127.0.0.1:${port}`;
-  const server = spawn(gridBin, ["serve"], {
-    cwd: homeDir,
-    env: {
-      ...process.env,
-      HOME: homeDir,
-      XDG_STATE_HOME: stateDir,
-      XDG_CONFIG_HOME: configDir,
-      GRID_CONFIG_DIR: configDir,
-      GRID_HOST: "127.0.0.1",
-      GRID_PORT: String(port),
-      GRID_CODE_SERVER_PORT: String(port + 100),
-      TMUX_TMPDIR: tmuxDir,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
+  const buildDir = mkdtempSync(join(tmpdir(), "grid-bench-bin-"));
+  let daemon = null;
   try {
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      try {
-        const r = await fetch(`${origin}/api/health`);
-        if (r.ok) break;
-      } catch {
-        // retry
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    const gridBin = buildBackendBinary("grid", buildDir);
+    const port = await allocateFreePort();
+    daemon = new IsolatedGridDaemon(gridBin, port, "bench", ["serve"]);
+    await daemon.start();
 
+    const origin = daemon.origin;
     const wsDoc = await (await fetch(`${origin}/api/grid/workspace`)).json();
     const pgCreated = await (
       await fetch(`${origin}/api/grid/pages`, {
@@ -239,7 +170,7 @@ async function main() {
         body: JSON.stringify({
           expected_rev: wsDoc.workspace.rev,
           title: "Bench",
-          tab: { kind: "terminal", title: "bench", terminal: { spawn: { cwd: homeDir } } },
+          tab: { kind: "terminal", title: "bench", terminal: { spawn: { cwd: daemon.homeDir } } },
         }),
       })
     ).json();
@@ -294,31 +225,8 @@ async function main() {
       `\nDelta (Bundled - Viewer): p50=${report.deltaMs.p50}ms, p95=${report.deltaMs.p95}ms, p99=${report.deltaMs.p99}ms\n`,
     );
   } finally {
-    try {
-      server.kill("SIGTERM");
-    } catch {
-      // ignore
-    }
-    const muxRoot = join(stateDir, "grid", "mux");
-    try {
-      const pid = Number(readFileSync(join(muxRoot, "gmuxd.pid"), "utf8").trim());
-      if (Number.isInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-    } catch {
-      // ignore
-    }
-    try {
-      for (const entry of readdirSync(muxRoot)) {
-        try {
-          const pid = Number(readFileSync(join(muxRoot, entry, "gmuxd.pid"), "utf8").trim());
-          if (Number.isInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-        } catch {
-          // ignore
-        }
-      }
-    } catch {
-      // ignore
-    }
-    rmSync(rootTmp, { recursive: true, force: true });
+    await daemon?.destroy().catch(() => {});
+    rmSync(buildDir, { recursive: true, force: true });
   }
 }
 
