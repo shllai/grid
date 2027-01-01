@@ -22,6 +22,6 @@ Appending the latched colors to the rest colors makes the winner depend on compi
 
 ## Sizing and inspection
 
-Square top-bar buttons measure 28 px on fine pointers and 40 px on coarse pointers. Chips carrying their own border use the same total height. The inner segments of bordered groups use 26 and 38 px so the two border pixels keep the outer boxes aligned. Keep these dimensions aligned with `--ctl-h-bar` and `--ctl-h-bar-coarse`.
+Square bar icon buttons measure 28 px on fine pointers and 40 px on coarse pointers (`Control` `variant="icon"`, default `box="square"`). Labeled bar buttons and chips carrying their own border (`box="auto"` / `box="height"`) use the same total height. The inner segments of bordered groups (`variant="segment"`) use 26 and 38 px so the two border pixels keep the outer boxes aligned. The top bar, Pane Tab Bar, Tab Toolbar, and Compose Strip all compose `Control` on this shared height axis so every bar keeps one uniform control height on desktop and preserves the 40 px coarse touch floor on mobile. Keep these dimensions aligned with `--ctl-h-bar` and `--ctl-h-bar-coarse`.
 
 The dev-only `/__controls` route shows the component gallery. Theme regression tests live alongside `themes.ts`, `signal-color-tokens.test.ts` and `globals.flair.test.ts`. Check resting, hover, keyboard focus and latched states for both pointer densities.

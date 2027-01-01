@@ -158,7 +158,14 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       ),
     );
     expect(screen.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
-    expect(screen.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeNull();
+    fireEvent.click(screen.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d"));
+    expect(
+      await screen.findByTestId("grid-v2-menu-link-unavailable-tab_7kf3m9x2qp4d"),
+    ).toHaveTextContent("Copy Link requires a registered HTTPS FQDN origin");
+    expect(screen.getByTestId("grid-v2-menu-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("grid-v2-menu-copy-id-tab_7kf3m9x2qp4d"));
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith("tab_7kf3m9x2qp4d");
 
     fireEvent.drop(screen.getByTestId("grid-v2-stage"), {
       dataTransfer: {

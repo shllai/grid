@@ -13,6 +13,7 @@ import {
 } from "@floating-ui/react";
 import { sendGridV2Terminal } from "@/api/grid-v2-client";
 import { ComposeStrip, type ComposeTerminalAdapter } from "@/components/compose-strip";
+import { Control } from "@/components/control";
 import {
   useGridV2Workspace,
   type GridV2LiveSnapshot,
@@ -255,9 +256,11 @@ export function GridV2PageCompose() {
 
   const targetPicker = (
     <>
-      <button
+      <Control
         ref={refs.setReference}
-        type="button"
+        variant="icon"
+        box="auto"
+        open={pickerOpen}
         data-testid="grid-v2-compose-target-picker"
         data-target-tab-id={selectedTargetTab.id}
         aria-label={`Compose target: ${selectedTargetTab.title}`}
@@ -266,7 +269,8 @@ export function GridV2PageCompose() {
         {...getReferenceProps({
           onMouseDown: (e) => e.preventDefault(),
         })}
-        className="inline-flex items-center gap-1.5 rounded border border-border bg-bg-card px-2 py-1 text-[11px] font-mono text-text-primary hover:border-text-secondary max-w-[180px] shrink-0 coarse:min-h-[36px]"
+        rest="border-border bg-bg-card text-text-primary hover:border-text-secondary"
+        className="gap-1.5 px-2 text-[11px] font-mono max-w-[180px]"
       >
         <span aria-hidden="true" className="text-text-muted shrink-0">
           &gt;_
@@ -275,7 +279,7 @@ export function GridV2PageCompose() {
         <span aria-hidden="true" className="text-text-muted shrink-0">
           ▾
         </span>
-      </button>
+      </Control>
 
       {pickerOpen && (
         <FloatingPortal>

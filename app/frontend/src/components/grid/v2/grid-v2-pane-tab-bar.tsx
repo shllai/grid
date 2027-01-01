@@ -11,6 +11,7 @@ import {
   useInteractions,
   useRole,
 } from "@floating-ui/react";
+import { Control, controlClass } from "@/components/control";
 import { HeadsetIcon } from "@/components/sidebar/icons";
 import { TileCloseGlyph } from "@/components/top-bar-icons";
 import { useOccludes } from "@/hooks/use-occludes";
@@ -154,7 +155,7 @@ export function GridV2PaneTabBar({
       data-testid={`grid-v2-pane-tab-bar-${pane.active_tab_id}`}
       role="tablist"
       aria-label="Pane tabs"
-      className="flex items-center gap-1 px-1.5 h-8 border-b border-border/70 bg-bg-card/80 shrink-0 min-w-0 overflow-x-auto select-none"
+      className="flex items-center gap-1 px-1.5 h-9 coarse:h-12 border-b border-border/70 bg-bg-card/80 shrink-0 min-w-0 overflow-x-auto select-none"
     >
       {pane.tab_ids.map((tid) => {
         const t = workspace.tabs[tid];
@@ -210,7 +211,11 @@ export function GridV2PaneTabBar({
               }
             }}
             title={`${t.title} · Drag to move`}
-            className={`group inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-mono max-w-[190px] min-w-0 shrink-0 cursor-pointer transition-colors ${
+            className={`group inline-flex items-center gap-1.5 rounded px-2 text-[11px] font-mono max-w-[190px] min-w-0 shrink-0 cursor-pointer transition-colors ${controlClass({
+              variant: "icon",
+              box: "height",
+              glint: false,
+            })} ${
               active
                 ? "bg-accent/20 text-text-primary border border-accent/60"
                 : "text-text-secondary hover:bg-bg-hover hover:text-text-primary border border-transparent"
@@ -258,7 +263,7 @@ export function GridV2PaneTabBar({
                 e.stopPropagation();
                 onCloseTab(t.id);
               }}
-              className="ml-0.5 rounded p-0.5 text-text-muted hover:text-signal-red hover:bg-bg-primary/60 shrink-0"
+              className="ml-0.5 inline-flex h-5 w-5 coarse:h-7 coarse:w-7 items-center justify-center rounded text-text-muted hover:text-signal-red hover:bg-bg-primary/60 shrink-0"
             >
               <TileCloseGlyph />
             </button>
@@ -266,9 +271,10 @@ export function GridV2PaneTabBar({
         );
       })}
 
-      <button
+      <Control
         ref={refs.setReference}
-        type="button"
+        variant="icon"
+        open={chooserOpen}
         data-testid={`grid-v2-pane-add-${pane.active_tab_id}`}
         aria-label="New Tab in this Pane"
         title="New Tab in this Pane"
@@ -276,10 +282,10 @@ export function GridV2PaneTabBar({
         {...getReferenceProps({
           onMouseDown: (e) => e.stopPropagation(),
         })}
-        className="inline-flex items-center justify-center rounded border border-border px-1.5 h-6 text-xs font-mono text-text-secondary hover:text-text-primary hover:bg-bg-hover shrink-0"
+        className="text-xs font-mono hover:text-text-primary"
       >
         +
-      </button>
+      </Control>
 
       {chooserOpen && (
         <FloatingPortal>
@@ -296,22 +302,22 @@ export function GridV2PaneTabBar({
             {TAB_KIND_CHOICES.map((choice) => {
               const meta = tabKindMeta(choice.kind);
               return (
-                <button
+                <Control
                   key={choice.kind}
-                  type="button"
+                  variant="menu-row"
                   role="menuitem"
                   data-testid={`grid-v2-pane-add-choice-${choice.kind}`}
                   onClick={() => {
                     setChooserOpen(false);
                     onCreateTabInPane(pane.active_tab_id, choice.kind);
                   }}
-                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                  className="rounded text-text-primary hover:bg-bg-hover"
                 >
                   <span aria-hidden="true" className="text-text-muted w-4 text-center">
                     {meta.glyph}
                   </span>
                   <span>{choice.label}</span>
-                </button>
+                </Control>
               );
             })}
           </div>

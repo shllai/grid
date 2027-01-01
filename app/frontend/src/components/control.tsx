@@ -5,11 +5,14 @@
  * single definition of every button-shaped control recipe — a recipe is never
  * re-typed at a call site):
  *
- *  - `icon` — the top-bar fixed squares: `TOP_BAR_BUTTON*` (28/40 bar axis,
- *    glint). `box: "height"` emits only the shared height axis
- *    (`TOP_BAR_BUTTON_H`) for content-width chips and bordered wrappers that
- *    carry their own border; `glint: false` drops the glint for the menu
- *    steppers that never carried it.
+ *  - `icon` — the bar-axis controls: `TOP_BAR_BUTTON*` (28/40 fixed squares,
+ *    glint). `box: "auto"` emits the same 28/40 bar height, rounded border,
+ *    flex centering, and state/disabled arms with content-driven width (for
+ *    labeled bar buttons like `OP ▾`, `Send`, `Filter ▾`, `targetPicker`).
+ *    `box: "height"` emits only the shared height axis (`TOP_BAR_BUTTON_H`)
+ *    for content-width chips and bordered wrappers that carry their own
+ *    border; `glint: false` drops the glint for the menu steppers that never
+ *    carried it.
  *  - `chip` — the bottom-bar kbd chips (`KBD_*`, 33×35 fine / 40 coarse).
  *    `ringed` selects the borderless F▴-menu key-cell recipe (`FN_ITEM_*`,
  *    40 flat — the bar renders coarse-only) whose state arm is the plain
@@ -99,6 +102,8 @@ const MENU_ROW_CHECKED = "text-text-primary hover:bg-bg-card";
  *
  *  - `TOP_BAR_BUTTON_BASE` — geometry only (fixed square, rounded border box,
  *    centering, `shrink-0`). No color tokens.
+ *  - `TOP_BAR_PILL_BASE` — same bar height, rounded border box, centering, and
+ *    `shrink-0` with content-driven width (no fixed width).
  *  - `TOP_BAR_BUTTON_REST` — the resting/hover color treatment.
  *  - `TOP_BAR_BUTTON_H` — the shared HEIGHT axis alone, for content-width
  *    chips that carry their OWN border (UpdateChip) and must align with the
@@ -110,6 +115,8 @@ const MENU_ROW_CHECKED = "text-text-primary hover:bg-bg-card";
  */
 const TOP_BAR_BUTTON_BASE =
   "w-[28px] h-[28px] coarse:w-[40px] coarse:h-[40px] rounded border transition-colors flex items-center justify-center shrink-0"; // lockstep: --ctl-h-bar (fine) / --ctl-h-bar-coarse
+const TOP_BAR_PILL_BASE =
+  "h-[28px] coarse:h-[40px] rounded border transition-colors inline-flex items-center justify-center shrink-0"; // lockstep: --ctl-h-bar (fine) / --ctl-h-bar-coarse
 const TOP_BAR_BUTTON_REST =
   "border-border text-text-secondary hover:border-text-secondary";
 const TOP_BAR_BUTTON_H = "h-[28px] coarse:h-[40px]"; // lockstep: --ctl-h-bar / --ctl-h-bar-coarse
@@ -236,9 +243,11 @@ export type ControlClassOptions = ControlClassCommon &
         variant: "icon";
         /** `false` drops `rk-glint` (the menu steppers never carried it). */
         glint?: boolean;
-        /** `height` emits only the shared height axis (content-width chips,
+        /** `square` (default) fixes 28×28 / 40×40; `auto` keeps the 28/40 bar
+         *  height with content-driven width and full border/state composition;
+         *  `height` emits only the shared height axis (content-width chips,
          *  bordered wrappers). */
-        box?: "square" | "height";
+        box?: "square" | "height" | "auto";
         /** Rest-arm override (the sidebar toggle's primary-ink arm, the
          *  update chip's always-green arm). */
         rest?: string;
@@ -319,9 +328,10 @@ export function controlClass(options: ControlClassOptions): string {
         break;
       }
       const arm = options.pressed || options.open;
+      const base = options.box === "auto" ? TOP_BAR_PILL_BASE : TOP_BAR_BUTTON_BASE;
       out = arm
-        ? `${glint}${TOP_BAR_BUTTON_BASE} ${LATCHED_WELL_BORDERED}`
-        : `${glint}${TOP_BAR_BUTTON_BASE} ${options.rest ?? TOP_BAR_BUTTON_REST}`;
+        ? `${glint}${base} ${LATCHED_WELL_BORDERED}`
+        : `${glint}${base} ${options.rest ?? TOP_BAR_BUTTON_REST}`;
       if (disabled !== undefined) out += ` ${DISABLED_BORDERED}`;
       break;
     }
@@ -382,7 +392,7 @@ interface ControlOwnProps {
   open?: boolean;
   disabled?: boolean;
   glint?: boolean;
-  box?: "square" | "height";
+  box?: "square" | "height" | "auto";
   ringed?: boolean;
   base?: string;
   rest?: string;

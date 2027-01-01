@@ -80,7 +80,13 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
       "false",
     );
     await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
-    await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeVisible();
+    await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toHaveCount(0);
+    await page.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d").click();
+    await expect(page.getByTestId("grid-v2-menu-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
+    await expect(
+      page.getByTestId("grid-v2-menu-link-unavailable-tab_7kf3m9x2qp4d"),
+    ).toContainText("Copy Link requires a registered HTTPS FQDN origin");
+    await page.keyboard.press("Escape");
 
     // Cross-host drag payload dropped onto MacBook stage is refused without issuing /move
     await page.getByTestId("grid-v2-stage").evaluate((el) => {

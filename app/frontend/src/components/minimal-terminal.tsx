@@ -236,8 +236,16 @@ export function TtyUsagePopover({
         triggerAriaLabel={`Agent usage details: ${name}`}
         triggerClassName={
           compact
-            ? "rk-shell-no-drag inline-flex shrink-0 min-w-[24px] items-center justify-center gap-1.5 whitespace-nowrap rounded px-1 py-0.5 text-[11px] tabular-nums text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary"
-            : "rk-shell-no-drag inline-flex shrink-0 min-w-[24px] items-center justify-center gap-1.5 whitespace-nowrap rounded px-1.5 py-0.5 text-xs tabular-nums text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary"
+            ? `rk-shell-no-drag inline-flex shrink-0 min-w-[24px] items-center justify-center gap-1.5 whitespace-nowrap rounded px-1.5 text-[11px] tabular-nums text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary ${controlClass({
+                variant: "icon",
+                box: "height",
+                glint: false,
+              })}`
+            : `rk-shell-no-drag inline-flex shrink-0 min-w-[24px] items-center justify-center gap-1.5 whitespace-nowrap rounded px-1.5 text-xs tabular-nums text-text-secondary transition-colors hover:bg-bg-card hover:text-text-primary ${controlClass({
+                variant: "icon",
+                box: "height",
+                glint: false,
+              })}`
         }
         trigger={
           <>

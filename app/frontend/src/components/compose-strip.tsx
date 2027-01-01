@@ -9,7 +9,7 @@ import { chordHintFor } from "@/lib/keybindings";
 import { ApiError, DAEMON_SERVER, sendOperatorRequest, sendToWindow, type WindowSendMode } from "@/api/client";
 import { resolveGridV2Target } from "@/api/grid-v2-client";
 import { useToast } from "@/components/toast";
-import { controlClass } from "@/components/control";
+import { Control } from "@/components/control";
 import { INPUT_FOCUS } from "@/components/controls";
 import { OperatorContextChip } from "@/components/operator-context-chip";
 import { getOperatorChatTarget, useOperatorChatChip } from "@/lib/operator-chat";
@@ -343,7 +343,7 @@ function CollapsedTongue() {
         // body, whose focus-on-open effect takes the textarea.
         onMouseDown={preventFocusSteal}
         onClick={toggleComposeStrip}
-        className="rk-glint flex w-full items-center gap-2 rounded text-xs leading-none text-text-secondary transition-colors hover:text-text-primary coarse:min-h-[36px]"
+        className="rk-glint flex w-full items-center gap-2 rounded text-xs leading-none text-text-secondary transition-colors hover:text-text-primary coarse:min-h-[40px]"
       >
         <span aria-hidden="true">a▏</span>
         <span>Compose</span>
@@ -378,7 +378,7 @@ function NoTargetTongue() {
         role="status"
         data-testid="compose-tongue"
         data-state="no-target"
-        className="flex w-full items-center gap-2 text-xs leading-none text-text-secondary coarse:min-h-[36px]"
+        className="flex w-full items-center gap-2 text-xs leading-none text-text-secondary coarse:min-h-[40px]"
       >
         <span aria-hidden="true">a▏</span>
         <span>{NO_TARGET_COPY}</span>
@@ -1335,9 +1335,10 @@ function ComposeStripExpanded({
   // sibling of the strip body, so the compact⇄card morph re-styles and
   // reorders them via classes without ever moving them in the tree: the DOM
   // nodes (and the textarea's focus) survive the morph.
-  const chipTone = isCard
-    ? "border border-transparent hover:border-border"
-    : "border border-border hover:border-text-secondary";
+  const chipRest = isCard
+    ? "border-transparent text-text-secondary hover:border-border hover:text-text-primary"
+    : undefined;
+  const cardDisabledBorder = isCard ? "disabled:hover:border-transparent" : "";
   const textareaEl = (
     <textarea
       key="ta"
@@ -1411,13 +1412,13 @@ function ComposeStripExpanded({
       // In the card the textarea is full-width, transparent, and borderless —
       // the card wrapper carries the chrome (including the focused green
       // border via focus-within). In the compact row it wears its own border
-      // and takes the flexible middle slot; the coarse sizing (py-[9px] +
-      // the 16px text-xs line + 2px borders = 36px, floored by min-h-[36px])
-      // keeps the one-line box flush with its flanking chips.
+      // and takes the flexible middle slot; sizing matches the shared Control
+      // bar axis (28px fine / 40px coarse: py-[5px] + 16px line + 2px border
+      // = 28px; py-[11px] + 16px line + 2px border = 40px).
       className={
         isCard
           ? "w-full min-w-0 min-h-0 resize-none border-0 bg-transparent px-1 py-1 font-mono text-xs text-text-primary placeholder:text-text-secondary outline-none disabled:opacity-40"
-          : `order-3 flex-1 min-w-0 resize-none rounded border border-border bg-bg-card px-2 font-mono text-xs text-text-primary placeholder:text-text-secondary ${INPUT_FOCUS} disabled:opacity-40 ${coarsePointer ? "min-h-[36px] py-[9px]" : "min-h-0 py-1.5"}`
+          : `order-3 flex-1 min-w-0 resize-none rounded border border-border bg-bg-card px-2 font-mono text-xs text-text-primary placeholder:text-text-secondary ${INPUT_FOCUS} disabled:opacity-40 ${coarsePointer ? "min-h-[40px] py-[11px]" : "min-h-[28px] py-[5px]"}`
       }
     />
   );
@@ -1440,15 +1441,16 @@ function ComposeStripExpanded({
   // disabled) and carries the live status — the old standalone `Uploading…`
   // text stole row width exactly when an upload appends path lines.
   const attachChip = (
-    <button
+    <Control
       key="attach"
-      type="button"
+      variant="icon"
+      rest={chipRest}
       aria-label="Upload file"
       disabled={!canUpload || uploading}
       aria-busy={uploading || undefined}
       onMouseDown={preventFocusSteal}
       onClick={() => uploadInputRef.current?.click()}
-      className={`rk-glint shrink-0 rounded px-2 py-1.5 text-xs text-text-secondary transition-colors disabled:opacity-50 coarse:min-h-[36px] ${chipTone} ${isCard ? "" : "order-1"}`}
+      className={`text-xs ${cardDisabledBorder} ${isCard ? "" : "order-1"}`}
     >
       <span aria-hidden="true" className={uploading ? "animate-pulse" : undefined}>{"📎"}</span>
       {uploading && (
@@ -1456,14 +1458,16 @@ function ComposeStripExpanded({
           Uploading…
         </span>
       )}
-    </button>
+    </Control>
   );
   const insertTabChip = (
     <Tip label="Insert tab link (@tab)" placement="top">
-      <button
+      <Control
         key="insert-tab"
         ref={setTabPickerAnchor}
-        type="button"
+        variant="icon"
+        open={tabPickerMode !== "closed"}
+        rest={chipRest}
         aria-label="Insert tab link"
         aria-expanded={tabPickerMode === "button"}
         disabled={!hasTarget}
@@ -1479,41 +1483,31 @@ function ComposeStripExpanded({
           }
         }}
         data-testid="compose-strip-insert-tab"
-        className={controlClass({
-          variant: "toggle",
-          base: `rk-glint inline-flex shrink-0 items-center justify-center rounded px-2 py-1.5 text-xs transition-colors disabled:opacity-50 coarse:min-h-[36px] coarse:min-w-[36px] ${isCard ? "" : "order-1"}`,
-          rest: `text-text-secondary ${chipTone}`,
-          onBorder: true,
-          pressed: tabPickerMode !== "closed",
-        })}
+        className={`text-xs ${cardDisabledBorder} ${isCard ? "" : "order-1"}`}
       >
         <LinkGlyph />
-      </button>
+      </Control>
     </Tip>
   );
   const historyChip = (
-    <button
+    <Control
       key="history"
       ref={setHistoryAnchor}
-      type="button"
+      variant="icon"
+      open={historyOpen}
+      rest={chipRest}
       aria-label="Recall sent text"
       aria-expanded={historyOpen}
       aria-controls={historyOpen ? "compose-history-list" : undefined}
       onMouseDown={preventFocusSteal}
       onClick={() => setHistoryOpen((open) => !open)}
       data-testid="compose-strip-history"
-      className={controlClass({
-        variant: "toggle",
-        base: "rk-glint shrink-0 rounded px-2 py-1.5 text-xs transition-colors coarse:min-h-[36px] coarse:min-w-[36px]",
-        rest: `text-text-secondary ${chipTone}`,
-        onBorder: true,
-        pressed: historyOpen,
-      })}
+      className="text-xs"
     >
-      {/* text-lg matches the attach chip's emoji weight — the button box is
+      {/* text-base matches the attach chip's emoji weight — the button box is
           size-fixed, so only the glyph scales. */}
-      <span aria-hidden="true" className="text-lg leading-none">↺</span>
-    </button>
+      <span aria-hidden="true" className="text-base leading-none">↺</span>
+    </Control>
   );
   // The `a|` close affordance — fine pointers only (dropped on coarse, where
   // the bottom-bar `a▏` chip, the `Compose: Toggle` palette action, and
@@ -1522,17 +1516,18 @@ function ComposeStripExpanded({
   // `toggleComposeStrip` path as the header × and the chord.
   const closeChip = (
     <Tip label="Close compose strip" placement="top">
-      <button
+      <Control
         key="close"
-        type="button"
+        variant="icon"
+        rest={chipRest}
         aria-label="Close compose strip (a|)"
         onMouseDown={preventFocusSteal}
         onClick={toggleComposeStrip}
         data-testid="compose-strip-a-close"
-        className={`rk-glint shrink-0 rounded px-2 py-1.5 text-xs text-text-secondary transition-colors coarse:min-h-[36px] ${chipTone} ${isCard ? "" : "order-2"}`}
+        className={`text-xs ${isCard ? "" : "order-2"}`}
       >
         <span aria-hidden="true">{"a|"}</span>
-      </button>
+      </Control>
     </Tip>
   );
   // The coarse-only ⏎ chip — the Shift+Enter local-newline path mobile
@@ -1540,18 +1535,19 @@ function ComposeStripExpanded({
   // non-empty (both terminal targets and selection broadcast, since plain
   // Enter sends in both). No Tip — tips never render on coarse pointers.
   const newlineChip = (
-    <button
+    <Control
       key="newline"
-      type="button"
+      variant="icon"
+      rest={chipRest}
       aria-label="Insert newline"
       disabled={!hasTarget}
       onMouseDown={preventFocusSteal}
       onClick={insertLocalNewline}
       data-testid="compose-strip-newline"
-      className={`rk-glint shrink-0 rounded px-2 py-1.5 text-xs leading-none text-text-secondary transition-colors disabled:opacity-50 coarse:min-h-[36px] coarse:min-w-[36px] ${chipTone}`}
+      className={`text-xs leading-none ${cardDisabledBorder}`}
     >
-      <span aria-hidden="true" className="text-lg leading-none">{"⏎"}</span>
-    </button>
+      <span aria-hidden="true" className="text-base leading-none">{"⏎"}</span>
+    </Control>
   );
   // Insert stages compose text into the terminal via bracketed paste without
   // sending (`insert-line` wire mode, Alt+Enter chord). Fine pointers only,
@@ -1559,15 +1555,17 @@ function ComposeStripExpanded({
   // anyway while empty.
   const insertChip = (
     <Tip label="Append to terminal without sending" kbd={composeInsertKeycap()} placement="top">
-      <button
+      <Control
         key="insert"
-        type="button"
+        variant="icon"
+        box="auto"
+        rest={chipRest}
         aria-label="Insert without sending"
         disabled={!canInsert}
         onMouseDown={preventFocusSteal}
         onClick={() => send("insert")}
         data-testid="compose-strip-insert"
-        className={`rk-glint inline-flex shrink-0 items-center gap-1 rounded px-2 py-1.5 text-xs text-text-secondary transition-colors disabled:opacity-40 disabled:cursor-not-allowed coarse:min-h-[36px] ml-auto ${chipTone}`}
+        className={`gap-1 px-2 text-xs ml-auto ${cardDisabledBorder}`}
       >
         <span>Insert</span>
         <kbd
@@ -1576,7 +1574,7 @@ function ComposeStripExpanded({
         >
           {composeInsertPill()}
         </kbd>
-      </button>
+      </Control>
     </Tip>
   );
   // Send mirrors Enter (with Cmd/Ctrl+Enter as a silent alias), including the
@@ -1588,19 +1586,17 @@ function ComposeStripExpanded({
       kbd="Enter"
       placement="top"
     >
-      <button
+      <Control
         key="send"
-        type="button"
+        variant="icon"
+        box="auto"
+        open={!(composerEmpty && !isSelectionTarget)}
         aria-label="Send text"
         disabled={!canSubmit}
         onMouseDown={preventFocusSteal}
         onClick={() => send("submit")}
         data-testid="compose-strip-send"
-        className={controlClass({
-          variant: "toggle",
-          base: `rk-glint inline-flex shrink-0 items-center gap-1 rounded border px-3 py-1.5 text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed coarse:min-h-[36px] ${isCard ? (coarsePointer ? "ml-auto" : "") : "order-4"}`,
-          pressed: !(composerEmpty && !isSelectionTarget),
-        })}
+        className={`gap-1 px-3 text-xs ${isCard ? (coarsePointer ? "ml-auto" : "") : "order-4"}`}
       >
         <span>{sending ? "Sending…" : "Send"}</span>
         {!coarsePointer && isCard && !sending && (
@@ -1611,7 +1607,7 @@ function ComposeStripExpanded({
             {composeSubmitPill()}
           </kbd>
         )}
-      </button>
+      </Control>
     </Tip>
   );
 
@@ -1625,17 +1621,17 @@ function ComposeStripExpanded({
       <span data-testid="compose-strip-target" className={hasTarget ? "text-text-primary" : "italic"}>
         {hasTarget ? targetName : "no target"}
       </span>
-      <button
-        type="button"
+      <Control
+        variant="icon"
         aria-label="Close compose strip"
         title="Close compose strip"
         onMouseDown={preventFocusSteal}
         onClick={toggleComposeStrip}
         data-testid="compose-strip-close"
-        className="rk-glint ml-auto shrink-0 rounded border border-border px-1.5 py-0.5 text-xs leading-none text-text-secondary transition-colors hover:border-text-secondary coarse:min-h-[36px] coarse:min-w-[36px]"
+        className="ml-auto text-xs leading-none"
       >
         ×
-      </button>
+      </Control>
     </div>
   );
 

@@ -11,6 +11,7 @@ import {
   useInteractions,
   useRole,
 } from "@floating-ui/react";
+import { Control, controlClass } from "@/components/control";
 import { Dialog } from "@/components/dialog";
 import { TtyUsagePopover } from "@/components/minimal-terminal";
 import {
@@ -321,7 +322,7 @@ export function GridV2TabToolbar({
       <div
         data-testid={`grid-v2-tab-toolbar-${tab.id}`}
         data-toolbar-mode={isSolo ? "solo" : "multi"}
-        className="flex items-center justify-between gap-2 px-2 h-9 border-b border-border bg-bg-card shrink-0 min-w-0 font-mono text-xs select-none"
+        className="flex items-center justify-between gap-2 px-2 h-9 coarse:h-12 border-b border-border bg-bg-card shrink-0 min-w-0 font-mono text-xs select-none"
       >
         {/* Left identity / multi-Tab non-duplicate context */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -347,7 +348,11 @@ export function GridV2TabToolbar({
                 onDragEndTab?.();
               }}
               title={`Drag ${tab.title} to another Page`}
-              className="inline-flex items-center gap-1.5 min-w-0 max-w-[260px] rounded px-1 py-0.5 cursor-grab active:cursor-grabbing hover:bg-bg-hover"
+              className={`inline-flex items-center gap-1.5 min-w-0 max-w-[260px] rounded px-1.5 cursor-grab active:cursor-grabbing hover:bg-bg-hover ${controlClass({
+                variant: "icon",
+                box: "height",
+                glint: false,
+              })}`}
             >
               <GripDotsGlyph />
               <span aria-hidden="true" className="text-text-muted shrink-0">
@@ -359,30 +364,6 @@ export function GridV2TabToolbar({
               >
                 {tab.title}
               </span>
-              {operator && (
-                <button
-                  ref={canManageOperator ? opMenuFloating.refs.setReference : undefined}
-                  type="button"
-                  data-testid={`grid-v2-toolbar-operator-${tab.id}`}
-                  data-operator-role={opMeta.roleKind}
-                  title={opMeta.label}
-                  aria-label={opMeta.label}
-                  {...(canManageOperator
-                    ? opMenuInteractions.getReferenceProps({
-                        onClick: (e) => e.stopPropagation(),
-                        onMouseDown: (e) => e.stopPropagation(),
-                      })
-                    : {})}
-                  className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] shrink-0 ${
-                    opMeta.roleKind === "host"
-                      ? "bg-accent-green/15 text-accent-green"
-                      : "bg-accent/15 text-accent"
-                  }`}
-                >
-                  <HeadsetIcon />
-                  <span>{opMeta.shortLabel}</span>
-                </button>
-              )}
             </div>
           ) : (
             <>
@@ -396,50 +377,57 @@ export function GridV2TabToolbar({
                   >
                     {terminalView.cwd || "—"}
                   </span>
-                  {operator && (
-                    <button
-                      ref={canManageOperator ? opMenuFloating.refs.setReference : undefined}
-                      type="button"
-                      data-testid={`grid-v2-toolbar-operator-${tab.id}`}
-                      data-operator-role={opMeta.roleKind}
-                      title={opMeta.label}
-                      aria-label={opMeta.label}
-                      {...(canManageOperator
-                        ? opMenuInteractions.getReferenceProps({
-                            onClick: (e) => e.stopPropagation(),
-                            onMouseDown: (e) => e.stopPropagation(),
-                          })
-                        : {})}
-                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] shrink-0 ${
-                        opMeta.roleKind === "host"
-                          ? "bg-accent-green/15 text-accent-green"
-                          : "bg-accent/15 text-accent"
-                      }`}
-                    >
-                      <HeadsetIcon />
-                      <span>{opMeta.shortLabel}</span>
-                    </button>
-                  )}
                 </div>
               )}
             </>
           )}
 
+          {operator && (isSolo || Boolean(terminalView)) && (
+            <Control
+              ref={canManageOperator ? opMenuFloating.refs.setReference : undefined}
+              variant="icon"
+              box="auto"
+              open={canManageOperator && opMenuOpen}
+              data-testid={`grid-v2-toolbar-operator-${tab.id}`}
+              data-operator-role={opMeta.roleKind}
+              title={opMeta.label}
+              aria-label={opMeta.label}
+              {...(canManageOperator
+                ? opMenuInteractions.getReferenceProps({
+                    onClick: (e) => e.stopPropagation(),
+                    onMouseDown: (e) => e.stopPropagation(),
+                  })
+                : {})}
+              rest={
+                opMeta.roleKind === "host"
+                  ? "border-accent-green/40 bg-accent-green/15 text-accent-green hover:border-accent-green"
+                  : "border-accent/40 bg-accent/15 text-accent hover:border-accent"
+              }
+              className="gap-1 px-1.5 text-[11px]"
+            >
+              <HeadsetIcon />
+              <span>{opMeta.shortLabel}</span>
+            </Control>
+          )}
+
           {canManageOperator && !operator && (
-            <button
+            <Control
               ref={opMenuFloating.refs.setReference}
-              type="button"
+              variant="icon"
+              box="auto"
+              open={opMenuOpen}
               data-testid={`grid-v2-toolbar-operator-btn-${tab.id}`}
               aria-label="Assign Operator Role"
               title="Assign as Plan or Host Operator"
+              aria-expanded={opMenuOpen}
               {...opMenuInteractions.getReferenceProps({
                 onMouseDown: (e) => e.stopPropagation(),
               })}
-              className="inline-flex items-center gap-0.5 rounded border border-border px-1 py-0.5 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover shrink-0"
+              className="gap-1 px-1.5 text-[11px] min-w-[28px] coarse:min-w-[40px] hover:text-text-primary"
             >
               <HeadsetIcon />
               <span className="hidden sm:inline">OP ▾</span>
-            </button>
+            </Control>
           )}
 
           {canManageOperator && opMenuOpen && (
@@ -550,14 +538,20 @@ export function GridV2TabToolbar({
                 value={urlDraft}
                 onChange={(e) => setUrlDraft(e.target.value)}
                 placeholder="https://…"
-                className="min-w-0 flex-1 rounded border border-border bg-bg-primary px-2 py-0.5 text-[11px] text-text-primary outline-none focus:border-accent"
+                className={`min-w-0 flex-1 rounded border border-border bg-bg-primary px-2 text-[11px] text-text-primary outline-none focus:border-accent ${controlClass({
+                  variant: "icon",
+                  box: "height",
+                  glint: false,
+                })}`}
               />
-              <button
+              <Control
                 type="submit"
-                className="rounded border border-border px-1.5 py-0.5 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover shrink-0"
+                variant="icon"
+                box="auto"
+                className="px-2 text-[11px] hover:text-text-primary"
               >
                 Go
-              </button>
+              </Control>
             </form>
           )}
 
@@ -570,16 +564,21 @@ export function GridV2TabToolbar({
                 <div
                   role="group"
                   aria-label="Plan view mode"
-                  className="inline-flex rounded border border-border bg-bg-primary p-0.5 shrink-0"
+                  className={`inline-flex items-center overflow-hidden rounded border border-border bg-bg-primary shrink-0 ${controlClass({
+                    variant: "icon",
+                    box: "height",
+                    glint: false,
+                  })}`}
                 >
                   {(["dag", "list"] as const).map((mode) => {
                     const active = (planView.viewport.mode ?? "dag") === mode;
                     return (
-                      <button
+                      <Control
                         key={mode}
-                        type="button"
+                        variant="segment"
+                        flush
+                        pressed={active}
                         data-testid={`grid-v2-plan-mode-${tab.id}-${mode}`}
-                        aria-pressed={active}
                         onClick={() => {
                           if (onUpdatePlanMode) {
                             onUpdatePlanMode(tab.id, mode);
@@ -587,14 +586,10 @@ export function GridV2TabToolbar({
                             onUpdatePlanViewport(tab.id, { ...planView.viewport, mode });
                           }
                         }}
-                        className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
-                          active
-                            ? "bg-accent/20 text-accent font-semibold"
-                            : "text-text-secondary hover:text-text-primary"
-                        }`}
+                        className="inline-flex items-center justify-center px-2 text-[10px] uppercase font-semibold"
                       >
                         {mode}
-                      </button>
+                      </Control>
                     );
                   })}
                 </div>
@@ -604,7 +599,11 @@ export function GridV2TabToolbar({
                 <span
                   data-testid={`grid-v2-plan-progress-${tab.id}`}
                   title={`${planSummary.done} of ${planSummary.total} issues done`}
-                  className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[10px] text-text-secondary tabular-nums shrink-0"
+                  className={`inline-flex items-center rounded border border-border bg-bg-primary px-2 text-[10px] text-text-secondary tabular-nums shrink-0 ${controlClass({
+                    variant: "icon",
+                    box: "height",
+                    glint: false,
+                  })}`}
                 >
                   {planSummary.done}/{planSummary.total}
                 </span>
@@ -622,44 +621,51 @@ export function GridV2TabToolbar({
                   <div
                     role="group"
                     aria-label="DAG zoom controls"
-                    className="inline-flex items-center gap-0.5 rounded border border-border bg-bg-primary px-1 py-0.5 shrink-0"
+                    className={`inline-flex items-center overflow-hidden rounded border border-border bg-bg-primary shrink-0 ${controlClass({
+                      variant: "icon",
+                      box: "height",
+                      glint: false,
+                    })}`}
                   >
-                    <button
-                      type="button"
+                    <Control
+                      variant="segment"
+                      flush
                       data-testid={`grid-v2-plan-zoom-out-${tab.id}`}
                       aria-label="Zoom DAG out"
                       title="Zoom out"
                       onClick={() => onPlanZoomAction({ delta: -0.1 })}
-                      className="rounded px-1 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                      className="inline-flex items-center justify-center px-1.5 text-[11px] hover:bg-bg-hover"
                     >
                       −
-                    </button>
+                    </Control>
                     <span
                       data-testid={`grid-v2-plan-zoom-pct-${tab.id}`}
-                      className="min-w-[3.2ch] text-center text-[10px] text-text-muted tabular-nums"
+                      className="min-w-[3.2ch] px-1 text-center text-[10px] text-text-muted tabular-nums"
                     >
                       {Math.round((planSummary?.zoom ?? planView.viewport.zoom ?? 1) * 100)}%
                     </span>
-                    <button
-                      type="button"
+                    <Control
+                      variant="segment"
+                      flush
                       data-testid={`grid-v2-plan-zoom-in-${tab.id}`}
                       aria-label="Zoom DAG in"
                       title="Zoom in"
                       onClick={() => onPlanZoomAction({ delta: 0.1 })}
-                      className="rounded px-1 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                      className="inline-flex items-center justify-center px-1.5 text-[11px] hover:bg-bg-hover"
                     >
                       +
-                    </button>
-                    <button
-                      type="button"
+                    </Control>
+                    <Control
+                      variant="segment"
+                      flush
                       data-testid={`grid-v2-plan-zoom-fit-${tab.id}`}
                       aria-label="Fit DAG"
                       title="Fit DAG"
                       onClick={() => onPlanZoomAction({ fit: true })}
-                      className="rounded px-1 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                      className="inline-flex items-center justify-center px-1.5 text-[10px] hover:bg-bg-hover"
                     >
                       Fit
-                    </button>
+                    </Control>
                   </div>
                 )}
 
@@ -671,18 +677,21 @@ export function GridV2TabToolbar({
 
               {onUpdatePlanViewport && (
                 <>
-                  <button
+                  <Control
                     ref={planFilterFloating.refs.setReference}
-                    type="button"
+                    variant="icon"
+                    box="auto"
+                    open={planFilterOpen}
                     data-testid={`grid-v2-plan-filter-btn-${tab.id}`}
                     aria-expanded={planFilterOpen}
                     title="Filter plan issues"
                     {...planFilterInteractions.getReferenceProps()}
-                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] shrink-0 ${
+                    rest={
                       planView.filters.bucket !== "ALL" || planView.filters.showCanceled
-                        ? "border-accent/60 bg-accent/15 text-accent"
-                        : "border-border bg-bg-primary text-text-secondary hover:text-text-primary"
-                    }`}
+                        ? "border-accent/60 bg-accent/15 text-accent hover:border-accent"
+                        : "border-border bg-bg-primary text-text-secondary hover:border-text-secondary hover:text-text-primary"
+                    }
+                    className="gap-1 px-2 text-[10px]"
                   >
                     <span>
                       {planView.filters.bucket !== "ALL"
@@ -695,7 +704,7 @@ export function GridV2TabToolbar({
                       </span>
                     )}
                     <span aria-hidden="true">▾</span>
-                  </button>
+                  </Control>
                   {planFilterOpen && (
                     <FloatingPortal>
                       <div
@@ -818,36 +827,41 @@ export function GridV2TabToolbar({
               {planView && (
                 <div className="flex items-center gap-1 shrink-0">
                   {onPlanEditAuthority && (
-                    <button
-                      type="button"
+                    <Control
+                      variant="icon"
+                      box="auto"
                       data-testid={`grid-v2-plan-authority-${tab.id}`}
                       title="Change plan authority (explore / build / deliver)"
                       onClick={onPlanEditAuthority}
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold shrink-0 ${
+                      rest={
                         planSummary?.authority === "deliver"
-                          ? "border-signal-green/50 bg-signal-green/10 text-signal-green"
+                          ? "border-signal-green/50 bg-signal-green/10 text-signal-green hover:border-signal-green"
                           : planSummary?.authority === "explore"
-                            ? "border-signal-yellow/50 bg-signal-yellow/10 text-signal-yellow"
+                            ? "border-signal-yellow/50 bg-signal-yellow/10 text-signal-yellow hover:border-signal-yellow"
                             : "border-border bg-bg-primary text-text-secondary hover:border-accent hover:text-text-primary"
-                      }`}
+                      }
+                      className="px-2 font-mono text-[10px] font-semibold"
                     >
                       auth: {planSummary?.authority ?? "build"} ▾
-                    </button>
+                    </Control>
                   )}
                   {onPlanEditBaseBranch && (
-                    <button
-                      type="button"
+                    <Control
+                      variant="icon"
+                      box="auto"
                       data-testid={`grid-v2-plan-base-${tab.id}`}
                       title="Edit forward-only base_branch"
                       onClick={onPlanEditBaseBranch}
-                      className="rounded border border-border bg-bg-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-text-secondary hover:border-accent hover:text-text-primary shrink-0 max-w-[140px] truncate"
+                      rest="border-border bg-bg-primary text-text-secondary hover:border-accent hover:text-text-primary"
+                      className="px-2 font-mono text-[10px] font-semibold max-w-[140px] truncate"
                     >
                       base: {planSummary?.baseBranch || "default"} ▾
-                    </button>
+                    </Control>
                   )}
                   {onPlanPauseToggle && (
-                    <button
-                      type="button"
+                    <Control
+                      variant="icon"
+                      box="auto"
                       data-testid={`grid-v2-plan-pause-${tab.id}`}
                       aria-pressed={Boolean(planSummary?.paused)}
                       title={
@@ -856,34 +870,39 @@ export function GridV2TabToolbar({
                           : "Pause new dispatch (running workers continue)"
                       }
                       onClick={onPlanPauseToggle}
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                      rest={
                         planSummary?.paused
-                          ? "border-signal-yellow bg-signal-yellow/15 text-signal-yellow"
-                          : "border-border bg-bg-primary text-text-secondary hover:text-text-primary"
-                      }`}
+                          ? "border-signal-yellow bg-signal-yellow/15 text-signal-yellow hover:border-signal-yellow"
+                          : "border-border bg-bg-primary text-text-secondary hover:border-text-secondary hover:text-text-primary"
+                      }
+                      className="px-2 text-[10px] font-semibold"
                     >
                       {planSummary?.paused ? "▶ Resume" : "⏸ Pause"}
-                    </button>
+                    </Control>
                   )}
                   {onPlanRetarget && (
-                    <button
-                      type="button"
+                    <Control
+                      variant="icon"
+                      box="auto"
                       data-testid={`grid-v2-plan-retarget-${tab.id}`}
                       title="Preview and retarget active plan"
                       onClick={onPlanRetarget}
-                      className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-text-secondary hover:border-signal-yellow/60 hover:text-signal-yellow shrink-0"
+                      rest="border-border bg-bg-primary text-text-secondary hover:border-signal-yellow/60 hover:text-signal-yellow"
+                      className="px-2 text-[10px] font-semibold"
                     >
                       Retarget…
-                    </button>
+                    </Control>
                   )}
                 </div>
               )}
 
               {planBinding && (onAssignPlanOperator || onClearPlanOperator) && (
                 <>
-                  <button
+                  <Control
                     ref={planOpFloating.refs.setReference}
-                    type="button"
+                    variant="icon"
+                    box="auto"
+                    open={planOpMenuOpen}
                     data-testid={`grid-v2-plan-operator-pill-${tab.id}`}
                     aria-expanded={planOpMenuOpen}
                     title={
@@ -892,18 +911,19 @@ export function GridV2TabToolbar({
                         : "Assign Plan Operator Tab"
                     }
                     {...planOpInteractions.getReferenceProps()}
-                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] shrink-0 max-w-[150px] ${
+                    rest={
                       planOperatorTab
-                        ? "border-accent/50 bg-accent/15 text-accent"
-                        : "border-border bg-bg-primary text-text-secondary hover:text-text-primary"
-                    }`}
+                        ? "border-accent/50 bg-accent/15 text-accent hover:border-accent"
+                        : "border-border bg-bg-primary text-text-secondary hover:border-text-secondary hover:text-text-primary"
+                    }
+                    className="gap-1 px-2 text-[10px] max-w-[150px]"
                   >
                     <HeadsetIcon />
                     <span className="truncate">
                       {planOperatorTab ? `OP: ${planOperatorTab.title}` : "No Operator"}
                     </span>
                     <span aria-hidden="true">▾</span>
-                  </button>
+                  </Control>
                   {planOpMenuOpen && (
                     <FloatingPortal>
                       <div
@@ -1007,20 +1027,17 @@ export function GridV2TabToolbar({
                 const label =
                   sec === "all" && width < 520 ? "All" : SETTINGS_TAB_LABELS[sec];
                 return (
-                  <button
+                  <Control
                     key={sec}
-                    type="button"
+                    variant="icon"
+                    box="auto"
+                    pressed={active}
                     data-testid={`grid-v2-settings-section-${tab.id}-${sec}`}
-                    aria-pressed={active}
                     onClick={() => onUpdateSettingsSection(tab.id, sec)}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] shrink-0 ${
-                      active
-                        ? "border-accent text-accent bg-accent/10 font-semibold"
-                        : "border-border text-text-secondary hover:text-text-primary"
-                    }`}
+                    className="px-2 text-[10px] hover:text-text-primary"
                   >
                     {label}
-                  </button>
+                  </Control>
                 );
               })}
             </div>
@@ -1039,32 +1056,33 @@ export function GridV2TabToolbar({
               />
 
               {showFindBtn && onFindTab && (
-                <button
-                  type="button"
+                <Control
+                  variant="icon"
                   data-testid={`grid-v2-find-${tab.id}`}
                   aria-label="Find in terminal"
                   title="Find in terminal (⌘F)"
                   onClick={() => onFindTab(tab.id)}
-                  className="inline-flex items-center justify-center rounded border border-border p-1 text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                  className="hover:text-text-primary"
                 >
                   <FindGlyph />
-                </button>
+                </Control>
               )}
 
               {showExportBtn && onExportTab && (
                 <>
-                  <button
+                  <Control
                     ref={exportFloating.refs.setReference}
-                    type="button"
+                    variant="icon"
+                    open={exportOpen}
                     data-testid={`grid-v2-export-${tab.id}`}
                     aria-label="Export terminal text"
                     title="Export terminal text"
                     aria-expanded={exportOpen}
                     {...exportInteractions.getReferenceProps()}
-                    className="inline-flex items-center justify-center rounded border border-border p-1 text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                    className="hover:text-text-primary"
                   >
                     <ExportGlyph />
-                  </button>
+                  </Control>
                   {exportOpen && (
                     <FloatingPortal>
                       <div
@@ -1106,19 +1124,9 @@ export function GridV2TabToolbar({
             </>
           )}
 
-          {!address.canCopyLink && address.linkUnavailableReason && (
-            <span
-              data-testid={`grid-v2-link-unavailable-${tab.id}`}
-              title={address.linkUnavailableReason}
-              className="hidden sm:inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300/90 shrink-0"
-            >
-              No HTTPS origin
-            </span>
-          )}
-
           {showCopyLinkBtn && (
-            <button
-              type="button"
+            <Control
+              variant="icon"
               data-testid={`grid-v2-copy-link-${tab.id}`}
               aria-label="Copy Link"
               aria-disabled={!address.canCopyLink}
@@ -1129,64 +1137,61 @@ export function GridV2TabToolbar({
                   : address.linkUnavailableReason
               }
               onClick={handleCopyLink}
-              className="inline-flex items-center justify-center rounded border border-border p-1 text-text-secondary hover:text-text-primary hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
+              className="hover:text-text-primary"
             >
               <LinkGlyph />
-            </button>
+            </Control>
           )}
 
-          <button
-            type="button"
+          <Control
+            variant="icon"
             data-testid={`grid-v2-split-h-${tab.id}`}
             aria-label="Split right"
             title="Split right"
             onClick={() => onSplitTab(tab.id, "h")}
-            className="inline-flex items-center justify-center rounded border border-border p-1 text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+            className="hover:text-text-primary"
           >
             <SplitHorizontalGlyph />
-          </button>
+          </Control>
 
           {showSplitBelowBtn && (
-            <button
-              type="button"
+            <Control
+              variant="icon"
               data-testid={`grid-v2-split-v-${tab.id}`}
               aria-label="Split below"
               title="Split below"
               onClick={() => onSplitTab(tab.id, "v")}
-              className="inline-flex items-center justify-center rounded border border-border p-1 text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+              className="hover:text-text-primary"
             >
               <SplitVerticalGlyph />
-            </button>
+            </Control>
           )}
 
-          <button
-            type="button"
+          <Control
+            variant="icon"
+            pressed={isMaximized}
             data-testid={`grid-v2-maximize-${tab.id}`}
             aria-label={isMaximized ? "Restore panes" : "Maximize pane"}
-            aria-pressed={isMaximized}
             title={isMaximized ? "Restore panes (Esc)" : "Maximize pane"}
             onClick={handleMaximizeClick}
-            className={`inline-flex items-center justify-center rounded border p-1 transition-colors ${
-              isMaximized
-                ? "border-accent text-accent bg-accent/15"
-                : "border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover"
-            }`}
+            className="hover:text-text-primary"
           >
             <ZoomGlyph />
-          </button>
+          </Control>
 
-          <button
+          <Control
             ref={overflowFloating.refs.setReference}
-            type="button"
+            variant="icon"
+            open={overflowOpen}
             data-testid={`grid-v2-overflow-${tab.id}`}
             aria-label="More Tab actions"
             title="More Tab actions"
             aria-expanded={overflowOpen}
             {...overflowInteractions.getReferenceProps()}
-            className="inline-flex items-center justify-center rounded border border-border p-1 text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+            className="hover:text-text-primary"
           >
             <MoreGlyph />
-          </button>
+          </Control>
 
           {overflowOpen && (
             <FloatingPortal>
@@ -1311,7 +1316,7 @@ export function GridV2TabToolbar({
                 {!address.canCopyLink && address.linkUnavailableReason && (
                   <div
                     data-testid={`grid-v2-menu-link-unavailable-${tab.id}`}
-                    className="px-2 pb-1 text-[10px] leading-snug text-amber-300/90"
+                    className="px-2 pb-1 text-[10px] leading-snug text-signal-yellow"
                   >
                     {address.linkUnavailableReason}
                   </div>
@@ -1614,16 +1619,16 @@ export function GridV2TabToolbar({
             </FloatingPortal>
           )}
 
-          <button
-            type="button"
+          <Control
+            variant="icon"
             data-testid={`grid-v2-close-tab-${tab.id}`}
             aria-label={`Close ${tab.title}`}
             title={`Close ${tab.title}`}
             onClick={() => onCloseTab(tab.id)}
-            className="inline-flex items-center justify-center rounded border border-border p-1 text-signal-red hover:bg-bg-hover"
+            rest="border-border text-signal-red hover:border-signal-red hover:bg-bg-hover"
           >
             <TileCloseGlyph />
-          </button>
+          </Control>
         </div>
       </div>
 
