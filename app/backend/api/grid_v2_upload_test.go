@@ -322,22 +322,22 @@ func TestGridV2Upload_ValidationAndVersionGuard(t *testing.T) {
 	}
 }
 
-type repeatByteReader byte
+var testRepeatBlock = bytes.Repeat([]byte("A"), 64*1024)
 
-func (b repeatByteReader) Read(p []byte) (int, error) {
-	for i := range p {
-		p[i] = byte(b)
-	}
-	return len(p), nil
+type repeatByteReader struct{}
+
+func (repeatByteReader) Read(p []byte) (int, error) {
+	return copy(p, testRepeatBlock), nil
 }
 
 func TestGridV2Upload_Enforces50MBSizeLimit(t *testing.T) {
-	_, srv, termTabID, _ := setupGridV2UploadEnv(t, t.TempDir())
+	svc, _, termTabID, _ := setupGridV2UploadEnv(t, t.TempDir())
 	expectedUploadsDir := filepath.Join(os.Getenv("XDG_STATE_HOME"), "grid", "uploads")
+	handler := NewGridV2Handler(svc, GridV2HandlerOptions{})
 
 	// Build a streaming multipart body strictly larger than 50 MB using
 	// io.MultiReader so we exercise the exact production uploadMaxBytes cap
-	// without allocating 50 MB in RAM or blocking on pipes.
+	// without allocating 50 MB in RAM or paying loopback TCP copy overhead.
 	const boundary = "gridv2testboundary50mb"
 	prefix := "--" + boundary + "\r\n" +
 		"Content-Disposition: form-data; name=\"file\"; filename=\"oversized.bin\"\r\n" +
@@ -346,26 +346,20 @@ func TestGridV2Upload_Enforces50MBSizeLimit(t *testing.T) {
 
 	body := io.MultiReader(
 		strings.NewReader(prefix),
-		io.LimitReader(repeatByteReader('A'), uploadMaxBytes+1),
+		io.LimitReader(repeatByteReader{}, uploadMaxBytes+1),
 		strings.NewReader(suffix),
 	)
 
-	req, err := http.NewRequest(http.MethodPost, srv.URL+gridv2.TabUploadPath(termTabID), body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	req := httptest.NewRequest(http.MethodPost, gridv2.TabUploadPath(termTabID), body)
 	req.Header.Set(gridv2.HeaderAPIVersion, "2")
 	req.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("oversized upload request error: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	raw := rec.Body.Bytes()
 
-	if resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Fatalf("status = %d, want 413, body = %s", resp.StatusCode, string(raw))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413, body = %s", rec.Code, string(raw))
 	}
 	if !strings.Contains(string(raw), "50MB") {
 		t.Fatalf("error body = %q, want mention of 50MB limit", string(raw))
