@@ -49,7 +49,16 @@ func execHosts(t *testing.T, args ...string) (stdout, stderr string, err error) 
 }
 
 func TestHostsCommandSurface(t *testing.T) {
-	want := map[string]bool{"add": true, "default": true, "link": true, "list": true, "remove": true, "check": true}
+	want := map[string]bool{
+		"add":              true,
+		"default":          true,
+		"link":             true,
+		"list":             true,
+		"remove":           true,
+		"check":            true,
+		"update-url":       true,
+		"replace-identity": true,
+	}
 	var got []string
 	for _, c := range newHostsCmd().Commands() {
 		got = append(got, c.Name())
@@ -87,109 +96,148 @@ func TestHostsCommandSurface(t *testing.T) {
 }
 
 func TestHostsAdd_ProbedAndIdempotent(t *testing.T) {
-	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2.tail1234.ts.net",
-			"instanceName": "Loom 2",
-			"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-			"version":      "v3.25.0",
-		})
-	}))
-	defer peer.Close()
+	const peerID = "host_222222222222"
+	const imposterID = "host_999999999999"
+	curID := peerID
 
-	hostsPath := withHostsStores(t, hosts.HealthInfo{CanonicalURL: "https://hk-loom1.tail1234.ts.net"}, true)
+	origHTTP := hostsHTTPClientFn
+	hostsHTTPClientFn = func() *http.Client {
+		return &http.Client{
+			Transport: cliRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Host {
+				case "hk-loom2.tail1234.ts.net", "alias-loom2.example.com":
+					body, _ := json.Marshal(map[string]any{
+						"status":        "ok",
+						"host_id":       curID,
+						"hostname":      "loom2.tail1234.ts.net",
+						"instanceName":  "Loom 2",
+						"instanceColor": "teal-2",
+						"canonicalUrl":  "https://hk-loom2.tail1234.ts.net",
+						"version":       "v4.0.0",
+					})
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+				case "dup-id.tail1234.ts.net":
+					body, _ := json.Marshal(map[string]any{
+						"status":   "ok",
+						"host_id":  peerID,
+						"hostname": "dup",
+					})
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+				default:
+					return nil, errors.New("unreachable")
+				}
+			}),
+		}
+	}
+	t.Cleanup(func() { hostsHTTPClientFn = origHTTP })
 
-	stdout, _, err := execHosts(t, "hosts", "add", peer.URL+"/api/health", "--json")
+	hostsPath := withHostsStores(t, hosts.HealthInfo{HostID: "host_111111111111", CanonicalURL: "https://hk-loom1.tail1234.ts.net"}, true)
+
+	// Adding via alias probes both alias and canonical URL, confirms same host_id, and stores canonical origin once.
+	stdout, _, err := execHosts(t, "hosts", "add", "https://alias-loom2.example.com/api/health", "--json")
 	if err != nil {
 		t.Fatalf("hosts add --json error = %v", err)
 	}
 	assertEnvelopeResult(t, stdout, map[string]any{
-		"name":         "loom-2",
-		"url":          peer.URL,
-		"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-		"transport":    "http",
-		"probed":       true,
-		"existing":     false,
+		"hostId":        peerID,
+		"name":          "Loom 2",
+		"instanceColor": "teal-2",
+		"url":           "https://hk-loom2.tail1234.ts.net",
+		"transport":     "tailnet",
+		"verified":      true,
+		"probed":        true,
+		"existing":      false,
 	})
 
 	// Idempotent re-add succeeds with existing=true.
-	stdout2, _, err := execHosts(t, "hosts", "add", peer.URL, "--json")
+	stdout2, _, err := execHosts(t, "hosts", "add", "hk-loom2.tail1234.ts.net", "--json")
 	if err != nil {
 		t.Fatalf("hosts re-add error = %v", err)
 	}
 	assertEnvelopeResult(t, stdout2, map[string]any{
-		"name":         "loom-2",
-		"url":          peer.URL,
-		"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-		"transport":    "http",
-		"probed":       true,
-		"existing":     true,
+		"hostId":        peerID,
+		"name":          "Loom 2",
+		"instanceColor": "teal-2",
+		"url":           "https://hk-loom2.tail1234.ts.net",
+		"transport":     "tailnet",
+		"verified":      true,
+		"probed":        true,
+		"existing":      true,
 	})
 
-	// Conflicting rename of existing URL fails.
-	if _, _, err := execHosts(t, "hosts", "add", peer.URL, "--name", "other"); err == nil || exitCode(err) != 1 {
-		t.Errorf("rename conflict err = %v, want exit 1", err)
+	// Same host_id at a different URL fails with collision.
+	if _, _, err := execHosts(t, "hosts", "add", "https://dup-id.tail1234.ts.net"); err == nil || exitCode(err) != 1 {
+		t.Errorf("host_id collision err = %v, want exit 1", err)
 	}
-	// Name collision on a different URL fails.
-	if _, _, err := execHosts(t, "hosts", "add", "https://other.ts.net", "--name", "loom-2", "--no-probe"); err == nil || exitCode(err) != 1 {
-		t.Errorf("name collision err = %v, want exit 1", err)
+
+	// Identity mismatch on re-add fails closed without modifying hosts.yaml.
+	curID = imposterID
+	if _, _, err := execHosts(t, "hosts", "add", "https://hk-loom2.tail1234.ts.net"); err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "identity mismatch") {
+		t.Errorf("identity mismatch err = %v, want exit 1 mismatch error", err)
 	}
 
 	f, err := hosts.Load(hostsPath)
-	if err != nil || len(f.Hosts) != 1 || f.Hosts[0].Name != "loom-2" {
-		t.Errorf("persisted hosts = %+v, err=%v", f.Hosts, err)
+	if err != nil || len(f.Hosts) != 1 || f.Hosts[0].HostID != peerID || f.Cache[peerID].Name != "Loom 2" {
+		t.Errorf("persisted hosts = %+v, err=%v", f, err)
 	}
 }
 
 func TestHostsAdd_OfflineNoProbeSelfAndUsage(t *testing.T) {
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := dead.URL
-	dead.Close()
+	origHTTP := hostsHTTPClientFn
+	hostsHTTPClientFn = func() *http.Client {
+		return &http.Client{
+			Transport: cliRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return nil, errors.New("connection refused")
+			}),
+		}
+	}
+	t.Cleanup(func() { hostsHTTPClientFn = origHTTP })
 
 	pointConfigAt(t, "http://127.0.0.1:6123")
-	withHostsStores(t, hosts.HealthInfo{CanonicalURL: "https://hk-loom1.tail1234.ts.net"}, true)
+	hostsPath := withHostsStores(t, hosts.HealthInfo{CanonicalURL: "https://hk-loom1.tail1234.ts.net"}, true)
 
-	// Invalid URL -> exit 2.
-	if _, _, err := execHosts(t, "hosts", "add", "ssh://bad"); exitCode(err) != exitUsage {
-		t.Errorf("invalid URL exit = %d, want %d", exitCode(err), exitUsage)
+	// Invalid / remote HTTP / loopback / credentials URL -> exit 2.
+	for _, bad := range []string{
+		"ssh://bad",
+		"http://10.0.0.12:6133",
+		"http://localhost:6123",
+		"https://127.0.0.1:6123",
+		"https://user:pass@box.tail1234.ts.net",
+	} {
+		if _, _, err := execHosts(t, "hosts", "add", bad, "--no-probe"); exitCode(err) != exitUsage {
+			t.Errorf("hosts add %q exit = %d, want %d (err=%v)", bad, exitCode(err), exitUsage, err)
+		}
 	}
-	// Invalid --name -> exit 2.
-	if _, _, err := execHosts(t, "hosts", "add", "https://box.ts.net", "--name", "-bad", "--no-probe"); exitCode(err) != exitUsage {
-		t.Errorf("invalid --name exit = %d, want %d", exitCode(err), exitUsage)
+	// Unreachable without --offline/--no-probe -> exit 1 with hint.
+	if _, _, err := execHosts(t, "hosts", "add", "https://offline.tail1234.ts.net"); err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "--no-probe") {
+		t.Errorf("offline without flag err = %v, want exit 1 with hint", err)
 	}
-	// --no-probe without --name -> exit 2.
-	if _, _, err := execHosts(t, "hosts", "add", "https://box.ts.net", "--no-probe"); exitCode(err) != exitUsage {
-		t.Errorf("--no-probe without --name exit = %d, want %d", exitCode(err), exitUsage)
-	}
-	// Offline without --name -> exit 1 with --name hint.
-	if _, _, err := execHosts(t, "hosts", "add", deadURL); err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "--name") {
-		t.Errorf("offline without --name err = %v, want exit 1 with --name hint", err)
-	}
-	// Self-dedupe via canonicalUrl and local loopback -> exit 1.
-	if _, _, err := execHosts(t, "hosts", "add", "https://hk-loom1.tail1234.ts.net", "--name", "self", "--no-probe"); err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "itself") {
+	// Self-dedupe via canonicalUrl -> exit 1.
+	if _, _, err := execHosts(t, "hosts", "add", "https://hk-loom1.tail1234.ts.net", "--no-probe"); err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "itself") {
 		t.Errorf("self canonical err = %v, want exit 1", err)
 	}
-	if _, _, err := execHosts(t, "hosts", "add", "http://localhost:6123", "--name", "self", "--no-probe"); err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "itself") {
-		t.Errorf("self loopback err = %v, want exit 1", err)
-	}
 
-	// Offline with explicit --name emits stderr warning (suppressed under --quiet) and saves.
-	stdout, stderr, err := execHosts(t, "hosts", "add", deadURL, "--name", "offline-box")
+	// Offline with --offline emits stderr warning and saves unverified entry.
+	stdout, stderr, err := execHosts(t, "hosts", "add", "offline-box.tail1234.ts.net", "--offline")
 	if err != nil {
-		t.Fatalf("offline with --name error = %v", err)
+		t.Fatalf("offline --offline error = %v", err)
 	}
-	if !strings.Contains(stdout, "Name:      offline-box") || !strings.Contains(stderr, "Warning:") {
+	if !strings.Contains(stdout, "(unverified)") || !strings.Contains(stdout, "https://offline-box.tail1234.ts.net") || !strings.Contains(stderr, "Warning:") {
 		t.Errorf("offline output stdout=%q stderr=%q", stdout, stderr)
 	}
 
-	// --quiet drops warning while keeping data lines.
-	stdoutQ, stderrQ, err := execHosts(t, "hosts", "add", deadURL, "--name", "offline-box", "--quiet")
+	// --no-probe --quiet drops warnings while keeping data lines.
+	stdoutQ, stderrQ, err := execHosts(t, "hosts", "add", "https://offline-box.tail1234.ts.net", "--no-probe", "--quiet")
 	if err != nil {
 		t.Fatalf("offline --quiet error = %v", err)
 	}
-	if !strings.Contains(stdoutQ, "Name:      offline-box") || stderrQ != "" {
+	if !strings.Contains(stdoutQ, "https://offline-box.tail1234.ts.net") || stderrQ != "" {
 		t.Errorf("quiet output stdout=%q stderr=%q", stdoutQ, stderrQ)
+	}
+
+	loaded, err := hosts.Load(hostsPath)
+	if err != nil || len(loaded.Hosts) != 1 || loaded.Hosts[0].HostID != "" {
+		t.Errorf("loaded = %+v, err=%v", loaded, err)
 	}
 }
 
@@ -209,7 +257,10 @@ func TestHostsList_DirectHostsAndEmpty(t *testing.T) {
 
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net", CanonicalURL: "https://hk-loom2.tail1234.ts.net"},
+			{URL: "https://hk-loom2.tail1234.ts.net", HostID: "host_222222222222"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			"host_222222222222": {Name: "Loom 2", InstanceColor: "teal-2"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -219,7 +270,7 @@ func TestHostsList_DirectHostsAndEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list error = %v", err)
 	}
-	for _, want := range []string{"NAME", "TRANSPORT", "URL", "CANONICAL", "loom2", "tailnet"} {
+	for _, want := range []string{"HOST_ID", "NAME", "STATUS", "TRANSPORT", "URL", "host_222222222222", "Loom 2", "verified", "tailnet"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("list table missing %q:\n%s", want, table)
 		}
@@ -237,33 +288,48 @@ func TestHostsList_DirectHostsAndEmpty(t *testing.T) {
 func TestHostsRemove(t *testing.T) {
 	hostsPath := withHostsStores(t, hosts.HealthInfo{}, false)
 	if err := hosts.Save(hostsPath, hosts.File{
-		Hosts: []hosts.Host{{Name: "loom2", URL: "https://hk-loom2.tail1234.ts.net"}},
+		DefaultHost: "host_111111111111",
+		Hosts: []hosts.Host{
+			{URL: "https://east.tail1234.ts.net", HostID: "host_111111111111"},
+			{URL: "https://west.tail1234.ts.net", HostID: "host_222222222222"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			"host_111111111111": {Name: "Build"},
+			"host_222222222222": {Name: "Build"},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Unknown host gives rk hosts list hint (even if remotes.yaml existed).
+	// Unknown host gives grid hosts list hint.
 	_, _, err := execHosts(t, "hosts", "remove", "ghost")
-	if err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "xk hosts list") || strings.Contains(err.Error(), "rk remote") {
-		t.Errorf("remove ghost err = %v, want xk hosts list hint without rk remote", err)
+	if err == nil || exitCode(err) != 1 || !strings.Contains(err.Error(), "grid hosts list") {
+		t.Errorf("remove ghost err = %v, want grid hosts list hint", err)
 	}
 	outGhostJSON, _, err := execHosts(t, "hosts", "remove", "ghost", "--json")
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("remove ghost --json err = %v", err)
 	}
-	if doc := parseFailureEnvelope(t, outGhostJSON); doc.Hint != "xk hosts list" {
+	if doc := parseFailureEnvelope(t, outGhostJSON); doc.Hint != "grid hosts list" {
 		t.Errorf("remove ghost json error = %+v", doc)
 	}
 
-	// Remove direct host succeeds.
-	out, _, err := execHosts(t, "hosts", "remove", "loom2", "--json")
+	// Ambiguous duplicate label is rejected with exit 2!
+	if _, _, err := execHosts(t, "hosts", "remove", "Build"); exitCode(err) != exitUsage {
+		t.Errorf("remove ambiguous Build exit = %d, want %d (err=%v)", exitCode(err), exitUsage, err)
+	}
+
+	// Remove by host_id succeeds and clears default_host.
+	out, _, err := execHosts(t, "hosts", "remove", "host_111111111111", "--json")
 	if err != nil {
-		t.Fatalf("remove loom2 error = %v", err)
+		t.Fatalf("remove host_111111111111 error = %v", err)
 	}
 	assertEnvelopeResult(t, out, map[string]any{
-		"name":    "loom2",
-		"url":     "https://hk-loom2.tail1234.ts.net",
-		"removed": true,
+		"hostId":         "host_111111111111",
+		"name":           "Build",
+		"url":            "https://east.tail1234.ts.net",
+		"removed":        true,
+		"clearedDefault": true,
 	})
 }
 
@@ -275,24 +341,28 @@ func TestHostsCheck(t *testing.T) {
 		t.Fatalf("empty check = (%q, %v)", out, err)
 	}
 
-	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2",
-			"version":      "v3.25.0",
-			"canonicalUrl": "https://hk-loom2-new.tail1234.ts.net",
-		})
-	}))
-	defer live.Close()
-
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := dead.URL
-	dead.Close()
+	const idLoom2 = "host_222222222222"
+	origHTTP := hostsHTTPClientFn
+	hostsHTTPClientFn = func() *http.Client {
+		return &http.Client{
+			Transport: cliRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "hk-loom2.tail1234.ts.net" {
+					body := `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"loom2","version":"v4.0.0","canonicalUrl":"https://corp.example.com"}`
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				}
+				return nil, errors.New("connection refused")
+			}),
+		}
+	}
+	t.Cleanup(func() { hostsHTTPClientFn = origHTTP })
 
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: live.URL, CanonicalURL: "https://hk-loom2.tail1234.ts.net"},
-			{Name: "deadbox", URL: deadURL},
+			{URL: "https://hk-loom2.tail1234.ts.net", HostID: idLoom2},
+			{URL: "https://deadbox.tail1234.ts.net"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			idLoom2: {Name: "loom2"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -303,7 +373,7 @@ func TestHostsCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("check loom2 error = %v", err)
 	}
-	if !strings.Contains(outOK, "reachable") || !strings.Contains(outOK, "v3.25.0") || !strings.Contains(outOK, "yes -> https://hk-loom2-new.tail1234.ts.net") {
+	if !strings.Contains(outOK, "reachable") || !strings.Contains(outOK, "v4.0.0") || !strings.Contains(outOK, "yes -> https://corp.example.com") {
 		t.Errorf("check loom2 table:\n%s", outOK)
 	}
 
@@ -339,10 +409,11 @@ type cliRoundTripFunc func(*http.Request) (*http.Response, error)
 func (f cliRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestHostsCheck_AutoSwitchAndQuietChatter(t *testing.T) {
+	const idLoom2 = "host_222222222222"
 	hostsPath := withHostsStores(t, hosts.HealthInfo{}, false)
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
+			{URL: "https://loom2.tail1234.ts.net", HostID: idLoom2},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -355,9 +426,9 @@ func TestHostsCheck_AutoSwitchAndQuietChatter(t *testing.T) {
 				var body string
 				switch r.URL.Host {
 				case "loom2.tail1234.ts.net":
-					body = `{"status":"ok","hostname":"loom2","version":"v3.26.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
+					body = `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"loom2","version":"v4.0.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
 				case "hk-loom2.tail1234.ts.net":
-					body = `{"status":"ok","hostname":"hk-loom2","version":"v3.26.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
+					body = `{"status":"ok","host_id":"` + idLoom2 + `","hostname":"hk-loom2","version":"v4.0.0","canonicalUrl":"https://hk-loom2.tail1234.ts.net"}`
 				default:
 					return nil, fmt.Errorf("unexpected host %s", r.URL.Host)
 				}
@@ -371,7 +442,7 @@ func TestHostsCheck_AutoSwitchAndQuietChatter(t *testing.T) {
 	}
 	t.Cleanup(func() { hostsHTTPClientFn = origHTTP })
 
-	// First run: auto-switches in place, emits table + stderr chatter.
+	// First run: auto-switches in place after verifying same host_id.
 	stdout, stderr, err := execHosts(t, "hosts", "check")
 	if err != nil {
 		t.Fatalf("hosts check error = %v", err)
@@ -379,14 +450,14 @@ func TestHostsCheck_AutoSwitchAndQuietChatter(t *testing.T) {
 	if !strings.Contains(stdout, "updated") || !strings.Contains(stdout, "https://hk-loom2.tail1234.ts.net") {
 		t.Errorf("stdout missing updated URL:\n%s", stdout)
 	}
-	if !strings.Contains(stderr, "loom2: updated url -> https://hk-loom2.tail1234.ts.net (was https://loom2.tail1234.ts.net)") {
+	if !strings.Contains(stderr, idLoom2+": updated url -> https://hk-loom2.tail1234.ts.net (was https://loom2.tail1234.ts.net)") {
 		t.Errorf("stderr missing chatter:\n%s", stderr)
 	}
 
-	// Reset and verify --quiet suppresses chatter while still persisting + --json carries fields.
+	// Reset and verify --quiet suppresses chatter while still persisting.
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
+			{URL: "https://loom2.tail1234.ts.net", HostID: idLoom2},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -402,7 +473,7 @@ func TestHostsCheck_AutoSwitchAndQuietChatter(t *testing.T) {
 	// Reset and verify --json emits autoSwitched + previousUrl.
 	if err := hosts.Save(hostsPath, hosts.File{
 		Hosts: []hosts.Host{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
+			{URL: "https://loom2.tail1234.ts.net", HostID: idLoom2},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -425,6 +496,85 @@ func TestHostsCheck_AutoSwitchAndQuietChatter(t *testing.T) {
 		env.Result.Results[0].URL != "https://hk-loom2.tail1234.ts.net" {
 		t.Errorf("json envelope = %+v", env)
 	}
+}
+
+func TestHostsUpdateURLAndReplaceIdentityCLI(t *testing.T) {
+	const (
+		idOld      = "host_111111111111"
+		idReplaced = "host_222222222222"
+	)
+	hostsPath := withHostsStores(t, hosts.HealthInfo{}, false)
+	if err := hosts.Save(hostsPath, hosts.File{
+		DefaultHost: idOld,
+		Hosts:       []hosts.Host{{URL: "https://old.tail1234.ts.net", HostID: idOld}},
+		Cache:       map[string]hosts.CacheEntry{idOld: {Name: "Build", InstanceColor: "blue-3"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	origHTTP := hostsHTTPClientFn
+	hostsHTTPClientFn = func() *http.Client {
+		return &http.Client{
+			Transport: cliRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Host {
+				case "new-same.tail1234.ts.net":
+					body := `{"status":"ok","host_id":"` + idOld + `","hostname":"build","instanceName":"Build","instanceColor":"blue-3"}`
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				case "new-other.tail1234.ts.net":
+					body := `{"status":"ok","host_id":"` + idReplaced + `","hostname":"other","instanceName":"Other"}`
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				case "old.tail1234.ts.net":
+					body := `{"status":"ok","host_id":"` + idReplaced + `","hostname":"rebuilt","instanceName":"Rebuilt","instanceColor":"green-2"}`
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				default:
+					return nil, errors.New("unreachable")
+				}
+			}),
+		}
+	}
+	t.Cleanup(func() { hostsHTTPClientFn = origHTTP })
+
+	// Reject explicit URL change when target reports a different host_id.
+	if _, _, err := execHosts(t, "hosts", "update-url", idOld, "https://new-other.tail1234.ts.net"); err == nil || !strings.Contains(err.Error(), "identity mismatch") {
+		t.Fatalf("update-url mismatch err = %v, want identity mismatch", err)
+	}
+
+	// Accept explicit URL change when target reports exact same host_id.
+	outUpd, _, err := execHosts(t, "hosts", "update-url", idOld, "https://new-same.tail1234.ts.net", "--json")
+	if err != nil {
+		t.Fatalf("update-url same host err = %v", err)
+	}
+	assertEnvelopeResult(t, outUpd, map[string]any{
+		"hostId":        idOld,
+		"name":          "Build",
+		"instanceColor": "blue-3",
+		"previousUrl":   "https://old.tail1234.ts.net",
+		"url":           "https://new-same.tail1234.ts.net",
+		"transport":     "tailnet",
+	})
+
+	// Explicit identity replacement after check detects mismatch: clears default_host!
+	if err := hosts.Save(hostsPath, hosts.File{
+		DefaultHost: idOld,
+		Hosts:       []hosts.Host{{URL: "https://old.tail1234.ts.net", HostID: idOld}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := execHosts(t, "hosts", "check"); exitCode(err) != 1 {
+		t.Fatalf("check with identity mismatch exit = %d, want 1", exitCode(err))
+	}
+	outRep, _, err := execHosts(t, "hosts", "replace-identity", "https://old.tail1234.ts.net", "--confirm", idReplaced, "--json")
+	if err != nil {
+		t.Fatalf("replace-identity err = %v", err)
+	}
+	assertEnvelopeResult(t, outRep, map[string]any{
+		"url":            "https://old.tail1234.ts.net",
+		"previousHostId": idOld,
+		"hostId":         idReplaced,
+		"name":           "Rebuilt",
+		"instanceColor":  "green-2",
+		"clearedDefault": true,
+	})
 }
 
 func TestHostsLink_FlowDaemonAutoStartTailscalePollingQuietJSONAndUsage(t *testing.T) {
@@ -1076,28 +1226,39 @@ func TestHostsDefault_StandaloneSetInspectClearAndDangling(t *testing.T) {
 		"dangling":    false,
 	})
 
-	// 2. Setting unknown host exits 2 with list/add remedy.
+	// 2. Setting unknown host exits 2.
 	_, _, err = execHosts(t, "hosts", "default", "missing")
-	if exitCode(err) != exitUsage || !strings.Contains(err.Error(), "grid hosts list") {
-		t.Fatalf("unknown default err = %v (exit %d), want exit 2 with remedy", err, exitCode(err))
+	if exitCode(err) != exitUsage {
+		t.Fatalf("unknown default err = %v (exit %d), want exit 2", err, exitCode(err))
 	}
 
-	// 3. Combining <name> and --clear exits 2.
+	// 3. Combining <host> and --clear exits 2.
 	if _, _, err := execHosts(t, "hosts", "default", "vm1", "--clear"); exitCode(err) != exitUsage {
 		t.Fatalf("name + --clear exit = %d, want 2", exitCode(err))
 	}
 
-	// 4. Register host standalone with --no-probe and set default.
-	if _, _, err := execHosts(t, "hosts", "add", "https://vm1.tail1234.ts.net", "--name", "vm1", "--no-probe"); err != nil {
-		t.Fatalf("standalone add err = %v", err)
+	// 4. Register host offline with --no-probe -> unverified cannot be set as default!
+	if _, _, err := execHosts(t, "hosts", "add", "https://vm1.tail1234.ts.net", "--no-probe"); err != nil {
+		t.Fatalf("standalone offline add err = %v", err)
 	}
-	setOut, _, err := execHosts(t, "hosts", "default", "vm1", "--json")
+	if _, _, err := execHosts(t, "hosts", "default", "https://vm1.tail1234.ts.net"); exitCode(err) != exitUsage {
+		t.Fatalf("setting unverified default exit = %d, want 2 (err=%v)", exitCode(err), err)
+	}
+
+	// Verify host and set default by verified host_id (or unambiguous label).
+	const idVM1 = "host_y8m4k2qx7n3p"
+	yamlPath := filepath.Join(configDir, hosts.FileName)
+	if _, _, err := hosts.UpsertVerified(yamlPath, "https://vm1.tail1234.ts.net", idVM1, hosts.CacheEntry{Name: "VM 1", InstanceColor: "blue-3"}); err != nil {
+		t.Fatal(err)
+	}
+	setOut, _, err := execHosts(t, "hosts", "default", idVM1, "--json")
 	if err != nil {
 		t.Fatalf("default set err = %v", err)
 	}
 	assertEnvelopeResult(t, setOut, map[string]any{
-		"defaultHost": "vm1",
-		"name":        "vm1",
+		"defaultHost": idVM1,
+		"hostId":      idVM1,
+		"name":        "VM 1",
 		"url":         "https://vm1.tail1234.ts.net",
 		"transport":   "tailnet",
 		"mode":        "remote",
@@ -1105,18 +1266,18 @@ func TestHostsDefault_StandaloneSetInspectClearAndDangling(t *testing.T) {
 
 	// 5. Inspect set default.
 	inspOut, _, err := execHosts(t, "hosts", "default")
-	if err != nil || !strings.Contains(inspOut, "Default host: vm1 (https://vm1.tail1234.ts.net)") {
+	if err != nil || !strings.Contains(inspOut, idVM1) || !strings.Contains(inspOut, "https://vm1.tail1234.ts.net") {
 		t.Fatalf("inspect set = (%q, %v)", inspOut, err)
 	}
 
 	// 6. List shows default marker.
 	listOut, _, err := execHosts(t, "hosts", "list")
-	if err != nil || !strings.Contains(listOut, "vm1 *") {
+	if err != nil || !strings.Contains(listOut, idVM1+" *") {
 		t.Fatalf("list with default = (%q, %v)", listOut, err)
 	}
 
 	// 7. Removing default host clears default_host and notifies stderr.
-	_, rmErr, err := execHosts(t, "hosts", "remove", "vm1")
+	_, rmErr, err := execHosts(t, "hosts", "remove", idVM1)
 	if err != nil || !strings.Contains(rmErr, "Cleared default_host") {
 		t.Fatalf("remove default stderr = %q, err = %v", rmErr, err)
 	}
@@ -1126,15 +1287,15 @@ func TestHostsDefault_StandaloneSetInspectClearAndDangling(t *testing.T) {
 	}
 
 	// 8. Hand-edited dangling default_host is inspectable and clearable.
-	yamlPath := filepath.Join(configDir, hosts.FileName)
+	const ghostID = "host_999999999999"
 	if err := hosts.Save(yamlPath, hosts.File{
-		DefaultHost: "ghost",
-		Hosts:       []hosts.Host{{Name: "vm2", URL: "http://10.0.0.2:6133"}},
+		DefaultHost: ghostID,
+		Hosts:       []hosts.Host{{URL: "https://vm2.tail1234.ts.net", HostID: "host_222222222222"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	dangOut, dangErr, err := execHosts(t, "hosts", "default")
-	if err != nil || !strings.Contains(dangErr, "Warning:") || !strings.Contains(dangOut, "ghost (missing from hosts.yaml)") {
+	if err != nil || !strings.Contains(dangErr, "Warning:") || !strings.Contains(dangOut, ghostID+" (missing from hosts.yaml)") {
 		t.Fatalf("dangling inspect = (%q, %q, %v)", dangOut, dangErr, err)
 	}
 	clrOut, _, err := execHosts(t, "hosts", "default", "--clear", "--json")

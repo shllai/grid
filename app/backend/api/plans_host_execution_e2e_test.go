@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,10 +122,29 @@ func newRealGridHostRig(t *testing.T, hostname string, lin *sharedMultiPlanLinea
 
 func (r *realGridHostRig) registerPeer(t *testing.T, peer *realGridHostRig) {
 	t.Helper()
+	remoteOrigin := fmt.Sprintf("https://%s.tail1234.ts.net", strings.ToLower(peer.name))
+	parsedLocal, err := url.Parse(peer.httpSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.srv.hostsHTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			if strings.EqualFold(clone.URL.Host, strings.ToLower(peer.name)+".tail1234.ts.net") {
+				clone.URL.Scheme = parsedLocal.Scheme
+				clone.URL.Host = parsedLocal.Host
+				clone.Host = parsedLocal.Host
+			}
+			return http.DefaultTransport.RoundTrip(clone)
+		}),
+	}
 	if err := hosts.Save(r.hostsFile, hosts.File{
 		Version: hosts.StoreVersion,
 		Hosts: []hosts.Host{
-			{Name: peer.name, URL: peer.httpSrv.URL},
+			{URL: remoteOrigin, HostID: peer.hostID},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			peer.hostID: {Name: peer.name},
 		},
 	}); err != nil {
 		t.Fatal(err)

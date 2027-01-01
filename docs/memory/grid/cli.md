@@ -22,7 +22,7 @@ description: "Cobra command construction, Grid host API vs MCP dispatch, canonic
 
 `resolveTabTargetAndClient` (`app/backend/cmd/grid/grid.go`) and `mux_grid.go` share the canonical URL contract (`gridv2.ParseCanonicalTabURL`) for `grid grid resolve`, `grid grid tab *`, `grid mux *`, and `grid tab url`:
 
-- **Canonical HTTPS Tab URLs (`https://<fqdn>[:port]/tab_<12>`)**: Reject short names, `/_grid/`, query strings, fragments, IP literals, non-HTTPS schemes, and `grid://` launcher URLs. Match the origin strictly against registered entries in `hosts.yaml` (normalized `url` or `canonical_url`) or an explicitly matched local daemon `canonical_origin` (only when `--host` does not point elsewhere), failing visibly without fallback on unregistered origins, conflicting `--host`, offline hosts, or missing/retired Tabs.
+- **Canonical HTTPS Tab URLs (`https://<fqdn>[:port]/tab_<12>`)**: Reject short names, `/_grid/`, query strings, fragments, IP literals, non-HTTPS schemes, and `grid://` launcher URLs. Match the origin strictly against registered remote HTTPS entries in `hosts.yaml` (`url`, verifying `host_id` on probe) or an explicitly matched local daemon `canonical_origin` (only when `--host`, `default_host`, and unresolved legacy defaults do not point elsewhere), failing visibly without fallback on unregistered origins, conflicting `--host`, identity mismatches, offline hosts, or missing/retired Tabs.
 - **Bare Tab IDs (`tab_<12>`)**: Resolve against an unambiguous host context (`--host`, `default_host`, or local daemon) and fail closed on ambiguous or unknown host targets.
 
 ## Transport diagnostics

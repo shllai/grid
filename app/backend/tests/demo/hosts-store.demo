@@ -1,21 +1,32 @@
-# Shared hosts.yaml store, xk hosts CLI, and --host lookup via hosts.yaml.
-tmux -L "$DEMO_TMUX_SERVER" new-session -d -s demo -x 80 -y 24
-rk daemon start >/dev/null 2>&1
+# Shared v2 verified hosts.yaml registry: offline add, rejections (remote HTTP, loopback, credentials), duplicate-label ambiguity, cache loss, legacy v1 review, and default lifecycle.
+grid hosts list
+grid hosts add https://grid-build.tail1234.ts.net --no-probe --json
+grid hosts add grid-offline.tail1234.ts.net --no-probe --quiet
+grid hosts add http://10.0.0.12:6133 --no-probe || true
+grid hosts add http://127.0.0.1:6133 --no-probe || true
+grid hosts add https://user:secret@grid-build.tail1234.ts.net --no-probe || true
+grid hosts list
+grid hosts default https://grid-build.tail1234.ts.net || true
+grid hosts remove https://grid-offline.tail1234.ts.net --json
+grid hosts remove https://grid-build.tail1234.ts.net --json
 
-hexokit hosts list
-hexokit hosts add https://hk-loom2.tail1234.ts.net --name loom2 --no-probe --json
-hexokit hosts add http://127.0.0.1:21998 --name lab --quiet
-hexokit hosts add "http://127.0.0.1:$GRID_PORT" --name self --no-probe
-env -u GRID_PORT hexokit hosts add "http://127.0.0.1:$GRID_PORT" --name rigpeer
+# Seed verified v2 hosts with duplicate display labels ("Build") and verify disambiguation + cache-loss resilience.
+python3 -c 'import os,pathlib; p=pathlib.Path(os.environ["HOME"],".config","grid","hosts.yaml"); p.parent.mkdir(parents=True,exist_ok=True); p.write_text("version: 2\nhosts:\n  - url: https://build-east.tail1234.ts.net\n    host_id: host_111111111111\n  - url: https://build-west.tail1234.ts.net\n    host_id: host_222222222222\ndefault_host: host_111111111111\ncache:\n  host_111111111111:\n    name: Build\n    instance_color: blue-3\n  host_222222222222:\n    name: Build\n    instance_color: green-2\n")'
+grid hosts list
+grid hosts default
+grid hosts default Build || true
+grid hosts default host_222222222222 --json
+grid hosts remove host_222222222222 --json
+grid hosts default
 
-hexokit hosts list
-hexokit hosts list --json
-hexokit hosts check rigpeer --json
-hexokit hosts check
-hexokit mux panes -L "$DEMO_TMUX_SERVER" --json --host rigpeer
+# Cache loss preserves registrations and default selection.
+python3 -c 'import os,pathlib; p=pathlib.Path(os.environ["HOME"],".config","grid","hosts.yaml"); p.write_text("version: 2\nhosts:\n  - url: https://build-east.tail1234.ts.net\n    host_id: host_111111111111\ndefault_host: host_111111111111\n")'
+grid hosts list
+grid hosts default --json
 
-hexokit hosts remove lab
-hexokit hosts remove loom2
-hexokit hosts remove rigpeer --json
-hexokit hosts list
-rk daemon stop >/dev/null 2>&1
+# Legacy v1 import surfaces dropped HTTP/loopback entries and unresolved default for review without silently retargeting.
+python3 -c 'import os,pathlib; p=pathlib.Path(os.environ["HOME"],".config","grid","hosts.yaml"); p.write_text("version: 1\ndefault_host: vm-prod\nhosts:\n  - name: vm-prod\n    url: https://vm-prod.tail1234.ts.net\n  - name: lan-http\n    url: http://10.0.0.12:6133\n  - name: ssh-tunnel\n    url: http://127.0.0.1:41234\n")'
+grid hosts list --json
+grid hosts default
+grid hosts default --clear --json
+grid hosts list

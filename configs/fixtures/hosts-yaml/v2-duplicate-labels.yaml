@@ -1,0 +1,14 @@
+version: 2
+hosts:
+  - url: https://build-east.tail1234.ts.net
+    host_id: host_111111111111
+  - url: https://build-west.tail1234.ts.net
+    host_id: host_222222222222
+default_host: host_111111111111
+cache:
+  host_111111111111:
+    name: Build
+    instance_color: blue-3
+  host_222222222222:
+    name: Build
+    instance_color: green-2

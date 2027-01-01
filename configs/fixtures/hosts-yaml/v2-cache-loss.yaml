@@ -1,0 +1,7 @@
+version: 2
+hosts:
+  - url: https://grid-build.tail1234.ts.net
+    host_id: host_y8m4k2qx7n3p
+  - url: https://grid-stage.example.com:8443
+    host_id: host_9p3n7xq2k4m8
+default_host: host_y8m4k2qx7n3p

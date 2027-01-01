@@ -7,11 +7,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+)
+
+const (
+	testHostIDAlpha = "host_111111111111"
+	testHostIDBeta  = "host_222222222222"
+	testHostIDGamma = "host_333333333333"
 )
 
 func TestProbe_SuccessAndNormalization(t *testing.T) {
@@ -21,36 +28,29 @@ func TestProbe_SuccessAndNormalization(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2.local",
-			"instanceName": "Loom 2",
-			"canonicalUrl": "HTTPS://HK-LOOM2.tail1234.ts.net:443/extra",
-			"version":      "v3.25.0",
-			"os":           "linux",
-			"tunnel":       6123,
-			"serverMode":   "headless",
+			"status":        "ok",
+			"host_id":       testHostIDAlpha,
+			"hostname":      "loom2.local",
+			"instanceName":  "Loom 2",
+			"instanceColor": "teal-2",
+			"canonicalUrl":  "HTTPS://HK-LOOM2.tail1234.ts.net:443/extra",
+			"version":       "v3.25.0",
+			"os":            "linux",
+			"tunnel":        6123,
+			"serverMode":    "headless",
 			"api": map[string]any{
-				"current": 1,
-				"min":     1,
-				"max":     1,
+				"current": 2,
+				"min":     2,
+				"max":     2,
 				"header":  "X-Grid-Api-Version",
 			},
 			"host": map[string]any{
-				"id":       "host_01J00000000000000000000000",
-				"hostname": "loom2.local",
-				"os":       "linux",
-				"arch":     "amd64",
-			},
-			"capabilities": map[string]any{
-				"headless":       true,
-				"ui":             false,
-				"gridStore":      true,
-				"gmux":           true,
-				"tmux":           false,
-				"mcp":            true,
-				"tunnel":         true,
-				"codeBridge":     true,
-				"apiNegotiation": true,
+				"id":            testHostIDAlpha,
+				"hostname":      "loom2.local",
+				"os":            "linux",
+				"arch":          "amd64",
+				"instanceName":  "Loom 2",
+				"instanceColor": "teal-2",
 			},
 		})
 	}))
@@ -60,20 +60,15 @@ func TestProbe_SuccessAndNormalization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Probe() error = %v", err)
 	}
-	if info.Status != "ok" || info.InstanceName != "Loom 2" || info.Version != "v3.25.0" {
-		t.Errorf("Probe() info = %+v", info)
+	id, err := info.VerifiedHostID()
+	if err != nil || id != testHostIDAlpha {
+		t.Fatalf("VerifiedHostID() = (%q, %v), want %q", id, err, testHostIDAlpha)
+	}
+	if info.DisplayName() != "Loom 2" || info.DisplayColor() != "teal-2" {
+		t.Errorf("Display = (%q, %q), want (Loom 2, teal-2)", info.DisplayName(), info.DisplayColor())
 	}
 	if info.CanonicalURL != "https://hk-loom2.tail1234.ts.net" {
-		t.Errorf("Probe() CanonicalURL = %q, want normalized origin", info.CanonicalURL)
-	}
-	if info.ServerMode != "headless" || info.API == nil || info.API.Current != 1 || info.API.Header != "X-Grid-Api-Version" {
-		t.Errorf("Probe() negotiation API/mode = mode=%q api=%+v", info.ServerMode, info.API)
-	}
-	if info.Host == nil || info.Host.ID != "host_01J00000000000000000000000" || info.Host.Arch != "amd64" {
-		t.Errorf("Probe() Host = %+v", info.Host)
-	}
-	if info.Capabilities == nil || !info.Capabilities.Headless || info.Capabilities.UI || !info.Capabilities.APINegotiation {
-		t.Errorf("Probe() Capabilities = %+v", info.Capabilities)
+		t.Errorf("CanonicalURL = %q, want normalized origin", info.CanonicalURL)
 	}
 }
 
@@ -154,79 +149,6 @@ func TestProbe_DropsInvalidCanonicalURLAndRefusesRedirectsAndBadResponses(t *tes
 	})
 }
 
-func TestCheckAll_OrderConcurrencyAndDrift(t *testing.T) {
-	if got := CheckAll(t.Context(), nil, nil, 0); len(got) != 0 || got == nil {
-		t.Fatalf("CheckAll(empty) = %#v, want non-nil empty slice", got)
-	}
-
-	var inFlight atomic.Int32
-	var maxInFlight atomic.Int32
-	trackConcurrency := func() func() {
-		cur := inFlight.Add(1)
-		for {
-			prev := maxInFlight.Load()
-			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
-				break
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-		return func() { inFlight.Add(-1) }
-	}
-
-	driftSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer trackConcurrency()()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "a",
-			"version":      "v3.25.0",
-			"canonicalUrl": "https://hk-a-new.ts.net",
-		})
-	}))
-	defer driftSrv.Close()
-
-	matchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer trackConcurrency()()
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":       "ok",
-			"hostname":     "c",
-			"version":      "v3.25.0",
-			"canonicalUrl": "https://hk-c.ts.net",
-		})
-	}))
-	defer matchSrv.Close()
-
-	deadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := deadSrv.URL
-	deadSrv.Close()
-
-	targets := []CheckTarget{
-		{Name: "a", URL: driftSrv.URL, CanonicalURL: "https://hk-a.ts.net"},
-		{Name: "b", URL: deadURL},
-		{Name: "c", URL: matchSrv.URL, CanonicalURL: "https://hk-c.ts.net"},
-	}
-
-	results := CheckAll(t.Context(), nil, targets, 2)
-	if len(results) != 3 {
-		t.Fatalf("len(results) = %d, want 3", len(results))
-	}
-	if maxInFlight.Load() > 2 {
-		t.Errorf("max concurrency = %d, want <= 2", maxInFlight.Load())
-	}
-
-	// Order preserved & drift detected on a.
-	if results[0].Name != "a" || !results[0].Reachable || !results[0].Drift || results[0].Version != "v3.25.0" {
-		t.Errorf("result[0] = %+v", results[0])
-	}
-	// Dead host fails cleanly.
-	if results[1].Name != "b" || results[1].Reachable || results[1].Error == "" {
-		t.Errorf("result[1] = %+v", results[1])
-	}
-	// Matching canonicalUrl has Drift=false.
-	if results[2].Name != "c" || !results[2].Reachable || results[2].Drift {
-		t.Errorf("result[2] = %+v", results[2])
-	}
-}
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -240,260 +162,328 @@ func jsonResponse(status int, body any) *http.Response {
 	}
 }
 
-func TestCheckAll_NonLoopbackDriftComparesTargetURL(t *testing.T) {
-	client := &http.Client{
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			return jsonResponse(http.StatusOK, map[string]any{
-				"status":       "ok",
-				"hostname":     "corp",
-				"canonicalUrl": "https://hk-corp.tail1234.ts.net",
-			}), nil
-		}),
-	}
-	results := CheckAll(t.Context(), client, []CheckTarget{
-		{
-			Name:         "corp",
-			URL:          "https://rk.company.com",
-			CanonicalURL: "https://hk-corp.tail1234.ts.net", // already stored equal to reported canonicalUrl
-			Transport:    TransportHTTPS,
-		},
-	}, 2)
-	if len(results) != 1 || !results[0].Reachable || !results[0].Drift {
-		t.Errorf("expected Drift=true when non-loopback url != canonicalUrl even if stored canonical_url matches: %+v", results)
-	}
-}
-
-func TestCheckAndAutoSwitch(t *testing.T) {
-	t.Run("probes canonicalUrl and updates hosts.yaml on 200 OK", func(t *testing.T) {
-		hostsPath := filepath.Join(t.TempDir(), FileName)
-		if err := Save(hostsPath, File{
-			Hosts: []Host{
-				{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
-				{Name: "corp", URL: "https://rk.company.com"},
-			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		var canonicalProbed atomic.Bool
+func TestProbeAndVerifyCanonical(t *testing.T) {
+	t.Run("adopts advertised canonical HTTPS origin only after confirming same host_id", func(t *testing.T) {
 		client := &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Host {
-				case "loom2.tail1234.ts.net":
+				case "alias.example.com":
 					return jsonResponse(http.StatusOK, map[string]any{
 						"status":       "ok",
-						"hostname":     "loom2",
-						"version":      "v3.26.0",
-						"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
+						"host_id":      testHostIDAlpha,
+						"hostname":     "build",
+						"instanceName": "Build",
+						"canonicalUrl": "https://grid-build.tail1234.ts.net",
 					}), nil
-				case "hk-loom2.tail1234.ts.net":
-					canonicalProbed.Store(true)
+				case "grid-build.tail1234.ts.net":
 					return jsonResponse(http.StatusOK, map[string]any{
-						"status":       "ok",
-						"hostname":     "hk-loom2",
-						"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-					}), nil
-				case "rk.company.com":
-					return jsonResponse(http.StatusOK, map[string]any{
-						"status":       "ok",
-						"hostname":     "corp",
-						"canonicalUrl": "https://hk-corp.tail1234.ts.net",
+						"status":        "ok",
+						"host_id":       testHostIDAlpha,
+						"hostname":      "build",
+						"instanceName":  "Build",
+						"instanceColor": "blue-3",
+						"canonicalUrl":  "https://grid-build.tail1234.ts.net",
 					}), nil
 				default:
-					return nil, errors.New("unexpected host: " + r.URL.Host)
+					return nil, errors.New("unexpected host")
 				}
 			}),
 		}
 
-		results := CheckAndAutoSwitch(t.Context(), client, hostsPath, []CheckTarget{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net", Transport: TransportTailnet},
-			{Name: "corp", URL: "https://rk.company.com", Transport: TransportHTTPS},
-		}, 2)
-
-		if !canonicalProbed.Load() {
-			t.Fatal("expected reachability probe to https://hk-loom2.tail1234.ts.net/api/health")
-		}
-		if len(results) != 2 {
-			t.Fatalf("len(results) = %d, want 2", len(results))
-		}
-		if !results[0].AutoSwitched || results[0].Drift || results[0].URL != "https://hk-loom2.tail1234.ts.net" || results[0].PreviousURL != "https://loom2.tail1234.ts.net" {
-			t.Errorf("loom2 result = %+v", results[0])
-		}
-		// Custom domain never auto-switches; reports Drift=true.
-		if results[1].AutoSwitched || !results[1].Drift || results[1].URL != "https://rk.company.com" {
-			t.Errorf("corp result = %+v", results[1])
-		}
-
-		loaded, err := Load(hostsPath)
+		res, err := ProbeAndVerifyCanonical(t.Context(), client, "https://alias.example.com")
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("ProbeAndVerifyCanonical() error = %v", err)
 		}
-		if loaded.Hosts[0].URL != "https://hk-loom2.tail1234.ts.net" || loaded.Hosts[0].CanonicalURL != "https://hk-loom2.tail1234.ts.net" {
-			t.Errorf("persisted loom2 = %+v", loaded.Hosts[0])
-		}
-		if loaded.Hosts[1].URL != "https://rk.company.com" {
-			t.Errorf("persisted corp = %+v", loaded.Hosts[1])
+		if res.Origin != "https://grid-build.tail1234.ts.net" || !res.AdoptedCanon || res.HostID != testHostIDAlpha || res.Cache.InstanceColor != "blue-3" {
+			t.Errorf("res = %+v", res)
 		}
 	})
 
-	t.Run("probe failure leaves hosts.yaml untouched and keeps Drift=true", func(t *testing.T) {
-		hostsPath := filepath.Join(t.TempDir(), FileName)
-		if err := Save(hostsPath, File{
-			Hosts: []Host{
-				{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
-			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-
+	t.Run("rejects advertised canonical origin reporting a different host_id", func(t *testing.T) {
 		client := &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host == "loom2.tail1234.ts.net" {
+				switch r.URL.Host {
+				case "alias.example.com":
 					return jsonResponse(http.StatusOK, map[string]any{
 						"status":       "ok",
-						"hostname":     "loom2",
-						"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
+						"host_id":      testHostIDAlpha,
+						"hostname":     "build",
+						"canonicalUrl": "https://other.tail1234.ts.net",
 					}), nil
-				}
-				return nil, errors.New("dial timeout")
-			}),
-		}
-
-		results := CheckAndAutoSwitch(t.Context(), client, hostsPath, []CheckTarget{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net", Transport: TransportTailnet},
-		}, 2)
-
-		if results[0].AutoSwitched || !results[0].Drift || results[0].URL != "https://loom2.tail1234.ts.net" {
-			t.Errorf("result on probe failure = %+v", results[0])
-		}
-		loaded, err := Load(hostsPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if loaded.Hosts[0].URL != "https://loom2.tail1234.ts.net" {
-			t.Errorf("hosts.yaml modified on failed probe: %+v", loaded.Hosts[0])
-		}
-	})
-
-	t.Run("collision blocks auto-switch without corrupting hosts.yaml", func(t *testing.T) {
-		hostsPath := filepath.Join(t.TempDir(), FileName)
-		if err := Save(hostsPath, File{
-			Hosts: []Host{
-				{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
-				{Name: "existing", URL: "https://hk-loom2.tail1234.ts.net", CanonicalURL: "https://hk-loom2.tail1234.ts.net"},
-			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		client := &http.Client{
-			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				return jsonResponse(http.StatusOK, map[string]any{
-					"status":       "ok",
-					"hostname":     "loom2",
-					"canonicalUrl": "https://hk-loom2.tail1234.ts.net",
-				}), nil
-			}),
-		}
-
-		results := CheckAndAutoSwitch(t.Context(), client, hostsPath, []CheckTarget{
-			{Name: "loom2", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net", Transport: TransportTailnet},
-		}, 2)
-
-		if results[0].AutoSwitched || !results[0].Drift || results[0].URL != "https://loom2.tail1234.ts.net" {
-			t.Errorf("result on collision = %+v", results[0])
-		}
-	})
-
-	t.Run("refreshes cached peer name when derived name changes without collision", func(t *testing.T) {
-		hostsPath := filepath.Join(t.TempDir(), FileName)
-		if err := Save(hostsPath, File{
-			Hosts: []Host{
-				{Name: "alpha", URL: "https://alpha.tail1234.ts.net", CanonicalURL: "https://alpha.tail1234.ts.net"},
-				{Name: "old-name", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
-			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		client := &http.Client{
-			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host == "alpha.tail1234.ts.net" {
+				case "other.tail1234.ts.net":
 					return jsonResponse(http.StatusOK, map[string]any{
-						"status":       "ok",
-						"hostname":     "alpha",
-						"canonicalUrl": "https://alpha.tail1234.ts.net",
+						"status":   "ok",
+						"host_id":  testHostIDBeta,
+						"hostname": "other",
 					}), nil
+				default:
+					return nil, errors.New("unexpected host")
 				}
-				return jsonResponse(http.StatusOK, map[string]any{
-					"status":       "ok",
-					"hostname":     "loom2.local",
-					"instanceName": "New Name",
-					"canonicalUrl": "https://loom2.tail1234.ts.net",
-				}), nil
 			}),
 		}
 
-		results := CheckAndAutoSwitch(t.Context(), client, hostsPath, []CheckTarget{
-			{Name: "alpha", URL: "https://alpha.tail1234.ts.net", CanonicalURL: "https://alpha.tail1234.ts.net", Transport: TransportTailnet},
-			{Name: "old-name", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net", Transport: TransportTailnet},
-		}, 2)
-
-		if len(results) != 2 || results[1].Name != "new-name" {
-			t.Fatalf("results = %+v, want results[1].Name == new-name", results)
-		}
-		loaded, err := Load(hostsPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(loaded.Hosts) != 2 || loaded.Hosts[0].Name != "alpha" || loaded.Hosts[1].Name != "new-name" || loaded.Hosts[1].URL != "https://loom2.tail1234.ts.net" {
-			t.Errorf("hosts.yaml = %+v, want alpha then new-name preserving URL and order", loaded.Hosts)
+		if _, err := ProbeAndVerifyCanonical(t.Context(), client, "https://alias.example.com"); !errors.Is(err, ErrIdentityMismatch) {
+			t.Fatalf("err = %v, want ErrIdentityMismatch", err)
 		}
 	})
+}
 
-	t.Run("skips cached peer name refresh on collision", func(t *testing.T) {
-		hostsPath := filepath.Join(t.TempDir(), FileName)
-		if err := Save(hostsPath, File{
+func TestVerifyAndUpdateURL(t *testing.T) {
+	t.Run("accepts explicit URL change only when new URL reports exact same host_id", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hosts.yaml")
+		if err := Save(path, File{
+			Version:     StoreVersion,
+			DefaultHost: testHostIDAlpha,
 			Hosts: []Host{
-				{Name: "new-name", URL: "https://existing.tail1234.ts.net", CanonicalURL: "https://existing.tail1234.ts.net"},
-				{Name: "old-name", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net"},
+				{URL: "https://old.tail1234.ts.net", HostID: testHostIDAlpha},
+				{URL: "https://stage.tail1234.ts.net", HostID: testHostIDBeta},
+			},
+			Cache: map[string]CacheEntry{
+				testHostIDAlpha: {Name: "Build", InstanceColor: "blue-3"},
 			},
 		}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("Save: %v", err)
 		}
 
 		client := &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host == "existing.tail1234.ts.net" {
+				switch r.URL.Host {
+				case "new.tail1234.ts.net":
 					return jsonResponse(http.StatusOK, map[string]any{
-						"status":       "ok",
-						"hostname":     "new-name",
-						"canonicalUrl": "https://existing.tail1234.ts.net",
+						"status":        "ok",
+						"host_id":       testHostIDAlpha,
+						"hostname":      "build-new",
+						"instanceName":  "Build Renamed",
+						"instanceColor": "",
 					}), nil
+				case "imposter.tail1234.ts.net":
+					return jsonResponse(http.StatusOK, map[string]any{
+						"status":   "ok",
+						"host_id":  testHostIDGamma,
+						"hostname": "imposter",
+					}), nil
+				default:
+					return nil, errors.New("unreachable")
 				}
-				return jsonResponse(http.StatusOK, map[string]any{
-					"status":       "ok",
-					"hostname":     "loom2",
-					"instanceName": "new-name",
-					"canonicalUrl": "https://loom2.tail1234.ts.net",
-				}), nil
 			}),
 		}
 
-		results := CheckAndAutoSwitch(t.Context(), client, hostsPath, []CheckTarget{
-			{Name: "new-name", URL: "https://existing.tail1234.ts.net", CanonicalURL: "https://existing.tail1234.ts.net", Transport: TransportTailnet},
-			{Name: "old-name", URL: "https://loom2.tail1234.ts.net", CanonicalURL: "https://loom2.tail1234.ts.net", Transport: TransportTailnet},
-		}, 2)
+		// Reject imposter reporting different host_id; disk stays untouched.
+		beforeBytes, _ := os.ReadFile(path)
+		_, _, err := VerifyAndUpdateURL(t.Context(), client, path, Host{URL: "https://old.tail1234.ts.net", HostID: testHostIDAlpha}, "https://imposter.tail1234.ts.net", "", "", nil)
+		if !errors.Is(err, ErrIdentityMismatch) {
+			t.Fatalf("VerifyAndUpdateURL(imposter) err = %v, want ErrIdentityMismatch", err)
+		}
+		afterBad, _ := os.ReadFile(path)
+		if string(afterBad) != string(beforeBytes) {
+			t.Fatalf("imposter URL change mutated hosts.yaml")
+		}
 
-		if len(results) != 2 || results[1].Name != "old-name" {
-			t.Fatalf("results = %+v, want results[1].Name == old-name on collision", results)
+		// Reject remote HTTP.
+		if _, _, err := VerifyAndUpdateURL(t.Context(), client, path, Host{URL: "https://old.tail1234.ts.net", HostID: testHostIDAlpha}, "http://10.0.0.5:6133", "", "", nil); err == nil {
+			t.Fatal("VerifyAndUpdateURL(remote http) succeeded, want error")
 		}
-		loaded, err := Load(hostsPath)
+
+		// Accept same host_id; preserves order, default_host, and clears removed instance_color in cache.
+		updated, cache, err := VerifyAndUpdateURL(t.Context(), client, path, Host{URL: "https://old.tail1234.ts.net", HostID: testHostIDAlpha}, "https://new.tail1234.ts.net", "", "", nil)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("VerifyAndUpdateURL(same host) err = %v", err)
 		}
-		if loaded.Hosts[0].Name != "new-name" || loaded.Hosts[1].Name != "old-name" {
-			t.Errorf("hosts.yaml mutated on name collision: %+v", loaded.Hosts)
+		if updated.URL != "https://new.tail1234.ts.net" || updated.HostID != testHostIDAlpha || cache.Name != "Build Renamed" || cache.InstanceColor != "" {
+			t.Errorf("updated=%+v cache=%+v", updated, cache)
+		}
+		loaded, _ := Load(path)
+		if loaded.DefaultHost != testHostIDAlpha || loaded.Hosts[0].URL != "https://new.tail1234.ts.net" || loaded.Hosts[1].URL != "https://stage.tail1234.ts.net" {
+			t.Errorf("loaded = %+v", loaded)
+		}
+		if loaded.Cache[testHostIDAlpha].InstanceColor != "" || loaded.Cache[testHostIDAlpha].Name != "Build Renamed" {
+			t.Errorf("cache = %+v, want cleared color and updated name", loaded.Cache[testHostIDAlpha])
 		}
 	})
+}
+
+func TestCheckAll_OrderConcurrencyAndIdentityMismatch(t *testing.T) {
+	if got := CheckAll(t.Context(), nil, nil, 0); len(got) != 0 || got == nil {
+		t.Fatalf("CheckAll(empty) = %#v, want non-nil empty slice", got)
+	}
+
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	track := func() func() {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		return func() { inFlight.Add(-1) }
+	}
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			defer track()()
+			switch r.URL.Host {
+			case "a.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":       "ok",
+					"host_id":      testHostIDAlpha,
+					"hostname":     "a",
+					"version":      "v4.0.0",
+					"canonicalUrl": "https://a-new.tail1234.ts.net",
+				}), nil
+			case "b.tail1234.ts.net":
+				return nil, errors.New("connection refused")
+			case "c.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":   "ok",
+					"host_id":  testHostIDGamma, // mismatch: expected Beta!
+					"hostname": "imposter",
+				}), nil
+			default:
+				return nil, errors.New("unexpected")
+			}
+		}),
+	}
+
+	targets := []CheckTarget{
+		{HostID: testHostIDAlpha, Name: "a", URL: "https://a.tail1234.ts.net"},
+		{HostID: "", Name: "b", URL: "https://b.tail1234.ts.net"},
+		{HostID: testHostIDBeta, Name: "c", URL: "https://c.tail1234.ts.net"},
+	}
+
+	results := CheckAll(t.Context(), client, targets, 2)
+	if len(results) != 3 {
+		t.Fatalf("len(results) = %d, want 3", len(results))
+	}
+	if maxInFlight.Load() > 2 {
+		t.Errorf("max concurrency = %d, want <= 2", maxInFlight.Load())
+	}
+	if !results[0].Reachable || !results[0].Verified || !results[0].Drift || results[0].IdentityMismatch {
+		t.Errorf("results[0] = %+v", results[0])
+	}
+	if results[1].Reachable || results[1].Error == "" {
+		t.Errorf("results[1] = %+v", results[1])
+	}
+	if !results[2].Reachable || !results[2].IdentityMismatch || results[2].Verified || results[2].ActualHostID != testHostIDGamma {
+		t.Errorf("results[2] = %+v, want IdentityMismatch", results[2])
+	}
+}
+
+func TestCheckAndRefresh_VerifiesOfflineRefreshesCacheBlocksMismatchAndGatesAutoSwitch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts.yaml")
+	if err := Save(path, File{
+		Version: StoreVersion,
+		Hosts: []Host{
+			{URL: "https://offline.tail1234.ts.net"},                                 // unverified -> gets verified
+			{URL: "https://loom-old.tail1234.ts.net", HostID: testHostIDAlpha},       // drifts to loom-new (same ID -> auto-switches)
+			{URL: "https://hijack.tail1234.ts.net", HostID: testHostIDBeta},          // reports Gamma -> identity mismatch, never touched
+			{URL: "https://drift-bad-id.tail1234.ts.net", HostID: testHostIDGamma},   // canonical reports different ID -> NO auto-switch
+		},
+		Cache: map[string]CacheEntry{
+			testHostIDAlpha: {Name: "Stale Name", InstanceColor: "red-2"},
+			testHostIDBeta:  {Name: "Beta", InstanceColor: "blue-3"},
+		},
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	const hostOfflineID = "host_444444444444"
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Host {
+			case "offline.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":        "ok",
+					"host_id":       hostOfflineID,
+					"hostname":      "offline-vm",
+					"instanceName":  "Offline VM",
+					"instanceColor": "green-2",
+				}), nil
+			case "loom-old.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":        "ok",
+					"host_id":       testHostIDAlpha,
+					"hostname":      "loom-new",
+					"instanceName":  "Loom Fresh",
+					"instanceColor": "",
+					"canonicalUrl":  "https://loom-new.tail1234.ts.net",
+				}), nil
+			case "loom-new.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":        "ok",
+					"host_id":       testHostIDAlpha,
+					"hostname":      "loom-new",
+					"instanceName":  "Loom Fresh",
+					"instanceColor": "",
+					"canonicalUrl":  "https://loom-new.tail1234.ts.net",
+				}), nil
+			case "hijack.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":       "ok",
+					"host_id":      "host_999999999999",
+					"hostname":     "hijacker",
+					"instanceName": "Evil",
+				}), nil
+			case "drift-bad-id.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":       "ok",
+					"host_id":      testHostIDGamma,
+					"hostname":     "gamma",
+					"canonicalUrl": "https://other-host.tail1234.ts.net",
+				}), nil
+			case "other-host.tail1234.ts.net":
+				return jsonResponse(http.StatusOK, map[string]any{
+					"status":   "ok",
+					"host_id":  "host_888888888888",
+					"hostname": "other",
+				}), nil
+			default:
+				return nil, errors.New("unexpected host " + r.URL.Host)
+			}
+		}),
+	}
+
+	hf, _ := Load(path)
+	var targets []CheckTarget
+	for _, h := range hf.Hosts {
+		targets = append(targets, CheckTarget{HostID: h.HostID, Name: hf.DisplayName(h), URL: h.URL})
+	}
+
+	results := CheckAndRefresh(t.Context(), client, path, targets, 4)
+
+	// 0: offline verified
+	if !results[0].Verified || results[0].HostID != hostOfflineID {
+		t.Errorf("results[0] = %+v, want verified %s", results[0], hostOfflineID)
+	}
+	// 1: loom auto-switched & cleared color
+	if !results[1].AutoSwitched || results[1].URL != "https://loom-new.tail1234.ts.net" || results[1].PreviousURL != "https://loom-old.tail1234.ts.net" || results[1].Drift {
+		t.Errorf("results[1] = %+v, want auto-switched to loom-new", results[1])
+	}
+	// 2: hijack flagged IdentityMismatch
+	if !results[2].IdentityMismatch || results[2].Verified {
+		t.Errorf("results[2] = %+v, want IdentityMismatch", results[2])
+	}
+	// 3: canonical pointing at different host_id NOT auto-switched
+	if results[3].AutoSwitched || !results[3].Drift || results[3].URL != "https://drift-bad-id.tail1234.ts.net" {
+		t.Errorf("results[3] = %+v, want no auto-switch when canonical reports different host_id", results[3])
+	}
+
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load after CheckAndRefresh: %v", err)
+	}
+	if loaded.Hosts[0].HostID != hostOfflineID || loaded.Cache[hostOfflineID].Name != "Offline VM" {
+		t.Errorf("offline entry not verified/cached: host=%+v cache=%+v", loaded.Hosts[0], loaded.Cache[hostOfflineID])
+	}
+	if loaded.Hosts[1].URL != "https://loom-new.tail1234.ts.net" || loaded.Cache[testHostIDAlpha].Name != "Loom Fresh" || loaded.Cache[testHostIDAlpha].InstanceColor != "" {
+		t.Errorf("loom entry not updated/color-cleared: host=%+v cache=%+v", loaded.Hosts[1], loaded.Cache[testHostIDAlpha])
+	}
+	if loaded.Hosts[2].HostID != testHostIDBeta || loaded.Cache[testHostIDBeta].Name != "Beta" {
+		t.Errorf("hijacked entry was silently modified: host=%+v cache=%+v", loaded.Hosts[2], loaded.Cache[testHostIDBeta])
+	}
+	if loaded.Hosts[3].URL != "https://drift-bad-id.tail1234.ts.net" {
+		t.Errorf("bad-id canonical drift silently modified URL: %+v", loaded.Hosts[3])
+	}
 }
