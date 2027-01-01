@@ -26,6 +26,10 @@ Before worktree creation, persist `Spawning` and `DispatchOpID`. Record worktree
 
 On restart, `Step`, exported `autopilot.Reconcile`, and `dropAttempt` (`rm.go`) run `reconcileSpawning` in `reconcile.go` before the Q1–Q5 rules or retry/drop checks (261231-jobx-plan-host-execution-reconnect-reconciliation).
 
+Worker worktrees remain retained on disk by default after completion, exit, failure, or Tab close; `dropAttempt` (`RemoveDead` and `RemoveRetryable`, even when `a.IsDone()`) returns the recorded `Leftover` (`Worktree`, `Branch`) so callers can choose `resume` (reuse retained worktree) or `fresh` (guard dirty/untracked/unpushed/occupied worktrees fail-closed and delete clean worktrees before re-queueing). `GridPlanSpawner.Spawn` (`internal/serverruntime/plan_env.go`) prepares `wt create` environments via `BuildWtCreateEnv` (stripping inherited host-env `WORKTREE_INIT_SCRIPT` for non-Fab repos when `.envrc` omits it or when the host-env script invokes `fab`) and decodes `wt create --json` receipts through `riff.DecodeWtCreateReceipt` into `*riff.WtCreateError` with `Kept` populated on exit-7 `wt init` failures (`Attempt.FailedWorktree`).
+
+`operator.Attempt` persists `LaunchError` and `RetryError` as separate `*operator.AttemptError` fields (`LaunchErrorPhase`: `preflight | worktree_create | worktree_init | spawn | retry`, `RecordLaunchError`, `RecordRetryError`, `ClearAttemptWorktreePointers`). Initial launch failures set `LaunchError`; subsequent failed retries update only `RetryError` without overwriting `LaunchError`; both clear only when `attach` succeeds or `recordDone` completes the attempt (`270101-y3uj-plan-policy-worktree-preflight`).
+
 1. If the store committed the operation under `DispatchOpID` (`Store.LookupCommittedOp`) but the ledger lacks its pane, or if a unique matching Operator-owned Tab exists (matched for plan attempts by canonical `operator.WorktreeNameFor` title or `Attempt.ID` note prefix, never by bare `PlanIssue` alone), attach the existing worker and clear stale spawn escalations.
 2. With only a worktree present, check its repository and branch before marking it for reuse.
 3. If neither operation nor checkout exists, clear the interrupted marker so a pending attempt can launch once.
@@ -42,3 +46,9 @@ On restart, `Step`, exported `autopilot.Reconcile`, and `dropAttempt` (`rm.go`) 
 **Why**: A fresh `doc.Rev` or wall-clock `note.At` changed the request digest on retry, triggering `IdempotencyConflictError` instead of replay, and unconditional `clearSpawning` erased the `DispatchOpID` needed to prove whether a tab already committed.
 **Rejected**: Re-querying only by Tab title/worktree name without `op_id` receipts — title heuristics can miss freshly spawned tabs or collide when a user renames a tab, whereas `state.db`'s idempotency table is transactional and exact.
 *Introduced by*: 261231-jobx-plan-host-execution-reconnect-reconciliation
+
+### Separate `Attempt.LaunchError` and `Attempt.RetryError` Fields in `state.yaml`
+**Decision**: Persist `LaunchError` and `RetryError` as distinct `*operator.AttemptError` fields on `operator.Attempt` rather than concatenating strings into `Attempt.Escalated`.
+**Why**: Keeps attempt durability in `state.yaml` (Constitution II) while ensuring failed retries (`worktree_protected`, `attempt_already_running`) never erase or bury the original launch failure (`preflight`, `worktree_create`, `worktree_init`, `spawn`).
+**Rejected**: Concatenating launch and retry errors inside `Attempt.Escalated` keys (loses phase/timestamp/retry-mode structure and requires fragile parsing).
+*Introduced by*: 270101-y3uj-plan-policy-worktree-preflight
