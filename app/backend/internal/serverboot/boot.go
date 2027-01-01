@@ -242,11 +242,11 @@ func Run(parentCtx context.Context, opts Options) error {
 	selfManaged := ResolveManagedInstalled(launcherHooks.ResolveSelf)
 	if !opts.ServerMode.IsHeadless() {
 		RepointLauncher(selfManaged, launcherHooks)
-	}
-	if refreshed {
-		sweepCtx, sweepCancel := context.WithTimeout(parentCtx, 30*time.Second)
-		tmux.RefreshSweep(sweepCtx)
-		sweepCancel()
+		if refreshed {
+			sweepCtx, sweepCancel := context.WithTimeout(parentCtx, 30*time.Second)
+			tmux.RefreshSweep(sweepCtx)
+			sweepCancel()
+		}
 	}
 
 	logLevel := slog.LevelInfo
@@ -402,19 +402,21 @@ func Run(parentCtx context.Context, opts Options) error {
 		if err := snapStore.ReconcileOnStartup(liveServers, bootID); err != nil {
 			slog.Warn("snapshot: startup cohort reconcile failed", "err", err)
 		}
-		if markerPath, err := apphome.HomeSeededPath(); err != nil {
-			slog.Warn("home workspace seed skipped: state dir unresolvable", "err", err)
-		} else {
-			seeded, err := daemon.SeedHomeWorkspaceIfFresh(ctx, daemon.SeedHomeOptions{
-				MarkerPath:  markerPath,
-				LiveServers: liveServers,
-				SnapStore:   snapStore,
-			})
-			if err != nil {
-				slog.Warn("home workspace seed error", "seeded", seeded, "err", err)
-			}
-			if seeded && supervisorErr == nil {
-				supervisor.ObserveSocket(daemon.DefaultHomeServer)
+		if !opts.ServerMode.IsHeadless() {
+			if markerPath, err := apphome.HomeSeededPath(); err != nil {
+				slog.Warn("home workspace seed skipped: state dir unresolvable", "err", err)
+			} else {
+				seeded, err := daemon.SeedHomeWorkspaceIfFresh(ctx, daemon.SeedHomeOptions{
+					MarkerPath:  markerPath,
+					LiveServers: liveServers,
+					SnapStore:   snapStore,
+				})
+				if err != nil {
+					slog.Warn("home workspace seed error", "seeded", seeded, "err", err)
+				}
+				if seeded && supervisorErr == nil {
+					supervisor.ObserveSocket(daemon.DefaultHomeServer)
+				}
 			}
 		}
 		snapshotter.Start(ctx)
@@ -438,13 +440,15 @@ func Run(parentCtx context.Context, opts Options) error {
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, nil, apiServer, chatStatsWorker, cancelLoop, hostLoop)
+		shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, nil, nil, apiServer, chatStatsWorker, cancelLoop, hostLoop)
 		releaseOwnership()
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
 	if err := writerLock.UpdateOwner(gridpages.WriterLockOwner{BindAddr: ln.Addr().String()}); err != nil {
 		slog.Warn("writer lock bind_addr update failed", "err", err)
 	}
+
+	tailnetTransport := SetupTailnetTransport(apiServer, tailnetMgr, "http://"+ln.Addr().String(), logger)
 
 	server := &http.Server{
 		Addr:    ln.Addr().String(),
@@ -484,7 +488,7 @@ func Run(parentCtx context.Context, opts Options) error {
 		}
 	}
 
-	shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, server, apiServer, chatStatsWorker, cancelLoop, hostLoop)
+	shutdownCleanup(ctx, supervisorErr, supervisor, tailnetMgr, tailnetTransport, server, apiServer, chatStatsWorker, cancelLoop, hostLoop)
 	releaseOwnership()
 	return runErr
 }
@@ -494,6 +498,7 @@ func shutdownCleanup(
 	supervisorErr error,
 	supervisor *tmuxctl.Supervisor,
 	tailnetMgr *tailnet.Manager,
+	tailnetTransport *tailnet.TransportServer,
 	server *http.Server,
 	apiServer *api.Server,
 	chatStatsWorker *daemon.ChatStatsWorker,
@@ -511,6 +516,11 @@ func shutdownCleanup(
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	if tailnetTransport != nil {
+		if err := tailnetTransport.Close(shutdownCtx); err != nil {
+			slog.Warn("tailnet transport shutdown error", "err", err)
+		}
+	}
 	if tailnetMgr != nil {
 		if err := tailnetMgr.Close(shutdownCtx); err != nil {
 			slog.Warn("tailnet shutdown error", "err", err)

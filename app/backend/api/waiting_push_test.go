@@ -323,7 +323,7 @@ func TestServerCanonicalOriginAndSSEHubCanonicalURL(t *testing.T) {
 	if got := srv.CanonicalOrigin(); got != "" {
 		t.Fatalf("nil tailnet CanonicalOrigin() = %q, want empty", got)
 	}
-	srv.SetTailnet(&mockTailnetController{status: tailnet.Status{CanonicalURL: "HTTPS://HK-Loom2.tail1234.ts.net:443/"}})
+	srv.SetTailnet(&mockTailnetController{status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: "HTTPS://HK-Loom2.tail1234.ts.net:443/"}})
 	if got := srv.CanonicalOrigin(); got != "https://hk-loom2.tail1234.ts.net" {
 		t.Fatalf("ready CanonicalOrigin() = %q, want https://hk-loom2.tail1234.ts.net", got)
 	}

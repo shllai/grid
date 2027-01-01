@@ -897,10 +897,9 @@ func TestPostSettingsInstanceNamePropagatesToTailnetPreEnrollment(t *testing.T) 
 	isolateSettings(t)
 	stateDir := filepath.Join(t.TempDir(), "tsnet")
 	mgr := tailnet.NewManager(tailnet.ManagerOptions{
-		StateDir:        stateDir,
-		OSHostname:      "hk-dev-ws-sahil-03.local",
-		Logger:          slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		DetectHostServe: func(context.Context, int) string { return "" },
+		StateDir:   stateDir,
+		OSHostname: "hk-dev-ws-sahil-03.local",
+		Logger:     slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	})
 	defer func() { _ = mgr.Close(context.Background()) }()
 	mgr.Start(context.Background(), tailnet.Config{Enabled: false})

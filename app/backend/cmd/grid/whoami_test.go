@@ -133,20 +133,30 @@ func TestWhoamiTSNetQuietAndJSON(t *testing.T) {
 	}
 }
 
-func TestWhoamiTailscaleServeFallback(t *testing.T) {
+func TestWhoamiDoesNotDiscoverSystemTailscaleServe(t *testing.T) {
+	// Even when Tailscale is off, whoami never reports tailscale-serve and never
+	// enrolls a machine on inspection.
 	stubWhoamiServer(t,
 		map[string]any{
-			"status":       "ok",
-			"hostname":     "loom2",
-			"canonicalUrl": "https://loom2.tail1234.ts.net",
+			"status":   "ok",
+			"hostname": "loom2",
 		},
 		tailnet.Status{
-			State:                 tailnet.StateOff,
-			Enabled:               false,
-			HostTailscaleServeURL: "https://loom2.tail1234.ts.net",
-			CanonicalURL:          "https://loom2.tail1234.ts.net",
+			State:   tailnet.StateOff,
+			Enabled: false,
 		},
 	)
+
+	stdout, stderr, err := execWhoami(t)
+	if err != nil {
+		t.Fatalf("whoami err = %v", err)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty when local-only", stdout)
+	}
+	if !strings.Contains(stderr, "grid tailscale on") {
+		t.Errorf("stderr = %q, want 'grid tailscale on' hint", stderr)
+	}
 
 	jOut, _, err := execWhoami(t, "--json")
 	if err != nil {
@@ -159,10 +169,8 @@ func TestWhoamiTailscaleServeFallback(t *testing.T) {
 	if err := json.Unmarshal([]byte(jOut), &env); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if env.Result.Transport != transportTailscaleServe ||
-		env.Result.CanonicalURL != "https://loom2.tail1234.ts.net" ||
-		env.Result.MCPURL != "https://loom2.tail1234.ts.net/mcp" {
-		t.Errorf("unexpected tailscale-serve result: %+v", env.Result)
+	if env.Result.Transport != transportLocalOnly || env.Result.CanonicalURL != "" {
+		t.Errorf("unexpected result: %+v", env.Result)
 	}
 }
 
@@ -180,7 +188,7 @@ func TestWhoamiLocalOnlyAndOfflineDegrade(t *testing.T) {
 		if stdout != "" {
 			t.Errorf("local-only stdout = %q, want empty", stdout)
 		}
-		if !strings.Contains(stderr, "local-only") || !strings.Contains(stderr, "xk tailscale on") {
+		if !strings.Contains(stderr, "local-only") || !strings.Contains(stderr, "grid tailscale on") {
 			t.Errorf("local-only stderr = %q", stderr)
 		}
 
@@ -225,7 +233,7 @@ func TestWhoamiLocalOnlyAndOfflineDegrade(t *testing.T) {
 		if err != nil {
 			t.Fatalf("offline whoami err = %v, want nil", err)
 		}
-		if stdout != "" || !strings.Contains(stderr, "xk daemon start") {
+		if stdout != "" || !strings.Contains(stderr, "grid daemon start") {
 			t.Errorf("offline whoami stdout=%q stderr=%q", stdout, stderr)
 		}
 
@@ -331,11 +339,14 @@ func TestWhoamiLocalOnlyAndOfflineDegrade(t *testing.T) {
 }
 
 func TestWhoamiTransportParseAndUsageError(t *testing.T) {
-	for _, valid := range []whoamiTransport{transportConfigured, transportTSNet, transportTailscaleServe, transportLocalOnly} {
+	for _, valid := range []whoamiTransport{transportConfigured, transportTSNet, transportLocalOnly} {
 		got, err := parseWhoamiTransport(string(valid))
 		if err != nil || got != valid {
 			t.Errorf("parseWhoamiTransport(%q) = (%q, %v)", valid, got, err)
 		}
+	}
+	if _, err := parseWhoamiTransport("tailscale-serve"); err == nil {
+		t.Error("parseWhoamiTransport(tailscale-serve) = nil, want error (removed)")
 	}
 	if _, err := parseWhoamiTransport("bogus"); err == nil {
 		t.Error("parseWhoamiTransport(bogus) = nil, want error")

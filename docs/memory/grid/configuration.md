@@ -28,7 +28,7 @@ description: "Config and state roots, settings writes and locking, listener conf
 
 ## Canonical HTTPS origin (`canonical_origin`)
 
-Set `canonical_origin` in `~/.config/grid/config.yaml` (or live via `POST /api/settings`) to pin a single validated HTTPS FQDN origin (with optional nondefault port, default `:443` omitted) for non-Tailscale deployments. Precedence is: explicit `canonical_origin` > ready embedded `tsnet` > active host `tailscale serve` > none (ID-only). Clearing `canonical_origin` returns immediately to Tailscale discovery. Invalid explicit values (non-HTTPS, IP literals, single-label names, paths, queries, fragments, credentials, invalid ports) fail visibly (`400` on `POST /api/settings`, startup error on `gridd`/`grid serve`, fail-closed reload on live file edits). Request headers are never trusted.
+Set `canonical_origin` in `~/.config/grid/config.yaml` (or live via `POST /api/settings`) to pin a single validated HTTPS FQDN origin (with optional nondefault port, default `:443` omitted) for non-Tailscale deployments. Precedence is: explicit `canonical_origin` > ready embedded `tsnet` > none (ID-only). Clearing `canonical_origin` returns immediately to embedded Tailscale discovery. Invalid explicit values (non-HTTPS, IP literals, single-label names, paths, queries, fragments, credentials, invalid ports) fail visibly (`400` on `POST /api/settings`, startup error on `gridd`/`grid serve`, fail-closed reload on live file edits). Request headers and system Tailscale Serve are never trusted.
 
 ## Isolated tests
 

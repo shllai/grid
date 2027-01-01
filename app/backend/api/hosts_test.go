@@ -466,7 +466,7 @@ func TestHostsClient_RoutesTsnetAndRespectsTestSeam(t *testing.T) {
 		}
 	})
 
-	t.Run("routes *.ts.net via tailnet.DialContext when ready and falls back otherwise", func(t *testing.T) {
+	t.Run("routes *.ts.net strictly via tailnet.DialContext with no system dial fallback", func(t *testing.T) {
 		tsTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("via-tsnet"))
 		}))
@@ -538,11 +538,19 @@ func TestHostsClient_RoutesTsnetAndRespectsTestSeam(t *testing.T) {
 			t.Errorf("redirect status = %d, want 302 (no follow)", respRedir.StatusCode)
 		}
 
-		// 5. When CanDial() becomes false, *.ts.net does not call DialContext.
+		// 5. When CanDial() becomes false, *.ts.net MUST fail closed with ErrNotReady (no system dial fallback).
 		tc.canDial = false
 		tc.dialFn = nil
-		if _, err := client.Get("http://nonexistent.invalid.ts.net/"); err == nil {
-			t.Error("expected dial error for non-dialable host when CanDial is false")
+		_, err = client.Get("http://nonexistent.invalid.ts.net/")
+		if !errors.Is(err, tailnet.ErrNotReady) {
+			t.Errorf("*.ts.net when CanDial=false err = %v, want errors.Is(_, tailnet.ErrNotReady)", err)
+		}
+
+		// 6. When tailnet is nil, *.ts.net MUST fail closed with ErrDisabled (no system dial fallback).
+		_, sNoTS, _ := newTestHostsServer(t)
+		_, err = sNoTS.hostsClient().Get("http://nonexistent.invalid.ts.net/")
+		if !errors.Is(err, tailnet.ErrDisabled) {
+			t.Errorf("*.ts.net when tailnet nil err = %v, want errors.Is(_, tailnet.ErrDisabled)", err)
 		}
 	})
 }
@@ -666,9 +674,9 @@ func TestHostsLinkEndpoint(t *testing.T) {
 			}
 		}
 
-		// Missing local canonicalUrl -> 409 with xk tailscale on hint.
+		// Missing local canonicalUrl -> 409 with grid tailscale on hint.
 		recNoCanon := doLinkReq(router, "127.0.0.1:51234", "", `{"peerUrl":"https://hk-a.tail1234.ts.net"}`)
-		if recNoCanon.Code != http.StatusConflict || !strings.Contains(recNoCanon.Body.String(), "xk tailscale on") {
+		if recNoCanon.Code != http.StatusConflict || !strings.Contains(recNoCanon.Body.String(), "grid tailscale on") {
 			t.Errorf("missing canonical -> %d %s", recNoCanon.Code, recNoCanon.Body.String())
 		}
 

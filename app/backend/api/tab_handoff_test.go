@@ -27,7 +27,7 @@ func newTestHeadlessRouter(t *testing.T, tailnetOrigin string, storeOrigin strin
 	)
 	if tailnetOrigin != "" {
 		srv.SetTailnet(&mockTailnetController{
-			status: tailnet.Status{CanonicalURL: tailnetOrigin},
+			status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: tailnetOrigin},
 		})
 	}
 	if storeOrigin != "" {

@@ -93,6 +93,13 @@ func TailnetDir() (string, error) {
 	return stateLeaf("tsnet")
 }
 
+// TailnetTransportPath is the 0600 descriptor file written by local gridd
+// advertising its loopback-only authenticated private tailnet transport
+// (<state>/tailnet-transport.json).
+func TailnetTransportPath() (string, error) {
+	return stateLeaf("tailnet-transport.json")
+}
+
 // LogsDir holds per-window job logs, <state>/logs/<window>.log.
 func LogsDir() (string, error) {
 	return stateLeaf("logs")

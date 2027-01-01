@@ -9,7 +9,7 @@ Grid Pages v2 uses a single public Tab identity across Grid.app, CLI, MCP, plans
 - **Host ID**: `host_<12>` (durable singleton per-host Workspace identity; lowercase Crockford Base32)
 - **Page ID**: `pg_<12>` (a split layout Page inside one host Workspace; creating a standalone Tab creates a solo Page)
 - **Tab ID**: `tab_<12>` (the sole public unit for `terminal`, `webview`, `plan`, and `settings` Tabs, plan bindings, CLI, and MCP)
-- **Canonical HTTPS Tab URL**: `https://<fqdn>[:port]/tab_<12>` (single path segment, lowercase FQDN, default `:443` omitted; omitted when a host has no registered HTTPS origin — use bare `tab_<12>` locally). Origin precedence: explicit `canonical_origin` in `config.yaml` / `POST /api/settings` > ready embedded `tsnet` > active host `tailscale serve` > none (clearing `canonical_origin` returns to discovery; invalid values fail visibly).
+- **Canonical HTTPS Tab URL**: `https://<fqdn>[:port]/tab_<12>` (single path segment, lowercase FQDN, default `:443` omitted; omitted when a host has no registered HTTPS origin — use bare `tab_<12>` locally). Origin precedence: explicit `canonical_origin` in `config.yaml` / `POST /api/settings` > ready embedded `tsnet` > none (clearing `canonical_origin` returns to embedded Tailscale discovery; invalid values fail visibly).
 - **Browser-to-desktop handoff**: headless `gridd` serves minimal HTML on `GET /tab_<12>` with **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`) and **Download Grid**. `grid://open` is strictly an internal OS launcher handoff — never expose `grid://` as a second shareable address.
 - **Strict origin matching**: canonical HTTPS Tab URLs resolve strictly against registered origins in `~/.config/grid/hosts.yaml` (`url` or `canonical_url`) without falling back to `default_host` or the active host; bare `tab_<12>` stays usable when host context is unambiguous. Old `/<server>/<window>` app navigation is retired.
 - **Retired prefixes rejected**: `ws_`, `stk_`, `sfc_`, `res_`, and internal `pane_<ULID>` (plus `/_grid/` prefixes) are never accepted as public addresses.
@@ -55,9 +55,9 @@ grid tab url @12/code --short  # slash shorthand -> [host/]{server}/@12/code
 grid tab url --json            # {url, short, host, canonical, server, window, pane?, surface?, index?}
 ```
 
-- `grid whoami` reports this machine's routable HTTPS identity (`configured`, `tsnet`, or `tailscale-serve`); `grid url` reads the local bind address (never a liveness probe).
+- `grid whoami` reports this machine's routable HTTPS identity (`configured`, `tsnet`, or `local-only`); `grid url` reads the local bind address (never a liveness probe).
 - `grid tab url` resolves omitted `@N` (`tab url`, `tab url code`, `tab url web/2`, `tab url 2`) to the caller's own tab from `$TMUX_PANE` / `$TMUX`. `--pane` cannot combine with a surface ref (exit `2`).
-- When neither `tsnet` nor `tailscale serve` is active (or `gridd` is stopped), `grid tab url` falls back to `http://127.0.0.1:<port>/…` with `"canonical": false` in `--json` — local-only, never routable across machines.
+- When neither explicit `canonical_origin` nor embedded `tsnet` is ready (or `gridd` is stopped), `grid tab url` falls back to `http://127.0.0.1:<port>/…` with `"canonical": false` in `--json` — local-only, never routable across machines.
 
 ## Routing and security contract
 

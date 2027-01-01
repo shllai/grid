@@ -2362,20 +2362,12 @@ func TestTailscaleDoctorCheckFromStates(t *testing.T) {
 			name:     "daemon down enabled",
 			enabled:  true,
 			err:      errors.New("dial refused"),
-			wantNote: "enabled — daemon not running (xk daemon start)",
+			wantNote: "enabled — daemon not running (grid daemon start)",
 		},
 		{
 			name:     "off plain",
 			st:       &tailnet.Status{State: tailnet.StateOff},
 			wantNote: "off",
-		},
-		{
-			name: "off with host tailscale serve",
-			st: &tailnet.Status{
-				State:                 tailnet.StateOff,
-				HostTailscaleServeURL: "https://loom2.tail1234.ts.net",
-			},
-			wantNote: "off (host tailscale serve active: https://loom2.tail1234.ts.net)",
 		},
 		{
 			name:     "starting",
@@ -2385,7 +2377,7 @@ func TestTailscaleDoctorCheckFromStates(t *testing.T) {
 		{
 			name:     "needs login",
 			st:       &tailnet.Status{State: tailnet.StateNeedsLogin, Enabled: true},
-			wantNote: "needs login (run 'xk tailscale on' to sign in)",
+			wantNote: "needs login (run 'grid tailscale on' to sign in)",
 		},
 		{
 			name: "needs approval",
@@ -2407,27 +2399,19 @@ func TestTailscaleDoctorCheckFromStates(t *testing.T) {
 		},
 		{
 			name:     "waiting cert",
-			st:       &tailnet.Status{State: tailnet.StateWaitingCert, Enabled: true},
-			wantNote: "waiting for HTTPS certificate",
+			st:       &tailnet.Status{State: tailnet.StateWaitingCert, Enabled: true, CanReachHosts: true},
+			wantNote: "waiting for HTTPS certificate (can reach other hosts)",
 		},
 		{
 			name: "ready",
 			st: &tailnet.Status{
-				State:   tailnet.StateReady,
-				Enabled: true,
-				URL:     "https://hk-loom2.tail1234.ts.net",
+				State:           tailnet.StateReady,
+				Enabled:         true,
+				CanReachHosts:   true,
+				CanReceiveLinks: true,
+				URL:             "https://hk-loom2.tail1234.ts.net",
 			},
 			wantNote: "ready (https://hk-loom2.tail1234.ts.net)",
-		},
-		{
-			name: "ready with coexistence",
-			st: &tailnet.Status{
-				State:                 tailnet.StateReady,
-				Enabled:               true,
-				URL:                   "https://hk-loom2.tail1234.ts.net",
-				HostTailscaleServeURL: "https://loom2.tail1234.ts.net",
-			},
-			wantNote: "ready (https://hk-loom2.tail1234.ts.net); host tailscale serve also active: https://loom2.tail1234.ts.net",
 		},
 		{
 			name: "error",

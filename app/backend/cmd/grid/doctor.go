@@ -310,7 +310,7 @@ func runDoctorChecks() doctorReport {
 	// drift guard's resolution (0 when it failed, dropping the tools suffix).
 	report.Checks = append(report.Checks, mcpRouteDoctorCheck(context.Background(), mcpTools))
 
-	// tailscale — embedded tsnet and host tailscale serve state, probed over
+	// tailscale — embedded tsnet state, probed over local daemon HTTP.
 	// the resolved origin. Always OK-shaped (verdict-neutral): off is the
 	// default and transient/login states are never dependency failures.
 	report.Checks = append(report.Checks, tailscaleDoctorCheck())
@@ -1522,7 +1522,7 @@ func tailscaleDoctorCheckFrom(enabled bool, st *tailnet.Status, fetchErr error) 
 		if !enabled {
 			check.Note = "off"
 		} else {
-			check.Note = "enabled — daemon not running (xk daemon start)"
+			check.Note = "enabled — daemon not running (grid daemon start)"
 		}
 		return check
 	}
@@ -1530,15 +1530,11 @@ func tailscaleDoctorCheckFrom(enabled bool, st *tailnet.Status, fetchErr error) 
 	//exhaustive:enforce
 	switch st.State {
 	case tailnet.StateOff:
-		if st.HostTailscaleServeURL != "" {
-			check.Note = "off (host tailscale serve active: " + st.HostTailscaleServeURL + ")"
-		} else {
-			check.Note = "off"
-		}
+		check.Note = "off"
 	case tailnet.StateStarting:
 		check.Note = "starting"
 	case tailnet.StateNeedsLogin:
-		check.Note = "needs login (run 'xk tailscale on' to sign in)"
+		check.Note = "needs login (run 'grid tailscale on' to sign in)"
 	case tailnet.StateNeedsApproval:
 		if st.DocsURL != "" {
 			check.Note = "needs admin approval (" + st.DocsURL + ")"
@@ -1552,13 +1548,9 @@ func tailscaleDoctorCheckFrom(enabled bool, st *tailnet.Status, fetchErr error) 
 			check.Note = "tailnet lock"
 		}
 	case tailnet.StateWaitingCert:
-		check.Note = "waiting for HTTPS certificate"
+		check.Note = "waiting for HTTPS certificate (can reach other hosts)"
 	case tailnet.StateReady:
-		note := "ready (" + st.URL + ")"
-		if st.HostTailscaleServeURL != "" {
-			note += "; host tailscale serve also active: " + st.HostTailscaleServeURL
-		}
-		check.Note = note
+		check.Note = "ready (" + st.URL + ")"
 	case tailnet.StateError:
 		note := "error"
 		if st.Error != "" {

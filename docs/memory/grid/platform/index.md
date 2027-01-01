@@ -15,7 +15,7 @@ description: "Build, tests, release, host integrations and optional services"
 | [build-and-release](build-and-release.md) | Standalone grid and gridd binaries, archive contents, packaged Electron UI, release tags, desktop signing and checksum publication. |
 | [code-bridge](code-bridge.md) | Code-server proxy and extension packaging, editor discovery, target resolution, Unix socket command protocol and its failure modes. |
 | [gui](gui.md) | GUI supervisor and OS backends, viewer WebSocket transport, macOS input filtering, Linux human activity guard and diagnostic close codes. |
-| [tailscale](tailscale.md) | Embedded tsnet readiness and identity gating, host tailscale serve discovery, canonical URL selection and Tailscale control routes. |
+| [tailscale](tailscale.md) | Embedded tsnet readiness and identity gating, loopback-only private transport, canonical URL selection, and Tailscale control routes. |
 | [telemetry](telemetry.md) | Connection-kind observations, release stamps, notice and preference gates, shared toolkit uploads and compatibility identifiers. |
 | [testing](testing.md) | Required ci-gate dependencies, Go race shards, pinned tmux and gmux fixtures, web and desktop Playwright isolation, process cleanup and demo evidence. |
 | [tmux-sessions](tmux-sessions.md) | Optional sibling service startup, systemd scope separation, tmux user-option registry and distinction between Grid and imported terminal state. |

@@ -50,7 +50,9 @@ func (m *mockTailnetController) ApplyConfig(_ context.Context, cfg tailnet.Confi
 	if !cfg.Enabled {
 		m.status.State = tailnet.StateOff
 		m.status.URL = ""
-		m.status.CanonicalURL = m.status.HostTailscaleServeURL
+		m.status.CanonicalURL = ""
+		m.status.CanReachHosts = false
+		m.status.CanReceiveLinks = false
 	} else if m.status.State == tailnet.StateOff {
 		m.status.State = tailnet.StateStarting
 	}

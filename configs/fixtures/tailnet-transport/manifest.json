@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "protocol": "http-connect",
+  "descriptor_filename": "tailnet-transport.json",
+  "descriptor_mode": "0600",
+  "username": "grid-local",
+  "control_token_header": "X-Grid-Transport-Token",
+  "api_version_header": "X-Grid-Api-Version",
+  "api_version": 2,
+  "control_routes": {
+    "status": "GET /api/tailscale/transport/status",
+    "approve": "POST /api/tailscale/transport/approve",
+    "revoke": "POST /api/tailscale/transport/revoke"
+  },
+  "error_codes": [
+    "transport_unavailable",
+    "transport_auth_required",
+    "destination_not_approved",
+    "tailnet_disabled",
+    "tailnet_not_ready",
+    "tailnet_dial_failed"
+  ],
+  "files": [
+    "descriptors.json",
+    "destinations.json",
+    "proxy-auth.json"
+  ]
+}

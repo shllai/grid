@@ -80,7 +80,6 @@ type ManagerOptions struct {
 	Router          http.Handler
 	Logger          *slog.Logger
 	NewBackend      func(BackendOptions) Backend
-	DetectHostServe func(ctx context.Context, listenPort int) string
 	CertTimeout     time.Duration
 	ShutdownTimeout time.Duration
 	LoginWait       time.Duration
@@ -107,7 +106,6 @@ type Manager struct {
 	router          http.Handler
 	logger          *slog.Logger
 	newBackend      func(BackendOptions) Backend
-	detectHostServe func(ctx context.Context, listenPort int) string
 	certTimeout     time.Duration
 	shutdownTimeout time.Duration
 	loginWait       time.Duration
@@ -127,7 +125,7 @@ type Manager struct {
 	cfg             Config
 	status          Status
 	self            SelfIdentity
-	hostServeURL    string
+	outboundReady   bool
 	onStatusChange  func(Status)
 	statusNotifyCh  chan struct{}
 	pendingTeardown chan struct{}
@@ -155,10 +153,6 @@ func NewManager(opts ManagerOptions) *Manager {
 			return newTSNetBackend(bo, logger)
 		}
 	}
-	detect := opts.DetectHostServe
-	if detect == nil {
-		detect = DetectHostTailscaleServe
-	}
 	certTimeout := opts.CertTimeout
 	if certTimeout <= 0 {
 		certTimeout = defaultCertTimeout
@@ -180,7 +174,6 @@ func NewManager(opts ManagerOptions) *Manager {
 		router:          opts.Router,
 		logger:          logger,
 		newBackend:      newBackend,
-		detectHostServe: detect,
 		certTimeout:     certTimeout,
 		shutdownTimeout: shutdownTimeout,
 		loginWait:       loginWait,
@@ -220,14 +213,14 @@ func (m *Manager) dialBackend() (Backend, error) {
 	m.mu.RLock()
 	closed := m.closed
 	enabled := m.cfg.Enabled
-	state := m.status.State
+	outboundReady := m.outboundReady
 	backend := m.backend
 	m.mu.RUnlock()
 
 	if closed || !enabled {
 		return nil, ErrDisabled
 	}
-	if state != StateReady || backend == nil {
+	if !outboundReady || backend == nil {
 		return nil, ErrNotReady
 	}
 	return backend, nil
@@ -288,22 +281,21 @@ func (m *Manager) SetInstanceName(instanceName string) {
 	}
 }
 
-// Start initializes the manager with ctx and initial cfg. Host `tailscale serve`
-// probing runs best-effort; if cfg.Enabled is true, tsnet starts asynchronously
-// so daemon startup never blocks or fails if Tailscale is unreachable.
+// Start initializes the manager with ctx and initial cfg. If cfg.Enabled is
+// true, embedded tsnet starts asynchronously so daemon startup never blocks or
+// fails if Tailscale is unreachable. Grid never invokes system Tailscale CLI.
 func (m *Manager) Start(ctx context.Context, cfg Config) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	hostServe := m.detectHostServe(ctx, m.listenPort)
 
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 
 	m.mu.Lock()
 	m.rootCtx = ctx
-	m.hostServeURL = hostServe
 	m.cfg = cfg
+	m.outboundReady = false
 	committed, cb, changed := m.commitStatusLocked(m.offStatusLocked())
 	closed := m.closed
 	m.mu.Unlock()
@@ -337,7 +329,6 @@ func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) {
 	reqDone, fromTsnet := tsnetRequestDone(ctx)
 
 	if !cfg.Enabled {
-		hostServe := m.detectHostServe(ctx, m.listenPort)
 		if fromTsnet {
 			d := m.detachSupervisorLocked()
 			m.scheduleAfterRequest(reqDone, func() {
@@ -347,9 +338,9 @@ func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) {
 			m.stopSupervisorLocked(ctx)
 		}
 		m.mu.Lock()
-		m.hostServeURL = hostServe
 		m.cfg = cfg
 		m.self = SelfIdentity{}
+		m.outboundReady = false
 		committed, cb, changed := m.commitStatusLocked(m.offStatusLocked())
 		m.mu.Unlock()
 		if changed && cb != nil {
@@ -378,6 +369,7 @@ func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) {
 		m.mu.Lock()
 		m.cfg = cfg
 		m.self = SelfIdentity{}
+		m.outboundReady = false
 		m.mu.Unlock()
 		m.startSupervisorLocked("")
 		return
@@ -476,7 +468,6 @@ func (m *Manager) Logout(ctx context.Context) (Status, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 
-	hostServe := m.detectHostServe(ctx, m.listenPort)
 	reqDone, fromTsnet := tsnetRequestDone(ctx)
 
 	if fromTsnet {
@@ -520,9 +511,9 @@ func (m *Manager) Logout(ctx context.Context) (Status, error) {
 	}
 
 	m.mu.Lock()
-	m.hostServeURL = hostServe
 	m.cfg.Enabled = false
 	m.self = SelfIdentity{}
+	m.outboundReady = false
 	committed, cb, changed := m.commitStatusLocked(m.offStatusLocked())
 	m.mu.Unlock()
 	if changed && cb != nil {
@@ -670,12 +661,12 @@ func (m *Manager) startSupervisorLocked(authKey string) {
 	cfg := m.cfg
 	desired := effectiveHostname(cfg.Hostname, m.defaultHostname)
 	starting := Status{
-		State:                 StateStarting,
-		Enabled:               true,
-		DesiredHostname:       desired,
-		AllowTailnetMembers:   cfg.AllowTailnetMembers,
-		HostTailscaleServeURL: m.hostServeURL,
+		State:               StateStarting,
+		Enabled:             true,
+		DesiredHostname:     desired,
+		AllowTailnetMembers: cfg.AllowTailnetMembers,
 	}
+	m.outboundReady = false
 	committed, cb, changed := m.commitStatusLocked(starting)
 	m.mu.Unlock()
 
@@ -701,6 +692,7 @@ func (m *Manager) detachSupervisorLocked() detachedSupervisor {
 	m.tlsServer = nil
 	m.servingFQDN = ""
 	m.backend = nil
+	m.outboundReady = false
 	m.mu.Unlock()
 	return d
 }
@@ -793,7 +785,7 @@ func (m *Manager) runSupervisor(
 			Enabled: true,
 			Error:   "tsnet state directory is not configured",
 			Hint:    "Check XDG_STATE_HOME / HOME permissions and retry.",
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 		return
 	}
 	if err := os.MkdirAll(m.stateDir, 0o700); err != nil {
@@ -802,7 +794,7 @@ func (m *Manager) runSupervisor(
 			Enabled: true,
 			Error:   "failed to create tsnet state directory: " + err.Error(),
 			Hint:    "Verify write permissions on the state directory and retry.",
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 		return
 	}
 	_ = os.Chmod(m.stateDir, 0o700)
@@ -821,7 +813,7 @@ func (m *Manager) runSupervisor(
 			Enabled: true,
 			Error:   "failed to start tsnet: " + err.Error(),
 			Hint:    "Check network connectivity and control URL, then retry.",
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 		return
 	}
 
@@ -879,8 +871,6 @@ func (m *Manager) evaluateBackend(
 	if runCtx.Err() != nil || !m.isCurrentGen(gen) {
 		return
 	}
-	hostServe := m.detectHostServe(runCtx, m.listenPort)
-	m.setHostServeIfCurrent(gen, hostServe)
 
 	stCtx, cancel := context.WithTimeout(runCtx, statusQueryTimeout)
 	snap, err := backend.Status(stCtx)
@@ -895,7 +885,7 @@ func (m *Manager) evaluateBackend(
 			Enabled: true,
 			Error:   "failed to query tailnet status: " + err.Error(),
 			Hint:    "Retry or check daemon logs for details.",
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 		return
 	}
 
@@ -909,7 +899,7 @@ func (m *Manager) evaluateBackend(
 		m.publishIfCurrent(gen, Status{
 			State:   StateStarting,
 			Enabled: true,
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 
 	case "NeedsLogin":
 		m.closeTLSIfCurrent(gen)
@@ -918,7 +908,7 @@ func (m *Manager) evaluateBackend(
 			Enabled: true,
 			AuthURL: *lastAuthURL,
 			Hint:    "Sign in to Tailscale to enroll this host.",
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 
 	case "NeedsMachineAuth":
 		m.closeTLSIfCurrent(gen)
@@ -931,7 +921,7 @@ func (m *Manager) evaluateBackend(
 			Enabled: true,
 			Hint:    "Approve this device in Tailscale Admin → Machines, then retry.",
 			DocsURL: adminMachinesURL,
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 
 	case "Stopped":
 		m.closeTLSIfCurrent(gen)
@@ -944,9 +934,13 @@ func (m *Manager) evaluateBackend(
 			Enabled: true,
 			Error:   errText,
 			Hint:    "Retry or sign in again.",
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 
 	case "Running":
+		// Clear any prior login URL / transient error once Running so a
+		// future key expiry (Running -> NeedsLogin) never replays a stale URL.
+		*lastAuthURL = ""
+		*lastErr = ""
 		m.evaluateRunning(runCtx, gen, backend, snap)
 
 	default:
@@ -959,7 +953,7 @@ func (m *Manager) evaluateBackend(
 			State:   StateError,
 			Enabled: true,
 			Error:   errText,
-		}, SelfIdentity{})
+		}, SelfIdentity{}, false)
 	}
 }
 
@@ -977,7 +971,7 @@ func (m *Manager) evaluateRunning(runCtx context.Context, gen uint64, backend Ba
 			Error:   "HTTPS certificates are not enabled on this tailnet",
 			Hint:    "Enable MagicDNS and HTTPS certificates in Tailscale DNS settings, then retry.",
 			DocsURL: adminDNSURL,
-		}, SelfIdentity{})
+		}, SelfIdentity{}, true)
 		return
 	}
 	id := extractRunningIdentity(snap, m.desiredHostname())
@@ -1002,7 +996,7 @@ func (m *Manager) evaluateRunning(runCtx context.Context, gen uint64, backend Ba
 			Account:          account,
 			Tailnet:          tailnet,
 			Tagged:           snap.Tagged,
-		}, self)
+		}, self, true)
 		return
 	}
 
@@ -1019,7 +1013,7 @@ func (m *Manager) evaluateRunning(runCtx context.Context, gen uint64, backend Ba
 		Tailnet:          tailnet,
 		Tagged:           snap.Tagged,
 		Hint:             "Provisioning Let's Encrypt HTTPS certificate...",
-	}, self)
+	}, self, true)
 
 	certCtx, certCancel := context.WithTimeout(runCtx, m.certTimeout)
 	certErr := backend.EnsureCert(certCtx, fqdn)
@@ -1040,7 +1034,7 @@ func (m *Manager) evaluateRunning(runCtx context.Context, gen uint64, backend Ba
 			Error:            "failed to provision HTTPS certificate: " + certErr.Error(),
 			Hint:             "Enable MagicDNS and HTTPS certificates in Tailscale DNS settings, then retry.",
 			DocsURL:          adminDNSURL,
-		}, self)
+		}, self, true)
 		return
 	}
 
@@ -1061,7 +1055,7 @@ func (m *Manager) evaluateRunning(runCtx context.Context, gen uint64, backend Ba
 			Error:            "failed to bind tsnet TLS listener: " + err.Error(),
 			Hint:             "Retry or check Tailscale DNS / HTTPS settings.",
 			DocsURL:          adminDNSURL,
-		}, self)
+		}, self, true)
 		return
 	}
 
@@ -1098,7 +1092,7 @@ func (m *Manager) evaluateRunning(runCtx context.Context, gen uint64, backend Ba
 		Account:          account,
 		Tailnet:          tailnet,
 		Tagged:           snap.Tagged,
-	}, self)
+	}, self, true)
 }
 
 func (m *Manager) publishTailnetLock(gen uint64, snap BackendSnapshot) {
@@ -1107,24 +1101,17 @@ func (m *Manager) publishTailnetLock(gen uint64, snap BackendSnapshot) {
 		Enabled:     true,
 		LockCommand: tailnetLockSignCommand(snap),
 		Hint:        "Sign this node key with a trusted Tailnet Lock device, then retry.",
-	}, SelfIdentity{})
+	}, SelfIdentity{}, false)
 }
 
-func (m *Manager) setHostServeIfCurrent(gen uint64, hostServe string) {
-	m.mu.Lock()
-	if m.runGen == gen {
-		m.hostServeURL = hostServe
-	}
-	m.mu.Unlock()
-}
-
-func (m *Manager) publishIfCurrent(gen uint64, next Status, self SelfIdentity) {
+func (m *Manager) publishIfCurrent(gen uint64, next Status, self SelfIdentity, outboundReady bool) {
 	m.mu.Lock()
 	if m.runGen != gen {
 		m.mu.Unlock()
 		return
 	}
 	m.self = self
+	m.outboundReady = outboundReady
 	committed, cb, changed := m.commitStatusLocked(next)
 	m.mu.Unlock()
 	if changed && cb != nil {
@@ -1136,11 +1123,13 @@ func (m *Manager) commitStatusLocked(next Status) (Status, func(Status), bool) {
 	next.Enabled = m.cfg.Enabled
 	next.AllowTailnetMembers = m.cfg.AllowTailnetMembers
 	next.DesiredHostname = effectiveHostname(m.cfg.Hostname, m.defaultHostname)
-	next.HostTailscaleServeURL = m.hostServeURL
+	next.CanReachHosts = m.outboundReady && m.cfg.Enabled && !m.closed && m.backend != nil
 	if next.State == StateReady && next.URL != "" {
 		next.CanonicalURL = next.URL
+		next.CanReceiveLinks = true
 	} else {
-		next.CanonicalURL = m.hostServeURL
+		next.CanonicalURL = ""
+		next.CanReceiveLinks = false
 	}
 	if next == m.status {
 		return Status{}, nil, false
@@ -1155,11 +1144,12 @@ func (m *Manager) commitStatusLocked(next Status) (Status, func(Status), bool) {
 
 func (m *Manager) offStatusLocked() Status {
 	return Status{
-		State:                 StateOff,
-		Enabled:               false,
-		DesiredHostname:       effectiveHostname(m.cfg.Hostname, m.defaultHostname),
-		AllowTailnetMembers:   m.cfg.AllowTailnetMembers,
-		HostTailscaleServeURL: m.hostServeURL,
+		State:               StateOff,
+		Enabled:             false,
+		CanReachHosts:       false,
+		CanReceiveLinks:     false,
+		DesiredHostname:     effectiveHostname(m.cfg.Hostname, m.defaultHostname),
+		AllowTailnetMembers: m.cfg.AllowTailnetMembers,
 	}
 }
 

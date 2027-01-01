@@ -10,11 +10,13 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"grid/internal/hosts"
 	"grid/internal/settings"
+	"grid/internal/tailnet"
 )
 
 const (
@@ -88,12 +90,15 @@ type hostsLinkResponse struct {
 }
 
 func isTsnetDialHost(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		host = addr
+	return tailnet.IsTailnetHost(addr, "")
+}
+
+func (s *Server) isTailnetDialTarget(addr string) bool {
+	extraSuffix := ""
+	if s.tailnet != nil {
+		extraSuffix = s.tailnet.Status().Tailnet
 	}
-	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
-	return strings.HasSuffix(host, ".ts.net") && len(host) > len(".ts.net")
+	return tailnet.IsTailnetHost(addr, extraSuffix)
 }
 
 func (s *Server) hostsClient() *http.Client {
@@ -109,7 +114,11 @@ func (s *Server) hostsClient() *http.Client {
 			},
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-					if isTsnetDialHost(addr) && s.tailnet != nil && s.tailnet.CanDial() {
+					if s.isTailnetDialTarget(addr) {
+						if s.tailnet == nil {
+							return nil, fmt.Errorf("tailnet destination %s requires Grid embedded Tailscale: %w", addr, tailnet.ErrDisabled)
+						}
+						// Strictly dial through embedded tsnet; NEVER fall back to system network.
 						return s.tailnet.DialContext(ctx, network, addr)
 					}
 					return baseDialer.DialContext(ctx, network, addr)
@@ -568,7 +577,7 @@ func (s *Server) handleHostsLink(w http.ResponseWriter, r *http.Request) {
 
 	selfCanonical := s.CanonicalOrigin()
 	if selfCanonical == "" {
-		writeError(w, http.StatusConflict, "this host does not have a canonical HTTPS URL yet; run 'xk tailscale on' first")
+		writeError(w, http.StatusConflict, "this host does not have a canonical HTTPS URL yet; run 'grid tailscale on' first")
 		return
 	}
 	if hosts.IsSelf(peerOrigin, "", selfCanonical, s.selfOrigins()) {
@@ -657,6 +666,7 @@ func (s *Server) postPeerHostAdd(ctx context.Context, peerOrigin, selfCanonical,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set(HeaderAPIVersion, strconv.Itoa(APIVersionCurrent))
 
 	resp, err := hc.Do(req)
 	if err != nil {

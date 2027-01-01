@@ -334,6 +334,8 @@ func (r *enrollRunner) handleRunning(ctx context.Context, snap BackendSnapshot) 
 	r.emit(Status{
 		State:            StateWaitingCert,
 		Enabled:          true,
+		CanReachHosts:    true,
+		CanReceiveLinks:  false,
 		DesiredHostname:  r.desired,
 		AssignedHostname: id.AssignedHostname,
 		HostnameSuffixed: id.HostnameSuffixed,
@@ -372,6 +374,8 @@ func (r *enrollRunner) handleRunning(ctx context.Context, snap BackendSnapshot) 
 	readySt := Status{
 		State:            StateReady,
 		Enabled:          true,
+		CanReachHosts:    true,
+		CanReceiveLinks:  true,
 		DesiredHostname:  r.desired,
 		AssignedHostname: id.AssignedHostname,
 		HostnameSuffixed: id.HostnameSuffixed,

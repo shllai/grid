@@ -162,7 +162,7 @@ func TestNotify_URLValidationAndCanonicalPush(t *testing.T) {
 	isolatePush(t)
 	_, s := NewTestRouterAndServer(slog.Default(), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
 	s.listenPort = 6123
-	s.SetTailnet(&mockTailnetController{status: tailnet.Status{CanonicalURL: "https://hk-loom2.tail1234.ts.net"}})
+	s.SetTailnet(&mockTailnetController{status: tailnet.Status{State: tailnet.StateReady, Enabled: true, CanonicalURL: "https://hk-loom2.tail1234.ts.net"}})
 	s.initSSEHub()
 	conn := newTestStateConn(s.sseHub, "notify-url-client", 16)
 	s.sseHub.replayGlobalSlots(conn)
