@@ -123,6 +123,8 @@ export interface MenuCallbacks {
   onZoom: (change: number | "reset") => void;
   onSwitchHost: (id: string) => void;
   onAddHost: () => void;
+  /** Hosts → Open Link in Grid… (accelerator-less paste-to-open). */
+  onOpenLink?: () => void;
   onRemoveHost: (id: string) => void;
   /** Hosts → Previous/Next Host — main resolves the target at click time (the menu reads no view state). */
   onCycleHost: (direction: CycleDirection) => void;
@@ -421,6 +423,9 @@ function hostsMenu(
       ...(switcherItems.length > 0 ? [separator] : []),
       ...(cycleItems.length > 0 ? [...cycleItems, separator] : []),
       { label: "Add Host…", click: () => callbacks.onAddHost() },
+      ...(callbacks.onOpenLink
+        ? [{ label: "Open Link in Grid…", click: () => callbacks.onOpenLink?.() }]
+        : []),
       ...removeItems,
     ],
   };

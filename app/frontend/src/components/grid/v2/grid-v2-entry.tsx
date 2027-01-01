@@ -47,8 +47,14 @@ import {
   triggerGridV2TabExport,
 } from "@/lib/grid-v2-tab-actions";
 import { resolvePlanSlugFromProjectRef } from "@/lib/grid-v2-view-adapters";
-import type { HostConnection } from "@/lib/host-connection";
-import { onShellDeepLinkError, type DeepLinkErrorPayload } from "@/lib/shell";
+import { useLocalTransportStatus, type HostConnection } from "@/lib/host-connection";
+import {
+  onShellDeepLinkError,
+  onShellDeepLinkPromptOpen,
+  refreshShellTransport,
+  type DeepLinkErrorPayload,
+} from "@/lib/shell";
+import { OpenLinkDialog } from "@/components/desktop-shell/open-link-dialog";
 import {
   chordHintFor,
   findMatches,
@@ -211,6 +217,9 @@ function GridV2InnerShell({
     anchorTabId: string | null;
   }>({ open: false, anchorTabId: null });
   const [deepLinkError, setDeepLinkError] = useState<DeepLinkErrorPayload | null>(null);
+  const [openLinkDialogOpen, setOpenLinkDialogOpen] = useState(false);
+  const [transportRetrying, setTransportRetrying] = useState(false);
+  const localTransport = useLocalTransportStatus();
   const [tabResolveError, setTabResolveError] = useState<TabResolveErrorState | null>(null);
   const [resolvingTarget, setResolvingTarget] = useState<boolean>(
     Boolean(initialTabId || initialTargetUrl),
@@ -223,6 +232,31 @@ function GridV2InnerShell({
       toast?.addToast(payload.message, "error");
     });
   }, [toast]);
+
+  useEffect(() => {
+    return onShellDeepLinkPromptOpen(() => {
+      setOpenLinkDialogOpen(true);
+    });
+  }, []);
+
+  const handleRetryLocalTransport = useCallback(async () => {
+    if (transportRetrying) return;
+    setTransportRetrying(true);
+    try {
+      await refreshShellTransport();
+    } finally {
+      setTransportRetrying(false);
+    }
+  }, [transportRetrying]);
+
+  const handleOpenLinkFallback = useCallback(
+    async (rawUrl: string): Promise<{ ok: true } | { ok: false; message: string }> => {
+      const res = await resolveAndFocusTabUrl(rawUrl);
+      if (res.ok) return { ok: true };
+      return { ok: false, message: res.error.message };
+    },
+    [resolveAndFocusTabUrl],
+  );
 
   const activeHostEntry = useMemo(
     () => hosts.find((h) => h.hostKey === hostKey) ?? hosts[0],
@@ -1069,6 +1103,13 @@ function GridV2InnerShell({
       });
     }
 
+    actions.push({
+      id: "grid-v2-open-link",
+      label: "Open link in Grid",
+      description: "Paste a canonical HTTPS Tab URL to open directly in Grid",
+      onSelect: () => setOpenLinkDialogOpen(true),
+    });
+
     return actions;
   }, [
     bindings,
@@ -1130,6 +1171,37 @@ function GridV2InnerShell({
                 : "bg-bg-primary overflow-hidden"
             }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
           >
+            {localTransport &&
+              localTransport.phase !== "ready" &&
+              localTransport.affectedHostCount > 0 && (
+                <div
+                  role="alert"
+                  data-testid="grid-local-transport-banner"
+                  data-transport-phase={localTransport.phase}
+                  data-affected-hosts={String(localTransport.affectedHostCount)}
+                  className="px-3 py-2 border-b border-amber-500/40 bg-amber-500/10 text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0"
+                >
+                  <span>
+                    {localTransport.phase === "restarting"
+                      ? `Local Grid tailnet service is restarting — reconnecting ${localTransport.affectedHostCount} tailnet ${localTransport.affectedHostCount === 1 ? "host" : "hosts"} (remote work continues)…`
+                      : localTransport.phase === "tailnet_disabled"
+                        ? "Local Grid Tailscale is disabled — enable Tailscale on this computer to reach tailnet hosts."
+                        : localTransport.phase === "tailnet_not_ready"
+                          ? `Local Grid Tailscale is not ready (${localTransport.tailscaleState}) — finish sign-in or wait for connection.`
+                          : `Local Grid tailnet service is unavailable — ${localTransport.affectedHostCount} tailnet ${localTransport.affectedHostCount === 1 ? "host" : "hosts"} paused while direct HTTPS and local workspaces stay available.`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="grid-local-transport-retry"
+                    disabled={transportRetrying}
+                    onClick={() => void handleRetryLocalTransport()}
+                    className="rounded border border-amber-400/50 px-2 py-0.5 text-[11px] hover:bg-amber-500/20 disabled:opacity-50"
+                  >
+                    {transportRetrying ? "Reconnecting…" : "Retry"}
+                  </button>
+                </div>
+              )}
+
             {deepLinkError && (
               <div
                 role="alert"
@@ -1310,6 +1382,12 @@ function GridV2InnerShell({
         workspace={workspace}
         onClose={() => setPlanPickerTarget({ open: false, anchorTabId: null })}
         onSelectPlan={handlePickPlanForTab}
+      />
+
+      <OpenLinkDialog
+        open={openLinkDialogOpen}
+        onClose={() => setOpenLinkDialogOpen(false)}
+        onOpenFallback={handleOpenLinkFallback}
       />
     </div>
   );

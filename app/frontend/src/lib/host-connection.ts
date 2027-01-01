@@ -13,7 +13,14 @@
  * `version_incompatible` / `disconnected`.
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  canUseShellTransport,
+  getShellTransportStatus,
+  onShellTransportReconnect,
+  onShellTransportStatusChanged,
+  type ShellLocalTransportStatus,
+} from "./shell";
 
 export const GRID_CLIENT_API_CURRENT = 2;
 export const GRID_CLIENT_API_MIN = 2;
@@ -280,6 +287,35 @@ export function useHostConnection(): HostConnection {
     getActiveHostConnection,
     getActiveHostConnection,
   );
+}
+
+/**
+ * Subscribe to Electron main process's single authoritative local private
+ * tailnet transport & per-host route status (`window.gridShell.transport`).
+ *
+ * Returns `null` outside the desktop shell. Consumed both by the desktop
+ * single-local-failure banner (SHL-230) and by Settings → Hosts diagnostics
+ * (SHL-234) without coupling transport state to Settings forms.
+ */
+export function useLocalTransportStatus(): ShellLocalTransportStatus | null {
+  const [status, setStatus] = useState<ShellLocalTransportStatus | null>(null);
+
+  useEffect(() => {
+    if (!canUseShellTransport()) return;
+    let cancelled = false;
+    void getShellTransportStatus().then((initial) => {
+      if (!cancelled && initial) setStatus(initial);
+    });
+    const unsub = onShellTransportStatusChanged((next) => {
+      if (!cancelled) setStatus(next);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  return status;
 }
 
 export function hostKeyForConnection(conn: HostConnection = activeConnection): string {
@@ -849,6 +885,7 @@ export async function connectToBoundHost(
 
 let bootstrapPromise: Promise<HostConnection> | null = null;
 let bindingListenerRegistered = false;
+let transportReconnectListenerRegistered = false;
 
 /**
  * Bootstrap bundled-UI host connection once at app startup (when running on
@@ -885,6 +922,25 @@ export async function bootstrapBundledHostConnection(): Promise<HostConnection> 
         const parsed = parseShellHostBinding(raw);
         if (parsed) void connectToBoundHost(parsed);
       });
+    });
+  }
+
+  if (!transportReconnectListenerRegistered && canUseShellTransport()) {
+    transportReconnectListenerRegistered = true;
+    onShellTransportReconnect((payload) => {
+      const cur = getActiveHostConnection();
+      if (cur.mode !== "bundled" || !cur.hostId) return;
+      if (payload.hostId !== cur.hostId && payload.hostId !== cur.durableHostId) return;
+      // Only re-run full connectToBoundHost when the view is NOT already
+      // mounted/connected — an already-connected workspace keeps its DOM,
+      // active Tab, focus, and unread state mounted while its WebSockets and
+      // workspace context reconcile smoothly in place.
+      if (cur.status === "disconnected" || cur.status === "connecting") {
+        void bridge.get().then((raw) => {
+          const parsed = parseShellHostBinding(raw);
+          if (parsed) void connectToBoundHost(parsed);
+        });
+      }
     });
   }
 

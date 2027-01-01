@@ -1117,6 +1117,344 @@ export function onShellDeepLinkError(
   });
 }
 
+export type OpenShellDeepLinkResult =
+  | {
+      ok: true;
+      kind: "canonical_tab" | "spa_route";
+      hostId: string;
+      route: string;
+      tabId?: string;
+      origin?: string;
+    }
+  | {
+      ok: false;
+      reason: "invalid_url" | "unregistered_origin" | "unrelated_route";
+      origin?: string;
+      message: string;
+    };
+
+/** True when the desktop shell exposes `gridShell.deeplink.open` (paste-to-open). */
+export function canOpenShellDeepLink(): boolean {
+  return typeof bridgeGroup("deeplink")?.open === "function";
+}
+
+/** Resolve and open a pasted canonical HTTPS Tab link or `grid://` URL in Electron. */
+export async function openShellDeepLink(rawUrl: string): Promise<OpenShellDeepLinkResult> {
+  const fn = bridgeGroup("deeplink")?.open;
+  if (typeof fn !== "function") {
+    return {
+      ok: false,
+      reason: "invalid_url",
+      message: "Open link in Grid is unavailable in this shell",
+    };
+  }
+  let res: unknown;
+  try {
+    res = await fn(rawUrl);
+  } catch {
+    return {
+      ok: false,
+      reason: "invalid_url",
+      message: "The desktop app did not respond",
+    };
+  }
+  if (typeof res === "object" && res !== null && "ok" in res) {
+    if (
+      res.ok === true &&
+      typeof Reflect.get(res, "hostId") === "string" &&
+      typeof Reflect.get(res, "route") === "string"
+    ) {
+      const kind = Reflect.get(res, "kind") === "canonical_tab" ? "canonical_tab" : "spa_route";
+      const tabId = Reflect.get(res, "tabId");
+      const origin = Reflect.get(res, "origin");
+      return {
+        ok: true,
+        kind,
+        hostId: Reflect.get(res, "hostId") as string,
+        route: Reflect.get(res, "route") as string,
+        ...(typeof tabId === "string" ? { tabId } : {}),
+        ...(typeof origin === "string" ? { origin } : {}),
+      };
+    }
+    const reason = Reflect.get(res, "reason");
+    const message = Reflect.get(res, "message");
+    const origin = Reflect.get(res, "origin");
+    return {
+      ok: false,
+      reason: isDeepLinkErrorReason(reason) ? reason : "invalid_url",
+      ...(typeof origin === "string" ? { origin } : {}),
+      message: typeof message === "string" && message !== "" ? message : "Could not open Grid link",
+    };
+  }
+  return {
+    ok: false,
+    reason: "invalid_url",
+    message: "Invalid response opening Grid link",
+  };
+}
+
+/** Subscribe to `gridShell.deeplink.onPromptOpen` (Hosts → Open Link in Grid… menu action). */
+export function onShellDeepLinkPromptOpen(handler: () => void): () => void {
+  return subscribe("deeplink", "onPromptOpen", () => handler());
+}
+
+export type PrefetchShellHostWorkspaceResult =
+  | { ok: true; workspaceData: unknown; latencyMs: number }
+  | { ok: false; status: number; errorCode?: string; certError?: boolean; error: string };
+
+/** True when the shell exposes `gridShell.hosts.prefetch` for isolated background prefetch. */
+export function canPrefetchShellHostWorkspace(): boolean {
+  return typeof bridgeGroup("hosts")?.prefetch === "function";
+}
+
+/**
+ * Prefetch a non-active registered host's `/api/grid/workspace` through that
+ * host's own isolated Electron session (`persist:grid-host:<hostId>`) so
+ * tailnet routing, TLS, cookies, and host-scoped auth stay strictly isolated.
+ */
+export async function prefetchShellHostWorkspace(
+  hostId: string,
+): Promise<PrefetchShellHostWorkspaceResult> {
+  const fn = bridgeGroup("hosts")?.prefetch;
+  if (typeof fn !== "function") {
+    return { ok: false, status: 0, error: "Host prefetch is unavailable in this shell" };
+  }
+  let res: unknown;
+  try {
+    res = await fn(hostId);
+  } catch {
+    return { ok: false, status: 0, error: "The desktop app did not answer" };
+  }
+  if (typeof res === "object" && res !== null && "ok" in res) {
+    if (res.ok === true && "workspaceData" in res) {
+      const latency = Reflect.get(res, "latencyMs");
+      return {
+        ok: true,
+        workspaceData: Reflect.get(res, "workspaceData"),
+        latencyMs: typeof latency === "number" && Number.isFinite(latency) ? latency : 1,
+      };
+    }
+    const status = Reflect.get(res, "status");
+    const errorCode = Reflect.get(res, "errorCode");
+    const certError = Reflect.get(res, "certError");
+    const error = Reflect.get(res, "error");
+    return {
+      ok: false,
+      status: typeof status === "number" ? status : 0,
+      ...(typeof errorCode === "string" ? { errorCode } : {}),
+      ...(certError === true ? { certError: true } : {}),
+      error: typeof error === "string" && error !== "" ? error : "Prefetch failed",
+    };
+  }
+  return { ok: false, status: 0, error: "Invalid prefetch response" };
+}
+
+// ─── Private tailnet transport & connection status (shared with SHL-234) ───
+
+export type ShellLocalTransportPhase =
+  | "ready"
+  | "restarting"
+  | "tailnet_disabled"
+  | "tailnet_not_ready"
+  | "unavailable";
+
+export type ShellHostRouteKind = "tailnet" | "direct" | "loopback";
+
+export type ShellHostTransportRouteStatus =
+  | "connected"
+  | "reconnecting"
+  | "disconnected"
+  | "local_unavailable"
+  | "cert_error"
+  | "auth_required"
+  | "id_conflict";
+
+export interface ShellHostTransportState {
+  hostId: string;
+  url: string;
+  route: ShellHostRouteKind;
+  status: ShellHostTransportRouteStatus;
+  failureClass?: string;
+  error?: string;
+  lastConnectedAt?: number;
+  lastErrorAt?: number;
+  generation: number;
+}
+
+export interface ShellLocalTransportStatus {
+  phase: ShellLocalTransportPhase;
+  available: boolean;
+  canReachHosts: boolean;
+  canReceiveLinks: boolean;
+  tailscaleState: string;
+  error?: string;
+  failureClass?: string;
+  generation: number;
+  daemonOrigin?: string;
+  pid?: number;
+  affectedHostCount: number;
+  hosts: Record<string, ShellHostTransportState>;
+}
+
+export interface ShellTransportReconnectPayload {
+  hostId: string;
+  generation: number;
+  reason: "local_restart" | "transport_restored" | "manual";
+}
+
+function isTransportPhase(value: unknown): value is ShellLocalTransportPhase {
+  return (
+    value === "ready" ||
+    value === "restarting" ||
+    value === "tailnet_disabled" ||
+    value === "tailnet_not_ready" ||
+    value === "unavailable"
+  );
+}
+
+function isRouteKind(value: unknown): value is ShellHostRouteKind {
+  return value === "tailnet" || value === "direct" || value === "loopback";
+}
+
+function isHostRouteStatus(value: unknown): value is ShellHostTransportRouteStatus {
+  return (
+    value === "connected" ||
+    value === "reconnecting" ||
+    value === "disconnected" ||
+    value === "local_unavailable" ||
+    value === "cert_error" ||
+    value === "auth_required" ||
+    value === "id_conflict"
+  );
+}
+
+function narrowLocalTransportStatus(raw: unknown): ShellLocalTransportStatus | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const phase = Reflect.get(raw, "phase");
+  if (!isTransportPhase(phase)) return null;
+  const available = Reflect.get(raw, "available") === true;
+  const canReachHosts = Reflect.get(raw, "canReachHosts") === true;
+  const canReceiveLinks = Reflect.get(raw, "canReceiveLinks") === true;
+  const tailscaleStateRaw = Reflect.get(raw, "tailscaleState");
+  const tailscaleState = typeof tailscaleStateRaw === "string" ? tailscaleStateRaw : "unknown";
+  const generationRaw = Reflect.get(raw, "generation");
+  const generation = typeof generationRaw === "number" && Number.isFinite(generationRaw) ? generationRaw : 0;
+  const affectedRaw = Reflect.get(raw, "affectedHostCount");
+  const affectedHostCount =
+    typeof affectedRaw === "number" && Number.isFinite(affectedRaw) ? affectedRaw : 0;
+
+  const hostsRaw = Reflect.get(raw, "hosts");
+  const hosts: Record<string, ShellHostTransportState> = {};
+  if (typeof hostsRaw === "object" && hostsRaw !== null) {
+    for (const [k, v] of Object.entries(hostsRaw)) {
+      if (typeof v !== "object" || v === null) continue;
+      const hostId = Reflect.get(v, "hostId");
+      const url = Reflect.get(v, "url");
+      const route = Reflect.get(v, "route");
+      const status = Reflect.get(v, "status");
+      if (
+        typeof hostId !== "string" ||
+        typeof url !== "string" ||
+        !isRouteKind(route) ||
+        !isHostRouteStatus(status)
+      ) {
+        continue;
+      }
+      const failureClass = Reflect.get(v, "failureClass");
+      const error = Reflect.get(v, "error");
+      const lastConnectedAt = Reflect.get(v, "lastConnectedAt");
+      const lastErrorAt = Reflect.get(v, "lastErrorAt");
+      const hostGen = Reflect.get(v, "generation");
+      hosts[k] = {
+        hostId,
+        url,
+        route,
+        status,
+        ...(typeof failureClass === "string" ? { failureClass } : {}),
+        ...(typeof error === "string" ? { error } : {}),
+        ...(typeof lastConnectedAt === "number" ? { lastConnectedAt } : {}),
+        ...(typeof lastErrorAt === "number" ? { lastErrorAt } : {}),
+        generation: typeof hostGen === "number" ? hostGen : 0,
+      };
+    }
+  }
+
+  const error = Reflect.get(raw, "error");
+  const failureClass = Reflect.get(raw, "failureClass");
+  const daemonOrigin = Reflect.get(raw, "daemonOrigin");
+  const pid = Reflect.get(raw, "pid");
+
+  return {
+    phase,
+    available,
+    canReachHosts,
+    canReceiveLinks,
+    tailscaleState,
+    ...(typeof error === "string" ? { error } : {}),
+    ...(typeof failureClass === "string" ? { failureClass } : {}),
+    generation,
+    ...(typeof daemonOrigin === "string" ? { daemonOrigin } : {}),
+    ...(typeof pid === "number" ? { pid } : {}),
+    affectedHostCount,
+    hosts,
+  };
+}
+
+/** True when the desktop shell exposes `gridShell.transport` (SHL-230 / SHL-234 contract). */
+export function canUseShellTransport(): boolean {
+  return typeof bridgeGroup("transport")?.getStatus === "function";
+}
+
+/** Query the current non-secret local private tailnet transport & per-host route status. */
+export async function getShellTransportStatus(): Promise<ShellLocalTransportStatus | null> {
+  const fn = bridgeGroup("transport")?.getStatus;
+  if (typeof fn !== "function") return null;
+  try {
+    return narrowLocalTransportStatus(await fn());
+  } catch {
+    return null;
+  }
+}
+
+/** Force a re-check of local gridd's transport descriptor and reconnect tailnet hosts. */
+export async function refreshShellTransport(): Promise<ShellLocalTransportStatus | null> {
+  const fn = bridgeGroup("transport")?.refresh;
+  if (typeof fn !== "function") return getShellTransportStatus();
+  try {
+    return narrowLocalTransportStatus(await fn());
+  } catch {
+    return null;
+  }
+}
+
+/** Subscribe to `gridShell.transport.onStatusChanged` pushes from Electron main process. */
+export function onShellTransportStatusChanged(
+  handler: (status: ShellLocalTransportStatus) => void,
+): () => void {
+  return subscribe("transport", "onStatusChanged", (payload) => {
+    const narrowed = narrowLocalTransportStatus(payload);
+    if (narrowed) handler(narrowed);
+  });
+}
+
+/** Subscribe to `gridShell.transport.onReconnect` pushes targeting this host view. */
+export function onShellTransportReconnect(
+  handler: (payload: ShellTransportReconnectPayload) => void,
+): () => void {
+  return subscribe("transport", "onReconnect", (payload) => {
+    if (typeof payload !== "object" || payload === null) return;
+    const hostId = Reflect.get(payload, "hostId");
+    const generation = Reflect.get(payload, "generation");
+    const reason = Reflect.get(payload, "reason");
+    if (typeof hostId !== "string" || typeof generation !== "number") return;
+    const normReason: ShellTransportReconnectPayload["reason"] =
+      reason === "local_restart" || reason === "transport_restored" || reason === "manual"
+        ? reason
+        : "transport_restored";
+    handler({ hostId, generation, reason: normReason });
+  });
+}
+
 /** True when the shell exposes additive `gridShell.hosts.setUrl` (probe-gated in-place migration). */
 export function canSetShellHostEntryUrl(): boolean {
   return typeof bridgeGroup("hosts")?.setUrl === "function";

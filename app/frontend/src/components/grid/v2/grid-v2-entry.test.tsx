@@ -782,4 +782,90 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     );
     expect(revBeforeProcess).toBeGreaterThan(0);
   });
+
+  it("renders ONE single local transport failure banner without unmounting active Tab or losing focus, then clears on ready", async () => {
+    const statusListener: { cb: ((p: unknown) => void) | null } = { cb: null };
+    const refreshMock = vi.fn().mockResolvedValue({
+      phase: "ready",
+      available: true,
+      canReachHosts: true,
+      canReceiveLinks: false,
+      tailscaleState: "ready",
+      generation: 2,
+      affectedHostCount: 0,
+      hosts: {},
+    });
+    (window as { gridShell?: unknown }).gridShell = {
+      version: "1.0.0",
+      platform: "linux",
+      transport: {
+        getStatus: vi.fn().mockResolvedValue({
+          phase: "ready",
+          available: true,
+          canReachHosts: true,
+          canReceiveLinks: false,
+          tailscaleState: "ready",
+          generation: 1,
+          affectedHostCount: 0,
+          hosts: {},
+        }),
+        refresh: refreshMock,
+        onStatusChanged: (cb: (p: unknown) => void) => {
+          statusListener.cb = cb;
+          return () => { statusListener.cb = null; };
+        },
+        onReconnect: () => () => {},
+      },
+    };
+
+    render(<GridV2ShellEntry hosts={[DEFAULT_HARNESS_HOSTS[0]]} liveViews={false} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-focused-tab-id",
+        "tab_7kf3m9x2qp4d",
+      ),
+    );
+    expect(screen.queryByTestId("grid-local-transport-banner")).toBeNull();
+
+    // Local gridd stops/restarts -> ONE single banner reports 2 affected tailnet hosts, active Tab & focus stay mounted!
+    statusListener.cb?.({
+      phase: "restarting",
+      available: true,
+      canReachHosts: false,
+      canReceiveLinks: false,
+      tailscaleState: "starting",
+      generation: 2,
+      affectedHostCount: 2,
+      hosts: {},
+    });
+
+    const banner = await screen.findByTestId("grid-local-transport-banner");
+    expect(banner).toHaveAttribute("data-transport-phase", "restarting");
+    expect(banner).toHaveAttribute("data-affected-hosts", "2");
+    expect(screen.getAllByTestId("grid-local-transport-banner")).toHaveLength(1);
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-focused-tab-id",
+      "tab_7kf3m9x2qp4d",
+    );
+
+    // Local gridd recovers -> banner clears cleanly while active Tab stays intact.
+    statusListener.cb?.({
+      phase: "ready",
+      available: true,
+      canReachHosts: true,
+      canReceiveLinks: false,
+      tailscaleState: "ready",
+      generation: 2,
+      affectedHostCount: 0,
+      hosts: {},
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("grid-local-transport-banner")).toBeNull(),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-focused-tab-id",
+      "tab_7kf3m9x2qp4d",
+    );
+  });
 });

@@ -242,6 +242,7 @@ contextBridge.exposeInMainWorld("gridShell", {
       ipcRenderer.invoke("hosts:dismiss-retired-ssh", target),
     probe: (url: string): Promise<unknown> => ipcRenderer.invoke("hosts:probe", url),
     check: (ids?: string[]): Promise<unknown> => ipcRenderer.invoke("hosts:check", ids),
+    prefetch: (hostId: string): Promise<unknown> => ipcRenderer.invoke("hosts:prefetch", hostId),
     onOpenSettings: (handler: (payload: unknown) => void): (() => void) => {
       const listener = (_event: unknown, payload: unknown): void => handler(payload);
       ipcRenderer.on("hosts:open-settings", listener);
@@ -268,6 +269,12 @@ contextBridge.exposeInMainWorld("gridShell", {
     },
   },
   deeplink: {
+    open: (url: string): Promise<unknown> => ipcRenderer.invoke("deeplink:open", url),
+    onPromptOpen: (handler: () => void): (() => void) => {
+      const listener = (): void => handler();
+      ipcRenderer.on("deeplink:prompt-open", listener);
+      return () => ipcRenderer.removeListener("deeplink:prompt-open", listener);
+    },
     onError: (handler: (payload: unknown) => void): (() => void) => {
       deepLinkErrorListeners.add(handler);
       if (hasPendingDeepLinkError) {
@@ -281,6 +288,20 @@ contextBridge.exposeInMainWorld("gridShell", {
       return () => {
         deepLinkErrorListeners.delete(handler);
       };
+    },
+  },
+  transport: {
+    getStatus: (): Promise<unknown> => ipcRenderer.invoke("transport:status"),
+    refresh: (): Promise<unknown> => ipcRenderer.invoke("transport:refresh"),
+    onStatusChanged: (handler: (payload: unknown) => void): (() => void) => {
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on("transport:status-changed", listener);
+      return () => ipcRenderer.removeListener("transport:status-changed", listener);
+    },
+    onReconnect: (handler: (payload: unknown) => void): (() => void) => {
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on("transport:reconnect", listener);
+      return () => ipcRenderer.removeListener("transport:reconnect", listener);
     },
   },
   prefs: {

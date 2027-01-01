@@ -349,6 +349,47 @@ export class GridTerminalMux {
     this.sendControl({ op: "focus", id: streamId });
   }
 
+  /**
+   * Immediately reconnect the underlying WebSocket (e.g. after local gridd
+   * restarts on a rotated private-transport port/token). Resets exponential
+   * backoff, tears down any stale socket when `forceCycle` is true, and opens
+   * a single replacement socket that re-subscribes live streams without
+   * duplicating workers or replaying any terminal input.
+   */
+  reconnectNow(forceCycle = false): void {
+    if (this.closed || this.streams.size === 0) return;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.backoff = GRID_MUX_RECONNECT_BASE_MS;
+    if (forceCycle && this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      this.stopHeartbeat();
+      this.cancelWakeProbe();
+      try {
+        old.onopen = null;
+        old.onmessage = null;
+        old.onclose = null;
+        old.onerror = null;
+        old.close();
+      } catch {
+        // ignore close errors on stale socket
+      }
+      for (const st of this.streams.values()) {
+        st.isOwner = false;
+        st.subscribed = false;
+      }
+      this.notifyConnectionChange(false);
+    }
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+      this.ensureConnected();
+    } else if (this.ws.readyState === WebSocket.OPEN) {
+      this.probeLiveness();
+    }
+  }
+
   probeLiveness(minOpenMs = 0): void {
     if (this.closed || this.streams.size === 0) return;
     if (this.reconnectTimer !== null) {
@@ -820,6 +861,27 @@ export function disposeGridTerminalMux(hostKey: string): void {
   if (!existing) return;
   existing.close();
   muxPool.delete(hostKey);
+}
+
+/**
+ * Trigger an immediate non-duplicating reconnect on the GridTerminalMux for
+ * `hostKey` (or the active host when omitted) after a local transport rotation.
+ */
+export function reconnectGridTerminalMuxForHost(
+  hostKey?: string,
+  forceCycle = true,
+): void {
+  const key = hostKey?.trim() || hostKeyForConnection(getActiveHostConnection());
+  const mux = muxPool.get(key);
+  if (mux) {
+    mux.reconnectNow(forceCycle);
+  }
+}
+
+export function reconnectAllGridTerminalMuxes(forceCycle = true): void {
+  for (const mux of muxPool.values()) {
+    mux.reconnectNow(forceCycle);
+  }
 }
 
 export function disposeAllGridTerminalMuxesForTest(): void {
