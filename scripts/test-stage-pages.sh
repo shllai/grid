@@ -36,21 +36,49 @@ assert_contains() {
 whats_new_bin="$work_root/whats-new"
 (cd "$repo_root/app/backend" && go build -o "$whats_new_bin" ./cmd/whats-new)
 
-# ── Test 1: Repo default gate (configs/pages/link-gate.env) keeps /link off ─
-echo "test 1: default repo gate omits /link against current release v0.1.8"
+# ── Test 1: Repo default gate (configs/pages/link-gate.env) ────────────────
+echo "test 1: default repo gate refuses /link on v0.1.8 and activates exact /link on current release without --force-link"
+out1_old="$work_root/site1-old"
+gh1_old="$work_root/gh1-old.out"
+"$stage_script" \
+  --output "$out1_old" \
+  --release-tag "v0.1.8" \
+  --whats-new-bin "$whats_new_bin" \
+  --github-output "$gh1_old" >/dev/null 2>&1
+[[ -f "$out1_old/index.html" ]] || fail "t1-old missing reserved /index.html"
+[[ -f "$out1_old/release/index.html" && -f "$out1_old/release/index.json" ]] || fail "t1-old missing /release/"
+[[ -f "$out1_old/index.json" && -f "$out1_old/welcome/index.html" && -f "$out1_old/_shared/banner.css" ]] || fail "t1-old missing legacy URLs"
+[[ ! -e "$out1_old/link" ]] || fail "t1-old default gate unexpectedly published /link for v0.1.8 (< 0.1.9)"
+assert_contains "$(cat "$gh1_old")" "publish=true" "t1-old publish output"
+assert_contains "$(cat "$gh1_old")" "link_published=false" "t1-old link_published output"
+
+# Normal staging without --force-link against the first verified compatible release v0.1.9:
 out1="$work_root/site1"
 gh1="$work_root/gh1.out"
 "$stage_script" \
   --output "$out1" \
-  --release-tag "v0.1.8" \
+  --release-tag "v0.1.9" \
   --whats-new-bin "$whats_new_bin" \
   --github-output "$gh1" >/dev/null 2>&1
 [[ -f "$out1/index.html" ]] || fail "t1 missing reserved /index.html"
 [[ -f "$out1/release/index.html" && -f "$out1/release/index.json" ]] || fail "t1 missing /release/"
 [[ -f "$out1/index.json" && -f "$out1/welcome/index.html" && -f "$out1/_shared/banner.css" ]] || fail "t1 missing legacy URLs"
-[[ ! -e "$out1/link" ]] || fail "t1 default gate unexpectedly published /link"
+cmp -s "$link_script" "$out1/link" || fail "t1 normal staging /link bytes differ from scripts/link.sh"
+cmp -s "$out1/release/index.json" "$out1/index.json" || fail "t1 legacy /index.json differs from /release/index.json"
 assert_contains "$(cat "$gh1")" "publish=true" "t1 publish output"
-assert_contains "$(cat "$gh1")" "link_published=false" "t1 link_published output"
+assert_contains "$(cat "$gh1")" "link_published=true" "t1 link_published output"
+
+# When full git tags are present (e.g. non-shallow checkout), also verify default tag discovery without --release-tag:
+if "$repo_root/scripts/latest-release-tag.sh" >/dev/null 2>&1; then
+  out1_auto="$work_root/site1-auto"
+  gh1_auto="$work_root/gh1-auto.out"
+  "$stage_script" \
+    --output "$out1_auto" \
+    --whats-new-bin "$whats_new_bin" \
+    --github-output "$gh1_auto" >/dev/null 2>&1
+  cmp -s "$link_script" "$out1_auto/link" || fail "t1-auto /link bytes differ from scripts/link.sh"
+  assert_contains "$(cat "$gh1_auto")" "link_published=true" "t1-auto link_published output"
+fi
 
 # ── Test 2: Enabled gate refuses activation against incompatible release ────
 echo "test 2: enabled gate refuses /link when latest release < LINK_MIN_RELEASE_VERSION"

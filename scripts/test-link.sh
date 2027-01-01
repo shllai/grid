@@ -11,6 +11,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 link_script="$repo_root/scripts/link.sh"
 gmux_pin="$repo_root/configs/gmux/pinned-version.env"
+link_gate="$repo_root/configs/pages/link-gate.env"
 
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/test-link.XXXXXXXX")"
 server_pid=""
@@ -198,10 +199,13 @@ EOF
   chmod 0755 "$bin_dir/uname"
 }
 
-# ── Test 1: Pinned gmux version & SHA256 match configs/gmux/pinned-version.env
-echo "test 1: gmux pin matches configs/gmux/pinned-version.env"
+# ── Test 1: Pinned gmux & min Grid version match repo configs ──────────────
+echo "test 1: gmux pin and min Grid version match repo configs"
 # shellcheck disable=SC1090
 source "$gmux_pin"
+# shellcheck disable=SC1090
+source "$link_gate"
+assert_contains "$(cat "$link_script")" "GRID_LINK_DEFAULT_MIN_VERSION=\"$LINK_MIN_RELEASE_VERSION\"" "min version pin"
 assert_contains "$(cat "$link_script")" "GRID_LINK_DEFAULT_GMUX_VERSION=\"$GMUX_VERSION\"" "gmux version pin"
 assert_contains "$(cat "$link_script")" "GRID_LINK_DEFAULT_GMUX_SHA256_DARWIN_AMD64=\"$SHA256_DARWIN_AMD64\"" "gmux darwin/amd64 sha"
 assert_contains "$(cat "$link_script")" "GRID_LINK_DEFAULT_GMUX_SHA256_DARWIN_ARM64=\"$SHA256_DARWIN_ARM64\"" "gmux darwin/arm64 sha"
@@ -318,6 +322,10 @@ assert_contains "$(cat "$t3/stderr")" "detected fresh install" "t3 fresh detecti
 [[ -f "$t3/xdg/grid/code-bridge/grid-code-bridge.vsix" ]] || fail "t3 code-bridge vsix missing"
 assert_contains "$(cat "$t3/grid.log")" "grid daemon supervise on --now" "t3 supervision"
 assert_contains "$(cat "$t3/grid.log")" "grid hosts link grid-mac.tail1234.ts.net" "t3 hosts link delegation"
+# Fresh artifact install also persists the install bin dir in the temp HOME login profile (idempotently).
+if ! grep -Fq "$t3/xdg/grid/bin" "$t3/home/.zprofile" "$t3/home/.bash_profile" "$t3/home/.profile" "$t3/home/.config/fish/conf.d/grid.fish" 2>/dev/null; then
+  fail "t3 fresh artifact install did not add $t3/xdg/grid/bin to login profile in $t3/home"
+fi
 
 # ── Test 4: Repeats on working install (idempotent, no reinstall, no restart) ─
 echo "test 4: repeat runs detect working install with zero reinstalls or restarts"
@@ -444,6 +452,7 @@ run_incompat_case "version-skew" "$t8c" "version mismatch between grid"
 
 t8d="$work_root/t8d"; mkdir -p "$t8d/home" "$t8d/xdg"
 make_standin_grid "$t8d" "0.1.8" "0.1.8" "full"
+run_incompat_case "below-default-min-version" "$t8d" "older than required minimum v${LINK_MIN_RELEASE_VERSION}"
 run_incompat_case "below-min-version" "$t8d" "older than required minimum" GRID_LINK_MIN_VERSION=0.2.0
 
 t8e="$work_root/t8e"; mkdir -p "$t8e/home" "$t8e/xdg"

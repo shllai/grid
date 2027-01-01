@@ -12,6 +12,9 @@
 # Everything executes inside main() invoked on the final line so an interrupted
 # `curl | sh` download fails with a syntax error before running any command.
 
+# Minimum compatible stable Grid release (must match configs/pages/link-gate.env).
+GRID_LINK_DEFAULT_MIN_VERSION="0.1.9"
+
 # Pinned shllai/gmux release (must match configs/gmux/pinned-version.env).
 GRID_LINK_DEFAULT_GMUX_VERSION="0.1.4"
 GRID_LINK_DEFAULT_GMUX_SHA256_DARWIN_AMD64="581bc61cfaa1693b60b30364b71b2665d2164fdc7ddbd9b16e21fee5c31648cf"
@@ -202,6 +205,84 @@ link_prepend_path() {
   esac
 }
 
+link_resolve_login_shell() {
+  _luser="$(id -un 2>/dev/null || printf '%s' "${USER:-}")"
+  _lshell=""
+  if [ "${GRID_LINK_OS:-}" = "darwin" ] && [ -n "$_luser" ] && command -v dscl >/dev/null 2>&1; then
+    _lshell="$(dscl . -read "/Users/$_luser" UserShell 2>/dev/null | awk '/UserShell:/ { print $2; exit }' || true)"
+  elif [ -n "$_luser" ] && command -v getent >/dev/null 2>&1; then
+    _lshell="$(getent passwd "$_luser" 2>/dev/null | awk -F: 'NF>=7 { print $7; exit }' || true)"
+  fi
+  if [ -z "$_lshell" ]; then
+    _lshell="${SHELL:-/bin/sh}"
+  fi
+  printf '%s\n' "$_lshell"
+}
+
+link_ensure_login_path() {
+  _dir="$1"
+  if [ -z "$_dir" ] || [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
+    return 0
+  fi
+  case "$_dir" in
+    /usr/local/sbin|/usr/local/bin|/usr/sbin|/usr/bin|/sbin|/bin)
+      return 0
+      ;;
+  esac
+
+  _lshell="$(link_resolve_login_shell)"
+  _sbase="$(basename "$_lshell" 2>/dev/null || printf 'sh')"
+  _sq="$(printf '%s' "$_dir" | sed "s/'/'\\\\''/g")"
+
+  if [ "$_sbase" = "fish" ]; then
+    _fish_conf="$HOME/.config/fish/conf.d/grid.fish"
+    if [ -f "$_fish_conf" ] && grep -Fq -- "$_dir" "$_fish_conf" 2>/dev/null; then
+      return 0
+    fi
+    if mkdir -p "$HOME/.config/fish/conf.d" 2>/dev/null \
+      && printf "# Added by Grid link installer (https://grid.hexokit.com/link)\nfish_add_path -p '%s'\n" "$_sq" >> "$_fish_conf" 2>/dev/null; then
+      link_log "added $_dir to $_fish_conf for supervised gridd"
+    else
+      link_log "warning: could not update $_fish_conf; ensure $_dir is exported on your login shell PATH"
+    fi
+    return 0
+  fi
+
+  case "$_sbase" in
+    zsh)
+      _profile="$HOME/.zprofile"
+      ;;
+    bash)
+      if [ -f "$HOME/.bash_profile" ]; then
+        _profile="$HOME/.bash_profile"
+      elif [ -f "$HOME/.bash_login" ]; then
+        _profile="$HOME/.bash_login"
+      else
+        _profile="$HOME/.profile"
+      fi
+      ;;
+    *)
+      _profile="$HOME/.profile"
+      ;;
+  esac
+
+  if [ -f "$_profile" ] && grep -Fq -- "$_dir" "$_profile" 2>/dev/null; then
+    return 0
+  fi
+
+  if {
+    printf '\n# Added by Grid link installer (https://grid.hexokit.com/link)\n'
+    printf 'case ":$PATH:" in\n'
+    printf "  *':%s:'*) ;;\n" "$_sq"
+    printf "  *) PATH='%s':\"\$PATH\"; export PATH ;;\n" "$_sq"
+    printf 'esac\n'
+  } >> "$_profile" 2>/dev/null; then
+    link_log "added $_dir to $_profile for supervised gridd"
+  else
+    link_log "warning: could not update $_profile; ensure $_dir is exported on your login shell PATH"
+  fi
+}
+
 link_find_grid() {
   if [ -n "${GRID_LINK_BIN:-}" ]; then
     if [ -f "$GRID_LINK_BIN" ] && [ -x "$GRID_LINK_BIN" ]; then
@@ -351,10 +432,11 @@ link_check_cli_compat() {
   fi
 
   GRID_LINK_CLI_SEMVER="$(link_extract_semver "$_gver_out")"
-  if [ -n "${GRID_LINK_MIN_VERSION:-}" ]; then
-    _min_ver="${GRID_LINK_MIN_VERSION#v}"
+  _effective_min_ver="${GRID_LINK_MIN_VERSION:-$GRID_LINK_DEFAULT_MIN_VERSION}"
+  if [ -n "$_effective_min_ver" ]; then
+    _min_ver="${_effective_min_ver#v}"
     if ! link_is_valid_semver "$_min_ver"; then
-      GRID_LINK_INCOMPAT_REASON="invalid GRID_LINK_MIN_VERSION: $GRID_LINK_MIN_VERSION"
+      GRID_LINK_INCOMPAT_REASON="invalid GRID_LINK_MIN_VERSION: $_effective_min_ver"
       return 1
     fi
     if [ -n "$GRID_LINK_CLI_SEMVER" ] && ! link_semver_gte "$GRID_LINK_CLI_SEMVER" "$_min_ver"; then
@@ -620,6 +702,7 @@ link_install_grid_artifacts() {
 
   link_install_gmux_if_missing "$_dst_dir"
   link_prepend_path "$_dst_dir"
+  link_ensure_login_path "$_dst_dir"
 }
 
 link_install_via_shll_or_artifacts() {

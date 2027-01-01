@@ -12,6 +12,7 @@ on:
       - scripts/latest-release-tag.sh
       - scripts/link.sh
       - scripts/stage-pages.sh
+      - scripts/verify-pages-deploy.sh
       - configs/pages/link-gate.env
       - .github/workflows/pages.yml
   workflow_run:
@@ -69,6 +70,8 @@ jobs:
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     permissions:
       pages: write
       id-token: write
@@ -79,3 +82,20 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  verify:
+    needs: [build, deploy]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify live Grid Pages endpoints
+        run: |
+          ./scripts/verify-pages-deploy.sh \
+            --base-url "https://grid.hexokit.com" \
+            --deployment-url "${{ needs.deploy.outputs.page_url }}" \
+            --link-script "scripts/link.sh" \
+            --expect-link "${{ needs.build.outputs.link_published }}"

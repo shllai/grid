@@ -4,7 +4,7 @@
 
 This runbook defines the reproducible qualification harness and sign-off protocol for Grid's host linking and embedded Tailscale cutover ([SHL-235](https://linear.app/shllai/issue/SHL-235/qualify-both-onboarding-paths-and-remote-continuity-on-isolated)).
 
-> **Gate status:** Automated isolated-rig qualification runs on Linux x64 via `just qualify-hosts`. Full qualification remains **OPEN** until the two deferred live-environment runs ([Real Disposable Tailnet](#deferred-run-1-real-disposable-tailnet-two-vms--client) and [Packaged macOS Desktop](#deferred-run-2-packaged-macos-desktop-gridapp--dmg)) are executed and recorded. Keep `LINK_PUBLISH_ENABLED=false` in `configs/pages/link-gate.env` until full qualification is closed and a compatible release has shipped.
+> **Gate status:** Automated isolated-rig qualification runs on Linux x64 via `just qualify-hosts`. [SHL-258](https://linear.app/shllai/issue/SHL-258/activate-gridhexokitcomlink-and-verify-the-live-settings-command) verified the shipped `v0.1.9` release artifacts against `scripts/link.sh` and authorized activating `LINK_PUBLISH_ENABLED=true` (`LINK_MIN_RELEASE_VERSION=0.1.9`) in `configs/pages/link-gate.env` with post-deploy verification in `.github/workflows/pages.yml`. Full live-environment qualification remains **OPEN** until the two deferred runs ([Real Disposable Tailnet](#deferred-run-1-real-disposable-tailnet-two-vms--client) and [Packaged macOS Desktop](#deferred-run-2-packaged-macos-desktop-gridapp--dmg)) are executed and recorded.
 
 ---
 
@@ -74,7 +74,7 @@ Every check in [`docs/specs/hosts.md#checks-for-the-cutover`](../specs/hosts.md#
 
 ## 4. Deferred Runs Keeping Full Qualification Open
 
-Do **not** enable `LINK_PUBLISH_ENABLED=true` in `configs/pages/link-gate.env` or declare full qualification complete until both manual runs below pass on clean isolated rigs.
+Do **not** declare full live-environment qualification complete until both manual runs below pass on clean isolated rigs. (SHL-258 authorized Pages `/link` activation at `v0.1.9` with post-deploy verification and documented rollback in `configs/pages/link-gate.env`.)
 
 ### Deferred Run 1: Real Disposable Tailnet (Two VMs + Client)
 
