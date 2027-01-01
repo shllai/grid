@@ -46,6 +46,26 @@ const (
 	MergeModePlain             = "plain"
 )
 
+// ExecutionMode is the closed-set Plan Machine execution mode for a plan issue.
+type ExecutionMode string
+
+const (
+	ExecutionModeFab      ExecutionMode = "fab"
+	ExecutionModeCode     ExecutionMode = "code"
+	ExecutionModeAgent    ExecutionMode = "agent"
+	ExecutionModeOperator ExecutionMode = "operator"
+	ExecutionModeHuman    ExecutionMode = "human"
+)
+
+// ExecutionModeSource identifies where an issue's effective execution mode came from.
+type ExecutionModeSource string
+
+const (
+	ExecutionModeSourceIssue       ExecutionModeSource = "issue"
+	ExecutionModeSourcePlanDefault ExecutionModeSource = "plan_default"
+	ExecutionModeSourceUnset       ExecutionModeSource = "unset"
+)
+
 // Plan issue kinds (mutually-exclusive `kind` label group).
 const (
 	KindBuild     = "build"
@@ -73,15 +93,17 @@ const (
 type AlertKind string
 
 const (
-	AlertEscalated  AlertKind = "escalated"
-	AlertDrift      AlertKind = "drift"
-	AlertFailClosed AlertKind = "fail_closed"
+	AlertEscalated    AlertKind = "escalated"
+	AlertDrift        AlertKind = "drift"
+	AlertFailClosed   AlertKind = "fail_closed"
+	AlertOperatorHold AlertKind = "operator_hold"
 )
 
 // Canonical Plan Machine lifecycle comment prefixes shared between
 // internal/linear (alert derivation) and internal/planmachine (tick & cards).
 const (
 	DriftCommentPrefix         = "Upstream ## Result drift detected by Plan Machine:"
+	OperatorHoldCommentPrefix  = "Escalated by Plan Machine (operator hold):"
 	EscalatedCommentPrefix     = "Escalated by Plan Machine:"
 	MissingResultCommentPrefix = "Escalated by Plan Machine: worker finished without posting a ## Result comment."
 	FailClosedCommentPrefix    = "Fail-closed by Plan Machine:"
@@ -166,17 +188,18 @@ type TeamSchema struct {
 // ProjectPolicy is parsed from Project.content's `## Policy` (or legacy
 // `## Defaults`) section.
 type ProjectPolicy struct {
-	Authority   string `json:"authority"`
-	MergeMode   string `json:"merge_mode"`
-	ReviewCap   int    `json:"review_cap"`
-	DefaultRepo string `json:"default_repo,omitempty"`
-	OwnerHost   string `json:"owner_host,omitempty"`
-	BaseBranch  string `json:"base_branch,omitempty"`
+	Authority   string        `json:"authority"`
+	MergeMode   string        `json:"merge_mode"`
+	ReviewCap   int           `json:"review_cap"`
+	DefaultRepo string        `json:"default_repo,omitempty"`
+	OwnerHost   string        `json:"owner_host,omitempty"`
+	BaseBranch  string        `json:"base_branch,omitempty"`
+	DefaultMode ExecutionMode `json:"default_mode,omitempty"`
 }
 
 // PolicyPatch carries partial-merge updates to Project.content `## Policy`.
 // Nil fields leave the corresponding policy key untouched; setting DefaultRepo,
-// OwnerHost, or BaseBranch to "" clears that key.
+// OwnerHost, BaseBranch, or DefaultMode to "" clears that key.
 type PolicyPatch struct {
 	Authority   *string `json:"authority,omitempty"`
 	MergeMode   *string `json:"merge_mode,omitempty"`
@@ -184,6 +207,7 @@ type PolicyPatch struct {
 	DefaultRepo *string `json:"default_repo,omitempty"`
 	OwnerHost   *string `json:"owner_host,omitempty"`
 	BaseBranch  *string `json:"base_branch,omitempty"`
+	DefaultMode *string `json:"default_mode,omitempty"`
 }
 
 // ProjectSummary is one row returned by ListProjects or ListProjectsByLabel.
@@ -309,11 +333,13 @@ type Issue struct {
 	StateName            string        `json:"state_name"`
 	StateType            string        `json:"state_type"`
 	CanonicalState       string        `json:"canonical_state"`
+	ExecutionMode        ExecutionMode `json:"execution_mode,omitempty"`
 	Kind                 string        `json:"kind,omitempty"`
 	Actor                string        `json:"actor,omitempty"`
 	Repo                 string        `json:"repo,omitempty"`
 	Mode                 string        `json:"mode,omitempty"`
 	Labels               []string      `json:"labels,omitempty"`
+	LabelIDs             []string      `json:"-"`
 	MilestoneID          string        `json:"milestone_id,omitempty"`
 	MilestoneName        string        `json:"milestone_name,omitempty"`
 	ParentID             string        `json:"parent_id,omitempty"`

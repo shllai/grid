@@ -289,6 +289,8 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanInboxCmd())
 	cmd.AddCommand(newPlanAnswerCmd())
 	cmd.AddCommand(newPlanRejectCmd())
+	cmd.AddCommand(newPlanClaimCmd())
+	cmd.AddCommand(newPlanReportCmd())
 	cmd.AddCommand(newPlanChartCmd())
 	cmd.AddCommand(newPlanClearCmd())
 	cmd.AddCommand(newPlanResultCmd())
@@ -1290,6 +1292,7 @@ func frontierFromDetail(d gridclient.PlanDetailResponse) linear.FrontierSummary 
 				URL:            iv.URL,
 				Description:    iv.Description,
 				Kind:           iv.Kind,
+				ExecutionMode:  iv.ExecutionMode,
 				Repo:           iv.Repo,
 				Mode:           iv.Mode,
 				MilestoneID:    iv.MilestoneID,
@@ -1302,6 +1305,8 @@ func frontierFromDetail(d gridclient.PlanDetailResponse) linear.FrontierSummary 
 				Related:        iv.Related,
 				Result:         iv.Result,
 			},
+			EffectiveMode:    iv.ExecutionMode,
+			ModeSource:       iv.ExecutionModeSource,
 			Bucket:           iv.Bucket,
 			UnlockCount:      iv.UnlockCount,
 			Reason:           iv.Reason,
@@ -1358,11 +1363,17 @@ func newPlanShowCmd() *cobra.Command {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			f := frontierFromDetail(detail)
+			claims := map[string]*gridclient.PlanOperatorClaimView{}
+			for _, iv := range detail.Issues {
+				if iv.OperatorClaim != nil {
+					claims[iv.Identifier] = iv.OperatorClaim
+				}
+			}
 			res := planShowResult{Workspace: server, Frontier: f}
 			if asJSON {
 				return sink.Envelope(res, nil)
 			}
-			renderPlanShow(sink, f)
+			renderPlanShow(sink, f, claims)
 			return nil
 		},
 	}
@@ -1373,10 +1384,52 @@ func newPlanShowCmd() *cobra.Command {
 	return cmd
 }
 
-func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
+func issueModeLabel(ci linear.ClassifiedIssue) string {
+	if ci.EffectiveMode != "" {
+		return string(ci.EffectiveMode)
+	}
+	if ci.Issue.ExecutionMode != "" {
+		return string(ci.Issue.ExecutionMode)
+	}
+	if ci.Issue.Kind != "" {
+		return ci.Issue.Kind
+	}
+	return "Choose execution mode"
+}
+
+func formatOperatorClaimSummary(c *gridclient.PlanOperatorClaimView) string {
+	if c == nil {
+		return ""
+	}
+	var parts []string
+	if c.OperatorTabID != "" {
+		parts = append(parts, c.OperatorTabID)
+	} else if c.ReleasedReason != "" {
+		parts = append(parts, "released:"+c.ReleasedReason)
+	}
+	if c.AttemptSeq > 0 {
+		parts = append(parts, fmt.Sprintf("#%d", c.AttemptSeq))
+	}
+	if c.ReportStatus != "" {
+		parts = append(parts, string(c.ReportStatus))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " [operator: " + strings.Join(parts, " ") + "]"
+}
+
+func renderPlanShow(sink outputSink, f linear.FrontierSummary, claimsOpt ...map[string]*gridclient.PlanOperatorClaimView) {
+	var claims map[string]*gridclient.PlanOperatorClaimView
+	if len(claimsOpt) > 0 {
+		claims = claimsOpt[0]
+	}
 	p := f.Project
 	sink.Dataf("%s (%s) — %s\n", p.Name, p.SlugID, p.URL)
 	sink.Dataf("Policy: authority=%s · merge_mode=%s · review_cap=%d", p.Policy.Authority, p.Policy.MergeMode, p.Policy.ReviewCap)
+	if p.Policy.DefaultMode != "" {
+		sink.Dataf(" · default_mode=%s", p.Policy.DefaultMode)
+	}
 	if p.Policy.DefaultRepo != "" {
 		sink.Dataf(" · default_repo=%s", p.Policy.DefaultRepo)
 	}
@@ -1406,6 +1459,7 @@ func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
 			if ci.UnlockCount > 0 {
 				extra = fmt.Sprintf(" [unlocks %d]", ci.UnlockCount)
 			}
+			extra += formatOperatorClaimSummary(claims[ci.Issue.Identifier])
 			if ci.Explanation.Why != "" && label != "DONE" && label != "CONTAINERS (PARENT ISSUES)" {
 				extra += " — " + ci.Explanation.Why
 				if ci.Explanation.NextToRun != "" && ci.Explanation.NextToRun != "none (terminal)" {
@@ -1414,7 +1468,7 @@ func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
 			} else if ci.Reason != "" && (label == "NEEDS YOU (HUMAN FRONTIER)" || label == "BLOCKED") {
 				extra += " — " + ci.Reason
 			}
-			sink.Dataf("  %-8s %-10s %s%s\n", ci.Issue.Identifier, optionalColumn(ci.Issue.Kind), ci.Issue.Title, extra)
+			sink.Dataf("  %-8s %-10s %s%s\n", ci.Issue.Identifier, issueModeLabel(ci), ci.Issue.Title, extra)
 		}
 	}
 
@@ -1476,11 +1530,11 @@ func newPlanFrontierCmd() *cobra.Command {
 			}
 			sink.Dataf("Human Frontier (%d):\n", len(f.HumanFrontier))
 			for _, ci := range f.HumanFrontier {
-				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s (next: %s)\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title, ci.Explanation.Why, ci.Explanation.NextToRun)
+				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s (next: %s)\n", ci.Issue.Identifier, ci.UnlockCount, issueModeLabel(ci), ci.Issue.Title, ci.Explanation.Why, ci.Explanation.NextToRun)
 			}
 			sink.Dataf("AI Frontier (%d):\n", len(f.AIFrontier))
 			for _, ci := range f.AIFrontier {
-				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s (next: %s)\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title, ci.Explanation.Why, ci.Explanation.NextToRun)
+				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s (next: %s)\n", ci.Issue.Identifier, ci.UnlockCount, issueModeLabel(ci), ci.Issue.Title, ci.Explanation.Why, ci.Explanation.NextToRun)
 			}
 			return nil
 		},
@@ -1543,6 +1597,7 @@ func newPlanIssueCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newPlanIssueShowCmd())
 	cmd.AddCommand(newPlanIssueCreateCmd())
+	cmd.AddCommand(newPlanIssueModeCmd())
 	cmd.AddCommand(newPlanIssueStateCmd())
 	cmd.AddCommand(newPlanIssueCommentCmd())
 	cmd.AddCommand(newPlanIssueBlockCmd())
@@ -1599,7 +1654,16 @@ func newPlanIssueShowCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(iss, nil)
 			}
-			sink.Dataf("%s [%s] (%s · %s) — %s\n", iss.Identifier, iss.StateName, optionalColumn(iss.Kind), optionalColumn(iss.Repo), iss.Title)
+			modeLabel := string(iss.ExecutionMode)
+			if modeLabel == "" {
+				if eff, src := linear.ResolveExecutionMode(iss, linear.ProjectPolicy{}); eff != "" && src == linear.ExecutionModeSourceIssue {
+					modeLabel = string(eff)
+				} else {
+					modeLabel = "Choose execution mode (unset)"
+				}
+			}
+			sink.Dataf("%s [%s] (%s · %s) — %s\n", iss.Identifier, iss.StateName, modeLabel, optionalColumn(iss.Repo), iss.Title)
+			sink.Dataf("Mode: %s\n", modeLabel)
 			sink.Dataf("URL: %s\n", iss.URL)
 			if iss.MilestoneName != "" {
 				sink.Dataf("Milestone: %s\n", iss.MilestoneName)
@@ -1628,7 +1692,7 @@ func newPlanIssueShowCmd() *cobra.Command {
 }
 
 func newPlanIssueCreateCmd() *cobra.Command {
-	var title, kind, repo, state, parentKey, desc, serverFlag, workspaceFlag, accountFlag string
+	var title, kind, mode, repo, state, parentKey, desc, serverFlag, workspaceFlag, accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "create [<project-id-or-url>]",
@@ -1638,6 +1702,14 @@ func newPlanIssueCreateCmd() *cobra.Command {
 			sink := newSink(cmd)
 			if strings.TrimSpace(title) == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("--title is required")))
+			}
+			normMode := ""
+			if strings.TrimSpace(mode) != "" {
+				em, merr := linear.ParseExecutionMode(mode)
+				if merr != nil {
+					return finishPlanResult(sink, asJSON, nil, usageError(merr))
+				}
+				normMode = string(em)
 			}
 			argRef := ""
 			if len(args) == 1 {
@@ -1650,6 +1722,7 @@ func newPlanIssueCreateCmd() *cobra.Command {
 			created, err := client.CreatePlanIssue(cmd.Context(), slug, gridclient.PlanIssueCreateRequest{
 				Title:  strings.TrimSpace(title),
 				Kind:   kind,
+				Mode:   normMode,
 				Repo:   repo,
 				State:  state,
 				Parent: parentKey,
@@ -1667,6 +1740,7 @@ func newPlanIssueCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&title, "title", "", "Issue title (required)")
 	cmd.Flags().StringVar(&kind, "kind", "", "Plan kind label (build|research|prototype|decision|gate)")
+	cmd.Flags().StringVar(&mode, "mode", "", "Execution mode label (fab|code|agent|operator|human)")
 	cmd.Flags().StringVar(&repo, "repo", "", "Target hop repo label (e.g. hexokit)")
 	cmd.Flags().StringVar(&state, "state", linear.StateBacklog, "Initial workflow state (default: Backlog)")
 	cmd.Flags().StringVar(&parentKey, "parent", "", "Optional parent issue key (for multi-PR sub-issues)")

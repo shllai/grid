@@ -170,4 +170,42 @@ func TestBlockerParsers(t *testing.T) {
 	if _, err := ParseBlockerAction("skip"); err == nil {
 		t.Fatal("skip is not a server action")
 	}
+	if got, err := ParseBlockerType("choose_execution_mode"); err != nil || got != BlockerChooseExecutionMode {
+		t.Fatalf("ParseBlockerType(choose_execution_mode) = %q, %v", got, err)
+	}
+	if got, err := ParseBlockerType("operator_hold"); err != nil || got != BlockerOperatorHold {
+		t.Fatalf("ParseBlockerType(operator_hold) = %q, %v", got, err)
+	}
+}
+
+func TestClearQueue_FiveModesUnsetAndOperatorHold(t *testing.T) {
+	g := planGraph(linear.AuthorityExplore,
+		linear.Issue{ID: "1", Identifier: "SHL-1", Title: "Unlabeled", CanonicalState: linear.StateReady},
+		linear.Issue{ID: "2", Identifier: "SHL-2", Title: "Explicit human", ExecutionMode: linear.ExecutionModeHuman, CanonicalState: linear.StateReady},
+		linear.Issue{ID: "3", Identifier: "SHL-3", Title: "Explore code", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateReady},
+		linear.Issue{
+			ID: "4", Identifier: "SHL-4", Title: "Op hold", ExecutionMode: linear.ExecutionModeOperator, CanonicalState: linear.StateInProgress,
+			Comments: []linear.Comment{{Body: linear.OperatorHoldCommentPrefix + " missing smoke"}},
+		},
+	)
+	cards := ClearQueue(g)
+	if len(cards) != 4 {
+		t.Fatalf("expected 4 blocker cards, got %d (%+v)", len(cards), cards)
+	}
+	byKey := map[string]BlockerCard{}
+	for _, c := range cards {
+		byKey[c.Key] = c
+	}
+	if c := byKey["SHL-1"]; c.Type != BlockerChooseExecutionMode || c.Reason != "Choose execution mode" || !slices.Equal(c.Actions, []BlockerAction{BlockerCancel, BlockerChart}) {
+		t.Fatalf("SHL-1 card = %+v", c)
+	}
+	if c := byKey["SHL-2"]; c.Type != BlockerDecision || c.ExecutionMode != linear.ExecutionModeHuman || !slices.Equal(c.Actions, []BlockerAction{BlockerAnswer, BlockerChart}) {
+		t.Fatalf("SHL-2 card = %+v", c)
+	}
+	if c := byKey["SHL-3"]; c.Type != BlockerScopeException || c.ExecutionMode != linear.ExecutionModeCode {
+		t.Fatalf("SHL-3 card = %+v", c)
+	}
+	if c := byKey["SHL-4"]; c.Type != BlockerOperatorHold || !slices.Equal(c.Actions, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}) {
+		t.Fatalf("SHL-4 card = %+v", c)
+	}
 }

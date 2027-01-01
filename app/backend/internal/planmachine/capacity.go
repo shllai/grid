@@ -26,9 +26,23 @@ func NewCapacity(f linear.FrontierSummary, maxWorkers int) *Capacity {
 	if policy.Authority == "" {
 		policy = linear.DefaultPolicy()
 	}
-	c := &Capacity{activeWorkers: len(f.Running), maxWorkers: maxWorkers, reviewCap: policy.ReviewCap}
+	activeWorkers := 0
+	for _, ci := range f.Running {
+		effMode := ci.EffectiveMode
+		if effMode == "" {
+			effMode, _ = linear.ResolveExecutionMode(ci.Issue, policy)
+		}
+		if effMode != linear.ExecutionModeOperator {
+			activeWorkers++
+		}
+	}
+	c := &Capacity{activeWorkers: activeWorkers, maxWorkers: maxWorkers, reviewCap: policy.ReviewCap}
 	for _, ci := range f.InReview {
-		if ci.Issue.Kind == linear.KindBuild {
+		effMode := ci.EffectiveMode
+		if effMode == "" {
+			effMode, _ = linear.ResolveExecutionMode(ci.Issue, policy)
+		}
+		if linear.IsPRProducingMode(effMode) {
 			c.openReviewPRs++
 		}
 	}
@@ -37,10 +51,25 @@ func NewCapacity(f linear.FrontierSummary, maxWorkers int) *Capacity {
 
 // Hold says why an issue of kind cannot be dispatched now, or "" when it can.
 func (c *Capacity) Hold(kind string) string {
+	mode, _ := linear.ResolveExecutionMode(linear.Issue{Kind: kind}, linear.ProjectPolicy{})
+	if mode == "" && kind != "" {
+		if em, err := linear.ParseExecutionMode(kind); err == nil {
+			mode = em
+		}
+	}
+	return c.HoldForMode(mode)
+}
+
+// HoldForMode says why an issue with resolved ExecutionMode cannot be
+// dispatched now, or "" when it can.
+func (c *Capacity) HoldForMode(mode linear.ExecutionMode) string {
+	if mode == linear.ExecutionModeOperator {
+		return ""
+	}
 	if c.activeWorkers >= c.maxWorkers {
 		return fmt.Sprintf("worker cap %d", c.maxWorkers)
 	}
-	if kind == linear.KindBuild && c.reviewCap > 0 && c.openReviewPRs >= c.reviewCap {
+	if linear.IsPRProducingMode(mode) && c.reviewCap > 0 && c.openReviewPRs >= c.reviewCap {
 		return fmt.Sprintf("review_cap %d reached", c.reviewCap)
 	}
 	return ""
@@ -55,7 +84,14 @@ func WaitingCapacity(f linear.FrontierSummary, maxWorkers int) map[string]string
 	held := map[string]string{}
 	c := NewCapacity(f, maxWorkers)
 	for _, ci := range f.AIFrontier {
-		if reason := c.Hold(ci.Issue.Kind); reason != "" {
+		effMode := ci.EffectiveMode
+		if effMode == "" {
+			effMode, _ = linear.ResolveExecutionMode(ci.Issue, f.Project.Policy)
+		}
+		if effMode == linear.ExecutionModeOperator {
+			continue
+		}
+		if reason := c.HoldForMode(effMode); reason != "" {
 			held[ci.Issue.Identifier] = reason
 			continue
 		}

@@ -1006,6 +1006,7 @@ type rawIssue struct {
 	} `json:"children"`
 	Labels struct {
 		Nodes []struct {
+			ID     string `json:"id"`
 			Name   string `json:"name"`
 			Parent *struct {
 				Name string `json:"name"`
@@ -1079,7 +1080,11 @@ func (r rawIssue) toIssue() Issue {
 		iss.ParentID = r.Parent.ID
 		iss.ParentKey = r.Parent.Identifier
 	}
+	hasExecLabel := false
 	for _, l := range r.Labels.Nodes {
+		if id := strings.TrimSpace(l.ID); id != "" {
+			iss.LabelIDs = append(iss.LabelIDs, id)
+		}
 		if l.Parent != nil {
 			group := strings.ToLower(strings.TrimSpace(l.Parent.Name))
 			val := strings.ToLower(strings.TrimSpace(l.Name))
@@ -1087,10 +1092,21 @@ func (r rawIssue) toIssue() Issue {
 			switch group {
 			case "kind":
 				iss.Kind = val
+			case "exec":
+				if em, err := ParseExecutionMode(val); err == nil {
+					iss.ExecutionMode = em
+					hasExecLabel = true
+				}
 			case "repo":
 				iss.Repo = strings.TrimSpace(l.Name)
 			case "mode":
-				iss.Mode = val
+				if em, err := ParseExecutionMode(val); err == nil {
+					if !hasExecLabel {
+						iss.ExecutionMode = em
+					}
+				} else {
+					iss.Mode = val
+				}
 			}
 		} else {
 			iss.Labels = append(iss.Labels, l.Name)
@@ -1202,7 +1218,7 @@ func (c *Client) fetchProjectIssuesPage(ctx context.Context, projectID string, a
 				projectMilestone { id name }
 				parent { id identifier }
 				children(first: 1) { nodes { id } }
-				labels(first: 10) { nodes { name parent { name } } }
+				labels(first: 10) { nodes { id name parent { name } } }
 				relations(first: 15) { nodes { id type relatedIssue { id identifier } } }
 				inverseRelations(first: 15) { nodes { id type issue { id identifier } } }
 				comments(first: 15, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { name } } }
@@ -1245,7 +1261,7 @@ func (c *Client) GetIssue(ctx context.Context, keyOrID string) (Issue, error) {
 			projectMilestone { id name }
 			parent { id identifier }
 			children(first: 1) { nodes { id } }
-			labels(first: 10) { nodes { name parent { name } } }
+			labels(first: 10) { nodes { id name parent { name } } }
 			relations(first: 15) { nodes { id type relatedIssue { id identifier } } }
 			inverseRelations(first: 15) { nodes { id type issue { id identifier } } }
 			comments(first: 20, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { name } } }
@@ -1309,6 +1325,47 @@ func (c *Client) CreateIssue(ctx context.Context, in CreateIssueInput) (Issue, e
 		return Issue{}, errors.New("linear issueCreate returned success=false")
 	}
 	return data.IssueCreate.Issue.toIssue(), nil
+}
+
+// UpdateIssueLabels replaces issueID's labels with labelIDs.
+func (c *Client) UpdateIssueLabels(ctx context.Context, issueID string, labelIDs []string) (Issue, error) {
+	id := strings.TrimSpace(issueID)
+	if id == "" {
+		return Issue{}, errors.New("issue id is required")
+	}
+	if labelIDs == nil {
+		labelIDs = []string{}
+	}
+	var data struct {
+		IssueUpdate struct {
+			Success bool      `json:"success"`
+			Issue   *rawIssue `json:"issue"`
+		} `json:"issueUpdate"`
+	}
+	const q = `mutation($id: String!, $input: IssueUpdateInput!) {
+		issueUpdate(id: $id, input: $input) {
+			success
+			issue {
+				id identifier title description url updatedAt
+				team { id key name }
+				project { id slugId name }
+				state { id name type }
+				projectMilestone { id name }
+				parent { id identifier }
+				labels(first: 10) { nodes { id name parent { name } } }
+			}
+		}
+	}`
+	if err := c.do(ctx, q, map[string]any{
+		"id":    id,
+		"input": map[string]any{"labelIds": labelIDs},
+	}, &data); err != nil {
+		return Issue{}, err
+	}
+	if !data.IssueUpdate.Success || data.IssueUpdate.Issue == nil {
+		return Issue{}, errors.New("linear issueUpdate returned success=false")
+	}
+	return data.IssueUpdate.Issue.toIssue(), nil
 }
 
 // UpdateIssueState transitions issueID to workflow state stateID.
@@ -1756,7 +1813,8 @@ func (c *Client) UpdateProjectStatus(ctx context.Context, projectID string, stat
 
 // EnsureTeamSchema verifies and creates the minimal Plan Machine schema on a
 // Linear team: the `kind` label group (`build`, `research`, `prototype`,
-// `decision`, `gate`). Plan Machine uses Linear's built-in workflow states
+// `decision`, `gate`) and the `exec` label group (`fab`, `code`, `agent`,
+// `operator`, `human`). Plan Machine uses Linear's built-in workflow states
 // directly and issues zero workflowStateCreate mutations.
 func (c *Client) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaInitResult, error) {
 	schema, err := c.GetTeamSchema(ctx, teamID)
@@ -1768,44 +1826,75 @@ func (c *Client) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaIni
 		TeamKey: schema.TeamKey,
 	}
 
-	// Ensure `kind` label group and its 5 child labels.
-	var kindGroupID string
-	existingKinds := make(map[string]bool)
-	for _, l := range schema.Labels {
-		if l.IsGroup && strings.EqualFold(l.Name, "kind") {
-			kindGroupID = l.ID
+	ensureGroup := func(groupName string, children []struct {
+		name  string
+		color string
+	}) error {
+		var groupID string
+		existingChildren := make(map[string]bool)
+		for _, l := range schema.Labels {
+			if l.IsGroup && strings.EqualFold(l.Name, groupName) {
+				groupID = l.ID
+			}
+			if strings.EqualFold(l.ParentName, groupName) {
+				existingChildren[strings.ToLower(l.Name)] = true
+			}
 		}
-		if strings.EqualFold(l.ParentName, "kind") {
-			existingKinds[strings.ToLower(l.Name)] = true
+		if groupID == "" {
+			var out struct {
+				IssueLabelCreate struct {
+					Success    bool `json:"success"`
+					IssueLabel *struct {
+						ID string `json:"id"`
+					} `json:"issueLabel"`
+				} `json:"issueLabelCreate"`
+			}
+			const q = `mutation($input: IssueLabelCreateInput!) {
+				issueLabelCreate(input: $input) { success issueLabel { id } }
+			}`
+			if err := c.do(ctx, q, map[string]any{
+				"input": map[string]any{
+					"teamId":  teamID,
+					"name":    groupName,
+					"isGroup": true,
+				},
+			}, &out); err != nil {
+				return fmt.Errorf("create %s label group: %w", groupName, err)
+			}
+			if out.IssueLabelCreate.IssueLabel != nil {
+				groupID = out.IssueLabelCreate.IssueLabel.ID
+			}
+			res.CreatedLabels = append(res.CreatedLabels, groupName+" (group)")
+		} else {
+			res.ExistedLabels = append(res.ExistedLabels, groupName+" (group)")
 		}
-	}
-	if kindGroupID == "" {
-		var out struct {
-			IssueLabelCreate struct {
-				Success    bool `json:"success"`
-				IssueLabel *struct {
-					ID string `json:"id"`
-				} `json:"issueLabel"`
-			} `json:"issueLabelCreate"`
+
+		for _, cs := range children {
+			if existingChildren[cs.name] {
+				res.ExistedLabels = append(res.ExistedLabels, groupName+":"+cs.name)
+				continue
+			}
+			var out struct {
+				IssueLabelCreate struct {
+					Success bool `json:"success"`
+				} `json:"issueLabelCreate"`
+			}
+			const q = `mutation($input: IssueLabelCreateInput!) {
+				issueLabelCreate(input: $input) { success }
+			}`
+			if err := c.do(ctx, q, map[string]any{
+				"input": map[string]any{
+					"teamId":   teamID,
+					"name":     cs.name,
+					"color":    cs.color,
+					"parentId": groupID,
+				},
+			}, &out); err != nil {
+				return fmt.Errorf("create %s:%s label: %w", groupName, cs.name, err)
+			}
+			res.CreatedLabels = append(res.CreatedLabels, groupName+":"+cs.name)
 		}
-		const q = `mutation($input: IssueLabelCreateInput!) {
-			issueLabelCreate(input: $input) { success issueLabel { id } }
-		}`
-		if err := c.do(ctx, q, map[string]any{
-			"input": map[string]any{
-				"teamId":  teamID,
-				"name":    "kind",
-				"isGroup": true,
-			},
-		}, &out); err != nil {
-			return res, fmt.Errorf("create kind label group: %w", err)
-		}
-		if out.IssueLabelCreate.IssueLabel != nil {
-			kindGroupID = out.IssueLabelCreate.IssueLabel.ID
-		}
-		res.CreatedLabels = append(res.CreatedLabels, "kind (group)")
-	} else {
-		res.ExistedLabels = append(res.ExistedLabels, "kind (group)")
+		return nil
 	}
 
 	kindSpecs := []struct {
@@ -1818,30 +1907,22 @@ func (c *Client) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaIni
 		{KindDecision, "#f59e0b"},
 		{KindGate, "#ef4444"},
 	}
-	for _, ks := range kindSpecs {
-		if existingKinds[ks.name] {
-			res.ExistedLabels = append(res.ExistedLabels, "kind:"+ks.name)
-			continue
-		}
-		var out struct {
-			IssueLabelCreate struct {
-				Success bool `json:"success"`
-			} `json:"issueLabelCreate"`
-		}
-		const q = `mutation($input: IssueLabelCreateInput!) {
-			issueLabelCreate(input: $input) { success }
-		}`
-		if err := c.do(ctx, q, map[string]any{
-			"input": map[string]any{
-				"teamId":   teamID,
-				"name":     ks.name,
-				"color":    ks.color,
-				"parentId": kindGroupID,
-			},
-		}, &out); err != nil {
-			return res, fmt.Errorf("create kind:%s label: %w", ks.name, err)
-		}
-		res.CreatedLabels = append(res.CreatedLabels, "kind:"+ks.name)
+	if err := ensureGroup("kind", kindSpecs); err != nil {
+		return res, err
+	}
+
+	execSpecs := []struct {
+		name  string
+		color string
+	}{
+		{string(ExecutionModeFab), "#3b82f6"},
+		{string(ExecutionModeCode), "#10b981"},
+		{string(ExecutionModeAgent), "#06b6d4"},
+		{string(ExecutionModeOperator), "#8b5cf6"},
+		{string(ExecutionModeHuman), "#f59e0b"},
+	}
+	if err := ensureGroup("exec", execSpecs); err != nil {
+		return res, err
 	}
 
 	return res, nil

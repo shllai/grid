@@ -13,14 +13,17 @@ import (
 	"sync"
 	"time"
 
+	"grid/internal/autopilot"
 	"grid/internal/config"
 	"grid/internal/fabstatus"
 	"grid/internal/gitinfo"
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/linear"
+	"grid/internal/operator"
 	"grid/internal/planmachine"
 	"grid/internal/prstatus"
+	"grid/internal/serverruntime"
 	"grid/internal/tmux"
 )
 
@@ -102,33 +105,48 @@ type planPRView struct {
 	Review  string `json:"review"`
 }
 
+type planOperatorClaimView struct {
+	OperatorTabID  string                        `json:"operator_tab_id,omitempty"`
+	AttemptSeq     int                           `json:"attempt_seq,omitempty"`
+	ClaimedAt      string                        `json:"claimed_at,omitempty"`
+	ReleasedAt     string                        `json:"released_at,omitempty"`
+	ReleasedReason string                        `json:"released_reason,omitempty"`
+	ReportStatus   operator.OperatorReportStatus `json:"report_status,omitempty"`
+	ReportEvidence string                        `json:"report_evidence,omitempty"`
+	MissingChecks  []string                      `json:"missing_checks,omitempty"`
+	ReportedAt     string                        `json:"reported_at,omitempty"`
+}
+
 type planIssueView struct {
-	Identifier       string               `json:"identifier"`
-	Title            string               `json:"title"`
-	URL              string               `json:"url"`
-	Description      string               `json:"description"`
-	Kind             string               `json:"kind"`
-	Actor            string               `json:"actor"`
-	Repo             string               `json:"repo"`
-	Mode             string               `json:"mode,omitempty"`
-	MilestoneID      string               `json:"milestone_id,omitempty"`
-	MilestoneName    string               `json:"milestone_name,omitempty"`
-	ParentKey        string               `json:"parent_key,omitempty"`
-	HasSubIssues     bool                 `json:"has_sub_issues,omitempty"`
-	CanonicalState   string               `json:"canonical_state"`
-	Bucket           linear.Bucket        `json:"bucket"`
-	UnlockCount      int                  `json:"unlock_count"`
-	Reason           string               `json:"reason"`
-	Explanation      linear.Explanation   `json:"explanation"`
-	Blocks           []string             `json:"blocks"`
-	BlockedBy        []string             `json:"blocked_by"`
-	Related          []string             `json:"related,omitempty"`
-	UnmetBlockers    []string             `json:"unmet_blockers"`
-	CanceledBlockers []string             `json:"canceled_blockers"`
-	Result           *linear.ResultRecord         `json:"result"`
-	Tabs             []planTabView                `json:"tabs"`
-	PR               *planPRView                  `json:"pr"`
-	RepoRecovery     *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
+	Identifier          string                        `json:"identifier"`
+	Title               string                        `json:"title"`
+	URL                 string                        `json:"url"`
+	Description         string                        `json:"description"`
+	Kind                string                        `json:"kind"`
+	ExecutionMode       linear.ExecutionMode          `json:"execution_mode,omitempty"`
+	ExecutionModeSource linear.ExecutionModeSource    `json:"execution_mode_source,omitempty"`
+	Actor               string                        `json:"actor"`
+	Repo                string                        `json:"repo"`
+	Mode                string                        `json:"mode,omitempty"`
+	MilestoneID         string                        `json:"milestone_id,omitempty"`
+	MilestoneName       string                        `json:"milestone_name,omitempty"`
+	ParentKey           string                        `json:"parent_key,omitempty"`
+	HasSubIssues        bool                          `json:"has_sub_issues,omitempty"`
+	CanonicalState      string                        `json:"canonical_state"`
+	Bucket              linear.Bucket                 `json:"bucket"`
+	UnlockCount         int                           `json:"unlock_count"`
+	Reason              string                        `json:"reason"`
+	Explanation         linear.Explanation            `json:"explanation"`
+	Blocks              []string                      `json:"blocks"`
+	BlockedBy           []string                      `json:"blocked_by"`
+	Related             []string                      `json:"related,omitempty"`
+	UnmetBlockers       []string                      `json:"unmet_blockers"`
+	CanceledBlockers    []string                      `json:"canceled_blockers"`
+	Result              *linear.ResultRecord          `json:"result"`
+	Tabs                []planTabView                 `json:"tabs"`
+	PR                  *planPRView                   `json:"pr"`
+	OperatorClaim       *planOperatorClaimView        `json:"operator_claim,omitempty"`
+	RepoRecovery        *planmachine.RepoRecoveryView `json:"repo_recovery,omitempty"`
 }
 
 type planDetail struct {
@@ -186,7 +204,8 @@ func openPRKeysFromSource(g *linear.PlanGraph, prs planPRSource) map[string]bool
 	}
 	var openPRKeys map[string]bool
 	for _, iss := range g.Issues {
-		if iss.CanonicalState != linear.StateInProgress || iss.Kind != linear.KindBuild {
+		effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
+		if iss.CanonicalState != linear.StateInProgress || !linear.IsPRProducingMode(effMode) {
 			continue
 		}
 		if st, ok := prs.FindByIssueKey(iss.Identifier); ok && isOpenPRState(st.State) {
@@ -611,15 +630,17 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	prViews := make(map[string]*planPRView, len(g.Issues))
 	var openPRKeys map[string]bool
 	for _, iss := range g.Issues {
-		prView := planIssuePR(iss.Identifier, iss.Kind, tabs[iss.Identifier], prs, snapshot)
+		effMode, _ := linear.ResolveExecutionMode(iss, g.Project.Policy)
+		prView := planIssuePRForMode(iss.Identifier, effMode, tabs[iss.Identifier], prs, snapshot)
 		prViews[iss.Identifier] = prView
-		if iss.CanonicalState == linear.StateInProgress && iss.Kind == linear.KindBuild && prView != nil && isOpenPRState(prView.State) {
+		if iss.CanonicalState == linear.StateInProgress && linear.IsPRProducingMode(effMode) && prView != nil && isOpenPRState(prView.State) {
 			if openPRKeys == nil {
 				openPRKeys = map[string]bool{}
 			}
 			openPRKeys[iss.Identifier] = true
 		}
 	}
+	claimsByKey := s.planOperatorClaimsByKey(ctx, accountKey, g.Project, workspaces)
 	board := classifyPlanWithPRs(g, openPRKeys)
 	p := g.Project
 	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
@@ -642,12 +663,13 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 		detail.HumanQueue = append(detail.HumanQueue, ci.Issue.Identifier)
 	}
 	for _, iss := range g.Issues {
-		view := planIssue(iss, board.byKey[iss.Identifier])
+		view := planIssue(iss, g.Project.Policy, board.byKey[iss.Identifier])
 		issueTabs := tabs[iss.Identifier]
 		for _, tab := range issueTabs {
 			view.Tabs = append(view.Tabs, tab.view)
 		}
 		view.PR = prViews[iss.Identifier]
+		view.OperatorClaim = claimsByKey[iss.Identifier]
 		detail.Issues = append(detail.Issues, view)
 	}
 	s.populateStuckPaneTails(ctx, &detail, tabs)
@@ -759,33 +781,82 @@ func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail,
 	}
 }
 
-func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
+func (s *Server) planOperatorClaimsByKey(ctx context.Context, accountKey string, p linear.Project, workspaces []string) map[string]*planOperatorClaimView {
+	hostID := ""
+	if len(workspaces) > 0 {
+		hostID = workspaces[0]
+	}
+	statePath := ""
+	if sp, err := s.operatorStatePath(ctx, hostID); err == nil && sp != "" {
+		statePath = sp
+	} else {
+		statePath = s.operatorStatePathForHandoff()
+	}
+	if statePath == "" {
+		return nil
+	}
+	pk, err := serverruntime.ResolvePlanKeyFromContext(accountKey, p.URL, "", p.SlugID)
+	if err != nil {
+		return nil
+	}
+	items, err := autopilot.SnapshotPlanQueue(statePath, pk)
+	if err != nil {
+		return nil
+	}
+	out := map[string]*planOperatorClaimView{}
+	for _, it := range items {
+		if it.OperatorTabID == "" && it.ClaimReleasedAt == "" && it.ReportStatus == "" && it.ExecutionMode != string(linear.ExecutionModeOperator) {
+			continue
+		}
+		out[it.IssueKey] = &planOperatorClaimView{
+			OperatorTabID:  it.OperatorTabID,
+			AttemptSeq:     it.AttemptSeq,
+			ClaimedAt:      it.ClaimedAt,
+			ReleasedAt:     it.ClaimReleasedAt,
+			ReleasedReason: it.ClaimReleasedReason,
+			ReportStatus:   it.ReportStatus,
+			ReportEvidence: it.ReportEvidence,
+			MissingChecks:  append([]string(nil), it.ReportMissingChecks...),
+			ReportedAt:     it.ReportedAt,
+		}
+	}
+	return out
+}
+
+func planIssue(iss linear.Issue, policy linear.ProjectPolicy, ci linear.ClassifiedIssue) planIssueView {
+	effMode := ci.EffectiveMode
+	modeSource := ci.ModeSource
+	if effMode == "" && modeSource == "" {
+		effMode, modeSource = linear.ResolveExecutionMode(iss, policy)
+	}
 	return planIssueView{
-		Identifier:       iss.Identifier,
-		Title:            iss.Title,
-		URL:              iss.URL,
-		Description:      iss.Description,
-		Kind:             iss.Kind,
-		Actor:            iss.Actor,
-		Repo:             iss.Repo,
-		Mode:             iss.Mode,
-		MilestoneID:      iss.MilestoneID,
-		MilestoneName:    iss.MilestoneName,
-		ParentKey:        iss.ParentKey,
-		HasSubIssues:     iss.HasSubIssues,
-		CanonicalState:   iss.CanonicalState,
-		Bucket:           ci.Bucket,
-		UnlockCount:      ci.UnlockCount,
-		Reason:           ci.Reason,
-		Explanation:      ci.Explanation,
-		Blocks:           append([]string{}, iss.Blocks...),
-		BlockedBy:        append([]string{}, iss.BlockedBy...),
-		Related:          append([]string{}, iss.Related...),
-		UnmetBlockers:    append([]string{}, ci.UnmetBlockers...),
-		CanceledBlockers: append([]string{}, ci.CanceledBlockers...),
-		Result:           iss.Result,
-		Tabs:             []planTabView{},
-		RepoRecovery:     planmachine.ExtractRepoRecovery(iss),
+		Identifier:          iss.Identifier,
+		Title:               iss.Title,
+		URL:                 iss.URL,
+		Description:         iss.Description,
+		Kind:                iss.Kind,
+		ExecutionMode:       effMode,
+		ExecutionModeSource: modeSource,
+		Actor:               iss.Actor,
+		Repo:                iss.Repo,
+		Mode:                iss.Mode,
+		MilestoneID:         iss.MilestoneID,
+		MilestoneName:       iss.MilestoneName,
+		ParentKey:           iss.ParentKey,
+		HasSubIssues:        iss.HasSubIssues,
+		CanonicalState:      iss.CanonicalState,
+		Bucket:              ci.Bucket,
+		UnlockCount:         ci.UnlockCount,
+		Reason:              ci.Reason,
+		Explanation:         ci.Explanation,
+		Blocks:              append([]string{}, iss.Blocks...),
+		BlockedBy:           append([]string{}, iss.BlockedBy...),
+		Related:             append([]string{}, iss.Related...),
+		UnmetBlockers:       append([]string{}, ci.UnmetBlockers...),
+		CanceledBlockers:    append([]string{}, ci.CanceledBlockers...),
+		Result:              iss.Result,
+		Tabs:                []planTabView{},
+		RepoRecovery:        planmachine.ExtractRepoRecovery(iss),
 	}
 }
 
@@ -1010,16 +1081,17 @@ func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tm
 	return out, nil
 }
 
-// planIssuePR resolves an issue's PR without running gh: the PR already derived
-// for a live tab, else a cached PR naming the issue key. snapshot supplies the
-// freshest status for the URL.
+// planIssuePRForMode resolves an issue's PR without running gh: the PR
+// already derived for a live tab, else a cached PR naming the issue key.
+// snapshot supplies the freshest status for the URL.
 //
-// A tab's PR counts only for a build in a linked worktree: a tab in the repo
-// checkout, such as a chart tab, carries whatever PR that checkout's branch has.
-func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
+// A tab's PR counts only for a PR-producing mode in a linked worktree: a tab in
+// the repo checkout, such as a chart tab, carries whatever PR that checkout's
+// branch has.
+func planIssuePRForMode(key string, mode linear.ExecutionMode, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
 	var view *planPRView
 	for _, tab := range tabs {
-		if kind != linear.KindBuild {
+		if !linear.IsPRProducingMode(mode) {
 			continue
 		}
 		if tab.window != nil {

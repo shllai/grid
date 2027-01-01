@@ -2374,7 +2374,25 @@ export type BlockerType =
   | "stuck_agent"
   | "upstream_drift"
   | "canceled_edge"
-  | "scope_exception";
+  | "scope_exception"
+  | "choose_execution_mode"
+  | "operator_hold";
+
+export type PlanExecutionMode = "fab" | "code" | "agent" | "operator" | "human";
+
+export type PlanExecutionModeSource = "issue" | "plan_default" | "unset";
+
+export interface PlanOperatorClaimView {
+  operator_tab_id?: string;
+  attempt_seq?: number;
+  claimed_at?: string;
+  released_at?: string;
+  released_reason?: string;
+  report_status?: "pass" | "hold";
+  report_evidence?: string;
+  missing_checks?: string[];
+  reported_at?: string;
+}
 
 export type BlockerAction = "answer" | "reject" | "retry" | "cancel" | "chart";
 
@@ -2497,6 +2515,7 @@ export interface PlanProjectPolicy {
   default_repo?: string;
   owner_host?: string;
   base_branch?: string;
+  default_mode?: PlanExecutionMode | string;
 }
 
 export interface PlanPolicyPatch {
@@ -2506,6 +2525,7 @@ export interface PlanPolicyPatch {
   default_repo?: string;
   owner_host?: string;
   base_branch?: string;
+  default_mode?: PlanExecutionMode | "";
 }
 
 export interface PlanExecutionHostOption {
@@ -2573,6 +2593,8 @@ export interface PlanIssue {
   url: string;
   description?: string;
   kind: string;
+  execution_mode?: PlanExecutionMode | "";
+  execution_mode_source?: PlanExecutionModeSource;
   actor?: string;
   repo?: string;
   mode?: string;
@@ -2590,6 +2612,7 @@ export interface PlanIssue {
   result?: PlanResultRecord | null;
   tabs: PlanTab[];
   pr: PlanPR | null;
+  operator_claim?: PlanOperatorClaimView;
   repo_recovery?: RepoRecoveryView;
 }
 

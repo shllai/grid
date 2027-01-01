@@ -164,7 +164,7 @@ describe("IssueInspector missing-repo recovery & op_id reconciliation", () => {
     await waitFor(() => expect(mocks.cloneAndRetryPlanIssue).toHaveBeenCalledTimes(1));
     const firstOpId = mocks.cloneAndRetryPlanIssue.mock.calls[0][2].op_id as string;
     expect(firstOpId).toMatch(/^op_/);
-    expect(screen.getByTestId("inspector-retained-op-id")).toHaveTextContent(firstOpId);
+    expect(await screen.findByTestId("inspector-retained-op-id")).toHaveTextContent(firstOpId);
 
     // 2. Simulate disconnect -> reconnect where GET /api/grid/ops/{opId} reports "unknown",
     // then manual retry sends the EXACT same op_id.
@@ -237,5 +237,94 @@ describe("IssueInspector missing-repo recovery & op_id reconciliation", () => {
     await waitFor(() => expect(mocks.getGridOpStatus).toHaveBeenCalledWith(retryOpId));
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2));
     expect(mocks.retryPlanIssue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("IssueInspector execution modes & human resolution gating", () => {
+  it("displays Choose execution mode for unset issues and never exposes manual Done", () => {
+    const issue: PlanIssue = {
+      identifier: "SHL-70",
+      title: "Unlabeled task",
+      url: "https://linear.app/x/issue/SHL-70",
+      kind: "",
+      execution_mode: "",
+      execution_mode_source: "unset",
+      canonical_state: "Ready",
+      bucket: "HITL_ACTIONABLE",
+      reason: "Choose execution mode",
+      tabs: [],
+      pr: null,
+    };
+
+    render(
+      <IssueInspector
+        detail={makeDetail(issue)}
+        issue={issue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-execution-mode")).toHaveTextContent("Choose execution mode");
+    expect(screen.queryByTestId("inspector-answer-form")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Done/i })).toBeNull();
+  });
+
+  it("allows human-mode issues to resolve via answer composer while blocking manual Done for non-human modes", () => {
+    const humanIssue: PlanIssue = {
+      identifier: "SHL-71",
+      title: "Explicit human review",
+      url: "https://linear.app/x/issue/SHL-71",
+      kind: "",
+      execution_mode: "human",
+      execution_mode_source: "issue",
+      canonical_state: "Ready",
+      bucket: "HITL_ACTIONABLE",
+      tabs: [],
+      pr: null,
+    };
+
+    const { rerender } = render(
+      <IssueInspector
+        detail={makeDetail(humanIssue)}
+        issue={humanIssue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-execution-mode")).toHaveTextContent("mode:human");
+    expect(screen.getByTestId("inspector-answer-form")).toBeInTheDocument();
+
+    const opIssue: PlanIssue = {
+      identifier: "SHL-72",
+      title: "Operator verification",
+      url: "https://linear.app/x/issue/SHL-72",
+      kind: "",
+      execution_mode: "operator",
+      execution_mode_source: "issue",
+      canonical_state: "In Progress",
+      bucket: "AI_RUNNING",
+      tabs: [],
+      pr: null,
+      operator_claim: {
+        operator_tab_id: "tab_aaaaaaaaaaaa",
+        attempt_seq: 1,
+      },
+    };
+
+    rerender(
+      <IssueInspector
+        detail={makeDetail(opIssue)}
+        issue={opIssue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-execution-mode")).toHaveTextContent("mode:operator");
+    expect(screen.getByTestId("inspector-operator-claim")).toHaveTextContent("claim:tab_aaaaaaaaaaaa #1");
+    expect(screen.queryByTestId("inspector-answer-form")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Done/i })).toBeNull();
   });
 });

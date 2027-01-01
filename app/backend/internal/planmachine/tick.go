@@ -68,6 +68,10 @@ type Env struct {
 	StampTab  func(ctx context.Context, paneID, issueKey string) error
 	TabURL    func(ctx context.Context, paneID string) string
 
+	// PlanOperator returns the plan's currently assigned Plan Operator Tab and
+	// whether it is currently busy (used to queue operator-mode work safely).
+	PlanOperator func(ctx context.Context, planKey operator.PlanKey) (PlanOperatorSnapshot, error)
+
 	// GitHub PR/CI evidence probe.
 	PR PRProbe
 
@@ -201,6 +205,16 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		policy = linear.DefaultPolicy()
 	}
 
+	var opSnap PlanOperatorSnapshot
+	if env.PlanOperator != nil {
+		snap, oErr := env.PlanOperator(ctx, planKey)
+		if oErr != nil {
+			res.Warnings = append(res.Warnings, "plan operator: "+oErr.Error())
+		} else {
+			opSnap = snap
+		}
+	}
+
 	// Helper to transition an issue in Linear AND update our in-memory graph so
 	// subsequent stages in the same pass see the fresh state immediately.
 	transitionIssue := func(idx int, targetState, comment string, kind ActionKind, detail, prURL, tabURL string) bool {
@@ -289,14 +303,52 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
+		effMode, _ := linear.ResolveExecutionMode(*iss, policy)
 		apItem, hasAP := queueByID[AutopilotItemID(planKey, iss.Identifier)]
+		var apPtr *autopilot.QueueSnapshotItem
+		if hasAP {
+			apCopy := apItem
+			apPtr = &apCopy
+		}
+
+		// Operator mode uses explicit claim/report protocol; neither Operator Tab
+		// exit nor idle state ever counts as completion.
+		if effMode == linear.ExecutionModeOperator {
+			if iss.CanonicalState == linear.StateInProgress && hasAP {
+				// Crash recovery: verified --pass recorded before Linear Done write finished.
+				if apItem.ReportStatus == operator.OperatorReportPass && apItem.ReportAttemptSeq > 0 && apItem.ReportAttemptSeq == apItem.AttemptSeq {
+					verdict := VerifyCompletionEvidence(g, *iss, linear.ExecutionModeOperator, EvidenceContext{
+						PlanKey:       planKey,
+						Policy:        policy,
+						Attempt:       apPtr,
+						OperatorTabID: opSnap.TabID,
+						Now:           env.now(),
+					})
+					if verdict.OK {
+						transitionIssue(i, linear.StateDone, "", ActionMarkDone, verdict.Reason, "", "")
+					}
+					continue
+				}
+				// Reconcile released claims (from Plan Operator takeover or Tab close)
+				// back to Ready so the newly assigned Plan Operator can reclaim.
+				if (apItem.ClaimReleasedAt != "" || apItem.OperatorTabID == "") &&
+					!linear.IsAttentionFlagged(*iss) &&
+					apItem.ReportStatus != operator.OperatorReportHold {
+					reason := cmp.Or(apItem.ClaimReleasedReason, "released")
+					note := fmt.Sprintf("Released Plan Operator claim (%s); returned to Ready for `grid plan claim %s`.", reason, iss.Identifier)
+					transitionIssue(i, linear.StateReady, note, ActionReconcileOperatorClaim, "reconciled released operator claim back to Ready", "", "")
+					continue
+				}
+			}
+			continue
+		}
 
 		// Crash recovery: if a Ready AI issue already has an active or unspawned
 		// Autopilot entry (daemon died between Enqueue and Linear UpdateIssueState),
 		// repair Linear to In Progress without spawning a duplicate tab.
 		// When live panes are known and the spawned pane is gone, fall through
 		// to retry instead of repairing a dead attempt.
-		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
+		if iss.CanonicalState == linear.StateReady && linear.IsAutoDispatchedMode(effMode) && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
 			(paneAlive(apItem, panes) ||
 				(apItem.Pane == "" && len(apItem.EscalatedKeys) == 0) ||
 				(env.LivePanes == nil && len(apItem.EscalatedKeys) == 0)) {
@@ -305,7 +357,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		if rk := retryKindFor(*iss, apItem, hasAP, panes); rk != retryNone {
+		if rk := retryKindFor(*iss, policy, apItem, hasAP, panes); rk != retryNone {
 			// The attempt is dropped only at dispatch: until then its record of
 			// the worktree must survive.
 			switch {
@@ -322,12 +374,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		}
 
 		// Auto-reconcile a stale missing-result escalation once a delayed
-		// ## Result is posted and the worker finishes — strictly scoped to
-		// AI research/prototype issues escalated for missing ## Result so
-		// unrelated human decisions, gates, drift pauses, and canceled edges
-		// remain untouched in Needs You.
-		if isStaleMissingResultAlert(g, *iss, apItem, hasAP) {
-			if workerFinishedWithResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil) {
+		// ## Result is posted and passes current-attempt VerifyCompletionEvidence.
+		if isStaleMissingResultAlert(g, *iss, policy, apItem, hasAP) {
+			verdict := VerifyCompletionEvidence(g, *iss, linear.ExecutionModeAgent, EvidenceContext{
+				PlanKey:      planKey,
+				Policy:       policy,
+				Attempt:      apPtr,
+				Panes:        panes,
+				PanesKnown:   panesKnown,
+				HasLivePanes: env.LivePanes != nil,
+				Now:          env.now(),
+			})
+			if verdict.OK {
 				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment (cleared stale missing-result alert)", "", "")
 			}
 			continue
@@ -353,7 +411,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			prCheckKnown bool
 			prState      = PRNone
 		)
-		if iss.Kind == linear.KindBuild && env.PR != nil {
+		if linear.IsPRProducingMode(effMode) && env.PR != nil {
 			repoDir := ""
 			if hasAP && apItem.Repo != "" {
 				repoDir = apItem.Repo
@@ -374,12 +432,25 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				prCheckKnown = true
 				prState = pr.State
 				if pr.State == PRMerged {
-					var fallbackComment string
-					if iss.Result == nil {
-						fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
+					verdict := VerifyCompletionEvidence(g, *iss, effMode, EvidenceContext{
+						PlanKey:      planKey,
+						Policy:       policy,
+						Attempt:      apPtr,
+						PR:           &pr,
+						PRKnown:      true,
+						Panes:        panes,
+						PanesKnown:   panesKnown,
+						HasLivePanes: env.LivePanes != nil,
+						Now:          env.now(),
+					})
+					if verdict.OK {
+						var fallbackComment string
+						if iss.Result == nil {
+							fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
+						}
+						transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, verdict.Reason, pr.URL, "")
+						continue
 					}
-					transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d verified merged on GitHub", pr.Number), pr.URL, "")
-					continue
 				}
 			}
 		}
@@ -391,7 +462,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		}
 
 		// Detect direct upstream ## Result drift BEFORE auto-merging an open PR
-		// or marking research/prototype Done, pausing only this dependent.
+		// or marking agent work Done, pausing only this dependent.
 		if hasAP && len(apItem.UpstreamResults) > 0 {
 			if drifts := detectUpstreamDrift(g, apItem.UpstreamResults); len(drifts) > 0 {
 				note := formatDriftComment(iss.Identifier, drifts)
@@ -413,7 +484,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 			switch pr.State {
 			case PROpen:
-				effMode := effectiveIssueMode(*iss, policy)
+				effMergeMode := effectiveIssueMode(*iss, policy)
 				if policy.BaseBranch != "" && pr.BaseRefName != "" && pr.BaseRefName != policy.BaseBranch {
 					note := fmt.Sprintf(
 						"Escalated by Plan Machine: PR #%d (%s) targets `%s`, expected base_branch `%s`. Retarget the PR base branch on GitHub and move this issue to Ready.",
@@ -423,8 +494,19 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 					flagIssueAlert(i, note, ActionEscalate, detail, pr.URL, "")
 					continue
 				}
-				shouldReady := canAutoReadyDraftPR(policy, effMode, pr, *iss, apItem, hasAP, panes, panesKnown, env.LivePanes != nil)
-				if shouldReady || canAutoMergePR(policy, effMode, pr) {
+				verdict := VerifyCompletionEvidence(g, *iss, effMode, EvidenceContext{
+					PlanKey:      planKey,
+					Policy:       policy,
+					Attempt:      apPtr,
+					PR:           &pr,
+					PRKnown:      true,
+					Panes:        panes,
+					PanesKnown:   panesKnown,
+					HasLivePanes: env.LivePanes != nil,
+					Now:          env.now(),
+				})
+				shouldReady := pr.IsDraft && verdict.OK
+				if verdict.OK {
 					if !opts.DryRun {
 						readyOK := true
 						if shouldReady {
@@ -448,7 +530,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 									detail = fmt.Sprintf("readied and auto-merged green draft PR #%d", pr.Number)
 								}
 								res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: detail, Applied: true, PRURL: pr.URL})
-								transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + %s)", pr.Number, effMode), pr.URL, "")
+								transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + %s)", pr.Number, effMergeMode), pr.URL, "")
 								continue
 							}
 						}
@@ -480,13 +562,25 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 		}
 
-		// Reconcile AI `research` / `prototype` issues by ## Result comment + finished worker.
-		if iss.Kind == linear.KindResearch || iss.Kind == linear.KindPrototype {
-			if iss.Result != nil && workerFinishedWithResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil) {
-				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment", "", "")
-				continue
+		// Reconcile AI `agent` issues by current-attempt ## Result + finished worker.
+		if effMode == linear.ExecutionModeAgent {
+			if iss.Result != nil {
+				verdict := VerifyCompletionEvidence(g, *iss, linear.ExecutionModeAgent, EvidenceContext{
+					PlanKey:      planKey,
+					Policy:       policy,
+					Attempt:      apPtr,
+					Panes:        panes,
+					PanesKnown:   panesKnown,
+					HasLivePanes: env.LivePanes != nil,
+					Now:          env.now(),
+				})
+				if verdict.OK {
+					transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment", "", "")
+					continue
+				}
 			}
-			if iss.Result == nil && workerFinishedWithoutResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil, env.now()) {
+			hasCurrentResult := iss.Result != nil && (attemptStartTime(apPtr).IsZero() || iss.Result.UpdatedAt.IsZero() || !iss.Result.UpdatedAt.Before(attemptStartTime(apPtr)))
+			if !hasCurrentResult && workerFinishedWithoutResult(apItem, hasAP, panes, panesKnown, env.LivePanes != nil, env.now()) {
 				note := MissingResultCommentPrefix + " Post ## Result or move to Ready to retry."
 				flagIssueAlert(i, note, ActionEscalate, "worker finished without ## Result", "", "")
 				continue
@@ -504,13 +598,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		// Orphan In Progress safeguard: an AI issue stuck in In Progress with no
-		// autopilot item, no live @rk_win_plan_issue tab, and no open/merged PR
-		// (verified with all required probes healthy) is flagged for Needs You.
-		if iss.Actor == linear.ActorAI && iss.CanonicalState == linear.StateInProgress &&
+		// Orphan In Progress safeguard: an auto-dispatched issue stuck in In Progress
+		// with no autopilot item, no live @rk_win_plan_issue tab, and no open/merged
+		// PR (verified with all required probes healthy) is flagged for Needs You.
+		if linear.IsAutoDispatchedMode(effMode) && iss.CanonicalState == linear.StateInProgress &&
 			queueSnapshotKnown && !hasAP &&
 			tabsKnown && len(tabsByKey[iss.Identifier]) == 0 &&
-			(iss.Kind != linear.KindBuild || (prCheckKnown && prState == PRNone)) {
+			(!linear.IsPRProducingMode(effMode) || (prCheckKnown && prState == PRNone)) {
 			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(planKey, iss.Identifier))
 			flagIssueAlert(i, note, ActionEscalate, "orphaned In Progress (no autopilot item, tab, or PR)", "", "")
 			continue
@@ -539,12 +633,38 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	var dispatchedAny bool
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
+		effExecMode := ci.EffectiveMode
+		modeSource := ci.ModeSource
+		if effExecMode == "" {
+			effExecMode, modeSource = linear.ResolveExecutionMode(iss, policy)
+		}
+
+		//exhaustive:enforce
+		switch effExecMode {
+		case linear.ExecutionModeHuman, "":
+			continue
+		case linear.ExecutionModeOperator:
+			// Never spawn a worker Tab for operator mode; leave queued in Ready
+			// when Plan Operator is absent or busy, or ready for `grid plan claim`.
+			switch {
+			case opSnap.TabID == "":
+				res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (no Plan Operator Tab assigned)", iss.Identifier))
+			case opSnap.Busy:
+				res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (Plan Operator %s busy)", iss.Identifier, opSnap.TabID))
+			default:
+				res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (ready for Plan Operator %s: grid plan claim %s)", iss.Identifier, opSnap.TabID, iss.Identifier))
+			}
+			continue
+		case linear.ExecutionModeFab, linear.ExecutionModeCode, linear.ExecutionModeAgent:
+		}
+
 		itemID := AutopilotItemID(planKey, iss.Identifier)
 		rk := retries[iss.Identifier]
-		if _, exists := queueByID[itemID]; exists && rk == retryNone {
+		prevAtt, exists := queueByID[itemID]
+		if exists && rk == retryNone {
 			continue
 		}
-		if reason := capacity.Hold(iss.Kind); reason != "" {
+		if reason := capacity.HoldForMode(effExecMode); reason != "" {
 			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (%s)", iss.Identifier, reason))
 			continue
 		}
@@ -572,6 +692,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			repoPath = r
 		}
 
+		// Fail-closed fab/ guard for explicit fab mode (iss.ExecutionMode == fab
+		// or default_mode == fab) rather than silently downgrading to code.
+		if effExecMode == linear.ExecutionModeFab && env.HasFab != nil && !env.HasFab(repoPath) {
+			if iss.ExecutionMode == linear.ExecutionModeFab || modeSource == linear.ExecutionModeSourcePlanDefault {
+				idx := idxByKey[iss.Identifier]
+				msg := fmt.Sprintf("Escalated by Plan Machine: issue %s is configured for `fab` execution mode, but repo `%s` has no `fab/` directory. Initialize fab or switch the issue mode to `code`.", iss.Identifier, repoPath)
+				flagIssueAlert(idx, msg, ActionEscalate, "fab mode requires fab/ directory in "+repoPath, "", "")
+				continue
+			}
+			effExecMode = linear.ExecutionModeCode
+		}
+
 		// Claim-before-spawn guard: re-read issue from Linear before spawning
 		// to prevent duplicate spawns across hosts or concurrent ticks.
 		if !opts.DryRun {
@@ -587,26 +719,26 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		// Enqueue into Autopilot with orthogonal execution fields (Plan Machine owns DAG readiness).
 		packet := BuildContextPacket(g, iss)
-		plain := IsPlainIssue(iss, repoPath, env.HasFab)
-		effMode := effectiveIssueMode(iss, policy)
+		plain := effExecMode != linear.ExecutionModeFab
 		runner := autopilot.RunnerFab
 		if plain {
 			runner = autopilot.RunnerPlain
 		}
 		deliverable := autopilot.DeliverableResult
-		if iss.Kind == linear.KindBuild {
+		if linear.IsPRProducingMode(effExecMode) {
 			deliverable = autopilot.DeliverablePR
 		}
+		effMergeMode := effectiveIssueMode(iss, policy)
 		stackStrategy := autopilot.StackStrategyNone
-		if iss.Kind == linear.KindBuild {
-			switch effMode {
+		if linear.IsPRProducingMode(effExecMode) {
+			switch effMergeMode {
 			case linear.MergeModeStackedPRs:
 				stackStrategy = autopilot.StackStrategyStacked
 			case linear.MergeModeCherryPickLadder:
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
 		}
-		autoMerge := dispatchAutoMerge(policy, iss.Kind, effMode)
+		autoMerge := dispatchAutoMergeForMode(policy, effExecMode, effMergeMode)
 		var needsCodeFrom []string
 		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
 			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, planKey, g, iss, policy, repoPath, queueByID)
@@ -614,7 +746,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
 		}
-		entryBase := dispatchBaseBranch(policy, iss.Kind, stackStrategy, needsCodeFrom)
+		entryBase := dispatchBaseBranchForMode(policy, effExecMode, stackStrategy, needsCodeFrom)
+		nextSeq := 1
+		if exists && prevAtt.AttemptSeq > 0 {
+			nextSeq = prevAtt.AttemptSeq + 1
+		}
 		entry := autopilot.Entry{
 			ID:              itemID,
 			Repo:            repoPath,
@@ -627,6 +763,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			StackStrategy:   stackStrategy,
 			AutoMerge:       &autoMerge,
 			UpstreamResults: captureUpstreamResults(g, iss),
+			ExecutionMode:   string(effExecMode),
+			AttemptSeq:      nextSeq,
+			DispatchedAt:    env.now().UTC().Format(time.RFC3339),
 		}
 
 		idx := idxByKey[iss.Identifier]
@@ -638,7 +777,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			res.Actions = append(res.Actions, Action{
 				Kind:     ActionDispatch,
 				IssueKey: iss.Identifier,
-				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v%s, repo=%s, unlocks=%d)", iss.Kind, runner, deliverable, stackStrategy, autoMerge, baseDetail, repoPath, ci.UnlockCount),
+				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v%s, repo=%s, unlocks=%d)", effExecMode, runner, deliverable, stackStrategy, autoMerge, baseDetail, repoPath, ci.UnlockCount),
 				Applied:  false,
 			})
 			res.Changed = true
@@ -692,7 +831,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// after Enqueue succeeds, the next tick's ActionRepairClaim heals it
 		// with zero duplicate spawns.
 		if env.Enqueue != nil {
-			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMode); qErr != nil {
+			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMergeMode); qErr != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
 				if entry.Leftover.Worktree != "" {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: remove the earlier worktree %s before the next attempt", iss.Identifier, entry.Leftover.Worktree))
@@ -727,7 +866,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		res.Actions = append(res.Actions, Action{
 			Kind:     ActionDispatch,
 			IssueKey: iss.Identifier,
-			Detail:   fmt.Sprintf("dispatched %s (runner=%s, deliverable=%s, unlocks=%d)", iss.Kind, runner, deliverable, ci.UnlockCount),
+			Detail:   fmt.Sprintf("dispatched %s (runner=%s, deliverable=%s, unlocks=%d)", effExecMode, runner, deliverable, ci.UnlockCount),
 			Applied:  true,
 			TabURL:   tabURL,
 		})
@@ -791,8 +930,9 @@ const (
 
 // retryKindFor classifies a Ready AI issue whose existing Autopilot attempt has
 // no live pane so Tick can reset the stale entry and re-dispatch it.
-func retryKindFor(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) retryKind {
-	if iss.CanonicalState != linear.StateReady || iss.Actor != linear.ActorAI || linear.IsAttentionFlagged(iss) || !hasAP {
+func retryKindFor(iss linear.Issue, policy linear.ProjectPolicy, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) retryKind {
+	effMode, _ := linear.ResolveExecutionMode(iss, policy)
+	if iss.CanonicalState != linear.StateReady || !linear.IsAutoDispatchedMode(effMode) || linear.IsAttentionFlagged(iss) || !hasAP {
 		return retryNone
 	}
 	if paneAlive(ap, panes) {
@@ -940,7 +1080,11 @@ func resolveNeedsCodeFrom(
 	seen := map[string]bool{}
 	for _, bKey := range iss.BlockedBy {
 		blocker, ok := byKey[bKey]
-		if !ok || blocker.Kind != linear.KindBuild || !linear.IsEffectivelyInReview(blocker, nil) {
+		if !ok {
+			continue
+		}
+		bMode, _ := linear.ResolveExecutionMode(blocker, policy)
+		if !linear.IsPRProducingMode(bMode) || !linear.IsEffectivelyInReviewForPolicy(blocker, policy, nil) {
 			continue
 		}
 		bRepo := blocker.Repo
@@ -1054,8 +1198,8 @@ func canAutoReadyDraftPR(
 	return true
 }
 
-func dispatchBaseBranch(policy linear.ProjectPolicy, kind string, stackStrategy autopilot.StackStrategy, needsCodeFrom []string) string {
-	if kind != linear.KindBuild || policy.BaseBranch == "" {
+func dispatchBaseBranchForMode(policy linear.ProjectPolicy, mode linear.ExecutionMode, stackStrategy autopilot.StackStrategy, needsCodeFrom []string) string {
+	if !linear.IsPRProducingMode(mode) || policy.BaseBranch == "" {
 		return ""
 	}
 	if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 0 {
@@ -1064,8 +1208,8 @@ func dispatchBaseBranch(policy linear.ProjectPolicy, kind string, stackStrategy 
 	return policy.BaseBranch
 }
 
-func dispatchAutoMerge(policy linear.ProjectPolicy, kind, effMode string) bool {
-	if policy.Authority != linear.AuthorityDeliver || kind != linear.KindBuild {
+func dispatchAutoMergeForMode(policy linear.ProjectPolicy, mode linear.ExecutionMode, effMode string) bool {
+	if policy.Authority != linear.AuthorityDeliver || !linear.IsPRProducingMode(mode) {
 		return false
 	}
 	return effMode == linear.MergeModeMergeAuto ||
@@ -1122,16 +1266,17 @@ func hasCanceledBlocker(g *linear.PlanGraph, iss linear.Issue) bool {
 }
 
 // isStaleMissingResultAlert reports whether a Ready, In Progress, or legacy
-// Needs Input research/prototype issue was escalated solely for a missing
-// ## Result and now carries a valid delayed ## Result with no canceled blocker
-// and no upstream drift.
-func isStaleMissingResultAlert(g *linear.PlanGraph, iss linear.Issue, apItem autopilot.QueueSnapshotItem, hasAP bool) bool {
+// Needs Input agent issue was escalated solely for a missing ## Result and
+// now carries a valid delayed ## Result with no canceled blocker and no
+// upstream drift.
+func isStaleMissingResultAlert(g *linear.PlanGraph, iss linear.Issue, policy linear.ProjectPolicy, apItem autopilot.QueueSnapshotItem, hasAP bool) bool {
 	switch iss.CanonicalState {
 	case linear.StateReady, linear.StateInProgress, linear.StateNeedsInput:
 	default:
 		return false
 	}
-	if iss.Kind != linear.KindResearch && iss.Kind != linear.KindPrototype {
+	effMode, _ := linear.ResolveExecutionMode(iss, policy)
+	if effMode != linear.ExecutionModeAgent {
 		return false
 	}
 	if iss.Result == nil {

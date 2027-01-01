@@ -43,6 +43,27 @@ func TestBuildChartPacketContent(t *testing.T) {
 	if p := BuildChartPacket(g, build); strings.Contains(p, "issue state SHL-3 Done") || !strings.Contains(p, "Do not move SHL-3 to Done") {
 		t.Errorf("a build must not be completed from a chart tab:\n%s", p)
 	}
+
+	// Non-human exec:* and unset issues without kind: must never instruct moving to Done;
+	// explicit exec:human without kind: allows Done.
+	for _, tc := range []struct {
+		mode     linear.ExecutionMode
+		wantDone bool
+	}{
+		{linear.ExecutionModeFab, false},
+		{linear.ExecutionModeCode, false},
+		{linear.ExecutionModeAgent, false},
+		{linear.ExecutionModeOperator, false},
+		{"", false},
+		{linear.ExecutionModeHuman, true},
+	} {
+		iss := linear.Issue{Identifier: "SHL-3", Title: "Mode issue", ExecutionMode: tc.mode}
+		p := BuildChartPacket(g, iss)
+		hasDoneCmd := strings.Contains(p, "issue state SHL-3 Done")
+		if hasDoneCmd != tc.wantDone {
+			t.Errorf("mode=%q hasDoneCmd=%v, want %v:\n%s", tc.mode, hasDoneCmd, tc.wantDone, p)
+		}
+	}
 }
 
 func TestBuildChartPacketCap(t *testing.T) {

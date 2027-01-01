@@ -87,7 +87,11 @@ func RecordAnswer(ctx context.Context, client AnswerClient, projectRef, key stri
 	if err != nil {
 		return nil, err
 	}
-	if err := checkAnswerable(issue); err != nil {
+	policy, err := resolvePolicyForAnswerCheck(ctx, client, projectRef, issue)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAnswerable(issue, policy); err != nil {
 		return nil, err
 	}
 	record, err := postResult(ctx, client, issue, linear.FormatResultComment(answer.Result))
@@ -125,7 +129,6 @@ func formatRejectResult(reason string) string {
 // order: write the canonical `## Result` denial comment first, then transition
 // the issue to Canceled (never Done).
 func RecordReject(ctx context.Context, client AnswerClient, projectRef, key, reason string) (*linear.ResultRecord, error) {
-	_ = projectRef
 	if err := ValidateRejectReason(reason); err != nil {
 		return nil, err
 	}
@@ -133,7 +136,11 @@ func RecordReject(ctx context.Context, client AnswerClient, projectRef, key, rea
 	if err != nil {
 		return nil, err
 	}
-	if err := checkAnswerable(issue); err != nil {
+	policy, err := resolvePolicyForAnswerCheck(ctx, client, projectRef, issue)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAnswerable(issue, policy); err != nil {
 		return nil, err
 	}
 	record, err := postResult(ctx, client, issue, formatRejectResult(reason))
@@ -160,10 +167,32 @@ func MoveIssue(ctx context.Context, client IssueMover, issue linear.Issue, state
 	return err
 }
 
-// checkAnswerable limits answers to human-owned kinds: an AI kind completes
-// only on its own evidence, such as a merged PR.
-func checkAnswerable(issue linear.Issue) error {
-	if issue.Kind != linear.KindDecision && issue.Kind != linear.KindGate {
+func resolvePolicyForAnswerCheck(ctx context.Context, client AnswerClient, projectRef string, issue linear.Issue) (linear.ProjectPolicy, error) {
+	if _, src := linear.ResolveExecutionMode(issue, linear.ProjectPolicy{}); src == linear.ExecutionModeSourceIssue {
+		return linear.ProjectPolicy{}, nil
+	}
+	ref := strings.TrimSpace(projectRef)
+	if ref == "" {
+		ref = strings.TrimSpace(issue.ProjectSlug)
+	}
+	if ref == "" {
+		ref = strings.TrimSpace(issue.ProjectID)
+	}
+	if ref == "" || ref == "_" {
+		return linear.ProjectPolicy{}, nil
+	}
+	proj, err := client.GetProject(ctx, ref)
+	if err != nil {
+		return linear.ProjectPolicy{}, err
+	}
+	return proj.Policy, nil
+}
+
+// checkAnswerable limits answers to human-owned issues: non-human execution
+// modes complete only on their own verified evidence.
+func checkAnswerable(issue linear.Issue, policy linear.ProjectPolicy) error {
+	effMode, _ := linear.ResolveExecutionMode(issue, policy)
+	if effMode != linear.ExecutionModeHuman {
 		return &NotAnswerableError{Key: issue.Identifier}
 	}
 	switch issue.CanonicalState {

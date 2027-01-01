@@ -51,6 +51,9 @@ type Entry struct {
 	// UpstreamResults stores direct upstream ## Result SHA-256 snapshots at
 	// dispatch for Plan Machine drift detection.
 	UpstreamResults map[string]UpstreamResultSnapshot `json:"-"`
+	ExecutionMode   string                            `json:"-"`
+	AttemptSeq      int                               `json:"-"`
+	DispatchedAt    string                            `json:"-"`
 }
 
 // ParseEntries decodes the stdin document: a JSON array of entries, strictly.
@@ -272,6 +275,14 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 		if en.StopStage != nil {
 			stopStage = *en.StopStage
 		}
+		dispatchedAt := en.DispatchedAt
+		if dispatchedAt == "" && (!planKey.IsZero() || en.ExecutionMode != "") {
+			dispatchedAt = now
+		}
+		attemptSeq := en.AttemptSeq
+		if attemptSeq == 0 && (!planKey.IsZero() || en.ExecutionMode != "") {
+			attemptSeq = 1
+		}
 		a := operator.Attempt{
 			ID:              en.ID,
 			Workspace:       ws,
@@ -297,6 +308,9 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 			Paused:          en.Paused,
 			Escalated:       map[string]interface{}{},
 			UpstreamResults: cloneUpstreamResults(en.UpstreamResults),
+			ExecutionMode:   en.ExecutionMode,
+			AttemptSeq:      attemptSeq,
+			DispatchedAt:    dispatchedAt,
 			AddedAt:         now,
 			UpdatedAt:       now,
 		}

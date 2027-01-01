@@ -347,7 +347,7 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show failed: %v (%s)", err, showOut)
 	}
-	if !strings.Contains(showOut, "(next:") || !strings.Contains(showOut, "unblocked build ready for dispatch") || !strings.Contains(showOut, "owner_host=mac-mini") {
+	if !strings.Contains(showOut, "(next:") || !strings.Contains(showOut, "unblocked fab ready for dispatch") || !strings.Contains(showOut, "owner_host=mac-mini") {
 		t.Fatalf("show output missing explanation or owner_host:\n%s", showOut)
 	}
 
@@ -355,7 +355,7 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("frontier human failed: %v (%s)", err, frontierOut)
 	}
-	if !strings.Contains(frontierOut, "(next:") || !strings.Contains(frontierOut, "unblocked build ready for dispatch") {
+	if !strings.Contains(frontierOut, "(next:") || !strings.Contains(frontierOut, "unblocked fab ready for dispatch") {
 		t.Fatalf("frontier output missing explanation:\n%s", frontierOut)
 	}
 

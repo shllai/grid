@@ -140,9 +140,14 @@ func TestClient_EnsureTeamSchema_CreatesMissingOnly(t *testing.T) {
 	if createdStates != 0 || len(res.CreatedStates) != 0 {
 		t.Fatalf("expected 0 workflowStateCreate calls on default team, got createdStates=%d res=%+v", createdStates, res)
 	}
-	// build already existed; research, prototype, decision, gate created = 4.
-	if createdLabels != 4 || len(res.CreatedLabels) != 4 {
-		t.Fatalf("expected 4 created kind labels, got %d (%+v)", createdLabels, res.CreatedLabels)
+	// kind: build already existed; research, prototype, decision, gate created = 4.
+	// exec: group + 5 child labels (fab, code, agent, operator, human) created = 6.
+	// Total created = 10.
+	if createdLabels != 10 || len(res.CreatedLabels) != 10 {
+		t.Fatalf("expected 10 created labels (4 kind + 6 exec), got %d (%+v)", createdLabels, res.CreatedLabels)
+	}
+	if !strings.Contains(strings.Join(res.CreatedLabels, ","), "exec:operator") {
+		t.Fatalf("expected exec:operator in CreatedLabels, got %+v", res.CreatedLabels)
 	}
 }
 
@@ -690,7 +695,7 @@ func TestClient_EnsurePlanSchema_ProvisionsProjectLabel(t *testing.T) {
 					{"id":"s2","name":"In Progress","type":"started"},
 					{"id":"s3","name":"Done","type":"completed"},
 					{"id":"s4","name":"Canceled","type":"canceled"},
-					{"id":"s5","name":"Duplicate","type":"canceled"}
+					{"id":"s-u","name":"Duplicate","type":"canceled"}
 				]},
 				"labels":{"nodes":[
 					{"id":"g1","name":"kind","isGroup":true},
@@ -698,7 +703,13 @@ func TestClient_EnsurePlanSchema_ProvisionsProjectLabel(t *testing.T) {
 					{"id":"l2","name":"research","parent":{"id":"g1","name":"kind"}},
 					{"id":"l3","name":"prototype","parent":{"id":"g1","name":"kind"}},
 					{"id":"l4","name":"decision","parent":{"id":"g1","name":"kind"}},
-					{"id":"l5","name":"gate","parent":{"id":"g1","name":"kind"}}
+					{"id":"l5","name":"gate","parent":{"id":"g1","name":"kind"}},
+					{"id":"g2","name":"exec","isGroup":true},
+					{"id":"e1","name":"fab","parent":{"id":"g2","name":"exec"}},
+					{"id":"e2","name":"code","parent":{"id":"g2","name":"exec"}},
+					{"id":"e3","name":"agent","parent":{"id":"g2","name":"exec"}},
+					{"id":"e4","name":"operator","parent":{"id":"g2","name":"exec"}},
+					{"id":"e5","name":"human","parent":{"id":"g2","name":"exec"}}
 				]}
 			}}}`))
 		case strings.Contains(req.Query, "projectLabels("):
@@ -1131,5 +1142,65 @@ func TestClient_PlanningPrimitives_ProjectsMilestonesAndRelations(t *testing.T) 
 	}
 	if strings.Join(iss.Blocks, ",") != "SHL-3" || strings.Join(iss.Related, ",") != "SHL-4" {
 		t.Fatalf("blocks/related isolation broken: blocks=%v related=%v", iss.Blocks, iss.Related)
+	}
+}
+
+func TestClient_ExecLabelsAndUpdateIssueLabels(t *testing.T) {
+	var updatedLabelIDs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "issue(id:"):
+			_, _ = w.Write([]byte(`{"data":{"issue":{
+				"id":"iss-9","identifier":"SHL-9","title":"Exec labeled","url":"https://linear.app/shllai/issue/SHL-9",
+				"updatedAt":"2026-12-31T10:00:00Z",
+				"team":{"id":"team-1","key":"SHL"},
+				"state":{"id":"st-todo","name":"Todo","type":"unstarted"},
+				"children":{"nodes":[]},
+				"labels":{"nodes":[
+					{"id":"lbl-exec-op","name":"operator","parent":{"name":"exec"}},
+					{"id":"lbl-mode-ma","name":"merge-auto","parent":{"name":"mode"}}
+				]},
+				"relations":{"nodes":[]},
+				"inverseRelations":{"nodes":[]},
+				"comments":{"nodes":[]}
+			}}}`))
+		case strings.Contains(req.Query, "issueUpdate("):
+			inp := req.Variables["input"].(map[string]any)
+			for _, raw := range inp["labelIds"].([]any) {
+				updatedLabelIDs = append(updatedLabelIDs, raw.(string))
+			}
+			_, _ = w.Write([]byte(`{"data":{"issueUpdate":{"success":true,"issue":{
+				"id":"iss-9","identifier":"SHL-9","title":"Exec labeled","url":"https://linear.app/shllai/issue/SHL-9",
+				"updatedAt":"2026-12-31T10:05:00Z",
+				"team":{"id":"team-1","key":"SHL"},
+				"state":{"id":"st-todo","name":"Todo","type":"unstarted"},
+				"labels":{"nodes":[{"id":"lbl-exec-code","name":"code","parent":{"name":"exec"}}]}
+			}}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	iss, err := c.GetIssue(context.Background(), "SHL-9")
+	if err != nil {
+		t.Fatalf("GetIssue: %v", err)
+	}
+	if iss.ExecutionMode != ExecutionModeOperator || iss.Mode != MergeModeMergeAuto {
+		t.Fatalf("parsed ExecutionMode=%q Mode=%q, want operator/merge-auto", iss.ExecutionMode, iss.Mode)
+	}
+	if strings.Join(iss.LabelIDs, ",") != "lbl-exec-op,lbl-mode-ma" {
+		t.Fatalf("LabelIDs = %v", iss.LabelIDs)
+	}
+	updated, err := c.UpdateIssueLabels(context.Background(), iss.ID, []string{"lbl-exec-code"})
+	if err != nil || updated.ExecutionMode != ExecutionModeCode {
+		t.Fatalf("UpdateIssueLabels = (%+v, %v)", updated, err)
+	}
+	if strings.Join(updatedLabelIDs, ",") != "lbl-exec-code" {
+		t.Fatalf("sent labelIds = %v", updatedLabelIDs)
 	}
 }

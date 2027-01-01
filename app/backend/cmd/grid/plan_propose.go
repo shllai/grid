@@ -21,7 +21,7 @@ type planProposeResult struct {
 }
 
 func newPlanProposeCmd() *cobra.Command {
-	var title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag string
+	var title, kind, mode, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag string
 	var blocksRaw, blockedByRaw []string
 	var asJSON bool
 
@@ -34,7 +34,7 @@ so a human or Plan Machine promotes them intentionally.`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			res, err := runPlanProposeWithClient(cmd, args, title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag, blocksRaw, blockedByRaw)
+			res, err := runPlanProposeWithClient(cmd, args, title, kind, mode, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag, blocksRaw, blockedByRaw)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -47,6 +47,7 @@ so a human or Plan Machine promotes them intentionally.`,
 	}
 	cmd.Flags().StringVar(&title, "title", "", "Issue title (required)")
 	cmd.Flags().StringVar(&kind, "kind", "", "Plan kind label (build|research|prototype|decision|gate)")
+	cmd.Flags().StringVar(&mode, "mode", "", "Execution mode label (fab|code|agent|operator|human)")
 	cmd.Flags().StringVar(&repo, "repo", "", "Target hop repo label (e.g. hexokit)")
 	cmd.Flags().StringVar(&parentKey, "parent", "", "Optional parent issue key (for multi-PR sub-issues)")
 	cmd.Flags().StringVar(&desc, "desc", "", "Issue Markdown description (or '-' for stdin)")
@@ -62,7 +63,7 @@ so a human or Plan Machine promotes them intentionally.`,
 func runPlanProposeWithClient(
 	cmd *cobra.Command,
 	args []string,
-	title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag string,
+	title, kind, mode, repo, parentKey, desc, serverFlag, workspaceFlag, accountFlag string,
 	blocksRaw, blockedByRaw []string,
 ) (planProposeResult, error) {
 	if strings.TrimSpace(title) == "" {
@@ -71,6 +72,14 @@ func runPlanProposeWithClient(
 	normKind := strings.ToLower(strings.TrimSpace(kind))
 	if normKind != "" && linear.ActorForKind(normKind) == "" {
 		return planProposeResult{}, usageError(fmt.Errorf("invalid --kind %q (valid: build, research, prototype, decision, gate)", kind))
+	}
+	normMode := ""
+	if strings.TrimSpace(mode) != "" {
+		em, merr := linear.ParseExecutionMode(mode)
+		if merr != nil {
+			return planProposeResult{}, usageError(merr)
+		}
+		normMode = string(em)
 	}
 	normParent := ""
 	if strings.TrimSpace(parentKey) != "" {
@@ -110,6 +119,7 @@ func runPlanProposeWithClient(
 	resp, err := client.ProposePlanIssue(cmd.Context(), slug, gridclient.PlanProposeRequest{
 		Title:     strings.TrimSpace(title),
 		Kind:      normKind,
+		Mode:      normMode,
 		Repo:      strings.TrimSpace(repo),
 		Parent:    normParent,
 		Desc:      descText,

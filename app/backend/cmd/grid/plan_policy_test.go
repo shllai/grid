@@ -116,6 +116,7 @@ func TestPlanPolicyCLI(t *testing.T) {
 			{"policy", "--base-branch", "bad..branch"},
 			{"policy", "--base-branch", "-leading-dash"},
 			{"policy", "--base-branch", "bad branch"},
+			{"policy", "--default-mode", "bogus"},
 		} {
 			_, err := runPlanCLI(t, "", args...)
 			var ue *exitCodeError
@@ -189,6 +190,36 @@ func TestPlanPolicyCLI(t *testing.T) {
 		}
 		if err := json.Unmarshal([]byte(clearOut), &doc2); err != nil || doc2.Result.Policy.BaseBranch != "" {
 			t.Fatalf("expected cleared base_branch: %s (%v)", clearOut, err)
+		}
+	})
+
+	t.Run("default-mode flag sets, displays, and clears default_mode", func(t *testing.T) {
+		clearRig(t)
+		out, err := runPlanCLI(t, "", "policy", clearSlug, "--default-mode", "operator", "--json")
+		if err != nil {
+			t.Fatalf("policy --default-mode failed: %v (%s)", err, out)
+		}
+		var doc struct {
+			OK     bool                 `json:"ok"`
+			Result planPolicyCLIReceipt `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result.Policy.DefaultMode != "operator" {
+			t.Fatalf("unexpected set receipt: %s (%v)", out, err)
+		}
+		readOut, err := runPlanCLI(t, "", "policy", clearSlug)
+		if err != nil || !strings.Contains(readOut, "default_mode: operator") {
+			t.Fatalf("policy human read missing default_mode: %v\n%s", err, readOut)
+		}
+		clearOut, err := runPlanCLI(t, "", "policy", clearSlug, "--default-mode", "", "--json")
+		if err != nil {
+			t.Fatalf("policy --default-mode clear failed: %v (%s)", err, clearOut)
+		}
+		var doc2 struct {
+			OK     bool                 `json:"ok"`
+			Result planPolicyCLIReceipt `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(clearOut), &doc2); err != nil || doc2.Result.Policy.DefaultMode != "" {
+			t.Fatalf("expected cleared default_mode: %s (%v)", clearOut, err)
 		}
 	})
 }

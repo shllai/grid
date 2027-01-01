@@ -163,3 +163,55 @@ func TestWatchDone(t *testing.T) {
 		})
 	}
 }
+
+func TestParseOperatorReportStatusAndAttemptValidation(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want OperatorReportStatus
+	}{
+		{"pass", OperatorReportPass},
+		{" PASS ", OperatorReportPass},
+		{"Hold", OperatorReportHold},
+	} {
+		got, err := ParseOperatorReportStatus(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseOperatorReportStatus(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "fail", "done"} {
+		if _, err := ParseOperatorReportStatus(bad); !isInvalid(err) {
+			t.Errorf("ParseOperatorReportStatus(%q) expected *InvalidError, got %v", bad, err)
+		}
+	}
+
+	pk := PlanKey{Org: "shllai", Project: "960a9fcf1722"}
+	valid := Attempt{
+		ID:                  AttemptID(pk, "SHL-1"),
+		Workspace:           "host_1",
+		PlanKey:             pk,
+		IssueKey:            "SHL-1",
+		ExecutionMode:       "operator",
+		AttemptSeq:          2,
+		DispatchedAt:        "2026-12-31T10:00:00Z",
+		OperatorTabID:       "tab_7kf3m9x2qp4d",
+		ClaimedAt:           "2026-12-31T10:00:00Z",
+		ReportStatus:        OperatorReportHold,
+		ReportEvidence:      "missing smoke check",
+		ReportMissingChecks: []string{"smoke"},
+		ReportedAt:          "2026-12-31T10:05:00Z",
+		ReportAttemptSeq:    2,
+	}
+	if err := ValidateAttempt(valid); err != nil {
+		t.Fatalf("ValidateAttempt(valid) = %v", err)
+	}
+	badStatus := valid
+	badStatus.ReportStatus = "bogus"
+	if err := ValidateAttempt(badStatus); !isInvalid(err) {
+		t.Errorf("expected *InvalidError for bad report_status, got %v", err)
+	}
+	badSeq := valid
+	badSeq.AttemptSeq = -1
+	if err := ValidateAttempt(badSeq); !isInvalid(err) {
+		t.Errorf("expected *InvalidError for negative attempt_seq, got %v", err)
+	}
+}

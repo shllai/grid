@@ -16,6 +16,91 @@ import (
 
 const maxBaseBranchLength = 256
 
+// ParseExecutionMode validates and normalizes a Plan Machine execution mode.
+func ParseExecutionMode(raw string) (ExecutionMode, error) {
+	switch ExecutionMode(strings.ToLower(strings.TrimSpace(raw))) {
+	case ExecutionModeFab:
+		return ExecutionModeFab, nil
+	case ExecutionModeCode:
+		return ExecutionModeCode, nil
+	case ExecutionModeAgent:
+		return ExecutionModeAgent, nil
+	case ExecutionModeOperator:
+		return ExecutionModeOperator, nil
+	case ExecutionModeHuman:
+		return ExecutionModeHuman, nil
+	default:
+		return "", fmt.Errorf("invalid execution_mode %q (valid: fab, code, agent, operator, human)", raw)
+	}
+}
+
+// ParseExecutionModeSource validates and normalizes an ExecutionModeSource.
+func ParseExecutionModeSource(raw string) (ExecutionModeSource, error) {
+	switch ExecutionModeSource(strings.ToLower(strings.TrimSpace(raw))) {
+	case ExecutionModeSourceIssue:
+		return ExecutionModeSourceIssue, nil
+	case ExecutionModeSourcePlanDefault:
+		return ExecutionModeSourcePlanDefault, nil
+	case ExecutionModeSourceUnset:
+		return ExecutionModeSourceUnset, nil
+	default:
+		return "", fmt.Errorf("invalid execution_mode_source %q (valid: issue, plan_default, unset)", raw)
+	}
+}
+
+// ResolveExecutionMode deterministically resolves an issue's effective
+// execution mode and its source without any implicit fallback to AI work:
+//  1. Explicit iss.ExecutionMode (or mode:<exec_mode>), preserving explicit human.
+//  2. Explicit legacy iss.Kind (decision/gate->human, build+plain->code, build->fab, research/prototype->agent).
+//  3. Intentionally configured policy.DefaultMode.
+//  4. Unset ("", ExecutionModeSourceUnset).
+func ResolveExecutionMode(iss Issue, policy ProjectPolicy) (ExecutionMode, ExecutionModeSource) {
+	if iss.ExecutionMode != "" {
+		if em, err := ParseExecutionMode(string(iss.ExecutionMode)); err == nil {
+			return em, ExecutionModeSourceIssue
+		}
+	}
+	if iss.Mode != "" {
+		if em, err := ParseExecutionMode(iss.Mode); err == nil {
+			return em, ExecutionModeSourceIssue
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(iss.Kind)) {
+	case KindDecision, KindGate:
+		return ExecutionModeHuman, ExecutionModeSourceIssue
+	case KindBuild:
+		if strings.EqualFold(strings.TrimSpace(iss.Mode), MergeModePlain) {
+			return ExecutionModeCode, ExecutionModeSourceIssue
+		}
+		return ExecutionModeFab, ExecutionModeSourceIssue
+	case KindResearch, KindPrototype:
+		return ExecutionModeAgent, ExecutionModeSourceIssue
+	}
+	if policy.DefaultMode != "" {
+		if em, err := ParseExecutionMode(string(policy.DefaultMode)); err == nil {
+			return em, ExecutionModeSourcePlanDefault
+		}
+	}
+	return "", ExecutionModeSourceUnset
+}
+
+// IsPRProducingMode reports whether mode produces a GitHub pull request.
+func IsPRProducingMode(mode ExecutionMode) bool {
+	return mode == ExecutionModeFab || mode == ExecutionModeCode
+}
+
+// IsAutoDispatchedMode reports whether Plan Machine Tick spawns an Autopilot
+// worker Tab for mode.
+func IsAutoDispatchedMode(mode ExecutionMode) bool {
+	return mode == ExecutionModeFab || mode == ExecutionModeCode || mode == ExecutionModeAgent
+}
+
+// IsRetryableMode reports whether an issue in mode can be retried/requeued
+// via `grid plan retry` (auto-dispatched modes plus operator mode).
+func IsRetryableMode(mode ExecutionMode) bool {
+	return IsAutoDispatchedMode(mode) || mode == ExecutionModeOperator
+}
+
 // ParseAuthority validates and normalizes a Plan Machine authority preset.
 func ParseAuthority(raw string) (Authority, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -109,8 +194,8 @@ func ValidateBaseBranch(raw string) error {
 // Validate checks that at least one policy field is set and all provided
 // values are valid.
 func (p PolicyPatch) Validate() error {
-	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil && p.BaseBranch == nil {
-		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host, base_branch) is required")
+	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil && p.BaseBranch == nil && p.DefaultMode == nil {
+		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host, base_branch, default_mode) is required")
 	}
 	if p.Authority != nil {
 		if _, err := ParseAuthority(*p.Authority); err != nil {
@@ -133,6 +218,11 @@ func (p PolicyPatch) Validate() error {
 	}
 	if p.BaseBranch != nil {
 		if err := ValidateBaseBranch(*p.BaseBranch); err != nil {
+			return err
+		}
+	}
+	if p.DefaultMode != nil && strings.TrimSpace(*p.DefaultMode) != "" {
+		if _, err := ParseExecutionMode(*p.DefaultMode); err != nil {
 			return err
 		}
 	}
@@ -274,6 +364,12 @@ func ParseProjectPolicy(content string) ProjectPolicy {
 			if val != "" && ValidateBaseBranch(val) == nil {
 				pol.BaseBranch = val
 			}
+		case "default_mode":
+			if val != "" {
+				if em, err := ParseExecutionMode(val); err == nil {
+					pol.DefaultMode = em
+				}
+			}
 		}
 	}
 	return pol
@@ -340,8 +436,10 @@ func ParseAlertKind(raw string) (AlertKind, error) {
 		return AlertDrift, nil
 	case AlertFailClosed:
 		return AlertFailClosed, nil
+	case AlertOperatorHold:
+		return AlertOperatorHold, nil
 	default:
-		return "", fmt.Errorf("invalid alert kind %q (valid: escalated, drift, fail_closed)", raw)
+		return "", fmt.Errorf("invalid alert kind %q (valid: escalated, drift, fail_closed, operator_hold)", raw)
 	}
 }
 
@@ -377,6 +475,8 @@ func classifyLifecycleComment(body string) (kind AlertKind, isAlert, isClear boo
 	switch {
 	case strings.HasPrefix(trimmed, DriftCommentPrefix):
 		return AlertDrift, true, false
+	case strings.HasPrefix(trimmed, OperatorHoldCommentPrefix):
+		return AlertOperatorHold, true, false
 	case strings.HasPrefix(trimmed, EscalatedCommentPrefix):
 		return AlertEscalated, true, false
 	case strings.HasPrefix(trimmed, FailClosedCommentPrefix):
@@ -645,6 +745,13 @@ func policyPatchEntries(patch PolicyPatch) []policyPatchEntry {
 	if patch.BaseBranch != nil {
 		v := strings.TrimSpace(*patch.BaseBranch)
 		out = append(out, policyPatchEntry{key: "base_branch", value: v, present: v != ""})
+	}
+	if patch.DefaultMode != nil {
+		v := strings.ToLower(strings.TrimSpace(*patch.DefaultMode))
+		if em, err := ParseExecutionMode(v); err == nil {
+			v = string(em)
+		}
+		out = append(out, policyPatchEntry{key: "default_mode", value: v, present: v != ""})
 	}
 	return out
 }

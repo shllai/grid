@@ -568,7 +568,7 @@ func TestPlanDetailClearQueue(t *testing.T) {
 		if got := asJSON(t, keys); got != asJSON(t, detail["human_queue"]) || len(keys) != 2 {
 			t.Fatalf("clear_queue keys = %s, human_queue = %v", got, detail["human_queue"])
 		}
-		want := `{"actions":["answer","chart"],"explanation":{"next_to_run":"human answers via Clear Queue or xk plan answer","why":"unblocked decision awaiting human choice"},"key":"SHL-1","kind":"decision","options":[],"question":"About Pick renderer",` +
+		want := `{"actions":["answer","chart"],"explanation":{"next_to_run":"human answers via Clear Queue or grid plan answer","why":"unblocked decision awaiting human choice"},"key":"SHL-1","kind":"decision","options":[],"question":"About Pick renderer",` +
 			`"reason":"unblocked decision (ready for human)","title":"Pick renderer","type":"decision","unlock_count":0,` +
 			`"upstream":[],"url":"https://linear.app/x/issue/SHL-1"}`
 		if got := asJSON(t, detail["clear_queue"].([]any)[0]); got != want {

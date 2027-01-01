@@ -447,6 +447,7 @@ func TestParseAlertKind(t *testing.T) {
 		{"escalated", AlertEscalated},
 		{" DRIFT ", AlertDrift},
 		{"Fail_Closed", AlertFailClosed},
+		{"operator_hold", AlertOperatorHold},
 	} {
 		got, err := ParseAlertKind(tc.in)
 		if err != nil || got != tc.want {
@@ -534,5 +535,135 @@ func TestHasNeedsAttentionLabel(t *testing.T) {
 	}
 	if HasNeedsAttentionLabel([]string{"kind:build", "group:needs-input", "bug"}) {
 		t.Error("grouped or unrelated labels must not match")
+	}
+}
+
+func TestParseExecutionModeAndSource(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want ExecutionMode
+	}{
+		{"fab", ExecutionModeFab},
+		{" CODE ", ExecutionModeCode},
+		{"Agent", ExecutionModeAgent},
+		{"operator", ExecutionModeOperator},
+		{"HUMAN", ExecutionModeHuman},
+	} {
+		got, err := ParseExecutionMode(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseExecutionMode(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "  ", "plain", "research", "decision", "auto"} {
+		if got, err := ParseExecutionMode(bad); err == nil {
+			t.Errorf("ParseExecutionMode(%q) = %q, want error", bad, got)
+		}
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want ExecutionModeSource
+	}{
+		{"issue", ExecutionModeSourceIssue},
+		{" PLAN_DEFAULT ", ExecutionModeSourcePlanDefault},
+		{"unset", ExecutionModeSourceUnset},
+	} {
+		got, err := ParseExecutionModeSource(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseExecutionModeSource(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	if _, err := ParseExecutionModeSource("implicit"); err == nil {
+		t.Error("expected error for invalid ExecutionModeSource")
+	}
+}
+
+func TestResolveExecutionMode_PrecedenceAndPreservesHuman(t *testing.T) {
+	noDefault := DefaultPolicy()
+	withDefault := ProjectPolicy{Authority: AuthorityDeliver, MergeMode: MergeModeMergeAuto, DefaultMode: ExecutionModeCode}
+
+	// 1. Unlabeled issue with no default_mode -> unset (zero implicit fallback).
+	if m, src := ResolveExecutionMode(Issue{Identifier: "SHL-1"}, noDefault); m != "" || src != ExecutionModeSourceUnset {
+		t.Fatalf("unlabeled without default = (%q, %q), want ('', unset)", m, src)
+	}
+
+	// 2. Unlabeled issue with configured default_mode -> plan_default.
+	if m, src := ResolveExecutionMode(Issue{Identifier: "SHL-2"}, withDefault); m != ExecutionModeCode || src != ExecutionModeSourcePlanDefault {
+		t.Fatalf("unlabeled with default = (%q, %q), want (code, plan_default)", m, src)
+	}
+
+	// 3. Explicit exec:human and legacy kind:decision/gate ALWAYS preserved over default_mode.
+	for _, iss := range []Issue{
+		{Identifier: "SHL-3", ExecutionMode: ExecutionModeHuman},
+		{Identifier: "SHL-4", Mode: "human"},
+		{Identifier: "SHL-5", Kind: KindDecision},
+		{Identifier: "SHL-6", Kind: KindGate},
+	} {
+		if m, src := ResolveExecutionMode(iss, withDefault); m != ExecutionModeHuman || src != ExecutionModeSourceIssue {
+			t.Errorf("human issue %+v -> (%q, %q), want (human, issue)", iss, m, src)
+		}
+	}
+
+	// 4. Explicit ExecutionMode beats legacy Kind.
+	if m, src := ResolveExecutionMode(Issue{ExecutionMode: ExecutionModeOperator, Kind: KindBuild}, withDefault); m != ExecutionModeOperator || src != ExecutionModeSourceIssue {
+		t.Errorf("explicit exec:operator with kind:build = (%q, %q)", m, src)
+	}
+
+	// 5. Legacy kind mapping.
+	cases := []struct {
+		iss  Issue
+		want ExecutionMode
+	}{
+		{Issue{Kind: KindBuild}, ExecutionModeFab},
+		{Issue{Kind: KindBuild, Mode: MergeModePlain}, ExecutionModeCode},
+		{Issue{Kind: KindResearch}, ExecutionModeAgent},
+		{Issue{Kind: KindPrototype}, ExecutionModeAgent},
+	}
+	for _, tc := range cases {
+		if m, src := ResolveExecutionMode(tc.iss, withDefault); m != tc.want || src != ExecutionModeSourceIssue {
+			t.Errorf("legacy %+v -> (%q, %q), want (%q, issue)", tc.iss, m, src, tc.want)
+		}
+	}
+}
+
+func TestPolicyDefaultMode_ParseValidateAndUpdate(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	if err := (PolicyPatch{DefaultMode: strPtr("bogus")}).Validate(); err == nil {
+		t.Fatal("expected error for invalid default_mode")
+	}
+	if err := (PolicyPatch{DefaultMode: strPtr("OPERATOR")}).Validate(); err != nil {
+		t.Fatalf("valid default_mode rejected: %v", err)
+	}
+	if err := (PolicyPatch{DefaultMode: strPtr("")}).Validate(); err != nil {
+		t.Fatalf("clearing default_mode rejected: %v", err)
+	}
+
+	in := "## Goal\nShip it.\n\n## Policy\n- **authority:** `deliver`\n"
+	set := UpdateProjectPolicy(in, PolicyPatch{DefaultMode: strPtr("agent")})
+	if pol := ParseProjectPolicy(set); pol.DefaultMode != ExecutionModeAgent {
+		t.Fatalf("parsed DefaultMode = %q, want agent\n%s", pol.DefaultMode, set)
+	}
+	cleared := UpdateProjectPolicy(set, PolicyPatch{DefaultMode: strPtr("")})
+	if strings.Contains(cleared, "default_mode") {
+		t.Fatalf("default_mode not cleared:\n%s", cleared)
+	}
+	if pol := ParseProjectPolicy(cleared); pol.DefaultMode != "" {
+		t.Fatalf("cleared DefaultMode = %q, want empty", pol.DefaultMode)
+	}
+}
+
+func TestActiveAlert_OperatorHold(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+	comments := []Comment{
+		{ID: "c1", Body: OperatorHoldCommentPrefix + " missing smoke test", CreatedAt: t0, UpdatedAt: t0},
+	}
+	if kind, cm := ActiveAlert(comments); kind != AlertOperatorHold || cm == nil || cm.ID != "c1" {
+		t.Fatalf("ActiveAlert(operator hold) = (%q, %+v)", kind, cm)
+	}
+	comments = append(comments, Comment{ID: "c2", Body: RetryCommentPrefix + ".", CreatedAt: t1, UpdatedAt: t1})
+	if kind, _ := ActiveAlert(comments); kind != "" {
+		t.Fatalf("expected RetryCommentPrefix to clear operator hold, got %q", kind)
 	}
 }
