@@ -129,7 +129,7 @@ export async function createHarnessTerminalRig(
           const wb = (await w.json()) as { workspace?: { rev: number } };
           await request.post(`/api/grid/pages/${pageId}/close`, {
             headers: V2_HEADERS,
-            data: { expected_rev: wb.workspace?.rev ?? rev },
+            data: { expected_rev: wb.workspace?.rev ?? rev, confirm_active_work: true },
           });
         }
       } catch {

@@ -21,7 +21,9 @@ import {
   addWebSurfaceViaApi,
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
+  createSupervisedGriddStub,
   IsolatedGridDaemon,
   seedBundledHostsFile,
   selectSurfaceViaApi,
@@ -58,13 +60,13 @@ test.afterAll(async () => {
 });
 
 test.afterEach(async () => {
+  while (activeApps.length > 0) {
+    const app = activeApps.pop();
+    await closeElectronApp(app).catch(() => {});
+  }
   while (activeCleanups.length > 0) {
     const fn = activeCleanups.pop();
     await fn?.().catch(() => {});
-  }
-  while (activeApps.length > 0) {
-    const app = activeApps.pop();
-    await app?.close().catch(() => {});
   }
   while (activeDaemons.length > 0) {
     const daemon = activeDaemons.pop();
@@ -341,84 +343,12 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
 
     const stubShllHome = newTempDir("grid-sup-shll-");
     const stubBinDir = join(stubShllHome, "bin");
-    mkdirSync(stubBinDir, { recursive: true });
-    const pidFile = join(stubBinDir, "gridd.pid");
-    const gridStubPath = join(stubBinDir, "grid");
-    writeFileSync(
-      gridStubPath,
-      `#!/usr/bin/env node
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-const port = ${localPort};
-const pidFile = ${JSON.stringify(pidFile)};
-function isRunning() {
-  try {
-    const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
-    process.kill(pid, 0);
-    return true;
-  } catch { return false; }
-}
-if (args[0] === "--version") { console.log("grid version v0.2.0"); process.exit(0); }
-if (args[0] === "url") { console.log("http://127.0.0.1:" + port); process.exit(0); }
-if (args[0] === "daemon" && args[1] === "supervise") {
-  const sub = args[2];
-  if (sub === "status" || sub === "diagnose") {
-    const up = isRunning();
-    console.log(JSON.stringify({
-      ok: true,
-      result: {
-        classification: up ? "healthy" : "server_down_engines_alive",
-        summary: up ? "gridd is healthy" : "gridd is down while 1 gmuxd workspace engine remains alive",
-        recovery_hint: "Run grid daemon supervise start",
-        server: {
-          running: up,
-          http_healthy: up,
-          host: "127.0.0.1",
-          port,
-          legacy_tmux_running: false,
-          supervisor: { registered: true, enabled: true, active: up ? "running" : "stopped", pid: 0, stale: false }
-        },
-        engine: { status: "running", reachable: true }
-      }
-    }));
-    process.exit(0);
-  }
-  if (sub === "start" || sub === "restart") {
-    if (!isRunning()) {
-      const child = spawn(${JSON.stringify(griddBin)}, [], {
-        detached: true,
-        stdio: "ignore",
-        env: {
-          ...process.env,
-          HOME: ${JSON.stringify(localDaemon.homeDir)},
-          XDG_STATE_HOME: ${JSON.stringify(localDaemon.stateDir)},
-          XDG_CONFIG_HOME: ${JSON.stringify(localDaemon.configDir)},
-          GRID_CONFIG_DIR: ${JSON.stringify(localDaemon.configDir)},
-          GRID_HOST: "127.0.0.1",
-          GRID_PORT: String(port),
-          TMUX_TMPDIR: ${JSON.stringify(localDaemon.tmuxDir)}
-        }
-      });
-      fs.writeFileSync(pidFile, String(child.pid));
-      child.unref();
-    }
-    console.log(JSON.stringify({ ok: true, result: { action: sub } }));
-    process.exit(0);
-  }
-}
-process.exit(1);
-`,
-      { encoding: "utf8", mode: 0o755 },
-    );
-    chmodSync(gridStubPath, 0o755);
-    activeCleanups.push(async () => {
-      try {
-        const pid = Number(readFileSync(pidFile, "utf8").trim());
-        if (Number.isInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-      } catch {
-        // ignore
-      }
+    createSupervisedGriddStub(localDaemon, stubBinDir, {
+      initialRegistered: true,
+      stoppedClassification: "server_down_engines_alive",
+      stoppedSummary: "gridd is down while 1 gmuxd workspace engine remains alive",
+      recoveryHint: "Run grid daemon supervise start",
+      includeEngineBlock: true,
     });
 
     const profile = newTempDir("grid-sup-profile-");

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import {
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
   IsolatedGridDaemon,
   seedBundledHostsFile,
@@ -166,11 +167,18 @@ base("bundled electron UI offline boot -> two gridd hosts -> interrupt A while t
     });
     await beat(winA, 1000);
   } finally {
-    await recorder?.stop().catch((err) => {
-      throw err;
-    });
-    await app?.close().catch(() => {});
-    await Promise.all([daemonA.destroy(), daemonB.destroy()]);
+    let recorderErr: unknown;
+    try {
+      await recorder?.stop();
+    } catch (err) {
+      recorderErr = err;
+    }
+    await closeElectronApp(app).catch(() => {});
+    await Promise.all([
+      daemonA.destroy().catch(() => {}),
+      daemonB.destroy().catch(() => {}),
+    ]);
     rmSync(profile, { recursive: true, force: true });
+    if (recorderErr) throw recorderErr;
   }
 });

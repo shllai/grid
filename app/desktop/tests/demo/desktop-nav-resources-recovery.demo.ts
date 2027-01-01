@@ -16,6 +16,7 @@ import {
   addWebSurfaceViaApi,
   allocateFreePort,
   buildBackendBinary,
+  closeElectronApp,
   createGridWorkspaceViaApi,
   IsolatedGridDaemon,
   seedBundledHostsFile,
@@ -70,17 +71,20 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
     GRID_API_TOKEN: demoToken,
   });
   const daemonSsh = new IsolatedGridDaemon(griddBin, portSsh, "demo-ssh");
-  const codeStub = await startCodeServerStubOnPort(portSsh + 100);
-  const guestStub = await startGuestIsolationStub("DemoGuest");
   const sshHome = mkdtempSync(join(tmpdir(), "grid-demo-ssh-home-"));
-  const sshFix = await setupIsolatedSshFixture(sshHome);
   const emptyShllHome = mkdtempSync(join(tmpdir(), "grid-demo-empty-shll-"));
   const profile = mkdtempSync(join(tmpdir(), "grid-demo-shl175-prof-"));
 
+  let codeStub: Awaited<ReturnType<typeof startCodeServerStubOnPort>> | null = null;
+  let guestStub: Awaited<ReturnType<typeof startGuestIsolationStub>> | null = null;
+  let sshFix: Awaited<ReturnType<typeof setupIsolatedSshFixture>> | null = null;
   let app: ElectronApplication | null = null;
   let recorder: DisplayRecorder | null = null;
 
   try {
+    codeStub = await startCodeServerStubOnPort(portSsh + 100);
+    guestStub = await startGuestIsolationStub("DemoGuest");
+    sshFix = await setupIsolatedSshFixture(sshHome);
     await Promise.all([daemonAuth.start(), daemonSsh.start()]);
 
     // Seed Page on token-protected host.
@@ -193,19 +197,23 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
     });
     await beat(popPage, 1500);
   } finally {
-    await recorder?.stop().catch((err) => {
-      throw err;
-    });
-    await app?.close().catch(() => {});
+    let recorderErr: unknown;
+    try {
+      await recorder?.stop();
+    } catch (err) {
+      recorderErr = err;
+    }
+    await closeElectronApp(app).catch(() => {});
     await Promise.all([
-      sshFix.close(),
-      codeStub.close(),
-      guestStub.close(),
-      daemonAuth.destroy(),
-      daemonSsh.destroy(),
+      sshFix?.close().catch(() => {}),
+      codeStub?.close().catch(() => {}),
+      guestStub?.close().catch(() => {}),
+      daemonAuth.destroy().catch(() => {}),
+      daemonSsh.destroy().catch(() => {}),
     ]);
     rmSync(sshHome, { recursive: true, force: true });
     rmSync(emptyShllHome, { recursive: true, force: true });
     rmSync(profile, { recursive: true, force: true });
+    if (recorderErr) throw recorderErr;
   }
 });
