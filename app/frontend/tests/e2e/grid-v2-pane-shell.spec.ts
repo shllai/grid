@@ -66,7 +66,11 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
     await expect(planToolbar).not.toContainText("Grid Pages");
     await expect(page.getByTestId("grid-v2-plan-mode-tab_8cj5t3b7hm2e-dag")).toBeVisible();
     await page.getByTestId("grid-v2-plan-mode-tab_8cj5t3b7hm2e-list").click();
-    await expect(page.getByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e")).toContainText("list");
+    await expect(page.getByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e")).toHaveAttribute(
+      "data-plan-mode",
+      "list",
+    );
+    await expect(page.getByTestId("grid-v2-plan-list-tab_8cj5t3b7hm2e")).toBeVisible();
 
     // Zero inner terminal utility bar and zero internal pane_ IDs
     await expect(page.getByTestId("grid-terminal-utility-bar")).toHaveCount(0);

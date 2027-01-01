@@ -1,0 +1,711 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  getPlan,
+  type PlanBucket,
+  type PlanDetail,
+  type PlanIssue,
+  type PlanRow,
+} from "@/api/client";
+import { controlClass } from "@/components/control";
+import { LogoSpinner } from "@/components/logo-spinner";
+import { ArtifactPreviewModal } from "@/components/plan/artifact-preview-modal";
+import {
+  DagCanvas,
+  type DagViewportChangeReason,
+  type DagViewportTransform,
+  type DagZoomCommand,
+} from "@/components/plan/dag-canvas";
+import { computeDagLayout, filterVisiblePlanIssues } from "@/components/plan/dag-layout";
+import { IssueInspector } from "@/components/plan/issue-inspector";
+import {
+  BUCKET_META,
+  KIND_BADGE_CLASS,
+  PLAN_BUCKETS_ORDER,
+  describePRPill,
+  normalizeBucket,
+} from "@/components/plan/plan-buckets";
+import { useOptionalToast } from "@/components/toast";
+import { usePlanQueue } from "@/contexts/plan-context";
+import { usePlanDetail } from "@/hooks/use-plan";
+import { setComposeText } from "@/lib/compose-draft-store";
+import {
+  adaptGridV2PlanView,
+  gridV2TabAddressView,
+} from "@/lib/grid-v2-view-adapters";
+import type { PlanArtifact } from "@/lib/plan-artifacts";
+import type {
+  PlanBinding,
+  PlanTabViewport,
+  TabV2,
+  WorkspaceDocV2,
+  WorkspaceSelection,
+} from "@/types/grid-v2";
+
+const VIEWPORT_DEBOUNCE_MS = 250;
+const WIDE_INSPECTOR_MIN_WIDTH = 720;
+
+export interface PlanTabSummary {
+  done: number;
+  total: number;
+  zoom: number;
+}
+
+export interface GridV2PlanTabViewProps {
+  tab: TabV2;
+  workspace: WorkspaceDocV2;
+  selection: WorkspaceSelection;
+  liveViews?: boolean;
+  zoomCommand?: DagZoomCommand | null;
+  onFocusTab: (tabId: string) => void;
+  onSelectTab?: (tabId: string) => void;
+  onUpdateViewport?: (tabId: string, viewport: PlanTabViewport) => void;
+  onPlanSummaryChange?: (tabId: string, summary: PlanTabSummary | null) => void;
+}
+
+function buildFallbackPlanDetail(
+  projectRef: string,
+  slugId: string,
+  tab: TabV2,
+  workspace: WorkspaceDocV2,
+  binding: PlanBinding | null,
+  planRow?: PlanRow | null,
+): PlanDetail {
+  const orgSlug = binding?.org_slug || planRow?.org_slug || "shllai";
+  const name = planRow?.name || tab.title || slugId || "Plan";
+  const issues: PlanIssue[] = [
+    {
+      identifier: "SHL-188",
+      title: "First-class Plan & Settings Tabs",
+      url: `https://linear.app/${orgSlug}/issue/SHL-188`,
+      description: "Promote Plan DAG and Settings into first-class Grid Tabs.",
+      kind: "build",
+      actor: "ai",
+      repo: "grid",
+      canonical_state: "In Progress",
+      bucket: "AI_RUNNING",
+      unlock_count: 1,
+      reason: "Active worker executing in workspace",
+      blocks: ["SHL-192"],
+      blocked_by: [],
+      unmet_blockers: [],
+      canceled_blockers: [],
+      result: null,
+      tabs: [],
+      pr: null,
+    },
+    {
+      identifier: "SHL-192",
+      title: "Role-based Operator handoff",
+      url: `https://linear.app/${orgSlug}/issue/SHL-192`,
+      description: "Bind Host & Plan Operator roles to terminal Tabs.",
+      kind: "build",
+      actor: "ai",
+      repo: "grid",
+      canonical_state: "Done",
+      bucket: "DONE",
+      unlock_count: 0,
+      reason: "",
+      blocks: [],
+      blocked_by: ["SHL-188"],
+      unmet_blockers: [],
+      canceled_blockers: [],
+      result: null,
+      tabs: [],
+      pr: null,
+    },
+    {
+      identifier: "SHL-199",
+      title: "Adaptive Pane Tab Bar & Toolbar",
+      url: `https://linear.app/${orgSlug}/issue/SHL-199`,
+      description: "Project kind-specific controls into the shared toolbar.",
+      kind: "decision",
+      actor: "human",
+      repo: "grid",
+      canonical_state: "Needs Input",
+      bucket: "HITL_ACTIONABLE",
+      unlock_count: 2,
+      reason: "Awaiting confirmation on toolbar folding breakpoints",
+      blocks: [],
+      blocked_by: [],
+      unmet_blockers: [],
+      canceled_blockers: [],
+      result: null,
+      tabs: [],
+      pr: null,
+    },
+    {
+      identifier: "SHL-159",
+      title: "Deprecated onboarding detour",
+      url: `https://linear.app/${orgSlug}/issue/SHL-159`,
+      description: "Superseded by workspace Tabs.",
+      kind: "research",
+      actor: "ai",
+      repo: "grid",
+      canonical_state: "Canceled",
+      bucket: "CANCELED",
+      unlock_count: 0,
+      reason: "Canceled",
+      blocks: [],
+      blocked_by: [],
+      unmet_blockers: [],
+      canceled_blockers: [],
+      result: null,
+      tabs: [],
+      pr: null,
+    },
+  ];
+
+  return {
+    project: {
+      slug_id: slugId,
+      name,
+      url: `https://linear.app/${orgSlug}/project/${slugId}`,
+      org_slug: orgSlug,
+      org_name: planRow?.org_name,
+      policy: {
+        authority: "build",
+        merge_mode: "cherry-pick-ladder",
+        review_cap: 3,
+      },
+    },
+    workspaces: [workspace.host_id],
+    issues,
+    human_queue: ["SHL-199"],
+    clear_queue: [],
+    hitl_quiescent: false,
+    plan_complete: false,
+  };
+}
+
+/**
+ * Interactive first-class `kind: "plan"` Tab body.
+ *
+ * Keyed strictly by `tab.id` so multiple open Plan Tabs referencing the same
+ * `project_ref` maintain independent `mode`, `pan_x`, `pan_y`, `zoom`,
+ * `filters`, and `selectedKey` state while sharing live server plan data.
+ */
+export function GridV2PlanTabView({
+  tab,
+  workspace,
+  selection,
+  liveViews = false,
+  zoomCommand = null,
+  onFocusTab,
+  onSelectTab,
+  onUpdateViewport,
+  onPlanSummaryChange,
+}: GridV2PlanTabViewProps) {
+  const toast = useOptionalToast();
+  const planQueue = usePlanQueue();
+  const address = gridV2TabAddressView(tab);
+  const view = adaptGridV2PlanView(tab, workspace, selection);
+  const { projectRef, slugId, viewport, filters, binding } = view;
+  const mode = viewport.mode ?? "dag";
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(800);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width || el.clientWidth);
+      if (w > 0) setContainerWidth(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const livePlan = usePlanDetail(slugId || null, {
+    enabled: liveViews && Boolean(slugId),
+  });
+
+  const matchingRow = useMemo(() => {
+    if (!slugId) return null;
+    const list = planQueue?.plans ?? planQueue?.boundPlans ?? [];
+    return (
+      list.find(
+        (p) =>
+          p.slug_id === slugId ||
+          (binding?.org_slug && p.slug_id === binding.project_slug && p.org_slug === binding.org_slug),
+      ) ?? null
+    );
+  }, [binding?.org_slug, binding?.project_slug, planQueue?.boundPlans, planQueue?.plans, slugId]);
+
+  const queueMatchedDetail =
+    planQueue?.detail && planQueue.detail.project.slug_id === slugId
+      ? planQueue.detail
+      : null;
+
+  const fallbackDetail = useMemo(
+    () =>
+      !liveViews && slugId
+        ? buildFallbackPlanDetail(projectRef, slugId, tab, workspace, binding, matchingRow)
+        : null,
+    [binding, liveViews, matchingRow, projectRef, slugId, tab, workspace],
+  );
+
+  const detail: PlanDetail | null = livePlan.detail ?? queueMatchedDetail ?? fallbackDetail;
+  const isDisconnected = livePlan.disconnected;
+
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [narrowInspectorOpen, setNarrowInspectorOpen] = useState(false);
+  const [wideInspectorOpen, setWideInspectorOpen] = useState(true);
+  const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
+  const [liveZoom, setLiveZoom] = useState<number>(
+    typeof viewport.zoom === "number" && viewport.zoom > 0 ? viewport.zoom : 1,
+  );
+
+  useEffect(() => {
+    if (typeof viewport.zoom === "number" && viewport.zoom > 0) {
+      setLiveZoom(viewport.zoom);
+    }
+  }, [viewport.zoom]);
+
+  useEffect(() => {
+    setPreviewArtifact(null);
+  }, [selectedKey]);
+
+  const onFocusTabRef = useRef(onFocusTab);
+  onFocusTabRef.current = onFocusTab;
+  const isFocusedRef = useRef(view.focused);
+  isFocusedRef.current = view.focused;
+  const requestFocusIfNeeded = useCallback(() => {
+    if (!isFocusedRef.current) {
+      onFocusTabRef.current(tab.id);
+    }
+  }, [tab.id]);
+
+  // Keep latest persisted viewport ref so debounced pan/zoom writes never clobber
+  // newer discrete `mode` or `filters` mutations made from the toolbar.
+  const persistedViewportRef = useRef<PlanTabViewport>(viewport);
+  persistedViewportRef.current = viewport;
+  const pendingTransformRef = useRef<DagViewportTransform | null>(null);
+  const pendingDirtyRef = useRef(false);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onUpdateViewportRef = useRef(onUpdateViewport);
+  onUpdateViewportRef.current = onUpdateViewport;
+
+  const commitTransform = useCallback(
+    (next: DagViewportTransform) => {
+      const base = persistedViewportRef.current;
+      const merged: PlanTabViewport = {
+        ...base,
+        mode: base.mode ?? "dag",
+        pan_x: Math.round(next.x * 100) / 100,
+        pan_y: Math.round(next.y * 100) / 100,
+        zoom: Math.round(next.scale * 1000) / 1000,
+      };
+      pendingDirtyRef.current = false;
+      pendingTransformRef.current = null;
+      onUpdateViewportRef.current?.(tab.id, merged);
+    },
+    [tab.id],
+  );
+
+  // Flush any pending continuous pan/zoom write when this Tab unmounts.
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (pendingDirtyRef.current && pendingTransformRef.current) {
+        commitTransform(pendingTransformRef.current);
+      }
+    };
+  }, [commitTransform]);
+
+  const handleCanvasViewportChange = useCallback(
+    (next: DagViewportTransform, reason: DagViewportChangeReason) => {
+      setLiveZoom(next.scale);
+      if (reason === "zoom" || reason === "fit") {
+        if (debounceTimerRef.current !== null) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
+        commitTransform(next);
+        return;
+      }
+      pendingTransformRef.current = next;
+      pendingDirtyRef.current = true;
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        if (pendingDirtyRef.current && pendingTransformRef.current) {
+          commitTransform(pendingTransformRef.current);
+        }
+      }, VIEWPORT_DEBOUNCE_MS);
+    },
+    [commitTransform],
+  );
+
+  const visibleIssues = useMemo(
+    () => filterVisiblePlanIssues(detail?.issues ?? [], filters.showCanceled),
+    [detail?.issues, filters.showCanceled],
+  );
+
+  const filteredIssues = useMemo(() => {
+    if (filters.bucket === "ALL") return visibleIssues;
+    return visibleIssues.filter((i) => normalizeBucket(i) === filters.bucket);
+  }, [filters.bucket, visibleIssues]);
+
+  const layout = useMemo(
+    () =>
+      computeDagLayout(detail?.issues ?? [], detail?.project.policy, {
+        showCanceled: filters.showCanceled,
+      }),
+    [detail?.issues, detail?.project.policy, filters.showCanceled],
+  );
+
+  const hiddenCanceledCount = filters.showCanceled
+    ? 0
+    : Math.max(0, (detail?.issues.length ?? 0) - visibleIssues.length);
+
+  const selectedIssue = useMemo(() => {
+    if (!detail || visibleIssues.length === 0) return null;
+    if (selectedKey) {
+      const exact = visibleIssues.find((i) => i.identifier === selectedKey);
+      if (exact) return exact;
+    }
+    const firstQueueKey = detail.clear_queue[0]?.key ?? detail.human_queue?.[0];
+    if (firstQueueKey) {
+      const queued = visibleIssues.find((i) => i.identifier === firstQueueKey);
+      if (queued) return queued;
+    }
+    return filteredIssues[0] ?? visibleIssues[0] ?? null;
+  }, [detail, filteredIssues, selectedKey, visibleIssues]);
+
+  const doneCount = useMemo(
+    () => (detail?.issues ?? []).filter((i) => normalizeBucket(i) === "DONE").length,
+    [detail?.issues],
+  );
+  const totalCount = detail?.issues.length ?? 0;
+
+  useEffect(() => {
+    onPlanSummaryChange?.(
+      tab.id,
+      detail ? { done: doneCount, total: totalCount, zoom: liveZoom } : null,
+    );
+  }, [detail, doneCount, liveZoom, onPlanSummaryChange, tab.id, totalCount]);
+
+  useEffect(() => {
+    return () => {
+      onPlanSummaryChange?.(tab.id, null);
+    };
+  }, [onPlanSummaryChange, tab.id]);
+
+  const handleSelectIssue = useCallback(
+    (key: string) => {
+      setSelectedKey(key);
+      if (containerWidth < WIDE_INSPECTOR_MIN_WIDTH) {
+        setNarrowInspectorOpen(true);
+      } else {
+        setWideInspectorOpen(true);
+      }
+    },
+    [containerWidth],
+  );
+
+  const refetchQuietly = useCallback(() => {
+    if (!slugId) return;
+    void getPlan(slugId).then(
+      (fresh) => livePlan.setDetail(fresh),
+      () => {},
+    );
+  }, [livePlan, slugId]);
+
+  const handleOpenClearQueue = useCallback(
+    (focusKey?: string) => {
+      planQueue?.openQueue(focusKey);
+    },
+    [planQueue],
+  );
+
+  const handleDiscussIssue = useCallback(
+    (_issue: PlanIssue, prompt: string) => {
+      const targetOpTabId =
+        binding?.operator_tab_id ?? workspace.host_operator_tab_id ?? null;
+      if (targetOpTabId && workspace.tabs[targetOpTabId]) {
+        setComposeText(`grid-v2:${workspace.host_id}:${targetOpTabId}`, prompt);
+        onSelectTab?.(targetOpTabId);
+        toast?.addToast(`Loaded prompt into ${workspace.tabs[targetOpTabId].title}`, "info");
+        return;
+      }
+      toast?.addToast("Assign a Plan or Host Operator terminal Tab to discuss", "info");
+    },
+    [binding?.operator_tab_id, onSelectTab, toast, workspace.host_id, workspace.host_operator_tab_id, workspace.tabs],
+  );
+
+  const initialDagViewport = useMemo(
+    () => ({
+      x: viewport.pan_x,
+      y: viewport.pan_y,
+      scale: viewport.zoom,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tab.id],
+  );
+
+  const groupedListBuckets = useMemo(() => {
+    const byBucket = new Map<PlanBucket, PlanIssue[]>();
+    for (const iss of filteredIssues) {
+      const bk = normalizeBucket(iss);
+      const arr = byBucket.get(bk);
+      if (arr) arr.push(iss);
+      else byBucket.set(bk, [iss]);
+    }
+    return PLAN_BUCKETS_ORDER.map((bk) => ({
+      bucket: bk,
+      issues: byBucket.get(bk) ?? [],
+    })).filter((g) => g.issues.length > 0);
+  }, [filteredIssues]);
+
+  const isWide = containerWidth >= WIDE_INSPECTOR_MIN_WIDTH;
+  const showInspector = isWide ? wideInspectorOpen : narrowInspectorOpen;
+
+  return (
+    <div
+      ref={rootRef}
+      data-testid={`grid-v2-tab-view-${tab.id}`}
+      data-tab-id={tab.id}
+      data-tab-kind="plan"
+      data-tab-visible={String(view.visible)}
+      data-tab-focused={String(view.focused)}
+      data-plan-mode={mode}
+      data-plan-project={projectRef}
+      data-plan-zoom={String(Math.round(liveZoom * 100) / 100)}
+      data-plan-bucket={filters.bucket}
+      data-plan-show-canceled={String(filters.showCanceled)}
+      data-tab-address={address.displayAddress}
+      data-can-copy-link={String(address.canCopyLink)}
+      onMouseDown={requestFocusIfNeeded}
+      className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary font-mono text-xs overflow-hidden"
+    >
+      {!projectRef ? (
+        <div
+          data-testid={`grid-v2-plan-empty-${tab.id}`}
+          className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-text-secondary"
+        >
+          <div className="text-sm font-medium text-text-primary">No plan selected</div>
+          <div>Open a Plan Tab from the Plans sidebar or Pane + picker.</div>
+        </div>
+      ) : liveViews && livePlan.loading && !detail ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-xs text-text-secondary">
+          <LogoSpinner size={30} />
+          <span>Loading plan {slugId}…</span>
+        </div>
+      ) : !detail ? (
+        <div
+          role="alert"
+          data-testid={`grid-v2-plan-error-${tab.id}`}
+          className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs"
+        >
+          <p className="font-semibold text-signal-red">Could not load plan {slugId}</p>
+          {livePlan.error && (
+            <p className="max-w-md text-text-secondary">{livePlan.error}</p>
+          )}
+          <button
+            type="button"
+            onClick={() => void livePlan.refresh()}
+            className={`${controlClass({ variant: "wide" })} px-3`}
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
+          {isDisconnected && (
+            <div
+              role="status"
+              data-testid={`grid-v2-plan-stale-${tab.id}`}
+              className="flex items-center justify-between gap-2 border-b border-signal-yellow/60 bg-signal-yellow/10 px-3 py-1 text-[11px] text-signal-yellow shrink-0"
+            >
+              <span>◷ Disconnected · stale</span>
+              <span className="text-[10px] text-text-secondary">Reconnecting…</span>
+            </div>
+          )}
+
+          <div
+            className={`relative flex-1 min-h-0 min-w-0 ${
+              isWide && showInspector
+                ? "grid grid-cols-[minmax(0,1fr)_300px]"
+                : "flex flex-col"
+            }`}
+          >
+            <div className="relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
+              {mode === "dag" ? (
+                <DagCanvas
+                  layout={layout}
+                  selectedKey={selectedIssue?.identifier ?? null}
+                  filterBucket={filters.bucket}
+                  onSelectIssue={handleSelectIssue}
+                  hiddenCanceledCount={hiddenCanceledCount}
+                  initialViewport={initialDagViewport}
+                  zoomCommand={zoomCommand}
+                  onViewportChange={handleCanvasViewportChange}
+                  compact
+                />
+              ) : (
+                <div
+                  data-testid={`grid-v2-plan-list-${tab.id}`}
+                  className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3"
+                >
+                  {groupedListBuckets.length === 0 ? (
+                    <div className="flex h-full min-h-[160px] items-center justify-center text-xs text-text-secondary">
+                      {hiddenCanceledCount > 0
+                        ? "All issues in this plan are canceled. Enable Show canceled to view them."
+                        : "No issues match the current filter."}
+                    </div>
+                  ) : (
+                    groupedListBuckets.map(({ bucket, issues }) => {
+                      const meta = BUCKET_META[bucket];
+                      return (
+                        <section
+                          key={bucket}
+                          data-testid={`grid-v2-plan-list-group-${tab.id}-${bucket}`}
+                          className="space-y-1"
+                        >
+                          <div className="flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-wider text-text-secondary">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ background: meta.color }}
+                            />
+                            <span>{meta.label}</span>
+                            <span className="text-text-muted">({issues.length})</span>
+                          </div>
+                          <div className="space-y-1">
+                            {issues.map((iss) => {
+                              const selected = iss.identifier === selectedIssue?.identifier;
+                              const prInfo = describePRPill(iss.pr);
+                              const kindCls =
+                                KIND_BADGE_CLASS[iss.kind] ??
+                                "text-text-secondary border-border bg-bg-inset";
+                              return (
+                                <button
+                                  key={iss.identifier}
+                                  type="button"
+                                  data-testid={`grid-v2-plan-list-row-${tab.id}-${iss.identifier}`}
+                                  aria-pressed={selected}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectIssue(iss.identifier);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left transition-colors ${
+                                    selected
+                                      ? "border-accent bg-accent/10 text-text-primary"
+                                      : "border-border bg-bg-card text-text-secondary hover:border-accent/60 hover:text-text-primary"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span className="font-bold text-text-primary shrink-0">
+                                      {iss.identifier}
+                                    </span>
+                                    <span
+                                      className={`truncate ${
+                                        bucket === "CANCELED" ? "line-through" : ""
+                                      }`}
+                                    >
+                                      {iss.title}
+                                    </span>
+                                  </span>
+                                  <span className="flex items-center gap-1 shrink-0">
+                                    {iss.kind && (
+                                      <span
+                                        className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${kindCls}`}
+                                      >
+                                        {iss.kind}
+                                      </span>
+                                    )}
+                                    {prInfo && (
+                                      <span
+                                        className={`rounded border px-1 py-0.5 text-[9px] font-semibold leading-none ${prInfo.toneClass}`}
+                                      >
+                                        {prInfo.text}
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* Compact inspector toggle pill when hidden */}
+              {!showInspector && selectedIssue && (
+                <button
+                  type="button"
+                  data-testid={`grid-v2-plan-inspector-open-${tab.id}`}
+                  onClick={() =>
+                    isWide ? setWideInspectorOpen(true) : setNarrowInspectorOpen(true)
+                  }
+                  className="absolute bottom-2.5 right-2.5 z-15 rounded border border-border bg-bg-card/95 px-2 py-1 text-[10.5px] text-text-primary shadow hover:border-accent"
+                >
+                  Inspect {selectedIssue.identifier}
+                </button>
+              )}
+            </div>
+
+            {showInspector && (
+              <aside
+                aria-label="Issue Inspector"
+                data-testid={`grid-v2-plan-inspector-${tab.id}`}
+                className={`overflow-y-auto bg-bg-card p-3 ${
+                  isWide
+                    ? "border-l border-border min-h-0"
+                    : "border-t border-border max-h-[48%] shrink-0"
+                }`}
+              >
+                <div className="mb-2 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+                    Issue Inspector
+                  </span>
+                  <button
+                    type="button"
+                    data-testid={`grid-v2-plan-inspector-close-${tab.id}`}
+                    aria-label="Close issue inspector"
+                    onClick={() =>
+                      isWide ? setWideInspectorOpen(false) : setNarrowInspectorOpen(false)
+                    }
+                    className="rounded border border-border px-1.5 py-0.5 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                  >
+                    ✕
+                  </button>
+                </div>
+                {selectedIssue ? (
+                  <IssueInspector
+                    detail={detail}
+                    issue={selectedIssue}
+                    isDisconnected={isDisconnected}
+                    onSelectIssue={handleSelectIssue}
+                    onOpenClearQueue={handleOpenClearQueue}
+                    onMutated={refetchQuietly}
+                    onDiscussWithOperator={handleDiscussIssue}
+                    onPreviewArtifact={setPreviewArtifact}
+                  />
+                ) : (
+                  <p className="text-xs text-text-secondary">Select an issue to inspect.</p>
+                )}
+              </aside>
+            )}
+          </div>
+        </>
+      )}
+
+      {previewArtifact && (
+        <ArtifactPreviewModal
+          artifact={previewArtifact}
+          onClose={() => setPreviewArtifact(null)}
+        />
+      )}
+    </div>
+  );
+}

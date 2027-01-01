@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Plans sidebar, multi-account project discovery, Link Linear project dialog, DAG navigation, issue inspector and execution-host controls."
+description: "Plans sidebar, multi-account project discovery, Link Linear project dialog, first-class kind:plan Tabs with read-many per-Tab viewports, /plan/$id DAG route, issue inspector, and execution-host controls."
 ---
 # Plan navigation and inspection
 
@@ -25,3 +25,21 @@ The list uses bound and unbound glyphs, multi-account identifiers, progress and 
 - Terminal hyperlink classification recognizes same-host and registered-host Plan URLs. The [terminal link handler](/grid/ui/terminal-input.md) sends the action through the shell so a remote plan opens in the correct host context.
 
 `plan-dag.spec.ts`, `plan-clear-queue.spec.ts`, and `plan-host-reconnect.spec.ts` exercise graph, human queue, disconnect/reconnect stale state, and missing-repo recovery interactions. The UI displays server classifications. Scheduling and workflow writes remain server responsibilities.
+
+## First-class Plan Tabs
+
+Inside a Grid Workspace (`GridV2ShellEntry`), `GridV2PlanTabView` (`app/frontend/src/components/grid/v2/grid-v2-plan-tab-view.tsx`) renders an interactive Plan surface directly inside any Pane (`kind: "plan"`) without duplicating `<Shell>` or `<GridV2Sidebar>`. `adaptGridV2PlanView` and `findPlanBindingForProjectRef` (`app/frontend/src/lib/grid-v2-view-adapters.ts`) resolve both qualified `<org_slug>:<project_slug>` and bare `<project_slug>` `project_ref` values against `workspace.plan_bindings`.
+
+- **Modes & inspection**: Supports both `dag` (`DagCanvas` + `IssueInspector` + `ArtifactPreviewModal`) and `list` (filter-respecting issues grouped by `PLAN_BUCKETS_ORDER`), switching between side-by-side (`>= 720 px`) and bottom-docked (`< 720 px`) `IssueInspector` layout based on measured Pane width. Discussing an issue pre-populates the Grid v2 compose draft (`setComposeText("grid-v2:...")`) for the bound Plan Operator or Host Operator terminal Tab and focuses it.
+- **Read-many & per-Tab viewport isolation**: Multiple open `kind: plan` Tabs can reference the same `project_ref` simultaneously across splits, stacked Panes, or Pages. State is keyed by `tab.id`; `DagCanvas` accepts `initialViewport`, `zoomCommand`, and `onViewportChange` so persisted `PlanTabViewport` (`pan_x`, `pan_y`, `zoom`) hydrates without auto-`fitDag()` clobbering, while fresh Tabs without persisted coordinates fit once on mount. Continuous pan and wheel zoom persist via a ~250 ms debounce (flushed synchronously on unmount) while discrete `mode`, `filter`, zoom-step, and `Fit` updates commit immediately through `POST /api/grid/tabs/{tabId}/update`.
+- **Opening & close-without-stopping-plan**: Clicking a plan in `GridV2Sidebar` (`PlansSection`) opens a read-many `kind: plan` Tab on the active host Workspace; Pane `+ → Plan` and Command Palette `Open Plan Tab` open `<GridV2PlanPickerDialog>` (`grid-v2-plan-picker-dialog.tsx`) populated from `plan_bindings` and discovered/linked plans so `project_ref` is never empty. Closing one or all `kind: plan` Tabs closes immediately without an active-work confirmation dialog and leaves `plan_bindings`, `plan_issue_links`, `gridd` scheduler ticks, and bound Plan Operator terminal Tabs running untouched. See [workspace state](/grid/ui/workspace.md).
+
+`grid-v2-plan-tab-view.test.tsx`, `dag-canvas.test.tsx`, `app/backend/internal/gridpages/store_ops_test.go`, `app/backend/api/grid_v2_test.go`, `grid-v2-plan-settings-tabs.spec.ts`, and `grid-v2-plan-settings-tabs.demo.ts` cover read-many viewport isolation, Plan picker creation, and close-without-stopping-plan behavior.
+
+## Design Decisions
+
+### Debounced Per-Tab `PlanTabViewport` Persistence with Non-Clobbering Hydration
+**Decision**: Key `GridV2PlanTabView` strictly by `tab.id`, hydrate `DagCanvas` directly from `tab.plan.viewport` whenever persisted zoom/pan is present (skipping auto-`fitDag()` overwrite), commit discrete toolbar actions immediately, and debounce continuous pan/zoom updates (~250 ms, flushed on unmount) to `POST /api/grid/tabs/{tabId}/update`.
+**Why**: Preserves smooth 60 fps pointer/wheel manipulation without flooding CAS `expected_rev` mutations while guaranteeing true per-Tab viewport isolation across splits, stacks, Page switches, and reloads.
+**Rejected**: Persisting every pointermove/wheel tick directly to HTTP (causes CAS contention and jank) or keeping viewport only in local React state (loses per-Tab pan/zoom/filter state on Tab/Page switch or reload).
+*Introduced by*: 261231-niwh-plan-settings-tabs

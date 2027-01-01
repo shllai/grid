@@ -3,10 +3,11 @@ import {
   GridTerminal,
   type GridTerminalExportHandle,
 } from "@/components/grid-terminal/grid-terminal";
+import type { DagZoomCommand } from "@/components/plan/dag-canvas";
+import { SettingsSurface } from "@/components/settings-surface";
 import { WebFrameNative } from "@/components/web-frame-native";
 import { getGridTerminalMux } from "@/lib/gmux/grid-mux";
 import {
-  adaptGridV2PlanView,
   adaptGridV2SettingsView,
   adaptGridV2TerminalView,
   adaptGridV2WebviewView,
@@ -17,15 +18,26 @@ import {
   resolveHostWsUrl,
   useHostConnection,
 } from "@/lib/host-connection";
+import {
+  parseSettingsAddress,
+  serializeSettingsAddress,
+  type SettingsAddress,
+  type SettingsAddressInput,
+} from "@/lib/settings-address";
 import { canShellWeb } from "@/lib/shell";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import type { FrameChromeState } from "@/lib/web-frame-engine";
 import type {
+  PlanTabViewport,
   ReconciledTabV2,
   TabV2,
   WorkspaceDocV2,
   WorkspaceSelection,
 } from "@/types/grid-v2";
+import {
+  GridV2PlanTabView,
+  type PlanTabSummary,
+} from "./grid-v2-plan-tab-view";
 import { createGridV2TerminalCaptureMux } from "./grid-v2-terminal-registry";
 
 export interface GridV2TabViewProps {
@@ -36,13 +48,18 @@ export interface GridV2TabViewProps {
   readOnly?: boolean;
   liveViews?: boolean;
   findOpen?: boolean;
+  planZoomCommand?: DagZoomCommand | null;
   onFindOpenChange?: (tabId: string, open: boolean) => void;
   onRegisterExportHandle?: (
     tabId: string,
     handle: GridTerminalExportHandle | null,
   ) => void;
   onFocusTab: (tabId: string) => void;
+  onSelectTab?: (tabId: string) => void;
   onRespawnTab?: (tabId: string) => void;
+  onUpdatePlanViewport?: (tabId: string, viewport: PlanTabViewport) => void;
+  onPlanSummaryChange?: (tabId: string, summary: PlanTabSummary | null) => void;
+  onUpdateSettingsSection?: (tabId: string, section: string) => void;
 }
 
 /**
@@ -63,10 +80,15 @@ export function GridV2TabView({
   readOnly = false,
   liveViews = false,
   findOpen: findOpenProp,
+  planZoomCommand = null,
   onFindOpenChange,
   onRegisterExportHandle,
   onFocusTab,
+  onSelectTab,
   onRespawnTab,
+  onUpdatePlanViewport,
+  onPlanSummaryChange,
+  onUpdateSettingsSection,
 }: GridV2TabViewProps) {
   const address = gridV2TabAddressView(tab);
   const hostConn = useHostConnection();
@@ -140,6 +162,46 @@ export function GridV2TabView({
       onRegisterExportHandle?.(tab.id, handle);
     },
     [onRegisterExportHandle, tab.id],
+  );
+
+  // In-Tab Settings sub-address state (e.g. agents/preset/foo or hosts/openai-mcp)
+  const settingsView =
+    tab.kind === "settings" ? adaptGridV2SettingsView(tab, selection) : null;
+  const rawSettingsSection = tab.settings?.section ?? "general";
+  const [inTabAddress, setInTabAddress] = useState<SettingsAddress>(
+    () => settingsView?.address ?? parseSettingsAddress(rawSettingsSection),
+  );
+  const [inTabArrival, setInTabArrival] = useState(0);
+  const lastSettingsTabIdRef = useRef(tab.id);
+  const lastSettingsRawSectionRef = useRef(rawSettingsSection);
+
+  useEffect(() => {
+    if (tab.kind !== "settings") return;
+    if (
+      lastSettingsTabIdRef.current !== tab.id ||
+      lastSettingsRawSectionRef.current !== rawSettingsSection
+    ) {
+      lastSettingsTabIdRef.current = tab.id;
+      lastSettingsRawSectionRef.current = rawSettingsSection;
+      setInTabAddress(parseSettingsAddress(rawSettingsSection));
+    }
+  }, [rawSettingsSection, tab.id, tab.kind]);
+
+  const handleInTabSettingsNavigate = useCallback(
+    (input?: SettingsAddressInput) => {
+      const nextAddr =
+        input === undefined
+          ? parseSettingsAddress("general")
+          : typeof input === "string"
+            ? parseSettingsAddress(input)
+            : input;
+      const serialized = serializeSettingsAddress(nextAddr);
+      lastSettingsRawSectionRef.current = serialized;
+      setInTabAddress(nextAddr);
+      setInTabArrival((n) => n + 1);
+      onUpdateSettingsSection?.(tab.id, serialized);
+    },
+    [onUpdateSettingsSection, tab.id],
   );
 
   if (tab.kind === "terminal") {
@@ -303,35 +365,24 @@ export function GridV2TabView({
   }
 
   if (tab.kind === "plan") {
-    const view = adaptGridV2PlanView(tab, workspace, selection);
     return (
-      <div
-        data-testid={`grid-v2-tab-view-${tab.id}`}
-        data-tab-id={tab.id}
-        data-tab-kind="plan"
-        data-tab-visible={String(view.visible)}
-        data-tab-focused={String(view.focused)}
-        data-tab-address={address.displayAddress}
-        data-can-copy-link={String(address.canCopyLink)}
-        onMouseDown={requestFocusIfNeeded}
-        className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary p-3 font-mono text-xs overflow-y-auto"
-      >
-        <div className="space-y-1.5 text-text-secondary">
-          <div>project: {view.projectRef || "—"}</div>
-          <div>
-            viewport: {view.viewport.mode ?? "dag"} · zoom {view.viewport.zoom ?? 1}
-          </div>
-          <div>operator: {view.binding?.operator_tab_id ?? "unassigned"}</div>
-          <div data-testid={`grid-v2-tab-address-${tab.id}`} className="truncate">
-            address: {address.displayAddress}
-          </div>
-        </div>
-      </div>
+      <GridV2PlanTabView
+        key={tab.id}
+        tab={tab}
+        workspace={workspace}
+        selection={selection}
+        liveViews={liveViews}
+        zoomCommand={planZoomCommand}
+        onFocusTab={onFocusTab}
+        onSelectTab={onSelectTab}
+        onUpdateViewport={onUpdatePlanViewport}
+        onPlanSummaryChange={onPlanSummaryChange}
+      />
     );
   }
 
-  // settings
-  const view = adaptGridV2SettingsView(tab, selection);
+  // settings — single shared registry-driven SettingsSurface rendered inline
+  const view = settingsView!;
   return (
     <div
       data-testid={`grid-v2-tab-view-${tab.id}`}
@@ -339,17 +390,20 @@ export function GridV2TabView({
       data-tab-kind="settings"
       data-tab-visible={String(view.visible)}
       data-tab-focused={String(view.focused)}
+      data-settings-section={inTabAddress.tab}
       data-tab-address={address.displayAddress}
       data-can-copy-link={String(address.canCopyLink)}
       onMouseDown={requestFocusIfNeeded}
-      className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary p-3 font-mono text-xs overflow-y-auto"
+      className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary font-mono text-xs overflow-hidden"
     >
-      <div className="space-y-1.5 text-text-secondary">
-        <div>section: {view.section}</div>
-        <div data-testid={`grid-v2-tab-address-${tab.id}`} className="truncate">
-          address: {address.displayAddress}
-        </div>
-      </div>
+      <SettingsSurface
+        key={tab.id}
+        mode="tab"
+        hideTabList
+        address={inTabAddress}
+        arrival={inTabArrival}
+        onNavigateAddress={handleInTabSettingsNavigate}
+      />
     </div>
   );
 }

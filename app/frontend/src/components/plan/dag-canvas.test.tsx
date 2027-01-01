@@ -315,4 +315,71 @@ describe("DagCanvas interactions", () => {
     fireEvent.keyDown(header, { key: " " });
     expect(onSelectIssue).toHaveBeenCalledTimes(3);
   });
+
+  it("hydrates persisted initialViewport without auto-fit overwrite and emits onViewportChange for pan, zoomCommand, and Fit", () => {
+    const layout = makeSampleLayout();
+    const onViewportChange = vi.fn();
+    const { rerender } = render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+        initialViewport={{ x: 145, y: -35, scale: 1.25 }}
+        onViewportChange={onViewportChange}
+      />,
+    );
+
+    const vp = screen.getByTestId("dag-viewport");
+    const canvas = screen.getByTestId("dag-canvas");
+    mockViewportRect(vp, { left: 0, top: 0, width: 800, height: 600 });
+
+    // Initial hydration preserves exact persisted transform without calling onViewportChange
+    expect(parseCanvasTransform(canvas)).toEqual({ x: 145, y: -35, scale: 1.25 });
+    expect(screen.getByTestId("dag-zoom-pct")).toHaveTextContent("125%");
+    expect(onViewportChange).not.toHaveBeenCalled();
+
+    // Panning emits reason="pan"
+    fireEvent.pointerDown(vp, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(vp, { clientX: 140, clientY: 120 });
+    fireEvent.pointerUp(vp, { clientX: 140, clientY: 120 });
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      { x: 185, y: -15, scale: 1.25 },
+      "pan",
+    );
+
+    // External zoomCommand delta emits reason="zoom"
+    rerender(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+        initialViewport={{ x: 145, y: -35, scale: 1.25 }}
+        zoomCommand={{ id: 1, delta: 0.1 }}
+        onViewportChange={onViewportChange}
+      />,
+    );
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scale: 1.35 }),
+      "zoom",
+    );
+
+    // External zoomCommand fit emits reason="fit"
+    rerender(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+        initialViewport={{ x: 145, y: -35, scale: 1.25 }}
+        zoomCommand={{ id: 2, fit: true }}
+        onViewportChange={onViewportChange}
+      />,
+    );
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ y: 6 }),
+      "fit",
+    );
+  });
 });

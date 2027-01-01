@@ -14,15 +14,18 @@ const setColor = vi.fn();
 const accentMock = { color: null as string | null, isExplicit: false, setColor };
 vi.mock("@/contexts/instance-accent-context", () => ({
   useInstanceAccent: () => accentMock,
+  useOptionalInstanceAccent: () => accentMock,
 }));
 
 vi.mock("@/contexts/instance-name-context", () => ({
   useInstanceName: () => ({ instanceName: null, setInstanceName: vi.fn() }),
+  useOptionalInstanceName: () => ({ instanceName: null, setInstanceName: vi.fn() }),
 }));
 
 const addToast = vi.fn();
 vi.mock("@/components/toast", () => ({
   useToast: () => ({ addToast }),
+  useOptionalToast: () => ({ addToast }),
 }));
 
 function entry(key: string, value: unknown, extra?: Partial<SettingsEntry>): SettingsEntry {

@@ -5,9 +5,9 @@ import {
   type SettingsEntry,
 } from "@/api/client";
 import { commitTelemetryPreference, onTelemetryPreferenceCommit, TELEMETRY_ENABLED_KEY } from "@/lib/palette/telemetry";
-import { useInstanceAccent } from "@/contexts/instance-accent-context";
-import { useInstanceName } from "@/contexts/instance-name-context";
-import { useToast } from "@/components/toast";
+import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
+import { useOptionalInstanceName } from "@/contexts/instance-name-context";
+import { useOptionalToast } from "@/components/toast";
 
 /**
  * The settings dialog's ONE registry seam (the drift-guard rule): the
@@ -43,9 +43,17 @@ export function useSettingsRegistry(options?: {
    *  the toggle's read path never moved and it snaps back to on. */
   requestGuiOff?: () => Promise<boolean>;
 }) {
-  const accent = useInstanceAccent();
-  const { instanceName, setInstanceName } = useInstanceName();
-  const { addToast } = useToast();
+  const accent = useOptionalInstanceAccent();
+  const instanceNameCtx = useOptionalInstanceName();
+  const instanceName = instanceNameCtx?.instanceName ?? null;
+  const setInstanceName = instanceNameCtx?.setInstanceName;
+  const toast = useOptionalToast();
+  const addToast = useCallback(
+    (msg: string, tone?: "info" | "error") => {
+      toast?.addToast(msg, tone);
+    },
+    [toast],
+  );
 
   const [entries, setEntries] = useState<SettingsEntry[]>([]);
   // Values committed while the mount fetch is still in flight are newer than
@@ -56,7 +64,7 @@ export function useSettingsRegistry(options?: {
     let alive = true;
     getSettingsEntries()
       .then((list) => {
-        if (!alive) return;
+        if (!alive || !Array.isArray(list)) return;
         const committed = committedRef.current;
         setEntries(
           committed.size === 0
@@ -89,9 +97,9 @@ export function useSettingsRegistry(options?: {
     const mirrors = new Map<string, unknown>([["instance_name", instanceName]]);
     // The accent context's `color` falls back to the localStorage echo seed
     // while its fetch pends — only an explicit setting is authoritative.
-    if (accent.isExplicit) mirrors.set("instance_color", accent.color);
+    if (accent?.isExplicit) mirrors.set("instance_color", accent.color);
     return entries.map((e) => (mirrors.has(e.key) ? { ...e, value: mirrors.get(e.key) } : e));
-  }, [entries, instanceName, accent.isExplicit, accent.color]);
+  }, [entries, instanceName, accent?.isExplicit, accent?.color]);
 
   const settingValue = useCallback(
     (key: string): unknown =>
@@ -106,7 +114,11 @@ export function useSettingsRegistry(options?: {
           // setColor returns void (optimistic, failure toasts) — resolve
           // immediately so the control never shows a stale error.
           const color = value === null || value === "" ? null : String(value);
-          accent.setColor(color);
+          if (accent) {
+            accent.setColor(color);
+          } else {
+            await postSettings({ instance_color: color });
+          }
           // A clear flips isExplicit false and drops the overlay — write
           // through to the fetched list (the instance_name shape) so the
           // effective read path keeps the cleared value instead of falling
@@ -116,7 +128,11 @@ export function useSettingsRegistry(options?: {
         }
         case "instance_name": {
           const name = value === null || value === "" ? null : String(value);
-          setInstanceName(name);
+          if (setInstanceName) {
+            setInstanceName(name);
+          } else {
+            await postSettings({ instance_name: name });
+          }
           // The context setter is fire-and-forget (failure toasts globally);
           // mirror the write into the list so table rows and the modified dot
           // never wait on a refetch.

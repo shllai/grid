@@ -13,6 +13,11 @@ import {
 } from "@floating-ui/react";
 import { Dialog } from "@/components/dialog";
 import { TtyUsagePopover } from "@/components/minimal-terminal";
+import {
+  BUCKET_META,
+  FRONTIER_FILTER_GROUPS,
+} from "@/components/plan/plan-buckets";
+import { SETTINGS_TAB_LABELS } from "@/components/settings-surface";
 import { HeadsetIcon } from "@/components/sidebar/icons";
 import { useOptionalToast } from "@/components/toast";
 import {
@@ -40,8 +45,11 @@ import {
   adaptGridV2TerminalView,
   adaptGridV2WebviewView,
   gridV2TabAddressView,
+  serializePlanViewportFilters,
 } from "@/lib/grid-v2-view-adapters";
+import { SETTINGS_TABS } from "@/lib/settings-address";
 import type {
+  PlanTabViewport,
   ReconciledTabV2,
   SplitDir,
   TabKind,
@@ -50,6 +58,12 @@ import type {
   WorkspaceSelection,
 } from "@/types/grid-v2";
 import { getOperatorBadgeMeta } from "./grid-v2-pane-tab-bar";
+import type { PlanTabSummary } from "./grid-v2-plan-tab-view";
+
+const PLAN_TOOLBAR_BUCKETS = [
+  ...FRONTIER_FILTER_GROUPS.flatMap((g) => g.buckets),
+  "CONTAINER" as const,
+];
 
 export interface GridV2TabToolbarProps {
   tab: TabV2;
@@ -79,6 +93,9 @@ export interface GridV2TabToolbarProps {
   onUpdateWebviewUrl?: (tabId: string, url: string) => void;
   onUpdateSettingsSection?: (tabId: string, section: string) => void;
   onUpdatePlanMode?: (tabId: string, mode: "dag" | "list") => void;
+  onUpdatePlanViewport?: (tabId: string, viewport: PlanTabViewport) => void;
+  onPlanZoomAction?: (cmd: { delta?: number; fit?: boolean }) => void;
+  planSummary?: PlanTabSummary | null;
   onDragStartTab?: (tabId: string) => void;
   onDragEndTab?: () => void;
 }
@@ -141,6 +158,9 @@ export function GridV2TabToolbar({
   onUpdateWebviewUrl,
   onUpdateSettingsSection,
   onUpdatePlanMode,
+  onUpdatePlanViewport,
+  onPlanZoomAction,
+  planSummary,
   onDragStartTab,
   onDragEndTab,
 }: GridV2TabToolbarProps) {
@@ -159,6 +179,7 @@ export function GridV2TabToolbar({
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [opMenuOpen, setOpMenuOpen] = useState(false);
   const [planOpMenuOpen, setPlanOpMenuOpen] = useState(false);
+  const [planFilterOpen, setPlanFilterOpen] = useState(false);
   const [moveMenuExpanded, setMoveMenuExpanded] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState(tab.title);
@@ -192,6 +213,23 @@ export function GridV2TabToolbar({
   const planOpRole = useRole(planOpFloating.context, { role: "menu" });
   const planOpInteractions = useInteractions([planOpClick, planOpDismiss, planOpRole]);
   useOccludes("transient", planOpMenuOpen);
+
+  const planFilterFloating = useFloating({
+    open: planFilterOpen,
+    onOpenChange: setPlanFilterOpen,
+    placement: "bottom-start",
+    whileElementsMounted: autoUpdate,
+    middleware: [offset(4), flip(), shift({ padding: 8 })],
+  });
+  const planFilterClick = useClick(planFilterFloating.context);
+  const planFilterDismiss = useDismiss(planFilterFloating.context);
+  const planFilterRole = useRole(planFilterFloating.context, { role: "menu" });
+  const planFilterInteractions = useInteractions([
+    planFilterClick,
+    planFilterDismiss,
+    planFilterRole,
+  ]);
+  useOccludes("transient", planFilterOpen);
 
   const exportFloating = useFloating({
     open: exportOpen,
@@ -229,6 +267,9 @@ export function GridV2TabToolbar({
   const showSplitBelowBtn = width >= 420;
   const showExportBtn = width >= 460;
   const showCopyLinkBtn = width >= 520;
+  const showPlanProgress = width >= 380;
+  const showPlanZoomInline = width >= 430;
+  const showPlanProjectRef = width >= 720;
 
   const terminalView =
     tab.kind === "terminal"
@@ -515,9 +556,9 @@ export function GridV2TabToolbar({
           {planView && (
             <div
               data-testid={`grid-v2-toolbar-plan-bar-${tab.id}`}
-              className="flex items-center gap-1.5 min-w-0 overflow-hidden"
+              className="flex items-center gap-1 min-w-0 overflow-hidden"
             >
-              {onUpdatePlanMode && (
+              {(onUpdatePlanViewport || onUpdatePlanMode) && (
                 <div
                   role="group"
                   aria-label="Plan view mode"
@@ -531,7 +572,13 @@ export function GridV2TabToolbar({
                         type="button"
                         data-testid={`grid-v2-plan-mode-${tab.id}-${mode}`}
                         aria-pressed={active}
-                        onClick={() => onUpdatePlanMode(tab.id, mode)}
+                        onClick={() => {
+                          if (onUpdatePlanMode) {
+                            onUpdatePlanMode(tab.id, mode);
+                          } else if (onUpdatePlanViewport) {
+                            onUpdatePlanViewport(tab.id, { ...planView.viewport, mode });
+                          }
+                        }}
                         className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
                           active
                             ? "bg-accent/20 text-accent font-semibold"
@@ -544,14 +591,222 @@ export function GridV2TabToolbar({
                   })}
                 </div>
               )}
-              {planView.projectRef && (
-                <span className="truncate text-[11px] text-text-secondary hidden sm:inline">
+
+              {showPlanProgress && planSummary && (
+                <span
+                  data-testid={`grid-v2-plan-progress-${tab.id}`}
+                  title={`${planSummary.done} of ${planSummary.total} issues done`}
+                  className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[10px] text-text-secondary tabular-nums shrink-0"
+                >
+                  {planSummary.done}/{planSummary.total}
+                </span>
+              )}
+
+              {showPlanProjectRef && planView.projectRef && (
+                <span className="truncate text-[11px] text-text-secondary max-w-[140px]">
                   {planView.projectRef}
                 </span>
               )}
-              <span className="text-[10px] text-text-muted tabular-nums shrink-0 hidden md:inline">
-                {Math.round((planView.viewport.zoom ?? 1) * 100)}%
-              </span>
+
+              {(planView.viewport.mode ?? "dag") === "dag" &&
+                showPlanZoomInline &&
+                onPlanZoomAction && (
+                  <div
+                    role="group"
+                    aria-label="DAG zoom controls"
+                    className="inline-flex items-center gap-0.5 rounded border border-border bg-bg-primary px-1 py-0.5 shrink-0"
+                  >
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-zoom-out-${tab.id}`}
+                      aria-label="Zoom DAG out"
+                      title="Zoom out"
+                      onClick={() => onPlanZoomAction({ delta: -0.1 })}
+                      className="rounded px-1 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                    >
+                      −
+                    </button>
+                    <span
+                      data-testid={`grid-v2-plan-zoom-pct-${tab.id}`}
+                      className="min-w-[3.2ch] text-center text-[10px] text-text-muted tabular-nums"
+                    >
+                      {Math.round((planSummary?.zoom ?? planView.viewport.zoom ?? 1) * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-zoom-in-${tab.id}`}
+                      aria-label="Zoom DAG in"
+                      title="Zoom in"
+                      onClick={() => onPlanZoomAction({ delta: 0.1 })}
+                      className="rounded px-1 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-zoom-fit-${tab.id}`}
+                      aria-label="Fit DAG"
+                      title="Fit DAG"
+                      onClick={() => onPlanZoomAction({ fit: true })}
+                      className="rounded px-1 text-[10px] text-text-secondary hover:text-text-primary hover:bg-bg-hover"
+                    >
+                      Fit
+                    </button>
+                  </div>
+                )}
+
+              {(planView.viewport.mode ?? "dag") === "dag" && !onPlanZoomAction && (
+                <span className="text-[10px] text-text-muted tabular-nums shrink-0 hidden md:inline">
+                  {Math.round((planView.viewport.zoom ?? 1) * 100)}%
+                </span>
+              )}
+
+              {onUpdatePlanViewport && (
+                <>
+                  <button
+                    ref={planFilterFloating.refs.setReference}
+                    type="button"
+                    data-testid={`grid-v2-plan-filter-btn-${tab.id}`}
+                    aria-expanded={planFilterOpen}
+                    title="Filter plan issues"
+                    {...planFilterInteractions.getReferenceProps()}
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] shrink-0 ${
+                      planView.filters.bucket !== "ALL" || planView.filters.showCanceled
+                        ? "border-accent/60 bg-accent/15 text-accent"
+                        : "border-border bg-bg-primary text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    <span>
+                      {planView.filters.bucket !== "ALL"
+                        ? BUCKET_META[planView.filters.bucket].short
+                        : "Filter"}
+                    </span>
+                    {planView.filters.showCanceled && (
+                      <span aria-hidden="true" className="text-[9px]">
+                        +Can
+                      </span>
+                    )}
+                    <span aria-hidden="true">▾</span>
+                  </button>
+                  {planFilterOpen && (
+                    <FloatingPortal>
+                      <div
+                        ref={planFilterFloating.refs.setFloating}
+                        style={planFilterFloating.floatingStyles}
+                        data-testid={`grid-v2-plan-filter-menu-${tab.id}`}
+                        className="z-50 w-56 rounded border border-border bg-bg-card p-1.5 shadow-xl font-mono text-xs space-y-1"
+                        {...planFilterInteractions.getFloatingProps()}
+                      >
+                        <div className="px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-text-muted">
+                          Bucket filter
+                        </div>
+                        <div className="flex flex-wrap gap-1 px-1">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid={`grid-v2-plan-filter-bucket-${tab.id}-ALL`}
+                            aria-pressed={planView.filters.bucket === "ALL"}
+                            onClick={() => {
+                              onUpdatePlanViewport(tab.id, {
+                                ...planView.viewport,
+                                filters: serializePlanViewportFilters(
+                                  { ...planView.filters, bucket: "ALL" },
+                                  planView.viewport.filters,
+                                ),
+                              });
+                            }}
+                            className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                              planView.filters.bucket === "ALL"
+                                ? "border-accent bg-accent/15 text-accent font-semibold"
+                                : "border-border text-text-secondary hover:text-text-primary"
+                            }`}
+                          >
+                            All
+                          </button>
+                          {PLAN_TOOLBAR_BUCKETS.map((bk) => {
+                            const active = planView.filters.bucket === bk;
+                            const meta = BUCKET_META[bk];
+                            return (
+                              <button
+                                key={bk}
+                                type="button"
+                                role="menuitem"
+                                data-testid={`grid-v2-plan-filter-bucket-${tab.id}-${bk}`}
+                                aria-pressed={active}
+                                onClick={() => {
+                                  const nextShowCanceled =
+                                    bk === "CANCELED" ? true : planView.filters.showCanceled;
+                                  onUpdatePlanViewport(tab.id, {
+                                    ...planView.viewport,
+                                    filters: serializePlanViewportFilters(
+                                      {
+                                        ...planView.filters,
+                                        bucket: active ? "ALL" : bk,
+                                        showCanceled: nextShowCanceled,
+                                      },
+                                      planView.viewport.filters,
+                                    ),
+                                  });
+                                }}
+                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                                  active
+                                    ? "border-accent bg-accent/15 text-accent font-semibold"
+                                    : "border-border text-text-secondary hover:text-text-primary"
+                                }`}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full shrink-0"
+                                  style={{ background: meta.color }}
+                                />
+                                {meta.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="border-t border-border pt-1 px-1">
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={planView.filters.showCanceled}
+                            data-testid={`grid-v2-plan-filter-canceled-${tab.id}`}
+                            onClick={() => {
+                              const nextCanceled = !planView.filters.showCanceled;
+                              const nextBucket =
+                                !nextCanceled && planView.filters.bucket === "CANCELED"
+                                  ? "ALL"
+                                  : planView.filters.bucket;
+                              onUpdatePlanViewport(tab.id, {
+                                ...planView.viewport,
+                                filters: serializePlanViewportFilters(
+                                  {
+                                    ...planView.filters,
+                                    bucket: nextBucket,
+                                    showCanceled: nextCanceled,
+                                  },
+                                  planView.viewport.filters,
+                                ),
+                              });
+                            }}
+                            className="flex w-full items-center justify-between rounded px-1.5 py-1 text-left text-[11px] text-text-primary hover:bg-bg-hover"
+                          >
+                            <span>Show canceled</span>
+                            <span
+                              className={`text-[10px] ${
+                                planView.filters.showCanceled
+                                  ? "text-accent font-semibold"
+                                  : "text-text-muted"
+                              }`}
+                            >
+                              {planView.filters.showCanceled ? "ON" : "OFF"}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </FloatingPortal>
+                  )}
+                </>
+              )}
+
               {planBinding && (onAssignPlanOperator || onClearPlanOperator) && (
                 <>
                   <button
@@ -675,8 +930,10 @@ export function GridV2TabToolbar({
               data-testid={`grid-v2-toolbar-settings-sections-${tab.id}`}
               className="inline-flex items-center gap-1 min-w-0 overflow-x-auto"
             >
-              {["hosts", "connections", "appearance"].map((sec) => {
+              {SETTINGS_TABS.map((sec) => {
                 const active = settingsView.section === sec;
+                const label =
+                  sec === "all" && width < 520 ? "All" : SETTINGS_TAB_LABELS[sec];
                 return (
                   <button
                     key={sec}
@@ -686,11 +943,11 @@ export function GridV2TabToolbar({
                     onClick={() => onUpdateSettingsSection(tab.id, sec)}
                     className={`rounded border px-1.5 py-0.5 text-[10px] shrink-0 ${
                       active
-                        ? "border-accent text-accent bg-accent/10"
+                        ? "border-accent text-accent bg-accent/10 font-semibold"
                         : "border-border text-text-secondary hover:text-text-primary"
                     }`}
                   >
-                    {sec}
+                    {label}
                   </button>
                 );
               })}
@@ -1048,6 +1305,48 @@ export function GridV2TabToolbar({
                         Respawn Terminal
                       </button>
                     )}
+                  </>
+                )}
+
+                {planView && (planView.viewport.mode ?? "dag") === "dag" && onPlanZoomAction && (
+                  <>
+                    <div className="my-1 border-t border-border" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid={`grid-v2-menu-plan-zoom-in-${tab.id}`}
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        onPlanZoomAction({ delta: 0.1 });
+                      }}
+                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                    >
+                      <span>Zoom DAG in</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid={`grid-v2-menu-plan-zoom-out-${tab.id}`}
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        onPlanZoomAction({ delta: -0.1 });
+                      }}
+                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                    >
+                      <span>Zoom DAG out</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid={`grid-v2-menu-plan-zoom-fit-${tab.id}`}
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        onPlanZoomAction({ fit: true });
+                      }}
+                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                    >
+                      <span>Fit DAG</span>
+                    </button>
                   </>
                 )}
 

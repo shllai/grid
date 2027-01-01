@@ -99,6 +99,10 @@ export interface MockV2HostState {
 
 const CLOSED_TAB_KINDS = new Set<TabKind>(["terminal", "webview", "plan", "settings"]);
 
+function docHostFallback(state: MockV2HostState): string {
+  return state.snapshot.workspace?.host_id ?? "host_y8m4k2qx7n3p";
+}
+
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -499,6 +503,15 @@ export class GridV2MockServer {
     keys?: string[];
     enter?: boolean;
   }> = [];
+  private readonly mockSettings = new Map<string, unknown>([
+    ["auto_name", false],
+    ["pr_nudge", true],
+    ["ssh_host", "aws-01"],
+    ["instance_name", null],
+    ["instance_color", null],
+    ["telemetry.enabled", true],
+    ["log_level", "info"],
+  ]);
 
   constructor(opts?: { seedDefaults?: boolean; richHarness?: boolean }) {
     if (opts?.seedDefaults !== false) {
@@ -690,13 +703,15 @@ export class GridV2MockServer {
     const u = new URL(pathWithQuery, "http://grid.local");
     const pathname = u.pathname;
 
-    this.requestLog.push({
-      hostId,
-      method: upperMethod,
-      path: pathWithQuery,
-      apiVersionHeader: headers.get(GRID_V2_API_VERSION_HEADER),
-      body: rawBody,
-    });
+    if (pathname === "/api/health" || pathname.startsWith("/api/grid/")) {
+      this.requestLog.push({
+        hostId,
+        method: upperMethod,
+        path: pathWithQuery,
+        apiVersionHeader: headers.get(GRID_V2_API_VERSION_HEADER),
+        body: rawBody,
+      });
+    }
 
     const state = this.hosts.get(hostId);
     if (!state) {
@@ -733,6 +748,307 @@ export class GridV2MockServer {
           },
         },
       };
+    }
+
+    // Supporting Settings & Plans mock endpoints for /__grid-v2 & E2E
+    if (upperMethod === "GET" && pathname === "/api/plans") {
+      const bindings = state.snapshot.workspace?.plan_bindings ?? [];
+      const plans = bindings.map((b) => ({
+        slug_id: b.project_slug,
+        name: b.project_slug === "960a9fcf1722" ? "Grid Pages" : b.project_slug,
+        url: `https://linear.app/${b.org_slug}/project/${b.project_slug}`,
+        org_slug: b.org_slug,
+        org_name: b.org_slug,
+        workspaces: [docHostFallback(state)],
+        counts: {
+          needs_you: 1,
+          ai_ready: 1,
+          running: 1,
+          in_review: 1,
+          waiting_capacity: 0,
+          blocked: 1,
+          backlog: 0,
+          done: 1,
+        },
+        plan_complete: false,
+      }));
+      return { status: 200, body: { configured: true, plans } };
+    }
+
+    const planDetailMatch = pathname.match(/^\/api\/plans\/([^/]+)$/);
+    if (upperMethod === "GET" && planDetailMatch) {
+      const slugId = decodeURIComponent(planDetailMatch[1]);
+      const binding = state.snapshot.workspace?.plan_bindings.find(
+        (b) => b.project_slug === slugId || b.plan_key === slugId,
+      );
+      const orgSlug = binding?.org_slug ?? "shllai";
+      const projectName =
+        slugId === "960a9fcf1722"
+          ? "Grid Pages"
+          : slugId === "plan-alpha-2026"
+            ? "Plan Alpha"
+            : `Plan ${slugId}`;
+      const issues = [
+        {
+          identifier: "SHL-188",
+          title: "First-class Plan & Settings Tabs",
+          url: `https://linear.app/${orgSlug}/issue/SHL-188`,
+          description: "Render Plan DAG and Settings inside first-class Tabs.",
+          kind: "build",
+          actor: "ai",
+          repo: "grid",
+          canonical_state: "In Progress",
+          bucket: "AI_RUNNING",
+          unlock_count: 1,
+          reason: "Active worker executing",
+          blocks: ["SHL-192"],
+          blocked_by: [],
+          unmet_blockers: [],
+          canceled_blockers: [],
+          result: null,
+          tabs: [],
+          pr: null,
+        },
+        {
+          identifier: "SHL-192",
+          title: "Role-based Operator handoff",
+          url: `https://linear.app/${orgSlug}/issue/SHL-192`,
+          description: "Bind Host and Plan Operators cleanly.",
+          kind: "build",
+          actor: "ai",
+          repo: "grid",
+          canonical_state: "Done",
+          bucket: "DONE",
+          unlock_count: 0,
+          reason: "",
+          blocks: [],
+          blocked_by: ["SHL-188"],
+          unmet_blockers: [],
+          canceled_blockers: [],
+          result: null,
+          tabs: [],
+          pr: null,
+        },
+        {
+          identifier: "SHL-199",
+          title: "Adaptive Pane Tab Bar & Toolbar",
+          url: `https://linear.app/${orgSlug}/issue/SHL-199`,
+          description: "Decide toolbar overflow folding thresholds.",
+          kind: "decision",
+          actor: "human",
+          repo: "grid",
+          canonical_state: "Needs Input",
+          bucket: "HITL_ACTIONABLE",
+          unlock_count: 2,
+          reason: "Needs confirmation on narrow breakpoints",
+          blocks: [],
+          blocked_by: [],
+          unmet_blockers: [],
+          canceled_blockers: [],
+          result: null,
+          tabs: [],
+          pr: null,
+        },
+        {
+          identifier: "SHL-159",
+          title: "Deprecated onboarding detour",
+          url: `https://linear.app/${orgSlug}/issue/SHL-159`,
+          description: "Superseded by workspace Tabs.",
+          kind: "research",
+          actor: "ai",
+          repo: "grid",
+          canonical_state: "Canceled",
+          bucket: "CANCELED",
+          unlock_count: 0,
+          reason: "Canceled",
+          blocks: [],
+          blocked_by: [],
+          unmet_blockers: [],
+          canceled_blockers: [],
+          result: null,
+          tabs: [],
+          pr: null,
+        },
+      ];
+      return {
+        status: 200,
+        body: {
+          project: {
+            id: slugId,
+            slug_id: slugId,
+            name: projectName,
+            url: `https://linear.app/${orgSlug}/project/${slugId}`,
+            org_slug: orgSlug,
+            org_name: orgSlug,
+            policy: {
+              authority: "build",
+              merge_mode: "cherry-pick-ladder",
+              review_cap: 3,
+            },
+          },
+          workspaces: [docHostFallback(state)],
+          issues,
+          human_queue: ["SHL-199"],
+          clear_queue: [],
+          hitl_quiescent: false,
+          plan_complete: false,
+        },
+      };
+    }
+
+    if (upperMethod === "GET" && pathname === "/api/settings") {
+      return {
+        status: 200,
+        body: {
+          settings: [
+            {
+              key: "auto_name",
+              kind: "bool",
+              default: "false",
+              description: "Name tabs from the running command",
+              category: "behavior",
+              ui: true,
+              live: true,
+              value: this.mockSettings.get("auto_name") ?? false,
+            },
+            {
+              key: "pr_nudge",
+              kind: "bool",
+              default: "true",
+              description: "Send automatic CI failure nudges",
+              category: "behavior",
+              ui: true,
+              live: true,
+              value: this.mockSettings.get("pr_nudge") ?? true,
+            },
+            {
+              key: "ssh_host",
+              kind: "string",
+              default: "",
+              description: "SSH host for deeplinks",
+              category: "connectivity",
+              ui: true,
+              live: true,
+              value: this.mockSettings.get("ssh_host") ?? null,
+            },
+            {
+              key: "instance_name",
+              kind: "string",
+              default: "",
+              description: "Display name",
+              category: "identity",
+              ui: true,
+              live: true,
+              value: this.mockSettings.get("instance_name") ?? null,
+            },
+            {
+              key: "instance_color",
+              kind: "color",
+              default: "",
+              description: "Host accent color",
+              category: "appearance",
+              ui: true,
+              live: true,
+              value: this.mockSettings.get("instance_color") ?? null,
+            },
+            {
+              key: "telemetry.enabled",
+              kind: "bool",
+              default: "true",
+              description: "Anonymous usage telemetry",
+              category: "behavior",
+              ui: true,
+              live: true,
+              value: this.mockSettings.get("telemetry.enabled") ?? true,
+            },
+            {
+              key: "log_level",
+              kind: "enum",
+              default: "info",
+              description: "Log verbosity",
+              category: "advanced",
+              ui: true,
+              live: false,
+              options: ["info", "debug"],
+              value: this.mockSettings.get("log_level") ?? "info",
+            },
+          ],
+        },
+      };
+    }
+
+    if (upperMethod === "POST" && pathname === "/api/settings") {
+      if (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)) {
+        for (const [k, v] of Object.entries(rawBody as Record<string, unknown>)) {
+          this.mockSettings.set(k, v);
+        }
+      }
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (upperMethod === "GET" && pathname === "/api/daemon/autostart") {
+      return {
+        status: 200,
+        body: {
+          supported: true,
+          summary: "off",
+          status: {
+            platform: "linux",
+            registered: false,
+            enabled: false,
+            starts_at: "",
+            stale: false,
+          },
+        },
+      };
+    }
+
+    if (upperMethod === "GET" && pathname === "/api/linear/auth/status") {
+      return {
+        status: 200,
+        body: { configured: true, oauth_client_id_configured: true, accounts: [] },
+      };
+    }
+
+    if (upperMethod === "GET" && pathname === "/api/tailscale/status") {
+      return {
+        status: 200,
+        body: {
+          state: "off",
+          enabled: false,
+          desiredHostname: "hk-aws-01",
+          assignedHostname: "",
+          hostnameSuffixed: false,
+          fqdn: "",
+          url: "",
+          authUrl: "",
+          lockCommand: "",
+          account: "",
+          tailnet: "",
+          allowTailnetMembers: false,
+          tagged: false,
+          hostTailscaleServeUrl: "",
+          canonicalUrl: state.snapshot.workspace?.canonical_origin ?? "",
+          error: "",
+          hint: "",
+          docsUrl: "",
+        },
+      };
+    }
+
+    if (upperMethod === "GET" && pathname === "/api/hosts") {
+      return {
+        status: 200,
+        body: { self: { hostname: state.snapshot.workspace?.name ?? hostId, os: "linux" }, hosts: [] },
+      };
+    }
+
+    if ((upperMethod === "GET" || upperMethod === "POST") && pathname === "/api/hosts/check") {
+      return { status: 200, body: { results: [] } };
+    }
+
+    if (upperMethod === "GET" && (pathname.startsWith("/api/gig/") || pathname === "/api/fab-config")) {
+      return { status: 200, body: { installed: false } };
     }
 
     // GET /api/grid/workspace

@@ -144,6 +144,10 @@ export function usePaletteActions(): PaletteAction[] {
   return ctx.allActions;
 }
 
+export function useOptionalPaletteActions(): PaletteAction[] | null {
+  return useContext(PaletteActionsStateContext)?.allActions ?? null;
+}
+
 /**
  * The layout-level GLOBAL groups, reactively. Safe for routes to subscribe:
  * this channel's value changes only when the `globalActions` prop changes —

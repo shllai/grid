@@ -168,7 +168,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
    * 2. Verify `sidebar-plan-org-<slug>` pills render for both `shllai` and
    *    `acme` rows, and hovering a row shows `plan-flyout-org-badge` on the
    *    flyout card.
-   * 3. Navigate into `/plan/573761b6c268` and verify `plan-org-badge` displays
+   * 3. Open `/plan/573761b6c268` and verify `plan-org-badge` displays
    *    `shllai` in the desktop Plan DAG header.
    * 4. Open `?settings=connections` (the backend OAuth redirect alias),
    *    disconnect `acme`, close Settings, and verify the single-org Plan DAG
@@ -201,7 +201,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(page.getByTestId("plan-flyout-org-badge")).toHaveText("shllai");
 
     // Plan DAG header displays org pill on desktop.
-    await sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link").click();
+    await page.goto(`/plan/${PLAN_ID}`);
     await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
     await expect(page.getByTestId("plan-org-badge")).toHaveText("shllai");
 
@@ -239,8 +239,8 @@ test.describe("Linear Auth & Multi-Org Badges — Mobile (375x812)", () => {
    *    second account (`acme`) via the collapsible write-only API key form.
    * 2. Close Settings, open the mobile navigation drawer, and verify both
    *    `sidebar-plan-org-<slug>` pills render cleanly inside the 375px drawer.
-   * 3. Tap the `Grid Cutover` plan to open `/plan/573761b6c268` and verify
-   *    `mobile-plan-org-badge` displays `shllai` with no horizontal overflow.
+   * 3. Open `/plan/573761b6c268` and verify `mobile-plan-org-badge`
+   *    displays `shllai` with no horizontal overflow.
    */
   test("mobile Settings Linear card, drawer multi-org badges, and mobile Plan header badge without overflow", async ({
     page,
@@ -281,7 +281,7 @@ test.describe("Linear Auth & Multi-Org Badges — Mobile (375x812)", () => {
     await expect(drawer.getByTestId(`sidebar-plan-org-${ACME_PLAN_ID}`)).toHaveText("acme");
 
     // Navigate to Plan DAG on mobile and verify mobile org pill.
-    await drawer.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link").click();
+    await page.goto(`/plan/${PLAN_ID}`);
     await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
     await expect(page.getByTestId("mobile-plan-org-badge")).toHaveText("shllai");
 

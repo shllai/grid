@@ -16,10 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	_ "modernc.org/sqlite"
 
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
+	"grid/internal/planbindings"
 )
 
 func loadGridV2Fixture(t *testing.T, name string, dst any) {
@@ -756,5 +758,195 @@ func TestGridV2Handler_AllRemainingLayoutRoutesAndErrorEnvelopes(t *testing.T) {
 	_ = json.Unmarshal(raw, &opResp)
 	if opResp.Status != gridv2.OpStatusUnknown {
 		t.Fatalf("op status = %q, want unknown", opResp.Status)
+	}
+}
+
+func TestGridV2Handler_PlanReadManyViewportsCloseWithoutStoppingAndSettingsSections(t *testing.T) {
+	var wsFixture struct {
+		ForbiddenPrivateKeys []string `json:"forbidden_private_keys"`
+	}
+	loadGridV2Fixture(t, "workspace.json", &wsFixture)
+	forbidden := wsFixture.ForbiddenPrivateKeys
+
+	st := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName:     "aws-01",
+		CanonicalOrigin: "https://hk-aws-01.bat-ordinal.ts.net",
+	})
+	pbSvc := planbindings.NewService(gridpages.NewPlanBindingsCoordinator(st))
+	pbHandler := NewPlanBindingsHandler(pbSvc)
+
+	svc := gridpages.NewService(st, nil, gridpages.ServiceOptions{})
+	defer func() { _ = svc.Close() }()
+
+	srv := httptest.NewServer(NewGridV2Handler(svc, GridV2HandlerOptions{
+		MountExtraRoutes: func(r chi.Router) {
+			pbHandler.RegisterRoutes(r)
+		},
+	}))
+	defer srv.Close()
+
+	h := map[string]string{gridv2.HeaderAPIVersion: "2"}
+
+	// Seed Operator Page + Terminal Tab directly in the store (no live gmuxd required for Plan/Settings HTTP Tab tests).
+	opPage, err := st.CreatePage(context.Background(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Ops",
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "Operator",
+			Role:  "operator",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: "/tmp"},
+			},
+		},
+	}, gridpages.TerminalBinding{TerminalID: 301, LastIncarnation: 1})
+	if err != nil {
+		t.Fatalf("seed operator page: %v", err)
+	}
+
+	// Bind plan to Operator Tab via HTTP POST /api/grid/plan-bindings/bind.
+	status, raw := doV2Req(t, srv.URL, http.MethodPost, gridv2.PathPlanBindingsBind, h, gridv2.BindPlanReq{
+		ExpectedRev:   opPage.Workspace.Rev,
+		PlanKey:       "shllai:960a9fcf1722",
+		OperatorTabID: opPage.Tab.ID,
+		OperatorRoot:  "/tmp/grid",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("bind plan = %d: %s", status, string(raw))
+	}
+	var bindResp gridv2.PlanBindingMutationResp
+	_ = json.Unmarshal(raw, &bindResp)
+
+	// Split Operator with Plan Tab A, and create Plan Tab B in the same Pane (read-many).
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.TabSplitPath(opPage.Tab.ID), h, gridv2.SplitTabReq{
+		ExpectedRev: bindResp.Rev,
+		Dir:         gridv2.SplitHorizontal,
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabPlan,
+			Title: "Plan View A",
+			Plan: &gridv2.PlanTabSpec{
+				ProjectRef: "shllai:960a9fcf1722",
+				Viewport:   &gridv2.PlanTabViewport{Mode: gridv2.PlanViewportDAG, PanX: 10, PanY: 20, Zoom: 1.0},
+			},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("split plan A = %d: %s", status, string(raw))
+	}
+	assertNoForbiddenKeys(t, "POST /api/grid/tabs/{id}/split (plan)", raw, forbidden)
+	var planA gridv2.TabMutationResp
+	_ = json.Unmarshal(raw, &planA)
+
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabs, h, gridv2.CreateTabReq{
+		ExpectedRev: planA.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTabPane, AnchorTabID: planA.Tab.ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabPlan,
+			Title: "Plan View B",
+			Plan: &gridv2.PlanTabSpec{
+				ProjectRef: "shllai:960a9fcf1722",
+				Viewport:   &gridv2.PlanTabViewport{Mode: gridv2.PlanViewportDAG, PanX: -50, PanY: 60, Zoom: 0.8},
+			},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create plan B = %d: %s", status, string(raw))
+	}
+	var planB gridv2.TabMutationResp
+	_ = json.Unmarshal(raw, &planB)
+
+	// Update Plan View A independently.
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.TabUpdatePath(planA.Tab.ID), h, gridv2.UpdateTabReq{
+		ExpectedRev: planB.Workspace.Rev,
+		Viewport: &gridv2.PlanTabViewport{
+			Mode:    gridv2.PlanViewportList,
+			PanX:    180,
+			PanY:    -30,
+			Zoom:    1.2,
+			Filters: map[string]string{"bucket": "HITL_ACTIONABLE", "show_canceled": "true"},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("update plan A viewport = %d: %s", status, string(raw))
+	}
+	assertNoForbiddenKeys(t, "POST /api/grid/tabs/{id}/update (viewport)", raw, forbidden)
+	var updA gridv2.TabMutationResp
+	_ = json.Unmarshal(raw, &updA)
+
+	if updA.Workspace.Tabs[planB.Tab.ID].Plan.Viewport.Mode != gridv2.PlanViewportDAG ||
+		updA.Workspace.Tabs[planB.Tab.ID].Plan.Viewport.Zoom != 0.8 {
+		t.Fatalf("plan B viewport leaked from plan A update: %+v", updA.Workspace.Tabs[planB.Tab.ID].Plan.Viewport)
+	}
+
+	// Close ALL Plan Tabs without confirm_active_work; verify bindings & Operator remain intact.
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.TabClosePath(planA.Tab.ID), h, gridv2.CloseTabReq{
+		ExpectedRev: updA.Workspace.Rev,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("close plan A = %d: %s", status, string(raw))
+	}
+	var closeA gridv2.CloseTabResp
+	_ = json.Unmarshal(raw, &closeA)
+
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.TabClosePath(planB.Tab.ID), h, gridv2.CloseTabReq{
+		ExpectedRev: closeA.Workspace.Rev,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("close plan B = %d: %s", status, string(raw))
+	}
+	var closeB gridv2.CloseTabResp
+	_ = json.Unmarshal(raw, &closeB)
+
+	status, raw = doV2Req(t, srv.URL, http.MethodGet, gridv2.PathPlanBindings, h, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET plan-bindings = %d: %s", status, string(raw))
+	}
+	assertNoForbiddenKeys(t, "GET /api/grid/plan-bindings", raw, forbidden)
+	var listed gridv2.ListPlanBindingsResp
+	_ = json.Unmarshal(raw, &listed)
+	if len(listed.Bindings) != 1 || listed.Bindings[0].OperatorTabID != opPage.Tab.ID {
+		t.Fatalf("expected binding and operator preserved after closing all plan tabs, got %+v", listed.Bindings)
+	}
+
+	// Create Settings Tab, cycle all 6 canonical sections, and close cleanly.
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabs, h, gridv2.CreateTabReq{
+		ExpectedRev: closeB.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementFocused, PageID: opPage.Page.ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:     gridv2.TabSettings,
+			Title:    "Settings",
+			Settings: &gridv2.SettingsTabSpec{Section: "general"},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create settings tab = %d: %s", status, string(raw))
+	}
+	var settingsResp gridv2.TabMutationResp
+	_ = json.Unmarshal(raw, &settingsResp)
+	rev := settingsResp.Workspace.Rev
+
+	for _, sec := range []string{"general", "appearance", "agents", "hosts", "shortcuts", "all"} {
+		secVal := sec
+		status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.TabUpdatePath(settingsResp.Tab.ID), h, gridv2.UpdateTabReq{
+			ExpectedRev: rev,
+			Section:     &secVal,
+		})
+		if status != http.StatusOK {
+			t.Fatalf("update settings section %q = %d: %s", sec, status, string(raw))
+		}
+		assertNoForbiddenKeys(t, "POST /api/grid/tabs/{id}/update (settings)", raw, forbidden)
+		var secMut gridv2.TabMutationResp
+		_ = json.Unmarshal(raw, &secMut)
+		if secMut.Tab.Settings == nil || secMut.Tab.Settings.Section != sec {
+			t.Fatalf("section = %+v, want %q", secMut.Tab.Settings, sec)
+		}
+		rev = secMut.Workspace.Rev
+	}
+
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.TabClosePath(settingsResp.Tab.ID), h, gridv2.CloseTabReq{
+		ExpectedRev: rev,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("close settings tab = %d: %s", status, string(raw))
 	}
 }

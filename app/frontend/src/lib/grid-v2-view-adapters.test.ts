@@ -7,10 +7,14 @@ import {
   adaptGridV2TerminalView,
   adaptGridV2WebviewView,
   computeCollapsedPageRollup,
+  findPlanBindingForProjectRef,
   gridV2PageToSidebarModel,
   gridV2TabAddressView,
   gridV2TabToWindowInfo,
   parseGridV2ContextUsage,
+  parsePlanViewportFilters,
+  resolvePlanSlugFromProjectRef,
+  serializePlanViewportFilters,
 } from "./grid-v2-view-adapters";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 
@@ -313,5 +317,89 @@ describe("grid-v2-view-adapters", () => {
     expect(jsonWin.agentProvider).toBe("pi");
     expect(parseGridV2ContextUsage("invalid|only|3")).toBeUndefined();
     expect(parseGridV2ContextUsage("{bad json")).toBeUndefined();
+  });
+
+  it("normalizes Settings sections (including legacy connections/remote) and resolves qualified and bare Plan project_ref values", () => {
+    const doc = withOrigin.workspace!;
+    const selection = withOrigin.selection;
+
+    expect(
+      adaptGridV2SettingsView(
+        {
+          ...doc.tabs["tab_5dq9g4k8ns3a"],
+          settings: { section: "connections" },
+        },
+        selection,
+      ),
+    ).toMatchObject({
+      section: "hosts",
+      address: { tab: "hosts", section: "linear" },
+    });
+
+    expect(
+      adaptGridV2SettingsView(
+        {
+          ...doc.tabs["tab_5dq9g4k8ns3a"],
+          settings: { section: "remote/other-hosts" },
+        },
+        selection,
+      ),
+    ).toMatchObject({
+      section: "hosts",
+      address: { tab: "hosts", section: "list" },
+    });
+
+    expect(
+      adaptGridV2SettingsView(
+        {
+          ...doc.tabs["tab_5dq9g4k8ns3a"],
+          settings: undefined,
+        },
+        selection,
+      ),
+    ).toMatchObject({
+      section: "general",
+      address: { tab: "general" },
+    });
+
+    expect(resolvePlanSlugFromProjectRef("shllai:960a9fcf1722")).toBe("960a9fcf1722");
+    expect(resolvePlanSlugFromProjectRef("960a9fcf1722")).toBe("960a9fcf1722");
+    expect(
+      findPlanBindingForProjectRef(doc.plan_bindings, "960a9fcf1722")?.plan_key,
+    ).toBe("shllai:960a9fcf1722");
+
+    const barePlan = adaptGridV2PlanView(
+      {
+        ...doc.tabs["tab_8cj5t3b7hm2e"],
+        plan: {
+          project_ref: "960a9fcf1722",
+          viewport: {
+            mode: "list",
+            filters: { bucket: "HITL_ACTIONABLE", show_canceled: "true" },
+          },
+        },
+      },
+      doc,
+      selection,
+    );
+    expect(barePlan.slugId).toBe("960a9fcf1722");
+    expect(barePlan.binding?.operator_tab_id).toBe("tab_7kf3m9x2qp4d");
+    expect(barePlan.filters).toEqual({ bucket: "HITL_ACTIONABLE", showCanceled: true });
+
+    expect(
+      parsePlanViewportFilters({ bucket: "UNKNOWN_BUCKET", show_canceled: "0" }),
+    ).toEqual({ bucket: "ALL", showCanceled: false });
+
+    expect(
+      serializePlanViewportFilters(
+        { bucket: "DONE", showCanceled: true, query: "dag" },
+        { state: "active" },
+      ),
+    ).toEqual({
+      state: "active",
+      bucket: "DONE",
+      show_canceled: "true",
+      query: "dag",
+    });
   });
 });

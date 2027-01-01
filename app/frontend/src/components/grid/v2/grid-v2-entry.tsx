@@ -27,6 +27,7 @@ import {
   type ResolveAndFocusReason,
 } from "@/contexts/grid-v2-workspace-context";
 import { useRegisterOptionalPaletteActions } from "@/contexts/palette-actions-context";
+import { usePlanQueue } from "@/contexts/plan-context";
 import { useOptionalRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
@@ -41,6 +42,7 @@ import {
   copyGridV2TabLink,
   triggerGridV2TabExport,
 } from "@/lib/grid-v2-tab-actions";
+import { resolvePlanSlugFromProjectRef } from "@/lib/grid-v2-view-adapters";
 import type { HostConnection } from "@/lib/host-connection";
 import { onShellDeepLinkError, type DeepLinkErrorPayload } from "@/lib/shell";
 import {
@@ -50,7 +52,14 @@ import {
 } from "@/lib/keybindings";
 import { isModalOpen } from "@/lib/overlay-presence";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
-import type { NewTabSpec, SplitDir, TabKind, TabMoveTarget } from "@/types/grid-v2";
+import {
+  allTabIds,
+  type NewTabSpec,
+  type PlanTabViewport,
+  type SplitDir,
+  type TabKind,
+  type TabMoveTarget,
+} from "@/types/grid-v2";
 import { GridV2CloseConfirmDialog } from "./grid-v2-close-confirm-dialog";
 import { GridV2Footer } from "./grid-v2-footer";
 import {
@@ -58,6 +67,10 @@ import {
   type PendingOperatorTakeover,
 } from "./grid-v2-operator-handoff-dialog";
 import { GridV2PageCompose } from "./grid-v2-page-compose";
+import {
+  GridV2PlanPickerDialog,
+  type GridV2PlanPickerChoice,
+} from "./grid-v2-plan-picker-dialog";
 import { GridV2Sidebar } from "./grid-v2-sidebar";
 import { GridV2Stage } from "./grid-v2-stage";
 
@@ -98,23 +111,25 @@ export interface GridV2ShellEntryProps {
   liveViews?: boolean;
 }
 
-function defaultSpecForKind(kind: TabKind): NewTabSpec {
+function buildPlanTabSpec(projectRef: string, title?: string): NewTabSpec {
+  return {
+    kind: "plan",
+    title: title?.trim() || resolvePlanSlugFromProjectRef(projectRef) || "Plan",
+    plan: { project_ref: projectRef, viewport: { mode: "dag" } },
+  };
+}
+
+function defaultSpecForKind(kind: Exclude<TabKind, "plan">): NewTabSpec {
   switch (kind) {
     case "terminal":
       return { kind: "terminal", title: "Terminal" };
     case "webview":
       return { kind: "webview", title: "Preview", webview: { url: "" } };
-    case "plan":
-      return {
-        kind: "plan",
-        title: "Plan",
-        plan: { project_ref: "", viewport: { mode: "dag", zoom: 1 } },
-      };
     case "settings":
       return {
         kind: "settings",
         title: "Settings",
-        settings: { section: "hosts" },
+        settings: { section: "general" },
       };
   }
 }
@@ -144,16 +159,12 @@ function GridV2InnerShell({
   liveViews = false,
   initialTabId,
   initialTargetUrl,
-  onOpenPlan,
-  onOpenPlanQueue,
   onOpenWorkspace,
   onOpenHostOverview,
 }: {
   liveViews?: boolean;
   initialTabId?: string;
   initialTargetUrl?: string;
-  onOpenPlan?: (slugId: string) => void;
-  onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (targetHostId: string) => void;
   onOpenHostOverview?: () => void;
 }) {
@@ -180,6 +191,7 @@ function GridV2InnerShell({
 
   const isMobile = useIsMobile();
   const toast = useOptionalToast();
+  const planQueue = usePlanQueue();
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
   const { isDragging: sidebarResizing, sidebarResizeHandle } = useSidebarResize();
@@ -188,6 +200,10 @@ function GridV2InnerShell({
   const [findOpenTabId, setFindOpenTabId] = useState<string | null>(null);
   const [pendingTakeover, setPendingTakeover] =
     useState<PendingOperatorTakeover | null>(null);
+  const [planPickerTarget, setPlanPickerTarget] = useState<{
+    open: boolean;
+    anchorTabId: string | null;
+  }>({ open: false, anchorTabId: null });
   const [deepLinkError, setDeepLinkError] = useState<DeepLinkErrorPayload | null>(null);
   const [tabResolveError, setTabResolveError] = useState<TabResolveErrorState | null>(null);
   const [resolvingTarget, setResolvingTarget] = useState<boolean>(
@@ -310,8 +326,86 @@ function GridV2InnerShell({
     if (isMobile) dismissSidebar();
   }, [dismissSidebar, isMobile]);
 
+  const openPlanSpec = useCallback(
+    (spec: NewTabSpec, anchorTabId: string | null) => {
+      if (anchorTabId && workspace?.tabs[anchorTabId]) {
+        void ctx.createTabInAnchorPane(anchorTabId, spec, { focus: true });
+      } else if (selectedPage) {
+        void ctx.createFocusedTab(selectedPage.id, spec, { focus: true });
+      } else {
+        void ctx.createSoloPage(spec, { title: spec.title, select: true });
+      }
+    },
+    [ctx, selectedPage, workspace?.tabs],
+  );
+
+  const handlePickPlanForTab = useCallback(
+    (choice: GridV2PlanPickerChoice) => {
+      const anchorTabId = planPickerTarget.anchorTabId;
+      setPlanPickerTarget({ open: false, anchorTabId: null });
+      openPlanSpec(buildPlanTabSpec(choice.projectRef, choice.title), anchorTabId);
+    },
+    [openPlanSpec, planPickerTarget.anchorTabId],
+  );
+
+  const handleOpenPlanTabBySlug = useCallback(
+    (slugId: string) => {
+      const binding = workspace?.plan_bindings.find(
+        (b) => b.project_slug === slugId || b.plan_key === slugId,
+      );
+      const discovered = (planQueue?.plans ?? planQueue?.boundPlans ?? []).find(
+        (p) => p.slug_id === slugId,
+      );
+      const projectRef =
+        binding?.plan_key ??
+        (discovered?.org_slug ? `${discovered.org_slug}:${slugId}` : slugId);
+      const title =
+        discovered?.name ||
+        (slugId === "960a9fcf1722" ? "Grid Pages" : slugId);
+      openPlanSpec(buildPlanTabSpec(projectRef, title), null);
+    },
+    [openPlanSpec, planQueue?.boundPlans, planQueue?.plans, workspace?.plan_bindings],
+  );
+
+  const handleOpenPlanQueueTabBySlug = useCallback(
+    (slugId: string) => {
+      handleOpenPlanTabBySlug(slugId);
+      planQueue?.openQueue?.();
+    },
+    [handleOpenPlanTabBySlug, planQueue],
+  );
+
+  const handleOpenSettingsTab = useCallback(
+    (section: string = "general") => {
+      if (workspace && selectedPage) {
+        const existingId = allTabIds(selectedPage.layout).find(
+          (tid) => workspace.tabs[tid]?.kind === "settings",
+        );
+        if (existingId) {
+          void ctx.selectTab(existingId);
+          return;
+        }
+        void ctx.createFocusedTab(
+          selectedPage.id,
+          { kind: "settings", title: "Settings", settings: { section } },
+          { focus: true },
+        );
+        return;
+      }
+      void ctx.createSoloPage(
+        { kind: "settings", title: "Settings", settings: { section } },
+        { title: "Settings", select: true },
+      );
+    },
+    [ctx, selectedPage, workspace],
+  );
+
   const handleCreateTabInFocusedOrTopLeft = useCallback(
     (kind: TabKind = "terminal") => {
+      if (kind === "plan") {
+        setPlanPickerTarget({ open: true, anchorTabId: null });
+        return;
+      }
       const spec = defaultSpecForKind(kind);
       if (selectedPage) {
         void ctx.createFocusedTab(selectedPage.id, spec, { focus: true });
@@ -324,6 +418,10 @@ function GridV2InnerShell({
 
   const handleCreateTabInPane = useCallback(
     (anchorTabId: string, kind: TabKind) => {
+      if (kind === "plan") {
+        setPlanPickerTarget({ open: true, anchorTabId });
+        return;
+      }
       const spec = defaultSpecForKind(kind);
       if (workspace?.tabs[anchorTabId]) {
         void ctx.createTabInAnchorPane(anchorTabId, spec, { focus: true });
@@ -419,6 +517,13 @@ function GridV2InnerShell({
       });
     },
     [ctx.updateTab, workspace?.tabs],
+  );
+
+  const handleUpdatePlanViewport = useCallback(
+    (tid: string, viewport: PlanTabViewport) => {
+      void ctx.updateTab(tid, { viewport });
+    },
+    [ctx.updateTab],
   );
 
   const handleAssignHostOperator = useCallback(
@@ -520,10 +625,21 @@ function GridV2InnerShell({
       const dialogOpen =
         isModalOpen() ||
         pendingCloseConfirmation !== null ||
-        pendingTakeover !== null;
+        pendingTakeover !== null ||
+        planPickerTarget.open;
       if (dialogOpen) return;
 
       const suppressPlainKey = shouldSuppressChord(e.target);
+
+      const settingsMatch = findMatches(e, bindings, keybindingHost.platform).find(
+        (b) => b.actionId === "settings-open",
+      );
+      if (settingsMatch && (settingsMatch.ignoreInputs || !suppressPlainKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleOpenSettingsTab("general");
+        return;
+      }
 
       const findMatch = findMatches(e, bindings, keybindingHost.platform).find(
         (b) => b.actionId === "terminal-find",
@@ -651,12 +767,14 @@ function GridV2InnerShell({
     ctx,
     focusedTab,
     handleCreateTabInFocusedOrTopLeft,
+    handleOpenSettingsTab,
     keybindingHost.platform,
     keybindingHost.shell,
     maximizedTabId,
     pages,
     pendingCloseConfirmation,
     pendingTakeover,
+    planPickerTarget.open,
     selectedPage,
     selection.focused_tab_id,
     setSidebarOpen,
@@ -685,6 +803,19 @@ function GridV2InnerShell({
         description: "in focused Pane (falls back to top-left)",
         shortcut: chordHintFor("create-window", bindings, keybindingHost.platform),
         onSelect: () => handleCreateTabInFocusedOrTopLeft("terminal"),
+      },
+      {
+        id: "grid-v2-open-plan-tab",
+        label: "Open Plan Tab",
+        description: "open a first-class Plan DAG/List Tab",
+        onSelect: () => setPlanPickerTarget({ open: true, anchorTabId: null }),
+      },
+      {
+        id: "grid-v2-open-settings-tab",
+        label: "Open Settings Tab",
+        description: "open or focus inline Settings Tab",
+        shortcut: chordHintFor("settings-open", bindings, keybindingHost.platform),
+        onSelect: () => handleOpenSettingsTab("general"),
       },
     ];
 
@@ -880,6 +1011,7 @@ function GridV2InnerShell({
     handleClearPlanOperator,
     handleCreateTabInFocusedOrTopLeft,
     handleExportTab,
+    handleOpenSettingsTab,
     keybindingHost.platform,
     maximizedTabId,
     selectedPage?.layout,
@@ -891,10 +1023,11 @@ function GridV2InnerShell({
 
   const sidebarElement = (
     <GridV2Sidebar
-      onOpenPlan={onOpenPlan}
-      onOpenPlanQueue={onOpenPlanQueue}
+      onOpenPlan={handleOpenPlanTabBySlug}
+      onOpenPlanQueue={handleOpenPlanQueueTabBySlug}
       onOpenWorkspace={onOpenWorkspace}
       onOpenHostOverview={onOpenHostOverview}
+      onOpenSettings={() => handleOpenSettingsTab("general")}
       onDestinationSelected={handleDestinationSelected}
       className="h-full"
     />
@@ -1056,6 +1189,7 @@ function GridV2InnerShell({
                   onUpdateWebviewUrl={handleUpdateWebviewUrl}
                   onUpdateSettingsSection={handleUpdateSettingsSection}
                   onUpdatePlanMode={handleUpdatePlanMode}
+                  onUpdatePlanViewport={handleUpdatePlanViewport}
                   onAssignHostOperator={handleAssignHostOperator}
                   onClearHostOperator={handleClearHostOperator}
                   onAssignPlanOperator={handleAssignPlanOperator}
@@ -1097,6 +1231,13 @@ function GridV2InnerShell({
         onCancel={() => setPendingTakeover(null)}
         onConfirm={(opts) => void handleConfirmTakeover(opts)}
       />
+
+      <GridV2PlanPickerDialog
+        open={planPickerTarget.open}
+        workspace={workspace}
+        onClose={() => setPlanPickerTarget({ open: false, anchorTabId: null })}
+        onSelectPlan={handlePickPlanForTab}
+      />
     </div>
   );
 }
@@ -1118,8 +1259,6 @@ function LiveRouterInnerShell({
       liveViews={liveViews}
       initialTabId={initialTabId}
       initialTargetUrl={initialTargetUrl}
-      onOpenPlan={(slugId) => void navigate({ to: "/plan/$id", params: { id: slugId } })}
-      onOpenPlanQueue={(slugId) => void navigate({ to: "/plan/$id", params: { id: slugId } })}
       onOpenWorkspace={(targetHostId) =>
         void navigate({
           to: "/workspace/$workspace",

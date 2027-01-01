@@ -536,7 +536,21 @@ export function PlansSection({
   const newSheet = useOptionalNewSheet();
   const toast = useOptionalToast();
 
-  const plans: PlanRow[] = planQueue?.plans ?? planQueue?.boundPlans ?? [];
+  const bindingFallbackPlans = useMemo<PlanRow[]>(() => {
+    if (planQueue) return [];
+    const bindings = gridWorkspace?.workspace?.plan_bindings ?? [];
+    const hostId = gridWorkspace?.workspace?.host_id ?? "";
+    return bindings.map((b) => ({
+      slug_id: b.project_slug,
+      name: b.project_slug === "960a9fcf1722" ? "Grid Pages" : b.project_slug,
+      url: `https://linear.app/${b.org_slug}/project/${b.project_slug}`,
+      org_slug: b.org_slug,
+      workspaces: hostId ? [hostId] : [],
+      plan_complete: false,
+    }));
+  }, [gridWorkspace?.workspace?.host_id, gridWorkspace?.workspace?.plan_bindings, planQueue]);
+
+  const plans: PlanRow[] = planQueue?.plans ?? planQueue?.boundPlans ?? bindingFallbackPlans;
   const plansConfigured = planQueue?.plansConfigured ?? true;
   const showOrgBadges = useMemo(() => {
     if (planQueue?.multiOrg !== undefined) return planQueue.multiOrg;

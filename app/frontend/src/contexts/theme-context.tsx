@@ -239,6 +239,10 @@ export function useTheme(): ThemeState {
   return state;
 }
 
+export function useOptionalTheme(): ThemeState | null {
+  return useContext(ThemeStateContext);
+}
+
 export function useThemeActions(): ThemeActions {
   const actions = useContext(ThemeActionsContext);
   if (!actions) throw new Error("useThemeActions must be used within ThemeProvider");

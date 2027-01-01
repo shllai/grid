@@ -10,7 +10,9 @@
  * appear in any adapted view model.
  */
 
+import type { PlanBucket } from "@/api/client";
 import { resolveCliIcon } from "@/components/cli-icons";
+import { isPlanBucket } from "@/components/plan/plan-buckets";
 import {
   isFailish,
   otherOpenPrSummary,
@@ -26,12 +28,18 @@ import {
   tabKindMeta,
   type TerminalStreamPosture,
 } from "@/lib/grid-v2-layout";
+import {
+  parseSettingsAddress,
+  type SettingsAddress,
+  type SettingsTab,
+} from "@/lib/settings-address";
 import type { PaneContextUsage, PaneInfo, PrRef, WindowInfo } from "@/types";
 import {
   allTabIds,
   getTabDisplayAddress,
   isSoloPage,
   parseCanonicalTabUrl,
+  parsePlanKey,
   type PageV2,
   type PlanBinding,
   type PlanTabViewport,
@@ -812,11 +820,84 @@ export function adaptGridV2WebviewView(
   };
 }
 
+export interface PlanViewportFilterState {
+  bucket: PlanBucket | "ALL";
+  showCanceled: boolean;
+  query?: string;
+}
+
+export function resolvePlanSlugFromProjectRef(projectRef: string): string {
+  const trimmed = projectRef.trim();
+  if (!trimmed) return "";
+  const parsed = parsePlanKey(trimmed);
+  if (parsed) return parsed.project_slug;
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0 && colonIdx < trimmed.length - 1) {
+    return trimmed.slice(colonIdx + 1).trim();
+  }
+  return trimmed;
+}
+
+export function findPlanBindingForProjectRef(
+  bindings: readonly PlanBinding[],
+  projectRef: string,
+): PlanBinding | null {
+  const trimmed = projectRef.trim();
+  if (!trimmed) return null;
+  const parsed = parsePlanKey(trimmed);
+  return (
+    bindings.find((b) => {
+      if (b.plan_key === trimmed || b.project_slug === trimmed) return true;
+      if (parsed && b.org_slug === parsed.org_slug && b.project_slug === parsed.project_slug) {
+        return true;
+      }
+      return false;
+    }) ?? null
+  );
+}
+
+export function parsePlanViewportFilters(
+  filters?: Readonly<Record<string, string>>,
+): PlanViewportFilterState {
+  const rawBucket = filters?.bucket?.trim();
+  const bucket: PlanBucket | "ALL" =
+    rawBucket && isPlanBucket(rawBucket) ? rawBucket : "ALL";
+  const rawCanceled = filters?.show_canceled?.trim().toLowerCase();
+  const showCanceled =
+    rawCanceled === "true" || rawCanceled === "1" || bucket === "CANCELED";
+  const query = filters?.query?.trim();
+  return {
+    bucket,
+    showCanceled,
+    ...(query ? { query } : {}),
+  };
+}
+
+export function serializePlanViewportFilters(
+  next: PlanViewportFilterState,
+  existing?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const out: Record<string, string> = existing ? { ...existing } : {};
+  if (next.bucket !== "ALL") out.bucket = next.bucket;
+  else delete out.bucket;
+
+  if (next.showCanceled) out.show_canceled = "true";
+  else delete out.show_canceled;
+
+  const trimmedQuery = next.query?.trim();
+  if (trimmedQuery) out.query = trimmedQuery;
+  else delete out.query;
+
+  return out;
+}
+
 export interface GridV2PlanViewAdapter {
   tabId: string;
   title: string;
   projectRef: string;
+  slugId: string;
   viewport: PlanTabViewport;
+  filters: PlanViewportFilterState;
   binding: PlanBinding | null;
   visible: boolean;
   focused: boolean;
@@ -828,14 +909,19 @@ export function adaptGridV2PlanView(
   selection: WorkspaceSelection,
 ): GridV2PlanViewAdapter {
   const projectRef = tab.plan?.project_ref ?? "";
+  const slugId = resolvePlanSlugFromProjectRef(projectRef);
+  const viewport: PlanTabViewport = tab.plan?.viewport ?? { mode: "dag" };
+  const filters = parsePlanViewportFilters(viewport.filters);
   const visible = selection.visible_tab_ids.includes(tab.id);
   const focused = visible && selection.focused_tab_id === tab.id;
-  const binding = workspace.plan_bindings.find((b) => b.plan_key === projectRef) ?? null;
+  const binding = findPlanBindingForProjectRef(workspace.plan_bindings, projectRef);
   return {
     tabId: tab.id,
     title: tab.title,
     projectRef,
-    viewport: tab.plan?.viewport ?? { mode: "dag", zoom: 1 },
+    slugId,
+    viewport,
+    filters,
     binding,
     visible,
     focused,
@@ -845,7 +931,8 @@ export function adaptGridV2PlanView(
 export interface GridV2SettingsViewAdapter {
   tabId: string;
   title: string;
-  section: string;
+  section: SettingsTab;
+  address: SettingsAddress;
   visible: boolean;
   focused: boolean;
 }
@@ -856,10 +943,12 @@ export function adaptGridV2SettingsView(
 ): GridV2SettingsViewAdapter {
   const visible = selection.visible_tab_ids.includes(tab.id);
   const focused = visible && selection.focused_tab_id === tab.id;
+  const address = parseSettingsAddress(tab.settings?.section ?? "general");
   return {
     tabId: tab.id,
     title: tab.title,
-    section: tab.settings?.section ?? "hosts",
+    section: address.tab,
+    address,
     visible,
     focused,
   };

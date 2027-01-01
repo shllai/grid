@@ -24,6 +24,38 @@ export interface DagViewportTransform {
   y: number;
 }
 
+export interface DagInitialViewport {
+  x?: number;
+  y?: number;
+  scale?: number;
+}
+
+export type DagViewportChangeReason = "pan" | "wheel" | "zoom" | "fit";
+
+export interface DagZoomCommand {
+  id: number;
+  delta?: number;
+  fit?: boolean;
+}
+
+function resolveInitialViewport(
+  initial?: DagInitialViewport,
+): DagViewportTransform | null {
+  if (!initial) return null;
+  const hasScale =
+    typeof initial.scale === "number" &&
+    Number.isFinite(initial.scale) &&
+    initial.scale > 0;
+  const hasX = typeof initial.x === "number" && Number.isFinite(initial.x);
+  const hasY = typeof initial.y === "number" && Number.isFinite(initial.y);
+  if (!hasScale && !hasX && !hasY) return null;
+  return {
+    scale: clampScale(hasScale ? initial.scale! : 1),
+    x: hasX ? initial.x! : 0,
+    y: hasY ? initial.y! : 0,
+  };
+}
+
 export function clampScale(scale: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 }
@@ -79,6 +111,10 @@ export function DagCanvas({
   onSelectIssue,
   fitSignal = 0,
   hiddenCanceledCount = 0,
+  initialViewport,
+  zoomCommand = null,
+  onViewportChange,
+  compact = false,
 }: {
   layout: DagLayoutResult;
   selectedKey: string | null;
@@ -86,9 +122,25 @@ export function DagCanvas({
   onSelectIssue: (key: string) => void;
   fitSignal?: number;
   hiddenCanceledCount?: number;
+  initialViewport?: DagInitialViewport;
+  zoomCommand?: DagZoomCommand | null;
+  onViewportChange?: (next: DagViewportTransform, reason: DagViewportChangeReason) => void;
+  compact?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<DagViewportTransform>({ scale: 1, x: 0, y: 0 });
+  const hydratedInitial = useMemo(
+    () => resolveInitialViewport(initialViewport),
+    // Hydrate from mount-time persisted viewport; subsequent changes flow via view state / zoomCommand.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [view, setView] = useState<DagViewportTransform>(
+    () => hydratedInitial ?? { scale: 1, x: 0, y: 0 },
+  );
+  const viewRef = useRef<DagViewportTransform>(view);
+  viewRef.current = view;
+  const onViewportChangeRef = useRef(onViewportChange);
+  onViewportChangeRef.current = onViewportChange;
   const dragRef = useRef<{ active: boolean; sx: number; sy: number; px: number; py: number }>({
     active: false,
     sx: 0,
@@ -96,20 +148,28 @@ export function DagCanvas({
     px: 0,
     py: 0,
   });
-  const didInitialFitRef = useRef(false);
+  const didInitialFitRef = useRef(hydratedInitial !== null);
 
-  const fitDag = useCallback(() => {
-    const vp = viewportRef.current;
-    const w = vp?.clientWidth || DEFAULT_VIEWPORT_WIDTH;
-    const h = vp?.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
-    const gw = Math.max(layout.width, 320);
-    const gh = Math.max(layout.height, 260);
-    const nextScale = Number(
-      Math.min(1, Math.max(0.55, Math.min((w - 20) / gw, (h - 32) / gh))).toFixed(2),
-    );
-    const nextX = Math.max(6, Math.round((w - gw * nextScale) / 2));
-    setView({ scale: nextScale, x: nextX, y: 6 });
-  }, [layout.height, layout.width]);
+  const fitDag = useCallback(
+    (notify: boolean = true) => {
+      const vp = viewportRef.current;
+      const w = vp?.clientWidth || DEFAULT_VIEWPORT_WIDTH;
+      const h = vp?.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const gw = Math.max(layout.width, 320);
+      const gh = Math.max(layout.height, 260);
+      const nextScale = Number(
+        Math.min(1, Math.max(0.55, Math.min((w - 20) / gw, (h - 32) / gh))).toFixed(2),
+      );
+      const nextX = Math.max(6, Math.round((w - gw * nextScale) / 2));
+      const next: DagViewportTransform = { scale: nextScale, x: nextX, y: 6 };
+      viewRef.current = next;
+      setView(next);
+      if (notify) {
+        onViewportChangeRef.current?.(next, "fit");
+      }
+    },
+    [layout.height, layout.width],
+  );
 
   const zoomByButton = useCallback((delta: number) => {
     const vp = viewportRef.current;
@@ -119,22 +179,43 @@ export function DagCanvas({
       rect && rect.height > 0 ? rect.height : vp?.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
     const cx = width / 2;
     const cy = height / 2;
-    setView((prev) => zoomViewportAt(prev, Number((prev.scale + delta).toFixed(2)), cx, cy));
+    const prev = viewRef.current;
+    const next = zoomViewportAt(prev, Number((prev.scale + delta).toFixed(2)), cx, cy);
+    if (next !== prev) {
+      viewRef.current = next;
+      setView(next);
+      onViewportChangeRef.current?.(next, "zoom");
+    }
   }, []);
 
   useEffect(() => {
     if (layout.width <= 0) return;
     if (!didInitialFitRef.current) {
       didInitialFitRef.current = true;
-      fitDag();
+      fitDag(false);
     }
   }, [fitDag, layout.width]);
 
+  const lastFitSignalRef = useRef(fitSignal);
   useEffect(() => {
-    if (fitSignal > 0 && layout.width > 0) {
-      fitDag();
+    if (fitSignal > 0 && fitSignal !== lastFitSignalRef.current && layout.width > 0) {
+      lastFitSignalRef.current = fitSignal;
+      fitDag(true);
     }
   }, [fitDag, fitSignal, layout.width]);
+
+  const lastZoomCommandIdRef = useRef<number>(0);
+  useEffect(() => {
+    if (!zoomCommand || zoomCommand.id === lastZoomCommandIdRef.current) return;
+    lastZoomCommandIdRef.current = zoomCommand.id;
+    if (zoomCommand.fit) {
+      if (layout.width > 0) fitDag(true);
+      return;
+    }
+    if (typeof zoomCommand.delta === "number") {
+      zoomByButton(zoomCommand.delta);
+    }
+  }, [fitDag, layout.width, zoomByButton, zoomCommand]);
 
   // Native non-passive listener so preventDefault() blocks browser pinch-zoom/scroll.
   useEffect(() => {
@@ -152,10 +233,14 @@ export function DagCanvas({
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
       const isPinch = e.ctrlKey || e.metaKey;
-      setView((prev) => {
-        const nextScale = computeWheelZoomScale(prev.scale, normalizedDelta, isPinch);
-        return zoomViewportAt(prev, nextScale, mx, my);
-      });
+      const prev = viewRef.current;
+      const nextScale = computeWheelZoomScale(prev.scale, normalizedDelta, isPinch);
+      const next = zoomViewportAt(prev, nextScale, mx, my);
+      if (next !== prev) {
+        viewRef.current = next;
+        setView(next);
+        onViewportChangeRef.current?.(next, "wheel");
+      }
     };
 
     vp.addEventListener("wheel", onWheel, { passive: false });
@@ -195,7 +280,10 @@ export function DagCanvas({
     if (!dragRef.current.active) return;
     const nextX = dragRef.current.px + (e.clientX - dragRef.current.sx);
     const nextY = dragRef.current.py + (e.clientY - dragRef.current.sy);
-    setView((prev) => ({ ...prev, x: nextX, y: nextY }));
+    const next: DagViewportTransform = { ...viewRef.current, x: nextX, y: nextY };
+    viewRef.current = next;
+    setView(next);
+    onViewportChangeRef.current?.(next, "pan");
   };
 
   const stopDrag = () => {
@@ -211,7 +299,7 @@ export function DagCanvas({
       onPointerUp={stopDrag}
       onPointerCancel={stopDrag}
       onPointerLeave={stopDrag}
-      className="relative min-h-[520px] flex-1 cursor-grab select-none overflow-hidden bg-bg-primary active:cursor-grabbing"
+      className={`relative ${compact ? "min-h-[200px]" : "min-h-[520px]"} flex-1 cursor-grab select-none overflow-hidden bg-bg-primary active:cursor-grabbing`}
       style={{
         backgroundImage:
           "radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--color-border) 42%, transparent) 1px, transparent 0)",
@@ -493,7 +581,7 @@ export function DagCanvas({
         <button
           type="button"
           aria-label="Fit DAG"
-          onClick={fitDag}
+          onClick={() => fitDag(true)}
           className={`${controlClass({ variant: "wide" })} px-2 text-[11px]`}
         >
           Fit
