@@ -14,13 +14,34 @@
  */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import {
-  canUseShellTransport,
-  getShellTransportStatus,
-  onShellTransportReconnect,
-  onShellTransportStatusChanged,
-  type ShellLocalTransportStatus,
-} from "./shell";
+import type { ShellLocalTransportStatus } from "./shell";
+
+interface ShellTransportBridge {
+  getStatus?: () => Promise<unknown>;
+  onStatusChanged?: (handler: (payload: unknown) => void) => () => void;
+  onReconnect?: (handler: (payload: unknown) => void) => () => void;
+}
+
+function readShellTransportBridge(): ShellTransportBridge | null {
+  if (typeof window === "undefined") return null;
+  const gs = (window as { gridShell?: unknown }).gridShell;
+  if (typeof gs !== "object" || gs === null || !("transport" in gs)) return null;
+  const tr = (gs as { transport: unknown }).transport;
+  if (typeof tr !== "object" || tr === null) return null;
+  return tr as ShellTransportBridge;
+}
+
+function isLocalTransportStatus(raw: unknown): raw is ShellLocalTransportStatus {
+  if (typeof raw !== "object" || raw === null) return false;
+  const phase = Reflect.get(raw, "phase");
+  return (
+    phase === "ready" ||
+    phase === "restarting" ||
+    phase === "tailnet_disabled" ||
+    phase === "tailnet_not_ready" ||
+    phase === "unavailable"
+  );
+}
 
 export const GRID_CLIENT_API_CURRENT = 2;
 export const GRID_CLIENT_API_MIN = 2;
@@ -301,14 +322,20 @@ export function useLocalTransportStatus(): ShellLocalTransportStatus | null {
   const [status, setStatus] = useState<ShellLocalTransportStatus | null>(null);
 
   useEffect(() => {
-    if (!canUseShellTransport()) return;
+    const bridge = readShellTransportBridge();
+    if (!bridge || typeof bridge.getStatus !== "function") return;
     let cancelled = false;
-    void getShellTransportStatus().then((initial) => {
-      if (!cancelled && initial) setStatus(initial);
-    });
-    const unsub = onShellTransportStatusChanged((next) => {
-      if (!cancelled) setStatus(next);
-    });
+    void Promise.resolve(bridge.getStatus())
+      .then((initial) => {
+        if (!cancelled && isLocalTransportStatus(initial)) setStatus(initial);
+      })
+      .catch(() => {});
+    const unsub =
+      typeof bridge.onStatusChanged === "function"
+        ? bridge.onStatusChanged((next) => {
+            if (!cancelled && isLocalTransportStatus(next)) setStatus(next);
+          })
+        : () => {};
     return () => {
       cancelled = true;
       unsub();
@@ -925,12 +952,20 @@ export async function bootstrapBundledHostConnection(): Promise<HostConnection> 
     });
   }
 
-  if (!transportReconnectListenerRegistered && canUseShellTransport()) {
+  const transportBridge = readShellTransportBridge();
+  if (
+    !transportReconnectListenerRegistered &&
+    transportBridge &&
+    typeof transportBridge.onReconnect === "function"
+  ) {
     transportReconnectListenerRegistered = true;
-    onShellTransportReconnect((payload) => {
+    transportBridge.onReconnect((payload) => {
+      if (typeof payload !== "object" || payload === null) return;
+      const hostId = Reflect.get(payload, "hostId");
+      if (typeof hostId !== "string") return;
       const cur = getActiveHostConnection();
       if (cur.mode !== "bundled" || !cur.hostId) return;
-      if (payload.hostId !== cur.hostId && payload.hostId !== cur.durableHostId) return;
+      if (hostId !== cur.hostId && hostId !== cur.durableHostId) return;
       // Only re-run full connectToBoundHost when the view is NOT already
       // mounted/connected — an already-connected workspace keeps its DOM,
       // active Tab, focus, and unread state mounted while its WebSockets and
