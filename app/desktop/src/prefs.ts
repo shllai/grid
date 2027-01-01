@@ -118,6 +118,7 @@ export interface ShellPrefs {
   strip: { effect: StripEffect; motion: StoredStripMotion; glint: boolean };
   view: { zoomLevel: number };
   ui: { bundledUi: boolean };
+  localDaemon: { autoStart: boolean };
   viewer: ViewerPrefs;
   /** Additive viewer-only host choices (active host, sidebar order, lastPaths, local host state). */
   hosts?: HostsViewerPrefs;
@@ -139,6 +140,7 @@ export const DEFAULT_STRIP_MOTION: StripMotion = "slide";
 export const DEFAULT_STRIP_GLINT = true;
 export const DEFAULT_ZOOM_LEVEL = 0;
 export const DEFAULT_BUNDLED_UI = true;
+export const DEFAULT_LOCAL_DAEMON_AUTO_START = true;
 export const ZOOM_LEVEL_STEP = 0.5;
 // The menu's half-level steps nearest Chromium's 0.25× and 5× limits.
 export const ZOOM_LEVEL_MIN = -7.5;
@@ -174,6 +176,7 @@ export function defaultPrefs(): ShellPrefs {
     strip: { effect: DEFAULT_STRIP_EFFECT, motion: DEFAULT_STRIP_MOTION, glint: DEFAULT_STRIP_GLINT },
     view: { zoomLevel: DEFAULT_ZOOM_LEVEL },
     ui: { bundledUi: DEFAULT_BUNDLED_UI },
+    localDaemon: { autoStart: DEFAULT_LOCAL_DAEMON_AUTO_START },
     viewer: {},
   };
 }
@@ -396,6 +399,11 @@ function parsePrefs(value: unknown): ShellPrefs {
       prefs.ui.bundledUi = value.ui.bundledUi;
     }
   }
+  if ("localDaemon" in value && isRecord(value.localDaemon)) {
+    if ("autoStart" in value.localDaemon && typeof value.localDaemon.autoStart === "boolean") {
+      prefs.localDaemon.autoStart = value.localDaemon.autoStart;
+    }
+  }
   if ("viewer" in value && isRecord(value.viewer)) {
     for (const [key, raw] of Object.entries(value.viewer)) {
       if (isViewerKey(key)) applyViewerValue(prefs.viewer, key, raw);
@@ -438,6 +446,7 @@ export function savePrefs(dir: string, prefs: ShellPrefs): void {
     strip: prefs.strip,
     view: prefs.view,
     ui: prefs.ui,
+    localDaemon: prefs.localDaemon,
     viewer: prefs.viewer,
   };
   if (prefs.hosts !== undefined && !isEmptyHostsViewerPrefs(prefs.hosts)) {
@@ -566,6 +575,8 @@ export function setPref(dir: string, key: unknown, value: unknown): ShellPrefs |
     prefs.strip.glint = value;
   } else if (key === "ui.bundledUi" && typeof value === "boolean") {
     prefs.ui.bundledUi = value;
+  } else if (key === "localDaemon.autoStart" && typeof value === "boolean") {
+    prefs.localDaemon.autoStart = value;
   } else if (key.startsWith("viewer.")) {
     const viewerKey = key.slice("viewer.".length);
     if (!isViewerKey(viewerKey) || !applyViewerValue(prefs.viewer, viewerKey, value)) return null;
@@ -601,7 +612,9 @@ export function prefChangeChannels(keys: readonly string[]): Set<"prefs:changed"
   // their sidebar. Only strip keys and the original three viewer keys ride
   // prefs:changed; newer viewer keys and `ui.*` keys ride prefs:viewer-changed.
   const channels = keys.map((key) =>
-    (key.startsWith("viewer.") && !LEGACY_PREFS_CHANGED_KEYS.has(key)) || key.startsWith("ui.")
+    (key.startsWith("viewer.") && !LEGACY_PREFS_CHANGED_KEYS.has(key)) ||
+    key.startsWith("ui.") ||
+    key.startsWith("localDaemon.")
       ? "prefs:viewer-changed"
       : "prefs:changed",
   );

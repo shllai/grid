@@ -22,6 +22,8 @@ export const BUNDLED_UI_SCHEME = "grid-app";
 export const BUNDLED_UI_HOST = "ui";
 export const BUNDLED_UI_ORIGIN = `${BUNDLED_UI_SCHEME}://${BUNDLED_UI_HOST}`;
 export const OFFLINE_HOST_ID = "__offline__";
+/** Default SPA entry route for offline multi-host shell boot (`0` hosts connected). */
+export const OFFLINE_SHELL_ROUTE = "/workspace";
 
 const BLOCKED_VIRTUAL_PREFIXES = [
   "/api",
@@ -157,6 +159,18 @@ export function bundledUiRouteUrl(route: string = "/"): string {
   if (!route || route === "/") return `${BUNDLED_UI_ORIGIN}/`;
   const normalized = route.startsWith("/") ? route : `/${route}`;
   return `${BUNDLED_UI_ORIGIN}${normalized}`;
+}
+
+/**
+ * Resolve the initial `grid-app://ui/` URL for an offline (`OFFLINE_HOST_ID`)
+ * shell view so the bundled renderer boots directly into `/workspace` (the
+ * live multi-host shell) while preserving explicit query params or sub-routes.
+ */
+export function bundledOfflineRouteUrl(route?: string): string {
+  if (!route || route === "/") return bundledUiRouteUrl(OFFLINE_SHELL_ROUTE);
+  if (route.startsWith("/?")) return `${BUNDLED_UI_ORIGIN}${OFFLINE_SHELL_ROUTE}${route.slice(1)}`;
+  if (route.startsWith("?")) return `${BUNDLED_UI_ORIGIN}${OFFLINE_SHELL_ROUTE}${route}`;
+  return bundledUiRouteUrl(route);
 }
 
 export function isBundledUiOrigin(rawUrl: string): boolean {

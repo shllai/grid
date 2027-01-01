@@ -27,11 +27,12 @@ function tmpDataDir(): string {
   return mkdtempSync(join(tmpdir(), "rk-desktop-prefs-"));
 }
 
-test("loadPrefs defaults to glow, slide, glint on, bundledUi on, and Actual Size for a missing file", () => {
+test("loadPrefs defaults to glow, slide, glint on, bundledUi on, localDaemon.autoStart on, and Actual Size for a missing file", () => {
   assert.deepEqual(loadPrefs(tmpDataDir()), {
     strip: { effect: "glow", motion: "slide", glint: true },
     view: { zoomLevel: 0 },
     ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
     viewer: {},
   });
 });
@@ -53,6 +54,7 @@ test("loadPrefs falls back per key: an unknown value keeps the other key", () =>
     strip: { effect: "glow", motion: "cut", glint: true },
     view: { zoomLevel: 0 },
     ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
     viewer: {},
   });
 });
@@ -82,7 +84,13 @@ test("loadPrefs tolerates a wrong-shape strip value", () => {
 
 test("savePrefs round-trips and leaves no tmp file behind", () => {
   const dir = tmpDataDir();
-  const prefs = { strip: { effect: "hex", motion: "sweep", glint: true }, view: { zoomLevel: 1.25 }, ui: { bundledUi: true }, viewer: {} } as const;
+  const prefs = {
+    strip: { effect: "hex", motion: "sweep", glint: true },
+    view: { zoomLevel: 1.25 },
+    ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
+    viewer: {},
+  } as const;
   savePrefs(dir, prefs);
   assert.deepEqual(loadPrefs(dir), prefs);
   assert.deepEqual(readdirSync(dir), ["prefs.json"]);
@@ -152,7 +160,13 @@ test("loadPrefs validates stored zoom independently of strip settings", () => {
     ["null", 0],
   ] as const) {
     writeFileSync(path, `{"strip":${JSON.stringify(strip)},"view":{"zoomLevel":${rawLevel}}}`);
-    assert.deepEqual(loadPrefs(dir), { strip, view: { zoomLevel }, ui: { bundledUi: true }, viewer: {} });
+    assert.deepEqual(loadPrefs(dir), {
+      strip,
+      view: { zoomLevel },
+      ui: { bundledUi: true },
+      localDaemon: { autoStart: true },
+      viewer: {},
+    });
   }
 });
 
@@ -163,6 +177,7 @@ test("strip and zoom updates preserve each other", () => {
     strip: { effect: "edge", motion: "slide", glint: true },
     view: { zoomLevel: ZOOM_LEVEL_MAX },
     ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
     viewer: {},
   });
   assert.equal(setPref(dir, "strip.motion", "cut")?.view.zoomLevel, ZOOM_LEVEL_MAX);
@@ -170,6 +185,7 @@ test("strip and zoom updates preserve each other", () => {
     strip: { effect: "edge", motion: "cut", glint: true },
     view: { zoomLevel: 0 },
     ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
     viewer: {},
   });
   assert.equal(loadPrefs(dir).view.zoomLevel, 0);
@@ -187,6 +203,7 @@ test("viewer keys round-trip with clamping and retain the other preference block
     strip: { effect: "glow", motion: "cut", glint: true },
     view: { zoomLevel: 2 },
     ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
     viewer: { terminalFontSize: 24, sidebarOpen: false, sidebarWidth: 160 },
   });
   assert.equal(setPref(dir, "viewer.sidebarWidth", 450)?.viewer.sidebarWidth, 450);
@@ -200,7 +217,13 @@ test("viewer keys round-trip with clamping and retain the other preference block
 test("invalid viewer values leave adjacent keys and the other blocks intact", () => {
   const dir = tmpDataDir();
   writeFileSync(join(dir, "prefs.json"), '{"strip":{"motion":"cut"},"view":{"zoomLevel":1},"viewer":{"terminalFontSize":1e309,"sidebarOpen":"false","sidebarWidth":260}}');
-  const expected = { strip: { effect: "glow", motion: "cut", glint: false }, view: { zoomLevel: 1 }, ui: { bundledUi: true }, viewer: { sidebarWidth: 260 } };
+  const expected = {
+    strip: { effect: "glow", motion: "cut", glint: false },
+    view: { zoomLevel: 1 },
+    ui: { bundledUi: true },
+    localDaemon: { autoStart: true },
+    viewer: { sidebarWidth: 260 },
+  };
   assert.deepEqual(loadPrefs(dir), expected);
   assert.equal(setPref(dir, "viewer.terminalFontSize", Infinity), null);
   assert.equal(setPref(dir, "viewer.sidebarWidth", "240"), null);
@@ -442,6 +465,38 @@ test("ui.bundledUi defaults true, preserves legacy prefs.json files, and validat
   writeFileSync(join(dir, "prefs.json"), JSON.stringify({ version: 1, ui: { bundledUi: "yes" } }), "utf8");
   assert.equal(loadPrefs(dir).ui.bundledUi, true);
   assert.deepEqual(prefChangeChannels(["ui.bundledUi"]), new Set(["prefs:viewer-changed"]));
+});
+
+test("localDaemon.autoStart defaults true, supports opt-out, preserves legacy prefs.json, and validates booleans", () => {
+  const dir = tmpDataDir();
+  // Legacy prefs.json without localDaemon block defaults to autoStart: true.
+  writeFileSync(
+    join(dir, "prefs.json"),
+    JSON.stringify({ version: 1, strip: { effect: "glow", motion: "slide", glint: true }, view: { zoomLevel: 0 }, ui: { bundledUi: true }, viewer: {} }),
+    "utf8",
+  );
+  assert.equal(loadPrefs(dir).localDaemon.autoStart, true);
+
+  // Non-boolean writes are rejected without mutating prefs.json.
+  assert.equal(setPref(dir, "localDaemon.autoStart", "false"), null);
+  assert.equal(setPref(dir, "localDaemon.autoStart", 0), null);
+  assert.equal(setPref(dir, "localDaemon.autoStart", null), null);
+  assert.equal(loadPrefs(dir).localDaemon.autoStart, true);
+
+  // Opt-out persists and survives unrelated pref writes.
+  assert.equal(setPref(dir, "localDaemon.autoStart", false)?.localDaemon.autoStart, false);
+  assert.equal(loadPrefs(dir).localDaemon.autoStart, false);
+  setPref(dir, "strip.effect", "edge");
+  assert.equal(loadPrefs(dir).localDaemon.autoStart, false);
+
+  // Re-enabling persists cleanly.
+  assert.equal(setPref(dir, "localDaemon.autoStart", true)?.localDaemon.autoStart, true);
+  assert.equal(loadPrefs(dir).localDaemon.autoStart, true);
+
+  // Corrupt on-disk value falls back to default true.
+  writeFileSync(join(dir, "prefs.json"), JSON.stringify({ version: 1, localDaemon: { autoStart: "no" } }), "utf8");
+  assert.equal(loadPrefs(dir).localDaemon.autoStart, true);
+  assert.deepEqual(prefChangeChannels(["localDaemon.autoStart"]), new Set(["prefs:viewer-changed"]));
 });
 
 test("hosts viewer prefs round-trip in prefs.json without disturbing strip/view/ui/viewer and drop invalid entries tolerantly", () => {

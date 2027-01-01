@@ -41,9 +41,10 @@ export function sweepTitleRows(page: Page): Promise<TitleRows> {
     const OVERLAY =
       "[role='dialog'], [role='menu'], [role='alertdialog'], [data-floating-ui-portal], .fixed.inset-0";
     const strip = document.querySelector('[data-testid="shell-titlebar-strip"]');
+    const singleBar = strip?.getAttribute("data-single-bar") === "true";
     const header = document.querySelector("header");
     const slot = document.querySelector(".rk-terminal-tools");
-    if (!strip || !header || !slot) throw new Error("title rows are not mounted");
+    if (!strip || (!singleBar && (!header || !slot))) throw new Error("title rows are not mounted");
 
     const boxes: { drag: boolean; rect: DOMRect }[] = [];
     for (const el of document.querySelectorAll("*")) {
@@ -68,9 +69,10 @@ export function sweepTitleRows(page: Page): Promise<TitleRows> {
       return el?.closest(".rk-shell-no-drag") ? "island" : "empty";
     };
 
-    const slotRect = slot.getBoundingClientRect();
+    const slotRect = slot ? slot.getBoundingClientRect() : null;
+    const rows = singleBar ? [strip] : [strip, header!];
     const points: ProbePoint[] = [];
-    for (const [index, rowEl] of [strip, header].entries()) {
+    for (const [index, rowEl] of rows.entries()) {
       const rect = rowEl.getBoundingClientRect();
       for (const fraction of [0.2, 0.5, 0.8]) {
         const y = Math.round(rect.top + rect.height * fraction);
@@ -87,16 +89,17 @@ export function sweepTitleRows(page: Page): Promise<TitleRows> {
             row: index === 0 ? 1 : 2,
             drags: dragsAt(x, y),
             hit,
-            inToolSlot: inside(slotRect, x, y),
+            inToolSlot: slotRect !== null && inside(slotRect, x, y),
             target: el ? `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`.slice(0, 80) : "none",
           });
         }
       }
     }
+    const bottomRow = singleBar ? strip : header!;
     return {
       points,
       dragBottom: Math.max(0, ...boxes.filter((b) => b.drag).map((b) => b.rect.bottom)),
-      headerBottom: header.getBoundingClientRect().bottom,
+      headerBottom: bottomRow.getBoundingClientRect().bottom,
     };
   });
 }

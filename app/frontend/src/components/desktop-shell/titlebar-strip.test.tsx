@@ -2326,4 +2326,38 @@ describe("ShellTitlebarStrip folded HostSquares + HostDetails peek", () => {
     expect(dialog).toHaveTextContent("studio-mac · Connected");
     expect(dialog).not.toHaveTextContent("lab · Connected");
   });
+
+  it("renders a single clean bar when offlineSingleBar is enabled without left/tool slots", () => {
+    shellBridge([], "linux", true);
+    const onOpenSettings = vi.fn();
+    let leftEl: HTMLDivElement | null = null;
+    let toolEl: HTMLDivElement | null = null;
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <MetricsProvider value={null}>
+            <HostMetricsProvider value={null}>
+              <InstanceAccentValueProvider value={accentValue()}>
+                <ShellHostsProvider>
+                  <ShellTitlebarStrip
+                    offlineSingleBar
+                    leftRef={(el) => { leftEl = el; }}
+                    toolRef={(el) => { toolEl = el; }}
+                    onOpenSettings={onOpenSettings}
+                  />
+                </ShellHostsProvider>
+              </InstanceAccentValueProvider>
+            </HostMetricsProvider>
+          </MetricsProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    const strip = screen.getByTestId("shell-titlebar-strip");
+    expect(strip).toHaveAttribute("data-single-bar", "true");
+    expect(leftEl).toBeNull();
+    expect(toolEl).toBeNull();
+    const settingsBtn = screen.getByTestId("shell-strip-settings-btn");
+    fireEvent.click(settingsBtn);
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+  });
 });

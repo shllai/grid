@@ -143,13 +143,15 @@ test("overlays over the title rows take clicks until they close", async () => {
 });
 
 /**
- * Proves: the packaged UI's disconnected screen, where the title rows are the
- * only way to move the window, drags from all their empty space too.
+ * Proves: the packaged UI's disconnected screen renders a single draggable
+ * titlebar strip (no duplicate Row 2 `<header>` chrome) that drags from all
+ * its empty space while keeping its controls clickable.
  *
  * Steps:
  * 1. Replace the shell with one running the bundled UI against a loopback port
  *    nothing listens on.
- * 2. Wait for the disconnected screen; assert the resting region.
+ * 2. Wait for the disconnected screen; assert single-bar chrome (`data-single-bar="true"`,
+ *    zero `<header>` rows) and assert the resting drag region on Row 1.
  */
 test("the disconnected screen's title rows drag", async () => {
   await app.close();
@@ -162,7 +164,8 @@ test("the disconnected screen's title rows drag", async () => {
   });
   page = await findPage(app, (url) => url.startsWith("grid-app://ui"), READY_TIMEOUT);
   await expect(page.getByTestId("bundled-disconnected-title")).toBeVisible({ timeout: READY_TIMEOUT });
+  await expect(page.getByTestId("shell-titlebar-strip")).toHaveAttribute("data-single-bar", "true");
+  await expect(page.locator("header")).toHaveCount(0);
   const points = await expectRestingRegion();
-  expect(points.some((p) => p.inToolSlot && p.drags)).toBe(true);
-  expect(points.some((p) => p.row === 2 && p.drags)).toBe(true);
+  expect(points.some((p) => p.row === 1 && p.drags)).toBe(true);
 });

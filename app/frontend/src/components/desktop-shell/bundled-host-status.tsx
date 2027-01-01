@@ -32,11 +32,13 @@ import {
   canUseShellHosts,
   confirmedRemoveShellHost,
   dismissShellRetiredSshHost,
+  getShellLocalDaemonLifecycle,
   getShellLocalDaemonStatus,
   getShellLocalTailnetStatus,
   listShellHostsEnvelope,
   onShellDeepLinkPromptOpen,
   onShellHostsChanged,
+  onShellLocalDaemonLifecycle,
   probeShellHost,
   refreshShellTransport,
   removeShellHost,
@@ -51,6 +53,7 @@ import {
   stopShellLocalDaemon,
   switchShellHostEntry,
   type RetiredSshHostNotice,
+  type ShellLocalDaemonLifecycleEvent,
   type ShellLocalDaemonStatus,
   type ShellServer,
 } from "@/lib/shell";
@@ -102,6 +105,7 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
 
   // Local gridd + local Tailscale state ("This computer")
   const [localDaemon, setLocalDaemon] = useState<ShellLocalDaemonStatus | null>(null);
+  const [localLifecycle, setLocalLifecycle] = useState<ShellLocalDaemonLifecycleEvent | null>(null);
   const [localTailscale, setLocalTailscale] = useState<TailscaleSignal | null>(null);
   const [localTransportAvailable, setLocalTransportAvailable] = useState<boolean | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
@@ -157,6 +161,38 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
       loadHosts();
       refreshLocalComputer();
     });
+  }, [loadHosts, refreshLocalComputer]);
+
+  useEffect(() => {
+    const applyLifecycle = (ev: ShellLocalDaemonLifecycleEvent) => {
+      setLocalLifecycle(ev);
+      if (ev.phase === "starting") {
+        setLocalError(null);
+      } else if (ev.phase === "failed") {
+        const msg = ev.error
+          ? ev.recoveryHint && !ev.error.includes(ev.recoveryHint)
+            ? `${ev.error}\n${ev.recoveryHint}`
+            : ev.error
+          : ev.recoveryHint ?? "Local Grid server failed to start";
+        setLocalError(msg);
+        refreshLocalComputer();
+      } else if (ev.phase === "running" || ev.phase === "stopped" || ev.phase === "wedged") {
+        if (ev.phase === "running") setLocalError(null);
+        refreshLocalComputer();
+        loadHosts();
+      }
+    };
+    let active = true;
+    void getShellLocalDaemonLifecycle().then((initial) => {
+      if (active && initial) applyLifecycle(initial);
+    });
+    const off = onShellLocalDaemonLifecycle((ev) => {
+      if (active) applyLifecycle(ev);
+    });
+    return () => {
+      active = false;
+      off?.();
+    };
   }, [loadHosts, refreshLocalComputer]);
 
   useEffect(() => {
@@ -856,14 +892,22 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
             {localDaemon && localDaemon.installed && (
               <div
                 data-testid="bundled-local-server-controls"
+                data-lifecycle-phase={localLifecycle?.phase ?? localDaemon.state}
                 className="border border-border/70 bg-bg-primary p-2.5 space-y-1.5"
               >
                 <div className="text-text-secondary">
                   Local server ({localDaemon.mode === "supervised" ? "Supervised gridd" : "Local daemon"}):{" "}
-                  <strong className="text-text-primary">{localDaemon.state}</strong>
+                  <strong className="text-text-primary">
+                    {localLifecycle?.phase === "starting" ? "starting" : localDaemon.state}
+                  </strong>
                   {localDaemon.version ? ` · v${localDaemon.version}` : ""}
                   {localDaemon.classification ? ` · ${localDaemon.classification}` : ""}
                 </div>
+                {localLifecycle?.phase === "starting" && (
+                  <p data-testid="bundled-local-starting-hint" className="text-[11px] text-text-muted">
+                    {localLifecycle.autoStart ? "Starting local Grid server automatically…" : "Starting local Grid server…"}
+                  </p>
+                )}
                 {localDaemon.summary && !localError?.includes(localDaemon.summary) && (
                   <p className="break-words text-[11px] text-text-muted">{localDaemon.summary}</p>
                 )}
@@ -879,11 +923,11 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                   {localDaemon.state === "stopped" && (
                     <Control
                       data-testid="bundled-local-start"
-                      disabled={localBusy}
+                      disabled={localBusy || localLifecycle?.phase === "starting"}
                       onClick={() => void handleLocalAction("start")}
                       variant="chip"
                     >
-                      {localBusy ? "Starting…" : "Start Local Server"}
+                      {localBusy || localLifecycle?.phase === "starting" ? "Starting…" : "Start Local Server"}
                     </Control>
                   )}
                   {(localDaemon.state === "wedged" || localDaemon.state === "running") && (

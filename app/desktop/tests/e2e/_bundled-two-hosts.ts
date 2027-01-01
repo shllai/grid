@@ -400,7 +400,7 @@ export function seedBundledHostsFile(
     canonicalUrl?: string;
     instanceColor?: string;
   }>,
-  opts?: { defaultHostId?: string },
+  opts?: { defaultHostId?: string; localDaemonAutoStart?: boolean },
 ): Record<string, string> {
   mkdirSync(configHome, { recursive: true });
   const hostIdRe = /^host_[0123456789abcdefghjkmnpqrstvwxyz]{12}$/;
@@ -491,6 +491,9 @@ export function seedBundledHostsFile(
         strip: { effect: "glow", motion: "slide", glint: true },
         view: { zoomLevel: 0 },
         ui: { bundledUi: true },
+        ...(opts?.localDaemonAutoStart !== undefined
+          ? { localDaemon: { autoStart: opts.localDaemonAutoStart } }
+          : {}),
         viewer: {},
         hosts: {
           activeKey: mappedActive,

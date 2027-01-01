@@ -82,6 +82,11 @@ import {
   seedShellViewerPrefs,
   shellInfo,
   shellWebMode,
+  getShellLocalDaemonAutoStart,
+  getShellLocalDaemonLifecycle,
+  onShellLocalDaemonAutoStartChange,
+  onShellLocalDaemonLifecycle,
+  setShellLocalDaemonAutoStart,
   startShellLocalDaemon,
   switchShellHostEntry,
   switchShellServer,
@@ -1537,6 +1542,100 @@ describe("Host registry envelope, identity replacement, and localDaemon bridges"
     expect((await startShellLocalDaemon()).ok).toBe(true);
     expect((await restartShellLocalDaemon()).ok).toBe(true);
     expect((await stopShellLocalDaemon()).ok).toBe(true);
+  });
+
+  it("exposes localDaemon.autoStart preference and structured lifecycle pull/push bridges", async () => {
+    expect(await getShellLocalDaemonLifecycle()).toBeNull();
+    expect(onShellLocalDaemonLifecycle(() => {})).toBeNull();
+    expect(await getShellLocalDaemonAutoStart()).toBeNull();
+    expect(await setShellLocalDaemonAutoStart(false)).toBe(false);
+    expect(onShellLocalDaemonAutoStartChange(() => {})).toBeNull();
+
+    const lifecycleHolder: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    const viewerHolder: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    const disposeLifecycle = vi.fn();
+    const disposeViewer = vi.fn();
+    const getAutoStart = vi.fn().mockResolvedValue({ ok: true, autoStart: true });
+    const setAutoStart = vi.fn().mockResolvedValue({ ok: true, autoStart: false });
+    const lifecycle = vi.fn().mockResolvedValue({
+      ok: true,
+      lifecycle: {
+        phase: "starting",
+        autoStart: true,
+        origin: "http://127.0.0.1:6133",
+        timestamp: 1234,
+      },
+    });
+
+    window.gridShell = {
+      version: "1.2.3",
+      platform: "darwin",
+      localDaemon: {
+        status: vi.fn(),
+        start: vi.fn(),
+        restart: vi.fn(),
+        stop: vi.fn(),
+        lifecycle,
+        onLifecycle: (cb: (payload: unknown) => void) => {
+          lifecycleHolder.cb = cb;
+          return disposeLifecycle;
+        },
+        getAutoStart,
+        setAutoStart,
+      },
+      prefs: {
+        get: vi.fn(),
+        set: vi.fn(),
+        onViewerChange: (cb: (payload: unknown) => void) => {
+          viewerHolder.cb = cb;
+          return disposeViewer;
+        },
+      },
+    };
+
+    expect(await getShellLocalDaemonAutoStart()).toBe(true);
+    expect(await setShellLocalDaemonAutoStart(false)).toBe(true);
+    expect(setAutoStart).toHaveBeenCalledWith(false);
+    expect(await getShellLocalDaemonLifecycle()).toEqual({
+      phase: "starting",
+      autoStart: true,
+      origin: "http://127.0.0.1:6133",
+      timestamp: 1234,
+    });
+
+    const events: unknown[] = [];
+    const offLifecycle = onShellLocalDaemonLifecycle((ev) => events.push(ev));
+    lifecycleHolder.cb?.({ phase: "bogus" });
+    lifecycleHolder.cb?.({
+      phase: "failed",
+      autoStart: true,
+      origin: "http://127.0.0.1:6133",
+      classification: "store_incompatible",
+      error: "Cannot open store",
+      recoveryHint: "Move state.db",
+      timestamp: 2000,
+    });
+    expect(events).toEqual([
+      {
+        phase: "failed",
+        autoStart: true,
+        origin: "http://127.0.0.1:6133",
+        classification: "store_incompatible",
+        error: "Cannot open store",
+        recoveryHint: "Move state.db",
+        timestamp: 2000,
+      },
+    ]);
+    offLifecycle?.();
+    expect(disposeLifecycle).toHaveBeenCalledOnce();
+
+    const prefChanges: boolean[] = [];
+    const offPref = onShellLocalDaemonAutoStartChange((val) => prefChanges.push(val));
+    viewerHolder.cb?.({ localDaemon: { autoStart: "nope" } });
+    viewerHolder.cb?.({ localDaemon: { autoStart: false } });
+    expect(prefChanges).toEqual([false]);
+    offPref?.();
+    expect(disposeViewer).toHaveBeenCalledOnce();
   });
 });
 

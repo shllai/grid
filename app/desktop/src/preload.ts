@@ -409,6 +409,15 @@ contextBridge.exposeInMainWorld("gridShell", {
     start: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:start"),
     restart: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:restart"),
     stop: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:stop"),
+    lifecycle: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:lifecycle"),
+    onLifecycle: (handler: (payload: unknown) => void): (() => void) => {
+      const listener = (_event: unknown, payload: unknown): void => handler(payload);
+      ipcRenderer.on("local-daemon:lifecycle", listener);
+      return () => ipcRenderer.removeListener("local-daemon:lifecycle", listener);
+    },
+    getAutoStart: (): Promise<unknown> => ipcRenderer.invoke("local-daemon:get-auto-start"),
+    setAutoStart: (enabled: boolean): Promise<unknown> =>
+      ipcRenderer.invoke("local-daemon:set-auto-start", enabled),
   },
   updates: {
     check: (): Promise<unknown> => ipcRenderer.invoke("updates:check"),

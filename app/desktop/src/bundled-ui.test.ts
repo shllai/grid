@@ -9,6 +9,8 @@ import { join } from "node:path";
 import {
   BUNDLED_UI_ORIGIN,
   OFFLINE_HOST_ID,
+  OFFLINE_SHELL_ROUTE,
+  bundledOfflineRouteUrl,
   bundledUiCspHeader,
   bundledUiRouteUrl,
   hasBundledUiIndex,
@@ -213,4 +215,40 @@ test("outbound confinement and WS header stripping scope strictly to the view's 
   assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21002/api/grid/workspace", hostA, hostACanonical), false);
   assert.equal(isBoundHostAuthTarget("grid-app://ui/", hostA, hostACanonical), false);
   assert.equal(isBoundHostAuthTarget("http://127.0.0.1:21001/api/grid/workspace", null), false);
+});
+
+test("offline shell boot routes to /workspace while preserving fail-closed isolation and CSP", () => {
+  const { root } = makeUiFixture();
+
+  assert.equal(OFFLINE_SHELL_ROUTE, "/workspace");
+  assert.equal(bundledOfflineRouteUrl(), `${BUNDLED_UI_ORIGIN}/workspace`);
+  assert.equal(bundledOfflineRouteUrl("/"), `${BUNDLED_UI_ORIGIN}/workspace`);
+  assert.equal(bundledOfflineRouteUrl("/workspace"), `${BUNDLED_UI_ORIGIN}/workspace`);
+  assert.equal(bundledOfflineRouteUrl("/?settings=remote"), `${BUNDLED_UI_ORIGIN}/workspace?settings=remote`);
+  assert.equal(bundledOfflineRouteUrl("/workspace?settings=remote"), `${BUNDLED_UI_ORIGIN}/workspace?settings=remote`);
+
+  // /workspace resolves to bundled index.html cleanly on offline boot.
+  const wsRes = resolveBundledAssetRequest(root, bundledOfflineRouteUrl());
+  assert.equal(wsRes.kind, "file");
+  if (wsRes.kind === "file") {
+    assert.equal(wsRes.mimeType, "text/html; charset=utf-8");
+    assert.equal(wsRes.isHtml, true);
+    assert.equal(wsRes.cacheControl, "no-store");
+  }
+
+  const wsQueryRes = resolveBundledAssetRequest(root, bundledOfflineRouteUrl("/workspace?settings=remote"));
+  assert.equal(wsQueryRes.kind, "file");
+
+  // Offline /workspace keeps fail-closed CSP, outbound network blocking, and host-scoped IPC denial.
+  assert.match(bundledUiCspHeader({ allowHostFrames: false }), /frame-src 'none'/);
+  assert.equal(isAllowedBundledOutboundUrl("grid-app://ui/workspace", null), true);
+  assert.equal(isAllowedBundledOutboundUrl("grid-app://ui/assets/main-abc.js", null), true);
+  assert.equal(isAllowedBundledOutboundUrl("http://127.0.0.1:6133/api/health", null), false);
+  assert.equal(isAllowedBundledOutboundUrl("https://remote.ts.net/api/grid/workspace", null), false);
+  assert.equal(isAllowedBundledOutboundUrl("ws://127.0.0.1:6133/ws/state", null), false);
+  assert.equal(validateBundledHostBinding(OFFLINE_HOST_ID, OFFLINE_HOST_ID).ok, false);
+  assert.deepEqual(
+    validateBundledHostBinding(OFFLINE_HOST_ID, undefined, { allowOffline: true }),
+    { ok: true, hostId: OFFLINE_HOST_ID },
+  );
 });
