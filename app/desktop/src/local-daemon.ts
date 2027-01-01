@@ -148,24 +148,26 @@ export interface ServerStartWait<P extends { ok: boolean }> {
 
 /**
  * Poll until the started server answers, its store is found unusable, or the
- * wait times out. The store verdict must repeat on two polls in a row: a first
- * start briefly exposes a `state.db` whose schema is not committed yet.
+ * wait times out. Diagnosis overlaps the poll delay so a healthy start connects
+ * no later than it would without it. The store verdict must repeat on two polls
+ * in a row: a first start briefly exposes a `state.db` whose schema is not
+ * committed yet.
  */
 export async function waitForServerStart<P extends { ok: boolean }>(
   wait: ServerStartWait<P>,
 ): Promise<P | { ok: false; error: string }> {
   const deadline = wait.now() + wait.timeoutMs;
-  let previousStoreError: string | null = null;
+  let storeError: string | null = null;
+  let confirmed = false;
   for (;;) {
     const ping = await wait.ping();
     if (ping.ok) return ping;
-    const storeError = unusableStoreError(await wait.diagnose());
-    if (storeError !== null && storeError === previousStoreError) {
-      return { ok: false, error: storeError };
-    }
-    previousStoreError = storeError;
+    if (confirmed && storeError !== null) return { ok: false, error: storeError };
     if (wait.now() >= deadline) return { ok: false, error: wait.timeoutError };
-    await wait.delay(wait.pollMs);
+    const [report] = await Promise.all([wait.diagnose(), wait.delay(wait.pollMs)]);
+    const latest = unusableStoreError(report);
+    confirmed = latest !== null && latest === storeError;
+    storeError = latest;
   }
 }
 

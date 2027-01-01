@@ -509,7 +509,22 @@ test("unusableStoreError carries the cause and recovery only for store verdicts"
 test("waitForServerStart fails with the store cause well before the timeout", async () => {
   const { result, waitedMs } = await startWait([false], ["store_incompatible"]);
   assert.deepEqual(result, { ok: false, error: `${STORE_SUMMARY}\n${STORE_HINT}` });
-  assert.equal(waitedMs, 1000);
+  assert.equal(waitedMs, 2000);
+});
+
+test("waitForServerStart paces polls without waiting for a slow diagnosis first", async () => {
+  let finishDiagnosis = (): void => {};
+  let pings = 0;
+  const result = await waitForServerStart<{ ok: boolean; error?: string }>({
+    ping: async () => ({ ok: ++pings === 2 }),
+    diagnose: () => new Promise((resolve) => (finishDiagnosis = () => resolve(null))),
+    delay: async () => finishDiagnosis(),
+    now: () => 0,
+    pollMs: 1000,
+    timeoutMs: 30_000,
+    timeoutError: "timed out",
+  });
+  assert.equal(result.ok, true);
 });
 
 test("waitForServerStart ignores a single store verdict during a first start", async () => {
