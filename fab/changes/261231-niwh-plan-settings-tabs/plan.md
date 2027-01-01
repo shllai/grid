@@ -137,42 +137,51 @@ The change SHALL be verified by Go backend tests (multi-view `PlanTabViewport` p
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `GridV2TabView` renders an interactive Plan DAG (`DagCanvas` + `IssueInspector` + `ArtifactPreviewModal`) and grouped/filterable Plan List view for `kind: "plan"` Tabs inside solo, split (`[Plan Tab | Terminal Tab]`), and stacked Panes with zero duplicated sidebar/top-bar chrome, and hides `GridV2PageCompose` when zero terminal Tabs are visible.
-- [ ] A-002 R2: Multiple open `kind: plan` Tabs referencing the same `project_ref` hydrate and persist independent `PlanTabViewport` state (`mode`, `pan_x`, `pan_y`, `zoom`, `filters`) via `POST /api/grid/tabs/{tabId}/update` without mutating sibling Plan Tabs.
-- [ ] A-003 R3: `GridV2TabToolbar` projects Plan controls (`DAG | List`, progress, zoom/fit, bucket & canceled filter popover, and Plan Operator pill/menu) into the shared toolbar row with responsive folding on narrow splits.
-- [ ] A-004 R4: Sidebar plan clicks, Pane `+ → Plan`, and Command Palette `Open Plan Tab` open valid `kind: plan` Tabs (via Plan picker when no `project_ref` is preselected, never sending `project_ref: ""`), `/plan/$id` remains functional, and closing one or all `kind: plan` Tabs closes immediately without prompting while leaving `plan_bindings`, `plan_issue_links`, `gridd` ticks, and Plan Operator running.
-- [ ] A-005 R5: One shared `SettingsSurface` component renders inline inside `kind: settings` Tabs (without modal backdrop, focus trap, or `useOccludes("modal")`) and also backs the `?settings=` `SettingsDialog` overlay with zero second settings surface.
-- [ ] A-006 R6: `GridV2TabToolbar` exposes all 6 canonical `SETTINGS_TABS` (`general`, `appearance`, `agents`, `hosts`, `shortcuts`, `all`), normalizes and persists `section` updates via `POST /api/grid/tabs/{tabId}/update`, defaults new Settings Tabs to `"general"`, and Workspace Sidebar Settings / `⌘,` / Pane `+` / Command Palette open or focus a `kind: settings` Tab.
-- [ ] A-007 R7: `TabKind` remains closed at `"terminal" | "webview" | "plan" | "settings"` matching schema v3 and `api-v2.md`, `HostOverviewPage` remains reachable at `/`, and the `kind: host` evaluation for SHL-159 is documented.
+- [x] A-001 R1: `GridV2TabView` renders an interactive Plan DAG (`DagCanvas` + `IssueInspector` + `ArtifactPreviewModal`) and grouped/filterable Plan List view for `kind: "plan"` Tabs inside solo, split (`[Plan Tab | Terminal Tab]`), and stacked Panes with zero duplicated sidebar/top-bar chrome, and hides `GridV2PageCompose` when zero terminal Tabs are visible.
+- [x] A-002 R2: Multiple open `kind: plan` Tabs referencing the same `project_ref` hydrate and persist independent `PlanTabViewport` state (`mode`, `pan_x`, `pan_y`, `zoom`, `filters`) via `POST /api/grid/tabs/{tabId}/update` without mutating sibling Plan Tabs.
+- [x] A-003 R3: `GridV2TabToolbar` projects Plan controls (`DAG | List`, progress, zoom/fit, bucket & canceled filter popover, and Plan Operator pill/menu) into the shared toolbar row with responsive folding on narrow splits.
+- [x] A-004 R4: Sidebar plan clicks, Pane `+ → Plan`, and Command Palette `Open Plan Tab` open valid `kind: plan` Tabs (via Plan picker when no `project_ref` is preselected, never sending `project_ref: ""`), `/plan/$id` remains functional, and closing one or all `kind: plan` Tabs closes immediately without prompting while leaving `plan_bindings`, `plan_issue_links`, `gridd` ticks, and Plan Operator running.
+- [x] A-005 R5: One shared `SettingsSurface` component renders inline inside `kind: settings` Tabs (without modal backdrop, focus trap, or `useOccludes("modal")`) and also backs the `?settings=` `SettingsDialog` overlay with zero second settings surface.
+- [x] A-006 R6: `GridV2TabToolbar` exposes all 6 canonical `SETTINGS_TABS` (`general`, `appearance`, `agents`, `hosts`, `shortcuts`, `all`), normalizes and persists `section` updates via `POST /api/grid/tabs/{tabId}/update`, defaults new Settings Tabs to `"general"`, and Workspace Sidebar Settings / `⌘,` / Pane `+` / Command Palette open or focus a `kind: settings` Tab.
+- [x] A-007 R7: `TabKind` remains closed at `"terminal" | "webview" | "plan" | "settings"` matching schema v3 and `api-v2.md`, `HostOverviewPage` remains reachable at `/`, and the `kind: host` evaluation for SHL-159 is documented.
 
 ### Behavioral Correctness
 
-- [ ] A-008 R2: `DagCanvas` honors persisted `PlanTabViewport` (`pan_x`, `pan_y`, `zoom`) on mount/Tab switch without clobbering it via auto-fit, debounces continuous pan/zoom writes (~250 ms, flushed on unmount), and commits discrete toolbar actions immediately.
-- [ ] A-009 R5: In-Tab sub-navigation inside `SettingsSurface` (e.g., Agents preset selection, Hosts sections, All-settings search) stays within the Settings Tab without opening a duplicate `?settings=` modal overlay.
+- [x] A-008 R2: `DagCanvas` honors persisted `PlanTabViewport` (`pan_x`, `pan_y`, `zoom`) on mount/Tab switch without clobbering it via auto-fit, debounces continuous pan/zoom writes (~250 ms, flushed on unmount), and commits discrete toolbar actions immediately.
+- [x] A-009 R5: In-Tab sub-navigation inside `SettingsSurface` (e.g., Agents preset selection, Hosts sections, All-settings search) stays within the Settings Tab without opening a duplicate `?settings=` modal overlay.
 
 ### Scenario Coverage
 
-- [ ] A-010 R8: Backend Go tests (`just test-backend`) verify multi-view `PlanTabViewport` independence, close-all-Plan-Tabs preserving bindings/operator, and Settings Tab `section` persistence.
-- [ ] A-011 R8: Frontend Vitest unit tests (`just test-frontend`) verify `GridV2PlanTabView`, `DagCanvas` viewport hydration/persistence, `SettingsSurface` Tab/overlay parity, `GridV2TabToolbar`, `GridV2PlanPickerDialog`, and `GridV2ShellEntry`.
-- [ ] A-012 R8: Playwright E2E tests (`grid-v2-plan-settings-tabs.spec.ts` on desktop 1280×800 and mobile 375×812, plus updated `grid-v2-pane-shell.spec.ts`, `plan-dag.spec.ts`, `settings-dialog.spec.ts`) verify split `[Plan Tab | Terminal Tab]`, multi-view viewport isolation, close-without-stopping-plan, and Settings Tab lifecycle, and `app/frontend/tests/demo/grid-v2-plan-settings-tabs.demo.ts` exists for `just demo`.
+- [x] A-010 R8: Backend Go tests (`just test-backend`) verify multi-view `PlanTabViewport` independence, close-all-Plan-Tabs preserving bindings/operator, and Settings Tab `section` persistence.
+- [x] A-011 R8: Frontend Vitest unit tests (`just test-frontend`) verify `GridV2PlanTabView`, `DagCanvas` viewport hydration/persistence, `SettingsSurface` Tab/overlay parity, `GridV2TabToolbar`, `GridV2PlanPickerDialog`, and `GridV2ShellEntry`.
+- [x] A-012 R8: Playwright E2E tests (`grid-v2-plan-settings-tabs.spec.ts` on desktop 1280×800 and mobile 375×812, plus updated `grid-v2-pane-shell.spec.ts`, `plan-dag.spec.ts`, `settings-dialog.spec.ts`) verify split `[Plan Tab | Terminal Tab]`, multi-view viewport isolation, close-without-stopping-plan, and Settings Tab lifecycle, and `app/frontend/tests/demo/grid-v2-plan-settings-tabs.demo.ts` exists for `just demo`.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-013 R1: `GridV2PlanTabView` handles disconnected/offline host stale state, missing/unbound plan bindings, bare vs qualified `project_ref`, and empty/zero-issue plans gracefully without crashing or exposing internal `pane_<ULID>` or private engine IDs.
-- [ ] A-014 R6: Legacy `settings.section` values (`"connections"`, `"remote"`, unknown strings) normalize cleanly via `parseSettingsAddress` without breaking existing fixtures or Tabs.
+- [x] A-013 R1: `GridV2PlanTabView` handles disconnected/offline host stale state, missing/unbound plan bindings, bare vs qualified `project_ref`, and empty/zero-issue plans gracefully without crashing or exposing internal `pane_<ULID>` or private engine IDs.
+- [x] A-014 R6: Legacy `settings.section` values (`"connections"`, `"remote"`, unknown strings) normalize cleanly via `parseSettingsAddress` without breaking existing fixtures or Tabs.
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New components, hooks, and tests follow Grid v2 naming, `data-testid`, TypeScript type narrowing (no unnecessary `as` casts), and Tailwind conventions.
-- [ ] A-016 No unnecessary duplication: Existing `DagCanvas`, `IssueInspector`, `ArtifactPreviewModal`, `useSettingsRegistry`, and `SettingsSurface` panels are reused rather than duplicated.
-- [ ] A-017 Test intent comments: Every new or modified Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` carries a JSDoc `Proves:` + `Steps:` block and file-header setup comment per Constitution § Test Intent Comments.
-- [ ] A-018 Lint and typecheck clean: `just lint` and `just check` pass with zero errors.
+- [x] A-015 Pattern consistency: New components, hooks, and tests follow Grid v2 naming, `data-testid`, TypeScript type narrowing (no unnecessary `as` casts), and Tailwind conventions.
+- [x] A-016 No unnecessary duplication: Existing `DagCanvas`, `IssueInspector`, `ArtifactPreviewModal`, `useSettingsRegistry`, and `SettingsSurface` panels are reused rather than duplicated.
+- [x] A-017 Test intent comments: Every new or modified Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` carries a JSDoc `Proves:` + `Steps:` block and file-header setup comment per Constitution § Test Intent Comments.
+- [x] A-018 Lint and typecheck clean: `just lint` and `just check` pass with zero errors.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/grid/v2/grid-v2-entry.tsx:513-520` — `handleUpdatePlanMode` can be folded into `handleUpdatePlanViewport` since `GridV2TabToolbar` already falls back to `onUpdatePlanViewport(tab.id, { ...planView.viewport, mode })`.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/grid/v2/grid-v2-plan-picker-dialog.tsx:64`, `app/frontend/src/components/grid/v2/grid-v2-entry.tsx:364`, `app/frontend/src/components/sidebar/plans-section.tsx:545` — Hardcoded fixture project slug `"960a9fcf1722" ? "Grid Pages"` magic string leaks test fixture naming into three production components.
+- should-fix — `app/frontend/src/components/grid/v2/grid-v2-plan-tab-view.tsx:64-179` — `buildFallbackPlanDetail` embeds 115 lines of mock SHL-188/192/199/159 issue fixtures in production code, duplicating `GridV2MockServer`'s `/api/plans/:slugId` fixture in `app/frontend/src/test-utils/grid-v2-mock-server.ts:789-893`; prefer sharing or fetching fixture data only in test/harness mode.
 
 ## Assumptions
 

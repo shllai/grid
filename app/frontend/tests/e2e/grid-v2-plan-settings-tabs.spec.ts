@@ -81,6 +81,7 @@ test.describe("Grid Pages v2 Plan & Settings Tabs — Desktop (1280x800)", () =>
   test("isolates and persists per-Tab PlanTabViewport across read-many views of the same project_ref", async ({
     page,
   }) => {
+    test.setTimeout(20_000);
     const server = await installGridV2RouteMock(page);
     await page.goto("/__grid-v2");
 
@@ -201,6 +202,7 @@ test.describe("Grid Pages v2 Plan & Settings Tabs — Desktop (1280x800)", () =>
   test("opens inline Settings Tab via Sidebar, persists 6 canonical sections, and keeps sibling Terminal interactive", async ({
     page,
   }) => {
+    test.setTimeout(20_000);
     const server = await installGridV2RouteMock(page);
     await page.goto("/__grid-v2");
 

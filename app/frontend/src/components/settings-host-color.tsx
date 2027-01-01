@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { HostColorGrid } from "@/components/host-color-grid";
 import { PreferenceRow } from "@/components/text-setting-core";
-import { useInstanceAccent } from "@/contexts/instance-accent-context";
+import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { useTheme } from "@/contexts/theme-context";
 import { useShellServers } from "@/hooks/use-shell-servers";
 import {
@@ -16,16 +16,8 @@ import { isSelfHost } from "@/lib/shell-strip";
 import { deriveUIColors } from "@/themes";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-function useSafeInstanceAccent() {
-  try {
-    return useInstanceAccent();
-  } catch {
-    return null;
-  }
-}
-
 export function HostColorControl() {
-  const accent = useSafeInstanceAccent();
+  const accent = useOptionalInstanceAccent();
   const color = accent?.color ?? null;
   const setColor = accent?.setColor ?? (() => {});
   const { theme } = useTheme();

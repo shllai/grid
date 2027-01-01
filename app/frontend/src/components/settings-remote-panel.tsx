@@ -493,7 +493,11 @@ export function SettingsRemotePanel({
       <SettingsTopic label="Connections">
         <McpEndpointRow canonicalUrl={status.canonicalUrl} />
         <LinearAuthSettingsCard registry={registry} />
-        <OpenAIMCPDisclosure registry={registry} />
+        <OpenAIMCPDisclosure
+          registry={registry}
+          address={effectiveAddress}
+          arrival={effectiveArrival}
+        />
       </SettingsTopic>
     </div>
   );

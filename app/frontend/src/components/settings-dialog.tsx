@@ -9,7 +9,7 @@ import { useOccludes } from "@/hooks/use-occludes";
 import { count as overlayCount, subscribe as subscribeOverlayPresence } from "@/lib/overlay-presence";
 import { restoreWindowFocus } from "@/lib/sidebar-events";
 
-export { SettingsSurface, SETTINGS_TAB_LABELS } from "@/components/settings-surface";
+export { SettingsSurface } from "@/components/settings-surface";
 
 export function SettingsDialog() {
   const { isOpen, closeSettings } = useSettingsDialog();

@@ -8,7 +8,6 @@ import { SettingsSurface } from "@/components/settings-surface";
 import { WebFrameNative } from "@/components/web-frame-native";
 import { getGridTerminalMux } from "@/lib/gmux/grid-mux";
 import {
-  adaptGridV2PlanView,
   adaptGridV2SettingsView,
   adaptGridV2TerminalView,
   adaptGridV2WebviewView,
@@ -366,7 +365,6 @@ export function GridV2TabView({
   }
 
   if (tab.kind === "plan") {
-    void adaptGridV2PlanView(tab, workspace, selection);
     return (
       <GridV2PlanTabView
         key={tab.id}

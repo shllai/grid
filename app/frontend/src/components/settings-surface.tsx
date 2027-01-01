@@ -37,8 +37,8 @@ import { TERMINAL_FONT_BOUNDS, useChromeDispatch, useChromeState } from "@/conte
 import { useGuiOffRequest } from "@/contexts/gui-off-context";
 import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { useOptionalInstanceName } from "@/contexts/instance-name-context";
-import { usePaletteActions } from "@/contexts/palette-actions-context";
-import { useSessionContext } from "@/contexts/session-context";
+import { useOptionalPaletteActions } from "@/contexts/palette-actions-context";
+import { useOptionalSessionContext } from "@/contexts/session-context";
 import type { OpenSettings, SettingsTab } from "@/contexts/settings-dialog-context";
 import {
   ThemeProvider,
@@ -577,22 +577,6 @@ function AppearancePanel() {
   );
 }
 
-function useSafeSessionContext() {
-  try {
-    return useSessionContext();
-  } catch {
-    return null;
-  }
-}
-
-function useSafePaletteActions() {
-  try {
-    return usePaletteActions();
-  } catch {
-    return [];
-  }
-}
-
 function AgentsTabPanel({
   address,
   onNavigateAddress,
@@ -600,7 +584,7 @@ function AgentsTabPanel({
   address: SettingsAddress;
   onNavigateAddress: OpenSettings;
 }) {
-  const sessionCtx = useSafeSessionContext();
+  const sessionCtx = useOptionalSessionContext();
   return (
     <SettingsAgentsPanel
       servers={sessionCtx?.servers}
@@ -629,8 +613,8 @@ function ShortcutsTabPanelInner({
 }: {
   matches: ReadonlyArray<{ params?: unknown }>;
 }) {
-  const ctx = useSafeSessionContext();
-  const allActions = useSafePaletteActions();
+  const ctx = useOptionalSessionContext();
+  const allActions = useOptionalPaletteActions() ?? [];
 
   let serverParam: string | undefined;
   let windowParam: string | undefined;

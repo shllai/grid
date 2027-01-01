@@ -84,6 +84,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 // them (a real context object, absent provider = the tolerant-degrade path).
 vi.mock("@/contexts/session-context", () => ({
   useSessionContext: () => ({ currentServer: null, sessionsByServer: new Map() }),
+  useOptionalSessionContext: () => ({ currentServer: null, sessionsByServer: new Map() }),
   SessionContext: createContext(null),
   useCurrentServerFromRoute: () => null,
   useOpenAIMCP: () => null,
@@ -96,6 +97,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@/contexts/palette-actions-context", () => ({
   usePaletteActions: () => [],
+  useOptionalPaletteActions: () => [],
 }));
 
 // Drive the Notifications row deterministically (260724-6j1v): mock the push
@@ -1667,6 +1669,35 @@ describe("SettingsDialog", () => {
       fireEvent.click(toggle);
       await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ auto_name: true }));
       expect(onNavigateAddress).not.toHaveBeenCalled();
+    });
+
+    it("auto-expands OpenAIMCPDisclosure when deep-linked to hosts/openai-mcp in inline Tab mode", () => {
+      render(
+        <ThemeProvider>
+          <ToastProvider>
+            <ChromeProvider>
+              <InstanceAccentValueProvider value={NULL_ACCENT}>
+                <InstanceNameValueProvider value={makeInstanceName()}>
+                  <TestSettingsDialogProvider>
+                    <SettingsSurface
+                      mode="tab"
+                      hideTabList
+                      address={parseSettingsAddress("hosts/openai-mcp")}
+                      onNavigateAddress={vi.fn()}
+                    />
+                  </TestSettingsDialogProvider>
+                </InstanceNameValueProvider>
+              </InstanceAccentValueProvider>
+            </ChromeProvider>
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+
+      expect(screen.getByTestId("settings-openai-mcp-disclosure")).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      expect(screen.getByRole("switch", { name: "ChatGPT connector" })).toBeInTheDocument();
     });
   });
 });

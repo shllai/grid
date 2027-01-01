@@ -12,7 +12,7 @@ import {
   TextSettingError,
   PreferenceRow,
 } from "@/components/text-setting-core";
-import { SETTINGS_PLACES } from "@/lib/settings-address";
+import { SETTINGS_PLACES, type SettingsAddress } from "@/lib/settings-address";
 
 /** Where an OpenAI tunnel is created and its ID copied from. */
 export const OPENAI_TUNNELS_URL = "https://platform.openai.com/settings/organization/tunnels";
@@ -39,9 +39,19 @@ const COMPACT_STATE_LABEL: Record<OpenAIMCPSignal["state"], string> = {
  * active outbound tunnel is never hidden) or when deep-linked directly to
  * `SETTINGS_PLACES.openaiMcp` (e.g. from the command palette).
  */
-export function OpenAIMCPDisclosure({ registry }: { registry: OpenAIMCPRegistry }) {
+export function OpenAIMCPDisclosure({
+  registry,
+  address: addressProp,
+  arrival: arrivalProp,
+}: {
+  registry: OpenAIMCPRegistry;
+  address?: SettingsAddress;
+  arrival?: number;
+}) {
   const signal = useOpenAIMCP();
-  const { address, arrival } = useSettingsDialog();
+  const { address: dialogAddress, arrival: dialogArrival } = useSettingsDialog();
+  const address = addressProp ?? dialogAddress;
+  const arrival = arrivalProp ?? dialogArrival;
   const enabled = registry.settingValue("openai_mcp.enabled") === true || signal?.enabled === true;
   const isDeepLinked =
     address.tab === SETTINGS_PLACES.openaiMcp.tab &&

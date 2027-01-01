@@ -703,13 +703,15 @@ export class GridV2MockServer {
     const u = new URL(pathWithQuery, "http://grid.local");
     const pathname = u.pathname;
 
-    this.requestLog.push({
-      hostId,
-      method: upperMethod,
-      path: pathWithQuery,
-      apiVersionHeader: headers.get(GRID_V2_API_VERSION_HEADER),
-      body: rawBody,
-    });
+    if (pathname === "/api/health" || pathname.startsWith("/api/grid/")) {
+      this.requestLog.push({
+        hostId,
+        method: upperMethod,
+        path: pathWithQuery,
+        apiVersionHeader: headers.get(GRID_V2_API_VERSION_HEADER),
+        body: rawBody,
+      });
+    }
 
     const state = this.hosts.get(hostId);
     if (!state) {

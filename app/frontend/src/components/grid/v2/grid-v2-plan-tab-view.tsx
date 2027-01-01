@@ -178,7 +178,7 @@ function buildFallbackPlanDetail(
 }
 
 /**
- * Interactive first-class `kind: "plan"` Tab body (`SHL-188`).
+ * Interactive first-class `kind: "plan"` Tab body.
  *
  * Keyed strictly by `tab.id` so multiple open Plan Tabs referencing the same
  * `project_ref` maintain independent `mode`, `pan_x`, `pan_y`, `zoom`,

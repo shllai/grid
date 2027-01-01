@@ -35,7 +35,6 @@ export type DagViewportChangeReason = "pan" | "wheel" | "zoom" | "fit";
 export interface DagZoomCommand {
   id: number;
   delta?: number;
-  scale?: number;
   fit?: boolean;
 }
 
@@ -215,21 +214,6 @@ export function DagCanvas({
     }
     if (typeof zoomCommand.delta === "number") {
       zoomByButton(zoomCommand.delta);
-      return;
-    }
-    if (typeof zoomCommand.scale === "number") {
-      const vp = viewportRef.current;
-      const rect = vp?.getBoundingClientRect();
-      const width = rect && rect.width > 0 ? rect.width : vp?.clientWidth || DEFAULT_VIEWPORT_WIDTH;
-      const height =
-        rect && rect.height > 0 ? rect.height : vp?.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
-      const prev = viewRef.current;
-      const next = zoomViewportAt(prev, zoomCommand.scale, width / 2, height / 2);
-      if (next !== prev) {
-        viewRef.current = next;
-        setView(next);
-        onViewportChangeRef.current?.(next, "zoom");
-      }
     }
   }, [fitDag, layout.width, zoomByButton, zoomCommand]);
 
