@@ -296,7 +296,7 @@ test.describe("Settings → Hosts tab", () => {
     await expect(dialog.getByRole("button", { name: "Link new host" })).toBeVisible();
 
     await dialog.getByRole("button", { name: "+ Add host" }).click();
-    await expect(dialog.getByTestId("add-host-form")).toContainText(/xk tailscale on or xk whoami/);
+    await expect(dialog.getByTestId("add-host-form")).toContainText(/grid whoami/);
     await dialog.getByLabel("Host URL").fill(remoteOrigin);
 
     const preview = dialog.getByTestId("add-host-probe-preview");

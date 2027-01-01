@@ -273,7 +273,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
     const pageB = await createWebviewPage(daemonB.origin, "BetaOne", "secret-token-b");
 
     const profile = newTempDir("grid-handoff-profile-");
-    seedBundledHostsFile(profile, "host-a", [
+    const ids = seedBundledHostsFile(profile, "host-a", [
       {
         id: "host-a",
         name: "Host A",
@@ -287,6 +287,8 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
         canonicalUrl: "https://host-b.example.org",
       },
     ]);
+    const hostAId = ids["host-a"];
+    const hostBId = ids["host-b"];
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -298,13 +300,13 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
       const b = (await p.evaluate(() =>
         (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get(),
       )) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === hostAId;
     });
 
     // Navigate Host A to pageA2 / tabA2 so outgoing layout differs from initial selection.
-    await winA.evaluate(async (tabPath) => {
-      await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath("host-a", tabPath);
-    }, `/${pageA2.tabId}`);
+    await winA.evaluate(async ([idA, tabPath]) => {
+      await (window as { gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } } }).gridShell.hosts.openPath(idA, tabPath);
+    }, [hostAId, `/${pageA2.tabId}`] as const);
     await expect(winA.getByTestId("grid-v2-shell")).toHaveAttribute(
       "data-focused-tab-id",
       pageA2.tabId,
@@ -319,7 +321,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
       const b = (await p.evaluate(() =>
         (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get(),
       )) as { hostId: string | null };
-      return b.hostId === "host-b";
+      return b.hostId === hostBId;
     });
 
     // Normal 401 auth prompt must be retained (no auth bypass).
@@ -334,14 +336,14 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
     );
 
     // Switch back to Host A and verify its outgoing layout/selection stayed intact.
-    await winB.evaluate(async () => {
-      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-a");
-    });
+    await winB.evaluate(async (idA) => {
+      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idA);
+    }, hostAId);
     const returnedA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() =>
         (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get(),
       )) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === hostAId;
     });
     await expect(returnedA.getByTestId("grid-v2-shell")).toHaveAttribute(
       "data-selected-page-id",
@@ -378,7 +380,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
     const p2 = await createWebviewPage(daemonA.origin, "Two");
 
     const profile = newTempDir("grid-handoff-reject-profile-");
-    seedBundledHostsFile(profile, "host-a", [
+    const rejectIds = seedBundledHostsFile(profile, "host-a", [
       {
         id: "host-a",
         name: "Host A",
@@ -386,6 +388,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
         canonicalUrl: "https://host-a.example.org",
       },
     ]);
+    const rejectHostA = rejectIds["host-a"];
 
     const coldLink = `grid://open?url=${encodeURIComponent(`https://host-a.example.org/${p2.tabId}`)}`;
     const app = await launchShell(profile, {
@@ -398,7 +401,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
       const b = (await p.evaluate(() =>
         (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get(),
       )) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === rejectHostA;
     });
     await expect(winA.getByTestId("grid-v2-shell")).toHaveAttribute(
       "data-focused-tab-id",
@@ -479,13 +482,14 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
 
     try {
       const profile = newTempDir("grid-live-https-profile-");
-      seedBundledHostsFile(profile, "host-live", [
+      const liveIds = seedBundledHostsFile(profile, "host-live", [
         {
           id: "host-live",
           name: "Live Host",
           url: daemon.origin,
         },
       ]);
+      const hostLiveId = liveIds["host-live"];
 
       const app = await launchShell(profile, {
         args: ["--bundled-ui"],
@@ -501,17 +505,17 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
             }
           ).gridShell.host.get(),
         )) as { hostId: string | null };
-        return b.hostId === "host-live";
+        return b.hostId === hostLiveId;
       });
 
       // Focus p1 and verify fresh host is ID-only (Copy Link disabled) and HTTPS handoff fails closed (404).
-      await win.evaluate(async (tabPath) => {
+      await win.evaluate(async ([idLive, tabPath]) => {
         await (
           window as {
             gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } };
           }
-        ).gridShell.hosts.openPath("host-live", tabPath);
-      }, `/${p1.tabId}`);
+        ).gridShell.hosts.openPath(idLive, tabPath);
+      }, [hostLiveId, `/${p1.tabId}`] as const);
       await expect(win.getByTestId("grid-v2-shell")).toHaveAttribute(
         "data-focused-tab-id",
         p1.tabId,
@@ -556,7 +560,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
         `grid://open?url=${encodeURIComponent(`${origin1}/${p2.tabId}`)}`,
       );
 
-      // Wait briefly for ShellCanonicalUrlReporter to persist canonicalUrl in hosts.json, then hand off.
+      // Wait briefly for ShellCanonicalUrlReporter to persist canonicalUrl in prefs.json, then hand off.
       await expect
         .poll(
           async () => {
@@ -571,7 +575,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
                 }
               ).gridShell.hosts.list(),
             )) as { hosts?: Array<{ id: string; canonicalUrl?: string }> };
-            return res.hosts?.find((s) => s.id === "host-live")?.canonicalUrl ?? "";
+            return res.hosts?.find((s) => s.id === hostLiveId)?.canonicalUrl ?? "";
           },
           { timeout: READY_TIMEOUT },
         )
@@ -604,13 +608,13 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
       await daemon.stop();
       await daemon.start();
 
-      await win.evaluate(async (tabPath) => {
+      await win.evaluate(async ([idLive, tabPath]) => {
         await (
           window as {
             gridShell: { hosts: { openPath: (id: string, p: string) => Promise<unknown> } };
           }
-        ).gridShell.hosts.openPath("host-live", tabPath);
-      }, `/${p1.tabId}`);
+        ).gridShell.hosts.openPath(idLive, tabPath);
+      }, [hostLiveId, `/${p1.tabId}`] as const);
       await expect(win.getByTestId("grid-v2-shell")).toHaveAttribute(
         "data-focused-tab-id",
         p1.tabId,
@@ -657,7 +661,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
                 }
               ).gridShell.hosts.list(),
             )) as { hosts?: Array<{ id: string; canonicalUrl?: string }> };
-            return res.hosts?.find((s) => s.id === "host-live")?.canonicalUrl ?? "";
+            return res.hosts?.find((s) => s.id === hostLiveId)?.canonicalUrl ?? "";
           },
           { timeout: READY_TIMEOUT },
         )

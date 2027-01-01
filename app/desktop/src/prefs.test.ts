@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   defaultPrefs,
+  loadHostViewerPrefs,
   prefChangeChannels,
   seedViewerPrefs,
   loadPrefs,
@@ -15,6 +16,7 @@ import {
   savePrefs,
   setPref,
   setZoomLevelPref,
+  updateHostViewerPrefs,
   ZOOM_LEVEL_MAX,
   ZOOM_LEVEL_MIN,
   ZOOM_LEVEL_STEP,
@@ -440,4 +442,64 @@ test("ui.bundledUi defaults true, preserves legacy prefs.json files, and validat
   writeFileSync(join(dir, "prefs.json"), JSON.stringify({ version: 1, ui: { bundledUi: "yes" } }), "utf8");
   assert.equal(loadPrefs(dir).ui.bundledUi, true);
   assert.deepEqual(prefChangeChannels(["ui.bundledUi"]), new Set(["prefs:viewer-changed"]));
+});
+
+test("hosts viewer prefs round-trip in prefs.json without disturbing strip/view/ui/viewer and drop invalid entries tolerantly", () => {
+  const dir = tmpDataDir();
+  setPref(dir, "strip.effect", "edge");
+  setPref(dir, "viewer.sidebarWidth", 260);
+
+  updateHostViewerPrefs(dir, (h) => {
+    h.activeKey = "host_y8m4k2qx7n3p";
+    h.order = ["host_y8m4k2qx7n3p", "local:http://127.0.0.1:6133"];
+    h.lastPaths["host_y8m4k2qx7n3p"] = "/workspace/build";
+    h.localHosts.push({
+      url: "http://127.0.0.1:6133",
+      hostId: "host_0123456789ab",
+      name: "This Mac",
+      instanceColor: "blue-3",
+      canonicalUrl: "https://mac.tail1234.ts.net",
+    });
+    h.retiredSshHosts = [
+      { name: "Legacy VM", target: "ubuntu@vm", suggestedUrl: "https://vm.tail1234.ts.net" },
+    ];
+    h.migratedFromHostsJson = true;
+    return true;
+  });
+
+  // Other pref writes preserve the hosts block.
+  setZoomLevelPref(dir, 1.5);
+  const full = loadPrefs(dir);
+  assert.equal(full.strip.effect, "edge");
+  assert.equal(full.viewer.sidebarWidth, 260);
+  assert.equal(full.view.zoomLevel, 1.5);
+
+  const hosts = loadHostViewerPrefs(dir);
+  assert.equal(hosts.activeKey, "host_y8m4k2qx7n3p");
+  assert.deepEqual(hosts.order, ["host_y8m4k2qx7n3p", "local:http://127.0.0.1:6133"]);
+  assert.equal(hosts.lastPaths["host_y8m4k2qx7n3p"], "/workspace/build");
+  assert.equal(hosts.localHosts.length, 1);
+  assert.equal(hosts.localHosts[0].canonicalUrl, "https://mac.tail1234.ts.net");
+  assert.equal(hosts.retiredSshHosts?.[0].target, "ubuntu@vm");
+  assert.equal(hosts.migratedFromHostsJson, true);
+
+  // Non-loopback URLs in localHosts and unsafe lastPaths are dropped tolerantly.
+  writeFileSync(
+    join(dir, "prefs.json"),
+    JSON.stringify({
+      version: 1,
+      hosts: {
+        activeKey: "host_y8m4k2qx7n3p",
+        lastPaths: { good: "/ok", bad: "//evil.com" },
+        localHosts: [
+          { url: "https://remote.example.com" },
+          { url: "http://127.0.0.1:6133", hostId: "bad-id", instanceColor: "not-a-color" },
+        ],
+      },
+    }),
+    "utf8",
+  );
+  const sanitized = loadHostViewerPrefs(dir);
+  assert.deepEqual(sanitized.lastPaths, { good: "/ok" });
+  assert.deepEqual(sanitized.localHosts, [{ url: "http://127.0.0.1:6133" }]);
 });

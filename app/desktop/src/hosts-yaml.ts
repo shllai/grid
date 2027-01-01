@@ -1,10 +1,26 @@
 /**
- * Direct on-disk store for `~/.config/hexokit/hosts.yaml` (schema version 1).
+ * Direct on-disk store for `~/.config/grid/hosts.yaml` (schema version 2).
  *
  * Deliberately electron-free with zero runtime dependencies — mirrors Go's
  * `app/backend/internal/hosts` and `app/backend/internal/apphome` contracts so
- * Desktop Shell, `xk hosts` CLI, and the local daemon read and write one
- * shared host list without requiring a running daemon.
+ * Desktop Shell, `grid hosts` CLI, and the local `gridd` read and write one
+ * shared host registry without requiring a running daemon.
+ *
+ * Schema version 2 (`docs/specs/hosts.md#shared-registry-format-version-2`):
+ *   version: 2
+ *   hosts:
+ *     - url: https://grid-build.tail1234.ts.net
+ *       host_id: host_y8m4k2qx7n3p
+ *   default_host: host_y8m4k2qx7n3p
+ *   cache:
+ *     host_y8m4k2qx7n3p:
+ *       name: Build
+ *       instance_color: blue-3
+ *
+ * Legacy version 1 files are imported safely in memory (preserving direct HTTPS
+ * entries as unverified and surfacing unresolved defaults / non-HTTPS entries
+ * for review). Unsupported versions (e.g. version 3) and malformed or
+ * credential-bearing files fail closed and are never silently overwritten.
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -22,12 +38,18 @@ import {
 } from "node:fs";
 import os from "node:os";
 import { basename, dirname, join } from "node:path";
+import { isValidPublicId } from "./grid-v2-contract";
+import { isValidInstanceColor, normalizeInstanceColor } from "./host-colors";
+import { isLoopbackOrigin } from "./recover";
 
-export const HOSTS_YAML_VERSION = 1;
+export const HOSTS_YAML_VERSION = 2;
+export const HOSTS_YAML_LEGACY_VERSION = 1;
 export const HOSTS_YAML_MAX_NAME_LENGTH = 64;
 
-const HOST_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
+const LEGACY_HOST_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 const WHITESPACE_OR_CONTROL = /[\s\x00-\x1f\x7f]/;
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+const BARE_TSNET_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.ts\.net$/i;
 const TMP_WRITE_ATTEMPTS = 16;
 
 export const WLOCK_SUFFIX = ".wlock";
@@ -49,15 +71,54 @@ interface WlockOwner {
 }
 
 export interface HostsYamlEntry {
-  name: string;
   url: string;
-  canonical_url?: string;
+  host_id?: string;
+}
+
+export interface HostsYamlCacheEntry {
+  name?: string;
+  instance_color?: string;
 }
 
 export interface HostsYamlFile {
-  version: 1;
-  default_host?: string;
+  version: 2;
   hosts: HostsYamlEntry[];
+  default_host?: string;
+  cache?: Record<string, HostsYamlCacheEntry>;
+}
+
+export type LegacyImportIssueKind =
+  | "dropped_http"
+  | "dropped_loopback"
+  | "unresolved_default"
+  | "ambiguous_default"
+  | "duplicate_url";
+
+export interface LegacyHostsYamlIssue {
+  kind: LegacyImportIssueKind;
+  name?: string;
+  url?: string;
+  detail: string;
+}
+
+export interface LegacyHostsYamlSkippedEntry {
+  name: string;
+  url: string;
+  reason: string;
+}
+
+export interface LegacyHostsYamlImport {
+  sourceVersion: 1;
+  /** Legacy v1 `default_host` name that could not be resolved to a verified host_id offline. */
+  unresolvedDefaultName?: string;
+  /** Unambiguous HTTPS URL matched to the legacy v1 `default_host`, when available. */
+  unresolvedDefaultUrl?: string;
+  /** Structured review issues matching Go `internal/hosts` `legacy_issues`. */
+  issues: LegacyHostsYamlIssue[];
+  /** Entries skipped during v1→v2 upgrade (loopback, non-HTTPS, or duplicate URL). */
+  skippedEntries: LegacyHostsYamlSkippedEntry[];
+  /** Display-only name hints from legacy v1 entries (never trusted for routing). */
+  legacyNamesByUrl: Record<string, string>;
 }
 
 const FORBIDDEN_CREDENTIAL_KEYS = new Set([
@@ -89,11 +150,22 @@ export type StrictOriginResult =
   | { ok: false; error: string };
 
 export type ParseHostsYamlResult =
-  | { ok: true; file: HostsYamlFile }
+  | {
+      ok: true;
+      file: HostsYamlFile;
+      sourceVersion: 1 | 2;
+      legacyImport?: LegacyHostsYamlImport;
+    }
   | { ok: false; error: string };
 
 export type LoadHostsYamlResult =
-  | { ok: true; file: HostsYamlFile; missing: boolean }
+  | {
+      ok: true;
+      file: HostsYamlFile;
+      missing: boolean;
+      sourceVersion: 1 | 2;
+      legacyImport?: LegacyHostsYamlImport;
+    }
   | { ok: false; error: string };
 
 export type MutateHostsYamlResult =
@@ -110,7 +182,7 @@ export interface ResolveHostsYamlOptions {
  *   1. Non-whitespace `GRID_CONFIG_DIR` -> `<GRID_CONFIG_DIR>/hosts.yaml`
  *   2. `$HOME/.config/<homeName>/hosts.yaml` (default `"grid"`)
  * Never consults `$XDG_CONFIG_HOME`, Electron's `userData`, or foreign
- * Grid / Run Kit directories.
+ * HexoKit / Run Kit directories.
  */
 export function resolveHostsYamlPath(
   env: NodeJS.ProcessEnv = process.env,
@@ -146,7 +218,7 @@ function hasAuthorityAtSign(trimmedUrl: string): boolean {
 export function normalizeStrictOrigin(raw: string): StrictOriginResult {
   const trimmed = raw.trim();
   if (trimmed === "") {
-    return { ok: false, error: "Not a valid URL — include the scheme, e.g. http://host:6123" };
+    return { ok: false, error: "Not a valid URL — include the scheme, e.g. https://host.tail1234.ts.net" };
   }
   if (WHITESPACE_OR_CONTROL.test(trimmed)) {
     return { ok: false, error: "URL must not contain whitespace or control characters" };
@@ -155,7 +227,7 @@ export function normalizeStrictOrigin(raw: string): StrictOriginResult {
   try {
     url = new URL(trimmed);
   } catch {
-    return { ok: false, error: "Not a valid URL — include the scheme, e.g. http://host:6123" };
+    return { ok: false, error: "Not a valid URL — include the scheme, e.g. https://host.tail1234.ts.net" };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return {
@@ -179,6 +251,19 @@ export function normalizeStrictOrigin(raw: string): StrictOriginResult {
 }
 
 /**
+ * Normalize user-supplied host address input: accepts either a full HTTP(S) URL
+ * or a bare `*.ts.net` Tailscale FQDN (normalized to `https://<fqdn>`).
+ */
+export function normalizeHostAddressInput(raw: string): StrictOriginResult {
+  const trimmed = raw.trim();
+  if (trimmed === "") return normalizeStrictOrigin(trimmed);
+  if (!trimmed.includes("://") && BARE_TSNET_PATTERN.test(trimmed)) {
+    return normalizeStrictOrigin(`https://${trimmed}`);
+  }
+  return normalizeStrictOrigin(trimmed);
+}
+
+/**
  * Enforce strict origin format on persisted store entries: `raw` must already
  * equal its canonical `normalizeStrictOrigin` output with no whitespace,
  * credentials, path, query, or fragment. Returns `""` when valid.
@@ -195,10 +280,23 @@ export function validateStrictOrigin(raw: string): string {
   return "";
 }
 
+/** True when `id` is a valid durable Grid host identifier (`host_<12>`). */
+export function isValidHostId(id: string): boolean {
+  return isValidPublicId("host", id);
+}
+
+/** Validate a durable Grid `host_<12>` identifier. Returns `""` when valid. */
+export function validateHostId(id: string): string {
+  if (id === "") return "host_id cannot be empty";
+  if (!isValidHostId(id)) {
+    return `host_id "${id}" must match host_<12> Crockford Base32`;
+  }
+  return "";
+}
+
 /**
- * Validate a host entry name using the `hosts.yaml` rule:
- * non-empty, `<= 64` chars, no leading `-`, `[A-Za-z0-9_][A-Za-z0-9_-]{0,63}`.
- * Returns `""` when valid.
+ * Validate a legacy v1 host entry name: non-empty, `<= 64` chars, no leading
+ * `-`, `[A-Za-z0-9_][A-Za-z0-9_-]{0,63}`. Returns `""` when valid.
  */
 export function validateYamlHostName(name: string): string {
   if (name === "") return "Host name cannot be empty";
@@ -206,20 +304,10 @@ export function validateYamlHostName(name: string): string {
     return `Host name exceeds maximum length of ${HOSTS_YAML_MAX_NAME_LENGTH} characters`;
   }
   if (name.startsWith("-")) return "Host name must not start with a hyphen";
-  if (!HOST_NAME_PATTERN.test(name)) {
+  if (!LEGACY_HOST_NAME_PATTERN.test(name)) {
     return "Host name must contain only letters, digits, hyphens, and underscores";
   }
   return "";
-}
-
-function slugifyHostLabel(raw: string): string {
-  const collapsed = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  if (collapsed.length <= HOSTS_YAML_MAX_NAME_LENGTH) return collapsed;
-  return collapsed.slice(0, HOSTS_YAML_MAX_NAME_LENGTH).replace(/-+$/, "");
 }
 
 const IPV4_LITERAL = /^\d+(?:\.\d+){3}$/;
@@ -237,71 +325,69 @@ export function shortHostLabel(hostname: string): string {
   return dot > 0 ? trimmed.slice(0, dot) : trimmed;
 }
 
-function originFallbackLabel(fallbackOrigin: string): string {
-  try {
-    const hostname = new URL(fallbackOrigin).hostname.replace(/^\[|\]$/g, "");
-    return slugifyHostLabel(shortHostLabel(hostname));
-  } catch {
-    return "";
-  }
-}
-
 /**
- * Derive a valid, unique `hosts.yaml` name from `raw` (falling back to the
- * hostname label of `fallbackOrigin`, then `"host"`), appending `-2`, `-3`, …
- * with truncation to `<= 64` characters until unique against `existingNames`.
+ * Validate a v2 `HostsYamlFile`. Returns `""` when valid, else a human-readable
+ * validation error.
  */
-export function sanitizeYamlHostName(
-  raw: string,
-  fallbackOrigin: string,
-  existingNames: ReadonlySet<string>,
-): string {
-  let base = slugifyHostLabel(raw);
-  if (base === "" || validateYamlHostName(base) !== "") {
-    base = originFallbackLabel(fallbackOrigin);
+function validateHostsFileV2(file: HostsYamlFile): string {
+  if (file.version !== HOSTS_YAML_VERSION) {
+    return `unsupported hosts.yaml version ${file.version} (expected ${HOSTS_YAML_VERSION})`;
   }
-  if (base === "" || validateYamlHostName(base) !== "") {
-    base = "host";
-  }
-  if (!existingNames.has(base)) return base;
-  for (let i = 2; ; i++) {
-    const suffix = `-${i}`;
-    const maxStem = HOSTS_YAML_MAX_NAME_LENGTH - suffix.length;
-    let stem = base.slice(0, maxStem).replace(/-+$/, "");
-    if (stem === "" || validateYamlHostName(stem) !== "") {
-      stem = "host".slice(0, maxStem);
-    }
-    const candidate = `${stem}${suffix}`;
-    if (!existingNames.has(candidate)) return candidate;
-  }
-}
-
-function validateHostsFile(file: HostsYamlFile): string {
   if (file.default_host !== undefined && file.default_host !== "") {
-    const defErr = validateYamlHostName(file.default_host);
+    const defErr = validateHostId(file.default_host);
     if (defErr !== "") {
       return `default_host "${file.default_host}" is invalid (${defErr})`;
     }
   }
-  const seenNames = new Set<string>();
-  for (const entry of file.hosts) {
-    const nameErr = validateYamlHostName(entry.name);
-    if (nameErr !== "") {
-      return `host name "${entry.name}" is invalid (${nameErr})`;
-    }
-    if (seenNames.has(entry.name)) {
-      return `duplicate host name "${entry.name}"`;
-    }
-    seenNames.add(entry.name);
 
+  const seenUrls = new Set<string>();
+  const seenIds = new Set<string>();
+  for (const entry of file.hosts) {
     const urlErr = validateStrictOrigin(entry.url);
     if (urlErr !== "") {
-      return `host "${entry.name}" has invalid url "${entry.url}" (${urlErr})`;
+      return `host has invalid url "${entry.url}" (${urlErr})`;
     }
-    if (entry.canonical_url !== undefined && entry.canonical_url !== "") {
-      const canonicalErr = validateStrictOrigin(entry.canonical_url);
-      if (canonicalErr !== "") {
-        return `host "${entry.name}" has invalid canonical_url "${entry.canonical_url}" (${canonicalErr})`;
+    if (!entry.url.startsWith("https://")) {
+      return `host url "${entry.url}" must use https:// in version 2 hosts.yaml`;
+    }
+    if (isLoopbackOrigin(entry.url)) {
+      return `host url "${entry.url}" must be a remote origin (loopback is discovered separately)`;
+    }
+    if (seenUrls.has(entry.url)) {
+      return `duplicate host url "${entry.url}"`;
+    }
+    seenUrls.add(entry.url);
+
+    if (entry.host_id !== undefined && entry.host_id !== "") {
+      const idErr = validateHostId(entry.host_id);
+      if (idErr !== "") {
+        return `host "${entry.url}" has invalid host_id (${idErr})`;
+      }
+      if (seenIds.has(entry.host_id)) {
+        return `duplicate host_id "${entry.host_id}"`;
+      }
+      seenIds.add(entry.host_id);
+    }
+  }
+
+  if (file.cache !== undefined) {
+    for (const [hostId, cached] of Object.entries(file.cache)) {
+      if (isForbiddenCredentialKey(hostId)) {
+        return `forbidden credential key "${hostId}" in cache — credentials must not be stored in hosts.yaml`;
+      }
+      const idErr = validateHostId(hostId);
+      if (idErr !== "") {
+        return `cache key "${hostId}" is invalid (${idErr})`;
+      }
+      if (cached.name !== undefined) {
+        if (CONTROL_CHARS.test(cached.name)) {
+          return `cache "${hostId}" name contains control characters`;
+        }
+      }
+      if (cached.instance_color !== undefined && cached.instance_color !== "") {
+        if (!isValidInstanceColor(cached.instance_color)) {
+          return `cache "${hostId}" has invalid instance_color "${cached.instance_color}"`;
+        }
       }
     }
   }
@@ -425,18 +511,148 @@ function splitMappingLine(
 }
 
 interface ParsedItemDraft {
-  name?: string;
-  url?: string;
-  canonical_url?: string;
+  fields: Record<string, string>;
   seenKeys: Set<string>;
 }
 
+interface ParsedCacheDraft {
+  hostId: string;
+  name?: string;
+  instance_color?: string;
+  seenKeys: Set<string>;
+}
+
+function importLegacyV1(
+  items: readonly ParsedItemDraft[],
+  defaultHostValue: string | undefined,
+): ParseHostsYamlResult {
+  if (defaultHostValue !== undefined && defaultHostValue !== "") {
+    const defErr = validateYamlHostName(defaultHostValue);
+    if (defErr !== "") {
+      return { ok: false, error: `default_host "${defaultHostValue}" is invalid (${defErr})` };
+    }
+  }
+
+  const validatedV1: Array<{ name: string; url: string; canonical_url?: string }> = [];
+
+  for (const item of items) {
+    for (const key of item.seenKeys) {
+      if (key !== "name" && key !== "url" && key !== "canonical_url") {
+        return { ok: false, error: `unknown key "${key}" in legacy v1 host entry` };
+      }
+    }
+    const name = item.fields.name ?? "";
+    const url = item.fields.url ?? "";
+    const canonical = item.fields.canonical_url;
+
+    const nameErr = validateYamlHostName(name);
+    if (nameErr !== "") {
+      return { ok: false, error: `host name "${name}" is invalid (${nameErr})` };
+    }
+
+    const urlErr = validateStrictOrigin(url);
+    if (urlErr !== "") {
+      return { ok: false, error: `host "${name}" has invalid url "${url}" (${urlErr})` };
+    }
+    if (canonical !== undefined && canonical !== "") {
+      const canonErr = validateStrictOrigin(canonical);
+      if (canonErr !== "") {
+        return { ok: false, error: `host "${name}" has invalid canonical_url "${canonical}" (${canonErr})` };
+      }
+    }
+    validatedV1.push({
+      name,
+      url,
+      ...(canonical !== undefined && canonical !== "" ? { canonical_url: canonical } : {}),
+    });
+  }
+
+  const importedHosts: HostsYamlEntry[] = [];
+  const seenUrls = new Set<string>();
+  const issues: LegacyHostsYamlIssue[] = [];
+  const skippedEntries: LegacyHostsYamlSkippedEntry[] = [];
+  const legacyNamesByUrl: Record<string, string> = {};
+  const importedUrlsByName = new Map<string, string[]>();
+
+  for (const entry of validatedV1) {
+    // Prefer canonical_url when it is a non-loopback HTTPS origin; otherwise use url.
+    const candidate =
+      entry.canonical_url &&
+      entry.canonical_url.startsWith("https://") &&
+      !isLoopbackOrigin(entry.canonical_url)
+        ? entry.canonical_url
+        : entry.url;
+
+    if (isLoopbackOrigin(candidate)) {
+      const reason = "loopback address is discovered locally and not imported as a remote host";
+      issues.push({ kind: "dropped_loopback", name: entry.name, url: candidate, detail: reason });
+      skippedEntries.push({ name: entry.name, url: candidate, reason });
+      continue;
+    }
+    if (!candidate.startsWith("https://")) {
+      const reason = "non-HTTPS legacy entry requires manual review before adding";
+      issues.push({ kind: "dropped_http", name: entry.name, url: candidate, detail: reason });
+      skippedEntries.push({ name: entry.name, url: candidate, reason });
+      continue;
+    }
+    if (seenUrls.has(candidate)) {
+      const reason = "duplicate HTTPS origin";
+      issues.push({ kind: "duplicate_url", name: entry.name, url: candidate, detail: reason });
+      skippedEntries.push({ name: entry.name, url: candidate, reason });
+      continue;
+    }
+    seenUrls.add(candidate);
+    importedHosts.push({ url: candidate });
+    legacyNamesByUrl[candidate] = entry.name;
+    const list = importedUrlsByName.get(entry.name) ?? [];
+    list.push(candidate);
+    importedUrlsByName.set(entry.name, list);
+  }
+
+  const legacyImport: LegacyHostsYamlImport = {
+    sourceVersion: 1,
+    issues,
+    skippedEntries,
+    legacyNamesByUrl,
+  };
+  if (defaultHostValue !== undefined && defaultHostValue !== "") {
+    legacyImport.unresolvedDefaultName = defaultHostValue;
+    const matchedUrls = importedUrlsByName.get(defaultHostValue) ?? [];
+    if (matchedUrls.length > 1) {
+      issues.push({
+        kind: "ambiguous_default",
+        name: defaultHostValue,
+        detail: `legacy default_host "${defaultHostValue}" matches multiple HTTPS hosts`,
+      });
+    } else {
+      if (matchedUrls.length === 1) {
+        legacyImport.unresolvedDefaultUrl = matchedUrls[0];
+      }
+      issues.push({
+        kind: "unresolved_default",
+        name: defaultHostValue,
+        ...(matchedUrls.length === 1 ? { url: matchedUrls[0] } : {}),
+        detail: `legacy default_host "${defaultHostValue}" needs verification before setting default_host`,
+      });
+    }
+  }
+
+  const file: HostsYamlFile = {
+    version: 2,
+    hosts: importedHosts,
+  };
+  const err = validateHostsFileV2(file);
+  if (err !== "") return { ok: false, error: err };
+  return { ok: true, file, sourceVersion: 1, legacyImport };
+}
+
 /**
- * Parse and validate a `hosts.yaml` v1 document without external YAML deps.
- * Supports comments, blank lines, LF/CRLF, 2- and 4-space indentation
- * (including Go `gopkg.in/yaml.v3` 4-space sequence output), quoted scalars,
- * `hosts: []`, and empty `hosts:` blocks. Rejects unsupported versions,
- * malformed syntax, and invalid or duplicate entries.
+ * Parse and validate a `hosts.yaml` v2 document (or safely import a legacy v1
+ * document) without external YAML deps. Supports comments, blank lines,
+ * LF/CRLF, 2- and 4-space indentation (including Go `gopkg.in/yaml.v3` 4-space
+ * output), quoted scalars, `hosts: []`, `cache: {}`, and empty blocks. Rejects
+ * unsupported versions, malformed syntax, credential keys, embedded URL
+ * credentials, and invalid or duplicate entries.
  */
 export function parseHostsYaml(raw: string): ParseHostsYamlResult {
   const normalizedNewlines = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
@@ -451,17 +667,33 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
   let defaultHostSeen = false;
   let defaultHostValue: string | undefined;
   let hostsSeen = false;
-  let inHostsBlock = false;
+  let cacheSeen = false;
+
+  let blockMode: "none" | "hosts" | "cache" = "none";
   let hostsSeqIndent: number | null = null;
   let currentItem: ParsedItemDraft | null = null;
   let currentItemKeyIndent: number | null = null;
   const parsedItems: ParsedItemDraft[] = [];
+
+  let cacheHostIndent: number | null = null;
+  let currentCache: ParsedCacheDraft | null = null;
+  let currentCacheFieldIndent: number | null = null;
+  const seenCacheIds = new Set<string>();
+  const parsedCache: ParsedCacheDraft[] = [];
 
   const flushItem = (): void => {
     if (currentItem !== null) {
       parsedItems.push(currentItem);
       currentItem = null;
       currentItemKeyIndent = null;
+    }
+  };
+
+  const flushCache = (): void => {
+    if (currentCache !== null) {
+      parsedCache.push(currentCache);
+      currentCache = null;
+      currentCacheFieldIndent = null;
     }
   };
 
@@ -485,8 +717,8 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
       topIndent = indent;
     }
 
-    if (inHostsBlock && indent > topIndent) {
-      // Nested inside hosts sequence (either a `-` item or a key inside currentItem).
+    // ── Nested inside `hosts:` sequence ──────────────────────────────────
+    if (blockMode === "hosts" && indent > topIndent) {
       const isSeqDash = content === "-" || content.startsWith("- ") || content.startsWith("-\t");
       if (isSeqDash) {
         if (hostsSeqIndent === null) {
@@ -495,7 +727,7 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
           return { ok: false, error: `line ${lineNo}: inconsistent sequence indentation` };
         }
         flushItem();
-        currentItem = { seenKeys: new Set() };
+        currentItem = { fields: {}, seenKeys: new Set() };
         const afterDash = content.slice(1);
         const wsCount = afterDash.length - afterDash.trimStart().length;
         const remainder = afterDash.trimStart();
@@ -514,7 +746,9 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
           const scalar = parseYamlScalar(kv.rawValue);
           if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
           currentItem.seenKeys.add(kv.key);
-          applyItemField(currentItem, kv.key, scalar.value);
+          if (scalar.value !== "null" && scalar.value !== "~") {
+            currentItem.fields[kv.key] = scalar.value;
+          }
           currentItemKeyIndent = indent + 1 + wsCount;
         }
         continue;
@@ -542,13 +776,15 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
       const scalar = parseYamlScalar(kv.rawValue);
       if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
       currentItem.seenKeys.add(kv.key);
-      applyItemField(currentItem, kv.key, scalar.value);
+      if (scalar.value !== "null" && scalar.value !== "~") {
+        currentItem.fields[kv.key] = scalar.value;
+      }
       continue;
     }
 
-    // Handle zero-indent sequence items directly under `hosts:` (`hosts:\n- name: ...`).
+    // Zero-indent sequence item directly under `hosts:` (`hosts:\n- url: ...`).
     if (
-      inHostsBlock &&
+      blockMode === "hosts" &&
       indent === topIndent &&
       (content === "-" || content.startsWith("- ") || content.startsWith("-\t"))
     ) {
@@ -558,7 +794,7 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
         return { ok: false, error: `line ${lineNo}: inconsistent sequence indentation` };
       }
       flushItem();
-      currentItem = { seenKeys: new Set() };
+      currentItem = { fields: {}, seenKeys: new Set() };
       const afterDash = content.slice(1);
       const wsCount = afterDash.length - afterDash.trimStart().length;
       const remainder = afterDash.trimStart();
@@ -577,8 +813,80 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
         const scalar = parseYamlScalar(kv.rawValue);
         if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
         currentItem.seenKeys.add(kv.key);
-        applyItemField(currentItem, kv.key, scalar.value);
+        if (scalar.value !== "null" && scalar.value !== "~") {
+          currentItem.fields[kv.key] = scalar.value;
+        }
         currentItemKeyIndent = indent + 1 + wsCount;
+      }
+      continue;
+    }
+
+    // ── Nested inside `cache:` mapping ───────────────────────────────────
+    if (blockMode === "cache" && indent > topIndent) {
+      if (cacheHostIndent === null) {
+        cacheHostIndent = indent;
+      }
+
+      if (indent === cacheHostIndent) {
+        flushCache();
+        const kv = splitMappingLine(content);
+        if (!kv.ok) return { ok: false, error: `line ${lineNo}: ${kv.error}` };
+        if (isForbiddenCredentialKey(kv.key)) {
+          return {
+            ok: false,
+            error: `line ${lineNo}: forbidden credential key "${kv.key}" — credentials must not be stored in hosts.yaml`,
+          };
+        }
+        if (seenCacheIds.has(kv.key)) {
+          return { ok: false, error: `line ${lineNo}: duplicate cache entry "${kv.key}"` };
+        }
+        seenCacheIds.add(kv.key);
+        const val = stripInlineComment(kv.rawValue);
+        if (val === "{}" || val === "" || val === "null" || val === "~") {
+          currentCache = { hostId: kv.key, seenKeys: new Set() };
+          if (val === "{}") {
+            flushCache();
+          }
+        } else {
+          return { ok: false, error: `line ${lineNo}: cache entry "${kv.key}" must be a mapping` };
+        }
+        continue;
+      }
+
+      if (currentCache === null || indent < cacheHostIndent) {
+        return { ok: false, error: `line ${lineNo}: unexpected indentation inside cache block` };
+      }
+
+      if (currentCacheFieldIndent === null) {
+        currentCacheFieldIndent = indent;
+      } else if (indent !== currentCacheFieldIndent) {
+        return { ok: false, error: `line ${lineNo}: inconsistent mapping indentation inside cache entry` };
+      }
+
+      const kv = splitMappingLine(content);
+      if (!kv.ok) return { ok: false, error: `line ${lineNo}: ${kv.error}` };
+      if (isForbiddenCredentialKey(kv.key)) {
+        return {
+          ok: false,
+          error: `line ${lineNo}: forbidden credential key "${kv.key}" — credentials must not be stored in hosts.yaml`,
+        };
+      }
+      if (currentCache.seenKeys.has(kv.key)) {
+        return { ok: false, error: `line ${lineNo}: duplicate key "${kv.key}" in cache entry "${currentCache.hostId}"` };
+      }
+      const scalar = parseYamlScalar(kv.rawValue);
+      if (!scalar.ok) return { ok: false, error: `line ${lineNo}: ${scalar.error}` };
+      currentCache.seenKeys.add(kv.key);
+      if (kv.key === "name") {
+        if (scalar.value !== "" && scalar.value !== "null" && scalar.value !== "~") {
+          currentCache.name = scalar.value;
+        }
+      } else if (kv.key === "instance_color") {
+        if (scalar.value !== "" && scalar.value !== "null" && scalar.value !== "~") {
+          currentCache.instance_color = scalar.value;
+        }
+      } else {
+        return { ok: false, error: `line ${lineNo}: unknown cache key "${kv.key}"` };
       }
       continue;
     }
@@ -588,8 +896,10 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
     }
 
     flushItem();
-    inHostsBlock = false;
+    flushCache();
+    blockMode = "none";
     hostsSeqIndent = null;
+    cacheHostIndent = null;
 
     const topKv = splitMappingLine(content);
     if (!topKv.ok) return { ok: false, error: `line ${lineNo}: ${topKv.error}` };
@@ -623,11 +933,22 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
       hostsSeen = true;
       const val = stripInlineComment(topKv.rawValue);
       if (val === "[]") {
-        inHostsBlock = false;
+        blockMode = "none";
       } else if (val === "" || val === "null" || val === "~") {
-        inHostsBlock = true;
+        blockMode = "hosts";
       } else {
         return { ok: false, error: `line ${lineNo}: "hosts" must be a sequence` };
+      }
+    } else if (topKv.key === "cache") {
+      if (cacheSeen) return { ok: false, error: `line ${lineNo}: duplicate "cache" key` };
+      cacheSeen = true;
+      const val = stripInlineComment(topKv.rawValue);
+      if (val === "{}") {
+        blockMode = "none";
+      } else if (val === "" || val === "null" || val === "~") {
+        blockMode = "cache";
+      } else {
+        return { ok: false, error: `line ${lineNo}: "cache" must be a mapping` };
       }
     } else {
       return { ok: false, error: `line ${lineNo}: unknown top-level key "${topKv.key}"` };
@@ -635,47 +956,73 @@ export function parseHostsYaml(raw: string): ParseHostsYamlResult {
   }
 
   flushItem();
+  flushCache();
 
-  if (!versionSeen || versionValue !== HOSTS_YAML_VERSION) {
+  if (!versionSeen) {
     return {
       ok: false,
-      error: `unsupported hosts.yaml version ${versionValue ?? "missing"} (expected ${HOSTS_YAML_VERSION})`,
+      error: `unsupported hosts.yaml version missing (expected ${HOSTS_YAML_VERSION})`,
     };
   }
 
-  const hosts: HostsYamlEntry[] = parsedItems.map((item) => {
-    const entry: HostsYamlEntry = {
-      name: item.name ?? "",
-      url: item.url ?? "",
-    };
-    if (item.canonical_url !== undefined && item.canonical_url !== "") {
-      entry.canonical_url = item.canonical_url;
+  if (versionValue === HOSTS_YAML_LEGACY_VERSION) {
+    if (cacheSeen) {
+      return { ok: false, error: `unknown top-level key "cache" in version 1 hosts.yaml` };
     }
-    return entry;
-  });
+    return importLegacyV1(parsedItems, defaultHostValue);
+  }
+
+  if (versionValue !== HOSTS_YAML_VERSION) {
+    return {
+      ok: false,
+      error: `unsupported hosts.yaml version ${versionValue} (expected ${HOSTS_YAML_VERSION})`,
+    };
+  }
+
+  const hosts: HostsYamlEntry[] = [];
+  for (const item of parsedItems) {
+    for (const key of item.seenKeys) {
+      if (key !== "url" && key !== "host_id") {
+        return { ok: false, error: `unknown key "${key}" in version 2 host entry` };
+      }
+    }
+    const entry: HostsYamlEntry = {
+      url: item.fields.url ?? "",
+    };
+    if (item.fields.host_id !== undefined && item.fields.host_id !== "") {
+      entry.host_id = item.fields.host_id;
+    }
+    hosts.push(entry);
+  }
+
+  let cache: Record<string, HostsYamlCacheEntry> | undefined;
+  if (parsedCache.length > 0) {
+    cache = {};
+    for (const c of parsedCache) {
+      const entry: HostsYamlCacheEntry = {};
+      if (c.name !== undefined && c.name !== "") entry.name = c.name;
+      if (c.instance_color !== undefined && c.instance_color !== "") {
+        entry.instance_color = c.instance_color;
+      }
+      if (entry.name !== undefined || entry.instance_color !== undefined) {
+        cache[c.hostId] = entry;
+      }
+    }
+    if (Object.keys(cache).length === 0) cache = undefined;
+  }
 
   const file: HostsYamlFile = {
-    version: 1,
+    version: 2,
+    hosts,
     ...(defaultHostValue !== undefined && defaultHostValue !== ""
       ? { default_host: defaultHostValue }
       : {}),
-    hosts,
+    ...(cache !== undefined ? { cache } : {}),
   };
-  const err = validateHostsFile(file);
-  if (err !== "") return { ok: false, error: err };
-  return { ok: true, file };
-}
 
-function applyItemField(item: ParsedItemDraft, key: string, value: string): void {
-  if (key === "name") {
-    item.name = value;
-  } else if (key === "url") {
-    item.url = value;
-  } else if (key === "canonical_url") {
-    if (value !== "null" && value !== "~") {
-      item.canonical_url = value;
-    }
-  }
+  const err = validateHostsFileV2(file);
+  if (err !== "") return { ok: false, error: err };
+  return { ok: true, file, sourceVersion: 2 };
 }
 
 function formatYamlScalar(value: string): string {
@@ -696,43 +1043,124 @@ function formatYamlScalar(value: string): string {
 }
 
 /**
- * Validate and serialize a `hosts.yaml` v1 document. Stamps `version: 1`.
- * Throws if any entry fails name, origin, or uniqueness validation.
+ * Update or clear a host's optional display cache entry in `file`.
+ * Passing empty/undefined `name` or `instance_color` clears that field;
+ * when both fields are empty the host's cache entry is removed cleanly.
+ * Returns `true` iff `file.cache` changed.
+ */
+export function setYamlCacheEntry(
+  file: HostsYamlFile,
+  hostId: string,
+  next: { name?: string; instanceColor?: string },
+): boolean {
+  if (!isValidHostId(hostId)) return false;
+  const cleanName = next.name?.trim() || undefined;
+  const cleanColor =
+    next.instanceColor !== undefined && next.instanceColor.trim() !== ""
+      ? normalizeInstanceColor(next.instanceColor)
+      : undefined;
+
+  const prev = file.cache?.[hostId];
+  const prevName = prev?.name;
+  const prevColor = prev?.instance_color;
+  if (prevName === cleanName && prevColor === cleanColor) return false;
+
+  if (cleanName === undefined && cleanColor === undefined) {
+    if (!file.cache || !(hostId in file.cache)) return false;
+    delete file.cache[hostId];
+    if (Object.keys(file.cache).length === 0) {
+      delete file.cache;
+    }
+    return true;
+  }
+
+  if (!file.cache) file.cache = {};
+  const entry: HostsYamlCacheEntry = {};
+  if (cleanName !== undefined) entry.name = cleanName;
+  if (cleanColor !== undefined) entry.instance_color = cleanColor;
+  file.cache[hostId] = entry;
+  return true;
+}
+
+/** Remove `hostId` from `file.cache` if present. Returns `true` if removed. */
+export function pruneYamlCache(file: HostsYamlFile, hostId: string): boolean {
+  if (!file.cache || !(hostId in file.cache)) return false;
+  delete file.cache[hostId];
+  if (Object.keys(file.cache).length === 0) {
+    delete file.cache;
+  }
+  return true;
+}
+
+/**
+ * Validate and serialize a `hosts.yaml` v2 document. Stamps `version: 2`.
+ * Throws if any entry fails origin, host_id, color, or uniqueness validation.
  */
 export function serializeHostsYaml(file: HostsYamlFile): string {
+  const normalizedCache: Record<string, HostsYamlCacheEntry> = {};
+  if (file.cache !== undefined) {
+    for (const hostId of Object.keys(file.cache).sort()) {
+      const c = file.cache[hostId];
+      if (!c) continue;
+      const entry: HostsYamlCacheEntry = {};
+      if (c.name !== undefined && c.name.trim() !== "") entry.name = c.name.trim();
+      if (c.instance_color !== undefined && c.instance_color.trim() !== "") {
+        entry.instance_color = c.instance_color.trim();
+      }
+      if (entry.name !== undefined || entry.instance_color !== undefined) {
+        normalizedCache[hostId] = entry;
+      }
+    }
+  }
+
   const normalized: HostsYamlFile = {
-    version: 1,
+    version: 2,
+    hosts: file.hosts.map((h) => ({
+      url: h.url,
+      ...(h.host_id !== undefined && h.host_id !== "" ? { host_id: h.host_id } : {}),
+    })),
     ...(file.default_host !== undefined && file.default_host !== ""
       ? { default_host: file.default_host }
       : {}),
-    hosts: file.hosts.map((h) => ({
-      name: h.name,
-      url: h.url,
-      ...(h.canonical_url !== undefined && h.canonical_url !== ""
-        ? { canonical_url: h.canonical_url }
-        : {}),
-    })),
+    ...(Object.keys(normalizedCache).length > 0 ? { cache: normalizedCache } : {}),
   };
-  const err = validateHostsFile(normalized);
+
+  const err = validateHostsFileV2(normalized);
   if (err !== "") {
     throw new Error(`Invalid hosts.yaml data: ${err}`);
   }
-  const lines = ["version: 1"];
+
+  const lines = ["version: 2"];
+  if (normalized.hosts.length === 0) {
+    lines.push("hosts: []");
+  } else {
+    lines.push("hosts:");
+    for (const h of normalized.hosts) {
+      lines.push(`  - url: ${formatYamlScalar(h.url)}`);
+      if (h.host_id !== undefined) {
+        lines.push(`    host_id: ${formatYamlScalar(h.host_id)}`);
+      }
+    }
+  }
+
   if (normalized.default_host !== undefined) {
     lines.push(`default_host: ${formatYamlScalar(normalized.default_host)}`);
   }
-  if (normalized.hosts.length === 0) {
-    lines.push("hosts: []");
-    return `${lines.join("\n")}\n`;
-  }
-  lines.push("hosts:");
-  for (const h of normalized.hosts) {
-    lines.push(`  - name: ${formatYamlScalar(h.name)}`);
-    lines.push(`    url: ${formatYamlScalar(h.url)}`);
-    if (h.canonical_url !== undefined) {
-      lines.push(`    canonical_url: ${formatYamlScalar(h.canonical_url)}`);
+
+  if (normalized.cache !== undefined) {
+    lines.push("cache:");
+    for (const hostId of Object.keys(normalized.cache).sort()) {
+      const c = normalized.cache[hostId];
+      lines.push(`  ${formatYamlScalar(hostId)}:`);
+      if (c.name !== undefined) {
+        lines.push(`    name: ${formatYamlScalar(c.name)}`);
+      }
+      if (c.instance_color !== undefined) {
+        lines.push(`    instance_color: ${formatYamlScalar(c.instance_color)}`);
+      }
     }
   }
+
   return `${lines.join("\n")}\n`;
 }
 
@@ -742,8 +1170,9 @@ function isErrnoCode(err: unknown, code: string): boolean {
 
 /**
  * Read `hosts.yaml` from disk. Missing files return `{ ok: true, file: empty,
- * missing: true }`. Unreadable, corrupt, or validation-failing files return
- * `{ ok: false, error }` without throwing or modifying the file.
+ * missing: true, sourceVersion: 2 }`. Unreadable, corrupt, unsupported-version,
+ * or validation-failing files return `{ ok: false, error }` without throwing
+ * or modifying the file.
  */
 export function loadHostsYaml(path: string): LoadHostsYamlResult {
   let raw: string;
@@ -751,7 +1180,7 @@ export function loadHostsYaml(path: string): LoadHostsYamlResult {
     raw = readFileSync(path, "utf8");
   } catch (err) {
     if (isErrnoCode(err, "ENOENT")) {
-      return { ok: true, file: { version: 1, hosts: [] }, missing: true };
+      return { ok: true, file: { version: 2, hosts: [] }, missing: true, sourceVersion: 2 };
     }
     return {
       ok: false,
@@ -760,7 +1189,13 @@ export function loadHostsYaml(path: string): LoadHostsYamlResult {
   }
   const parsed = parseHostsYaml(raw);
   if (!parsed.ok) return parsed;
-  return { ok: true, file: parsed.file, missing: false };
+  return {
+    ok: true,
+    file: parsed.file,
+    missing: false,
+    sourceVersion: parsed.sourceVersion,
+    ...(parsed.legacyImport ? { legacyImport: parsed.legacyImport } : {}),
+  };
 }
 
 /**
@@ -931,33 +1366,186 @@ export function acquireHostsYamlWlock(
   }
 }
 
+function cloneHostsYamlFile(file: HostsYamlFile): HostsYamlFile {
+  let cache: Record<string, HostsYamlCacheEntry> | undefined;
+  if (file.cache !== undefined) {
+    cache = {};
+    for (const [k, v] of Object.entries(file.cache)) {
+      cache[k] = { ...v };
+    }
+  }
+  return {
+    version: 2,
+    hosts: file.hosts.map((h) => ({ ...h })),
+    ...(file.default_host !== undefined && file.default_host !== ""
+      ? { default_host: file.default_host }
+      : {}),
+    ...(cache !== undefined ? { cache } : {}),
+  };
+}
+
+export type LookupHostsYamlErrorCode =
+  | "ambiguous"
+  | "unverified"
+  | "not_found"
+  | "no_default"
+  | "dangling_default"
+  | "legacy_default_review";
+
+export type LookupHostsYamlResult =
+  | { ok: true; entry: HostsYamlEntry }
+  | { ok: false; code: LookupHostsYamlErrorCode; error: string };
+
+/**
+ * Resolve `default_host` in a v2 registry. Fails closed on unresolved legacy
+ * defaults and dangling `default_host` references without silently retargeting.
+ */
+export function lookupHostsYamlDefault(
+  file: HostsYamlFile,
+  legacyImport?: LegacyHostsYamlImport,
+): LookupHostsYamlResult {
+  if (legacyImport?.unresolvedDefaultName) {
+    return {
+      ok: false,
+      code: "legacy_default_review",
+      error: `Legacy default_host "${legacyImport.unresolvedDefaultName}" requires review before routing`,
+    };
+  }
+  if (!file.default_host) {
+    return { ok: false, code: "no_default", error: "No default_host is set" };
+  }
+  const match = file.hosts.find((h) => h.host_id === file.default_host);
+  if (!match) {
+    return {
+      ok: false,
+      code: "dangling_default",
+      error: `default_host "${file.default_host}" is not in hosts list`,
+    };
+  }
+  return { ok: true, entry: match };
+}
+
+function shortOriginHostname(origin: string): string {
+  try {
+    return shortHostLabel(new URL(origin).hostname.replace(/^\[|\]$/g, "")).toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Resolve a target selector (`host_id`, HTTPS origin, bare `*.ts.net`, or
+ * unambiguous verified label shorthand) against a v2 registry. Never routes to
+ * an unverified entry or an ambiguous cached label.
+ */
+export function lookupHostsYamlTarget(
+  file: HostsYamlFile,
+  selector: string,
+): LookupHostsYamlResult {
+  const trimmed = selector.trim();
+  if (trimmed === "") {
+    return { ok: false, code: "not_found", error: "Selector cannot be empty" };
+  }
+
+  // 1. Exact host_id lookup.
+  if (isValidHostId(trimmed)) {
+    const byId = file.hosts.find((h) => h.host_id === trimmed);
+    if (!byId) {
+      return { ok: false, code: "not_found", error: `Unknown host_id "${trimmed}"` };
+    }
+    return { ok: true, entry: byId };
+  }
+
+  // 2. Exact URL or bare *.ts.net lookup.
+  const norm = normalizeHostAddressInput(trimmed);
+  if (norm.ok) {
+    const byUrl = file.hosts.find((h) => h.url === norm.origin);
+    if (byUrl) {
+      if (!byUrl.host_id) {
+        return {
+          ok: false,
+          code: "unverified",
+          error: `Host "${byUrl.url}" is unverified (missing host_id)`,
+        };
+      }
+      return { ok: true, entry: byUrl };
+    }
+  }
+
+  // 3. Shorthand label lookup (cached name or short URL hostname) — verified only & unambiguous.
+  const lower = trimmed.toLowerCase();
+  const verifiedMatches: HostsYamlEntry[] = [];
+  let sawUnverifiedMatch = false;
+
+  for (const h of file.hosts) {
+    const cachedName = h.host_id ? file.cache?.[h.host_id]?.name?.trim().toLowerCase() : undefined;
+    const urlShort = shortOriginHostname(h.url);
+    const matches = cachedName === lower || urlShort === lower;
+    if (!matches) continue;
+    if (!h.host_id) {
+      sawUnverifiedMatch = true;
+      continue;
+    }
+    verifiedMatches.push(h);
+  }
+
+  if (verifiedMatches.length > 1) {
+    return {
+      ok: false,
+      code: "ambiguous",
+      error: `Host label "${trimmed}" is ambiguous (${verifiedMatches.length} hosts match); use host_id or URL`,
+    };
+  }
+  if (verifiedMatches.length === 1) {
+    return { ok: true, entry: verifiedMatches[0] };
+  }
+  if (sawUnverifiedMatch) {
+    return {
+      ok: false,
+      code: "unverified",
+      error: `Host matching "${trimmed}" is unverified (missing host_id)`,
+    };
+  }
+  return { ok: false, code: "not_found", error: `Unknown host "${trimmed}"` };
+}
+
+export interface MutateHostsYamlOptions extends WlockOptions {
+  /** Allow upgrading a legacy v1 file that has an unresolved default_host. Default false (fail closed). */
+  allowUpgradeUnresolvedLegacyDefault?: boolean;
+}
+
 /**
  * Read fresh from `path` under the cross-process `.wlock` directory lock,
  * apply `fn(file)`, and write atomically only when `fn` returns `true`.
- * Aborts without touching disk if the existing file is corrupt or invalid
- * (never clobbers hand-edited broken files).
+ * Aborts without touching disk if the existing file is corrupt, unsupported
+ * (e.g. version 3), invalid, or a legacy v1 file with an unresolved
+ * `default_host` — never clobbers hand-edited, unresolved, or future files.
  */
 export function mutateHostsYaml(
   path: string,
   fn: (file: HostsYamlFile) => boolean,
-  wlockOpts?: WlockOptions,
+  opts?: MutateHostsYamlOptions,
 ): MutateHostsYamlResult {
   let unlock: (() => void) | null = null;
   try {
-    unlock = acquireHostsYamlWlock(path, wlockOpts);
+    unlock = acquireHostsYamlWlock(path, opts);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
   try {
     const loaded = loadHostsYaml(path);
     if (!loaded.ok) return loaded;
-    const working: HostsYamlFile = {
-      version: 1,
-      ...(loaded.file.default_host !== undefined && loaded.file.default_host !== ""
-        ? { default_host: loaded.file.default_host }
-        : {}),
-      hosts: loaded.file.hosts.map((h) => ({ ...h })),
-    };
+    if (
+      loaded.sourceVersion === 1 &&
+      loaded.legacyImport?.unresolvedDefaultName &&
+      !opts?.allowUpgradeUnresolvedLegacyDefault
+    ) {
+      return {
+        ok: false,
+        error: `Legacy v1 hosts.yaml has unresolved default_host "${loaded.legacyImport.unresolvedDefaultName}" — review before modifying`,
+      };
+    }
+    const working = cloneHostsYamlFile(loaded.file);
     let changed: boolean;
     try {
       changed = fn(working);

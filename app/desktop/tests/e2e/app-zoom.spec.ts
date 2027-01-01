@@ -108,7 +108,9 @@ test("View menu zoom and reset follow the user across hostnames", async ({ shell
  *    preference snapshot and the drawer stays closed.
  */
 test("View menu zoom leaves a dismissed drawer closed without a prefs snapshot", async ({ profile }) => {
-  writeFileSync(join(profile, "prefs.json"), JSON.stringify({ version: 1, viewer: { sidebarOpen: true } }));
+  const prefsFile = join(profile, "prefs.json");
+  const existing = JSON.parse(readFileSync(prefsFile, "utf8")) as Record<string, unknown>;
+  writeFileSync(prefsFile, JSON.stringify({ ...existing, version: 1, viewer: { sidebarOpen: true } }));
   const app = await launchShell(profile);
   try {
     const host = await pageByOrigin(app, a, READY_TIMEOUT);
@@ -163,7 +165,9 @@ test("zoom persists across restart and takes precedence over Chromium", async ({
     await expectZoom(app, host, 0.5);
     await setChromiumZoom(app, host, 1.5);
     await app.close();
-    rmSync(prefsFile);
+    const withoutZoom = JSON.parse(readFileSync(prefsFile, "utf8")) as Record<string, unknown>;
+    delete withoutZoom.view;
+    writeFileSync(prefsFile, JSON.stringify(withoutZoom));
 
     app = await launchShell(profile);
     await expectZoom(app, await pageByOrigin(app, a, READY_TIMEOUT), 0);
@@ -208,7 +212,7 @@ test("a first visit, reload and popout use the app level", async ({ shell }) => 
  * 3. Check that the welcome page returns to the app zoom.
  */
 test("the welcome page uses the same zoom preference", async ({ profile }) => {
-  rmSync(join(profile, "hosts.json"));
+  rmSync(join(profile, "prefs.json"), { force: true });
   const app = await launchShell(profile);
   try {
     const welcome = await findPage(app, (url) => url.endsWith("/welcome.html"), READY_TIMEOUT);

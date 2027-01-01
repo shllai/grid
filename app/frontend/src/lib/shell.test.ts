@@ -75,13 +75,11 @@ import {
   startShellLocalDaemon,
   switchShellHostEntry,
   switchShellServer,
-  testShellSshTunnel,
-  updateShellSshHost,
-  addShellSshHost,
+  dismissShellRetiredSshHost,
+  listShellHostsEnvelope,
+  replaceShellHostIdentity,
   canControlShellLocalDaemon,
-  canSshTunnelShellHosts,
   getShellLocalDaemonStatus,
-  reconnectShellSshTunnel,
   restartShellLocalDaemon,
   stopShellLocalDaemon,
 } from "./shell";
@@ -1453,19 +1451,41 @@ describe("canonicalUrl and hosts bridges", () => {
   });
 });
 
-describe("SSH tunnel and localDaemon bridges", () => {
+describe("Host registry envelope, identity replacement, and localDaemon bridges", () => {
   it("degrades gracefully outside capable shells and forwards typed calls when present", async () => {
-    expect(canSshTunnelShellHosts()).toBe(false);
     expect(canControlShellLocalDaemon()).toBe(false);
     expect(await getShellLocalDaemonStatus()).toBeNull();
+    expect(await listShellHostsEnvelope()).toBeNull();
+    expect((await replaceShellHostIdentity("host_y8m4k2qx7n3p")).ok).toBe(false);
+    expect(await dismissShellRetiredSshHost("ubuntu@vm1")).toBe(false);
 
-    const testSsh = vi.fn().mockResolvedValue({ ok: true, instanceName: "vm1" });
-    const addSsh = vi.fn().mockResolvedValue({
+    const list = vi.fn().mockResolvedValue({
       ok: true,
-      host: { id: "h-ssh", name: "vm1", url: "http://127.0.0.1:6133", active: true },
+      hosts: [
+        {
+          id: "host_y8m4k2qx7n3p",
+          hostId: "host_y8m4k2qx7n3p",
+          verified: true,
+          name: "Build",
+          url: "https://build.tail1234.ts.net",
+          active: true,
+        },
+      ],
+      retiredSshHosts: [{ name: "Old VM", target: "ubuntu@vm1" }],
+      legacyReviews: ["Skipped legacy host"],
     });
-    const updateSsh = vi.fn().mockResolvedValue({ ok: true });
-    const reconnectTunnel = vi.fn().mockResolvedValue({ ok: true });
+    const replaceIdentity = vi.fn().mockResolvedValue({
+      ok: true,
+      host: {
+        id: "host_0123456789ab",
+        hostId: "host_0123456789ab",
+        verified: true,
+        name: "Build",
+        url: "https://build.tail1234.ts.net",
+        active: true,
+      },
+    });
+    const dismissRetiredSsh = vi.fn().mockResolvedValue({ ok: true });
     const ldStatus = vi.fn().mockResolvedValue({
       ok: true,
       status: { installed: true, mode: "supervised", state: "stopped", version: "0.2.0", origin: "http://127.0.0.1:6133" },
@@ -1477,19 +1497,26 @@ describe("SSH tunnel and localDaemon bridges", () => {
     window.gridShell = {
       version: "1.2.3",
       platform: "darwin",
-      hosts: { testSsh, addSsh, updateSsh, reconnectTunnel },
+      hosts: {
+        list,
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+        replaceIdentity,
+        dismissRetiredSsh,
+      },
       localDaemon: { status: ldStatus, start: ldStart, restart: ldRestart, stop: ldStop },
     };
 
-    expect(canSshTunnelShellHosts()).toBe(true);
     expect(canControlShellLocalDaemon()).toBe(true);
-    expect(await testShellSshTunnel({ target: "ubuntu@vm1", remotePort: 6133 })).toEqual({
-      ok: true,
-      instanceName: "vm1",
-    });
-    expect((await addShellSshHost({ name: "vm1", sshTunnel: { target: "ubuntu@vm1" } })).ok).toBe(true);
-    expect((await updateShellSshHost("h-ssh", { target: "ubuntu@vm2" })).ok).toBe(true);
-    expect((await reconnectShellSshTunnel("h-ssh")).ok).toBe(true);
+    const env = await listShellHostsEnvelope();
+    expect(env?.hosts).toHaveLength(1);
+    expect(env?.retiredSshHosts).toEqual([{ name: "Old VM", target: "ubuntu@vm1" }]);
+    expect(env?.legacyReviews).toEqual(["Skipped legacy host"]);
+    expect((await replaceShellHostIdentity("host_y8m4k2qx7n3p")).ok).toBe(true);
+    expect(await dismissShellRetiredSshHost("ubuntu@vm1")).toBe(true);
     expect(await getShellLocalDaemonStatus()).toEqual({
       installed: true,
       mode: "supervised",

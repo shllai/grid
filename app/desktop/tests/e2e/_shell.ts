@@ -92,17 +92,67 @@ export function seedHosts(
   const origins = hostOrigins();
   const dir = userDataDir(configHome);
   mkdirSync(dir, { recursive: true });
+  const all = [
+    { id: "e2e-a", name: "e2e A", url: origins.a },
+    { id: "e2e-b", name: "e2e B", url: origins.b },
+    ...extraHosts,
+  ];
+  const isLoopback = (raw: string): boolean => {
+    try {
+      const h = new URL(raw).hostname.toLowerCase();
+      return h === "localhost" || h.endsWith(".localhost") || h === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(h);
+    } catch {
+      return false;
+    }
+  };
+  const localHosts: Array<{ url: string; name: string; instanceColor?: string }> = [];
+  const yamlUrls: string[] = [];
+  const unverifiedLabels: Record<string, string> = {};
+  const order: string[] = [];
+  for (const h of all) {
+    const origin = new URL(h.url).origin;
+    if (isLoopback(origin)) {
+      localHosts.push({
+        url: origin,
+        name: h.name,
+        ...(h.accentColor ? { instanceColor: h.accentColor } : {}),
+      });
+      order.push(`local:${origin}`);
+    } else if (origin.startsWith("https://")) {
+      yamlUrls.push(origin);
+      unverifiedLabels[origin] = h.name;
+      order.push(`unverified:${origin}`);
+    }
+  }
+  if (yamlUrls.length > 0) {
+    writeFileSync(
+      join(dir, "hosts.yaml"),
+      `version: 2\nhosts:\n${yamlUrls.map((u) => `  - url: ${u}`).join("\n")}\n`,
+      "utf8",
+    );
+  }
   writeFileSync(
-    join(dir, "hosts.json"),
-    JSON.stringify({
-      version: 1,
-      activeId: "e2e-a",
-      hosts: [
-        { id: "e2e-a", name: "e2e A", url: origins.a, nameOverride: true },
-        { id: "e2e-b", name: "e2e B", url: origins.b, nameOverride: true },
-        ...extraHosts,
-      ],
-    }),
+    join(dir, "prefs.json"),
+    JSON.stringify(
+      {
+        version: 1,
+        strip: { effect: "glow", motion: "slide", glint: true },
+        view: { zoomLevel: 0 },
+        ui: { bundledUi: true },
+        viewer: {},
+        hosts: {
+          activeKey: order[0] ?? null,
+          order,
+          lastPaths: {},
+          localHosts,
+          migratedFromHostsJson: true,
+          ...(Object.keys(unverifiedLabels).length > 0 ? { unverifiedLabels } : {}),
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
   );
 }
 

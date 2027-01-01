@@ -28,26 +28,10 @@ export type HostConnectionStatus =
   | "connecting"
   | "connected"
   | "auth_required"
+  | "id_conflict"
   | "cert_error"
   | "version_incompatible"
   | "disconnected";
-
-export interface ShellHostSshTunnel {
-  target: string;
-  remotePort: number;
-  sshPort?: number;
-  identityFile?: string;
-}
-
-export interface ShellHostTunnelStatus {
-  hostId: string;
-  state: "idle" | "starting" | "connected" | "disconnected" | "error";
-  localOrigin: string | null;
-  localPort: number | null;
-  lastError: string | null;
-  errorCode: string | null;
-  sshPrerequisites: string;
-}
 
 export interface HostApiVersionInfo {
   current?: number;
@@ -58,6 +42,7 @@ export interface HostApiVersionInfo {
 
 export interface HostHealthSummary {
   status: string;
+  host_id?: string;
   hostname?: string;
   os?: string;
   version?: string;
@@ -80,12 +65,12 @@ export interface HostHealthSummary {
 export interface HostConnection {
   hostId: string | null;
   durableHostId?: string | null;
+  expectedHostId?: string | null;
+  reportedHostId?: string | null;
   name: string | null;
   origin: string;
   wsOrigin: string;
   canonicalUrl?: string | null;
-  sshTunnel?: ShellHostSshTunnel | null;
-  tunnelStatus?: ShellHostTunnelStatus | null;
   mode: HostConnectionMode;
   negotiatedApiVersion: number | null;
   health: HostHealthSummary | null;
@@ -97,11 +82,11 @@ export interface HostConnection {
 export interface ShellHostBinding {
   mode: HostConnectionMode;
   hostId: string | null;
+  verifiedHostId?: string | null;
+  verified?: boolean;
   name: string | null;
   origin: string | null;
   canonicalUrl?: string;
-  sshTunnel?: ShellHostSshTunnel | null;
-  tunnelStatus?: ShellHostTunnelStatus | null;
 }
 
 /**
@@ -618,60 +603,24 @@ function readShellHostsProbeBridge(): ShellHostsProbeBridge | null {
   return hosts as ShellHostsProbeBridge;
 }
 
-function parseSshTunnelBinding(raw: unknown): ShellHostSshTunnel | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.target !== "string" || typeof obj.remotePort !== "number") return null;
-  return {
-    target: obj.target,
-    remotePort: obj.remotePort,
-    ...(typeof obj.sshPort === "number" ? { sshPort: obj.sshPort } : {}),
-    ...(typeof obj.identityFile === "string" ? { identityFile: obj.identityFile } : {}),
-  };
-}
-
-function parseTunnelStatusBinding(raw: unknown): ShellHostTunnelStatus | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.hostId !== "string" || typeof obj.state !== "string") return null;
-  if (
-    obj.state !== "idle" &&
-    obj.state !== "starting" &&
-    obj.state !== "connected" &&
-    obj.state !== "disconnected" &&
-    obj.state !== "error"
-  ) {
-    return null;
-  }
-  return {
-    hostId: obj.hostId,
-    state: obj.state,
-    localOrigin: typeof obj.localOrigin === "string" ? obj.localOrigin : null,
-    localPort: typeof obj.localPort === "number" ? obj.localPort : null,
-    lastError: typeof obj.lastError === "string" ? obj.lastError : null,
-    errorCode: typeof obj.errorCode === "string" ? obj.errorCode : null,
-    sshPrerequisites: typeof obj.sshPrerequisites === "string" ? obj.sshPrerequisites : "",
-  };
-}
-
 function parseShellHostBinding(raw: unknown): ShellHostBinding | null {
   if (typeof raw !== "object" || raw === null) return null;
   const mode = "mode" in raw && (raw as { mode: unknown }).mode === "bundled" ? "bundled" : "viewer";
   const hostIdRaw = "hostId" in raw ? (raw as { hostId: unknown }).hostId : null;
+  const verifiedHostIdRaw =
+    "verifiedHostId" in raw ? (raw as { verifiedHostId: unknown }).verifiedHostId : null;
+  const verifiedRaw = "verified" in raw ? (raw as { verified: unknown }).verified : undefined;
   const nameRaw = "name" in raw ? (raw as { name: unknown }).name : null;
   const originRaw = "origin" in raw ? (raw as { origin: unknown }).origin : null;
   const canonicalRaw = "canonicalUrl" in raw ? (raw as { canonicalUrl: unknown }).canonicalUrl : undefined;
-  const sshTunnel = "sshTunnel" in raw ? parseSshTunnelBinding((raw as { sshTunnel: unknown }).sshTunnel) : null;
-  const tunnelStatus =
-    "tunnelStatus" in raw ? parseTunnelStatusBinding((raw as { tunnelStatus: unknown }).tunnelStatus) : null;
   return {
     mode,
     hostId: typeof hostIdRaw === "string" ? hostIdRaw : null,
+    verifiedHostId: typeof verifiedHostIdRaw === "string" ? verifiedHostIdRaw : null,
+    verified: typeof verifiedRaw === "boolean" ? verifiedRaw : undefined,
     name: typeof nameRaw === "string" ? nameRaw : null,
     origin: typeof originRaw === "string" ? originRaw : null,
     canonicalUrl: typeof canonicalRaw === "string" ? canonicalRaw : undefined,
-    sshTunnel,
-    tunnelStatus,
   };
 }
 
@@ -686,35 +635,6 @@ export async function connectToBoundHost(
   probeFn?: (url: string) => Promise<unknown>,
 ): Promise<HostConnection> {
   if (
-    binding.mode === "bundled" &&
-    binding.hostId &&
-    binding.hostId !== OFFLINE_HOST_SENTINEL &&
-    binding.sshTunnel &&
-    !binding.origin
-  ) {
-    const tState = binding.tunnelStatus?.state ?? "starting";
-    const isFailed = tState === "error" || tState === "disconnected";
-    const tunneledPending: HostConnection = {
-      hostId: binding.hostId,
-      durableHostId: null,
-      name: binding.name,
-      origin: "",
-      wsOrigin: "",
-      canonicalUrl: binding.canonicalUrl ?? null,
-      sshTunnel: binding.sshTunnel,
-      tunnelStatus: binding.tunnelStatus ?? null,
-      mode: "bundled",
-      negotiatedApiVersion: null,
-      health: null,
-      status: isFailed ? "disconnected" : "connecting",
-      error: isFailed ? (binding.tunnelStatus?.lastError ?? "SSH tunnel disconnected") : null,
-      errorCode: isFailed ? (binding.tunnelStatus?.errorCode ?? "tunnel_disconnected") : null,
-    };
-    setActiveHostConnection(tunneledPending);
-    return tunneledPending;
-  }
-
-  if (
     binding.mode !== "bundled" ||
     !binding.hostId ||
     binding.hostId === OFFLINE_HOST_SENTINEL ||
@@ -727,8 +647,6 @@ export async function connectToBoundHost(
       origin: "",
       wsOrigin: "",
       canonicalUrl: null,
-      sshTunnel: null,
-      tunnelStatus: null,
       mode: binding.mode,
       negotiatedApiVersion: binding.mode === "bundled" ? null : GRID_CLIENT_API_CURRENT,
       health: null,
@@ -743,13 +661,13 @@ export async function connectToBoundHost(
   const origin = binding.origin.replace(/\/+$/, "");
   const baseConn: HostConnection = {
     hostId: binding.hostId,
-    durableHostId: null,
+    durableHostId: binding.verifiedHostId ?? null,
+    expectedHostId: binding.verifiedHostId ?? null,
+    reportedHostId: null,
     name: binding.name,
     origin,
     wsOrigin: toWsOrigin(origin),
     canonicalUrl: binding.canonicalUrl ?? null,
-    sshTunnel: binding.sshTunnel ?? null,
-    tunnelStatus: binding.tunnelStatus ?? null,
     mode: "bundled",
     negotiatedApiVersion: null,
     health: null,
@@ -810,6 +728,26 @@ export async function connectToBoundHost(
       return next;
     }
 
+    const reportedHostId = health.host_id ?? health.host?.id ?? null;
+    if (
+      binding.verifiedHostId &&
+      reportedHostId &&
+      reportedHostId !== binding.verifiedHostId
+    ) {
+      const conflictConn: HostConnection = {
+        ...baseConn,
+        health,
+        durableHostId: binding.verifiedHostId,
+        expectedHostId: binding.verifiedHostId,
+        reportedHostId,
+        status: "id_conflict",
+        errorCode: "host_id_mismatch",
+        error: `Host at ${origin} reported identity ${reportedHostId}, expected ${binding.verifiedHostId}`,
+      };
+      setActiveHostConnection(conflictConn);
+      return conflictConn;
+    }
+
     const compat = checkServerApiCompatibility(
       health.api,
       GRID_CLIENT_API_MIN,
@@ -819,7 +757,7 @@ export async function connectToBoundHost(
       const next: HostConnection = {
         ...baseConn,
         health,
-        durableHostId: health.host?.id ?? null,
+        durableHostId: reportedHostId,
         status: "version_incompatible",
         errorCode: "incompatible_api_version",
         error: compat.error,
@@ -992,10 +930,9 @@ export async function submitHostAuthToken(
   return connectToBoundHost({
     mode: conn.mode,
     hostId: conn.hostId,
+    verifiedHostId: conn.expectedHostId ?? conn.durableHostId ?? null,
     name: conn.name,
     origin: conn.origin,
     canonicalUrl: conn.canonicalUrl ?? undefined,
-    sshTunnel: conn.sshTunnel,
-    tunnelStatus: conn.tunnelStatus,
   });
 }

@@ -15,8 +15,20 @@
  * falls back to that key's default without discarding the others.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { isValidInstanceColor } from "./host-colors";
+import { isValidHostId, normalizeStrictOrigin } from "./hosts-yaml";
+import { isLoopbackOrigin } from "./recover";
 
 export const STRIP_EFFECTS = ["glow", "livery", "halftone", "hex", "scan", "edge", "harlequin", "rays", "flat"] as const;
 export type StripEffect = (typeof STRIP_EFFECTS)[number];
@@ -66,11 +78,58 @@ interface ViewerValues {
 type ViewerPrefs = Partial<ViewerValues>;
 type ViewerKey = keyof ViewerValues;
 
+/** Retired desktop-only SSH tunnel record surfaced so former SSH users can add its HTTPS address. */
+export interface RetiredSshHostNotice {
+  name: string;
+  target: string;
+  suggestedUrl?: string;
+}
+
+/** Local loopback host viewer state (never written to shared `hosts.yaml`). */
+export interface LocalHostPrefsEntry {
+  /** Durable verified `host_<12>` when probed from `/api/health`. */
+  hostId?: string;
+  /** Canonical loopback origin (`http://localhost:6133`, `http://127.0.0.1:<port>`, etc.). */
+  url: string;
+  /** Cached display name from local `/api/health` (disposable). */
+  name?: string;
+  /** Cached `instance_color` (palette token or hex) from local `/api/health` (disposable). */
+  instanceColor?: string;
+  /** Advertised canonical HTTPS origin from local `/api/health` (used to deduplicate `hosts.yaml`). */
+  canonicalUrl?: string;
+}
+
+/**
+ * Per-viewer host choices stored in `<userData>/prefs.json` (retiring Electron's
+ * duplicate `hosts.json` registry). Keyed by durable `host_<12>` when verified,
+ * or deterministic `unverified:<url>` / `local:<url>` before verification.
+ */
+export interface HostsViewerPrefs {
+  activeKey: string | null;
+  order: string[];
+  lastPaths: Record<string, string>;
+  localHosts: LocalHostPrefsEntry[];
+  migratedFromHostsJson?: boolean;
+  retiredSshHosts?: RetiredSshHostNotice[];
+  unverifiedLabels?: Record<string, string>;
+}
+
 export interface ShellPrefs {
   strip: { effect: StripEffect; motion: StoredStripMotion; glint: boolean };
   view: { zoomLevel: number };
   ui: { bundledUi: boolean };
   viewer: ViewerPrefs;
+  /** Additive viewer-only host choices (active host, sidebar order, lastPaths, local host state). */
+  hosts?: HostsViewerPrefs;
+}
+
+export function defaultHostsViewerPrefs(): HostsViewerPrefs {
+  return {
+    activeKey: null,
+    order: [],
+    lastPaths: {},
+    localHosts: [],
+  };
 }
 
 const FILE_NAME = "prefs.json";
@@ -209,6 +268,108 @@ function applyViewerValue<K extends ViewerKey>(viewer: ViewerPrefs, key: K, raw:
   return true;
 }
 
+function parseHostsViewerPrefs(value: unknown): HostsViewerPrefs | undefined {
+  if (!isRecord(value)) return undefined;
+  const out = defaultHostsViewerPrefs();
+
+  if ("activeKey" in value && typeof value.activeKey === "string" && value.activeKey !== "") {
+    out.activeKey = value.activeKey;
+  }
+  if ("order" in value && Array.isArray(value.order)) {
+    const seen = new Set<string>();
+    for (const item of value.order) {
+      if (typeof item === "string" && item !== "" && !seen.has(item)) {
+        seen.add(item);
+        out.order.push(item);
+      }
+    }
+  }
+  if ("lastPaths" in value && isRecord(value.lastPaths)) {
+    for (const [key, raw] of Object.entries(value.lastPaths)) {
+      if (key !== "" && typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//")) {
+        out.lastPaths[key] = raw;
+      }
+    }
+  }
+  if ("localHosts" in value && Array.isArray(value.localHosts)) {
+    const seenUrls = new Set<string>();
+    const seenIds = new Set<string>();
+    for (const raw of value.localHosts) {
+      if (!isRecord(raw) || typeof raw.url !== "string") continue;
+      const norm = normalizeStrictOrigin(raw.url);
+      if (!norm.ok || !isLoopbackOrigin(norm.origin)) continue;
+      if (seenUrls.has(norm.origin)) continue;
+      const entry: LocalHostPrefsEntry = { url: norm.origin };
+      if (typeof raw.hostId === "string" && isValidHostId(raw.hostId) && !seenIds.has(raw.hostId)) {
+        entry.hostId = raw.hostId;
+        seenIds.add(raw.hostId);
+      }
+      if (typeof raw.name === "string" && raw.name.trim() !== "") {
+        entry.name = raw.name.trim();
+      }
+      if (typeof raw.instanceColor === "string" && isValidInstanceColor(raw.instanceColor)) {
+        entry.instanceColor = raw.instanceColor.trim();
+      }
+      if (typeof raw.canonicalUrl === "string" && raw.canonicalUrl.trim() !== "") {
+        const canon = normalizeStrictOrigin(raw.canonicalUrl);
+        if (canon.ok && !isLoopbackOrigin(canon.origin)) {
+          entry.canonicalUrl = canon.origin;
+        }
+      }
+      seenUrls.add(norm.origin);
+      out.localHosts.push(entry);
+    }
+  }
+  if ("migratedFromHostsJson" in value && value.migratedFromHostsJson === true) {
+    out.migratedFromHostsJson = true;
+  }
+  if ("retiredSshHosts" in value && Array.isArray(value.retiredSshHosts)) {
+    const notices: RetiredSshHostNotice[] = [];
+    const seenTargets = new Set<string>();
+    for (const raw of value.retiredSshHosts) {
+      if (!isRecord(raw)) continue;
+      const target = typeof raw.target === "string" ? raw.target.trim() : "";
+      const name = typeof raw.name === "string" ? raw.name.trim() : "";
+      if (target === "" || seenTargets.has(target)) continue;
+      seenTargets.add(target);
+      const notice: RetiredSshHostNotice = { name: name || target, target };
+      if (typeof raw.suggestedUrl === "string" && raw.suggestedUrl.trim() !== "") {
+        const norm = normalizeStrictOrigin(raw.suggestedUrl);
+        if (norm.ok && !isLoopbackOrigin(norm.origin)) {
+          notice.suggestedUrl = norm.origin;
+        }
+      }
+      notices.push(notice);
+    }
+    if (notices.length > 0) out.retiredSshHosts = notices;
+  }
+  if ("unverifiedLabels" in value && isRecord(value.unverifiedLabels)) {
+    const labels: Record<string, string> = {};
+    for (const [urlKey, raw] of Object.entries(value.unverifiedLabels)) {
+      if (typeof raw !== "string" || raw.trim() === "") continue;
+      const norm = normalizeStrictOrigin(urlKey);
+      if (norm.ok && !isLoopbackOrigin(norm.origin)) {
+        labels[norm.origin] = raw.trim();
+      }
+    }
+    if (Object.keys(labels).length > 0) out.unverifiedLabels = labels;
+  }
+
+  return isEmptyHostsViewerPrefs(out) ? undefined : out;
+}
+
+function isEmptyHostsViewerPrefs(h: HostsViewerPrefs): boolean {
+  return (
+    h.activeKey === null &&
+    h.order.length === 0 &&
+    Object.keys(h.lastPaths).length === 0 &&
+    h.localHosts.length === 0 &&
+    h.migratedFromHostsJson !== true &&
+    (h.retiredSshHosts === undefined || h.retiredSshHosts.length === 0) &&
+    (h.unverifiedLabels === undefined || Object.keys(h.unverifiedLabels).length === 0)
+  );
+}
+
 function parsePrefs(value: unknown): ShellPrefs {
   const prefs = defaultPrefs();
   if (typeof value !== "object" || value === null) return prefs;
@@ -240,6 +401,12 @@ function parsePrefs(value: unknown): ShellPrefs {
       if (isViewerKey(key)) applyViewerValue(prefs.viewer, key, raw);
     }
   }
+  if ("hosts" in value) {
+    const parsedHosts = parseHostsViewerPrefs(value.hosts);
+    if (parsedHosts !== undefined) {
+      prefs.hosts = parsedHosts;
+    }
+  }
   return prefs;
 }
 
@@ -258,13 +425,120 @@ export function loadPrefs(dir: string): ShellPrefs {
   }
 }
 
-/** Persist atomically: write a tmp file in the same directory, then rename over the target. */
+function isErrnoEexist(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === "EEXIST";
+}
+
+/** Persist atomically: write an exclusive tmp file in the same directory, then rename over the target. */
 export function savePrefs(dir: string, prefs: ShellPrefs): void {
   mkdirSync(dir, { recursive: true });
   const target = join(dir, FILE_NAME);
-  const tmp = join(dir, `${FILE_NAME}.tmp-${process.pid}`);
-  writeFileSync(tmp, JSON.stringify({ version: 1, ...prefs }, null, 2) + "\n", "utf8");
-  renameSync(tmp, target);
+  const payload: Record<string, unknown> = {
+    version: 1,
+    strip: prefs.strip,
+    view: prefs.view,
+    ui: prefs.ui,
+    viewer: prefs.viewer,
+  };
+  if (prefs.hosts !== undefined && !isEmptyHostsViewerPrefs(prefs.hosts)) {
+    payload.hosts = prefs.hosts;
+  }
+  const serialized = JSON.stringify(payload, null, 2) + "\n";
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const tmp = join(dir, `${FILE_NAME}.tmp-${process.pid}-${attempt}`);
+    let fd: number;
+    try {
+      fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
+    } catch (err) {
+      if (isErrnoEexist(err)) continue;
+      throw err;
+    }
+    let renamed = false;
+    try {
+      writeFileSync(fd, serialized, "utf8");
+      closeSync(fd);
+      fd = -1;
+      renameSync(tmp, target);
+      renamed = true;
+      return;
+    } finally {
+      if (fd >= 0) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore close error on cleanup
+        }
+      }
+      if (!renamed) {
+        try {
+          unlinkSync(tmp);
+        } catch {
+          // ignore unlink error on cleanup
+        }
+      }
+    }
+  }
+  throw new Error(`Could not allocate atomic temp file for ${target}`);
+}
+
+/** Read viewer host preferences from `<dir>/prefs.json`. */
+export function loadHostViewerPrefs(dir: string): HostsViewerPrefs {
+  const prefs = loadPrefs(dir);
+  return prefs.hosts ? {
+    activeKey: prefs.hosts.activeKey,
+    order: [...prefs.hosts.order],
+    lastPaths: { ...prefs.hosts.lastPaths },
+    localHosts: prefs.hosts.localHosts.map((h) => ({ ...h })),
+    ...(prefs.hosts.migratedFromHostsJson ? { migratedFromHostsJson: true } : {}),
+    ...(prefs.hosts.retiredSshHosts
+      ? { retiredSshHosts: prefs.hosts.retiredSshHosts.map((n) => ({ ...n })) }
+      : {}),
+    ...(prefs.hosts.unverifiedLabels
+      ? { unverifiedLabels: { ...prefs.hosts.unverifiedLabels } }
+      : {}),
+  } : defaultHostsViewerPrefs();
+}
+
+/**
+ * Mutate viewer host preferences in `<dir>/prefs.json` while preserving all
+ * strip, view, ui, and viewer preferences. Persists atomically only when
+ * `fn(hosts)` returns `true`.
+ */
+export function updateHostViewerPrefs(
+  dir: string,
+  fn: (hosts: HostsViewerPrefs) => boolean,
+): HostsViewerPrefs {
+  const prefs = loadPrefs(dir);
+  const working = prefs.hosts
+    ? {
+        activeKey: prefs.hosts.activeKey,
+        order: [...prefs.hosts.order],
+        lastPaths: { ...prefs.hosts.lastPaths },
+        localHosts: prefs.hosts.localHosts.map((h) => ({ ...h })),
+        ...(prefs.hosts.migratedFromHostsJson ? { migratedFromHostsJson: true } : {}),
+        ...(prefs.hosts.retiredSshHosts
+          ? { retiredSshHosts: prefs.hosts.retiredSshHosts.map((n) => ({ ...n })) }
+          : {}),
+        ...(prefs.hosts.unverifiedLabels
+          ? { unverifiedLabels: { ...prefs.hosts.unverifiedLabels } }
+          : {}),
+      }
+    : defaultHostsViewerPrefs();
+  const changed = fn(working);
+  if (!changed) return working;
+  if (working.retiredSshHosts && working.retiredSshHosts.length === 0) {
+    delete working.retiredSshHosts;
+  }
+  if (working.unverifiedLabels && Object.keys(working.unverifiedLabels).length === 0) {
+    delete working.unverifiedLabels;
+  }
+  if (isEmptyHostsViewerPrefs(working)) {
+    delete prefs.hosts;
+  } else {
+    prefs.hosts = working;
+  }
+  savePrefs(dir, prefs);
+  return working;
 }
 
 /** A new-style strip write first rewrites a stored legacy `sweep` to slide +

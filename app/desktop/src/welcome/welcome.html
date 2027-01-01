@@ -388,35 +388,6 @@
         flex: 1;
         border-top: 1px solid var(--border);
       }
-      .mode-tabs {
-        display: flex;
-        gap: 8px;
-        margin-top: 14px;
-      }
-      button.mode-tab {
-        margin-top: 0;
-        padding: 6px 10px;
-        border-color: var(--border);
-        color: var(--text-secondary);
-        font-size: 12px;
-      }
-      button.mode-tab.active {
-        border-color: var(--accent);
-        color: var(--accent);
-      }
-      .ssh-ports-row {
-        display: flex;
-        gap: 10px;
-      }
-      .ssh-ports-row > div {
-        flex: 1;
-      }
-      .ssh-prereq {
-        margin: 10px 0 0;
-        color: var(--text-secondary);
-        font-size: 11px;
-        line-height: 1.4;
-      }
     </style>
   </head>
   <body>
@@ -493,14 +464,6 @@
            (optional) before URL; the URL field keeps autofocus (required, and
            the ⇧⌘H empty-state target). -->
       <form id="connect-form">
-        <div class="mode-tabs" role="tablist" aria-label="Connection mode">
-          <button id="mode-direct" class="mode-tab active" type="button" role="tab" aria-selected="true">
-            Direct URL
-          </button>
-          <button id="mode-ssh" class="mode-tab" type="button" role="tab" aria-selected="false">
-            SSH Tunnel
-          </button>
-        </div>
         <label for="name">Name</label>
         <input
           id="name"
@@ -514,46 +477,11 @@
           <input
             id="url"
             type="text"
-            placeholder="http://100.101.2.3:6123"
+            placeholder="https://host.tail1234.ts.net"
             autofocus
             spellcheck="false"
             autocomplete="off"
           />
-        </div>
-        <div id="ssh-fields" hidden>
-          <label for="ssh-target">SSH Target</label>
-          <input
-            id="ssh-target"
-            type="text"
-            placeholder="ubuntu@my-vm or ~/.ssh/config alias"
-            spellcheck="false"
-            autocomplete="off"
-          />
-          <div class="ssh-ports-row">
-            <div>
-              <label for="ssh-remote-port">Remote Port</label>
-              <input
-                id="ssh-remote-port"
-                type="text"
-                value="6133"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </div>
-            <div>
-              <label for="ssh-port">SSH Port <span class="hint">(optional)</span></label>
-              <input
-                id="ssh-port"
-                type="text"
-                placeholder="22"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </div>
-          </div>
-          <p class="ssh-prereq">
-            Requires OpenSSH client (<code>ssh</code>), key-based / <code>ssh-agent</code> auth, and a trusted <code>known_hosts</code> entry.
-          </p>
         </div>
         <p id="error" hidden class="error"></p>
         <button id="connect" type="submit">Connect</button>

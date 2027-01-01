@@ -163,10 +163,12 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     await createGridWorkspaceViaApi(daemonB.origin, "open-ws", "Open B", daemonB.homeDir);
 
     const profile = newTempDir("grid-auth-profile-");
-    seedBundledHostsFile(profile, "host-a", [
+    const authIds = seedBundledHostsFile(profile, "host-a", [
       { id: "host-a", name: "Host A", url: daemonA.origin },
       { id: "host-b", name: "Host B", url: daemonB.origin },
     ]);
+    const authHostA = authIds["host-a"];
+    const authHostB = authIds["host-b"];
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -176,7 +178,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
 
     const winA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === authHostA;
     });
     await expect(winA.getByTestId("bundled-auth-title")).toBeVisible({ timeout: READY_TIMEOUT });
 
@@ -184,13 +186,13 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     const beforeW2 = new Set(app.windows());
     await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
     const win2Raw = await waitForBundledPage(app, async (p) => !beforeW2.has(p));
-    await win2Raw.evaluate(async () => {
-      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b");
-    });
+    await win2Raw.evaluate(async (idB) => {
+      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idB);
+    }, authHostB);
     const winB = await waitForBundledPage(app, async (p) => {
       if (beforeW2.has(p)) return false;
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-b";
+      return b.hostId === authHostB;
     });
     await expect(winB.locator('[data-page-title="open-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
@@ -206,9 +208,10 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       timeout: READY_TIMEOUT,
     });
 
-    // Verify token never touched hosts.json, hosts.yaml, or localStorage.
-    const hostsJsonText = readFileSync(join(profile, "hosts.json"), "utf8");
-    expect(hostsJsonText).not.toContain(secretToken);
+    // Verify token never touched prefs.json, hosts.yaml, localStorage, and hosts.json was never written.
+    expect(existsSync(join(profile, "hosts.json"))).toBe(false);
+    const prefsText = readFileSync(join(profile, "prefs.json"), "utf8");
+    expect(prefsText).not.toContain(secretToken);
     if (existsSync(join(profile, "hosts.yaml"))) {
       expect(readFileSync(join(profile, "hosts.yaml"), "utf8")).not.toContain(secretToken);
     }
@@ -247,10 +250,12 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     const wsB = await createGridWorkspaceViaApi(daemonB.origin, "ws-b", "Workspace B", daemonB.homeDir);
 
     const profile = newTempDir("grid-rec-profile-");
-    seedBundledHostsFile(profile, "host-a", [
+    const recIds = seedBundledHostsFile(profile, "host-a", [
       { id: "host-a", name: "Host A", url: daemonA.origin },
       { id: "host-b", name: "Host B", url: daemonB.origin },
     ]);
+    const recHostA = recIds["host-a"];
+    const recHostB = recIds["host-b"];
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -260,7 +265,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
 
     const winA = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-a";
+      return b.hostId === recHostA;
     });
     await winA.locator('[data-page-title="ws-a"]').click();
     await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
@@ -269,13 +274,13 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     const beforeW2 = new Set(app.windows());
     await winA.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
     const win2Raw = await waitForBundledPage(app, async (p) => !beforeW2.has(p));
-    await win2Raw.evaluate(async () => {
-      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-b");
-    });
+    await win2Raw.evaluate(async (idB) => {
+      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idB);
+    }, recHostB);
     const winB = await waitForBundledPage(app, async (p) => {
       if (beforeW2.has(p)) return false;
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
-      return b.hostId === "host-b";
+      return b.hostId === recHostB;
     });
     await winB.locator('[data-page-title="ws-b"]').click();
     const termB = winB.getByTestId(`grid-terminal-${wsB.surfaceId}`);
@@ -287,9 +292,9 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       // Trigger a host fetch/reconnect check while Host A is offline.
       window.dispatchEvent(new Event("online"));
     });
-    await winA.evaluate(async () => {
-      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch("host-a");
-    });
+    await winA.evaluate(async (idA) => {
+      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idA);
+    }, recHostA);
     // Re-evaluate binding via hostFetch failure or reload to reach BundledHostStatus.
     await winA.reload();
     await expect(winA.getByTestId("bundled-disconnected-title")).toBeVisible({ timeout: READY_TIMEOUT });
@@ -310,9 +315,9 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
 
     // Remove Host B while Window 1 stays connected on Host A.
-    await winA.evaluate(async () => {
-      await (window as { gridShell: { hosts: { remove: (id: string) => Promise<unknown> } } }).gridShell.hosts.remove("host-b");
-    });
+    await winA.evaluate(async (idB) => {
+      await (window as { gridShell: { hosts: { remove: (id: string) => Promise<unknown> } } }).gridShell.hosts.remove(idB);
+    }, recHostB);
     await expect(termA).toBeVisible();
   });
 
@@ -513,23 +518,19 @@ process.exit(1);
       GRID_CONFIG_DIR: profile,
       XDG_CONFIG_HOME: profile,
     };
-
-    // Seed Electron's v1 hosts.yaml directly (Electron switches to v2 in SHL-226)
-    // and verify the Go CLI's v2 registry + mixed-version safety alongside it.
-    writeFileSync(
-      join(profile, "hosts.yaml"),
+    const defaultHostId = "host_y8m4k2qx7n3p";
+    const syncIds = seedBundledHostsFile(
+      profile,
+      "alpha",
       [
-        "version: 1",
-        "default_host: alpha",
-        "hosts:",
-        "  - name: alpha",
-        `    url: ${daemonA.origin}`,
-        "  - name: legacy-box",
-        `    url: ${legacyServer.origin}`,
-        "",
-      ].join("\n"),
-      "utf8",
+        { id: "alpha", name: "alpha", url: daemonA.origin },
+        { id: "legacy-box", name: "legacy-box", url: legacyServer.origin },
+        { id: defaultHostId, name: "Build", url: "https://grid-build.tail1234.ts.net", instanceColor: "blue-3" },
+      ],
+      { defaultHostId },
     );
+    const alphaId = syncIds["alpha"];
+    const legacyId = syncIds["legacy-box"];
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -542,8 +543,8 @@ process.exit(1);
     activeApps.push(app);
 
     const page = await waitForBundledPage(app, async (p) => {
-      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null }> } } }).gridShell.host.get())) as { name: string | null };
-      return b.name === "alpha";
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
+      return b.hostId === alphaId;
     });
 
     // Standalone CLI-free update check resolves v99.0.0 from GRID_DESKTOP_UPDATE_URL.
@@ -563,17 +564,13 @@ process.exit(1);
     const beforeW2 = new Set(app.windows());
     await page.evaluate(() => (window as { gridShell: { windows: { newWindow: () => Promise<unknown> } } }).gridShell.windows.newWindow());
     const win2Raw = await waitForBundledPage(app, async (p) => !beforeW2.has(p));
-    await win2Raw.evaluate(async () => {
-      const list = (await (window as { gridShell: { hosts: { list: () => Promise<{ hosts: Array<{ id: string; name: string }> }> } } }).gridShell.hosts.list()).hosts;
-      const legacy = list.find((h) => h.name === "legacy-box");
-      if (legacy) {
-        await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(legacy.id);
-      }
-    });
+    await win2Raw.evaluate(async (idLegacy) => {
+      await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idLegacy);
+    }, legacyId);
     const winLegacy = await waitForBundledPage(app, async (p) => {
       if (beforeW2.has(p)) return false;
-      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ name: string | null }> } } }).gridShell.host.get())) as { name: string | null };
-      return b.name === "legacy-box";
+      const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
+      return b.hostId === legacyId;
     });
     await expect(winLegacy.locator('[data-page-title="legacy-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
@@ -582,34 +579,28 @@ process.exit(1);
       timeout: READY_TIMEOUT,
     });
 
-    // Browsing legacy-box in Desktop must NOT retarget CLI default_host away from alpha,
-    // and Go's v2 reader surfaces the legacy v1 default for review without overwriting disk.
+    // Browsing legacy-box in Desktop must NOT retarget CLI default_host away from defaultHostId.
     const defaultOut = execFileSync(gridBin, ["hosts", "default"], { env: cliEnv, encoding: "utf8" });
-    expect(defaultOut).toContain("alpha");
+    expect(defaultOut).toContain(defaultHostId);
 
-    // Verify Go CLI v2 concurrent edits preserve all entries and verified default_host.
-    const v2Profile = newTempDir("grid-sync-v2-cli-");
-    const v2Env = { ...cliEnv, HOME: v2Profile, GRID_CONFIG_DIR: v2Profile, XDG_CONFIG_HOME: v2Profile };
-    writeFileSync(
-      join(v2Profile, "hosts.yaml"),
-      [
-        "version: 2",
-        "hosts:",
-        "  - url: https://alpha.tail1234.ts.net",
-        "    host_id: host_111111111111",
-        "default_host: host_111111111111",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+    // Concurrent two-way v2 add from real Go `grid hosts` CLI and Desktop Shell under shared `.wlock`.
+    const yamlPath = join(profile, "hosts.yaml");
     await Promise.all([
-      execFileAsync(gridBin, ["hosts", "add", "https://cli-concurrent-a.ts.net", "--no-probe"], { env: v2Env }),
-      execFileAsync(gridBin, ["hosts", "add", "https://cli-concurrent-b.ts.net", "--no-probe"], { env: v2Env }),
+      execFileAsync(gridBin, ["hosts", "add", "https://cli-concurrent.tail1234.ts.net", "--no-probe"], {
+        env: cliEnv,
+      }),
+      page.evaluate(async () => {
+        await (window as {
+          gridShell: { hosts: { add: (p: { name: string; url: string }) => Promise<unknown> } };
+        }).gridShell.hosts.add({ name: "desk-peer", url: "https://desk-concurrent.tail1234.ts.net" });
+      }),
     ]);
-    const finalV2Yaml = readFileSync(join(v2Profile, "hosts.yaml"), "utf8");
-    expect(finalV2Yaml).toContain("version: 2");
-    expect(finalV2Yaml).toContain("default_host: host_111111111111");
-    expect(finalV2Yaml).toContain("https://cli-concurrent-a.ts.net");
-    expect(finalV2Yaml).toContain("https://cli-concurrent-b.ts.net");
+
+    const finalYaml = readFileSync(yamlPath, "utf8");
+    expect(finalYaml).toContain("version: 2");
+    expect(finalYaml).toContain(`default_host: ${defaultHostId}`);
+    expect(finalYaml).toContain("https://cli-concurrent.tail1234.ts.net");
+    expect(finalYaml).toContain("https://desk-concurrent.tail1234.ts.net");
+    expect(existsSync(join(profile, "hosts.json"))).toBe(false);
   });
 });

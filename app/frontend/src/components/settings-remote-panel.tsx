@@ -35,12 +35,13 @@ import {
   canRenameShellHost,
   canUseShellHosts,
   checkShellHosts,
-  listShellHosts,
+  listShellHostsEnvelope,
   listShellServers,
   onShellHostsChanged,
   onShellServersChanged,
   renameShellHost,
   setShellHostIdentity,
+  type RetiredSshHostNotice,
   type ShellHostCheckResult,
   type ShellServer,
 } from "@/lib/shell";
@@ -146,8 +147,26 @@ export function SettingsRemotePanel({
   const status = optimisticStatus ?? socketStatus ?? seededStatus ?? defaultOffStatus(hostName, registry);
 
   const [shellServers, setShellServers] = useState<ShellServer[]>([]);
+  const [retiredSshHosts, setRetiredSshHosts] = useState<RetiredSshHostNotice[]>([]);
+  const [legacyReviews, setLegacyReviews] = useState<string[]>([]);
+  const [shellYamlError, setShellYamlError] = useState<string>("");
   const [shellChecksById, setShellChecksById] = useState<Record<string, ShellHostCheckResult>>({});
   const useShellHostsBridge = surface === "shell" && canUseShellHosts();
+
+  const applyShellHostsList = useCallback(async () => {
+    if (canUseShellHosts()) {
+      const env = await listShellHostsEnvelope();
+      if (env) {
+        setShellServers(env.hosts);
+        setRetiredSshHosts(env.retiredSshHosts);
+        setLegacyReviews(env.legacyReviews);
+        setShellYamlError(env.yamlError ?? "");
+      }
+      return;
+    }
+    const list = await listShellServers();
+    if (list) setShellServers(list);
+  }, []);
 
   const runShellReachabilityCheck = useCallback(async () => {
     if (!canUseShellHosts()) return;
@@ -164,34 +183,38 @@ export function SettingsRemotePanel({
   }, []);
 
   const refreshShellServers = useCallback(async () => {
-    const list = canUseShellHosts() ? await listShellHosts() : await listShellServers();
-    if (list) setShellServers(list);
+    await applyShellHostsList();
     if (canUseShellHosts()) {
       void runShellReachabilityCheck();
     }
-  }, [runShellReachabilityCheck]);
+  }, [applyShellHostsList, runShellReachabilityCheck]);
 
   useEffect(() => {
     if (surface !== "shell") return;
     let cancelled = false;
-    const fetchList = () => (canUseShellHosts() ? listShellHosts() : listShellServers());
-    void fetchList().then((list) => {
-      if (!cancelled && list) setShellServers(list);
-    });
+    const syncList = () => {
+      if (canUseShellHosts()) {
+        void listShellHostsEnvelope().then((env) => {
+          if (!cancelled && env) {
+            setShellServers(env.hosts);
+            setRetiredSshHosts(env.retiredSshHosts);
+            setLegacyReviews(env.legacyReviews);
+            setShellYamlError(env.yamlError ?? "");
+          }
+        });
+      } else {
+        void listShellServers().then((list) => {
+          if (!cancelled && list) setShellServers(list);
+        });
+      }
+    };
+    syncList();
     if (canUseShellHosts()) {
       void runShellReachabilityCheck();
     }
     const unsubscribe = canUseShellHosts()
-      ? onShellHostsChanged(() => {
-          void fetchList().then((list) => {
-            if (!cancelled && list) setShellServers(list);
-          });
-        })
-      : onShellServersChanged(() => {
-          void fetchList().then((list) => {
-            if (!cancelled && list) setShellServers(list);
-          });
-        });
+      ? onShellHostsChanged(syncList)
+      : onShellServersChanged(syncList);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -205,13 +228,11 @@ export function SettingsRemotePanel({
   const isRemoteShellHost =
     surface === "shell" &&
     currentShellServer !== null &&
-    (currentShellServer.sshTunnel !== undefined || hostReach(currentShellServer.url).kind !== "local");
+    hostReach(currentShellServer.url).kind !== "local";
   const localShellServer = useMemo(
     () =>
       surface === "shell"
-        ? shellServers.find(
-            (s) => s.sshTunnel === undefined && hostReach(s.url).kind === "local",
-          ) ?? null
+        ? shellServers.find((s) => hostReach(s.url).kind === "local") ?? null
         : null,
     [surface, shellServers],
   );
@@ -322,18 +343,17 @@ export function SettingsRemotePanel({
       return shellServers.map((s) => {
         const self = isSelfHost(s);
         const rawTransport = deriveShellTransport(s.url);
-        const transport = s.sshTunnel ? "ssh" : rawTransport;
         const checkTransport: "http" | "https" | "tailnet" =
-          rawTransport === "local" || rawTransport === "ssh" ? "http" : rawTransport;
+          rawTransport === "local" ? "http" : rawTransport;
         const check = shellChecksById[s.id];
         return {
           id: s.id,
           name: self ? (instanceNameCtx?.displayName || s.name) : s.name,
           url: s.url,
           canonicalUrl: s.canonicalUrl,
-          ...(s.sshTunnel ? { sshTunnel: s.sshTunnel } : {}),
-          ...(s.tunnelStatus ? { tunnelStatus: s.tunnelStatus } : {}),
-          transport,
+          verified: s.verified,
+          isDefault: s.isDefault,
+          transport: rawTransport,
           accentColor: self ? (instanceAccentCtx?.color ?? s.accentColor) : s.accentColor,
           isSelf: self,
           ...(check
@@ -341,7 +361,7 @@ export function SettingsRemotePanel({
                 check: {
                   name: check.name,
                   url: check.url,
-                  transport: s.sshTunnel ? "http" : checkTransport,
+                  transport: checkTransport,
                   reachable: check.reachable,
                   latencyMs: check.latencyMs,
                   version: check.version,
@@ -349,6 +369,7 @@ export function SettingsRemotePanel({
                   drift: check.drift ?? false,
                   ...(check.autoSwitched !== undefined ? { autoSwitched: check.autoSwitched } : {}),
                   ...(check.previousUrl !== undefined ? { previousUrl: check.previousUrl } : {}),
+                  ...(check.idConflict !== undefined ? { idConflict: check.idConflict } : {}),
                   error: check.error,
                 },
               }
@@ -374,8 +395,7 @@ export function SettingsRemotePanel({
       check: {
         name: effectiveDisplayName || "this host",
         url: selfOrigin,
-        transport:
-          selfTransport === "local" || selfTransport === "ssh" ? "http" : selfTransport,
+        transport: selfTransport === "local" ? "http" : selfTransport,
         reachable: true,
         drift: false,
       },
@@ -434,8 +454,10 @@ export function SettingsRemotePanel({
         scope={surface === "shell" ? "app" : "host"}
         surface={surface}
         hosts={otherHosts}
+        retiredSshHosts={surface === "shell" ? retiredSshHosts : []}
+        legacyReviews={surface === "shell" ? legacyReviews : []}
         loading={surface === "browser" ? hostsLoading : false}
-        listError={surface === "browser" ? hostsError : ""}
+        listError={surface === "browser" ? hostsError : shellYamlError}
         checking={checking}
         canCheckReachability={surface === "browser" || useShellHostsBridge}
         linkTargetCanonicalUrl={linkTargetCanonicalUrl}

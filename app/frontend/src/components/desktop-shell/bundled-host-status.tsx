@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Control } from "@/components/control";
 import {
   connectToBoundHost,
@@ -8,35 +8,30 @@ import {
 import {
   addShellHostDirect,
   addShellHostEntry,
-  addShellSshHost,
   canAddShellHostDirect,
   canConfirmedRemoveShellHost,
   canControlShellLocalDaemon,
   canRemoveShellHost,
   canSetShellHostEntryUrl,
   canSetShellHostUrl,
-  canSshTunnelShellHosts,
   canUseShellHosts,
   confirmedRemoveShellHost,
+  dismissShellRetiredSshHost,
   getShellLocalDaemonStatus,
-  listShellHosts,
-  reconnectShellSshTunnel,
+  listShellHostsEnvelope,
   removeShellHost,
   removeShellHostEntry,
+  replaceShellHostIdentity,
   restartShellLocalDaemon,
   setShellHostEntryUrl,
   setShellHostUrl,
   startShellLocalDaemon,
   stopShellLocalDaemon,
   switchShellHostEntry,
-  testShellSshTunnel,
-  updateShellSshHost,
+  type RetiredSshHostNotice,
   type ShellLocalDaemonStatus,
   type ShellServer,
 } from "@/lib/shell";
-
-const SSH_PREREQ_TEXT =
-  "Requires OpenSSH client (ssh), key-based / ssh-agent / ~/.ssh/config auth, and a trusted known_hosts entry.";
 
 function isLoopbackHttpOrigin(origin: string): boolean {
   if (!origin) return false;
@@ -50,30 +45,24 @@ function isLoopbackHttpOrigin(origin: string): boolean {
 
 export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   const [savedHosts, setSavedHosts] = useState<ShellServer[]>([]);
-  const [addMode, setAddMode] = useState<"direct" | "ssh">("direct");
+  const [retiredSshHosts, setRetiredSshHosts] = useState<RetiredSshHostNotice[]>([]);
+  const [yamlError, setYamlError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [sshTarget, setSshTarget] = useState("");
-  const [sshRemotePort, setSshRemotePort] = useState("6133");
-  const [sshPort, setSshPort] = useState("");
-  const [sshTestNote, setSshTestNote] = useState<string | null>(null);
-  const [testingSsh, setTestingSsh] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auth recovery (401)
   const [authToken, setAuthToken] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Disconnected host actions (retry/reconnect, edit, remove)
+  // Disconnected / conflict host actions (retry, replace identity, edit, remove)
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingHost, setEditingHost] = useState(false);
   const [editUrl, setEditUrl] = useState("");
-  const [editSshTarget, setEditSshTarget] = useState("");
-  const [editSshRemotePort, setEditSshRemotePort] = useState("6133");
-  const [editSshPort, setEditSshPort] = useState("");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   // Optional local server controls (when installed locally)
@@ -81,12 +70,14 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const sshAvailable = canSshTunnelShellHosts();
   const canAddDirect = canAddShellHostDirect() || canUseShellHosts();
 
   const loadHosts = useCallback(() => {
-    void listShellHosts().then((entries) => {
-      if (entries) setSavedHosts(entries);
+    void listShellHostsEnvelope().then((env) => {
+      if (!env) return;
+      setSavedHosts(env.hosts);
+      setRetiredSshHosts(env.retiredSshHosts);
+      setYamlError(env.yamlError ?? null);
     });
   }, []);
 
@@ -107,48 +98,58 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
 
   useEffect(() => {
     const showLocalCheck =
-      hostConn.status === "offline" ||
-      (!hostConn.sshTunnel && isLoopbackHttpOrigin(hostConn.origin));
+      hostConn.status === "offline" || isLoopbackHttpOrigin(hostConn.origin);
     if (showLocalCheck) {
       refreshLocalDaemon();
     } else {
       setLocalDaemon(null);
     }
-  }, [hostConn.status, hostConn.sshTunnel, hostConn.origin, refreshLocalDaemon]);
+  }, [hostConn.status, hostConn.origin, refreshLocalDaemon]);
 
   const handleRetry = useCallback(() => {
     setActionError(null);
     void connectToBoundHost({
       mode: "bundled",
       hostId: hostConn.hostId,
+      verifiedHostId: hostConn.expectedHostId ?? hostConn.durableHostId ?? null,
       name: hostConn.name,
       origin: hostConn.origin || null,
       canonicalUrl: hostConn.canonicalUrl ?? undefined,
-      sshTunnel: hostConn.sshTunnel,
-      tunnelStatus: hostConn.tunnelStatus,
     });
   }, [
     hostConn.canonicalUrl,
+    hostConn.durableHostId,
+    hostConn.expectedHostId,
     hostConn.hostId,
     hostConn.name,
     hostConn.origin,
-    hostConn.sshTunnel,
-    hostConn.tunnelStatus,
   ]);
 
-  const handleReconnectTunnel = useCallback(async () => {
+  const handleReplaceIdentity = useCallback(async () => {
     if (!hostConn.hostId || actionBusy) return;
     setActionBusy(true);
     setActionError(null);
     try {
-      const res = await reconnectShellSshTunnel(hostConn.hostId);
+      const res = await replaceShellHostIdentity(hostConn.hostId);
       if (!res.ok) {
         setActionError(res.error);
+        return;
+      }
+      loadHosts();
+      if (res.host) {
+        void connectToBoundHost({
+          mode: "bundled",
+          hostId: res.host.id,
+          verifiedHostId: res.host.hostId ?? res.host.id,
+          name: res.host.name,
+          origin: res.host.url,
+          canonicalUrl: res.host.canonicalUrl,
+        });
       }
     } finally {
       setActionBusy(false);
     }
-  }, [actionBusy, hostConn.hostId]);
+  }, [actionBusy, hostConn.hostId, loadHosts]);
 
   const handleAuthSubmit = useCallback(
     async (e: FormEvent) => {
@@ -172,15 +173,9 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
 
   const openEditForm = useCallback(() => {
     setActionError(null);
-    if (hostConn.sshTunnel) {
-      setEditSshTarget(hostConn.sshTunnel.target);
-      setEditSshRemotePort(String(hostConn.sshTunnel.remotePort));
-      setEditSshPort(hostConn.sshTunnel.sshPort ? String(hostConn.sshTunnel.sshPort) : "");
-    } else {
-      setEditUrl(hostConn.origin || "");
-    }
+    setEditUrl(hostConn.origin || "");
     setEditingHost(true);
-  }, [hostConn.origin, hostConn.sshTunnel]);
+  }, [hostConn.origin]);
 
   const handleSaveEdit = useCallback(
     async (e: FormEvent) => {
@@ -189,33 +184,6 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
       setActionBusy(true);
       setActionError(null);
       try {
-        if (hostConn.sshTunnel) {
-          const remotePort = Number(editSshRemotePort.trim());
-          if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
-            setActionError("Remote port must be between 1 and 65535");
-            return;
-          }
-          const sshPortNum = editSshPort.trim() ? Number(editSshPort.trim()) : undefined;
-          if (
-            sshPortNum !== undefined &&
-            (!Number.isInteger(sshPortNum) || sshPortNum < 1 || sshPortNum > 65535)
-          ) {
-            setActionError("SSH port must be between 1 and 65535");
-            return;
-          }
-          const res = await updateShellSshHost(hostConn.hostId, {
-            target: editSshTarget.trim(),
-            remotePort,
-            ...(sshPortNum !== undefined ? { sshPort: sshPortNum } : {}),
-          });
-          if (!res.ok) {
-            setActionError(res.error);
-            return;
-          }
-          setEditingHost(false);
-          return;
-        }
-
         const nextUrl = editUrl.trim();
         if (canSetShellHostEntryUrl()) {
           const res = await setShellHostEntryUrl(hostConn.hostId, nextUrl);
@@ -227,6 +195,7 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           void connectToBoundHost({
             mode: "bundled",
             hostId: hostConn.hostId,
+            verifiedHostId: hostConn.expectedHostId ?? hostConn.durableHostId ?? null,
             name: hostConn.name,
             origin: res.url,
           });
@@ -248,13 +217,11 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
     },
     [
       actionBusy,
-      editSshPort,
-      editSshRemotePort,
-      editSshTarget,
       editUrl,
+      hostConn.durableHostId,
+      hostConn.expectedHostId,
       hostConn.hostId,
       hostConn.name,
-      hostConn.sshTunnel,
     ],
   );
 
@@ -282,47 +249,10 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   const handleAddHost = useCallback(
     async (e: FormEvent) => {
       e.preventDefault();
-      if (submitting) return;
+      if (submitting || !url.trim()) return;
       setSubmitting(true);
       setFormError(null);
-      setSshTestNote(null);
       try {
-        if (addMode === "ssh") {
-          const remotePort = Number(sshRemotePort.trim() || "6133");
-          if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
-            setFormError("Remote port must be between 1 and 65535");
-            return;
-          }
-          const sshPortNum = sshPort.trim() ? Number(sshPort.trim()) : undefined;
-          if (
-            sshPortNum !== undefined &&
-            (!Number.isInteger(sshPortNum) || sshPortNum < 1 || sshPortNum > 65535)
-          ) {
-            setFormError("SSH port must be between 1 and 65535");
-            return;
-          }
-          const res = await addShellSshHost({
-            ...(name.trim() ? { name: name.trim() } : {}),
-            sshTunnel: {
-              target: sshTarget.trim(),
-              remotePort,
-              ...(sshPortNum !== undefined ? { sshPort: sshPortNum } : {}),
-            },
-            switchToHost: true,
-          });
-          if (!res.ok) {
-            setFormError(res.error);
-            return;
-          }
-          setName("");
-          setSshTarget("");
-          setSshRemotePort("6133");
-          setSshPort("");
-          loadHosts();
-          return;
-        }
-
-        if (!url.trim()) return;
         const res = canUseShellHosts()
           ? await addShellHostEntry({
               url: url.trim(),
@@ -341,33 +271,23 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
         setSubmitting(false);
       }
     },
-    [addMode, loadHosts, name, sshPort, sshRemotePort, sshTarget, submitting, url],
+    [loadHosts, name, submitting, url],
   );
 
-  const handleTestSsh = useCallback(async () => {
-    if (testingSsh || !sshTarget.trim()) return;
-    setTestingSsh(true);
+  const handleAddHttpsForRetired = useCallback((notice: RetiredSshHostNotice) => {
     setFormError(null);
-    setSshTestNote(null);
-    try {
-      const remotePort = Number(sshRemotePort.trim() || "6133");
-      const sshPortNum = sshPort.trim() ? Number(sshPort.trim()) : undefined;
-      const res = await testShellSshTunnel({
-        target: sshTarget.trim(),
-        remotePort: Number.isInteger(remotePort) ? remotePort : 6133,
-        ...(sshPortNum !== undefined && Number.isInteger(sshPortNum) ? { sshPort: sshPortNum } : {}),
-      });
-      if (res.ok) {
-        setSshTestNote(
-          `Connected to ${res.instanceName || sshTarget.trim()}${res.latencyMs !== undefined ? ` (${res.latencyMs} ms)` : ""}`,
-        );
-      } else {
-        setFormError(res.error || "SSH tunnel test failed");
-      }
-    } finally {
-      setTestingSsh(false);
-    }
-  }, [sshPort, sshRemotePort, sshTarget, testingSsh]);
+    setName(notice.name);
+    setUrl(notice.suggestedUrl ?? "");
+    urlInputRef.current?.focus();
+  }, []);
+
+  const handleDismissRetired = useCallback(
+    async (target: string) => {
+      await dismissShellRetiredSshHost(target);
+      loadHosts();
+    },
+    [loadHosts],
+  );
 
   const handleLocalAction = useCallback(
     async (action: "start" | "restart" | "stop") => {
@@ -393,11 +313,7 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   );
 
   let title = "Connecting to Host";
-  let detail = hostConn.sshTunnel
-    ? `Opening SSH tunnel to ${hostConn.sshTunnel.target}:${hostConn.sshTunnel.remotePort}…`
-    : hostConn.origin
-      ? `Probing ${hostConn.origin}…`
-      : "Connecting…";
+  let detail = hostConn.origin ? `Probing ${hostConn.origin}…` : "Connecting…";
   let hint: string | null = null;
   let titleTestId = "bundled-host-status-title";
 
@@ -411,6 +327,14 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
     detail = hostConn.error || "Enter the host's bearer token (GRID_API_TOKEN) to connect.";
     hint = "Tokens stay in memory for this session only and are never written to hosts.yaml or localStorage.";
     titleTestId = "bundled-auth-title";
+  } else if (hostConn.status === "id_conflict") {
+    title = `Host Identity Changed · ${hostConn.name || hostConn.origin || "host"}`;
+    detail =
+      hostConn.error ||
+      `Expected host ID ${hostConn.expectedHostId ?? "unknown"}, but this address reported ${hostConn.reportedHostId ?? "a different host"}.`;
+    hint =
+      "Connection stopped so work is never sent to the wrong Workspace. Confirm replacing the saved host identity only if you rebuilt or replaced this machine.";
+    titleTestId = "bundled-id-conflict-title";
   } else if (hostConn.status === "cert_error") {
     title = "TLS Certificate Error";
     detail = hostConn.error || "TLS certificate verification failed.";
@@ -426,9 +350,6 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   } else if (hostConn.status === "disconnected") {
     title = `Can't reach ${hostConn.name || hostConn.origin || "host"}`;
     detail = hostConn.error || "No response from host.";
-    if (hostConn.sshTunnel) {
-      hint = hostConn.tunnelStatus?.sshPrerequisites || SSH_PREREQ_TEXT;
-    }
     titleTestId = "bundled-disconnected-title";
   }
 
@@ -445,14 +366,8 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
         <h1 data-testid={titleTestId} className="text-sm font-semibold text-text-primary">
           {title}
         </h1>
-        {hostConn.sshTunnel ? (
-          <div className="mt-1 break-all text-xs text-text-secondary">
-            ssh://{hostConn.sshTunnel.target} → 127.0.0.1:{hostConn.sshTunnel.remotePort}
-          </div>
-        ) : (
-          hostConn.origin && (
-            <div className="mt-1 break-all text-xs text-text-secondary">{hostConn.origin}</div>
-          )
+        {hostConn.origin && (
+          <div className="mt-1 break-all text-xs text-text-secondary">{hostConn.origin}</div>
         )}
         <p data-testid="bundled-host-status-detail" className="mt-2 text-xs text-text-secondary">
           {detail}
@@ -466,6 +381,16 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           </div>
         )}
         {hint && <p className="mt-2 text-xs text-text-muted">{hint}</p>}
+
+        {yamlError && (
+          <div
+            role="alert"
+            data-testid="bundled-yaml-error"
+            className="mt-3 border border-status-error/50 bg-bg-primary p-2.5 text-xs text-status-error"
+          >
+            Shared hosts.yaml could not be loaded (file left untouched): {yamlError}
+          </div>
+        )}
 
         {hostConn.status === "auth_required" && (
           <form
@@ -512,14 +437,14 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
 
         {hostConn.status !== "offline" && hostConn.status !== "connecting" && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {hostConn.sshTunnel ? (
+            {hostConn.status === "id_conflict" ? (
               <Control
-                data-testid="bundled-host-reconnect-tunnel"
+                data-testid="bundled-host-replace-identity"
                 disabled={actionBusy}
-                onClick={() => void handleReconnectTunnel()}
+                onClick={() => void handleReplaceIdentity()}
                 variant="chip"
               >
-                {actionBusy ? "Reconnecting…" : "Reconnect Tunnel"}
+                {actionBusy ? "Replacing…" : "Replace Host Identity"}
               </Control>
             ) : (
               <Control
@@ -536,7 +461,7 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                 onClick={openEditForm}
                 variant="chip"
               >
-                {hostConn.sshTunnel ? "Edit SSH Tunnel" : "Edit URL"}
+                Edit URL
               </Control>
             )}
             {hostConn.hostId && !confirmingRemove && (
@@ -563,48 +488,15 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
             onSubmit={(e) => void handleSaveEdit(e)}
             className="mt-3 space-y-2 border border-border/80 bg-bg-primary p-3 text-xs"
           >
-            {hostConn.sshTunnel ? (
-              <>
-                <input
-                  type="text"
-                  required
-                  value={editSshTarget}
-                  onChange={(e) => setEditSshTarget(e.target.value)}
-                  aria-label="Edit SSH target"
-                  placeholder="user@host"
-                  className="w-full border border-border bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                />
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={editSshRemotePort}
-                    onChange={(e) => setEditSshRemotePort(e.target.value)}
-                    aria-label="Edit remote port"
-                    placeholder="6133"
-                    className="w-1/2 border border-border bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                  />
-                  <input
-                    type="text"
-                    value={editSshPort}
-                    onChange={(e) => setEditSshPort(e.target.value)}
-                    aria-label="Edit SSH port"
-                    placeholder="SSH port (22)"
-                    className="w-1/2 border border-border bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                  />
-                </div>
-              </>
-            ) : (
-              <input
-                type="url"
-                required
-                value={editUrl}
-                onChange={(e) => setEditUrl(e.target.value)}
-                aria-label="Edit host URL"
-                placeholder="http://127.0.0.1:6133"
-                className="w-full border border-border bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-              />
-            )}
+            <input
+              type="text"
+              required
+              value={editUrl}
+              onChange={(e) => setEditUrl(e.target.value)}
+              aria-label="Edit host URL"
+              placeholder="https://host.tail1234.ts.net"
+              className="w-full border border-border bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+            />
             <div className="flex gap-2">
               <Control type="submit" disabled={actionBusy} variant="chip">
                 {actionBusy ? "Saving…" : "Save"}
@@ -636,6 +528,54 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
               <Control onClick={() => setConfirmingRemove(false)} variant="chip">
                 Cancel
               </Control>
+            </div>
+          </div>
+        )}
+
+        {retiredSshHosts.length > 0 && (
+          <div
+            data-testid="bundled-retired-ssh-notice"
+            className="mt-5 border-t border-border pt-4 text-xs"
+          >
+            <div className="mb-1 text-[11px] font-medium text-text-secondary">
+              SSH Host Connections Retired
+            </div>
+            <p className="mb-2 text-[11px] text-text-muted">
+              Grid now connects to remote hosts over HTTPS instead of SSH tunnels. Add each host&apos;s HTTPS address (from{" "}
+              <code>grid whoami</code> on that machine) below.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              {retiredSshHosts.map((notice) => (
+                <div
+                  key={notice.target}
+                  data-testid={`retired-ssh-row-${notice.target}`}
+                  className="flex flex-wrap items-center justify-between gap-2 border border-border/70 bg-bg-primary px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-text-primary">{notice.name}</div>
+                    <div className="truncate text-[11px] text-text-muted">
+                      Former SSH target: {notice.target}
+                      {notice.suggestedUrl ? ` · ${notice.suggestedUrl}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Control
+                      data-testid={`retired-ssh-add-${notice.target}`}
+                      onClick={() => handleAddHttpsForRetired(notice)}
+                      variant="chip"
+                    >
+                      Add HTTPS address
+                    </Control>
+                    <Control
+                      data-testid={`retired-ssh-dismiss-${notice.target}`}
+                      onClick={() => void handleDismissRetired(notice.target)}
+                      variant="chip"
+                    >
+                      Dismiss
+                    </Control>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -699,12 +639,12 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           </div>
         )}
 
-        {localDaemon && !localDaemon.installed && hostConn.status === "disconnected" && !hostConn.sshTunnel && isLoopbackHttpOrigin(hostConn.origin) && (
+        {localDaemon && !localDaemon.installed && hostConn.status === "disconnected" && isLoopbackHttpOrigin(hostConn.origin) && (
           <div
             data-testid="bundled-local-not-installed"
             className="mt-4 border-t border-border pt-3 text-[11px] text-text-muted"
           >
-            Local Grid server is not installed on this machine (optional). Connect to a remote host directly or over SSH.
+            Local Grid server is not installed on this machine (optional). Add a remote host&apos;s HTTPS address below.
           </div>
         )}
 
@@ -720,15 +660,13 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate font-medium text-text-primary">{h.name}</span>
-                      {h.sshTunnel && (
+                      {h.verified === false && (
                         <span className="shrink-0 rounded border border-border px-1 text-[10px] text-text-muted">
-                          SSH
+                          Unverified
                         </span>
                       )}
                     </div>
-                    <div className="truncate text-[11px] text-text-muted">
-                      {h.sshTunnel ? `ssh://${h.sshTunnel.target}:${h.sshTunnel.remotePort}` : h.url}
-                    </div>
+                    <div className="truncate text-[11px] text-text-muted">{h.url}</div>
                   </div>
                   <Control
                     data-testid={`bundled-connect-host-${h.id}`}
@@ -743,7 +681,7 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           </div>
         )}
 
-        {(canAddDirect || sshAvailable) && (
+        {canAddDirect && (
           <form
             data-testid="bundled-offline-add-host-form"
             onSubmit={(e) => void handleAddHost(e)}
@@ -751,38 +689,6 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           >
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-text-secondary">Add Grid Host</span>
-              {sshAvailable && (
-                <div className="flex gap-1" role="tablist" aria-label="Host connection mode">
-                  <Control
-                    type="button"
-                    data-testid="bundled-add-mode-direct"
-                    variant="toggle"
-                    base="px-2 py-0.5 text-[11px] rounded border"
-                    pressed={addMode === "direct"}
-                    onClick={() => {
-                      setAddMode("direct");
-                      setFormError(null);
-                      setSshTestNote(null);
-                    }}
-                  >
-                    Direct URL
-                  </Control>
-                  <Control
-                    type="button"
-                    data-testid="bundled-add-mode-ssh"
-                    variant="toggle"
-                    base="px-2 py-0.5 text-[11px] rounded border"
-                    pressed={addMode === "ssh"}
-                    onClick={() => {
-                      setAddMode("ssh");
-                      setFormError(null);
-                      setSshTestNote(null);
-                    }}
-                  >
-                    SSH Tunnel
-                  </Control>
-                </div>
-              )}
             </div>
 
             <div className="flex flex-col gap-2">
@@ -795,57 +701,16 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                 className="border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
               />
 
-              {addMode === "direct" ? (
-                <input
-                  type="url"
-                  required
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:6133"
-                  aria-label="Host URL"
-                  className="border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                />
-              ) : (
-                <div data-testid="bundled-add-ssh-fields" className="flex flex-col gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={sshTarget}
-                    onChange={(e) => setSshTarget(e.target.value)}
-                    placeholder="ubuntu@my-vm or ~/.ssh/config alias"
-                    aria-label="SSH target"
-                    className="border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                  />
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={sshRemotePort}
-                      onChange={(e) => setSshRemotePort(e.target.value)}
-                      placeholder="Remote port (6133)"
-                      aria-label="Remote port"
-                      className="w-1/2 border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                    />
-                    <input
-                      type="text"
-                      value={sshPort}
-                      onChange={(e) => setSshPort(e.target.value)}
-                      placeholder="SSH port (optional)"
-                      aria-label="SSH port"
-                      className="w-1/2 border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                    />
-                  </div>
-                  <p data-testid="bundled-ssh-prerequisites" className="text-[11px] text-text-muted">
-                    {SSH_PREREQ_TEXT}
-                  </p>
-                </div>
-              )}
-
-              {sshTestNote && (
-                <div data-testid="bundled-ssh-test-ok" className="text-xs text-accent-green">
-                  {sshTestNote}
-                </div>
-              )}
+              <input
+                ref={urlInputRef}
+                type="text"
+                required
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://host.tail1234.ts.net"
+                aria-label="Host URL"
+                className="border border-border bg-bg-primary px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+              />
 
               {formError && (
                 <div role="alert" className="text-xs text-status-error">
@@ -854,28 +719,13 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
               )}
 
               <div className="flex flex-wrap gap-2">
-                {addMode === "ssh" && (
-                  <Control
-                    type="button"
-                    data-testid="bundled-test-ssh-btn"
-                    disabled={testingSsh || !sshTarget.trim()}
-                    onClick={() => void handleTestSsh()}
-                    variant="chip"
-                  >
-                    {testingSsh ? "Testing…" : "Test SSH"}
-                  </Control>
-                )}
                 <Control
                   type="submit"
-                  data-testid={addMode === "ssh" ? "bundled-add-ssh-submit" : "bundled-add-direct-submit"}
+                  data-testid="bundled-add-direct-submit"
                   disabled={submitting}
                   variant="chip"
                 >
-                  {submitting
-                    ? "Connecting…"
-                    : addMode === "ssh"
-                      ? "Connect via SSH"
-                      : "Connect Host"}
+                  {submitting ? "Connecting…" : "Connect Host"}
                 </Control>
               </div>
             </div>

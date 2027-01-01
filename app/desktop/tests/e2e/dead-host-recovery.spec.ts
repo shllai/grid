@@ -26,8 +26,12 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attachedOrigin, findPage, hostOrigins, launchShell, userDataDir, viewTree } from "./_shell";
+import { seedBundledHostsFile } from "./_bundled-two-hosts";
 
 const READY_TIMEOUT = process.env.CI ? 20_000 : 10_000;
+const DEAD_ID = "host_111111111111";
+const HEALTHY_ID = "host_222222222222";
+const OTHER_DEAD_ID = "host_333333333333";
 let app: ElectronApplication;
 let configHome: string;
 let deadOrigin: string;
@@ -89,12 +93,16 @@ async function reserveDeadOrigin(): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
-/** Ids in the fixture's own hosts.json (the shell may rewrite its formatting). */
-function storedHostIds(): string[] {
-  const stored = JSON.parse(readFileSync(join(userDataDir(configHome), "hosts.json"), "utf8")) as {
-    hosts: { id: string }[];
+/** Stored local host entries in the fixture's own prefs.json. */
+function readStoredLocalHosts(): { activeKey: string | null; localHosts: Array<{ hostId?: string; url: string }> } {
+  const stored = JSON.parse(readFileSync(join(userDataDir(configHome), "prefs.json"), "utf8")) as {
+    hosts?: { activeKey: string | null; localHosts: Array<{ hostId?: string; url: string }> };
   };
-  return stored.hosts.map((host) => host.id);
+  return stored.hosts ?? { activeKey: null, localHosts: [] };
+}
+
+function storedHostIds(): string[] {
+  return readStoredLocalHosts().localHosts.map((host) => host.hostId ?? `local:${host.url}`);
 }
 
 /**
@@ -148,23 +156,23 @@ test.beforeEach(async ({}, testInfo) => {
   const dir = userDataDir(configHome);
   mkdirSync(dir, { recursive: true });
   const healthyHost = {
-    id: "healthy",
+    id: HEALTHY_ID,
     name: "Healthy alternate",
     url: hostOrigins().b,
   };
-  const otherDeadHost = { id: "other-dead", name: "Other dead", url: secondDeadOrigin };
-  const failedHost = { id: "dead", name: "Dead local", url: deadOrigin, accentColor: "#5b8af0" };
-  writeFileSync(join(dir, "hosts.json"), JSON.stringify({
-    version: 1,
-    activeId: stalePrimaryFixture ? "healthy" : "dead",
-    hosts: stalePrimaryFixture
+  const otherDeadHost = { id: OTHER_DEAD_ID, name: "Other dead", url: secondDeadOrigin };
+  const failedHost = { id: DEAD_ID, name: "Dead local", url: deadOrigin, instanceColor: "#5b8af0" };
+  seedBundledHostsFile(
+    dir,
+    stalePrimaryFixture ? HEALTHY_ID : DEAD_ID,
+    stalePrimaryFixture
       ? [failedHost, otherDeadHost, healthyHost]
       : [failedHost, healthyHost, otherDeadHost],
-  }));
+  );
   if (stalePrimaryFixture) {
     writeFileSync(join(dir, "windows.json"), JSON.stringify({
       version: 1,
-      windows: [{ hostId: "dead", route: "", bounds: { width: 1000, height: 760 } }],
+      windows: [{ hostId: DEAD_ID, route: "", bounds: { width: 1000, height: 760 } }],
     }));
   }
   const autostartFixture = testInfo.titlePath.includes(AUTOSTART_DESCRIBE);
@@ -226,8 +234,8 @@ test("recover mode lists alternate hosts with one-shot reachability", async () =
   await expect(page.getByRole("heading", { name: "This host", exact: true })).toBeVisible();
   await expect(page.locator("#recover-hosts-list .host-row")).toHaveCount(2);
   await expect(page.locator("#recover-hosts-list")).not.toContainText("Dead local");
-  await expect(page.locator('[data-host-id="healthy"]')).toHaveClass(/answering/, { timeout: READY_TIMEOUT });
-  await expect(page.locator('[data-host-id="other-dead"]')).toHaveClass(/unreachable/, { timeout: READY_TIMEOUT });
+  await expect(page.locator(`[data-host-id="${HEALTHY_ID}"]`)).toHaveClass(/answering/, { timeout: READY_TIMEOUT });
+  await expect(page.locator(`[data-host-id="${OTHER_DEAD_ID}"]`)).toHaveClass(/unreachable/, { timeout: READY_TIMEOUT });
   await expect(page.locator("#connect-form")).toBeHidden();
   await expect(page.locator("#recover-primary")).toBeFocused();
 });
@@ -286,10 +294,8 @@ test("edit address saves and retries the failed host", async () => {
   await page.locator("#recover-edit-url").fill(hostOrigins().b);
   await page.locator("#recover-edit-save").click();
   await expect.poll(() => attachedOrigin(app), { timeout: READY_TIMEOUT }).toBe(hostOrigins().b);
-  const stored = JSON.parse(readFileSync(join(userDataDir(configHome), "hosts.json"), "utf8")) as {
-    hosts: { id: string; url: string }[];
-  };
-  expect(stored.hosts.find((host) => host.id === "dead")?.url).toBe(hostOrigins().b);
+  const stored = readStoredLocalHosts();
+  expect(stored.localHosts.find((host) => host.hostId === DEAD_ID)?.url).toBe(hostOrigins().b);
 });
 
 test.describe(SHLL_INSTALL_DESCRIBE, () => {
@@ -338,7 +344,7 @@ test.describe(STALE_PORT_DESCRIBE, () => {
     const page = await recoverPage();
     await expect(page.locator("#recover-headline")).toContainText("Nothing answers at");
     await expect(page.locator("#recover-primary")).toHaveText(`Use :${new URL(hostOrigins().a).port}`);
-    await expect(page.locator('[data-host-id="healthy"]')).toHaveClass(/answering/, { timeout: READY_TIMEOUT });
+    await expect(page.locator(`[data-host-id="${HEALTHY_ID}"]`)).toHaveClass(/answering/, { timeout: READY_TIMEOUT });
     const failedWindowId = await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().find((win) =>
         win.contentView.children.some((view) =>
@@ -362,16 +368,16 @@ test.describe(STALE_PORT_DESCRIBE, () => {
       BrowserWindow.fromId(id)?.contentView.children.map((view) =>
         "webContents" in view ? view.webContents.getURL() : "plain"), secondWindowId),
     { timeout: READY_TIMEOUT }).toContainEqual(expect.stringContaining("welcome.html?recover=1"));
-    const switched = await page.evaluate(async () => {
+    const switched = await page.evaluate(async (id) => {
       const shell = (window as unknown as { gridShell?: { servers?: { switch?: (id: string) => Promise<unknown> } } }).gridShell;
       const switchHost = shell?.servers?.switch;
       if (!switchHost) throw new Error("servers.switch bridge missing");
-      return await switchHost("healthy");
-    });
+      return await switchHost(id);
+    }, HEALTHY_ID);
     expect(switched).toEqual({ ok: true });
     await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.emit("focus"), failedWindowId);
-    await expect.poll(() => JSON.parse(readFileSync(join(userDataDir(configHome), "hosts.json"), "utf8")).activeId)
-      .toBe("healthy");
+    await expect.poll(() => readStoredLocalHosts().activeKey)
+      .toBe(HEALTHY_ID);
     await expect.poll(() => app.evaluate(({ BrowserWindow }, id) =>
       BrowserWindow.fromId(id)?.contentView.children.some((view) =>
         "webContents" in view && view.getVisible() && view.webContents.getURL().startsWith("http://localhost:")),
@@ -418,11 +424,9 @@ test.describe(STALE_PORT_DESCRIBE, () => {
       Reflect.get(globalThis, "__recoverLoadUrls") as string[] | undefined);
     expect(history, JSON.stringify(history)).toContain(hostOrigins().a);
     expect(history).not.toContain(deadOrigin);
-    const stored = JSON.parse(readFileSync(join(userDataDir(configHome), "hosts.json"), "utf8")) as {
-      hosts: { id: string; url: string }[];
-    };
-    expect(stored.hosts.find((host) => host.id === "dead")?.url).toBe(hostOrigins().a);
-    expect(stored.hosts.filter((host) => host.url === hostOrigins().a)).toHaveLength(1);
+    const stored = readStoredLocalHosts();
+    expect(stored.localHosts.find((host) => host.hostId === DEAD_ID)?.url).toBe(hostOrigins().a);
+    expect(stored.localHosts.filter((host) => host.url === hostOrigins().a)).toHaveLength(1);
   });
 });
 
@@ -555,7 +559,7 @@ test.describe(UNRESPONSIVE_DESCRIBE, () => {
     await expect.poll(async () => (await viewTree(app)).filter((view) => view.url.startsWith("data:")))
       .toHaveLength(0);
     await expect(page.locator("#recover-hosts-list")).not.toContainText("Dead local");
-    await expect(page.locator('[data-host-id="healthy"]')).toHaveClass(/answering/, { timeout: READY_TIMEOUT });
+    await expect(page.locator(`[data-host-id="${HEALTHY_ID}"]`)).toHaveClass(/answering/, { timeout: READY_TIMEOUT });
   });
 });
 
@@ -568,14 +572,14 @@ test.describe(UNRESPONSIVE_DESCRIBE, () => {
  * 1. Open recover mode on the dead host.
  * 2. Call servers.list, then each servers mutator against the healthy host's
  *    id through the page's real gridShell bridge.
- * 3. Assert list succeeds, every mutator returns Not allowed, and hosts.json
- *    is unchanged (parsed — the shell may rewrite its formatting).
+ * 3. Assert list succeeds, every mutator returns Not allowed, and prefs.json
+ *    is unchanged.
  */
 test("recover page cannot mutate other hosts through the servers bridge", async () => {
   const page = await recoverPage();
-  const storePath = join(userDataDir(configHome), "hosts.json");
+  const storePath = join(userDataDir(configHome), "prefs.json");
   const before: unknown = JSON.parse(readFileSync(storePath, "utf8"));
-  const results = await page.evaluate(async () => {
+  const results = await page.evaluate(async (healthyId) => {
     type Servers = {
       list: () => Promise<unknown>;
       remove: (id: string) => Promise<unknown>;
@@ -588,13 +592,13 @@ test("recover page cannot mutate other hosts through the servers bridge", async 
     if (!servers) throw new Error("servers bridge missing");
     return {
       list: await servers.list(),
-      remove: await servers.remove("healthy"),
-      removeConfirmed: await servers.removeConfirmed("healthy"),
-      setUrl: await servers.setUrl("healthy", "http://127.0.0.1:9"),
-      rename: await servers.rename("healthy", "Renamed"),
-      reorder: await servers.reorder("healthy", 0),
+      remove: await servers.remove(healthyId),
+      removeConfirmed: await servers.removeConfirmed(healthyId),
+      setUrl: await servers.setUrl(healthyId, "http://127.0.0.1:9"),
+      rename: await servers.rename(healthyId, "Renamed"),
+      reorder: await servers.reorder(healthyId, 0),
     };
-  });
+  }, HEALTHY_ID);
   expect(results.list).toMatchObject({ ok: true });
   const refused = { ok: false, error: "Not allowed" };
   expect(results.remove).toEqual(refused);
@@ -612,14 +616,14 @@ test("recover page cannot mutate other hosts through the servers bridge", async 
  * Steps:
  * 1. Open recover mode and click Remove Dead local; assert the host is still stored.
  * 2. Confirm removal.
- * 3. Assert the healthy host attaches and hosts.json no longer contains dead.
+ * 3. Assert the healthy host attaches and prefs.json no longer contains dead.
  */
 test("confirmed removal deletes the failed host and falls back", async () => {
   const page = await recoverPage();
   await page.locator("#recover-remove-toggle").click();
   await expect(page.locator("#recover-confirm-remove")).toBeVisible();
-  expect(storedHostIds()).toContain("dead");
+  expect(storedHostIds()).toContain(DEAD_ID);
   await page.locator("#recover-remove-confirm").click();
   await expect.poll(() => attachedOrigin(app), { timeout: READY_TIMEOUT }).toBe(hostOrigins().b);
-  expect(storedHostIds()).not.toContain("dead");
+  expect(storedHostIds()).not.toContain(DEAD_ID);
 });
