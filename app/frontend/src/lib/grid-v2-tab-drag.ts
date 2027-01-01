@@ -40,6 +40,15 @@ export interface GridTabDragDescriptor extends GridTabDragPayload {
   host_name?: string;
 }
 
+export type GridTabDragPreview =
+  | { status: "payload"; payload: GridTabDragPayload }
+  | { status: "opaque" }
+  | { status: "invalid" };
+
+export function formatNewPageDropHint(hostName: string): string {
+  return `Move to a new Page on ${hostName}`;
+}
+
 export type GridTabDropTargetSpec =
   | { kind: "page"; targetHostId: string; targetPageId: string }
   | { kind: "tab"; targetHostId: string; targetPageId: string; targetTabId: string }
@@ -208,6 +217,35 @@ export function hasGridV2TabDragType(
 }
 
 /**
+ * Resolve drag preview metadata during `dragover`. Inspects `dataTransfer`
+ * first (supporting synthetic events without `dragstart`), falls back to the
+ * in-window descriptor when Chromium hides `getData()` during `dragover`, and
+ * distinguishes unreadable cross-window drags (`opaque`) from malformed
+ * payloads (`invalid`).
+ */
+export function readGridTabDragPreview(
+  dataTransfer: Pick<DataTransfer, "getData"> | null | undefined,
+): GridTabDragPreview {
+  if (dataTransfer) {
+    const raw = dataTransfer.getData(GRID_TAB_DRAG_MIME);
+    if (raw && raw.length > 0) {
+      const parsed = parseGridTabDragPayload(raw);
+      return parsed ? { status: "payload", payload: parsed } : { status: "invalid" };
+    }
+  }
+  if (activeDragDescriptor) {
+    return {
+      status: "payload",
+      payload: {
+        host_id: activeDragDescriptor.host_id,
+        tab_id: activeDragDescriptor.tab_id,
+      },
+    };
+  }
+  return { status: "opaque" };
+}
+
+/**
  * Read `{ host_id, tab_id }` from `dataTransfer` on `drop`.
  * Always inspects `application/x-grid-tab+json` first so external/synthetic
  * header payloads work without a prior `dragstart` in the sidebar. Only
@@ -347,7 +385,7 @@ export function resolveGridTabDrop(params: {
     };
   }
 
-  if (!targetHostAvailable || !targetWorkspace) {
+  if (!targetHostAvailable || !targetWorkspace || targetWorkspace.host_id !== target.targetHostId) {
     return {
       kind: "refuse_unavailable",
       payload: validated,
@@ -389,7 +427,7 @@ export function resolveGridTabDrop(params: {
       kind: "noop_same_page",
       payload: validated,
       sourcePageId,
-      message: `Drop on another Page in ${sourceHostName} or on + for a new Page`,
+      message: `Drop on another Page in ${sourceHostName} or on ${sourceHostName} for a new Page`,
     };
   }
 

@@ -21,6 +21,19 @@ import {
   installGridV2RouteMock,
 } from "./_grid-v2-mock";
 
+async function dispatchSyntheticTabDragOver(
+  target: Locator,
+  payload: { host_id: string; tab_id: string },
+): Promise<void> {
+  await target.evaluate((el, p) => {
+    const dt = new DataTransfer();
+    dt.setData("application/x-grid-tab+json", JSON.stringify(p));
+    dt.setData("text/plain", p.tab_id);
+    const overEv = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt });
+    el.dispatchEvent(overEv);
+  }, payload);
+}
+
 async function dispatchSyntheticTabDrop(
   page: Page,
   target: Locator,
@@ -278,6 +291,156 @@ test.describe("Multi-host Page sidebar, status rows, Tab moves and footer (deskt
     await expect(
       hostASection.getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d"),
     ).toBeVisible();
+  });
+
+  /**
+   * Proves (SHL-210): Dropping a Tab anywhere on its host's Workspace row or on
+   * the empty space below that host's Pages highlights the target with
+   * `"Move to a new Page on <host>"` and creates exactly one new Page while
+   * preserving Tab ID, running process, and Operator role; nested Page/Tab drops
+   * still win over the parent host section; cross-host and offline drops refuse
+   * with `"Tabs stay on <host>"` without changing selection or layout; and `+`
+   * click plus the `⋯` keyboard menu stay intact.
+   *
+   * Steps:
+   * 1. Hover and drag `Operator` onto the `aws-01` Workspace row (host label button) and verify highlight, `"Move to a new Page on aws-01"`, single move request, single new Page, and preserved Tab ID + Operator badge.
+   * 2. Hover and drag `SHL-190` onto the empty space below `aws-01`'s Pages and verify highlight, hint text, single move request, and single new Page.
+   * 3. Drag `Operator` back onto a nested child Tab row in `Release` and verify the child handler wins (no extra Page created).
+   * 4. Attempt cross-host drops onto `MacBook`'s Workspace row, `MacBook`'s empty space, and offline `gpu-02` section and verify `"Tabs stay on aws-01"`, zero move requests, and unchanged selection/layout.
+   * 5. Verify `+` click and `⋯` → `Move to Page…` → `+ New Page` both still work.
+   */
+  test("drops Tabs on Workspace row or empty space to make a single new Page and refuses cross-host drops", async ({
+    page,
+  }) => {
+    const server = await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+
+    const shell = page.getByTestId("grid-v2-shell");
+    await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID, { timeout: 15_000 });
+
+    const hostASection = page.getByTestId(`grid-v2-host-section-${V2_HOST_A_ID}`);
+    const hostARow = hostASection.getByTestId(`grid-v2-host-row-${V2_HOST_A_ID}`);
+    const hostABtn = hostASection.getByTestId(`grid-v2-host-btn-${V2_HOST_A_ID}`);
+    const hostAEmptySpace = hostASection.getByTestId(`grid-v2-host-empty-space-${V2_HOST_A_ID}`);
+    const hostBSection = page.getByTestId(`grid-v2-host-section-${V2_HOST_B_ID}`);
+    const hostBBtn = hostBSection.getByTestId(`grid-v2-host-btn-${V2_HOST_B_ID}`);
+    const hostBEmptySpace = hostBSection.getByTestId(`grid-v2-host-empty-space-${V2_HOST_B_ID}`);
+    const hostCSection = page.getByTestId(`grid-v2-host-section-${V2_HOST_C_OFFLINE_ID}`);
+
+    const getHostAPageCount = () =>
+      server.getHostState(V2_HOST_A_ID)!.snapshot.workspace!.page_order.length;
+    const getMoveCount = () =>
+      server.requestLog.filter((r) => r.path.endsWith("/move")).length;
+
+    const initialPageCount = getHostAPageCount();
+
+    // 1. Hover + drop Operator onto the Workspace row (host button, not +)
+    await dispatchSyntheticTabDragOver(hostABtn, {
+      host_id: V2_HOST_A_ID,
+      tab_id: "tab_7kf3m9x2qp4d",
+    });
+    await expect(hostARow).toHaveAttribute("data-drop-over", "true");
+    await expect(page.getByTestId("grid-v2-drag-note")).toHaveText(
+      "Move to a new Page on aws-01",
+    );
+
+    const movesBeforeRowDrop = getMoveCount();
+    await hostASection.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d").dragTo(hostABtn);
+
+    await expect.poll(getHostAPageCount).toBe(initialPageCount + 1);
+    expect(getMoveCount()).toBe(movesBeforeRowDrop + 1);
+    await expect(shell).toHaveAttribute("data-focused-tab-id", "tab_7kf3m9x2qp4d");
+    await expect(
+      hostASection
+        .getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d")
+        .locator("xpath=ancestor::*[@data-page-solo][1]"),
+    ).toHaveAttribute("data-page-solo", "true");
+    await expect(page.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeVisible();
+
+    // 2. Hover + drop SHL-190 onto the empty space below aws-01's Pages
+    await dispatchSyntheticTabDragOver(hostAEmptySpace, {
+      host_id: V2_HOST_A_ID,
+      tab_id: "tab_6gh3jk9mn2pq",
+    });
+    await expect(hostAEmptySpace).toHaveAttribute("data-drop-over", "true");
+    await expect(hostAEmptySpace).toContainText("Move to a new Page on aws-01");
+    await expect(page.getByTestId("grid-v2-drag-note")).toHaveText(
+      "Move to a new Page on aws-01",
+    );
+
+    const movesBeforeSpaceDrop = getMoveCount();
+    await hostASection.getByTestId("grid-v2-tab-row-tab_6gh3jk9mn2pq").dragTo(hostAEmptySpace);
+
+    await expect.poll(getHostAPageCount).toBe(initialPageCount + 2);
+    expect(getMoveCount()).toBe(movesBeforeSpaceDrop + 1);
+    await expect(shell).toHaveAttribute("data-focused-tab-id", "tab_6gh3jk9mn2pq");
+    await expect(
+      hostASection
+        .locator('[data-tab-id="tab_6gh3jk9mn2pq"][data-page-solo="true"]'),
+    ).toBeVisible();
+
+    // 3. Regression: nested Tab drop inside Release wins over parent host section
+    const movesBeforeNestedDrop = getMoveCount();
+    const opSoloRow = hostASection.locator('[data-tab-id="tab_7kf3m9x2qp4d"]');
+    const releaseChildTab = hostASection.getByTestId("grid-v2-tab-row-tab_8cj5t3b7hm2e");
+    await opSoloRow.dragTo(releaseChildTab);
+
+    await expect.poll(getHostAPageCount).toBe(initialPageCount + 1);
+    expect(getMoveCount()).toBe(movesBeforeNestedDrop + 1);
+    await expect(
+      hostASection
+        .getByTestId("grid-v2-page-row-pg_3mx8k4qp9w2d")
+        .getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d"),
+    ).toBeVisible();
+    await expect(
+      hostASection
+        .getByTestId("grid-v2-page-row-pg_3mx8k4qp9w2d")
+        .getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d"),
+    ).toBeVisible();
+
+    // 4. Cross-host drops on MacBook Workspace row, MacBook empty space, and offline gpu-02 refuse cleanly
+    const movesBeforeCross = getMoveCount();
+    const selectedPageBeforeCross = await shell.getAttribute("data-selected-page-id");
+    const focusedTabBeforeCross = await shell.getAttribute("data-focused-tab-id");
+    const pageCountBeforeCross = getHostAPageCount();
+
+    await dispatchSyntheticTabDrop(page, hostBBtn, {
+      host_id: V2_HOST_A_ID,
+      tab_id: "tab_7kf3m9x2qp4d",
+    });
+    await expect(page.getByTestId("grid-v2-drag-notice")).toHaveText("Tabs stay on aws-01");
+
+    await dispatchSyntheticTabDrop(page, hostBEmptySpace, {
+      host_id: V2_HOST_A_ID,
+      tab_id: "tab_7kf3m9x2qp4d",
+    });
+    await expect(page.getByTestId("grid-v2-drag-notice")).toHaveText("Tabs stay on aws-01");
+
+    await dispatchSyntheticTabDrop(page, hostCSection, {
+      host_id: V2_HOST_A_ID,
+      tab_id: "tab_7kf3m9x2qp4d",
+    });
+    await expect(page.getByTestId("grid-v2-drag-notice")).toHaveText("Tabs stay on aws-01");
+
+    expect(getMoveCount()).toBe(movesBeforeCross);
+    expect(getHostAPageCount()).toBe(pageCountBeforeCross);
+    await expect(shell).toHaveAttribute("data-host-id", V2_HOST_A_ID);
+    await expect(shell).toHaveAttribute("data-selected-page-id", selectedPageBeforeCross!);
+    await expect(shell).toHaveAttribute("data-focused-tab-id", focusedTabBeforeCross!);
+
+    // 5. Preserves + click and ⋯ keyboard Move to Page → + New Page
+    await hostASection.getByTestId(`grid-v2-host-add-page-${V2_HOST_A_ID}`).click();
+    await expect.poll(getHostAPageCount).toBe(pageCountBeforeCross + 1);
+
+    await hostASection.getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d").click();
+    await page.getByRole("menuitem", { name: "Move to Page…" }).click();
+    await page.getByRole("menuitem", { name: "+ New Page" }).click();
+    await expect.poll(getHostAPageCount).toBe(pageCountBeforeCross + 2);
+    await expect(
+      hostASection
+        .getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d")
+        .locator("xpath=ancestor::*[@data-page-solo][1]"),
+    ).toHaveAttribute("data-page-solo", "true");
   });
 
   /**

@@ -5,6 +5,7 @@ import {
   GRID_TAB_DRAG_MIME,
   GRID_V2_TAB_DRAG_MIME,
   clearActiveGridTabDrag,
+  formatNewPageDropHint,
   getActiveGridTabDrag,
   hasGridTabDragPayload,
   hasGridV2TabDragType,
@@ -12,6 +13,7 @@ import {
   parseGridTabDragPayload,
   parseGridV2TabDragPayload,
   readGridTabDragPayload,
+  readGridTabDragPreview,
   readGridV2TabDragData,
   resolveCurrentPageForTab,
   resolveGridTabDrop,
@@ -218,5 +220,92 @@ describe("grid-v2-tab-drag", () => {
     expect(
       resolveGridV2TabDragMove(doc, { host_id: HOST_A, tab_id: "tab_000000000000" }),
     ).toMatchObject({ ok: false, reason: "tab_not_found" });
+  });
+
+  it("reads dragover previews across synthetic payloads, active descriptors, opaque drags, and invalid data", () => {
+    expect(formatNewPageDropHint("aws-01")).toBe("Move to a new Page on aws-01");
+
+    const emptyDt = createFakeDataTransfer();
+    expect(readGridTabDragPreview(emptyDt)).toEqual({ status: "opaque" });
+
+    const synthDt = createFakeDataTransfer();
+    synthDt.setData(GRID_TAB_DRAG_MIME, JSON.stringify({ host_id: HOST_A, tab_id: TAB_OP }));
+    expect(readGridTabDragPreview(synthDt)).toEqual({
+      status: "payload",
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+    });
+
+    const badDt = createFakeDataTransfer();
+    badDt.setData(
+      GRID_TAB_DRAG_MIME,
+      JSON.stringify({ host_id: HOST_A, tab_id: "pane_01JXYZ00000000000000000001" }),
+    );
+    expect(readGridTabDragPreview(badDt)).toEqual({ status: "invalid" });
+
+    writeGridTabDragPayload(createFakeDataTransfer(), { host_id: HOST_A, tab_id: TAB_OP });
+    expect(readGridTabDragPreview(createFakeDataTransfer())).toEqual({
+      status: "payload",
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+    });
+  });
+
+  it("refuses stale, offline, mismatched, and cross-host new_page targets", () => {
+    const ws = withOrigin.workspace!;
+
+    const crossNewPage = resolveGridTabDrop({
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+      target: { kind: "new_page", targetHostId: HOST_B },
+      targetHostAvailable: true,
+      sourceWorkspace: ws,
+      targetWorkspace: ws,
+      hostNamesById: { [HOST_A]: "aws-01", [HOST_B]: "MacBook" },
+    });
+    expect(crossNewPage).toEqual({
+      kind: "refuse_cross_host",
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+      sourceHostName: "aws-01",
+      message: "Tabs stay on aws-01",
+    });
+
+    const offlineSameHost = resolveGridTabDrop({
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+      target: { kind: "new_page", targetHostId: HOST_A },
+      targetHostAvailable: false,
+      sourceWorkspace: ws,
+      targetWorkspace: ws,
+      hostNamesById: { [HOST_A]: "aws-01" },
+    });
+    expect(offlineSameHost).toEqual({
+      kind: "refuse_unavailable",
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+      message: "aws-01 is unavailable",
+    });
+
+    const mismatchedWs = resolveGridTabDrop({
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+      target: { kind: "new_page", targetHostId: HOST_A },
+      targetHostAvailable: true,
+      sourceWorkspace: ws,
+      targetWorkspace: { ...ws, host_id: HOST_B },
+      hostNamesById: { [HOST_A]: "aws-01" },
+    });
+    expect(mismatchedWs).toEqual({
+      kind: "refuse_unavailable",
+      payload: { host_id: HOST_A, tab_id: TAB_OP },
+      message: "aws-01 is unavailable",
+    });
+
+    const staleTab = resolveGridTabDrop({
+      payload: { host_id: HOST_A, tab_id: "tab_000000000000" },
+      target: { kind: "new_page", targetHostId: HOST_A },
+      targetHostAvailable: true,
+      sourceWorkspace: ws,
+      targetWorkspace: ws,
+      hostNamesById: { [HOST_A]: "aws-01" },
+    });
+    expect(staleTab).toEqual({
+      kind: "invalid",
+      message: "Tab tab_000000000000 no longer exists on aws-01",
+    });
   });
 });
