@@ -277,3 +277,34 @@ func TestSuperviseSystemd_StoreFailureStaysFailed(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 }
+
+func TestCorrectStoppedStatus(t *testing.T) {
+	exit0 := 0
+	stopped := SuperviseStatus{Registered: true, Active: SuperviseActiveStopped, LastExitCode: &exit0}
+	bad := filepath.Join(t.TempDir(), "grid")
+	writeVersionedStore(t, bad, 2)
+	running, neverRan := stopped, stopped
+	running.Active = SuperviseActiveRunning
+	neverRan.LastExitCode = nil
+
+	tests := []struct {
+		name string
+		st   SuperviseStatus
+		dir  string
+		want string
+	}{
+		{"gave up on the store", stopped, bad, SuperviseActiveFailed},
+		{"no store yet", stopped, t.TempDir(), SuperviseActiveStopped},
+		{"running", running, bad, SuperviseActiveRunning},
+		{"not run since loading", neverRan, bad, SuperviseActiveStopped},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := tt.st
+			CorrectStoppedStatus(context.Background(), tt.dir, &st)
+			if st.Active != tt.want {
+				t.Errorf("Active = %s, want %s", st.Active, tt.want)
+			}
+		})
+	}
+}

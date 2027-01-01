@@ -485,7 +485,13 @@ func soleWriterPreflightCheckFrom(rep gridpages.WriterPreflightReport) doctorChe
 	case gridpages.WriterPreflightIncompatibleSchema:
 		check.OK = false
 		check.failLabel = "sole-writer preflight (incompatible_schema)"
-		check.Hint = fmt.Sprintf("state.db schema_version %d is incompatible with Schema v%d — back up or remove state.db before starting gridd", rep.SchemaVersion, rep.SupportedSchemaVersion)
+		check.Hint = "state.db cannot be used — run 'grid daemon supervise diagnose' for recovery steps"
+		for _, f := range rep.Findings {
+			if f.Kind == gridpages.ObsoleteWriterIncompatibleSchema {
+				check.Hint = f.Detail + " — " + f.Remedy
+				break
+			}
+		}
 	}
 	if !check.OK && check.failLabel == "" {
 		check.failLabel = "sole-writer preflight"
@@ -737,12 +743,21 @@ func autostartCheck(status func(context.Context) (autostart.Status, error)) doct
 	return check
 }
 
-var superviseStatusFn = func(ctx context.Context) (autostart.SuperviseStatus, error) {
+var superviseStatusFn = defaultSuperviseStatus
+
+func defaultSuperviseStatus(ctx context.Context) (autostart.SuperviseStatus, error) {
 	b, err := superviseBackendFn()
 	if err != nil {
 		return autostart.SuperviseStatus{}, err
 	}
-	return b.Status(ctx)
+	st, err := b.Status(ctx)
+	if err != nil {
+		return st, err
+	}
+	if gridDir, dirErr := gridStoreDirFn(); dirErr == nil {
+		autostart.CorrectStoppedStatus(ctx, gridDir, &st)
+	}
+	return st, nil
 }
 
 func superviseCheck(status func(context.Context) (autostart.SuperviseStatus, error), muxDirFn func() (string, error)) doctorCheck {
@@ -785,7 +800,11 @@ func superviseCheck(status func(context.Context) (autostart.SuperviseStatus, err
 		if muxDir, derr := muxDirFn(); derr == nil {
 			if active := gmux.CountActiveSockets(muxDir); active > 0 {
 				check.Warn = true
-				frags = append(frags, fmt.Sprintf("server down while %d gmuxd engine(s) live — run 'grid daemon supervise start'", active))
+				next := "start"
+				if s.Active == autostart.SuperviseActiveFailed {
+					next = "diagnose"
+				}
+				frags = append(frags, fmt.Sprintf("server down while %d gmuxd engine(s) live — run 'grid daemon supervise %s'", active, next))
 			}
 		}
 	}

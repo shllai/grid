@@ -352,6 +352,14 @@ func probeUnusableStore(ctx context.Context, gridDir string) error {
 	return nil
 }
 
+// CorrectStoppedStatus reports a stopped supervised gridd as failed when it gave
+// up on an unusable state.db in gridDir.
+func CorrectStoppedStatus(ctx context.Context, gridDir string, st *SuperviseStatus) {
+	if st.Active == SuperviseActiveStopped && probeUnusableStore(ctx, gridDir) != nil {
+		markSupervisorFailed(st)
+	}
+}
+
 // markSupervisorFailed corrects the supervisor's view of a gridd that gave up on
 // state.db: under launchd that exit is 0, which otherwise reads as a clean stop.
 // A job that has not run since it was loaded keeps its own status.
@@ -371,36 +379,18 @@ func superviseRecoveryCommand(srv DiagnoseServerReport, verb string) string {
 	return bin + " daemon " + verb
 }
 
-// classifyUnusableStore explains a state.db that gridd refuses to open. Recovery
-// keeps the file: moving it aside is the user's decision and never automatic.
+// classifyUnusableStore is the verdict for a state.db that gridd refuses to open.
 func classifyUnusableStore(err error, gridDir string, srv DiagnoseServerReport, eng DiagnoseEngineReport) (DiagnosticClassification, string, string) {
-	dbPath := filepath.Join(gridDir, "state.db")
-	startCmd := superviseRecoveryCommand(srv, "start")
-	moveAside := fmt.Sprintf("stop the server with `%s`, move %s (and state.db-wal and state.db-shm, if present) together to a backup folder, then run `%s`; Grid starts with an empty workspace",
-		superviseRecoveryCommand(srv, "stop"), dbPath, startCmd)
-	alive := ""
+	problem, recovery := gridpages.DescribeUnusableStore(err, filepath.Join(gridDir, "state.db"),
+		superviseRecoveryCommand(srv, "stop"), superviseRecoveryCommand(srv, "start"))
+	summary := "Grid server cannot start: " + problem
 	if eng.Status == gridv2.EngineRunning {
-		alive = fmt.Sprintf("; host gmuxd engine and %d terminal(s) remain alive", len(eng.Terminals))
+		summary += fmt.Sprintf("; host gmuxd engine and %d terminal(s) remain alive", len(eng.Terminals))
 	}
-
-	var schema *gridpages.IncompatibleSchemaError
-	if !errors.As(err, &schema) {
-		return DiagStoreCorrupt,
-			fmt.Sprintf("Grid server cannot start: the saved workspace is damaged (%v)%s", err, alive),
-			"to keep the damaged file and start again, " + moveAside
+	if errors.Is(err, gridpages.ErrIncompatibleSchema) {
+		return DiagStoreIncompatible, summary, recovery
 	}
-	if schema.StoredVersion > schema.SupportedVersion {
-		return DiagStoreIncompatible,
-			fmt.Sprintf("Grid server cannot start: the saved workspace was written by a newer Grid (store schema v%d; this version supports v%d)%s", schema.StoredVersion, schema.SupportedVersion, alive),
-			fmt.Sprintf("upgrade Grid with `%s update`, then run `%s`", buildid.Current().BinaryName, startCmd)
-	}
-	origin := fmt.Sprintf("is from an older, incompatible Grid (store schema v%d", schema.StoredVersion)
-	if schema.StoredVersion <= 0 {
-		origin = "is not in a format this Grid recognizes (no store schema version"
-	}
-	return DiagStoreIncompatible,
-		fmt.Sprintf("Grid server cannot start: the saved workspace %s; this version needs v%d)%s", origin, schema.SupportedVersion, alive),
-		"the old workspace cannot be migrated. To keep it as a backup and start again, " + moveAside
+	return DiagStoreCorrupt, summary, recovery
 }
 
 func inspectStoreReadOnly(ctx context.Context, gridDir string) (expectedActive bool, owners map[uint64]diagTerminalOwner, hostID string, storeState string, storeErr string) {

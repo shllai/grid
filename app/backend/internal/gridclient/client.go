@@ -380,7 +380,7 @@ func (c *Client) classifyHTTPError(status int, raw []byte) *ClientError {
 		ce.Kind = ErrKindIncompatible
 		if ce.Remedy == "" {
 			if envelope.Code == string(gridv2.ErrCodeIncompatibleSchemaVersion) {
-				ce.Remedy = "host state.db schema is not v3; back up or reset state.db before starting gridd"
+				ce.Remedy = "run `grid doctor` on the host for state.db recovery steps"
 			} else {
 				ce.Remedy = "upgrade the CLI or target host gridd so their API v2 versions match"
 			}
