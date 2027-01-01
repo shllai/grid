@@ -1,6 +1,6 @@
 # Authoring what's-new posts
 
-Each folder here is one hosted post, published to Grid's GitHub Pages site (`https://grid.hexokit.com/`, independent of HexoKit's `releases.hexokit.com`) and shown in the app's corner card and Help → What's new. Historical HexoKit `3.28`–`4.0` folders are preserved for provenance; Grid's `v0.1.0` Pages build publishes `welcome/` and any Grid release posts whose minor is at or below the latest `shllai/grid` release tag. Names starting with `_` are reserved and never treated as posts. Two of them have roles of their own:
+Each folder here is one hosted post, published to Grid's GitHub Pages release archive (`https://grid.hexokit.com/release/`, independent of HexoKit's `releases.hexokit.com`) and shown in the app's corner card and Help → What's new. Legacy root URLs (`/index.json`, `/_shared/`, `/<post-id>/`) are mirrored alongside `/release/` so older installed clients remain readable, while `/` is reserved for Grid and `/link` is staged separately from `scripts/link.sh`. Historical HexoKit `3.28`–`4.0` folders are preserved for provenance; Grid's Pages build publishes `welcome/` and any Grid release posts whose minor is at or below the latest `shllai/grid` release tag. Names starting with `_` are reserved and never treated as posts. Two of them have roles of their own:
 
 - `_shared/` holds the common stylesheet and script. Its files are validated and published with every site build.
 - `_templates/` holds starting points. They are validated like posts and appear only in the local preview; they are never published.

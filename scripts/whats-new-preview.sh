@@ -17,7 +17,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 latest="$("$repo_root/scripts/latest-release-tag.sh" 2>/dev/null || true)"
-args=(--upcoming --output "$preview_dir/site" --serve)
+args=(--upcoming --output "$preview_dir/site" --link-script "$repo_root/scripts/link.sh" --serve)
 if [ -n "$latest" ]; then
   args+=(--released-through "$latest")
 fi

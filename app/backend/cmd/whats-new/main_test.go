@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,16 +57,115 @@ func TestRunBuilds(t *testing.T) {
 	if err := run([]string{"--source", source, "--output", public, "--released-through", "v3.29.0"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
+	if ids := cliFeedIDs(t, filepath.Join(public, "release")); !slices.Equal(ids, []string{"3.29", "welcome"}) {
+		t.Errorf("public /release/ feed = %v, want [3.29 welcome]", ids)
+	}
 	if ids := cliFeedIDs(t, public); !slices.Equal(ids, []string{"3.29", "welcome"}) {
-		t.Errorf("public feed = %v, want [3.29 welcome]", ids)
+		t.Errorf("legacy / feed = %v, want [3.29 welcome]", ids)
+	}
+	if _, err := os.Stat(filepath.Join(public, "link")); !os.IsNotExist(err) {
+		t.Errorf("public build without --link-script should not create /link: %v", err)
 	}
 
 	upcoming := filepath.Join(t.TempDir(), "_site")
 	if err := run([]string{"--source", source, "--output", upcoming, "--upcoming"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if ids := cliFeedIDs(t, upcoming); !slices.Equal(ids, []string{"3.30", "3.29", "0.0-template1", "welcome"}) {
-		t.Errorf("upcoming feed = %v, want [3.30 3.29 0.0-template1 welcome]", ids)
+	if ids := cliFeedIDs(t, filepath.Join(upcoming, "release")); !slices.Equal(ids, []string{"3.30", "3.29", "0.0-template1", "welcome"}) {
+		t.Errorf("upcoming /release/ feed = %v, want [3.30 3.29 0.0-template1 welcome]", ids)
+	}
+}
+
+func TestRunSkipNotesAndLinkScript(t *testing.T) {
+	linkScript := filepath.Join(t.TempDir(), "link.sh")
+	wantBytes := []byte("#!/bin/sh\necho staged-link\n")
+	if err := os.WriteFile(linkScript, wantBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	output := filepath.Join(t.TempDir(), "_site")
+	if err := run([]string{"--output", output, "--skip-notes", "--link-script", linkScript}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(output, "link"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes, wantBytes) {
+		t.Errorf("/link = %q, want %q", gotBytes, wantBytes)
+	}
+	if _, err := os.Stat(filepath.Join(output, "release")); !os.IsNotExist(err) {
+		t.Errorf("/release should not exist with --skip-notes: %v", err)
+	}
+}
+
+func TestPreviewHandlerServesPagesContract(t *testing.T) {
+	source := cliSource(t)
+	linkScript := filepath.Join(t.TempDir(), "link.sh")
+	wantBytes := []byte("#!/bin/sh\nmain() { printf 'ok\\n'; }\nmain \"$@\"\n")
+	if err := os.WriteFile(linkScript, wantBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	output := filepath.Join(t.TempDir(), "_site")
+	if err := run([]string{
+		"--source", source,
+		"--output", output,
+		"--released-through", "v3.29.0",
+		"--link-script", linkScript,
+	}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(newPreviewHandler(output))
+	defer srv.Close()
+
+	get := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		resp, err := srv.Client().Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		return resp, body
+	}
+
+	// Reserved root /
+	resp, body := get("/")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>Grid</title>") {
+		t.Fatalf("GET / = %d, body=%q", resp.StatusCode, string(body))
+	}
+
+	// Exact static script bytes at /link
+	resp, body = get("/link")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /link = %d, want 200", resp.StatusCode)
+	}
+	if !bytes.Equal(body, wantBytes) {
+		t.Fatalf("GET /link bytes mismatch:\ngot:  %q\nwant: %q", body, wantBytes)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Errorf("GET /link Content-Type = %q, want text/plain*", ct)
+	}
+
+	// New /release/ archive, feed, shared assets, and posts
+	for _, path := range []string{"/release/", "/release/index.json", "/release/3.29/", "/release/welcome/", "/release/_shared/banner.css"} {
+		resp, _ = get(path)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", path, resp.StatusCode)
+		}
+	}
+
+	// Legacy client URLs
+	for _, path := range []string{"/index.json", "/3.29/", "/welcome/", "/_shared/banner.css"} {
+		resp, _ = get(path)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", path, resp.StatusCode)
+		}
 	}
 }
 

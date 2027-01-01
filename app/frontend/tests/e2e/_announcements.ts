@@ -2,7 +2,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 import type { AnnouncementNotice, AnnouncementSlot } from "../../src/lib/announcements";
 import { emitAnnouncements, mockStateSocket } from "./_state-socket-mock";
 
-const BASE = "https://grid.hexokit.com/";
+const BASE = "https://grid.hexokit.com/release/";
 // Mirrors WELCOME_POST_ID in src/lib/whats-new.ts, which reads import.meta.env
 // and so cannot load in Playwright's Node runtime.
 export const WELCOME_POST_ID = "welcome";
