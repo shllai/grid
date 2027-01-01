@@ -274,6 +274,21 @@ function GridV2InnerShell({
       setResolvingTarget(activeHostEntry.status === "connecting");
       return;
     }
+    // Keep an already-loaded Tab mounted across transient local-transport or
+    // host-status transitions (such as a local gridd restart) so a restarting
+    // proxy never replaces the active workspace with "Tab Link Not Found".
+    if (
+      !initialTargetUrl &&
+      initialTabId &&
+      workspace?.tabs[initialTabId] &&
+      (focusedTab?.id === initialTabId ||
+        localTransport?.phase === "unavailable" ||
+        localTransport?.phase === "restarting")
+    ) {
+      setTabResolveError(null);
+      setResolvingTarget(false);
+      return;
+    }
 
     let cancelled = false;
     setResolvingTarget(true);
@@ -288,6 +303,16 @@ function GridV2InnerShell({
       setResolvingTarget(false);
       if (outcome.ok) {
         setTabResolveError(null);
+      } else if (
+        !initialTargetUrl &&
+        initialTabId &&
+        workspace?.tabs[initialTabId] &&
+        outcome.error.kind === "request_error" &&
+        outcome.error.status === undefined
+      ) {
+        // Transient transport failure while the Tab is already loaded in the
+        // workspace; keep the workspace mounted instead of flashing "Tab Link Not Found".
+        setTabResolveError(null);
       } else {
         setTabResolveError({
           reason: outcome.reason,
@@ -301,13 +326,14 @@ function GridV2InnerShell({
     return () => {
       cancelled = true;
     };
-    // Re-run only when the target URL/ID, active host availability, or target host changes.
+    // Re-run only when the target URL/ID, active host availability, transport recovery, or target host changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     initialTabId,
     initialTargetUrl,
     activeHostEntry?.available,
     activeHostEntry?.status,
+    localTransport?.phase,
     initialTargetUrl ? null : hostKey,
   ]);
 

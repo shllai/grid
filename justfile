@@ -111,6 +111,13 @@ test-pages:
     node scripts/run-check.mjs scripts/test-link.sh
     node scripts/run-check.mjs scripts/test-stage-pages.sh
 
+# Run the SHL-235 host linking & embedded Tailscale qualification harness
+# (shared Go/Electron fixtures, staged Pages /link, two disposable remote gridd
+# instances, packaged desktop binary, CLI transcripts, and shell evidence)
+[positional-arguments]
+qualify-hosts *args:
+    scripts/qualify-hosts.sh "$@"
+
 # Test the pinned shllai/tmux fetcher verification tests
 test-pinned-tmux:
     node scripts/run-check.mjs scripts/test-ensure-pinned-tmux.sh
