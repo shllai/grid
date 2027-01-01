@@ -175,6 +175,21 @@ test.describe("final defaults release-candidate smoke", () => {
       obs.observe(el, { attributes: true, attributeFilter: ["data-is-owner"] });
     });
 
+    // Wait for background auto-start to settle so Daemon -> Restart is enabled
+    // before triggering the menu item.
+    await expect
+      .poll(
+        () =>
+          app.evaluate(({ Menu }) => {
+            const menu = Menu.getApplicationMenu();
+            const daemonMenu = menu?.items.find((item) => item.label === "Daemon");
+            const restartItem = daemonMenu?.submenu?.items.find((item) => item.label === "Restart");
+            return Boolean(restartItem && restartItem.enabled);
+          }),
+        { timeout: READY_TIMEOUT },
+      )
+      .toBe(true);
+
     const triggered = await app.evaluate(({ Menu, BrowserWindow }) => {
       const menu = Menu.getApplicationMenu();
       const daemonMenu = menu?.items.find((item) => item.label === "Daemon");
