@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-31T23:06:35Z", driver: fab-new, iterations: 1, completed_at: "2026-12-31T23:14:39Z", first_started_at: "2026-12-31T23:06:35Z", active_s: 213}
     apply: {started_at: "2027-01-01T01:01:27Z", driver: fab-fff, iterations: 3, completed_at: "2027-01-01T01:03:52Z", first_started_at: "2026-12-31T23:14:39Z", active_s: 4673}
     review: {started_at: "2027-01-01T01:03:52Z", driver: fab-fff, iterations: 3, completed_at: "2027-01-01T01:06:09Z", first_started_at: "2027-01-01T00:24:49Z", active_s: 2017}
-    hydrate: {started_at: "2027-01-01T01:06:09Z", driver: fab-fff, iterations: 1, first_started_at: "2027-01-01T01:06:09Z"}
+    hydrate: {started_at: "2027-01-01T01:06:09Z", driver: fab-fff, iterations: 1, completed_at: "2027-01-01T01:13:49Z", first_started_at: "2027-01-01T01:06:09Z", active_s: 460}
+    ship: {started_at: "2027-01-01T01:13:49Z", driver: fab-fff, iterations: 1, first_started_at: "2027-01-01T01:13:49Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 4931
-    deleted: 855
-    net: 4076
+    added: 4993
+    deleted: 868
+    net: 4125
     excluding:
-        added: 4509
-        deleted: 855
-        net: 3654
+        added: 4532
+        deleted: 868
+        net: 3664
     tests:
-        added: 891
+        added: 893
         deleted: 10
-        net: 881
-    computed_at: "2027-01-01T01:03:52Z"
-    computed_at_stage: apply
+        net: 883
+    computed_at: "2027-01-01T01:13:49Z"
+    computed_at_stage: hydrate
+summary: Promote kind:plan and kind:settings into first-class Grid Tabs with isolated per-Tab viewports and single shared SettingsSurface
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2027-01-01T01:06:09Z
+last_updated: 2027-01-01T01:13:49Z
