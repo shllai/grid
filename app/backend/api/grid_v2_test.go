@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -948,5 +949,217 @@ func TestGridV2Handler_PlanReadManyViewportsCloseWithoutStoppingAndSettingsSecti
 	})
 	if status != http.StatusOK {
 		t.Fatalf("close settings tab = %d: %s", status, string(raw))
+	}
+}
+
+func TestGridV2Handler_RespawnTabsBatchAndRestoreMetadata(t *testing.T) {
+	bin, err := exec.LookPath("gmuxd")
+	if err != nil {
+		t.Skipf("gmuxd binary not on PATH (%v)", err)
+	}
+	var wsFx struct {
+		ForbiddenPrivateKeys []string `json:"forbidden_private_keys"`
+	}
+	loadGridV2Fixture(t, "workspace.json", &wsFx)
+	forbidden := wsFx.ForbiddenPrivateKeys
+
+	muxDir, err := os.MkdirTemp("", "api-v2-restore-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
+
+	rootDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(rootDir); err == nil {
+		rootDir = resolved
+	}
+	agentDir := t.TempDir()
+
+	st := gridpages.NewStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName: "restore-api",
+		DefaultCwd:  rootDir,
+	})
+	muxMgr := gridpages.NewMuxManager(muxDir, bin)
+	muxMgr.SetSpawnMode(gridpages.MuxSpawnDirect)
+	t.Cleanup(func() { _ = muxMgr.Stop() })
+
+	var wsChangedCalls int
+	svc := gridpages.NewService(st, muxMgr, gridpages.ServiceOptions{
+		AgentStateDir: agentDir,
+		CanResumeCLI:  func(cli string) bool { return cli == "claude" },
+	})
+	t.Cleanup(func() { _ = svc.Close() })
+
+	srv := httptest.NewServer(NewGridV2Handler(svc, GridV2HandlerOptions{
+		OnWorkspaceChanged: func() { wsChangedCalls++ },
+	}))
+	defer srv.Close()
+
+	h := map[string]string{gridv2.HeaderAPIVersion: "2"}
+
+	// Create 2 terminal tabs + 1 webview tab.
+	status, raw := doV2Req(t, srv.URL, http.MethodPost, gridv2.PathPages, h, gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "T1",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: rootDir, Argv: []string{"/bin/sh"}},
+			},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create p1 = %d: %s", status, string(raw))
+	}
+	var p1 gridv2.CreatePageResp
+	_ = json.Unmarshal(raw, &p1)
+
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabs, h, gridv2.CreateTabReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "T2",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: rootDir, Argv: []string{"/bin/sh"}},
+			},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create t2 = %d: %s", status, string(raw))
+	}
+	var t2 gridv2.TabMutationResp
+	_ = json.Unmarshal(raw, &t2)
+
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabs, h, gridv2.CreateTabReq{
+		ExpectedRev: t2.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Docs",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org"},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create web = %d: %s", status, string(raw))
+	}
+	var web gridv2.TabMutationResp
+	_ = json.Unmarshal(raw, &web)
+
+	// Attach agent-state sidecar to T1.
+	b1, _, err := st.ReadTabTerminalBinding(context.Background(), p1.Tab.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gridpages.WriteAgentState(agentDir, b1.TerminalID, b1.LastIncarnation, gridv2.AgentStateSidecar{
+		State:        "idle",
+		AgentSession: "claude:http-sess-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Probe live workspace and SIGKILL gmuxd.
+	status, raw = doV2Req(t, srv.URL, http.MethodGet, gridv2.PathWorkspace, h, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET workspace live = %d: %s", status, string(raw))
+	}
+	var wsLive gridv2.ReconciledWorkspace
+	_ = json.Unmarshal(raw, &wsLive)
+	if wsLive.LostTerminalCount != 0 {
+		t.Fatalf("live lost_terminal_count = %d, want 0", wsLive.LostTerminalCount)
+	}
+
+	_ = syscall.Kill(wsLive.Engine.PID, syscall.SIGKILL)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(wsLive.Engine.PID, 0); err != nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// GET /api/grid/workspace exposes lost_terminal_count, restorable, last_cwd, resumable_agent, zero private keys.
+	status, raw = doV2Req(t, srv.URL, http.MethodGet, gridv2.PathWorkspace, h, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET workspace after SIGKILL = %d: %s", status, string(raw))
+	}
+	assertNoForbiddenKeys(t, "GET /api/grid/workspace (after SIGKILL)", raw, forbidden)
+	var wsLost gridv2.ReconciledWorkspace
+	_ = json.Unmarshal(raw, &wsLost)
+	if wsLost.LostTerminalCount != 2 {
+		t.Fatalf("lost_terminal_count = %d, want 2", wsLost.LostTerminalCount)
+	}
+	t1Term := wsLost.Tabs[p1.Tab.ID].Terminal
+	if t1Term == nil || !t1Term.Restorable || t1Term.LastCwd != rootDir ||
+		t1Term.ResumableAgent == nil || t1Term.ResumableAgent.SessionRef != "claude:http-sess-1" {
+		t.Fatalf("unexpected T1 restore metadata: %+v", t1Term)
+	}
+
+	// Missing X-Grid-Api-Version header MUST fail closed with 426.
+	status, _ = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabsRespawnBatch, nil, gridv2.RespawnTabsBatchReq{
+		ExpectedRev: web.Workspace.Rev,
+		TabIDs:      []string{p1.Tab.ID},
+	})
+	if status != http.StatusUpgradeRequired {
+		t.Fatalf("missing version header status = %d, want 426", status)
+	}
+
+	// Empty tab_ids MUST fail with 400 invalid_request.
+	status, _ = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabsRespawnBatch, h, gridv2.RespawnTabsBatchReq{
+		ExpectedRev: web.Workspace.Rev,
+		TabIDs:      []string{},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("empty tab_ids status = %d, want 400", status)
+	}
+
+	// Stale expected_rev MUST fail with 409 rev_conflict.
+	status, _ = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabsRespawnBatch, h, gridv2.RespawnTabsBatchReq{
+		ExpectedRev: web.Workspace.Rev - 1,
+		TabIDs:      []string{p1.Tab.ID},
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("stale rev status = %d, want 409", status)
+	}
+
+	// Batch respawn T1 + T2 + Web + unknown tab with op_id.
+	batchReq := gridv2.RespawnTabsBatchReq{
+		ExpectedRev: web.Workspace.Rev,
+		OpID:        "op_http_batch_1",
+		TabIDs:      []string{p1.Tab.ID, web.Tab.ID, "tab_222222222222", t2.Tab.ID},
+	}
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabsRespawnBatch, h, batchReq)
+	if status != http.StatusOK {
+		t.Fatalf("POST respawn-batch = %d: %s", status, string(raw))
+	}
+	assertNoForbiddenKeys(t, "POST /api/grid/tabs/respawn-batch", raw, forbidden)
+	var batchResp gridv2.RespawnTabsBatchResp
+	_ = json.Unmarshal(raw, &batchResp)
+	if batchResp.IdempotentReplay || len(batchResp.Results) != 4 {
+		t.Fatalf("unexpected batchResp: %+v", batchResp)
+	}
+	if batchResp.Results[0].Status != gridv2.BatchRespawnRespawned ||
+		batchResp.Results[1].Status != gridv2.BatchRespawnSkipped ||
+		batchResp.Results[2].Status != gridv2.BatchRespawnError ||
+		batchResp.Results[3].Status != gridv2.BatchRespawnRespawned {
+		t.Fatalf("unexpected per-tab statuses: %+v", batchResp.Results)
+	}
+	if wsChangedCalls != 1 {
+		t.Fatalf("OnWorkspaceChanged calls = %d, want 1", wsChangedCalls)
+	}
+
+	// Replay same op_id -> IdempotentReplay == true and does not re-fire OnWorkspaceChanged.
+	status, raw = doV2Req(t, srv.URL, http.MethodPost, gridv2.PathTabsRespawnBatch, h, batchReq)
+	if status != http.StatusOK {
+		t.Fatalf("POST respawn-batch replay = %d: %s", status, string(raw))
+	}
+	var replayResp gridv2.RespawnTabsBatchResp
+	_ = json.Unmarshal(raw, &replayResp)
+	if !replayResp.IdempotentReplay || replayResp.Workspace.Rev != batchResp.Workspace.Rev {
+		t.Fatalf("unexpected replayResp: %+v", replayResp)
+	}
+	if wsChangedCalls != 1 {
+		t.Fatalf("OnWorkspaceChanged calls after replay = %d, want 1", wsChangedCalls)
 	}
 }

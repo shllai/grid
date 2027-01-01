@@ -37,16 +37,17 @@ const (
 	DefaultClientAPIMin = gridv2.APIVersionMin
 	DefaultClientAPIMax = gridv2.APIVersionMax
 
-	DeadlineRead      = 10 * time.Second
-	DeadlineMutate    = 15 * time.Second
-	DeadlineTerminal  = 15 * time.Second
-	DeadlineRiff      = 90 * time.Second
-	DeadlineAwaitCap  = 320 * time.Second
-	DeadlinePlanRead  = 30 * time.Second
-	DeadlinePlanWrite = 75 * time.Second
-	DeadlinePlanTick  = 300 * time.Second
-	DeadlineAutopilot = 120 * time.Second
-	DeadlineCronTick  = 60 * time.Second
+	DeadlineRead         = 10 * time.Second
+	DeadlineMutate       = 15 * time.Second
+	DeadlineBatchRespawn = 60 * time.Second
+	DeadlineTerminal     = 15 * time.Second
+	DeadlineRiff         = 90 * time.Second
+	DeadlineAwaitCap     = 320 * time.Second
+	DeadlinePlanRead     = 30 * time.Second
+	DeadlinePlanWrite    = 75 * time.Second
+	DeadlinePlanTick     = 300 * time.Second
+	DeadlineAutopilot    = 120 * time.Second
+	DeadlineCronTick     = 60 * time.Second
 
 	maxResponseBytes      = 4 * 1024 * 1024
 	reconcilePollInterval = 100 * time.Millisecond
@@ -586,6 +587,8 @@ func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outR
 		dst.IdempotentReplay = true
 	case *gridv2.TabMutationResp:
 		dst.IdempotentReplay = true
+	case *gridv2.RespawnTabsBatchResp:
+		dst.IdempotentReplay = true
 	case *gridv2.MoveTabResp:
 		dst.IdempotentReplay = true
 	case *gridv2.CloseTabResp:
@@ -723,6 +726,12 @@ func (c *Client) CloseTab(ctx context.Context, tabID string, req gridv2.CloseTab
 func (c *Client) RespawnTab(ctx context.Context, tabID string, req gridv2.RespawnTabReq) (gridv2.TabMutationResp, error) {
 	var out gridv2.TabMutationResp
 	err := c.doIdempotentPost(ctx, gridv2.TabRespawnPath(tabID), req.OpID, DeadlineMutate, req, &out)
+	return out, err
+}
+
+func (c *Client) RespawnTabsBatch(ctx context.Context, req gridv2.RespawnTabsBatchReq) (gridv2.RespawnTabsBatchResp, error) {
+	var out gridv2.RespawnTabsBatchResp
+	err := c.doIdempotentPost(ctx, gridv2.PathTabsRespawnBatch, req.OpID, DeadlineBatchRespawn, req, &out)
 	return out, err
 }
 

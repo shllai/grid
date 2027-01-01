@@ -336,6 +336,56 @@ func ParseTerminalLiveState(s string) (TerminalLiveState, error) {
 	}
 }
 
+// IsRestorableTerminalState reports whether a terminal Tab in state is lost or
+// exited and eligible for respawn/restore.
+func IsRestorableTerminalState(state TerminalLiveState) bool {
+	//exhaustive:enforce
+	switch state {
+	case TerminalLive:
+		return false
+	case TerminalExited, TerminalRestorable, TerminalMissing, TerminalDaemonUnavailable:
+		return true
+	}
+	return false
+}
+
+// BatchRespawnStatus classifies the per-tab outcome in POST /api/grid/tabs/respawn-batch.
+type BatchRespawnStatus string
+
+const (
+	BatchRespawnRespawned BatchRespawnStatus = "respawned"
+	BatchRespawnSkipped   BatchRespawnStatus = "skipped"
+	BatchRespawnError     BatchRespawnStatus = "error"
+)
+
+// String returns the canonical wire string.
+func (s BatchRespawnStatus) String() string {
+	//exhaustive:enforce
+	switch s {
+	case BatchRespawnRespawned:
+		return "respawned"
+	case BatchRespawnSkipped:
+		return "skipped"
+	case BatchRespawnError:
+		return "error"
+	}
+	return string(s)
+}
+
+// ParseBatchRespawnStatus parses a canonical BatchRespawnStatus string.
+func ParseBatchRespawnStatus(s string) (BatchRespawnStatus, error) {
+	switch s {
+	case string(BatchRespawnRespawned):
+		return BatchRespawnRespawned, nil
+	case string(BatchRespawnSkipped):
+		return BatchRespawnSkipped, nil
+	case string(BatchRespawnError):
+		return BatchRespawnError, nil
+	default:
+		return "", fmt.Errorf("%w: unknown batch respawn status %q", ErrInvalidEnum, s)
+	}
+}
+
 // TabLiveState represents the reconciled runtime state of a non-terminal Tab.
 type TabLiveState string
 
@@ -718,6 +768,14 @@ type DaemonHealth struct {
 	Error         string             `json:"error,omitempty"`
 }
 
+// ResumableAgent describes a verified resumable agent conversation captured on
+// a terminal Tab prior to gmuxd loss or exit, resolved using gig facts.
+type ResumableAgent struct {
+	Agent      string `json:"agent"`
+	SessionID  string `json:"session_id"`
+	SessionRef string `json:"session_ref"`
+}
+
 // ReconciledTerminal holds the live runtime telemetry for a terminal Tab.
 // Private engine/terminal identifiers (mux_id, terminal_id, incarnation) are
 // strictly excluded.
@@ -729,6 +787,7 @@ type ReconciledTerminal struct {
 	ExitCode        *int               `json:"exit_code,omitempty"`
 	Signal          *int               `json:"signal,omitempty"`
 	Cwd             string             `json:"cwd,omitempty"`
+	LastCwd         string             `json:"last_cwd,omitempty"`
 	Argv            []string           `json:"argv,omitempty"`
 	ShellPID        int                `json:"shell_pid,omitempty"`
 	ForegroundPID   int                `json:"foreground_pid,omitempty"`
@@ -739,6 +798,8 @@ type ReconciledTerminal struct {
 	Viewers         []ViewerSummary    `json:"viewers,omitempty"`
 	Agent           *AgentStateSidecar `json:"agent,omitempty"`
 	ActiveWork      bool               `json:"active_work,omitempty"`
+	Restorable      bool               `json:"restorable"`
+	ResumableAgent  *ResumableAgent    `json:"resumable_agent,omitempty"`
 }
 
 // ReconciledTab combines durable Tab metadata with live runtime state.
@@ -751,12 +812,13 @@ type ReconciledTab struct {
 
 // ReconciledWorkspace is returned by GET /api/grid/workspace.
 type ReconciledWorkspace struct {
-	StoreState StoreHealth              `json:"store_state"`
-	Error      string                   `json:"error,omitempty"`
-	Workspace  *WorkspaceDoc            `json:"workspace,omitempty"`
-	Selection  WorkspaceSelection       `json:"selection"`
-	Tabs       map[string]ReconciledTab `json:"tabs,omitempty"`
-	Engine     *DaemonHealth            `json:"engine,omitempty"`
+	StoreState        StoreHealth              `json:"store_state"`
+	Error             string                   `json:"error,omitempty"`
+	Workspace         *WorkspaceDoc            `json:"workspace,omitempty"`
+	Selection         WorkspaceSelection       `json:"selection"`
+	Tabs              map[string]ReconciledTab `json:"tabs,omitempty"`
+	Engine            *DaemonHealth            `json:"engine,omitempty"`
+	LostTerminalCount int                      `json:"lost_terminal_count"`
 }
 
 // ResolvedTab is returned by GET /api/grid/resolve for a public Tab ID or

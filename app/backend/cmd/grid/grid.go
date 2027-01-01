@@ -832,7 +832,7 @@ func newGridPageCloseCmd() *cobra.Command {
 func newGridTabCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tab",
-		Short: "Create, list, show, update, split, move, close, and respawn Tabs",
+		Short: "Create, list, show, update, split, move, close, respawn, and restore Tabs",
 	}
 	cmd.AddCommand(
 		newGridTabListCmd(),
@@ -843,6 +843,7 @@ func newGridTabCmd() *cobra.Command {
 		newGridTabMoveCmd(),
 		newGridTabCloseCmd(),
 		newGridTabRespawnCmd(),
+		newGridTabRestoreCmd(),
 	)
 	return cmd
 }
@@ -1447,6 +1448,143 @@ func newGridTabRespawnCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newGridTabRestoreCmd() *cobra.Command {
+	var (
+		all         bool
+		resume      bool
+		expectedRev int64
+		opID        string
+		asJSON      bool
+	)
+	cmd := &cobra.Command{
+		Use:          "restore [--all | <tab_id>...] [--resume] [--json]",
+		Short:        "Restore lost or exited terminal Tabs in bulk (preserving IDs, layouts, cwds, and Operator bindings)",
+		Args:         cobra.ArbitraryArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			if all && len(args) > 0 {
+				return wrapGridClientErr(sink, asJSON, usageError(errors.New("pass either --all or explicit tab IDs, not both")))
+			}
+			if !all && len(args) == 0 {
+				return wrapGridClientErr(sink, asJSON, usageError(errors.New("specify --all or one or more tab IDs (tab_<12>)")))
+			}
+
+			var (
+				client *gridclient.Client
+				tabIDs []string
+				rev    int64
+				err    error
+			)
+
+			if all {
+				client, err = resolveGridClient(cmd)
+				if err != nil {
+					return wrapGridClientErr(sink, asJSON, err)
+				}
+				rec, err := client.GetWorkspace(cmdContext(cmd))
+				if err != nil {
+					return wrapGridClientErr(sink, asJSON, err)
+				}
+				if rec.Workspace == nil {
+					return wrapGridClientErr(sink, asJSON, fmt.Errorf("host workspace store state is %s: %s", rec.StoreState, rec.Error))
+				}
+				for _, pgID := range rec.Workspace.PageOrder {
+					pg := rec.Workspace.Pages[pgID]
+					for _, tid := range gridv2.AllTabIDs(pg.Layout) {
+						rt, ok := rec.Tabs[tid]
+						if !ok || rt.Kind != gridv2.TabTerminal || rt.Terminal == nil || !rt.Terminal.Restorable {
+							continue
+						}
+						tabIDs = append(tabIDs, tid)
+					}
+				}
+				if len(tabIDs) == 0 {
+					if asJSON {
+						return sink.Envelope(gridv2.RespawnTabsBatchResp{
+							Workspace: *rec.Workspace,
+							Selection: rec.Selection,
+							Results:   []gridv2.RespawnTabBatchResult{},
+						}, nil)
+					}
+					sink.Dataf("no lost terminals to restore\n")
+					return nil
+				}
+				rev = rec.Workspace.Rev
+				if cmd.Flags().Changed("expected-rev") {
+					rev = expectedRev
+				}
+			} else {
+				tabIDs = make([]string, 0, len(args))
+				for _, raw := range args {
+					tid, c, terr := resolveTabTargetAndClient(cmd, raw)
+					if terr != nil {
+						return wrapGridClientErr(sink, asJSON, terr)
+					}
+					if client == nil {
+						client = c
+					} else if c.Target().Origin != client.Target().Origin {
+						return wrapGridClientErr(sink, asJSON, usageError(fmt.Errorf("tab targets span multiple hosts (%s and %s); restore one host at a time", client.Target().Origin, c.Target().Origin)))
+					}
+					tabIDs = append(tabIDs, tid)
+				}
+				rev, err = resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
+				if err != nil {
+					return wrapGridClientErr(sink, asJSON, err)
+				}
+			}
+
+			resp, err := client.RespawnTabsBatch(cmdContext(cmd), gridv2.RespawnTabsBatchReq{
+				ExpectedRev:  rev,
+				OpID:         opIDOrNew(opID),
+				TabIDs:       tabIDs,
+				ResumeAgents: resume,
+			})
+			if err != nil {
+				return wrapGridClientErr(sink, asJSON, err)
+			}
+			if asJSON {
+				return sink.Envelope(resp, nil)
+			}
+
+			w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
+			fmt.Fprintln(w, "TAB\tSTATUS\tCWD\tDETAIL")
+			for _, r := range resp.Results {
+				cwd := r.Cwd
+				if cwd == "" {
+					cwd = "-"
+				}
+				detail := "-"
+				//exhaustive:enforce
+				switch r.Status {
+				case gridv2.BatchRespawnRespawned:
+					if r.ResumedAgent != nil {
+						detail = "resumed " + r.ResumedAgent.SessionRef
+					} else if r.ResumeSkipped != "" {
+						detail = "resume skipped: " + r.ResumeSkipped
+					}
+				case gridv2.BatchRespawnSkipped:
+					if r.Reason != "" {
+						detail = r.Reason
+					}
+				case gridv2.BatchRespawnError:
+					if r.Error != "" {
+						detail = r.Error
+					}
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.TabID, r.Status, cwd, detail)
+			}
+			return w.Flush()
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "Restore all lost or exited terminal Tabs on the target host")
+	cmd.Flags().BoolVar(&resume, "resume", false, "Reopen verified resumable agent sessions idle at their composer (never auto-sends prompts)")
 	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
 	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")

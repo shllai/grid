@@ -8,6 +8,7 @@ import (
 
 	"grid/internal/gigfacts"
 	"grid/internal/gigsettings"
+	"grid/internal/gridpages"
 	"grid/internal/inject"
 	"grid/internal/proctree"
 	"grid/internal/promptscan"
@@ -44,6 +45,7 @@ func ApplyGigFacts(facts gigfacts.Facts, locator *gigfacts.ChatLocator) {
 		inject.SetScreenPatterns(nil, nil, nil, nil)
 		snapshot.SetResumableCommand(nil)
 		snapshot.SetResumableCLI(nil)
+		gridpages.SetResumableCLI(nil)
 		tmux.SetResumeArgvResolver(nil)
 		if locator != nil {
 			locator.FactsRefreshed()
@@ -61,6 +63,7 @@ func ApplyGigFacts(facts gigfacts.Facts, locator *gigfacts.ChatLocator) {
 	inject.SetScreenPatterns(set.PasteChips, set.ImageChips, set.WallTexts(), set.Popups)
 	snapshot.SetResumableCommand(facts.ResumableComm)
 	snapshot.SetResumableCLI(facts.CanResume)
+	gridpages.SetResumableCLI(facts.CanResume)
 	tmux.SetResumeArgvResolver(facts.RecoverResumedChat)
 	if locator != nil {
 		locator.FactsRefreshed()

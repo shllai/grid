@@ -30,13 +30,14 @@ const (
 	PathPageClose         = "/api/grid/pages/{pageId}/close"
 
 	// Tabs (tab_<12>)
-	PathTabs       = "/api/grid/tabs"
-	PathTabGet     = "/api/grid/tabs/{tabId}"
-	PathTabUpdate  = "/api/grid/tabs/{tabId}/update"
-	PathTabSplit   = "/api/grid/tabs/{tabId}/split"
-	PathTabMove    = "/api/grid/tabs/{tabId}/move"
-	PathTabClose   = "/api/grid/tabs/{tabId}/close"
-	PathTabRespawn = "/api/grid/tabs/{tabId}/respawn"
+	PathTabs             = "/api/grid/tabs"
+	PathTabsRespawnBatch = "/api/grid/tabs/respawn-batch"
+	PathTabGet           = "/api/grid/tabs/{tabId}"
+	PathTabUpdate        = "/api/grid/tabs/{tabId}/update"
+	PathTabSplit         = "/api/grid/tabs/{tabId}/split"
+	PathTabMove          = "/api/grid/tabs/{tabId}/move"
+	PathTabClose         = "/api/grid/tabs/{tabId}/close"
+	PathTabRespawn       = "/api/grid/tabs/{tabId}/respawn"
 
 	// Terminals (addressed strictly by public tab_<12>)
 	PathTerminals        = "/api/grid/terminals"
@@ -435,6 +436,37 @@ type RespawnTabReq struct {
 	OpID        string `json:"op_id,omitempty"`
 	Cols        uint16 `json:"cols,omitempty"`
 	Rows        uint16 `json:"rows,omitempty"`
+}
+
+// RespawnTabsBatchReq explicitly respawns one or more lost/exited terminal Tabs
+// in a single CAS-guarded, idempotent batch while preserving tab_<12> IDs,
+// Page/Pane placement, cwds, and Operator bindings.
+type RespawnTabsBatchReq struct {
+	ExpectedRev  int64    `json:"expected_rev"`
+	OpID         string   `json:"op_id,omitempty"`
+	TabIDs       []string `json:"tab_ids"`
+	ResumeAgents bool     `json:"resume_agents,omitempty"`
+	Cols         uint16   `json:"cols,omitempty"`
+	Rows         uint16   `json:"rows,omitempty"`
+}
+
+// RespawnTabBatchResult reports the per-tab outcome in POST /api/grid/tabs/respawn-batch.
+type RespawnTabBatchResult struct {
+	TabID         string             `json:"tab_id"`
+	Status        BatchRespawnStatus `json:"status"`
+	Reason        string             `json:"reason,omitempty"`
+	Error         string             `json:"error,omitempty"`
+	Cwd           string             `json:"cwd,omitempty"`
+	ResumedAgent  *ResumableAgent    `json:"resumed_agent,omitempty"`
+	ResumeSkipped string             `json:"resume_skipped,omitempty"`
+}
+
+// RespawnTabsBatchResp is returned by POST /api/grid/tabs/respawn-batch.
+type RespawnTabsBatchResp struct {
+	Workspace        WorkspaceDoc            `json:"workspace"`
+	Selection        WorkspaceSelection      `json:"selection"`
+	Results          []RespawnTabBatchResult `json:"results"`
+	IdempotentReplay bool                    `json:"idempotent_replay"`
 }
 
 // --- Plan Binding Payloads ---
