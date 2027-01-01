@@ -170,3 +170,33 @@ func TestValidationRejectsMismatchedPayloads(t *testing.T) {
 		t.Fatalf("non-api path blocked: (%d, %+v)", status, apiErr)
 	}
 }
+
+func TestIsRestorableTerminalStateAndBatchRespawnStatus(t *testing.T) {
+	if IsRestorableTerminalState(TerminalLive) {
+		t.Fatal("TerminalLive must not be restorable")
+	}
+	for _, st := range []TerminalLiveState{
+		TerminalExited,
+		TerminalRestorable,
+		TerminalMissing,
+		TerminalDaemonUnavailable,
+	} {
+		if !IsRestorableTerminalState(st) {
+			t.Errorf("IsRestorableTerminalState(%q) = false, want true", st)
+		}
+	}
+
+	for _, status := range []BatchRespawnStatus{
+		BatchRespawnRespawned,
+		BatchRespawnSkipped,
+		BatchRespawnError,
+	} {
+		parsed, err := ParseBatchRespawnStatus(status.String())
+		if err != nil || parsed != status {
+			t.Errorf("ParseBatchRespawnStatus(%q) = (%q, %v), want (%q, nil)", status, parsed, err, status)
+		}
+	}
+	if _, err := ParseBatchRespawnStatus("bogus"); !errors.Is(err, ErrInvalidEnum) {
+		t.Errorf("ParseBatchRespawnStatus(bogus) err = %v, want ErrInvalidEnum", err)
+	}
+}

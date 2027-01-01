@@ -40,19 +40,25 @@ type ServiceOptions struct {
 	Now           func() time.Time
 	// UserHomeDir optionally overrides os.UserHomeDir for isolated testing.
 	UserHomeDir func() (string, error)
+	// CanResumeCLI optionally overrides the gig-backed resumable CLI predicate for isolated testing.
+	CanResumeCLI func(cli string) bool
+	// LookPath optionally overrides exec.LookPath (e.g. gig lookup) for isolated testing.
+	LookPath func(file string) (string, error)
 }
 
 // Service coordinates durable schema v3 Store transactions, lazy single-host
 // gmuxd terminal lifecycle, live reconciliation, and terminal I/O operations.
 type Service struct {
-	store         *Store
-	mux           MuxEngine
-	agentStateDir string
-	viewers       ViewerLookup
-	tabCloseMu    sync.RWMutex
-	tabCloseHook  TabCloseHook
-	now           func() time.Time
-	userHomeDir   func() (string, error)
+	store          *Store
+	mux            MuxEngine
+	agentStateDir  string
+	viewers        ViewerLookup
+	tabCloseMu     sync.RWMutex
+	tabCloseHook   TabCloseHook
+	now            func() time.Time
+	userHomeDir    func() (string, error)
+	canResumeCLIFn func(cli string) bool
+	lookPath       func(file string) (string, error)
 
 	inFlightMu sync.Mutex
 	inFlight   map[string]int
@@ -69,14 +75,16 @@ func NewService(store *Store, mux MuxEngine, opts ServiceOptions) *Service {
 		homeFn = os.UserHomeDir
 	}
 	return &Service{
-		store:         store,
-		mux:           mux,
-		agentStateDir: opts.AgentStateDir,
-		viewers:       opts.Viewers,
-		tabCloseHook:  opts.TabCloseHook,
-		now:           nowFn,
-		userHomeDir:   homeFn,
-		inFlight:      make(map[string]int),
+		store:          store,
+		mux:            mux,
+		agentStateDir:  opts.AgentStateDir,
+		viewers:        opts.Viewers,
+		tabCloseHook:   opts.TabCloseHook,
+		now:            nowFn,
+		userHomeDir:    homeFn,
+		canResumeCLIFn: opts.CanResumeCLI,
+		lookPath:       opts.LookPath,
+		inFlight:       make(map[string]int),
 	}
 }
 
@@ -646,6 +654,8 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 	done := sv.trackInFlight(req.OpID)
 	defer done()
 
+	preManifest := sv.readPreRespawnManifest()
+
 	rpcCtx, cancel := context.WithTimeout(ctx, serviceTimeout)
 	defer cancel()
 	client, err := sv.mux.EnsureRunning(rpcCtx)
@@ -675,7 +685,18 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 
 	// Try RespawnTerminal when the existing terminal_id is known to gmuxd (exited/restorable).
 	respawnedInPlace := false
-	sourceCwd := sv.describeTerminalCwd(rpcCtx, client, curBinding, false)
+	liveCwd := sv.describeTerminalCwd(rpcCtx, client, curBinding, false)
+	manifestCwd := preManifest[curBinding.TerminalID].Cwd
+	resolvedCwd, berr := resolveRespawnCwd(liveCwd, manifestCwd, spawnSpec.Spawn.Cwd, doc.DefaultCwd, sv.homeDirFn())
+	if berr != nil {
+		return gridv2.TabMutationResp{}, berr
+	}
+	var argv []string
+	if len(spawnSpec.Spawn.Argv) > 0 {
+		argv = append([]string(nil), spawnSpec.Spawn.Argv...)
+	}
+	envVars := buildSpawnEnvVars(spawnSpec.Spawn)
+
 	if curBinding.TerminalID != 0 {
 		if terms, lerr := client.ListTerminals(rpcCtx); lerr == nil {
 			for _, tm := range terms {
@@ -683,14 +704,11 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 					continue
 				}
 				if tm.State.Kind == gmux.TerminalStateExited || tm.State.Kind == gmux.TerminalStateRestorable {
-					argv, cwdPtr, envVars, berr := buildSpawnParams(spawnSpec.Spawn, sourceCwd, doc.DefaultCwd, sv.homeDirFn())
-					if berr != nil {
-						return gridv2.TabMutationResp{}, berr
-					}
+					RemoveAgentState(sv.agentStateDir, curBinding.TerminalID)
 					info, rerr := client.RespawnTerminal(rpcCtx, gmux.TerminalRespawnMsg{
 						Ref:  tm.Ref,
 						Argv: argv,
-						Cwd:  cwdPtr,
+						Cwd:  &resolvedCwd,
 						Env:  envVars,
 					})
 					if rerr != nil {
@@ -710,15 +728,11 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 
 	if !respawnedInPlace {
 		cols, rows := resolveDims(spawnSpec.Spawn)
-		argv, cwdPtr, envVars, berr := buildSpawnParams(spawnSpec.Spawn, sourceCwd, doc.DefaultCwd, sv.homeDirFn())
-		if berr != nil {
-			return gridv2.TabMutationResp{}, berr
-		}
 		info, cerr := client.CreateTerminal(rpcCtx, gmux.TerminalCreateMsg{
 			Cols: cols,
 			Rows: rows,
 			Argv: argv,
-			Cwd:  cwdPtr,
+			Cwd:  &resolvedCwd,
 			Env:  envVars,
 		})
 		if cerr != nil {
@@ -744,6 +758,9 @@ func (sv *Service) RespawnTab(ctx context.Context, tabID string, req gridv2.Resp
 		return resp, nil
 	}
 	if !resp.IdempotentReplay {
+		if curBinding.TerminalID != 0 && curBinding.TerminalID != newBinding.TerminalID {
+			RemoveAgentState(sv.agentStateDir, curBinding.TerminalID)
+		}
 		sv.labelTerminalBestEffort(ctx, newBinding, resp.Workspace.HostID, resp.Tab.ID)
 	}
 	return resp, nil

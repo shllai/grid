@@ -586,3 +586,80 @@ func TestClient_MoveTabDecodesMoveTabResp(t *testing.T) {
 		})
 	}
 }
+
+func TestClient_RespawnTabsBatch(t *testing.T) {
+	const (
+		hostID = "host_y8m4k2qx7n3p"
+		tabA   = "tab_7kf3m9x2qp4d"
+		tabB   = "tab_4vn8p2w6ry9z"
+	)
+
+	var seenMethod, seenPath, seenVersion string
+	var seenReq gridv2.RespawnTabsBatchReq
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gridv2.PathHealth {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok",
+				"api":    gridv2.CurrentAPIVersionInfo(),
+			})
+			return
+		}
+		seenMethod = r.Method
+		seenPath = r.URL.Path
+		seenVersion = r.Header.Get(HeaderAPIVersion)
+		if err := json.NewDecoder(r.Body).Decode(&seenReq); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gridv2.RespawnTabsBatchResp{
+			Workspace: gridv2.WorkspaceDoc{
+				SchemaVersion: gridv2.SchemaVersionCurrent,
+				HostID:        hostID,
+				Rev:           8,
+			},
+			Selection: gridv2.WorkspaceSelection{VisibleTabIDs: []string{tabA}},
+			Results: []gridv2.RespawnTabBatchResult{
+				{
+					TabID:  tabA,
+					Status: gridv2.BatchRespawnRespawned,
+					Cwd:    "/tmp/repo",
+					ResumedAgent: &gridv2.ResumableAgent{
+						Agent:      "claude",
+						SessionID:  "abc123",
+						SessionRef: "claude:abc123",
+					},
+				},
+				{
+					TabID:  tabB,
+					Status: gridv2.BatchRespawnSkipped,
+					Reason: "terminal is already live",
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := New(Options{
+		Target: Target{Source: TargetSourceFlag, Name: "test-host", Origin: srv.URL},
+	})
+	resp, err := client.RespawnTabsBatch(t.Context(), gridv2.RespawnTabsBatchReq{
+		ExpectedRev:  7,
+		OpID:         "op_client_batch_1",
+		TabIDs:       []string{tabA, tabB},
+		ResumeAgents: true,
+	})
+	if err != nil {
+		t.Fatalf("RespawnTabsBatch: %v", err)
+	}
+	if seenMethod != http.MethodPost || seenPath != gridv2.PathTabsRespawnBatch || seenVersion != "2" {
+		t.Fatalf("request = (%s %s v=%s), want (POST %s v=2)", seenMethod, seenPath, seenVersion, gridv2.PathTabsRespawnBatch)
+	}
+	if !seenReq.ResumeAgents || len(seenReq.TabIDs) != 2 || seenReq.TabIDs[0] != tabA || seenReq.OpID != "op_client_batch_1" {
+		t.Fatalf("seenReq = %+v", seenReq)
+	}
+	if resp.Workspace.Rev != 8 || len(resp.Results) != 2 || resp.Results[0].ResumedAgent == nil ||
+		resp.Results[0].ResumedAgent.SessionRef != "claude:abc123" || resp.Results[1].Status != gridv2.BatchRespawnSkipped {
+		t.Fatalf("unexpected resp = %+v", resp)
+	}
+}

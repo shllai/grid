@@ -2021,6 +2021,15 @@ func (s *Store) CommitTabRespawn(
 		if err != nil {
 			return err
 		}
+		if newBinding.TerminalID != 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE tabs
+				SET terminal_id = 0, last_incarnation = 0
+				WHERE terminal_id = ? AND id != ?
+			`, int64(newBinding.TerminalID), tab.ID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE tabs
 			SET spec_json = ?, terminal_id = ?, last_incarnation = ?, updated_at = ?
@@ -2043,6 +2052,130 @@ func (s *Store) CommitTabRespawn(
 			Page:      pg,
 			Tab:       tab,
 			Selection: gridv2.DeriveSelection(doc),
+		}
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		return recordOpTx(ctx, tx, op, doc.Rev, raw, now)
+	})
+	return resp, err
+}
+
+// CommitTabRespawnBatch atomically commits a batch of respawned terminal
+// bindings (and optional spawn cols/rows) while keeping every tab_<12> ID,
+// Page/Pane layout placement, and Operator/Plan association intact.
+func (s *Store) CommitTabRespawnBatch(
+	ctx context.Context,
+	req gridv2.RespawnTabsBatchReq,
+	newBindings map[string]TerminalBinding,
+	results []gridv2.RespawnTabBatchResult,
+) (gridv2.RespawnTabsBatchResp, error) {
+	digest, err := DigestOperation("tab.respawn_batch", "", req)
+	if err != nil {
+		return gridv2.RespawnTabsBatchResp{}, err
+	}
+	op := OpSpec{OpID: req.OpID, Digest: digest}
+	var resp gridv2.RespawnTabsBatchResp
+	err = s.WithImmediateTx(ctx, func(ctx context.Context, tx gridv2.SQLTx) error {
+		if raw, replayed, rerr := checkOpReplayTx(ctx, tx, op); rerr != nil {
+			return rerr
+		} else if replayed {
+			if uerr := json.Unmarshal(raw, &resp); uerr != nil {
+				return &CorruptError{Path: s.DBPath(), Err: uerr}
+			}
+			resp.IdempotentReplay = true
+			return nil
+		}
+
+		doc, err := s.readWorkspaceTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := checkCAS(req.ExpectedRev, doc.Rev); err != nil {
+			return err
+		}
+
+		now := s.nowUTC()
+		resCopy := make([]gridv2.RespawnTabBatchResult, len(results))
+		copy(resCopy, results)
+
+		if len(newBindings) > 0 {
+			// Clear stale terminal_id bindings first so freshly assigned gmuxd
+			// terminal IDs after a restart never collide with UNIQUE(terminal_id).
+			tabIDs := make([]string, 0, len(newBindings))
+			for tabID, nb := range newBindings {
+				tabIDs = append(tabIDs, tabID)
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE tabs
+					SET terminal_id = 0, last_incarnation = 0
+					WHERE id = ? OR (terminal_id = ? AND terminal_id != 0)
+				`, tabID, int64(nb.TerminalID)); err != nil {
+					return err
+				}
+			}
+			sort.Strings(tabIDs)
+
+			updated := 0
+			for _, tabID := range tabIDs {
+				nb := newBindings[tabID]
+				tab, ok := doc.Tabs[tabID]
+				if !ok || tab.Kind != gridv2.TabTerminal {
+					continue
+				}
+				if req.Cols > 0 || req.Rows > 0 {
+					if tab.Terminal == nil {
+						tab.Terminal = &gridv2.TerminalTabSpec{}
+					}
+					if tab.Terminal.Spawn == nil {
+						tab.Terminal.Spawn = &gridv2.TerminalSpawnSpec{}
+					}
+					if req.Cols > 0 {
+						tab.Terminal.Spawn.Cols = req.Cols
+					}
+					if req.Rows > 0 {
+						tab.Terminal.Spawn.Rows = req.Rows
+					}
+				}
+				tab.UpdatedAt = now
+				doc.Tabs[tabID] = tab
+
+				specBytes, err := json.Marshal(extractStoredSpec(tab))
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE tabs
+					SET spec_json = ?, terminal_id = ?, last_incarnation = ?, updated_at = ?
+					WHERE id = ?
+				`,
+					string(specBytes),
+					int64(nb.TerminalID),
+					int64(nb.LastIncarnation),
+					tab.UpdatedAt.UTC().Format(time.RFC3339Nano),
+					tab.ID,
+				); err != nil {
+					return err
+				}
+				updated++
+			}
+
+			if updated > 0 {
+				doc.Rev++
+				doc.UpdatedAt = now
+				if err := gridv2.ValidateWorkspaceDoc(doc); err != nil {
+					return err
+				}
+				if err := saveWorkspaceRowTx(ctx, tx, doc, req.ExpectedRev); err != nil {
+					return err
+				}
+			}
+		}
+
+		resp = gridv2.RespawnTabsBatchResp{
+			Workspace: doc,
+			Selection: gridv2.DeriveSelection(doc),
+			Results:   resCopy,
 		}
 		raw, err := json.Marshal(resp)
 		if err != nil {

@@ -69,17 +69,23 @@ func (sv *Service) ReconcileWorkspace(ctx context.Context) (gridv2.ReconciledWor
 	engine := snap.health
 
 	tabs := make(map[string]gridv2.ReconciledTab, len(doc.Tabs))
+	lostCount := 0
 	for tabID, tab := range doc.Tabs {
-		tabs[tabID] = sv.reconcileTab(tab, bindings[tabID], snap)
+		rt := sv.reconcileTab(tab, bindings[tabID], snap)
+		if rt.Kind == gridv2.TabTerminal && rt.Terminal != nil && rt.Terminal.Restorable {
+			lostCount++
+		}
+		tabs[tabID] = rt
 	}
 
 	docCopy := doc
 	return gridv2.ReconciledWorkspace{
-		StoreState: gridv2.StoreOK,
-		Workspace:  &docCopy,
-		Selection:  gridv2.DeriveSelection(doc),
-		Tabs:       tabs,
-		Engine:     &engine,
+		StoreState:        gridv2.StoreOK,
+		Workspace:         &docCopy,
+		Selection:         gridv2.DeriveSelection(doc),
+		Tabs:              tabs,
+		Engine:            &engine,
+		LostTerminalCount: lostCount,
 	}, nil
 }
 
@@ -412,7 +418,7 @@ func (sv *Service) reconcileTerminal(tab gridv2.Tab, binding TerminalBinding, sn
 		} else {
 			out.State = gridv2.TerminalMissing
 		}
-		return out
+		return sv.finalizeReconciledTerminal(out, tab, binding, snap)
 	}
 
 	if sc, ok := snap.agents[binding.TerminalID]; ok {
@@ -429,7 +435,7 @@ func (sv *Service) reconcileTerminal(tab gridv2.Tab, binding TerminalBinding, sn
 			} else {
 				out.State = gridv2.TerminalMissing
 			}
-			return out
+			return sv.finalizeReconciledTerminal(out, tab, binding, snap)
 		}
 		out.State = mapGmuxTerminalState(tm.State.Kind)
 		out.Cols = tm.Cols
@@ -475,16 +481,40 @@ func (sv *Service) reconcileTerminal(tab gridv2.Tab, binding TerminalBinding, sn
 		}
 
 		out.ActiveWork = computeTerminalActiveWork(out)
-		return out
+		return sv.finalizeReconciledTerminal(out, tab, binding, snap)
 	}
 
 	// Engine offline: check read-only manifest.json fallback.
 	if me, ok := snap.manifest[binding.TerminalID]; ok {
 		out.State = gridv2.TerminalRestorable
 		applyManifestEntry(&out, me)
-		return out
+		return sv.finalizeReconciledTerminal(out, tab, binding, snap)
 	}
 	out.State = gridv2.TerminalDaemonUnavailable
+	return sv.finalizeReconciledTerminal(out, tab, binding, snap)
+}
+
+func (sv *Service) finalizeReconciledTerminal(
+	out gridv2.ReconciledTerminal,
+	tab gridv2.Tab,
+	binding TerminalBinding,
+	snap muxSnapshot,
+) gridv2.ReconciledTerminal {
+	if out.Cwd == "" && binding.TerminalID != 0 {
+		if me, ok := snap.manifest[binding.TerminalID]; ok && me.Cwd != "" {
+			out.Cwd = me.Cwd
+		}
+	}
+	if out.Cwd == "" && tab.Terminal != nil && tab.Terminal.Spawn != nil && tab.Terminal.Spawn.Cwd != "" {
+		out.Cwd = tab.Terminal.Spawn.Cwd
+	}
+	out.LastCwd = out.Cwd
+	out.Restorable = gridv2.IsRestorableTerminalState(out.State)
+	if out.Restorable {
+		if ra, _ := sv.resolveResumableAgent(out.Agent); ra != nil {
+			out.ResumableAgent = ra
+		}
+	}
 	return out
 }
 

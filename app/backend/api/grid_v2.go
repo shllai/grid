@@ -99,6 +99,7 @@ func (h *GridV2Handler) RegisterDataRoutes(r chi.Router) {
 	r.Post(gridv2.PathPageClose, h.handleClosePage)
 
 	r.Post(gridv2.PathTabs, h.handleCreateTab)
+	r.Post(gridv2.PathTabsRespawnBatch, h.handleRespawnTabsBatch)
 	r.Get(gridv2.PathTabGet, h.handleGetTab)
 	r.Post(gridv2.PathTabUpdate, h.handleUpdateTab)
 	r.Post(gridv2.PathTabSplit, h.handleSplitTab)
@@ -573,6 +574,30 @@ func (h *GridV2Handler) handleRespawnTab(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeGridV2Error(w, err)
 		return
+	}
+	if !resp.IdempotentReplay && h.opts.OnWorkspaceChanged != nil {
+		h.opts.OnWorkspaceChanged()
+	}
+	writeGridV2JSON(w, http.StatusOK, resp)
+}
+
+// POST /api/grid/tabs/respawn-batch
+func (h *GridV2Handler) handleRespawnTabsBatch(w http.ResponseWriter, r *http.Request) {
+	sv, ok := h.requireService(w)
+	if !ok {
+		return
+	}
+	var req gridv2.RespawnTabsBatchReq
+	if !decodeGridV2Body(w, r, &req) {
+		return
+	}
+	resp, err := sv.RespawnTabsBatch(r.Context(), req)
+	if err != nil {
+		writeGridV2Error(w, err)
+		return
+	}
+	if !resp.IdempotentReplay && h.opts.OnWorkspaceChanged != nil {
+		h.opts.OnWorkspaceChanged()
 	}
 	writeGridV2JSON(w, http.StatusOK, resp)
 }

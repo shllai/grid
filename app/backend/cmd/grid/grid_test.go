@@ -13,7 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"grid/api"
 	"grid/internal/gridclient"
@@ -659,5 +661,117 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 	}
 	if !strings.Contains(txtReplay, page2ID+" (removed) -> "+page3ID) || !strings.Contains(txtReplay, "replay") {
 		t.Fatalf("unexpected normal CLI output (replay): %q", txtReplay)
+	}
+}
+
+func TestGridTabRestoreCLI(t *testing.T) {
+	if _, err := exec.LookPath("gmuxd"); err != nil {
+		t.Skip("gmuxd binary not on PATH")
+	}
+	ts, _, svc, _, _ := startTestGridAPIServer(t)
+	defer ts.Close()
+
+	workDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workDir); err == nil {
+		workDir = resolved
+	}
+
+	// Usage validation errors (exit code 2).
+	if _, _, err := runRootArgs(t, "grid", "tab", "restore", "--host", ts.URL); err == nil {
+		t.Fatal("expected usage error when neither --all nor tab IDs provided")
+	}
+	if _, _, err := runRootArgs(t, "grid", "tab", "restore", "--all", "tab_7kf3m9x2qp4d", "--host", ts.URL); err == nil {
+		t.Fatal("expected usage error when both --all and tab IDs provided")
+	}
+	if _, _, err := runRootArgs(t, "grid", "tab", "restore", "ws_legacy123456", "--host", ts.URL); err == nil {
+		t.Fatal("expected usage error for forbidden legacy ws_ ID")
+	}
+
+	// Create 2 terminal tabs.
+	p1, err := svc.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "Shell1",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: workDir, Argv: []string{"/bin/sh"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := svc.CreateTab(t.Context(), gridv2.CreateTabReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: p1.Page.ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:  gridv2.TabTerminal,
+			Title: "Shell2",
+			Terminal: &gridv2.TerminalTabSpec{
+				Spawn: &gridv2.TerminalSpawnSpec{Cwd: workDir, Argv: []string{"/bin/sh"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// --all when nothing is lost -> clean no-op.
+	noopOut, _, err := runRootArgs(t, "grid", "tab", "restore", "--all", "--host", ts.URL)
+	if err != nil {
+		t.Fatalf("grid tab restore --all (noop): %v", err)
+	}
+	if !strings.Contains(noopOut, "no lost terminals to restore") {
+		t.Fatalf("unexpected noop output: %q", noopOut)
+	}
+
+	// Simulate gmuxd death via SIGKILL.
+	recLive, err := svc.ReconcileWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = syscall.Kill(recLive.Engine.PID, syscall.SIGKILL)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(recLive.Engine.PID, 0); err != nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Restore only p1 explicitly via human-readable table output.
+	oneOut, _, err := runRootArgs(t, "grid", "tab", "restore", p1.Tab.ID, "--host", ts.URL)
+	if err != nil {
+		t.Fatalf("grid tab restore <tab>: %v", err)
+	}
+	if !strings.Contains(oneOut, p1.Tab.ID) || !strings.Contains(oneOut, "respawned") {
+		t.Fatalf("unexpected single restore output:\n%s", oneOut)
+	}
+
+	// Restore remaining lost tab via --all --resume --json.
+	allJSON, _, err := runRootArgs(t, "grid", "tab", "restore", "--all", "--resume", "--json", "--host", ts.URL)
+	if err != nil {
+		t.Fatalf("grid tab restore --all --resume --json: %v", err)
+	}
+	var env struct {
+		OK     bool                        `json:"ok"`
+		Result gridv2.RespawnTabsBatchResp `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(allJSON), &env); err != nil || !env.OK {
+		t.Fatalf("decode restore --all envelope (%v): %s", err, allJSON)
+	}
+	if len(env.Result.Results) != 1 || env.Result.Results[0].TabID != t2.Tab.ID ||
+		env.Result.Results[0].Status != gridv2.BatchRespawnRespawned || env.Result.Results[0].Cwd != workDir {
+		t.Fatalf("unexpected --all restore results: %+v", env.Result.Results)
+	}
+
+	// Verify 0 lost terminals remain.
+	recAfter, err := svc.ReconcileWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recAfter.LostTerminalCount != 0 {
+		t.Fatalf("LostTerminalCount after CLI restore = %d, want 0", recAfter.LostTerminalCount)
 	}
 }
