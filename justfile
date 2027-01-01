@@ -106,10 +106,11 @@ test:
 test-release:
     node scripts/run-check.mjs scripts/test-release-suite.sh
 
-# Test the Grid /link bootstrap script and Pages staging gate
+# Test the Grid /link bootstrap script, Pages staging gate, and post-deploy verifier
 test-pages:
     node scripts/run-check.mjs scripts/test-link.sh
     node scripts/run-check.mjs scripts/test-stage-pages.sh
+    node scripts/run-check.mjs scripts/test-verify-pages-deploy.sh
 
 # Run the SHL-235 host linking & embedded Tailscale qualification harness
 # (shared Go/Electron fixtures, staged Pages /link, two disposable remote gridd
