@@ -281,48 +281,46 @@ function GridV2InnerShell({
     [hosts, hostKey],
   );
 
+  const { openClientTab, closeClientTabsWhere } = clientTabs;
+
   // Auto-open ephemeral Welcome client tab on zero-host mount (ref-guarded so
-  // explicitly closing Welcome never forces a reopen loop).
+  // explicitly closing Welcome never forces a reopen loop, and auto-closing
+  // it if a host subsequently connects after initial bootstrap).
   const autoOpenedZeroHostsRef = useRef(false);
   useEffect(() => {
     if (hosts.length === 0) {
-      if (!autoOpenedZeroHostsRef.current && clientTabs.tabs.length === 0) {
+      if (!autoOpenedZeroHostsRef.current) {
         autoOpenedZeroHostsRef.current = true;
-        clientTabs.openClientTab({ kind: "welcome" });
+        openClientTab({ kind: "welcome", meta: { autoBundled: true } });
       }
     } else {
       autoOpenedZeroHostsRef.current = false;
+      closeClientTabsWhere((t) => t.id === "client:welcome" && t.meta?.autoBundled === true);
     }
-  }, [hosts.length, clientTabs]);
+  }, [hosts.length, openClientTab, closeClientTabsWhere]);
 
   // In bundled Electron mode (without explicit harness host overrides), open a
   // non-blocking client-local Welcome or Host Recovery tab while the active
-  // host is offline/errored and close it automatically upon reconnect.
-  const autoBundledTabIdRef = useRef<string | null>(null);
+  // host is offline/errored, replacing any earlier auto-opened bootstrap tab
+  // (even one opened on another route) and closing all auto-opened tabs on reconnect.
   useEffect(() => {
     if (hasExplicitHosts || hostConn.mode !== "bundled") return;
     if (hostConn.status === "connected") {
-      if (autoBundledTabIdRef.current) {
-        clientTabs.closeClientTab(autoBundledTabIdRef.current);
-        autoBundledTabIdRef.current = null;
-      }
+      closeClientTabsWhere((t) => t.meta?.autoBundled === true);
       return;
     }
     const isZeroHostOffline =
       hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin;
-    if (isZeroHostOffline) {
-      const opened = clientTabs.openClientTab({ kind: "welcome" });
-      autoBundledTabIdRef.current = opened.id;
-    } else {
-      const hKey = hostConn.hostId ?? hostConn.origin ?? "bundled";
-      const opened = clientTabs.openClientTab({
-        kind: "host-recovery",
-        hostKey: hKey,
-        hostId: hostConn.durableHostId ?? hostConn.hostId,
-        hostName: hostConn.name ?? hostConn.hostId ?? "Host",
-      });
-      autoBundledTabIdRef.current = opened.id;
-    }
+    const opened = isZeroHostOffline
+      ? openClientTab({ kind: "welcome", meta: { autoBundled: true } })
+      : openClientTab({
+          kind: "host-recovery",
+          hostKey: hostConn.hostId ?? hostConn.origin ?? "bundled",
+          hostId: hostConn.durableHostId ?? hostConn.hostId,
+          hostName: hostConn.name ?? hostConn.hostId ?? "Host",
+          meta: { autoBundled: true },
+        });
+    closeClientTabsWhere((t) => t.meta?.autoBundled === true && t.id !== opened.id);
   }, [
     hasExplicitHosts,
     hostConn.mode,
@@ -331,12 +329,18 @@ function GridV2InnerShell({
     hostConn.durableHostId,
     hostConn.origin,
     hostConn.name,
-    clientTabs,
+    openClientTab,
+    closeClientTabsWhere,
   ]);
 
   // Resolve and focus initial `/tab_<12>` or canonical HTTPS URL without falling back on error.
   useEffect(() => {
     if (!initialTargetUrl && !initialTabId) {
+      setTabResolveError(null);
+      setResolvingTarget(false);
+      return;
+    }
+    if (!hasExplicitHosts && hostConn.mode === "bundled" && hostConn.status !== "connected") {
       setTabResolveError(null);
       setResolvingTarget(false);
       return;
@@ -402,6 +406,9 @@ function GridV2InnerShell({
   }, [
     initialTabId,
     initialTargetUrl,
+    hasExplicitHosts,
+    hostConn.mode,
+    hostConn.status,
     activeHostEntry?.available,
     activeHostEntry?.status,
     localTransport?.phase,
@@ -529,7 +536,7 @@ function GridV2InnerShell({
   );
 
   const handleOpenWelcomeTab = useCallback(() => {
-    clientTabs.openClientTab({ kind: "welcome" });
+    clientTabs.openClientTab({ kind: "welcome", meta: { autoBundled: false } });
   }, [clientTabs]);
 
   const handleOpenClientSettingsTab = useCallback(

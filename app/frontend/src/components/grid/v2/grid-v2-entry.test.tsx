@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -13,7 +14,10 @@ import {
   usePaletteActions,
 } from "@/contexts/palette-actions-context";
 import { GRID_V2_TAB_DRAG_MIME } from "@/lib/grid-v2-tab-drag";
-import { resetActiveHostConnectionForTest } from "@/lib/host-connection";
+import {
+  resetActiveHostConnectionForTest,
+  setActiveHostConnection,
+} from "@/lib/host-connection";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import {
@@ -1031,5 +1035,63 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     ).length;
     expect(writeRequestsAfter).toBe(writeRequestsBefore);
     expect(hostStateBefore.snapshot.workspace!.rev).toBe(revBefore);
+  });
+
+  it("clears auto-opened bundled bootstrap Welcome/Recovery tabs across offline -> auth_required -> connected transitions and resolves initialTabId", async () => {
+    setActiveHostConnection({
+      hostId: null,
+      durableHostId: null,
+      name: null,
+      origin: "",
+      wsOrigin: "",
+      canonicalUrl: null,
+      mode: "bundled",
+      negotiatedApiVersion: null,
+      health: null,
+      status: "offline",
+      error: null,
+      errorCode: null,
+    });
+
+    render(<GridV2ShellEntry initialTabId="tab_7kf3m9x2qp4d" liveViews={false} />);
+
+    // Frame 1: pre-bootstrap bundled offline opens client:welcome without premature tabResolveError
+    expect(await screen.findByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-v2-tab-resolve-error")).toBeNull();
+
+    // Frame 2: bootstrap resolves to auth_required -> replaces client:welcome with host-recovery showing bundled-auth-form
+    act(() => {
+      setActiveHostConnection({
+        ...DEFAULT_HARNESS_HOSTS[0],
+        status: "auth_required",
+        error: "HTTP 401",
+        errorCode: "auth_required",
+      });
+    });
+
+    expect(await screen.findByTestId("bundled-auth-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-v2-client-pill-client:welcome")).toBeNull();
+    expect(screen.queryByTestId("grid-v2-tab-resolve-error")).toBeNull();
+
+    // Frame 3: auth succeeds -> status transitions to connected -> auto-opened recovery closes, zero lingering Welcome tab, initialTabId resolves!
+    act(() => {
+      setActiveHostConnection({
+        ...DEFAULT_HARNESS_HOSTS[0],
+        status: "connected",
+        error: null,
+        errorCode: null,
+      });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-active-client-tab-id",
+      "",
+    );
+    expect(screen.queryByTestId("grid-v2-client-pane")).toBeNull();
+    expect(screen.queryByTestId("grid-v2-client-pill-client:welcome")).toBeNull();
+    expect(screen.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeEnabled();
   });
 });

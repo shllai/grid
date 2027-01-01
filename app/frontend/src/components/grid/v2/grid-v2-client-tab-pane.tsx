@@ -553,7 +553,11 @@ export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
   const matchesBundledHost =
     hostConn.mode === "bundled" &&
     hostConn.status !== "connected" &&
-    (!tab.hostId || !hostConn.hostId || tab.hostId === hostConn.hostId);
+    (!tab.hostId ||
+      !hostConn.hostId ||
+      tab.hostId === hostConn.hostId ||
+      tab.hostId === hostConn.durableHostId ||
+      tab.hostKey === hostConn.hostId);
 
   if (matchesBundledHost) {
     return (

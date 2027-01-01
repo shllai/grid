@@ -108,35 +108,31 @@ export function HostOverviewPage() {
 
   useEffect(() => {
     void loadHost();
-  }, [loadHost, hostConn.origin, hostConn.hostId]);
+  }, [loadHost, hostConn.origin, hostConn.hostId, hostConn.durableHostId, hostConn.status]);
 
-  const autoBundledTabIdRef = useRef<string | null>(null);
+  const openClientTab = clientTabs?.openClientTab;
+  const closeClientTabsWhere = clientTabs?.closeClientTabsWhere;
   useEffect(() => {
-    if (!clientTabs || hostConn.mode !== "bundled") return;
+    if (!openClientTab || !closeClientTabsWhere || hostConn.mode !== "bundled") return;
     if (hostConn.status === "connected") {
-      if (autoBundledTabIdRef.current) {
-        clientTabs.closeClientTab(autoBundledTabIdRef.current);
-        autoBundledTabIdRef.current = null;
-      }
+      closeClientTabsWhere((t) => t.meta?.autoBundled === true);
       return;
     }
     const isZeroHostOffline =
       hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin;
-    if (isZeroHostOffline) {
-      const opened = clientTabs.openClientTab({ kind: "welcome" });
-      autoBundledTabIdRef.current = opened.id;
-    } else {
-      const hKey = hostConn.hostId ?? hostConn.origin ?? "bundled";
-      const opened = clientTabs.openClientTab({
-        kind: "host-recovery",
-        hostKey: hKey,
-        hostId: hostConn.durableHostId ?? hostConn.hostId,
-        hostName: hostConn.name ?? hostConn.hostId ?? "Host",
-      });
-      autoBundledTabIdRef.current = opened.id;
-    }
+    const opened = isZeroHostOffline
+      ? openClientTab({ kind: "welcome", meta: { autoBundled: true } })
+      : openClientTab({
+          kind: "host-recovery",
+          hostKey: hostConn.hostId ?? hostConn.origin ?? "bundled",
+          hostId: hostConn.durableHostId ?? hostConn.hostId,
+          hostName: hostConn.name ?? hostConn.hostId ?? "Host",
+          meta: { autoBundled: true },
+        });
+    closeClientTabsWhere((t) => t.meta?.autoBundled === true && t.id !== opened.id);
   }, [
-    clientTabs,
+    openClientTab,
+    closeClientTabsWhere,
     hostConn.mode,
     hostConn.status,
     hostConn.hostId,
@@ -438,7 +434,8 @@ export function HostOverviewPage() {
         id: "client-tab-open-welcome",
         label: "Open Welcome Tab",
         description: "Open ephemeral client-local Welcome tab",
-        onSelect: () => clientTabs.openClientTab({ kind: "welcome" }),
+        onSelect: () =>
+          clientTabs.openClientTab({ kind: "welcome", meta: { autoBundled: false } }),
       },
       {
         id: "grid-v2-open-settings-tab",
@@ -494,7 +491,9 @@ export function HostOverviewPage() {
         void navigate({ to: "/workspace/$workspace", params: { workspace: hostId } })
       }
       onOpenWelcome={
-        clientTabs ? () => clientTabs.openClientTab({ kind: "welcome" }) : undefined
+        clientTabs
+          ? () => clientTabs.openClientTab({ kind: "welcome", meta: { autoBundled: false } })
+          : undefined
       }
     />
   );

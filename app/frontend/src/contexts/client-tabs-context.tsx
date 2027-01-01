@@ -94,6 +94,7 @@ export interface ClientTabsContextValue {
   openClientTab: (input: OpenClientTabInput) => ClientTab;
   focusClientTab: (id: string | null) => boolean;
   closeClientTab: (id: string) => boolean;
+  closeClientTabsWhere: (predicate: (tab: ClientTab) => boolean) => number;
   updateClientTab: (id: string, patch: UpdateClientTabPatch) => boolean;
   closeAllClientTabs: () => void;
   setSplitBeside: (split: boolean, dir?: ClientTabSplitDir) => void;
@@ -290,6 +291,30 @@ export function ClientTabsProvider({
     return true;
   }, []);
 
+  const closeClientTabsWhere = useCallback(
+    (predicate: (tab: ClientTab) => boolean): number => {
+      const prev = tabsRef.current;
+      const nextTabs = prev.filter((t) => !predicate(t));
+      const removedCount = prev.length - nextTabs.length;
+      if (removedCount === 0) return 0;
+
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+
+      if (activeIdRef.current && !nextTabs.some((t) => t.id === activeIdRef.current)) {
+        const nextActive = nextTabs[nextTabs.length - 1]?.id ?? null;
+        activeIdRef.current = nextActive;
+        setActiveClientTabId(nextActive);
+      }
+
+      if (nextTabs.length === 0) {
+        setSplitBesideState(false);
+      }
+      return removedCount;
+    },
+    [],
+  );
+
   const updateClientTab = useCallback(
     (id: string, patch: UpdateClientTabPatch): boolean => {
       const prev = tabsRef.current;
@@ -367,6 +392,7 @@ export function ClientTabsProvider({
       openClientTab,
       focusClientTab,
       closeClientTab,
+      closeClientTabsWhere,
       updateClientTab,
       closeAllClientTabs,
       setSplitBeside,
@@ -383,6 +409,7 @@ export function ClientTabsProvider({
       openClientTab,
       focusClientTab,
       closeClientTab,
+      closeClientTabsWhere,
       updateClientTab,
       closeAllClientTabs,
       setSplitBeside,
