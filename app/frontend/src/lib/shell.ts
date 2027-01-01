@@ -2442,6 +2442,134 @@ export function stopShellLocalDaemon(): Promise<{ ok: true } | { ok: false; erro
   return runShellLocalDaemonVerb("stop");
 }
 
+export type ShellLocalDaemonLifecyclePhase =
+  | "idle"
+  | "not_installed"
+  | "stopped"
+  | "starting"
+  | "running"
+  | "failed"
+  | "wedged";
+
+export interface ShellLocalDaemonLifecycleEvent {
+  phase: ShellLocalDaemonLifecyclePhase;
+  origin?: string;
+  hostname?: string;
+  hostId?: string;
+  version?: string | null;
+  autoStart?: boolean;
+  classification?: string;
+  error?: string;
+  recoveryHint?: string;
+  timestamp: number;
+}
+
+const LOCAL_DAEMON_LIFECYCLE_PHASES = new Set<ShellLocalDaemonLifecyclePhase>([
+  "idle",
+  "not_installed",
+  "stopped",
+  "starting",
+  "running",
+  "failed",
+  "wedged",
+]);
+
+function parseShellLocalDaemonLifecycleEvent(raw: unknown): ShellLocalDaemonLifecycleEvent | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.phase !== "string" || !LOCAL_DAEMON_LIFECYCLE_PHASES.has(rec.phase as ShellLocalDaemonLifecyclePhase)) {
+    return null;
+  }
+  const timestamp = typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp) ? rec.timestamp : Date.now();
+  return {
+    phase: rec.phase as ShellLocalDaemonLifecyclePhase,
+    ...(typeof rec.origin === "string" ? { origin: rec.origin } : {}),
+    ...(typeof rec.hostname === "string" ? { hostname: rec.hostname } : {}),
+    ...(typeof rec.hostId === "string" ? { hostId: rec.hostId } : {}),
+    ...(typeof rec.version === "string" || rec.version === null ? { version: rec.version } : {}),
+    ...(typeof rec.autoStart === "boolean" ? { autoStart: rec.autoStart } : {}),
+    ...(typeof rec.classification === "string" ? { classification: rec.classification } : {}),
+    ...(typeof rec.error === "string" ? { error: rec.error } : {}),
+    ...(typeof rec.recoveryHint === "string" ? { recoveryHint: rec.recoveryHint } : {}),
+    timestamp,
+  };
+}
+
+export async function getShellLocalDaemonLifecycle(): Promise<ShellLocalDaemonLifecycleEvent | null> {
+  const fn = bridgeGroup("localDaemon")?.lifecycle;
+  if (typeof fn !== "function") return null;
+  try {
+    const raw: unknown = await fn();
+    if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true || !("lifecycle" in raw)) {
+      return null;
+    }
+    return parseShellLocalDaemonLifecycleEvent(raw.lifecycle);
+  } catch {
+    return null;
+  }
+}
+
+export function onShellLocalDaemonLifecycle(
+  handler: (event: ShellLocalDaemonLifecycleEvent) => void,
+): (() => void) | null {
+  return trySubscribe("localDaemon", "onLifecycle", (payload) => {
+    const parsed = parseShellLocalDaemonLifecycleEvent(payload);
+    if (parsed) handler(parsed);
+  });
+}
+
+function parseAutoStartFromPrefs(raw: unknown): boolean | null {
+  if (typeof raw !== "object" || raw === null || !("localDaemon" in raw)) return null;
+  const ld = (raw as { localDaemon: unknown }).localDaemon;
+  if (typeof ld !== "object" || ld === null || !("autoStart" in ld)) return null;
+  return typeof (ld as { autoStart: unknown }).autoStart === "boolean"
+    ? (ld as { autoStart: boolean }).autoStart
+    : null;
+}
+
+export async function getShellLocalDaemonAutoStart(): Promise<boolean | null> {
+  const fn = bridgeGroup("localDaemon")?.getAutoStart;
+  if (typeof fn === "function") {
+    try {
+      const raw: unknown = await fn();
+      if (
+        typeof raw === "object" &&
+        raw !== null &&
+        "ok" in raw &&
+        raw.ok === true &&
+        "autoStart" in raw &&
+        typeof (raw as { autoStart: unknown }).autoStart === "boolean"
+      ) {
+        return (raw as { autoStart: boolean }).autoStart;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return parseAutoStartFromPrefs(await getAppPrefs());
+}
+
+export async function setShellLocalDaemonAutoStart(enabled: boolean): Promise<boolean> {
+  const fn = bridgeGroup("localDaemon")?.setAutoStart;
+  if (typeof fn === "function") {
+    try {
+      return isOkResult(await fn(enabled));
+    } catch {
+      return false;
+    }
+  }
+  return writeAppPref("localDaemon.autoStart", enabled);
+}
+
+export function onShellLocalDaemonAutoStartChange(
+  handler: (autoStart: boolean) => void,
+): (() => void) | null {
+  return trySubscribe("prefs", "onViewerChange", (payload) => {
+    const parsed = parseAutoStartFromPrefs(payload);
+    if (parsed !== null) handler(parsed);
+  });
+}
+
 // ── Local Tailnet status & controls (this computer, even in remote views) ──
 
 export interface ShellLocalTailnetSnapshot {

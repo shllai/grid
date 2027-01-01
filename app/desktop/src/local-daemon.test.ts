@@ -7,11 +7,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   augmentPath,
+  createAutoStartSessionState,
   daemonActionArgs,
   daemonMenuModel,
+  decideLocalAttachAction,
+  evaluateStartupAutoStart,
   hasLocalCliBinary,
   isDaemonAlreadyRunning,
   isExecTimeout,
+  markExplicitLocalDaemonStop,
   parseDaemonStatusRunning,
   parseRkVersion,
   parseSessionCount,
@@ -26,6 +30,7 @@ import {
   superviseInstallNowArgs,
   unusableStoreError,
   waitForServerStart,
+  type DaemonStatus,
   type SuperviseDiagnoseReport,
 } from "./local-daemon";
 
@@ -792,4 +797,190 @@ test("rkInvocationErrorMessage uses channel-specific CLI and product names when 
     ),
     "grid: port busy",
   );
+});
+
+// ─── Startup auto-start & explicit stop suppression ─────────────────────────
+
+const STOPPED_SUPERVISED_REGISTERED: DaemonStatus = {
+  installed: true,
+  mode: "supervised",
+  supervisorRegistered: true,
+  state: "stopped",
+  version: "0.2.0",
+  origin: "http://127.0.0.1:6133",
+  classification: "idle",
+  recoveryHint: "Run `grid daemon supervise start`",
+};
+
+const STOPPED_SUPERVISED_UNREGISTERED: DaemonStatus = {
+  ...STOPPED_SUPERVISED_REGISTERED,
+  supervisorRegistered: false,
+};
+
+test("evaluateStartupAutoStart starts stopped supervised gridd by default (registered and unregistered)", () => {
+  const session = createAutoStartSessionState(1000);
+
+  const registered = evaluateStartupAutoStart(session, STOPPED_SUPERVISED_REGISTERED, true, 1001);
+  assert.equal(registered.shouldStart, true);
+  if (registered.shouldStart) {
+    assert.deepEqual(registered.args, ["daemon", "supervise", "start", "--json"]);
+    assert.equal(registered.origin, "http://127.0.0.1:6133");
+    assert.deepEqual(registered.lifecycle, {
+      phase: "starting",
+      autoStart: true,
+      origin: "http://127.0.0.1:6133",
+      version: "0.2.0",
+      classification: "idle",
+      timestamp: 1001,
+    });
+  }
+
+  const unregistered = evaluateStartupAutoStart(session, STOPPED_SUPERVISED_UNREGISTERED, true, 1002);
+  assert.equal(unregistered.shouldStart, true);
+  if (unregistered.shouldStart) {
+    assert.deepEqual(unregistered.args, ["daemon", "supervise", "on", "--now", "--json"]);
+    assert.equal(unregistered.lifecycle.phase, "starting");
+    assert.equal(unregistered.lifecycle.autoStart, true);
+  }
+});
+
+test("evaluateStartupAutoStart respects opt-out (localDaemon.autoStart === false)", () => {
+  const session = createAutoStartSessionState(1000);
+  const decision = evaluateStartupAutoStart(session, STOPPED_SUPERVISED_REGISTERED, false, 1005);
+  assert.equal(decision.shouldStart, false);
+  if (!decision.shouldStart) {
+    assert.equal(decision.reason, "disabled_by_pref");
+    assert.equal(decision.lifecycle.phase, "stopped");
+    assert.equal(decision.lifecycle.origin, "http://127.0.0.1:6133");
+  }
+});
+
+test("evaluateStartupAutoStart skips not-installed, running, wedged, legacy, and unusable-store states", () => {
+  const session = createAutoStartSessionState(1000);
+
+  const notInstalled = evaluateStartupAutoStart(session, { installed: false, mode: "none" }, true, 1010);
+  assert.equal(notInstalled.shouldStart, false);
+  if (!notInstalled.shouldStart) {
+    assert.equal(notInstalled.reason, "not_installed");
+    assert.equal(notInstalled.lifecycle.phase, "not_installed");
+  }
+
+  const running = evaluateStartupAutoStart(
+    session,
+    {
+      installed: true,
+      mode: "supervised",
+      state: "running",
+      version: "0.2.0",
+      origin: "http://127.0.0.1:6133",
+      hostname: "macbook",
+      sessions: 2,
+      classification: "healthy",
+    },
+    true,
+    1011,
+  );
+  assert.equal(running.shouldStart, false);
+  if (!running.shouldStart) {
+    assert.equal(running.reason, "already_running");
+    assert.equal(running.lifecycle.phase, "running");
+    assert.equal(running.lifecycle.hostname, "macbook");
+  }
+
+  const wedged = evaluateStartupAutoStart(
+    session,
+    {
+      installed: true,
+      mode: "supervised",
+      state: "wedged",
+      version: "0.2.0",
+      origin: "http://127.0.0.1:6133",
+      summary: "not responding",
+      recoveryHint: "Restart local server",
+    },
+    true,
+    1012,
+  );
+  assert.equal(wedged.shouldStart, false);
+  if (!wedged.shouldStart) {
+    assert.equal(wedged.reason, "wedged");
+    assert.equal(wedged.lifecycle.phase, "wedged");
+    assert.equal(wedged.lifecycle.recoveryHint, "Restart local server");
+  }
+
+  const legacy = evaluateStartupAutoStart(
+    session,
+    {
+      installed: true,
+      mode: "legacy",
+      state: "stopped",
+      version: "0.1.0",
+      origin: "http://127.0.0.1:6133",
+    },
+    true,
+    1013,
+  );
+  assert.equal(legacy.shouldStart, false);
+  if (!legacy.shouldStart) {
+    assert.equal(legacy.reason, "not_supervised");
+    assert.equal(legacy.lifecycle.phase, "stopped");
+  }
+
+  const unusable = evaluateStartupAutoStart(
+    session,
+    {
+      ...STOPPED_SUPERVISED_REGISTERED,
+      classification: "store_incompatible",
+      summary: "Saved workspace schema is too new",
+      recoveryHint: "Upgrade Grid or move state.db",
+    },
+    true,
+    1014,
+  );
+  assert.equal(unusable.shouldStart, false);
+  if (!unusable.shouldStart) {
+    assert.equal(unusable.reason, "unusable_store");
+    assert.equal(unusable.lifecycle.phase, "failed");
+    assert.equal(unusable.lifecycle.error, "Saved workspace schema is too new");
+    assert.equal(unusable.lifecycle.recoveryHint, "Upgrade Grid or move state.db");
+  }
+});
+
+test("explicit stop and launchAttempted suppress auto-start for the remainder of the app session", () => {
+  const initial = createAutoStartSessionState(1000);
+
+  // Once launchAttempted is true, subsequent checks do not re-trigger auto-start.
+  const attempted = { ...initial, launchAttempted: true };
+  const second = evaluateStartupAutoStart(attempted, STOPPED_SUPERVISED_REGISTERED, true, 2000);
+  assert.equal(second.shouldStart, false);
+  if (!second.shouldStart) {
+    assert.equal(second.reason, "already_attempted");
+  }
+
+  // An explicit user Stop marks explicitlyStopped and suppresses any restart even with autoStart: true.
+  const stopped = markExplicitLocalDaemonStop(initial, "http://127.0.0.1:6133", 3000);
+  assert.equal(stopped.explicitlyStopped, true);
+  assert.equal(stopped.launchAttempted, true);
+  assert.equal(stopped.lifecycle.phase, "stopped");
+  assert.equal(stopped.lifecycle.origin, "http://127.0.0.1:6133");
+
+  const afterStop = evaluateStartupAutoStart(stopped, STOPPED_SUPERVISED_REGISTERED, true, 3001);
+  assert.equal(afterStop.shouldStart, false);
+  if (!afterStop.shouldStart) {
+    assert.equal(afterStop.reason, "explicitly_stopped");
+    assert.equal(afterStop.lifecycle.phase, "stopped");
+  }
+});
+
+test("decideLocalAttachAction attaches offline windows, reconnects local windows, and keeps remote windows undisturbed", () => {
+  const OFFLINE = "__offline__";
+  const LOCAL_DURABLE = "host_111111111111";
+  const LOCAL_LEGACY = "local:http://127.0.0.1:6133";
+  const REMOTE = "host_999999999999";
+
+  assert.equal(decideLocalAttachAction(null, LOCAL_DURABLE, [LOCAL_LEGACY], OFFLINE), "attach");
+  assert.equal(decideLocalAttachAction(OFFLINE, LOCAL_DURABLE, [LOCAL_LEGACY], OFFLINE), "attach");
+  assert.equal(decideLocalAttachAction(LOCAL_DURABLE, LOCAL_DURABLE, [LOCAL_LEGACY], OFFLINE), "reconnect");
+  assert.equal(decideLocalAttachAction(LOCAL_LEGACY, LOCAL_DURABLE, [LOCAL_LEGACY], OFFLINE), "reconnect");
+  assert.equal(decideLocalAttachAction(REMOTE, LOCAL_DURABLE, [LOCAL_LEGACY], OFFLINE), "keep");
 });

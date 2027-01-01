@@ -10,12 +10,11 @@
  * covered by the sibling `local-daemon.test.ts` under plain `node --test`.
  *
  * The impure glue — execFile invocations, health pings, IPC — lives in
- * `main.ts`. The posture is a standing constraint: the shell runs `rk` ONLY
- * for explicit user-initiated actions (`rk daemon` start/stop/restart, the
- * Restart-to-Update menu click's `rk desktop update`) and read-only detection
- * (`rk url`, `rk --version`, `rk daemon status --json`, `rk desktop status`);
- * it never auto-starts the daemon and never auto-updates itself
- * (Constitution VI — viewer shell).
+ * `main.ts`. On `Grid.app` launch, the shell probes local supervised `gridd`
+ * and kicks off a single non-blocking startup when `installed && state ===
+ * "stopped"` and `localDaemon.autoStart !== false`. An explicit user Stop
+ * suppresses any auto-start for the remainder of the app session; the shell
+ * never auto-updates itself (Constitution VI).
  */
 
 import { posix } from "node:path";
@@ -677,4 +676,249 @@ export function rkInvocationErrorMessage(
     if (sanitized !== "") return sanitized;
   }
   return `\`${userFacingRkCommand(args, cliName)}\` failed`;
+}
+
+// ─── Startup auto-start & structured lifecycle events ───────────────────────
+
+export type LocalDaemonLifecyclePhase =
+  | "idle"
+  | "not_installed"
+  | "stopped"
+  | "starting"
+  | "running"
+  | "failed"
+  | "wedged";
+
+/** Structured local daemon lifecycle event emitted over `local-daemon:lifecycle`. */
+export interface LocalDaemonLifecycleEvent {
+  phase: LocalDaemonLifecyclePhase;
+  origin?: string;
+  hostname?: string;
+  hostId?: string;
+  version?: string | null;
+  autoStart?: boolean;
+  classification?: string;
+  error?: string;
+  recoveryHint?: string;
+  timestamp: number;
+}
+
+/** Per-app-session state governing launch-only auto-start and explicit stop suppression. */
+export interface AutoStartSessionState {
+  /** True once the single app-launch auto-start evaluation has been claimed. */
+  launchAttempted: boolean;
+  /** True after an explicit user Stop action in this app session (never restarts). */
+  explicitlyStopped: boolean;
+  /** Most recent structured lifecycle event for pull-on-mount consumers. */
+  lifecycle: LocalDaemonLifecycleEvent;
+}
+
+export function createAutoStartSessionState(now: number = Date.now()): AutoStartSessionState {
+  return {
+    launchAttempted: false,
+    explicitlyStopped: false,
+    lifecycle: { phase: "idle", timestamp: now },
+  };
+}
+
+export type AutoStartSkipReason =
+  | "already_attempted"
+  | "explicitly_stopped"
+  | "disabled_by_pref"
+  | "not_installed"
+  | "not_supervised"
+  | "already_running"
+  | "wedged"
+  | "unusable_store";
+
+export type AutoStartDecision =
+  | {
+      shouldStart: true;
+      args: string[];
+      origin: string;
+      lifecycle: LocalDaemonLifecycleEvent;
+    }
+  | {
+      shouldStart: false;
+      reason: AutoStartSkipReason;
+      lifecycle: LocalDaemonLifecycleEvent;
+    };
+
+/**
+ * Pure launch-time auto-start policy for local supervised `gridd`.
+ *
+ * Starts asynchronously ONLY when:
+ * - auto-start has not already run this session (`!session.launchAttempted`),
+ * - the user has not explicitly stopped the server this session (`!session.explicitlyStopped`),
+ * - `autoStartPref !== false` (default `true`),
+ * - local `gridd` is installed in `"supervised"` mode with `state === "stopped"`, and
+ * - the saved store is not already known to be incompatible/corrupt.
+ */
+export function evaluateStartupAutoStart(
+  session: AutoStartSessionState,
+  status: DaemonStatus,
+  autoStartPref: boolean,
+  now: number = Date.now(),
+): AutoStartDecision {
+  if (session.explicitlyStopped) {
+    return {
+      shouldStart: false,
+      reason: "explicitly_stopped",
+      lifecycle: {
+        phase: "stopped",
+        ...(status.installed ? { origin: status.origin, version: status.version } : {}),
+        timestamp: now,
+      },
+    };
+  }
+  if (session.launchAttempted) {
+    return {
+      shouldStart: false,
+      reason: "already_attempted",
+      lifecycle: session.lifecycle,
+    };
+  }
+  if (!status.installed) {
+    return {
+      shouldStart: false,
+      reason: "not_installed",
+      lifecycle: { phase: "not_installed", timestamp: now },
+    };
+  }
+  if (status.state === "running") {
+    return {
+      shouldStart: false,
+      reason: "already_running",
+      lifecycle: {
+        phase: "running",
+        origin: status.origin,
+        hostname: status.hostname,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        timestamp: now,
+      },
+    };
+  }
+  if (status.state === "wedged") {
+    return {
+      shouldStart: false,
+      reason: "wedged",
+      lifecycle: {
+        phase: "wedged",
+        origin: status.origin,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        ...(status.summary ? { error: status.summary } : {}),
+        ...(status.recoveryHint ? { recoveryHint: status.recoveryHint } : {}),
+        timestamp: now,
+      },
+    };
+  }
+  if (status.mode !== "supervised") {
+    return {
+      shouldStart: false,
+      reason: "not_supervised",
+      lifecycle: {
+        phase: "stopped",
+        origin: status.origin,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        ...(status.recoveryHint ? { recoveryHint: status.recoveryHint } : {}),
+        timestamp: now,
+      },
+    };
+  }
+  if (autoStartPref === false) {
+    return {
+      shouldStart: false,
+      reason: "disabled_by_pref",
+      lifecycle: {
+        phase: "stopped",
+        origin: status.origin,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        ...(status.recoveryHint ? { recoveryHint: status.recoveryHint } : {}),
+        timestamp: now,
+      },
+    };
+  }
+  const storeErr = unusableStoreError(status);
+  if (storeErr !== null) {
+    return {
+      shouldStart: false,
+      reason: "unusable_store",
+      lifecycle: {
+        phase: "failed",
+        autoStart: true,
+        origin: status.origin,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        error: status.summary || storeErr,
+        ...(status.recoveryHint ? { recoveryHint: status.recoveryHint } : {}),
+        timestamp: now,
+      },
+    };
+  }
+  const args = status.supervisorRegistered ? superviseActionArgs("start") : superviseInstallNowArgs();
+  return {
+    shouldStart: true,
+    args,
+    origin: status.origin,
+    lifecycle: {
+      phase: "starting",
+      autoStart: true,
+      origin: status.origin,
+      version: status.version,
+      ...(status.classification ? { classification: status.classification } : {}),
+      timestamp: now,
+    },
+  };
+}
+
+/**
+ * Record an explicit user `Stop Local Server` action so auto-start is
+ * permanently suppressed for the remainder of the app session.
+ */
+export function markExplicitLocalDaemonStop(
+  session: AutoStartSessionState,
+  origin?: string,
+  now: number = Date.now(),
+): AutoStartSessionState {
+  return {
+    ...session,
+    launchAttempted: true,
+    explicitlyStopped: true,
+    lifecycle: {
+      phase: "stopped",
+      ...(origin ? { origin } : {}),
+      timestamp: now,
+    },
+  };
+}
+
+export type LocalAttachAction = "attach" | "reconnect" | "keep";
+
+/**
+ * Decide how an open desktop window should react when background auto-start
+ * brings local `gridd` to `running`:
+ * - `"attach"` when the window is currently offline (`offlineHostId` or null),
+ *   so 0-host launches seamlessly land in the discovered local workspace.
+ * - `"reconnect"` when the window is already bound to the local host (or its
+ *   pre-promotion id), so a disconnected local view reconnects in place.
+ * - `"keep"` when the window is viewing any other (e.g. remote) host, so the
+ *   user's current view and remote navigation are never disrupted.
+ */
+export function decideLocalAttachAction(
+  windowActiveHostId: string | null,
+  targetHostId: string,
+  previousLocalIds: readonly string[],
+  offlineHostId: string,
+): LocalAttachAction {
+  if (windowActiveHostId === null || windowActiveHostId === offlineHostId) {
+    return "attach";
+  }
+  if (windowActiveHostId === targetHostId || previousLocalIds.includes(windowActiveHostId)) {
+    return "reconnect";
+  }
+  return "keep";
 }

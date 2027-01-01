@@ -357,9 +357,12 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     });
 
     const profile = newTempDir("grid-sup-profile-");
-    seedBundledHostsFile(profile, "local-1", [
-      { id: "local-1", name: "This Mac", url: localDaemon.origin },
-    ]);
+    seedBundledHostsFile(
+      profile,
+      "local-1",
+      [{ id: "local-1", name: "This Mac", url: localDaemon.origin }],
+      { localDaemonAutoStart: false },
+    );
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -452,9 +455,12 @@ process.exit(1);
     chmodSync(gridStubPath, 0o755);
 
     const profile = newTempDir("grid-store-profile-");
-    seedBundledHostsFile(profile, "local-1", [
-      { id: "local-1", name: "This Mac", url: `http://127.0.0.1:${localPort}` },
-    ]);
+    seedBundledHostsFile(
+      profile,
+      "local-1",
+      [{ id: "local-1", name: "This Mac", url: `http://127.0.0.1:${localPort}` }],
+      { localDaemonAutoStart: false },
+    );
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
       env: {

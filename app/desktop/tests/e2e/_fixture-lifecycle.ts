@@ -1809,6 +1809,11 @@ if (args[0] === "daemon" && args[1] === "supervise") {
     console.log(JSON.stringify({ ok: true, result: { action: "start" } }));
     process.exit(0);
   }
+  if (sub === "stop") {
+    stopGriddSync();
+    console.log(JSON.stringify({ ok: true, result: { action: "stop" } }));
+    process.exit(0);
+  }
   if (sub === "restart") {
     stopGriddSync();
     startGridd();

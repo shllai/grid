@@ -38,7 +38,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { InstanceAccentProvider, useInstanceAccent } from "@/contexts/instance-accent-context";
 import { InstanceNameProvider, useOptionalInstanceName } from "@/contexts/instance-name-context";
-import { SettingsDialogProvider } from "@/contexts/settings-dialog-context";
+import { SettingsDialogProvider, useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { PlanProvider } from "@/contexts/plan-context";
 import { ClearQueueHost } from "@/components/plan-clear-queue/host";
 import { GuiOffRequestProvider, type GuiOffRequest } from "@/contexts/gui-off-context";
@@ -371,6 +371,8 @@ function AppLayoutContent() {
 
   const hostConn = useHostConnection();
   const bundledBlocked = hostConn.mode === "bundled" && hostConn.status !== "connected";
+  const showOfflineSingleBar = isShell() && bundledBlocked;
+  const { openSettings } = useSettingsDialog();
   const [gridWorkspace, setGridWorkspace] = useState<ReconciledWorkspaceV2 | null>(null);
   const refreshGridHost = useCallback(() => {
     if (hostConn.mode === "bundled" && hostConn.status !== "connected") {
@@ -531,35 +533,39 @@ function AppLayoutContent() {
             {isShell() && (
               <ShellTitlebarStrip
                 connected={stripConnected}
-                leftRef={showDesktopStrip ? setLeftSlot : undefined}
-                toolRef={showDesktopStrip ? setToolSlot : undefined}
+                leftRef={showDesktopStrip && !showOfflineSingleBar ? setLeftSlot : undefined}
+                toolRef={showDesktopStrip && !showOfflineSingleBar ? setToolSlot : undefined}
                 showQuickHostSwitcher={showQuickHostSwitcher}
+                offlineSingleBar={showOfflineSingleBar}
+                onOpenSettings={showOfflineSingleBar ? () => openSettings("hosts") : undefined}
               />
             )}
             {isShell() && !bundledBlocked && <ShellBadgeReporter />}
             {isShell() && !bundledBlocked && <ShellAccentReporter />}
             {isShell() && !bundledBlocked && <ShellNameplateReporter />}
             {isShell() && !bundledBlocked && <ShellCanonicalUrlReporter />}
-            <div
-              role={!isShell() && showDesktopStrip ? "banner" : undefined}
-              className="shrink-0 bg-bg-chrome"
-              style={!isShell() && washHex ? { backgroundColor: washHex } : undefined}
-            >
-              {!isShell() && stripeHex && (
-                <div aria-hidden="true" style={{ height: "2px", backgroundColor: stripeHex }} />
-              )}
-              {!isShell() && showDesktopStrip && (
-                <BrowserHostStrip
-                  connected={stripConnected}
-                  leftRef={setLeftSlot}
-                  toolRef={setToolSlot}
+            {!showOfflineSingleBar && (
+              <div
+                role={!isShell() && showDesktopStrip ? "banner" : undefined}
+                className="shrink-0 bg-bg-chrome"
+                style={!isShell() && washHex ? { backgroundColor: washHex } : undefined}
+              >
+                {!isShell() && stripeHex && (
+                  <div aria-hidden="true" style={{ height: "2px", backgroundColor: stripeHex }} />
+                )}
+                {!isShell() && showDesktopStrip && (
+                  <BrowserHostStrip
+                    connected={stripConnected}
+                    leftRef={setLeftSlot}
+                    toolRef={setToolSlot}
+                  />
+                )}
+                <RootTopBar
+                  leftSlot={showDesktopStrip ? leftSlot : undefined}
+                  toolSlot={showDesktopStrip ? toolSlot : undefined}
                 />
-              )}
-              <RootTopBar
-                leftSlot={showDesktopStrip ? leftSlot : undefined}
-                toolSlot={showDesktopStrip ? toolSlot : undefined}
-              />
-            </div>
+              </div>
+            )}
             {notice && (
               <NoticeStrip
                 notice={notice}

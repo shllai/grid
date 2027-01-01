@@ -87,10 +87,10 @@ test.describe("final defaults release-candidate smoke", () => {
   /**
    * Proves: Launching Electron with no `--bundled-ui` flag and no
    * `GRID_DESKTOP_BUNDLED_UI` env override defaults to packaged `grid-app://ui/`,
-   * registers and starts unregistered local supervised `gridd` via
-   * `grid daemon supervise on --now --json` when clicked, and restarts `gridd`
-   * via `grid daemon supervise restart --json` while preserving live `gmuxd`
-   * workspace/terminal state.
+   * auto-registers and auto-starts unregistered local supervised `gridd` via
+   * `grid daemon supervise on --now --json` on launch without manual clicks,
+   * and restarts `gridd` via `grid daemon supervise restart --json` while
+   * preserving live `gmuxd` workspace/terminal state.
    *
    * Steps:
    * 1. Seed an isolated `IsolatedGridDaemon` state home with a workspace +
@@ -98,12 +98,10 @@ test.describe("final defaults release-candidate smoke", () => {
    *    unregistered in the stubbed `grid` CLI.
    * 2. Launch `launchShell` with `GRID_DESKTOP_BUNDLED_UI: ""` (no `--bundled-ui`
    *    flag) and `SHLL_HOME` + `PATH` pointing to the stub `grid` CLI.
-   * 3. Assert Electron opens `grid-app://ui/` by default and displays
-   *    `bundled-local-server-controls`.
-   * 4. Click `bundled-local-start` and assert the stub received
-   *    `daemon supervise on --now --json` and the workspace + live terminal
-   *    surface render cleanly.
-   * 5. Trigger supervised `gridd` restart via the Electron `Daemon` -> `Restart`
+   * 3. Assert Electron opens `grid-app://ui/` by default, automatically runs
+   *    `daemon supervise on --now --json`, and transitions cleanly to the
+   *    workspace + live terminal surface without a manual Start click.
+   * 4. Trigger supervised `gridd` restart via the Electron `Daemon` -> `Restart`
    *    menu item, verify `daemon supervise restart --json` ran, and assert the
    *    live `gmuxd` terminal preserves `SURVIVED_RC_RESTART` and accepts new input.
    */
@@ -144,11 +142,6 @@ test.describe("final defaults release-candidate smoke", () => {
 
     const page = await waitForBundledPage(app);
     expect(page.url()).toMatch(/^grid-app:\/\/ui\//);
-
-    await expect(page.getByTestId("bundled-local-server-controls")).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
-    await page.getByTestId("bundled-local-start").click();
 
     await expect(page.locator('[data-page-title="rc-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,

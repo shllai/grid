@@ -492,4 +492,75 @@ describe("BundledHostStatus", () => {
     expect(banner).toHaveAttribute("data-outage-kind", "local_gridd_stopped");
     expect(banner).toHaveTextContent("Local Grid service is stopped");
   });
+
+  it("reflects live local daemon lifecycle events (starting -> failed with recovery hints)", async () => {
+    const listenerHolder: { cb: ((payload: unknown) => void) | null } = { cb: null };
+    (window as unknown as { gridShell?: unknown }).gridShell = {
+      version: "0.2.0",
+      platform: "linux",
+      localDaemon: {
+        status: vi.fn().mockResolvedValue({
+          ok: true,
+          status: {
+            installed: true,
+            mode: "supervised",
+            state: "stopped",
+            version: "0.2.0",
+            origin: "http://127.0.0.1:6133",
+            classification: "idle",
+          },
+        }),
+        start: vi.fn(),
+        restart: vi.fn(),
+        stop: vi.fn(),
+        lifecycle: vi.fn().mockResolvedValue({
+          ok: true,
+          lifecycle: {
+            phase: "starting",
+            autoStart: true,
+            origin: "http://127.0.0.1:6133",
+            timestamp: 1000,
+          },
+        }),
+        onLifecycle: (cb: (payload: unknown) => void) => {
+          listenerHolder.cb = cb;
+          return () => {};
+        },
+      },
+      hosts: {
+        list: vi.fn().mockResolvedValue({ ok: true, hosts: [] }),
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+      },
+    };
+
+    render(<BundledHostStatus hostConn={makeConn({ hostId: null, origin: "", status: "offline" })} />);
+
+    const controls = await screen.findByTestId("bundled-local-server-controls");
+    expect(controls).toHaveAttribute("data-lifecycle-phase", "starting");
+    expect(await screen.findByTestId("bundled-local-starting-hint")).toHaveTextContent(
+      "Starting local Grid server automatically…",
+    );
+    expect(screen.getByTestId("bundled-local-start")).toBeDisabled();
+
+    listenerHolder.cb?.({
+      phase: "failed",
+      autoStart: true,
+      origin: "http://127.0.0.1:6133",
+      classification: "store_incompatible",
+      error: "Grid server cannot open its saved workspace",
+      recoveryHint: "Move state.db to a backup folder",
+      timestamp: 2000,
+    });
+
+    await waitFor(() => {
+      expect(controls).toHaveAttribute("data-lifecycle-phase", "failed");
+    });
+    const alert = controls.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Grid server cannot open its saved workspace");
+    expect(alert?.textContent).toContain("Move state.db to a backup folder");
+  });
 });

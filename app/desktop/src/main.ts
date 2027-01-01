@@ -91,6 +91,8 @@ import {
   BUNDLED_UI_ORIGIN,
   BUNDLED_UI_SCHEME,
   OFFLINE_HOST_ID,
+  OFFLINE_SHELL_ROUTE,
+  bundledOfflineRouteUrl,
   bundledUiCspHeader,
   bundledUiRouteUrl,
   hasBundledUiIndex,
@@ -148,11 +150,15 @@ import {
 } from "./grid-v2-bridge";
 import {
   augmentPath,
+  createAutoStartSessionState,
   daemonActionArgs,
   DaemonAction,
   DaemonStatus,
+  decideLocalAttachAction,
+  evaluateStartupAutoStart,
   hasLocalCliBinary,
   isDaemonAlreadyRunning,
+  markExplicitLocalDaemonStop,
   parseDaemonStatusRunning,
   parseRkVersion,
   parseSessionCount,
@@ -162,6 +168,8 @@ import {
   rkCandidatePaths,
   rkInvocationErrorMessage,
   shllBinDir,
+  type AutoStartSessionState,
+  type LocalDaemonLifecycleEvent,
   type SuperviseDiagnoseReport,
   superviseActionArgs,
   superviseInstallNowArgs,
@@ -893,7 +901,7 @@ function setWindowTitle(win: BrowserWindow): void {
  * `captureLastPathForView` at close/destroy.
  */
 function routeForView(win: BrowserWindow, hostId: string): string {
-  if (hostId === OFFLINE_HOST_ID) return "/";
+  if (hostId === OFFLINE_HOST_ID) return OFFLINE_SHELL_ROUTE;
   const entry = getView(views, win.id, hostId);
   if (!entry) return "";
   const current = entry.handle.webContents.getURL();
@@ -1004,7 +1012,7 @@ function reconcileHostsYaml(): void {
 
 function attachOfflineBundledView(win: BrowserWindow): void {
   if (win.isDestroyed()) return;
-  attachHostView(win, { id: OFFLINE_HOST_ID, url: BUNDLED_UI_ORIGIN }, "/");
+  attachHostView(win, { id: OFFLINE_HOST_ID, url: BUNDLED_UI_ORIGIN }, OFFLINE_SHELL_ROUTE);
 }
 
 function showWelcome(win: BrowserWindow, query?: Record<string, string>): void {
@@ -2829,7 +2837,9 @@ function attachHostView(
           ? mergeSettingsTabIntoRoute(route ?? host.lastPath, options.openSettingsTab)
           : (route ?? host.lastPath ?? "");
     const targetUrl = bundledUiEnabled
-      ? bundledUiRouteUrl(targetRoute || "/")
+      ? host.id === OFFLINE_HOST_ID
+        ? bundledOfflineRouteUrl(targetRoute)
+        : bundledUiRouteUrl(targetRoute || "/")
       : host.url + targetRoute;
     const wc = entry.handle.webContents;
     if (host.id !== OFFLINE_HOST_ID && host.url) {
@@ -4328,6 +4338,187 @@ async function showWedgedDaemonDialog(
 }
 
 let daemonActionInFlight: DaemonAction | null = null;
+let autoStartSession: AutoStartSessionState = createAutoStartSessionState();
+
+function emitLocalDaemonLifecycle(event: LocalDaemonLifecycleEvent): void {
+  autoStartSession = { ...autoStartSession, lifecycle: event };
+  broadcastToHostViews("local-daemon:lifecycle", event);
+}
+
+/**
+ * Seamlessly discover/reconcile the local loopback host after background
+ * auto-start reaches `running`. Offline windows attach cleanly, disconnected
+ * local-host windows reconnect in place, and windows navigating remote hosts
+ * are NEVER disrupted.
+ */
+function discoverAndAttachLocalHost(
+  origin: string,
+  hostname: string,
+  canonicalUrl?: string,
+  accentColor?: string,
+  hostId?: string,
+): void {
+  const yamlPath = resolveHostsYamlPath();
+  const currentList = loadHosts(userDataDir(), yamlPath);
+  const existing = findHostByIdentity(currentList, origin, canonicalUrl, hostId);
+  const previousLocalIds = existing ? [existing.id] : [];
+  let targetId: string;
+  let targetHost: HostEntry;
+  let bindingAlreadyNotified = false;
+
+  if (existing) {
+    const reconciled = reconcileHostHealth(
+      userDataDir(),
+      existing.id,
+      {
+        hostId,
+        hostname,
+        instanceName: hostname,
+        instanceColor: accentColor,
+        canonicalUrl,
+      },
+      yamlPath,
+    );
+    targetId = reconciled.ok ? reconciled.id : existing.id;
+    targetHost = reconciled.ok ? reconciled.host : existing;
+    if (reconciled.ok && reconciled.promotedFrom) {
+      rekeyLiveHostState(reconciled.promotedFrom, reconciled.id);
+      bindingAlreadyNotified = true;
+    } else {
+      invalidateHostsCache();
+      lastSyncedHostsList = loadHosts(userDataDir(), yamlPath);
+    }
+  } else {
+    const added = addHost(userDataDir(), hostname, origin, {
+      hostId,
+      canonicalUrl,
+      instanceColor: accentColor,
+      yamlPath,
+    });
+    if (!added.ok) return;
+    invalidateHostsCache();
+    lastSyncedHostsList = added.list;
+    targetId = added.host.id;
+    targetHost = added.host;
+  }
+
+  notifyServersChanged();
+  rebuildMenu();
+
+  for (const win of windows.values()) {
+    if (win.isDestroyed() || popouts.has(win.id)) continue;
+    const activeId = activeHostForWindow(views, win.id);
+    const action = decideLocalAttachAction(activeId, targetId, previousLocalIds, OFFLINE_HOST_ID);
+    if (action === "attach") {
+      switchToHost(win, targetId);
+    } else if (action === "reconnect") {
+      reloadFailedView(win.id, targetHost);
+      if (bundledUiEnabled && !bindingAlreadyNotified) {
+        notifyBoundHostBindingChanged(targetId);
+        bindingAlreadyNotified = true;
+      }
+    }
+  }
+}
+
+/**
+ * Non-blocking app-launch auto-start for local supervised `gridd`.
+ * Runs once per app session after initial window creation; never blocks window
+ * render and never restarts after an explicit user Stop within the session.
+ */
+async function maybeAutoStartLocalDaemonOnLaunch(): Promise<void> {
+  if (devUrl || autoStartSession.launchAttempted || autoStartSession.explicitlyStopped) return;
+  if (process.platform === "win32" || !hasLocalCli()) {
+    autoStartSession = { ...autoStartSession, launchAttempted: true };
+    emitLocalDaemonLifecycle({ phase: "not_installed", timestamp: Date.now() });
+    return;
+  }
+  const probe = await probeDaemonStatus();
+  if (!probe.ok) {
+    autoStartSession = { ...autoStartSession, launchAttempted: true };
+    emitLocalDaemonLifecycle({
+      phase: "failed",
+      autoStart: true,
+      error: probe.error,
+      timestamp: Date.now(),
+    });
+    return;
+  }
+  const autoStartPref = loadPrefs(userDataDir()).localDaemon.autoStart;
+  const decision = evaluateStartupAutoStart(autoStartSession, probe.status, autoStartPref, Date.now());
+  autoStartSession = { ...autoStartSession, launchAttempted: true };
+  emitLocalDaemonLifecycle(decision.lifecycle);
+  if (!decision.shouldStart) return;
+
+  const statusVersion = probe.status.installed ? probe.status.version : null;
+  const statusClassification = probe.status.installed ? probe.status.classification : undefined;
+  const statusRecoveryHint = probe.status.installed ? probe.status.recoveryHint : undefined;
+
+  await runDaemonAction("start", async () => {
+    const started = await runRk(decision.args, GRID_DAEMON_TIMEOUT_MS);
+    const alreadyRunning = !started.ok && isDaemonAlreadyRunning(started.error);
+    if (!started.ok && !alreadyRunning) {
+      const diag = await diagnoseSupervisedServer();
+      emitLocalDaemonLifecycle({
+        phase: "failed",
+        autoStart: true,
+        origin: decision.origin,
+        version: statusVersion,
+        ...(diag?.classification ?? statusClassification
+          ? { classification: diag?.classification ?? statusClassification }
+          : {}),
+        error: started.error,
+        ...(diag?.recoveryHint ?? statusRecoveryHint
+          ? { recoveryHint: diag?.recoveryHint ?? statusRecoveryHint }
+          : {}),
+        timestamp: Date.now(),
+      });
+      return { ok: false, error: started.error };
+    }
+    const ping = await waitForHealth(decision.origin, true);
+    if (!ping.ok) {
+      const diag = await diagnoseSupervisedServer();
+      emitLocalDaemonLifecycle({
+        phase: "failed",
+        autoStart: true,
+        origin: decision.origin,
+        version: statusVersion,
+        ...(diag?.classification ?? statusClassification
+          ? { classification: diag?.classification ?? statusClassification }
+          : {}),
+        error: ping.error,
+        ...(diag?.recoveryHint ?? statusRecoveryHint
+          ? { recoveryHint: diag?.recoveryHint ?? statusRecoveryHint }
+          : {}),
+        timestamp: Date.now(),
+      });
+      return ping;
+    }
+    if (autoStartSession.explicitlyStopped) {
+      return { ok: true };
+    }
+    void syncTransportState({ forceStatusQuery: true, reason: "startup" });
+    const hostname = ping.instanceName || shortHostLabel(ping.hostname);
+    discoverAndAttachLocalHost(
+      decision.origin,
+      hostname,
+      ping.canonicalUrl,
+      ping.instanceColor,
+      ping.hostId,
+    );
+    emitLocalDaemonLifecycle({
+      phase: "running",
+      autoStart: true,
+      origin: decision.origin,
+      hostname,
+      ...(ping.hostId ? { hostId: ping.hostId } : {}),
+      version: statusVersion,
+      classification: "healthy",
+      timestamp: Date.now(),
+    });
+    return { ok: true };
+  });
+}
 
 function setDaemonActionInFlight(action: DaemonAction | null): void {
   daemonActionInFlight = action;
@@ -4369,7 +4560,19 @@ async function startAndConnectLocal(
     const status = probe.status;
     if (!status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
     const storeError = unusableStoreError(status);
-    if (storeError !== null) return { ok: false, error: storeError };
+    if (storeError !== null) {
+      emitLocalDaemonLifecycle({
+        phase: "failed",
+        autoStart: false,
+        origin: status.origin,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        error: storeError,
+        ...(status.recoveryHint ? { recoveryHint: status.recoveryHint } : {}),
+        timestamp: Date.now(),
+      });
+      return { ok: false, error: storeError };
+    }
     if (status.state === "wedged") return showWedgedDaemonDialog(win, status.origin);
     let hostname: string;
     let canonicalUrl: string | undefined;
@@ -4385,6 +4588,14 @@ async function startAndConnectLocal(
         hostId = health.hostId;
       }
     } else {
+      emitLocalDaemonLifecycle({
+        phase: "starting",
+        autoStart: false,
+        origin: status.origin,
+        version: status.version,
+        ...(status.classification ? { classification: status.classification } : {}),
+        timestamp: Date.now(),
+      });
       const args =
         status.mode === "supervised"
           ? status.supervisorRegistered
@@ -4393,9 +4604,41 @@ async function startAndConnectLocal(
           : await daemonActionRkArgs("start");
       const started = await runRk(args, GRID_DAEMON_TIMEOUT_MS);
       const alreadyRunning = !started.ok && isDaemonAlreadyRunning(started.error);
-      if (!started.ok && !alreadyRunning) return { ok: false, error: started.error };
+      if (!started.ok && !alreadyRunning) {
+        const diag = status.mode === "supervised" ? await diagnoseSupervisedServer() : null;
+        emitLocalDaemonLifecycle({
+          phase: "failed",
+          autoStart: false,
+          origin: status.origin,
+          version: status.version,
+          ...(diag?.classification ?? status.classification
+            ? { classification: diag?.classification ?? status.classification }
+            : {}),
+          error: started.error,
+          ...(diag?.recoveryHint ?? status.recoveryHint
+            ? { recoveryHint: diag?.recoveryHint ?? status.recoveryHint }
+            : {}),
+          timestamp: Date.now(),
+        });
+        return { ok: false, error: started.error };
+      }
       const ping = await waitForHealth(status.origin, status.mode === "supervised");
       if (!ping.ok) {
+        const diag = status.mode === "supervised" ? await diagnoseSupervisedServer() : null;
+        emitLocalDaemonLifecycle({
+          phase: "failed",
+          autoStart: false,
+          origin: status.origin,
+          version: status.version,
+          ...(diag?.classification ?? status.classification
+            ? { classification: diag?.classification ?? status.classification }
+            : {}),
+          error: ping.error,
+          ...(diag?.recoveryHint ?? status.recoveryHint
+            ? { recoveryHint: diag?.recoveryHint ?? status.recoveryHint }
+            : {}),
+          timestamp: Date.now(),
+        });
         if (alreadyRunning) return showWedgedDaemonDialog(win, status.origin);
         return ping;
       }
@@ -4404,6 +4647,18 @@ async function startAndConnectLocal(
       accentColor = ping.instanceColor;
       hostId = ping.hostId;
     }
+    autoStartSession = { ...autoStartSession, explicitlyStopped: false };
+    void syncTransportState({ forceStatusQuery: true, reason: "manual" });
+    emitLocalDaemonLifecycle({
+      phase: "running",
+      autoStart: false,
+      origin: status.origin,
+      hostname,
+      ...(hostId ? { hostId } : {}),
+      version: status.version,
+      classification: "healthy",
+      timestamp: Date.now(),
+    });
     return await connect(status.origin, hostname, canonicalUrl, accentColor, hostId);
   });
 }
@@ -4425,7 +4680,26 @@ async function restartAndConnectLocal(
     if (!probe.ok) return probe;
     if (!probe.status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
     const storeError = unusableStoreError(probe.status);
-    if (storeError !== null) return { ok: false, error: storeError };
+    if (storeError !== null) {
+      emitLocalDaemonLifecycle({
+        phase: "failed",
+        autoStart: false,
+        origin: probe.status.origin,
+        version: probe.status.version,
+        ...(probe.status.classification ? { classification: probe.status.classification } : {}),
+        error: storeError,
+        ...(probe.status.recoveryHint ? { recoveryHint: probe.status.recoveryHint } : {}),
+        timestamp: Date.now(),
+      });
+      return { ok: false, error: storeError };
+    }
+    emitLocalDaemonLifecycle({
+      phase: "starting",
+      autoStart: false,
+      origin: probe.status.origin,
+      version: probe.status.version,
+      timestamp: Date.now(),
+    });
     const args =
       probe.status.mode === "supervised"
         ? probe.status.supervisorRegistered
@@ -4433,13 +4707,52 @@ async function restartAndConnectLocal(
           : superviseInstallNowArgs()
         : await daemonActionRkArgs(full ? "restart-full" : "restart");
     const restarted = await runRk(args, GRID_DAEMON_RESTART_TIMEOUT_MS);
-    if (!restarted.ok) return { ok: false, error: restarted.error };
+    if (!restarted.ok) {
+      const diag = probe.status.mode === "supervised" ? await diagnoseSupervisedServer() : null;
+      emitLocalDaemonLifecycle({
+        phase: "failed",
+        autoStart: false,
+        origin: probe.status.origin,
+        version: probe.status.version,
+        ...(diag?.classification ? { classification: diag.classification } : {}),
+        error: restarted.error,
+        ...(diag?.recoveryHint ? { recoveryHint: diag.recoveryHint } : {}),
+        timestamp: Date.now(),
+      });
+      return { ok: false, error: restarted.error };
+    }
     const ping = await waitForHealth(probe.status.origin, probe.status.mode === "supervised");
-    if (!ping.ok) return ping;
+    if (!ping.ok) {
+      const diag = probe.status.mode === "supervised" ? await diagnoseSupervisedServer() : null;
+      emitLocalDaemonLifecycle({
+        phase: "failed",
+        autoStart: false,
+        origin: probe.status.origin,
+        version: probe.status.version,
+        ...(diag?.classification ? { classification: diag.classification } : {}),
+        error: ping.error,
+        ...(diag?.recoveryHint ? { recoveryHint: diag.recoveryHint } : {}),
+        timestamp: Date.now(),
+      });
+      return ping;
+    }
+    const hostname = ping.instanceName || shortHostLabel(ping.hostname);
+    autoStartSession = { ...autoStartSession, explicitlyStopped: false };
+    void syncTransportState({ forceStatusQuery: true, reason: "manual" });
+    emitLocalDaemonLifecycle({
+      phase: "running",
+      autoStart: false,
+      origin: probe.status.origin,
+      hostname,
+      ...(ping.hostId ? { hostId: ping.hostId } : {}),
+      version: probe.status.version,
+      classification: "healthy",
+      timestamp: Date.now(),
+    });
     return connectLocalHost(
       win,
       probe.status.origin,
-      ping.instanceName || shortHostLabel(ping.hostname),
+      hostname,
       ping.canonicalUrl,
       ping.instanceColor,
       ping.hostId,
@@ -4460,6 +4773,7 @@ async function confirmAndStopDaemon(
   if (!win || win.isDestroyed()) return { ok: false, error: "No window" };
   const probe = await probeDaemonStatus();
   const isSupervised = probe.ok && probe.status.installed && probe.status.mode === "supervised";
+  const stoppedOrigin = probe.ok && probe.status.installed ? probe.status.origin : undefined;
   const { response } = await dialog.showMessageBox(win, {
     type: "question",
     buttons: ["Stop Daemon", "Cancel"],
@@ -4473,10 +4787,17 @@ async function confirmAndStopDaemon(
       : "Only the web server stops — tmux sessions and running agents survive and reattach when the daemon starts again.",
   });
   if (response !== 0) return { ok: true, outcome: "declined" };
+  // Suppress any auto-start for the remainder of this app session immediately
+  // upon user confirmation.
+  autoStartSession = markExplicitLocalDaemonStop(autoStartSession, stoppedOrigin, Date.now());
   return runDaemonAction("stop", async () => {
     const args = isSupervised ? superviseActionArgs("stop") : ["daemon", "stop"];
     const stopped = await runRk(args, GRID_DAEMON_TIMEOUT_MS);
-    return stopped.ok ? { ok: true } : { ok: false, error: stopped.error };
+    if (stopped.ok) {
+      emitLocalDaemonLifecycle(autoStartSession.lifecycle);
+      return { ok: true };
+    }
+    return { ok: false, error: stopped.error };
   });
 }
 
@@ -6269,6 +6590,36 @@ function registerIpcHandlers(): void {
     return confirmAndStopDaemon(win);
   });
 
+  ipcMain.handle(
+    "local-daemon:lifecycle",
+    (event): { ok: true; lifecycle: LocalDaemonLifecycleEvent } | { ok: false; error: string } => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      return { ok: true, lifecycle: autoStartSession.lifecycle };
+    },
+  );
+
+  ipcMain.handle(
+    "local-daemon:get-auto-start",
+    (event): { ok: true; autoStart: boolean } | { ok: false; error: string } => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      return { ok: true, autoStart: loadPrefs(userDataDir()).localDaemon.autoStart };
+    },
+  );
+
+  ipcMain.handle(
+    "local-daemon:set-auto-start",
+    (event, enabled: unknown): { ok: true; autoStart: boolean } | { ok: false; error: string } => {
+      if (!isHostsSender(event)) return { ok: false, error: "Not allowed" };
+      if (typeof enabled !== "boolean") return { ok: false, error: "Invalid request" };
+      const next = setPref(userDataDir(), "localDaemon.autoStart", enabled);
+      if (next === null) return { ok: false, error: "Invalid request" };
+      for (const channel of prefChangeChannels(["localDaemon.autoStart"])) {
+        broadcastToHostViews(channel, next);
+      }
+      return { ok: true, autoStart: next.localDaemon.autoStart };
+    },
+  );
+
   // tailscale:local-* — Query and manage THIS computer's local gridd Tailscale
   // node even when viewing a remote host or starting offline. Communicates
   // strictly with verified loopback local gridd using API v2 headers.
@@ -7211,11 +7562,10 @@ void app.whenReady().then(async () => {
   powerMonitor.on("lock-screen", () => handlePowerEvent("lock-screen"));
   powerMonitor.on("unlock-screen", () => handlePowerEvent("unlock-screen"));
 
-  // Seed the Daemon menu state (read-only detection — never a start),
-  // and keep it fresh on focus; the welcome page's polls also feed the cache.
-  // The desktop-update check rides the same natural events, behind its own
-  // 1h throttle (refreshUpdateMenu gates internally).
-  if (hasLocalCli()) void refreshDaemonMenu();
+  // Kick off non-blocking startup auto-start for local supervised gridd
+  // (respects `localDaemon.autoStart`, never blocks window render, and never
+  // restarts after an explicit user Stop within the same session).
+  void maybeAutoStartLocalDaemonOnLaunch();
   void refreshUpdateMenu();
   app.on("browser-window-focus", () => {
     if (hasLocalCli()) void refreshDaemonMenu();
