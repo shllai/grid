@@ -72,8 +72,10 @@ import {
   WebContentsView,
 } from "electron";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, type FSWatcher, watch as fsWatch } from "node:fs";
+import { X509Certificate } from "node:crypto";
+import { existsSync, readFileSync, type FSWatcher, watch as fsWatch } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -103,10 +105,35 @@ import {
   validateBundledHostBinding,
 } from "./bundled-ui";
 import {
+  GRID_API_VERSION_HEADER,
+  GRID_CLIENT_API_CURRENT,
   checkServerApiCompatibility,
   classifyTlsCertificateError,
   type HealthApiVersion,
 } from "./api-version";
+import {
+  hostSessionPartitionName,
+  loadTransportDescriptor,
+  tailnetSessionProxyConfig,
+  type TransportDescriptor,
+} from "./tailnet-transport";
+import {
+  buildTransportApproveRequest,
+  buildTransportRevokeRequest,
+  buildTransportStatusRequest,
+  classifyHostProbeFailure,
+  classifyHostRoute,
+  deriveLocalTransportStatus,
+  descriptorIdentity,
+  isAuthorizedTransportLogin,
+  parseTransportDaemonStatus,
+  resolveExtraTailnetSuffix,
+  resolveTransportDescriptorPath,
+  shouldBlockTailnetWithoutTransport,
+  type HostTransportState,
+  type LocalTransportStatus,
+  type TransportDaemonStatusResponse,
+} from "./tailnet-controller";
 import {
   DESKTOP_GRID_V2_ACTIVATION_POINT,
   emptyDesktopHostV2Registry,
@@ -1060,8 +1087,9 @@ function captureLastPathForView(hostId: string, contents: WebContents): void {
 // views never migrate between windows.
 
 /** Shared hardened webPreferences — every window and every host view. */
-function hostWebPreferences(): Electron.WebPreferences {
+function hostWebPreferences(hostSessionOverride?: Electron.Session): Electron.WebPreferences {
   return {
+    ...(hostSessionOverride ? { session: hostSessionOverride } : {}),
     preload: join(__dirname, "preload.js"),
     contextIsolation: true,
     nodeIntegration: false,
@@ -1074,6 +1102,707 @@ function hostWebPreferences(): Electron.WebPreferences {
       `--grid-shell-port=${DESKTOP_PROFILE.defaultPort}`,
     ],
   };
+}
+
+// ─── Per-host isolated sessions & local gridd private tailnet transport ─────
+
+const extraTailnetSuffix = resolveExtraTailnetSuffix(process.env);
+const transportDescriptorPath = resolveTransportDescriptorPath(process.env, homedir());
+
+/**
+ * Optional strict X.509 test-rig CA verifier (ONLY enabled when isolated E2E
+ * rigs pass `GRID_DESKTOP_TEST_CA_PATH`). Performs full leaf signature and
+ * hostname/IP verification and STILL fails closed on untrusted or mismatched
+ * certificates — never bypasses TLS validation.
+ */
+const testRigCaCert: X509Certificate | null = (() => {
+  const caPath = process.env.GRID_DESKTOP_TEST_CA_PATH?.trim();
+  if (!caPath || !existsSync(caPath)) return null;
+  try {
+    return new X509Certificate(readFileSync(caPath));
+  } catch {
+    return null;
+  }
+})();
+
+function installStrictTestCaVerifier(ses: Electron.Session): void {
+  if (!testRigCaCert) return;
+  const ca = testRigCaCert;
+  ses.setCertificateVerifyProc((request, callback) => {
+    try {
+      const leaf = new X509Certificate(request.certificate.data);
+      const sigOk = leaf.verify(ca.publicKey);
+      const hostOk = Boolean(leaf.checkHost(request.hostname) || leaf.checkIP(request.hostname));
+      if (sigOk && hostOk) {
+        callback(0);
+        return;
+      }
+    } catch {
+      // fall through to Chromium's default strict verifier (fails closed with real ERR_CERT_*)
+    }
+    callback(-3);
+  });
+}
+
+let activeTransportDescriptor: TransportDescriptor | null = null;
+let activeDaemonTransportStatus: TransportDaemonStatusResponse | null = null;
+let transportGeneration = 0;
+let transportRestarting = false;
+let lastTransportStatusJson = "";
+let transportWatcher: FSWatcher | null = null;
+let transportWatchDebounce: ReturnType<typeof setTimeout> | null = null;
+let transportDirPollTimer: ReturnType<typeof setInterval> | null = null;
+let transportSyncInFlight: Promise<LocalTransportStatus> | null = null;
+
+const hostTransportStates = new Map<string, HostTransportState>();
+const hostSessions = new Map<string, Electron.Session>();
+const hostSessionProxyApplied = new Map<string, string>();
+const hostSessionAuthWarmed = new Map<string, string>();
+
+let directProbeSessionHandle: Electron.Session | null = null;
+let tailnetProbeSessionHandle: Electron.Session | null = null;
+let tailnetProbeProxyIdentity = "";
+
+async function handleBundledUiProtocolRequest(request: Request): Promise<Response> {
+  const resolved = resolveBundledAssetRequest(bundledUiDir, request.url, request.method);
+  if (resolved.kind === "error") {
+    return new Response(
+      JSON.stringify({ code: resolved.code, error: resolved.error }),
+      {
+        status: resolved.status,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      },
+    );
+  }
+  const headers: Record<string, string> = {
+    "Content-Type": resolved.mimeType,
+    "Cache-Control": resolved.cacheControl,
+  };
+  if (resolved.isHtml) {
+    headers["Content-Security-Policy"] = bundledUiCspHeader();
+  }
+  if (request.method.toUpperCase() === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  try {
+    const body = await readFile(resolved.filePath);
+    return new Response(body, { status: 200, headers });
+  } catch {
+    return new Response(
+      JSON.stringify({ code: "not_found", error: "Failed to read bundled UI asset" }),
+      {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      },
+    );
+  }
+}
+
+function wireBundledUiOnSession(ses: Electron.Session): void {
+  installStrictTestCaVerifier(ses);
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(ALLOWED_PERMISSIONS.has(permission));
+  });
+  if (!bundledUiEnabled) return;
+
+  ses.protocol.handle(BUNDLED_UI_SCHEME, handleBundledUiProtocolRequest);
+
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    if (
+      details.resourceType === "mainFrame" &&
+      typeof details.webContentsId === "number" &&
+      isBundledUiOrigin(details.url)
+    ) {
+      const entry = findViewByWebContentsId(views, details.webContentsId);
+      const allowHostFrames = entry !== null && entry.hostId !== OFFLINE_HOST_ID;
+      const headers: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(details.responseHeaders ?? {})) {
+        if (k.toLowerCase() !== "content-security-policy") {
+          headers[k] = v;
+        }
+      }
+      headers["Content-Security-Policy"] = [bundledUiCspHeader({ allowHostFrames })];
+      callback({ responseHeaders: headers });
+      return;
+    }
+    callback({ responseHeaders: details.responseHeaders });
+  });
+
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    // Fail closed: never allow tailnet requests to fall back to OS DNS /
+    // system Tailscale when local gridd's private transport is unavailable.
+    if (shouldBlockTailnetWithoutTransport(details.url, activeTransportDescriptor, extraTailnetSuffix)) {
+      callback({ cancel: true });
+      return;
+    }
+    if (typeof details.webContentsId !== "number") {
+      callback({});
+      return;
+    }
+    const entry = findViewByWebContentsId(views, details.webContentsId);
+    if (!entry) {
+      callback({});
+      return;
+    }
+    const host = entry.hostId === OFFLINE_HOST_ID ? null : cachedHostForView(entry.hostId);
+    const boundOrigin = effectiveOutboundOriginForViewHost(host);
+    const allowed = isAllowedBundledOutboundUrl(
+      details.url,
+      boundOrigin,
+      host?.canonicalUrl ?? null,
+    );
+    callback({ cancel: !allowed });
+  });
+
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    if (typeof details.webContentsId === "number") {
+      const entry = findViewByWebContentsId(views, details.webContentsId);
+      if (entry && entry.hostId !== OFFLINE_HOST_ID) {
+        const host = cachedHostForView(entry.hostId);
+        const boundOrigin = effectiveOutboundOriginForViewHost(host);
+        const stripWs =
+          host !== null &&
+          shouldStripBundledWsHeaders(details.url, boundOrigin, host.canonicalUrl ?? null);
+        const token = hostAuthTokens.get(entry.hostId);
+        const attachAuth =
+          token !== undefined &&
+          token !== "" &&
+          host !== null &&
+          isBoundHostAuthTarget(details.url, boundOrigin, host.canonicalUrl ?? null);
+        if (stripWs || attachAuth) {
+          const updated: Record<string, string> = {};
+          for (const [k, v] of Object.entries(details.requestHeaders)) {
+            const lower = k.toLowerCase();
+            if (stripWs && (lower === "origin" || lower === "sec-fetch-site")) continue;
+            if (attachAuth && lower === "authorization") continue;
+            updated[k] = v;
+          }
+          if (attachAuth) {
+            updated.Authorization = `Bearer ${token}`;
+          }
+          callback({ requestHeaders: updated });
+          return;
+        }
+      }
+    }
+    callback({ requestHeaders: details.requestHeaders });
+  });
+}
+
+/**
+ * Per-host isolated Electron session (`persist:grid-host:<hostId>`).
+ * Keeps cookies, TLS session caches, HttpAuthCache, and proxy routing strictly
+ * isolated between hosts: tailnet hosts use `fixed_servers` through local
+ * gridd while direct independent HTTPS and loopback hosts use `direct`.
+ */
+function hostSession(hostId: string): Electron.Session {
+  const partition = hostSessionPartitionName(hostId);
+  const existing = hostSessions.get(partition);
+  if (existing) return existing;
+  const ses = session.fromPartition(partition);
+  wireBundledUiOnSession(ses);
+  hostSessions.set(partition, ses);
+  return ses;
+}
+
+function directProbeSession(): Electron.Session {
+  if (!directProbeSessionHandle) {
+    directProbeSessionHandle = session.fromPartition("grid-probe-direct");
+    installStrictTestCaVerifier(directProbeSessionHandle);
+    void directProbeSessionHandle.setProxy({ mode: "direct" });
+  }
+  return directProbeSessionHandle;
+}
+
+function tailnetProbeSession(): Electron.Session {
+  if (!tailnetProbeSessionHandle) {
+    tailnetProbeSessionHandle = session.fromPartition("grid-probe-tailnet");
+    installStrictTestCaVerifier(tailnetProbeSessionHandle);
+  }
+  return tailnetProbeSessionHandle;
+}
+
+function sessionsForHost(hostId: string): Electron.Session[] {
+  const set = new Set<Electron.Session>();
+  set.add(hostSession(hostId));
+  for (const entry of views.entries) {
+    if (entry.hostId === hostId && !entry.handle.webContents.isDestroyed()) {
+      set.add(entry.handle.webContents.session);
+    }
+  }
+  return [...set];
+}
+
+function refreshDescriptorSync(): TransportDescriptor | null {
+  try {
+    return loadTransportDescriptor(transportDescriptorPath);
+  } catch {
+    return null;
+  }
+}
+
+function localLoopbackHttpJson(opts: {
+  url: string;
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+}): Promise<{ ok: boolean; status: number; body: unknown; rawText: string }> {
+  return new Promise((resolvePromise) => {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(opts.url);
+    } catch {
+      resolvePromise({ ok: false, status: 0, body: null, rawText: "" });
+      return;
+    }
+    const req = httpRequest(
+      {
+        hostname: parsedUrl.hostname,
+        port: parsedUrl.port ? Number(parsedUrl.port) : 80,
+        path: parsedUrl.pathname + parsedUrl.search,
+        method: opts.method,
+        headers: opts.headers,
+        timeout: opts.timeoutMs ?? 3000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const rawText = Buffer.concat(chunks).toString("utf8");
+          let parsed: unknown = null;
+          try {
+            parsed = JSON.parse(rawText);
+          } catch {
+            parsed = null;
+          }
+          const status = res.statusCode ?? 0;
+          resolvePromise({ ok: status >= 200 && status < 300, status, body: parsed, rawText });
+        });
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolvePromise({ ok: false, status: 0, body: null, rawText: "timeout" });
+    });
+    req.on("error", (err) => {
+      resolvePromise({ ok: false, status: 0, body: null, rawText: String(err) });
+    });
+    if (opts.body !== undefined) {
+      req.write(opts.body);
+    }
+    req.end();
+  });
+}
+
+async function queryDaemonTransportStatus(
+  desc: TransportDescriptor | null,
+): Promise<TransportDaemonStatusResponse | null> {
+  if (!desc) return null;
+  const req = buildTransportStatusRequest(desc);
+  if (!req) return null;
+  const res = await localLoopbackHttpJson({ ...req, timeoutMs: 2500 });
+  if (!res.ok) return null;
+  return parseTransportDaemonStatus(res.body);
+}
+
+interface SessionNetResponse {
+  statusCode: number;
+  bodyText: string;
+}
+
+/**
+ * Perform an HTTP GET/POST on a specific Electron `Session` via `net.request`
+ * with explicit `login` proxy-auth handling. Using `net.request` ALSO warms
+ * Chromium's `HttpAuthCache` for that session so subsequent `fetch()` and cold
+ * `wss://` WebSocket upgrades authenticate immediately on the first frame.
+ */
+function sessionNetRequest(
+  ses: Electron.Session,
+  url: string,
+  opts: {
+    method?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    descriptor?: TransportDescriptor | null;
+  } = {},
+): Promise<SessionNetResponse> {
+  const timeoutMs = opts.timeoutMs ?? HEALTH_TIMEOUT_MS;
+  const desc = opts.descriptor !== undefined ? opts.descriptor : activeTransportDescriptor;
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false;
+    const req = net.request({
+      method: opts.method ?? "GET",
+      url,
+      session: ses,
+    });
+    if (opts.headers) {
+      for (const [k, v] of Object.entries(opts.headers)) {
+        req.setHeader(k, v);
+      }
+    }
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        req.abort();
+      } catch {
+        // ignore abort error
+      }
+      rejectPromise(new Error(`Timeout after ${timeoutMs}ms requesting ${url}`));
+    }, timeoutMs);
+
+    req.on("login", (authInfo, callback) => {
+      const creds = isAuthorizedTransportLogin(authInfo, desc, {
+        isGuest: false,
+        isMainProcess: true,
+        hostId: null,
+        offlineHostId: OFFLINE_HOST_ID,
+      });
+      if (creds) {
+        callback(creds.username, creds.password);
+      } else {
+        callback();
+      }
+    });
+
+    req.on("response", (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolvePromise({
+          statusCode: res.statusCode,
+          bodyText: Buffer.concat(chunks).toString("utf8"),
+        });
+      });
+      res.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        rejectPromise(err);
+      });
+    });
+
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+
+    req.end();
+  });
+}
+
+async function ensureSessionProxyAndWarmAuth(
+  ses: Electron.Session,
+  cacheKey: string,
+  origin: string,
+  opts: { warmHealth?: boolean; closeStale?: boolean } = {},
+): Promise<void> {
+  const route = classifyHostRoute(origin, extraTailnetSuffix);
+  const desc = route === "tailnet" ? activeTransportDescriptor : null;
+  const proxyCfg = tailnetSessionProxyConfig(origin, desc, extraTailnetSuffix);
+  const descId = descriptorIdentity(desc);
+  const proxySignature = `${origin}|${descId}|${proxyCfg.mode}|${proxyCfg.mode === "fixed_servers" ? proxyCfg.proxyRules : ""}`;
+
+  if (hostSessionProxyApplied.get(cacheKey) !== proxySignature) {
+    await ses.setProxy(proxyCfg);
+    hostSessionProxyApplied.set(cacheKey, proxySignature);
+    hostSessionAuthWarmed.delete(cacheKey);
+    if (opts.closeStale) {
+      await ses.closeAllConnections().catch(() => {});
+    }
+  }
+
+  if (route === "tailnet" && desc !== null && opts.warmHealth !== false) {
+    const warmSig = `${origin}|${descId}`;
+    if (hostSessionAuthWarmed.get(cacheKey) !== warmSig) {
+      try {
+        await sessionNetRequest(ses, `${origin}/api/health`, {
+          timeoutMs: 3000,
+          descriptor: desc,
+        });
+        hostSessionAuthWarmed.set(cacheKey, warmSig);
+      } catch {
+        // Leave unwarmed so the next explicit retry/reconnect warms HttpAuthCache.
+      }
+    }
+  }
+}
+
+async function ensureHostSessionTransport(
+  hostId: string,
+  origin: string,
+  opts: { warmHealth?: boolean; closeStale?: boolean } = {},
+): Promise<void> {
+  if (!hostId || hostId === OFFLINE_HOST_ID || !origin) return;
+  const sessions = sessionsForHost(hostId);
+  for (let i = 0; i < sessions.length; i++) {
+    const ses = sessions[i];
+    await ensureSessionProxyAndWarmAuth(ses, `${hostId}#${i}`, origin, opts);
+  }
+}
+
+function buildLocalTransportStatus(): LocalTransportStatus {
+  const list = getCachedHostsList();
+  return deriveLocalTransportStatus({
+    descriptor: activeTransportDescriptor,
+    daemonStatus: activeDaemonTransportStatus,
+    restarting: transportRestarting,
+    generation: transportGeneration,
+    hosts: list.hosts.map((h) => ({ id: h.id, url: h.url })),
+    hostStates: hostTransportStates,
+    extraTailnetSuffix,
+  });
+}
+
+function broadcastTransportStatusIfChanged(force: boolean = false): LocalTransportStatus {
+  const status = buildLocalTransportStatus();
+  const serialized = JSON.stringify(status);
+  if (force || serialized !== lastTransportStatusJson) {
+    lastTransportStatusJson = serialized;
+    broadcastToHostViews("transport:status-changed", status);
+  }
+  return status;
+}
+
+function recordHostTransportState(
+  hostId: string,
+  url: string,
+  patch: Partial<Omit<HostTransportState, "hostId" | "url" | "route" | "generation">>,
+): void {
+  if (!hostId || hostId === OFFLINE_HOST_ID) return;
+  const route = classifyHostRoute(url, extraTailnetSuffix);
+  const prev = hostTransportStates.get(hostId);
+  hostTransportStates.set(hostId, {
+    hostId,
+    url,
+    route,
+    status: patch.status ?? prev?.status ?? "connected",
+    ...(patch.failureClass !== undefined ? { failureClass: patch.failureClass } : {}),
+    ...(patch.error !== undefined ? { error: patch.error } : {}),
+    ...(patch.lastConnectedAt !== undefined
+      ? { lastConnectedAt: patch.lastConnectedAt }
+      : prev?.lastConnectedAt !== undefined
+        ? { lastConnectedAt: prev.lastConnectedAt }
+        : {}),
+    ...(patch.lastErrorAt !== undefined
+      ? { lastErrorAt: patch.lastErrorAt }
+      : prev?.lastErrorAt !== undefined
+        ? { lastErrorAt: prev.lastErrorAt }
+        : {}),
+    generation: route === "tailnet" ? transportGeneration : 0,
+  });
+  broadcastTransportStatusIfChanged();
+}
+
+function emitHostTransportReconnect(
+  hostId: string,
+  reason: "local_restart" | "transport_restored" | "manual",
+): void {
+  const payload = {
+    hostId,
+    generation: transportGeneration,
+    reason,
+  };
+  for (const entry of views.entries) {
+    if (entry.hostId === hostId && !entry.handle.webContents.isDestroyed()) {
+      entry.handle.webContents.send("transport:reconnect", payload);
+    }
+  }
+}
+
+async function syncTransportState(
+  opts: {
+    forceStatusQuery?: boolean;
+    reason?: "startup" | "watch" | "manual" | "probe_error";
+  } = {},
+): Promise<LocalTransportStatus> {
+  if (transportSyncInFlight) return transportSyncInFlight;
+  const run = (async (): Promise<LocalTransportStatus> => {
+    const prevDesc = activeTransportDescriptor;
+    const prevId = descriptorIdentity(prevDesc);
+    const nextDesc = refreshDescriptorSync();
+    const nextId = descriptorIdentity(nextDesc);
+
+    const list = loadHosts(userDataDir(), resolveHostsYamlPath());
+    const tailnetHosts = list.hosts.filter(
+      (h) => classifyHostRoute(h.url, extraTailnetSuffix) === "tailnet",
+    );
+
+    if (nextDesc === null) {
+      activeTransportDescriptor = null;
+      activeDaemonTransportStatus = null;
+      transportRestarting = false;
+      tailnetProbeProxyIdentity = "";
+      if (prevDesc !== null) {
+        // Descriptor vanished (local gridd stopped/restarting): drop stale
+        // tailnet sockets immediately while leaving direct HTTPS & loopback untouched.
+        for (const h of tailnetHosts) {
+          for (const ses of sessionsForHost(h.id)) {
+            await ses.setProxy({ mode: "direct" }).catch(() => {});
+            await ses.closeAllConnections().catch(() => {});
+          }
+          hostSessionProxyApplied.clear();
+          hostSessionAuthWarmed.clear();
+        }
+      }
+      return broadcastTransportStatusIfChanged(prevDesc !== null || opts.reason === "manual");
+    }
+
+    const rotated = nextId !== prevId;
+    if (rotated) {
+      const wasDownOrRunning = prevDesc !== null || transportGeneration > 0;
+      activeTransportDescriptor = nextDesc;
+      transportGeneration += 1;
+      tailnetProbeProxyIdentity = "";
+
+      if (wasDownOrRunning && opts.reason !== "startup") {
+        transportRestarting = true;
+        broadcastTransportStatusIfChanged(true);
+      }
+
+      activeDaemonTransportStatus = await queryDaemonTransportStatus(nextDesc);
+
+      // Re-apply fixed_servers + close stale sockets + warm HttpAuthCache for
+      // every tailnet host so HTTP, WebSockets, terminals, and bound resources
+      // reconnect cleanly on the rotated port/token.
+      const readyToWarm =
+        activeDaemonTransportStatus === null ||
+        (activeDaemonTransportStatus.available && activeDaemonTransportStatus.ready);
+      await Promise.all(
+        tailnetHosts.map(async (h) => {
+          await ensureHostSessionTransport(h.id, h.url, {
+            warmHealth: readyToWarm,
+            closeStale: true,
+          });
+          if (readyToWarm) {
+            hostTransportStates.set(h.id, {
+              hostId: h.id,
+              url: h.url,
+              route: "tailnet",
+              status: "connected",
+              lastConnectedAt: Date.now(),
+              generation: transportGeneration,
+            });
+          }
+        }),
+      );
+
+      transportRestarting = false;
+      const status = broadcastTransportStatusIfChanged(true);
+
+      if (opts.reason !== "startup" && readyToWarm) {
+        const reconnectReason =
+          opts.reason === "manual"
+            ? "manual"
+            : prevDesc !== null
+              ? "local_restart"
+              : "transport_restored";
+        for (const h of tailnetHosts) {
+          emitHostTransportReconnect(h.id, reconnectReason);
+        }
+      }
+      return status;
+    }
+
+    if (opts.forceStatusQuery || opts.reason === "manual") {
+      activeDaemonTransportStatus = await queryDaemonTransportStatus(nextDesc);
+      if (opts.reason === "manual") {
+        const readyToWarm =
+          activeDaemonTransportStatus === null ||
+          (activeDaemonTransportStatus.available && activeDaemonTransportStatus.ready);
+        await Promise.all(
+          tailnetHosts.map(async (h) => {
+            await ensureHostSessionTransport(h.id, h.url, {
+              warmHealth: readyToWarm,
+              closeStale: false,
+            });
+            if (readyToWarm) {
+              emitHostTransportReconnect(h.id, "manual");
+            }
+          }),
+        );
+      }
+      return broadcastTransportStatusIfChanged(true);
+    }
+
+    return broadcastTransportStatusIfChanged();
+  })();
+
+  transportSyncInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (transportSyncInFlight === run) {
+      transportSyncInFlight = null;
+    }
+  }
+}
+
+function stopTransportWatcher(): void {
+  if (transportWatchDebounce !== null) {
+    clearTimeout(transportWatchDebounce);
+    transportWatchDebounce = null;
+  }
+  if (transportWatcher !== null) {
+    try {
+      transportWatcher.close();
+    } catch {
+      // ignore close errors
+    }
+    transportWatcher = null;
+  }
+  if (transportDirPollTimer !== null) {
+    clearInterval(transportDirPollTimer);
+    transportDirPollTimer = null;
+  }
+}
+
+function ensureTransportWatcher(): void {
+  if (transportWatcher !== null) return;
+  const dir = dirname(transportDescriptorPath);
+  const targetName = basename(transportDescriptorPath);
+
+  const attachDirWatcher = (): boolean => {
+    if (!existsSync(dir)) return false;
+    try {
+      transportWatcher = fsWatch(dir, (_eventType, filename) => {
+        if (filename && String(filename) !== targetName) return;
+        if (transportWatchDebounce !== null) clearTimeout(transportWatchDebounce);
+        transportWatchDebounce = setTimeout(() => {
+          transportWatchDebounce = null;
+          void syncTransportState({ forceStatusQuery: true, reason: "watch" });
+        }, 50);
+      });
+      transportWatcher.on("error", () => {
+        stopTransportWatcher();
+      });
+      if (transportDirPollTimer !== null) {
+        clearInterval(transportDirPollTimer);
+        transportDirPollTimer = null;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (!attachDirWatcher()) {
+    // State directory does not exist yet (e.g. client-only machine before
+    // local gridd first starts). Poll gently for directory creation without
+    // starting any daemon or engine.
+    transportDirPollTimer = setInterval(() => {
+      if (attachDirWatcher()) {
+        void syncTransportState({ forceStatusQuery: true, reason: "watch" });
+      }
+    }, 1000);
+    transportDirPollTimer.unref();
+  }
 }
 
 // ─── Web-tile guests (WebContentsView siblings of the host view) ────────────
@@ -1110,6 +1839,7 @@ function guestSession(host: ViewHost): Electron.Session {
   const existing = guestSessions.get(partition);
   if (existing) return existing;
   const s = session.fromPartition(partition);
+  installStrictTestCaVerifier(s);
   // Deny-by-default: a guest is an arbitrary page; nothing it asks for
   // (camera, geolocation, notifications, clipboard) is granted.
   s.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
@@ -1145,11 +1875,12 @@ function guestWebPreferences(host: ViewHost): Electron.WebPreferences {
 async function probeTunnel(host: ViewHost): Promise<boolean> {
   let tunnelPort: number | null = null;
   try {
-    const res = await net.fetch(`${host.url}/api/health`, {
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    await ensureHostSessionTransport(host.id, host.url, { warmHealth: false });
+    const res = await sessionNetRequest(hostSession(host.id), `${host.url}/api/health`, {
+      timeoutMs: HEALTH_TIMEOUT_MS,
     });
-    if (res.status === 200) {
-      const body: unknown = await res.json();
+    if (res.statusCode === 200) {
+      const body: unknown = JSON.parse(res.bodyText);
       if (
         typeof body === "object" &&
         body !== null &&
@@ -1381,6 +2112,11 @@ function rekeyLiveHostState(oldId: string, newId: string): void {
   if (token !== undefined) {
     hostAuthTokens.set(newId, token);
     hostAuthTokens.delete(oldId);
+  }
+  const transportState = hostTransportStates.get(oldId);
+  if (transportState !== undefined) {
+    hostTransportStates.set(newId, { ...transportState, hostId: newId });
+    hostTransportStates.delete(oldId);
   }
   const proxyState = hostProxyStates.get(oldId);
   if (proxyState !== undefined) {
@@ -1817,7 +2553,7 @@ function destroyConnectingOverlay(windowId: number): void {
 function createHostView(win: BrowserWindow, hostId: string): WebContentsView {
   const windowId = win.id;
   const key = viewKey(windowId, hostId);
-  const view = new WebContentsView({ webPreferences: hostWebPreferences() });
+  const view = new WebContentsView({ webPreferences: hostWebPreferences(hostSession(hostId)) });
   view.setBackgroundColor("#0f1117"); // no white flash while the SPA boots
   const contents = view.webContents;
 
@@ -2093,7 +2829,18 @@ function attachHostView(
     const targetUrl = bundledUiEnabled
       ? bundledUiRouteUrl(targetRoute || "/")
       : host.url + targetRoute;
-    void entry.handle.webContents.loadURL(targetUrl);
+    const wc = entry.handle.webContents;
+    if (host.id !== OFFLINE_HOST_ID && host.url) {
+      void ensureHostSessionTransport(host.id, host.url, { warmHealth: true })
+        .catch(() => {})
+        .finally(() => {
+          if (!wc.isDestroyed()) {
+            void wc.loadURL(targetUrl);
+          }
+        });
+    } else {
+      void wc.loadURL(targetUrl);
+    }
   }
   entry.handle.webContents.focus();
   syncConnectingOverlay(win); // the incoming view may itself be mid-load
@@ -2841,6 +3588,18 @@ function rebuildMenu(): void {
       const win = focusedWindow();
       if (win) openAddHost(win);
     },
+    onOpenLink: () => {
+      const win = focusedWindow();
+      if (!win || win.isDestroyed()) return;
+      const current = activeView(views, win.id);
+      const targetWc =
+        current && !current.handle.webContents.isDestroyed()
+          ? current.handle.webContents
+          : win.webContents;
+      if (targetWc && !targetWc.isDestroyed()) {
+        targetWc.send("deeplink:prompt-open");
+      }
+    },
     onRemoveHost: (id) => {
       void confirmAndRemoveHost(id);
     },
@@ -2911,6 +3670,7 @@ function removeHostEverywhere(id: string): void {
   if (!entry) return;
   cancelTailscaleRenameWatcher(id);
   hostAuthTokens.delete(id);
+  hostTransportStates.delete(id);
   const next = removeHost(userDataDir(), id, resolveHostsYamlPath());
   invalidateHostsCache();
   lastSyncedHostsList = next;
@@ -3046,16 +3806,91 @@ function parseHealthBody(body: unknown): ParsedHealth | null {
 async function pingServer(
   origin: string,
   timeoutMs: number = HEALTH_TIMEOUT_MS,
+  opts: { hostId?: string; allowTemporaryApproval?: boolean } = {},
 ): Promise<PingResult> {
   const startedAt = Date.now();
-  let res: Response;
+  const route = classifyHostRoute(origin, extraTailnetSuffix);
+  let approvedForProbe = false;
+  let approvalDesc: TransportDescriptor | null = null;
+  let ses: Electron.Session;
+
+  if (route === "tailnet") {
+    const desc = activeTransportDescriptor ?? refreshDescriptorSync();
+    if (desc !== null && activeTransportDescriptor === null) {
+      activeTransportDescriptor = desc;
+    }
+    if (desc === null) {
+      if (opts.hostId) {
+        recordHostTransportState(opts.hostId, origin, {
+          status: "local_unavailable",
+          failureClass: "local_transport_unavailable",
+          error: "Local Grid tailnet service is not running",
+          lastErrorAt: Date.now(),
+        });
+      }
+      return {
+        ok: false,
+        errorCode: "local_transport_unavailable",
+        error: "Local Grid tailnet service is not running — start local gridd to reach tailnet hosts.",
+      };
+    }
+
+    const list = getCachedHostsList();
+    const matchedHost =
+      (opts.hostId ? list.hosts.find((h) => h.id === opts.hostId) : null) ??
+      findHostByIdentity(list, origin);
+
+    if (matchedHost) {
+      ses = hostSession(matchedHost.id);
+      await ensureSessionProxyAndWarmAuth(ses, `${matchedHost.id}#0`, origin, {
+        warmHealth: false,
+      });
+    } else {
+      ses = tailnetProbeSession();
+      const proxyCfg = tailnetSessionProxyConfig(origin, desc, extraTailnetSuffix);
+      const id = descriptorIdentity(desc);
+      if (tailnetProbeProxyIdentity !== id) {
+        await ses.setProxy(proxyCfg);
+        tailnetProbeProxyIdentity = id;
+      }
+      if (opts.allowTemporaryApproval !== false) {
+        const approveReq = buildTransportApproveRequest(desc, origin, "health_verify", 30);
+        if (approveReq) {
+          const approveRes = await localLoopbackHttpJson({ ...approveReq, timeoutMs: 2500 });
+          if (approveRes.ok) {
+            approvedForProbe = true;
+            approvalDesc = desc;
+          }
+        }
+      }
+    }
+  } else {
+    ses = opts.hostId ? hostSession(opts.hostId) : directProbeSession();
+    if (opts.hostId) {
+      await ensureSessionProxyAndWarmAuth(ses, `${opts.hostId}#0`, origin, { warmHealth: false });
+    }
+  }
+
+  let statusCode: number;
+  let bodyText: string;
   try {
-    res = await net.fetch(`${origin}/api/health`, {
-      signal: AbortSignal.timeout(timeoutMs),
+    const res = await sessionNetRequest(ses, `${origin}/api/health`, {
+      timeoutMs,
+      descriptor: route === "tailnet" ? activeTransportDescriptor : null,
     });
+    statusCode = res.statusCode;
+    bodyText = res.bodyText;
   } catch (err) {
     const cert = classifyTlsCertificateError(err);
     if (cert.isCertError) {
+      if (opts.hostId) {
+        recordHostTransportState(opts.hostId, origin, {
+          status: "cert_error",
+          failureClass: "tls_certificate_error",
+          error: cert.message,
+          lastErrorAt: Date.now(),
+        });
+      }
       return {
         ok: false,
         certError: true,
@@ -3063,10 +3898,42 @@ async function pingServer(
         error: `TLS certificate verification failed for ${origin} (${cert.code ?? "CERT_ERROR"}): ${cert.message}`,
       };
     }
-    return { ok: false, error: `No response from ${origin} within ${Math.round(timeoutMs / 1000)}s` };
+    const errText = err instanceof Error ? err.message : String(err);
+    const classified = classifyHostProbeFailure(
+      errText,
+      route,
+      activeTransportDescriptor !== null,
+    );
+    if (classified.isLocalFailure) {
+      void syncTransportState({ forceStatusQuery: true, reason: "probe_error" });
+    }
+    if (opts.hostId) {
+      recordHostTransportState(opts.hostId, origin, {
+        status: classified.status,
+        failureClass: classified.failureClass,
+        error: errText,
+        lastErrorAt: Date.now(),
+      });
+    }
+    return {
+      ok: false,
+      errorCode: classified.failureClass,
+      error:
+        classified.isLocalFailure
+          ? "Local Grid tailnet service is unavailable — check or restart local gridd."
+          : `No response from ${origin} within ${Math.round(timeoutMs / 1000)}s`,
+    };
+  } finally {
+    if (approvedForProbe && approvalDesc) {
+      const revokeReq = buildTransportRevokeRequest(approvalDesc, origin);
+      if (revokeReq) {
+        void localLoopbackHttpJson({ ...revokeReq, timeoutMs: 1500 });
+      }
+    }
   }
+
   const latencyMs = Math.max(0, Date.now() - startedAt);
-  if (res.status === 426) {
+  if (statusCode === 426) {
     return {
       ok: false,
       versionIncompatible: true,
@@ -3074,12 +3941,20 @@ async function pingServer(
       error: `HTTP 426 Upgrade Required from ${origin}/api/health`,
     };
   }
-  if (!res.ok) {
-    return { ok: false, error: `HTTP ${res.status} from ${origin}/api/health` };
+  if (statusCode < 200 || statusCode >= 300) {
+    if (opts.hostId) {
+      recordHostTransportState(opts.hostId, origin, {
+        status: "disconnected",
+        failureClass: "remote_peer_unreachable",
+        error: `HTTP ${statusCode} from ${origin}/api/health`,
+        lastErrorAt: Date.now(),
+      });
+    }
+    return { ok: false, error: `HTTP ${statusCode} from ${origin}/api/health` };
   }
   let body: unknown;
   try {
-    body = await res.json();
+    body = JSON.parse(bodyText);
   } catch {
     return { ok: false, error: `Health response was not JSON — is this a ${PRODUCT_NAME} server?` };
   }
@@ -3095,6 +3970,12 @@ async function pingServer(
       errorCode: "incompatible_api_version",
       error: compat.error,
     };
+  }
+  if (opts.hostId) {
+    recordHostTransportState(opts.hostId, origin, {
+      status: "connected",
+      lastConnectedAt: Date.now(),
+    });
   }
   return {
     ok: true,
@@ -5007,7 +5888,7 @@ function registerIpcHandlers(): void {
     );
     let registryUpdated = false;
     const results = await mapWithConcurrency(targets, HOSTS_CHECK_CONCURRENCY, async (host) => {
-      const ping = await pingServer(host.url, HEALTH_TIMEOUT_MS);
+      const ping = await pingServer(host.url, HEALTH_TIMEOUT_MS, { hostId: host.id });
       if (!ping.ok) {
         return {
           id: host.id,
@@ -5138,6 +6019,224 @@ function registerIpcHandlers(): void {
     lastSyncedHostsList = next;
     notifyServersChanged();
     return { ok: true };
+  });
+
+  ipcMain.handle("hosts:prefetch", async (event, hostId: unknown) => {
+    if (!isHostsSender(event)) return { ok: false, status: 403, error: "Not allowed" };
+    if (typeof hostId !== "string" || hostId.trim() === "") {
+      return { ok: false, status: 400, error: "Invalid hostId" };
+    }
+    reconcileHostsYaml();
+    const list = loadHosts(userDataDir(), resolveHostsYamlPath());
+    const host = list.hosts.find((h) => h.id === hostId || h.hostId === hostId);
+    if (!host) {
+      return { ok: false, status: 404, errorCode: "host_not_found", error: `Unknown host: ${hostId}` };
+    }
+    const route = classifyHostRoute(host.url, extraTailnetSuffix);
+    if (route === "tailnet") {
+      const desc = activeTransportDescriptor ?? refreshDescriptorSync();
+      if (desc !== null && activeTransportDescriptor === null) {
+        activeTransportDescriptor = desc;
+      }
+      if (desc === null) {
+        recordHostTransportState(host.id, host.url, {
+          status: "local_unavailable",
+          failureClass: "local_transport_unavailable",
+          error: "Local Grid tailnet service is not running",
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 503,
+          errorCode: "local_transport_unavailable",
+          error: "Local Grid tailnet service is not running",
+        };
+      }
+    }
+
+    const ses = hostSession(host.id);
+    await ensureHostSessionTransport(host.id, host.url, { warmHealth: false });
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      [GRID_API_VERSION_HEADER]: String(GRID_CLIENT_API_CURRENT),
+    };
+    const token = hostAuthTokens.get(host.id);
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const startedAt = Date.now();
+    try {
+      const res = await sessionNetRequest(ses, `${host.url}/api/grid/workspace`, {
+        timeoutMs: HEALTH_TIMEOUT_MS,
+        headers,
+        descriptor: route === "tailnet" ? activeTransportDescriptor : null,
+      });
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      if (res.statusCode === 401) {
+        recordHostTransportState(host.id, host.url, {
+          status: "auth_required",
+          error: "Authentication required (HTTP 401)",
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 401,
+          errorCode: "unauthorized",
+          error: "Host requires authentication (HTTP 401 Unauthorized)",
+        };
+      }
+      if (res.statusCode === 426) {
+        return {
+          ok: false,
+          status: 426,
+          errorCode: "incompatible_api_version",
+          error: "Host rejected API version (HTTP 426 Upgrade Required)",
+        };
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        recordHostTransportState(host.id, host.url, {
+          status: "disconnected",
+          failureClass: "remote_peer_unreachable",
+          error: `HTTP ${res.statusCode}`,
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: res.statusCode,
+          errorCode: `HTTP_${res.statusCode}`,
+          error: `Workspace prefetch failed with HTTP ${res.statusCode}`,
+        };
+      }
+      const workspaceData: unknown = JSON.parse(res.bodyText);
+      // Enforce verified host_id match on background prefetch as well.
+      if (
+        host.hostId &&
+        typeof workspaceData === "object" &&
+        workspaceData !== null &&
+        "workspace" in workspaceData
+      ) {
+        const wsObj = (workspaceData as { workspace?: { host_id?: unknown } }).workspace;
+        if (typeof wsObj?.host_id === "string" && wsObj.host_id !== host.hostId) {
+          recordHostTransportState(host.id, host.url, {
+            status: "id_conflict",
+            error: `Host reported identity ${wsObj.host_id}, expected ${host.hostId}`,
+            lastErrorAt: Date.now(),
+          });
+          return {
+            ok: false,
+            status: 409,
+            errorCode: "host_id_mismatch",
+            error: `Host at ${host.url} reported identity ${wsObj.host_id}, expected ${host.hostId}`,
+          };
+        }
+      }
+      recordHostTransportState(host.id, host.url, {
+        status: "connected",
+        lastConnectedAt: Date.now(),
+      });
+      return { ok: true, workspaceData, latencyMs };
+    } catch (err) {
+      const cert = classifyTlsCertificateError(err);
+      if (cert.isCertError) {
+        recordHostTransportState(host.id, host.url, {
+          status: "cert_error",
+          failureClass: "tls_certificate_error",
+          error: cert.message,
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 0,
+          certError: true,
+          errorCode: cert.code ?? "ERR_CERT_INVALID",
+          error: cert.message,
+        };
+      }
+      const errText = err instanceof Error ? err.message : String(err);
+      const classified = classifyHostProbeFailure(
+        errText,
+        route,
+        activeTransportDescriptor !== null,
+      );
+      if (classified.isLocalFailure) {
+        void syncTransportState({ forceStatusQuery: true, reason: "probe_error" });
+      }
+      recordHostTransportState(host.id, host.url, {
+        status: classified.status,
+        failureClass: classified.failureClass,
+        error: errText,
+        lastErrorAt: Date.now(),
+      });
+      return {
+        ok: false,
+        status: 0,
+        errorCode: classified.failureClass,
+        error: errText,
+      };
+    }
+  });
+
+  ipcMain.handle("deeplink:open", (event, rawUrl: unknown) => {
+    if (!isHostsSender(event)) {
+      return { ok: false, reason: "invalid_url", message: "Not allowed" };
+    }
+    if (typeof rawUrl !== "string" || rawUrl.trim() === "") {
+      return { ok: false, reason: "invalid_url", message: "Enter a Grid link URL" };
+    }
+    reconcileHostsYaml();
+    const outcome = resolveDeepLinkOutcome(rawUrl, loadHosts(userDataDir(), resolveHostsYamlPath()));
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        reason: outcome.reason,
+        ...(outcome.origin ? { origin: outcome.origin } : {}),
+        message: outcome.message,
+      };
+    }
+    const win = senderWindow(event) ?? focusedWindow() ?? mostRecentMainWindow() ?? [...windows.values()][0] ?? null;
+    const nav = openHostPath(win, outcome.hostId, outcome.route);
+    if (!nav.ok) {
+      return { ok: false, reason: "invalid_url", message: nav.error };
+    }
+    return {
+      ok: true,
+      kind: outcome.kind,
+      hostId: outcome.hostId,
+      route: outcome.route,
+      ...(outcome.tabId ? { tabId: outcome.tabId } : {}),
+      ...(outcome.origin ? { origin: outcome.origin } : {}),
+    };
+  });
+
+  ipcMain.handle("transport:status", async (event): Promise<LocalTransportStatus> => {
+    if (!isHostsSender(event)) {
+      return deriveLocalTransportStatus({
+        descriptor: null,
+        daemonStatus: null,
+        restarting: false,
+        generation: 0,
+        hosts: [],
+        hostStates: new Map(),
+        extraTailnetSuffix,
+      });
+    }
+    return syncTransportState({ forceStatusQuery: false });
+  });
+
+  ipcMain.handle("transport:refresh", async (event): Promise<LocalTransportStatus> => {
+    if (!isHostsSender(event)) {
+      return deriveLocalTransportStatus({
+        descriptor: null,
+        daemonStatus: null,
+        restarting: false,
+        generation: 0,
+        hosts: [],
+        hostStates: new Map(),
+        extraTailnetSuffix,
+      });
+    }
+    return syncTransportState({ forceStatusQuery: true, reason: "manual" });
   });
 
   ipcMain.handle("local-daemon:status", async (event): Promise<DaemonStatusResult> => {
@@ -5902,7 +7001,28 @@ app.on("web-contents-created", (_event, contents) => {
 
 // No 'certificate-error' handler: TLS errors fail closed (no bypass).
 
-void app.whenReady().then(() => {
+// Authorized local HTTP CONNECT proxy-auth gate: strictly denies untrusted
+// web-tile guests and offline views; authorizes only trusted Grid host views
+// and main-process requests matching the active local gridd descriptor.
+app.on("login", (event, contents, _details, authInfo, callback) => {
+  if (!authInfo.isProxy) return;
+  const isGuest = contents != null && isGuestContents(webViews, contents.id);
+  const hostView = contents != null ? findViewByWebContentsId(views, contents.id) : null;
+  const creds = isAuthorizedTransportLogin(authInfo, activeTransportDescriptor, {
+    isGuest,
+    isMainProcess: contents == null,
+    hostId: hostView?.hostId ?? null,
+    offlineHostId: OFFLINE_HOST_ID,
+  });
+  event.preventDefault();
+  if (creds) {
+    callback(creds.username, creds.password);
+  } else {
+    callback();
+  }
+});
+
+void app.whenReady().then(async () => {
   reconcileHostsYaml();
 
   if (bundledUiEnabled) {
@@ -5914,116 +7034,19 @@ void app.whenReady().then(() => {
       return;
     }
 
-    protocol.handle(BUNDLED_UI_SCHEME, async (request) => {
-      const resolved = resolveBundledAssetRequest(bundledUiDir, request.url, request.method);
-      if (resolved.kind === "error") {
-        return new Response(
-          JSON.stringify({ code: resolved.code, error: resolved.error }),
-          {
-            status: resolved.status,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-          },
-        );
-      }
-      const headers: Record<string, string> = {
-        "Content-Type": resolved.mimeType,
-        "Cache-Control": resolved.cacheControl,
-      };
-      if (resolved.isHtml) {
-        headers["Content-Security-Policy"] = bundledUiCspHeader();
-      }
-      if (request.method.toUpperCase() === "HEAD") {
-        return new Response(null, { status: 200, headers });
-      }
-      try {
-        const body = await readFile(resolved.filePath);
-        return new Response(body, { status: 200, headers });
-      } catch {
-        return new Response(
-          JSON.stringify({ code: "not_found", error: "Failed to read bundled UI asset" }),
-          {
-            status: 404,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-          },
-        );
-      }
-    });
-
-    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-      if (
-        details.resourceType === "mainFrame" &&
-        typeof details.webContentsId === "number" &&
-        isBundledUiOrigin(details.url)
-      ) {
-        const entry = findViewByWebContentsId(views, details.webContentsId);
-        const allowHostFrames = entry !== null && entry.hostId !== OFFLINE_HOST_ID;
-        const headers: Record<string, string[]> = {};
-        for (const [k, v] of Object.entries(details.responseHeaders ?? {})) {
-          if (k.toLowerCase() !== "content-security-policy") {
-            headers[k] = v;
-          }
-        }
-        headers["Content-Security-Policy"] = [bundledUiCspHeader({ allowHostFrames })];
-        callback({ responseHeaders: headers });
-        return;
-      }
-      callback({ responseHeaders: details.responseHeaders });
-    });
-
-    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-      if (typeof details.webContentsId !== "number") {
-        callback({});
-        return;
-      }
-      const entry = findViewByWebContentsId(views, details.webContentsId);
-      if (!entry) {
-        callback({});
-        return;
-      }
-      const host = entry.hostId === OFFLINE_HOST_ID ? null : cachedHostForView(entry.hostId);
-      const boundOrigin = effectiveOutboundOriginForViewHost(host);
-      const allowed = isAllowedBundledOutboundUrl(
-        details.url,
-        boundOrigin,
-        host?.canonicalUrl ?? null,
-      );
-      callback({ cancel: !allowed });
-    });
-
-    session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
-      if (typeof details.webContentsId === "number") {
-        const entry = findViewByWebContentsId(views, details.webContentsId);
-        if (entry && entry.hostId !== OFFLINE_HOST_ID) {
-          const host = cachedHostForView(entry.hostId);
-          const boundOrigin = effectiveOutboundOriginForViewHost(host);
-          const stripWs =
-            host !== null &&
-            shouldStripBundledWsHeaders(details.url, boundOrigin, host.canonicalUrl ?? null);
-          const token = hostAuthTokens.get(entry.hostId);
-          const attachAuth =
-            token !== undefined &&
-            token !== "" &&
-            host !== null &&
-            isBoundHostAuthTarget(details.url, boundOrigin, host.canonicalUrl ?? null);
-          if (stripWs || attachAuth) {
-            const updated: Record<string, string> = {};
-            for (const [k, v] of Object.entries(details.requestHeaders)) {
-              const lower = k.toLowerCase();
-              if (stripWs && (lower === "origin" || lower === "sec-fetch-site")) continue;
-              if (attachAuth && lower === "authorization") continue;
-              updated[k] = v;
-            }
-            if (attachAuth) {
-              updated.Authorization = `Bearer ${token}`;
-            }
-            callback({ requestHeaders: updated });
-            return;
-          }
-        }
-      }
-      callback({ requestHeaders: details.requestHeaders });
+    wireBundledUiOnSession(session.defaultSession);
+  } else {
+    installStrictTestCaVerifier(session.defaultSession);
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(ALLOWED_PERMISSIONS.has(permission));
     });
   }
+
+  // Load local gridd's private tailnet transport descriptor (if running) and
+  // start watching for rotations/restarts BEFORE opening host views. Never
+  // spawns or starts local gridd or any local terminal engine.
+  await syncTransportState({ forceStatusQuery: true, reason: "startup" });
+  ensureTransportWatcher();
 
   if (!process.env.GRID_DESKTOP_SKIP_PROTOCOL_REGISTER) {
     try {
@@ -6042,10 +7065,6 @@ void app.whenReady().then(() => {
   }
 
   appZoomLevel = loadPrefs(userDataDir()).view.zoomLevel;
-
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    callback(ALLOWED_PERMISSIONS.has(permission));
-  });
 
   registerIpcHandlers();
   rebuildMenu();
@@ -6093,6 +7112,7 @@ app.on("before-quit", () => {
   // restores next launch) instead of dropping them one by one.
   quitting = true;
   stopHostsYamlWatcher();
+  stopTransportWatcher();
   for (const hostId of [...pendingTailscaleRenames.keys()]) cancelTailscaleRenameWatcher(hostId);
   for (const hostId of [...hostProxyListeners.keys()]) closeHostProxyListener(hostId);
   hostAuthTokens.clear();

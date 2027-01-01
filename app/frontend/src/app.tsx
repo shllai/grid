@@ -11,6 +11,7 @@ import { useKeybindingDispatch, type KeybindingHoldHandlers } from "@/hooks/use-
 import {
   canCloseShellWindow,
   canNewShellWindow,
+  canOpenShellDeepLink,
   canOpenShellHostPath,
   closeShellWindow,
   isShell,
@@ -19,6 +20,7 @@ import {
   newShellWindow,
   onShellDeepLinkError,
   onShellNavigate,
+  openShellDeepLink,
   openShellHostPath,
   openTerminalPlanLink,
   switchShellServer,
@@ -740,6 +742,17 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
 
   const resolveQueryAction = useCallback(
     (query: string): PaletteAction | null => {
+      const trimmedQuery = query.trim();
+      if (canOpenShellDeepLink() && /^grid:\/\/(?:open|host)\b/i.test(trimmedQuery)) {
+        return {
+          id: "grid-open-link",
+          label: `Open link in Grid › ${trimmedQuery}`,
+          description: "Resolve registered host link directly in Grid",
+          onSelect: () => {
+            void openShellDeepLink(trimmedQuery);
+          },
+        };
+      }
       const gridRef = parseGridCanonicalRef(query);
       if (gridRef) {
         return {

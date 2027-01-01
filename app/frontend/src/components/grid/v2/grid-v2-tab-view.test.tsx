@@ -4,7 +4,7 @@ import workspaceFixture from "@configs/fixtures/grid-v2/workspace.json";
 import type { GridTerminalMux } from "@/lib/gmux/grid-mux";
 import type { HostConnection } from "@/lib/host-connection";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
-import { GridV2TabView } from "./grid-v2-tab-view";
+import { GridV2TabView, isBoundHostResourceUrl } from "./grid-v2-tab-view";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -171,5 +171,51 @@ describe("GridV2TabView live terminal stability", () => {
     await waitFor(() =>
       expect(screen.getByTestId("settings-remote-panel")).toBeInTheDocument(),
     );
+  });
+
+  it("classifies bound host resources and renders them in an iframe over the host session", () => {
+    const conn: HostConnection = {
+      ...currentConn,
+      origin: "https://vm-a.tail1234.ts.net",
+      wsOrigin: "wss://vm-a.tail1234.ts.net",
+      canonicalUrl: "https://vm-a.tail1234.ts.net",
+      mode: "bundled",
+    };
+    expect(isBoundHostResourceUrl("/present/doc.html", conn)).toBe(true);
+    expect(isBoundHostResourceUrl("https://vm-a.tail1234.ts.net/present/doc.html", conn)).toBe(true);
+    expect(isBoundHostResourceUrl("https://example.com/page", conn)).toBe(false);
+
+    const prevConn = currentConn;
+    currentConn = conn;
+    try {
+      const doc = withOrigin.workspace!;
+      const boundTab = {
+        id: "tab_9ab1c2d3e4f5",
+        page_id: "pg_3mx8k4qp9w2d",
+        kind: "webview" as const,
+        title: "Docs",
+        webview: { url: "/present/doc.html" },
+        created_at: "2027-01-01T00:00:00Z",
+        updated_at: "2027-01-01T00:00:00Z",
+      };
+      render(
+        <GridV2TabView
+          tab={boundTab}
+          workspace={doc}
+          selection={{
+            ...withOrigin.selection,
+            focused_tab_id: boundTab.id,
+            visible_tab_ids: [boundTab.id],
+          }}
+          liveViews
+          onFocusTab={vi.fn()}
+        />,
+      );
+      const iframe = screen.getByTestId("grid-v2-bound-resource-tab_9ab1c2d3e4f5");
+      expect(iframe.tagName).toBe("IFRAME");
+      expect(iframe).toHaveAttribute("src", "https://vm-a.tail1234.ts.net/present/doc.html");
+    } finally {
+      currentConn = prevConn;
+    }
   });
 });

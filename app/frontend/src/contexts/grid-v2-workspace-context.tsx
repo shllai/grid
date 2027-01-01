@@ -57,6 +57,12 @@ import {
   resolvePageDisplayTitle,
   resolveTabDisplayTitle,
 } from "@/lib/grid-v2-display-name";
+import { reconnectGridTerminalMuxForHost } from "@/lib/gmux/grid-mux";
+import {
+  canPrefetchShellHostWorkspace,
+  onShellTransportReconnect,
+  prefetchShellHostWorkspace,
+} from "@/lib/shell";
 import {
   applyOptimisticSelectTabV2,
   applyOptimisticSplitWeightsV2,
@@ -741,9 +747,35 @@ export function GridV2WorkspaceProvider({
 
       const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
       try {
-        const next = await fetchGridV2Workspace(targetConn);
+        let next: ReconciledWorkspaceV2;
+        let measuredLatencyMs: number | null = null;
+        const useShellPrefetch =
+          key !== hostKeyRef.current &&
+          targetConn.mode === "bundled" &&
+          Boolean(targetConn.hostId) &&
+          canPrefetchShellHostWorkspace();
+        if (useShellPrefetch && targetConn.hostId) {
+          const prefetched = await prefetchShellHostWorkspace(targetConn.hostId);
+          if (!prefetched.ok) {
+            throw new GridV2ClientError(prefetched.status, {
+              error: prefetched.error,
+              ...(prefetched.errorCode
+                ? {
+                    code: prefetched.errorCode as ConstructorParameters<
+                      typeof GridV2ClientError
+                    >[1]["code"],
+                  }
+                : {}),
+            });
+          }
+          next = prefetched.workspaceData as ReconciledWorkspaceV2;
+          measuredLatencyMs = prefetched.latencyMs;
+        } else {
+          next = await fetchGridV2Workspace(targetConn);
+        }
         const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-        const latencyMs = Math.max(1, Math.round(finishedAt - startedAt));
+        const latencyMs =
+          measuredLatencyMs ?? Math.max(1, Math.round(finishedAt - startedAt));
         // Ignore stale in-flight response if a newer fetch for this host started.
         if (fetchGenRef.current.get(key) !== gen) {
           return slicesRef.current[key]?.workspaceData ?? null;
@@ -862,6 +894,38 @@ export function GridV2WorkspaceProvider({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefetchSignature]);
+
+  // Reconnect active terminal muxes and refresh affected host slices smoothly
+  // when local gridd rotates/restores its private tailnet transport, preserving
+  // active Tab, focus, and unread state without duplicating workers.
+  useEffect(() => {
+    if (!inShell) return;
+    return onShellTransportReconnect((payload) => {
+      const active = connRef.current;
+      const activeK = hostKeyRef.current;
+      if (
+        payload.hostId === active.hostId ||
+        payload.hostId === active.durableHostId ||
+        payload.hostId === activeK
+      ) {
+        reconnectGridTerminalMuxForHost(activeK, true);
+        if (isConnReadyForFetch(active)) {
+          void refreshHostByKey(activeK, active, { skipIfMutating: true });
+        }
+      }
+      for (const h of registeredHostsRef.current) {
+        const k = hostKeyForConnection(h);
+        if (k === activeK) continue;
+        if (
+          payload.hostId === h.hostId ||
+          payload.hostId === h.durableHostId ||
+          payload.hostId === k
+        ) {
+          void refreshHostByKey(k, h, { skipIfMutating: true });
+        }
+      }
+    });
+  }, [inShell, refreshHostByKey]);
 
   const currentSlice = slices[hostKey] ?? emptySlice();
   const workspaceData = currentSlice.workspaceData;

@@ -15,8 +15,10 @@ import {
 } from "@/lib/grid-v2-view-adapters";
 import {
   hostKeyForConnection,
+  resolveHostHttpUrl,
   resolveHostWsUrl,
   useHostConnection,
+  type HostConnection,
 } from "@/lib/host-connection";
 import {
   parseSettingsAddress,
@@ -74,6 +76,39 @@ export interface GridV2TabViewProps {
  * duplicated inner headers or `grid-terminal-utility-bar`, and keep internal
  * `pane_<ULID>` and private engine IDs out of the DOM.
  */
+/**
+ * True when a webview URL targets a bound resource served by the active Grid
+ * host itself (`/code/`, `/present/`, `/files/`, `/proxy/`, or any URL on the
+ * bound host's origin / canonicalUrl). Bound resources render inside an
+ * `<iframe>` belonging to the host view's isolated Electron session
+ * (`persist:grid-host:<hostId>`) so they traverse local gridd's private
+ * transport with preserved remote origin, TLS, cookies, and host-scoped auth,
+ * while untrusted external web-tile guests stay isolated in `persist:rk-web:`.
+ */
+export function isBoundHostResourceUrl(rawUrl: string, hostConn: HostConnection): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  const targetOrigin = parsed.origin.toLowerCase();
+  if (hostConn.origin && targetOrigin === hostConn.origin.replace(/\/+$/, "").toLowerCase()) {
+    return true;
+  }
+  if (
+    hostConn.canonicalUrl &&
+    targetOrigin === hostConn.canonicalUrl.replace(/\/+$/, "").toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function GridV2TabView({
   tab,
   reconciled,
@@ -306,6 +341,12 @@ export function GridV2TabView({
 
   if (tab.kind === "webview") {
     const view = adaptGridV2WebviewView(tab, reconciled, workspace.host_id, selection);
+    const isBoundResource = !view.isEmptyUrl && isBoundHostResourceUrl(view.url, hostConn);
+    const resolvedWebviewUrl = view.isEmptyUrl
+      ? ""
+      : isBoundResource
+        ? resolveHostHttpUrl(view.url, hostConn)
+        : view.url;
     return (
       <div
         data-testid={`grid-v2-tab-view-${tab.id}`}
@@ -314,6 +355,7 @@ export function GridV2TabView({
         data-tab-visible={String(view.visible)}
         data-tab-focused={String(view.focused)}
         data-guest-identity={view.desktopGuestIdentity}
+        data-bound-resource={String(isBoundResource)}
         data-tab-address={address.displayAddress}
         data-can-copy-link={String(address.canCopyLink)}
         onMouseDown={requestFocusIfNeeded}
@@ -329,10 +371,10 @@ export function GridV2TabView({
             </div>
           </div>
         ) : liveViews ? (
-          canShellWeb() && !view.url.includes("/code/") ? (
+          canShellWeb() && !isBoundResource && !view.url.includes("/code/") ? (
             <div className="flex-1 min-h-0 w-full relative overflow-hidden">
               <WebFrameNative
-                url={view.url}
+                url={resolvedWebviewUrl}
                 active={view.visible}
                 zoom={1}
                 onState={noopFrameState}
@@ -349,7 +391,8 @@ export function GridV2TabView({
             </div>
           ) : (
             <iframe
-              src={view.url}
+              data-testid={`grid-v2-bound-resource-${tab.id}`}
+              src={resolvedWebviewUrl}
               title={view.title || "Webview"}
               className="flex-1 min-h-0 w-full bg-bg-card"
             />

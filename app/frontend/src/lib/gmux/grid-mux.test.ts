@@ -407,4 +407,54 @@ describe("GridTerminalMux", () => {
     expect(muxB.socketState).toBe(MockWebSocket.OPEN);
     disposeGridTerminalMux("host-b");
   });
+
+  it("reconnectNow cycles socket cleanly on local transport rotation without duplicating workers or replaying disconnected input", () => {
+    const mux = getGridTerminalMux("host-tailnet", "wss://vm-a.tail1234.ts.net/ws/grid/terminals");
+    const h = mux.subscribe({ target: "tab_7kf3m9x2qp4d", takeOwnership: false });
+
+    expect(MockWebSocket.instances).toHaveLength(1);
+    const ws1 = MockWebSocket.instances[0];
+    ws1.simulateOpen();
+    ws1.simulateJson({
+      op: "subscribed",
+      id: h.id,
+      target: "tab_7kf3m9x2qp4d",
+      priority: "high",
+      effectiveMaxFps: 60,
+      isOwner: true,
+    });
+    expect(h.inputText("before-restart")).toBe(true);
+
+    // Local gridd stops: socket drops, user types while disconnected -> MUST NOT be queued or replayed.
+    ws1.close();
+    expect(h.inputText("typed-while-disconnected")).toBe(false);
+    expect(h.inputKey("Enter")).toBe(false);
+
+    // Local gridd restarts on rotated port/token -> reconnectNow opens ONE replacement socket immediately.
+    mux.reconnectNow(true);
+    expect(MockWebSocket.instances).toHaveLength(2);
+    const ws2 = MockWebSocket.instances[1];
+    ws2.simulateOpen();
+    ws2.simulateJson({
+      op: "subscribed",
+      id: h.id,
+      target: "tab_7kf3m9x2qp4d",
+      priority: "high",
+      effectiveMaxFps: 60,
+      isOwner: true,
+    });
+
+    // Exactly one subscribe for the existing stream (no duplicate workers) and ZERO replayed input!
+    const subscribes = ws2.sent.filter((m) => m.op === "subscribe");
+    expect(subscribes).toHaveLength(1);
+    expect(subscribes[0].id).toBe(h.id);
+    expect(subscribes[0].target).toBe("tab_7kf3m9x2qp4d");
+    expect(ws2.sent.some((m) => m.op === "inputText" || m.op === "inputKey")).toBe(false);
+
+    // Subsequent live input works cleanly after reconnect.
+    expect(h.inputText("after-restart")).toBe(true);
+    expect(ws2.sent.some((m) => m.op === "inputText" && m.text === "after-restart")).toBe(true);
+
+    disposeGridTerminalMux("host-tailnet");
+  });
 });

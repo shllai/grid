@@ -35,7 +35,17 @@ import {
   listShellServers,
   loadShellWebView,
   onShellAttached,
+  canOpenShellDeepLink,
+  canPrefetchShellHostWorkspace,
+  canUseShellTransport,
+  getShellTransportStatus,
   onShellDeepLinkError,
+  onShellDeepLinkPromptOpen,
+  onShellTransportReconnect,
+  onShellTransportStatusChanged,
+  openShellDeepLink,
+  prefetchShellHostWorkspace,
+  refreshShellTransport,
   onShellHostsChanged,
   onShellNavigate,
   onShellPowerChanged,
@@ -1565,5 +1575,124 @@ describe("onShellDeepLinkError", () => {
     ]);
     off();
     expect(dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SHL-230 transport, prefetch, and paste-to-open bridge", () => {
+  afterEach(() => {
+    delete window.gridShell;
+  });
+
+  it("narrows transport status, reconnect pushes, host prefetch, and deeplink:open safely", async () => {
+    const listeners: {
+      statusCb: ((p: unknown) => void) | null;
+      reconnectCb: ((p: unknown) => void) | null;
+      promptCb: (() => void) | null;
+    } = { statusCb: null, reconnectCb: null, promptCb: null };
+    const statusFixture = {
+      phase: "ready",
+      available: true,
+      canReachHosts: true,
+      canReceiveLinks: false,
+      tailscaleState: "ready",
+      generation: 2,
+      affectedHostCount: 0,
+      hosts: {
+        host_a: {
+          hostId: "host_a",
+          url: "https://vm-a.tail1234.ts.net",
+          route: "tailnet",
+          status: "connected",
+          generation: 2,
+        },
+      },
+    };
+    window.gridShell = {
+      version: "1.0.0",
+      platform: "linux",
+      hosts: {
+        prefetch: vi.fn().mockResolvedValue({
+          ok: true,
+          workspaceData: { workspace: { host_id: "host_b" } },
+          latencyMs: 14,
+        }),
+      },
+      deeplink: {
+        open: vi.fn().mockResolvedValue({
+          ok: true,
+          kind: "canonical_tab",
+          hostId: "host_b",
+          route: "/tab_7kf3m9x2qp4d",
+          tabId: "tab_7kf3m9x2qp4d",
+          origin: "https://vm-b.tail1234.ts.net",
+        }),
+        onPromptOpen: (cb: () => void) => {
+          listeners.promptCb = cb;
+          return () => { listeners.promptCb = null; };
+        },
+      },
+      transport: {
+        getStatus: vi.fn().mockResolvedValue(statusFixture),
+        refresh: vi.fn().mockResolvedValue({ ...statusFixture, generation: 3 }),
+        onStatusChanged: (cb: (p: unknown) => void) => {
+          listeners.statusCb = cb;
+          return () => { listeners.statusCb = null; };
+        },
+        onReconnect: (cb: (p: unknown) => void) => {
+          listeners.reconnectCb = cb;
+          return () => { listeners.reconnectCb = null; };
+        },
+      },
+    };
+
+    expect(canUseShellTransport()).toBe(true);
+    expect(canPrefetchShellHostWorkspace()).toBe(true);
+    expect(canOpenShellDeepLink()).toBe(true);
+
+    const st = await getShellTransportStatus();
+    expect(st?.phase).toBe("ready");
+    expect(st?.canReachHosts).toBe(true);
+    expect(st?.canReceiveLinks).toBe(false);
+    expect(st?.hosts.host_a.route).toBe("tailnet");
+
+    const refreshed = await refreshShellTransport();
+    expect(refreshed?.generation).toBe(3);
+
+    const statusEvents: unknown[] = [];
+    const offStatus = onShellTransportStatusChanged((s) => statusEvents.push(s));
+    listeners.statusCb?.({ ...statusFixture, phase: "unavailable", affectedHostCount: 2 });
+    expect(statusEvents).toHaveLength(1);
+    offStatus();
+
+    const reconnectEvents: unknown[] = [];
+    const offReconn = onShellTransportReconnect((r) => reconnectEvents.push(r));
+    listeners.reconnectCb?.({ hostId: "host_a", generation: 3, reason: "local_restart" });
+    expect(reconnectEvents).toEqual([
+      { hostId: "host_a", generation: 3, reason: "local_restart" },
+    ]);
+    offReconn();
+
+    const pf = await prefetchShellHostWorkspace("host_b");
+    expect(pf).toEqual({
+      ok: true,
+      workspaceData: { workspace: { host_id: "host_b" } },
+      latencyMs: 14,
+    });
+
+    const opened = await openShellDeepLink("https://vm-b.tail1234.ts.net/tab_7kf3m9x2qp4d");
+    expect(opened).toEqual({
+      ok: true,
+      kind: "canonical_tab",
+      hostId: "host_b",
+      route: "/tab_7kf3m9x2qp4d",
+      tabId: "tab_7kf3m9x2qp4d",
+      origin: "https://vm-b.tail1234.ts.net",
+    });
+
+    let prompted = 0;
+    const offPrompt = onShellDeepLinkPromptOpen(() => { prompted++; });
+    listeners.promptCb?.();
+    expect(prompted).toBe(1);
+    offPrompt();
   });
 });

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Control } from "@/components/control";
+import { OpenLinkDialog } from "@/components/desktop-shell/open-link-dialog";
 import {
   connectToBoundHost,
   submitHostAuthToken,
+  useLocalTransportStatus,
   type HostConnection,
 } from "@/lib/host-connection";
 import {
@@ -11,6 +13,7 @@ import {
   canAddShellHostDirect,
   canConfirmedRemoveShellHost,
   canControlShellLocalDaemon,
+  canOpenShellDeepLink,
   canRemoveShellHost,
   canSetShellHostEntryUrl,
   canSetShellHostUrl,
@@ -19,6 +22,8 @@ import {
   dismissShellRetiredSshHost,
   getShellLocalDaemonStatus,
   listShellHostsEnvelope,
+  onShellDeepLinkPromptOpen,
+  refreshShellTransport,
   removeShellHost,
   removeShellHostEntry,
   replaceShellHostIdentity,
@@ -69,6 +74,9 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   const [localDaemon, setLocalDaemon] = useState<ShellLocalDaemonStatus | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [openLinkOpen, setOpenLinkOpen] = useState(false);
+  const localTransport = useLocalTransportStatus();
+  const canOpenLink = canOpenShellDeepLink();
 
   const canAddDirect = canAddShellHostDirect() || canUseShellHosts();
 
@@ -97,17 +105,31 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
   }, [loadHosts, hostConn.status, hostConn.hostId]);
 
   useEffect(() => {
+    return onShellDeepLinkPromptOpen(() => {
+      setOpenLinkOpen(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    const hostTransport = hostConn.hostId ? localTransport?.hosts[hostConn.hostId] : undefined;
+    const isTailnetLocalIssue =
+      hostTransport?.route === "tailnet" &&
+      localTransport !== null &&
+      localTransport.phase !== "ready";
     const showLocalCheck =
-      hostConn.status === "offline" || isLoopbackHttpOrigin(hostConn.origin);
+      hostConn.status === "offline" ||
+      isLoopbackHttpOrigin(hostConn.origin) ||
+      isTailnetLocalIssue;
     if (showLocalCheck) {
       refreshLocalDaemon();
     } else {
       setLocalDaemon(null);
     }
-  }, [hostConn.status, hostConn.origin, refreshLocalDaemon]);
+  }, [hostConn.status, hostConn.origin, hostConn.hostId, localTransport, refreshLocalDaemon]);
 
   const handleRetry = useCallback(() => {
     setActionError(null);
+    void refreshShellTransport();
     void connectToBoundHost({
       mode: "bundled",
       hostId: hostConn.hostId,
@@ -392,6 +414,20 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           </div>
         )}
 
+        {localTransport &&
+          localTransport.phase !== "ready" &&
+          localTransport.affectedHostCount > 0 && (
+            <div
+              role="alert"
+              data-testid="bundled-local-transport-notice"
+              data-transport-phase={localTransport.phase}
+              className="mt-3 border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200"
+            >
+              {localTransport.error ||
+                "Local Grid tailnet service is unavailable. Direct HTTPS and local workspaces stay available."}
+            </div>
+          )}
+
         {hostConn.status === "auth_required" && (
           <form
             data-testid="bundled-auth-form"
@@ -473,6 +509,27 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
                 Remove Host
               </Control>
             )}
+            {canOpenLink && (
+              <Control
+                data-testid="bundled-open-link-trigger"
+                onClick={() => setOpenLinkOpen(true)}
+                variant="chip"
+              >
+                Open link in Grid
+              </Control>
+            )}
+          </div>
+        )}
+
+        {hostConn.status === "offline" && canOpenLink && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Control
+              data-testid="bundled-open-link-trigger"
+              onClick={() => setOpenLinkOpen(true)}
+              variant="chip"
+            >
+              Open link in Grid
+            </Control>
           </div>
         )}
 
@@ -732,6 +789,11 @@ export function BundledHostStatus({ hostConn }: { hostConn: HostConnection }) {
           </form>
         )}
       </div>
+
+      <OpenLinkDialog
+        open={openLinkOpen}
+        onClose={() => setOpenLinkOpen(false)}
+      />
     </div>
   );
 }
