@@ -1348,7 +1348,16 @@ func newGridTabMoveCmd() *cobra.Command {
 			if asJSON {
 				return sink.Envelope(resp, nil)
 			}
-			sink.Dataf("moved %s -> %s (%s, rev %d)\n", resp.Tab.ID, resp.Page.ID, resp.Tab.Address().Display(), resp.Workspace.Rev)
+			sourceSuffix := ""
+			if resp.SourcePageRemoved {
+				sourceSuffix = " (removed)"
+			}
+			replaySuffix := ""
+			if resp.IdempotentReplay {
+				replaySuffix = ", replay"
+			}
+			sink.Dataf("moved %s: %s%s -> %s (%s, rev %d%s)\n",
+				resp.Tab.ID, resp.SourcePageID, sourceSuffix, resp.TargetPageID, resp.Tab.Address().Display(), resp.Workspace.Rev, replaySuffix)
 			return nil
 		},
 	}

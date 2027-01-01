@@ -515,6 +515,8 @@ func (c *Client) decodeCommittedOpReceipt(opID string, raw json.RawMessage, outR
 		dst.IdempotentReplay = true
 	case *gridv2.TabMutationResp:
 		dst.IdempotentReplay = true
+	case *gridv2.MoveTabResp:
+		dst.IdempotentReplay = true
 	case *gridv2.CloseTabResp:
 		dst.IdempotentReplay = true
 	case *gridv2.ClosePageResp:
@@ -635,8 +637,8 @@ func (c *Client) SplitTab(ctx context.Context, tabID string, req gridv2.SplitTab
 	return out, err
 }
 
-func (c *Client) MoveTab(ctx context.Context, tabID string, req gridv2.MoveTabReq) (gridv2.TabMutationResp, error) {
-	var out gridv2.TabMutationResp
+func (c *Client) MoveTab(ctx context.Context, tabID string, req gridv2.MoveTabReq) (gridv2.MoveTabResp, error) {
+	var out gridv2.MoveTabResp
 	err := c.doIdempotentPost(ctx, gridv2.TabMovePath(tabID), req.OpID, DeadlineMutate, req, &out)
 	return out, err
 }

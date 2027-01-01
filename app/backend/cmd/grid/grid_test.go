@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"grid/api"
+	"grid/internal/gridclient"
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/hosts"
@@ -169,12 +171,9 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 	if err != nil {
 		t.Fatalf("grid tab move: %v", err)
 	}
-	var mvEnv struct {
-		OK     bool                   `json:"ok"`
-		Result gridv2.TabMutationResp `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(mvOut), &mvEnv); err != nil || !mvEnv.OK || mvEnv.Result.Tab.ID != tab1ID || mvEnv.Result.Tab.CanonicalURL != wantCanonURL {
-		t.Fatalf("tab move envelope = %s (%v)", mvOut, err)
+	mvResp := decodeMoveTabCLIEnvelope(t, mvOut)
+	if mvResp.Tab.ID != tab1ID || mvResp.Tab.CanonicalURL != wantCanonURL || mvResp.SourcePageID != page1ID || mvResp.SourcePageRemoved || mvResp.TargetPageID == "" || mvResp.TargetPageID == page1ID || mvResp.Tab.PageID != mvResp.TargetPageID {
+		t.Fatalf("tab move result = %+v (raw=%s)", mvResp, mvOut)
 	}
 
 	// 8. Close tab1 explicitly and verify durable retirement.
@@ -310,16 +309,10 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	if err != nil {
 		t.Fatalf("grid tab move: %v", err)
 	}
-	var mvEnv struct {
-		OK     bool                   `json:"ok"`
-		Result gridv2.TabMutationResp `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(mvOut), &mvEnv); err != nil || !mvEnv.OK {
-		t.Fatalf("move envelope = %s (%v)", mvOut, err)
-	}
-	movedPageID := mvEnv.Result.Tab.PageID
-	if movedPageID == "" || movedPageID == created.Page.ID {
-		t.Fatalf("expected tab to move to a new page, stayed on %s (mvOut=%s)", movedPageID, mvOut)
+	mvResp := decodeMoveTabCLIEnvelope(t, mvOut)
+	movedPageID := mvResp.TargetPageID
+	if movedPageID == "" || movedPageID == created.Page.ID || mvResp.SourcePageID != created.Page.ID || !mvResp.SourcePageRemoved || mvResp.Tab.ID != tabID || mvResp.Tab.PageID != movedPageID {
+		t.Fatalf("expected tab to move to a new page removing source, got %+v (mvOut=%s)", mvResp, mvOut)
 	}
 
 	ts1.Close()
@@ -351,5 +344,281 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	}
 	if err := json.Unmarshal([]byte(afterOut), &afterEnv); err != nil || !afterEnv.OK || afterEnv.Result.PageID != movedPageID {
 		t.Fatalf("resolve after restart = %s, want page_id=%s (%v)", afterOut, movedPageID, err)
+	}
+}
+
+// decodeMoveTabCLIEnvelope unmarshals a `grid grid tab move --json` envelope,
+// asserting that result carries the exact MoveTabResp wire keys and never
+// fabricates an empty "page" object.
+func decodeMoveTabCLIEnvelope(t *testing.T, raw string) gridv2.MoveTabResp {
+	t.Helper()
+	var env struct {
+		OK     bool            `json:"ok"`
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || !env.OK {
+		t.Fatalf("tab move envelope = %s (%v)", raw, err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(env.Result, &fields); err != nil {
+		t.Fatalf("tab move result object = %s (%v)", string(env.Result), err)
+	}
+	if _, fabricated := fields["page"]; fabricated {
+		t.Fatalf("tab move result fabricated unexpected \"page\" field: %s", string(env.Result))
+	}
+	for _, wantKey := range []string{
+		"workspace",
+		"source_page_id",
+		"source_page_removed",
+		"target_page_id",
+		"tab",
+		"selection",
+		"idempotent_replay",
+	} {
+		if _, ok := fields[wantKey]; !ok {
+			t.Fatalf("tab move result missing required key %q: %s", wantKey, string(env.Result))
+		}
+	}
+	var resp gridv2.MoveTabResp
+	if err := json.Unmarshal(env.Result, &resp); err != nil {
+		t.Fatalf("decode MoveTabResp = %s (%v)", string(env.Result), err)
+	}
+	return resp
+}
+
+func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) {
+	ts, _, svc, _, _ := startTestGridAPIServer(t)
+	configDir := t.TempDir()
+	t.Setenv("GRID_CONFIG_DIR", configDir)
+	if err := hosts.Save(filepath.Join(configDir, "hosts.yaml"), hosts.File{
+		DefaultHost: "vm-test",
+		Hosts: []hosts.Host{
+			{Name: "vm-test", URL: ts.URL, CanonicalURL: "https://grid.example.org"},
+		},
+	}); err != nil {
+		t.Fatalf("hosts save: %v", err)
+	}
+
+	client := gridclient.New(gridclient.Options{
+		Target: gridclient.Target{Source: gridclient.TargetSourceFlag, Name: "vm-test", Origin: ts.URL},
+	})
+
+	// Seed Page 1 with two Tabs (tabA, tabB) and Page 2 with one Tab (tabC).
+	ws, err := client.GetWorkspace(t.Context())
+	if err != nil {
+		t.Fatalf("GetWorkspace: %v", err)
+	}
+	p1, err := client.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: ws.Workspace.Rev,
+		Title:       "SourcePage",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "TabA",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/a"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreatePage 1: %v", err)
+	}
+	page1ID := p1.Page.ID
+	tabAID := p1.Tab.ID
+
+	tB, err := client.CreateTab(t.Context(), gridv2.CreateTabReq{
+		ExpectedRev: p1.Workspace.Rev,
+		Placement:   gridv2.TabPlacement{Mode: gridv2.PlacementTopLeft, PageID: page1ID},
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "TabB",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/b"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateTab B: %v", err)
+	}
+	tabBID := tB.Tab.ID
+
+	p2, err := client.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: tB.Workspace.Rev,
+		Title:       "DestPage",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "TabC",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/c"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreatePage 2: %v", err)
+	}
+	page2ID := p2.Page.ID
+	tabCID := p2.Tab.ID
+
+	// 1. CLI --json move preserving source Page (tabA moves from page1 -> page2; tabB stays on page1).
+	preserveExpectedRev := p2.Workspace.Rev
+	preserveOpID := "op_move_preserve_source"
+	mv1Out, _, err := runRootArgs(t,
+		"grid", "tab", "move", tabAID,
+		"--mode", "page_top_left",
+		"--page", page2ID,
+		"--expected-rev", strconv.FormatInt(preserveExpectedRev, 10),
+		"--op-id", preserveOpID,
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("grid tab move (preserve): %v", err)
+	}
+	mv1 := decodeMoveTabCLIEnvelope(t, mv1Out)
+	if mv1.SourcePageID != page1ID || mv1.SourcePageRemoved || mv1.TargetPageID != page2ID {
+		t.Fatalf("preserve move pages = (source=%q removed=%v target=%q), want (%q, false, %q)",
+			mv1.SourcePageID, mv1.SourcePageRemoved, mv1.TargetPageID, page1ID, page2ID)
+	}
+	if mv1.Tab.ID != tabAID || mv1.Tab.PageID != page2ID || mv1.Tab.CanonicalURL != "https://grid.example.org/"+tabAID {
+		t.Fatalf("preserve move tab = %+v", mv1.Tab)
+	}
+	if mv1.IdempotentReplay {
+		t.Fatalf("initial preserve move reported idempotent_replay=true")
+	}
+	if _, stillExists := mv1.Workspace.Pages[page1ID]; !stillExists {
+		t.Fatalf("source page %s disappeared despite remaining sibling tab %s", page1ID, tabBID)
+	}
+
+	// 2. Idempotent replay of the source-preserving move via CLI --json AND Go client.
+	mv1ReplayOut, _, err := runRootArgs(t,
+		"grid", "tab", "move", tabAID,
+		"--mode", "page_top_left",
+		"--page", page2ID,
+		"--expected-rev", strconv.FormatInt(preserveExpectedRev, 10),
+		"--op-id", preserveOpID,
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("grid tab move (preserve replay): %v", err)
+	}
+	mv1Replay := decodeMoveTabCLIEnvelope(t, mv1ReplayOut)
+	if !mv1Replay.IdempotentReplay || mv1Replay.SourcePageID != page1ID || mv1Replay.SourcePageRemoved || mv1Replay.TargetPageID != page2ID || mv1Replay.Tab.ID != tabAID || mv1Replay.Workspace.Rev != mv1.Workspace.Rev {
+		t.Fatalf("preserve replay mismatch: got %+v, original %+v", mv1Replay, mv1)
+	}
+	goReplay1, err := client.MoveTab(t.Context(), tabAID, gridv2.MoveTabReq{
+		ExpectedRev: preserveExpectedRev,
+		OpID:        preserveOpID,
+		Target:      gridv2.TabMoveTarget{Mode: gridv2.MovePageTopLeft, TargetPageID: page2ID},
+	})
+	if err != nil {
+		t.Fatalf("client.MoveTab preserve replay: %v", err)
+	}
+	if !goReplay1.IdempotentReplay || goReplay1.SourcePageID != page1ID || goReplay1.SourcePageRemoved || goReplay1.TargetPageID != page2ID || goReplay1.Tab.ID != tabAID || goReplay1.Workspace.Rev != mv1.Workspace.Rev {
+		t.Fatalf("Go client preserve replay mismatch: got %+v", goReplay1)
+	}
+
+	// 3. CLI --json move removing the emptied source Page (tabB is the last tab on page1).
+	removeExpectedRev := mv1.Workspace.Rev
+	removeOpID := "op_move_remove_source"
+	mv2Out, _, err := runRootArgs(t,
+		"grid", "tab", "move", tabBID,
+		"--mode", "page_top_left",
+		"--page", page2ID,
+		"--expected-rev", strconv.FormatInt(removeExpectedRev, 10),
+		"--op-id", removeOpID,
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("grid tab move (remove): %v", err)
+	}
+	mv2 := decodeMoveTabCLIEnvelope(t, mv2Out)
+	if mv2.SourcePageID != page1ID || !mv2.SourcePageRemoved || mv2.TargetPageID != page2ID {
+		t.Fatalf("remove move pages = (source=%q removed=%v target=%q), want (%q, true, %q)",
+			mv2.SourcePageID, mv2.SourcePageRemoved, mv2.TargetPageID, page1ID, page2ID)
+	}
+	if mv2.Tab.ID != tabBID || mv2.Tab.PageID != page2ID || mv2.Tab.CanonicalURL != "https://grid.example.org/"+tabBID {
+		t.Fatalf("remove move tab = %+v", mv2.Tab)
+	}
+	if mv2.IdempotentReplay {
+		t.Fatalf("initial remove move reported idempotent_replay=true")
+	}
+	if _, stillExists := mv2.Workspace.Pages[page1ID]; stillExists {
+		t.Fatalf("emptied source page %s still present in workspace pages", page1ID)
+	}
+	retired, err := svc.Store().IsIDRetired(t.Context(), gridv2.PublicIDPage, page1ID)
+	if err != nil || !retired {
+		t.Fatalf("expected emptied source page %s to be durably retired: (%v, %v)", page1ID, retired, err)
+	}
+
+	// 4. Idempotent replay of the source-removing move via CLI --json AND Go client.
+	mv2ReplayOut, _, err := runRootArgs(t,
+		"grid", "tab", "move", tabBID,
+		"--mode", "page_top_left",
+		"--page", page2ID,
+		"--expected-rev", strconv.FormatInt(removeExpectedRev, 10),
+		"--op-id", removeOpID,
+		"--json",
+	)
+	if err != nil {
+		t.Fatalf("grid tab move (remove replay): %v", err)
+	}
+	mv2Replay := decodeMoveTabCLIEnvelope(t, mv2ReplayOut)
+	if !mv2Replay.IdempotentReplay || mv2Replay.SourcePageID != page1ID || !mv2Replay.SourcePageRemoved || mv2Replay.TargetPageID != page2ID || mv2Replay.Tab.ID != tabBID || mv2Replay.Workspace.Rev != mv2.Workspace.Rev {
+		t.Fatalf("remove replay mismatch: got %+v, original %+v", mv2Replay, mv2)
+	}
+	goReplay2, err := client.MoveTab(t.Context(), tabBID, gridv2.MoveTabReq{
+		ExpectedRev: removeExpectedRev,
+		OpID:        removeOpID,
+		Target:      gridv2.TabMoveTarget{Mode: gridv2.MovePageTopLeft, TargetPageID: page2ID},
+	})
+	if err != nil {
+		t.Fatalf("client.MoveTab remove replay: %v", err)
+	}
+	if !goReplay2.IdempotentReplay || goReplay2.SourcePageID != page1ID || !goReplay2.SourcePageRemoved || goReplay2.TargetPageID != page2ID || goReplay2.Tab.ID != tabBID || goReplay2.Workspace.Rev != mv2.Workspace.Rev {
+		t.Fatalf("Go client remove replay mismatch: got %+v", goReplay2)
+	}
+
+	// 5. Direct Go client live move (page2 -> new page3; page2 retains tabB and tabC).
+	mv3, err := client.MoveTab(t.Context(), tabAID, gridv2.MoveTabReq{
+		ExpectedRev: mv2.Workspace.Rev,
+		OpID:        "op_go_move_new_page",
+		Target:      gridv2.TabMoveTarget{Mode: gridv2.MoveNewPage, PageTitle: "PageThree"},
+	})
+	if err != nil {
+		t.Fatalf("client.MoveTab new_page: %v", err)
+	}
+	page3ID := mv3.TargetPageID
+	if mv3.SourcePageID != page2ID || mv3.SourcePageRemoved || page3ID == "" || page3ID == page2ID || mv3.Tab.ID != tabAID || mv3.Tab.PageID != page3ID || mv3.IdempotentReplay {
+		t.Fatalf("Go client live MoveTab = %+v", mv3)
+	}
+
+	// 6. Normal (non-JSON) CLI output: source preserved, source removed, and replay.
+	txtPreserved, _, err := runRootArgs(t, "grid", "tab", "move", tabBID, "--mode", "page_top_left", "--page", page3ID)
+	if err != nil {
+		t.Fatalf("grid tab move (normal text, preserved): %v", err)
+	}
+	if !strings.Contains(txtPreserved, tabBID) || !strings.Contains(txtPreserved, page2ID+" -> "+page3ID) || strings.Contains(txtPreserved, "(removed)") {
+		t.Fatalf("unexpected normal CLI output (source preserved): %q", txtPreserved)
+	}
+
+	txtRemoveRev := mv3.Workspace.Rev + 1
+	txtRemoved, _, err := runRootArgs(t,
+		"grid", "tab", "move", tabCID,
+		"--mode", "page_top_left",
+		"--page", page3ID,
+		"--expected-rev", strconv.FormatInt(txtRemoveRev, 10),
+		"--op-id", "op_text_remove",
+	)
+	if err != nil {
+		t.Fatalf("grid tab move (normal text, removed): %v", err)
+	}
+	if !strings.Contains(txtRemoved, tabCID) || !strings.Contains(txtRemoved, page2ID+" (removed) -> "+page3ID) {
+		t.Fatalf("unexpected normal CLI output (source removed): %q", txtRemoved)
+	}
+
+	txtReplay, _, err := runRootArgs(t,
+		"grid", "tab", "move", tabCID,
+		"--mode", "page_top_left",
+		"--page", page3ID,
+		"--expected-rev", strconv.FormatInt(txtRemoveRev, 10),
+		"--op-id", "op_text_remove",
+	)
+	if err != nil {
+		t.Fatalf("grid tab move (normal text, replay): %v", err)
+	}
+	if !strings.Contains(txtReplay, page2ID+" (removed) -> "+page3ID) || !strings.Contains(txtReplay, "replay") {
+		t.Fatalf("unexpected normal CLI output (replay): %q", txtReplay)
 	}
 }

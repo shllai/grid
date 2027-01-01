@@ -297,8 +297,12 @@ func TestSHL206CutoverEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MoveTab opA -> P2: %v", err)
 	}
-	if moveResp.Tab.PageID != page2ID {
-		t.Fatalf("expected opA on %s, got %s", page2ID, moveResp.Tab.PageID)
+	if moveResp.Tab.ID != opATabID || moveResp.Tab.PageID != page2ID {
+		t.Fatalf("expected opA (%s) on %s, got tab=%+v", opATabID, page2ID, moveResp.Tab)
+	}
+	if moveResp.SourcePageID != page1ID || moveResp.SourcePageRemoved || moveResp.TargetPageID != page2ID || moveResp.IdempotentReplay {
+		t.Fatalf("unexpected MoveTabResp metadata: source=%q removed=%v target=%q replay=%v",
+			moveResp.SourcePageID, moveResp.SourcePageRemoved, moveResp.TargetPageID, moveResp.IdempotentReplay)
 	}
 	rev = moveResp.Workspace.Rev
 
