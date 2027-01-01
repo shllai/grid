@@ -36,6 +36,7 @@ import type {
 } from "@/types/grid-v2";
 import {
   GridV2PlanTabView,
+  type PlanActionCommand,
   type PlanTabSummary,
 } from "./grid-v2-plan-tab-view";
 import { createGridV2TerminalCaptureMux } from "./grid-v2-terminal-registry";
@@ -49,6 +50,7 @@ export interface GridV2TabViewProps {
   liveViews?: boolean;
   findOpen?: boolean;
   planZoomCommand?: DagZoomCommand | null;
+  planActionCommand?: PlanActionCommand | null;
   onFindOpenChange?: (tabId: string, open: boolean) => void;
   onRegisterExportHandle?: (
     tabId: string,
@@ -81,6 +83,7 @@ export function GridV2TabView({
   liveViews = false,
   findOpen: findOpenProp,
   planZoomCommand = null,
+  planActionCommand = null,
   onFindOpenChange,
   onRegisterExportHandle,
   onFocusTab,
@@ -373,6 +376,7 @@ export function GridV2TabView({
         selection={selection}
         liveViews={liveViews}
         zoomCommand={planZoomCommand}
+        actionCommand={planActionCommand}
         onFocusTab={onFocusTab}
         onSelectTab={onSelectTab}
         onUpdateViewport={onUpdatePlanViewport}

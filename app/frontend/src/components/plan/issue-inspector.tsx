@@ -38,6 +38,14 @@ import { entryKey } from "@/store/window-store";
 import { DAEMON_SERVER } from "@/api/client";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS, normalizeBucket } from "./plan-buckets";
+import {
+  classifyPlanStateError,
+  formatWorkerStillRunningNotice,
+  getDirectStateAction,
+  type PlanStateMutationErrorInfo,
+  resolveReadyLabel,
+  transitionSinglePlanIssue,
+} from "./plan-state-helpers";
 import { StuckPaneTail } from "./stuck-pane-tail";
 
 const BTN = `${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] px-2.5 text-[11px]`;
@@ -53,6 +61,8 @@ export function IssueInspector({
   onSelectIssue,
   onOpenClearQueue,
   onMutated,
+  onRefreshPlan,
+  onOpenRetarget,
   onDiscussWithOperator,
   onPreviewArtifact,
 }: {
@@ -62,6 +72,8 @@ export function IssueInspector({
   onSelectIssue: (key: string) => void;
   onOpenClearQueue: (focusKey?: string) => void;
   onMutated?: () => void;
+  onRefreshPlan?: () => void;
+  onOpenRetarget?: (issueKey: string) => void;
   onDiscussWithOperator?: (issue: PlanIssue, prompt: string) => void;
   onPreviewArtifact?: (artifact: PlanArtifact) => void;
 }) {
@@ -152,6 +164,8 @@ export function IssueInspector({
     ambiguous: boolean;
   } | null>(null);
   const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
+  const [stateError, setStateError] = useState<PlanStateMutationErrorInfo | null>(null);
+  const [workerRunningNotice, setWorkerRunningNotice] = useState<string | null>(null);
 
   const moreRef = useRef<HTMLDivElement>(null);
   const prevIssueIdRef = useRef(issue.identifier);
@@ -180,6 +194,8 @@ export function IssueInspector({
     setCloneGroup("");
     setPendingOp(null);
     setReconcileNotice(null);
+    setStateError(null);
+    setWorkerRunningNotice(null);
     // Reset only when switching to another issue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [issue.identifier]);
@@ -436,6 +452,51 @@ export function IssueInspector({
   const blocks = (issue.blocks ?? [])
     .map((k) => byKey.get(k))
     .filter((b): b is PlanIssue => Boolean(b));
+  const relatedKeys = issue.related ?? [];
+  const milestoneName =
+    issue.milestone_name ||
+    (issue.milestone_id
+      ? detail.milestones?.find((m) => m.id === issue.milestone_id)?.name
+      : undefined);
+  const supersededBy = issue.superseded_by?.trim() || "";
+  const directStateAction = getDirectStateAction(issue, detail);
+  const readyLabel = resolveReadyLabel(detail.team_states);
+  const manualDoneExplanation =
+    effectiveMode === "human"
+      ? "Use Decide now / Approve Gate above to mark Done."
+      : effectiveMode === "operator"
+        ? "Plan Operator must run grid plan report --pass with evidence."
+        : effectiveMode === "fab" || effectiveMode === "code"
+          ? "gridd marks Done automatically after verified PR & merge evidence."
+          : effectiveMode === "agent"
+            ? "gridd marks Done automatically after ## Result & finished worker evidence."
+            : "Choose an execution mode before completing this issue.";
+
+  const handleDirectStateChange = () => {
+    if (!directStateAction || busy || isDisconnected) return;
+    setBusy(true);
+    setActionError(null);
+    setStateError(null);
+    setWorkerRunningNotice(null);
+    void transitionSinglePlanIssue(
+      detail.project.slug_id,
+      issue,
+      directStateAction.targetState,
+    )
+      .then((res) => {
+        const notice = formatWorkerStillRunningNotice(issue.identifier, res);
+        if (notice) {
+          setWorkerRunningNotice(notice);
+        }
+        onMutated?.();
+      })
+      .catch((err: unknown) => {
+        setStateError(classifyPlanStateError(err));
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
   const canceledSet = new Set(issue.canceled_blockers ?? []);
   const unmetSet = new Set(issue.unmet_blockers ?? []);
   const doneSubCount = subIssues.filter((s) => normalizeBucket(s) === "DONE").length;
@@ -515,8 +576,34 @@ export function IssueInspector({
 
       <h2 className="text-sm font-bold leading-snug text-text-primary">{issue.title}</h2>
 
+      {supersededBy && (
+        <div
+          data-testid="inspector-superseded-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-400/55 bg-amber-400/10 px-2.5 py-1.5 font-mono text-[11px] text-amber-300"
+        >
+          <span>Superseded by {supersededBy}</span>
+          {byKey.has(supersededBy) && (
+            <button
+              type="button"
+              onClick={() => onSelectIssue(supersededBy)}
+              className="rounded border border-amber-400/60 bg-bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:border-amber-300"
+            >
+              Inspect {supersededBy} →
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Metadata chips */}
       <div className="flex flex-wrap items-center gap-1.5">
+        {milestoneName && (
+          <span
+            data-testid="inspector-milestone"
+            className="rounded-full border border-signal-purple/50 bg-signal-purple/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-signal-purple"
+          >
+            milestone:{milestoneName}
+          </span>
+        )}
         {effectiveMode ? (
           <span
             data-testid="inspector-execution-mode"
@@ -602,6 +689,118 @@ export function IssueInspector({
                 {prInfo.text}
               </span>
             ))}
+        </div>
+      )}
+
+      {/* Direct Single-Issue Linear State Control */}
+      {!isContainer && (
+        <div
+          data-testid="inspector-state-control"
+          className="flex flex-col gap-1.5 rounded-md border border-border bg-bg-inset p-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+              Linear State
+            </span>
+            <span
+              data-testid="inspector-state-current"
+              className="rounded border border-border bg-bg-card px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-text-primary"
+            >
+              {issue.state_name || issue.canonical_state}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {directStateAction && (
+              <button
+                type="button"
+                data-testid={
+                  directStateAction.targetState === "Backlog"
+                    ? "inspector-state-to-backlog"
+                    : "inspector-state-to-ready"
+                }
+                disabled={busy || isDisconnected}
+                title={directStateAction.title}
+                onClick={handleDirectStateChange}
+                className={`${BTN} border-accent/60 text-text-primary hover:border-accent disabled:opacity-45`}
+              >
+                {busy
+                  ? "Updating…"
+                  : issue.canonical_state === "Backlog"
+                    ? `Move to ${readyLabel}`
+                    : "Move to Backlog"}
+              </button>
+            )}
+            <span
+              aria-disabled="true"
+              data-testid="inspector-state-done-disabled"
+              title={manualDoneExplanation}
+              className={`${BTN} inline-flex items-center cursor-not-allowed opacity-45 select-none`}
+            >
+              Done (evidence-gated)
+            </span>
+            {!isTerminal && onOpenRetarget && (
+              <button
+                type="button"
+                data-testid="inspector-retarget-btn"
+                disabled={busy || isDisconnected}
+                onClick={() => onOpenRetarget(issue.identifier)}
+                className={`${BTN} border-signal-yellow/60 text-signal-yellow disabled:opacity-45`}
+              >
+                Retarget…
+              </button>
+            )}
+          </div>
+
+          {issue.canonical_state === "In Progress" && (
+            <p className="font-mono text-[10px] text-text-secondary">
+              Moving In Progress → Backlog stops future dispatch/retries; any live worker keeps running.
+            </p>
+          )}
+          <p className="font-mono text-[10px] text-text-muted">{manualDoneExplanation}</p>
+
+          {stateError && (
+            <div
+              role="alert"
+              data-testid={
+                stateError.kind === "stale"
+                  ? "inspector-stale-state-alert"
+                  : stateError.kind === "permission"
+                    ? "inspector-permission-alert"
+                    : "inspector-state-error-alert"
+              }
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-signal-red/60 bg-signal-red/10 px-2 py-1.5 font-mono text-[10.5px] text-signal-red"
+            >
+              <span>
+                {stateError.kind === "permission" && detail.project.org_slug
+                  ? `${stateError.message} (account: ${detail.project.org_slug})`
+                  : stateError.message}
+              </span>
+              {stateError.kind === "stale" && (
+                <button
+                  type="button"
+                  data-testid="inspector-stale-refresh-btn"
+                  onClick={() => {
+                    setStateError(null);
+                    (onRefreshPlan ?? onMutated)?.();
+                  }}
+                  className="rounded border border-signal-red/60 bg-bg-primary px-2 py-0.5 text-[10px] font-semibold text-text-primary hover:border-accent"
+                >
+                  Refresh
+                </button>
+              )}
+            </div>
+          )}
+
+          {workerRunningNotice && (
+            <p
+              role="status"
+              data-testid="inspector-worker-still-running-notice"
+              className="rounded border border-signal-yellow/60 bg-signal-yellow/10 px-2 py-1.5 font-mono text-[10.5px] text-signal-yellow"
+            >
+              {workerRunningNotice}
+            </p>
+          )}
         </div>
       )}
 
@@ -1097,7 +1296,9 @@ export function IssueInspector({
                   onClick={() => {
                     setMoreOpen(false);
                     void runMutation(() =>
-                      movePlanIssue(detail.project.slug_id, issue.identifier, "Ready"),
+                      movePlanIssue(detail.project.slug_id, issue.identifier, "Ready", {
+                        ...(issue.updated_at ? { expectedUpdatedAt: issue.updated_at } : {}),
+                      }),
                     );
                   }}
                   className={`${MENU_ITEM} text-signal-blue`}
@@ -1113,7 +1314,9 @@ export function IssueInspector({
                   onClick={() => {
                     setMoreOpen(false);
                     void runMutation(() =>
-                      movePlanIssue(detail.project.slug_id, issue.identifier, "Backlog"),
+                      movePlanIssue(detail.project.slug_id, issue.identifier, "Backlog", {
+                        ...(issue.updated_at ? { expectedUpdatedAt: issue.updated_at } : {}),
+                      }),
                     );
                   }}
                   className={`${MENU_ITEM} text-text-primary`}
@@ -1270,6 +1473,48 @@ export function IssueInspector({
             <span className="text-text-secondary">Leaf</span>
           )}
         </div>
+      </div>
+
+      {/* Related (context only — no execution arrow) */}
+      <div data-testid="inspector-related-section">
+        <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+          <span>Related (context) ({relatedKeys.length})</span>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {relatedKeys.length > 0 ? (
+            relatedKeys.map((relKey) => {
+              const target = byKey.get(relKey);
+              const relBucket = target ? normalizeBucket(target) : null;
+              return target ? (
+                <button
+                  key={relKey}
+                  type="button"
+                  data-testid={`inspector-related-link-${relKey}`}
+                  onClick={() => onSelectIssue(relKey)}
+                  className="min-h-[26px] coarse:min-h-[36px] rounded border border-border bg-bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-text-primary hover:border-accent"
+                >
+                  {relKey}
+                  {relBucket ? ` · ${BUCKET_META[relBucket].short}` : ""}
+                </button>
+              ) : (
+                <span
+                  key={relKey}
+                  data-testid={`inspector-related-link-${relKey}`}
+                  className="min-h-[26px] inline-flex items-center rounded border border-border bg-bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary"
+                >
+                  {relKey}
+                </span>
+              );
+            })
+          ) : (
+            <span className="text-text-secondary">None</span>
+          )}
+        </div>
+        {relatedKeys.length > 0 && (
+          <p className="mt-1 font-mono text-[10px] text-text-muted">
+            Context links only — no execution arrow or blocking semantics.
+          </p>
+        )}
       </div>
 
       {/* Description */}

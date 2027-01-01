@@ -824,6 +824,7 @@ export interface PlanViewportFilterState {
   bucket: PlanBucket | "ALL";
   showCanceled: boolean;
   query?: string;
+  collapsedMilestones?: string[];
 }
 
 export function resolvePlanSlugFromProjectRef(projectRef: string): string {
@@ -866,10 +867,24 @@ export function parsePlanViewportFilters(
   const showCanceled =
     rawCanceled === "true" || rawCanceled === "1" || bucket === "CANCELED";
   const query = filters?.query?.trim();
+  const rawCollapsed = filters?.collapsed_milestones?.trim();
+  const collapsedMilestones = rawCollapsed
+    ? Array.from(
+        new Set(
+          rawCollapsed
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      ).sort()
+    : undefined;
   return {
     bucket,
     showCanceled,
     ...(query ? { query } : {}),
+    ...(collapsedMilestones && collapsedMilestones.length > 0
+      ? { collapsedMilestones }
+      : {}),
   };
 }
 
@@ -887,6 +902,12 @@ export function serializePlanViewportFilters(
   const trimmedQuery = next.query?.trim();
   if (trimmedQuery) out.query = trimmedQuery;
   else delete out.query;
+
+  const collapsed = next.collapsedMilestones
+    ? Array.from(new Set(next.collapsedMilestones.map((s) => s.trim()).filter(Boolean))).sort()
+    : [];
+  if (collapsed.length > 0) out.collapsed_milestones = collapsed.join(",");
+  else delete out.collapsed_milestones;
 
   return out;
 }

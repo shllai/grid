@@ -121,6 +121,53 @@ func TestPlanGet(t *testing.T) {
 	}
 }
 
+func TestPlanGet_AdditiveMetadata(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.mu.Lock()
+	rig.linear.projectState = "paused"
+	rig.linear.issues = append(rig.linear.issues,
+		&fakeIssue{
+			key:      "SHL-6",
+			title:    "Superseded task",
+			kind:     "build",
+			state:    "Canceled",
+			comments: []string{"Superseded by SHL-250: re-scoped deliverable"},
+		},
+		&fakeIssue{
+			key:      "SHL-7",
+			title:    "Ordinary canceled task",
+			kind:     "build",
+			state:    "Canceled",
+			comments: []string{"No longer needed"},
+		},
+	)
+	rig.linear.mu.Unlock()
+
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %v", code, detail)
+	}
+	proj := detail["project"].(map[string]any)
+	if proj["state"] != "paused" || proj["paused"] != true {
+		t.Errorf("project = %v, want state=paused, paused=true", proj)
+	}
+	teamStates, ok := detail["team_states"].([]any)
+	if !ok || len(teamStates) == 0 {
+		t.Fatalf("expected non-empty team_states, got %v", detail["team_states"])
+	}
+	sup := detailIssue(t, detail, "SHL-6")
+	if sup["state_name"] != "Canceled" || sup["superseded_by"] != "SHL-250" {
+		t.Errorf("SHL-6 = %v", sup)
+	}
+	if _, hasUpdated := sup["updated_at"].(string); !hasUpdated {
+		t.Errorf("expected updated_at string on SHL-6, got %v", sup["updated_at"])
+	}
+	plainCanceled := detailIssue(t, detail, "SHL-7")
+	if _, hasSup := plainCanceled["superseded_by"]; hasSup {
+		t.Errorf("ordinary canceled SHL-7 must omit superseded_by, got %v", plainCanceled["superseded_by"])
+	}
+}
+
 func TestPlanGetWaitingCapacity(t *testing.T) {
 	rig := newPlanRig(t)
 	// review_cap is 1: one build in review holds the other ready build.
@@ -377,6 +424,9 @@ func TestPlanAnswerRetriesAfterEachStep(t *testing.T) {
 			rig := newPlanRig(t)
 			// Warm the graph so the failure lands in the answer's own steps.
 			rig.do(t, "GET", planPath, "")
+			if marker == "team(id: $id)" {
+				rig.srv.planCache().InvalidateTeamSchema("team-1")
+			}
 			rig.linear.failNext(marker)
 			if code, out := rig.do(t, "POST", answerPath, `{"result":"- WebGL wins.","gist":"WebGL"}`); code != http.StatusBadGateway {
 				t.Fatalf("first attempt: %d %v", code, out)
@@ -412,9 +462,74 @@ func TestPlanState(t *testing.T) {
 	}
 }
 
+func TestPlanState_OptimisticConcurrencyAndInProgressToBacklog(t *testing.T) {
+	t.Run("malformed expected_updated_at returns 400", func(t *testing.T) {
+		rig := newPlanRig(t)
+		code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Backlog","expected_updated_at":"not-a-date"}`)
+		if code != http.StatusBadRequest || out["code"] != "invalid_request" {
+			t.Fatalf("got %d %v, want 400 invalid_request", code, out)
+		}
+	})
 
+	t.Run("stale expected_updated_at returns 409 stale_issue without mutating Linear", func(t *testing.T) {
+		rig := newPlanRig(t)
+		staleTS := rig.linear.clock.Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano)
+		rig.linear.setState("SHL-4", "In Progress")
+		code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Backlog","expected_updated_at":"`+staleTS+`"}`)
+		if code != http.StatusConflict || out["code"] != "stale_issue" {
+			t.Fatalf("got %d %v, want 409 stale_issue", code, out)
+		}
+		if out["issue"] != "SHL-4" || out["current_state"] != "In Progress" || out["current_canonical_state"] != "In Progress" {
+			t.Errorf("unexpected stale payload: %v", out)
+		}
+		if _, writes, _ := rig.linear.snapshot(); len(writes) != 0 {
+			t.Errorf("stale check mutated Linear: %v", writes)
+		}
+		if rig.linear.state("SHL-4") != "In Progress" {
+			t.Errorf("issue state changed to %q", rig.linear.state("SHL-4"))
+		}
+	})
 
+	t.Run("matching expected_updated_at succeeds and In Progress -> Backlog reports live worker tab", func(t *testing.T) {
+		rig := newPlanRig(t)
+		rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@9", Session: "main", Name: "worker", IssueKey: "SHL-2"})
+		window := tabWindow("@9", linkedWorktree(t))
+		window.AgentState = tmux.AgentState("active")
+		rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{window}}}
 
+		rig.linear.mu.Lock()
+		ts := rig.linear.clock.UTC().Format(time.RFC3339Nano)
+		rig.linear.mu.Unlock()
+
+		code, out := rig.do(t, "POST", planPath+"/issues/SHL-2/state", `{"state":"Backlog","expected_updated_at":"`+ts+`"}`)
+		if code != http.StatusOK {
+			t.Fatalf("got %d %v, want 200", code, out)
+		}
+		if out["state"] != "Backlog" || out["state_name"] != "Backlog" {
+			t.Errorf("unexpected state fields: %v", out)
+		}
+		if out["worker_still_running"] != true || out["live_tabs"] != float64(1) {
+			t.Errorf("expected worker_still_running=true live_tabs=1, got %v", out)
+		}
+		if _, hasUpdated := out["updated_at"].(string); !hasUpdated {
+			t.Errorf("expected updated_at in response, got %v", out)
+		}
+		if rig.linear.state("SHL-2") != "Backlog" {
+			t.Errorf("stored state = %q, want Backlog", rig.linear.state("SHL-2"))
+		}
+	})
+
+	t.Run("Linear permission failure returns 403 linear_permission_denied", func(t *testing.T) {
+		rig := newPlanRig(t)
+		rig.linear.mu.Lock()
+		rig.linear.failForbidden = map[string]bool{"issueUpdate": true}
+		rig.linear.mu.Unlock()
+		code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Backlog"}`)
+		if code != http.StatusForbidden || out["code"] != "linear_permission_denied" {
+			t.Fatalf("got %d %v, want 403 linear_permission_denied", code, out)
+		}
+	})
+}
 
 // When cron_ticker is off, wakePlanWorkspaces reports loop: false.
 func TestPlanAnswerReportsDisabledLoop(t *testing.T) {

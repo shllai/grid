@@ -85,6 +85,33 @@ export function buildPlanGlobalActions(
   return nav;
 }
 
+export function buildPlanActiveControlsActions(opts: {
+  paused?: boolean;
+  onTogglePause?: () => void;
+  onRetarget?: () => void;
+}): PlanPaletteAction[] {
+  return [
+    ...(opts.onTogglePause
+      ? [
+          {
+            id: "plan-toggle-pause",
+            label: opts.paused ? "Plan: Resume Plan Dispatch" : "Plan: Pause Plan Dispatch",
+            onSelect: opts.onTogglePause,
+          },
+        ]
+      : []),
+    ...(opts.onRetarget
+      ? [
+          {
+            id: "plan-retarget-active",
+            label: "Plan: Retarget Active Plan…",
+            onSelect: opts.onRetarget,
+          },
+        ]
+      : []),
+  ];
+}
+
 export function buildPlanPageActions(opts: {
   onToggleMap: () => void;
   onFitDag: () => void;
@@ -95,8 +122,16 @@ export function buildPlanPageActions(opts: {
   onSwitchToDag?: () => void;
   onSwitchToOperator?: () => void;
   onResetInspectorWidth?: () => void;
+  paused?: boolean;
+  onTogglePause?: () => void;
+  onRetarget?: () => void;
 }): PlanPaletteAction[] {
   return [
+    ...buildPlanActiveControlsActions({
+      paused: opts.paused,
+      onTogglePause: opts.onTogglePause,
+      onRetarget: opts.onRetarget,
+    }),
     ...(opts.onSwitchToDag
       ? [
           {

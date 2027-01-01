@@ -27,6 +27,9 @@ const mocks = vi.hoisted(() => ({
   answerPlanIssue: vi.fn(),
   rejectPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
+  pausePlan: vi.fn(),
+  previewPlanRetarget: vi.fn(),
+  applyPlanRetarget: vi.fn(),
   chartPlanIssue: vi.fn(),
   bindPlan: vi.fn(),
   fetchGridHost: vi.fn(),
@@ -64,6 +67,9 @@ vi.mock("@/api/client", async (importOriginal) => ({
   answerPlanIssue: mocks.answerPlanIssue,
   rejectPlanIssue: mocks.rejectPlanIssue,
   movePlanIssue: mocks.movePlanIssue,
+  pausePlan: mocks.pausePlan,
+  previewPlanRetarget: mocks.previewPlanRetarget,
+  applyPlanRetarget: mocks.applyPlanRetarget,
   chartPlanIssue: mocks.chartPlanIssue,
   bindPlan: mocks.bindPlan,
 }));
@@ -1730,5 +1736,60 @@ describe("PlanPage", () => {
     render(<PlanPage />);
     const mobileCompose = await screen.findByTestId("plan-operator-compose-input");
     expect(mobileCompose).toHaveValue("Let's discuss G-1 on mobile.");
+  });
+
+  it("wires Pause/Resume dispatch, Retarget modal, and Command Palette actions on /plan/$id", async () => {
+    const active = sampleDetail("merge-auto");
+    const pausedDetail = {
+      ...sampleDetail("merge-auto"),
+      project: { ...sampleDetail("merge-auto").project, state: "paused", paused: true },
+    };
+    mocks.getPlan.mockResolvedValueOnce(active).mockResolvedValueOnce(pausedDetail);
+    mocks.pausePlan.mockResolvedValueOnce({
+      project_slug: "573761b6c268",
+      paused: true,
+      project_state: "paused",
+      live_workers: 1,
+      woke: [],
+    });
+    mocks.previewPlanRetarget.mockResolvedValueOnce({
+      project_slug: "573761b6c268",
+      project_name: "Plan to Plan",
+      paused: true,
+      affected_issues: [],
+      downstream_blockers: [],
+      summary: {
+        live_worker_count: 1,
+        open_pr_count: 0,
+        dirty_worktree_count: 0,
+        unpushed_worktree_count: 0,
+        downstream_count: 0,
+        later_wave_backlog_count: 0,
+        already_paused: true,
+      },
+    });
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-header-pause")).toBeInTheDocument());
+
+    const actions = mocks.registerPalette.mock.calls.at(-1)?.[0] as Array<{
+      id: string;
+      label: string;
+    }>;
+    expect(actions.some((a) => a.id === "plan-toggle-pause")).toBe(true);
+    expect(actions.some((a) => a.id === "plan-retarget-active")).toBe(true);
+
+    fireEvent.click(screen.getByTestId("plan-header-pause"));
+    await waitFor(() =>
+      expect(mocks.pausePlan).toHaveBeenCalledWith(
+        "573761b6c268",
+        true,
+        expect.objectContaining({ op_id: expect.stringMatching(/^op_/) }),
+      ),
+    );
+    expect(await screen.findByTestId("plan-paused-banner")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("plan-header-retarget"));
+    expect(await screen.findByTestId("plan-retarget-modal")).toBeInTheDocument();
   });
 });

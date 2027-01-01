@@ -1,0 +1,59 @@
+id: yu6n
+name: 270101-yu6n-plan-dag-milestones-state-retarget
+created: 2027-01-01T01:28:15Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-191
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 14
+    acceptance_count: 24
+    acceptance_completed: 24
+confidence:
+    certain: 7
+    confident: 1
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 80.0
+        reversibility: 85.0
+        competence: 87.5
+        disambiguation: 82.5
+stage_metrics:
+    intake: {started_at: "2027-01-01T01:28:15Z", driver: fab-new, iterations: 1, completed_at: "2027-01-01T01:35:38Z", first_started_at: "2027-01-01T01:28:15Z", active_s: 167}
+    apply: {started_at: "2027-01-01T02:45:07Z", driver: fab-fff, iterations: 2, completed_at: "2027-01-01T02:54:23Z", first_started_at: "2027-01-01T01:35:38Z", active_s: 3650}
+    review: {started_at: "2027-01-01T02:54:23Z", driver: fab-fff, iterations: 2, completed_at: "2027-01-01T02:58:21Z", first_started_at: "2027-01-01T02:27:12Z", active_s: 1313}
+    hydrate: {started_at: "2027-01-01T02:58:21Z", driver: fab-fff, iterations: 1, completed_at: "2027-01-01T03:01:21Z", first_started_at: "2027-01-01T02:58:21Z", active_s: 180}
+    ship: {started_at: "2027-01-01T03:01:21Z", driver: fab-fff, iterations: 1, completed_at: "2027-01-01T03:06:01Z", first_started_at: "2027-01-01T03:01:21Z", active_s: 280}
+prs:
+    - https://github.com/shllai/grid/pull/45
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 9876
+    deleted: 586
+    net: 9290
+    excluding:
+        added: 9180
+        deleted: 574
+        net: 8606
+    tests:
+        added: 2309
+        deleted: 8
+        net: 2301
+    computed_at: "2027-01-01T03:06:01Z"
+    computed_at_stage: ship
+summary: 3-layer Milestone Plan DAG, single-issue Linear state controls, and active-plan pause/retarget flow
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2027-01-01T03:06:01Z

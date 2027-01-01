@@ -155,16 +155,22 @@ func RecordReject(ctx context.Context, client AnswerClient, projectRef, key, rea
 
 // MoveIssue moves issue to its team's workflow state named state.
 func MoveIssue(ctx context.Context, client IssueMover, issue linear.Issue, state string) error {
+	_, err := MoveIssueReturning(ctx, client, issue, state)
+	return err
+}
+
+// MoveIssueReturning moves issue to its team's workflow state named state and
+// returns the updated Linear issue.
+func MoveIssueReturning(ctx context.Context, client IssueMover, issue linear.Issue, state string) (linear.Issue, error) {
 	schema, err := client.GetTeamSchema(ctx, issue.TeamID)
 	if err != nil {
-		return err
+		return linear.Issue{}, err
 	}
 	stateID, ok := schema.FindStateID(state)
 	if !ok {
-		return &MissingStateError{TeamKey: issue.TeamKey, State: state}
+		return linear.Issue{}, &MissingStateError{TeamKey: issue.TeamKey, State: state}
 	}
-	_, err = client.UpdateIssueState(ctx, issue.ID, stateID)
-	return err
+	return client.UpdateIssueState(ctx, issue.ID, stateID)
 }
 
 func resolvePolicyForAnswerCheck(ctx context.Context, client AnswerClient, projectRef string, issue linear.Issue) (linear.ProjectPolicy, error) {

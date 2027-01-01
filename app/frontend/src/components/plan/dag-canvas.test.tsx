@@ -316,6 +316,83 @@ describe("DagCanvas interactions", () => {
     expect(onSelectIssue).toHaveBeenCalledTimes(3);
   });
 
+  it("renders Milestones, collapse toggle, bundled ×N edges, Superseded badge, and clickable minimap panning", () => {
+    const milestones = [
+      { id: "ms-0", name: "M0 · Core", sort_order: 1 },
+      { id: "ms-1", name: "M1 · UI", sort_order: 2 },
+    ];
+    const issues: PlanIssue[] = [
+      makeIssue("SHL-1", { milestone_id: "ms-0", canonical_state: "Done", bucket: "DONE" }),
+      makeIssue("SHL-2", { milestone_id: "ms-0", canonical_state: "Done", bucket: "DONE" }),
+      makeIssue("SHL-3", {
+        milestone_id: "ms-1",
+        blocked_by: ["SHL-1", "SHL-2"],
+        canonical_state: "Ready",
+        bucket: "AI_READY",
+      }),
+      makeIssue("SHL-4", {
+        milestone_id: "ms-1",
+        canonical_state: "Canceled",
+        bucket: "CANCELED",
+        superseded_by: "SHL-250",
+      }),
+    ];
+
+    const layout = computeDagLayout(issues, undefined, {
+      milestones,
+      collapsedMilestoneIds: new Set(["ms-0"]),
+    });
+    const onToggleMilestone = vi.fn();
+    const onViewportChange = vi.fn();
+
+    render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="ALL"
+        onSelectIssue={vi.fn()}
+        onToggleMilestone={onToggleMilestone}
+        onViewportChange={onViewportChange}
+      />,
+    );
+
+    // Collapsed milestone summary card and toggle button
+    expect(screen.getByTestId("milestone-card-ms-0")).toBeInTheDocument();
+    expect(screen.getByTestId("milestone-frame-ms-1")).toBeInTheDocument();
+    expect(screen.getByTestId("dag-edge-bundle-__ms__:ms-0->SHL-3")).toHaveTextContent("×2");
+    expect(screen.getByTestId("dag-superseded-badge-SHL-4")).toHaveTextContent("Superseded → SHL-250");
+
+    fireEvent.click(screen.getByTestId("milestone-toggle-ms-0"));
+    expect(onToggleMilestone).toHaveBeenCalledWith("ms-0");
+
+    // Clickable minimap pans viewport and notifies onViewportChange(..., "pan")
+    const vp = screen.getByTestId("dag-viewport");
+    const canvas = screen.getByTestId("dag-canvas");
+    const minimapSvg = screen.getByTestId("dag-minimap-svg");
+    mockViewportRect(vp, { left: 0, top: 0, width: 800, height: 600 });
+    vi.spyOn(minimapSvg, "getBoundingClientRect").mockReturnValue({
+      x: 650,
+      y: 500,
+      left: 650,
+      top: 500,
+      width: 124,
+      height: 68,
+      right: 774,
+      bottom: 568,
+      toJSON: () => ({}),
+    });
+
+    const before = parseCanvasTransform(canvas);
+    fireEvent.pointerDown(minimapSvg, { button: 0, clientX: 760, clientY: 550 });
+    fireEvent.pointerUp(minimapSvg, { clientX: 760, clientY: 550 });
+    const after = parseCanvasTransform(canvas);
+    expect(after.x).not.toBe(before.x);
+    expect(onViewportChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ x: after.x, y: after.y, scale: after.scale }),
+      "pan",
+    );
+  });
+
   it("hydrates persisted initialViewport without auto-fit overwrite and emits onViewportChange for pan, zoomCommand, and Fit", () => {
     const layout = makeSampleLayout();
     const onViewportChange = vi.fn();
@@ -381,5 +458,58 @@ describe("DagCanvas interactions", () => {
       expect.objectContaining({ y: 6 }),
       "fit",
     );
+  });
+
+  it("keeps collapsed Milestone summary cards un-dimmed when filtering by AI_READY, WAITING_CAPACITY, or CANCELED", () => {
+    const milestones = [
+      { id: "ms-ready", name: "M0 · Ready", sort_order: 1 },
+      { id: "ms-cap", name: "M1 · Capacity", sort_order: 2 },
+      { id: "ms-can", name: "M2 · Canceled", sort_order: 3 },
+    ];
+    const issues: PlanIssue[] = [
+      makeIssue("SHL-1", { milestone_id: "ms-ready", canonical_state: "Ready", bucket: "AI_READY" }),
+      makeIssue("SHL-2", { milestone_id: "ms-cap", canonical_state: "Ready", bucket: "WAITING_CAPACITY" }),
+      makeIssue("SHL-3", { milestone_id: "ms-can", canonical_state: "Canceled", bucket: "CANCELED" }),
+    ];
+    const layout = computeDagLayout(issues, undefined, {
+      milestones,
+      collapsedMilestoneIds: new Set(["ms-ready", "ms-cap", "ms-can"]),
+    });
+
+    const { rerender } = render(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="AI_READY"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("milestone-card-ms-ready")).toHaveClass("opacity-100");
+    expect(screen.getByTestId("milestone-card-ms-cap")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-25");
+
+    rerender(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="WAITING_CAPACITY"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("milestone-card-ms-ready")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-cap")).toHaveClass("opacity-100");
+    expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-25");
+
+    rerender(
+      <DagCanvas
+        layout={layout}
+        selectedKey={null}
+        filterBucket="CANCELED"
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("milestone-card-ms-ready")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-cap")).toHaveClass("opacity-25");
+    expect(screen.getByTestId("milestone-card-ms-can")).toHaveClass("opacity-100");
   });
 });

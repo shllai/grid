@@ -296,6 +296,18 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 				"labels":{"nodes":[{"name":"build","parent":{"name":"kind"}}]},
 				"relations":{"nodes":[]},"inverseRelations":{"nodes":[]},"comments":{"nodes":[]}
 			}}}`))
+		case strings.Contains(q, "team(id:"):
+			_, _ = w.Write([]byte(`{"data":{"team":{
+				"id":"t1","key":"SHL",
+				"states":{"nodes":[
+					{"id":"s-backlog","name":"Backlog","type":"backlog","color":"#95a2b3"},
+					{"id":"s-ready","name":"Ready","type":"unstarted","color":"#5e6ad2"},
+					{"id":"s-prog","name":"In Progress","type":"started","color":"#f2c94c"},
+					{"id":"s-done","name":"Done","type":"completed","color":"#26b5ce"},
+					{"id":"s-cancel","name":"Canceled","type":"canceled","color":"#95a2b3"}
+				]},
+				"labels":{"nodes":[]}
+			}}}`))
 		case strings.Contains(q, "commentCreate"):
 			vars, _ := body["variables"].(map[string]any)
 			in, _ := vars["input"].(map[string]any)

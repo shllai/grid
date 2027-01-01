@@ -204,6 +204,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	if policy.Authority == "" {
 		policy = linear.DefaultPolicy()
 	}
+	dispatchPaused := linear.IsPlanPaused(g.Project)
+	res.DispatchPaused = dispatchPaused
 
 	var opSnap PlanOperatorSnapshot
 	if env.PlanOperator != nil {
@@ -348,7 +350,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// repair Linear to In Progress without spawning a duplicate tab.
 		// When live panes are known and the spawned pane is gone, fall through
 		// to retry instead of repairing a dead attempt.
-		if iss.CanonicalState == linear.StateReady && linear.IsAutoDispatchedMode(effMode) && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
+		if !dispatchPaused && iss.CanonicalState == linear.StateReady && linear.IsAutoDispatchedMode(effMode) && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
 			(paneAlive(apItem, panes) ||
 				(apItem.Pane == "" && len(apItem.EscalatedKeys) == 0) ||
 				(env.LivePanes == nil && len(apItem.EscalatedKeys) == 0)) {
@@ -357,20 +359,22 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		if rk := retryKindFor(*iss, policy, apItem, hasAP, panes); rk != retryNone {
-			// The attempt is dropped only at dispatch: until then its record of
-			// the worktree must survive.
-			switch {
-			case !panesKnown:
-				res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
-			case opts.DryRun:
-				retries[iss.Identifier] = rk
-			case rk == retryDead && env.DropDead != nil:
-				retries[iss.Identifier] = rk
-			case rk == retryFinished && env.DropRetryable != nil:
-				retries[iss.Identifier] = rk
+		if !dispatchPaused {
+			if rk := retryKindFor(*iss, policy, apItem, hasAP, panes); rk != retryNone {
+				// The attempt is dropped only at dispatch: until then its record of
+				// the worktree must survive.
+				switch {
+				case !panesKnown:
+					res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
+				case opts.DryRun:
+					retries[iss.Identifier] = rk
+				case rk == retryDead && env.DropDead != nil:
+					retries[iss.Identifier] = rk
+				case rk == retryFinished && env.DropRetryable != nil:
+					retries[iss.Identifier] = rk
+				}
+				continue
 			}
-			continue
 		}
 
 		// Auto-reconcile a stale missing-result escalation once a delayed
@@ -631,249 +635,251 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 	var newlyDispatched bool
 	var dispatchedAny bool
-	for _, ci := range preDispatch.AIFrontier {
-		iss := ci.Issue
-		effExecMode := ci.EffectiveMode
-		modeSource := ci.ModeSource
-		if effExecMode == "" {
-			effExecMode, modeSource = linear.ResolveExecutionMode(iss, policy)
-		}
-
-		//exhaustive:enforce
-		switch effExecMode {
-		case linear.ExecutionModeHuman, "":
-			continue
-		case linear.ExecutionModeOperator:
-			// Never spawn a worker Tab for operator mode; leave queued in Ready
-			// when Plan Operator is absent or busy, or ready for `grid plan claim`.
-			switch {
-			case opSnap.TabID == "":
-				res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (no Plan Operator Tab assigned)", iss.Identifier))
-			case opSnap.Busy:
-				res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (Plan Operator %s busy)", iss.Identifier, opSnap.TabID))
-			default:
-				res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (ready for Plan Operator %s: grid plan claim %s)", iss.Identifier, opSnap.TabID, iss.Identifier))
+	if !dispatchPaused {
+		for _, ci := range preDispatch.AIFrontier {
+			iss := ci.Issue
+			effExecMode := ci.EffectiveMode
+			modeSource := ci.ModeSource
+			if effExecMode == "" {
+				effExecMode, modeSource = linear.ResolveExecutionMode(iss, policy)
 			}
-			continue
-		case linear.ExecutionModeFab, linear.ExecutionModeCode, linear.ExecutionModeAgent:
-		}
 
-		itemID := AutopilotItemID(planKey, iss.Identifier)
-		rk := retries[iss.Identifier]
-		prevAtt, exists := queueByID[itemID]
-		if exists && rk == retryNone {
-			continue
-		}
-		if reason := capacity.HoldForMode(effExecMode); reason != "" {
-			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (%s)", iss.Identifier, reason))
-			continue
-		}
-
-		// Resolve target repo path via hop / workspace operator root.
-		repoPath := ""
-		if env.ResolveRepo != nil {
-			r, rErr := env.ResolveRepo(ctx, iss.Repo, policy.DefaultRepo)
-			if rErr != nil || strings.TrimSpace(r) == "" {
-				idx := idxByKey[iss.Identifier]
-				var (
-					msg     string
-					detail  = "unresolvable repo: " + iss.Repo
-					repoErr *RepoResolutionError
-				)
-				if errors.As(rErr, &repoErr) {
-					msg = FormatRepoRecoveryComment(repoErr)
-					detail = fmt.Sprintf("repo %s (%s)", cmp.Or(repoErr.RepoName, iss.Repo), repoErr.Reason)
-				} else {
-					msg = fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
+			//exhaustive:enforce
+			switch effExecMode {
+			case linear.ExecutionModeHuman, "":
+				continue
+			case linear.ExecutionModeOperator:
+				// Never spawn a worker Tab for operator mode; leave queued in Ready
+				// when Plan Operator is absent or busy, or ready for `grid plan claim`.
+				switch {
+				case opSnap.TabID == "":
+					res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (no Plan Operator Tab assigned)", iss.Identifier))
+				case opSnap.Busy:
+					res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (Plan Operator %s busy)", iss.Identifier, opSnap.TabID))
+				default:
+					res.QueuedOperator = append(res.QueuedOperator, fmt.Sprintf("%s (ready for Plan Operator %s: grid plan claim %s)", iss.Identifier, opSnap.TabID, iss.Identifier))
 				}
-				flagIssueAlert(idx, msg, ActionEscalate, detail, "", "")
+				continue
+			case linear.ExecutionModeFab, linear.ExecutionModeCode, linear.ExecutionModeAgent:
+			}
+
+			itemID := AutopilotItemID(planKey, iss.Identifier)
+			rk := retries[iss.Identifier]
+			prevAtt, exists := queueByID[itemID]
+			if exists && rk == retryNone {
 				continue
 			}
-			repoPath = r
-		}
-
-		// Fail-closed fab/ guard for explicit fab mode (iss.ExecutionMode == fab
-		// or default_mode == fab) rather than silently downgrading to code.
-		if effExecMode == linear.ExecutionModeFab && env.HasFab != nil && !env.HasFab(repoPath) {
-			if iss.ExecutionMode == linear.ExecutionModeFab || modeSource == linear.ExecutionModeSourcePlanDefault {
-				idx := idxByKey[iss.Identifier]
-				msg := fmt.Sprintf("Escalated by Plan Machine: issue %s is configured for `fab` execution mode, but repo `%s` has no `fab/` directory. Initialize fab or switch the issue mode to `code`.", iss.Identifier, repoPath)
-				flagIssueAlert(idx, msg, ActionEscalate, "fab mode requires fab/ directory in "+repoPath, "", "")
+			if reason := capacity.HoldForMode(effExecMode); reason != "" {
+				res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (%s)", iss.Identifier, reason))
 				continue
 			}
-			effExecMode = linear.ExecutionModeCode
-		}
 
-		// Claim-before-spawn guard: re-read issue from Linear before spawning
-		// to prevent duplicate spawns across hosts or concurrent ticks.
-		if !opts.DryRun {
-			fresh, fErr := env.Linear.GetIssue(ctx, iss.ID)
-			if fErr != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim check: %v", iss.Identifier, fErr))
-				continue
-			}
-			if fresh.CanonicalState != linear.StateReady {
-				continue
-			}
-		}
-
-		// Enqueue into Autopilot with orthogonal execution fields (Plan Machine owns DAG readiness).
-		packet := BuildContextPacket(g, iss)
-		plain := effExecMode != linear.ExecutionModeFab
-		runner := autopilot.RunnerFab
-		if plain {
-			runner = autopilot.RunnerPlain
-		}
-		deliverable := autopilot.DeliverableResult
-		if linear.IsPRProducingMode(effExecMode) {
-			deliverable = autopilot.DeliverablePR
-		}
-		effMergeMode := effectiveIssueMode(iss, policy)
-		stackStrategy := autopilot.StackStrategyNone
-		if linear.IsPRProducingMode(effExecMode) {
-			switch effMergeMode {
-			case linear.MergeModeStackedPRs:
-				stackStrategy = autopilot.StackStrategyStacked
-			case linear.MergeModeCherryPickLadder:
-				stackStrategy = autopilot.StackStrategyCherryPick
-			}
-		}
-		autoMerge := dispatchAutoMergeForMode(policy, effExecMode, effMergeMode)
-		var needsCodeFrom []string
-		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
-			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, planKey, g, iss, policy, repoPath, queueByID)
-			if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 1 {
-				stackStrategy = autopilot.StackStrategyCherryPick
-			}
-		}
-		entryBase := dispatchBaseBranchForMode(policy, effExecMode, stackStrategy, needsCodeFrom)
-		nextSeq := 1
-		if exists && prevAtt.AttemptSeq > 0 {
-			nextSeq = prevAtt.AttemptSeq + 1
-		}
-		entry := autopilot.Entry{
-			ID:              itemID,
-			Repo:            repoPath,
-			Base:            entryBase,
-			Task:            packet,
-			Plain:           plain,
-			Runner:          runner,
-			Deliverable:     deliverable,
-			NeedsCodeFrom:   needsCodeFrom,
-			StackStrategy:   stackStrategy,
-			AutoMerge:       &autoMerge,
-			UpstreamResults: captureUpstreamResults(g, iss),
-			ExecutionMode:   string(effExecMode),
-			AttemptSeq:      nextSeq,
-			DispatchedAt:    env.now().UTC().Format(time.RFC3339),
-		}
-
-		idx := idxByKey[iss.Identifier]
-		if opts.DryRun {
-			baseDetail := ""
-			if entryBase != "" {
-				baseDetail = ", base=" + entryBase
-			}
-			res.Actions = append(res.Actions, Action{
-				Kind:     ActionDispatch,
-				IssueKey: iss.Identifier,
-				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v%s, repo=%s, unlocks=%d)", effExecMode, runner, deliverable, stackStrategy, autoMerge, baseDetail, repoPath, ci.UnlockCount),
-				Applied:  false,
-			})
-			res.Changed = true
-			dispatchedAny = true
-			capacity.Take()
-			continue
-		}
-
-		stID, ok := schema.FindStateID(linear.StateInProgress)
-		if !ok {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: missing In Progress state", iss.Identifier))
-			continue
-		}
-
-		// A retry that cannot start must not touch local or Linear state.
-		if rk != retryNone {
-			var err error
-			if rk == retryFinished && env.CheckRetryable != nil {
-				err = env.CheckRetryable(ctx, itemID)
-			} else if rk == retryDead && env.CheckDead != nil {
-				err = env.CheckDead(ctx, itemID)
-			}
-			var stuck *autopilot.StuckError
-			if errors.As(err, &stuck) {
-				note := fmt.Sprintf("Escalated by Plan Machine: the retry cannot start in workspace `%s`. %s. Then retry.", env.Workspace, stuck)
-				flagIssueAlert(idx, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
-				continue
-			}
-			if err != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, err))
-				continue
-			}
-			if rk == retryFinished {
-				if _, dErr := env.DropRetryable(ctx, itemID); dErr != nil {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+			// Resolve target repo path via hop / workspace operator root.
+			repoPath := ""
+			if env.ResolveRepo != nil {
+				r, rErr := env.ResolveRepo(ctx, iss.Repo, policy.DefaultRepo)
+				if rErr != nil || strings.TrimSpace(r) == "" {
+					idx := idxByKey[iss.Identifier]
+					var (
+						msg     string
+						detail  = "unresolvable repo: " + iss.Repo
+						repoErr *RepoResolutionError
+					)
+					if errors.As(rErr, &repoErr) {
+						msg = FormatRepoRecoveryComment(repoErr)
+						detail = fmt.Sprintf("repo %s (%s)", cmp.Or(repoErr.RepoName, iss.Repo), repoErr.Reason)
+					} else {
+						msg = fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
+					}
+					flagIssueAlert(idx, msg, ActionEscalate, detail, "", "")
 					continue
 				}
-			} else if rk == retryDead {
-				left, dErr := env.DropDead(ctx, itemID)
-				if dErr != nil {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+				repoPath = r
+			}
+
+			// Fail-closed fab/ guard for explicit fab mode (iss.ExecutionMode == fab
+			// or default_mode == fab) rather than silently downgrading to code.
+			if effExecMode == linear.ExecutionModeFab && env.HasFab != nil && !env.HasFab(repoPath) {
+				if iss.ExecutionMode == linear.ExecutionModeFab || modeSource == linear.ExecutionModeSourcePlanDefault {
+					idx := idxByKey[iss.Identifier]
+					msg := fmt.Sprintf("Escalated by Plan Machine: issue %s is configured for `fab` execution mode, but repo `%s` has no `fab/` directory. Initialize fab or switch the issue mode to `code`.", iss.Identifier, repoPath)
+					flagIssueAlert(idx, msg, ActionEscalate, "fab mode requires fab/ directory in "+repoPath, "", "")
 					continue
 				}
-				entry.Leftover = left
+				effExecMode = linear.ExecutionModeCode
 			}
-		}
 
-		// Crash-safe Autopilot-first dispatch: persist locally into
-		// state.yaml BEFORE moving Linear to In Progress. If Enqueue
-		// fails (including ErrQueueBusy), Linear is untouched; if Linear fails
-		// after Enqueue succeeds, the next tick's ActionRepairClaim heals it
-		// with zero duplicate spawns.
-		if env.Enqueue != nil {
-			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMergeMode); qErr != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
-				if entry.Leftover.Worktree != "" {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: remove the earlier worktree %s before the next attempt", iss.Identifier, entry.Leftover.Worktree))
+			// Claim-before-spawn guard: re-read issue from Linear before spawning
+			// to prevent duplicate spawns across hosts or concurrent ticks.
+			if !opts.DryRun {
+				fresh, fErr := env.Linear.GetIssue(ctx, iss.ID)
+				if fErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim check: %v", iss.Identifier, fErr))
+					continue
 				}
+				if fresh.CanonicalState != linear.StateReady {
+					continue
+				}
+			}
+
+			// Enqueue into Autopilot with orthogonal execution fields (Plan Machine owns DAG readiness).
+			packet := BuildContextPacket(g, iss)
+			plain := effExecMode != linear.ExecutionModeFab
+			runner := autopilot.RunnerFab
+			if plain {
+				runner = autopilot.RunnerPlain
+			}
+			deliverable := autopilot.DeliverableResult
+			if linear.IsPRProducingMode(effExecMode) {
+				deliverable = autopilot.DeliverablePR
+			}
+			effMergeMode := effectiveIssueMode(iss, policy)
+			stackStrategy := autopilot.StackStrategyNone
+			if linear.IsPRProducingMode(effExecMode) {
+				switch effMergeMode {
+				case linear.MergeModeStackedPRs:
+					stackStrategy = autopilot.StackStrategyStacked
+				case linear.MergeModeCherryPickLadder:
+					stackStrategy = autopilot.StackStrategyCherryPick
+				}
+			}
+			autoMerge := dispatchAutoMergeForMode(policy, effExecMode, effMergeMode)
+			var needsCodeFrom []string
+			if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
+				needsCodeFrom = resolveNeedsCodeFrom(ctx, env, planKey, g, iss, policy, repoPath, queueByID)
+				if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 1 {
+					stackStrategy = autopilot.StackStrategyCherryPick
+				}
+			}
+			entryBase := dispatchBaseBranchForMode(policy, effExecMode, stackStrategy, needsCodeFrom)
+			nextSeq := 1
+			if exists && prevAtt.AttemptSeq > 0 {
+				nextSeq = prevAtt.AttemptSeq + 1
+			}
+			entry := autopilot.Entry{
+				ID:              itemID,
+				Repo:            repoPath,
+				Base:            entryBase,
+				Task:            packet,
+				Plain:           plain,
+				Runner:          runner,
+				Deliverable:     deliverable,
+				NeedsCodeFrom:   needsCodeFrom,
+				StackStrategy:   stackStrategy,
+				AutoMerge:       &autoMerge,
+				UpstreamResults: captureUpstreamResults(g, iss),
+				ExecutionMode:   string(effExecMode),
+				AttemptSeq:      nextSeq,
+				DispatchedAt:    env.now().UTC().Format(time.RFC3339),
+			}
+
+			idx := idxByKey[iss.Identifier]
+			if opts.DryRun {
+				baseDetail := ""
+				if entryBase != "" {
+					baseDetail = ", base=" + entryBase
+				}
+				res.Actions = append(res.Actions, Action{
+					Kind:     ActionDispatch,
+					IssueKey: iss.Identifier,
+					Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v%s, repo=%s, unlocks=%d)", effExecMode, runner, deliverable, stackStrategy, autoMerge, baseDetail, repoPath, ci.UnlockCount),
+					Applied:  false,
+				})
+				res.Changed = true
+				dispatchedAny = true
+				capacity.Take()
 				continue
 			}
-		}
 
-		if _, uErr := env.Linear.UpdateIssueState(ctx, iss.ID, stID); uErr != nil {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s mirror In Progress: %v", iss.Identifier, uErr))
-			continue
-		}
+			stID, ok := schema.FindStateID(linear.StateInProgress)
+			if !ok {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s: missing In Progress state", iss.Identifier))
+				continue
+			}
 
-		// Refresh queue snapshot briefly to stamp @rk_win_plan_issue on the newly opened tab.
-		var tabURL string
-		if env.QueueSnapshot != nil {
-			if freshQ, err := env.QueueSnapshot(ctx); err == nil {
-				for _, qit := range freshQ {
-					if qit.ID == itemID && qit.Pane != "" {
-						tabURL = stampAndResolveTab(ctx, env, qit.Pane, iss.Identifier, false)
-						break
+			// A retry that cannot start must not touch local or Linear state.
+			if rk != retryNone {
+				var err error
+				if rk == retryFinished && env.CheckRetryable != nil {
+					err = env.CheckRetryable(ctx, itemID)
+				} else if rk == retryDead && env.CheckDead != nil {
+					err = env.CheckDead(ctx, itemID)
+				}
+				var stuck *autopilot.StuckError
+				if errors.As(err, &stuck) {
+					note := fmt.Sprintf("Escalated by Plan Machine: the retry cannot start in workspace `%s`. %s. Then retry.", env.Workspace, stuck)
+					flagIssueAlert(idx, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
+					continue
+				}
+				if err != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, err))
+					continue
+				}
+				if rk == retryFinished {
+					if _, dErr := env.DropRetryable(ctx, itemID); dErr != nil {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+						continue
+					}
+				} else if rk == retryDead {
+					left, dErr := env.DropDead(ctx, itemID)
+					if dErr != nil {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+						continue
+					}
+					entry.Leftover = left
+				}
+			}
+
+			// Crash-safe Autopilot-first dispatch: persist locally into
+			// state.yaml BEFORE moving Linear to In Progress. If Enqueue
+			// fails (including ErrQueueBusy), Linear is untouched; if Linear fails
+			// after Enqueue succeeds, the next tick's ActionRepairClaim heals it
+			// with zero duplicate spawns.
+			if env.Enqueue != nil {
+				if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMergeMode); qErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
+					if entry.Leftover.Worktree != "" {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: remove the earlier worktree %s before the next attempt", iss.Identifier, entry.Leftover.Worktree))
+					}
+					continue
+				}
+			}
+
+			if _, uErr := env.Linear.UpdateIssueState(ctx, iss.ID, stID); uErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s mirror In Progress: %v", iss.Identifier, uErr))
+				continue
+			}
+
+			// Refresh queue snapshot briefly to stamp @rk_win_plan_issue on the newly opened tab.
+			var tabURL string
+			if env.QueueSnapshot != nil {
+				if freshQ, err := env.QueueSnapshot(ctx); err == nil {
+					for _, qit := range freshQ {
+						if qit.ID == itemID && qit.Pane != "" {
+							tabURL = stampAndResolveTab(ctx, env, qit.Pane, iss.Identifier, false)
+							break
+						}
 					}
 				}
 			}
-		}
-		if tabURL != "" {
-			_, _ = env.Linear.CreateComment(ctx, iss.ID, fmt.Sprintf("Dispatched in HexoKit workspace `%s`: %s", env.Workspace, tabURL))
-		}
+			if tabURL != "" {
+				_, _ = env.Linear.CreateComment(ctx, iss.ID, fmt.Sprintf("Dispatched in HexoKit workspace `%s`: %s", env.Workspace, tabURL))
+			}
 
-		g.Issues[idx].StateName = linear.StateInProgress
-		g.Issues[idx].CanonicalState = linear.StateInProgress
-		res.Actions = append(res.Actions, Action{
-			Kind:     ActionDispatch,
-			IssueKey: iss.Identifier,
-			Detail:   fmt.Sprintf("dispatched %s (runner=%s, deliverable=%s, unlocks=%d)", effExecMode, runner, deliverable, ci.UnlockCount),
-			Applied:  true,
-			TabURL:   tabURL,
-		})
-		res.Changed = true
-		newlyDispatched = true
-		dispatchedAny = true
-		capacity.Take()
+			g.Issues[idx].StateName = linear.StateInProgress
+			g.Issues[idx].CanonicalState = linear.StateInProgress
+			res.Actions = append(res.Actions, Action{
+				Kind:     ActionDispatch,
+				IssueKey: iss.Identifier,
+				Detail:   fmt.Sprintf("dispatched %s (runner=%s, deliverable=%s, unlocks=%d)", effExecMode, runner, deliverable, ci.UnlockCount),
+				Applied:  true,
+				TabURL:   tabURL,
+			})
+			res.Changed = true
+			newlyDispatched = true
+			dispatchedAny = true
+			capacity.Take()
+		}
 	}
 
 	// ── 6. QUIESCENCE & NOTIFICATIONS ────────────────────────────────────────
@@ -882,7 +888,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	res.HITLQuiescent = finalFrontier.HITLQuiescent
 	res.PlanComplete = finalFrontier.PlanComplete
 
-	syncProjectStatus(ctx, env, g, finalFrontier, dispatchedAny, &res, opts.DryRun)
+	if !dispatchPaused {
+		syncProjectStatus(ctx, env, g, finalFrontier, dispatchedAny, &res, opts.DryRun)
+	}
 	notifyHuman(ctx, env, planKey, g, &res, opts.DryRun)
 
 	// If any issue moved to Done and newly unblocked work may need a follow-up

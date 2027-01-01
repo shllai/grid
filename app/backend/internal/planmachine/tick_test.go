@@ -2565,3 +2565,192 @@ func TestTick_ManualMergeCompletesAlreadyAlertedBuild(t *testing.T) {
 		t.Fatalf("expected PlanComplete=true after manual merges, got %+v", r2)
 	}
 }
+
+func TestTick_PausedPlanGatesDispatchWhileReconcilingLiveWorkers(t *testing.T) {
+	t.Run("project state paused gates dispatch, repair, and retries while completing merged running work", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:   linear.AuthorityDeliver,
+				MergeMode:   linear.MergeModeMergeAuto,
+				ReviewCap:   3,
+				DefaultRepo: "grid",
+				BaseBranch:  "main",
+			},
+			// Running worker whose PR merged -> still reconciles to Done while paused.
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Running merged", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateInProgress},
+			// Eligible Ready leaf -> MUST NOT be dispatched while paused.
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Ready leaf", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateReady},
+			// Ready leaf with existing live AP entry -> MUST NOT trigger ActionRepairClaim while paused.
+			linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Unrepaired claim", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateReady},
+			// Ready leaf with dead AP entry -> MUST NOT trigger retry drop/re-dispatch while paused.
+			linear.Issue{ID: "i4", Identifier: "SHL-4", Title: "Dead retryable", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateReady},
+		)
+		fl.graph.Project.State = string(linear.ProjectStatusPaused)
+
+		planKey, _ := operator.NewPlanKey("shllai", "abc")
+		var enqueued []autopilot.Entry
+		var dropped []string
+		panes := map[string]operator.PaneInfo{
+			"%1": {PaneID: "%1", AgentState: "active"},
+			"%3": {PaneID: "%3", AgentState: "active"},
+		}
+		queue := []autopilot.QueueSnapshotItem{
+			{ID: AutopilotItemID(planKey, "SHL-1"), Pane: "%1", Repo: "/tmp/grid", ExecutionMode: "code"},
+			{ID: AutopilotItemID(planKey, "SHL-3"), Pane: "%3", Repo: "/tmp/grid", ExecutionMode: "code"},
+			{ID: AutopilotItemID(planKey, "SHL-4"), Pane: "%9", Done: true, Repo: "/tmp/grid", ExecutionMode: "code"},
+		}
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-1": {Number: 51, URL: "https://github.com/org/grid/pull/51", Title: "Merged", State: PRMerged},
+		}}
+
+		env := Env{
+			Linear:  fl,
+			PlanKey: planKey,
+			PR:      prp,
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+				return panes, nil
+			},
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return queue, nil
+			},
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+			DropRetryable: func(_ context.Context, id string) (autopilot.Leftover, error) {
+				dropped = append(dropped, id)
+				return autopilot.Leftover{}, nil
+			},
+			ResolveRepo: func(context.Context, string, string) (string, error) {
+				return "/tmp/grid", nil
+			},
+		}
+
+		res, err := Tick(context.Background(), env, "abc", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if !res.DispatchPaused {
+			t.Fatal("expected res.DispatchPaused=true")
+		}
+		if len(enqueued) != 0 {
+			t.Errorf("paused plan must enqueue 0 issues, got %+v", enqueued)
+		}
+		if len(dropped) != 0 {
+			t.Errorf("paused plan must drop 0 retries, got %v", dropped)
+		}
+		for _, act := range res.Actions {
+			if act.Kind == ActionDispatch || act.Kind == ActionRepairClaim {
+				t.Errorf("unexpected action %s while paused: %+v", act.Kind, act)
+			}
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateDone {
+			t.Errorf("SHL-1 merged PR must still reconcile to Done while paused, got %s", fl.graph.Issues[0].CanonicalState)
+		}
+		if fl.graph.Issues[1].CanonicalState != linear.StateReady || fl.graph.Issues[2].CanonicalState != linear.StateReady || fl.graph.Issues[3].CanonicalState != linear.StateReady {
+			t.Errorf("Ready leaves must stay Ready while paused: %s %s %s", fl.graph.Issues[1].CanonicalState, fl.graph.Issues[2].CanonicalState, fl.graph.Issues[3].CanonicalState)
+		}
+	})
+
+	t.Run("policy paused fallback also gates dispatch", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:   linear.AuthorityBuild,
+				MergeMode:   linear.MergeModeMergeAuto,
+				ReviewCap:   3,
+				DefaultRepo: "grid",
+				Paused:      true,
+			},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Ready leaf", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateReady},
+		)
+		fl.graph.Project.State = string(linear.ProjectStatusStarted)
+		var enqueued []autopilot.Entry
+		planKey, _ := operator.NewPlanKey("shllai", "abc")
+		env := Env{
+			Linear:  fl,
+			PlanKey: planKey,
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		res, err := Tick(context.Background(), env, "abc", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if !res.DispatchPaused || len(enqueued) != 0 || fl.graph.Issues[0].CanonicalState != linear.StateReady {
+			t.Fatalf("expected paused fallback to gate dispatch, got paused=%v enqueued=%d state=%s", res.DispatchPaused, len(enqueued), fl.graph.Issues[0].CanonicalState)
+		}
+	})
+}
+
+func TestTick_BacklogWithLiveOrExitedAttemptNeverRepairedOrDispatched(t *testing.T) {
+	fl := newFakeLinear(
+		linear.ProjectPolicy{
+			Authority:   linear.AuthorityBuild,
+			MergeMode:   linear.MergeModeMergeAuto,
+			ReviewCap:   3,
+			DefaultRepo: "grid",
+		},
+		linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Live worker moved to Backlog", ExecutionMode: linear.ExecutionModeCode, CanonicalState: linear.StateBacklog},
+		linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Exited worker moved to Backlog", ExecutionMode: linear.ExecutionModeAgent, CanonicalState: linear.StateBacklog},
+	)
+	planKey, _ := operator.NewPlanKey("shllai", "abc")
+	var enqueued []autopilot.Entry
+	var dropped []string
+	var stamped []string
+	panes := map[string]operator.PaneInfo{
+		"%1": {PaneID: "%1", AgentState: "active"},
+	}
+	queue := []autopilot.QueueSnapshotItem{
+		{ID: AutopilotItemID(planKey, "SHL-1"), Pane: "%1", Repo: "/tmp/grid", ExecutionMode: "code"},
+		{ID: AutopilotItemID(planKey, "SHL-2"), Pane: "%2", Done: true, Repo: "/tmp/grid", ExecutionMode: "agent"},
+	}
+
+	env := Env{
+		Linear:  fl,
+		PlanKey: planKey,
+		LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+			return panes, nil
+		},
+		QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return queue, nil
+		},
+		Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+			enqueued = append(enqueued, entries...)
+			return nil
+		},
+		DropDead: func(_ context.Context, id string) (autopilot.Leftover, error) {
+			dropped = append(dropped, id)
+			return autopilot.Leftover{}, nil
+		},
+		DropRetryable: func(_ context.Context, id string) (autopilot.Leftover, error) {
+			dropped = append(dropped, id)
+			return autopilot.Leftover{}, nil
+		},
+		StampTab: func(_ context.Context, paneID, key string) error {
+			stamped = append(stamped, paneID+":"+key)
+			return nil
+		},
+		ResolveRepo: func(context.Context, string, string) (string, error) {
+			return "/tmp/grid", nil
+		},
+	}
+
+	res, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if len(enqueued) != 0 || len(dropped) != 0 || len(res.Actions) != 0 {
+		t.Fatalf("Backlog issues must never repair/retry/dispatch: enqueued=%+v dropped=%v actions=%+v", enqueued, dropped, res.Actions)
+	}
+	if _, alive := panes["%1"]; !alive {
+		t.Fatal("live worker pane for Backlog issue must remain untouched")
+	}
+	_ = stamped
+	for _, iss := range fl.graph.Issues {
+		if iss.CanonicalState != linear.StateBacklog {
+			t.Errorf("%s state changed to %s, want Backlog", iss.Identifier, iss.CanonicalState)
+		}
+	}
+}

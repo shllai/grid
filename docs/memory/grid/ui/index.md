@@ -13,7 +13,7 @@ description: "Grid.app and React views, terminal rendering, controls, navigation
 |------|-------------|
 | [desktop-shell](desktop-shell.md) | Local UI delivery, Electron IPC and request boundaries, direct and SSH hosts, guest partitions, deep links and desktop recovery. |
 | [grid-terminal](grid-terminal.md) | Grid terminal renderer and HMXP v1 state, host-keyed streams, shared GPU atlas, canvas sizing, sequence checks, recovery and the dev harness. |
-| [plans](plans.md) | Plans sidebar, multi-account project discovery, Link Linear project dialog, first-class kind:plan Tabs with read-many per-Tab viewports, /plan/$id DAG route, issue inspector, and execution-host controls. |
+| [plans](plans.md) | Plans sidebar, project discovery and linking, first-class kind:plan Tabs with per-Tab viewports and 3-layer Milestone DAG, /plan/$id route, issue inspector state controls, and pause/retarget UI. |
 | [routes-and-shell](routes-and-shell.md) | TanStack route vocabulary, canonical /tab_<12> routing, shell composition, host-scoped HTTP and WebSocket routing, API negotiation and offline recovery. |
 | [settings](settings.md) | Single shared SettingsSurface across inline kind:settings Tabs and ?settings= overlay, canonical section destinations, scopes, host and desktop preference persistence, and Linear account controls. |
 | [shortcuts](shortcuts.md) | Platform-specific Grid chord resolution, v2 Page/Pane/Tab creation and close shortcuts, dialog and editor focus, command palette integration and terminal input dispatch. |

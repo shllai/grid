@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   retryPlanIssue: vi.fn(),
   cloneAndRetryPlanIssue: vi.fn(),
   getGridOpStatus: vi.fn(),
+  movePlanIssue: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -19,6 +20,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
   retryPlanIssue: mocks.retryPlanIssue,
   cloneAndRetryPlanIssue: mocks.cloneAndRetryPlanIssue,
   getGridOpStatus: mocks.getGridOpStatus,
+  movePlanIssue: mocks.movePlanIssue,
 }));
 
 function makeDetail(issue: PlanIssue): PlanDetail {
@@ -326,5 +328,195 @@ describe("IssueInspector execution modes & human resolution gating", () => {
     expect(screen.getByTestId("inspector-operator-claim")).toHaveTextContent("claim:tab_aaaaaaaaaaaa #1");
     expect(screen.queryByTestId("inspector-answer-form")).toBeNull();
     expect(screen.queryByRole("button", { name: /Done/i })).toBeNull();
+  });
+});
+
+describe("IssueInspector Milestone, Related links, Superseded & Direct State Controls", () => {
+  it("renders Milestone metadata, clickable Related context links, Superseded banner, and Retarget button", () => {
+    const issue: PlanIssue = {
+      identifier: "SHL-191",
+      title: "Old DAG slice",
+      url: "https://linear.app/x/issue/SHL-191",
+      kind: "build",
+      execution_mode: "fab",
+      canonical_state: "Canceled",
+      state_name: "Canceled",
+      milestone_id: "ms-1",
+      milestone_name: "M1 · Controls",
+      superseded_by: "SHL-250",
+      related: ["SHL-179"],
+      tabs: [],
+      pr: null,
+    };
+    const relIssue: PlanIssue = {
+      identifier: "SHL-179",
+      title: "Related design",
+      url: "https://linear.app/x/issue/SHL-179",
+      kind: "research",
+      canonical_state: "Done",
+      bucket: "DONE",
+      tabs: [],
+      pr: null,
+    };
+    const replIssue: PlanIssue = {
+      identifier: "SHL-250",
+      title: "New DAG slice",
+      url: "https://linear.app/x/issue/SHL-250",
+      kind: "build",
+      canonical_state: "Backlog",
+      bucket: "BACKLOG",
+      tabs: [],
+      pr: null,
+    };
+    const detail = makeDetail(issue);
+    detail.issues.push(relIssue, replIssue);
+
+    const onSelectIssue = vi.fn();
+    render(
+      <IssueInspector
+        detail={detail}
+        issue={issue}
+        onSelectIssue={onSelectIssue}
+        onOpenClearQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-milestone")).toHaveTextContent("milestone:M1 · Controls");
+    expect(screen.getByTestId("inspector-superseded-banner")).toHaveTextContent("Superseded by SHL-250");
+    fireEvent.click(screen.getByRole("button", { name: /Inspect SHL-250/ }));
+    expect(onSelectIssue).toHaveBeenCalledWith("SHL-250");
+
+    expect(screen.getByTestId("inspector-related-section")).toHaveTextContent("Related (context) (1)");
+    fireEvent.click(screen.getByTestId("inspector-related-link-SHL-179"));
+    expect(onSelectIssue).toHaveBeenCalledWith("SHL-179");
+  });
+
+  it("supports team-native Backlog <-> Todo, non-interrupting In Progress -> Backlog, 409 stale, and 403 permission alerts", async () => {
+    const issue: PlanIssue = {
+      identifier: "SHL-191",
+      title: "Active leaf",
+      url: "https://linear.app/x/issue/SHL-191",
+      kind: "build",
+      execution_mode: "fab",
+      canonical_state: "Backlog",
+      state_name: "Backlog",
+      updated_at: "2027-01-01T01:26:00Z",
+      tabs: [],
+      pr: null,
+    };
+    const detail = makeDetail(issue);
+    detail.project.org_slug = "shllai";
+    detail.team_states = [
+      { id: "st-b", name: "Backlog", type: "backlog" },
+      { id: "st-t", name: "Todo", type: "unstarted" },
+      { id: "st-p", name: "In Progress", type: "started" },
+      { id: "st-d", name: "Done", type: "completed" },
+    ];
+
+    const onMutated = vi.fn();
+    const onRefreshPlan = vi.fn();
+    const onOpenRetarget = vi.fn();
+
+    mocks.movePlanIssue.mockResolvedValueOnce({
+      issue: "SHL-191",
+      state: "Ready",
+      state_name: "Todo",
+      updated_at: "2027-01-01T01:27:00Z",
+      woke: [],
+      unreadable: [],
+    });
+
+    const { rerender } = render(
+      <IssueInspector
+        detail={detail}
+        issue={issue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+        onMutated={onMutated}
+        onRefreshPlan={onRefreshPlan}
+        onOpenRetarget={onOpenRetarget}
+      />,
+    );
+
+    const toReadyBtn = screen.getByTestId("inspector-state-to-ready");
+    expect(toReadyBtn).toHaveTextContent("Move to Todo");
+    fireEvent.click(toReadyBtn);
+    await waitFor(() =>
+      expect(mocks.movePlanIssue).toHaveBeenCalledWith("573761b6c268", "SHL-191", "Todo", {
+        expectedUpdatedAt: "2027-01-01T01:26:00Z",
+      }),
+    );
+
+    // Retarget... button triggers callback
+    fireEvent.click(screen.getByTestId("inspector-retarget-btn"));
+    expect(onOpenRetarget).toHaveBeenCalledWith("SHL-191");
+
+    // In Progress -> Backlog shows worker_still_running notice and surfaces 409 / 403 cleanly
+    const runningIssue: PlanIssue = {
+      ...issue,
+      canonical_state: "In Progress",
+      state_name: "In Progress",
+      updated_at: "2027-01-01T01:28:00Z",
+    };
+    const runningDetail = { ...detail, issues: [runningIssue] };
+    mocks.movePlanIssue.mockResolvedValueOnce({
+      issue: "SHL-191",
+      state: "Backlog",
+      state_name: "Backlog",
+      updated_at: "2027-01-01T01:29:00Z",
+      worker_still_running: true,
+      live_tabs: 1,
+      woke: [],
+      unreadable: [],
+    });
+
+    rerender(
+      <IssueInspector
+        detail={runningDetail}
+        issue={runningIssue}
+        onSelectIssue={vi.fn()}
+        onOpenClearQueue={vi.fn()}
+        onMutated={onMutated}
+        onRefreshPlan={onRefreshPlan}
+        onOpenRetarget={onOpenRetarget}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("inspector-state-to-backlog"));
+    expect(await screen.findByTestId("inspector-worker-still-running-notice")).toHaveTextContent(
+      "future dispatch/retries stopped while 1 live worker Tab continues running",
+    );
+
+    // 409 stale_issue renders alert + Refresh button
+    mocks.movePlanIssue.mockRejectedValueOnce(
+      new ApiError(
+        "SHL-191 modified",
+        409,
+        "stale_issue",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "Done",
+        "Done",
+        "2027-01-01T01:30:00Z",
+      ),
+    );
+    fireEvent.click(screen.getByTestId("inspector-state-to-backlog"));
+    const staleAlert = await screen.findByTestId("inspector-stale-state-alert");
+    expect(staleAlert).toHaveTextContent("now Done");
+    fireEvent.click(screen.getByTestId("inspector-stale-refresh-btn"));
+    expect(onRefreshPlan).toHaveBeenCalledTimes(1);
+
+    // 403 linear_permission_denied renders permission alert naming account
+    mocks.movePlanIssue.mockRejectedValueOnce(
+      new ApiError("Team write denied", 403, "linear_permission_denied"),
+    );
+    fireEvent.click(screen.getByTestId("inspector-state-to-backlog"));
+    const permAlert = await screen.findByTestId("inspector-permission-alert");
+    expect(permAlert).toHaveTextContent("Linear permission denied");
+    expect(permAlert).toHaveTextContent("shllai");
   });
 });

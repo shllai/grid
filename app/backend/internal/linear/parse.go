@@ -194,8 +194,8 @@ func ValidateBaseBranch(raw string) error {
 // Validate checks that at least one policy field is set and all provided
 // values are valid.
 func (p PolicyPatch) Validate() error {
-	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil && p.BaseBranch == nil && p.DefaultMode == nil {
-		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host, base_branch, default_mode) is required")
+	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil && p.BaseBranch == nil && p.DefaultMode == nil && p.Paused == nil {
+		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host, base_branch, default_mode, paused) is required")
 	}
 	if p.Authority != nil {
 		if _, err := ParseAuthority(*p.Authority); err != nil {
@@ -370,9 +370,22 @@ func ParseProjectPolicy(content string) ProjectPolicy {
 					pol.DefaultMode = em
 				}
 			}
+		case "paused":
+			if b, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(val))); err == nil {
+				pol.Paused = b
+			}
 		}
 	}
 	return pol
+}
+
+// IsPlanPaused reports whether dispatch for proj is paused via either Linear's
+// native ProjectStatusPaused state or the ## Policy paused fallback flag.
+func IsPlanPaused(proj Project) bool {
+	if st, err := ParseProjectStatusType(proj.State); err == nil && st == ProjectStatusPaused {
+		return true
+	}
+	return proj.Policy.Paused
 }
 
 func extractFirstToken(raw string) string {
@@ -752,6 +765,9 @@ func policyPatchEntries(patch PolicyPatch) []policyPatchEntry {
 			v = string(em)
 		}
 		out = append(out, policyPatchEntry{key: "default_mode", value: v, present: v != ""})
+	}
+	if patch.Paused != nil {
+		out = append(out, policyPatchEntry{key: "paused", value: strconv.FormatBool(*patch.Paused), present: *patch.Paused})
 	}
 	return out
 }

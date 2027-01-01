@@ -65,6 +65,7 @@ type fakeLinearAPI struct {
 	clock           time.Time
 	// fail makes the next request whose query contains the key fail once.
 	fail           map[string]bool
+	failForbidden  map[string]bool
 	rateLimitReset time.Time // when non-zero, returns HTTP 429 with X-RateLimit-Requests-Reset
 	requests       int
 	graphRequests  int
@@ -465,6 +466,20 @@ func (f *fakeLinearAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	for marker := range f.failForbidden {
+		if strings.Contains(req.Query, marker) {
+			delete(f.failForbidden, marker)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errors": []any{map[string]any{
+					"message":    "Permission denied for team mutation",
+					"extensions": map[string]any{"code": "FORBIDDEN"},
+				}},
+			})
+			return
+		}
+	}
 	for marker := range f.fail {
 		if strings.Contains(req.Query, marker) {
 			delete(f.fail, marker)
@@ -533,14 +548,14 @@ func (p *planSpawner) spawned() []riff.Options {
 }
 
 type planRig struct {
-	router  chi.Router
-	srv     *Server
-	linear  *fakeLinearAPI
-	tmux    *planTmux
-	ops     *mockTmuxOps
-	riff    *planSpawner
-	fetcher *mockSessionFetcher
-	cronDir string
+	router   chi.Router
+	srv      *Server
+	linear   *fakeLinearAPI
+	tmux     *planTmux
+	ops      *mockTmuxOps
+	riff     *planSpawner
+	fetcher  *mockSessionFetcher
+	cronDir  string
 	wakePath string
 	// key is the stored Linear key; "" means none.
 	key  string

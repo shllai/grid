@@ -70,6 +70,8 @@ type planProjectView struct {
 	OrgSlug string               `json:"org_slug,omitempty"`
 	OrgName string               `json:"org_name,omitempty"`
 	Name    string               `json:"name"`
+	State   string               `json:"state,omitempty"`
+	Paused  bool                 `json:"paused"`
 	URL     string               `json:"url"`
 	Content string               `json:"content"`
 	Policy  linear.ProjectPolicy `json:"policy"`
@@ -132,7 +134,10 @@ type planIssueView struct {
 	MilestoneName       string                        `json:"milestone_name,omitempty"`
 	ParentKey           string                        `json:"parent_key,omitempty"`
 	HasSubIssues        bool                          `json:"has_sub_issues,omitempty"`
+	StateName           string                        `json:"state_name,omitempty"`
 	CanonicalState      string                        `json:"canonical_state"`
+	SupersededBy        string                        `json:"superseded_by,omitempty"`
+	UpdatedAt           time.Time                     `json:"updated_at"`
 	Bucket              linear.Bucket                 `json:"bucket"`
 	UnlockCount         int                           `json:"unlock_count"`
 	Reason              string                        `json:"reason"`
@@ -152,6 +157,7 @@ type planIssueView struct {
 type planDetail struct {
 	Project       planProjectView           `json:"project"`
 	Milestones    []linear.ProjectMilestone `json:"milestones,omitempty"`
+	TeamStates    []linear.WorkflowState    `json:"team_states,omitempty"`
 	Workspaces    []string                  `json:"workspaces"`
 	ExecutionHost *planExecutionHostView    `json:"execution_host,omitempty"`
 	Issues        []planIssueView           `json:"issues"`
@@ -644,9 +650,21 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	board := classifyPlanWithPRs(g, openPRKeys)
 	p := g.Project
 	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
+	teamStates := s.planTeamStates(ctx, accountKey, g)
 	detail := planDetail{
-		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
+		Project: planProjectView{
+			SlugID:  p.SlugID,
+			OrgSlug: orgSlug,
+			OrgName: orgName,
+			Name:    p.Name,
+			State:   p.State,
+			Paused:  linear.IsPlanPaused(p),
+			URL:     p.URL,
+			Content: p.Content,
+			Policy:  p.Policy,
+		},
 		Milestones:       append([]linear.ProjectMilestone(nil), g.Milestones...),
+		TeamStates:       teamStates,
 		Workspaces:       workspaces,
 		ExecutionHost:    s.buildPlanExecutionHostView(accountKey, g, board, workspaces),
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
@@ -674,6 +692,53 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	}
 	s.populateStuckPaneTails(ctx, &detail, tabs)
 	return detail, nil
+}
+
+func (s *Server) planTeamStates(ctx context.Context, accountKey string, g *linear.PlanGraph) []linear.WorkflowState {
+	if g == nil {
+		return nil
+	}
+	var teamID string
+	if len(g.Project.Teams) > 0 && g.Project.Teams[0].ID != "" {
+		teamID = g.Project.Teams[0].ID
+	} else {
+		for _, iss := range g.Issues {
+			if iss.TeamID != "" {
+				teamID = iss.TeamID
+				break
+			}
+		}
+	}
+	if teamID == "" {
+		return nil
+	}
+	var (
+		schema linear.TeamSchema
+		err    error
+	)
+	if !s.useMultiAccountLinear() {
+		schema, err = s.planCache().GetTeamSchema(ctx, teamID)
+	} else {
+		router, rerr := s.linearRouter()
+		if rerr != nil {
+			return nil
+		}
+		if accountKey != "" {
+			if rc, cerr := router.ClientForAccount(accountKey); cerr == nil {
+				schema, err = rc.GetTeamSchema(ctx, teamID)
+			} else {
+				err = cerr
+			}
+		} else if _, _, rc, cerr := router.ResolveProjectClient(ctx, "", g.Project.SlugID); cerr == nil {
+			schema, err = rc.GetTeamSchema(ctx, teamID)
+		} else {
+			err = cerr
+		}
+	}
+	if err != nil || len(schema.States) == 0 {
+		return nil
+	}
+	return append([]linear.WorkflowState(nil), schema.States...)
 }
 
 // populateStuckPaneTails captures the trailing pane lines concurrently for live
@@ -844,7 +909,10 @@ func planIssue(iss linear.Issue, policy linear.ProjectPolicy, ci linear.Classifi
 		MilestoneName:       iss.MilestoneName,
 		ParentKey:           iss.ParentKey,
 		HasSubIssues:        iss.HasSubIssues,
+		StateName:           iss.StateName,
 		CanonicalState:      iss.CanonicalState,
+		SupersededBy:        linear.ExtractSupersededBy(iss),
+		UpdatedAt:           iss.UpdatedAt,
 		Bucket:              ci.Bucket,
 		UnlockCount:         ci.UnlockCount,
 		Reason:              ci.Reason,

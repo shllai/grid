@@ -46,6 +46,9 @@ export class ApiError extends Error {
     public readonly missing?: string,
     public readonly remediation?: string,
     public readonly tabId?: string,
+    public readonly current_state?: string,
+    public readonly current_canonical_state?: string,
+    public readonly current_updated_at?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -63,6 +66,9 @@ export async function throwOnError(res: Response): Promise<never> {
   let missing: string | undefined;
   let remediation: string | undefined;
   let tabId: string | undefined;
+  let currentState: string | undefined;
+  let currentCanonicalState: string | undefined;
+  let currentUpdatedAt: string | undefined;
   if (typeof data === "object" && data !== null) {
     if ("error" in data && typeof data.error === "string") message = data.error;
     if ("code" in data && typeof data.code === "string") code = data.code;
@@ -72,8 +78,28 @@ export async function throwOnError(res: Response): Promise<never> {
     if ("missing" in data && typeof data.missing === "string") missing = data.missing;
     if ("remediation" in data && typeof data.remediation === "string") remediation = data.remediation;
     if ("tab_id" in data && typeof data.tab_id === "string") tabId = data.tab_id;
+    if ("current_state" in data && typeof data.current_state === "string") currentState = data.current_state;
+    if ("current_canonical_state" in data && typeof data.current_canonical_state === "string") {
+      currentCanonicalState = data.current_canonical_state;
+    }
+    if ("current_updated_at" in data && typeof data.current_updated_at === "string") {
+      currentUpdatedAt = data.current_updated_at;
+    }
   }
-  throw new ApiError(message, res.status, code, windowId, field, reason, missing, remediation, tabId);
+  throw new ApiError(
+    message,
+    res.status,
+    code,
+    windowId,
+    field,
+    reason,
+    missing,
+    remediation,
+    tabId,
+    currentState,
+    currentCanonicalState,
+    currentUpdatedAt,
+  );
 }
 
 export interface HealthGmuxCapability {
@@ -2516,6 +2542,7 @@ export interface PlanProjectPolicy {
   owner_host?: string;
   base_branch?: string;
   default_mode?: PlanExecutionMode | string;
+  paused?: boolean;
 }
 
 export interface PlanPolicyPatch {
@@ -2526,6 +2553,22 @@ export interface PlanPolicyPatch {
   owner_host?: string;
   base_branch?: string;
   default_mode?: PlanExecutionMode | "";
+  paused?: boolean;
+}
+
+export interface PlanWorkflowState {
+  id: string;
+  name: string;
+  type: string;
+  color?: string;
+}
+
+export interface PlanMilestone {
+  id: string;
+  name: string;
+  description?: string;
+  target_date?: string;
+  sort_order?: number;
 }
 
 export interface PlanExecutionHostOption {
@@ -2598,15 +2641,21 @@ export interface PlanIssue {
   actor?: string;
   repo?: string;
   mode?: string;
+  milestone_id?: string;
+  milestone_name?: string;
   parent_key?: string;
   has_sub_issues?: boolean;
+  state_name?: string;
   canonical_state: string;
+  superseded_by?: string;
+  updated_at?: string;
   bucket?: PlanBucket | string;
   unlock_count?: number;
   reason?: string;
   explanation?: PlanExplanation;
   blocks?: string[];
   blocked_by?: string[];
+  related?: string[];
   unmet_blockers?: string[];
   canceled_blockers?: string[];
   result?: PlanResultRecord | null;
@@ -2622,10 +2671,14 @@ export interface PlanDetail {
     org_slug?: string;
     org_name?: string;
     name: string;
+    state?: string;
+    paused?: boolean;
     url: string;
     content?: string;
     policy?: PlanProjectPolicy;
   };
+  milestones?: PlanMilestone[];
+  team_states?: PlanWorkflowState[];
   workspaces: string[];
   execution_host?: PlanExecutionHost;
   issues: PlanIssue[];
@@ -2882,14 +2935,198 @@ export function rejectPlanIssue(
   return postPlanIssue<PlanWakes>(slug, key, "reject", { reason });
 }
 
-export type PlanTargetState = "Backlog" | "Ready" | "Needs Input" | "Canceled";
+export type PlanTargetState = "Backlog" | "Ready" | "Todo" | "Needs Input" | "Canceled";
+
+export interface PlanStateResponse extends PlanWakes {
+  issue: string;
+  state: string;
+  state_name?: string;
+  updated_at?: string;
+  worker_still_running?: boolean;
+  live_tabs?: number;
+}
 
 export function movePlanIssue(
   slug: string,
   key: string,
   state: PlanTargetState,
-): Promise<PlanWakes> {
-  return postPlanIssue<PlanWakes>(slug, key, "state", { state });
+  opts?: { expectedUpdatedAt?: string },
+): Promise<PlanStateResponse> {
+  const body: { state: PlanTargetState; expected_updated_at?: string } = { state };
+  if (opts?.expectedUpdatedAt) {
+    body.expected_updated_at = opts.expectedUpdatedAt;
+  }
+  return postPlanIssue<PlanStateResponse>(slug, key, "state", body);
+}
+
+export interface PlanPauseResponse extends PlanWakes {
+  project_slug: string;
+  paused: boolean;
+  project_state: string;
+  live_workers: number;
+  op_id?: string;
+  idempotent_replay?: boolean;
+}
+
+export async function pausePlan(
+  slug: string,
+  paused: boolean,
+  opts?: { op_id?: string },
+): Promise<PlanPauseResponse> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/pause`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paused, ...(opts?.op_id ? { op_id: opts.op_id } : {}) }),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export type RetargetStrategy = "keep_issue" | "replace_issue";
+
+export interface RetargetLiveTab {
+  tab_id?: string;
+  name: string;
+  agent_state?: string;
+  url?: string;
+}
+
+export interface RetargetPRInfo {
+  number: number;
+  url: string;
+  state: string;
+  is_draft?: boolean;
+  checks?: string;
+  review?: string;
+}
+
+export interface RetargetWorktreeStatus {
+  path?: string;
+  exists: boolean;
+  branch?: string;
+  dirty: boolean;
+  modified_count: number;
+  untracked_count: number;
+  unpushed_commits: number;
+  has_upstream: boolean;
+  sample_dirty_files?: string[];
+  error?: string;
+}
+
+export interface RetargetIssuePreview {
+  identifier: string;
+  title: string;
+  canonical_state: string;
+  state_name: string;
+  execution_mode?: string;
+  repo?: string;
+  milestone_id?: string;
+  milestone_name?: string;
+  updated_at: string;
+  live_tabs: RetargetLiveTab[];
+  branch?: string;
+  worktree: RetargetWorktreeStatus;
+  pr?: RetargetPRInfo;
+  direct_dependents: string[];
+  recommended_strategy: RetargetStrategy;
+}
+
+export interface RetargetDownstreamIssue {
+  identifier: string;
+  title: string;
+  canonical_state: string;
+  milestone_name?: string;
+  blocked_by_targets: string[];
+  would_move_to_backlog: boolean;
+}
+
+export interface RetargetPreviewSummary {
+  live_worker_count: number;
+  open_pr_count: number;
+  dirty_worktree_count: number;
+  unpushed_worktree_count: number;
+  downstream_count: number;
+  later_wave_backlog_count: number;
+  already_paused: boolean;
+}
+
+export interface PlanRetargetPreviewResponse {
+  project_slug: string;
+  project_name: string;
+  paused: boolean;
+  affected_issues: RetargetIssuePreview[];
+  downstream_blockers: RetargetDownstreamIssue[];
+  summary: RetargetPreviewSummary;
+}
+
+export async function previewPlanRetarget(
+  slug: string,
+  req?: { issue_keys?: string[]; keep_later_waves_backlog?: boolean },
+): Promise<PlanRetargetPreviewResponse> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/retarget/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req ?? {}),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export interface PlanRetargetTargetInput {
+  issue_key: string;
+  strategy: RetargetStrategy;
+  expected_updated_at?: string;
+  target_state?: "Backlog" | "Ready" | "Todo";
+  reason?: string;
+  replacement_title?: string;
+  replacement_description?: string;
+  replacement_repo?: string;
+  replacement_mode?: PlanExecutionMode;
+  replacement_state?: "Backlog" | "Ready" | "Todo";
+}
+
+export interface PlanRetargetApplyRequest {
+  op_id?: string;
+  pause_dispatch?: boolean;
+  keep_later_waves_backlog?: boolean;
+  targets: PlanRetargetTargetInput[];
+}
+
+export interface PlanRetargetOutcome {
+  issue_key: string;
+  strategy: RetargetStrategy;
+  state: string;
+  replacement_key?: string;
+  replacement_url?: string;
+  replacement_state?: string;
+  rewired_incoming?: string[];
+  rewired_outgoing?: string[];
+  preserved_link_count?: number;
+}
+
+export interface PlanRetargetApplyResponse {
+  project_slug: string;
+  paused: boolean;
+  project_state: string;
+  outcomes: PlanRetargetOutcome[];
+  deferred_to_backlog: string[];
+  live_workers: number;
+  op_id?: string;
+  idempotent_replay?: boolean;
+  woke?: { workspace: string; loop: boolean }[];
+}
+
+export async function applyPlanRetarget(
+  slug: string,
+  req: PlanRetargetApplyRequest,
+): Promise<PlanRetargetApplyResponse> {
+  const res = await hostFetch(`/api/plans/${encodeURIComponent(slug)}/retarget`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
 }
 
 export function chartPlanIssue(

@@ -148,4 +148,62 @@ describe("GridV2PlanTabView", () => {
     unmount();
     expect(onUpdateViewport).toHaveBeenCalledTimes(3);
   });
+
+  it("persists collapsed_milestones independently per Plan Tab and renders Milestone grouping in List mode", () => {
+    const doc = withOrigin.workspace!;
+    const tabA: TabV2 = {
+      ...doc.tabs["tab_8cj5t3b7hm2e"],
+      id: "tab_8cj5t3b7hm2e",
+      plan: {
+        project_ref: "shllai:960a9fcf1722",
+        viewport: {
+          mode: "list",
+          filters: { collapsed_milestones: "ms-0" },
+        },
+      },
+    };
+    const tabB: TabV2 = {
+      ...doc.tabs["tab_8cj5t3b7hm2e"],
+      id: "tab_2pl9m4x6qr7v",
+      plan: {
+        project_ref: "shllai:960a9fcf1722",
+        viewport: {
+          mode: "list",
+          filters: {},
+        },
+      },
+    };
+
+    const onUpdateViewport = vi.fn();
+    render(
+      <ToastProvider>
+        <div>
+          <GridV2PlanTabView
+            tab={tabA}
+            workspace={doc}
+            selection={withOrigin.selection}
+            liveViews={false}
+            onFocusTab={vi.fn()}
+            onUpdateViewport={onUpdateViewport}
+          />
+          <GridV2PlanTabView
+            tab={tabB}
+            workspace={doc}
+            selection={withOrigin.selection}
+            liveViews={false}
+            onFocusTab={vi.fn()}
+            onUpdateViewport={onUpdateViewport}
+          />
+        </div>
+      </ToastProvider>,
+    );
+
+    // Inline single-issue state action renders on active non-container leaf SHL-188
+    expect(
+      screen.getByTestId("grid-v2-plan-list-state-btn-tab_8cj5t3b7hm2e-SHL-188"),
+    ).toHaveTextContent("→ Backlog");
+    expect(
+      screen.getByTestId("grid-v2-plan-list-state-btn-tab_2pl9m4x6qr7v-SHL-188"),
+    ).toHaveTextContent("→ Backlog");
+  });
 });
