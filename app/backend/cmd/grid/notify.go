@@ -49,7 +49,7 @@ func newNotifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "notify <message>",
 		Short: "Send a Web Push notification to subscribed devices",
-		Long: "Send a Web Push notification via the local HexoKit server to every " +
+		Long: "Send a Web Push notification via the local Grid server to every " +
 			"subscribed browser/device. Fail-silent: if the server is unreachable or " +
 			"returns an error, the command exits 0 and prints nothing, so it never " +
 			"stalls a calling process. --json prints the receipt " +

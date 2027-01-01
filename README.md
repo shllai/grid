@@ -6,7 +6,7 @@
 
 **Your workspaces and terminals, across multiple headless hosts from packaged `Grid.app`, the CLI, and your phone.** Grid is a standalone workspace and agent orchestration app backed by [`gmux`](https://github.com/shllai/gmux) (`gmux`/`gmuxd`) and a sole-writer embedded SQLite workspace store (`$XDG_STATE_HOME/grid/grid/state.db`) — running cleanly side-by-side with HexoKit (`:6123`) on its own port (`:6133`), config (`~/.config/grid`), state (`~/.local/state/grid`), and `Grid.app`.
 
-What makes it so good right now is what tends to run in those terminals: **AI coding agents, many at once.** `grid riff` spawns each one in its own [git worktree](https://github.com/shllai/wt), and `Grid.app` lets you watch and drive the whole fleet across hosts. Detached per-workspace `gmuxd` engines run in independent OS units/jobs, so restarting `gridd` keeps every live agent, PTY, terminal identity, and plan state intact.
+What makes it so good right now is what tends to run in those terminals: **AI coding agents, many at once.** `grid riff` spawns each one in its own [git worktree](https://github.com/shllai/wt), and `Grid.app` lets you watch and drive the whole fleet across hosts. Each host runs one Workspace and one lazy `gmuxd` engine in an independent OS unit/job (`grid-mux.service` / `ai.shll.grid.mux`), so restarting `gridd` keeps every live agent, PTY, terminal identity, and plan state intact.
 
 ## Install
 

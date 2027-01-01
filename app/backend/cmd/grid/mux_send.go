@@ -136,9 +136,9 @@ func newMuxSendCmd() *cobra.Command {
 			"submit_unverified). Exit codes are unchanged.\n\n" +
 			"Targets: %N (pane), @N (window — resolves to its agent pane), " +
 			"=session:window (exact). Bare session:window names are rejected.",
-		Example: "  xk mux send %5 \"keep going\"\n" +
-			"  xk mux send @3 - < prompt.txt\n" +
-			"  xk mux send =work:agent --key Enter",
+		Example: "  grid mux send %5 \"keep going\"\n" +
+			"  grid mux send @3 - < prompt.txt\n" +
+			"  grid mux send =work:agent --key Enter",
 		Args: usageArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runMuxSend(cmd, args, opts)

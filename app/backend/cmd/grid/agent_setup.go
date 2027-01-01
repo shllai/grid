@@ -188,7 +188,7 @@ func newAgentSetupCmd(use string, deprecated bool) *cobra.Command {
 	var uninstall, yes, dryRun bool
 	c := &cobra.Command{
 		Use:          use,
-		Short:        "Install agent-harness hooks that report agent state to HexoKit",
+		Short:        "Install agent-harness hooks that report agent state to Grid",
 		Long:         agentSetupLong,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
@@ -197,42 +197,42 @@ func newAgentSetupCmd(use string, deprecated bool) *cobra.Command {
 			return runAgentSetup(newSink(cmd), in, uninstall, consent{yes: yes, dryRun: dryRun, stdinIsTTY: isTerminal(in)})
 		},
 	}
-	c.Flags().BoolVar(&uninstall, "uninstall", false, "Remove everything setup installed instead, every agent hook included (as `xk agent teardown`)")
+	c.Flags().BoolVar(&uninstall, "uninstall", false, "Remove everything setup installed instead, every agent hook included (as `grid agent teardown`)")
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "Write without prompting (non-interactive consent)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "Show the diff and write nothing (wins over --yes)")
 	if deprecated {
 		c.Hidden = true
-		c.Deprecated = "use `xk agent setup` instead"
+		c.Deprecated = "use `grid agent setup` instead"
 	}
 	return c
 }
 
 // agentSetupLong is the setup command's Long help. It delegates hook placement
 // to gig's hooks relay and names the other artifacts setup manages.
-const agentSetupLong = "Install (or --uninstall) the hooks that write the " + tmux.AgentStateOption + " tmux " +
-	"pane option so HexoKit can show any agent's active/waiting/idle state and its " +
+const agentSetupLong = "Install (or --uninstall) the hooks that write the " + tmux.AgentStateOption + " " +
+	"pane option and Grid agent-state sidecars so Grid can show any agent's active/waiting/idle state and its " +
 	"session identity. Hook placement is delegated to gig's hooks relay (`gig hooks " +
-	"install --adopt hexokit` + `gig hooks subscribe --by hexokit -- <xk> agent hook " +
+	"install --adopt grid` + `gig hooks subscribe --by grid -- <grid> agent hook " +
 	"--gig-event`): gig owns a single relay hook per agent CLI and fans out normalized " +
-	"events to subscribed tools, so a new CLI or vendor event needs no hexokit release. " +
+	"events to subscribed tools, so a new CLI or vendor event needs no Grid release. " +
 	"Installs preserve existing configuration, re-running is idempotent, and a summary " +
 	"is shown for confirmation before anything is written. Codex skips new hooks until " +
-	"they are trusted — after installing, run `codex` and review them via /hooks. Hooks " +
-	"an older xk installed itself (the run-kit mark) are reported, never changed: `xk " +
-	"agent teardown && xk agent setup` replaces them once. On --uninstall, HexoKit " +
-	"unsubscribes (`gig hooks unsubscribe --by hexokit`) and leaves gig's shared relay " +
+	"they are trusted — after installing, run `codex` and review them via /hooks. Older " +
+	"direct hooks are reported, never changed: `grid agent teardown && grid agent setup` " +
+	"replaces them once. On --uninstall, Grid " +
+	"unsubscribes (`gig hooks unsubscribe --by grid`) and leaves gig's shared relay " +
 	"hooks intact for other subscribed tools. Also installs the tmux guard shim " +
-	"(~/.local/share/rk/shims/tmux plus a marker-owned PATH block in the shell startup " +
-	"files) so `tmux kill-server` without an explicit -L/-S socket is blocked via `xk " +
-	"mux guard`. The same startup block sets BROWSER=rk-browser and installs rk-browser " +
-	"plus xdg-open on Linux to route links through `xk browse`. Also installs the /operator " +
-	"skill at ~/.agents/skills/operator/SKILL.md, plus a per-CLI copy wherever an " +
+	"and a marker-owned PATH block in shell startup files so `tmux kill-server` without " +
+	"an explicit -L/-S socket is blocked via `grid mux guard`. The same startup block " +
+	"sets BROWSER=grid-browser and installs grid-browser plus xdg-open on Linux to route " +
+	"links through `grid browse`. Also installs the /grid-operator skill at " +
+	"~/.agents/skills/grid-operator/SKILL.md, plus a per-CLI copy wherever an " +
 	"installed CLI's skill directories (`gig skills dirs`) do not already include " +
-	"~/.agents/skills — a pointer to `xk skill operator` that `xk operator` " +
+	"~/.agents/skills — a pointer to `grid skill operator` that `grid operator` " +
 	"types into the operator agent. When gig is installed it also registers the " +
-	"hexokit context provider (`gig context add hexokit -- xk gig-context`), so a `gig` " +
-	"lookup inside any hexokit pane follows that tab's, group's or workspace's " +
-	"agent preset; --uninstall removes it (`gig context rm hexokit`). Use --yes to write " +
+	"Grid context provider (`gig context add grid -- grid gig-context`), so a `gig` " +
+	"lookup inside any Grid terminal follows that Tab's or Workspace's " +
+	"agent preset; --uninstall removes it (`gig context rm grid`). Use --yes to write " +
 	"without prompting (non-interactive), or --dry-run to preview the changes and " +
 	"write nothing."
 

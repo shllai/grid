@@ -208,16 +208,15 @@ var guiStampPollTick = 250 * time.Millisecond
 func newGuiCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "gui",
-		Short: "Manage the host GUI surface (the rk-gui desktop session)",
-		Long: `Manage the host GUI surface — the host's desktop, run by the rk-gui
-session (a sibling of rk-daemon on the same tmux socket) and relayed to the
-dashboard over /ws/gui/host.
+		Short: "Manage the host GUI surface (the grid-gui desktop session)",
+		Long: `Manage the host GUI surface — the host's desktop, run by the grid-gui
+session (a sibling tmux session) and relayed to Grid.app over /ws/gui/host.
 
 The gui.enabled setting is the one switch: 'on' flips it and (when the daemon
 is running) starts the session immediately; the daemon's boot hook re-ensures
-it on every 'xk serve -d'. The backend is Xtigervnc (Xvnc fallback) on a unix
-socket only — nothing ever listens on TCP; on macOS the surface mirrors Screen
-Sharing view-only.
+it on every 'grid daemon start'. The backend is Xtigervnc (Xvnc fallback) on a
+unix socket only — nothing ever listens on TCP; on macOS the surface mirrors
+Screen Sharing view-only.
 
 Subcommands:
   display: on off status env restart exec launch open wm resize
@@ -230,25 +229,22 @@ hint) and refuse while a human drove the display in the last 3s (retry, or
 --force to override). Coordinates are display pixels; 'shot' reports its
 source geometry and scale on stderr.
 
-Guide (desktops, resolution, phone controls, troubleshooting):
-  https://shll.ai/run-kit/gui/
-
-See 'xk gui <subcommand> --help' for details.`,
+See 'grid gui <subcommand> --help' for details.`,
 	}
 
 	onCmd := &cobra.Command{
 		Use:   "on",
-		Short: "Turn the GUI on and start the rk-gui session",
+		Short: "Turn the GUI on and start the grid-gui session",
 		Long: `Turn the GUI on: persists gui.enabled=true, then — when the daemon is
-running — starts the rk-gui session immediately (idempotent: an existing
+running — starts the grid-gui session immediately (idempotent: an existing
 session is a skip, not an error).
 
 With the daemon down the setting is still persisted and the daemon starts the
-GUI on 'xk serve -d' — no tmux command is ever issued on a dead socket.
+GUI on 'grid daemon start' — no tmux command is ever issued on a dead socket.
 
 Linux needs a VNC backend and a window manager installed; their absence is
 reported with the install hint but the setting stays on (enabling is the
-user's intent — the stream and 'xk gui status' carry the not-running state).`,
+user's intent — the stream and 'grid gui status' carry the not-running state).`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         runGuiOn,
@@ -256,14 +252,14 @@ user's intent — the stream and 'xk gui status' carry the not-running state).`,
 
 	offCmd := &cobra.Command{
 		Use:   "off",
-		Short: "Turn the GUI off and kill the rk-gui session",
-		Long: `Turn the GUI off: kills the rk-gui session (and with it every app
+		Short: "Turn the GUI off and kill the grid-gui session",
+		Long: `Turn the GUI off: kills the grid-gui session (and with it every app
 running on its display), persists gui.enabled=false, and waits for the RFB
-socket to be released so an immediate 'xk gui on' never sees the dying socket.
+socket to be released so an immediate 'grid gui on' never sees the dying socket.
 
 When apps are running on the display the command lists them and asks for
 confirmation first; --yes skips the prompt (required on a non-tty stdin). On
-macOS nothing runs under rk's control, so no confirmation is needed.`,
+macOS nothing runs under Grid's control, so no confirmation is needed.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         runGuiOff,
@@ -293,13 +289,13 @@ Always exits 0 — this is state, not a verdict.`,
 		Use:   "env",
 		Short: "Print DISPLAY/GRID_GUI_SOCKET exports for eval",
 		Long: `Print 'export DISPLAY=:N' and 'export GRID_GUI_SOCKET=<path>' for
-'eval "$(xk gui env)"' — the shell-side door to the GUI display.
+'eval "$(grid gui env)"' — the shell-side door to the GUI display.
 
-'xk agent setup' installs this eval into your shell startup files (inside tmux
+'grid agent setup' installs this eval into your shell startup files (inside tmux
 panes, when DISPLAY is unset), so new shells land on the display with no
 per-shell eval.
 
-Exits 1 when the GUI is off or enabled but not running; 'xk gui status' has
+Exits 1 when the GUI is off or enabled but not running; 'grid gui status' has
 the reason.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -308,10 +304,10 @@ the reason.`,
 
 	restartCmd := &cobra.Command{
 		Use:   "restart",
-		Short: "Kill and respawn the rk-gui session",
-		Long: `Kill and respawn the rk-gui session — the recovery verb when the
+		Short: "Kill and respawn the grid-gui session",
+		Long: `Kill and respawn the grid-gui session — the recovery verb when the
 backend exited (the supervisor stays idle with the exit line in its pane; the
-session still exists, so 'xk gui on' would skip it).
+session still exists, so 'grid gui on' would skip it).
 
 Refuses when the GUI is off (a restart must never flip the switch on) or the
 daemon is down (a tmux command on a dead socket would birth a server).`,
@@ -323,13 +319,13 @@ daemon is down (a tmux command on a dead socket would birth a server).`,
 	lockCmd := &cobra.Command{
 		Use:   "lock",
 		Short: "Pin the display resolution against viewer resizes",
-		Long: `Pin the display resolution host-side: sets @rk_gui_lock on the rk-gui
+		Long: `Pin the display resolution host-side: sets @rk_gui_lock on the grid-gui
 session, and every viewer's tile stops driving SetDesktopSize while it is set
 — the loop-safe answer when an agent's coordinates must not move mid-loop (a
 viewer's window resize otherwise follows the last fine-pointer viewer's size).
 
-The pin dies with the rk-gui session: 'xk gui restart' and 'xk gui off' clear
-it. 'xk gui status' shows 'locked' while pinned. Idempotent.
+The pin dies with the grid-gui session: 'grid gui restart' and 'grid gui off' clear
+it. 'grid gui status' shows 'locked' while pinned. Idempotent.
 
 Refuses (exit 1) when the GUI is off or enabled but not running — a lock on a
 dead display is meaningless.`,
@@ -341,8 +337,8 @@ dead display is meaningless.`,
 	unlockCmd := &cobra.Command{
 		Use:   "unlock",
 		Short: "Clear the host display-resolution pin",
-		Long: `Clear the host display-resolution pin ('xk gui lock'): unsets
-@rk_gui_lock on the rk-gui session, so the focused fine-pointer viewer's tile
+		Long: `Clear the host display-resolution pin ('grid gui lock'): unsets
+@rk_gui_lock on the grid-gui session, so the focused fine-pointer viewer's tile
 drives SetDesktopSize again. Idempotent.
 
 Refuses (exit 1) when the GUI is off or enabled but not running.`,

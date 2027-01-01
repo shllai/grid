@@ -31,7 +31,7 @@ grid present ./mock.html --notify            # message: "presenting mock.html"
 grid present ./mock.html --notify "report ready"
 ```
 
-The notify send is fail-silent (like `grid notify`) — never branch on it. On tailnet hosts where `canonicalUrl` is ready (`tsnet` or `tailscale serve`), `grid present --notify` and agent-link push notifications carry the canonical HTTPS tab URL (`<canonicalUrl>/{server}/{N}`) so they open cleanly on phones and tailnet devices; on local-only hosts they stay relative (`/{server}/{N}`).
+The notify send is fail-silent (like `grid notify`) — never branch on it. On tailnet hosts where `canonicalUrl` is ready (`tsnet` or `tailscale serve`), `grid present --notify` and agent-link push notifications carry the canonical HTTPS Tab URL (`https://<fqdn>[:port]/tab_<12>` for Grid Pages, or `<canonicalUrl>/{server}/{N}` for optional tmux tabs) so they open cleanly on phones and tailnet devices.
 
 ## Browser opens from agent panes
 
@@ -41,7 +41,7 @@ strip. The tile shows the selected URL immediately. The viewer can select
 to jump to your tab. With no viewer subscribed to the tmux server, the daemon
 sends a push that links back to the tab.
 
-`grid agent setup` installs `rk-browser` and sets `BROWSER=rk-browser` for new
+`grid agent setup` installs `grid-browser` and sets `BROWSER=grid-browser` for new
 shells. It also installs an `xdg-open` shim on Linux. Tools that honor `BROWSER`
 or call the Linux shim route HTTP, HTTPS and local `file://` URLs through
 `grid browse`. Plaintext loopback URLs and `:PORT` use the existing port proxy.
@@ -89,7 +89,7 @@ grid tab layout                  # print the effective layout (unset ⇒ tty)
 grid tab layout 'h(tty,web)'     # set it (tree form; a legacy split-h:tty,web string still parses); --add/--rm/--promote/--cycle mutate through the verbs
 ```
 
-Address another tab or web tab with a leading `@N`, a canonical tab/surface URL (`https://…/{server}/{N}[#web/<n>]`), or slash shorthand (`[host/]{server}/@N[/web/<n>]`) — e.g. `grid tab web ls grid/@5`; `-L <server>` names a foreign server when using bare `@N`. Opening a `#web/<n>` URL in packaged `Grid.app` or a browser auto-shows the `web` surface and selects slot `<n>`. Depth: `grid tab --help`, [`grid skill address`](address.md).
+Address another tmux tab or web tab with a leading `@N`, a tmux tab/surface URL (`https://…/{server}/{N}[#web/<n>]`), or slash shorthand (`[host/]{server}/@N[/web/<n>]`) — e.g. `grid tab web ls grid/@5`; `-L <server>` names a foreign server when using bare `@N`. For Grid Pages, create a standalone `webview` Tab directly with `grid grid tab create --kind webview --url <url> --json` and share its canonical `https://<fqdn>[:port]/tab_<12>` link. Depth: `grid tab --help`, [`grid skill address`](address.md).
 
 ## Proxy & preserved resource endpoints
 

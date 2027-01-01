@@ -102,7 +102,7 @@ func newMuxAwaitCmd() *cobra.Command {
 			"The first check runs before any sleep, so an already-fired signal returns " +
 			"immediately. --after-active requires observing `active` before an --until " +
 			"state counts (closes the stale-state race when awaiting right after a send " +
-			"outside `xk mux send --await`). --notify sends a fail-silent Web Push when " +
+			"outside `grid mux send --await`). --notify sends a fail-silent Web Push when " +
 			"the signal fires.\n\n" +
 			"--ready classifies boot readiness. Agent hooks report `ready %N (state)`. " +
 			"After the screen settles, an identified empty composer can receive a sentinel. " +

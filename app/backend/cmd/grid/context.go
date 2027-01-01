@@ -13,7 +13,7 @@ func newContextCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "context",
 		Short: "Save, load, and list private agent handoff notes",
-		Long: "Save an agent's working summary as Markdown under the HexoKit state home's contexts/ directory. " +
+		Long: "Save an agent's working summary as Markdown under the Grid state home's contexts/ directory. " +
 			"Each save stamps its id, time and available caller, transcript path and git facts. " +
 			"Load or list saved summaries on the same host.",
 		Args: cobra.NoArgs,

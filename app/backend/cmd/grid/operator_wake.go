@@ -17,7 +17,7 @@ func newOperatorWakeCmd() *cobra.Command {
 tick. This is the door to make the operator look: it writes a one-line marker
 the tick consumes, and the loop fires with that reason like any other check
 (the check, then a run only when something changed). It never runs a check
-itself — a bare 'xk operator check' outside the loop consumes the changes it
+itself — a bare 'grid operator check' outside the loop consumes the changes it
 reports without a run ever seeing them, so do not use it to make the operator
 look.
 
@@ -35,9 +35,9 @@ Flags:
   --json          machine-readable envelope on stdout
 
 Examples:
-  xk operator wake
-  xk operator wake -L work --reason "new note on pr-41"
-  xk operator wake -L work --json
+  grid operator wake
+  grid operator wake -L work --reason "new note on pr-41"
+  grid operator wake -L work --json
 
 Exit codes:
   0  wake marker written

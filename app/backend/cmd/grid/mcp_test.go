@@ -114,7 +114,7 @@ func TestMCPHelpNamesConnectorCommand(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("mcp --help: %v", err)
 	}
-	if !strings.Contains(buf.String(), "ssh <box> xk mcp") {
+	if !strings.Contains(buf.String(), "ssh <box> grid mcp") {
 		t.Errorf("mcp --help does not name the connector command:\n%s", buf.String())
 	}
 }

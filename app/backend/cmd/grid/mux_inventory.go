@@ -43,9 +43,9 @@ func newMuxInventoryCmd() *cobra.Command {
 			"preserves observed rows and sets error and partial, exiting 0 so healthy " +
 			"servers remain usable. Discovery failure exits 1, invalid input exits 2. " +
 			"Observation is a bounded walk, not an atomic tmux snapshot.",
-		Example: `  xk mux inventory --json
-  xk mux inventory --agents-only --json
-  xk mux inventory -L work --limit 100 --json`,
+		Example: `  grid mux inventory --json
+  grid mux inventory --agents-only --json
+  grid mux inventory -L work --limit 100 --json`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error { return runMuxInventory(cmd, opts) },
 	}

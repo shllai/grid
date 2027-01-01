@@ -60,10 +60,10 @@ func newMuxPanesCmd() *cobra.Command {
 			"{\"ok\":true,\"result\":…} envelope. The server resolves via the " +
 			"family's -L/--server flag (default: your own server, from $TMUX). " +
 			"For Grid workspaces, --workspace filters terminals by workspace ID or slug.",
-		Example: `  xk mux panes
-  xk mux panes --json
-  xk mux panes --workspace default
-  xk mux panes -L foo`,
+		Example: `  grid mux panes
+  grid mux panes --json
+  grid mux panes --workspace default
+  grid mux panes -L foo`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runMuxPanes(cmd, asJSON, workspace)

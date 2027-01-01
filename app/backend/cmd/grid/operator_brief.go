@@ -47,9 +47,9 @@ Flags:
   -L, --server    tmux workspace (default: host-wide _rk-host)
 
 Examples:
-  xk operator brief
-  xk operator brief --changed pr-1234=merged --changed pr-1234=ci-green
-  xk operator brief --state ./ledger.yaml --changed w1
+  grid operator brief
+  grid operator brief --changed pr-1234=merged --changed pr-1234=ci-green
+  grid operator brief --state ./ledger.yaml --changed w1
 
 Exit codes:
   0  printed

@@ -27,9 +27,9 @@ func newTabCodeCmd() *cobra.Command {
 		Use:   "code",
 		Short: "Set the code surface's folder",
 		Long: "Manage the tab's code surface. 'set' writes @rk_win_code_root — the\n" +
-			"folder the code surface opens and the folder 'xk code exec --tab'\n" +
-			"resolves its host by. Reads go through 'xk tab show'.\n\n" +
-			"See 'xk tab code <subcommand> --help' for details.",
+			"folder the code surface opens and the folder 'grid code exec --tab'\n" +
+			"resolves its host by. Reads go through 'grid tab show'.\n\n" +
+			"See 'grid tab code <subcommand> --help' for details.",
 	}
 
 	var asJSON bool

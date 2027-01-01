@@ -23,17 +23,17 @@ func newGuiResizeCmd() *cobra.Command {
 		Short: "Resize the GUI desktop (gui.geometry)",
 		Long: `Resize the GUI desktop's pixel size (the gui.geometry setting).
 
-A fixed size — 'xk gui resize 1600x900' — applies live through xrandr and
+A fixed size — 'grid gui resize 1600x900' — applies live through xrandr and
 persists: windows keep their positions and viewer tiles letterbox instead of
 driving SetDesktopSize, and the supervisor starts the backend with it on the
-next 'xk gui restart'. 'auto' clears the pin (no xrandr call): the focused
+next 'grid gui restart'. 'auto' clears the pin (no xrandr call): the focused
 fine-pointer viewer's tile drives the desktop size again. Sides run 320–7680
 each; a malformed or out-of-range argument is a usage error (exit 2).
 
-A failed xrandr exits 1 with the setting untouched; 'xk gui status' and the
+A failed xrandr exits 1 with the setting untouched; 'grid gui status' and the
 doctor row show the current value as 'WxH fixed' or 'WxH auto'.
 
-Refuses (exit 1) when the GUI is off or enabled but not running ('xk gui
+Refuses (exit 1) when the GUI is off or enabled but not running ('grid gui
 status' has the reason), or when xrandr is not installed; on macOS the
 surface mirrors your live session view-only, so there is no display to
 resize.`,

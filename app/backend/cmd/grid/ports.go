@@ -42,8 +42,8 @@ func newPortsCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "ports",
-		Short: "Print the HexoKit port policy (reserved blocks, defaults, collisions)",
-		Long: "Print the HexoKit port POLICY — the reserved port blocks and the daemon " +
+		Short: "Print the Grid port policy (reserved blocks, defaults, collisions)",
+		Long: "Print the Grid port POLICY — the reserved port blocks and the daemon " +
 			"default with its footprint arithmetic (dev backend = port+1, code-server = " +
 			"port+2 or GRID_CODE_SERVER_PORT). Also prints the EFFECTIVE daemon port " +
 			"(GRID_PORT env over the default) with its resolved code-server port, and " +
@@ -52,8 +52,8 @@ func newPortsCmd() *cobra.Command {
 			"policy, not a listing of live listening ports — for those see the " +
 			"dashboard's Ports tile (internal/ports collector). Warn-only: a collision " +
 			"never fails; the exit code is always 0.",
-		Example: `  xk ports
-  xk ports --json`,
+		Example: `  grid ports
+  grid ports --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -24,12 +24,12 @@ func newMCPCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve MCP over stdio or use 'mcp tools' and 'mcp call' over HTTP",
-		Long: "Serve run-kit's MCP (Model Context Protocol) tools over stdio — an " +
-			"allowlisted proxy over rk verbs for chat clients with no shell on the box " +
-			"(Claude Desktop connector command: `ssh <box> xk mcp`). Every tool is exactly " +
-			"one rk verb invocation; the tool list is the compiled-in policy table " +
+		Long: "Serve Grid's MCP (Model Context Protocol) tools over stdio — an " +
+			"allowlisted proxy over grid verbs for chat clients with no shell on the box " +
+			"(Claude Desktop connector command: `ssh <box> grid mcp`). Every tool is exactly " +
+			"one grid verb invocation; the tool list is the compiled-in policy table " +
 			"(docs/specs/mcp.md). stdout is the protocol channel — all diagnostics go to " +
-			"stderr. Use 'xk mcp tools' to list a daemon's tools and 'xk mcp call' to run one over HTTP.",
+			"stderr. Use 'grid mcp tools' to list a daemon's tools and 'grid mcp call' to run one over HTTP.",
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE:         runMCP,

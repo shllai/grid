@@ -33,7 +33,7 @@ A freshly spawned agent TUI is not necessarily safe to type into: it may still b
 |--------|---------|-----------|
 | `ready %N (state)` | A reconciled agent state exists — hooks fired, the TUI is up. Nothing was typed into the pane | Deliver |
 | `ready %N (echo)` | A sentinel echoed as the sole input in a recognized empty composer and one Ctrl-U removed it | Deliver with `send --force` |
-| `settled %N` | The screen is stable and the composer could not be identified. HexoKit observed it without typing | Capture the pane before acting |
+| `settled %N` | The screen is stable and the composer could not be identified. Grid observed it without typing | Capture the pane before acting |
 | `parked %N` | Claude Code's `Not logged in · Run /login` notice is visible. The notice is on stderr | Inspect the wall |
 | `narrow %N (WxH)` | The pane is below the 80×20 readiness floor (either dimension), so the probe cannot be trusted; nothing was typed. Exit 0 — classification succeeded; the geometry and remedy are on stderr | Resize or relocate the pane (a bigger window or column), then re-run `await --ready` |
 | `running` | `--timeout` expired — the timeout bounds YOU, never the pane | Re-arm or escalate |
@@ -74,18 +74,18 @@ Branch on the report word. `settled`, `parked`, and `narrow` also exit 0. The sa
 
 ## Paste-a-URL handoff pattern
 
-Canonical tab URLs (`https://<host>/{server}/{N}[#%P | #tty]`) and slash shorthand (`[host/]{server}/@N[/tty]`, `[host/]{server}/%N`) work verbatim in target position on `grid mux capture`, `grid mux send`, and `grid mux await` — no manual `--host` or `-L` translation:
+Grid Pages canonical Tab URLs (`https://<fqdn>[:port]/tab_<12>`, or bare `tab_<12>`) and optional tmux URLs / slash shorthand (`https://<host>/{server}/{N}[#%P | #tty]`, `[host/]{server}/@N[/tty]`, `[host/]{server}/%N`) work verbatim in target position on `grid mux capture`, `grid mux send`, and `grid mux await` — no manual `--host` or `-L` translation:
 
 ```sh
 grid tab url                                                             # quote your own URL when handing off
-grid tab url --pane                                                      # include #%P when a tab has split panes
-grid mux capture https://hk-loom2.tail1234.ts.net/grid/12 --lines 40     # read any peer's screen directly
-grid mux send    https://hk-loom2.tail1234.ts.net/grid/12#tty "rebase onto main"
-grid mux await   loom2/grid/@12 --until idle,waiting                     # shorthand via hosts.yaml alias
+grid tab url --pane                                                      # include #%P when a tmux tab has split panes
+grid mux capture https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d --lines 40  # read a Grid Pages Tab directly
+grid mux send    https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d "rebase onto main"
+grid mux await   loom2/grid/@12 --until idle,waiting                     # optional tmux shorthand via hosts.yaml alias
 ```
 
-- **Quote your own `grid tab url`** when messaging a peer or handing work off so the recipient can reply or inspect your tab directly (copied `#tty` links paste straight into `grid mux`; non-`tty` surface URLs like `#web/2` or `#code` are rejected by `grid mux`).
-- **Ad-hoc URLs vs. `hosts.yaml` aliases**: any `https://<peer>/…` URL routes directly without `hosts.yaml` registration; `[host/]` aliases require a `hosts.yaml` entry or self-name.
+- **Quote your own `grid tab url`** when messaging a peer or handing work off so the recipient can reply or inspect your Tab directly (non-`tty` tmux surface URLs like `#web/2` or `#code` are rejected by `grid mux`).
+- **Origin matching & `hosts.yaml` aliases**: Grid Pages `https://<fqdn>[:port]/tab_<12>` URLs match strictly against origins registered in `~/.config/grid/hosts.yaml`; `[host/]` aliases also resolve via `hosts.yaml` or self-name.
 - **Local fast-path & fail-closed conflicts**: a URL targeting your own host (`IsSelf`) runs locally against tmux with zero HTTP/MCP hop; a remote URL dispatches over `/mcp`. Combining a host/server-bearing target with a conflicting `--host` or `-L` flag exits `2` before any tmux or network call. Inside an MCP tool call (`GRID_MCP_TOOL_CHILD=1`), non-self targets exit `2`. Depth: [`grid skill address`](address.md).
 
 ## Handing the operator a request

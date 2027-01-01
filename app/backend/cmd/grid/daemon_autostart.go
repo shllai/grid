@@ -34,7 +34,7 @@ or lingering cannot be enabled, nothing is left installed.
 
 On macOS, 'on' registers a LaunchAgent that starts at login only (not boot).
 On every platform the OS starts the daemon once and never restarts it: a
-crashed daemon stays down until 'xk daemon start', as without autostart.
+crashed daemon stays down until 'grid daemon start', as without autostart.
 
 The daemon is started through your login shell, so it gets the environment
 your login profile sets (.profile / .zprofile) — not what only an
@@ -76,9 +76,9 @@ it is already running).`,
 		Use:   "off",
 		Short: "Remove the autostart registration (the running daemon keeps running)",
 		Long: `Unregister and delete the per-user service registration. Idempotent. Never
-stops a running daemon — use 'xk daemon stop' for that. On Linux, lingering
+stops a running daemon — use 'grid daemon stop' for that. On Linux, lingering
 is left enabled because other services may rely on it. Refuses to delete a
-file at the registration path that rk did not write.`,
+file at the registration path that Grid did not write.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAutostartVerb(cmd, func(ctx context.Context, b autostart.Backend) (autostart.Result, error) {

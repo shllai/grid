@@ -65,15 +65,15 @@ func newMuxCaptureCmd() *cobra.Command {
 			"harness's input line) from an attribute-preserving capture: a composer object " +
 			"{text, ghost} under --json (null when no composer line was found), a composer: " +
 			"line otherwise. Ghost marks a suggestion or placeholder drawn by the harness. " +
-			"xk mux send refuses a recognized draft. Any pane classifies regardless of agent state. " +
+			"grid mux send refuses a recognized draft. Any pane classifies regardless of agent state. " +
 			"Not combinable with --raw.\n\n" +
 			"Targets: %N (pane), @N (window — resolves to its agent pane), " +
 			"=session:window (exact). Bare session:window names are rejected.",
-		Example: `  xk mux capture %5
-  xk mux capture @3 --lines 200
-  xk mux capture %5 --raw
-  xk mux capture %5 --json
-  xk mux capture %5 --lines 20 --classify --json`,
+		Example: `  grid mux capture %5
+  grid mux capture @3 --lines 200
+  grid mux capture %5 --raw
+  grid mux capture %5 --json
+  grid mux capture %5 --lines 20 --classify --json`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runMuxCapture(cmd, args[0], opts)

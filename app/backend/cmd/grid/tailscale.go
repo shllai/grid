@@ -60,10 +60,10 @@ func writeTailscaleAuthPrompt(sink outputSink, isTTY bool, authURL string) {
 func newTailscaleCmd() *cobra.Command {
 	group := &cobra.Command{
 		Use:   "tailscale",
-		Short: "Manage HexoKit's built-in Tailscale (tsnet) HTTPS endpoint",
-		Long: `Manage HexoKit's embedded Tailscale (tsnet) listener running inside the
+		Short: "Manage Grid's built-in Tailscale (tsnet) HTTPS endpoint",
+		Long: `Manage Grid's embedded Tailscale (tsnet) listener running inside the
 daemon. Embedded Tailscale gives this host its own zero-privilege HTTPS URL
-(https://hk-<host>.<tailnet>.ts.net) without system tailscaled or port-443
+(https://grid-<host>.<tailnet>.ts.net) without system tailscaled or port-443
 conflicts.
 
 Subcommands:
@@ -74,13 +74,13 @@ Subcommands:
   rename  Update this host's tailnet DNS label live
 
 All mutating verbs communicate with the running daemon over HTTP. Start the
-daemon first with 'xk daemon start'.`,
-		Example: `  xk tailscale on
-  xk tailscale on --hostname hk-workbox
-  xk tailscale on --auth-key-file /run/secrets/ts-authkey
-  xk tailscale status --json
-  xk tailscale rename hk-dev
-  xk tailscale off`,
+daemon first with 'grid daemon start'.`,
+		Example: `  grid tailscale on
+  grid tailscale on --hostname grid-workbox
+  grid tailscale on --auth-key-file /run/secrets/ts-authkey
+  grid tailscale status --json
+  grid tailscale rename grid-dev
+  grid tailscale off`,
 	}
 
 	group.AddCommand(
@@ -125,10 +125,10 @@ immediately after enabling.
 
 Auth keys are accepted only via --auth-key-file (or '-' for stdin), never as a
 direct flag value, so secrets never appear in process listings or config.yaml.`,
-		Example: `  xk tailscale on
-  xk tailscale on --hostname hk-loom2 --allow-tailnet-members
-  printf '%s' "$TS_AUTHKEY" | xk tailscale on --auth-key-file -
-  xk tailscale on --no-wait --json`,
+		Example: `  grid tailscale on
+  grid tailscale on --hostname grid-loom2 --allow-tailnet-members
+  printf '%s' "$TS_AUTHKEY" | grid tailscale on --auth-key-file -
+  grid tailscale on --no-wait --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -148,7 +148,7 @@ direct flag value, so secrets never appear in process listings or config.yaml.`,
 			return runTailscaleOn(cmd, opts)
 		},
 	}
-	cmd.Flags().StringVar(&hostname, "hostname", "", "Custom Tailscale DNS label (default: derived hk-hostname)")
+	cmd.Flags().StringVar(&hostname, "hostname", "", "Custom Tailscale DNS label (default: derived grid-hostname)")
 	cmd.Flags().StringVar(&authKeyFile, "auth-key-file", "", "Path to file containing a Tailscale auth key, or - to read stdin")
 	cmd.Flags().StringVar(&controlURL, "control-url", "", "Custom Tailscale/Headscale control server URL")
 	cmd.Flags().BoolVar(&allowMembers, "allow-tailnet-members", false, "Allow any member of your tailnet (default: owner only)")
@@ -165,10 +165,10 @@ func newTailscaleOffCmd() *cobra.Command {
 		Short: "Stop serving over built-in Tailscale without signing out",
 		Long: `Disable tailscale.enabled on the running daemon, stopping the embedded tsnet
 HTTPS listener while keeping enrolled node keys under the state home so a
-later 'xk tailscale on' resumes without re-authenticating. Idempotent when
+later 'grid tailscale on' resumes without re-authenticating. Idempotent when
 already off.`,
-		Example: `  xk tailscale off
-  xk tailscale off --json`,
+		Example: `  grid tailscale off
+  grid tailscale off --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -187,8 +187,8 @@ func newTailscaleLogoutCmd() *cobra.Command {
 		Long: `Sign out the embedded tsnet node from the tailnet, stop the listener, clear
 enrolled node keys under the state home, and persist tailscale.enabled: false.
 Non-interactive by default.`,
-		Example: `  xk tailscale logout
-  xk tailscale logout --json`,
+		Example: `  grid tailscale logout
+  grid tailscale logout --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -208,8 +208,8 @@ func newTailscaleStatusCmd() *cobra.Command {
 URL, account, access policy, and any coexisting host tailscale serve endpoint.
 When the daemon is not running, degrades cleanly to local configuration state
 with an actionable start hint.`,
-		Example: `  xk tailscale status
-  xk tailscale status --json`,
+		Example: `  grid tailscale status
+  grid tailscale status --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -228,8 +228,8 @@ func newTailscaleRenameCmd() *cobra.Command {
 		Long: `Validate and apply a new RFC 1123 DNS label for this host's embedded Tailscale
 node. Persists tailscale.hostname and updates the live tsnet node when already
 signed in.`,
-		Example: `  xk tailscale rename hk-workbox
-  xk tailscale rename hk-workbox --json`,
+		Example: `  grid tailscale rename grid-workbox
+  grid tailscale rename grid-workbox --json`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

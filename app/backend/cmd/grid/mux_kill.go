@@ -42,13 +42,13 @@ func newMuxKillCmd() *cobra.Command {
 			"whose agent is active or waiting (a pending human question) is refused " +
 			"— the refusal names the state on stderr, exits 1, and touches nothing. " +
 			"Idle and uninstrumented panes are killed. A pane on a protected server " +
-			"(rk-daemon, or one marked " + tmux.ProtectedOption + ") is refused the same way. " +
+			"(marked " + tmux.ProtectedOption + " or a reserved daemon socket) is refused the same way. " +
 			"--force skips both gates; the target's existence is still validated.\n\n" +
 			"Targets: %N (pane), @N (window — resolves to its agent pane), " +
 			"=session:window (exact). Bare session:window names are rejected.",
-		Example: `  xk mux kill %12
-  xk mux kill %12 --force
-  xk mux kill @3`,
+		Example: `  grid mux kill %12
+  grid mux kill %12 --force
+  grid mux kill @3`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runMuxKill(cmd, args[0], opts)

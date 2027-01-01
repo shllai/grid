@@ -29,10 +29,10 @@ at most one rule row per attempt (Q1-Q5), and executes the chosen actions in
 order. step --dry-run prints the chosen rows and runs nothing.
 
 Verbs: queue, step, stop, status, rm, resume, pause. Attempt state and inline
-PR tracking live directly in $XDG_STATE_HOME/hexokit/operator/state.yaml.
-Escalations become by: run notes and xk notify calls. Only status is a pure read
+PR tracking live directly in $XDG_STATE_HOME/grid/operator/state.yaml.
+Escalations become by: run notes and grid notify calls. Only status is a pure read
 (defaulting to all workspaces when -L is omitted). Mutating verbs require
--L/--server when run outside a workspace pane or inside rk-daemon.
+-L/--server when run outside a workspace pane.
 
 Every writing verb takes a per-workspace pass lock (pass-<ws>.lock) for the
 intent write and following pass. A second one that finds the lock held writes
@@ -51,9 +51,9 @@ spawned and tell the operator its merge authority:
                       operator merges only on the user's word
   merge-auto          independent PRs based on default branch; operator
                       merges green PRs without asking`,
-		Example: `  echo '[{"id":"ab12","repo":"/src/app","change":"ab12"}]' | xk operator autopilot queue
-  xk operator autopilot step --json
-  xk operator autopilot status`,
+		Example: `  echo '[{"id":"ab12","repo":"/src/app","change":"ab12"}]' | grid operator autopilot queue
+  grid operator autopilot step --json
+  grid operator autopilot status`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
@@ -96,9 +96,9 @@ Flags:
   --json          complete machine-readable envelope on stdout
 
 Examples:
-  echo '[{"id":"ab12","repo":"/src/app","change":"ab12"}]' | xk operator autopilot queue
-  xk operator autopilot queue --mode stacked-prs < queue.json
-  xk operator autopilot queue --group operator-triggers < queue.json
+  echo '[{"id":"ab12","repo":"/src/app","change":"ab12"}]' | grid operator autopilot queue
+  grid operator autopilot queue --mode stacked-prs < queue.json
+  grid operator autopilot queue --group operator-triggers < queue.json
 
 Exit codes:
   0  queued
@@ -130,7 +130,7 @@ step takes the per-workspace pass lock (a --dry-run does not). If another pass
 holds it, step does nothing, prints "busy" and exits 0.
 
 The output lists actions taken (spawned, respawned, cherry-picked, paused, done,
-pr-tracked, removed, resumed) and escalations. The engine writes each escalation as a by: run note and sends xk notify once per dedupe key.
+pr-tracked, removed, resumed) and escalations. The engine writes each escalation as a by: run note and sends grid notify once per dedupe key.
 --dry-run reads but changes nothing: it lists each chosen row as
 "dry-run: <action> <item> (<row>)", for example "dry-run: spawn ab12 (Q2)".
 
@@ -141,8 +141,8 @@ Flags:
   --json          complete machine-readable envelope on stdout
 
 Examples:
-  xk operator autopilot step
-  xk operator autopilot step --dry-run --json
+  grid operator autopilot step
+  grid operator autopilot step --dry-run --json
 
 Exit codes:
   0  stepped (with or without actions or escalations), or busy
@@ -159,7 +159,7 @@ Exit codes:
 		Short: "Pause every unspawned queue item",
 		Long: `Global user stop: pause every unspawned, unfinished queue item so a later step
 does not spawn it, then run one pass. Live panes are left untouched, and no PR is
-read or changed. Use xk operator autopilot resume <id> to release an item.
+read or changed. Use grid operator autopilot resume <id> to release an item.
 
 stop takes the per-server pass lock. If another pass holds it, stop does
 nothing, prints "busy" and exits 0.
@@ -170,7 +170,7 @@ Flags:
   --json          complete machine-readable envelope on stdout
 
 Examples:
-  xk operator autopilot stop
+  grid operator autopilot stop
 
 Exit codes:
   0  stopped, or busy
@@ -202,8 +202,8 @@ Flags:
                   state, mode, task, change, stop_stage and group)
 
 Examples:
-  xk operator autopilot status
-  xk operator autopilot status --json
+  grid operator autopilot status
+  grid operator autopilot status --json
 
 Exit codes:
   0  listed (an absent state file lists nothing)

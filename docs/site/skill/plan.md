@@ -80,7 +80,7 @@ Authority presets (set once per project; defaults: `authority: build`, `merge_mo
    grid plan issue block <BLOCKER_KEY> <BLOCKED_KEY> --json
    grid plan issue relate <KEY_A> <KEY_B> --json
    grid plan link <project-id> --json
-   grid plan bind <project-id> --json
+   grid plan bindings bind <org:project> --json
    grid plan show <project-id> --json
    grid plan tick <project-id> --dry-run --json
    ```
@@ -192,9 +192,9 @@ grid plan issue unrelate <KEY_A> <KEY_B> [--dry-run] --json
 grid plan map update <project-id> --decision <KEY> --gist "<one line>" --json
 ```
 
-## UI URLs, handoff & gotchas
+## Plan Tabs, Settings Tab, handoff & gotchas
 
-- **Live DAG inspector:** `<origin>/plan/<slugId>` (`/plan/$id`) and **Clear Queue drawer:** `<origin>/workspace/<hostId>?plan=queue`. Over MCP: `skill_topic(topic: "plan")`.
-- **Single-owner fencing & deliberate handoff:** `grid plan bind` stamps `owner_host` to the target host (refusing foreign-owned plans without `--takeover`). `grid plan tick` skips foreign-owned plans (`skipped: true`, exit `0`). Deliberate execution-host handoff requires zero active workers for *that* plan (sibling plans on the same `host_<12>` stay active), best-effort unbinds the prior host, and never fails over automatically on disconnect or timeout.
-- **Disconnect & start-once reconciliation:** While disconnected from a host, `/plan/$id` preserves its last snapshot with a stale banner and disables handoff; on reconnect it reconciles `GET /api/plans/{id}` and pending `op_id` receipts (`GET /api/grid/ops/{opId}`), and `gridd` reconciles committed ops/Tabs/worktrees before any retry so each attempt starts once.
+- **First-class Plan & Settings Tabs:** Open a Plan inside the host Workspace as a read-many `kind: plan` Tab (`grid grid tab create --kind plan --project <org:project> --json`, sidebar Plans, Pane `+ → Plan`, or `⌘K` **Open Plan Tab**) with independent per-Tab pan/zoom/filters; closing one or all Plan Tabs never stops `plan_bindings`, scheduler ticks, or the bound Plan Operator Tab. Share a Plan Tab with its canonical `https://<fqdn>[:port]/tab_<12>` link (`grid tab url <tab_id>`). Manage Linear accounts in **Settings Tab → Hosts → Connections → Linear accounts** (`⌘,` or `grid grid tab create --kind settings --section hosts --json`). Over MCP: `skill_topic(topic: "plan")`.
+- **Single-owner fencing & deliberate handoff:** `grid plan bind` / `grid plan bindings bind` stamps `owner_host` to the target host (refusing foreign-owned plans without `--takeover`). `grid plan tick` skips foreign-owned plans (`skipped: true`, exit `0`). Deliberate execution-host handoff requires zero active workers for *that* plan (sibling plans on the same `host_<12>` stay active), best-effort unbinds the prior host, and never fails over automatically on disconnect or timeout.
+- **Disconnect & start-once reconciliation:** While disconnected from a host, Plan Tabs preserve their last snapshot with a stale banner and disable handoff; on reconnect `Grid.app` reconciles `GET /api/plans/{id}` and pending `op_id` receipts (`GET /api/grid/ops/{opId}`), and `gridd` reconciles committed ops/Tabs/worktrees before any retry so each attempt starts once.
 - **Gotchas:** `grid plan clear` requires a TTY (scripts use `inbox --json` + `answer`/`reject`). `grid plan show`/`frontier` attach `explanation` (`why`, `next_to_run`) on every issue. Exit codes: `0` success, `1` operational error, `2` usage error.

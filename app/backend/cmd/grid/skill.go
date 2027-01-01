@@ -179,14 +179,14 @@ func skillTopicNames() []string {
 func newSkillCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "skill [topic]",
-		Short: "Print run-kit's agent skill bundle (static usage briefing)",
-		Long: "Print run-kit's agent skill bundle — a static, one-page usage briefing " +
-			"for an agent operating run-kit (when to reach for it, its capabilities, how " +
+		Short: "Print Grid's agent skill bundle (static usage briefing)",
+		Long: "Print Grid's agent skill bundle — a static, one-page usage briefing " +
+			"for an agent operating Grid (when to reach for it, its capabilities, how " +
 			"it composes, and the gotchas). The bytes are identical on every invocation " +
 			"and byte-identical to the repo's canonical docs/site/skill.md. Pass a topic " +
-			"(e.g. `xk skill display`) to print that topic page instead, or `run-kit " +
+			"(e.g. `grid skill display`) to print that topic page instead, or `grid " +
 			"skill topics` to list the topic names one per line. The bundle is static-only " +
-			"— derive your location directly (get the server URL from `xk url`).\n\n" +
+			"— derive your location directly (get the server URL from `grid url`).\n\n" +
 			"Topics: " + strings.Join(skillTopicNames(), ", "),
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
@@ -200,7 +200,7 @@ func newSkillCmd() *cobra.Command {
 					return err
 				}
 				if topic == "conductor" {
-					fmt.Fprintln(cmd.ErrOrStderr(), "xk skill conductor is deprecated; printing 'xk skill operator' instead.")
+					fmt.Fprintln(cmd.ErrOrStderr(), "grid skill conductor is deprecated; printing 'grid skill operator' instead.")
 					_, err := fmt.Fprint(cmd.OutOrStdout(), string(skillOperatorTopic))
 					return err
 				}

@@ -121,7 +121,7 @@ func TestPortsHelpNamesPolicy(t *testing.T) {
 			t.Errorf("ports Long text missing %q; got:\n%s", want, portsCmd.Long)
 		}
 	}
-	if !bytes.Contains([]byte(portsCmd.Example), []byte("xk ports")) {
+	if !bytes.Contains([]byte(portsCmd.Example), []byte("grid ports")) {
 		t.Errorf("ports Example missing an invocation:\n%s", portsCmd.Example)
 	}
 }

@@ -81,20 +81,20 @@ func newWhoamiCmd() *cobra.Command {
 		Use:   "whoami",
 		Short: "Print this host's canonical HTTPS URL, MCP endpoint, name, and transport",
 		Long: `Print this host's canonical HTTPS URL (ready to copy/paste into another
-host's Settings → Remote or 'xk hosts add'), its MCP endpoint (<canonical>/mcp),
+host's Settings Tab → Hosts or 'grid hosts add'), its MCP endpoint (<canonical>/mcp),
 display name, and transport (tsnet | tailscale-serve | local-only).
 
 Data-vs-chatter split: stdout carries only the bare canonical URL when one is
 available (and is empty when local-only); labeled metadata (MCP, Name,
 Transport) prints to stderr and drops under --quiet / -q, so scripts can run:
 
-  url=$(xk whoami -q)
+  url=$(grid whoami -q)
 
-Unlike 'xk whoami', 'xk url' stays strictly bind-derived (local address) for
-local daemon scripts and 'xk doctor'.`,
-		Example: `  xk whoami
-  xk whoami -q
-  xk whoami --json`,
+Unlike 'grid whoami', 'grid url' stays strictly bind-derived (local address) for
+local daemon scripts and 'grid doctor'.`,
+		Example: `  grid whoami
+  grid whoami -q
+  grid whoami --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

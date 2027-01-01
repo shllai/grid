@@ -43,9 +43,11 @@ the standard server lifecycle under systemd (Linux, with lingering and
 Restart=on-failure backoff) or launchd (macOS LaunchAgent with KeepAlive on
 crash and ThrottleInterval).
 
-Per-workspace gmuxd terminal engines and sibling tmux services run in
-independent OS units/jobs so stopping, crashing, or restarting gridd never
-terminates live agent terminals.
+Each host has one Workspace and one lazy gmuxd terminal engine
+(grid-mux.service on Linux systemd, ai.shll.grid.mux on macOS launchd; started
+on demand when a terminal Tab opens). Both the host gmuxd engine and optional
+sibling tmux services run independently of gridd so stopping, crashing, or
+restarting gridd never terminates live agent terminals.
 
 Subcommands:
   on        Install and enable supervised gridd (--now starts immediately)
@@ -82,7 +84,7 @@ if the legacy tmux daemon holds the port).`,
 		Short: "Remove OS supervision registration for gridd",
 		Long: `Unregister and remove the managed gridd unit or LaunchAgent. Leaves any
 running gridd process running unless --stop is passed, never disables
-lingering, and never touches live gmuxd engines or sibling tmux sessions.`,
+lingering, and never touches the live host gmuxd engine or sibling tmux sessions.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			stop, _ := cmd.Flags().GetBool("stop")
@@ -161,9 +163,9 @@ lingering, and never touches live gmuxd engines or sibling tmux sessions.`,
 	diagnoseCmd := &cobra.Command{
 		Use:   "diagnose",
 		Short: "Run full offline diagnostics (distinguish server loss vs real engine loss)",
-		Long: `Inspect OS supervision, port ownership, state.db (read-only), live gmuxd
-sockets over HMXP, sibling tmux sessions, and bounded gridd logs completely
-offline without requiring gridd to be running.`,
+		Long: `Inspect OS supervision, port ownership, state.db (read-only), the live host
+gmuxd socket over HMXP, sibling tmux sessions, and bounded gridd logs
+completely offline without requiring gridd to be running.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runSuperviseDiagnoseVerb(cmd, true)

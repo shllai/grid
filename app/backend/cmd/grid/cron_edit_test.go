@@ -436,8 +436,8 @@ func TestCronEditHelpText(t *testing.T) {
 		t.Errorf("edit Use = %q, want the --wake-on alternation", cronEditCmd.Use)
 	}
 	for _, want := range []string{
-		`xk cron edit a3f9 --wake-on agent-state-change --wake-debounce 2m`,
-		`xk cron edit a3f9 --wake-on none`,
+		`grid cron edit a3f9 --wake-on agent-state-change --wake-debounce 2m`,
+		`grid cron edit a3f9 --wake-on none`,
 	} {
 		if !strings.Contains(cronEditCmd.Example, want) {
 			t.Errorf("edit Example missing %q", want)

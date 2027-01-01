@@ -10,9 +10,10 @@ func newDaemonCmd() *cobra.Command {
 		Short: "Manage the background Grid server (OS-supervised gridd by default)",
 		Long: `Manage the background Grid server. On supported hosts (Linux systemd,
 macOS launchd), 'grid daemon' defaults to OS-supervised headless gridd
-(gridd.service / ai.shll.grid.gridd). Detached per-workspace gmuxd terminal
-engines and sibling tmux sessions are independent of gridd and survive every
-start, stop, restart, or crash.
+(gridd.service / ai.shll.grid.gridd). Each host runs one Workspace and one
+lazy gmuxd terminal engine (grid-mux.service / ai.shll.grid.mux) in an
+independent OS unit/job alongside optional sibling tmux services, so stopping,
+crashing, or restarting gridd never terminates live agent terminals.
 
 Subcommands:
   start      Start the server (installs/starts supervised gridd by default)

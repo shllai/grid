@@ -14,30 +14,30 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const telemetryLong = `Show or change HexoKit's anonymous usage reporting. The commands work without a running daemon.
+const telemetryLong = `Show or change Grid's anonymous usage reporting. The commands work without a running daemon.
 
-enable and disable change HexoKit's own switch (telemetry.enabled) and nothing else. The install ID
+enable and disable change Grid's own switch (telemetry.enabled) and nothing else. The install ID
 is shared by every shll tool on this machine and lives in ~/.config/shll/telemetry.json. To turn
 telemetry off for every tool, run "shll telemetry disable" or set DO_NOT_TRACK=1.`
 
 func newTelemetryCmd() *cobra.Command {
 	group := &cobra.Command{
 		Use:   "telemetry",
-		Short: "Control HexoKit's anonymous usage telemetry",
+		Short: "Control Grid's anonymous usage telemetry",
 		Long:  telemetryLong,
-		Example: `  xk telemetry status --json
-  xk telemetry disable
-  xk telemetry enable`,
+		Example: `  grid telemetry status --json
+  grid telemetry disable
+  grid telemetry enable`,
 	}
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "Show whether HexoKit sends, which gate is closed if not, and what a ping carries",
-		Long: `Print whether the daemon sends HexoKit's usage ping, the gate that is closed when it does not, the
+		Short: "Show whether Grid sends, which gate is closed if not, and what a ping carries",
+		Long: `Print whether the daemon sends Grid's usage ping, the gate that is closed when it does not, the
 machine's shared install ID, the last day sent, and the request body a ping carries. The notice
-and retired gates hold HexoKit's own ping only: the daemon can still send the uses the other shll
+and retired gates hold Grid's own ping only: the daemon can still send the uses the other shll
 tools record. Read-only: it sends nothing and creates nothing. DO_NOT_TRACK and CI are read from
 this command's environment, which can differ from a running daemon's.`,
-		Example: "  xk telemetry status --json",
+		Example: "  grid telemetry status --json",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runTelemetryStatus(cmd, daemonTelemetryConfig(), time.Now())
@@ -46,14 +46,14 @@ this command's environment, which can differ from a running daemon's.`,
 	status.Flags().Bool("json", false, "Emit machine-readable status in the JSON result envelope")
 	group.AddCommand(status, &cobra.Command{
 		Use:   "enable",
-		Short: "Turn HexoKit's own telemetry switch on",
+		Short: "Turn Grid's own telemetry switch on",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return setTelemetryEnabled(cmd.OutOrStdout(), true)
 		},
 	}, &cobra.Command{
 		Use:   "disable",
-		Short: "Stop HexoKit's usage pings; other shll tools and the shared install ID are unchanged",
+		Short: "Stop Grid's usage pings; other shll tools and the shared install ID are unchanged",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return setTelemetryEnabled(cmd.OutOrStdout(), false)

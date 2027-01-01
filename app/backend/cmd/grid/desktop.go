@@ -62,8 +62,8 @@ func newDesktopCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "desktop",
 		Short: "Install and update the Grid desktop app (macOS, Linux)",
-		Long: `Install and update the Grid desktop app — the Electron shell that wraps an
-xk serve dashboard (macOS and Linux).
+		Long: `Install and update the Grid desktop app — the packaged Electron shell
+(Grid.app) that connects to local or remote headless gridd hosts (macOS and Linux).
 
 On macOS the CLI path produces a quarantine-free install: a browser DMG
 download stamps the app with com.apple.quarantine, so Gatekeeper blocks it on
@@ -76,7 +76,7 @@ On Linux the AppImage is extracted once into
 ~/.local/state/grid/desktop/<version>/ with a 'current' symlink flipped
 atomically, the release digest is the hard verification gate (a release
 without one is refused), and a launcher entry, icon, and
-~/.local/bin/hexokit-desktop symlink are written for desktop integration.
+~/.local/bin/grid-desktop symlink are written for desktop integration.
 
 A running app does not block install/update: the new version is downloaded,
 verified, and staged while the app runs, then the app is asked to quit
@@ -89,7 +89,7 @@ Subcommands:
   status     Show installed version vs latest (read-only)
   uninstall  Remove the app and its desktop integration (Linux only)
 
-See 'xk desktop <subcommand> --help' for flags on each.`,
+See 'grid desktop <subcommand> --help' for flags on each.`,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			if desktopGOOS != "darwin" && desktopGOOS != "linux" {
 				return errDesktopUnsupportedPlatform
@@ -109,12 +109,12 @@ release digest. On macOS the app bundle additionally passes
 codesign --verify --deep --strict; on Linux the digest is the only gate and a
 release without one is refused. On Linux the AppImage is extracted once into
 ~/.local/state/grid/desktop/<version>/ with an atomically-flipped 'current'
-symlink, plus a launcher entry, icon, and ~/.local/bin/hexokit-desktop
+symlink, plus a launcher entry, icon, and ~/.local/bin/grid-desktop
 symlink. The new
 version is staged next to the install target and swapped in atomically, so a
 failed download or copy never destroys an existing install.
 
-A running HexoKit app is handled automatically: it is asked to quit gracefully
+A running Grid.app is handled automatically: it is asked to quit gracefully
 just before the swap, then relaunched on the new version. If it does not quit
 within the wait bound, the install aborts with the existing app untouched.
 
@@ -143,15 +143,15 @@ Mac where /Applications is not writable.`,
 		Short: "Update the Grid desktop app when a newer release exists",
 		Long: `Update the Grid desktop app to the latest release. A no-op (exit 0) when
 the installed app is already current; errors when no app is installed (run
-'xk desktop install' first).
+'grid desktop install' first).
 
 The installed version is derived from the install at check time (the app
 bundle's Info.plist on macOS, the 'current' symlink on Linux) — never assumed
 equal to the CLI version. There is deliberately no --version flag: update
 means "go to latest"; to pin a specific release use
-'xk desktop install --version <tag>'.
+'grid desktop install --version <tag>'.
 
-A running HexoKit app is handled automatically: the new version is staged
+A running Grid.app is handled automatically: the new version is staged
 while the app runs, then the app is quit gracefully, swapped, and relaunched.
 If it does not quit within the wait bound, the update aborts with the existing
 app untouched.
@@ -194,12 +194,12 @@ install on disk still reports its version normally.
 		Use:   "uninstall",
 		Short: "Remove the Grid desktop app and its desktop integration (Linux)",
 		Long: `Remove the Grid desktop app from this machine (Linux only — on macOS drag
-"HexoKit.app" to the Trash).
+"Grid.app" to the Trash).
 
 Refuses while the app is running (quit it first). Removes every installed
 version under the install root, the 'current' symlink, the launcher entry, the
-icon, and the ~/.local/bin/hexokit-desktop symlink. App settings and host
-registrations (~/.config/HexoKit) are user data and are NOT removed.
+icon, and the ~/.local/bin/grid-desktop symlink. App settings and host
+registrations (~/.config/grid) are user data and are NOT removed.
 
 --path targets an install outside the default root
 (~/.local/state/grid/desktop).`,

@@ -133,27 +133,27 @@ func selfOriginsForOrigin(localOrigin string) []string {
 func newHostsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hosts",
-		Short: "Manage direct and tailnet HexoKit hosts (~/.config/hexokit/hosts.yaml)",
+		Short: "Manage direct and tailnet Grid hosts (~/.config/grid/hosts.yaml)",
 		Long: `Manage direct HTTP(S) and Tailscale peer hosts stored in
-~/.config/hexokit/hosts.yaml.
+~/.config/grid/hosts.yaml.
 
-The hosts store is shared across the hexokit CLI (including --host <name>),
-the Host Operator, the web dashboard (Settings -> Remote), and the Desktop
-Shell, without requiring a running local daemon.
+The hosts store is shared across the grid CLI (including --host <name>),
+the Host Operator, and Grid.app (Settings Tab → Hosts), without requiring a
+running local daemon.
 
 Subcommands:
-  add        Register a direct or tailnet HexoKit host URL
+  add        Register a direct or tailnet Grid host URL
   link       Enable built-in Tailscale if needed and link this host to a peer
   list       Show all registered direct and tailnet hosts
   default    Inspect, set, or clear the CLI default host
   remove     Remove a host from hosts.yaml
   check      Probe hosts for reachability, version, and canonicalUrl drift`,
-		Example: `  hexokit hosts add https://hk-loom2.tail1234.ts.net
-  hexokit hosts default loom2
-  hexokit hosts link hk-loom2.tail1234.ts.net
-  hexokit hosts list
-  hexokit hosts check
-  hexokit hosts remove loom2`,
+		Example: `  grid hosts add https://grid-loom2.tail1234.ts.net
+  grid hosts default loom2
+  grid hosts link grid-loom2.tail1234.ts.net
+  grid hosts list
+  grid hosts check
+  grid hosts remove loom2`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE:         func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
@@ -161,18 +161,18 @@ Subcommands:
 
 	addCmd := &cobra.Command{
 		Use:   "add <url>",
-		Short: "Register a direct or tailnet HexoKit host URL",
+		Short: "Register a direct or tailnet Grid host URL",
 		Long: `Normalize <url> to a bare HTTP(S) origin, probe GET <url>/api/health (5 s
 timeout) to derive its name (instanceName or short hostname) and canonicalUrl,
 refuse adding this host to itself, and save atomically to
-~/.config/hexokit/hosts.yaml.
+~/.config/grid/hosts.yaml.
 
 When the peer is offline, pass --name <name> to save with a warning (or
 --no-probe --name <name> to skip probing altogether). Re-adding an already
 registered URL is idempotent and updates canonicalUrl if newly discovered.`,
-		Example: `  hexokit hosts add https://hk-loom2.tail1234.ts.net
-  hexokit hosts add http://10.0.0.12:6123 --name lab --no-probe
-  hexokit hosts add https://hk-loom2.tail1234.ts.net --json`,
+		Example: `  grid hosts add https://grid-loom2.tail1234.ts.net
+  grid hosts add http://10.0.0.12:6133 --name lab --no-probe
+  grid hosts add https://grid-loom2.tail1234.ts.net --json`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE:         runHostsAdd,
@@ -198,12 +198,12 @@ with background toolkit installation, then start the installed daemon and link.
 
 Progress lines go to stderr (suppressed under --quiet); stdout prints only this
 host's canonical HTTPS URL (or the JSON envelope under --json).`,
-		Example: `  hexokit hosts link hk-loom2.tail1234.ts.net
-  hexokit hosts link https://hk-loom2.tail1234.ts.net
-  hexokit hosts link hk-loom2.tail1234.ts.net --name buildbox
-  hexokit hosts link hk-loom2.tail1234.ts.net --one-way
-  hexokit hosts link hk-loom2.tail1234.ts.net --json
-  url=$(hexokit hosts link hk-loom2.tail1234.ts.net -q)`,
+		Example: `  grid hosts link grid-loom2.tail1234.ts.net
+  grid hosts link https://grid-loom2.tail1234.ts.net
+  grid hosts link grid-loom2.tail1234.ts.net --name buildbox
+  grid hosts link grid-loom2.tail1234.ts.net --one-way
+  grid hosts link grid-loom2.tail1234.ts.net --json
+  url=$(grid hosts link grid-loom2.tail1234.ts.net -q)`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE:         runHostsLink,
@@ -219,9 +219,9 @@ host's canonical HTTPS URL (or the JSON envelope under --json).`,
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all registered direct and tailnet hosts",
-		Long:  `List every host from ~/.config/hexokit/hosts.yaml (tailnet, https, http). Read-only.`,
-		Example: `  hexokit hosts list
-  hexokit hosts list --json`,
+		Long:  `List every host from ~/.config/grid/hosts.yaml (tailnet, https, http). Read-only.`,
+		Example: `  grid hosts list
+  grid hosts list --json`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         runHostsList,
@@ -230,10 +230,10 @@ host's canonical HTTPS URL (or the JSON envelope under --json).`,
 
 	removeCmd := &cobra.Command{
 		Use:   "remove <name>",
-		Short: "Remove a host from ~/.config/hexokit/hosts.yaml",
-		Long:  `Remove <name> from ~/.config/hexokit/hosts.yaml.`,
-		Example: `  hexokit hosts remove loom2
-  hexokit hosts remove loom2 --json`,
+		Short: "Remove a host from ~/.config/grid/hosts.yaml",
+		Long:  `Remove <name> from ~/.config/grid/hosts.yaml.`,
+		Example: `  grid hosts remove loom2
+  grid hosts remove loom2 --json`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE:         runHostsRemove,
@@ -250,12 +250,12 @@ When a reachable *.ts.net host reports a different reachable *.ts.net
 canonicalUrl (verified via GET <canonicalUrl>/api/health), hosts.yaml is updated
 in place automatically.
 
-With no arguments, checks all entries in ~/.config/hexokit/hosts.yaml. When one
+With no arguments, checks all entries in ~/.config/grid/hosts.yaml. When one
 or more names are supplied, resolves each name against hosts.yaml. Exits 1 if
 any checked host is unreachable.`,
-		Example: `  hexokit hosts check
-  hexokit hosts check loom2
-  hexokit hosts check --json`,
+		Example: `  grid hosts check
+  grid hosts check loom2
+  grid hosts check --json`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE:         runHostsCheck,

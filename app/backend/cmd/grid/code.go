@@ -70,9 +70,9 @@ func newCodeCmd() *cobra.Command {
 		Short: "Run VS Code commands in an editor from the shell",
 		Long: `Act inside the code-server editor behind the dashboard's /code lens.
 
-The rk-code-bridge extension (installed by 'xk code-server install') opens a
+The grid-code-bridge extension (installed by 'grid code-server install') opens a
 same-user Unix socket per open folder and registers a host record under the
-run-kit state dir; these subcommands are the shell side of that channel.
+Grid state dir; these subcommands are the shell side of that channel.
 An editor is one open code-server window with the extension active. The
 bridge's own records call it a host (hostId in JSON output).
 'exec' runs any palette command by id, 'editors' lists the live editors, and
@@ -86,7 +86,7 @@ Subcommands:
   editors   List live editors (pruning dead records)
   commands  List the command ids an editor can execute
 
-See 'xk code <subcommand> --help' for details.`,
+See 'grid code <subcommand> --help' for details.`,
 	}
 
 	var execOpts codeExecOpts
@@ -127,7 +127,7 @@ matches from the editor's command list print as a did-you-mean list on stderr.`,
 	execCmd.Flags().StringVar(&execOpts.folder, "folder", "",
 		"Target the editor by workspace folder (default: git toplevel of the cwd)")
 	execCmd.Flags().StringVar(&execOpts.editor, "editor", "",
-		"Target the editor by id (see xk code editors)")
+		"Target the editor by id (see grid code editors)")
 	execCmd.Flags().StringVar(&execOpts.tab, "tab", "",
 		"Target the editor whose folder is the tab's @rk_win_code_root (bare --tab = the caller's own tab; pass @N for another; --all ignores it)")
 	execCmd.Flags().Lookup("tab").NoOptDefVal = presentFlagAuto
@@ -145,7 +145,7 @@ matches from the editor's command list print as a did-you-mean list on stderr.`,
 	commandsCmd := &cobra.Command{
 		Use:   "commands [--folder <path>]",
 		Short: "List the command ids an editor can execute",
-		Long: `Resolve an editor exactly like 'xk code exec' (--editor wins, then
+		Long: `Resolve an editor exactly like 'grid code exec' (--editor wins, then
 --tab — a direct tab-identity match plus the tab's @rk_win_code_root — then
 --folder or the default: the caller's own tab inside tmux, else the git
 toplevel of the cwd, then the single-editor fallback), ask
@@ -160,7 +160,7 @@ id per line, sorted — a grep-able view of what the palette can do.`,
 	commandsCmd.Flags().StringVar(&cmdsOpts.folder, "folder", "",
 		"Target the editor by workspace folder (default: git toplevel of the cwd)")
 	commandsCmd.Flags().StringVar(&cmdsOpts.editor, "editor", "",
-		"Target the editor by id (see xk code editors)")
+		"Target the editor by id (see grid code editors)")
 	commandsCmd.Flags().StringVar(&cmdsOpts.tab, "tab", "",
 		"Target the editor whose folder is the tab's @rk_win_code_root (bare --tab = the caller's own tab; pass @N for another)")
 	commandsCmd.Flags().Lookup("tab").NoOptDefVal = presentFlagAuto

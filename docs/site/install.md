@@ -44,7 +44,7 @@ OS-supervised headless `gridd` is the default server lifecycle on Linux (`system
 
 ```bash
 grid daemon supervise on --now   # install, enable, and start gridd (`grid daemon start` does this too)
-grid daemon supervise status     # offline-capable status of gridd + all gmuxd workspace engines
+grid daemon supervise status     # offline-capable status of gridd + the host's lazy gmuxd engine
 grid daemon supervise restart    # restart gridd cleanly without touching live gmuxd terminals
 grid daemon supervise stop       # intentionally stop gridd (live gmuxd terminals keep running)
 grid daemon supervise logs       # tail recent gridd logs
@@ -54,7 +54,7 @@ grid daemon supervise off --stop # remove OS registration (and optionally stop g
 
 `grid daemon start`, `stop`, `restart`, and `status` default to supervised `gridd` on supported hosts (falling back cleanly in containers without systemd).
 
-- **Live terminals survive `gridd` restarts, stops, and crashes.** Per-workspace `gmuxd` terminal engines run in independent OS units/jobs (`grid-mux-<mux_id>.service` on Linux systemd, detached launchd jobs/process groups on macOS) and sibling tmux services stay isolated. Restarting or stopping `gridd` never interrupts running agents, PTY state, terminal identity, or workspace/plan state.
+- **Live terminals survive `gridd` restarts, stops, and crashes.** Each host runs one Workspace and one lazy `gmuxd` terminal engine in an independent OS unit/job (`grid-mux.service` on Linux systemd, `ai.shll.grid.mux` on macOS launchd; started on demand when a terminal Tab opens) and sibling tmux services stay isolated. Restarting or stopping `gridd` never interrupts running agents, PTY state, terminal identity, or workspace/plan state.
 - **Linux (`systemd --user`)** — installs `~/.config/systemd/user/gridd.service` with `KillMode=process` and `Restart=on-failure`, verifies `gmuxd` reachability in your login shell, enables the unit, and ensures user lingering (`loginctl enable-linger <user>`, falling back to `sudo loginctl enable-linger <user>` on TTY or `sudo -n`). If lingering cannot be enabled interactively, it rolls back cleanly and prints:
   ```bash
   sudo loginctl enable-linger "$USER"
