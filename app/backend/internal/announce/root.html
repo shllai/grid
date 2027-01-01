@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grid</title>
+  <meta name="description" content="Grid static distribution origin and release archive.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='7 10 50 44'%3E%3Cpolygon points='44,11.2 56,32 47.5,32 39.5,17.2' fill='%23b4b4b4'/%3E%3Cpolygon points='56,32 44,52.8 39.5,46.8 47.5,32' fill='%23b4b4b4'/%3E%3Cpolygon points='44,52.8 20,52.8 24.5,46.8 39.5,46.8' fill='%232a2a2a'/%3E%3Cpolygon points='20,52.8 8,32 16.5,32 24.5,46.8' fill='%232a2a2a'/%3E%3Cpolygon points='8,32 20,11.2 24.5,17.2 16.5,32' fill='%232a2a2a'/%3E%3Cpolygon points='20,11.2 44,11.2 39.5,17.2 24.5,17.2' fill='%23b4b4b4'/%3E%3Cpolygon points='24.5,17.2 39.5,17.2 47.5,32 32,32' fill='%23888888'/%3E%3Cpolygon points='47.5,32 39.5,46.8 24.5,46.8 32,32' fill='%23737373'/%3E%3Cpolygon points='24.5,46.8 16.5,32 24.5,17.2 32,32' fill='%23545454'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f4f1;
+      --card: #ffffff;
+      --fg: #1d222a;
+      --muted: #586372;
+      --line: #d2d6dc;
+      --accent: #176d44;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0c0e12;
+        --card: #151922;
+        --fg: #d9dde4;
+        --muted: #8b94a3;
+        --line: #252b36;
+        --accent: #5fd38d;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px / 1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: 100%;
+      max-width: 560px;
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-weight: 600;
+      font-size: 16px;
+    }
+    .brand svg { width: 22px; height: 20px; display: block; }
+    p { margin: 0 0 14px; color: var(--muted); }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .note { margin: 16px 0 0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">
+      <svg viewBox="7 10 50 44" aria-hidden="true">
+        <polygon points="44,11.2 56,32 47.5,32 39.5,17.2" fill="#b4b4b4"/>
+        <polygon points="56,32 44,52.8 39.5,46.8 47.5,32" fill="#b4b4b4"/>
+        <polygon points="44,52.8 20,52.8 24.5,46.8 39.5,46.8" fill="#2a2a2a"/>
+        <polygon points="20,52.8 8,32 16.5,32 24.5,46.8" fill="#2a2a2a"/>
+        <polygon points="8,32 20,11.2 24.5,17.2 16.5,32" fill="#2a2a2a"/>
+        <polygon points="20,11.2 44,11.2 39.5,17.2 24.5,17.2" fill="#b4b4b4"/>
+        <polygon points="24.5,17.2 39.5,17.2 47.5,32 32,32" fill="#888888"/>
+        <polygon points="47.5,32 39.5,46.8 24.5,46.8 32,32" fill="#737373"/>
+        <polygon points="24.5,46.8 16.5,32 24.5,17.2 32,32" fill="#545454"/>
+      </svg>
+      <span>Grid</span>
+    </div>
+    <p>Static distribution origin for Grid. Release highlights and feeds live under <code>/release/</code>.</p>
+    <nav aria-label="Grid links">
+      <a href="release/">Release notes &amp; What's new</a>
+      <a href="https://github.com/shllai/grid" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <p class="note">This site distributes static files only and never receives host registrations.</p>
+  </main>
+</body>
+</html>

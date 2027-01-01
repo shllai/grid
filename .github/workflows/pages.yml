@@ -1,4 +1,4 @@
-name: What's new Pages
+name: Grid Pages
 
 on:
   push:
@@ -10,6 +10,9 @@ on:
       - app/backend/go.mod
       - app/backend/go.sum
       - scripts/latest-release-tag.sh
+      - scripts/link.sh
+      - scripts/stage-pages.sh
+      - configs/pages/link-gate.env
       - .github/workflows/pages.yml
   workflow_run:
     workflows: [Release]
@@ -23,50 +26,47 @@ concurrency:
 permissions:
   contents: read
 
-# Publishes Grid's What's new archive and feed strictly to this repository's
-# GitHub Pages site (https://grid.hexokit.com/), independent of HexoKit's
-# releases.hexokit.com Pages deployment.
+# Publishes Grid's static GitHub Pages site (https://grid.hexokit.com/),
+# independent of HexoKit's releases.hexokit.com deployment:
+#   /            reserved Grid landing page
+#   /release/    canonical What's new archive, feed, shared assets, and posts
+#   /index.json, /_shared/, /<post-id>/  legacy client mirrors
+#   /link        exact static bytes of scripts/link.sh (only when enabled in
+#                configs/pages/link-gate.env and latest tag >= LINK_MIN_RELEASE_VERSION)
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      tag: ${{ steps.release-tag.outputs.tag }}
+      publish: ${{ steps.stage.outputs.publish }}
+      tag: ${{ steps.stage.outputs.tag }}
+      link_published: ${{ steps.stage.outputs.link_published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Resolve latest release tag
-        id: release-tag
-        run: |
-          if latest="$(./scripts/latest-release-tag.sh 2>/dev/null)"; then
-            echo "tag=$latest" >> "$GITHUB_OUTPUT"
-          else
-            echo "No stable release tag found yet — skipping What's new Pages publish."
-            echo "tag=" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.release-tag.outputs.tag != ''
         with:
           go-version-file: app/backend/go.mod
           # cmd/whats-new compiles only stdlib + yaml.v3; disable setup-go's
           # shared cache so this job cannot write a tiny non-race cache under
           # the go.sum key before CI's backend jobs run.
           cache: false
-      - name: Generate archive and feed
-        if: steps.release-tag.outputs.tag != ''
-        working-directory: app/backend
+      - name: Stage Grid Pages artifact
+        id: stage
         run: |
-          go run ./cmd/whats-new --output ../../_site --released-through "${{ steps.release-tag.outputs.tag }}"
+          ./scripts/stage-pages.sh \
+            --output _site \
+            --github-output "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        if: steps.release-tag.outputs.tag != ''
+        if: steps.stage.outputs.publish == 'true'
         with:
           path: _site
 
   deploy:
     needs: build
-    if: needs.build.outputs.tag != ''
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
