@@ -13,6 +13,7 @@ import { useOptionalToast } from "@/components/toast";
 import { copyToClipboard } from "@/lib/clipboard";
 import {
   clearActiveGridTabDrag,
+  hasGridTabDragPayload,
   readGridTabDragPayload,
   writeGridTabDragPayload,
   type GridTabDragPayload,
@@ -605,6 +606,7 @@ export function GridV2TabRow({
         }
       }}
       onDrop={(e) => {
+        if (!canMutate || !hasGridTabDragPayload(e.dataTransfer)) return;
         e.preventDefault();
         e.stopPropagation();
         onDropKeyChange(null);
@@ -931,28 +933,29 @@ export function GridV2PageGroup({
       data-page-solo="false"
       data-page-selected={String(isActiveHost && pageModel.isSelected)}
       data-page-expanded={String(expanded)}
+      data-drop-page-id={pageModel.pageId}
+      data-drop-over={String(isDropOver)}
+      onDragOver={(e) => {
+        const allowed = callbacks.onDragOverTarget(e, dropSpec);
+        onDropKeyChange(allowed ? dropKey : null);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          if (dropOverKey === dropKey) onDropKeyChange(null);
+        }
+      }}
+      onDrop={(e) => {
+        if (!canMutate || !hasGridTabDragPayload(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onDropKeyChange(null);
+        const payload = readGridTabDragPayload(e.dataTransfer);
+        clearActiveGridTabDrag();
+        callbacks.onDropTarget(e, dropSpec, payload);
+      }}
       className="space-y-0.5"
     >
       <div
-        data-drop-page-id={pageModel.pageId}
-        data-drop-over={String(isDropOver)}
-        onDragOver={(e) => {
-          const allowed = callbacks.onDragOverTarget(e, dropSpec);
-          onDropKeyChange(allowed ? dropKey : null);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            if (dropOverKey === dropKey) onDropKeyChange(null);
-          }
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onDropKeyChange(null);
-          const payload = readGridTabDragPayload(e.dataTransfer);
-          clearActiveGridTabDrag();
-          callbacks.onDropTarget(e, dropSpec, payload);
-        }}
         className={`group/row relative flex items-center gap-0.5 rounded px-1 min-h-[28px] coarse:min-h-[36px] text-xs transition-colors ${headerClass}`}
       >
         <button

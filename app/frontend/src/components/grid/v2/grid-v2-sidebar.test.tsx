@@ -609,4 +609,177 @@ describe("GridV2Sidebar", () => {
       "Host OP",
     );
   });
+
+  it("drops a Tab on the Workspace row or empty space to create a single new Page while keeping nested Page/Tab drops, + click, keyboard menu, and refusals", async () => {
+    renderSidebar();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    const hostASection = screen.getByTestId(`grid-v2-host-section-${HOST_A_ID}`);
+    const hostARow = screen.getByTestId(`grid-v2-host-row-${HOST_A_ID}`);
+    const hostABtn = screen.getByTestId(`grid-v2-host-btn-${HOST_A_ID}`);
+    const hostAEmptySpace = screen.getByTestId(`grid-v2-host-empty-space-${HOST_A_ID}`);
+    const hostBBtn = screen.getByTestId(`grid-v2-host-btn-${HOST_B_ID}`);
+    const hostBEmptySpace = screen.getByTestId(`grid-v2-host-empty-space-${HOST_B_ID}`);
+
+    const initialPageCount = mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length;
+
+    // 1. Drag Operator onto the Workspace row (host button, not just +) -> highlights & creates exactly one new Page
+    const opRow = screen.getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d");
+    const dtRow = fakeDataTransfer();
+    fireEvent.dragStart(opRow, { dataTransfer: dtRow });
+    fireEvent.dragOver(hostABtn, { dataTransfer: dtRow });
+    expect(dtRow.dropEffect).toBe("move");
+    expect(hostARow).toHaveAttribute("data-drop-over", "true");
+    expect(hostAEmptySpace).toHaveAttribute("data-drop-over", "false");
+    expect(screen.getByTestId("grid-v2-drag-note")).toHaveTextContent(
+      "Move to a new Page on aws-01",
+    );
+
+    const movesBeforeRow = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+    fireEvent.drop(hostABtn, { dataTransfer: dtRow });
+    fireEvent.dragEnd(opRow);
+
+    await waitFor(() =>
+      expect(mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length).toBe(
+        initialPageCount + 1,
+      ),
+    );
+    expect(mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length).toBe(
+      movesBeforeRow + 1,
+    );
+    const opSoloRow = screen
+      .getByTestId("grid-v2-operator-badge-tab_7kf3m9x2qp4d")
+      .closest("[data-page-solo]");
+    expect(opSoloRow).toHaveAttribute("data-page-solo", "true");
+
+    // 2. Drag SHL-190 onto the empty space below aws-01's Pages -> highlights, hints, and creates exactly one new Page
+    const shl190Row = screen.getByTestId("grid-v2-tab-row-tab_4vn8p2w6ry9z");
+    const dtSpace = fakeDataTransfer();
+    fireEvent.dragStart(shl190Row, { dataTransfer: dtSpace });
+    fireEvent.dragOver(hostAEmptySpace, { dataTransfer: dtSpace });
+    expect(dtSpace.dropEffect).toBe("move");
+    expect(hostAEmptySpace).toHaveAttribute("data-drop-over", "true");
+    expect(hostAEmptySpace).toHaveTextContent("Move to a new Page on aws-01");
+    expect(hostARow).toHaveAttribute("data-drop-over", "false");
+    expect(screen.getByTestId("grid-v2-drag-note")).toHaveTextContent(
+      "Move to a new Page on aws-01",
+    );
+
+    const movesBeforeSpace = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+    fireEvent.drop(hostAEmptySpace, { dataTransfer: dtSpace });
+    fireEvent.dragEnd(shl190Row);
+
+    await waitFor(() =>
+      expect(mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length).toBe(
+        initialPageCount + 2,
+      ),
+    );
+    expect(mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length).toBe(
+      movesBeforeSpace + 1,
+    );
+
+    // 3. Regression: nested drop on multi-Tab Page group or child Tab wins over parent host section
+    const releaseChildren = screen.getByTestId("grid-v2-page-children-pg_3mx8k4qp9w2d");
+    const pageCountBeforeNested = mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length;
+    const movesBeforeNested = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+    const dtNestedPage = fakeDataTransfer();
+    dtNestedPage.setData(
+      GRID_TAB_DRAG_MIME,
+      JSON.stringify({ host_id: HOST_A_ID, tab_id: "tab_7kf3m9x2qp4d" }),
+    );
+    fireEvent.dragOver(releaseChildren, { dataTransfer: dtNestedPage });
+    expect(hostARow).toHaveAttribute("data-drop-over", "false");
+    expect(hostAEmptySpace).toHaveAttribute("data-drop-over", "false");
+    expect(screen.getByTestId("grid-v2-page-row-pg_3mx8k4qp9w2d")).toHaveAttribute(
+      "data-drop-over",
+      "true",
+    );
+    fireEvent.drop(releaseChildren, { dataTransfer: dtNestedPage });
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("grid-v2-page-row-pg_3mx8k4qp9w2d")).getByTestId(
+          "grid-v2-tab-row-tab_7kf3m9x2qp4d",
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length).toBe(
+      movesBeforeNested + 1,
+    );
+    // Moving solo Operator back into Release removed its solo Page (did NOT create a new Page)
+    expect(mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length).toBe(
+      pageCountBeforeNested - 1,
+    );
+
+    // 4. Cross-host drop onto MacBook Workspace row & empty space, and stale Tab drop onto aws-01 row -> refused with zero moves and no selection/layout change
+    const revBeforeRefusals = mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.rev;
+    const movesBeforeRefusals = mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length;
+
+    const dtCrossRow = fakeDataTransfer();
+    dtCrossRow.setData(
+      GRID_TAB_DRAG_MIME,
+      JSON.stringify({ host_id: HOST_A_ID, tab_id: "tab_7kf3m9x2qp4d" }),
+    );
+    fireEvent.dragOver(hostBBtn, { dataTransfer: dtCrossRow });
+    expect(dtCrossRow.dropEffect).toBe("none");
+    expect(screen.getByTestId(`grid-v2-host-row-${HOST_B_ID}`)).toHaveAttribute(
+      "data-drop-over",
+      "false",
+    );
+    expect(screen.getByTestId("grid-v2-drag-note")).toHaveTextContent("Tabs stay on aws-01");
+    fireEvent.drop(hostBBtn, { dataTransfer: dtCrossRow });
+    expect(screen.getByTestId("grid-v2-drag-notice")).toHaveTextContent("Tabs stay on aws-01");
+
+    const dtCrossSpace = fakeDataTransfer();
+    dtCrossSpace.setData(
+      GRID_TAB_DRAG_MIME,
+      JSON.stringify({ host_id: HOST_A_ID, tab_id: "tab_7kf3m9x2qp4d" }),
+    );
+    fireEvent.dragOver(hostBEmptySpace, { dataTransfer: dtCrossSpace });
+    expect(dtCrossSpace.dropEffect).toBe("none");
+    expect(hostBEmptySpace).toHaveAttribute("data-drop-over", "false");
+    fireEvent.drop(hostBEmptySpace, { dataTransfer: dtCrossSpace });
+    expect(screen.getByTestId("grid-v2-drag-notice")).toHaveTextContent("Tabs stay on aws-01");
+
+    const dtStale = fakeDataTransfer();
+    dtStale.setData(
+      GRID_TAB_DRAG_MIME,
+      JSON.stringify({ host_id: HOST_A_ID, tab_id: "tab_000000000000" }),
+    );
+    fireEvent.dragOver(hostABtn, { dataTransfer: dtStale });
+    expect(dtStale.dropEffect).toBe("none");
+    expect(hostARow).toHaveAttribute("data-drop-over", "false");
+    fireEvent.drop(hostABtn, { dataTransfer: dtStale });
+    expect(screen.getByTestId("grid-v2-drag-notice")).toHaveTextContent(
+      "Tab tab_000000000000 no longer exists on aws-01",
+    );
+
+    expect(mockServer.requestLog.filter((r) => r.path.endsWith("/move")).length).toBe(
+      movesBeforeRefusals,
+    );
+    expect(mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.rev).toBe(revBeforeRefusals);
+    expect(hostABtn).toHaveAttribute("aria-pressed", "true");
+
+    // 5. Preserves + click and keyboard ⋯ menu Move to Page → + New Page
+    const pageCountBeforePlus = mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length;
+    fireEvent.click(within(hostASection).getByTestId(`grid-v2-host-add-page-${HOST_A_ID}`));
+    await waitFor(() =>
+      expect(mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length).toBe(
+        pageCountBeforePlus + 1,
+      ),
+    );
+
+    const pageCountBeforeMenu = mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length;
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to Page…" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "+ New Page" }));
+    await waitFor(() =>
+      expect(mockServer.getHostState(HOST_A_ID)!.snapshot.workspace!.page_order.length).toBe(
+        pageCountBeforeMenu + 1,
+      ),
+    );
+  });
 });
